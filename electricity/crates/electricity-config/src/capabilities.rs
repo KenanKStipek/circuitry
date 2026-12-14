@@ -85,6 +85,7 @@ const PLUGIN_CAPABILITIES: &[(&str, &[&str])] = &[
     ("weather", &[NETWORK]),
     ("s3", &[NETWORK]),
     ("surrealdb", &[NETWORK]),
+    ("postgres", &[NETWORK]),
     ("systemone", &[NETWORK]),
     ("mcp", &[NETWORK]),
     ("linear", &[NETWORK]),
