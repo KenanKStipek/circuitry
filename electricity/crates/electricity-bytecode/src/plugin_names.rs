@@ -57,6 +57,7 @@ pub const PLUGIN_NAMES: &[&str] = &[
     "ping",
     "playwright",
     "port_check",
+    "postgres",
     "process_list",
     "pytest",
     "python_eval",

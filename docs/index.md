@@ -38,6 +38,7 @@ Start with the [README](../README.md) for install, first run, and the mental mod
 - [`agent` tool plugin](./plugins/agent.md) — a delegated pi or Claude Code session as a tool effect: params, the result-file contract and its repair turn, what lands in state, and why it is not sandboxed.
 - [`service` tool plugin](./plugins/service.md) — start a background process, wait until it is ready, and stop exactly what was started (ownership records, port holders, `finally:` stop).
 - [`systemone` tool plugin](./plugins/systemone.md) — typed decisions (`noul`, `choice`, `score`) about a piece of state: host settings, `state_file` confinement, answer validation, error kinds and retries.
+- [`postgres` tool plugin](./plugins/postgres.md) — parameter-bound SQL and transactions via psycopg 3, jsonb binding, JSON-safe type conversion, env-only credentials, and `sqlstate`-carrying errors.
 
 ## Project
 
