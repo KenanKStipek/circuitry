@@ -9810,6 +9810,7 @@ fn draw_signal_now_pane(
         .add_modifier(Modifier::BOLD);
     let mut y = inner.y;
     let bottom = inner.y + inner.height;
+    const NOW_PANE_NAME_WIDTH: usize = 26;
     for row in &screen.now_pane.running {
         if y >= bottom {
             return;
@@ -9818,10 +9819,16 @@ fn draw_signal_now_pane(
             .slot
             .map(|s| format!(" \u{b7} slot {s}"))
             .unwrap_or_default();
+        // Issue #857 rule 6: a long name must never run into its
+        // own time with no separator -- `truncate_text` always
+        // leaves room for the padding to add at least one space,
+        // the way `{:<26}` alone never does once the name itself
+        // is already 26 characters or longer.
+        let name = truncate_text(&row.label, NOW_PANE_NAME_WIDTH - 1);
         let line = pad_line(
             vec![
                 Span::styled("\u{25cf} ", running_style),
-                Span::styled(format!("{:<26}", row.label), bold),
+                Span::styled(format!("{name:<NOW_PANE_NAME_WIDTH$}"), bold),
                 Span::styled(format!("{}{slot}", row.what), muted),
             ],
             (inner.width - 1) as usize,

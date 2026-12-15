@@ -1952,9 +1952,18 @@ fn tape_row_content(
                         ),
                     }
                 } else {
-                    let (sent, received) = node
+                    // Issue #857 rule 2: a finished prompt whose own node
+                    // has since left the state (a `use` child that
+                    // declared `outputs:`) still keeps the last counts
+                    // osi actually saw, rather than reading as if it had
+                    // never run at all; one whose counts were truly never
+                    // seen shows —, never a token bar claiming zero.
+                    let seen = node
                         .map(|n| crate::model::node_tokens(&n.meta))
-                        .unwrap_or((0, 0));
+                        .or_else(|| model.last_seen_tokens(&row.path));
+                    let Some((sent, received)) = seen else {
+                        return ("—".to_string(), preview, TapeTokens::default());
+                    };
                     let reply_words = node
                         .filter(|n| !n.value.is_null())
                         .map(|n| crate::summary::json_value_summary(&n.value, 24))
@@ -2004,7 +2013,12 @@ fn tape_row_content(
                 // `done`/`total` to show at all -- `? passes · 0
                 // wide · 0 done` would read as a real count of zero,
                 // not "not known yet" (issue #737).
-                let wide = model.running_or_queued_bound(&row.path);
+                // A chain loop's own width is always 1, even before
+                // its own total resolves (issue #857 rule 7).
+                let wide = match plan.loop_flow_and_concurrency(&row.path) {
+                    Some((Flow::Chain, _)) => Some(1),
+                    _ => model.running_or_queued_bound(&row.path),
+                };
                 let what = match wide {
                     Some(w) => format!("starting · {w} wide"),
                     None => "starting".to_string(),
@@ -2013,8 +2027,25 @@ fn tape_row_content(
             } else {
                 let done = row.loop_progress.map(|p| p.done).unwrap_or(0);
                 let total = row.loop_progress.and_then(|p| p.total).unwrap_or(0);
-                let slots = model.running_or_queued_bound(&row.path).unwrap_or(total);
-                let what = format!("{total} passes · {slots} wide · {done} done");
+                // A `while` loop's own total is its `max_iterations`
+                // bound, not a pass count it knows up front (issue
+                // #857 rules 5 and 7): it reads as the pass it is on,
+                // of up to that bound, never a wide/done count that
+                // implies passes beyond the current one are already
+                // queued to run.
+                let what = if plan.loop_is_each(&row.path) {
+                    let slots = model.loop_wide(plan, &row.path, total);
+                    format!("{total} passes · {slots} wide · {done} done")
+                } else {
+                    let busy = u64::from(matches!(
+                        row.status.kind,
+                        StatusKind::Running
+                            | StatusKind::LikelyRunning
+                            | StatusKind::RunningOrQueued
+                    ));
+                    let current = (done + busy).clamp(1, total.max(1));
+                    format!("pass {current} of up to {total}")
+                };
                 // The sparkline: one bar per pass index that has a
                 // token figure of its own so far, oldest first -- one
                 // pass over `flat`, grouped by index, rather than a
@@ -2409,13 +2440,17 @@ fn tape_loop_shape_text(
     plan: &PlanTree,
     flat: &BTreeMap<String, NodeMeta>,
     state: Option<&Value>,
-    max_concurrency: Option<u32>,
 ) -> Option<String> {
     let total = flat
         .get(path)
         .and_then(|n| n.progress_total)
         .or_else(|| state.and_then(|root| plan.resolve_each_len(path, root)))?;
-    let wide = max_concurrency.unwrap_or(total as u32);
+    // Issue #857 rule 7: a chain loop's own width is always 1.
+    let wide = match plan.loop_flow_and_concurrency(path) {
+        Some((Flow::Chain, _)) => 1,
+        Some((Flow::Tree, max_concurrency)) => max_concurrency.map(u64::from).unwrap_or(total),
+        None => total,
+    };
     Some(format!("{total}-pass loop · {wide} wide"))
 }
 
@@ -2467,13 +2502,8 @@ fn build_tape_starting_detail(
                 tools += passes;
             }
             PlanEntryKind::If { named: true, .. } => decisions += 1,
-            PlanEntryKind::Loop {
-                named: true,
-                max_concurrency,
-                ..
-            } => {
-                if let Some(text) = tape_loop_shape_text(path, plan, flat, state, *max_concurrency)
-                {
+            PlanEntryKind::Loop { named: true, .. } => {
+                if let Some(text) = tape_loop_shape_text(path, plan, flat, state) {
                     loop_texts.push(text);
                 }
             }
@@ -2943,16 +2973,27 @@ fn build_tape_now_tree(
             ) {
             let total = row.loop_progress.and_then(|p| p.total);
             let (done, busy) = tape_loop_pass_counts(rows, &row.path);
-            let slots = model.running_or_queued_bound(&row.path).unwrap_or(busy);
-            let mut text = format!("{busy} of {slots} Slots Busy");
-            if let Some(total) = total {
-                let queued = total.saturating_sub(done).saturating_sub(busy);
-                if queued > 0 {
-                    let word = if queued == 1 { "Pass" } else { "Passes" };
-                    text.push_str(&format!(" · {queued} {word} Queued"));
+            // A `while` loop's own total is its `max_iterations`
+            // bound (issue #857 rules 5 and 7): no "N Passes
+            // Queued" for passes it may never even reach.
+            if plan.loop_is_each(&row.path) {
+                let slots = model.running_or_queued_bound(&row.path).unwrap_or(busy);
+                let mut text = format!("{busy} of {slots} Slots Busy");
+                if let Some(total) = total {
+                    let queued = total.saturating_sub(done).saturating_sub(busy);
+                    if queued > 0 {
+                        let word = if queued == 1 { "Pass" } else { "Passes" };
+                        text.push_str(&format!(" · {queued} {word} Queued"));
+                    }
+                }
+                text
+            } else {
+                let current = (done + busy).clamp(1, total.unwrap_or(1).max(1));
+                match total {
+                    Some(total) => format!("pass {current} of up to {total}"),
+                    None => format!("pass {current}"),
                 }
             }
-            text
         } else {
             what
         };
@@ -3237,9 +3278,17 @@ pub fn build_tape(
             label: tape_breadcrumb(&row.path, flat, plan),
             kind: row.kind,
             status: row.status.clone(),
+            // Issue #857 rule 2: a finished row's own clock time
+            // survives its node leaving the state, the same as its
+            // token counts.
             ts: flat
                 .get(&row.path)
-                .and_then(|n| n.completed_at.clone().or_else(|| n.created_at.clone())),
+                .and_then(|n| n.completed_at.clone().or_else(|| n.created_at.clone()))
+                .or_else(|| {
+                    model
+                        .last_step_interval(&row.path)
+                        .map(|iv| iv.end_ts.clone())
+                }),
             what,
             what_is_agent_text: tape_row_what_is_agent_text(row, flat, plan),
             preview,
@@ -4363,7 +4412,12 @@ pub fn build_signal(
                     .iter()
                     .filter(|r| {
                         r.path.starts_with(&format!("{}.", row.path))
+                            // Issue #857 rule 6: a slot (or a busy pass, here) is
+                            // a leaf step that is running -- a container, a `use`
+                            // with real children included, is never one, whatever
+                            // its own `RowKind` is.
                             && r.kind.is_leaf()
+                            && !r.has_children
                             && matches!(
                                 r.status.kind,
                                 StatusKind::Running
@@ -4430,7 +4484,11 @@ pub fn build_signal(
                 .iter()
                 .filter(|r| {
                     r.path.starts_with(&prefix)
+                        // Issue #857 rule 6: a slot is a leaf step that is
+                        // running -- a container (a `use` with real children
+                        // included) is never one.
                         && r.kind.is_leaf()
+                        && !r.has_children
                         && matches!(
                             r.status.kind,
                             StatusKind::Running
@@ -4448,7 +4506,10 @@ pub fn build_signal(
         let mut running = Vec::new();
         let mut per_loop_slot: BTreeMap<String, u64> = BTreeMap::new();
         for row in rows.iter().filter(|r| {
+            // Issue #857 rule 6: a container is never listed as
+            // a slot of its own, whatever its `RowKind` is.
             r.kind.is_leaf()
+                && !r.has_children
                 && matches!(
                     r.status.kind,
                     StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued
@@ -4858,28 +4919,27 @@ fn loop_story_lines(
     rows: &[Row],
     flat: &BTreeMap<String, NodeMeta>,
     plan: &PlanTree,
+    model: &RunModel,
 ) -> Vec<crate::diff::LogLine> {
     rows.iter()
         .filter(|r| r.kind == RowKind::Loop)
         .filter_map(|r| {
             let total = r.loop_progress.and_then(|p| p.total)?;
-            let max_concurrency = plan.match_path(&r.path).and_then(|m| {
-                m.entries.iter().find_map(|e| match &e.kind {
-                    PlanEntryKind::Loop {
-                        max_concurrency, ..
-                    } => *max_concurrency,
-                    _ => None,
-                })
-            });
-            // An unbounded loop's own width is its pass count itself
-            // (DESIGN.md §2.3: "max_concurrency or the pass count when
-            // unbounded") -- never skipped just because it has no
-            // `max_concurrency` of its own to report instead.
-            let wide = max_concurrency.unwrap_or(total as u32);
             let ts = flat.get(&r.path).and_then(|n| n.created_at.clone());
+            // Issue #857 rules 5 and 7: a `while` loop's own total
+            // is its `max_iterations` bound, not a known pass count,
+            // and its own width is always 1 (it is always chain flow).
+            let text = if plan.loop_is_each(&r.path) {
+                let wide = model.loop_wide(plan, &r.path, total);
+                format!("⟳ {} · {total} passes · {wide} wide", r.label)
+            } else {
+                let (done, busy) = tape_loop_pass_counts(rows, &r.path);
+                let current = (done + busy).clamp(1, total.max(1));
+                format!("⟳ {} · pass {current} of up to {total}", r.label)
+            };
             Some(crate::diff::LogLine {
                 ts,
-                text: format!("⟳ {} · {total} passes · {wide} wide", r.label),
+                text,
                 kind: crate::diff::LogKind::Progress,
                 path: Some(r.path.clone()),
             })
@@ -5074,7 +5134,7 @@ pub fn build_flow(
         .max();
     let unit = tape_unit(largest_usual_step);
     let mut story_lines_with_loops = story_lines.to_vec();
-    story_lines_with_loops.extend(loop_story_lines(rows, flat, plan));
+    story_lines_with_loops.extend(loop_story_lines(rows, flat, plan, model));
     let inferred_decisions = crate::rail::inferred_decisions(&rail.items, flat);
     let story = crate::flow::build_story(&story_lines_with_loops, &inferred_decisions, zone);
     // The default pass only stands in for the selection when there
@@ -5696,8 +5756,12 @@ mod tests {
                 assert_eq!(r.indent, 0);
                 // No separate slots rule any more (issue #737's
                 // layout decision): a running loop's own counts sit
-                // in its own `what` column instead.
-                assert_eq!(r.what, "1 of 1 Slots Busy · 1 Pass Queued");
+                // in its own `what` column instead. With no plan at
+                // all (`PlanTree::empty()`), osi can't tell this loop
+                // is an `each` one, so it reads like a `while` loop
+                // (issue #857 rule 5): the pass it is on, never a
+                // wide/queued count it can't actually back up.
+                assert_eq!(r.what, "pass 1 of up to 2");
             }
             other => panic!("expected the drafts loop's own tree row, got {other:?}"),
         }

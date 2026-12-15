@@ -1543,6 +1543,11 @@ impl RunModel {
                 ok,
                 ms,
                 error,
+                tokens_sent,
+                tokens_received,
+                tokens_cached_in: _,
+                tokens_cache_write: _,
+                cost_usd,
             } => {
                 self.ended_ms.insert(path.clone(), *ms);
                 self.note_event_ts(ts);
@@ -1550,14 +1555,27 @@ impl RunModel {
                     Some(id) => {
                         self.open_by_id.remove(id);
                         if let Some(start_ts) = self.start_ts_by_id.remove(id) {
+                            // Issue #855/#857 rule 1: an `end` line's own
+                            // token counts, once an engine writes them, are
+                            // preferred over anything a later state snapshot
+                            // observes for the same effect -- they survive a
+                            // `use` child's own node leaving the state, where
+                            // state's own figures do not. `tokens_received`
+                            // only counts when `tokens_sent` is also present
+                            // (the same "both or neither" shape the run
+                            // totals themselves follow), so a line carrying
+                            // only one of the two never backfills a lopsided
+                            // figure.
                             self.push_step_interval(StepInterval {
                                 path: path.clone(),
                                 start_ts,
                                 end_ts: ts.clone(),
                                 ok: *ok,
-                                tokens_sent: None,
-                                tokens_received: None,
-                                cost_usd: None,
+                                tokens_sent: *tokens_sent,
+                                tokens_received: tokens_sent
+                                    .is_some()
+                                    .then(|| tokens_received.unwrap_or(0)),
+                                cost_usd: *cost_usd,
                             });
                         }
                     }
@@ -1855,6 +1873,27 @@ impl RunModel {
         Some(info.concurrency.unwrap_or(info.branches))
     }
 
+    /// A named loop's own real concurrency (issue #857 rule 7): `1`
+    /// for a chain loop, regardless of anything a `dispatch` event or
+    /// the plan's own `max_concurrency` might otherwise suggest --
+    /// a chain loop runs one pass at a time by construction. For a
+    /// tree loop, the exact `dispatch`-sourced bound when one has
+    /// arrived, else the plan's own `max_concurrency`, else `total`
+    /// (every pass could in principle run at once). `path` not
+    /// matching a loop entry at all falls back to the same
+    /// tree-container estimate, for a synthetic row with no plan
+    /// entry of its own.
+    pub fn loop_wide(&self, plan: &PlanTree, path: &str, total: u64) -> u64 {
+        match plan.loop_flow_and_concurrency(path) {
+            Some((Flow::Chain, _)) => 1,
+            Some((Flow::Tree, max_concurrency)) => self
+                .running_or_queued_bound(path)
+                .or_else(|| max_concurrency.map(u64::from))
+                .unwrap_or(total),
+            None => self.running_or_queued_bound(path).unwrap_or(total),
+        }
+    }
+
     /// `path`'s own latest `start` event `ts` -- a renderer's own
     /// fallback for a row events alone confirm running, before any
     /// state node exists for it to read `created_at` from at all.
@@ -1995,6 +2034,52 @@ impl RunModel {
     /// clock minute and in total, with no per-path timing.
     pub fn step_intervals(&self) -> &[StepInterval] {
         &self.step_intervals
+    }
+
+    /// Every token osi has ever actually seen, summed over every
+    /// finished interval it has recorded (issue #857 rule 1) --
+    /// monotonically increasing across a run, never reduced merely
+    /// because a `use` child's own node later left the state. A
+    /// still-running node has no interval here yet (its own live
+    /// estimate, counted separately, covers it instead), so this
+    /// never double-counts one still in flight.
+    pub fn seen_token_totals(&self) -> (u64, u64) {
+        self.step_intervals.iter().fold((0, 0), |(sent, recv), iv| {
+            (
+                sent + iv.tokens_sent.unwrap_or(0),
+                recv + iv.tokens_received.unwrap_or(0),
+            )
+        })
+    }
+
+    /// The last token figures osi ever actually saw for this exact
+    /// path (issue #857 rule 2) -- a row whose own node has since
+    /// left the state (a `use` child that declared `outputs:`)
+    /// still reads its last known counts from here, rather than as
+    /// if it had never run at all. `None` either because nothing
+    /// was ever recorded for this path, or because what was
+    /// recorded (an events-sourced interval never backfilled with
+    /// state) never actually carried any token figures -- told
+    /// apart from a provider genuinely reporting zero, which is
+    /// `Some((0, 0))` here, the same "absent, not a false zero"
+    /// rule [`node_tokens`] itself follows. The most recent
+    /// matching interval wins, for an unnamed loop's own reused
+    /// path; a named loop's own `iter_N` paths are each unique
+    /// already, so this is unambiguous for them.
+    pub fn last_seen_tokens(&self, path: &str) -> Option<(u64, u64)> {
+        self.step_intervals.iter().rev().find_map(|iv| {
+            if iv.path != path {
+                return None;
+            }
+            Some((iv.tokens_sent?, iv.tokens_received?))
+        })
+    }
+
+    /// The last finished interval recorded for this exact path, if
+    /// any (issue #857 rule 2) -- a row's own clock time, same as
+    /// [`Self::last_seen_tokens`] for its counts.
+    pub fn last_step_interval(&self, path: &str) -> Option<&StepInterval> {
+        self.step_intervals.iter().rev().find(|iv| iv.path == path)
     }
 
     /// `step_intervals()[i]`'s own `(start_s, end_s)`, run-relative to
@@ -2405,7 +2490,12 @@ impl RunModel {
                                 })
                             })
                     });
-                    if !has_real_pass {
+                    // A `while` loop's own `progress.total` is its
+                    // `max_iterations` bound, not a real pass count
+                    // (issue #857 rule 5) -- only an `each` loop's total
+                    // is known up front, so only an `each` loop gets rows
+                    // padded ahead of its own dispatched passes.
+                    if !has_real_pass && plan.loop_is_each(loop_path) {
                         let total = flat
                             .get(loop_path)
                             .and_then(|n| n.progress_total)
@@ -3558,6 +3648,11 @@ mod tests {
             ok: true,
             ms: Some(300),
             error: None,
+            tokens_sent: None,
+            tokens_received: None,
+            tokens_cached_in: None,
+            tokens_cache_write: None,
+            cost_usd: None,
         });
         assert_eq!(model.event_duration_s("prime.fan.iter_0.work"), Some(0.3));
 
@@ -4226,6 +4321,11 @@ mod tests {
             ok: true,
             ms: Some(5),
             error: None,
+            tokens_sent: None,
+            tokens_received: None,
+            tokens_cached_in: None,
+            tokens_cache_write: None,
+            cost_usd: None,
         });
         model.observe_event(&Event::Start {
             ts: "t0".to_string(),
@@ -4239,6 +4339,11 @@ mod tests {
             ok: false,
             ms: Some(5),
             error: Some("boom".to_string()),
+            tokens_sent: None,
+            tokens_received: None,
+            tokens_cached_in: None,
+            tokens_cache_write: None,
+            cost_usd: None,
         });
         let state = json!({"prime": {"value": null, "meta": {"completed_at": null}}});
         let rows = model.observe(&state, &PlanTree::empty(), ProcessState::Running);
@@ -4313,6 +4418,11 @@ mod tests {
             ok: false,
             ms: Some(5),
             error: Some("boom".to_string()),
+            tokens_sent: None,
+            tokens_received: None,
+            tokens_cached_in: None,
+            tokens_cache_write: None,
+            cost_usd: None,
         });
         let state = json!({"prime": {"value": null, "meta": {"completed_at": null}}});
         let rows = model.observe(&state, &plan, ProcessState::Running);
@@ -4387,6 +4497,11 @@ mod tests {
             ok: false,
             ms: Some(5),
             error: Some("boom".to_string()),
+            tokens_sent: None,
+            tokens_received: None,
+            tokens_cached_in: None,
+            tokens_cache_write: None,
+            cost_usd: None,
         });
         model.observe_event(&Event::Start {
             ts: "t2".to_string(),
@@ -4418,6 +4533,11 @@ mod tests {
             ok: true,
             ms: Some(5),
             error: None,
+            tokens_sent: None,
+            tokens_received: None,
+            tokens_cached_in: None,
+            tokens_cache_write: None,
+            cost_usd: None,
         });
         let state = json!({"prime": {"value": null, "meta": {"completed_at": null}}});
         let rows = model.observe(&state, &PlanTree::empty(), ProcessState::exited(true));
@@ -4448,6 +4568,11 @@ mod tests {
             ok: true,
             ms: Some(5),
             error: None,
+            tokens_sent: None,
+            tokens_received: None,
+            tokens_cached_in: None,
+            tokens_cache_write: None,
+            cost_usd: None,
         });
         assert!(model.open_by_id.values().any(|p| p == "prime.u_nap"));
         assert_eq!(
@@ -4589,6 +4714,11 @@ mod tests {
             ok: true,
             ms: Some(5000),
             error: None,
+            tokens_sent: None,
+            tokens_received: None,
+            tokens_cached_in: None,
+            tokens_cache_write: None,
+            cost_usd: None,
         });
         model.observe_event(&Event::Start {
             ts: "2026-01-01T00:00:05Z".to_string(),
@@ -4602,6 +4732,11 @@ mod tests {
             ok: true,
             ms: Some(7000),
             error: None,
+            tokens_sent: None,
+            tokens_received: None,
+            tokens_cached_in: None,
+            tokens_cache_write: None,
+            cost_usd: None,
         });
         let intervals = model.step_intervals();
         assert_eq!(intervals.len(), 2);
@@ -4633,6 +4768,11 @@ mod tests {
             ok: true,
             ms: Some(5000),
             error: None,
+            tokens_sent: None,
+            tokens_received: None,
+            tokens_cached_in: None,
+            tokens_cache_write: None,
+            cost_usd: None,
         });
         let intervals = model.step_intervals();
         assert_eq!(intervals.len(), 1);
@@ -4693,6 +4833,11 @@ mod tests {
             ok: true,
             ms: Some(5000),
             error: None,
+            tokens_sent: None,
+            tokens_received: None,
+            tokens_cached_in: None,
+            tokens_cache_write: None,
+            cost_usd: None,
         });
         model.observe_event(&Event::End {
             ts: "2026-01-01T00:00:06Z".to_string(),
@@ -4701,6 +4846,11 @@ mod tests {
             ok: true,
             ms: Some(5000),
             error: None,
+            tokens_sent: None,
+            tokens_received: None,
+            tokens_cached_in: None,
+            tokens_cache_write: None,
+            cost_usd: None,
         });
         let intervals = model.step_intervals();
         assert_eq!(intervals.len(), 2);
@@ -4787,6 +4937,11 @@ mod tests {
                 ok: true,
                 ms: Some(60_000),
                 error: None,
+                tokens_sent: None,
+                tokens_received: None,
+                tokens_cached_in: None,
+                tokens_cache_write: None,
+                cost_usd: None,
             });
         }
         assert_eq!(model.step_intervals().len(), MAX_STEP_INTERVALS);

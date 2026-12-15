@@ -302,6 +302,21 @@ pub enum Event {
         ok: bool,
         ms: Option<u64>,
         error: Option<String>,
+        /// Issue #855: the effect's own sums across its attempts
+        /// and fallbacks, the same figures the run totals add, on
+        /// an `end` line for an effect that made an adapter call --
+        /// `None` on every line from an engine built before this,
+        /// and on a container's own line (a `use`, `dynamic` or
+        /// `loop` with no model-mode condition of its own) either
+        /// way. Preferred over anything `--live-state` observed
+        /// for the same effect once it finishes (issue #857 rule 1):
+        /// an `end` line survives a `use` child's own node leaving
+        /// the state, where a state snapshot's figures do not.
+        tokens_sent: Option<u64>,
+        tokens_received: Option<u64>,
+        tokens_cached_in: Option<u64>,
+        tokens_cache_write: Option<u64>,
+        cost_usd: Option<f64>,
     },
     RunEnd {
         ts: String,
@@ -403,6 +418,11 @@ pub fn parse_event(value: &Value) -> Option<Event> {
                 .get("error")
                 .and_then(Value::as_str)
                 .map(str::to_string),
+            tokens_sent: value.get("tokens_sent").and_then(Value::as_u64),
+            tokens_received: value.get("tokens_received").and_then(Value::as_u64),
+            tokens_cached_in: value.get("tokens_cached_in").and_then(Value::as_u64),
+            tokens_cache_write: value.get("tokens_cache_write").and_then(Value::as_u64),
+            cost_usd: value.get("cost_usd").and_then(Value::as_f64),
         }),
         "run_end" => Some(Event::RunEnd {
             ts,
@@ -699,8 +719,77 @@ mod tests {
                 path: "prime.x".to_string(),
                 ok: true,
                 ms: None,
-                error: None
+                error: None,
+                tokens_sent: None,
+                tokens_received: None,
+                tokens_cached_in: None,
+                tokens_cache_write: None,
+                cost_usd: None,
             })
+        );
+    }
+
+    /// Issue #855: an `end` line carrying an effect's own token
+    /// counts and cost, in the order the issue's own shape gives
+    /// them. Not yet written by either engine -- this is the
+    /// reader's own forward-compatible side, exercised with a
+    /// hand-written line of exactly that shape.
+    #[test]
+    fn parse_event_reads_end_with_token_counts() {
+        let value: Value = serde_json::from_str(
+            r#"{"v":1,"seq":41,"ts":"t","ev":"end","id":17,
+                "path":"prime.parts.iter_2.part.first","ok":true,"ms":41230,
+                "tokens_sent":3804,"tokens_received":789,"tokens_cached_in":0,
+                "tokens_cache_write":3790,"cost_usd":0.0}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            parse_event(&value),
+            Some(Event::End {
+                ts: "t".to_string(),
+                id: Some(17),
+                path: "prime.parts.iter_2.part.first".to_string(),
+                ok: true,
+                ms: Some(41230),
+                error: None,
+                tokens_sent: Some(3804),
+                tokens_received: Some(789),
+                tokens_cached_in: Some(0),
+                tokens_cache_write: Some(3790),
+                cost_usd: Some(0.0),
+            })
+        );
+    }
+
+    /// An `end` line from an engine built before issue #855 has
+    /// none of the new keys at all -- every one of them must read
+    /// as `None`, not fail to parse the line.
+    #[test]
+    fn parse_event_reads_end_with_no_token_keys_at_all() {
+        let value: Value = serde_json::from_str(
+            r#"{"v":1,"seq":1,"ts":"t","ev":"end","id":1,"path":"prime.tool","ok":true,"ms":5}"#,
+        )
+        .unwrap();
+        let Some(Event::End {
+            tokens_sent,
+            tokens_received,
+            tokens_cached_in,
+            tokens_cache_write,
+            cost_usd,
+            ..
+        }) = parse_event(&value)
+        else {
+            panic!("expected an End event");
+        };
+        assert_eq!(
+            (
+                tokens_sent,
+                tokens_received,
+                tokens_cached_in,
+                tokens_cache_write,
+                cost_usd
+            ),
+            (None, None, None, None, None)
         );
     }
 

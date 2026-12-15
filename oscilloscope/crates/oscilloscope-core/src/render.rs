@@ -1529,7 +1529,15 @@ fn build_header(
             // which has no static plan at all) is what let `done`
             // outrun `planned` once a `use` child's effects actually
             // landed in state.
-            if row_kind_for(path, plan, flat) == RowKind::Use {
+            // `path` can be a loop's own display-path *template*
+            // (DESIGN.md §5's `iter_*` placeholder) when it names a
+            // pass body leaf -- `match_path` only ever resolves a real
+            // `iter_N` segment (never the literal placeholder text), so
+            // `row_kind_for` needs a concrete stand-in to classify it at
+            // all; the entries at any one pass index are the same ones
+            // at every other, so `iter_0` always stands in correctly.
+            let concrete_path = path.replace("iter_*", "iter_0");
+            if row_kind_for(&concrete_path, plan, flat) == RowKind::Use {
                 let prefix = format!("{path}.");
                 let has_static_children = countable_paths.iter().any(|p| p.starts_with(&prefix));
                 if has_static_children {
@@ -1646,6 +1654,20 @@ fn build_header(
             effects_planned.map_or(effects_done_raw, |planned| effects_done_raw.min(planned));
         (effects_planned, effects_planned_is_lower_bound, done)
     };
+    // A run that ended normally (not early -- `Failed`/`Cancelled`
+    // keep `effects_planned_full`'s own documented rule, the
+    // document's real size, not what actually ran) has really made
+    // every pass it was ever going to: the Totals row's own
+    // `effects_planned_full` (issue #857 rule 4) must then read the
+    // engine's own exact `effects_run` too, the same as
+    // `effects_planned` just above, rather than the static plan
+    // walk's own estimate for a `while` loop's every *possible*
+    // pass, which the walk can never know in advance.
+    let effects_planned_full = if run_has_ended && status == RunStatus::Ok {
+        effects_run_from_totals.or(effects_planned_full)
+    } else {
+        effects_planned_full
+    };
 
     let (tokens_sent, tokens_received) = state
         .and_then(run_totals)
@@ -1661,15 +1683,26 @@ fn build_header(
                     .unwrap_or(0),
             )
         })
+        // Issue #857 rule 1: every token osi has ever seen -- a
+        // still-running node's own already-known figures (a
+        // prompt's `tokens_sent` once it's been sent, still waiting
+        // on the reply) come straight from `flat`, the same as
+        // before; a *finished* one comes from the durable record
+        // `RunModel::step_intervals` keeps instead, never from
+        // `flat` alone -- a `use` child that declared `outputs:`
+        // drops its own prompts from state the moment it completes,
+        // and summing `flat` alone would forget their tokens the
+        // same instant, making the Totals row go down mid-run.
         .unwrap_or_else(|| {
-            // The token rule (DESIGN.md §6.3): the same `_total`-first
-            // pair `run_totals` itself is built from in both engines,
-            // so a retried prompt never makes this fallback disagree
-            // with `runtime.last_run.totals` once that lands.
-            flat.values().fold((0, 0), |(sent, recv), node| {
-                let (s, r) = crate::model::node_tokens(&node.meta);
-                (sent + s, recv + r)
-            })
+            let (running_sent, running_received) = flat
+                .values()
+                .filter(|n| n.completed_at.is_none())
+                .fold((0, 0), |(sent, recv), node| {
+                    let (s, r) = crate::model::node_tokens(&node.meta);
+                    (sent + s, recv + r)
+                });
+            let (done_sent, done_received) = model.seen_token_totals();
+            (running_sent + done_sent, running_received + done_received)
         });
 
     // Issue #627's cached input: the same totals-or-sum-of-nodes
@@ -1880,17 +1913,44 @@ pub(crate) fn leaf_pass_count(
     let mut container = String::new();
     for segment in leaf_path.split('.') {
         if segment == "iter_*" {
-            let total = flat
-                .get(container.as_str())
-                .and_then(|n| n.progress_total)
-                // Issue #678's Starting state: no node has run yet,
-                // so nothing in `flat` has a `progress.total` of its
-                // own, but a plain `each.in` path (`"input.topics"`)
-                // already resolves against the run's own input.
-                .or_else(|| state.and_then(|root| plan.resolve_each_len(&container, root)));
-            match total {
-                Some(total) if total > 0 => multiplier = multiplier.saturating_mul(total),
-                _ => lower_bound = true,
+            // A `while` loop's own `progress.total` is its
+            // `max_iterations` bound, not a real pass count
+            // (issue #857 rule 4) -- multiplying by it the way an
+            // `each` loop's own (genuinely known) total is used
+            // below counted every pass the loop *could* still make,
+            // not the ones it actually will. A finished `while`
+            // loop's own `value.iterations` is the exact count it
+            // really ran; a still-running one has no exact count
+            // yet, so the passes seen so far are only a lower bound.
+            if plan.loop_is_each(&container) {
+                let total = flat
+                    .get(container.as_str())
+                    .and_then(|n| n.progress_total)
+                    // Issue #678's Starting state: no node has run yet,
+                    // so nothing in `flat` has a `progress.total` of its
+                    // own, but a plain `each.in` path (`"input.topics"`)
+                    // already resolves against the run's own input.
+                    .or_else(|| state.and_then(|root| plan.resolve_each_len(&container, root)));
+                match total {
+                    Some(total) if total > 0 => multiplier = multiplier.saturating_mul(total),
+                    _ => lower_bound = true,
+                }
+            } else {
+                let node = flat.get(container.as_str());
+                let exact = node
+                    .filter(|n| n.completed_at.is_some())
+                    .and_then(|n| n.value.get("iterations"))
+                    .and_then(Value::as_u64);
+                match exact {
+                    Some(count) if count > 0 => multiplier = multiplier.saturating_mul(count),
+                    _ => {
+                        let done = node.and_then(|n| n.progress_done).unwrap_or(0);
+                        let in_flight = u64::from(node.is_some_and(NodeMeta::is_running));
+                        let lower = (done + in_flight).max(1);
+                        multiplier = multiplier.saturating_mul(lower);
+                        lower_bound = true;
+                    }
+                }
             }
             continue;
         }
@@ -1960,6 +2020,13 @@ pub(crate) fn missing_loop_pass_rows(
         if real_pass_indices.is_empty() {
             // No real pass yet at all -- the shared pipeline's own
             // rule already covers this case for every screen.
+            continue;
+        }
+        // A `while` loop's own total is its `max_iterations`
+        // bound, not a known pass count (issue #857 rule 5) --
+        // only an `each` loop's un-dispatched passes are synthesized
+        // ahead of time at all.
+        if !plan.loop_is_each(loop_path) {
             continue;
         }
         let total = flat
@@ -6052,6 +6119,11 @@ mod tests {
                 ok: true,
                 ms: Some(ms),
                 error: None,
+                tokens_sent: None,
+                tokens_received: None,
+                tokens_cached_in: None,
+                tokens_cache_write: None,
+                cost_usd: None,
             });
         }
         let state = json!({"prime": {"value": null, "meta": {"completed_at": null}}});

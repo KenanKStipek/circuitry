@@ -1123,7 +1123,45 @@ pub fn build_store(
         + header.tokens_received
         + header.tokens_sent_live_estimate
         + header.tokens_received_live_estimate;
-    let table = build_store_table(&tree, root_path, run_tokens);
+    let mut table = build_store_table(&tree, root_path, run_tokens);
+    // Issue #857 rule 3: a `use` child that declared `outputs:`
+    // drops its own prompts from state once it completes, so the
+    // tree above -- built from live state alone -- has nothing left
+    // to find for them. Every one osi has ever actually seen still
+    // gets a row here, from the durable record `RunModel::step_
+    // intervals` keeps even after the state node itself is gone;
+    // the most recent interval wins for a path recorded more than
+    // once (a retry, or an unnamed loop's own reused path).
+    let existing: std::collections::BTreeSet<String> =
+        table.iter().map(|r| r.path.clone()).collect();
+    let mut remembered_paths: std::collections::BTreeSet<String> =
+        std::collections::BTreeSet::new();
+    for interval in model.step_intervals().iter().rev() {
+        if existing.contains(&interval.path) || !remembered_paths.insert(interval.path.clone()) {
+            continue;
+        }
+        let Some(sent) = interval.tokens_sent else {
+            continue;
+        };
+        let received = interval.tokens_received.unwrap_or(0);
+        if sent == 0 && received == 0 {
+            continue;
+        }
+        let share_pct = if run_tokens > 0 {
+            ((sent + received) as f64 / run_tokens as f64 * 100.0).min(100.0)
+        } else {
+            0.0
+        };
+        table.push(StoreTableRow {
+            path: interval.path.clone(),
+            label: crate::format::path_breadcrumb_relative_to(&interval.path, root_path),
+            tokens_sent: sent,
+            tokens_received: received,
+            share_pct,
+            deviation_pct: None,
+        });
+    }
+    table.sort_by_key(|a| std::cmp::Reverse(a.tokens()));
     let readings = build_store_readings(&table, flat, header, rows);
     let largest_usual_step = header
         .history_step_usual
