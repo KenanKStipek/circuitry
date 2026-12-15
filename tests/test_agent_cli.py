@@ -26,14 +26,17 @@ from circuitry import agent_cli
 from circuitry.agent_cli import (
     DEFAULT_UNSET_ENV,
     PARENT_SESSION_ENV,
+    AgentCliDelta,
     AgentCliError,
     AgentCliTimeout,
     child_env,
     claude_command,
     claude_json_schema,
+    claude_stream_delta,
     parse_claude_output,
     parse_pi_output,
     pi_command,
+    pi_stream_delta,
     run_agent_cli,
 )
 from circuitry.core import cancellation
@@ -355,3 +358,107 @@ def test_parse_claude_output_is_error_passes_the_cli_message_through() -> None:
 def test_parse_claude_output_nonzero_exit_without_json() -> None:
     with pytest.raises(AgentCliError, match="claude exited with code 1 without an answer: boom"):
         parse_claude_output(_completed("", returncode=1, stderr="boom"))
+
+
+def test_parse_claude_output_stream_json_reads_the_terminal_result_line() -> None:
+    stdout = "\n".join(
+        [
+            json.dumps({"type": "system", "subtype": "init", "session_id": "s1"}),
+            json.dumps(
+                {
+                    "type": "stream_event",
+                    "event": {
+                        "type": "content_block_delta",
+                        "delta": {"type": "text_delta", "text": "hi"},
+                    },
+                }
+            ),
+            claude_result(result="hi"),
+        ]
+    )
+    result = parse_claude_output(_completed(stdout))
+    assert result.text == "hi"
+
+
+def test_parse_claude_output_stream_json_without_a_result_line_has_no_answer() -> None:
+    stdout = "\n".join(
+        [
+            json.dumps({"type": "system", "subtype": "init", "session_id": "s1"}),
+            json.dumps(
+                {
+                    "type": "stream_event",
+                    "event": {
+                        "type": "content_block_delta",
+                        "delta": {"type": "text_delta", "text": "hi"},
+                    },
+                }
+            ),
+        ]
+    )
+    with pytest.raises(AgentCliError, match="without an answer"):
+        parse_claude_output(_completed(stdout))
+
+
+def test_parse_claude_output_stream_false_ignores_the_result_type_requirement() -> None:
+    # `stream=False`'s own single-object reply has no `"type"` key at all
+    # in some callers' fakes -- still readable.
+    result = parse_claude_output(_completed('{"result": "hi", "is_error": false}'), stream=False)
+    assert result.text == "hi"
+
+
+# ---------- pi_stream_delta / claude_stream_delta ----------
+
+
+def test_pi_stream_delta_reads_text_and_thinking_deltas() -> None:
+    assert pi_stream_delta(
+        json.dumps({"type": "message_update", "delta": {"type": "text_delta", "text": "hi"}})
+    ) == AgentCliDelta(kind="text", text="hi")
+    assert pi_stream_delta(
+        json.dumps(
+            {"type": "message_update", "delta": {"type": "thinking_delta", "thinking": "hmm"}}
+        )
+    ) == AgentCliDelta(kind="thinking", text="hmm")
+
+
+def test_pi_stream_delta_ignores_other_lines_and_delta_kinds() -> None:
+    assert pi_stream_delta(json.dumps({"type": "session", "id": "s1"})) is None
+    assert pi_stream_delta("not json at all") is None
+    assert (
+        pi_stream_delta(
+            json.dumps(
+                {"type": "message_update", "delta": {"type": "input_json_delta", "partial_json": "{"}}
+            )
+        )
+        is None
+    )
+
+
+def test_claude_stream_delta_reads_text_and_thinking_deltas() -> None:
+    text_line = json.dumps(
+        {
+            "type": "stream_event",
+            "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "hi"}},
+        }
+    )
+    thinking_line = json.dumps(
+        {
+            "type": "stream_event",
+            "event": {
+                "type": "content_block_delta",
+                "delta": {"type": "thinking_delta", "thinking": "hmm"},
+            },
+        }
+    )
+    assert claude_stream_delta(text_line) == AgentCliDelta(kind="text", text="hi")
+    assert claude_stream_delta(thinking_line) == AgentCliDelta(kind="thinking", text="hmm")
+
+
+def test_claude_stream_delta_ignores_non_delta_stream_events() -> None:
+    assert claude_stream_delta(json.dumps({"type": "system", "subtype": "init"})) is None
+    assert (
+        claude_stream_delta(
+            json.dumps({"type": "stream_event", "event": {"type": "message_start"}})
+        )
+        is None
+    )
+    assert claude_stream_delta("not json") is None

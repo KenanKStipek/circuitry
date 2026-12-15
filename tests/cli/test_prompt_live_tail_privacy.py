@@ -1,0 +1,152 @@
+"""A prompt effect's ``meta.live`` tails exist only while the attempt
+runs (#856): a marker that appeared in a thinking delta's ``text_tail``/
+``thinking_tail`` mid-stream -- and never in the model's own final
+answer -- must never reach ``--out``, ``--events``, ``--live-state`` or
+the run's own stdout/stderr once the run has finished.
+
+Both fakes here are replay scripts (``agent_cli_test_support``'s
+``REPLAY_BODY``) streaming a scrubbed, synthetic event stream built in
+this file. No test runs a real CLI or calls a real model.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+from agent_cli_test_support import REPLAY_BODY, write_fake_cli, write_replay_stream
+
+pytest.importorskip("typer")
+from typer.testing import CliRunner
+
+from circuitry.cli.app import app
+
+runner = CliRunner()
+
+MARKER_THINKING = "PROMPT-LIVE-MARKER-THINKING-7f3a"
+MARKER_REPLY = "PROMPT-LIVE-MARKER-REPLY-7f3a"
+
+DOCUMENT = """\
+effects:
+  - type: prompt
+    name: greeting
+    template: say hello
+"""
+
+
+def _write(path: Path, content: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content, encoding="utf-8")
+    return path
+
+
+def _invoke(tmp_path: Path, config: dict[str, Any], stream: Path) -> dict[str, Path]:
+    orch = _write(tmp_path / "doc.yml", DOCUMENT)
+    config_path = _write(tmp_path / "config.json", json.dumps(config))
+    paths = {
+        "out": tmp_path / "out.json",
+        "live": tmp_path / "live.json",
+        "events": tmp_path / "events.jsonl",
+    }
+    result = runner.invoke(
+        app,
+        [
+            "run",
+            str(orch),
+            "--config",
+            str(config_path),
+            "--out",
+            str(paths["out"]),
+            "--live-state",
+            str(paths["live"]),
+            "--events",
+            str(paths["events"]),
+        ],
+        env={"FAKE_STREAM": str(stream)},
+    )
+    assert result.exit_code == 0, result.stdout
+    for name, path in paths.items():
+        text = path.read_text(encoding="utf-8")
+        assert MARKER_THINKING not in text, f"{MARKER_THINKING} leaked into {name}"
+    assert MARKER_THINKING not in result.stdout, "leaked into stdout/stderr"
+    return paths
+
+
+def test_pi_thinking_marker_never_reaches_out_events_live_state_or_stdout(
+    tmp_path: Path,
+) -> None:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fake = write_fake_cli(bin_dir, "pi", body=REPLAY_BODY)
+    events: list[Any] = [
+        {"type": "session", "id": "fx-prompt-pi"},
+        {
+            "type": "message_update",
+            "delta": {"type": "thinking_delta", "thinking": MARKER_THINKING},
+        },
+        {"type": "message_update", "delta": {"type": "text_delta", "text": MARKER_REPLY}},
+        {
+            "type": "message_end",
+            "message": {
+                "role": "assistant",
+                "usage": {"input": 5, "output": 2, "cost": {"total": 0.001}},
+                "content": [{"type": "text", "text": MARKER_REPLY}],
+                "stopReason": "stop",
+            },
+        },
+    ]
+    stream = write_replay_stream(tmp_path / "pi-marker-stream.jsonl", events)
+    config = {"default_adapter": "pi", "runtime": {"adapters": {"pi": {"binary": str(fake)}}}}
+    paths = _invoke(tmp_path, config, stream)
+
+    out = json.loads(paths["out"].read_text(encoding="utf-8"))
+    # The reply text itself is the documented final value -- present as
+    # always; only the thinking marker is what this gate is about.
+    assert out["prime"]["greeting"]["value"] == MARKER_REPLY
+    assert "live" not in out["prime"]["greeting"]["meta"]
+
+
+def test_claude_code_thinking_marker_never_reaches_out_events_live_state_or_stdout(
+    tmp_path: Path,
+) -> None:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fake = write_fake_cli(bin_dir, "claude", body=REPLAY_BODY)
+    events: list[Any] = [
+        {"type": "system", "subtype": "init", "session_id": "fx-prompt-claude", "model": "m"},
+        {
+            "type": "stream_event",
+            "event": {
+                "type": "content_block_delta",
+                "delta": {"type": "thinking_delta", "thinking": MARKER_THINKING},
+            },
+        },
+        {
+            "type": "stream_event",
+            "event": {
+                "type": "content_block_delta",
+                "delta": {"type": "text_delta", "text": MARKER_REPLY},
+            },
+        },
+        {
+            "type": "result",
+            "subtype": "success",
+            "is_error": False,
+            "result": MARKER_REPLY,
+            "session_id": "fx-prompt-claude",
+            "total_cost_usd": 0.001,
+            "usage": {"input_tokens": 5, "output_tokens": 2},
+        },
+    ]
+    stream = write_replay_stream(tmp_path / "claude-marker-stream.jsonl", events)
+    config = {
+        "default_adapter": "claude_code",
+        "runtime": {"adapters": {"claude_code": {"binary": str(fake)}}},
+    }
+    paths = _invoke(tmp_path, config, stream)
+
+    out = json.loads(paths["out"].read_text(encoding="utf-8"))
+    assert out["prime"]["greeting"]["value"] == MARKER_REPLY
+    assert "live" not in out["prime"]["greeting"]["meta"]
