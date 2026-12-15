@@ -212,9 +212,17 @@ pub struct App {
     /// restores it. `tui::draw` is the only thing that turns a
     /// column into an actual time or screen position.
     pub signal_cursor_col: Option<usize>,
-    /// The Signal screen's own zoom (§3.5/§4: `+`/`-`, 50-1,000 ms
-    /// per column, 100 the frame's own default).
+    /// The Signal screen's own zoom (§3.5/§4: `+`/`-`, 50 ms to 1
+    /// min per column, 100 the frame's own default) -- the value
+    /// actually drawn while [`App::signal_fit_to_run`] is set is
+    /// computed fresh every draw from the run's own length, never
+    /// read back into this field.
     pub signal_column_ms: u64,
+    /// Issue #862's own coarsest zoom, one `-` past 1 min per
+    /// column: the whole run fits the detail's own width. `+` from
+    /// here returns to 1 min (`SIGNAL_ZOOM_LEVELS_MS`'s own last
+    /// entry), never finer.
+    pub signal_fit_to_run: bool,
     /// The latest redraw's own Now column, cached the same way
     /// `tree_viewport` is, so `signal_scrub`'s own clamp (never past
     /// Now) has something to read.
@@ -359,6 +367,7 @@ impl App {
             signal_drawn_col: None,
             signal_window_start: None,
             signal_column_ms: 100,
+            signal_fit_to_run: false,
             signal_now_col: None,
             signal_has_step: false,
             flow_has_selection: false,
@@ -398,12 +407,25 @@ impl App {
         }
     }
 
-    /// §3.5/§4's own zoom levels, 50 ms to 1 s per column -- `+`
+    /// §3.5/§4's own zoom levels, 50 ms to 1 min per column -- `+`
     /// steps toward the front (finer, more columns), `-` toward the
-    /// back.
-    const SIGNAL_ZOOM_LEVELS_MS: [u64; 5] = [50, 100, 200, 500, 1000];
+    /// back, and one more `-` past the last entry here sets
+    /// [`App::signal_fit_to_run`] instead of widening the array
+    /// further (issue #862).
+    const SIGNAL_ZOOM_LEVELS_MS: [u64; 10] = [
+        50, 100, 200, 500, 1_000, 2_000, 5_000, 10_000, 30_000, 60_000,
+    ];
 
     pub fn signal_zoom_in(&mut self) {
+        if self.signal_fit_to_run {
+            // One step finer than fit is 1 min per column, the
+            // array's own coarsest entry (issue #862: "`+` from
+            // there returns to 1 min").
+            self.signal_fit_to_run = false;
+            self.signal_column_ms = *Self::SIGNAL_ZOOM_LEVELS_MS.last().unwrap();
+            self.signal_cursor_col = None;
+            return;
+        }
         let idx = Self::SIGNAL_ZOOM_LEVELS_MS
             .iter()
             .position(|&v| v == self.signal_column_ms)
@@ -419,12 +441,21 @@ impl App {
     }
 
     pub fn signal_zoom_out(&mut self) {
+        if self.signal_fit_to_run {
+            // Already the coarsest zoom there is.
+            return;
+        }
         let idx = Self::SIGNAL_ZOOM_LEVELS_MS
             .iter()
             .position(|&v| v == self.signal_column_ms)
             .unwrap_or(1);
         if idx + 1 < Self::SIGNAL_ZOOM_LEVELS_MS.len() {
             self.signal_column_ms = Self::SIGNAL_ZOOM_LEVELS_MS[idx + 1];
+            self.signal_cursor_col = None;
+        } else {
+            // One more `-` at the coarsest step fits the whole run
+            // to the width (issue #862).
+            self.signal_fit_to_run = true;
             self.signal_cursor_col = None;
         }
     }
@@ -451,9 +482,14 @@ impl App {
         self.signal_cursor_col = Some(current.saturating_add(delta).clamp(0, now as i64) as usize);
     }
 
-    /// `n` (§4): the cursor returns to Now.
+    /// `n` (§4), and `End`: the cursor returns to Now.
     pub fn signal_now(&mut self) {
         self.signal_cursor_col = None;
+    }
+
+    /// `Home` (issue #862): the cursor moves to the run's own start.
+    pub fn signal_home(&mut self) {
+        self.signal_cursor_col = Some(0);
     }
 
     /// ←→'s own step on the Flow rail (issue #691): one station's
@@ -1032,6 +1068,12 @@ impl App {
                 let page = self.page_size() as i32;
                 self.move_or_scroll(rows, state_rows, page);
             }
+            // Issue #862: on the Signal screen, `Home` moves the
+            // scrub cursor to the run's own start and `End` returns
+            // it to Now, ahead of the Tape list's own `Home`/`End`
+            // (and `g`/`G`) below, which never apply there.
+            KeyCode::Home if self.screen == Screen::Signal => self.signal_home(),
+            KeyCode::End if self.screen == Screen::Signal => self.signal_now(),
             KeyCode::Home | KeyCode::Char('g') => self.jump(rows, state_rows, true),
             KeyCode::End | KeyCode::Char('G') => self.jump(rows, state_rows, false),
             // Issue #688 (design v1 part 2, §4): ←→ scrub the Signal's
@@ -3444,7 +3486,7 @@ mod tests {
     // -------------------------------------------------------------
 
     #[test]
-    fn signal_zoom_in_and_out_step_through_the_five_levels_and_clamp_at_the_ends() {
+    fn signal_zoom_in_and_out_step_through_the_ten_levels_and_clamp_at_the_fine_end() {
         let mut app = App::new(false);
         app.screen = Screen::Signal;
         assert_eq!(app.signal_column_ms, 100);
@@ -3456,9 +3498,47 @@ mod tests {
         app.signal_zoom_out();
         app.signal_zoom_out();
         app.signal_zoom_out();
-        assert_eq!(app.signal_column_ms, 1000);
         app.signal_zoom_out();
-        assert_eq!(app.signal_column_ms, 1000, "already the coarsest level");
+        app.signal_zoom_out();
+        app.signal_zoom_out();
+        app.signal_zoom_out();
+        app.signal_zoom_out();
+        assert_eq!(app.signal_column_ms, 60_000);
+        assert!(!app.signal_fit_to_run);
+    }
+
+    #[test]
+    fn signal_zoom_out_past_1_minute_fits_the_whole_run_then_zoom_in_returns_to_1_minute() {
+        let mut app = App::new(false);
+        app.screen = Screen::Signal;
+        for _ in 0..9 {
+            app.signal_zoom_out();
+        }
+        assert_eq!(
+            app.signal_column_ms, 60_000,
+            "the array's own coarsest entry"
+        );
+        app.signal_zoom_out();
+        assert!(app.signal_fit_to_run, "one more '-' fits the whole run");
+        app.signal_zoom_out();
+        assert!(app.signal_fit_to_run, "already the coarsest zoom there is");
+        app.signal_zoom_in();
+        assert!(!app.signal_fit_to_run);
+        assert_eq!(
+            app.signal_column_ms, 60_000,
+            "'+' from fit returns to 1 min"
+        );
+    }
+
+    #[test]
+    fn signal_home_and_end_move_the_cursor_to_the_runs_start_and_back_to_now() {
+        let mut app = App::new(false);
+        app.screen = Screen::Signal;
+        app.signal_now_col = Some(100);
+        app.handle_key(key(KeyCode::Home), &[], &[], true, false, &[]);
+        assert_eq!(app.signal_cursor_col, Some(0));
+        app.handle_key(key(KeyCode::End), &[], &[], true, false, &[]);
+        assert_eq!(app.signal_cursor_col, None, "End returns to Now, same as n");
     }
 
     #[test]

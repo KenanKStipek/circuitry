@@ -8718,7 +8718,12 @@ fn draw_signal(
     // drop Readings the same way columns 80-119 do, even at full
     // width.
     let wide = full_area.width >= 120 && full_area.height >= 30;
-    let chart_min_rows = (SIGNAL_SENT_ROWS + 1 + SIGNAL_RECEIVED_ROWS) as u16 + 4;
+    // Issue #862: the run strip (its own band plus its own axis row)
+    // sits above the chart's own trace now, so the minimum the chart
+    // ever needs grows by its height too -- the Now pane still never
+    // takes room the chart needs at its own smallest.
+    let chart_min_rows =
+        (SIGNAL_SENT_ROWS + 1 + SIGNAL_RECEIVED_ROWS) as u16 + 4 + SIGNAL_STRIP_ROWS;
     let now_pane_max = body.height.saturating_sub(chart_min_rows).max(3);
     let now_pane_rows = signal_now_pane_rows(screen, wide).min(now_pane_max);
     let rows_split = Layout::default()
@@ -8860,16 +8865,18 @@ fn signal_title(screen: &oscilloscope_core::screens::SignalScreen, wide: bool) -
     } else {
         format!("{} ms", screen.column_ms)
     };
+    // Issue #862: the single-run Signal's own axis is logarithmic
+    // now, never the old fixed-scale rule -- a tile and the
+    // Combined Signal keep "Fixed Scale" (and "Shared Scale"), their
+    // own title never built by this function.
     match (&screen.model_label, wide) {
         (Some(model), true) => format!(
-            "Signal \u{b7} Tokens to {model} \u{b7} Sent Above \u{b7} Received Below \u{b7} {column_text} per Column \u{b7} Fixed Scale"
+            "Signal \u{b7} Tokens to {model} \u{b7} Sent Above \u{b7} Received Below \u{b7} {column_text} per Column \u{b7} Log Scale"
         ),
         (None, true) => format!(
-            "Signal \u{b7} Sent Above \u{b7} Received Below \u{b7} {column_text} per Column \u{b7} Fixed Scale"
+            "Signal \u{b7} Sent Above \u{b7} Received Below \u{b7} {column_text} per Column \u{b7} Log Scale"
         ),
-        (_, false) => {
-            "Signal \u{b7} Sent Above \u{b7} Received Below \u{b7} Fixed Scale".to_string()
-        }
+        (_, false) => "Signal \u{b7} Sent Above \u{b7} Received Below \u{b7} Log Scale".to_string(),
     }
 }
 
@@ -8945,6 +8952,388 @@ fn signal_received_column(value: u64, axis_top: u64, rows: usize) -> Vec<Option<
 const SIGNAL_SENT_ROWS: usize = 5;
 const SIGNAL_RECEIVED_ROWS: usize = 2;
 
+/// Issue #862: a tile and the Combined Signal keep the fixed
+/// `SIGNAL_SENT_ROWS`/`SIGNAL_RECEIVED_ROWS` above unconditionally;
+/// only the single-run chart ever grows past them, never below.
+const SIGNAL_SENT_ROWS_MIN: usize = SIGNAL_SENT_ROWS;
+const SIGNAL_RECEIVED_ROWS_MIN: usize = SIGNAL_RECEIVED_ROWS;
+
+/// The run strip's own height (issue #862 §2.2/§5): one row of block
+/// glyphs plus its own axis/tick row, above the detail -- present
+/// down to 80x24, never on a tile or the Combined Signal.
+const SIGNAL_STRIP_ROWS: u16 = 2;
+
+/// §3.5's own fixed baseline for the logarithmic axis: the bottom
+/// of the log scale a column's own height is measured from, for
+/// both sent and received, at every size -- never the decade
+/// series' own floor (`SIGNAL_LOG_AXIS_FLOOR`, 20), which only ever
+/// bounds the *top*.
+const SIGNAL_LOG_BASELINE: f64 = 2.0;
+
+/// §3.5's logarithmic row fraction (replacing the old linear share
+/// of `axis_top` for the single-run Signal, which keeps the old
+/// linear `signal_sent_column`/`signal_received_column` for its
+/// tiles and the Combined Signal): rows are equal steps of the
+/// logarithm from [`SIGNAL_LOG_BASELINE`] up to `axis_top`. `value
+/// == 0` draws nothing; any other value draws at least the lowest
+/// block however far under the baseline it is (§3.5: "a column
+/// with any tokens always draws at least the lowest block").
+fn signal_log_fraction(value: u64, axis_top: u64) -> Option<f64> {
+    if value == 0 {
+        return None;
+    }
+    let log_base = SIGNAL_LOG_BASELINE.log10();
+    let log_top = (axis_top.max(1) as f64).log10();
+    if log_top <= log_base {
+        return Some(1.0);
+    }
+    let log_value = (value as f64).log10();
+    let frac = (log_value - log_base) / (log_top - log_base);
+    Some(frac.clamp(0.001, 1.0))
+}
+
+/// The logarithmic sibling of `signal_sent_column`: the same shape
+/// (`rows` cells, index 0 the topmost, farthest from the axis), its
+/// own fill driven by [`signal_log_fraction`] instead of a linear
+/// share of `axis_top`.
+fn signal_log_sent_column(value: u64, axis_top: u64, rows: usize) -> Vec<Option<char>> {
+    let mut out = vec![None; rows];
+    if rows == 0 {
+        return out;
+    }
+    let Some(frac) = signal_log_fraction(value, axis_top) else {
+        return out;
+    };
+    let position = frac * rows as f64;
+    let full = (position.floor() as usize).min(rows);
+    for i in 0..full {
+        out[rows - 1 - i] = Some('\u{2588}');
+    }
+    let remainder = position - full as f64;
+    if full < rows && remainder > 0.0 {
+        out[rows - 1 - full] = Some(signal_sent_partial_glyph(remainder));
+    }
+    out
+}
+
+/// The logarithmic sibling of `signal_received_column`.
+fn signal_log_received_column(value: u64, axis_top: u64, rows: usize) -> Vec<Option<char>> {
+    let mut out = vec![None; rows];
+    if rows == 0 {
+        return out;
+    }
+    let Some(frac) = signal_log_fraction(value, axis_top) else {
+        return out;
+    };
+    let position = frac * rows as f64;
+    let full = (position.floor() as usize).min(rows);
+    for cell in out.iter_mut().take(full) {
+        *cell = Some('\u{2588}');
+    }
+    let remainder = position - full as f64;
+    if full < rows && remainder > 0.0 {
+        out[full] = signal_received_partial_glyph(remainder);
+    }
+    out
+}
+
+/// §3.5's exact decades (`20, 200, 2k, 20k, ...`) up to and
+/// including `top` -- the series [`oscilloscope_core::screens::
+/// signal_axis_top`] (via its own internal, unexported helper)
+/// already grows `top` along.
+fn signal_log_decades_up_to(top: u64) -> Vec<u64> {
+    let mut decades = Vec::new();
+    let mut d = oscilloscope_core::screens::SIGNAL_LOG_AXIS_FLOOR;
+    while d <= top {
+        decades.push(d);
+        d = d.saturating_mul(10);
+    }
+    decades
+}
+
+/// Which decade (if any) labels each of `rows` rows, bottom to top
+/// (index 0 the row adjacent to the axis): the row whose own span
+/// contains the decade, upper edge inclusive, wins it -- the higher
+/// decade wins when more than one would otherwise land on the same
+/// row (§3.5).
+fn signal_log_row_labels(top: u64, rows: usize) -> Vec<Option<u64>> {
+    let mut labels = vec![None; rows];
+    if rows == 0 {
+        return labels;
+    }
+    let log_base = SIGNAL_LOG_BASELINE.log10();
+    let log_top = (top.max(1) as f64).log10();
+    if log_top <= log_base {
+        return labels;
+    }
+    for d in signal_log_decades_up_to(top) {
+        let position = rows as f64 * ((d as f64).log10() - log_base) / (log_top - log_base);
+        let row_from_bottom = position.ceil().max(1.0) as usize;
+        if row_from_bottom >= 1 && row_from_bottom <= rows {
+            labels[row_from_bottom - 1] = Some(d);
+        }
+    }
+    labels
+}
+
+/// A decade's own label text (§3.5): exact, no unit and no decimal
+/// -- `20`, `200`, `2k`, `20k`, `200k`, `2M`.
+fn signal_decade_label_text(v: u64) -> String {
+    if v >= 1_000_000 {
+        format!("{}M", v / 1_000_000)
+    } else if v >= 1_000 {
+        format!("{}k", v / 1_000)
+    } else {
+        format!("{v}")
+    }
+}
+
+/// §4's Height rule: the single-run trace takes the rows its own
+/// pane has, split between sent and received in today's proportion
+/// (5:2) once there is more than the minimum to give -- `available`
+/// is the rows for sent, the axis and received together (never the
+/// strip, the seconds row, the step rows or the Totals row below,
+/// each accounted for separately by the caller).
+fn signal_trace_rows(available: usize) -> (usize, usize) {
+    let min_total = SIGNAL_SENT_ROWS_MIN + 1 + SIGNAL_RECEIVED_ROWS_MIN;
+    if available <= min_total {
+        return (SIGNAL_SENT_ROWS_MIN, SIGNAL_RECEIVED_ROWS_MIN);
+    }
+    let bar_rows = available - 1;
+    let share =
+        SIGNAL_SENT_ROWS_MIN as f64 / (SIGNAL_SENT_ROWS_MIN + SIGNAL_RECEIVED_ROWS_MIN) as f64;
+    let sent = ((bar_rows as f64) * share).round() as usize;
+    let sent = sent.max(SIGNAL_SENT_ROWS_MIN);
+    let received = bar_rows.saturating_sub(sent).max(SIGNAL_RECEIVED_ROWS_MIN);
+    (sent, received)
+}
+
+/// §2.2's run strip: how many detail buckets (each `column_s`
+/// seconds wide) make up one strip column -- "never less than the
+/// detail's own column", so this is always at least 1 (a run still
+/// shorter than `strip_width` detail columns keeps a 1:1 mapping,
+/// the strip reading exactly like the detail until there is more
+/// run than the strip's own width can hold at that resolution).
+fn signal_strip_group_size(run_elapsed_s: f64, strip_width: usize, column_s: f64) -> usize {
+    if strip_width == 0 || column_s <= 0.0 {
+        return 1;
+    }
+    let strip_col_span_s = (run_elapsed_s / strip_width as f64).max(column_s);
+    (strip_col_span_s / column_s).ceil().max(1.0) as usize
+}
+
+/// The strip column a detail bucket falls into, `group_size` detail
+/// buckets per strip column.
+fn signal_strip_col_of(detail_col: usize, group_size: usize) -> usize {
+    detail_col / group_size.max(1)
+}
+
+/// §2.2's bracket: the strip columns the detail's own visible
+/// window `[start_col, start_col + data_width)` spans, moving with
+/// zoom and scrub exactly as the window itself does.
+fn signal_strip_bracket(start_col: usize, data_width: usize, group_size: usize) -> (usize, usize) {
+    let left = signal_strip_col_of(start_col, group_size);
+    let right_bucket = start_col + data_width.max(1) - 1;
+    let right = signal_strip_col_of(right_bucket, group_size);
+    (left, right)
+}
+
+#[cfg(test)]
+mod signal_log_and_strip_tests {
+    use super::*;
+
+    #[test]
+    fn signal_log_fraction_is_none_only_for_zero() {
+        assert_eq!(signal_log_fraction(0, 20_000), None);
+        assert!(signal_log_fraction(1, 20_000).unwrap() > 0.0);
+    }
+
+    #[test]
+    fn signal_log_fraction_reaches_1_at_the_top_and_stays_in_range() {
+        assert_eq!(signal_log_fraction(20_000, 20_000), Some(1.0));
+        let mid = signal_log_fraction(200, 20_000).unwrap();
+        assert!((0.0..1.0).contains(&mid), "{mid}");
+        // 200 is exactly two of the four decades from the baseline
+        // (2) to the top (20,000): log10(20_000/2) = 4.
+        assert!((mid - 2.0 / 4.0).abs() < 1e-9, "{mid}");
+    }
+
+    #[test]
+    fn signal_log_fraction_never_zero_under_the_baseline() {
+        // 1 token, baseline 2: below it entirely, but still nonzero
+        // -- "a column with any tokens always draws at least the
+        // lowest block".
+        let frac = signal_log_fraction(1, 20_000).unwrap();
+        assert!(frac > 0.0, "{frac}");
+    }
+
+    #[test]
+    fn signal_log_fraction_is_whole_when_the_axis_has_no_range() {
+        assert_eq!(signal_log_fraction(5, 1), Some(1.0));
+    }
+
+    /// The ruling's own worked example: a largest sent column of
+    /// 584 t holds a top of 2,000 (2k); over 5 rows, 215 t and 584 t
+    /// reach about 3.4 and 4.1 rows respectively.
+    #[test]
+    fn signal_log_fraction_matches_the_demo_frames_own_worked_example() {
+        let top = 2_000;
+        let rows = 5.0;
+        let height_215 = signal_log_fraction(215, top).unwrap() * rows;
+        let height_584 = signal_log_fraction(584, top).unwrap() * rows;
+        assert!((height_215 - 3.4).abs() < 0.05, "{height_215}");
+        assert!((height_584 - 4.1).abs() < 0.05, "{height_584}");
+    }
+
+    #[test]
+    fn signal_log_sent_column_fills_from_the_bottom_up() {
+        let col = signal_log_sent_column(20_000, 20_000, 4);
+        assert_eq!(col, vec![Some('\u{2588}'); 4]);
+        let empty = signal_log_sent_column(0, 20_000, 4);
+        assert_eq!(empty, vec![None; 4]);
+    }
+
+    #[test]
+    fn signal_log_received_column_fills_from_the_axis_outward() {
+        let col = signal_log_received_column(20_000, 20_000, 4);
+        assert_eq!(col, vec![Some('\u{2588}'); 4]);
+        let small = signal_log_received_column(1, 20_000, 4);
+        assert!(small[0].is_some(), "{small:?}");
+        assert!(small[1..].iter().all(Option::is_none), "{small:?}");
+    }
+
+    /// The ruling's own worked example, sent side: 5 rows, top
+    /// 2,000 -- from the top the labels are 2k, 200, blank, 20,
+    /// blank.
+    #[test]
+    fn signal_log_row_labels_matches_the_demo_frames_own_worked_example() {
+        let labels = signal_log_row_labels(2_000, 5);
+        let from_top: Vec<Option<u64>> = labels.iter().rev().copied().collect();
+        assert_eq!(from_top, vec![Some(2_000), Some(200), None, Some(20), None]);
+    }
+
+    /// The ruling's own worked example, received side: 2 rows, top
+    /// 200 -- 20 on the first row below the axis, 200 on the
+    /// second.
+    #[test]
+    fn signal_log_row_labels_matches_the_received_sides_worked_example() {
+        assert_eq!(signal_log_row_labels(200, 2), vec![Some(20), Some(200)]);
+    }
+
+    /// The picture design v1 chose this from: a top of 20,000 over
+    /// exactly 4 rows gives one decade per row.
+    #[test]
+    fn signal_log_row_labels_gives_one_decade_per_row_at_4_rows_and_20k() {
+        let labels = signal_log_row_labels(20_000, 4);
+        let from_top: Vec<Option<u64>> = labels.iter().rev().copied().collect();
+        assert_eq!(
+            from_top,
+            vec![Some(20_000), Some(2_000), Some(200), Some(20)]
+        );
+    }
+
+    #[test]
+    fn signal_decade_label_text_has_no_unit_and_no_decimal() {
+        assert_eq!(signal_decade_label_text(20), "20");
+        assert_eq!(signal_decade_label_text(200), "200");
+        assert_eq!(signal_decade_label_text(2_000), "2k");
+        assert_eq!(signal_decade_label_text(20_000), "20k");
+        assert_eq!(signal_decade_label_text(200_000), "200k");
+        assert_eq!(signal_decade_label_text(2_000_000), "2M");
+    }
+
+    #[test]
+    fn signal_trace_rows_stays_at_the_minimum_until_theres_more_to_give() {
+        assert_eq!(signal_trace_rows(0), (5, 2));
+        assert_eq!(signal_trace_rows(8), (5, 2), "exactly the minimum");
+    }
+
+    #[test]
+    fn signal_trace_rows_splits_the_extra_5_to_2() {
+        // 21 rows total (1 axis + 20 bar rows): the extra 12 bar
+        // rows over the minimum 7 split roughly 5:2, keeping the
+        // axis row out of the proportion.
+        let (sent, received) = signal_trace_rows(21);
+        assert_eq!(sent + received, 20);
+        assert!(sent > 5 && received > 2, "{sent} {received}");
+        let ratio = sent as f64 / received as f64;
+        assert!((ratio - 2.5).abs() < 0.5, "{sent}:{received}");
+    }
+
+    #[test]
+    fn signal_trace_rows_never_drops_below_its_own_minimum() {
+        for available in 0..40 {
+            let (sent, received) = signal_trace_rows(available);
+            assert!(
+                sent >= 5 && received >= 2,
+                "{available} -> {sent} {received}"
+            );
+        }
+    }
+
+    #[test]
+    fn signal_strip_group_size_is_1_for_a_run_shorter_than_the_width() {
+        // 3s run, 100ms detail columns, a 187-wide strip: the run
+        // hasn't even reached 1 detail column per strip column yet.
+        assert_eq!(signal_strip_group_size(3.0, 187, 0.1), 1);
+    }
+
+    #[test]
+    fn signal_strip_group_size_grows_for_a_run_of_hours() {
+        // 3 hours at 100ms detail columns, 187-wide strip: the
+        // strip's own column span is 3*3600/187 ≈ 57.75s, which at
+        // 0.1s per detail column is 578 detail columns per strip
+        // column.
+        let group = signal_strip_group_size(3.0 * 3600.0, 187, 0.1);
+        assert_eq!(group, 578);
+    }
+
+    #[test]
+    fn signal_strip_group_size_is_never_less_than_the_detail_column() {
+        // However coarse the detail's own zoom (here 60s/column),
+        // the strip's own column is never narrower than it.
+        for run_elapsed_s in [1.0, 60.0, 3_600.0, 36_000.0] {
+            let group = signal_strip_group_size(run_elapsed_s, 50, 60.0);
+            assert!(group >= 1, "{run_elapsed_s} -> {group}");
+        }
+    }
+
+    #[test]
+    fn signal_strip_bracket_sits_at_the_left_edge_at_the_runs_start() {
+        // A narrow detail window (5 of the run's 50 strip columns)
+        // right at the run's own start: the bracket's own left edge
+        // is strip column 0, never anything past it.
+        let group = signal_strip_group_size(600.0, 50, 0.1);
+        let (left, _right) = signal_strip_bracket(0, 20, group);
+        assert_eq!(left, 0);
+    }
+
+    #[test]
+    fn signal_strip_bracket_reaches_the_right_edge_once_the_window_covers_the_whole_run() {
+        // A 300-detail-column run (30s at 100ms/column), the whole
+        // run inside a 300-wide window: the bracket spans every
+        // strip column there is.
+        let group = signal_strip_group_size(30.0, 50, 0.1);
+        let (left, right) = signal_strip_bracket(0, 300, group);
+        assert_eq!(left, 0);
+        assert_eq!(
+            right, 49,
+            "the bracket must reach the strip's own last column"
+        );
+    }
+
+    #[test]
+    fn signal_strip_bracket_moves_with_the_window_on_a_resize() {
+        let group = signal_strip_group_size(600.0, 50, 0.1);
+        let narrow = signal_strip_bracket(1_000, 80, group);
+        let wide = signal_strip_bracket(1_000, 160, group);
+        assert!(
+            wide.1 - wide.0 >= narrow.1 - narrow.0,
+            "a wider detail window must never narrow the bracket: {narrow:?} vs {wide:?}"
+        );
+    }
+}
+
 /// The visible window's own leftmost column (issue #734: shared by
 /// the single-run Signal, its tiles and the Combined Signal, rather
 /// than each copying its own version): `focus_col` (the scrub
@@ -8995,35 +9384,86 @@ fn draw_signal_chart(
     }
     fill_border_rows(frame, inner, border_color);
 
-    let chart_rows = SIGNAL_SENT_ROWS + 1 + SIGNAL_RECEIVED_ROWS;
-    if inner.height < chart_rows as u16 + 2 {
+    // Issue #862: a tile and the Combined Signal keep the fixed 5:2
+    // rows unconditionally (identified the same way every other
+    // tile-only detail here already is, by `title_override`); only
+    // the single-run chart's own rows grow with the pane, and only
+    // it ever draws the run strip above them.
+    let is_tile = title_override.is_some();
+    let strip_rows: u16 = if is_tile { 0 } else { SIGNAL_STRIP_ROWS };
+    let (sent_rows, received_rows): (usize, usize) = if is_tile {
+        (SIGNAL_SENT_ROWS, SIGNAL_RECEIVED_ROWS)
+    } else {
+        // The step rows get exactly the height their own content
+        // needs, never more (the fixed 8-row chart used to leave
+        // the rest blank at a tall terminal); the trace gets
+        // everything else, down to its own minimum.
+        // No separator row reserved here (it is never drawn for a
+        // single run at all, freeing a row for the strip before
+        // any step row has to give way -- see the `is_tile` guard
+        // around the separator's own draw call, below).
+        let fixed_overhead = strip_rows as usize + 1 /* seconds row */ + 1 /* totals */;
+        let min_trace_total = SIGNAL_SENT_ROWS_MIN + 1 + SIGNAL_RECEIVED_ROWS_MIN;
+        let remaining = (inner.height as usize).saturating_sub(fixed_overhead);
+        let step_rows_height = remaining
+            .saturating_sub(min_trace_total)
+            .min(screen.step_rows.len());
+        let trace_total = remaining
+            .saturating_sub(step_rows_height)
+            .max(min_trace_total);
+        signal_trace_rows(trace_total)
+    };
+    let chart_rows = sent_rows + 1 + received_rows;
+    // A tile keeps its own long-standing, looser minimum (its chart
+    // rows plus 2); a single run's own true minimum also reserves
+    // the strip, the seconds row and the separator/Totals rows, so
+    // the layout below is never asked to lay out a trace taller
+    // than what's actually left once those are accounted for.
+    let min_inner_height = if is_tile {
+        chart_rows as u16 + 2
+    } else {
+        strip_rows + (SIGNAL_SENT_ROWS_MIN + 1 + SIGNAL_RECEIVED_ROWS_MIN) as u16 + 1 + 1
+    };
+    if inner.height < min_inner_height {
         return 0;
     }
-    let axis_row_y = inner.y + SIGNAL_SENT_ROWS as u16;
+    let axis_row_y = inner.y + strip_rows + sent_rows as u16;
 
-    // The label field's own width: wide enough for the widest of the
-    // four axis labels (`1.2k`, past three digits on a long or
-    // history-heavy run, not just `600 t`), plus the one blank
-    // gutter column before the trace itself starts.
+    // Issue #862: a single run labels every row whose own span
+    // contains an exact decade (§3.5), never just the top and a
+    // linear half -- a tile and the Combined Signal keep their own
+    // linear top/half labelling (`axis_label_format`, the shared-
+    // scale formatter) unchanged.
+    let sent_decade_labels =
+        (!is_tile).then(|| signal_log_row_labels(screen.sent_axis_top, sent_rows));
+    let received_decade_labels =
+        (!is_tile).then(|| signal_log_row_labels(screen.received_axis_top, received_rows));
     let sent_top_label = axis_label_format(screen.sent_axis_top);
     let sent_half_label = axis_label_format(screen.sent_axis_top / 2);
     let received_top_label = axis_label_format(screen.received_axis_top);
+    // The label field's own width: wide enough for the widest of
+    // the four `axis_label_format` labels, exactly as a tile already
+    // sizes it -- a single run reads its own narrower, exact decade
+    // text right-aligned in this same field (never the other way:
+    // this keeps the gutter, and so every data-aligned row after it
+    // (the strip, the seconds row, every step row), at the same
+    // column a run's own history already pinned it to, `axis_label_
+    // format`'s own `k`-scale text always at least as wide as the
+    // decade series' own for the same top).
     // The sent side's own labels set the field's width (`0`, the
-    // top and its own half) for a tile (`title_override.is_some()`):
-    // the shared `k`-scale's own received label is never wider
-    // there than the sent ones, including `400 t` against `5.0k`'s
-    // four cells, so it overflows its own gutter rather than
-    // widening it, same as `saturating_sub` already lets it. A
-    // single-run Signal's own received label, with history, can
-    // still be wider than its sent ones (`5.1k` against `300 t`),
-    // so it stays in this computation there.
+    // top and its own half) for a tile: the shared `k`-scale's own
+    // received label is never wider there than the sent ones, so it
+    // overflows its own gutter rather than widening it, same as
+    // `saturating_sub` already lets it. A single run's own received
+    // label can still be wider than its sent ones, so it stays in
+    // this computation there -- the width is always read from
+    // `axis_label_format`'s own text, never the shorter exact-decade
+    // text a single run actually draws, so the gutter (and so the
+    // strip, the seconds row and every step row after it) never
+    // moves just because the decade labels happen to be shorter.
     let label_width = ["0", sent_top_label.as_str(), sent_half_label.as_str()]
         .iter()
-        .chain(
-            title_override
-                .is_none()
-                .then_some(&received_top_label.as_str()),
-        )
+        .chain((!is_tile).then_some(&received_top_label.as_str()))
         .map(|s| s.chars().count())
         .max()
         .unwrap_or(1) as u16;
@@ -9049,11 +9489,42 @@ fn draw_signal_chart(
         buf.set_string(inner.x, y, " ".repeat(pad), border_style);
         buf.set_string(inner.x + pad as u16, y, text, dim);
     };
-    axis_label(buf, inner.y, &sent_top_label);
-    axis_label(buf, inner.y + SIGNAL_SENT_ROWS as u16 / 2, &sent_half_label);
-    axis_label(buf, axis_row_y, "0");
-    buf.set_string(data_x - 1, axis_row_y, " ", dim);
-    axis_label(buf, inner.y + chart_rows as u16 - 1, &received_top_label);
+    if is_tile {
+        axis_label(buf, inner.y + strip_rows, &sent_top_label);
+        axis_label(
+            buf,
+            inner.y + strip_rows + sent_rows as u16 / 2,
+            &sent_half_label,
+        );
+        axis_label(buf, axis_row_y, "0");
+        buf.set_string(data_x - 1, axis_row_y, " ", dim);
+        axis_label(
+            buf,
+            inner.y + strip_rows + chart_rows as u16 - 1,
+            &received_top_label,
+        );
+    } else {
+        // Sent rows read top to bottom on screen, bottom to top in
+        // [`signal_log_row_labels`]' own `rows[0]` = the axis-
+        // adjacent row -- reversed here to walk the screen rows in
+        // their own drawing order.
+        if let Some(labels) = &sent_decade_labels {
+            for (i, label) in labels.iter().rev().enumerate() {
+                let y = inner.y + strip_rows + i as u16;
+                let text = label.map(signal_decade_label_text).unwrap_or_default();
+                axis_label(buf, y, &text);
+            }
+        }
+        axis_label(buf, axis_row_y, "0");
+        buf.set_string(data_x - 1, axis_row_y, " ", dim);
+        if let Some(labels) = &received_decade_labels {
+            for (i, label) in labels.iter().enumerate() {
+                let y = axis_row_y + 1 + i as u16;
+                let text = label.map(signal_decade_label_text).unwrap_or_default();
+                axis_label(buf, y, &text);
+            }
+        }
+    }
 
     let sent_style = Style::default().fg(sent_color);
     let received_style = Style::default().fg(ctx.theme.status_done);
@@ -9104,8 +9575,8 @@ fn draw_signal_chart(
     // first real glyph (from the frames: a row with two separate
     // bars stays accent/received-tinted across the gap between
     // them, not just at the bars themselves).
-    let mut sent_glyphs = vec![vec![None; data_width]; SIGNAL_SENT_ROWS];
-    let mut received_glyphs = vec![vec![None; data_width]; SIGNAL_RECEIVED_ROWS];
+    let mut sent_glyphs = vec![vec![None; data_width]; sent_rows];
+    let mut received_glyphs = vec![vec![None; data_width]; received_rows];
     let mut sent_live_cols = vec![false; data_width];
     let mut received_live_cols = vec![false; data_width];
     for col in 0..data_width {
@@ -9116,24 +9587,34 @@ fn draw_signal_chart(
             .unwrap_or((0, false));
         sent_live_cols[col] = sent_live;
         received_live_cols[col] = received_live;
-        for (i, cell) in signal_sent_column(sent, screen.sent_axis_top, SIGNAL_SENT_ROWS)
-            .into_iter()
-            .enumerate()
-        {
+        let sent_col = if is_tile {
+            signal_sent_column(sent, screen.sent_axis_top, sent_rows)
+        } else {
+            signal_log_sent_column(sent, screen.sent_axis_top, sent_rows)
+        };
+        for (i, cell) in sent_col.into_iter().enumerate() {
             sent_glyphs[i][col] = cell;
         }
-        for (i, cell) in
-            signal_received_column(received, screen.received_axis_top, SIGNAL_RECEIVED_ROWS)
-                .into_iter()
-                .enumerate()
-        {
+        let received_col = if is_tile {
+            signal_received_column(received, screen.received_axis_top, received_rows)
+        } else {
+            signal_log_received_column(received, screen.received_axis_top, received_rows)
+        };
+        for (i, cell) in received_col.into_iter().enumerate() {
             received_glyphs[i][col] = cell;
         }
     }
     for (i, row) in sent_glyphs.iter().enumerate() {
-        let labeled = i == 0 || i == SIGNAL_SENT_ROWS / 2;
+        // `sent_glyphs`' own index is top-down; a single run's own
+        // decade labels are bottom-up (axis-adjacent first) -- a
+        // tile keeps the old top/half rule, which this still reads
+        // correctly since `sent_decade_labels` is `None` there.
+        let labeled = match &sent_decade_labels {
+            Some(labels) => labels[sent_rows - 1 - i].is_some(),
+            None => i == 0 || i == sent_rows / 2,
+        };
         let first_filled = row.iter().position(Option::is_some).unwrap_or(usize::MAX);
-        let y = inner.y + i as u16;
+        let y = inner.y + strip_rows + i as u16;
         let gutter_style = if labeled {
             dim
         } else {
@@ -9171,7 +9652,10 @@ fn draw_signal_chart(
         }
     }
     for (i, row) in received_glyphs.iter().enumerate() {
-        let labeled = i == SIGNAL_RECEIVED_ROWS - 1;
+        let labeled = match &received_decade_labels {
+            Some(labels) => labels[i].is_some(),
+            None => i == received_rows - 1,
+        };
         let first_filled = row.iter().position(Option::is_some).unwrap_or(usize::MAX);
         let y = axis_row_y + 1 + i as u16;
         let gutter_style = if labeled {
@@ -9241,7 +9725,7 @@ fn draw_signal_chart(
         if c != sweep_col {
             let cursor_rect = Rect {
                 x: data_x + c as u16,
-                y: inner.y,
+                y: inner.y + strip_rows,
                 width: 1,
                 height: chart_rows as u16,
             };
@@ -9249,9 +9733,29 @@ fn draw_signal_chart(
         }
     }
 
+    // Issue #862: the run strip sits above the sent rows, on the
+    // same scale as the detail (its own ceiling the two axes'
+    // combined, since each strip column holds sent and received
+    // together) -- never drawn for a tile or the Combined Signal.
+    if !is_tile {
+        draw_signal_strip(
+            frame.buffer_mut(),
+            inner.y,
+            data_x,
+            label_width,
+            inner.x,
+            data_width,
+            start_col,
+            data_width,
+            screen,
+            border_color,
+            ctx,
+        );
+    }
+    let seconds_row_y = axis_row_y + 1 + received_rows as u16;
     draw_signal_seconds_row(
         frame,
-        inner,
+        seconds_row_y,
         data_x,
         data_width,
         start_col,
@@ -9260,10 +9764,12 @@ fn draw_signal_chart(
         title_override.is_none(),
         ctx,
     );
-    let step_rows_y = axis_row_y + 1 + SIGNAL_RECEIVED_ROWS as u16 + 1;
+    let step_rows_y = seconds_row_y + 1;
+    // A tile reserves the separator and Totals rows; a single run
+    // never draws the separator at all, reserving only Totals.
     let step_rows_available = (inner.y + inner.height)
         .saturating_sub(step_rows_y)
-        .saturating_sub(2); // the separator and Totals rows
+        .saturating_sub(if is_tile { 2 } else { 1 });
     if title_override.is_some() {
         draw_signal_tile_finished_labels(
             frame,
@@ -9294,13 +9800,19 @@ fn draw_signal_chart(
         );
     }
     let totals_y = inner.y + inner.height - 1;
-    let sep_y = totals_y - 1;
-    frame.buffer_mut().set_string(
-        inner.x,
-        sep_y,
-        "\u{2500}".repeat(inner.width as usize),
-        Style::default().fg(ctx.theme.border),
-    );
+    // Issue #862: the single-run chart no longer reserves a row for
+    // the separator rule above Totals -- its own row (one of the
+    // strip's own two) comes from there first, before any step row
+    // ever gives way. A tile keeps its own separator unchanged.
+    if is_tile {
+        let sep_y = totals_y - 1;
+        frame.buffer_mut().set_string(
+            inner.x,
+            sep_y,
+            "\u{2500}".repeat(inner.width as usize),
+            Style::default().fg(ctx.theme.border),
+        );
+    }
     draw_totals_row(
         frame,
         Rect {
@@ -9320,6 +9832,163 @@ fn draw_signal_chart(
     start_col
 }
 
+/// Issue #862's own round-tick steps for the run strip's own axis
+/// row (§2.2): nice multiples of a second, widening as the run
+/// grows, never the detail's own fine `signal_mark_step_s` series
+/// (meant for a far denser row).
+const SIGNAL_STRIP_TICK_STEPS_S: [f64; 15] = [
+    1.0, 2.0, 5.0, 10.0, 30.0, 60.0, 120.0, 300.0, 600.0, 900.0, 1_800.0, 3_600.0, 7_200.0,
+    14_400.0, 28_800.0,
+];
+
+/// The smallest step from [`SIGNAL_STRIP_TICK_STEPS_S`] that keeps
+/// every tick at least `MIN_GAP_COLS` columns from its neighbour
+/// across the strip's own `data_width` -- the widest step, for a
+/// run so long even the coarsest step still crowds, if none does.
+fn signal_strip_tick_step_s(total_span_s: f64, data_width: usize) -> f64 {
+    const MIN_GAP_COLS: f64 = 8.0;
+    for &step in &SIGNAL_STRIP_TICK_STEPS_S {
+        let ticks = (total_span_s / step).ceil().max(1.0);
+        if data_width as f64 / ticks >= MIN_GAP_COLS {
+            return step;
+        }
+    }
+    *SIGNAL_STRIP_TICK_STEPS_S.last().unwrap()
+}
+
+/// A strip tick's own label (§2.2: `0`, `2m`, `4m`) -- round minutes
+/// past a minute, round hours past an hour, plain seconds under one.
+fn signal_strip_tick_label(seconds: f64) -> String {
+    if seconds <= 0.0 {
+        "0".to_string()
+    } else if seconds >= 3_600.0 {
+        format!("{}h", (seconds / 3_600.0).round() as u64)
+    } else if seconds >= 60.0 {
+        format!("{}m", (seconds / 60.0).round() as u64)
+    } else {
+        format!("{}s", seconds.round() as u64)
+    }
+}
+
+/// §2.2's run strip: one row of block glyphs for the whole run so
+/// far (the whole run, once it has ended), fitted to the chart's
+/// own width, plus its own axis row -- round ticks, and a bracket
+/// marking the detail's own visible span, moving with zoom and
+/// scrub. Drawn only for the single-run Signal; a tile and the
+/// Combined Signal never call this (§5, out of scope there).
+#[allow(clippy::too_many_arguments)]
+fn draw_signal_strip(
+    buf: &mut ratatui::buffer::Buffer,
+    y: u16,
+    data_x: u16,
+    label_width: u16,
+    gutter_x: u16,
+    data_width: usize,
+    detail_start_col: usize,
+    detail_data_width: usize,
+    screen: &oscilloscope_core::screens::SignalScreen,
+    border_color: Color,
+    ctx: &DrawCtx,
+) {
+    let dim = Style::default().fg(ctx.theme.dim);
+    let border_style = Style::default().fg(border_color);
+    // "Run", right-aligned in the same gutter field the token axis
+    // labels use, on the glyph row only -- the axis/tick row below
+    // it leaves the gutter blank, the same as the detail's own axis
+    // row does past its own `0`.
+    let run_label = "Run";
+    let pad = (label_width as usize).saturating_sub(run_label.chars().count());
+    buf.set_string(gutter_x, y, " ".repeat(pad), border_style);
+    buf.set_string(gutter_x + pad as u16, y, run_label, dim);
+    buf.set_string(
+        gutter_x,
+        y + 1,
+        " ".repeat(label_width as usize),
+        border_style,
+    );
+    buf.set_string(data_x - 1, y, " ", border_style);
+    buf.set_string(data_x - 1, y + 1, " ", border_style);
+
+    if data_width == 0 {
+        return;
+    }
+    let column_s = (screen.column_ms.max(1) as f64) / 1_000.0;
+    let run_elapsed_s = screen
+        .now_elapsed_s
+        .unwrap_or(screen.buckets.len() as f64 * column_s);
+    let group_size = signal_strip_group_size(run_elapsed_s, data_width, column_s);
+    let axis_top = screen
+        .sent_axis_top
+        .saturating_add(screen.received_axis_top)
+        .max(oscilloscope_core::screens::SIGNAL_LOG_AXIS_FLOOR);
+
+    let mut totals = vec![(0u64, false); data_width];
+    for (i, bucket) in screen.buckets.iter().enumerate() {
+        let col = signal_strip_col_of(i, group_size).min(data_width - 1);
+        totals[col].0 += bucket.sent + bucket.received;
+        totals[col].1 |= bucket.failed;
+    }
+    let fill_style = Style::default().fg(ctx.theme.accent_primary);
+    let error_style = Style::default().fg(ctx.theme.status_failed);
+    for (col, &(total, failed)) in totals.iter().enumerate() {
+        let x = data_x + col as u16;
+        match signal_log_fraction(total, axis_top) {
+            Some(frac) => {
+                let ch = signal_sent_partial_glyph(frac);
+                let style = if failed { error_style } else { fill_style };
+                buf.set_string(x, y, ch.to_string(), style);
+            }
+            None => {
+                buf.set_string(x, y, " ", border_style);
+            }
+        }
+    }
+
+    // The axis row: round ticks, and the bracket marking the
+    // detail's own visible span.
+    let strip_col_span_s = (group_size as f64) * column_s;
+    let total_span_s = (data_width as f64) * strip_col_span_s;
+    let step_s = signal_strip_tick_step_s(total_span_s.max(1.0), data_width);
+    let axis_y = y + 1;
+    buf.set_string(data_x, axis_y, " ".repeat(data_width), dim);
+    let mut t = 0.0;
+    loop {
+        let col = (t / strip_col_span_s).round() as i64;
+        if col as usize >= data_width {
+            break;
+        }
+        let label = signal_strip_tick_label(t);
+        let x = data_x + col as u16;
+        if (col as usize) + label.chars().count() <= data_width {
+            buf.set_string(x, axis_y, &label, dim);
+        }
+        t += step_s;
+    }
+
+    let (bracket_left, bracket_right) =
+        signal_strip_bracket(detail_start_col, detail_data_width, group_size);
+    let bracket_style = Style::default()
+        .fg(ctx.theme.accent_primary)
+        .add_modifier(Modifier::BOLD);
+    if bracket_left < data_width {
+        buf.set_string(
+            data_x + bracket_left as u16,
+            axis_y,
+            "\u{2514}",
+            bracket_style,
+        );
+    }
+    let bracket_right = bracket_right.min(data_width.saturating_sub(1));
+    if bracket_right < data_width && bracket_right != bracket_left {
+        buf.set_string(
+            data_x + bracket_right as u16,
+            axis_y,
+            "\u{2518}",
+            bracket_style,
+        );
+    }
+}
+
 /// The seconds-mark row: ticks in the one duration format every
 /// Signal screen's second marks share (issue #734,
 /// `format_signal_elapsed`), spaced widely enough
@@ -9331,7 +10000,7 @@ fn draw_signal_chart(
 #[allow(clippy::too_many_arguments)]
 fn draw_signal_seconds_row(
     frame: &mut Frame,
-    inner: Rect,
+    y: u16,
     data_x: u16,
     data_width: usize,
     start_col: usize,
@@ -9344,7 +10013,6 @@ fn draw_signal_seconds_row(
     show_ahead_label: bool,
     ctx: &DrawCtx,
 ) {
-    let y = inner.y + SIGNAL_SENT_ROWS as u16 + 1 + SIGNAL_RECEIVED_ROWS as u16;
     let dim = Style::default().fg(ctx.theme.dim);
     // The whole data region starts dim (from the frames: the design
     // text never says so, but every cell past the gutter on this
@@ -11502,15 +12170,21 @@ fn signal_help_keys_rows(ctx: &DrawCtx, is_watch: bool, width: u16) -> Vec<Vec<L
             "← →",
             "scrub the cursor along the axis",
             "+ -",
-            "zoom: 50 ms to 1 s a column",
+            "zoom: 50 ms to 1 min a column, then fit the run",
         ),
         (
-            "n",
+            "Home",
+            "cursor to the run's own start",
+            "End · n",
             "cursor back to Now",
+        ),
+        (
             "enter",
             "open the step under the cursor",
+            "0 1 2 3",
+            "Tape Signal Flow Store",
         ),
-        ("0 1 2 3", "Tape Signal Flow Store", "?", "this help"),
+        ("?", "this help", "", ""),
     ];
     const QUIT_ROWS: &[(&str, &str, &str, &str)] = &[
         ("esc", "close · back", "q", "quit · confirms if running"),
@@ -11606,7 +12280,7 @@ fn signal_help_key_rows(ctx: &DrawCtx, width: u16) -> Vec<Vec<Line<'static>>> {
         ),
         help_row(
             help_cell("scale", muted),
-            help_cell("fixed for the whole run", default),
+            help_cell("logarithmic: 20, 200, 2k, 20k…", default),
             vec![
                 ("▁▂▃▄▅▆▇█".into(), sent_style),
                 (" ".into(), default),
@@ -11625,8 +12299,8 @@ fn signal_help_key_rows(ctx: &DrawCtx, width: u16) -> Vec<Vec<Line<'static>>> {
         help_row(
             help_cell("›", dim),
             help_cell("path separator, in a step's name", default),
-            help_cell("", default),
-            help_cell("", default),
+            vec![("└ ┘".into(), now_style)],
+            help_cell("the run strip's own bracket, the detail's span", default),
             width,
         ),
     ]
@@ -20254,6 +20928,75 @@ mod tape_frame_goldens {
         oscilloscope_core::plan::PlanTree::from_program(&program)
     }
 
+    /// Issue #862's own long-run fixture (`design/fixtures/long/`):
+    /// a dozen prompts from 50 to 19,500 sent tokens, sleep tools
+    /// between them, one loop of four sequential passes, about four
+    /// minutes end to end -- the `signal--long--*` and `signal--
+    /// ended--187x61` frames' own source.
+    fn long_plan() -> oscilloscope_core::plan::PlanTree {
+        let doc = fixtures_dir().join("long/do.yml");
+        let config = fixtures_dir().join("long/config.json");
+        let program =
+            oscilloscope_core::plan::compile(&doc, Some(&config), &indexmap::IndexMap::new())
+                .unwrap_or_else(|e| panic!("long/do.yml doesn't compile: {e}"));
+        oscilloscope_core::plan::PlanTree::from_program(&program)
+    }
+
+    const LONG_RUN_START: &str = "2026-12-15T23:00:19.855Z";
+    /// 232 s in: `iter_3`'s own `polish` (19,500 sent, 4,200
+    /// received, the run's own largest burst) has already finished;
+    /// only its `cool_down` sleep, finishing at 240.4 s, is still
+    /// running.
+    const LONG_LIVE_NOW: &str = "2026-12-15T23:04:11.855Z";
+    /// `run_end`'s own timestamp, read straight from the recorded
+    /// `events.jsonl` -- the ended frame needs no truncation at all,
+    /// the recorded run having already finished there.
+    const LONG_ENDED_NOW: &str = "2026-12-15T23:04:20.282Z";
+
+    /// The long fixture, truncated to [`LONG_LIVE_NOW`] -- the same
+    /// `completed_at`/`totals` fix-up [`run2_frozen_at_3_62s`] needs,
+    /// since the recorded state is the run's own *final* one and
+    /// `truncate_state_to` only prunes the per-step tree, never
+    /// those two run-level fields.
+    fn long_frozen_at_232s() -> (serde_json::Value, Vec<serde_json::Value>) {
+        let run_dir = fixtures_dir().join("long");
+        let state = load_json(&run_dir.join("state.live.json"));
+        let now = LONG_LIVE_NOW;
+        let mut state = oscilloscope_core::model::truncate_state_to(&state, now);
+        let last_run = state
+            .pointer_mut("/runtime/last_run")
+            .unwrap()
+            .as_object_mut()
+            .unwrap();
+        last_run.remove("completed_at");
+        last_run["totals"] = serde_json::json!({
+            "wall_time_s": 232.0,
+            "effects_run": 29,
+            "tokens_sent": 45_850,
+            "tokens_received": 13_040,
+            "cost_usd": null,
+        });
+        let events: Vec<serde_json::Value> = load_events(&run_dir.join("events.jsonl"))
+            .into_iter()
+            .filter(|e| {
+                e.get("ts")
+                    .and_then(serde_json::Value::as_str)
+                    .is_some_and(|ts| at_or_before(ts, now))
+            })
+            .collect();
+        (state, events)
+    }
+
+    /// The long fixture at its own real end -- no truncation: the
+    /// recorded run already finished, `completed_at` and `totals`
+    /// already its own real final ones.
+    fn long_ended() -> (serde_json::Value, Vec<serde_json::Value>) {
+        let run_dir = fixtures_dir().join("long");
+        let state = load_json(&run_dir.join("state.live.json"));
+        let events = load_events(&run_dir.join("events.jsonl"));
+        (state, events)
+    }
+
     /// A real, disk-backed [`crate::history_io::HistoryHandle`] over
     /// `design/fixtures/hist/run-h1..3` (issue #678's own "usual"
     /// figures): each recorded with the real recorder (`history::
@@ -20512,6 +21255,121 @@ mod tape_frame_goldens {
     /// weakened comparison across the whole frame) -- every caller
     /// but one passes `&[]`; see that one's own doc comment for why
     /// its two cells are listed.
+    /// The reverse of `role_color`: the first role name (in a fixed,
+    /// legible preference order) whose colour matches `color`
+    /// exactly, for dumping a rendered buffer back into `.mock` text
+    /// -- an authoring aid only, never read by `assert_matches_mock`
+    /// itself.
+    fn role_for_color(color: Color, theme: &Theme) -> &'static str {
+        let candidates: [(&str, Color); 19] = [
+            ("fg.default", theme.text),
+            ("fg.muted", theme.fg_muted),
+            ("fg.faint", theme.dim),
+            ("fg.on-accent", theme.on_accent),
+            ("border.focus", theme.border_focused),
+            ("border.default", theme.border),
+            ("accent.primary", theme.accent_primary),
+            ("accent.secondary", theme.accent_secondary),
+            ("selection.bg", theme.selection_bg),
+            ("selection.fg", theme.selection_fg),
+            ("status.success", theme.status_done),
+            ("status.warning", theme.warning),
+            ("status.error", theme.status_failed),
+            ("status.info", theme.status_info),
+            ("statusbar.bg", theme.statusbar_bg),
+            ("statusbar.fg", theme.statusbar_fg),
+            ("keyhint.key", theme.keyhint_key),
+            ("keyhint.desc", theme.keyhint_desc),
+            ("bg.surface", theme.bg_surface),
+        ];
+        candidates
+            .iter()
+            .find(|(_, c)| *c == color)
+            .map(|(name, _)| *name)
+            .unwrap_or_else(|| panic!("role_for_color: no role named for {color:?}"))
+    }
+
+    /// Dumps a rendered buffer into the `.mock` text format
+    /// (authoring aid for issue #862's new frames: the renderer is
+    /// the source of truth, this just serialises what it already
+    /// drew). Every run of cells sharing one style on a row becomes
+    /// one `{role [bold|dim] [on:bg-role]}text{/}` span; a bare
+    /// space with the pane's own background becomes a plain
+    /// unstyled space, matching how the existing frames are
+    /// written. `#!` metadata lines are copied from an existing
+    /// frame of the same name when present, else a minimal header
+    /// is written.
+    fn dump_mock_from_buffer(
+        buffer: &ratatui::buffer::Buffer,
+        theme: &Theme,
+        meta_header: &str,
+    ) -> String {
+        let base_bg = theme.background.unwrap_or(Color::Reset);
+        let width = buffer.area.width;
+        let height = buffer.area.height;
+        let mut out = String::new();
+        out.push_str(meta_header);
+        for y in 0..height {
+            let mut row = String::new();
+            let mut x = 0u16;
+            while x < width {
+                let cell = &buffer[(x, y)];
+                let ch = cell.symbol().chars().next().unwrap_or(' ');
+                let bold = cell.modifier.contains(Modifier::BOLD);
+                let dim = cell.modifier.contains(Modifier::DIM);
+                if ch == ' ' && !bold && !dim && cell.bg == base_bg && cell.fg == theme.text {
+                    row.push(' ');
+                    x += 1;
+                    continue;
+                }
+                let fg_role = role_for_color(cell.fg, theme);
+                let mut tag = fg_role.to_string();
+                if bold {
+                    tag.push_str(" bold");
+                }
+                if dim {
+                    tag.push_str(" dim");
+                }
+                if cell.bg != base_bg {
+                    tag.push_str(" on:");
+                    tag.push_str(role_for_color(cell.bg, theme));
+                }
+                row.push('{');
+                row.push_str(&tag);
+                row.push('}');
+                let style = (cell.fg, cell.bg, bold, dim);
+                let mut text = String::new();
+                while x < width {
+                    let c = &buffer[(x, y)];
+                    let cb = c.modifier.contains(Modifier::BOLD);
+                    let cd = c.modifier.contains(Modifier::DIM);
+                    let cs = (c.fg, c.bg, cb, cd);
+                    let cch = c.symbol().chars().next().unwrap_or(' ');
+                    if cs != style
+                        || (cch == ' ' && !bold && !dim && c.bg == base_bg && c.fg == theme.text)
+                    {
+                        break;
+                    }
+                    if cch == '{' || cch == '}' {
+                        text.push(cch);
+                        text.push(cch);
+                    } else {
+                        text.push(cch);
+                    }
+                    x += 1;
+                }
+                row.push_str(&text);
+                row.push_str("{/}");
+            }
+            while row.ends_with(' ') {
+                row.pop();
+            }
+            out.push_str(&row);
+            out.push('\n');
+        }
+        out
+    }
+
     fn assert_matches_mock(
         buffer: &ratatui::buffer::Buffer,
         mock: &MockFrame,
@@ -24313,6 +25171,118 @@ mod tape_frame_goldens {
         );
     }
 
+    /// A throwaway authoring aid for issue #862, never part of the
+    /// real suite (`#[ignore]`): re-renders `name` from `rendered`/
+    /// `signal_screen` and overwrites its own `.mock` file (and the
+    /// `#!` header lines it already carries) with exactly what the
+    /// renderer drew. Run by hand with `cargo test -- --ignored
+    /// dump_signal_frame_to_mock --nocapture`, never by CI.
+    #[allow(dead_code)]
+    fn dump_signal_frame_to_mock(
+        name: &str,
+        width: u16,
+        height: u16,
+        rendered: &RenderState,
+        signal_screen: &oscilloscope_core::screens::SignalScreen,
+        now: &str,
+    ) {
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let path = frames_dir().join(format!("{name}.mock"));
+        let existing = std::fs::read_to_string(&path).unwrap_or_default();
+        let meta_header: String = existing
+            .lines()
+            .take_while(|l| l.starts_with("#!"))
+            .map(|l| format!("{l}\n"))
+            .collect();
+        let zone = frame_zone();
+        let mut app = crate::keys::App::new(false);
+        app.screen = oscilloscope_core::screens::Screen::Signal;
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let backend = TestBackend::new(width, height);
+        let mut terminal = Terminal::new(backend).unwrap();
+        terminal
+            .draw(|f| {
+                draw(
+                    f,
+                    rendered,
+                    None,
+                    &[],
+                    &mut app,
+                    None,
+                    &ctx,
+                    0,
+                    now,
+                    None,
+                    None,
+                    None,
+                    Some(signal_screen),
+                    None,
+                )
+            })
+            .unwrap();
+        let body = dump_mock_from_buffer(terminal.backend().buffer(), &theme, &meta_header);
+        std::fs::write(&path, body).unwrap_or_else(|e| panic!("couldn't write {path:?}: {e}"));
+    }
+
+    #[test]
+    #[ignore]
+    fn dump_signal_normal_120x30() {
+        let plan = demo_plan();
+        let (_history_dir, history) = demo_history();
+        let now = RUN2_FROZEN_NOW;
+        let (state, events) = run2_frozen_at_3_62s();
+        let (rendered, signal_screen) = build_signal_screen(
+            &plan,
+            &history,
+            &state,
+            &events,
+            oscilloscope_core::model::ProcessState::Running,
+            now,
+            "cof 0.1.0",
+            100,
+        );
+        dump_signal_frame_to_mock(
+            "signal--normal--120x30",
+            120,
+            30,
+            &rendered,
+            &signal_screen,
+            now,
+        );
+    }
+
+    #[test]
+    #[ignore]
+    fn dump_signal_normal_80x24() {
+        let plan = demo_plan();
+        let (_history_dir, history) = demo_history();
+        let now = RUN2_FROZEN_NOW;
+        let (state, events) = run2_frozen_at_3_62s();
+        let (rendered, signal_screen) = build_signal_screen(
+            &plan,
+            &history,
+            &state,
+            &events,
+            oscilloscope_core::model::ProcessState::Running,
+            now,
+            "cof 0.1.0",
+            100,
+        );
+        dump_signal_frame_to_mock(
+            "signal--normal--80x24",
+            80,
+            24,
+            &rendered,
+            &signal_screen,
+            now,
+        );
+    }
+
     /// Issue #690: scrubbed to column 24 (cutoff 2.5s into the run2
     /// fixture, before `tests` has finished and well before `drafts`
     /// has even started) the step rows and the Now pane reconstruct
@@ -24415,13 +25385,16 @@ mod tape_frame_goldens {
         // The scrub cursor is a background tint down the chart, which
         // the text snapshot below can't show, so its column is checked
         // here: cutoff 2.5s is 12 columns (100 ms each) left of Now's
-        // sweep at 3.62s, on the chart's first row (row 2).
+        // sweep at 3.62s, on the chart's own first sent row -- row 2
+        // for the header band and the chart's own border, plus the
+        // run strip's own two rows above the sent rows (issue #862).
         let buf = terminal.backend().buffer();
+        let sent_row = 2 + SIGNAL_STRIP_ROWS;
         let sweep_x = (0..buf.area.width)
-            .find(|&x| buf[(x, 2)].symbol() == "┃")
-            .expect("Now's sweep is drawn on the chart's first row");
+            .find(|&x| buf[(x, sent_row)].symbol() == "┃")
+            .expect("Now's sweep is drawn on the chart's first sent row");
         let tinted: Vec<u16> = (0..buf.area.width)
-            .filter(|&x| buf[(x, 2)].bg == theme.selection_bg)
+            .filter(|&x| buf[(x, sent_row)].bg == theme.selection_bg)
             .collect();
         assert_eq!(tinted, vec![sweep_x - 12], "the scrub cursor's column");
         insta::assert_snapshot!(terminal.backend().to_string());
@@ -25005,8 +25978,8 @@ mod tape_frame_goldens {
             buckets: vec![oscilloscope_core::screens::SignalBucket::default(); 21_001],
             ..Default::default()
         };
-        let buffer = draw_chart_only_ended(&screen, 120, 12, true);
-        let axis_row_y = buffer.area.y + SIGNAL_SENT_ROWS as u16;
+        let buffer = draw_chart_only_ended(&screen, 120, 15, true);
+        let axis_row_y = buffer.area.y + 3 + SIGNAL_SENT_ROWS as u16;
         let right_edge_x = buffer.area.x + buffer.area.width - 2;
         assert_eq!(
             buffer[(right_edge_x, axis_row_y)].symbol(),
@@ -25031,8 +26004,8 @@ mod tape_frame_goldens {
             buckets: vec![oscilloscope_core::screens::SignalBucket::default(); 21_001],
             ..Default::default()
         };
-        let buffer = draw_chart_only(&screen, 120, 16, true);
-        let y = buffer.area.y + 1 + SIGNAL_SENT_ROWS as u16 + 1 + SIGNAL_RECEIVED_ROWS as u16;
+        let buffer = draw_chart_only(&screen, 120, 14, true);
+        let y = buffer.area.y + 1 + 2 + SIGNAL_SENT_ROWS as u16 + 1 + SIGNAL_RECEIVED_ROWS as u16;
         let row: String = (0..buffer.area.width)
             .map(|x| buffer[(x, y)].symbol().chars().next().unwrap_or(' '))
             .collect();
@@ -25071,8 +26044,8 @@ mod tape_frame_goldens {
             buckets: vec![oscilloscope_core::screens::SignalBucket::default(); 28],
             ..Default::default()
         };
-        let buffer = draw_chart_only(&screen, 60, 16, true);
-        let y = buffer.area.y + 1 + SIGNAL_SENT_ROWS as u16 + 1 + SIGNAL_RECEIVED_ROWS as u16;
+        let buffer = draw_chart_only(&screen, 60, 15, true);
+        let y = buffer.area.y + 1 + 2 + SIGNAL_SENT_ROWS as u16 + 1 + SIGNAL_RECEIVED_ROWS as u16;
         let row: String = (0..buffer.area.width)
             .map(|x| buffer[(x, y)].symbol().chars().next().unwrap_or(' '))
             .collect();
@@ -25102,8 +26075,8 @@ mod tape_frame_goldens {
             buckets: vec![oscilloscope_core::screens::SignalBucket::default(); 3],
             ..Default::default()
         };
-        let buffer = draw_chart_only(&screen, 60, 16, true);
-        let y = buffer.area.y + 1 + SIGNAL_SENT_ROWS as u16 + 1 + SIGNAL_RECEIVED_ROWS as u16;
+        let buffer = draw_chart_only(&screen, 60, 14, true);
+        let y = buffer.area.y + 1 + 2 + SIGNAL_SENT_ROWS as u16 + 1 + SIGNAL_RECEIVED_ROWS as u16;
         let row: String = (0..buffer.area.width)
             .map(|x| buffer[(x, y)].symbol().chars().next().unwrap_or(' '))
             .collect();
@@ -25141,11 +26114,11 @@ mod tape_frame_goldens {
                 sent_live: true,
                 ..Default::default()
             });
-        let buffer = draw_chart_only(&screen, 120, 12, true);
+        let buffer = draw_chart_only(&screen, 120, 15, true);
         // The block border takes the first row and column; the
         // gutter (`600 t` etc., width 6) the next six, then the
         // bottom-most sent row (index 4) is five rows down.
-        let y = buffer.area.y + 1 + (SIGNAL_SENT_ROWS as u16 - 1);
+        let y = buffer.area.y + 1 + 2 + (SIGNAL_SENT_ROWS as u16 - 1);
         let x = buffer.area.x + 1 + 6;
         let cell = &buffer[(x, y)];
         assert_ne!(
@@ -25176,8 +26149,8 @@ mod tape_frame_goldens {
             buckets: vec![oscilloscope_core::screens::SignalBucket::default(); 301],
             ..Default::default()
         };
-        let buffer = draw_chart_only(&screen, 120, 12, true);
-        let axis_row_y = buffer.area.y + SIGNAL_SENT_ROWS as u16;
+        let buffer = draw_chart_only(&screen, 120, 15, true);
+        let axis_row_y = buffer.area.y + 3 + SIGNAL_SENT_ROWS as u16;
         let has_sweep =
             (0..buffer.area.width).any(|x| buffer[(x, axis_row_y)].symbol() == "\u{2503}");
         assert!(
@@ -25206,8 +26179,8 @@ mod tape_frame_goldens {
             buckets: vec![oscilloscope_core::screens::SignalBucket::default(); 21_001],
             ..Default::default()
         };
-        let buffer = draw_chart_only_scrubbed(&screen, 120, 12, true, None);
-        let axis_row_y = buffer.area.y + SIGNAL_SENT_ROWS as u16;
+        let buffer = draw_chart_only_scrubbed(&screen, 120, 15, true, None);
+        let axis_row_y = buffer.area.y + 3 + SIGNAL_SENT_ROWS as u16;
         let has_sweep =
             (0..buffer.area.width).any(|x| buffer[(x, axis_row_y)].symbol() == "\u{2503}");
         assert!(
@@ -25229,9 +26202,9 @@ mod tape_frame_goldens {
             buckets: vec![oscilloscope_core::screens::SignalBucket::default(); 11],
             ..Default::default()
         };
-        let buffer = draw_chart_only(&screen, 120, 12, true);
+        let buffer = draw_chart_only(&screen, 120, 15, true);
         let theme = Theme::for_name(ThemeName::CatppuccinMocha);
-        let y = buffer.area.y + 1;
+        let y = buffer.area.y + 1 + 2;
         let cursor_x = buffer.area.x + 1 + 6 + 5;
         let elsewhere_x = buffer.area.x + 1 + 6 + 2;
         assert_eq!(
@@ -25249,25 +26222,30 @@ mod tape_frame_goldens {
     /// An axis top of 1,200 or more reads in the same compact `k`
     /// scale the axis label always has (issue #715): `1.2k`, never
     /// `1,200 t`'s own thousands separator.
+    /// Issue #862: a decade top in the thousands (`20,000`) reads
+    /// its own exact, no-decimal label (`20k`) at the top row,
+    /// right-aligned in a field still sized by `axis_label_format`'s
+    /// own longer text (`20.0k`, 5 cells) -- the field never shrinks
+    /// just because the decade label it actually draws is shorter.
     #[test]
-    fn an_axis_top_in_the_thousands_is_never_cut() {
+    fn a_decade_top_in_the_thousands_reads_its_own_short_label() {
         let screen = oscilloscope_core::screens::SignalScreen {
-            sent_axis_top: 1200,
+            sent_axis_top: 20_000,
             received_axis_top: 80,
             now_col: Some(0),
             cursor_col: Some(0),
             buckets: vec![oscilloscope_core::screens::SignalBucket::default()],
             ..Default::default()
         };
-        let buffer = draw_chart_only(&screen, 120, 12, true);
+        let buffer = draw_chart_only(&screen, 120, 15, true);
         let row: String = (0..5)
             .map(|i| {
-                buffer[(buffer.area.x + 1 + i, buffer.area.y + 1)]
+                buffer[(buffer.area.x + 1 + i, buffer.area.y + 1 + 2)]
                     .symbol()
                     .to_string()
             })
             .collect();
-        assert_eq!(row, " 1.2k");
+        assert_eq!(row, "  20k");
     }
 
     /// A single-run Signal's own received label, narrower than its
@@ -25276,22 +26254,32 @@ mod tape_frame_goldens {
     /// its own field, right-aligned within it -- only a tile
     /// (`title_override.is_some()`) ever lets the received label
     /// overflow the gutter the sent side alone sized.
+    /// A single-run Signal's own received decade label, at a top
+    /// whose own `axis_label_format` text is wider than the sent
+    /// side's (`20.0k` against a sent top of `20 t`), still fits
+    /// its own field, right-aligned within it -- only a tile
+    /// (`title_override.is_some()`) ever lets the received label
+    /// overflow the gutter the sent side alone sized.
     #[test]
     fn a_wide_received_label_still_fits_the_gutter_on_a_single_run() {
         let screen = oscilloscope_core::screens::SignalScreen {
-            sent_axis_top: 300,
-            received_axis_top: 5_120,
+            sent_axis_top: 20,
+            received_axis_top: 20_000,
             now_col: Some(0),
             cursor_col: Some(0),
             buckets: vec![oscilloscope_core::screens::SignalBucket::default()],
             ..Default::default()
         };
-        let buffer = draw_chart_only(&screen, 120, 12, true);
-        let y = buffer.area.y + 1 + SIGNAL_SENT_ROWS as u16 + SIGNAL_RECEIVED_ROWS as u16;
+        // Height 14 keeps the trace at its own minimum (no step
+        // rows need any of the slack beyond it) -- `SIGNAL_SENT_
+        // ROWS`/`SIGNAL_RECEIVED_ROWS` below read the real row
+        // count exactly, not a grown one.
+        let buffer = draw_chart_only(&screen, 120, 14, true);
+        let y = buffer.area.y + 1 + 2 + SIGNAL_SENT_ROWS as u16 + SIGNAL_RECEIVED_ROWS as u16;
         let row: String = (0..5)
             .map(|i| buffer[(buffer.area.x + 1 + i, y)].symbol().to_string())
             .collect();
-        assert_eq!(row, " 5.1k");
+        assert_eq!(row, "  20k");
     }
 
     /// At a coarse zoom (1 s per column here), second marks keep
@@ -25306,8 +26294,8 @@ mod tape_frame_goldens {
             column_ms: 1000,
             ..Default::default()
         };
-        let buffer = draw_chart_only(&screen, 120, 16, true);
-        let y = buffer.area.y + 1 + SIGNAL_SENT_ROWS as u16 + 1 + SIGNAL_RECEIVED_ROWS as u16;
+        let buffer = draw_chart_only(&screen, 120, 14, true);
+        let y = buffer.area.y + 1 + 2 + SIGNAL_SENT_ROWS as u16 + 1 + SIGNAL_RECEIVED_ROWS as u16;
         let x0 = buffer.area.x + 1 + 6;
         let row: Vec<String> = (0..16)
             .map(|i| buffer[(x0 + i, y)].symbol().to_string())
@@ -25337,8 +26325,8 @@ mod tape_frame_goldens {
             now_elapsed_s: Some(3601.0),
             ..Default::default()
         };
-        let buffer = draw_chart_only(&screen, 187, 16, true);
-        let y = buffer.area.y + 1 + SIGNAL_SENT_ROWS as u16 + 1 + SIGNAL_RECEIVED_ROWS as u16;
+        let buffer = draw_chart_only(&screen, 187, 14, true);
+        let y = buffer.area.y + 1 + 2 + SIGNAL_SENT_ROWS as u16 + 1 + SIGNAL_RECEIVED_ROWS as u16;
         let row: String = (0..buffer.area.width)
             .map(|x| buffer[(x, y)].symbol().chars().next().unwrap_or(' '))
             .collect();
@@ -25369,8 +26357,8 @@ mod tape_frame_goldens {
             now_elapsed_s: Some(3.3),
             ..Default::default()
         };
-        let buffer = draw_chart_only(&screen, 120, 16, true);
-        let y = buffer.area.y + 1 + SIGNAL_SENT_ROWS as u16 + 1 + SIGNAL_RECEIVED_ROWS as u16;
+        let buffer = draw_chart_only(&screen, 120, 14, true);
+        let y = buffer.area.y + 1 + 2 + SIGNAL_SENT_ROWS as u16 + 1 + SIGNAL_RECEIVED_ROWS as u16;
         let row: String = (0..buffer.area.width)
             .map(|x| buffer[(x, y)].symbol().chars().next().unwrap_or(' '))
             .collect();
@@ -26870,7 +27858,8 @@ mod tape_frame_goldens {
         );
         const SIGNAL_PHRASES: &[&str] = &[
             "scrub the cursor along the axis",
-            "zoom: 50 ms to 1 s a column",
+            "zoom: 50 ms to 1 min a column, then fit the run",
+            "cursor to the run's own start",
             "cursor back to Now",
             "open the step under the cursor",
             "Tape Signal Flow Store",
@@ -26889,11 +27878,12 @@ mod tape_frame_goldens {
             "marks along the axis",
             "below usual: accent colour",
             "amber · red, above usual",
-            "fixed for the whole run",
+            "logarithmic: 20, 200, 2k, 20k…",
             "a column's partial row",
             "Totals: tokens sent · received",
             "the run's end, in the list of steps ahead",
             "path separator, in a step's name",
+            "the run strip's own bracket, the detail's span",
         ];
         for width in [80u16, 120, 187] {
             let pages = render_help_pages(

@@ -2048,6 +2048,24 @@ fn build_flow_screen_if_active(
     ))
 }
 
+/// Issue #862's own fit-to-run zoom: the coarsest column width
+/// that still shows the whole run (so far) inside a pane
+/// `terminal_width` columns wide, never finer than the zoom levels'
+/// own coarsest step (1 min per column) -- a run short enough to
+/// already fit at that step stays at it, exactly as `+` from fit
+/// already returns to it. The chart's own data columns are always
+/// a few narrower than the terminal (its own border and the token
+/// axis's gutter); `GUTTER_ESTIMATE` is deliberately generous, so
+/// the real pane is never narrower than this guesses and the whole
+/// run really does fit once drawn.
+fn signal_fit_column_ms(run_elapsed_s: f64, terminal_width: u16) -> u64 {
+    const GUTTER_ESTIMATE: u16 = 14;
+    const COARSEST_LEVEL_MS: u64 = 60_000;
+    let data_width = terminal_width.saturating_sub(GUTTER_ESTIMATE).max(1) as u64;
+    let elapsed_ms = (run_elapsed_s.max(0.0) * 1000.0).ceil() as u64;
+    elapsed_ms.div_ceil(data_width).max(COARSEST_LEVEL_MS)
+}
+
 /// Screen 1's own model (issue #688, design v1 part 2), built only
 /// while it's actually on display -- the same performance rule the
 /// other three screens' own `_if_active` builders follow.
@@ -2058,12 +2076,28 @@ fn build_signal_screen_if_active(
     model: &oscilloscope_core::model::RunModel,
     state: Option<&serde_json::Value>,
     now: &str,
+    terminal_width: u16,
 ) -> Option<oscilloscope_core::screens::SignalScreen> {
     if app.screen != oscilloscope_core::screens::Screen::Signal {
         return None;
     }
     let empty = serde_json::Value::Null;
     let flat = oscilloscope_core::model::flatten_state(state.unwrap_or(&empty));
+    // Issue #862: fit-to-run computes its own column width fresh
+    // every draw from the run's own current length -- never a value
+    // read back from `app`, which has nowhere to stash one that
+    // would stay right as the run (and the terminal) keep changing.
+    let column_ms = if app.signal_fit_to_run {
+        let run_elapsed_s = render_state
+            .header
+            .run_start_ts
+            .as_deref()
+            .and_then(|start| oscilloscope_core::observe::duration_seconds(start, now))
+            .unwrap_or(0.0);
+        signal_fit_column_ms(run_elapsed_s, terminal_width)
+    } else {
+        app.signal_column_ms
+    };
     Some(oscilloscope_core::screens::build_signal(
         &render_state.rows,
         &render_state.unfolded_rows,
@@ -2072,7 +2106,7 @@ fn build_signal_screen_if_active(
         plan,
         model,
         state,
-        app.signal_column_ms,
+        column_ms,
         app.signal_cursor_col,
         app.selected_path.as_deref(),
         now,
@@ -2467,6 +2501,7 @@ fn run_tui(
         &model,
         current_state.as_ref(),
         &now_str,
+        terminal.size().unwrap_or_default().width,
     );
     let mut transcript_cache = TranscriptTailCache::default();
     let mut transcript_view = tail_focused_transcript(
@@ -2736,6 +2771,7 @@ fn run_tui(
                 &model,
                 current_state.as_ref(),
                 &now_str,
+                terminal.size().unwrap_or_default().width,
             );
             transcript_view = tail_focused_transcript(
                 &app,
@@ -2943,6 +2979,7 @@ fn run_tui(
                             &model,
                             current_state.as_ref(),
                             &now_str,
+                            terminal.size().unwrap_or_default().width,
                         );
                         transcript_view = tail_focused_transcript(
                             &app,
@@ -3938,6 +3975,7 @@ fn run_tui_watch(
         &model,
         last_state.as_ref(),
         &now_str,
+        terminal.size().unwrap_or_default().width,
     );
     let mut transcript_cache = TranscriptTailCache::default();
     let mut transcript_view = tail_focused_transcript(
@@ -4207,6 +4245,7 @@ fn run_tui_watch(
                 &model,
                 last_state.as_ref(),
                 &now_str,
+                terminal.size().unwrap_or_default().width,
             );
             transcript_view = tail_focused_transcript(
                 &app,
@@ -4370,6 +4409,7 @@ fn run_tui_watch(
                             &model,
                             last_state.as_ref(),
                             &now_str,
+                            terminal.size().unwrap_or_default().width,
                         );
                         transcript_view = tail_focused_transcript(
                             &app,

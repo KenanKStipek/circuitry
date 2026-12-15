@@ -3577,6 +3577,10 @@ pub struct SignalBucket {
     /// column's own index (which the run's own zone and rounding
     /// could disagree with).
     pub last_ts: Option<String>,
+    /// Issue #862's own run strip: whether a handled failure landed
+    /// in this column -- the strip draws such a column in the error
+    /// colour instead of the usual sent/received tint.
+    pub failed: bool,
 }
 
 /// What a trace column's own axis mark means (§3.7): a decision wins
@@ -3708,8 +3712,8 @@ pub struct SignalScreen {
     /// The run's own largest 100ms-bucketed sent/received column
     /// (finished tokens plus a running prompt's own live estimate,
     /// the same figure `sent_axis_top`/`received_axis_top` are
-    /// already 1.5x of) -- a tile's own contribution to the All
-    /// screen's shared Signal scale across every run.
+    /// already a holding decade of) -- a tile's own contribution to
+    /// the All screen's shared Signal scale across every run.
     pub largest_col_sent: u64,
     pub largest_col_received: u64,
     pub buckets: Vec<SignalBucket>,
@@ -3792,38 +3796,36 @@ pub struct SignalLastFinished {
     pub ts: Option<String>,
 }
 
-/// §3.5's own doubling series (`300, 600, 1,200, 2,400, ...` for
-/// sent, `40, 80, 160, 320, ...` for received): the smallest value
-/// in the series starting at `start` that is at least `need`.
-fn signal_axis_series_min(start: u64, need: u64) -> u64 {
-    let mut v = start;
+/// Issue #862's own logarithmic axis (replacing the doubling series
+/// this used to be): the smallest decade of `floor, floor*10,
+/// floor*100, ...` (`20, 200, 2,000, 20,000, ...` at the one floor
+/// both sent and received now share) that is at least `need`.
+fn signal_log_decade_min(floor: u64, need: u64) -> u64 {
+    let mut v = floor.max(1);
     while v < need {
-        v *= 2;
+        v = v.saturating_mul(10);
     }
     v
 }
 
-/// §3.5's axis rule: with history, the smallest of the doubling
-/// series that holds 1.5x the usual largest step's own sent (or
-/// received) figure; without history, 600 (or 80), doubled exactly
-/// once if the run's own largest single column has already passed
-/// it, and never again -- the axis never slides back down, and
-/// never doubles a second time.
-fn signal_axis_top(largest_usual: Option<u64>, largest_col: u64, start: u64) -> u64 {
-    match largest_usual.filter(|&v| v > 0) {
-        Some(largest) => {
-            let need = (largest as f64 * 1.5).ceil() as u64;
-            signal_axis_series_min(start, need)
-        }
-        None => {
-            if largest_col > start {
-                start * 2
-            } else {
-                start
-            }
-        }
+/// §3.5's axis rule: the smallest decade that holds the largest
+/// column of the run so far, or of the usual run when history has
+/// one, whichever is bigger -- recomputed from the running maxima
+/// on every call, so it only ever grows during a run (never shrinks,
+/// never drops back a decade) with no state of its own to carry.
+fn signal_axis_top(largest_usual: Option<u64>, largest_col: u64, floor: u64) -> u64 {
+    let need = largest_usual.unwrap_or(0).max(largest_col);
+    if need == 0 {
+        floor
+    } else {
+        signal_log_decade_min(floor, need)
     }
 }
+
+/// §3.5's shared floor for both the sent and received logarithmic
+/// axes, and the run strip's own combined one (`tui::draw_signal_
+/// strip`) -- the lowest decade either axis ever shows.
+pub const SIGNAL_LOG_AXIS_FLOOR: u64 = 20;
 
 /// A leaf's own breadcrumb relative to the run's root (§2.2's Now
 /// pane: `drafts › iter_0 › pause`, never stripped of its own loop
@@ -4106,6 +4108,7 @@ pub fn build_signal(
                     b.received += received;
                     b.prompt_count += 1;
                     b.last_ts = Some(end_ts.to_string());
+                    b.failed = row.status.kind == StatusKind::FailedHandled;
                     marks.entry(col).or_insert(SignalMark::Done);
                     let fixed = fixed_cols.entry(col_of_100(offset)).or_default();
                     fixed.0 += sent;
@@ -4167,7 +4170,7 @@ pub fn build_signal(
             .filter_map(|s| s.tokens_sent_p50)
             .max(),
         largest_col_sent,
-        600,
+        SIGNAL_LOG_AXIS_FLOOR,
     );
     let received_axis_top_val = signal_axis_top(
         header
@@ -4176,7 +4179,7 @@ pub fn build_signal(
             .filter_map(|s| s.tokens_received_p50)
             .max(),
         largest_col_received,
-        80,
+        SIGNAL_LOG_AXIS_FLOOR,
     );
 
     let now_ts = now_col.map(|_| now.to_string());
@@ -4226,24 +4229,50 @@ pub fn build_signal(
             let label = tape_row_label(row, flat, plan);
             let kind = match row.kind {
                 RowKind::Prompt | RowKind::Reflector => {
-                    let (sent, received) = crate::model::node_tokens(&node.meta);
-                    let total = sent + received;
-                    let usual = tape_row_usual_tokens(&row.path, plan, header);
-                    let dev = usual
-                        .filter(|&u| u > 0)
-                        .map(|u| ((total as f64 - u as f64) / u as f64) * 100.0);
-                    let reply_words = (!node.value.is_null())
-                        .then(|| crate::summary::json_value_summary(&node.value, 24))
-                        .filter(|v| !v.is_empty());
-                    let mut parts = vec![crate::format::format_tokens(total)];
-                    if let Some(dev) = dev {
-                        parts.push(format!("{dev:+.0}%"));
-                    }
-                    if let Some(words) = reply_words {
-                        parts.push(words);
-                    }
-                    SignalStepKind::Prompt {
-                        rest: parts.join(" \u{b7} "),
+                    // Issue #862 rule 8: a running prompt's own step
+                    // row reads its phase (issue #856's `meta.live.
+                    // phase`, "thinking" or "writing") when the
+                    // engine publishes it, read as raw JSON since
+                    // that key may not exist in every `NodeMeta`'s
+                    // own schema version yet -- overriding the
+                    // tokens/deviation text below, which a prompt
+                    // still running has nothing real to show for.
+                    // Absent, a running prompt's row reads exactly
+                    // as it always has, from whatever tokens/value
+                    // it has so far.
+                    let live_phase = node
+                        .meta
+                        .get("live")
+                        .and_then(|l| l.get("phase"))
+                        .and_then(Value::as_str);
+                    if let Some(phase) = live_phase {
+                        let elapsed_s = crate::observe::duration_seconds(start_ts, cursor_now);
+                        let elapsed_text = elapsed_s
+                            .map(crate::format::format_duration)
+                            .unwrap_or_default();
+                        SignalStepKind::Prompt {
+                            rest: format!("{phase} {elapsed_text}"),
+                        }
+                    } else {
+                        let (sent, received) = crate::model::node_tokens(&node.meta);
+                        let total = sent + received;
+                        let usual = tape_row_usual_tokens(&row.path, plan, header);
+                        let dev = usual
+                            .filter(|&u| u > 0)
+                            .map(|u| ((total as f64 - u as f64) / u as f64) * 100.0);
+                        let reply_words = (!node.value.is_null())
+                            .then(|| crate::summary::json_value_summary(&node.value, 24))
+                            .filter(|v| !v.is_empty());
+                        let mut parts = vec![crate::format::format_tokens(total)];
+                        if let Some(dev) = dev {
+                            parts.push(format!("{dev:+.0}%"));
+                        }
+                        if let Some(words) = reply_words {
+                            parts.push(words);
+                        }
+                        SignalStepKind::Prompt {
+                            rest: parts.join(" \u{b7} "),
+                        }
                     }
                 }
                 RowKind::If => {
@@ -7735,29 +7764,38 @@ mod tests {
     }
 
     #[test]
-    fn signal_axis_top_with_history_holds_1_5x_the_usual_largest_step() {
-        // 1.5 * 390 = 585, the smallest of 300/600/1200/... at or
-        // above it is 600 -- the design's own `run2` fixture.
-        assert_eq!(signal_axis_top(Some(390), 0, 600), 600);
-        // 1.5 * 30 = 45, the smallest of 40/80/160/... at or above
-        // it is 80.
-        assert_eq!(signal_axis_top(Some(30), 0, 40), 80);
-        assert_eq!(signal_axis_top(Some(0), 0, 600), 600);
+    fn signal_axis_top_holds_the_usual_largest_step() {
+        // The usual largest step is 390, the smallest decade at or
+        // above it (floor 20) is 2,000.
+        assert_eq!(signal_axis_top(Some(390), 0, 20), 2_000);
+        assert_eq!(signal_axis_top(Some(15), 0, 20), 20);
+        assert_eq!(signal_axis_top(Some(0), 0, 20), 20);
     }
 
     #[test]
-    fn signal_axis_top_without_history_doubles_once_never_again() {
-        assert_eq!(signal_axis_top(None, 0, 600), 600);
-        assert_eq!(signal_axis_top(None, 600, 600), 600);
-        assert_eq!(signal_axis_top(None, 601, 600), 1200);
-        // Never a second doubling, however far over the run goes.
-        assert_eq!(signal_axis_top(None, 100_000, 600), 1200);
+    fn signal_axis_top_without_history_grows_by_whole_decades() {
+        assert_eq!(signal_axis_top(None, 0, 20), 20);
+        assert_eq!(signal_axis_top(None, 20, 20), 20);
+        assert_eq!(signal_axis_top(None, 21, 20), 200);
+        assert_eq!(signal_axis_top(None, 201, 20), 2_000);
+        assert_eq!(signal_axis_top(None, 24_000, 20), 200_000);
     }
 
-    /// Three prompts summing well past 600 tokens over the whole
-    /// run, no single one past it, never double the axis -- the
-    /// no-history rule measures the largest single column, not the
-    /// run's own running total.
+    #[test]
+    fn signal_axis_top_uses_whichever_of_history_and_the_run_so_far_is_bigger() {
+        // The run's own largest column (24,000) outgrew its usual
+        // (390) -- the axis follows the bigger one, never the
+        // smaller, so a column past the usual is never clipped.
+        assert_eq!(signal_axis_top(Some(390), 24_000, 20), 200_000);
+        // The reverse: history alone already needs a bigger decade
+        // than anything the run has shown yet.
+        assert_eq!(signal_axis_top(Some(24_000), 5, 20), 200_000);
+    }
+
+    /// Three prompts summing well past the floor over the whole
+    /// run, no single one past it, never a wider decade than that
+    /// one column needs -- the no-history rule measures the
+    /// largest single column, not the run's own running total.
     #[test]
     fn build_signal_axis_without_history_measures_the_largest_column_not_the_run_total() {
         let rows = vec![
@@ -7797,7 +7835,10 @@ mod tests {
             true,
             &Default::default(),
         );
-        assert_eq!(signal.sent_axis_top, 600, "no single column passed 600");
+        assert_eq!(
+            signal.sent_axis_top, 2_000,
+            "each column is 300, held by the 2,000 decade -- the run's own total, 900, needs none wider"
+        );
     }
 
     /// Two top-level prompts ending in the same 100 ms column sum
@@ -8017,6 +8058,101 @@ mod tests {
         assert_eq!(bucket.sent, 40);
         assert_eq!(bucket.received, 7);
         assert!(bucket.received_live);
+    }
+
+    /// Issue #862 rule 8: a running prompt's own step row reads
+    /// `meta.live.phase` (issue #856, not yet on `main` as a typed
+    /// field -- read here as raw JSON, the same shape a real engine
+    /// would publish) when the engine has it, overriding the
+    /// tokens/deviation text a prompt still running has nothing
+    /// real to show for.
+    #[test]
+    fn build_signal_a_running_prompts_step_row_reads_its_live_phase() {
+        let rows = vec![tape_row(
+            "prime.ask",
+            1,
+            "ask",
+            RowKind::Prompt,
+            StatusKind::Running,
+        )];
+        let mut flat = BTreeMap::new();
+        let mut node = tape_node("2026-01-01T00:00:00.000Z", None);
+        node.meta = json!({
+            "adapter": "scripted", "model": "scripted-model",
+            "live": {"phase": "writing"},
+        });
+        flat.insert("prime.ask".to_string(), node);
+        let mut header = base_header();
+        header.run_start_ts = Some("2026-01-01T00:00:00Z".to_string());
+        let plan = PlanTree::empty();
+        let model = RunModel::new();
+        let now = "2026-01-01T00:00:12.000Z";
+        let signal = build_signal(
+            &rows,
+            &rows,
+            &header,
+            &flat,
+            &plan,
+            &model,
+            None,
+            100,
+            None,
+            None,
+            now,
+            true,
+            &Default::default(),
+        );
+        assert_eq!(signal.step_rows.len(), 1);
+        match &signal.step_rows[0].kind {
+            SignalStepKind::Prompt { rest } => {
+                assert_eq!(rest, "writing 12.0s", "{rest:?}");
+            }
+            other => panic!("expected a Prompt step row, got {other:?}"),
+        }
+    }
+
+    /// The same running prompt, with no `meta.live.phase` at all,
+    /// keeps today's wording -- whatever tokens/value it has so far,
+    /// never a blank or a panic over a key that isn't there yet.
+    #[test]
+    fn build_signal_a_running_prompts_step_row_keeps_todays_wording_without_a_phase() {
+        let rows = vec![tape_row(
+            "prime.ask",
+            1,
+            "ask",
+            RowKind::Prompt,
+            StatusKind::Running,
+        )];
+        let mut flat = BTreeMap::new();
+        let node = tape_node("2026-01-01T00:00:00.000Z", None);
+        flat.insert("prime.ask".to_string(), node);
+        let mut header = base_header();
+        header.run_start_ts = Some("2026-01-01T00:00:00Z".to_string());
+        let plan = PlanTree::empty();
+        let model = RunModel::new();
+        let now = "2026-01-01T00:00:12.000Z";
+        let signal = build_signal(
+            &rows,
+            &rows,
+            &header,
+            &flat,
+            &plan,
+            &model,
+            None,
+            100,
+            None,
+            None,
+            now,
+            true,
+            &Default::default(),
+        );
+        assert_eq!(signal.step_rows.len(), 1);
+        match &signal.step_rows[0].kind {
+            SignalStepKind::Prompt { rest } => {
+                assert_eq!(rest, "0 t", "{rest:?}");
+            }
+            other => panic!("expected a Prompt step row, got {other:?}"),
+        }
     }
 
     /// Issue #702's rule 4: an agent session's own live totals plot
