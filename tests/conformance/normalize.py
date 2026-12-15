@@ -1633,3 +1633,56 @@ def assert_events_equal(actual_text: str, expected_text: str) -> None:
             f"chain sibling start order differs:\n  actual:   {actual_siblings!r}\n"
             f"  expected: {expected_siblings!r}"
         )
+
+
+#: `expected.events.jsonl` keys an `end` line carries (issue #855) --
+#: `tokens_sent`/`tokens_received` always summed (absent counts as 0, the
+#: same default `runtime.last_run.totals` itself uses for those two);
+#: `tokens_cached_in`/`tokens_cache_write`/`cost_usd` summed only when at
+#: least one `end` line carries the key, same as the totals' own
+#: present-only-when-reported rule.
+_TOTALS_SUM_KEYS = ("tokens_sent", "tokens_received")
+_TOTALS_OPTIONAL_KEYS = ("tokens_cached_in", "tokens_cache_write")
+
+
+def assert_events_totals_invariant(events_text: str, totals: dict[str, Any]) -> None:
+    """Issue #855's own acceptance criterion: for a finished run, the sum
+    over every `end` line's own token/cost keys equals *totals*
+    (`runtime.last_run.totals`, from this same run's `expected.json`) --
+    checked on a real, captured run's own events, never a hand-built
+    fixture, so it catches a regression in either the `end` line or the
+    totals accumulator, on whichever engine wrote *events_text*.
+    """
+    ends = [e for e in parse_event_lines(events_text) if e.get("ev") == "end"]
+    sums: dict[str, Any] = dict.fromkeys(_TOTALS_SUM_KEYS, 0)
+    optional_sums: dict[str, int | None] = dict.fromkeys(_TOTALS_OPTIONAL_KEYS)
+    cost_sum: float | None = None
+    for event in ends:
+        for key in _TOTALS_SUM_KEYS:
+            if key in event:
+                sums[key] += event[key]
+        for key in _TOTALS_OPTIONAL_KEYS:
+            if key in event:
+                optional_sums[key] = (optional_sums[key] or 0) + event[key]
+        if "cost_usd" in event:
+            cost_sum = (cost_sum or 0.0) + event["cost_usd"]
+    for key in _TOTALS_SUM_KEYS:
+        want = totals.get(key, 0)
+        if sums[key] != want:
+            raise AssertionError(
+                f"events/totals invariant: sum of `end` lines' {key!r} is "
+                f"{sums[key]!r}, but totals[{key!r}] is {want!r}"
+            )
+    for key in _TOTALS_OPTIONAL_KEYS:
+        want = totals.get(key)
+        if optional_sums[key] != want:
+            raise AssertionError(
+                f"events/totals invariant: sum of `end` lines' {key!r} is "
+                f"{optional_sums[key]!r}, but totals[{key!r}] is {want!r}"
+            )
+    want_cost = totals.get("cost_usd")
+    if cost_sum != want_cost:
+        raise AssertionError(
+            f"events/totals invariant: sum of `end` lines' cost_usd is "
+            f"{cost_sum!r}, but totals['cost_usd'] is {want_cost!r}"
+        )

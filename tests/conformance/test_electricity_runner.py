@@ -25,6 +25,7 @@ from .normalize import (
     apply_known_divergence,
     assert_errors_equal,
     assert_events_equal,
+    assert_events_totals_invariant,
     assert_out_serialization,
     assert_states_equal,
     prepare_for_comparison,
@@ -361,6 +362,9 @@ def test_case(case_dir: Path, tmp_path: Path, electricity_binary: Path | None) -
             events_path.read_text(encoding="utf-8"), expected_events_text, replacements, third_party_text
         )
         assert_events_equal(actual_events_masked, expected_events_masked)
+        assert_events_totals_invariant(
+            actual_events_masked, actual_state["runtime"]["last_run"]["totals"]
+        )
 
         # `--live-state`'s final write always ends equal to `--out`
         # (electricity/DESIGN.md §10.5, issue #431's acceptance criterion).
