@@ -200,6 +200,7 @@ def test_end_carries_token_and_cost_keys_after_ms_and_error_in_order(tmp_path: P
             "value": None,
             "meta": {
                 "error": "boom",
+                "completed_at": "2024-01-01T00:00:00Z",
                 "tokens_sent_total": 13,
                 "tokens_received_total": 5,
                 "tokens_cached_in_total": 9,
@@ -237,6 +238,7 @@ def test_end_prefers_the_total_field_over_the_plain_one(tmp_path: Path) -> None:
         {
             "meta": {
                 "error": None,
+                "completed_at": "2024-01-01T00:00:00Z",
                 "tokens_sent": 8,
                 "tokens_sent_total": 13,
                 "tokens_received": 3,
@@ -258,7 +260,14 @@ def test_end_omits_a_token_key_the_adapter_never_reported(tmp_path: Path) -> Non
     log.on_start("prime.ask", {})
     log.on_complete(
         "prime.ask",
-        {"meta": {"error": None, "tokens_sent": 4, "tokens_received": 6}},
+        {
+            "meta": {
+                "error": None,
+                "completed_at": "2024-01-01T00:00:00Z",
+                "tokens_sent": 4,
+                "tokens_received": 6,
+            }
+        },
     )
     log.close()
 
@@ -280,6 +289,7 @@ def test_end_includes_a_zero_token_count_the_adapter_did_report(tmp_path: Path) 
         {
             "meta": {
                 "error": None,
+                "completed_at": "2024-01-01T00:00:00Z",
                 "tokens_sent": 4,
                 "tokens_received": 6,
                 "tokens_cached_in": 0,
@@ -332,6 +342,30 @@ def test_end_excludes_a_model_mode_expects_own_tokens(tmp_path: Path) -> None:
     end = next(e for e in _lines(tmp_path / "events.jsonl") if e["ev"] == "end")
     assert "tokens_sent" not in end
     assert "tokens_received" not in end
+
+
+def test_end_omits_token_keys_without_completed_at(tmp_path: Path) -> None:
+    """#860: the same presence rule the run's own totals use
+    (`_TotalsAccumulator.observe`) -- an effect whose `meta` has token keys
+    but no `completed_at` gains none of them on its own `end` line."""
+    log = EventLog(tmp_path / "events.jsonl")
+    log.on_start("prime.ask", {})
+    log.on_complete(
+        "prime.ask",
+        {
+            "meta": {
+                "error": None,
+                "tokens_sent": 4,
+                "tokens_received": 6,
+                "cost_usd": 0.01,
+            }
+        },
+    )
+    log.close()
+
+    end = next(e for e in _lines(tmp_path / "events.jsonl") if e["ev"] == "end")
+    for key in ("tokens_sent", "tokens_received", "cost_usd"):
+        assert key not in end
 
 
 def test_complete_without_a_matching_start_gets_a_null_id_and_no_crash(

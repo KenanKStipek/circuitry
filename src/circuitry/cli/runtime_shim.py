@@ -77,7 +77,7 @@ from .effective_settings import (
     resolve_effective_settings,
     secret_definition_sources,
 )
-from .events import EventLog, _int_field, _int_field_optional
+from .events import EventLog, _effect_totals_fields, _int_field, _int_field_optional
 from .interrupts import SigHupInterrupt, SigTermInterrupt
 from .library_sources import LibraryRegistry, LibrarySourceError
 from .live_state import LiveStateMirror
@@ -405,21 +405,20 @@ class _TotalsAccumulator:
         if not isinstance(meta, dict) or not meta.get("completed_at"):
             return
         self.effects_run += 1
-        self.tokens_sent += _int_field(meta, "tokens_sent_total", "tokens_sent")
-        self.tokens_received += _int_field(
-            meta, "tokens_received_total", "tokens_received"
-        )
-        cached_in = _int_field_optional(meta, "tokens_cached_in_total", "tokens_cached_in")
-        if cached_in is not None:
-            self.tokens_cached_in = (self.tokens_cached_in or 0) + cached_in
-        cache_write = _int_field_optional(
-            meta, "tokens_cache_write_total", "tokens_cache_write"
-        )
-        if cache_write is not None:
-            self.tokens_cache_write = (self.tokens_cache_write or 0) + cache_write
-        cost = meta.get("cost_usd")
-        if isinstance(cost, (int, float)) and not isinstance(cost, bool):
-            self.cost_usd = (self.cost_usd or 0.0) + cost
+        # The same keys, precedence and presence rule as this one effect's
+        # own `--events` `end` line (#860): the totals are this function's
+        # sum of every effect's `_effect_totals_fields`.
+        fields = _effect_totals_fields(meta)
+        self.tokens_sent += fields.get("tokens_sent", 0)
+        self.tokens_received += fields.get("tokens_received", 0)
+        if "tokens_cached_in" in fields:
+            self.tokens_cached_in = (self.tokens_cached_in or 0) + fields["tokens_cached_in"]
+        if "tokens_cache_write" in fields:
+            self.tokens_cache_write = (self.tokens_cache_write or 0) + fields[
+                "tokens_cache_write"
+            ]
+        if "cost_usd" in fields:
+            self.cost_usd = (self.cost_usd or 0.0) + fields["cost_usd"]
 
     def totals(self, *, wall_time_s: float) -> dict[str, Any]:
         totals: dict[str, Any] = {

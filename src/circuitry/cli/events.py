@@ -91,15 +91,18 @@ def _effect_totals_fields(meta: dict[str, Any] | None) -> dict[str, Any]:
     Reads ``meta`` with the exact same precedence
     ``_TotalsAccumulator.observe``/``_run_totals`` use (``<field>_total``
     before the plain field, present only when the adapter reported it, zero
-    included) so the sum of every effect's own end-line fields equals the
-    run's own totals -- a container (``use``, ``dynamic``, a plain
-    ``loop``/``if``) never sets any of these fields on its own ``meta``, so
-    it naturally gets none here either; a model-mode ``expect:``'s own
-    tokens live nested at ``meta.expect`` rather than at these top-level
-    keys, so they are excluded here the same way they are excluded from the
-    totals (#786).
+    included), and the same ``completed_at`` presence rule (#860) --
+    ``_TotalsAccumulator.observe`` sums this function's own return value,
+    so the key list, the precedence and the presence rule are written once
+    -- so the sum of every effect's own end-line fields equals the run's
+    own totals -- a container (``use``, ``dynamic``, a plain ``loop``/
+    ``if``) never sets any of these fields on its own ``meta``, so it
+    naturally gets none here either; a model-mode ``expect:``'s own tokens
+    live nested at ``meta.expect`` rather than at these top-level keys, so
+    they are excluded here the same way they are excluded from the totals
+    (#786).
     """
-    if not isinstance(meta, dict):
+    if not isinstance(meta, dict) or not meta.get("completed_at"):
         return {}
     fields: dict[str, Any] = {}
     sent = _int_field_optional(meta, "tokens_sent_total", "tokens_sent")
