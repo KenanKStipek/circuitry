@@ -2898,7 +2898,11 @@ struct LiveCapturingObserver<'a> {
 }
 
 impl RunObserver for LiveCapturingObserver<'_> {
-    fn effect_start(&self, _path: &EffectPath) -> electricity_vm::observer::InstanceId {
+    fn effect_start(
+        &self,
+        _path: &EffectPath,
+        _label: Option<&str>,
+    ) -> electricity_vm::observer::InstanceId {
         1
     }
 
@@ -3009,7 +3013,11 @@ struct NestedLiveCapturingObserver {
 }
 
 impl RunObserver for NestedLiveCapturingObserver {
-    fn effect_start(&self, _path: &EffectPath) -> electricity_vm::observer::InstanceId {
+    fn effect_start(
+        &self,
+        _path: &EffectPath,
+        _label: Option<&str>,
+    ) -> electricity_vm::observer::InstanceId {
         1
     }
 

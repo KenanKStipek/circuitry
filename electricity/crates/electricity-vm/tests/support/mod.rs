@@ -424,7 +424,11 @@ impl RecordingObserver {
 }
 
 impl RunObserver for RecordingObserver {
-    fn effect_start(&self, path: &EffectPath) -> electricity_vm::observer::InstanceId {
+    fn effect_start(
+        &self,
+        path: &EffectPath,
+        _label: Option<&str>,
+    ) -> electricity_vm::observer::InstanceId {
         self.events
             .borrow_mut()
             .push(Event::Start(path.to_string()));
@@ -520,8 +524,12 @@ pub struct CancelOnStart<'a> {
 }
 
 impl RunObserver for CancelOnStart<'_> {
-    fn effect_start(&self, path: &EffectPath) -> electricity_vm::observer::InstanceId {
-        let instance = self.inner.effect_start(path);
+    fn effect_start(
+        &self,
+        path: &EffectPath,
+        label: Option<&str>,
+    ) -> electricity_vm::observer::InstanceId {
+        let instance = self.inner.effect_start(path, label);
         if path.to_string() == self.target {
             self.token.request(2);
         }

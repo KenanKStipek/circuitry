@@ -1055,13 +1055,27 @@ pub async fn execute_tool<R: ParamsCtx>(
     // pass's meta.attempts around (#668).
     pop_leaf(&meta_node, "attempts");
 
+    // An optional label (#861), rendered against the same context
+    // params/params_json render against, right before start fires --
+    // `logger.warning("Tool %r: %s", ...)` on a render failure, the
+    // same `log::warn!`-only convention (no `meta.warnings`) every
+    // other label warning in this PR uses.
+    let (label, label_warning) = super::render_effect_label(op.label.as_ref(), ctx);
+    if let Some(warning) = label_warning {
+        let name_repr = Value::Str(name.to_string()).py_repr();
+        log::warn!("Tool {name_repr}: {warning}");
+    }
+    if let Some(label) = &label {
+        set_leaf(store, &meta_node, "label", Value::Str(label.clone()));
+    }
+
     // `store.fire_effect_start(self.defn.name, node)` -- before
     // `require_tool`, so a denial below leaves this call's own
     // start/complete pair unbalanced, exactly as Python's own
     // `AllowlistError` (never caught, so `fire_effect_complete` is never
     // reached either) does.
     let effect_path = frame.effect_path(&op.path);
-    let instance = observer.effect_start(&effect_path);
+    let instance = observer.effect_start(&effect_path, label.as_deref());
 
     let max_attempts = tool.retries.max_attempts.max(1);
     let base_backoff_ms = tool.retries.backoff_ms;

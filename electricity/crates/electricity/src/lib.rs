@@ -926,13 +926,23 @@ struct Observer<'a> {
 }
 
 impl RunObserver for Observer<'_> {
-    fn effect_start(&self, path: &EffectPath) -> electricity_vm::observer::InstanceId {
+    fn effect_start(
+        &self,
+        path: &EffectPath,
+        label: Option<&str>,
+    ) -> electricity_vm::observer::InstanceId {
         if let Some(log) = self.events {
-            return log.on_start(&path.to_string());
+            return log.on_start(&path.to_string(), label);
         }
         let instance = self.next_instance.get() + 1;
         self.next_instance.set(instance);
         instance
+    }
+
+    fn pass_started(&self, path: &EffectPath, iteration: usize, label: &str) {
+        if let Some(log) = self.events {
+            log.on_pass(&path.to_string(), iteration, label);
+        }
     }
 
     fn effect_complete(

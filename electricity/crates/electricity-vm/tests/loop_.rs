@@ -242,7 +242,11 @@ impl RunObserver for DispatchObserver {
         self.dispatches.borrow_mut().push((branches, concurrency));
         self.paths.borrow_mut().push(path.to_string());
     }
-    fn effect_start(&self, _path: &electricity_bytecode::EffectPath) -> InstanceId {
+    fn effect_start(
+        &self,
+        _path: &electricity_bytecode::EffectPath,
+        _label: Option<&str>,
+    ) -> InstanceId {
         0
     }
 }

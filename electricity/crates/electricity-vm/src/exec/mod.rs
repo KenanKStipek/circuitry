@@ -253,6 +253,47 @@ pub(crate) fn normalize_labels(labels: Option<&Value>) -> Value {
     }
 }
 
+/// `core/label.py::render_effect_label` (#861) -- an effect's own
+/// `label:` (never the run's own top-level one, `electricity::label::
+/// render_document_label`; a different template with a different job,
+/// despite sharing `clean_label`), rendered against *ctx* -- the same
+/// context its other templates see at the moment it starts. Returns
+/// `(label, warning)`: *label* is `None` for no template, or empty
+/// after cleaning; *warning* is set, *label* `None`, when rendering
+/// raised -- plus one more step a run's own label never needs: the
+/// cleaned text is scrubbed ([`electricity_redaction::redact`]) the way
+/// every other text an event line or the state already carries is,
+/// since this context, unlike a run's own label's, can hold a resolved
+/// secret.
+pub(crate) fn render_effect_label<R: electricity_template::ScopeRoot>(
+    label: Option<&electricity_bytecode::TemplateText>,
+    ctx: &R,
+) -> (Option<String>, Option<String>) {
+    let Some(template) = label else {
+        return (None, None);
+    };
+    match electricity_template::render_template_with_root_and_escape(
+        &template.source,
+        ctx,
+        "label",
+        false,
+    ) {
+        Ok(rendered) => {
+            let cleaned = electricity_template::clean_label(&rendered);
+            if cleaned.is_empty() {
+                (None, None)
+            } else {
+                let redacted = electricity_redaction::redact(Value::Str(cleaned));
+                (Some(redacted.as_str().unwrap_or("").to_string()), None)
+            }
+        }
+        Err(err) => (
+            None,
+            Some(format!("{err}; the run continues without a label.")),
+        ),
+    }
+}
+
 /// The `ctx` a container's own children render/evaluate against --
 /// `ctx = store.state if ctx_override is None else {**ctx_override,
 /// self.defn.name: dyn}` (`core/dynamic.py::DynamicRuntime.execute`), where
@@ -543,7 +584,7 @@ pub(crate) fn execute_op<'a>(
                 // and still reaches `on_write` like any other disabled effect.
                 let is_report = matches!(&op.kind, NodeKind::Leaf(leaf) if matches!(leaf.as_ref(), LeafKind::Report(_)));
                 if !is_report {
-                    let instance = observer.effect_start(&effect_path);
+                    let instance = observer.effect_start(&effect_path, None);
                     observer.effect_complete(&effect_path, instance, None, true);
                 }
                 observer.write();

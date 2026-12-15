@@ -208,8 +208,11 @@ pub(crate) async fn execute_loop(
     };
 
     let effect_path = frame.effect_path(&op.path);
+    // The loop's own start line never carries a label of its own
+    // (#861) -- a labelled loop's template renders at the start of
+    // every *pass* instead (`RunObserver::pass_started`, below).
     let instance = if is_named {
-        observer.effect_start(&effect_path)
+        observer.effect_start(&effect_path, None)
     } else {
         0
     };
@@ -666,6 +669,7 @@ async fn run_loop_body<'a>(
                         .await
                     } else {
                         run_each_chain(
+                            op,
                             &collection,
                             as_name,
                             max_iterations,
@@ -1111,6 +1115,25 @@ fn kept_body_effect_record(op: &Op) -> Value {
     Value::Dict(m)
 }
 
+/// A labelled loop's own `pass_labels` list (#861), padded and
+/// overwritten at *index* -- `Store.set_pass_label`, ported: an
+/// earlier, not-yet-started pass that never set its own entry reads
+/// back as `null`, same as any other pad.
+fn set_pass_label(store: &Store, meta: &NodeRef, index: u32, label: Option<&str>) {
+    let mut labels: Vec<Value> = match store.peek(meta, &key("pass_labels")) {
+        Some(Slot::Value(Value::List(ref items))) => items.clone(),
+        _ => Vec::new(),
+    };
+    while labels.len() <= index as usize {
+        labels.push(Value::None);
+    }
+    labels[index as usize] = match label {
+        Some(s) => Value::Str(s.to_string()),
+        None => Value::None,
+    };
+    store.set_leaf(meta, key("pass_labels"), Value::List(labels));
+}
+
 /// `core/loop.py::LoopRuntime._execute_body` -- runs *body_ops* once,
 /// in order, against *write_node*, rebuilding the within-pass overlay
 /// after every step. Returns this pass's own `{"executed_effects": [...],
@@ -1137,9 +1160,42 @@ async fn execute_body<'a>(
     // `resume_pass` names (its caller's own job), positional within
     // this one pass the same way a chain/branch's own skip is.
     resume_active: bool,
+    // This pass's own 0-based index -- #861's own `pass` line and
+    // `meta.pass_labels` key every entry by it, regardless of flow.
+    iteration: u32,
+    // The loop's own `label:` (#861), rendered against *pass_chain* --
+    // the same bindings (`as:`/`iter.index`) this pass's own body
+    // templates see -- before anything in it runs, so the `pass` line
+    // always precedes that pass's first effect `start` line. `None`
+    // for an unlabelled loop: `set_pass_label`/`RunObserver::
+    // pass_started` are then never reached at all.
+    label: Option<&'a electricity_bytecode::TemplateText>,
+    // The loop's own path (named or not) -- `RunObserver::
+    // pass_started`'s own *path* argument.
+    loop_effect_path: &'a electricity_bytecode::EffectPath,
+    // The loop's own `meta` node, `Some` only when named -- an
+    // unnamed loop has no node of its own to carry `pass_labels` on
+    // (#861: "An effect with no node of its own carries its label on
+    // its event lines only").
+    meta: Option<&'a NodeRef>,
+    loop_name: Option<&'a str>,
 ) -> Result<(Value, IndexMap<Value, Slot>), VmError> {
     if token.is_set() {
         return Err(VmError::Cancelled);
+    }
+    if label.is_some() {
+        let pass_ctx = super::live_ctx(pass_chain, store);
+        let (pass_label, pass_label_warning) = super::render_effect_label(label, &pass_ctx);
+        if let Some(warning) = pass_label_warning {
+            let loop_repr = Value::Str(loop_name.unwrap_or("").to_string()).py_repr();
+            log::warn!("Loop {loop_repr} pass {iteration}: {warning}");
+        }
+        if let Some(m) = meta {
+            set_pass_label(store, m, iteration, pass_label.as_deref());
+        }
+        if let Some(pass_label) = &pass_label {
+            observer.pass_started(loop_effect_path, iteration as usize, pass_label);
+        }
     }
     let mut resume_active = resume_active;
     let mut executed: Vec<Value> = Vec::with_capacity(body_ops.len());
@@ -1196,6 +1252,7 @@ async fn execute_body<'a>(
 /// `core/loop.py::LoopRuntime.execute`'s own chain-flow `each` branch.
 #[allow(clippy::too_many_arguments)]
 async fn run_each_chain<'a>(
+    op: &'a Op,
     collection: &'a [Value],
     as_name: &'a str,
     max_iterations: Option<u32>,
@@ -1289,6 +1346,11 @@ async fn run_each_chain<'a>(
             observer,
             token,
             Some(idx) == resume_pass,
+            idx,
+            op.label.as_ref(),
+            &frame.effect_path(&op.path),
+            meta,
+            loop_name,
         )
         .await
         {
@@ -1482,6 +1544,11 @@ async fn run_each_tree<'a>(
                     observer,
                     token,
                     false,
+                    idx,
+                    op.label.as_ref(),
+                    &frame.effect_path(&op.path),
+                    meta,
+                    loop_name,
                 )
                 .await;
                 observer.write();
@@ -1990,6 +2057,11 @@ async fn run_while<'a>(
             observer,
             token,
             Some(iteration_count) == resume_pass,
+            iteration_count,
+            op.label.as_ref(),
+            &frame.effect_path(&op.path),
+            meta,
+            loop_name,
         )
         .await
         {

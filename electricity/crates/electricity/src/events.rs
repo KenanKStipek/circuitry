@@ -285,7 +285,7 @@ impl EventLog {
     /// this log is already disabled: a caller still
     /// holding a token from a now-disabled log hits [`EventLog::on_complete`]'s
     /// own early return before that token is ever looked up again.
-    pub fn on_start(&self, path: &str) -> u64 {
+    pub fn on_start(&self, path: &str, label: Option<&str>) -> u64 {
         if self.disabled.get() {
             return 0;
         }
@@ -316,8 +316,48 @@ impl EventLog {
             Value::from(instance_id as i64),
         );
         payload.insert(Value::Str("path".to_string()), Value::Str(path.to_string()));
+        // Present only when this effect has one (#861), right after
+        // `path` -- an unlabelled effect's `start` line is byte-for-byte
+        // what it was before this field existed.
+        if let Some(label) = label {
+            payload.insert(
+                Value::Str("label".to_string()),
+                Value::Str(label.to_string()),
+            );
+        }
         self.write_line("start", Value::Dict(payload));
         instance_id
+    }
+
+    /// Write one `pass` line (#861): a labelled loop's own pass
+    /// *iteration* starting, before that pass's first `start` line --
+    /// `v`, `seq`, `ts`, `ev`, `path` (the loop's own), then `iteration`
+    /// (0-based) and `label` (already rendered, cleaned and scrubbed).
+    /// Never called for a pass whose own label rendered empty, nor for
+    /// a loop with no `label:` at all -- `electricity_vm`'s own
+    /// `RunObserver::pass_started` doc comment.
+    pub fn on_pass(&self, path: &str, iteration: usize, label: &str) {
+        if self.disabled.get() {
+            return;
+        }
+        let mut payload = Dict::new();
+        payload.insert(Value::Str("v".to_string()), Value::from(1i64));
+        payload.insert(
+            Value::Str("seq".to_string()),
+            Value::from(self.take_seq() as i64),
+        );
+        payload.insert(Value::Str("ts".to_string()), Value::Str(now_iso_ms()));
+        payload.insert(Value::Str("ev".to_string()), Value::Str("pass".to_string()));
+        payload.insert(Value::Str("path".to_string()), Value::Str(path.to_string()));
+        payload.insert(
+            Value::Str("iteration".to_string()),
+            Value::from(iteration as i64),
+        );
+        payload.insert(
+            Value::Str("label".to_string()),
+            Value::Str(label.to_string()),
+        );
+        self.write_line("pass", Value::Dict(payload));
     }
 
     /// `path` finished, with `error` the text that became (or would
@@ -765,7 +805,7 @@ mod tests {
     fn on_progress_writes_the_cof_shaped_fields_in_order() {
         let path = temp_path("progress-fields");
         let log = EventLog::open(&path);
-        let id = log.on_start("prime.greeting");
+        let id = log.on_start("prime.greeting", None);
         log.on_progress("prime.greeting", id, 0, &progress_data(1, 6, None));
         log.close();
         let lines = read_lines(&path);
@@ -797,7 +837,7 @@ mod tests {
     fn on_progress_resets_first_token_ms_on_a_new_attempt() {
         let path = temp_path("progress-first-token-reset");
         let log = EventLog::open(&path);
-        let id = log.on_start("prime.greeting");
+        let id = log.on_start("prime.greeting", None);
         // Attempt 0's own first delta -- `first_token_ms` is pinned to
         // this call's own elapsed time.
         log.on_progress("prime.greeting", id, 0, &progress_data(1, 3, None));
@@ -1079,7 +1119,7 @@ mod tests {
     fn start_and_complete_pair_by_path_with_an_ms_field() {
         let path = temp_path("pairing");
         let log = EventLog::open(&path);
-        let id = log.on_start("prime");
+        let id = log.on_start("prime", None);
         log.on_complete("prime", id, None);
         log.close();
         let lines = read_lines(&path);
@@ -1103,8 +1143,8 @@ mod tests {
         // regardless of finish order.
         let path = temp_path("overlapping");
         let log = EventLog::open(&path);
-        let id_a = log.on_start("prime.lp.step");
-        let id_b = log.on_start("prime.lp.step");
+        let id_a = log.on_start("prime.lp.step", None);
+        let id_b = log.on_start("prime.lp.step", None);
         assert_eq!((id_a, id_b), (0, 1));
         log.on_complete("prime.lp.step", id_a, None);
         log.on_complete("prime.lp.step", id_b, None);

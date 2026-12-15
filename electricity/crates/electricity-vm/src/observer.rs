@@ -32,11 +32,15 @@ pub type InstanceId = u64;
 /// implements just that one.
 pub trait RunObserver {
     /// A named effect is about to run (DESIGN.md's own "balanced start/
-    /// complete hooks on every exit path; no hooks for an unnamed `if`"
+    /// complete hooks on every exit path; no hooks for an unnamed `if`
     /// rule, issue #431) -- returns this call's own
     /// [`InstanceId`], which the matching [`RunObserver::effect_complete`]
-    /// call must be given back.
-    fn effect_start(&self, _path: &EffectPath) -> InstanceId {
+    /// call must be given back. *label* is this effect's own `label:`
+    /// (#861), already rendered, cleaned and scrubbed -- `None` when it
+    /// has none (no `label:` at all, or one that rendered empty);
+    /// `electricity` (lib)'s own `Observer` carries it onto the
+    /// `start` line, right after `path`.
+    fn effect_start(&self, _path: &EffectPath, _label: Option<&str>) -> InstanceId {
         0
     }
 
@@ -70,6 +74,19 @@ pub trait RunObserver {
     /// `min(max_workers, n)`; PR #440 fixed this pairing, which used to
     /// be backwards).
     fn dispatch(&self, _path: &EffectPath, _branches: usize, _concurrency: usize) {}
+
+    /// A labelled loop's own pass *iteration* begins, before that
+    /// pass's first effect (#861) -- `--events`'s own `pass` line.
+    /// *path* is the loop's own path (named or not -- the same
+    /// fallback [`crate::exec::effect_label`] uses for an unnamed
+    /// effect); *label* is already rendered, cleaned and scrubbed.
+    /// Never called for a pass whose own label rendered empty, nor for
+    /// a loop with no `label:` at all -- `electricity-compiler` only
+    /// ever sets `Op::label` from an author's own `label:` key, so a
+    /// loop with none renders nothing and this hook never fires for
+    /// it. Default no-op, like every other hook here; only
+    /// `electricity` (lib)'s own `Observer` implements it for real.
+    fn pass_started(&self, _path: &EffectPath, _iteration: usize, _label: &str) {}
 
     /// The store changed in a way a live-state mirror should eventually
     /// reflect -- coalesced by the caller (`LiveStateMirror`,
@@ -275,7 +292,7 @@ mod tests {
     fn null_observer_accepts_every_hook_without_panicking() {
         let observer = NullObserver;
         let path = EffectPath::root();
-        let instance = observer.effect_start(&path);
+        let instance = observer.effect_start(&path, None);
         assert_eq!(instance, 0);
         observer.effect_complete(&path, instance, Some("boom"), true);
         observer.dispatch(&path, 3, 2);

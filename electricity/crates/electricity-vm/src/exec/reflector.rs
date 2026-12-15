@@ -100,8 +100,21 @@ pub(crate) async fn execute_reflector(
     // reflector.py::ReflectorRuntime.execute`'s own matching clear).
     store.set_leaf(&meta_node, key("error"), Value::None);
 
+    // An optional label (#861), rendered against this run's own state
+    // -- the reflector itself takes no `ctx` of its own; each iteration
+    // below builds its own plan context fresh.
+    let (label, label_warning) =
+        super::render_effect_label(op.label.as_ref(), &store.snapshot(&store.root));
+    if let Some(warning) = label_warning {
+        let name_repr = Value::Str(name.to_string()).py_repr();
+        log::warn!("Reflector {name_repr}: {warning}");
+    }
+    if let Some(label) = &label {
+        store.set_leaf(&meta_node, key("label"), Value::Str(label.clone()));
+    }
+
     let effect_path = frame.effect_path(&op.path);
-    let instance = observer.effect_start(&effect_path);
+    let instance = observer.effect_start(&effect_path, label.as_deref());
 
     let iterations = std::cmp::max(1, reflector.max_iterations);
 

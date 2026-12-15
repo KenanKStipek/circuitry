@@ -86,8 +86,22 @@ pub(crate) fn execute_conditional<'a>(
                 let meta = store.ensure_dict(&node, key("meta")).map_err(store_err)?;
                 write_conditional_meta_start(store, &meta, cond, *threshold, op.labels.as_ref());
 
+                // An optional label (#861), rendered against the same
+                // context the condition itself evaluates against,
+                // right before this decision's own start fires.
+                let live_root = super::live_scope::LiveRoot::new(ctx_chain, store, frame);
+                let (own_label, own_label_warning) =
+                    super::render_effect_label(op.label.as_ref(), &live_root);
+                if let Some(warning) = own_label_warning {
+                    let name_repr = Value::Str(name.to_string()).py_repr();
+                    log::warn!("Conditional {name_repr}: {warning}");
+                }
+                if let Some(own_label) = &own_label {
+                    store.set_leaf(&meta, key("label"), Value::Str(own_label.clone()));
+                }
+
                 let effect_path = frame.effect_path(&op.path);
-                let instance = observer.effect_start(&effect_path);
+                let instance = observer.effect_start(&effect_path, own_label.as_deref());
                 let result = decide_and_run(
                     op,
                     cond,

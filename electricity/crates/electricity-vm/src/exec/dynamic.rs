@@ -205,9 +205,6 @@ pub(crate) fn execute_dynamic<'a>(
             .map_err(store_err)?;
         write_dynamic_meta_start(store, &meta_node, run_ctx, flow, op.labels.as_ref());
 
-        let effect_path = frame.effect_path(&op.path);
-        let instance = observer.effect_start(&effect_path);
-
         // *ctx_chain* for this dynamic's own children always extends the
         // *inherited* chain with one more entry -- exactly
         // `core/dynamic.py::DynamicRuntime.execute`'s own `ctx =
@@ -253,6 +250,24 @@ pub(crate) fn execute_dynamic<'a>(
             );
             child_chain.push(CtxSource::Live(crate::node_from_entries(self_entry)));
         }
+
+        // An optional label (#861), rendered against the same context
+        // its own children see -- computed the same way the real
+        // `child_chain` just above is, since nothing it depends on
+        // (`ctx_chain`, `isolated`, `dyn_node`) has changed between here
+        // and there.
+        let live_root = super::live_scope::LiveRoot::new(&child_chain, store, frame);
+        let (own_label, own_label_warning) =
+            super::render_effect_label(op.label.as_ref(), &live_root);
+        if let Some(warning) = own_label_warning {
+            log::warn!("Dynamic {}: {warning}", dynamic_name_repr(name));
+        }
+        if let Some(own_label) = &own_label {
+            store.set_leaf(&meta_node, key("label"), Value::Str(own_label.clone()));
+        }
+
+        let effect_path = frame.effect_path(&op.path);
+        let instance = observer.effect_start(&effect_path, own_label.as_deref());
 
         let body_result = match body {
             Region::Block { ops, .. } => {
