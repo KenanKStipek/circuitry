@@ -51,6 +51,78 @@ def _truncate_error(error: str) -> str:
     return error[:_ERROR_MAX_CHARS]
 
 
+def _int_field(meta: dict[str, Any], *keys: str) -> int:
+    """The first of *keys* present on *meta* as a real (non-bool) int, else 0.
+
+    Tries ``<field>_total`` before the plain field so a prompt's run total
+    (#313: every attempt — failed, retried, fallen-back-from) counts instead
+    of just the attempt that finally answered. Shared with ``runtime_shim``'s
+    own ``_TotalsAccumulator``/``_run_totals``, which this module's
+    ``_int_field_optional`` also backs (#855): an effect's own ``end`` line
+    must read these fields the same way the run's totals do, so the
+    invariant between them holds by construction.
+    """
+    for key in keys:
+        value = meta.get(key)
+        if isinstance(value, int) and not isinstance(value, bool):
+            return value
+    return 0
+
+
+def _int_field_optional(meta: dict[str, Any], *keys: str) -> int | None:
+    """Like :func:`_int_field`, but ``None`` (not 0) when none of *keys* is
+    present -- for a count that is itself absent rather than null/zero when
+    a provider never reported it (#627's ``tokens_cached_in``/
+    ``tokens_cache_write``): a run with no cache usage anywhere must not
+    gain these keys on ``last_run.totals`` at all.
+    """
+    for key in keys:
+        value = meta.get(key)
+        if isinstance(value, int) and not isinstance(value, bool):
+            return value
+    return None
+
+
+def _effect_totals_fields(meta: dict[str, Any] | None) -> dict[str, Any]:
+    """What this one effect added to the run's totals (#855): the keys
+    present on ``runtime.last_run.totals`` for this effect alone, in the
+    order those totals carry them.
+
+    Reads ``meta`` with the exact same precedence
+    ``_TotalsAccumulator.observe``/``_run_totals`` use (``<field>_total``
+    before the plain field, present only when the adapter reported it, zero
+    included), and the same ``completed_at`` presence rule (#855) --
+    ``_TotalsAccumulator.observe`` sums this function's own return value,
+    so the key list, the precedence and the presence rule are written once
+    -- so the sum of every effect's own end-line fields equals the run's
+    own totals -- a container (``use``, ``dynamic``, a plain ``loop``/
+    ``if``) never sets any of these fields on its own ``meta``, so it
+    naturally gets none here either; a model-mode ``expect:``'s own tokens
+    live nested at ``meta.expect`` rather than at these top-level keys, so
+    they are excluded here the same way they are excluded from the totals
+    (#786).
+    """
+    if not isinstance(meta, dict) or not meta.get("completed_at"):
+        return {}
+    fields: dict[str, Any] = {}
+    sent = _int_field_optional(meta, "tokens_sent_total", "tokens_sent")
+    if sent is not None:
+        fields["tokens_sent"] = sent
+    received = _int_field_optional(meta, "tokens_received_total", "tokens_received")
+    if received is not None:
+        fields["tokens_received"] = received
+    cached_in = _int_field_optional(meta, "tokens_cached_in_total", "tokens_cached_in")
+    if cached_in is not None:
+        fields["tokens_cached_in"] = cached_in
+    cache_write = _int_field_optional(meta, "tokens_cache_write_total", "tokens_cache_write")
+    if cache_write is not None:
+        fields["tokens_cache_write"] = cache_write
+    cost = meta.get("cost_usd")
+    if isinstance(cost, (int, float)) and not isinstance(cost, bool):
+        fields["cost_usd"] = cost
+    return fields
+
+
 def _engine_label() -> str:
     return f"cof {resolve_version()}"
 
@@ -248,6 +320,12 @@ class EventLog:
             self._disable("start", exc)
 
     def on_complete(self, path: str, node: dict[str, Any]) -> None:
+        """Write one ``end`` line, plus whatever *node*'s own ``meta``
+        added to the run's totals (#855): ``tokens_sent``/
+        ``tokens_received``/``tokens_cached_in``/``tokens_cache_write``/
+        ``cost_usd``, each present only when ``_effect_totals_fields``
+        finds it there, in that order, after ``ms``/``error``.
+        """
         if self._disabled:
             return
         try:
@@ -285,6 +363,7 @@ class EventLog:
                     payload["ms"] = ms
                 if error is not None:
                     payload["error"] = _truncate_error(str(error))
+                payload.update(_effect_totals_fields(meta))
                 self._write_line(payload)
         except Exception as exc:
             self._disable("end", exc)

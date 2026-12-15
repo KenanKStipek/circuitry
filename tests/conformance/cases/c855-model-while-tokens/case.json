@@ -1,0 +1,7 @@
+{
+  "spec_case": "issue #855 (an effect's own end line carries its token counts and cost)",
+  "description": "A named model-mode while runs two condition checks before stopping, each reporting its own tokens -- the loop's own end line carries the sum of both checks (meta.tokens_sent_total/tokens_received_total), the same figure the run's own totals add; its body's own plain tool carries nothing.",
+  "engines": ["python", "electricity"],
+  "config": "config.json",
+  "expect": "success"
+}

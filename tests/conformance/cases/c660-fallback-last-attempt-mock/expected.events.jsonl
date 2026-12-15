@@ -1,8 +1,8 @@
-{"v":1,"seq":0,"ts":"2026-11-10T03:32:02.070Z","ev":"run_start","run_id":"5d6e81ad-5c77-4e43-9459-e9e390c8d100","orchestration":"orchestration.yml","config":"materialized-config.json","engine":"cof 0.1.0","pid":14156}
-{"v":1,"seq":1,"ts":"2026-11-10T03:32:02.072Z","ev":"start","id":0,"path":"prime"}
-{"v":1,"seq":2,"ts":"2026-11-10T03:32:02.072Z","ev":"start","id":1,"path":"prime.p1"}
-{"v":1,"seq":3,"ts":"2026-11-10T03:32:02.105Z","ev":"end","id":1,"path":"prime.p1","ok":false,"ms":33,"error":"All adapter attempts failed: [{'adapter': 'lmstudio', 'model': 'm', 'status': 'failed', 'error': \"OpenAI-compatible request failed (curl exit 22) model='m' url=http://127.0.0.1:<MOCK_PORT>/v1/chat/completions: nope\", 'tokens_sent': None, 'tokens_received': None, 'error_code': 'guardrail_violation', 'http_status': 400}, {'adapter': 'vllm', 'model': 'm2', 'status': 'failed', 'error': 'OpenAI-compatible request failed (curl exit 22) model=\\'m2\\' url=http://127.0.0.1:<MOCK_PORT>/v1/chat/completions: {\"error\": {"}
-{"v":1,"seq":4,"ts":"2026-11-10T03:32:02.106Z","ev":"start","id":2,"path":"prime.p2"}
-{"v":1,"seq":5,"ts":"2026-11-10T03:32:02.125Z","ev":"end","id":2,"path":"prime.p2","ok":true,"ms":20}
-{"v":1,"seq":6,"ts":"2026-11-10T03:32:02.125Z","ev":"end","id":0,"path":"prime","ok":true,"ms":54}
-{"v":1,"seq":7,"ts":"2026-11-10T03:32:02.126Z","ev":"run_end","ok":true}
+{"v":1,"seq":0,"ts":"2026-12-15T20:13:19.270Z","ev":"run_start","run_id":"9dd6ab3b-6da3-42dd-808b-e0f120bf6f8b","orchestration":"orchestration.yml","config":"materialized-config.json","engine":"cof 0.1.0","pid":64923}
+{"v":1,"seq":1,"ts":"2026-12-15T20:13:19.271Z","ev":"start","id":0,"path":"prime"}
+{"v":1,"seq":2,"ts":"2026-12-15T20:13:19.272Z","ev":"start","id":1,"path":"prime.p1"}
+{"v":1,"seq":3,"ts":"2026-12-15T20:13:19.303Z","ev":"end","id":1,"path":"prime.p1","ok":false,"ms":31,"error":"All adapter attempts failed: [{'adapter': 'lmstudio', 'model': 'm', 'status': 'failed', 'error': \"OpenAI-compatible request failed (curl exit 22) model='m' url=http://127.0.0.1:<MOCK_PORT>/v1/chat/completions: nope\", 'tokens_sent': None, 'tokens_received': None, 'error_code': 'guardrail_violation', 'http_status': 400}, {'adapter': 'vllm', 'model': 'm2', 'status': 'failed', 'error': 'OpenAI-compatible request failed (curl exit 22) model=\\'m2\\' url=http://127.0.0.1:<MOCK_PORT>/v1/chat/completions: {\"error\": {"}
+{"v":1,"seq":4,"ts":"2026-12-15T20:13:19.303Z","ev":"start","id":2,"path":"prime.p2"}
+{"v":1,"seq":5,"ts":"2026-12-15T20:13:19.320Z","ev":"end","id":2,"path":"prime.p2","ok":true,"ms":17,"tokens_sent":1,"tokens_received":1}
+{"v":1,"seq":6,"ts":"2026-12-15T20:13:19.320Z","ev":"end","id":0,"path":"prime","ok":true,"ms":49}
+{"v":1,"seq":7,"ts":"2026-12-15T20:13:19.320Z","ev":"run_end","ok":true}
