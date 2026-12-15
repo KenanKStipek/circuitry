@@ -1,0 +1,41 @@
+interface:
+  inputs:
+    items: {type: array, default: [1, 2]}
+effects:
+  - type: loop
+    name: passes
+    max_iterations: 4
+    while:
+      mode: cel
+      expr: "state.iter.count < 2"
+    body:
+      - type: use
+        name: pass
+        outputs:
+          said: {path: prime.ask.value}
+        inline: |
+          effects:
+            - type: prompt
+              name: ask
+              template: "one question for this pass"
+            - type: tool
+              name: settle
+              provider: shell
+              params: {command: sleep, args: ["1"], allowed_commands: [sleep]}
+  - type: loop
+    name: items
+    each: {in: "input.items", as: "item"}
+    body:
+      - type: tool
+        name: nap
+        provider: shell
+        params: {command: sleep, args: ["0.3"], allowed_commands: [sleep]}
+finally:
+  - type: use
+    name: wrapup
+    inline: |
+      effects:
+        - type: tool
+          name: tidy
+          provider: json
+          params: {mode: stringify, input: {done: true}}

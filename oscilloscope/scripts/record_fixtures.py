@@ -632,6 +632,76 @@ prime.thank:
     ),
 ]
 
+# Issue #857's own fixture: a `while` loop (`max_iterations` well
+# above the two passes it actually runs) whose body is a `use: inline:`
+# child with declared `outputs:`, so each pass's own prompt and tool
+# drop out of state the moment that pass's `use` completes -- exactly
+# the shape the issue measured a real run's Totals/Store/effects
+# counter getting wrong. `settle`'s own 1s sleep (and `nap`'s 0.3s)
+# are real time, long enough for a 50ms poll to catch the prompt
+# already finished before its own `use` parent collapses it, the same
+# way a real run's live-state writes do -- short enough that this
+# whole case still finishes well inside the recorder's own timeout.
+GAP_SHAPES_CASES: list[Case] = [
+    Case(
+        name="gap_shapes",
+        doc="""\
+interface:
+  inputs:
+    items: {type: array, default: [1, 2]}
+effects:
+  - type: loop
+    name: passes
+    max_iterations: 4
+    while:
+      mode: cel
+      expr: "state.iter.count < 2"
+    body:
+      - type: use
+        name: pass
+        outputs:
+          said: {path: prime.ask.value}
+        inline: |
+          effects:
+            - type: prompt
+              name: ask
+              template: "one question for this pass"
+            - type: tool
+              name: settle
+              provider: shell
+              params: {command: sleep, args: ["1"], allowed_commands: [sleep]}
+  - type: loop
+    name: items
+    each: {in: "input.items", as: "item"}
+    body:
+      - type: tool
+        name: nap
+        provider: shell
+        params: {command: sleep, args: ["0.3"], allowed_commands: [sleep]}
+finally:
+  - type: use
+    name: wrapup
+    inline: |
+      effects:
+        - type: tool
+          name: tidy
+          provider: json
+          params: {mode: stringify, input: {done: true}}
+""",
+        replies="""\
+prime.passes.iter_0.pass.ask:
+  - text: "first answer"
+    tokens_sent: 3000
+    tokens_received: 500
+prime.passes.iter_1.pass.ask:
+  - text: "second answer"
+    tokens_sent: 3200
+    tokens_received: 400
+""",
+        timeout_s=20.0,
+    ),
+]
+
 # Issue #637's own fixtures: a real `cof` run against the reference
 # fake CLIs under `tests/agent_live_fakes/` (streamed slowly with real
 # `time.sleep`s, so a poll mid-run genuinely catches `meta.live` and
@@ -1245,6 +1315,21 @@ def main() -> int:
     # own promise is every other committed fixture untouched.
     if "--parity-only" not in sys.argv:
         for case in COST_FIXTURE_CASES:
+            record_one(case, cof_bin, engine="cof", out_name=f"{case.name}_cof")
+            if electricity_bin is not None:
+                record_one(case, electricity_bin, engine="electricity", out_name=f"{case.name}_electricity")
+            else:
+                print(
+                    f"record_fixtures.py: 'electricity' not found on PATH; "
+                    f"skipping the electricity half of {case.name}",
+                    file=sys.stderr,
+                )
+
+    # GAP_SHAPES_CASES (issue #857): same both-engines pairing as
+    # COST_FIXTURE_CASES, for a dedicated fixture test rather than
+    # `store_fixtures.rs`/`engine_parity.rs`.
+    if "--parity-only" not in sys.argv:
+        for case in GAP_SHAPES_CASES:
             record_one(case, cof_bin, engine="cof", out_name=f"{case.name}_cof")
             if electricity_bin is not None:
                 record_one(case, electricity_bin, engine="electricity", out_name=f"{case.name}_electricity")
