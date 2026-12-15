@@ -58,6 +58,7 @@ import sys
 import uuid
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import unquote, urlsplit
 
 from .. import http_conventions
 from ..preflight import CheckResult
@@ -97,6 +98,75 @@ def _host_reachable(host: str, port: int, *, timeout: float = 2.0) -> bool:
             return True
     except Exception:
         return False
+
+
+def _first(value: Any) -> str:
+    """The first item of a comma-joined libpq multi-host/multi-port value
+    (or just ``str(value)`` for a single one) — ``check()`` probes only the
+    first host of a ``host1,host2`` ``DATABASE_URL``, same as connecting
+    would try first."""
+    return str(value).split(",")[0].strip()
+
+
+def _database_url_conninfo(url: str) -> dict[str, Any]:
+    """``{"host": ..., "port": ...}`` (whatever keys ``DATABASE_URL`` sets),
+    via ``psycopg.conninfo.conninfo_to_dict`` when the driver is installed,
+    else a best-effort ``urlsplit`` fallback — never the DSN itself, which
+    may carry a password."""
+    try:
+        import psycopg
+    except ImportError:
+        return _database_url_conninfo_fallback(url)
+    try:
+        return psycopg.conninfo.conninfo_to_dict(url)
+    except Exception:
+        return {}
+
+
+def _database_url_conninfo_fallback(url: str) -> dict[str, Any]:
+    """``urlsplit``-based stand-in for ``conninfo_to_dict`` when ``psycopg``
+    isn't installed — only a ``postgres://``/``postgresql://`` URI is
+    understood; a libpq keyword/value string (``host=... port=...``) is not,
+    the same gap ``conninfo_to_dict`` itself would have without the driver.
+    ``urlsplit(...).port`` raises on a multi-host netloc, so the host/port
+    split is done by hand instead."""
+    scheme, sep, _ = url.partition("://")
+    if not sep or scheme not in ("postgres", "postgresql"):
+        return {}
+    netloc = urlsplit(url).netloc
+    netloc = netloc.rsplit("@", 1)[-1]  # drop user:password@, if present
+    if not netloc:
+        return {}
+    first_host = netloc.split(",")[0]
+    host, _, port_str = first_host.rpartition(":")
+    if not host:
+        host, port_str = first_host, ""
+    host = unquote(host)
+    if not host:
+        return {}
+    info: dict[str, Any] = {"host": host}
+    if port_str.isdigit():
+        info["port"] = int(port_str)
+    return info
+
+
+def _database_url_host_port() -> tuple[str | None, int | None]:
+    url = (os.environ.get("DATABASE_URL") or "").strip()
+    if not url:
+        return None, None
+    info = _database_url_conninfo(url)
+    host = info.get("host")
+    port = info.get("port")
+    return (_first(host) or None) if host else None, (
+        int(_first(port)) if port and _first(port).isdigit() else None
+    )
+
+
+def _pgport_env() -> int | None:
+    value = os.environ.get("PGPORT")
+    if value and _first(value).isdigit():
+        return int(_first(value))
+    return None
 
 
 def _scrub_exc(exc: BaseException) -> str:
@@ -313,20 +383,34 @@ class PostgresPlugin:
             exit_code=None,
         )
 
+    def _probe_host_port(self) -> tuple[str, int]:
+        """The ``(host, port)`` ``check()`` probes — resolved the same way
+        ``execute()`` connects: this plugin's own ``host``/``port`` first,
+        else ``DATABASE_URL``, else ``PGHOST``/``PGPORT``, else
+        ``localhost:5432``. Each field resolves independently, matching
+        ``_connect_kwargs()``, which overrides only the fields it sets."""
+        url_host, url_port = _database_url_host_port()
+        host = self.host or url_host or os.environ.get("PGHOST") or "localhost"
+        port = self.port or url_port or _pgport_env() or 5432
+        return _first(host), port
+
     def check(self) -> CheckResult:
         missing: list[str] = []
-        if not _driver_available():
+        driver_available = _driver_available()
+        if not driver_available:
             missing.append("library:psycopg")
 
-        host = self.host or "localhost"
-        port = self.port or 5432
-        if not _host_reachable(host, port):
+        host, port = self._probe_host_port()
+        host_missing = False
+        if not host.startswith("/") and not _host_reachable(host, port):
             missing.append(f"host:{host}:{port}")
+            host_missing = True
 
         if missing:
-            return CheckResult(
-                ok=False,
-                missing=missing,
-                message='pip install "psycopg[binary]"',
-            )
+            hints = []
+            if not driver_available:
+                hints.append('pip install "psycopg[binary]"')
+            if host_missing:
+                hints.append(f"{host}:{port} is not accepting connections")
+            return CheckResult(ok=False, missing=missing, message="; ".join(hints))
         return CheckResult(ok=True, missing=[])

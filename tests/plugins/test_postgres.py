@@ -561,6 +561,151 @@ def test_check_reports_missing_library_and_host(monkeypatch: pytest.MonkeyPatch)
     assert "host:127.0.0.1:1" in result.missing
 
 
+@pytest.fixture
+def host_reachable_calls(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, int]]:
+    """Forces the driver to read as present and records every
+    ``(host, port)`` ``check()`` probes, instead of actually dialing it."""
+    import circuitry.plugins.postgres as postgres_module
+
+    monkeypatch.setattr(postgres_module, "_driver_available", lambda: True)
+    calls: list[tuple[str, int]] = []
+    monkeypatch.setattr(
+        postgres_module,
+        "_host_reachable",
+        lambda host, port, **kwargs: calls.append((host, port)) or True,
+    )
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.delenv("PGHOST", raising=False)
+    monkeypatch.delenv("PGPORT", raising=False)
+    return calls
+
+
+def test_check_probes_localhost_5432_by_default(
+    host_reachable_calls: list[tuple[str, int]],
+) -> None:
+    assert PostgresPlugin().check().ok is True
+    assert host_reachable_calls == [("localhost", 5432)]
+
+
+def test_check_probes_pghost_pgport_over_the_default(
+    host_reachable_calls: list[tuple[str, int]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PGHOST", "pg.env")
+    monkeypatch.setenv("PGPORT", "2222")
+
+    assert PostgresPlugin().check().ok is True
+    assert host_reachable_calls == [("pg.env", 2222)]
+
+
+def test_check_probes_database_url_over_pghost_pgport(
+    host_reachable_calls: list[tuple[str, int]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PGHOST", "pg.env")
+    monkeypatch.setenv("PGPORT", "2222")
+    monkeypatch.setenv("DATABASE_URL", "postgresql://admin:sekrit-pw@dsn.example:1111/app")
+
+    assert PostgresPlugin().check().ok is True
+    assert host_reachable_calls == [("dsn.example", 1111)]
+
+
+def test_check_probes_config_host_port_over_database_url(
+    host_reachable_calls: list[tuple[str, int]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DATABASE_URL", "postgresql://admin:sekrit-pw@dsn.example:1111/app")
+
+    assert PostgresPlugin(host="cfg.host", port=3333).check().ok is True
+    assert host_reachable_calls == [("cfg.host", 3333)]
+
+
+def test_check_probes_the_first_host_of_a_multi_host_database_url(
+    host_reachable_calls: list[tuple[str, int]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(
+        "DATABASE_URL", "postgresql://admin:sekrit-pw@host1:1111,host2:2222/app"
+    )
+
+    assert PostgresPlugin().check().ok is True
+    assert host_reachable_calls == [("host1", 1111)]
+
+
+def test_check_does_not_tcp_probe_a_unix_socket_host(
+    host_reachable_calls: list[tuple[str, int]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DATABASE_URL", "postgresql://%2Fvar%2Frun%2Fpostgresql:5432/app")
+
+    result = PostgresPlugin().check()
+
+    assert result.ok is True
+    assert host_reachable_calls == []  # never TCP-probed, and never counted missing
+
+
+def test_check_message_reports_the_unreachable_host_not_the_driver_hint(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import circuitry.plugins.postgres as postgres_module
+
+    monkeypatch.setattr(postgres_module, "_driver_available", lambda: True)
+    monkeypatch.setattr(postgres_module, "_host_reachable", lambda host, port, **kwargs: False)
+    monkeypatch.setenv("DATABASE_URL", "postgresql://admin:sekrit-pw@db.example:5433/app")
+
+    result = PostgresPlugin().check()
+
+    assert result.ok is False
+    assert result.missing == ["host:db.example:5433"]
+    assert result.message == "db.example:5433 is not accepting connections"
+    assert 'pip install "psycopg[binary]"' not in (result.message or "")
+
+
+def test_check_never_leaks_a_database_url_password_into_the_result(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import circuitry.plugins.postgres as postgres_module
+
+    monkeypatch.setattr(postgres_module, "_driver_available", lambda: True)
+    monkeypatch.setattr(postgres_module, "_host_reachable", lambda host, port, **kwargs: False)
+    monkeypatch.setenv("DATABASE_URL", "postgresql://admin:sekrit-pw@db.example:5433/app")
+
+    result = PostgresPlugin().check()
+
+    serialized = json.dumps(
+        {"ok": result.ok, "missing": result.missing, "message": result.message}
+    )
+    assert "sekrit-pw" not in serialized
+    assert "admin" not in serialized
+
+
+def test_check_driver_missing_message_and_fallback_dsn_parsing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With the driver absent, ``DATABASE_URL`` is parsed by the
+    ``urlsplit`` fallback instead of ``psycopg.conninfo`` -- the message
+    names the unreachable endpoint, not the DSN or its credentials, and
+    still carries the driver hint."""
+    import importlib.util
+
+    real_find_spec = importlib.util.find_spec
+
+    def fake_find_spec(name: str, *args: Any, **kwargs: Any) -> Any:
+        if name == "psycopg":
+            return None
+        return real_find_spec(name, *args, **kwargs)
+
+    monkeypatch.setattr(importlib.util, "find_spec", fake_find_spec)
+    monkeypatch.setitem(sys.modules, "psycopg", None)
+    # Port 1 is reserved and never listening -- a deterministic unreachable host.
+    monkeypatch.setenv("DATABASE_URL", "postgresql://admin:sekrit-pw@127.0.0.1:1/app")
+
+    result = PostgresPlugin().check()
+
+    assert result.ok is False
+    assert result.missing == ["library:psycopg", "host:127.0.0.1:1"]
+    assert result.message == (
+        'pip install "psycopg[binary]"; 127.0.0.1:1 is not accepting connections'
+    )
+    assert "sekrit-pw" not in result.message
+    assert "admin" not in result.message
+
+
 # --------------------------------------------------------------------------
 # Credential redaction + end-to-end run recording
 # --------------------------------------------------------------------------
