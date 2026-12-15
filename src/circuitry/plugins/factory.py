@@ -109,6 +109,9 @@ from .notion import NotionPlugin
 from .pdf_extract import PdfExtractPlugin
 from .playwright import PlaywrightPlugin
 from .port_check import PortCheckPlugin
+from .postgres import DEFAULT_SSLMODE as _POSTGRES_DEFAULT_SSLMODE
+from .postgres import INSECURE_SSLMODES as _POSTGRES_INSECURE_SSLMODES
+from .postgres import PostgresPlugin
 from .process_list import ProcessListPlugin
 from .python_eval import PythonEvalPlugin
 from .regex import RegexPlugin
@@ -505,6 +508,33 @@ def _build_surrealdb(cfg: dict[str, Any]) -> ToolPlugin:
     )
 
 
+# postgres (tool plugin, #851) reads host/port/dbname/sslmode/
+# connect_timeout_s/statement_timeout_ms from runtime.plugins.postgres --
+# all non-secret. Credentials are deliberately absent here: the plugin
+# takes them from DATABASE_URL / the libpq env vars only, never from this
+# config, so nothing secret can reach runtime.effective_settings or
+# persisted state.
+def _build_postgres(cfg: dict[str, Any]) -> ToolPlugin:
+    sslmode = str(cfg.get("sslmode") or _POSTGRES_DEFAULT_SSLMODE).strip().lower()
+    allow_insecure = bool(cfg.get("allow_insecure", False))
+    if sslmode in _POSTGRES_INSECURE_SSLMODES and not allow_insecure:
+        raise ValueError(
+            "Insecure postgres sslmode requested. Set runtime.plugins.postgres.sslmode to "
+            "'require'/'verify-ca'/'verify-full', or explicitly set "
+            "runtime.plugins.postgres.allow_insecure=true for local development."
+        )
+    return PostgresPlugin(
+        host=str(cfg["host"]) if cfg.get("host") else None,
+        port=int(cfg["port"]) if cfg.get("port") else None,
+        dbname=str(cfg["dbname"]) if cfg.get("dbname") else None,
+        sslmode=sslmode,
+        connect_timeout_s=int(cfg["connect_timeout_s"]) if cfg.get("connect_timeout_s") else None,
+        statement_timeout_ms=(
+            int(cfg["statement_timeout_ms"]) if cfg.get("statement_timeout_ms") else None
+        ),
+    )
+
+
 # systemone reads base_url / api_key_env / allow_remote from
 # runtime.plugins.systemone; the key itself comes from the named environment
 # variable at dispatch, so nothing secret can reach config or saved state.
@@ -619,6 +649,7 @@ PLUGIN_REGISTRY: dict[str, PluginBuilder] = {
     "gdrive": _build_gdrive,
     "s3": _build_s3_tool,
     "surrealdb": _build_surrealdb,
+    "postgres": _build_postgres,
     "systemone": _build_systemone,
     "playwright": _build_playwright,
     "screenshot": _build_screenshot,

@@ -101,9 +101,9 @@ subset of the language:
 
 ## What electricity can't run yet
 
-- **Tool providers.** electricity builds <!-- doc-counts:start electricity-tool-count -->18<!-- doc-counts:end electricity-tool-count --> of Circuitry's <!-- doc-counts:start tool-plugin-count -->76<!-- doc-counts:end tool-plugin-count --> tool plugins
+- **Tool providers.** electricity builds <!-- doc-counts:start electricity-tool-count -->18<!-- doc-counts:end electricity-tool-count --> of Circuitry's <!-- doc-counts:start tool-plugin-count -->77<!-- doc-counts:end tool-plugin-count --> tool plugins
   (the list above). A document, or a `use: {path:}` child, naming any of the
-  other <!-- doc-counts:start electricity-unsupported-count -->58<!-- doc-counts:end electricity-unsupported-count --> is
+  other <!-- doc-counts:start electricity-unsupported-count -->59<!-- doc-counts:end electricity-unsupported-count --> is
   refused before the run starts; a plan compiled
   mid-run that names one (an inline `use`, a reflector plan or a
   decomposition plan) stops the run there instead, and `on_error` never

@@ -96,7 +96,7 @@ Seventy-odd ship in-tree. By purpose:
 | Browser | `playwright`, `screenshot` |
 | Communication | `email_smtp`, `slack`, `discord` |
 | Productivity SaaS | `github`, `jira`, `linear`, `notion`, `gcalendar`, `gdrive` |
-| Storage | `s3`, `surrealdb` |
+| Storage | `s3`, `surrealdb`, `postgres` |
 | Audio / image / video | `ffmpeg`, `comfyui`, `imagemagick`, `exiftool`, `ocr`, `yt_dlp`, `mediainfo` |
 | PDF / documents | `pdf_extract`, `pdf_render`, `pandoc` |
 | Embeddings / RAG | `embed`, `rerank`, `vector_search` |
@@ -422,5 +422,5 @@ is the behaviour above.
 ## See also
 
 - [Plugin Extension Guide](../plugins.md) · [Adapter Conformance](../adapter-conformance.md) · [Postgres Persistence](../postgres-persistence.md).
-- [`docs/plugins/ffmpeg.md`](../plugins/ffmpeg.md) · [`docs/plugins/comfyui.md`](../plugins/comfyui.md) · [`docs/plugins/surrealdb.md`](../plugins/surrealdb.md) · [`docs/plugins/agent.md`](../plugins/agent.md) · [Binary tool plugins](../plugins/binary-tools.md) · [Runtime Plugin Catalog](../runtime-plugins.md).
+- [`docs/plugins/ffmpeg.md`](../plugins/ffmpeg.md) · [`docs/plugins/comfyui.md`](../plugins/comfyui.md) · [`docs/plugins/surrealdb.md`](../plugins/surrealdb.md) · [`docs/plugins/postgres.md`](../plugins/postgres.md) · [`docs/plugins/agent.md`](../plugins/agent.md) · [Binary tool plugins](../plugins/binary-tools.md) · [Runtime Plugin Catalog](../runtime-plugins.md).
 - [Threat Model](../threat-model.md).

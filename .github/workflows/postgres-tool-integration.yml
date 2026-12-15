@@ -1,0 +1,52 @@
+name: Postgres tool plugin integration
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    # Jobs with the draft condition below skip on a draft PR;
+    # ready_for_review runs them once the PR is marked ready.
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - "src/circuitry/plugins/postgres.py"
+      - "tests/integration/test_postgres_tool_integration.py"
+      - ".github/workflows/postgres-tool-integration.yml"
+
+jobs:
+  postgres-tool-integration:
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          pip install -e ".[tools]" -c electricity/scripts/generator-constraints.txt
+          pip install -r requirements-dev.txt
+          pip install "psycopg[binary]"
+
+      - name: Run Postgres tool plugin integration tests
+        env:
+          CIRCUITRY_RUN_INTEGRATION: "1"
+          PGHOST: localhost
+          PGPORT: "5432"
+          PGUSER: postgres
+          PGPASSWORD: postgres
+          PGDATABASE: postgres
+        run: pytest -m integration tests/integration/test_postgres_tool_integration.py

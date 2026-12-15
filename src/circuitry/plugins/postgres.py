@@ -1,0 +1,332 @@
+"""Postgres tool plugin via psycopg 3. Parameter-bound SQL and transactions
+from an orchestration — distinct from ``runtime.persistence.backend:
+postgres`` (whole-run snapshots, :mod:`circuitry.core.store.postgres`) and
+the ``postgres`` runtime plugin (runs/effects, :mod:`circuitry.
+runtime_plugins.postgres`): neither lets a document query a table.
+
+Optional dep: ``psycopg``. Install with ``pip install "psycopg[binary]"`` —
+*not* ``circuitry-cof[postgres]``, which installs ``psycopg2-binary`` for the
+unrelated ``postgres`` *runtime* plugin above (#851).
+
+Auth: credentials are read from the environment ONLY — ``DATABASE_URL`` (a
+full libpq connection URI) or the standard libpq variables (``PGHOST``,
+``PGPORT``, ``PGUSER``, ``PGPASSWORD``, ``PGDATABASE``, ...), exactly as
+``psycopg.connect()`` already resolves them with no further arguments. They
+are never read from ``runtime.plugins.postgres`` or from a param, so they
+cannot reach ``runtime.effective_settings`` or persisted run state.
+
+Config (``runtime.plugins.postgres``), non-secret only:
+  - ``host`` / ``port`` / ``dbname``: override whatever ``DATABASE_URL`` or
+    the libpq env vars would otherwise pick, when given.
+  - ``sslmode``: default ``"require"``. ``disable``/``allow``/``prefer``
+    need an explicit ``allow_insecure: true`` (same guard as
+    ``PostgresStatePersistence``). Always passed explicitly to the driver,
+    so it overrides whatever ``sslmode`` a ``DATABASE_URL`` embeds, default
+    included -- a connection string can't silently downgrade it.
+  - ``connect_timeout_s``: libpq connect timeout, in seconds.
+  - ``statement_timeout_ms``: server-side ``statement_timeout``, in
+    milliseconds.
+
+Params:
+  - ``mode``: ``"query"`` (default, returns rows) | ``"execute"`` (returns a
+    row count) | ``"transaction"`` (a list of statements, all or nothing).
+  - ``sql`` (query/execute): a SQL string with named placeholders
+    (``%(name)s``).
+  - ``params`` (query/execute, optional): a dict of bound values. A ``dict``
+    or ``list`` value binds as ``jsonb``.
+  - ``statements`` (transaction): a list of ``{sql, params}``, run in one
+    transaction.
+  - ``read_only`` (optional, default ``false``): runs the statement(s) in a
+    read-only transaction.
+
+Every mode runs inside one explicit transaction (``conn.transaction()``),
+including a lone ``query``/``execute`` call — the only way ``read_only``
+actually takes effect server-side is inside an explicit transaction block,
+not Postgres's own implicit per-statement one (verified against a live
+Postgres 16 while building this plugin: ``conn.read_only = True`` under
+autocommit silently did nothing).
+"""
+
+from __future__ import annotations
+
+import datetime
+import decimal
+import importlib.util
+import os
+import socket
+import sys
+import uuid
+from dataclasses import dataclass
+from typing import Any
+
+from .. import http_conventions
+from ..preflight import CheckResult
+from .base import ToolResult, _as_bool
+
+DEFAULT_SSLMODE = "require"
+MODES = ("query", "execute", "transaction")
+INSECURE_SSLMODES = frozenset({"disable", "allow", "prefer"})
+
+
+def _load_driver() -> Any:
+    try:
+        import psycopg  # type: ignore[import-not-found]
+    except ImportError as exc:
+        raise RuntimeError(
+            'postgres: psycopg not installed. Install with: pip install "psycopg[binary]"'
+        ) from exc
+    return psycopg
+
+
+def _driver_available() -> bool:
+    """Whether ``psycopg`` is importable, without importing it — same
+    in-``sys.modules`` short-circuit as ``surrealdb``'s ``_sdk_available``,
+    for a test double with no ``__spec__``."""
+    module = sys.modules.get("psycopg")
+    if module is not None:
+        return True
+    try:
+        return importlib.util.find_spec("psycopg") is not None
+    except (ImportError, ValueError):
+        return False
+
+
+def _host_reachable(host: str, port: int, *, timeout: float = 2.0) -> bool:
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except Exception:
+        return False
+
+
+def _scrub_exc(exc: BaseException) -> str:
+    """``str(exc)``, with any embedded URL's userinfo removed — a libpq
+    error naming the server it tried never carries credentials, but this
+    stays consistent with every other surface that interpolates ``{exc}``
+    into a failure message (``surrealdb``, ``webhook``, ``mcp``)."""
+    return http_conventions.scrub_embedded_urls(str(exc))
+
+
+def _jsonable(value: Any) -> Any:
+    """Coerce a driver-decoded value to a JSON-safe one.
+
+    ``jsonb`` columns already decode to ``dict``/``list`` by default; this
+    recurses into them (a no-op past the first level) and converts the
+    three types the default decode leaves non-JSON: ``Decimal`` to its exact
+    string (never a ``float`` — money must not round), a date/time value to
+    ISO-8601, and a ``UUID`` to its string form.
+    """
+    if value is None or isinstance(value, bool | int | float | str):
+        return value
+    if isinstance(value, decimal.Decimal):
+        return str(value)
+    if isinstance(value, datetime.datetime | datetime.date | datetime.time):
+        return value.isoformat()
+    if isinstance(value, uuid.UUID):
+        return str(value)
+    if isinstance(value, bytes | bytearray | memoryview):
+        return bytes(value).hex()
+    if isinstance(value, dict):
+        return {str(k): _jsonable(v) for k, v in value.items()}
+    if isinstance(value, list | tuple | set):
+        return [_jsonable(item) for item in value]
+    return str(value)
+
+
+def _bind_params(psycopg: Any, params: dict[str, Any] | None) -> dict[str, Any]:
+    """*params* with every ``dict``/``list`` value wrapped as ``jsonb`` —
+    psycopg never adapts a bare ``dict``/``list`` parameter on its own, and
+    values are bound, never interpolated into the SQL text."""
+    if not params:
+        return {}
+    jsonb = psycopg.types.json.Jsonb
+    return {
+        str(k): (jsonb(v) if isinstance(v, dict | list) else v) for k, v in params.items()
+    }
+
+
+def _fetch_rows(cur: Any) -> list[dict[str, Any]]:
+    if cur.description is None:
+        return []
+    return [{str(k): _jsonable(v) for k, v in row.items()} for row in cur.fetchall()]
+
+
+def _columns(cur: Any) -> list[str] | None:
+    if cur.description is None:
+        return None
+    return [col.name for col in cur.description]
+
+
+def _require_sql(params: dict[str, Any], *, mode: str) -> str:
+    sql = params.get("sql")
+    if not isinstance(sql, str) or not sql.strip():
+        raise ValueError(f"postgres {mode} requires params['sql'] as a non-empty string.")
+    return sql
+
+
+def _require_bound_params(params: dict[str, Any], *, mode: str) -> dict[str, Any]:
+    bound = params.get("params")
+    if bound is not None and not isinstance(bound, dict):
+        raise ValueError(f"postgres {mode}: params['params'] must be a dict of bound values.")
+    return bound or {}
+
+
+def _parse_statements(params: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
+    statements = params.get("statements")
+    if not isinstance(statements, list) or not statements:
+        raise ValueError(
+            "postgres transaction requires params['statements'] as a non-empty list."
+        )
+    parsed: list[tuple[str, dict[str, Any]]] = []
+    for index, statement in enumerate(statements):
+        if not isinstance(statement, dict):
+            raise ValueError(
+                f"postgres transaction: statements[{index}] must be an object with 'sql'."
+            )
+        sql = statement.get("sql")
+        if not isinstance(sql, str) or not sql.strip():
+            raise ValueError(
+                f"postgres transaction: statements[{index}] requires 'sql' as a non-empty "
+                "string."
+            )
+        bound = statement.get("params")
+        if bound is not None and not isinstance(bound, dict):
+            raise ValueError(
+                f"postgres transaction: statements[{index}]['params'] must be a dict."
+            )
+        parsed.append((sql, bound or {}))
+    return parsed
+
+
+@dataclass(frozen=True)
+class PostgresPlugin:
+    name: str = "postgres"
+    host: str | None = None
+    port: int | None = None
+    dbname: str | None = None
+    sslmode: str = DEFAULT_SSLMODE
+    connect_timeout_s: int | None = None
+    statement_timeout_ms: int | None = None
+
+    @property
+    def base_url(self) -> str:
+        """Surfaced as the effect's target in verbose/TUI output. Names
+        only the configured, non-secret host/port/dbname — never the
+        environment-sourced DSN, which may carry credentials."""
+        return f"{self.host or '(env)'}:{self.port or 5432}/{self.dbname or '(env)'}"
+
+    def _connect_kwargs(self) -> dict[str, Any]:
+        kwargs: dict[str, Any] = {"sslmode": self.sslmode}
+        if self.host:
+            kwargs["host"] = self.host
+        if self.port:
+            kwargs["port"] = self.port
+        if self.dbname:
+            kwargs["dbname"] = self.dbname
+        if self.connect_timeout_s:
+            kwargs["connect_timeout"] = int(self.connect_timeout_s)
+        if self.statement_timeout_ms:
+            kwargs["options"] = f"-c statement_timeout={int(self.statement_timeout_ms)}"
+        return kwargs
+
+    def execute(
+        self,
+        *,
+        params: dict[str, Any],
+        timeout_seconds: int = 300,
+    ) -> ToolResult:
+        del timeout_seconds  # covered by connect_timeout_s / statement_timeout_ms instead.
+
+        mode = str(params.get("mode") or "query").lower()
+        if mode not in MODES:
+            raise ValueError(
+                f"postgres: unknown mode {mode!r}. Expected one of: {', '.join(MODES)}."
+            )
+        read_only = _as_bool(params.get("read_only"), default=False)
+
+        if mode == "transaction":
+            statements = _parse_statements(params)
+        else:
+            statements = [(_require_sql(params, mode=mode), _require_bound_params(params, mode=mode))]
+
+        psycopg = _load_driver()
+        conninfo = (os.environ.get("DATABASE_URL") or "").strip()
+
+        try:
+            conn = psycopg.connect(conninfo, **self._connect_kwargs())
+        except Exception as exc:
+            return ToolResult(
+                value=None,
+                raw={"mode": mode, "sqlstate": getattr(exc, "sqlstate", None), "retryable": True},
+                stdout=None,
+                stderr=f"postgres: cannot connect ({_scrub_exc(exc)}).",
+                exit_code=None,
+                ok=False,
+            )
+
+        try:
+            rows_per_statement: list[list[dict[str, Any]]] = []
+            rowcounts: list[int] = []
+            columns_per_statement: list[list[str] | None] = []
+            conn.read_only = read_only
+            with conn.transaction():
+                for sql, bound in statements:
+                    with conn.cursor(row_factory=psycopg.rows.dict_row) as cur:
+                        cur.execute(sql, _bind_params(psycopg, bound))
+                        rows_per_statement.append(_fetch_rows(cur))
+                        rowcounts.append(cur.rowcount)
+                        columns_per_statement.append(_columns(cur))
+        except Exception as exc:
+            return ToolResult(
+                value=None,
+                raw={
+                    "mode": mode,
+                    "sqlstate": getattr(exc, "sqlstate", None),
+                    "retryable": False,
+                },
+                stdout=None,
+                stderr=f"postgres {mode} failed: {_scrub_exc(exc)}",
+                exit_code=None,
+                ok=False,
+            )
+        finally:
+            conn.close()
+
+        if mode == "query":
+            value: Any = rows_per_statement[0]
+            raw_rowcount: Any = rowcounts[0]
+            raw_columns: Any = columns_per_statement[0]
+        elif mode == "execute":
+            value = rowcounts[0]
+            raw_rowcount = rowcounts[0]
+            raw_columns = columns_per_statement[0]
+        else:
+            value = rows_per_statement
+            raw_rowcount = rowcounts
+            raw_columns = columns_per_statement
+
+        return ToolResult(
+            value=value,
+            raw={"mode": mode, "rowcount": raw_rowcount, "columns": raw_columns},
+            stdout=None,
+            stderr=None,
+            exit_code=None,
+        )
+
+    def check(self) -> CheckResult:
+        missing: list[str] = []
+        if not _driver_available():
+            missing.append("library:psycopg")
+
+        host = self.host or "localhost"
+        port = self.port or 5432
+        if not _host_reachable(host, port):
+            missing.append(f"host:{host}:{port}")
+
+        if missing:
+            return CheckResult(
+                ok=False,
+                missing=missing,
+                message='pip install "psycopg[binary]"',
+            )
+        return CheckResult(ok=True, missing=[])
