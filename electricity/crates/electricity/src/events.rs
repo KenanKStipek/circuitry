@@ -1115,6 +1115,10 @@ mod tests {
         let log = EventLog::open(&path);
         let id = log.on_start("prime.ask");
         let meta = decision_dict(vec![
+            (
+                "completed_at",
+                Value::Str("2024-01-01T00:00:00Z".to_string()),
+            ),
             ("tokens_sent_total", Value::from(13i64)),
             ("tokens_received_total", Value::from(5i64)),
             ("tokens_cached_in_total", Value::from(9i64)),
@@ -1155,6 +1159,10 @@ mod tests {
         let log = EventLog::open(&path);
         let id = log.on_start("prime.ask");
         let meta = decision_dict(vec![
+            (
+                "completed_at",
+                Value::Str("2024-01-01T00:00:00Z".to_string()),
+            ),
             ("tokens_sent", Value::from(8i64)),
             ("tokens_sent_total", Value::from(13i64)),
             ("tokens_received", Value::from(3i64)),
@@ -1182,6 +1190,10 @@ mod tests {
         let log = EventLog::open(&path);
         let id = log.on_start("prime.ask");
         let meta = decision_dict(vec![
+            (
+                "completed_at",
+                Value::Str("2024-01-01T00:00:00Z".to_string()),
+            ),
             ("tokens_sent", Value::from(4i64)),
             ("tokens_received", Value::from(6i64)),
         ]);
@@ -1189,6 +1201,10 @@ mod tests {
         log.close();
         let lines = read_lines(&path);
         let end = lines[1].as_dict().unwrap();
+        assert_eq!(
+            end.get(&Value::Str("tokens_sent".to_string())),
+            Some(&Value::from(4i64))
+        );
         assert!(!end.contains_key(&Value::Str("tokens_cached_in".to_string())));
         assert!(!end.contains_key(&Value::Str("tokens_cache_write".to_string())));
         assert!(!end.contains_key(&Value::Str("cost_usd".to_string())));
@@ -1203,6 +1219,10 @@ mod tests {
         let log = EventLog::open(&path);
         let id = log.on_start("prime.ask");
         let meta = decision_dict(vec![
+            (
+                "completed_at",
+                Value::Str("2024-01-01T00:00:00Z".to_string()),
+            ),
             ("tokens_sent", Value::from(4i64)),
             ("tokens_received", Value::from(6i64)),
             ("tokens_cached_in", Value::from(0i64)),
@@ -1236,6 +1256,29 @@ mod tests {
             "tokens_cache_write",
             "cost_usd",
         ] {
+            assert!(!end.contains_key(&Value::Str(key.to_string())));
+        }
+        fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn on_complete_omits_token_keys_without_completed_at() {
+        // #860: the same presence rule the run's own totals use
+        // (`Totals::observe_meta`) -- a meta with token keys but no
+        // truthy `completed_at` gains none of them on its own end line.
+        let path = temp_path("end-tokens-no-completed-at");
+        let log = EventLog::open(&path);
+        let id = log.on_start("prime.ask");
+        let meta = decision_dict(vec![
+            ("tokens_sent", Value::from(4i64)),
+            ("tokens_received", Value::from(6i64)),
+            ("cost_usd", Value::from(0.01)),
+        ]);
+        log.on_complete("prime.ask", id, None, Some(&meta));
+        log.close();
+        let lines = read_lines(&path);
+        let end = lines[1].as_dict().unwrap();
+        for key in ["tokens_sent", "tokens_received", "cost_usd"] {
             assert!(!end.contains_key(&Value::Str(key.to_string())));
         }
         fs::remove_file(&path).unwrap();

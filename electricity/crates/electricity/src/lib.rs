@@ -793,24 +793,13 @@ impl Totals {
         self.effects_run.set(self.effects_run.get() + 1);
     }
 
-    /// `_int_field(meta, *keys)`: the first of *keys* present on *meta*
-    /// as a real (non-`bool`) int, else `0` -- `<field>_total` tried
-    /// before the plain field, so a prompt's own run total (every
-    /// attempt, not just the one that answered) counts when present.
-    fn int_field(meta: &electricity_value::Dict, keys: &[&str]) -> i64 {
-        for key in keys {
-            if let Some(Value::Int(electricity_value::IntValue::Small(n))) =
-                meta.get(&Value::Str((*key).to_string()))
-            {
-                return *n;
-            }
-        }
-        0
-    }
-
-    /// Like [`Self::int_field`], but `None` (not `0`) when none of
-    /// *keys* is present -- for a count that is itself absent rather
-    /// than null/zero when nothing ever reported one (#627).
+    /// `_int_field_optional(meta, *keys)`: the first of *keys* present
+    /// on *meta* as a real (non-`bool`) int, else `None` -- `<field>_
+    /// total` tried before the plain field, so a prompt's own run
+    /// total (every attempt, not just the one that answered) counts
+    /// when present; `None` (not `0`) when none of *keys* is present,
+    /// for a count that is itself absent rather than null/zero when
+    /// nothing ever reported one (#627).
     fn int_field_optional(meta: &electricity_value::Dict, keys: &[&str]) -> Option<i64> {
         for key in keys {
             if let Some(Value::Int(electricity_value::IntValue::Small(n))) =
@@ -823,43 +812,38 @@ impl Totals {
     }
 
     /// `_TotalsAccumulator.observe`'s own tokens/cost half -- *meta* is
-    /// a completing effect's own `meta` snapshot, already known to have
-    /// a truthy `completed_at` by the caller (every [`RunObserver::
-    /// record_totals`] call site only ever fires alongside its own
-    /// `effect_complete`, which only ever happens once `meta.
-    /// completed_at` is set).
+    /// a completing effect's own `meta` snapshot. Sums this same
+    /// effect's own [`effect_totals_fields`] (#860): the key list, the
+    /// `<field>_total`-before-plain precedence and the `completed_at`
+    /// presence rule are written once there, so a container's `meta`
+    /// (never setting any of these fields) and an effect whose `meta`
+    /// lacks a truthy `completed_at` both naturally add nothing here.
     fn observe_meta(&self, meta: &Value) {
         let Some(meta) = meta.as_dict() else {
             return;
         };
-        self.tokens_sent.set(
-            self.tokens_sent.get() + Self::int_field(meta, &["tokens_sent_total", "tokens_sent"]),
-        );
-        self.tokens_received.set(
-            self.tokens_received.get()
-                + Self::int_field(meta, &["tokens_received_total", "tokens_received"]),
-        );
-        if let Some(cached_in) =
-            Self::int_field_optional(meta, &["tokens_cached_in_total", "tokens_cached_in"])
-        {
-            self.tokens_cached_in
-                .set(Some(self.tokens_cached_in.get().unwrap_or(0) + cached_in));
-        }
-        if let Some(cache_write) =
-            Self::int_field_optional(meta, &["tokens_cache_write_total", "tokens_cache_write"])
-        {
-            self.tokens_cache_write.set(Some(
-                self.tokens_cache_write.get().unwrap_or(0) + cache_write,
-            ));
-        }
-        let cost = match meta.get(&Value::Str("cost_usd".to_string())) {
-            Some(Value::Int(electricity_value::IntValue::Small(n))) => Some(*n as f64),
-            Some(Value::Float(f)) => Some(*f),
-            _ => None,
-        };
-        if let Some(cost) = cost {
-            self.cost_usd
-                .set(Some(self.cost_usd.get().unwrap_or(0.0) + cost));
+        for (key, value) in effect_totals_fields(meta) {
+            match (key, value) {
+                ("tokens_sent", Value::Int(electricity_value::IntValue::Small(n))) => {
+                    self.tokens_sent.set(self.tokens_sent.get() + n);
+                }
+                ("tokens_received", Value::Int(electricity_value::IntValue::Small(n))) => {
+                    self.tokens_received.set(self.tokens_received.get() + n);
+                }
+                ("tokens_cached_in", Value::Int(electricity_value::IntValue::Small(n))) => {
+                    self.tokens_cached_in
+                        .set(Some(self.tokens_cached_in.get().unwrap_or(0) + n));
+                }
+                ("tokens_cache_write", Value::Int(electricity_value::IntValue::Small(n))) => {
+                    self.tokens_cache_write
+                        .set(Some(self.tokens_cache_write.get().unwrap_or(0) + n));
+                }
+                ("cost_usd", Value::Float(cost)) => {
+                    self.cost_usd
+                        .set(Some(self.cost_usd.get().unwrap_or(0.0) + cost));
+                }
+                _ => unreachable!("effect_totals_fields's own keys/value shapes"),
+            }
         }
     }
 
@@ -901,17 +885,33 @@ impl Totals {
     }
 }
 
+/// `meta.completed_at`'s own truthiness (#860), the same rule
+/// `electricity_vm::exec::completed_at_is_truthy` reads from a node's
+/// own `Store` slot, read here instead from a `meta` `Value` already
+/// pulled out of the store (a non-empty string; absent, empty or any
+/// other type is falsy).
+fn meta_completed_at_is_truthy(meta: &electricity_value::Dict) -> bool {
+    match meta.get(&Value::Str("completed_at".to_string())) {
+        Some(value) => value.as_str().is_some_and(|s| !s.is_empty()),
+        None => false,
+    }
+}
+
 /// What one effect's own `meta` added to `runtime.last_run.totals`
-/// (issue #855): the same fields [`Totals::observe_meta`] reads, with
-/// the same `<field>_total`-before-plain precedence and the same
-/// present-only-when-the-adapter-reported-it rule (zero included), in
-/// the order `--events`' `end` line carries them. A container (`use`,
-/// `dynamic`, a plain `loop`/`if`) never sets any of these fields on
-/// its own `meta`, so it naturally yields none here either; a
-/// model-mode `expect:`'s own tokens live nested at `meta.expect`
-/// rather than at these top-level keys, excluded here the same way
-/// they are excluded from the totals (#786).
+/// (issue #855): the same fields [`Totals::observe_meta`] sums, with
+/// the same `<field>_total`-before-plain precedence, the same
+/// present-only-when-the-adapter-reported-it rule (zero included), and
+/// the same `completed_at` presence rule (#860), in the order
+/// `--events`' `end` line carries them. A container (`use`, `dynamic`,
+/// a plain `loop`/`if`) never sets any of these fields on its own
+/// `meta`, so it naturally yields none here either; a model-mode
+/// `expect:`'s own tokens live nested at `meta.expect` rather than at
+/// these top-level keys, excluded here the same way they are excluded
+/// from the totals (#786).
 pub(crate) fn effect_totals_fields(meta: &electricity_value::Dict) -> Vec<(&'static str, Value)> {
+    if !meta_completed_at_is_truthy(meta) {
+        return Vec::new();
+    }
     let mut fields = Vec::new();
     if let Some(sent) = Totals::int_field_optional(meta, &["tokens_sent_total", "tokens_sent"]) {
         fields.push(("tokens_sent", Value::from(sent)));
@@ -2826,6 +2826,22 @@ mod tests {
     fn report_line_is_yellow_for_warning_when_colors_enabled() {
         let line = format_report_line(electricity_bytecode::ReportLevel::Warning, "hi", true);
         assert_eq!(line, "\x1b[33m▸ hi\x1b[0m");
+    }
+
+    #[test]
+    fn observe_meta_adds_nothing_without_a_truthy_completed_at() {
+        // #860: the same presence rule `effect_totals_fields` and this
+        // one's own `end` line use -- a `meta` with token/cost keys but
+        // no truthy `completed_at` must not move the running totals.
+        let totals = Totals::new();
+        let mut meta = electricity_value::Dict::new();
+        meta.insert(Value::Str("tokens_sent".to_string()), Value::from(4i64));
+        meta.insert(Value::Str("tokens_received".to_string()), Value::from(6i64));
+        meta.insert(Value::Str("cost_usd".to_string()), Value::from(0.01));
+        totals.observe_meta(&Value::Dict(meta));
+        assert_eq!(totals.tokens_sent.get(), 0);
+        assert_eq!(totals.tokens_received.get(), 0);
+        assert_eq!(totals.cost_usd.get(), None);
     }
 
     #[test]
