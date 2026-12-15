@@ -189,6 +189,151 @@ def test_end_ok_false_carries_truncated_error(tmp_path: Path) -> None:
     assert len(end["error"]) == 500
 
 
+def test_end_carries_token_and_cost_keys_after_ms_and_error_in_order(tmp_path: Path) -> None:
+    """#855: tokens_sent, tokens_received, tokens_cached_in, tokens_cache_write,
+    cost_usd, in that order, right after ms/error."""
+    log = EventLog(tmp_path / "events.jsonl")
+    log.on_start("prime.ask", {})
+    log.on_complete(
+        "prime.ask",
+        {
+            "value": None,
+            "meta": {
+                "error": "boom",
+                "tokens_sent_total": 13,
+                "tokens_received_total": 5,
+                "tokens_cached_in_total": 9,
+                "tokens_cache_write_total": 3,
+                "cost_usd": 0.02,
+            },
+        },
+    )
+    log.close()
+
+    end = next(e for e in _lines(tmp_path / "events.jsonl") if e["ev"] == "end")
+    keys = list(end.keys())
+    assert keys[keys.index("error") + 1 :] == [
+        "tokens_sent",
+        "tokens_received",
+        "tokens_cached_in",
+        "tokens_cache_write",
+        "cost_usd",
+    ]
+    assert end["tokens_sent"] == 13
+    assert end["tokens_received"] == 5
+    assert end["tokens_cached_in"] == 9
+    assert end["tokens_cache_write"] == 3
+    assert end["cost_usd"] == 0.02
+
+
+def test_end_prefers_the_total_field_over_the_plain_one(tmp_path: Path) -> None:
+    """#855: a retried/fallen-back-from prompt's own `_total` fields (the
+    sum across every attempt) win over the plain, single-attempt field --
+    the same precedence the run's own totals use."""
+    log = EventLog(tmp_path / "events.jsonl")
+    log.on_start("prime.ask", {})
+    log.on_complete(
+        "prime.ask",
+        {
+            "meta": {
+                "error": None,
+                "tokens_sent": 8,
+                "tokens_sent_total": 13,
+                "tokens_received": 3,
+                "tokens_received_total": 5,
+            },
+        },
+    )
+    log.close()
+
+    end = next(e for e in _lines(tmp_path / "events.jsonl") if e["ev"] == "end")
+    assert end["tokens_sent"] == 13
+    assert end["tokens_received"] == 5
+
+
+def test_end_omits_a_token_key_the_adapter_never_reported(tmp_path: Path) -> None:
+    """#855/#786: absent on `meta`, so absent on the `end` line too --
+    never a stale/null placeholder for a key nothing ever set."""
+    log = EventLog(tmp_path / "events.jsonl")
+    log.on_start("prime.ask", {})
+    log.on_complete(
+        "prime.ask",
+        {"meta": {"error": None, "tokens_sent": 4, "tokens_received": 6}},
+    )
+    log.close()
+
+    end = next(e for e in _lines(tmp_path / "events.jsonl") if e["ev"] == "end")
+    assert end["tokens_sent"] == 4
+    assert end["tokens_received"] == 6
+    assert "tokens_cached_in" not in end
+    assert "tokens_cache_write" not in end
+    assert "cost_usd" not in end
+
+
+def test_end_includes_a_zero_token_count_the_adapter_did_report(tmp_path: Path) -> None:
+    """#786's presence rule: present when the adapter reported it, zero
+    included -- distinct from absent entirely."""
+    log = EventLog(tmp_path / "events.jsonl")
+    log.on_start("prime.ask", {})
+    log.on_complete(
+        "prime.ask",
+        {
+            "meta": {
+                "error": None,
+                "tokens_sent": 4,
+                "tokens_received": 6,
+                "tokens_cached_in": 0,
+            }
+        },
+    )
+    log.close()
+
+    end = next(e for e in _lines(tmp_path / "events.jsonl") if e["ev"] == "end")
+    assert end["tokens_cached_in"] == 0
+
+
+def test_end_carries_nothing_for_a_container_effect(tmp_path: Path) -> None:
+    """#855: a `use`/`dynamic`/plain `loop`/`if` never sets any of these
+    fields on its own `meta`, so its `end` line gains none of them."""
+    log = EventLog(tmp_path / "events.jsonl")
+    log.on_start("prime.child", {})
+    log.on_complete("prime.child", {"meta": {"error": None}})
+    log.close()
+
+    end = next(e for e in _lines(tmp_path / "events.jsonl") if e["ev"] == "end")
+    for key in (
+        "tokens_sent",
+        "tokens_received",
+        "tokens_cached_in",
+        "tokens_cache_write",
+        "cost_usd",
+    ):
+        assert key not in end
+
+
+def test_end_excludes_a_model_mode_expects_own_tokens(tmp_path: Path) -> None:
+    """#855/#786: a tool/use's own `expect: {mode: model}` re-ask's tokens
+    live nested at `meta.expect`, never at these top-level keys -- they
+    never reach the run's own totals either, so excluding them here keeps
+    the two in agreement."""
+    log = EventLog(tmp_path / "events.jsonl")
+    log.on_start("prime.fetch", {})
+    log.on_complete(
+        "prime.fetch",
+        {
+            "meta": {
+                "error": None,
+                "expect": {"mode": "model", "tokens_sent": 9, "tokens_received": 1},
+            }
+        },
+    )
+    log.close()
+
+    end = next(e for e in _lines(tmp_path / "events.jsonl") if e["ev"] == "end")
+    assert "tokens_sent" not in end
+    assert "tokens_received" not in end
+
+
 def test_complete_without_a_matching_start_gets_a_null_id_and_no_crash(
     tmp_path: Path,
 ) -> None:

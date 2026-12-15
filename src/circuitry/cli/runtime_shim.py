@@ -77,7 +77,7 @@ from .effective_settings import (
     resolve_effective_settings,
     secret_definition_sources,
 )
-from .events import EventLog
+from .events import EventLog, _int_field, _int_field_optional
 from .interrupts import SigHupInterrupt, SigTermInterrupt
 from .library_sources import LibraryRegistry, LibrarySourceError
 from .live_state import LiveStateMirror
@@ -324,34 +324,6 @@ def _effect_meta_nodes(state: dict[str, Any]) -> list[dict[str, Any]]:
         elif isinstance(current, list):
             stack.extend(current)
     return metas
-
-
-def _int_field(meta: dict[str, Any], *keys: str) -> int:
-    """The first of *keys* present on *meta* as a real (non-bool) int, else 0.
-
-    Tries ``<field>_total`` before the plain field so a prompt's run total
-    (#313: every attempt — failed, retried, fallen-back-from) counts instead
-    of just the attempt that finally answered.
-    """
-    for key in keys:
-        value = meta.get(key)
-        if isinstance(value, int) and not isinstance(value, bool):
-            return value
-    return 0
-
-
-def _int_field_optional(meta: dict[str, Any], *keys: str) -> int | None:
-    """Like :func:`_int_field`, but ``None`` (not 0) when none of *keys* is
-    present -- for a count that is itself absent rather than null/zero when
-    a provider never reported it (#627's ``tokens_cached_in``/
-    ``tokens_cache_write``): a run with no cache usage anywhere must not
-    gain these keys on ``last_run.totals`` at all.
-    """
-    for key in keys:
-        value = meta.get(key)
-        if isinstance(value, int) and not isinstance(value, bool):
-            return value
-    return None
 
 
 def _run_totals(state: dict[str, Any], *, wall_time_s: float) -> dict[str, Any]:
