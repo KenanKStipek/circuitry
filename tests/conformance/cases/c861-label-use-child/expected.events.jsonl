@@ -1,0 +1,8 @@
+{"v":1,"seq":0,"ts":"2026-12-15T22:35:59.442Z","ev":"run_start","run_id":"ede2ade5-025c-4e72-a3b5-784f39b97371","orchestration":"orchestration.yml","config":null,"engine":"cof 0.1.0","pid":95602}
+{"v":1,"seq":1,"ts":"2026-12-15T22:35:59.444Z","ev":"start","id":0,"path":"prime"}
+{"v":1,"seq":2,"ts":"2026-12-15T22:35:59.444Z","ev":"start","id":1,"path":"prime.child_use"}
+{"v":1,"seq":3,"ts":"2026-12-15T22:35:59.447Z","ev":"start","id":2,"path":"prime.child_use.paint","label":"paint it"}
+{"v":1,"seq":4,"ts":"2026-12-15T22:35:59.447Z","ev":"end","id":2,"path":"prime.child_use.paint","ok":true,"ms":0}
+{"v":1,"seq":5,"ts":"2026-12-15T22:35:59.447Z","ev":"end","id":1,"path":"prime.child_use","ok":true,"ms":3}
+{"v":1,"seq":6,"ts":"2026-12-15T22:35:59.447Z","ev":"end","id":0,"path":"prime","ok":true,"ms":3}
+{"v":1,"seq":7,"ts":"2026-12-15T22:35:59.447Z","ev":"run_end","ok":true}

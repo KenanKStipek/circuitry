@@ -1460,14 +1460,52 @@ def _group_events_by_path(events: list[dict[str, Any]]) -> dict[str, list[dict[s
     too strict: genuinely concurrent passes are free to interleave in a
     different order on either engine. `assert_events_equal` compares such
     a path's own events as a sorted multiset instead, via
-    [`_raw_group_events_by_path`]'s own id-pairing check first."""
+    [`_raw_group_events_by_path`]'s own id-pairing check first.
+
+    A labelled tree loop's own `pass` lines (#861) are the other case: they
+    all share the loop's own single path (there is only one `start` there,
+    the loop's own), but a concurrent pass's own `pass` line is free to
+    land in a different relative order on either engine, the same
+    concurrency `start`'s multi-path case already allows for. Canonicalized
+    here, not left to the multiset fallback above, since it would also
+    have to apply to this path's `start`/`dispatch`/`end` -- there is
+    exactly one of each, so their own order is still worth checking
+    directly. [`_canonicalize_pass_order`] stable-sorts only the `pass`
+    events, by their own `iteration`, leaving every other event's position
+    untouched."""
     groups: dict[str, list[dict[str, Any]]] = {}
     for event in events:
         path = event.get("path")
         if path is None:
             continue
         groups.setdefault(path, []).append(_comparable_event(event))
+    for path, group in groups.items():
+        groups[path] = _canonicalize_pass_order(group)
     return groups
+
+
+def _canonicalize_pass_order(
+    events: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """*events* (one path's own comparable list) with its `pass` lines, if
+    any, stable-sorted by their own `iteration` -- a labelled tree loop's
+    concurrent passes don't commit to a dispatch order between engines
+    (`_group_events_by_path`'s own doc comment), but `iteration` is a
+    stable identity either engine assigns the same way, so sorting by it
+    still catches a wrong count, a duplicate, or a mismatched label. Every
+    other event (`start`, `dispatch`, `end` -- at most one of each on a
+    loop's own path) keeps its original position."""
+    pass_positions = [i for i, event in enumerate(events) if event.get("ev") == "pass"]
+    if not pass_positions:
+        return events
+    ordered_passes = sorted(
+        (event for event in events if event.get("ev") == "pass"),
+        key=lambda event: event.get("iteration", 0),
+    )
+    canonicalized = list(events)
+    for position, pass_event in zip(pass_positions, ordered_passes):
+        canonicalized[position] = pass_event
+    return canonicalized
 
 
 def _raw_group_events_by_path(

@@ -1,0 +1,11 @@
+name: c861-label-use-child
+effects:
+  - type: use
+    name: child_use
+    inline: |
+      effects:
+        - type: tool
+          name: paint
+          label: "paint it"
+          provider: json
+          params: {mode: stringify, input: {x: 1}}

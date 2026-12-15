@@ -1,11 +1,13 @@
 """`clean_label`/`render_document_label` (#752) — the cleaning rules and
-the render-failure-warns-and-continues contract both engines share."""
+the render-failure-warns-and-continues contract both engines share.
+`render_effect_label` (#861) is a second template with the same contract,
+plus a scrub step -- tested at the bottom of this file."""
 
 from __future__ import annotations
 
 import pytest
 
-from circuitry.core.label import clean_label, render_document_label
+from circuitry.core.label import clean_label, render_document_label, render_effect_label
 
 # One table, shared in spirit with electricity's own Rust unit tests for
 # `clean_label` — same inputs, same expected outputs, ported byte for byte.
@@ -95,3 +97,62 @@ def test_render_document_label_does_not_html_escape() -> None:
     )
     assert label == "R&D \"fix\" <x> 'y'"
     assert warning is None
+
+
+def test_render_effect_label_renders_against_the_given_context() -> None:
+    label, warning = render_effect_label("{{part}}", {"part": "roof"})
+    assert label == "roof"
+    assert warning is None
+
+
+def test_render_effect_label_missing_variable_renders_empty_and_no_label() -> None:
+    label, warning = render_effect_label("{{missing}}", {})
+    assert label is None
+    assert warning is None
+
+
+def test_render_effect_label_not_a_string_is_no_label_no_warning() -> None:
+    label, warning = render_effect_label(None, {})
+    assert label is None
+    assert warning is None
+
+    label, warning = render_effect_label("", {})
+    assert label is None
+    assert warning is None
+
+
+def test_render_effect_label_malformed_template_warns_once_no_label() -> None:
+    label, warning = render_effect_label("{{#open", {})
+    assert label is None
+    assert warning is not None
+    assert "label" in warning
+    assert "malformed Mustache template" in warning
+    assert warning.endswith("the run continues without a label.")
+
+
+def test_render_effect_label_cleans_the_result() -> None:
+    label, warning = render_effect_label(
+        "  {{a}}\t{{b}}  ", {"a": "roof", "b": "siding"}
+    )
+    assert label == "roof siding"
+    assert warning is None
+
+
+def test_render_effect_label_only_whitespace_cleans_to_empty_and_no_label() -> None:
+    label, warning = render_effect_label("   {{missing}}   ", {})
+    assert label is None
+    assert warning is None
+
+
+def test_render_effect_label_does_not_html_escape() -> None:
+    label, warning = render_effect_label("{{raw}}", {"raw": "R&D \"fix\" <x>"})
+    assert label == "R&D \"fix\" <x>"
+    assert warning is None
+
+
+def test_render_effect_label_scrubs_a_secret_shaped_value() -> None:
+    token = "ghp_" + "a" * 36
+    label, warning = render_effect_label("{{token}}", {"token": token})
+    assert label == "***REDACTED***"
+    assert warning is None
+    assert token not in (label or "")

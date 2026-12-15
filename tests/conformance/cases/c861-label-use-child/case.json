@@ -1,0 +1,6 @@
+{
+  "spec_case": "#861",
+  "description": "A labelled effect inside a `use` child: its `start` line and `meta.label` carry the label under the child's own namespaced path, the same as every other field a child effect writes.",
+  "engines": ["python", "electricity"],
+  "expect": "success"
+}

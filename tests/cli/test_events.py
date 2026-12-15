@@ -68,6 +68,42 @@ def test_run_start_carries_label_right_after_orchestration(tmp_path: Path) -> No
     assert keys.index("config") == keys.index("label") + 1
 
 
+def test_on_start_omits_label_when_node_has_none(tmp_path: Path) -> None:
+    """An effect's own `label:` (#861) is absent, or its `meta` has no
+    `label` key at all (an unlabelled effect) -- the `start` line carries
+    no `label` key, byte-identical to before this field existed."""
+    log = EventLog(tmp_path / "events.jsonl")
+    log.on_start("prime.step", {"meta": {}})
+    log.close()
+
+    assert "label" not in _lines(tmp_path / "events.jsonl")[0]
+
+
+def test_on_start_carries_label_right_after_path(tmp_path: Path) -> None:
+    log = EventLog(tmp_path / "events.jsonl")
+    log.on_start("prime.step", {"meta": {"label": "paint the roof"}})
+    log.close()
+
+    line = _lines(tmp_path / "events.jsonl")[0]
+    assert line["label"] == "paint the roof"
+    keys = list(line.keys())
+    assert keys.index("label") == keys.index("path") + 1
+
+
+def test_on_pass_writes_v_seq_ts_ev_path_iteration_label(tmp_path: Path) -> None:
+    log = EventLog(tmp_path / "events.jsonl")
+    log.on_pass("prime.parts", 2, "roof")
+    log.close()
+
+    line = _lines(tmp_path / "events.jsonl")[0]
+    assert line["v"] == 1
+    assert line["ev"] == "pass"
+    assert line["path"] == "prime.parts"
+    assert line["iteration"] == 2
+    assert line["label"] == "roof"
+    assert line["ts"].endswith("Z")
+
+
 def test_dispatch_payload_carries_branches_and_concurrency(tmp_path: Path) -> None:
     """`branches` is the true branch total; `concurrency` is the ceiling
     the pool actually enforces — the two differ whenever `max_concurrency`

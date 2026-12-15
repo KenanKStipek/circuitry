@@ -1,0 +1,8 @@
+{
+  "spec_case": "#861",
+  "description": "A `label:` template that renders a configured secret's resolved value (read into state through an unrelated `env_vars` effect, since a secret's own `{secret: name}` resolution never reaches a template's context) is scrubbed the same way `meta.error`/`params_rendered` already are -- the rendered text never carries the raw value on `--events` or in state.",
+  "engines": ["python", "electricity"],
+  "expect": "success",
+  "config": "config.json",
+  "env": {"CONFORMANCE_VALUE_861": "ghp_c861SecretValueForLabelScrubTest0001"}
+}
