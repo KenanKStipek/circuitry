@@ -265,7 +265,7 @@ def test_row_values_are_converted_to_json_safe_types(fake_db: FakeDb) -> None:
             [
                 {
                     "amount": decimal.Decimal("12.3456"),
-                    "ts": datetime.datetime(2026, 1, 2, 3, 4, 5, tzinfo=datetime.UTC),
+                    "ts": datetime.datetime(2026, 1, 2, 3, 4, 5, tzinfo=datetime.timezone.utc),
                     "day": datetime.date(2026, 1, 2),
                     "id": row_id,
                     "payload": {"nested": [decimal.Decimal("1.50")]},
