@@ -128,6 +128,11 @@
       "description": "Error handling policy. fail = abort; skip = omit this effect and continue; continue = record error and continue."
     },
 
+    "EffectLabel": {
+      "type": "string",
+      "description": "Mustache template rendered when this effect starts, against the same context its other templates see at that moment (inputs, earlier results, any enclosing loop's bindings). Cleaned and scrubbed the same way a run's own 'label' is: whitespace runs collapsed to one space, control characters and escape sequences dropped, trimmed, and cut at 64 characters; empty after cleaning means no label. A render failure warns once and the effect runs anyway with no label; a template that does not parse is a cof check error. Appears as 'label' on this effect's --events 'start' line and as meta.label in state, both only when it has one."
+    },
+
     "ResumeMode": {
       "enum": ["continue", "restart"],
       "default": "continue",
@@ -379,6 +384,7 @@
         },
         "retries": { "$ref": "#/$defs/RetryPolicyDef" },
         "on_error": { "$ref": "#/$defs/OnErrorDefault" },
+        "label": { "$ref": "#/$defs/EffectLabel" },
         "group": {
           "type": "string",
           "description": "Named concurrency-group slot (runtime.concurrency_groups.<name>) this effect waits for a free slot in before dispatching, in addition to runtime.max_concurrency's run-wide cap. Leaf effects only — cof check rejects it elsewhere. The group must be defined in runtime.concurrency_groups or cof check rejects the reference."
@@ -441,7 +447,8 @@
           "description": "Mustache template string, or {file: <path>}. Supports {{> name}} (#396); {{x}} is never HTML-escaped, like {{{x}}} (#397)."
         },
         "inputs": { "type": "object", "description": "Prompt-local key/value pairs available in template rendering." },
-        "on_error": { "$ref": "#/$defs/OnErrorDefault" }
+        "on_error": { "$ref": "#/$defs/OnErrorDefault" },
+        "label": { "$ref": "#/$defs/EffectLabel" }
       }
     },
 
@@ -498,7 +505,8 @@
         "stop_on_error": { "type": "boolean" },
         "on_error": { "$ref": "#/$defs/OnErrorDefault" },
         "resume": { "$ref": "#/$defs/ResumeMode" },
-        "labels": { "type": "object" }
+        "labels": { "type": "object" },
+        "label": { "$ref": "#/$defs/EffectLabel" }
       }
     },
 
@@ -535,7 +543,8 @@
           "type": "string",
           "enum": ["fail", "continue", "skip"]
         },
-        "labels": { "type": "object" }
+        "labels": { "type": "object" },
+        "label": { "$ref": "#/$defs/EffectLabel" }
       }
     },
 
@@ -606,7 +615,11 @@
           "description": "Minimum iterations before condition is checked. While loops only; on an each loop it has no effect and cof check warns."
         },
         "on_error": { "$ref": "#/$defs/OnErrorLoop" },
-        "labels": { "type": "object" }
+        "labels": { "type": "object" },
+        "label": {
+          "$ref": "#/$defs/EffectLabel",
+          "description": "Mustache template rendered at the start of every pass, against that pass's own bindings (each.as, iter.index) -- names the pass, not the loop. See the orchestration reference's 'Watching a Run' section."
+        }
       }
     },
 
@@ -660,7 +673,8 @@
           "type": "array",
           "items": { "type": "string" },
           "description": "Literal list of tool-plugin provider names the reflector's generated plan may use beyond what the enclosing document uses itself, statically. A reflector's plan is always generated -- there is no author template to compare it against. Must be a literal list of plain strings -- a Mustache template, a '{from: ...}' reference, or an unknown provider name is a cof check error."
-        }
+        },
+        "label": { "$ref": "#/$defs/EffectLabel" }
       }
     },
 
@@ -699,7 +713,8 @@
         "group": {
           "type": "string",
           "description": "Named concurrency-group slot (runtime.concurrency_groups.<name>) this effect waits for a free slot in before dispatching, in addition to runtime.max_concurrency's run-wide cap. Leaf effects only — cof check rejects it elsewhere. The group must be defined in runtime.concurrency_groups or cof check rejects the reference."
-        }
+        },
+        "label": { "$ref": "#/$defs/EffectLabel" }
       }
     },
 
@@ -751,7 +766,8 @@
           "type": "array",
           "items": { "type": "string" },
           "description": "Literal list of tool-plugin provider names a generated child (one whose structure only exists because 'inline:' was rendered) may use beyond what the enclosing document uses itself, statically. Ignored for a path/ref/literal-structure inline child, which is never 'generated' in this sense. Must be a literal list of plain strings -- a Mustache template, a '{from: ...}' reference, or an unknown provider name is a cof check error."
-        }
+        },
+        "label": { "$ref": "#/$defs/EffectLabel" }
       },
       "oneOf": [
         { "required": ["ref"] },
