@@ -1817,7 +1817,7 @@ fn truncate_text(text: &str, max_chars: usize) -> String {
 
 /// A breadcrumb label (`build › iter_2 › built › tries › iter_0 ›
 /// reply`), cut to fit `max_chars`: whole parent segments drop from
-/// the front first, replaced by a single `⋯` (issue #857 rule 12) --
+/// the front first, replaced by a single `⋯` (issue #857) --
 /// the step's own name, the breadcrumb's last segment, is the one
 /// part that says what is actually running, so a plain tail cut
 /// (`truncate_text`'s own rule, right for other text) must never be
@@ -9852,7 +9852,7 @@ fn draw_signal_now_pane(
             .slot
             .map(|s| format!(" \u{b7} slot {s}"))
             .unwrap_or_default();
-        // Issue #857 rule 6: a long name must never run into its
+        // Issue #857: a long name must never run into its
         // own time with no separator -- `truncate_text` always
         // leaves room for the padding to add at least one space,
         // the way `{:<26}` alone never does once the name itself

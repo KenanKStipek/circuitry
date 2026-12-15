@@ -469,7 +469,7 @@ impl PlanTree {
     }
 
     /// A named loop's own flow and `max_concurrency`, or `None` when
-    /// `path` doesn't match a loop entry at all -- issue #857 rule 7's
+    /// `path` doesn't match a loop entry at all -- issue #857's
     /// "wide" is the loop's real concurrency, never its pass count: 1
     /// for a chain loop (there is never a `while` loop in tree flow,
     /// runtime-semantics §5.5), the concurrency cap or the pass count
@@ -489,7 +489,7 @@ impl PlanTree {
     }
 
     /// Whether `path` is a named `each` loop -- `false` for a `while`
-    /// loop (issue #857 rule 5: only an `each` loop knows its passes
+    /// loop (issue #857: only an `each` loop knows its passes
     /// up front) and for anything that isn't a loop entry at all.
     pub fn loop_is_each(&self, path: &str) -> bool {
         self.match_path(path).is_some_and(|m| {

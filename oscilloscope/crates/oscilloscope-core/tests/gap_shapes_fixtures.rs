@@ -89,7 +89,7 @@ fn load_fixture(name: &str) -> Fixture {
 /// single, growing [`RunModel`], returning each redraw's own
 /// [`oscilloscope_core::render::RenderState`] in order -- exactly
 /// the accumulation `osi watch` itself builds up over a live run,
-/// which the durable per-step record (issue #857 rule 1/2) depends
+/// which the durable per-step record (issue #857) depends
 /// on having seen along the way, not just the final snapshot alone.
 fn replay(fixture: &Fixture) -> (RunModel, Vec<oscilloscope_core::render::RenderState>) {
     let mut model = RunModel::new();
@@ -100,7 +100,7 @@ fn replay(fixture: &Fixture) -> (RunModel, Vec<oscilloscope_core::render::Render
         // Every event up to this snapshot's own elapsed time lands
         // in the model first -- `osi watch` itself tails `--events`
         // on every tick, never only once at the very end, and a
-        // finished prompt's own `end` line (issue #857 rule 1) must
+        // finished prompt's own `end` line (issue #857) must
         // already be in `step_intervals` by the time a snapshot that
         // collapsed its node away is observed, or there is nothing
         // left to backfill its tokens from at all.
@@ -274,7 +274,7 @@ fn check_rules(engine_fixture_name: &str) {
         }
     }
 
-    // The Store screen's own table (issue #857 rule 3): both
+    // The Store screen's own table (issue #857): both
     // finished prompts are listed with their own real tokens, even
     // though neither is in `flat` by the time the run has ended.
     let final_state = &fixture.snapshots.last().unwrap().1;
@@ -316,7 +316,7 @@ fn check_rules(engine_fixture_name: &str) {
         "{engine_fixture_name}: pass 2's own 3.6 kt in the Store"
     );
 
-    // The Tape (issue #857 rule 6): `wrapup`'s own two quick steps
+    // The Tape (issue #857): `wrapup`'s own two quick steps
     // (never seen in state at all, read only from `--events`) still
     // get a row of their own -- naming both, never nothing -- and
     // the Done count counts them both, not the one row they draw as.

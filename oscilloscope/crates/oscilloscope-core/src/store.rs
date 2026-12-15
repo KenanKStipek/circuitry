@@ -1002,7 +1002,7 @@ fn passes_with_tokens(path: &str, flat: &BTreeMap<String, NodeMeta>, model: &Run
     // A pass whose only state node (a `use` with `outputs:`) has
     // dropped its own children keeps no trace in `flat` of what its
     // tokens were -- `step_intervals` still has the leaf steps osi
-    // observed before it collapsed (issue #857 rule 5's Store Loop
+    // observed before it collapsed (issue #857's Store Loop
     // reading follow-up).
     let prefix = format!("{path}.");
     for interval in model.step_intervals() {
@@ -1039,8 +1039,8 @@ fn passes_with_tokens(path: &str, flat: &BTreeMap<String, NodeMeta>, model: &Run
 /// `plan::resolve_each_len`/`Row::loop_progress` supplies
 /// the planned pass count `m`.
 /// A loop's own total tokens, summed from the already-built table
-/// (state plus `step_intervals`' remembered rows alike, issue #857
-/// rule 5) rather than from `flat` alone, which a `use` child that
+/// (state plus `step_intervals`' remembered rows alike, issue
+/// #857) rather than from `flat` alone, which a `use` child that
 /// declared `outputs:` may have nothing left for at all.
 fn loop_total_tokens(path: &str, table: &[StoreTableRow]) -> u64 {
     let prefix = format!("{path}.");
@@ -1071,7 +1071,7 @@ pub fn build_store_readings(
     let running_loop = loop_rows
         .iter()
         .find(|r| r.status.kind == crate::model::StatusKind::Running);
-    // Issue #857 rule 5: with no loop running, the one Readings
+    // Issue #857: with no loop running, the one Readings
     // names is the one with the most tokens, not merely the last
     // non-`Pending` one in plan order (a token-free `each` loop
     // that happens to come later would otherwise win).
@@ -1087,7 +1087,7 @@ pub fn build_store_readings(
         let is_each = plan.loop_is_each(&row.path) || node.is_some_and(NodeMeta::is_each_loop);
         // A `while` loop's own `progress.total` is its
         // `max_iterations` bound, not a known pass count (issue
-        // #857 rule 5): once it has finished, its exact `value.
+        // #857): once it has finished, its exact `value.
         // iterations` is the real pass count it ran, preferred over
         // that bound.
         let total = (!is_each)
@@ -1185,7 +1185,7 @@ pub fn build_store(
         + header.tokens_sent_live_estimate
         + header.tokens_received_live_estimate;
     let mut table = build_store_table(&tree, root_path, run_tokens);
-    // Issue #857 rule 3: a `use` child that declared `outputs:`
+    // Issue #857: a `use` child that declared `outputs:`
     // drops its own prompts from state once it completes, so the
     // tree above -- built from live state alone -- has nothing left
     // to find for them. Every one osi has ever actually seen still

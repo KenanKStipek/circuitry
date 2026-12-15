@@ -652,7 +652,7 @@ prime.thank:
 # own four 3s tools, long enough for a poll to catch a step already
 # finished before its own `use` parent collapses it, the same way a
 # real run's live-state writes do, and for `finally:`'s own two
-# steps to start and end between two such polls (issue #857 rule 6).
+# steps to start and end between two such polls (issue #857).
 GAP_SHAPES_CASES: list[Case] = [
     Case(
         name="gap_shapes",

@@ -1239,7 +1239,7 @@ pub struct RunModel {
     /// as something ever started or finished.
     latest_event_ts: Option<String>,
     /// Every `end` event seen so far, counted once each regardless of
-    /// path (issue #857 rule 10): the exact count the engine's own
+    /// path (issue #857): the exact count the engine's own
     /// `effects_run` counts, a container's own line included, so the
     /// Totals row's effects counter can read it directly rather than
     /// walking state, which a step that starts and ends between two
@@ -1574,7 +1574,7 @@ impl RunModel {
                     Some(id) => {
                         self.open_by_id.remove(id);
                         if let Some(start_ts) = self.start_ts_by_id.remove(id) {
-                            // Issue #855/#857 rule 1: an `end` line's own
+                            // Issue #855/#857: an `end` line's own
                             // token counts, once an engine writes them, are
                             // preferred over anything a later state snapshot
                             // observes for the same effect -- they survive a
@@ -1892,7 +1892,7 @@ impl RunModel {
         Some(info.concurrency.unwrap_or(info.branches))
     }
 
-    /// A named loop's own real concurrency (issue #857 rule 7): `1`
+    /// A named loop's own real concurrency (issue #857): `1`
     /// for a chain loop, regardless of anything a `dispatch` event or
     /// the plan's own `max_concurrency` might otherwise suggest --
     /// a chain loop runs one pass at a time by construction. For a
@@ -1925,7 +1925,7 @@ impl RunModel {
     /// ever observed at all (no `--events` stream), so a caller can
     /// tell "zero ends so far" apart from "nothing to read this
     /// from" and fall back to counting from state instead (issue
-    /// #857 rule 10).
+    /// #857).
     pub fn effects_ended(&self) -> Option<u64> {
         self.latest_event_ts.is_some().then_some(self.effects_ended)
     }
@@ -2066,7 +2066,7 @@ impl RunModel {
     }
 
     /// Every token osi has ever actually seen, summed over every
-    /// finished interval it has recorded (issue #857 rule 1) --
+    /// finished interval it has recorded (issue #857) --
     /// monotonically increasing across a run, never reduced merely
     /// because a `use` child's own node later left the state. A
     /// still-running node has no interval here yet (its own live
@@ -2082,7 +2082,7 @@ impl RunModel {
     }
 
     /// The last token figures osi ever actually saw for this exact
-    /// path (issue #857 rule 2) -- a row whose own node has since
+    /// path (issue #857) -- a row whose own node has since
     /// left the state (a `use` child that declared `outputs:`)
     /// still reads its last known counts from here, rather than as
     /// if it had never run at all. `None` either because nothing
@@ -2105,7 +2105,7 @@ impl RunModel {
     }
 
     /// The last finished interval recorded for this exact path, if
-    /// any (issue #857 rule 2) -- a row's own clock time, same as
+    /// any (issue #857) -- a row's own clock time, same as
     /// [`Self::last_seen_tokens`] for its counts.
     pub fn last_step_interval(&self, path: &str) -> Option<&StepInterval> {
         self.step_intervals.iter().rev().find(|iv| iv.path == path)
@@ -2521,7 +2521,7 @@ impl RunModel {
                     });
                     // A `while` loop's own `progress.total` is its
                     // `max_iterations` bound, not a real pass count
-                    // (issue #857 rule 5) -- only an `each` loop's total
+                    // (issue #857) -- only an `each` loop's total
                     // is known up front, so only an `each` loop gets rows
                     // padded ahead of its own dispatched passes.
                     if !has_real_pass && plan.loop_is_each(loop_path) {

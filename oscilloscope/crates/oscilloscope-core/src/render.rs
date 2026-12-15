@@ -1562,48 +1562,53 @@ fn build_header(
     };
     let effects_planned = effects_planned_full;
     let effects_planned_is_lower_bound = effects_planned_full_is_lower_bound;
+    // Whether `path` is a unit `effects_run` counts at all, the plan's
+    // own estimate included -- shared by `effects_done_raw` below and,
+    // issue #857, by the live counter's own running/ahead figures,
+    // which must agree with it on exactly the same units or the two
+    // could disagree about what a "unit" even is.
+    let is_effects_row = |path: &String| -> bool {
+        let kind = row_kind_for(path, plan, flat);
+        if kind == RowKind::Use {
+            // Only count the `use` node itself when nothing under
+            // it was ever discovered (a declared-outputs child,
+            // whose own children are dropped from the final state
+            // even once it succeeds, DESIGN.md §1.2, or one that
+            // failed before any child ran) -- otherwise its own
+            // discovered children are each already counted here on
+            // their own, via this same filter applied to their own
+            // paths.
+            !crate::model::subtree_entries(path.as_str(), all_paths)
+                .any(|(p, ())| p.as_str() != path.as_str())
+        } else if kind == RowKind::Unknown {
+            // No plan entry at all (`osi watch`, or an
+            // `inline:`/`ref:` use child), and no distinguishing
+            // `meta` shape either (`from_meta_shape`'s own
+            // catch-all) -- but a node with real children in
+            // state is still some container that genuinely ran
+            // (only a container ever has them; `RowKind::Use`'s
+            // own shape signals, checked above, already cover a
+            // `use`), even nameless to `osi`: a bare `dynamic`
+            // carries no `meta` shape of its own to guess a
+            // kind from at all (DESIGN.md §5). Counting it here
+            // is what lets a finished run under no plan match a
+            // planned one's own count for a document with a
+            // plain `dynamic` in it.
+            crate::model::subtree_entries(path.as_str(), flat)
+                .any(|(p, _)| p.as_str() != path.as_str())
+        } else {
+            kind.counts_toward_effects_run()
+        }
+    };
     let effects_done_raw = statuses
         .iter()
         .filter(|(path, status)| {
-            if !matches!(
+            matches!(
                 status.kind,
                 crate::model::StatusKind::Done
                     | crate::model::StatusKind::Failed
                     | crate::model::StatusKind::FailedHandled
-            ) {
-                return false;
-            }
-            let kind = row_kind_for(path, plan, flat);
-            if kind == RowKind::Use {
-                // Only count the `use` node itself when nothing under
-                // it was ever discovered (a declared-outputs child,
-                // whose own children are dropped from the final state
-                // even once it succeeds, DESIGN.md §1.2, or one that
-                // failed before any child ran) -- otherwise its own
-                // discovered children are each already counted here on
-                // their own, via this same filter applied to their own
-                // paths.
-                !crate::model::subtree_entries(path.as_str(), all_paths)
-                    .any(|(p, ())| p.as_str() != path.as_str())
-            } else if kind == RowKind::Unknown {
-                // No plan entry at all (`osi watch`, or an
-                // `inline:`/`ref:` use child), and no distinguishing
-                // `meta` shape either (`from_meta_shape`'s own
-                // catch-all) -- but a node with real children in
-                // state is still some container that genuinely ran
-                // (only a container ever has them; `RowKind::Use`'s
-                // own shape signals, checked above, already cover a
-                // `use`), even nameless to `osi`: a bare `dynamic`
-                // carries no `meta` shape of its own to guess a
-                // kind from at all (DESIGN.md §5). Counting it here
-                // is what lets a finished run under no plan match a
-                // planned one's own count for a document with a
-                // plain `dynamic` in it.
-                crate::model::subtree_entries(path.as_str(), flat)
-                    .any(|(p, _)| p.as_str() != path.as_str())
-            } else {
-                kind.counts_toward_effects_run()
-            }
+            ) && is_effects_row(path)
         })
         .count() as u64;
     // Once the engine has deterministically ended the run (issue
@@ -1644,38 +1649,69 @@ fn build_header(
         let count = effects_run_from_totals.unwrap_or(effects_done_raw);
         (Some(count), false, count)
     } else {
-        // Issue #857 rule 10: with an events stream, the count the
-        // engine's own `effects_run` counts is the number of `end`
-        // lines read so far, a container's own line included -- it
-        // is then right whenever osi attached (mid-run), and never
-        // lags behind a step that starts and ends between two reads
-        // of the state the way walking `flat` does. Without one
-        // (`model.effects_ended()` is `None`), today's state walk
-        // stands.
-        let effects_done_raw = model.effects_ended().unwrap_or(effects_done_raw);
-        // Invariant: "done" never outruns
-        // "planned" -- true by construction once a `use` child's effects
-        // are counted the same way on both sides above, but kept as an
-        // explicit floor rather than trusting that invariant silently,
-        // since a document this walker has never seen could still surprise
-        // it.
-        let done =
-            effects_planned.map_or(effects_done_raw, |planned| effects_done_raw.min(planned));
-        (effects_planned, effects_planned_is_lower_bound, done)
+        // With an events stream, the count the engine's own
+        // `effects_run` counts is the number of `end` lines read so
+        // far, a container's own line included -- it is then right
+        // whenever osi attached (mid-run), and never lags behind a
+        // step that starts and ends between two reads of the state
+        // the way walking `flat` does. Without one (`model.
+        // effects_ended()` is `None`), today's state walk stands.
+        let done = model.effects_ended().unwrap_or(effects_done_raw);
+        // `done` must never be clamped down to the static plan
+        // walk's own estimate once the engine's own count has
+        // already run past it (issue #857): that estimate can never
+        // size a run's own loops and `use` children it has no way to
+        // bound in advance. The total shown alongside it instead
+        // grows to match, but only once there is an estimate at all
+        // to compare against (`osi watch` with no `--plan` has none,
+        // and must not pay to count rows it will never read): the
+        // larger of that estimate and what has already ended, is
+        // still running, or is already known to be ahead, so it
+        // stays above `done` for as long as anything is running or
+        // ahead, and only ever grows.
+        let planned = effects_planned.map(|planned| {
+            let running_count = statuses
+                .iter()
+                .filter(|(path, status)| {
+                    matches!(
+                        status.kind,
+                        crate::model::StatusKind::Running
+                            | crate::model::StatusKind::LikelyRunning
+                            | crate::model::StatusKind::RunningOrQueued
+                    ) && is_effects_row(path)
+                })
+                .count() as u64;
+            let ahead_count = statuses
+                .iter()
+                .filter(|(path, status)| {
+                    matches!(
+                        status.kind,
+                        crate::model::StatusKind::Pending | crate::model::StatusKind::Skipped
+                    ) && is_effects_row(path)
+                })
+                .count() as u64;
+            planned.max(done + running_count + ahead_count)
+        });
+        (planned, effects_planned_is_lower_bound, done)
     };
     // A run that ended normally (not early -- `Failed`/`Cancelled`
     // keep `effects_planned_full`'s own documented rule, the
     // document's real size, not what actually ran) has really made
     // every pass it was ever going to: the Totals row's own
-    // `effects_planned_full` (issue #857 rule 4) must then read the
-    // engine's own exact `effects_run` too, the same as
-    // `effects_planned` just above, rather than the static plan
-    // walk's own estimate for a `while` loop's every *possible*
-    // pass, which the walk can never know in advance.
+    // `effects_planned_full` must then read the engine's own exact
+    // `effects_run` too, the same as `effects_planned` just above,
+    // rather than the static plan walk's own estimate for a `while`
+    // loop's every *possible* pass, which the walk can never know
+    // in advance.
     let effects_planned_full = if run_has_ended && status == RunStatus::Ok {
         effects_run_from_totals.or(effects_planned_full)
-    } else {
+    } else if run_has_ended {
         effects_planned_full
+    } else {
+        // The Totals row's own total must grow the same way
+        // `effects_planned` just above did, for the same reason
+        // (issue #857).
+        effects_planned
     };
 
     let (tokens_sent, tokens_received) = state
@@ -1692,7 +1728,7 @@ fn build_header(
                     .unwrap_or(0),
             )
         })
-        // Issue #857 rule 1: every token osi has ever seen -- a
+        // Issue #857: every token osi has ever seen -- a
         // still-running node's own already-known figures (a
         // prompt's `tokens_sent` once it's been sent, still waiting
         // on the reply) come straight from `flat`, the same as
@@ -1924,7 +1960,7 @@ pub(crate) fn leaf_pass_count(
         if segment == "iter_*" {
             // A `while` loop's own `progress.total` is its
             // `max_iterations` bound, not a real pass count
-            // (issue #857 rule 4) -- multiplying by it the way an
+            // (issue #857) -- multiplying by it the way an
             // `each` loop's own (genuinely known) total is used
             // below counted every pass the loop *could* still make,
             // not the ones it actually will. A finished `while`
@@ -2039,7 +2075,7 @@ pub(crate) fn missing_loop_pass_rows(
             continue;
         }
         // A `while` loop's own total is its `max_iterations`
-        // bound, not a known pass count (issue #857 rule 5) --
+        // bound, not a known pass count (issue #857) --
         // only an `each` loop's un-dispatched passes are synthesized
         // ahead of time at all.
         if !plan.loop_is_each(loop_path) {
@@ -4147,6 +4183,64 @@ mod tests {
             rendered.header.effects_planned_is_lower_bound,
             "a leaf under an unnamed loop is never an exact count"
         );
+    }
+
+    /// Issue #857: an unnamed loop's every real pass reuses the same
+    /// state path, so the static plan walk's own estimate can never
+    /// grow past its own lower bound for it -- once more passes have
+    /// actually ended than that bound, the live count (the number of
+    /// `end` lines read) must never be clamped back down to it, and
+    /// the total shown alongside it must grow to match instead,
+    /// never settling back down once it has grown.
+    #[test]
+    fn effects_done_is_never_clamped_to_an_estimate_the_live_count_has_already_passed() {
+        let plan = PlanTree::from_program(&unnamed_loop_with_one_leaf_program());
+        let mut model = RunModel::new();
+        for id in 1..=5i64 {
+            model.observe_event(&Event::Start {
+                ts: "2026-01-01T11:00:00Z".to_string(),
+                id: Some(id),
+                path: "prime.u_nap".to_string(),
+            });
+            model.observe_event(&Event::End {
+                ts: "2026-01-01T11:00:01Z".to_string(),
+                id: Some(id),
+                path: "prime.u_nap".to_string(),
+                ok: true,
+                ms: Some(10),
+                error: None,
+                tokens_sent: None,
+                tokens_received: None,
+                tokens_cached_in: None,
+                tokens_cache_write: None,
+                cost_usd: None,
+            });
+        }
+        let state = json!({"prime": {"value": null, "meta": {"completed_at": null},
+            "u_nap": {"value": "ok\n", "meta": {"created_at": "t4", "completed_at": "t5", "provider": "shell"}}
+        }});
+        let rendered = build(
+            "do-thing.yml",
+            "cof",
+            &plan,
+            &mut model,
+            Some(&state),
+            ProcessState::Running,
+            1.0,
+            "t5",
+            &[],
+        );
+        // The static walk's own lower-bound estimate (2: the root
+        // plus one pass of the unnamed loop's own leaf) is well below
+        // the 5 passes that have actually ended -- `effects_done`
+        // reads the real count, never clamped back down to it. The
+        // total shown with it grows to match: the 5 that have ended,
+        // plus the root itself, still running and so not among them
+        // yet, but certain to add one more `end` line of its own
+        // once the run finishes.
+        assert_eq!(rendered.header.effects_done, 5);
+        assert_eq!(rendered.header.effects_planned_full, Some(6));
+        assert!(rendered.header.effects_planned_full.unwrap() >= rendered.header.effects_done);
     }
 
     /// [`named_loop_with_one_leaf_program`], with two leaves per pass

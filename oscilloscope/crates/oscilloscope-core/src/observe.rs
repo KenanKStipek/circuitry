@@ -309,7 +309,7 @@ pub enum Event {
         /// and on a container's own line (a `use`, `dynamic` or
         /// `loop` with no model-mode condition of its own) either
         /// way. Preferred over anything `--live-state` observed
-        /// for the same effect once it finishes (issue #857 rule 1):
+        /// for the same effect once it finishes (issue #857):
         /// an `end` line survives a `use` child's own node leaving
         /// the state, where a state snapshot's figures do not.
         tokens_sent: Option<u64>,
