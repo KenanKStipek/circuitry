@@ -6,29 +6,29 @@
 #! theme: catppuccin-mocha
 #! note: data: osi-spike/demo/run2 (events.jsonl, state.json), frozen 3.62 s after run_start; cof 0.1.0 + scripted adapter, so prompts finish instantly and tokens arrive as bursts
 #! note: invented: nothing. ETA reads — because this document has no run history
-#! note: craft-ok CR6 a 14-effect demo run leaves rows free; a real run fills them
+#! note: craft-ok CR6 the run strip and the logarithmic axis (issue #862) replace the fixed scale; at this height the oldest step row (kind) gives way to the strip's own second row
 #! note: usual = median of 3 real history runs (demo/hist)
 #! region r1 header 0,0,80,1
-#! region r2 chart 0,1,80,17 Signal · Sent Above · Received Below · Fixed Scale
+#! region r2 chart 0,1,80,17 Signal · Sent Above · Received Below · Log Scale
 #! region r3 list 0,18,80,4 Now · 2 of 2 Slots Busy
 #! region r4 keybar 0,23,80,1
 #! focus r2
 {accent.primary bold on:statusbar.bg} osi  {/}{fg.default on:statusbar.bg}demo.yml {/}{fg.faint on:statusbar.bg}· {/}{fg.default on:statusbar.bg}ochre-desert {/}{fg.faint on:statusbar.bg}· {/}{accent.primary bold on:statusbar.bg}● Running {/}{fg.default on:statusbar.bg}3.6s             {/}{fg.on-accent on:accent.secondary}  SIGNAL  {/}{statusbar.fg on:statusbar.bg}  12:50:50 {/}
-{border.focus}╭─ {/}{fg.title bold}Signal · Sent Above · Received Below · Fixed Scale {/}{border.focus}─────────────────────────╮{/}
-{border.focus}│{/}{fg.faint}600 t                               {/}{accent.primary}▇     {/}{accent.primary bold}┃                                   {/}{border.focus}│{/}
-{border.focus}│                                    {/}{accent.primary}█     {/}{accent.primary bold}┃                                   {/}{border.focus}│{/}
-{border.focus}│{/}{fg.faint}300 t                               {/}{accent.primary}█     {/}{accent.primary bold}┃                                   {/}{border.focus}│{/}
-{border.focus}│      {/}{accent.primary}▆                             █     {/}{accent.primary bold}┃                                   {/}{border.focus}│{/}
+{border.focus}╭─ {/}{fg.default bold}Signal · Sent Above · Received Below · Log Scale {/}{border.focus}───────────────────────────╮{/}
+{border.focus}│  {/}{fg.faint}Run{/}{border.focus} {/}{accent.primary}▅{/}{border.focus}                             {/}{accent.primary}▇{/}{border.focus}                                         │{/}
+{border.focus}│      {/}{accent.primary bold}└{/}{fg.faint}         1s        2s        3s        4s        5s        6s        7{/}{accent.primary bold}┘{/}{border.focus}│{/}
+{border.focus}│   {/}{fg.faint}2k                               {/}{accent.primary}▁     {/}{accent.primary bold}┃                                   {/}{border.focus}│{/}
+{border.focus}│  {/}{fg.faint}200 {/}{accent.primary}▃                             █     {/}{accent.primary bold}┃                                   {/}{border.focus}│{/}
+{border.focus}│      {/}{accent.primary}█                             █     {/}{accent.primary bold}┃                                   {/}{border.focus}│{/}
+{border.focus}│   {/}{fg.faint}20 {/}{accent.primary}█                             █     {/}{accent.primary bold}┃                                   {/}{border.focus}│{/}
 {border.focus}│      {/}{accent.primary}█                             █     {/}{accent.primary bold}┃                                   {/}{border.focus}│{/}
 {border.focus}│    {/}{fg.faint}0 {/}{status.success}✓{/}{border.default}─────────────────────────────{/}{accent.secondary bold}◆{/}{border.default}─────{/}{accent.primary bold}┃{/}{fg.faint}╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌{/}{border.focus}│{/}
-{border.focus}│      {/}{status.success}▔                             █     {/}{accent.primary bold}┃                                   {/}{border.focus}│{/}
-{border.focus}│ {/}{fg.faint}80 t                               {/}{status.success}▀     {/}{accent.primary bold}┃                                   {/}{border.focus}│{/}
+{border.focus}│   {/}{fg.faint}20 {/}{status.success}▔                             █     {/}{accent.primary bold}┃                                   {/}{border.focus}│{/}
+{border.focus}│  {/}{fg.faint}200                               {/}{status.success}▀     {/}{accent.primary bold}┃                                   {/}{border.focus}│{/}
 {border.focus}│      {/}{fg.faint}0s        1s        2s        3s   {/}{accent.primary bold}Now 12:50:50 · 3.6s  {/}{fg.faint}Ahead ▸         {/}{border.focus}│{/}
-{border.focus}│      {/}{status.success}✓ kind {/}{fg.muted}215 t · +6% · Bug.                                               {/}{border.focus}│{/}
 {border.focus}│      {/}{status.success}━ tests · sleep 3 · 3.0s ━━━━━                                          {/}{border.focus}│{/}
 {border.focus}│                                    {/}{accent.secondary bold}◆ gate → then · {/}{fg.default}reply {/}{fg.default bold}389 t {/}{status.warning bold}+47% {/}{fg.muted}· drafts {/}{border.focus}│{/}
 {border.focus}│                                    {/}{accent.primary bold}⟳ drafts {/}{fg.default bold}2 Running · 1 Queued  {/}{fg.faint}· iter_2   {/}{border.focus}│{/}
-{border.focus}│{/}{border.default}──────────────────────────────────────────────────────────────────────────────{/}{border.focus}│{/}
 {border.focus}│ {/}{fg.title bold}Totals {/}{fg.default}↑796 ↓69 · {/}{fg.default bold}865 t  +12% {/}{fg.muted}Usual  {/}{fg.default}6/14 {/}{fg.muted}Effects  ETA {/}{fg.default}12:50:52  {/}{fg.muted}Cost {/}{fg.faint}—      {/}{border.focus}│{/}
 {border.focus}╰──────────────────────────────────────────────────────────────────────────────╯{/}
 {border.default}╭─ {/}{fg.title bold}Now · 2 of 2 Slots Busy {/}{border.default}────────────────────────────────────────────────────╮{/}
