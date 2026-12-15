@@ -614,46 +614,73 @@ def _string_list_cases() -> list[dict[str, Any]]:
     return cases
 
 
+def _pi_usage() -> dict[str, Any]:
+    return {
+        "input": 9100,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "totalTokens": 9100,
+        "cost": {"total": 0},
+    }
+
+
+def _pi_message_update(event: dict[str, Any]) -> str:
+    return json.dumps(
+        {"type": "message_update", "usage": _pi_usage(), "assistantMessageEvent": event}
+    )
+
+
 def _stream_delta_cases() -> list[dict[str, Any]]:
     """issue #856: every line `pi_stream_delta`/`claude_stream_delta` must
-    recognise or reject, each replayed against both functions so the
-    corpus pins the one difference between them (the wrapper shape) and
-    nothing else."""
+    recognise or reject.
+
+    pi's own lines are real `pi --mode json` (1.8.0) output: one
+    `assistantMessageEvent` (pi's own `AgentEvent`/`AssistantMessageEvent`
+    union, never the Anthropic Messages API's own SSE delta shape) per
+    `message_update` line.
+    """
     lines = [
-        json.dumps({"type": "message_update", "delta": {"type": "text_delta", "text": "hi"}}),
-        json.dumps(
-            {"type": "message_update", "delta": {"type": "thinking_delta", "thinking": "hmm"}}
+        _pi_message_update({"type": "thinking_start", "contentIndex": 0}),
+        _pi_message_update(
+            {"type": "thinking_delta", "contentIndex": 0, "delta": "Let me think"}
         ),
+        _pi_message_update(
+            {"type": "thinking_end", "contentIndex": 0, "content": "Let me think about it."}
+        ),
+        _pi_message_update({"type": "text_start", "contentIndex": 1}),
+        _pi_message_update({"type": "text_delta", "contentIndex": 1, "delta": "Par"}),
+        _pi_message_update({"type": "text_delta", "contentIndex": 1, "delta": "is"}),
+        _pi_message_update({"type": "text_end", "contentIndex": 1, "content": "Paris"}),
+        _pi_message_update({"type": "toolcall_start", "id": "t1", "toolName": "write"}),
+        _pi_message_update({"type": "toolcall_delta", "id": "t1", "delta": '{"path"'}),
+        _pi_message_update({"type": "toolcall_end", "id": "t1"}),
+        _pi_message_update({"type": "done", "reason": "stop"}),
+        _pi_message_update({"type": "error", "message": "boom"}),
         json.dumps({"type": "session", "id": "s1"}),
-        json.dumps(
-            {
-                "type": "message_update",
-                "delta": {"type": "input_json_delta", "partial_json": "{"},
-            }
-        ),
-        json.dumps({"type": "message_update", "delta": {"type": "text_delta"}}),
         "not json at all",
         "",
     ]
+    claude_extra_keys: dict[str, Any] = {
+        "parent_tool_use_id": None,
+        "uuid": "11111111-1111-1111-1111-111111111111",
+        "session_id": "sess-1",
+    }
+
+    def _claude_stream_event(delta: dict[str, Any]) -> str:
+        return json.dumps(
+            {
+                "type": "stream_event",
+                "event": {"type": "content_block_delta", "delta": delta},
+                **claude_extra_keys,
+            }
+        )
+
     claude_lines = [
-        json.dumps(
-            {
-                "type": "stream_event",
-                "event": {
-                    "type": "content_block_delta",
-                    "delta": {"type": "text_delta", "text": "hi"},
-                },
-            }
-        ),
-        json.dumps(
-            {
-                "type": "stream_event",
-                "event": {
-                    "type": "content_block_delta",
-                    "delta": {"type": "thinking_delta", "thinking": "hmm"},
-                },
-            }
-        ),
+        _claude_stream_event({"type": "text_delta", "text": "hi"}),
+        _claude_stream_event({"type": "thinking_delta", "thinking": "hmm"}),
+        _claude_stream_event({"type": "signature_delta", "signature": "x"}),
+        _claude_stream_event({"type": "input_json_delta", "partial_json": "{"}),
         json.dumps({"type": "system", "subtype": "init"}),
         json.dumps({"type": "stream_event", "event": {"type": "message_start"}}),
         "not json at all",
@@ -665,13 +692,13 @@ def _stream_delta_cases() -> list[dict[str, Any]]:
             return None
         return {"kind": result.kind, "text": result.text}
 
-    cases = []
-    for line in lines:
-        cases.append({"fn": "pi", "line": line, "expected": _delta(pi_stream_delta(line))})
-    for line in claude_lines:
-        cases.append(
-            {"fn": "claude", "line": line, "expected": _delta(claude_stream_delta(line))}
-        )
+    cases = [
+        {"fn": "pi", "line": line, "expected": _delta(pi_stream_delta(line))} for line in lines
+    ]
+    cases.extend(
+        {"fn": "claude", "line": line, "expected": _delta(claude_stream_delta(line))}
+        for line in claude_lines
+    )
     return cases
 
 

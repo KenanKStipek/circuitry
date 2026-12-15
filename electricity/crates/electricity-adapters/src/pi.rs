@@ -281,7 +281,10 @@ mod tests {
         std::fs::remove_dir_all(&tmp).ok();
     }
 
-    const STREAM_SCRIPT: &str = "#!/bin/sh\necho '{\"type\": \"message_update\", \"delta\": {\"type\": \"thinking_delta\", \"thinking\": \"hmm\"}}'\necho '{\"type\": \"message_update\", \"delta\": {\"type\": \"text_delta\", \"text\": \"hi\"}}'\necho '{\"type\": \"message_end\", \"message\": {\"role\": \"assistant\", \"content\": \"hi\", \"stopReason\": \"end_turn\", \"usage\": {\"input\": 3, \"output\": 5, \"cost\": 0.25}}}'\n";
+    // Real `pi --mode json` (1.8.0) lines: one `assistantMessageEvent`
+    // per `message_update` line, never the Anthropic Messages API's own
+    // SSE delta shape.
+    const STREAM_SCRIPT: &str = "#!/bin/sh\necho '{\"type\": \"message_update\", \"usage\": {}, \"assistantMessageEvent\": {\"type\": \"thinking_delta\", \"contentIndex\": 0, \"delta\": \"hmm\"}}'\necho '{\"type\": \"message_update\", \"usage\": {}, \"assistantMessageEvent\": {\"type\": \"text_delta\", \"contentIndex\": 1, \"delta\": \"hi\"}}'\necho '{\"type\": \"message_end\", \"message\": {\"role\": \"assistant\", \"content\": \"hi\", \"stopReason\": \"end_turn\", \"usage\": {\"input\": 3, \"output\": 5, \"cost\": 0.25}}}'\n";
 
     #[tokio::test]
     async fn generate_streams_thinking_then_text_deltas() {

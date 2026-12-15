@@ -442,6 +442,15 @@ pub enum DeltaKind {
 /// every one of pi's many non-delta lines cheaply; `electricity_json::
 /// loads` has no comparable cost to dodge, so this parses every line
 /// outright and reads `"type"` from the result instead.
+///
+/// pi's own `message_update` event is its `usage` plus one
+/// `assistantMessageEvent` (pi's own `AgentEvent`/`AssistantMessageEvent`
+/// union -- not the Anthropic Messages API's own SSE shape, which only
+/// [`claude_stream_delta`] reads). The kinds this reads are
+/// `text_delta`/`thinking_delta`, each with its own `delta` as a plain
+/// string; every other kind (`start`, `thinking_start`/`thinking_end`,
+/// `text_start`/`text_end`, a tool call's own `toolcall_start`/
+/// `toolcall_delta`/`toolcall_end`, `done`, `error`) gives no delta.
 pub fn pi_stream_delta(line: &str) -> Option<AgentCliDelta> {
     let value = electricity_json::loads(line).ok()?;
     let dict = value.as_dict()?;
@@ -449,10 +458,36 @@ pub fn pi_stream_delta(line: &str) -> Option<AgentCliDelta> {
     {
         return None;
     }
-    delta_from_sse_shape(dict.get(&Value::Str("delta".to_string())))
+    let assistant_event = dict
+        .get(&Value::Str("assistantMessageEvent".to_string()))?
+        .as_dict()?;
+    let kind = assistant_event.get(&Value::Str("type".to_string()));
+    let Some(Value::Str(delta)) = assistant_event.get(&Value::Str("delta".to_string())) else {
+        return None;
+    };
+    if kind == Some(&Value::Str("text_delta".to_string())) {
+        return Some(AgentCliDelta {
+            kind: DeltaKind::Text,
+            text: delta.clone(),
+        });
+    }
+    if kind == Some(&Value::Str("thinking_delta".to_string())) {
+        return Some(AgentCliDelta {
+            kind: DeltaKind::Thinking,
+            text: delta.clone(),
+        });
+    }
+    None
 }
 
-/// `agent_cli.py::claude_stream_delta`.
+/// `agent_cli.py::claude_stream_delta`. `--include-partial-messages`
+/// wraps each raw Anthropic Messages API SSE event in `{"type":
+/// "stream_event", "event": {...}, ...}` (`parent_tool_use_id`/`uuid`/
+/// `session_id` alongside it, ignored); this reads only its
+/// `content_block_delta` events, whose own `delta.type` is
+/// `text_delta`/`thinking_delta` with a string `text`/`thinking` -- a
+/// `signature_delta` or `input_json_delta` gives no delta, the same as
+/// any other `delta.type`.
 pub fn claude_stream_delta(line: &str) -> Option<AgentCliDelta> {
     let value = electricity_json::loads(line).ok()?;
     let dict = value.as_dict()?;
@@ -468,8 +503,9 @@ pub fn claude_stream_delta(line: &str) -> Option<AgentCliDelta> {
     delta_from_sse_shape(inner.get(&Value::Str("delta".to_string())))
 }
 
-/// `agent_cli.py::_delta_from_sse_shape` -- shared by [`pi_stream_delta`]
-/// and [`claude_stream_delta`].
+/// `agent_cli.py::_delta_from_sse_shape` -- [`claude_stream_delta`]'s own
+/// helper (pi's event shape is unrelated to this one; see
+/// [`pi_stream_delta`]).
 fn delta_from_sse_shape(delta: Option<&Value>) -> Option<AgentCliDelta> {
     let dict = delta?.as_dict()?;
     match dict.get(&Value::Str("type".to_string())) {

@@ -76,6 +76,13 @@ pub(crate) struct LiveAttemptState {
     thinking_chars: i64,
     text_buf: String,
     thinking_buf: String,
+    /// Whether a delta of that kind has arrived at all yet --
+    /// `text_tail`/`thinking_tail` are absent (#856's own "a key is
+    /// absent when there is nothing to supply") until then, never
+    /// present as `""` while the model is still only thinking (or
+    /// hasn't started).
+    has_text: bool,
+    has_thinking: bool,
 }
 
 impl LiveAttemptState {
@@ -92,6 +99,8 @@ impl LiveAttemptState {
             thinking_chars: 0,
             text_buf: String::new(),
             thinking_buf: String::new(),
+            has_text: false,
+            has_thinking: false,
         }
     }
 
@@ -131,10 +140,12 @@ impl LiveAttemptState {
                 self.thinking_chars += progress.delta_chars as i64;
                 self.thinking_buf.push_str(&progress.delta_text);
                 self.thinking_buf = tail_chars(&self.thinking_buf, LIVE_TAIL_BUFFER_CHARS);
+                self.has_thinking = true;
                 self.phase = Some("thinking");
             } else {
                 self.text_buf.push_str(&progress.delta_text);
                 self.text_buf = tail_chars(&self.text_buf, LIVE_TAIL_BUFFER_CHARS);
+                self.has_text = true;
                 self.phase = Some("writing");
             }
         }
@@ -204,13 +215,13 @@ impl LiveAttemptState {
             );
             dict.insert(key("thinking_chars"), Value::from(self.thinking_chars));
         }
-        if streaming {
+        if streaming && self.has_text {
             dict.insert(
                 key("text_tail"),
                 Value::Str(live_tail(&self.text_buf, secret_values)),
             );
         }
-        if distinguishes_phases {
+        if distinguishes_phases && self.has_thinking {
             dict.insert(
                 key("thinking_tail"),
                 Value::Str(live_tail(&self.thinking_buf, secret_values)),
@@ -226,7 +237,15 @@ mod tests {
 
     #[test]
     fn snapshot_key_order_matches_core_prompt_py_live_attempt_state() {
-        let state = LiveAttemptState::new();
+        let mut state = LiveAttemptState::new();
+        // `text_tail` is absent until there's content (#856) -- apply one
+        // delta so this key-order check still covers it.
+        state.apply(&GenerateProgress {
+            delta_chars: 5,
+            delta_count: 1,
+            delta_text: "hello".to_string(),
+            ..Default::default()
+        });
         let secrets = SecretValues::new();
         let snapshot = state.snapshot(0, "ollama", "llama3", true, 4, false, &secrets);
         // Round-tripped through `electricity_json` rather than read
@@ -354,10 +373,8 @@ mod tests {
             dict.get(&key("thinking_tail")),
             Some(&Value::Str("hmm".to_string()))
         );
-        assert_eq!(
-            dict.get(&key("text_tail")),
-            Some(&Value::Str(String::new()))
-        );
+        // #856: absent, never "", while the model is still only thinking.
+        assert!(!dict.contains_key(&key("text_tail")));
 
         state.apply(&GenerateProgress {
             delta_chars: 5,

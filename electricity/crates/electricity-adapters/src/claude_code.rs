@@ -251,7 +251,7 @@ mod tests {
         );
     }
 
-    const STREAM_SCRIPT: &str = "#!/bin/sh\ncat >/dev/null\necho '{\"type\": \"system\", \"subtype\": \"init\", \"session_id\": \"s1\"}'\necho '{\"type\": \"stream_event\", \"event\": {\"type\": \"content_block_delta\", \"delta\": {\"type\": \"thinking_delta\", \"thinking\": \"hmm\"}}}'\necho '{\"type\": \"stream_event\", \"event\": {\"type\": \"content_block_delta\", \"delta\": {\"type\": \"text_delta\", \"text\": \"hi\"}}}'\necho '{\"type\": \"result\", \"result\": \"hi\", \"is_error\": false, \"usage\": {\"input_tokens\": 3, \"output_tokens\": 5}, \"total_cost_usd\": 0.5}'\n";
+    const STREAM_SCRIPT: &str = "#!/bin/sh\ncat >/dev/null\necho '{\"type\": \"system\", \"subtype\": \"init\", \"session_id\": \"s1\"}'\necho '{\"type\": \"stream_event\", \"event\": {\"type\": \"content_block_delta\", \"delta\": {\"type\": \"thinking_delta\", \"thinking\": \"hmm\"}}, \"parent_tool_use_id\": null, \"uuid\": \"u1\", \"session_id\": \"s1\"}'\necho '{\"type\": \"stream_event\", \"event\": {\"type\": \"content_block_delta\", \"delta\": {\"type\": \"text_delta\", \"text\": \"hi\"}}, \"parent_tool_use_id\": null, \"uuid\": \"u1\", \"session_id\": \"s1\"}'\necho '{\"type\": \"result\", \"result\": \"hi\", \"is_error\": false, \"usage\": {\"input_tokens\": 3, \"output_tokens\": 5}, \"total_cost_usd\": 0.5}'\n";
 
     #[tokio::test]
     async fn generate_streams_thinking_then_text_deltas() {
