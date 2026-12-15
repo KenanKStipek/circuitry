@@ -1263,7 +1263,7 @@ mod tests {
 
     #[test]
     fn on_complete_omits_token_keys_without_completed_at() {
-        // #860: the same presence rule the run's own totals use
+        // #855: the same presence rule the run's own totals use
         // (`Totals::observe_meta`) -- a meta with token keys but no
         // truthy `completed_at` gains none of them on its own end line.
         let path = temp_path("end-tokens-no-completed-at");

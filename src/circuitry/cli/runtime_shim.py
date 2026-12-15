@@ -406,7 +406,7 @@ class _TotalsAccumulator:
             return
         self.effects_run += 1
         # The same keys, precedence and presence rule as this one effect's
-        # own `--events` `end` line (#860): the totals are this function's
+        # own `--events` `end` line (#855): the totals are this function's
         # sum of every effect's `_effect_totals_fields`.
         fields = _effect_totals_fields(meta)
         self.tokens_sent += fields.get("tokens_sent", 0)

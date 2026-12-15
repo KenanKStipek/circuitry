@@ -91,7 +91,7 @@ def _effect_totals_fields(meta: dict[str, Any] | None) -> dict[str, Any]:
     Reads ``meta`` with the exact same precedence
     ``_TotalsAccumulator.observe``/``_run_totals`` use (``<field>_total``
     before the plain field, present only when the adapter reported it, zero
-    included), and the same ``completed_at`` presence rule (#860) --
+    included), and the same ``completed_at`` presence rule (#855) --
     ``_TotalsAccumulator.observe`` sums this function's own return value,
     so the key list, the precedence and the presence rule are written once
     -- so the sum of every effect's own end-line fields equals the run's

@@ -813,7 +813,7 @@ impl Totals {
 
     /// `_TotalsAccumulator.observe`'s own tokens/cost half -- *meta* is
     /// a completing effect's own `meta` snapshot. Sums this same
-    /// effect's own [`effect_totals_fields`] (#860): the key list, the
+    /// effect's own [`effect_totals_fields`] (#855): the key list, the
     /// `<field>_total`-before-plain precedence and the `completed_at`
     /// presence rule are written once there, so a container's `meta`
     /// (never setting any of these fields) and an effect whose `meta`
@@ -885,7 +885,7 @@ impl Totals {
     }
 }
 
-/// `meta.completed_at`'s own truthiness (#860), the same rule
+/// `meta.completed_at`'s own truthiness (#855), the same rule
 /// `electricity_vm::exec::completed_at_is_truthy` reads from a node's
 /// own `Store` slot, read here instead from a `meta` `Value` already
 /// pulled out of the store (a non-empty string; absent, empty or any
@@ -901,7 +901,7 @@ fn meta_completed_at_is_truthy(meta: &electricity_value::Dict) -> bool {
 /// (issue #855): the same fields [`Totals::observe_meta`] sums, with
 /// the same `<field>_total`-before-plain precedence, the same
 /// present-only-when-the-adapter-reported-it rule (zero included), and
-/// the same `completed_at` presence rule (#860), in the order
+/// the same `completed_at` presence rule (#855), in the order
 /// `--events`' `end` line carries them. A container (`use`, `dynamic`,
 /// a plain `loop`/`if`) never sets any of these fields on its own
 /// `meta`, so it naturally yields none here either; a model-mode
@@ -2830,7 +2830,7 @@ mod tests {
 
     #[test]
     fn observe_meta_adds_nothing_without_a_truthy_completed_at() {
-        // #860: the same presence rule `effect_totals_fields` and this
+        // #855: the same presence rule `effect_totals_fields` and this
         // one's own `end` line use -- a `meta` with token/cost keys but
         // no truthy `completed_at` must not move the running totals.
         let totals = Totals::new();

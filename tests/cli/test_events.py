@@ -345,7 +345,7 @@ def test_end_excludes_a_model_mode_expects_own_tokens(tmp_path: Path) -> None:
 
 
 def test_end_omits_token_keys_without_completed_at(tmp_path: Path) -> None:
-    """#860: the same presence rule the run's own totals use
+    """#855: the same presence rule the run's own totals use
     (`_TotalsAccumulator.observe`) -- an effect whose `meta` has token keys
     but no `completed_at` gains none of them on its own `end` line."""
     log = EventLog(tmp_path / "events.jsonl")

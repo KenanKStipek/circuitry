@@ -955,7 +955,7 @@ def test_normalize_recorded_http_requests_never_masks_a_request_body() -> None:
 
 
 def test_assert_events_totals_invariant_accepts_a_cost_sum_that_differs_by_float_order() -> None:
-    """#860: the same three costs, summed here in file order but by the
+    """#855: the same three costs, summed here in file order but by the
     totals accumulator in observer-call order, can legitimately differ in
     float's own last few bits -- `math.isclose` absorbs that, where an
     exact `!=` would not."""
