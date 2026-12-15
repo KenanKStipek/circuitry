@@ -1,12 +1,12 @@
-{"v":1,"seq":0,"ts":"2026-12-15T21:02:04.379Z","ev":"run_start","run_id":"fcf4eac4-3c7b-4969-b938-3b0747947658","orchestration":"orchestration.yml","config":"config.json","engine":"cof 0.1.0","pid":14185}
-{"v":1,"seq":1,"ts":"2026-12-15T21:02:04.381Z","ev":"start","id":0,"path":"prime"}
-{"v":1,"seq":2,"ts":"2026-12-15T21:02:04.382Z","ev":"start","id":1,"path":"prime.streamed"}
-{"v":1,"seq":3,"ts":"2026-12-15T21:02:04.523Z","ev":"progress","id":1,"path":"prime.streamed","ms":141,"tokens_received_estimate":1,"chars_received":17,"tokens_sent":null,"tokens_sent_estimate":3,"first_token_ms":141}
-{"v":1,"seq":4,"ts":"2026-12-15T21:02:04.525Z","ev":"end","id":1,"path":"prime.streamed","ok":true,"ms":144}
-{"v":1,"seq":5,"ts":"2026-12-15T21:02:04.526Z","ev":"start","id":2,"path":"prime.early_end"}
-{"v":1,"seq":6,"ts":"2026-12-15T21:02:04.546Z","ev":"progress","id":2,"path":"prime.early_end","ms":20,"tokens_received_estimate":1,"chars_received":17,"tokens_sent":null,"tokens_sent_estimate":3,"first_token_ms":20}
-{"v":1,"seq":7,"ts":"2026-12-15T21:02:04.548Z","ev":"end","id":2,"path":"prime.early_end","ok":false,"ms":23,"error":"All adapter attempts failed: [{'adapter': 'claude_code', 'model': 'early-end-model', 'status': 'failed', 'error': 'claude exited with code 0 without an answer', 'tokens_sent': None, 'tokens_received': None}]"}
-{"v":1,"seq":8,"ts":"2026-12-15T21:02:04.549Z","ev":"start","id":3,"path":"prime.not_streamed"}
-{"v":1,"seq":9,"ts":"2026-12-15T21:02:04.572Z","ev":"end","id":3,"path":"prime.not_streamed","ok":true,"ms":23}
-{"v":1,"seq":10,"ts":"2026-12-15T21:02:04.572Z","ev":"end","id":0,"path":"prime","ok":true,"ms":191}
-{"v":1,"seq":11,"ts":"2026-12-15T21:02:04.572Z","ev":"run_end","ok":true}
+{"v":1,"seq":0,"ts":"2026-12-15T23:32:12.853Z","ev":"run_start","run_id":"6cd813d6-fb84-4792-a99a-05ee7058a744","orchestration":"orchestration.yml","config":"config.json","engine":"cof 0.1.0","pid":83591}
+{"v":1,"seq":1,"ts":"2026-12-15T23:32:12.855Z","ev":"start","id":0,"path":"prime"}
+{"v":1,"seq":2,"ts":"2026-12-15T23:32:12.855Z","ev":"start","id":1,"path":"prime.streamed"}
+{"v":1,"seq":3,"ts":"2026-12-15T23:32:12.881Z","ev":"progress","id":1,"path":"prime.streamed","ms":25,"tokens_received_estimate":1,"chars_received":17,"tokens_sent":null,"tokens_sent_estimate":3,"first_token_ms":25}
+{"v":1,"seq":4,"ts":"2026-12-15T23:32:12.883Z","ev":"end","id":1,"path":"prime.streamed","ok":true,"ms":28,"tokens_sent":5,"tokens_received":2,"cost_usd":0.001}
+{"v":1,"seq":5,"ts":"2026-12-15T23:32:12.883Z","ev":"start","id":2,"path":"prime.early_end"}
+{"v":1,"seq":6,"ts":"2026-12-15T23:32:12.904Z","ev":"progress","id":2,"path":"prime.early_end","ms":20,"tokens_received_estimate":1,"chars_received":17,"tokens_sent":null,"tokens_sent_estimate":3,"first_token_ms":20}
+{"v":1,"seq":7,"ts":"2026-12-15T23:32:12.906Z","ev":"end","id":2,"path":"prime.early_end","ok":false,"ms":23,"error":"All adapter attempts failed: [{'adapter': 'claude_code', 'model': 'early-end-model', 'status': 'failed', 'error': 'claude exited with code 0 without an answer', 'tokens_sent': None, 'tokens_received': None}]"}
+{"v":1,"seq":8,"ts":"2026-12-15T23:32:12.906Z","ev":"start","id":3,"path":"prime.not_streamed"}
+{"v":1,"seq":9,"ts":"2026-12-15T23:32:12.929Z","ev":"end","id":3,"path":"prime.not_streamed","ok":true,"ms":22,"tokens_sent":5,"tokens_received":2,"cost_usd":0.001}
+{"v":1,"seq":10,"ts":"2026-12-15T23:32:12.929Z","ev":"end","id":0,"path":"prime","ok":true,"ms":74}
+{"v":1,"seq":11,"ts":"2026-12-15T23:32:12.929Z","ev":"run_end","ok":true}
