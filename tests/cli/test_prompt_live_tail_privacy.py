@@ -82,11 +82,26 @@ def test_pi_thinking_marker_never_reaches_out_events_live_state_or_stdout(
     fake = write_fake_cli(bin_dir, "pi", body=REPLAY_BODY)
     events: list[Any] = [
         {"type": "session", "id": "fx-prompt-pi"},
+        # A real pi event: one `assistantMessageEvent` per `message_update`
+        # line, never the Anthropic Messages API's own SSE delta shape.
         {
             "type": "message_update",
-            "delta": {"type": "thinking_delta", "thinking": MARKER_THINKING},
+            "usage": {"input": 5, "output": 0, "totalTokens": 5, "cost": {"total": 0}},
+            "assistantMessageEvent": {
+                "type": "thinking_delta",
+                "contentIndex": 0,
+                "delta": MARKER_THINKING,
+            },
         },
-        {"type": "message_update", "delta": {"type": "text_delta", "text": MARKER_REPLY}},
+        {
+            "type": "message_update",
+            "usage": {"input": 5, "output": 0, "totalTokens": 5, "cost": {"total": 0}},
+            "assistantMessageEvent": {
+                "type": "text_delta",
+                "contentIndex": 1,
+                "delta": MARKER_REPLY,
+            },
+        },
         {
             "type": "message_end",
             "message": {
@@ -122,6 +137,9 @@ def test_claude_code_thinking_marker_never_reaches_out_events_live_state_or_stdo
                 "type": "content_block_delta",
                 "delta": {"type": "thinking_delta", "thinking": MARKER_THINKING},
             },
+            "parent_tool_use_id": None,
+            "uuid": "11111111-1111-1111-1111-111111111111",
+            "session_id": "fx-prompt-claude",
         },
         {
             "type": "stream_event",
@@ -129,6 +147,9 @@ def test_claude_code_thinking_marker_never_reaches_out_events_live_state_or_stdo
                 "type": "content_block_delta",
                 "delta": {"type": "text_delta", "text": MARKER_REPLY},
             },
+            "parent_tool_use_id": None,
+            "uuid": "11111111-1111-1111-1111-111111111111",
+            "session_id": "fx-prompt-claude",
         },
         {
             "type": "result",
