@@ -929,6 +929,7 @@ mod region_effect_names_tests {
             labels: None,
             enabled: true,
             resume_mode: ResumeMode::Continue,
+            label: None,
         }
     }
 
@@ -953,6 +954,7 @@ mod region_effect_names_tests {
             labels: None,
             enabled: true,
             resume_mode: ResumeMode::Continue,
+            label: None,
         }
     }
 
@@ -984,6 +986,7 @@ mod region_effect_names_tests {
             labels: None,
             enabled: true,
             resume_mode: ResumeMode::Continue,
+            label: None,
         }
     }
 

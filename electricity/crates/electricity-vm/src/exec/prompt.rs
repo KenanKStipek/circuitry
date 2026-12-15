@@ -2419,6 +2419,7 @@ mod tests {
             labels: None,
             enabled: true,
             resume_mode: electricity_bytecode::ResumeMode::Continue,
+            label: None,
         };
 
         // Not the attempts-exhausted call site: a later pass's own error

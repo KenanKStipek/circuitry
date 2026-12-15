@@ -2825,6 +2825,7 @@ mod tests {
             labels: None,
             enabled: true,
             resume_mode: electricity_bytecode::ResumeMode::Continue,
+            label: None,
         }
     }
 
@@ -2840,6 +2841,7 @@ mod tests {
             labels: None,
             enabled: true,
             resume_mode: electricity_bytecode::ResumeMode::Continue,
+            label: None,
         }
     }
 
@@ -2975,6 +2977,7 @@ mod tests {
             labels: None,
             enabled: true,
             resume_mode: electricity_bytecode::ResumeMode::Continue,
+            label: None,
         };
         assert!(default_adapter_called_directly(&op));
     }
@@ -3000,6 +3003,7 @@ mod tests {
             labels: None,
             enabled: true,
             resume_mode: electricity_bytecode::ResumeMode::Continue,
+            label: None,
         };
         assert!(!default_adapter_called_directly(&op));
     }
@@ -3028,6 +3032,7 @@ mod tests {
             labels: None,
             enabled: true,
             resume_mode: electricity_bytecode::ResumeMode::Continue,
+            label: None,
         };
         assert!(default_adapter_called_directly(&op));
     }

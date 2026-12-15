@@ -166,6 +166,7 @@ fn tool_op(
         labels: None,
         enabled: true,
         resume_mode: electricity_bytecode::ResumeMode::Continue,
+        label: None,
     }
 }
 
@@ -202,6 +203,7 @@ fn loop_op(
         labels: None,
         enabled: true,
         resume_mode: electricity_bytecode::ResumeMode::Continue,
+        label: None,
     }
 }
 
@@ -1643,6 +1645,7 @@ fn cancel_once_op(path: EffectPath, name: &str) -> Op {
         labels: None,
         enabled: true,
         resume_mode: electricity_bytecode::ResumeMode::Continue,
+        label: None,
     }
 }
 

@@ -534,6 +534,7 @@ fn project_leaf(op: &Op, leaf: &LeafKind) -> Json {
                     labels: None,
                     enabled: true,
                     resume_mode: electricity_bytecode::ResumeMode::Continue,
+                    label: None,
                 },
                 &reflector.inner,
             ),

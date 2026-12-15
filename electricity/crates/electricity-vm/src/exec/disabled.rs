@@ -87,6 +87,7 @@ mod tests {
             labels: None,
             enabled: false,
             resume_mode: electricity_bytecode::ResumeMode::Continue,
+            label: None,
         }
     }
 

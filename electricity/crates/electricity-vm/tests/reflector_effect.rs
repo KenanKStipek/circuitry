@@ -138,6 +138,7 @@ fn plan_prompt(name: &str) -> Op {
         labels: None,
         enabled: true,
         resume_mode: electricity_bytecode::ResumeMode::Continue,
+        label: None,
     }
 }
 
@@ -213,6 +214,7 @@ fn reflector_leaf_with_inner(
         labels: None,
         enabled: true,
         resume_mode: electricity_bytecode::ResumeMode::Continue,
+        label: None,
     }
 }
 

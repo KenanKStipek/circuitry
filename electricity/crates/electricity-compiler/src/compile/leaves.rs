@@ -11,7 +11,7 @@ use crate::compile::expect::{compile_expect, compile_retries};
 use crate::compile::params::{
     build_cel_params, build_tool_params, build_use_inputs, param_reference,
 };
-use crate::compile::templates::{check_templates, template_text};
+use crate::compile::templates::{check_templates, compile_effect_label, template_text};
 use crate::prompt_files::compile_dispatch_file as compile_dispatch_file_dict;
 use crate::state_ns::validate_reference_path;
 use crate::{CompileError, DocumentOrigin, prompt_files};
@@ -78,7 +78,13 @@ fn compile_allow_tools(
     Ok(names)
 }
 
-fn leaf_op(path: EffectPath, name: &str, kind: LeafKind, on_error: OnError) -> Op {
+fn leaf_op(
+    path: EffectPath,
+    name: &str,
+    kind: LeafKind,
+    on_error: OnError,
+    label: Option<electricity_bytecode::TemplateText>,
+) -> Op {
     Op {
         path,
         name: Some(name.to_string()),
@@ -89,6 +95,7 @@ fn leaf_op(path: EffectPath, name: &str, kind: LeafKind, on_error: OnError) -> O
         // Every leaf's own `resume:` (a `use`'s) lives on its own
         // `UseOp::resume_mode` instead -- never read here.
         resume_mode: electricity_bytecode::ResumeMode::Continue,
+        label,
     }
 }
 
@@ -557,7 +564,13 @@ pub(crate) fn compile_prompt(
         split_separator,
         split_merge_template,
     };
-    Ok(leaf_op(path.clone(), name, LeafKind::Prompt(op), on_error))
+    Ok(leaf_op(
+        path.clone(),
+        name,
+        LeafKind::Prompt(op),
+        on_error,
+        compile_effect_label(effect, effect_path)?,
+    ))
 }
 
 pub(crate) fn compile_tool(
@@ -733,7 +746,13 @@ pub(crate) fn compile_tool(
         limited,
         confine_to,
     };
-    Ok(leaf_op(path.clone(), name, LeafKind::Tool(op), on_error))
+    Ok(leaf_op(
+        path.clone(),
+        name,
+        LeafKind::Tool(op),
+        on_error,
+        compile_effect_label(effect, effect_path)?,
+    ))
 }
 
 /// `plugins/systemone.py::_OUTSIDE_PROJECT`.
@@ -1073,7 +1092,13 @@ pub(crate) fn compile_use(
         force_generated: false,
         generating_effect_path_override: None,
     };
-    Ok(leaf_op(path.clone(), name, LeafKind::Use(op), on_error))
+    Ok(leaf_op(
+        path.clone(),
+        name,
+        LeafKind::Use(op),
+        on_error,
+        compile_effect_label(effect, effect_path)?,
+    ))
 }
 
 pub(crate) fn compile_yield(
@@ -1154,7 +1179,13 @@ pub(crate) fn compile_yield(
         inputs,
         description,
     };
-    Ok(leaf_op(path.clone(), name, LeafKind::Yield(op), on_error))
+    Ok(leaf_op(
+        path.clone(),
+        name,
+        LeafKind::Yield(op),
+        on_error,
+        compile_effect_label(effect, effect_path)?,
+    ))
 }
 
 /// `core/compiler.py::_compile_report` (#605): `message` is required,
@@ -1258,6 +1289,11 @@ pub(crate) fn compile_report(
         labels: None,
         enabled: true,
         resume_mode: electricity_bytecode::ResumeMode::Continue,
+        // `report` never fires `start`/`complete` at all (this module's
+        // own doc comment), so it has no `label:` of its own -- matches
+        // `core/compiler.py`'s own `_compile_report`, which never calls
+        // `_compile_effect_label` either.
+        label: None,
     })
 }
 
@@ -1436,6 +1472,7 @@ pub(crate) fn compile_reflector(
         labels: None,
         enabled: true,
         resume_mode: electricity_bytecode::ResumeMode::Continue,
+        label: compile_effect_label(effect, effect_path)?,
     })
 }
 
