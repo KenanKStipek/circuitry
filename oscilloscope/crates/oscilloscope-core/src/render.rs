@@ -1644,6 +1644,15 @@ fn build_header(
         let count = effects_run_from_totals.unwrap_or(effects_done_raw);
         (Some(count), false, count)
     } else {
+        // Issue #857 rule 10: with an events stream, the count the
+        // engine's own `effects_run` counts is the number of `end`
+        // lines read so far, a container's own line included -- it
+        // is then right whenever osi attached (mid-run), and never
+        // lags behind a step that starts and ends between two reads
+        // of the state the way walking `flat` does. Without one
+        // (`model.effects_ended()` is `None`), today's state walk
+        // stands.
+        let effects_done_raw = model.effects_ended().unwrap_or(effects_done_raw);
         // Invariant: "done" never outruns
         // "planned" -- true by construction once a `use` child's effects
         // are counted the same way on both sides above, but kept as an
@@ -1922,7 +1931,14 @@ pub(crate) fn leaf_pass_count(
             // loop's own `value.iterations` is the exact count it
             // really ran; a still-running one has no exact count
             // yet, so the passes seen so far are only a lower bound.
-            if plan.loop_is_each(&container) {
+            // The plan may have no loop entry at all for `container`
+            // (no `--plan`, or an `each` loop inside a `use: inline`
+            // child); the node's own `meta.mode` is the fallback.
+            if plan.loop_is_each(&container)
+                || flat
+                    .get(container.as_str())
+                    .is_some_and(NodeMeta::is_each_loop)
+            {
                 let total = flat
                     .get(container.as_str())
                     .and_then(|n| n.progress_total)

@@ -547,6 +547,19 @@ fn loop_station(row: &Row, ctx: &Ctx<'_>) -> Station {
         total: None,
         eta_s: None,
     });
+    let node = ctx.flat.get(&row.path);
+    let is_each = ctx.plan.loop_is_each(&row.path) || node.is_some_and(NodeMeta::is_each_loop);
+    // A `while` loop's own `progress.total` is its `max_iterations`
+    // bound, not a known pass count (issue #857 rule 3): it counts
+    // its own started passes while running, and its exact
+    // `value.iterations` once finished, never the limit.
+    let total = if is_each {
+        progress.total
+    } else {
+        node.filter(|n| n.completed_at.is_some())
+            .and_then(|n| n.value.get("iterations"))
+            .and_then(Value::as_u64)
+    };
     let tokens = row_tokens(&row.path, ctx.flat);
     Station {
         path: row.path.clone(),
@@ -557,7 +570,7 @@ fn loop_station(row: &Row, ctx: &Ctx<'_>) -> Station {
         name: row.label.clone(),
         headline: Headline::LoopProgress {
             done: progress.done,
-            total: progress.total,
+            total,
         },
         detail: tokens.map(Detail::Tokens).unwrap_or(Detail::Blank),
     }
@@ -1242,6 +1255,15 @@ fn loop_lane_count(
     observed: u64,
     ctx: &Ctx<'_>,
 ) -> u64 {
+    // A `while` loop's own `progress.total` is its `max_iterations`
+    // bound, not a known pass count (issue #857 rule 3): only an
+    // `each` loop's own total previews lanes ahead of what has
+    // actually been observed.
+    let is_each =
+        ctx.plan.loop_is_each(path) || ctx.flat.get(path).is_some_and(NodeMeta::is_each_loop);
+    if !is_each {
+        return observed;
+    }
     if let Some(total) = progress.and_then(|p| p.total) {
         return total.max(observed);
     }

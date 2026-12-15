@@ -587,6 +587,16 @@ impl NodeMeta {
     pub fn is_ok(&self) -> bool {
         self.completed_at.is_some() && self.error.is_none()
     }
+
+    /// This node's own `meta.mode == "each"` -- the fallback
+    /// `loop_is_each` call sites need for a loop the plan has no
+    /// entry for at all: `PlanTree::empty()` (`osi watch`/attach with
+    /// no `--plan`), or an `each` loop inside a `use: inline` child,
+    /// which the plan never grafts either way. Both engines write
+    /// `meta.mode` on every loop node regardless of plan coverage.
+    pub fn is_each_loop(&self) -> bool {
+        self.meta.get("mode").and_then(Value::as_str) == Some("each")
+    }
 }
 
 /// Walks a live-state (or final `--out`) snapshot's `prime` subtree,
@@ -1228,6 +1238,13 @@ pub struct RunModel {
     /// (an abort) still has this to end its elapsed time at, as long
     /// as something ever started or finished.
     latest_event_ts: Option<String>,
+    /// Every `end` event seen so far, counted once each regardless of
+    /// path (issue #857 rule 10): the exact count the engine's own
+    /// `effects_run` counts, a container's own line included, so the
+    /// Totals row's effects counter can read it directly rather than
+    /// walking state, which a step that starts and ends between two
+    /// reads never shows up in at all.
+    effects_ended: u64,
     /// The instant elapsed time froze at, the first time a run was
     /// seen as not running with no other known instant to end at
     /// all -- set once, by [`RunModel::freeze_end_ts`], and never
@@ -1458,6 +1475,7 @@ impl RunModel {
             run_end: None,
             run_end_ts: None,
             latest_event_ts: None,
+            effects_ended: 0,
             frozen_end_ts: None,
             latest_report: None,
             reports_by_path: BTreeMap::new(),
@@ -1549,6 +1567,7 @@ impl RunModel {
                 tokens_cache_write: _,
                 cost_usd,
             } => {
+                self.effects_ended += 1;
                 self.ended_ms.insert(path.clone(), *ms);
                 self.note_event_ts(ts);
                 match id {
@@ -1899,6 +1918,16 @@ impl RunModel {
     /// state node exists for it to read `created_at` from at all.
     pub fn event_started_at(&self, path: &str) -> Option<&str> {
         self.started_at.get(path).map(String::as_str)
+    }
+
+    /// Every `end` line `--events` has carried so far, counted once
+    /// each regardless of path -- `None` without a single event
+    /// ever observed at all (no `--events` stream), so a caller can
+    /// tell "zero ends so far" apart from "nothing to read this
+    /// from" and fall back to counting from state instead (issue
+    /// #857 rule 10).
+    pub fn effects_ended(&self) -> Option<u64> {
+        self.latest_event_ts.is_some().then_some(self.effects_ended)
     }
 
     /// Every currently open (not yet ended) id'd `start` at `path` --
