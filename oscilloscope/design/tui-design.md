@@ -226,23 +226,23 @@ Below 60×24 the too-small screen names the minimum and points at `osi --log`:
 ### 2.2 Signal (`1`)
 
 ```text
- osi  demo.yml · ochre-desert · ● Running 3.6s                                                       SIGNAL    12:50:50
-╭─ Signal · Tokens to scripted-model · Sent Above · Received Below · 100 ms per Column · Fixed Scale ──────────────────╮
-│600 t                               ▇     ┃                                                                           │
-│                                    █     ┃                                                                           │
-│300 t                               █     ┃                                                                           │
-│      ▆                             █     ┃                                                                           │
+ osi  demo.yml · ochre-desert · ● Running 3.6s                                                       SIGNAL    12:50:50 
+╭─ Signal · Tokens to scripted-model · Sent Above · Received Below · 100 ms per Column · Log Scale ────────────────────╮
+│  Run ▅                             ▇                                                                                 │
+│      └         1s        2s        3s        4s        5s        6s        7s        8s        9s        10s        ┘│
+│   2k                               ▁     ┃                                                                           │
+│  200 ▃                             █     ┃                                                                           │
+│      █                             █     ┃                                                                           │
+│   20 █                             █     ┃                                                                           │
 │      █                             █     ┃                                                                           │
 │    0 ✓─────────────────────────────◆─────┃╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌│
-│      ▔                             █     ┃                                                                           │
-│ 80 t                               ▀     ┃                                                                           │
+│   20 ▔                             █     ┃                                                                           │
+│  200                               ▀     ┃                                                                           │
 │      0s        1s        2s        3s   Now 12:50:50 · 3.6s  Ahead · plan order · usually ends 12:50:52  10s         │
 │      ✓ kind 215 t · +6% · Bug.                                                                                       │
 │      ━ tests · sleep 3 · 3.0s ━━━━━                                                                                  │
 │                                    ◆ gate → then · reply 389 t +47% · drafts ×2 · 261 t                              │
 │                                    ⟳ drafts 2 Running · 1 Queued  · iter_2   · flaky   · summary   ■ End             │
-│                                                                                                                      │
-│──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────│
 │ Totals ↑796 ↓69 · 865 t  +12% Usual  6/14 Effects  ETA 12:50:52  Cost —                                              │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ Now · 2 of 2 Slots Busy ──────────────────────────────────╮╭─ Readings ─────────────────────────────────────────────╮
@@ -255,20 +255,29 @@ Below 60×24 the too-small screen names the minimum and points at `osi --log`:
 │                                                            ││                                                        │
 ╰────────────────────────────────────────────────────────────╯╰────────────────────────────────────────────────────────╯
  ✓ gate › reply finished · ↑348 ↓41 · 0.6s ago
- ←→ Scrub  +/- Zoom  n Now  enter Open  0-3 Screens                                                      ? Help  q Quit
+ ←→ Scrub  +/- Zoom  n Now  enter Open  0-3 Screens                                                      ? Help  q Quit 
 ```
 *`frames/signal--normal--120x30.mock` · [png](frames/signal--normal--120x30.png)*
 
+**The run strip.** One row of block glyphs for the whole run so far (the whole run, once it has
+ended), fitted to the chart's own width -- a column's own span is the run's length so far divided by the
+width, never less than the detail's own column, so while the run is live the strip rescales as it grows. Its
+own axis row carries round ticks (`0`, `1s`, `2s`, ...) and the bracket `└ ... ┘` marking the span the detail
+below shows, moving with zoom and scrub.
+
 **The trace.** One column per 100 ms from run start. Tokens sent to the model rise above the axis in the
-primary accent; tokens received fall below it in the success colour; the axis labels (`600 t`, `300 t`, `0`,
-`80 t`) are fixed for the run (§3.5). A `✓` on the axis marks a finished prompt, `◆` a decision. The Now
-sweep `┃` is the accent rule; the axis ahead of it is dashed. Second marks run along the bottom; the Now label
-`Now 12:50:50 · 3.6s` replaces the marks it covers; `Ahead · plan order · usually ends 12:50:52` names what
-follows.
+primary accent; tokens received fall below it in the success colour; the axis is logarithmic (§3.5), its
+labels (`2k`, `200`, `20`, `0`, `20`, `200`) the decades the run's own columns have reached. A `✓` on the axis
+marks a finished prompt, `◆` a decision. The Now sweep `┃` is the accent rule; the axis ahead of it is dashed.
+Second marks run along the bottom; the Now label `Now 12:50:50 · 3.6s` replaces the marks it covers; `Ahead ·
+plan order · usually ends 12:50:52` names what follows. The trace takes the rows its own pane has, split
+between sent and received in today's proportion once there is more than the minimum to give; a blank row
+gives way to it before any step row does, and a step row only ever gives way oldest first.
 
 **Step rows under the axis.** Each finished step at its column: `✓ kind 215 t · +6% · Bug.`, a tool as a bar
 across its duration (`━ tests · sleep 3 · 3.0s ━`), a decision with its branch and the steps it released, a loop as
-a bar up to Now with `2 Running · 1 Queued` and the plan ahead in faint.
+a bar up to Now with `2 Running · 1 Queued` and the plan ahead in faint. A running prompt's own row reads its
+phase (`writing`, `thinking`) and elapsed time when the engine publishes it, else today's wording.
 
 **Now pane** (`Now · 2 of 2 Slots Busy`): the running steps with their slot, who waits for a slot, the loop's
 progress and per-pass tokens, `Last Burst  0.6s ago · ↑584 ↓66 · 3 prompts in one step`, `Next Signal
@@ -276,11 +285,14 @@ iter_2 › draft · next slot · usually 155 t`. **Readings**: Sent, Received, R
 Quiet (time since the last burst).
 
 **Keys.** `←→` scrub a cursor along the axis (the step rows and the Now pane follow the cursor's column);
-`+/-` zoom the time per column (50 ms to 1 s); `n` returns the cursor to Now; `enter` opens the step under
+`+/-` zoom the time per column (50 ms to 1 min, then five more steps -- 2 s, 5 s, 10 s, 30 s -- land in
+between), one more `-` past 1 min fits the whole run to the width, `+` from there returns to 1 min; `Home`
+moves the cursor to the run's own start, `End` and `n` return it to Now; `enter` opens the step under
 the cursor.
 
-**At 80×24** the Readings pane is dropped and the Now pane keeps only the running rows; the title shortens to
-`Signal · Sent Above · Received Below · Fixed Scale`.
+**At 80×24** the strip is one row plus its own axis row, the Readings pane is dropped and the Now pane
+keeps only the running rows; the title shortens to
+`Signal · Sent Above · Received Below · Log Scale`.
 
 ### 2.3 Flow (`2`)
 
@@ -603,10 +615,14 @@ head rule changes with the run:
   `usually 155 t` on rows ahead, `+47%` next to a finished step, `+12% Usual` in the totals, `ETA` = run start +
   usual wall time. Three runs are enough to show it; with fewer, `usually` and the deviation are absent and the
   ETA reads `—` (`ETA — · no history yet` on Run End).
-- **Signal axes** are fixed for the run: sent at the smallest of 300, 600, 1,200, 2,400… that holds 1.5 × the
-  usual largest step, received likewise from 40; without history the axis starts at 600/80 and doubles once
-  when exceeded, never sliding. The Combined Signal picks one round top for the largest stacked column and
-  shares it.
+- **The single-run Signal's own token axis is logarithmic**: sent rows run from a fixed baseline of 2
+  tokens to the first of 20, 200, 2k, 20k, 200k, 2M… that holds the largest sent column of the run so far
+  (or the usual largest step, when history has one), received likewise; the top only ever grows during a
+  run. Rows are equal steps of the logarithm; a row is labelled when its own span contains an exact decade,
+  the higher decade winning a tie. A tile and the Combined Signal keep the old fixed, linear axis (sent at
+  the smallest of 300, 600, 1,200, 2,400… that holds 1.5 × the usual largest step, received likewise from
+  40; without history the axis starts at 600/80 and doubles once when exceeded, never sliding); the
+  Combined Signal picks one round top for the largest stacked column and shares it.
 
 ### 3.6 Deviation colours
 
@@ -651,7 +667,7 @@ Above · Received Below · Fixed Scale`). Counts in chrome are `6 Done · 2 Runn
 | --- | --- |
 | Everywhere | `0`–`3` Screens (Tape, Signal, Flow, Store) · `T` Colour theme · `?` Help · `q` Quit, confirms while a run is live · `c` Cancel the run, confirms (listed in Help) · `esc` closes the help, or goes back to where the screen was opened from |
 | Tape | `↑↓` Select · `enter` Open the step · `tab` Focus the detail pane (`↑↓`/`PgUp`/`PgDn`/`Home`/`End` scroll it, `esc` or `tab` again gives focus back; below 100 columns, where the pane never draws, neither does this key) · `p` Previews on or off · `t` Tokens: units or vs usual |
-| Signal | `←→` Scrub · `+/-` Zoom · `n` Now · `enter` Open the step under the cursor |
+| Signal | `←→` Scrub · `+/-` Zoom (50 ms to 1 min per column, then fit the whole run) · `Home` Cursor to the run's start · `End`/`n` Now · `enter` Open the step under the cursor |
 | Flow | `←→` Scroll · `↑↓` Lane · `+/-` Lanes · `f` Follow · `enter` Open |
 | Store | `↑↓` Select · `enter` Open |
 | Select | `↑↓` Select · `enter` Open the run, or All |
@@ -665,8 +681,9 @@ it draws. `q` asks for confirmation while a run is live
 and quits at once otherwise. Below 80 columns only the Tape is offered, so its key bar drops `0-3`.
 
 **Keys the shipped TUI binds that the frames do not show** (`crates/oscilloscope/src/keys.rs`): `j`/`k`,
-`PageUp`/`PageDown`, `Home`/`End`, `g`/`G` keep working as movement aliases (also binding the Tape's own
-detail pane, once `tab` has given it focus) and belong in Help. `/` filter and `e` errors-only act on the
+`PageUp`/`PageDown`, `Home`/`End`, `g`/`G` keep working as movement aliases on the Tape's own list (also
+binding its own detail pane, once `tab` has given it focus) and belong in Help; on the Signal, `Home`/`End`
+are its own keys instead (the row above), never the Tape's list jump. `/` filter and `e` errors-only act on the
 Tape's rows and belong in Help. `t` cycles the theme today; the design uses `t` for the token column, so
 theme cycling moves to `T`. `s` (state tree) and `l` (log) swapped panes on the shipped Flow; this design has
 no such panes, so they go, as does `z` (folding is the Flow's `+/-`) and `v`. `Tab` is otherwise unnecessary:
@@ -833,6 +850,8 @@ plain-text goldens for the new screens at their sizes once the widgets exist.
 | `tape--help--120x30` | the help overlay |
 | `tape--toosmall--60x16` | the too-small screen |
 | `signal--normal--120x30`, `--80x24` | the trace at 3.6 s |
+| `signal--long--187x61`, `--120x30`, `--80x24` | `design/fixtures/long`: a dozen prompts (50 to 19,500 t) and sleep tools in one loop of four passes, the run strip 232 s in |
+| `signal--ended--187x61` | the same run after it ended |
 | `flow--normal--120x30`, `--80x24` | the rail following the drafts loop |
 | `flow--folded--120x30` | the rail with lanes folded |
 | `store--normal--120x30`, `--80x24` | tokens by store at 3.6 s |
