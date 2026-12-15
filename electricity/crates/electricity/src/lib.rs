@@ -901,6 +901,47 @@ impl Totals {
     }
 }
 
+/// What one effect's own `meta` added to `runtime.last_run.totals`
+/// (issue #855): the same fields [`Totals::observe_meta`] reads, with
+/// the same `<field>_total`-before-plain precedence and the same
+/// present-only-when-the-adapter-reported-it rule (zero included), in
+/// the order `--events`' `end` line carries them. A container (`use`,
+/// `dynamic`, a plain `loop`/`if`) never sets any of these fields on
+/// its own `meta`, so it naturally yields none here either; a
+/// model-mode `expect:`'s own tokens live nested at `meta.expect`
+/// rather than at these top-level keys, excluded here the same way
+/// they are excluded from the totals (#786).
+pub(crate) fn effect_totals_fields(meta: &electricity_value::Dict) -> Vec<(&'static str, Value)> {
+    let mut fields = Vec::new();
+    if let Some(sent) = Totals::int_field_optional(meta, &["tokens_sent_total", "tokens_sent"]) {
+        fields.push(("tokens_sent", Value::from(sent)));
+    }
+    if let Some(received) =
+        Totals::int_field_optional(meta, &["tokens_received_total", "tokens_received"])
+    {
+        fields.push(("tokens_received", Value::from(received)));
+    }
+    if let Some(cached_in) =
+        Totals::int_field_optional(meta, &["tokens_cached_in_total", "tokens_cached_in"])
+    {
+        fields.push(("tokens_cached_in", Value::from(cached_in)));
+    }
+    if let Some(cache_write) =
+        Totals::int_field_optional(meta, &["tokens_cache_write_total", "tokens_cache_write"])
+    {
+        fields.push(("tokens_cache_write", Value::from(cache_write)));
+    }
+    let cost = match meta.get(&Value::Str("cost_usd".to_string())) {
+        Some(Value::Int(electricity_value::IntValue::Small(n))) => Some(Value::from(*n as f64)),
+        Some(Value::Float(f)) => Some(Value::from(*f)),
+        _ => None,
+    };
+    if let Some(cost) = cost {
+        fields.push(("cost_usd", cost));
+    }
+    fields
+}
+
 /// Fans every [`RunObserver`] hook out to `--events`/`--live-state`
 /// (issue #431's run-wiring step 16) and [`Totals`] -- the one place
 /// `execute_root`'s three observer hooks (`effect_start`/
@@ -923,6 +964,15 @@ struct Observer<'a> {
     /// own per-path stack, which is keyed by the ids `EventLog::on_start`
     /// itself hands out).
     next_instance: std::cell::Cell<electricity_vm::observer::InstanceId>,
+    /// Issue #855: the `meta` [`RunObserver::record_totals`] last saw,
+    /// stashed here for the matching [`RunObserver::effect_complete`]
+    /// call to hand to `EventLog::on_complete`'s own `end` line --
+    /// `record_totals` always fires immediately before `effect_complete`
+    /// for the same effect, with no `.await` in between at any call
+    /// site in `electricity-vm`, so a single slot (taken, never just
+    /// read, by `effect_complete`) can never carry a stale value from
+    /// an unrelated effect into this one's own line.
+    pending_totals_meta: std::cell::RefCell<Option<Value>>,
 }
 
 impl RunObserver for Observer<'_> {
@@ -945,8 +995,9 @@ impl RunObserver for Observer<'_> {
         if completed_at_is_truthy {
             self.totals.observe_complete();
         }
+        let meta = self.pending_totals_meta.borrow_mut().take();
         if let Some(log) = self.events {
-            log.on_complete(&path.to_string(), instance, error);
+            log.on_complete(&path.to_string(), instance, error, meta.as_ref());
         }
     }
 
@@ -1036,6 +1087,7 @@ impl RunObserver for Observer<'_> {
 
     fn record_totals(&self, meta: &Value) {
         self.totals.observe_meta(meta);
+        *self.pending_totals_meta.borrow_mut() = Some(meta.clone());
     }
 
     fn progress(
@@ -2599,6 +2651,7 @@ pub async fn run_orchestration_with_config(
         events: event_log.as_ref(),
         live_state: live_mirror.as_ref(),
         next_instance: std::cell::Cell::new(0),
+        pending_totals_meta: std::cell::RefCell::new(None),
     };
 
     let model = effective.model.clone().unwrap_or_default();

@@ -331,7 +331,17 @@ impl EventLog {
     /// start on this path's own stack (a double-fire, or a call this
     /// instance never saw the start of) is not an error: `id: null` and
     /// no `ms`, same as `cli/events.py::EventLog.on_complete`.
-    pub fn on_complete(&self, path: &str, id: u64, error: Option<&str>) {
+    ///
+    /// *meta* is whatever [`crate::Totals::observe_meta`] last saw for
+    /// this same effect (`lib.rs`'s own `Observer::record_totals`,
+    /// called immediately before `effect_complete` on every call site
+    /// that has one at all) -- `None` for a container (`use`, `dynamic`,
+    /// a plain `loop`/`if`) or any other effect that never reported a
+    /// token/cost figure. Issue #855: the `end` line carries this
+    /// effect's own contribution to `runtime.last_run.totals`, read
+    /// with the exact same field precedence `Totals::observe_meta`
+    /// uses, so the sum of every effect's own line equals the totals.
+    pub fn on_complete(&self, path: &str, id: u64, error: Option<&str>, meta: Option<&Value>) {
         if self.disabled.get() {
             return;
         }
@@ -373,6 +383,11 @@ impl EventLog {
                 Value::Str("error".to_string()),
                 Value::Str(truncate_error(error)),
             );
+        }
+        if let Some(meta) = meta.and_then(Value::as_dict) {
+            for (key, value) in crate::effect_totals_fields(meta) {
+                payload.insert(Value::Str(key.to_string()), value);
+            }
         }
         self.write_line("end", Value::Dict(payload));
     }
@@ -1080,7 +1095,7 @@ mod tests {
         let path = temp_path("pairing");
         let log = EventLog::open(&path);
         let id = log.on_start("prime");
-        log.on_complete("prime", id, None);
+        log.on_complete("prime", id, None, None);
         log.close();
         let lines = read_lines(&path);
         let end = lines[1].as_dict().unwrap();
@@ -1089,6 +1104,140 @@ mod tests {
             Some(&Value::from(0i64))
         );
         assert!(end.contains_key(&Value::Str("ms".to_string())));
+        fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn on_complete_carries_token_and_cost_keys_after_ms_and_error_in_order() {
+        // #855: tokens_sent, tokens_received, tokens_cached_in,
+        // tokens_cache_write, cost_usd, in that order, right after ms/error.
+        let path = temp_path("end-tokens-order");
+        let log = EventLog::open(&path);
+        let id = log.on_start("prime.ask");
+        let meta = decision_dict(vec![
+            ("tokens_sent_total", Value::from(13i64)),
+            ("tokens_received_total", Value::from(5i64)),
+            ("tokens_cached_in_total", Value::from(9i64)),
+            ("tokens_cache_write_total", Value::from(3i64)),
+            ("cost_usd", Value::from(0.02)),
+        ]);
+        log.on_complete("prime.ask", id, Some("boom"), Some(&meta));
+        log.close();
+        let lines = read_lines(&path);
+        let end = lines[1].as_dict().unwrap();
+        let keys: Vec<&str> = end.keys().map(|k| k.as_str().unwrap()).collect();
+        let error_pos = keys.iter().position(|k| *k == "error").unwrap();
+        assert_eq!(
+            &keys[error_pos + 1..],
+            &[
+                "tokens_sent",
+                "tokens_received",
+                "tokens_cached_in",
+                "tokens_cache_write",
+                "cost_usd"
+            ]
+        );
+        assert_eq!(
+            end.get(&Value::Str("tokens_sent".to_string())),
+            Some(&Value::from(13i64))
+        );
+        assert_eq!(
+            end.get(&Value::Str("cost_usd".to_string())),
+            Some(&Value::from(0.02))
+        );
+        fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn on_complete_prefers_the_total_field_over_the_plain_one() {
+        // #855: the same precedence the run's own totals use.
+        let path = temp_path("end-tokens-total-precedence");
+        let log = EventLog::open(&path);
+        let id = log.on_start("prime.ask");
+        let meta = decision_dict(vec![
+            ("tokens_sent", Value::from(8i64)),
+            ("tokens_sent_total", Value::from(13i64)),
+            ("tokens_received", Value::from(3i64)),
+            ("tokens_received_total", Value::from(5i64)),
+        ]);
+        log.on_complete("prime.ask", id, None, Some(&meta));
+        log.close();
+        let lines = read_lines(&path);
+        let end = lines[1].as_dict().unwrap();
+        assert_eq!(
+            end.get(&Value::Str("tokens_sent".to_string())),
+            Some(&Value::from(13i64))
+        );
+        assert_eq!(
+            end.get(&Value::Str("tokens_received".to_string())),
+            Some(&Value::from(5i64))
+        );
+        fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn on_complete_omits_a_token_key_the_adapter_never_reported() {
+        // #855/#786: absent on meta, so absent on the end line too.
+        let path = temp_path("end-tokens-absent");
+        let log = EventLog::open(&path);
+        let id = log.on_start("prime.ask");
+        let meta = decision_dict(vec![
+            ("tokens_sent", Value::from(4i64)),
+            ("tokens_received", Value::from(6i64)),
+        ]);
+        log.on_complete("prime.ask", id, None, Some(&meta));
+        log.close();
+        let lines = read_lines(&path);
+        let end = lines[1].as_dict().unwrap();
+        assert!(!end.contains_key(&Value::Str("tokens_cached_in".to_string())));
+        assert!(!end.contains_key(&Value::Str("tokens_cache_write".to_string())));
+        assert!(!end.contains_key(&Value::Str("cost_usd".to_string())));
+        fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn on_complete_includes_a_zero_token_count_the_adapter_did_report() {
+        // #786's presence rule: present when the adapter reported it,
+        // zero included -- distinct from absent entirely.
+        let path = temp_path("end-tokens-zero");
+        let log = EventLog::open(&path);
+        let id = log.on_start("prime.ask");
+        let meta = decision_dict(vec![
+            ("tokens_sent", Value::from(4i64)),
+            ("tokens_received", Value::from(6i64)),
+            ("tokens_cached_in", Value::from(0i64)),
+        ]);
+        log.on_complete("prime.ask", id, None, Some(&meta));
+        log.close();
+        let lines = read_lines(&path);
+        let end = lines[1].as_dict().unwrap();
+        assert_eq!(
+            end.get(&Value::Str("tokens_cached_in".to_string())),
+            Some(&Value::from(0i64))
+        );
+        fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn on_complete_carries_nothing_for_a_container_effect() {
+        // #855: a `use`/`dynamic`/plain `loop`/`if` never sets any of
+        // these fields on its own meta, so its end line gains none.
+        let path = temp_path("end-tokens-container");
+        let log = EventLog::open(&path);
+        let id = log.on_start("prime.child");
+        log.on_complete("prime.child", id, None, None);
+        log.close();
+        let lines = read_lines(&path);
+        let end = lines[1].as_dict().unwrap();
+        for key in [
+            "tokens_sent",
+            "tokens_received",
+            "tokens_cached_in",
+            "tokens_cache_write",
+            "cost_usd",
+        ] {
+            assert!(!end.contains_key(&Value::Str(key.to_string())));
+        }
         fs::remove_file(&path).unwrap();
     }
 
@@ -1106,8 +1255,8 @@ mod tests {
         let id_a = log.on_start("prime.lp.step");
         let id_b = log.on_start("prime.lp.step");
         assert_eq!((id_a, id_b), (0, 1));
-        log.on_complete("prime.lp.step", id_a, None);
-        log.on_complete("prime.lp.step", id_b, None);
+        log.on_complete("prime.lp.step", id_a, None, None);
+        log.on_complete("prime.lp.step", id_b, None, None);
         log.close();
         let lines = read_lines(&path);
         let end_a = lines[2].as_dict().unwrap();
@@ -1127,7 +1276,7 @@ mod tests {
     fn a_complete_with_no_matching_start_gets_a_null_id_and_no_ms() {
         let path = temp_path("unmatched");
         let log = EventLog::open(&path);
-        log.on_complete("prime", 0, Some("boom"));
+        log.on_complete("prime", 0, Some("boom"), None);
         log.close();
         let lines = read_lines(&path);
         let end = lines[0].as_dict().unwrap();
@@ -1178,7 +1327,7 @@ mod tests {
         let path = temp_path("truncate");
         let log = EventLog::open(&path);
         let long_error = "x".repeat(600);
-        log.on_complete("prime", 0, Some(&long_error));
+        log.on_complete("prime", 0, Some(&long_error), None);
         log.close();
         let lines = read_lines(&path);
         let error = lines[0]
