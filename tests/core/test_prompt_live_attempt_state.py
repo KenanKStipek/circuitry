@@ -49,6 +49,25 @@ def test_text_tail_absent_when_the_adapter_does_not_stream() -> None:
     assert "text_tail" not in snap
 
 
+def test_text_tail_and_thinking_tail_absent_until_there_is_content() -> None:
+    # #856: a key is absent when there is nothing to supply -- never
+    # present as "" while the model is still only thinking, or hasn't
+    # produced anything at all yet.
+    state = _LiveAttemptState()
+    snap = _snapshot(state)
+    assert "text_tail" not in snap
+    assert "thinking_tail" not in snap
+
+    state.apply(
+        GenerateProgress(
+            delta_chars=3, delta_count=1, delta_text="hmm", kind="thinking"
+        )
+    )
+    snap = _snapshot(state)
+    assert snap["thinking_tail"] == "hmm"
+    assert "text_tail" not in snap
+
+
 def test_phase_follows_the_kind_of_the_latest_delta() -> None:
     state = _LiveAttemptState()
     state.apply(GenerateProgress(delta_chars=3, delta_count=1, delta_text="hmm", kind="thinking"))
@@ -56,7 +75,7 @@ def test_phase_follows_the_kind_of_the_latest_delta() -> None:
     assert snap["phase"] == "thinking"
     assert snap["thinking_chars"] == 3
     assert snap["thinking_tail"] == "hmm"
-    assert snap["text_tail"] == ""
+    assert "text_tail" not in snap
 
     state.apply(GenerateProgress(delta_chars=5, delta_count=1, delta_text="hello", kind="text"))
     snap2 = _snapshot(state)

@@ -53,10 +53,19 @@ go2 = os.environ["GO_FILE_2"]
 parent = os.getppid()
 deadline = time.monotonic() + 120
 
+stream_usage = {"input": 3, "output": 0, "totalTokens": 3, "cost": {"total": 0}}
 sys.stdout.write(json.dumps({"type": "session", "id": "sess-prompt-live"}) + "\\n")
 sys.stdout.write(
     json.dumps(
-        {"type": "message_update", "delta": {"type": "thinking_delta", "thinking": "hmm "}}
+        {
+            "type": "message_update",
+            "usage": stream_usage,
+            "assistantMessageEvent": {
+                "type": "thinking_delta",
+                "contentIndex": 0,
+                "delta": "hmm ",
+            },
+        }
     )
     + "\\n"
 )
@@ -64,7 +73,17 @@ sys.stdout.flush()
 _wait_for(go1, parent, deadline)
 
 sys.stdout.write(
-    json.dumps({"type": "message_update", "delta": {"type": "text_delta", "text": "Paris"}})
+    json.dumps(
+        {
+            "type": "message_update",
+            "usage": stream_usage,
+            "assistantMessageEvent": {
+                "type": "text_delta",
+                "contentIndex": 1,
+                "delta": "Paris",
+            },
+        }
+    )
     + "\\n"
 )
 sys.stdout.flush()
@@ -304,7 +323,8 @@ def test_phase_and_tails_sampled_mid_stream(
     assert thinking["phase"] == "thinking"
     assert thinking["thinking_chars"] == len("hmm ")
     assert thinking["thinking_tail"] == "hmm "
-    assert thinking["text_tail"] == ""
+    # #856: absent, never "", while the model is still only thinking.
+    assert "text_tail" not in thinking
     assert thinking["tokens_received_estimate"] >= 1
 
     assert writing["phase"] == "writing"

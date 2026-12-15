@@ -409,56 +409,83 @@ def test_parse_claude_output_stream_false_ignores_the_result_type_requirement() 
 # ---------- pi_stream_delta / claude_stream_delta ----------
 
 
+# Verbatim lines from a real `pi --mode json` (1.8.0) stream: one
+# `assistantMessageEvent` (pi's own `AgentEvent`/`AssistantMessageEvent`
+# union) per `message_update` line, never the Anthropic Messages API's
+# own SSE delta shape (that's `claude_stream_delta`'s own protocol, read
+# through a `stream_event` wrapper, below).
+PI_THINKING_START = '{"type":"message_update","usage":{"input":9100,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":9100,"cost":{"total":0}},"assistantMessageEvent":{"type":"thinking_start","contentIndex":0}}'
+PI_THINKING_DELTA = '{"type":"message_update","usage":{"input":9100,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":9100,"cost":{"total":0}},"assistantMessageEvent":{"type":"thinking_delta","contentIndex":0,"delta":"Let me think"}}'
+PI_THINKING_END = '{"type":"message_update","usage":{"input":9100,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":9100,"cost":{"total":0}},"assistantMessageEvent":{"type":"thinking_end","contentIndex":0,"content":"Let me think about it."}}'
+PI_TEXT_START = '{"type":"message_update","usage":{"input":9100,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":9100,"cost":{"total":0}},"assistantMessageEvent":{"type":"text_start","contentIndex":1}}'
+PI_TEXT_DELTA_1 = '{"type":"message_update","usage":{"input":9100,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":9100,"cost":{"total":0}},"assistantMessageEvent":{"type":"text_delta","contentIndex":1,"delta":"Par"}}'
+PI_TEXT_DELTA_2 = '{"type":"message_update","usage":{"input":9100,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":9100,"cost":{"total":0}},"assistantMessageEvent":{"type":"text_delta","contentIndex":1,"delta":"is"}}'
+PI_TEXT_END = '{"type":"message_update","usage":{"input":9100,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":9100,"cost":{"total":0}},"assistantMessageEvent":{"type":"text_end","contentIndex":1,"content":"Paris"}}'
+PI_TOOLCALL_DELTA = '{"type":"message_update","usage":{"input":9100,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":9100,"cost":{"total":0}},"assistantMessageEvent":{"type":"toolcall_delta","id":"t1","delta":"{\\"path\\""}}'
+PI_DONE = '{"type":"message_update","usage":{"input":9100,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":9100,"cost":{"total":0}},"assistantMessageEvent":{"type":"done","reason":"stop"}}'
+
+
 def test_pi_stream_delta_reads_text_and_thinking_deltas() -> None:
-    assert pi_stream_delta(
-        json.dumps({"type": "message_update", "delta": {"type": "text_delta", "text": "hi"}})
-    ) == AgentCliDelta(kind="text", text="hi")
-    assert pi_stream_delta(
-        json.dumps(
-            {"type": "message_update", "delta": {"type": "thinking_delta", "thinking": "hmm"}}
-        )
-    ) == AgentCliDelta(kind="thinking", text="hmm")
+    assert pi_stream_delta(PI_THINKING_DELTA) == AgentCliDelta(kind="thinking", text="Let me think")
+    assert pi_stream_delta(PI_TEXT_DELTA_1) == AgentCliDelta(kind="text", text="Par")
+    assert pi_stream_delta(PI_TEXT_DELTA_2) == AgentCliDelta(kind="text", text="is")
 
 
-def test_pi_stream_delta_ignores_other_lines_and_delta_kinds() -> None:
-    assert pi_stream_delta(json.dumps({"type": "session", "id": "s1"})) is None
-    assert pi_stream_delta("not json at all") is None
-    assert (
-        pi_stream_delta(
-            json.dumps(
-                {"type": "message_update", "delta": {"type": "input_json_delta", "partial_json": "{"}}
-            )
-        )
-        is None
+def test_pi_stream_delta_ignores_everything_that_is_not_a_text_or_thinking_delta() -> None:
+    for line in (
+        PI_THINKING_START,
+        PI_THINKING_END,
+        PI_TEXT_START,
+        PI_TEXT_END,
+        PI_TOOLCALL_DELTA,
+        PI_DONE,
+        json.dumps({"type": "session", "id": "s1"}),
+        "not json at all",
+    ):
+        assert pi_stream_delta(line) is None, line
+
+
+# Verbatim-shaped lines from Claude Code's `--output-format stream-json
+# --include-partial-messages`: the real Anthropic Messages API SSE event
+# wrapped in `{"type": "stream_event", "event": {...}, "parent_tool_use_id":
+# ..., "uuid": ..., "session_id": ...}`.
+CLAUDE_STREAM_EVENT_EXTRA_KEYS = {
+    "parent_tool_use_id": None,
+    "uuid": "11111111-1111-1111-1111-111111111111",
+    "session_id": "sess-1",
+}
+
+
+def _claude_stream_event(delta: dict) -> str:
+    return json.dumps(
+        {
+            "type": "stream_event",
+            "event": {"type": "content_block_delta", "delta": delta},
+            **CLAUDE_STREAM_EVENT_EXTRA_KEYS,
+        }
     )
 
 
 def test_claude_stream_delta_reads_text_and_thinking_deltas() -> None:
-    text_line = json.dumps(
-        {
-            "type": "stream_event",
-            "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "hi"}},
-        }
-    )
-    thinking_line = json.dumps(
-        {
-            "type": "stream_event",
-            "event": {
-                "type": "content_block_delta",
-                "delta": {"type": "thinking_delta", "thinking": "hmm"},
-            },
-        }
-    )
+    text_line = _claude_stream_event({"type": "text_delta", "text": "hi"})
+    thinking_line = _claude_stream_event({"type": "thinking_delta", "thinking": "hmm"})
     assert claude_stream_delta(text_line) == AgentCliDelta(kind="text", text="hi")
     assert claude_stream_delta(thinking_line) == AgentCliDelta(kind="thinking", text="hmm")
 
 
-def test_claude_stream_delta_ignores_non_delta_stream_events() -> None:
+def test_claude_stream_delta_ignores_non_delta_stream_events_and_other_delta_kinds() -> None:
     assert claude_stream_delta(json.dumps({"type": "system", "subtype": "init"})) is None
     assert (
         claude_stream_delta(
-            json.dumps({"type": "stream_event", "event": {"type": "message_start"}})
-        )
+            json.dumps({"type": "stream_event", "event": {"type": "message_start"}}))
         is None
     )
     assert claude_stream_delta("not json") is None
+    assert (
+        claude_stream_delta(_claude_stream_event({"type": "signature_delta", "signature": "x"}))
+        is None
+    )
+    assert (
+        claude_stream_delta(_claude_stream_event({"type": "input_json_delta", "partial_json": "{"}))
+        is None
+    )

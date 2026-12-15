@@ -292,6 +292,12 @@ class _LiveAttemptState:
     #: length.
     _text_buf: str = ""
     _thinking_buf: str = ""
+    #: Whether a delta of that kind has arrived at all yet -- `text_tail`/
+    #: `thinking_tail` are absent (#856's own "a key is absent when there
+    #: is nothing to supply") until then, never present as `""` while
+    #: the model is still only thinking (or hasn't started).
+    _has_text: bool = False
+    _has_thinking: bool = False
 
     def tokens_per_second(self) -> float | None:
         # Below two deltas, or within 500ms of the first one, the estimate
@@ -317,11 +323,13 @@ class _LiveAttemptState:
                 self._thinking_buf = (self._thinking_buf + progress.delta_text)[
                     -_LIVE_TAIL_BUFFER_CHARS:
                 ]
+                self._has_thinking = True
                 self.phase = "thinking"
             else:
                 self._text_buf = (self._text_buf + progress.delta_text)[
                     -_LIVE_TAIL_BUFFER_CHARS:
                 ]
+                self._has_text = True
                 self.phase = "writing"
         if progress.tokens_sent is not None:
             self.tokens_sent = progress.tokens_sent
@@ -358,9 +366,9 @@ class _LiveAttemptState:
         if distinguishes_phases:
             data["phase"] = self.phase
             data["thinking_chars"] = self.thinking_chars
-        if streaming:
+        if streaming and self._has_text:
             data["text_tail"] = _live_tail(self._text_buf, secret_values)
-        if distinguishes_phases:
+        if distinguishes_phases and self._has_thinking:
             data["thinking_tail"] = _live_tail(self._thinking_buf, secret_values)
         return data
 

@@ -147,11 +147,16 @@ def pi_stream_delta(line: str) -> AgentCliDelta | None:
     ``None`` for a line that isn't a ``message_update`` delta, or is one
     this doesn't recognise (#856).
 
-    pi's own ``message_update`` event carries one ``delta`` of the same
-    shape the Anthropic Messages API's own SSE stream uses
-    (``{"type": "text_delta", "text": ...}`` /
-    ``{"type": "thinking_delta", "thinking": ...}``) — the only two kinds
-    read here; anything else (a tool-call input delta) is ignored.
+    pi's own ``message_update`` event is its ``usage`` plus one
+    ``assistantMessageEvent`` (pi's own ``AgentEvent``/``
+    AssistantMessageEvent`` union — not the Anthropic Messages API's own
+    SSE shape, which only ``claude_stream_delta`` below reads). The kinds
+    this reads are ``text_delta``/``thinking_delta``, each with its own
+    ``delta`` as a plain string; every other kind — ``start``,
+    ``thinking_start``/``thinking_end``, ``text_start``/``text_end`` (whose
+    own ``content`` repeats what the deltas already carried), a tool
+    call's own ``toolcall_start``/``toolcall_delta``/``toolcall_end``
+    (never reply text), ``done``, ``error`` — gives no delta.
     """
     if not PI_MESSAGE_UPDATE_RE.match(line):
         return None
@@ -161,7 +166,18 @@ def pi_stream_delta(line: str) -> AgentCliDelta | None:
         return None
     if not isinstance(event, dict):
         return None
-    return _delta_from_sse_shape(event.get("delta"))
+    assistant_event = event.get("assistantMessageEvent")
+    if not isinstance(assistant_event, dict):
+        return None
+    kind = assistant_event.get("type")
+    delta = assistant_event.get("delta")
+    if not isinstance(delta, str):
+        return None
+    if kind == "text_delta":
+        return AgentCliDelta(kind="text", text=delta)
+    if kind == "thinking_delta":
+        return AgentCliDelta(kind="thinking", text=delta)
+    return None
 
 
 def claude_stream_delta(line: str) -> AgentCliDelta | None:
@@ -170,9 +186,12 @@ def claude_stream_delta(line: str) -> AgentCliDelta | None:
     that isn't one, or is one this doesn't recognise (#856).
 
     ``--include-partial-messages`` wraps each raw Anthropic Messages API
-    SSE event in ``{"type": "stream_event", "event": {...}}``; this reads
-    only its ``content_block_delta`` events, the same two delta kinds
-    :func:`pi_stream_delta` does.
+    SSE event in ``{"type": "stream_event", "event": {...}, ...}``
+    (``parent_tool_use_id``/``uuid``/``session_id`` alongside it, ignored);
+    this reads only its ``content_block_delta`` events, whose own
+    ``delta.type`` is ``text_delta``/``thinking_delta`` with a string
+    ``text``/``thinking`` — a ``signature_delta`` or ``input_json_delta``
+    gives no delta, the same as any other ``delta.type``.
     """
     if not CLAUDE_STREAM_EVENT_RE.match(line):
         return None
@@ -189,9 +208,11 @@ def claude_stream_delta(line: str) -> AgentCliDelta | None:
 
 
 def _delta_from_sse_shape(delta: Any) -> AgentCliDelta | None:
-    """An :class:`AgentCliDelta` from an Anthropic-SSE-shaped ``delta``
-    object (``text_delta``/``thinking_delta``), or ``None`` for anything
-    else — shared by :func:`pi_stream_delta` and :func:`claude_stream_delta`.
+    """An :class:`AgentCliDelta` from an Anthropic Messages API SSE
+    ``content_block_delta``'s own ``delta`` object (``text_delta``/
+    ``thinking_delta``), or ``None`` for anything else —
+    :func:`claude_stream_delta`'s own helper (pi's event shape is
+    unrelated to this one; see :func:`pi_stream_delta`).
     """
     if not isinstance(delta, dict):
         return None
