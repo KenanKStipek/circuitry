@@ -50,6 +50,10 @@ def test_chunks_delivered_as_deltas_before_the_reply_completes(tmp_path: Path) -
 
     assert [d.delta_chars for d in deltas] == [6, 5, 8]
     assert all(d.delta_count == 1 for d in deltas)
+    # Each delta's own text (#856): what `meta.live.text_tail` is built
+    # from.
+    assert [d.delta_text for d in deltas] == ["hello ", "from ", "scripted"]
+    assert all(d.kind is None for d in deltas)
     assert result.text == "hello from scripted"
 
 

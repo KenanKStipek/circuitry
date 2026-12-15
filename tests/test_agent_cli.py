@@ -104,6 +104,14 @@ def test_pi_command_persist_session_drops_no_session() -> None:
 
 def test_claude_command_defaults_to_one_toolless_unsaved_call() -> None:
     assert claude_command(binary="claude") == [
+        "claude", "-p", "--output-format", "stream-json", "--verbose",
+        "--include-partial-messages", "--tools", "", "--strict-mcp-config",
+        "--no-session-persistence",
+    ]  # fmt: skip
+
+
+def test_claude_command_stream_false_keeps_the_single_object_output_format() -> None:
+    assert claude_command(binary="claude", stream=False) == [
         "claude", "-p", "--output-format", "json", "--tools", "", "--strict-mcp-config",
         "--no-session-persistence",
     ]  # fmt: skip
@@ -126,7 +134,8 @@ def test_claude_command_with_model_schema_session_tools_and_extra_args() -> None
         extra_args=["--max-turns", "3"],
     )
     assert cmd == [
-        "claude", "-p", "--output-format", "json", "--strict-mcp-config", "--resume", "s1",
+        "claude", "-p", "--output-format", "stream-json", "--verbose",
+        "--include-partial-messages", "--strict-mcp-config", "--resume", "s1",
         "--model", "claude-sonnet-4-5", "--json-schema", json.dumps(schema),
         "--max-turns", "3",
     ]  # fmt: skip

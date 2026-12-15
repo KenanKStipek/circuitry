@@ -423,7 +423,9 @@ class ScriptedAdapter:
         on_progress = options.on_progress if options is not None else None
         if reply.chunks is not None and on_progress is not None:
             for chunk in reply.chunks:
-                on_progress(GenerateProgress(delta_chars=len(chunk), delta_count=1))
+                on_progress(
+                    GenerateProgress(delta_chars=len(chunk), delta_count=1, delta_text=chunk)
+                )
         return GenerateResult(
             text=reply.text or "",
             raw={"path": path},

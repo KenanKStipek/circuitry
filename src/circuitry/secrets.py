@@ -50,6 +50,18 @@ _SOURCES = ("keychain", "command", "env")
 #: dropping on a match cost more than it protects.
 _MIN_TAIL_SECRET_LINE_CHARS = 4
 
+#: Where a run's already-resolved secret values are cached inside its own
+#: shared ``runtime_config`` dict (#856) -- the same "stash a run-wide
+#: singleton under a private key" pattern ``core.concurrency.
+#: RUNTIME_CONFIG_KEY`` already uses. A prompt effect has no secret
+#: references of its own to resolve, so its own live-tail scrubbing
+#: (``core.prompt``'s ``text_tail``/``thinking_tail``) never resolves a
+#: secret itself -- it only reads whatever another effect in the same run
+#: has *already* resolved by the time this attempt runs, at zero extra
+#: cost (no repeat Keychain lookup or command call) and with no side
+#: effect on a run that resolves none.
+_RESOLVED_CACHE_KEY = "_resolved_secrets"
+
 
 @dataclass(frozen=True)
 class SecretRef:
@@ -262,6 +274,7 @@ class SecretValues:
             value = resolve_secret(ref.name, runtime_config)
             self.values[ref.name] = value
             self._add(value, f"[secret:{ref.name}]")
+            _cache_resolved(runtime_config, ref.name, value)
         if ref.prefix:
             self._add(ref.prefix + value, ref.placeholder)
         return ref.prefix + value
@@ -323,3 +336,32 @@ class SecretValues:
             if not any(secret_line in line for secret_line in secret_lines)
         ]
         return "\n".join(kept)
+
+
+def _cache_resolved(runtime_config: Mapping[str, Any], name: str, value: str) -> None:
+    """Stash a newly-resolved secret's value into the run's shared cache
+    (:data:`_RESOLVED_CACHE_KEY`), when *runtime_config* is a real,
+    mutable run config and not some other ``Mapping`` a test or a
+    stand-alone caller supplied."""
+    if isinstance(runtime_config, dict):
+        runtime_config.setdefault(_RESOLVED_CACHE_KEY, {})[name] = value
+
+
+def resolved_secret_values(runtime_config: Mapping[str, Any]) -> SecretValues:
+    """A :class:`SecretValues` seeded from every secret already resolved so
+    far in this run (:data:`_RESOLVED_CACHE_KEY`), for a caller that only
+    wants to scrub live output and must never resolve a secret of its own
+    (a prompt effect has none) — see :meth:`SecretValues.resolve`. Resolves
+    nothing itself: a run that has resolved no secret by the time this is
+    called gets an empty, no-op :class:`SecretValues`.
+    """
+    cached = (
+        runtime_config.get(_RESOLVED_CACHE_KEY) if isinstance(runtime_config, Mapping) else None
+    )
+    secret_values = SecretValues()
+    if not isinstance(cached, dict):
+        return secret_values
+    for name, value in cached.items():
+        secret_values.values[name] = value
+        secret_values._add(value, f"[secret:{name}]")
+    return secret_values
