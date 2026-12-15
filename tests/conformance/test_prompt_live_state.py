@@ -295,6 +295,12 @@ def _sample(engine: str, tmp_path: Path, *, binary: Path | None) -> tuple[dict, 
             proc.kill()
             proc.wait(timeout=5)
     assert proc.returncode == 0, f"run failed: {stdout}\n{stderr}"
+    # The tails exist only while the attempt runs (#856): the final
+    # --live-state write (byte-identical to --out) must carry no "live"
+    # key at all once the run has finished, on either engine.
+    final_state = json.loads(live_state_path.read_text(encoding="utf-8"))
+    assert "live" not in final_state["prime"]["ask"]["meta"]
+    assert live_state_path.read_bytes() == out_path.read_bytes()
     return thinking, writing
 
 
