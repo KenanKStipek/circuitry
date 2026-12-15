@@ -36,7 +36,6 @@ from ..allowlist_gate import AllowlistError, allowed_adapters, require_adapter
 from ..cli.redaction import redact
 from ..output import console as _console
 from ..output import live_region as _live_region
-from ..secrets import SecretValues, resolved_secret_values
 from .answers import AnswerParseError, parse_boolean_answer, parse_number_answer
 from .cancellation import get_token
 from .concurrency import RUNTIME_CONFIG_KEY as _CONCURRENCY_LIMITER_KEY
@@ -238,32 +237,19 @@ def _fallback_attempt_entry(
 
 
 #: `meta.live`'s `text_tail`/`thinking_tail` hold this many trailing
-#: characters (code points) of the reply received so far (#856).
+#: characters (code points) of the reply received so far (#856). Live
+#: only: gone with the rest of `meta.live` once the attempt ends, never
+#: written to `--events`, `--out` or a log -- otherwise the reply exactly
+#: as it arrives, the same as the final `value` is.
 _LIVE_TAIL_CHARS = 400
 
-#: How much further back, beyond `_LIVE_TAIL_CHARS`, `_LiveAttemptState`
-#: keeps its own running text so a secret can be scrubbed *before* the
-#: tail is cut from it, even when the tail's own 400-character window
-#: would otherwise start inside the secret's raw text (#856's own
-#: acceptance test) -- comfortably larger than any real credential
-#: `secrets.py`'s own `_checked` ever accepts (single-line, no NUL).
-#: Bounds this attempt's own memory and the cost of scrubbing it: neither
-#: grows with the reply's total length, only with this margin.
-_LIVE_TAIL_SCRUB_MARGIN = 4096
-_LIVE_TAIL_BUFFER_CHARS = _LIVE_TAIL_CHARS + _LIVE_TAIL_SCRUB_MARGIN
 
-
-def _live_tail(buf: str, secret_values: SecretValues) -> str:
-    """The last :data:`_LIVE_TAIL_CHARS` characters of *buf*, with any
-    configured secret already resolved elsewhere in this run scrubbed —
-    scrubbed *before* the cut, so a secret straddling the cut point never
-    leaves a raw fragment in what's kept (#856), the same two-pass scrub
-    (`scrub` then `scrub_live_tail`) `core.tool`'s own subprocess live
-    tail already applies.
+def _live_tail(buf: str) -> str:
+    """The last :data:`_LIVE_TAIL_CHARS` characters (code points) of
+    *buf* -- a plain index slice, which Python's own `str` (a sequence of
+    code points, never UTF-16/8 code units) always cuts on a whole one.
     """
-    scrubbed = secret_values.scrub(buf)
-    assert isinstance(scrubbed, str)
-    return secret_values.scrub_live_tail(scrubbed[-_LIVE_TAIL_CHARS:])
+    return buf[-_LIVE_TAIL_CHARS:]
 
 
 @dataclass
@@ -288,8 +274,7 @@ class _LiveAttemptState:
     phase: str | None = None
     thinking_chars: int = 0
     #: Running buffers `text_tail`/`thinking_tail` are cut from, each
-    #: capped at `_LIVE_TAIL_BUFFER_CHARS` -- never the reply's full
-    #: length.
+    #: capped at `_LIVE_TAIL_CHARS` -- never the reply's full length.
     _text_buf: str = ""
     _thinking_buf: str = ""
     #: Whether a delta of that kind has arrived at all yet -- `text_tail`/
@@ -321,13 +306,13 @@ class _LiveAttemptState:
             if progress.kind == "thinking":
                 self.thinking_chars += progress.delta_chars
                 self._thinking_buf = (self._thinking_buf + progress.delta_text)[
-                    -_LIVE_TAIL_BUFFER_CHARS:
+                    -_LIVE_TAIL_CHARS:
                 ]
                 self._has_thinking = True
                 self.phase = "thinking"
             else:
                 self._text_buf = (self._text_buf + progress.delta_text)[
-                    -_LIVE_TAIL_BUFFER_CHARS:
+                    -_LIVE_TAIL_CHARS:
                 ]
                 self._has_text = True
                 self.phase = "writing"
@@ -345,7 +330,6 @@ class _LiveAttemptState:
         streaming: bool,
         tokens_sent_estimate: int,
         distinguishes_phases: bool,
-        secret_values: SecretValues,
     ) -> dict[str, Any]:
         data = {
             "v": 1,
@@ -363,13 +347,19 @@ class _LiveAttemptState:
             "chars_received": self.chars_received,
             "tokens_per_second": self.tokens_per_second(),
         }
-        if distinguishes_phases:
+        # Each absent until there is something to say (#856): `phase`
+        # until the first delta of either kind, `thinking_chars`/
+        # `thinking_tail` until the first thinking delta, `text_tail`
+        # until the first text delta. None of the four ever appears with
+        # `stream: false`.
+        if streaming and distinguishes_phases and self.phase is not None:
             data["phase"] = self.phase
+        if streaming and distinguishes_phases and self._has_thinking:
             data["thinking_chars"] = self.thinking_chars
         if streaming and self._has_text:
-            data["text_tail"] = _live_tail(self._text_buf, secret_values)
-        if distinguishes_phases and self._has_thinking:
-            data["thinking_tail"] = _live_tail(self._thinking_buf, secret_values)
+            data["text_tail"] = _live_tail(self._text_buf)
+        if streaming and distinguishes_phases and self._has_thinking:
+            data["thinking_tail"] = _live_tail(self._thinking_buf)
         return data
 
 
@@ -1804,11 +1794,6 @@ class PromptRuntime:
         distinguishes_phases = getattr(adapter, "distinguishes_thinking", False) is True
         tokens_sent_estimate = _estimate_tokens(prompt)
         live_state = _LiveAttemptState()
-        # Never resolves a secret itself (a prompt effect has none of its
-        # own to resolve) -- only reads whatever another effect in this
-        # run has already resolved, to scrub `text_tail`/`thinking_tail`
-        # the same way `core.tool`'s own live tail is scrubbed (#856).
-        secret_values = resolved_secret_values(self.runtime_config)
         # Captured once, right now, on this method's own calling thread --
         # the effect's dispatch thread, which already called
         # `fire_effect_start` before this attempt began -- so every
@@ -1828,7 +1813,6 @@ class PromptRuntime:
                 streaming=streaming,
                 tokens_sent_estimate=tokens_sent_estimate,
                 distinguishes_phases=distinguishes_phases,
-                secret_values=secret_values,
             )
 
         def _snapshot() -> dict[str, Any]:

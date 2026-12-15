@@ -191,12 +191,13 @@ an estimate of what's still arriving, a tokens/sec figure), the same way the
 line. `pi` and `claude_code` also say *what* the model is doing: `phase`
 (`"thinking"` or `"writing"`), `thinking_chars`, and a `text_tail`/
 `thinking_tail` holding the last 400 characters of the reply/thinking text
-received so far — scrubbed of any configured secret the same way a running
-tool's own live output is. Every streaming adapter's `text_tail` is there
-too, even where `phase`/thinking aren't, since nothing in its own protocol
-tells thinking from text. None of this persists: all of it disappears the
-moment the attempt ends, so a finished run looks exactly like one that never
-streamed, and the tails never reach `--events`, `--out` or a log.
+received so far, exactly as it arrives. Every streaming adapter publishes
+`text_tail`; `pi`/`claude_code` are the only two whose own protocol tells
+thinking apart from reply text today, so they are the only two that also
+publish `phase`/`thinking_chars`/`thinking_tail`. None of this persists:
+all of it disappears the moment the attempt ends, so a finished run looks
+exactly like one that never streamed, and the tails never reach
+`--events`, `--out` or a log.
 `runtime.adapters.<name>.stream: false` turns streaming off for one
 adapter, for a server that misbehaves on a streaming request — pi's own
 argv never changes either way, only whether the adapter reads its event

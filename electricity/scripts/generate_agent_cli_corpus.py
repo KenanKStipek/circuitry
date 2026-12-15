@@ -379,6 +379,62 @@ def _parse_claude_output_cases() -> list[dict[str, Any]]:
         # `stream=False` never requires a `"type"` match, matching
         # `stream=False`'s own single-object `--output-format json` reply.
         _claude_case(0, json.dumps({"result": "hi", "is_error": False}), stream=False),
+        # A whole body that parses as one JSON object outright, with a
+        # `"type"` that isn't `"result"`: Claude Code printed only its
+        # own init line and exited 0 before any real turn. This fails
+        # the same way an early-ended multi-line stream does -- the
+        # `"type"` check applies to the whole-body case exactly as it
+        # does to the line-scan one.
+        _claude_case(
+            0, json.dumps({"type": "system", "subtype": "init", "session_id": "s1"})
+        ),
+        # issue #856: a `stream-json` transcript and the equivalent
+        # single `--output-format json` object -- same `result`/`usage`/
+        # `session_id`/`total_cost_usd` fields -- parsed by the same
+        # function under each of its own two `stream` values, give the
+        # same `expected` here (cross-checked directly, for Python alone,
+        # by `tests/test_agent_cli.py`'s own equality test).
+        _claude_case(
+            0,
+            "\n".join(
+                [
+                    json.dumps({"type": "system", "subtype": "init", "session_id": "s9"}),
+                    json.dumps(
+                        {
+                            "type": "stream_event",
+                            "event": {
+                                "type": "content_block_delta",
+                                "delta": {"type": "text_delta", "text": "hi"},
+                            },
+                        }
+                    ),
+                    json.dumps(
+                        {
+                            "type": "result",
+                            "is_error": False,
+                            "result": "hi",
+                            "session_id": "s9",
+                            "total_cost_usd": 0.002,
+                            "usage": {"input_tokens": 4, "output_tokens": 2},
+                        }
+                    ),
+                ]
+            ),
+        ),
+        _claude_case(
+            0,
+            json.dumps(
+                {
+                    "type": "result",
+                    "is_error": False,
+                    "result": "hi",
+                    "session_id": "s9",
+                    "total_cost_usd": 0.002,
+                    "usage": {"input_tokens": 4, "output_tokens": 2},
+                }
+            ),
+            stream=False,
+        ),
     ]
 
 
@@ -680,11 +736,24 @@ def _stream_delta_cases() -> list[dict[str, Any]]:
         _claude_stream_event({"type": "text_delta", "text": "hi"}),
         _claude_stream_event({"type": "thinking_delta", "thinking": "hmm"}),
         _claude_stream_event({"type": "signature_delta", "signature": "x"}),
+        # Without a schema, an `input_json_delta` (a real tool call's own
+        # streamed arguments) gives no delta.
         _claude_stream_event({"type": "input_json_delta", "partial_json": "{"}),
         json.dumps({"type": "system", "subtype": "init"}),
         json.dumps({"type": "stream_event", "event": {"type": "message_start"}}),
         "not json at all",
         "",
+    ]
+    # issue #856: with a schema, Claude Code's own structured-output tool
+    # call streams the answer as `input_json_delta` -- its own
+    # `partial_json` then *is* reply text; `text_delta`/`thinking_delta`
+    # behave the same regardless of `has_schema`.
+    claude_schema_lines = [
+        _claude_stream_event({"type": "input_json_delta", "partial_json": '{"title": "Par'}),
+        _claude_stream_event({"type": "input_json_delta", "partial_json": 'is"}'}),
+        _claude_stream_event({"type": "text_delta", "text": "hi"}),
+        _claude_stream_event({"type": "thinking_delta", "thinking": "hmm"}),
+        _claude_stream_event({"type": "signature_delta", "signature": "x"}),
     ]
 
     def _delta(result: Any) -> dict[str, Any] | None:
@@ -693,11 +762,26 @@ def _stream_delta_cases() -> list[dict[str, Any]]:
         return {"kind": result.kind, "text": result.text}
 
     cases = [
-        {"fn": "pi", "line": line, "expected": _delta(pi_stream_delta(line))} for line in lines
+        {"fn": "pi", "line": line, "has_schema": False, "expected": _delta(pi_stream_delta(line))}
+        for line in lines
     ]
     cases.extend(
-        {"fn": "claude", "line": line, "expected": _delta(claude_stream_delta(line))}
+        {
+            "fn": "claude",
+            "line": line,
+            "has_schema": False,
+            "expected": _delta(claude_stream_delta(line, has_schema=False)),
+        }
         for line in claude_lines
+    )
+    cases.extend(
+        {
+            "fn": "claude",
+            "line": line,
+            "has_schema": True,
+            "expected": _delta(claude_stream_delta(line, has_schema=True)),
+        }
+        for line in claude_schema_lines
     )
     return cases
 

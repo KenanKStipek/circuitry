@@ -76,7 +76,7 @@ class ClaudeCodeAdapter:
         def _on_line(line: str) -> None:
             if not streaming:
                 return
-            delta = claude_stream_delta(line)
+            delta = claude_stream_delta(line, has_schema=json_schema is not None)
             if delta is None:
                 return
             assert on_progress is not None

@@ -486,9 +486,17 @@ pub fn pi_stream_delta(line: &str) -> Option<AgentCliDelta> {
 /// `session_id` alongside it, ignored); this reads only its
 /// `content_block_delta` events, whose own `delta.type` is
 /// `text_delta`/`thinking_delta` with a string `text`/`thinking` -- a
-/// `signature_delta` or `input_json_delta` gives no delta, the same as
-/// any other `delta.type`.
-pub fn claude_stream_delta(line: &str) -> Option<AgentCliDelta> {
+/// `signature_delta` gives no delta, the same as any other `delta.type`.
+///
+/// `has_schema` -- whether this call itself passed `--json-schema`
+/// (never a property of the output alone) -- also reads
+/// `input_json_delta`'s own `partial_json` as a text delta: with a
+/// schema, Claude Code makes the model answer by calling a
+/// structured-output tool instead of ever writing a `text_delta` for
+/// the answer itself, so that tool call's own streamed arguments *are*
+/// the reply (issue #856). Without a schema this still gives no delta,
+/// exactly as before.
+pub fn claude_stream_delta(line: &str, has_schema: bool) -> Option<AgentCliDelta> {
     let value = electricity_json::loads(line).ok()?;
     let dict = value.as_dict()?;
     if dict.get(&Value::Str("type".to_string())) != Some(&Value::Str("stream_event".to_string())) {
@@ -500,13 +508,13 @@ pub fn claude_stream_delta(line: &str) -> Option<AgentCliDelta> {
     {
         return None;
     }
-    delta_from_sse_shape(inner.get(&Value::Str("delta".to_string())))
+    delta_from_sse_shape(inner.get(&Value::Str("delta".to_string())), has_schema)
 }
 
 /// `agent_cli.py::_delta_from_sse_shape` -- [`claude_stream_delta`]'s own
 /// helper (pi's event shape is unrelated to this one; see
 /// [`pi_stream_delta`]).
-fn delta_from_sse_shape(delta: Option<&Value>) -> Option<AgentCliDelta> {
+fn delta_from_sse_shape(delta: Option<&Value>, has_schema: bool) -> Option<AgentCliDelta> {
     let dict = delta?.as_dict()?;
     match dict.get(&Value::Str("type".to_string())) {
         Some(Value::Str(t)) if t == "text_delta" => match dict.get(&Value::Str("text".to_string()))
@@ -517,6 +525,15 @@ fn delta_from_sse_shape(delta: Option<&Value>) -> Option<AgentCliDelta> {
             }),
             _ => None,
         },
+        Some(Value::Str(t)) if has_schema && t == "input_json_delta" => {
+            match dict.get(&Value::Str("partial_json".to_string())) {
+                Some(Value::Str(text)) => Some(AgentCliDelta {
+                    kind: DeltaKind::Text,
+                    text: text.clone(),
+                }),
+                _ => None,
+            }
+        }
         Some(Value::Str(t)) if t == "thinking_delta" => {
             match dict.get(&Value::Str("thinking".to_string())) {
                 Some(Value::Str(text)) => Some(AgentCliDelta {
@@ -886,34 +903,39 @@ fn is_number(value: &Value) -> bool {
 }
 
 /// `agent_cli.py::_last_json_object`. `require_result_type` (issue #856):
-/// on the line-scan fallback, skip a dict whose own `"type"` is present
-/// and isn't `"result"` -- a `stream-json` line that isn't the terminal
-/// result always carries some other `"type"` (`system`, `assistant`,
-/// `stream_event`, ...), so a stream killed or ended before its own
-/// result line ever printed finds none here, the same as no answer at
-/// all. A line with no `"type"` key still counts: `stream=false`'s own
-/// single-line reply never carries one.
+/// a dict -- the whole body, or one of its lines -- is skipped when its
+/// own `"type"` is present and isn't `"result"`: a `stream-json` line
+/// that isn't the terminal result always carries some other `"type"`
+/// (`system`, `assistant`, `stream_event`, ...), so a stream killed or
+/// ended before its own result line ever printed -- whether its output
+/// was one such object outright or many lines of them -- finds none
+/// here, the same as no answer at all. A dict with no `"type"` key
+/// still counts: `stream=false`'s own single-line reply never carries
+/// one.
 fn last_json_object(stdout: &str, require_result_type: bool) -> Option<Dict> {
     if let Ok(value) = electricity_json::loads(stdout) {
         if let Some(dict) = value.as_dict() {
-            return Some(dict.clone());
+            return result_type_allows(dict, require_result_type).then(|| dict.clone());
         }
     }
     last_json_object_from_lines(stdout, require_result_type)
+}
+
+fn result_type_allows(dict: &Dict, require_result_type: bool) -> bool {
+    if !require_result_type {
+        return true;
+    }
+    let type_field = dict.get(&Value::Str("type".to_string()));
+    type_field.is_none() || type_field == Some(&Value::Str("result".to_string()))
 }
 
 fn last_json_object_from_lines(stdout: &str, require_result_type: bool) -> Option<Dict> {
     for line in py_splitlines(stdout).into_iter().rev() {
         if let Ok(value) = electricity_json::loads(&line) {
             if let Some(dict) = value.as_dict() {
-                let type_field = dict.get(&Value::Str("type".to_string()));
-                let rejected = require_result_type
-                    && type_field.is_some()
-                    && type_field != Some(&Value::Str("result".to_string()));
-                if rejected {
-                    continue;
+                if result_type_allows(dict, require_result_type) {
+                    return Some(dict.clone());
                 }
-                return Some(dict.clone());
             }
         }
     }

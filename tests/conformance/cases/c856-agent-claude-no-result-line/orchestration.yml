@@ -1,0 +1,12 @@
+name: c856-agent-claude-no-result-line
+effects:
+  - type: tool
+    name: implement
+    provider: agent
+    on_error: continue
+    retries: {max_attempts: 1}
+    params:
+      engine: claude_code
+      trust_project_settings: true
+      prompt: "Write the result file."
+      cwd: {from: input.work_dir}

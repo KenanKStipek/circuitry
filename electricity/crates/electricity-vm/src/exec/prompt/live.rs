@@ -9,19 +9,15 @@ use std::time::Instant;
 use electricity_value::{Dict, Value};
 
 use crate::adapter::{DeltaKind, GenerateProgress};
-use electricity_tools::secrets::SecretValues;
 
 /// `core/prompt.py::_LIVE_TAIL_CHARS` -- `text_tail`/`thinking_tail` hold
 /// this many trailing characters (Unicode scalar values -- `str::chars`
 /// never splits a multi-byte character or a surrogate pair, since Rust's
-/// `char` is already one Unicode scalar value).
+/// `char` is already one Unicode scalar value). Live-only: gone with the
+/// rest of `meta.live` once the attempt ends, never written to
+/// `--events`, `--out` or a log -- otherwise the reply exactly as it
+/// arrives, the same as the final value is.
 const LIVE_TAIL_CHARS: usize = 400;
-
-/// `core/prompt.py::_LIVE_TAIL_SCRUB_MARGIN` -- bounds the buffer (and so
-/// the cost of scrubbing it) regardless of the reply's total length,
-/// comfortably larger than any real credential.
-const LIVE_TAIL_SCRUB_MARGIN: usize = 4096;
-const LIVE_TAIL_BUFFER_CHARS: usize = LIVE_TAIL_CHARS + LIVE_TAIL_SCRUB_MARGIN;
 
 /// The last `n` **characters** of `text` -- never a byte slice, which
 /// could land inside a multi-byte UTF-8 sequence.
@@ -31,15 +27,6 @@ fn tail_chars(text: &str, n: usize) -> String {
         return text.to_string();
     }
     text.chars().skip(count - n).collect()
-}
-
-/// `core/prompt.py::_live_tail` -- scrubbed *before* the cut to
-/// `LIVE_TAIL_CHARS`, so a secret straddling the cut point never leaves
-/// a raw fragment in what's kept.
-fn live_tail(buf: &str, secret_values: &SecretValues) -> String {
-    let scrubbed = secret_values.scrub_str(buf);
-    let cut = tail_chars(&scrubbed, LIVE_TAIL_CHARS);
-    secret_values.scrub_live_tail(&cut)
 }
 
 fn key(name: &str) -> Value {
@@ -139,12 +126,12 @@ impl LiveAttemptState {
             if progress.kind == Some(DeltaKind::Thinking) {
                 self.thinking_chars += progress.delta_chars as i64;
                 self.thinking_buf.push_str(&progress.delta_text);
-                self.thinking_buf = tail_chars(&self.thinking_buf, LIVE_TAIL_BUFFER_CHARS);
+                self.thinking_buf = tail_chars(&self.thinking_buf, LIVE_TAIL_CHARS);
                 self.has_thinking = true;
                 self.phase = Some("thinking");
             } else {
                 self.text_buf.push_str(&progress.delta_text);
-                self.text_buf = tail_chars(&self.text_buf, LIVE_TAIL_BUFFER_CHARS);
+                self.text_buf = tail_chars(&self.text_buf, LIVE_TAIL_CHARS);
                 self.has_text = true;
                 self.phase = Some("writing");
             }
@@ -166,7 +153,6 @@ impl LiveAttemptState {
         streaming: bool,
         tokens_sent_estimate: i64,
         distinguishes_phases: bool,
-        secret_values: &SecretValues,
     ) -> Value {
         let mut dict = Dict::new();
         dict.insert(key("v"), Value::from(1i64));
@@ -206,26 +192,24 @@ impl LiveAttemptState {
                 .map(Value::Float)
                 .unwrap_or(Value::None),
         );
-        if distinguishes_phases {
-            dict.insert(
-                key("phase"),
-                self.phase
-                    .map(|p| Value::Str(p.to_string()))
-                    .unwrap_or(Value::None),
-            );
+        // Each absent until there is something to say (#856): `phase`
+        // until the first delta of either kind, `thinking_chars`/
+        // `thinking_tail` until the first thinking delta, `text_tail`
+        // until the first text delta. None of the four ever appears with
+        // `stream: false`.
+        if streaming && distinguishes_phases {
+            if let Some(phase) = self.phase {
+                dict.insert(key("phase"), Value::Str(phase.to_string()));
+            }
+        }
+        if streaming && distinguishes_phases && self.has_thinking {
             dict.insert(key("thinking_chars"), Value::from(self.thinking_chars));
         }
         if streaming && self.has_text {
-            dict.insert(
-                key("text_tail"),
-                Value::Str(live_tail(&self.text_buf, secret_values)),
-            );
+            dict.insert(key("text_tail"), Value::Str(self.text_buf.clone()));
         }
-        if distinguishes_phases && self.has_thinking {
-            dict.insert(
-                key("thinking_tail"),
-                Value::Str(live_tail(&self.thinking_buf, secret_values)),
-            );
+        if streaming && distinguishes_phases && self.has_thinking {
+            dict.insert(key("thinking_tail"), Value::Str(self.thinking_buf.clone()));
         }
         Value::Dict(dict)
     }
@@ -246,8 +230,7 @@ mod tests {
             delta_text: "hello".to_string(),
             ..Default::default()
         });
-        let secrets = SecretValues::new();
-        let snapshot = state.snapshot(0, "ollama", "llama3", true, 4, false, &secrets);
+        let snapshot = state.snapshot(0, "ollama", "llama3", true, 4, false);
         // Round-tripped through `electricity_json` rather than read
         // straight off the in-memory `Dict` -- this is what `--live-state`
         // and the store's own writer actually see, and `electricity_json`'s
@@ -335,8 +318,7 @@ mod tests {
             delta_text: "hello".to_string(),
             ..Default::default()
         });
-        let secrets = SecretValues::new();
-        let snapshot = state.snapshot(0, "ollama", "m", true, 10, false, &secrets);
+        let snapshot = state.snapshot(0, "ollama", "m", true, 10, false);
         let Value::Dict(dict) = &snapshot else {
             panic!("snapshot is always a dict");
         };
@@ -350,6 +332,19 @@ mod tests {
     }
 
     #[test]
+    fn phase_and_tail_fields_absent_until_there_is_content() {
+        let state = LiveAttemptState::new();
+        let snapshot = state.snapshot(0, "pi", "m", true, 10, true);
+        let Value::Dict(dict) = &snapshot else {
+            panic!("snapshot is always a dict");
+        };
+        assert!(!dict.contains_key(&key("phase")));
+        assert!(!dict.contains_key(&key("thinking_chars")));
+        assert!(!dict.contains_key(&key("text_tail")));
+        assert!(!dict.contains_key(&key("thinking_tail")));
+    }
+
+    #[test]
     fn phase_follows_the_kind_of_the_latest_delta() {
         let mut state = LiveAttemptState::new();
         state.apply(&GenerateProgress {
@@ -359,8 +354,7 @@ mod tests {
             kind: Some(DeltaKind::Thinking),
             ..Default::default()
         });
-        let secrets = SecretValues::new();
-        let snapshot = state.snapshot(0, "pi", "m", true, 10, true, &secrets);
+        let snapshot = state.snapshot(0, "pi", "m", true, 10, true);
         let Value::Dict(dict) = &snapshot else {
             panic!("snapshot is always a dict");
         };
@@ -383,7 +377,7 @@ mod tests {
             kind: Some(DeltaKind::Text),
             ..Default::default()
         });
-        let snapshot2 = state.snapshot(0, "pi", "m", true, 10, true, &secrets);
+        let snapshot2 = state.snapshot(0, "pi", "m", true, 10, true);
         let Value::Dict(dict2) = &snapshot2 else {
             panic!("snapshot is always a dict");
         };
@@ -395,42 +389,6 @@ mod tests {
             dict2.get(&key("text_tail")),
             Some(&Value::Str("hello".to_string()))
         );
-    }
-
-    #[test]
-    fn text_tail_is_scrubbed_even_when_the_window_starts_inside_a_secret() {
-        let mut secrets = SecretValues::new();
-        let secret = "sEcReT-VALUE-9f21cab7".to_string();
-        secrets.seed("key", &secret);
-
-        let mut state = LiveAttemptState::new();
-        let filler = "x".repeat(LIVE_TAIL_CHARS - 10);
-        state.apply(&GenerateProgress {
-            delta_chars: filler.chars().count(),
-            delta_count: 1,
-            delta_text: filler,
-            ..Default::default()
-        });
-        state.apply(&GenerateProgress {
-            delta_chars: secret.chars().count(),
-            delta_count: 1,
-            delta_text: secret.clone(),
-            ..Default::default()
-        });
-        state.apply(&GenerateProgress {
-            delta_chars: 20,
-            delta_count: 1,
-            delta_text: "y".repeat(20),
-            ..Default::default()
-        });
-        let snapshot = state.snapshot(0, "ollama", "m", true, 10, false, &secrets);
-        let Value::Dict(dict) = &snapshot else {
-            panic!("snapshot is always a dict");
-        };
-        let Some(Value::Str(tail)) = dict.get(&key("text_tail")) else {
-            panic!("text_tail is always a string");
-        };
-        assert!(!tail.contains(&secret));
     }
 
     #[test]

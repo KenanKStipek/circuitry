@@ -11,6 +11,8 @@ the same reason `test_agent_live_state.py` isn't one either.
 from __future__ import annotations
 
 import json
+import os
+import signal
 import subprocess
 import sys
 import time
@@ -47,6 +49,10 @@ def _wait_for(path, parent, deadline):
 attached = [arg[1:] for arg in sys.argv[1:] if arg.startswith("@")]
 with open(attached[0], encoding="utf-8") as handle:
     handle.read()
+
+if "PID_FILE" in os.environ:
+    with open(os.environ["PID_FILE"], "w", encoding="utf-8") as handle:
+        handle.write(str(os.getpid()))
 
 go1 = os.environ["GO_FILE_1"]
 go2 = os.environ["GO_FILE_2"]
@@ -127,6 +133,9 @@ def _wait_for(path, parent, deadline):
 
 
 sys.stdin.read()
+if "PID_FILE" in os.environ:
+    with open(os.environ["PID_FILE"], "w", encoding="utf-8") as handle:
+        handle.write(str(os.getpid()))
 go1 = os.environ["GO_FILE_1"]
 go2 = os.environ["GO_FILE_2"]
 parent = os.getppid()
@@ -199,20 +208,19 @@ effects:
 _FAKES = {"pi": _FAKE_PI, "claude_code": _FAKE_CLAUDE}
 
 
-def _write_fixture(tmp_path: Path, engine: str) -> tuple[Path, Path, Path]:
+def _write_fixture(
+    tmp_path: Path, engine: str, *, pid_file: Path | None = None
+) -> tuple[Path, Path, Path]:
     case_dir = tmp_path / "doc"
     fakes_dir = case_dir / "fakes"
     fakes_dir.mkdir(parents=True)
     (case_dir / "orchestration.yml").write_text(_ORCHESTRATIONS[engine], encoding="utf-8")
     go1 = tmp_path / "go1"
     go2 = tmp_path / "go2"
-    config = {
-        "runtime": {
-            "adapters": {
-                engine: {"env": {"GO_FILE_1": str(go1), "GO_FILE_2": str(go2)}},
-            }
-        }
-    }
+    env = {"GO_FILE_1": str(go1), "GO_FILE_2": str(go2)}
+    if pid_file is not None:
+        env["PID_FILE"] = str(pid_file)
+    config = {"runtime": {"adapters": {engine: {"env": env}}}}
     (case_dir / "config.json").write_text(json.dumps(config), encoding="utf-8")
     fake_path = fakes_dir / ("pi" if engine == "pi" else "claude")
     fake_path.write_text(_FAKES[engine], encoding="utf-8")
@@ -336,7 +344,85 @@ def test_phase_and_tails_sampled_mid_stream(
     assert writing["phase"] == "writing"
     assert writing["thinking_chars"] == len("hmm ")
     assert writing["thinking_tail"] == "hmm "
-    # A suffix of the text sent so far, the acceptance criterion's own
-    # wording -- here the whole thing, since it's well under 400 chars.
-    assert "Paris".startswith(writing["text_tail"]) or writing["text_tail"] == "Paris"
+    # A non-empty suffix of the text sent so far, the acceptance
+    # criterion's own wording -- here the whole thing, since it's well
+    # under 400 chars.
+    assert writing["text_tail"]
+    assert "Paris".endswith(writing["text_tail"])
     assert writing["tokens_received_estimate"] > thinking["tokens_received_estimate"]
+
+
+@pytest.mark.parametrize("engine", ["pi", "claude_code"])
+@pytest.mark.parametrize("use_electricity", [False, True], ids=["python", "electricity"])
+def test_cancel_mid_stream_leaves_no_process_and_no_partial_value(
+    tmp_path: Path, engine: str, use_electricity: bool, electricity_binary: Path | None
+) -> None:
+    """A call cancelled mid-stream (issue #856's own acceptance
+    criterion) leaves no process behind and no partial value: holds the
+    staged fake after its first (thinking) delta, sends SIGINT, then
+    checks the fake's own pid is gone, the node has no value, and
+    neither `--out` nor the final `--live-state` carries a `live` key.
+    """
+    if use_electricity and electricity_binary is None:
+        pytest.skip("cargo not available; electricity binary cannot be built")
+    pid_file = tmp_path / "fake.pid"
+    case_dir, go1, _go2 = _write_fixture(tmp_path, engine, pid_file=pid_file)
+    home_dir = tmp_path / "home"
+    home_dir.mkdir()
+    live_state_path = tmp_path / "live-state.json"
+    out_path = tmp_path / "out.json"
+    binary = electricity_binary if use_electricity else None
+    if binary is None:
+        cmd = [
+            sys.executable, "-m", "circuitry.cli.app", "run", "orchestration.yml",
+            "--out", str(out_path), "--quiet", "--config", "config.json",
+            "--live-state", str(live_state_path),
+        ]  # fmt: skip
+    else:
+        cmd = [
+            str(binary), "config.json", "orchestration.yml",
+            "--out", str(out_path),
+            "--live-state", str(live_state_path),
+        ]  # fmt: skip
+    proc = _run(cmd, cwd=case_dir, env=harness._sandboxed_env(case_dir, home_dir))
+    try:
+        thinking = _poll_live(
+            live_state_path, lambda live: live.get("phase") == "thinking"
+        )
+        assert thinking is not None, "never observed phase == thinking"
+        deadline = time.monotonic() + _POLL_DEADLINE_SECONDS
+        while not pid_file.exists() and time.monotonic() < deadline:
+            time.sleep(_POLL_INTERVAL_SECONDS)
+        assert pid_file.exists(), "fake never recorded its own pid"
+        fake_pid = int(pid_file.read_text(encoding="utf-8").strip())
+
+        proc.send_signal(signal.SIGINT)
+        stdout, stderr = proc.communicate(timeout=harness.DEFAULT_TIMEOUT_SECONDS)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=5)
+    assert proc.returncode == 130, (proc.returncode, stdout, stderr)
+
+    deadline = time.monotonic() + 5.0
+    while time.monotonic() < deadline:
+        try:
+            os.kill(fake_pid, 0)
+        except ProcessLookupError:
+            break
+        time.sleep(0.05)
+    else:
+        pytest.fail("the fake process is still alive after cancellation")
+
+    assert out_path.exists(), "--out must still be written on an interrupted run"
+    out_state = json.loads(out_path.read_text(encoding="utf-8"))
+    ask = out_state["prime"]["ask"]
+    assert ask.get("value") is None
+    assert "live" not in ask.get("meta", {})
+
+    live_final = json.loads(live_state_path.read_text(encoding="utf-8"))
+    assert "live" not in live_final["prime"]["ask"]["meta"]
+    # `go1`/`go2` were never released -- the fake never reached its own
+    # final event, confirming the cancellation, not a race with a reply
+    # that simply finished first, is what this test actually observed.
+    assert not go1.exists()

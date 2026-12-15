@@ -239,10 +239,11 @@ fn replays_stream_delta_cases() {
     for case in cases(&corpus, "stream_delta_cases") {
         let function = str_field(case, "fn").unwrap();
         let line = str_field(case, "line").unwrap_or_default();
+        let has_schema = bool_field(case, "has_schema").unwrap_or(false);
         let got = if function == "pi" {
             pi_stream_delta(&line)
         } else {
-            claude_stream_delta(&line)
+            claude_stream_delta(&line, has_schema)
         };
         let expected = field(case, "expected");
         if expected.is_none() {

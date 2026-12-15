@@ -180,7 +180,7 @@ def pi_stream_delta(line: str) -> AgentCliDelta | None:
     return None
 
 
-def claude_stream_delta(line: str) -> AgentCliDelta | None:
+def claude_stream_delta(line: str, *, has_schema: bool = False) -> AgentCliDelta | None:
     """One delta from a line of ``claude --output-format stream-json
     --include-partial-messages``'s event stream, or ``None`` for a line
     that isn't one, or is one this doesn't recognise (#856).
@@ -190,8 +190,18 @@ def claude_stream_delta(line: str) -> AgentCliDelta | None:
     (``parent_tool_use_id``/``uuid``/``session_id`` alongside it, ignored);
     this reads only its ``content_block_delta`` events, whose own
     ``delta.type`` is ``text_delta``/``thinking_delta`` with a string
-    ``text``/``thinking`` — a ``signature_delta`` or ``input_json_delta``
-    gives no delta, the same as any other ``delta.type``.
+    ``text``/``thinking`` — a ``signature_delta`` gives no delta, the
+    same as any other ``delta.type``.
+
+    ``has_schema`` -- whether this call itself passed ``--json-schema``
+    (``claude_command``'s own argument, never a property of the CLI's
+    output alone) -- also reads ``input_json_delta``'s own
+    ``partial_json`` as a text delta: with a schema, Claude Code makes
+    the model answer by calling a structured-output tool instead of
+    ever writing a ``text_delta`` for the answer itself, so that tool
+    call's own streamed arguments *are* the reply (issue #856). Without
+    a schema this still gives no delta, exactly as before -- a real
+    tool call's own arguments are never reply text.
     """
     if not CLAUDE_STREAM_EVENT_RE.match(line):
         return None
@@ -204,15 +214,16 @@ def claude_stream_delta(line: str) -> AgentCliDelta | None:
     inner = event.get("event")
     if not isinstance(inner, dict) or inner.get("type") != "content_block_delta":
         return None
-    return _delta_from_sse_shape(inner.get("delta"))
+    return _delta_from_sse_shape(inner.get("delta"), has_schema=has_schema)
 
 
-def _delta_from_sse_shape(delta: Any) -> AgentCliDelta | None:
+def _delta_from_sse_shape(delta: Any, *, has_schema: bool = False) -> AgentCliDelta | None:
     """An :class:`AgentCliDelta` from an Anthropic Messages API SSE
     ``content_block_delta``'s own ``delta`` object (``text_delta``/
-    ``thinking_delta``), or ``None`` for anything else —
-    :func:`claude_stream_delta`'s own helper (pi's event shape is
-    unrelated to this one; see :func:`pi_stream_delta`).
+    ``thinking_delta``, plus ``input_json_delta`` when ``has_schema``),
+    or ``None`` for anything else — :func:`claude_stream_delta`'s own
+    helper (pi's event shape is unrelated to this one; see
+    :func:`pi_stream_delta`).
     """
     if not isinstance(delta, dict):
         return None
@@ -221,6 +232,8 @@ def _delta_from_sse_shape(delta: Any) -> AgentCliDelta | None:
         return AgentCliDelta(kind="text", text=delta["text"])
     if dtype == "thinking_delta" and isinstance(delta.get("thinking"), str):
         return AgentCliDelta(kind="thinking", text=delta["thinking"])
+    if has_schema and dtype == "input_json_delta" and isinstance(delta.get("partial_json"), str):
+        return AgentCliDelta(kind="text", text=delta["partial_json"])
     return None
 
 
@@ -623,19 +636,22 @@ def _last_json_object(
     stdout: str, *, require_result_type: bool = False
 ) -> dict[str, Any] | None:
     """The whole of ``stdout`` as a JSON object, else its last line that is
-    one — with ``require_result_type``, its last line that is one AND
-    whose own ``"type"`` is either absent or ``"result"`` (#856): a
-    ``stream-json`` line that isn't the terminal result always carries
-    some other ``"type"`` (``system``, ``assistant``, ``stream_event``,
-    ...), so this skips every one of those, never mistaking mid-stream
-    progress for the answer.
+    one — with ``require_result_type``, either way the object's own
+    ``"type"`` must be absent or ``"result"`` (#856): a ``stream-json``
+    line that isn't the terminal result always carries some other
+    ``"type"`` (``system``, ``assistant``, ``stream_event``, ...), and a
+    run that printed only one such object as its whole body (killed or
+    ended before the result line) is rejected the same way -- never
+    mistaking mid-stream progress, whole-body or line, for the answer.
     """
     try:
         whole = json.loads(stdout)
     except json.JSONDecodeError:
         whole = None
     if isinstance(whole, dict):
-        return whole
+        if not require_result_type or whole.get("type") in (None, "result"):
+            return whole
+        return None
     for line in reversed(stdout.splitlines()):
         try:
             candidate = json.loads(line)

@@ -406,6 +406,32 @@ def test_claude_code_runs_stream_json_with_its_tool_lists_and_stdin_prompt(
     assert not any("First line" in arg for arg in argv)
 
 
+def test_claude_code_stream_json_without_a_result_line_fails_without_an_answer(
+    tmp_path: Path, workdir: Path
+) -> None:
+    # #856: `parse_claude_output`'s own `stream` default (`True`) applies
+    # here too -- a `stream-json` turn that ends before its own result
+    # line fails "without an answer", never succeeding with empty text
+    # the way reading just the last printed line used to.
+    body = (
+        'session = "sess-abc"\n'
+        "events = [\n"
+        '    {"type": "system", "subtype": "init", "session_id": session},\n'
+        '    {"type": "assistant", "message": {"content": '
+        '[{"type": "text", "text": "partial"}]}},\n'
+        "]\n"
+        "for event in events:\n"
+        "    sys.stdout.write(json.dumps(event) + chr(10))\n"
+        "sys.exit(0)\n"
+    )
+    plugin = _plugin(tmp_path, "claude_code", body=body)
+    with pytest.raises(AgentCliError, match="without an answer"):
+        plugin.execute(
+            params={"prompt": "x", "cwd": str(workdir), "env": _env(tmp_path, workdir)},
+            timeout_seconds=30,
+        )
+
+
 def test_claude_code_isolates_repository_settings_by_default(
     tmp_path: Path, workdir: Path
 ) -> None:

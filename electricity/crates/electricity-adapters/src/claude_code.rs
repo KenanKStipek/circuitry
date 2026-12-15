@@ -79,11 +79,12 @@ impl Adapter for ClaudeCodeAdapter {
         })?;
         let workdir = TempDirGuard::new("circuitry-claude-").map_err(io_error_to_adapter)?;
         let on_progress = call.on_progress;
+        let has_schema = json_schema.is_some();
         let on_line = move |line: &str| {
             if !streaming {
                 return;
             }
-            if let Some(delta) = claude_stream_delta(line) {
+            if let Some(delta) = claude_stream_delta(line, has_schema) {
                 if let Some(on_progress) = on_progress {
                     on_progress(GenerateProgress {
                         delta_chars: delta.text.chars().count(),

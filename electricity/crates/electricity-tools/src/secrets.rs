@@ -306,19 +306,6 @@ impl SecretValues {
         Ok(with_prefix)
     }
 
-    /// Seeds *name* with an already-known *value* -- for a caller that
-    /// has a resolved secret value in hand (a run-wide cache, a test)
-    /// rather than resolving one itself through [`Self::resolve`]'s own
-    /// `runtime.secrets` lookup. A no-op scrub source otherwise (empty
-    /// `SecretValues`) stays exactly that until seeded.
-    pub fn seed(&mut self, name: &str, value: &str) {
-        if self.values.contains_key(name) {
-            return;
-        }
-        self.values.insert(name.to_string(), value.to_string());
-        self.add(value.to_string(), format!("[secret:{name}]"));
-    }
-
     fn add(&mut self, text: String, placeholder: String) {
         for variant in std::iter::once(text.clone()).chain(json_escaped_variants(&text)) {
             if !self

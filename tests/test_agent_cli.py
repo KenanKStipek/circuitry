@@ -380,6 +380,17 @@ def test_parse_claude_output_stream_json_reads_the_terminal_result_line() -> Non
     assert result.text == "hi"
 
 
+def test_parse_claude_output_stream_json_whole_body_is_one_non_result_object() -> None:
+    # issue #856: the whole of stdout parses as one JSON object outright
+    # (no multi-line scan needed at all) -- Claude Code printed only its
+    # own init line and exited 0 before any real turn. The `"type"`
+    # check must still apply: this fails the same way an early-ended
+    # multi-line stream does, never succeeding with empty text.
+    stdout = json.dumps({"type": "system", "subtype": "init", "session_id": "s1"})
+    with pytest.raises(AgentCliError, match="without an answer"):
+        parse_claude_output(_completed(stdout))
+
+
 def test_parse_claude_output_stream_json_without_a_result_line_has_no_answer() -> None:
     stdout = "\n".join(
         [
@@ -404,6 +415,45 @@ def test_parse_claude_output_stream_false_ignores_the_result_type_requirement() 
     # in some callers' fakes -- still readable.
     result = parse_claude_output(_completed('{"result": "hi", "is_error": false}'), stream=False)
     assert result.text == "hi"
+
+
+def test_parse_claude_output_stream_json_and_single_object_forms_agree() -> None:
+    # issue #856: a `stream-json` transcript and the equivalent single
+    # `--output-format json` object -- the same `result`/`usage`/
+    # `session_id`/`total_cost_usd` fields -- must parse to the exact
+    # same `AgentCliResult`, whichever of `stream`'s two values the
+    # adapter used to run the call.
+    # Carries its own "type": "result" in both forms -- `stream=False`
+    # never requires its absence, so the two wire shapes can be exactly
+    # the same object, and this checks that `raw`, not just the
+    # derived fields, then comes out equal too.
+    result_fields = {
+        "type": "result",
+        "is_error": False,
+        "result": "hi",
+        "session_id": "s9",
+        "total_cost_usd": 0.002,
+        "usage": {"input_tokens": 4, "output_tokens": 2},
+    }
+    streamed_stdout = "\n".join(
+        [
+            json.dumps({"type": "system", "subtype": "init", "session_id": "s9"}),
+            json.dumps(
+                {
+                    "type": "stream_event",
+                    "event": {
+                        "type": "content_block_delta",
+                        "delta": {"type": "text_delta", "text": "hi"},
+                    },
+                }
+            ),
+            json.dumps(result_fields),
+        ]
+    )
+    single_stdout = json.dumps(result_fields)
+    streamed = parse_claude_output(_completed(streamed_stdout), stream=True)
+    single = parse_claude_output(_completed(single_stdout), stream=False)
+    assert streamed == single
 
 
 # ---------- pi_stream_delta / claude_stream_delta ----------
@@ -488,4 +538,20 @@ def test_claude_stream_delta_ignores_non_delta_stream_events_and_other_delta_kin
     assert (
         claude_stream_delta(_claude_stream_event({"type": "input_json_delta", "partial_json": "{"}))
         is None
+    )
+
+
+def test_claude_stream_delta_reads_input_json_delta_as_text_only_with_a_schema() -> None:
+    # #856: with `--json-schema`, Claude Code answers by calling a
+    # structured-output tool instead of ever writing a `text_delta` --
+    # that tool call's own streamed `partial_json` is the reply.
+    line = _claude_stream_event({"type": "input_json_delta", "partial_json": '{"a": 1'})
+    assert claude_stream_delta(line, has_schema=True) == AgentCliDelta(
+        kind="text", text='{"a": 1'
+    )
+    assert claude_stream_delta(line, has_schema=False) is None
+    # `text_delta`/`thinking_delta` are unaffected by `has_schema`.
+    text_line = _claude_stream_event({"type": "text_delta", "text": "hi"})
+    assert claude_stream_delta(text_line, has_schema=True) == AgentCliDelta(
+        kind="text", text="hi"
     )
