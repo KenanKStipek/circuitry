@@ -217,8 +217,12 @@ A slow model needs a longer adapter timeout, `runtime.adapters.ollama.timeout_se
 | `ollama` | `stream: true`, newline-delimited JSON; each line carries a `response` (or `message.content`) delta, the last one `done: true` with `prompt_eval_count`, `eval_count`, `done_reason` | at the end | at the end |
 | the OpenAI-compatible family (`groq`, `openrouter`, ..., see the adapter table above), `openai` | `stream: true` plus `stream_options: {"include_usage": true}`, server-sent events; `choices[0].delta.content` per event, `usage` in the final event, `finish_reason` on the last choice | at the end | at the end |
 | `anthropic` | `stream: true`, server-sent events; `message_start` carries `usage.input_tokens`, `content_block_delta` the text, `message_delta` `usage.output_tokens` and `stop_reason` | at the start | at the end |
-| `litellm`, `replicate`, `watsonx`, `cyberdiner`, `pi`, `claude_code`, `host_claude` | unchanged: one complete reply | — | — |
+| `pi` | argv never changes (`--mode json` already prints one event per line); `message_update` events carry a `text_delta`/`thinking_delta`, `message_end` the usage and final text | at the end | at the end |
+| `claude_code` | `--output-format stream-json --verbose --include-partial-messages` (plain `--output-format json` with `stream: false`); `stream_event` events wrap a `text_delta`/`thinking_delta`, the terminal `result` event the usage and final text | at the end | at the end |
+| `litellm`, `replicate`, `watsonx`, `cyberdiner`, `host_claude` | unchanged: one complete reply | — | — |
 | `scripted` | a reply may carry `chunks: [...]`; each chunk is one delta | as the reply says | as the reply says |
+
+Either way, the result is parsed from the complete output exactly as a non-streamed call's — the stream only ever feeds `meta.live`/`--events`' own `progress` line. A stream that ends before its own final event (`message_end`/the terminal `result` object) fails the attempt the same way an empty reply already does for a non-streaming adapter.
 
 Streaming is on by default wherever the table above says so; `runtime.adapters.<name>.stream: false` turns it off for one adapter (a server that misbehaves on a streaming request) and restores that adapter's old, non-streamed request body. `cof check` rejects a non-boolean value. A streamed reply is assembled from its deltas and then handled exactly like a non-streamed one: the text, `tokens_sent`, `tokens_received`, `finish_reason`, the warnings and the error texts are the same either way. A stream that drops or times out fails the attempt with the same classification a dropped or timed-out non-streamed call gets, and partial text is never recorded.
 
@@ -238,8 +242,14 @@ While a prompt effect's own attempt runs — streaming or not — its node carri
 | `tokens_received_estimate` | one per delta received so far — a running estimate, never the final figure |
 | `chars_received` | characters of reply text received so far |
 | `tokens_per_second` | `tokens_received_estimate` over the time since `first_token_at`, `null` until there have been at least two deltas and 500ms have passed since the first one (otherwise the figure is dividing by noise) |
+| `phase` | `"thinking"` or `"writing"`, the kind of the latest delta — present only for an adapter whose own protocol distinguishes the two (`pi`, `claude_code`); absent for every other streaming adapter |
+| `thinking_chars` | characters of thinking text received so far — present alongside `phase` |
+| `text_tail` | the last 400 characters (Unicode code points, never a split multi-byte character or surrogate pair) of the reply text received so far — present for every streaming adapter |
+| `thinking_tail` | the same, for thinking text — present alongside `phase` |
 
-Published once when the attempt starts, once on the first delta, then at most once a second, with a last write when the attempt ends that removes the key — the same cadence and signal safety the `agent` tool's own live publisher already has, reused as is. `--live-state`'s own coalescing applies on top. A retried attempt starts a fresh record, `attempt` one higher. A dry run writes nothing. See "Watching a Run" below for the matching `--events` `progress` line.
+`text_tail`/`thinking_tail` are scrubbed for any secret already resolved elsewhere in the same run, the same scrubbing a running tool's own live `stdout_tail`/`stderr_tail` gets (above): the whole window is scrubbed before it is cut to 400 characters, so a secret is never exposed even when the cut point would otherwise land inside it. Neither key is ever written to `--events`, `--out` or a log — they exist only in `meta.live`, removed with the rest of it when the attempt ends.
+
+Published once when the attempt starts, once on the first delta, then at most once a second, with a last write when the attempt ends that removes the key — the same cadence and signal safety the `agent` tool's own live publisher already has, reused as is. `--live-state`'s own coalescing applies on top. A retried attempt starts a fresh record, `attempt` one higher. A dry run writes nothing. See "Watching a Run" below for the matching `--events` `progress` line, whose own keys are unchanged by any of this.
 
 #### Recording the prompt text (`runtime.state.prompt_sent`)
 
@@ -274,7 +284,7 @@ Runtime plugins read the effect's `meta`, so what they store follows the setting
 
 | | `pi` | `claude_code` |
 |---|---|---|
-| Command | `pi -p --mode json --no-approve --no-tools --no-session [--model M] [--thinking T] @<prompt-file> "<instruction>"` | `claude -p --output-format json --tools "" --strict-mcp-config --no-session-persistence [--model M] [--json-schema S]` |
+| Command | `pi -p --mode json --no-approve --no-tools --no-session [--model M] [--thinking T] @<prompt-file> "<instruction>"` (argv never changes with streaming) | `claude -p --output-format stream-json --verbose --include-partial-messages --tools "" --strict-mcp-config --no-session-persistence [--model M] [--json-schema S]`; `stream: false` sends `--output-format json` instead |
 | Prompt | a temporary file attached with `@` (pi reads no prompt from stdin) | stdin |
 | `model:` | pi's `provider/id`, e.g. `claude-bridge/claude-sonnet-4-5` | a Claude Code model, e.g. `claude-sonnet-4-5` |
 | `prompt_type: json` with a `schema` | the reply's text is decoded and validated as usual | `--json-schema`; the answer is Claude Code's `structured_output`, then validated as usual. Claude Code accepts only an object schema, so any other (`prompt_type: array`, say) is sent as `{"type": "object", "properties": {"value": <schema>}, "required": ["value"], "additionalProperties": false}` and the answer's `value` is taken |
@@ -284,6 +294,8 @@ Runtime plugins read the effect's `meta`, so what they store follows the setting
 
 `--tools ""` turns off only Claude Code's built-in tools, so `claude_code` also passes `--strict-mcp-config`: no MCP server starts, neither one from your Claude Code config nor a project `.mcp.json`. Each call runs in a fresh temporary directory, so no project's `AGENTS.md`/`CLAUDE.md` is read, and in its own process group: a timeout or a cancelled run (Ctrl-C, SIGTERM) stops the CLI and everything it started. A timeout is retried like any other; a CLI error is not, and fails the attempt with the CLI's own message — an auth failure (`Failed to authenticate. API Error: 401 ...`) or a CLI too old for the requested model (`... version X or newer is required`). `params`, `messages` turns and images are not sent: the prompt arrives flattened, with one warning naming what was ignored.
 
+Both adapters stream by default, the same `runtime.adapters.<name>.stream: false` toggle every other streaming adapter has ("Streaming adapters and a prompt's live progress" above): `pi`'s own `message_update` events and `claude_code`'s own `stream_event`s each carry a `text_delta` or a `thinking_delta`, so these two also publish `meta.live.phase`/`thinking_chars`/`thinking_tail` alongside `text_tail`, the only adapters that do. The result is parsed from the complete output exactly as today either way; a stream that ends before its own final event (pi's `message_end`, Claude Code's terminal `result`) fails the attempt the way an empty reply already does without streaming at all.
+
 The child gets the caller's environment minus the variables that make a CLI think it runs inside a parent session (`PI_SESSION_ID`, `PI_SESSION_FILE`, `PI_PANE_ARGS`, `PI_CODING_AGENT`, `PI_MODEL`, `PI_PROVIDER`, `PI_REASONING_LEVEL`, `CLAUDECODE`, `CLAUDE_CODE_ENTRYPOINT` — always removed) and minus `unset_env` (by default `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN`, so the CLI uses its own login rather than a key that happens to be exported); `env` is applied last. Config, in `runtime.adapters.pi` / `runtime.adapters.claude_code`:
 
 | Key | Default | Meaning |
@@ -291,6 +303,7 @@ The child gets the caller's environment minus the variables that make a CLI thin
 | `binary` | `pi` / `claude` | The CLI to run: a name on `PATH` or a path. `cof check` and `cof doctor` report it as `binary:<name>` when it is missing |
 | `default_model` | — (the CLI's own default) | Used only for a call that arrives with no model. A run normally resolves one (config `default_model`, `--model`, a document's or effect's `model:`, `provider: "pi:<provider/id>"`), so set that to a model this CLI knows |
 | `thinking` | — (pi's default) | `pi` only: `--thinking` level |
+| `stream` | `true` | Whether this call streams its reply (above) — `pi`'s own argv never changes either way; `claude_code` sends plain `--output-format json` when `false` |
 | `timeout_seconds` | the run's adapter timeout | Per-call budget. A CLI retries a failing request on its own before it gives up, which can take minutes |
 | `unset_env` | `["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"]` | Variables removed from the CLI's environment; replaces the default list (`[]` keeps both) |
 | `extra_args` | `[]` | Extra CLI arguments, added before the prompt (`pi`) or last (`claude_code`) |
