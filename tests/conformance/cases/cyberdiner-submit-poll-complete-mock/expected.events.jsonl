@@ -1,6 +1,6 @@
-{"v":1,"seq":0,"ts":"2026-11-10T03:32:16.278Z","ev":"run_start","run_id":"77a74df5-09c7-47ac-b64a-a4affcb22416","orchestration":"orchestration.yml","config":"materialized-config.json","engine":"cof 0.1.0","pid":14360}
-{"v":1,"seq":1,"ts":"2026-11-10T03:32:16.279Z","ev":"start","id":0,"path":"prime"}
-{"v":1,"seq":2,"ts":"2026-11-10T03:32:16.280Z","ev":"start","id":1,"path":"prime.ask"}
-{"v":1,"seq":3,"ts":"2026-11-10T03:32:16.286Z","ev":"end","id":1,"path":"prime.ask","ok":true,"ms":6}
-{"v":1,"seq":4,"ts":"2026-11-10T03:32:16.286Z","ev":"end","id":0,"path":"prime","ok":true,"ms":7}
-{"v":1,"seq":5,"ts":"2026-11-10T03:32:16.286Z","ev":"run_end","ok":true}
+{"v":1,"seq":0,"ts":"2026-12-15T20:14:05.322Z","ev":"run_start","run_id":"74b955b1-1af3-4309-95fd-0a536bd175e3","orchestration":"orchestration.yml","config":"materialized-config.json","engine":"cof 0.1.0","pid":65577}
+{"v":1,"seq":1,"ts":"2026-12-15T20:14:05.323Z","ev":"start","id":0,"path":"prime"}
+{"v":1,"seq":2,"ts":"2026-12-15T20:14:05.324Z","ev":"start","id":1,"path":"prime.ask"}
+{"v":1,"seq":3,"ts":"2026-12-15T20:14:05.330Z","ev":"end","id":1,"path":"prime.ask","ok":true,"ms":6,"tokens_received":12}
+{"v":1,"seq":4,"ts":"2026-12-15T20:14:05.330Z","ev":"end","id":0,"path":"prime","ok":true,"ms":7}
+{"v":1,"seq":5,"ts":"2026-12-15T20:14:05.330Z","ev":"run_end","ok":true}
