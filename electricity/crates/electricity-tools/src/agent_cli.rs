@@ -239,6 +239,7 @@ pub struct ClaudeCommandOpts {
     pub persist_session: bool,
     pub extra_args: Vec<String>,
     pub strict_mcp: bool,
+    pub stream: bool,
 }
 
 impl Default for ClaudeCommandOpts {
@@ -251,6 +252,7 @@ impl Default for ClaudeCommandOpts {
             persist_session: false,
             extra_args: Vec::new(),
             strict_mcp: true,
+            stream: true,
         }
     }
 }
@@ -259,16 +261,25 @@ impl Default for ClaudeCommandOpts {
 /// `json.dumps(claude_json_schema(json_schema))` can't be written
 /// (`electricity_json::WriteError` -- unreachable for a schema that
 /// itself came from decoded JSON, since dates/bytes can't appear in it).
+///
+/// `stream` (default `true`) runs `--output-format stream-json
+/// --verbose --include-partial-messages`, printing text and thinking
+/// deltas as the model replies (issue #856); `false` keeps the single
+/// `--output-format json` object.
 pub fn claude_command(
     binary: &str,
     opts: &ClaudeCommandOpts,
 ) -> Result<Vec<String>, electricity_json::WriteError> {
-    let mut cmd = vec![
-        binary.to_string(),
-        "-p".to_string(),
-        "--output-format".to_string(),
-        "json".to_string(),
-    ];
+    let mut cmd = vec![binary.to_string(), "-p".to_string()];
+    if opts.stream {
+        cmd.push("--output-format".to_string());
+        cmd.push("stream-json".to_string());
+        cmd.push("--verbose".to_string());
+        cmd.push("--include-partial-messages".to_string());
+    } else {
+        cmd.push("--output-format".to_string());
+        cmd.push("json".to_string());
+    }
     if !opts.tools {
         cmd.push("--tools".to_string());
         cmd.push(String::new());
@@ -407,6 +418,79 @@ pub async fn run_agent_cli(
         ))),
         Err(ProcError::Decode(message)) => Err(AgentCliRunError::Decode(message)),
         Err(ProcError::Cancelled) => Err(AgentCliRunError::Cancelled),
+    }
+}
+
+/// `agent_cli.py::AgentCliDelta` -- one streamed delta read from a
+/// coding-agent CLI's own event line (issue #856).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentCliDelta {
+    pub kind: DeltaKind,
+    pub text: String,
+}
+
+/// `agent_cli.py::AgentCliDelta.kind` -- a reply-text delta or a
+/// thinking one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeltaKind {
+    Text,
+    Thinking,
+}
+
+/// `agent_cli.py::pi_stream_delta`. Python's own prefix-regex prefilter
+/// (`PI_MESSAGE_UPDATE_RE`) exists only to skip a full `json.loads` on
+/// every one of pi's many non-delta lines cheaply; `electricity_json::
+/// loads` has no comparable cost to dodge, so this parses every line
+/// outright and reads `"type"` from the result instead.
+pub fn pi_stream_delta(line: &str) -> Option<AgentCliDelta> {
+    let value = electricity_json::loads(line).ok()?;
+    let dict = value.as_dict()?;
+    if dict.get(&Value::Str("type".to_string())) != Some(&Value::Str("message_update".to_string()))
+    {
+        return None;
+    }
+    delta_from_sse_shape(dict.get(&Value::Str("delta".to_string())))
+}
+
+/// `agent_cli.py::claude_stream_delta`.
+pub fn claude_stream_delta(line: &str) -> Option<AgentCliDelta> {
+    let value = electricity_json::loads(line).ok()?;
+    let dict = value.as_dict()?;
+    if dict.get(&Value::Str("type".to_string())) != Some(&Value::Str("stream_event".to_string())) {
+        return None;
+    }
+    let inner = dict.get(&Value::Str("event".to_string()))?.as_dict()?;
+    if inner.get(&Value::Str("type".to_string()))
+        != Some(&Value::Str("content_block_delta".to_string()))
+    {
+        return None;
+    }
+    delta_from_sse_shape(inner.get(&Value::Str("delta".to_string())))
+}
+
+/// `agent_cli.py::_delta_from_sse_shape` -- shared by [`pi_stream_delta`]
+/// and [`claude_stream_delta`].
+fn delta_from_sse_shape(delta: Option<&Value>) -> Option<AgentCliDelta> {
+    let dict = delta?.as_dict()?;
+    match dict.get(&Value::Str("type".to_string())) {
+        Some(Value::Str(t)) if t == "text_delta" => match dict.get(&Value::Str("text".to_string()))
+        {
+            Some(Value::Str(text)) => Some(AgentCliDelta {
+                kind: DeltaKind::Text,
+                text: text.clone(),
+            }),
+            _ => None,
+        },
+        Some(Value::Str(t)) if t == "thinking_delta" => {
+            match dict.get(&Value::Str("thinking".to_string())) {
+                Some(Value::Str(text)) => Some(AgentCliDelta {
+                    kind: DeltaKind::Thinking,
+                    text: text.clone(),
+                }),
+                _ => None,
+            }
+        }
+        _ => None,
     }
 }
 
@@ -582,12 +666,16 @@ fn pi_message_text(message: &Dict) -> String {
     }
 }
 
-/// `agent_cli.py::parse_claude_output`.
+/// `agent_cli.py::parse_claude_output`. `stream` (default `true` at the
+/// call site) requires the object this picks to be the stream's own
+/// terminal `{"type": "result", ...}` line, or the whole body when it
+/// parses as one single JSON object outright (issue #856).
 pub fn parse_claude_output(
     proc: &process::Completed,
     json_schema: Option<&Value>,
+    stream: bool,
 ) -> Result<AgentCliResult, AgentCliParseError> {
-    let Some(raw) = last_json_object(&proc.stdout) else {
+    let Some(raw) = last_json_object(&proc.stdout, stream) else {
         return Err(AgentCliParseError::Message(no_answer_message(
             "claude", proc,
         )));
@@ -761,20 +849,34 @@ fn is_number(value: &Value) -> bool {
     matches!(value, Value::Int(_) | Value::Float(_))
 }
 
-/// `agent_cli.py::_last_json_object`.
-fn last_json_object(stdout: &str) -> Option<Dict> {
+/// `agent_cli.py::_last_json_object`. `require_result_type` (issue #856):
+/// on the line-scan fallback, skip a dict whose own `"type"` is present
+/// and isn't `"result"` -- a `stream-json` line that isn't the terminal
+/// result always carries some other `"type"` (`system`, `assistant`,
+/// `stream_event`, ...), so a stream killed or ended before its own
+/// result line ever printed finds none here, the same as no answer at
+/// all. A line with no `"type"` key still counts: `stream=false`'s own
+/// single-line reply never carries one.
+fn last_json_object(stdout: &str, require_result_type: bool) -> Option<Dict> {
     if let Ok(value) = electricity_json::loads(stdout) {
         if let Some(dict) = value.as_dict() {
             return Some(dict.clone());
         }
     }
-    last_json_object_from_lines(stdout)
+    last_json_object_from_lines(stdout, require_result_type)
 }
 
-fn last_json_object_from_lines(stdout: &str) -> Option<Dict> {
+fn last_json_object_from_lines(stdout: &str, require_result_type: bool) -> Option<Dict> {
     for line in py_splitlines(stdout).into_iter().rev() {
         if let Ok(value) = electricity_json::loads(&line) {
             if let Some(dict) = value.as_dict() {
+                let type_field = dict.get(&Value::Str("type".to_string()));
+                let rejected = require_result_type
+                    && type_field.is_some()
+                    && type_field != Some(&Value::Str("result".to_string()));
+                if rejected {
+                    continue;
+                }
                 return Some(dict.clone());
             }
         }
@@ -1081,6 +1183,30 @@ mod tests {
                 "claude",
                 "-p",
                 "--output-format",
+                "stream-json",
+                "--verbose",
+                "--include-partial-messages",
+                "--tools",
+                "",
+                "--strict-mcp-config",
+                "--no-session-persistence",
+            ]
+        );
+    }
+
+    #[test]
+    fn claude_command_stream_false_keeps_the_single_object_output_format() {
+        let opts = ClaudeCommandOpts {
+            stream: false,
+            ..ClaudeCommandOpts::default()
+        };
+        let cmd = claude_command("claude", &opts).unwrap();
+        assert_eq!(
+            cmd,
+            vec![
+                "claude",
+                "-p",
+                "--output-format",
                 "json",
                 "--tools",
                 "",
@@ -1176,7 +1302,7 @@ mod tests {
     #[test]
     fn parse_claude_output_reads_a_plain_text_result() {
         let proc = completed(r#"{"result": "hello", "is_error": false}"#, "", 0);
-        let result = parse_claude_output(&proc, None).unwrap();
+        let result = parse_claude_output(&proc, None, true).unwrap();
         assert_eq!(result.text, "hello");
         assert!(result.structured_output.is_none());
     }
@@ -1188,7 +1314,7 @@ mod tests {
             "",
             0,
         );
-        let err = parse_claude_output(&proc, None).unwrap_err();
+        let err = parse_claude_output(&proc, None, true).unwrap_err();
         assert_eq!(err.to_string(), "claude failed (error_max_turns): boom");
     }
 
@@ -1199,21 +1325,21 @@ mod tests {
             "",
             0,
         );
-        let err = parse_claude_output(&proc, None).unwrap_err();
+        let err = parse_claude_output(&proc, None, true).unwrap_err();
         assert_eq!(err.to_string(), "claude failed: no message");
     }
 
     #[test]
     fn parse_claude_output_is_error_true_wins_over_a_nonzero_exit_check_order() {
         let proc = completed(r#"{"result": "x", "is_error": true}"#, "stderr text", 2);
-        let err = parse_claude_output(&proc, None).unwrap_err();
+        let err = parse_claude_output(&proc, None, true).unwrap_err();
         assert_eq!(err.to_string(), "claude failed: x");
     }
 
     #[test]
     fn parse_claude_output_nonzero_exit_with_a_good_result_still_fails() {
         let proc = completed(r#"{"result": "ok", "is_error": false}"#, "oops", 2);
-        let err = parse_claude_output(&proc, None).unwrap_err();
+        let err = parse_claude_output(&proc, None, true).unwrap_err();
         assert_eq!(
             err.to_string(),
             "claude exited with code 2 without an answer: oops"
@@ -1223,7 +1349,7 @@ mod tests {
     #[test]
     fn parse_claude_output_no_json_at_all_reports_the_tail_of_stderr() {
         let proc = completed("not json", "some stderr", 1);
-        let err = parse_claude_output(&proc, None).unwrap_err();
+        let err = parse_claude_output(&proc, None, true).unwrap_err();
         assert_eq!(
             err.to_string(),
             "claude exited with code 1 without an answer: some stderr"
@@ -1237,7 +1363,7 @@ mod tests {
             "",
             0,
         );
-        let result = parse_claude_output(&proc, None).unwrap();
+        let result = parse_claude_output(&proc, None, true).unwrap();
         assert_eq!(result.text, "final");
     }
 
@@ -1274,7 +1400,7 @@ mod tests {
             "",
             0,
         );
-        let result = parse_claude_output(&proc, Some(&Value::Dict(schema))).unwrap();
+        let result = parse_claude_output(&proc, Some(&Value::Dict(schema)), true).unwrap();
         assert_eq!(result.text, "[1, 2]");
         assert_eq!(
             result.structured_output,
@@ -1303,7 +1429,7 @@ mod tests {
             "",
             0,
         );
-        let result = parse_claude_output(&proc, None).unwrap();
+        let result = parse_claude_output(&proc, None, true).unwrap();
         assert_eq!(result.text, "false");
         assert_eq!(result.structured_output, Some(Value::Bool(false)));
     }
@@ -1345,7 +1471,7 @@ mod tests {
             "",
             0,
         );
-        let result = parse_claude_output(&proc, None).unwrap();
+        let result = parse_claude_output(&proc, None, true).unwrap();
         assert_eq!(result.tokens_sent, Some(17));
         assert_eq!(result.tokens_received, Some(7));
         assert_eq!(result.cost_usd, Some(0.5));
@@ -1372,7 +1498,7 @@ mod tests {
             "",
             0,
         );
-        let err = parse_claude_output(&proc, None).unwrap_err();
+        let err = parse_claude_output(&proc, None, true).unwrap_err();
         assert!(matches!(err, AgentCliParseError::Numeric(_)));
         assert_eq!(err.to_string(), "cannot convert float NaN to integer");
     }

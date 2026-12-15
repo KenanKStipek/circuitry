@@ -12,15 +12,16 @@ use crate::agent_cli::{
     build_generate_result, check_binary, check_type_error, io_error_to_adapter,
     parse_error_to_adapter, resolve_model, run_error_to_adapter,
 };
-use crate::config::{EnvPairs, cfg_value_or, env_pairs, require_str, string_list};
+use crate::config::{EnvPairs, cfg_value_or, env_pairs, require_str, stream_flag, string_list};
 use async_trait::async_trait;
 use electricity_tools::agent_cli::{
-    ClaudeCommandOpts, DEFAULT_UNSET_ENV, TempDirGuard, claude_command, parse_claude_output,
-    run_agent_cli,
+    ClaudeCommandOpts, DEFAULT_UNSET_ENV, TempDirGuard, claude_command, claude_stream_delta,
+    parse_claude_output, run_agent_cli,
 };
 use electricity_value::Value;
 use electricity_vm::adapter::{
-    Adapter, AdapterError, CallContext, CheckResult, GenerateOptions, GenerateResult, PyExc,
+    Adapter, AdapterError, CallContext, CheckResult, DeltaKind, GenerateOptions, GenerateProgress,
+    GenerateResult, PyExc,
 };
 use electricity_vm::retry::RetryInfo;
 
@@ -41,6 +42,7 @@ pub struct ClaudeCodeAdapter {
     extra_args: Vec<String>,
     /// `env`, applied to the child last; its `Debug` shows names only.
     env: EnvPairs,
+    streams: bool,
 }
 
 #[async_trait(?Send)]
@@ -59,12 +61,14 @@ impl Adapter for ClaudeCodeAdapter {
         let binary = require_str(&self.binary)?;
         let resolved_model = resolve_model(model, &self.default_model)?;
         let json_schema = options.json_schema.clone();
+        let streaming = self.streams && call.on_progress.is_some();
         let cmd = claude_command(
             binary,
             &ClaudeCommandOpts {
                 model: resolved_model,
                 json_schema: json_schema.clone(),
                 extra_args: self.extra_args.clone(),
+                stream: self.streams,
                 ..Default::default()
             },
         )
@@ -74,6 +78,28 @@ impl Adapter for ClaudeCodeAdapter {
             py_class: PyExc::TypeError,
         })?;
         let workdir = TempDirGuard::new("circuitry-claude-").map_err(io_error_to_adapter)?;
+        let on_progress = call.on_progress;
+        let on_line = move |line: &str| {
+            if !streaming {
+                return;
+            }
+            if let Some(delta) = claude_stream_delta(line) {
+                if let Some(on_progress) = on_progress {
+                    on_progress(GenerateProgress {
+                        delta_chars: delta.text.chars().count(),
+                        delta_count: 1,
+                        delta_text: delta.text,
+                        kind: Some(match delta.kind {
+                            electricity_tools::agent_cli::DeltaKind::Text => DeltaKind::Text,
+                            electricity_tools::agent_cli::DeltaKind::Thinking => {
+                                DeltaKind::Thinking
+                            }
+                        }),
+                        ..Default::default()
+                    });
+                }
+            }
+        };
         let proc = run_agent_cli(
             &cmd,
             &self.unset_env,
@@ -82,13 +108,13 @@ impl Adapter for ClaudeCodeAdapter {
             prompt.as_bytes().to_vec(),
             Some(workdir.path().to_path_buf()),
             call.token,
-            None,
+            if streaming { Some(&on_line) } else { None },
             None,
         )
         .await
         .map_err(run_error_to_adapter)?;
-        let result =
-            parse_claude_output(&proc, json_schema.as_ref()).map_err(parse_error_to_adapter)?;
+        let result = parse_claude_output(&proc, json_schema.as_ref(), self.streams)
+            .map_err(parse_error_to_adapter)?;
         Ok(build_generate_result(&self.name, result, options))
     }
 
@@ -97,6 +123,14 @@ impl Adapter for ClaudeCodeAdapter {
             Ok(binary) => check_binary(&self.name, binary),
             Err(err) => check_type_error(&err),
         }
+    }
+
+    fn streams(&self) -> bool {
+        self.streams
+    }
+
+    fn distinguishes_thinking(&self) -> bool {
+        true
     }
 }
 
@@ -113,6 +147,7 @@ fn build(name: &str, cfg: &Value) -> Result<ClaudeCodeAdapter, AdapterError> {
         unset_env: string_list(cfg, "unset_env", name, DEFAULT_UNSET_ENV)?,
         extra_args: string_list(cfg, "extra_args", name, &[])?,
         env: env_pairs(cfg, name)?,
+        streams: stream_flag(cfg, name)?,
     })
 }
 
@@ -216,6 +251,48 @@ mod tests {
         );
     }
 
+    const STREAM_SCRIPT: &str = "#!/bin/sh\ncat >/dev/null\necho '{\"type\": \"system\", \"subtype\": \"init\", \"session_id\": \"s1\"}'\necho '{\"type\": \"stream_event\", \"event\": {\"type\": \"content_block_delta\", \"delta\": {\"type\": \"thinking_delta\", \"thinking\": \"hmm\"}}}'\necho '{\"type\": \"stream_event\", \"event\": {\"type\": \"content_block_delta\", \"delta\": {\"type\": \"text_delta\", \"text\": \"hi\"}}}'\necho '{\"type\": \"result\", \"result\": \"hi\", \"is_error\": false, \"usage\": {\"input_tokens\": 3, \"output_tokens\": 5}, \"total_cost_usd\": 0.5}'\n";
+
+    #[tokio::test]
+    async fn generate_streams_thinking_then_text_deltas() {
+        let tmp =
+            std::env::temp_dir().join(format!("claude-code-test-stream-{}", std::process::id()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let binary = write_fake_claude(&tmp, STREAM_SCRIPT);
+        let adapter = ClaudeCodeAdapter {
+            name: "claude_code".to_string(),
+            env: EnvPairs::default(),
+            binary: Value::Str(binary),
+            default_model: Value::Str(String::new()),
+            unset_env: DEFAULT_UNSET_ENV.iter().map(|s| s.to_string()).collect(),
+            extra_args: Vec::new(),
+            streams: true,
+        };
+        let token = CancellationToken::new();
+        let path = EffectPath::root();
+        let deltas = std::cell::RefCell::new(Vec::<(Option<DeltaKind>, String)>::new());
+        let on_progress = |p: GenerateProgress| deltas.borrow_mut().push((p.kind, p.delta_text));
+        let call = CallContext {
+            path: &path,
+            timeout_seconds: 5,
+            token: &token,
+            on_progress: Some(&on_progress),
+        };
+        let result = adapter
+            .generate("", "hello", &GenerateOptions::default(), &call)
+            .await
+            .unwrap();
+        assert_eq!(result.text, "hi");
+        assert_eq!(
+            *deltas.borrow(),
+            vec![
+                (Some(DeltaKind::Thinking), "hmm".to_string()),
+                (Some(DeltaKind::Text), "hi".to_string()),
+            ]
+        );
+        std::fs::remove_dir_all(&tmp).ok();
+    }
+
     #[tokio::test]
     async fn generate_runs_the_fake_binary_end_to_end() {
         let tmp = std::env::temp_dir().join(format!("claude-code-test-{}", std::process::id()));
@@ -228,6 +305,7 @@ mod tests {
             default_model: Value::Str(String::new()),
             unset_env: DEFAULT_UNSET_ENV.iter().map(|s| s.to_string()).collect(),
             extra_args: Vec::new(),
+            streams: false,
         };
         let token = CancellationToken::new();
         let path = EffectPath::root();
@@ -278,6 +356,16 @@ mod tests {
             ]
         );
         assert!(adapter.extra_args.is_empty());
+        assert!(adapter.streams);
+        assert!(Adapter::streams(&adapter));
+        assert!(Adapter::distinguishes_thinking(&adapter));
+    }
+
+    #[test]
+    fn build_claude_code_stream_false_turns_streaming_off() {
+        let cfg = dict(&[("stream", Value::Bool(false))]);
+        let adapter = build("claude_code", &cfg).unwrap();
+        assert!(!adapter.streams);
     }
 
     #[test]
@@ -316,6 +404,7 @@ mod tests {
             default_model: Value::Str(String::new()),
             unset_env: Vec::new(),
             extra_args: Vec::new(),
+            streams: false,
         };
         let result = adapter.check().await;
         assert!(!result.ok);
@@ -334,6 +423,7 @@ mod tests {
             default_model: Value::Str(String::new()),
             unset_env: Vec::new(),
             extra_args: Vec::new(),
+            streams: false,
         };
         let result = adapter.check().await;
         assert!(!result.ok);
@@ -355,6 +445,7 @@ mod tests {
             default_model: Value::Str(String::new()),
             unset_env: Vec::new(),
             extra_args: Vec::new(),
+            streams: false,
         };
         let token = CancellationToken::new();
         let path = EffectPath::root();
@@ -388,6 +479,7 @@ mod tests {
             default_model: Value::Str(String::new()),
             unset_env: Vec::new(),
             extra_args: Vec::new(),
+            streams: false,
         };
         let options = GenerateOptions {
             temperature: Some(0.5),
@@ -423,6 +515,7 @@ mod tests {
             default_model: Value::Str(String::new()),
             unset_env: Vec::new(),
             extra_args: capture_extra_args(&capture),
+            streams: false,
         };
         let token = CancellationToken::new();
         let path = EffectPath::root();
@@ -453,6 +546,7 @@ mod tests {
             default_model: Value::Str(String::new()),
             unset_env: Vec::new(),
             extra_args: capture_extra_args(&capture),
+            streams: false,
         };
         let token = CancellationToken::new();
         let path = EffectPath::root();
@@ -488,6 +582,7 @@ mod tests {
             default_model: Value::Str(String::new()),
             unset_env: Vec::new(),
             extra_args: capture_extra_args(&capture),
+            streams: false,
         };
         let token = CancellationToken::new();
         let path = EffectPath::root();
@@ -522,6 +617,7 @@ mod tests {
             default_model: Value::Str(String::new()),
             unset_env: Vec::new(),
             extra_args: capture_extra_args(&capture),
+            streams: false,
         };
         let token = CancellationToken::new();
         let path = EffectPath::root();

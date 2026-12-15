@@ -603,6 +603,15 @@ async fn generate_with_fallbacks(
         // synchronously on the same stack as the `.await` below, and
         // `Cell`/`RefCell` give it the one mutation point it needs.
         let streaming = adapter_holder.as_ref().streams();
+        // `getattr(adapter, "distinguishes_thinking", False) is True` in
+        // Python (issue #856) -- only `pi`/`claude_code` ever set this.
+        let distinguishes_phases = adapter_holder.as_ref().distinguishes_thinking();
+        // A prompt effect has no `{secret: ...}` of its own to resolve
+        // (`core/prompt.py::_live_attempt`'s own comment) -- this stays
+        // empty, a no-op scrub source, same as Python's own run-wide
+        // cache before anything has been resolved in a run that
+        // configures none.
+        let secret_values = electricity_tools::secrets::SecretValues::new();
         let attempt_number = *live_attempt;
         let tokens_sent_estimate = live::estimate_tokens(prompt_sent);
         let live_state = std::cell::RefCell::new(live::LiveAttemptState::new());
@@ -625,6 +634,8 @@ async fn generate_with_fallbacks(
                 model_name,
                 streaming,
                 tokens_sent_estimate,
+                distinguishes_phases,
+                &secret_values,
             ),
         );
         observer.write();
@@ -658,6 +669,8 @@ async fn generate_with_fallbacks(
                     model_name,
                     streaming,
                     tokens_sent_estimate,
+                    distinguishes_phases,
+                    &secret_values,
                 );
                 set_leaf(store, meta_node, "live", snapshot);
                 observer.write();
@@ -736,6 +749,8 @@ async fn generate_with_fallbacks(
                             model_name,
                             streaming,
                             tokens_sent_estimate,
+                            distinguishes_phases,
+                            &secret_values,
                         );
                         set_leaf(store, meta_node, "live", snapshot);
                         observer.write();

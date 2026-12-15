@@ -40,9 +40,11 @@ from circuitry.agent_cli import (
     child_env,
     claude_command,
     claude_json_schema,
+    claude_stream_delta,
     parse_claude_output,
     parse_pi_output,
     pi_command,
+    pi_stream_delta,
     run_agent_cli,
 )
 
@@ -108,6 +110,8 @@ def _claude_command_cases() -> list[dict[str, Any]]:
         {"json_schema": object_schema},
         {"json_schema": array_schema},
         {"model": "claude-x", "json_schema": object_schema},
+        {"stream": False},
+        {"stream": False, "model": "claude-x"},
     ]
     cases = []
     for kwargs in scenarios:
@@ -184,10 +188,11 @@ def _claude_case(
     stdout: str,
     stderr: str = "",
     json_schema: dict[str, Any] | None = None,
+    stream: bool = True,
 ) -> dict[str, Any]:
     proc = subprocess.CompletedProcess(args=["claude"], returncode=returncode, stdout=stdout, stderr=stderr)
     try:
-        result = parse_claude_output(proc, json_schema=json_schema)
+        result = parse_claude_output(proc, json_schema=json_schema, stream=stream)
         expected: dict[str, Any] = {"ok": _result_to_dict(result)}
     except AgentCliError as exc:
         expected = {"error": str(exc)}
@@ -198,6 +203,7 @@ def _claude_case(
         "stdout": stdout,
         "stderr": stderr,
         "json_schema": json_schema,
+        "stream": stream,
         "expected": expected,
     }
 
@@ -332,6 +338,47 @@ def _parse_claude_output_cases() -> list[dict[str, Any]]:
         _claude_case(1, "", "é" * 2000),
         _claude_case(1, "", "é" * 2001),
         _claude_case(0, json.dumps({"result": "  spaced result  ", "is_error": False})),
+        # issue #856: `stream-json`'s own multi-line shape, read by `type`.
+        _claude_case(
+            0,
+            "\n".join(
+                [
+                    json.dumps({"type": "system", "subtype": "init", "session_id": "s1"}),
+                    json.dumps(
+                        {
+                            "type": "stream_event",
+                            "event": {
+                                "type": "content_block_delta",
+                                "delta": {"type": "text_delta", "text": "hi"},
+                            },
+                        }
+                    ),
+                    json.dumps({"type": "result", "result": "hi", "is_error": False}),
+                ]
+            ),
+        ),
+        # A stream that ends before its own result line: no answer, the
+        # same as an early-ended stream for any other adapter.
+        _claude_case(
+            0,
+            "\n".join(
+                [
+                    json.dumps({"type": "system", "subtype": "init", "session_id": "s1"}),
+                    json.dumps(
+                        {
+                            "type": "stream_event",
+                            "event": {
+                                "type": "content_block_delta",
+                                "delta": {"type": "text_delta", "text": "hi"},
+                            },
+                        }
+                    ),
+                ]
+            ),
+        ),
+        # `stream=False` never requires a `"type"` match, matching
+        # `stream=False`'s own single-object `--output-format json` reply.
+        _claude_case(0, json.dumps({"result": "hi", "is_error": False}), stream=False),
     ]
 
 
@@ -567,6 +614,67 @@ def _string_list_cases() -> list[dict[str, Any]]:
     return cases
 
 
+def _stream_delta_cases() -> list[dict[str, Any]]:
+    """issue #856: every line `pi_stream_delta`/`claude_stream_delta` must
+    recognise or reject, each replayed against both functions so the
+    corpus pins the one difference between them (the wrapper shape) and
+    nothing else."""
+    lines = [
+        json.dumps({"type": "message_update", "delta": {"type": "text_delta", "text": "hi"}}),
+        json.dumps(
+            {"type": "message_update", "delta": {"type": "thinking_delta", "thinking": "hmm"}}
+        ),
+        json.dumps({"type": "session", "id": "s1"}),
+        json.dumps(
+            {
+                "type": "message_update",
+                "delta": {"type": "input_json_delta", "partial_json": "{"},
+            }
+        ),
+        json.dumps({"type": "message_update", "delta": {"type": "text_delta"}}),
+        "not json at all",
+        "",
+    ]
+    claude_lines = [
+        json.dumps(
+            {
+                "type": "stream_event",
+                "event": {
+                    "type": "content_block_delta",
+                    "delta": {"type": "text_delta", "text": "hi"},
+                },
+            }
+        ),
+        json.dumps(
+            {
+                "type": "stream_event",
+                "event": {
+                    "type": "content_block_delta",
+                    "delta": {"type": "thinking_delta", "thinking": "hmm"},
+                },
+            }
+        ),
+        json.dumps({"type": "system", "subtype": "init"}),
+        json.dumps({"type": "stream_event", "event": {"type": "message_start"}}),
+        "not json at all",
+        "",
+    ]
+
+    def _delta(result: Any) -> dict[str, Any] | None:
+        if result is None:
+            return None
+        return {"kind": result.kind, "text": result.text}
+
+    cases = []
+    for line in lines:
+        cases.append({"fn": "pi", "line": line, "expected": _delta(pi_stream_delta(line))})
+    for line in claude_lines:
+        cases.append(
+            {"fn": "claude", "line": line, "expected": _delta(claude_stream_delta(line))}
+        )
+    return cases
+
+
 def build_corpus() -> dict[str, Any]:
     return {
         "pi_command_cases": _pi_command_cases(),
@@ -578,6 +686,7 @@ def build_corpus() -> dict[str, Any]:
         "timeout_text_cases": _timeout_text_cases(),
         "check_binary_cases": _check_binary_cases(),
         "string_list_cases": _string_list_cases(),
+        "stream_delta_cases": _stream_delta_cases(),
     }
 
 

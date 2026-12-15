@@ -14,15 +14,17 @@ use crate::agent_cli::{
     parse_error_to_adapter, resolve_model, run_error_to_adapter,
 };
 use crate::config::{
-    EnvPairs, cfg_value_or, env_pairs, require_str, resolve_truthy_str, string_list,
+    EnvPairs, cfg_value_or, env_pairs, require_str, resolve_truthy_str, stream_flag, string_list,
 };
 use async_trait::async_trait;
 use electricity_tools::agent_cli::{
-    DEFAULT_UNSET_ENV, PiCommandOpts, TempDirGuard, parse_pi_output, pi_command, run_agent_cli,
+    DEFAULT_UNSET_ENV, PiCommandOpts, TempDirGuard, parse_pi_output, pi_command, pi_stream_delta,
+    run_agent_cli,
 };
 use electricity_value::Value;
 use electricity_vm::adapter::{
-    Adapter, AdapterError, CallContext, CheckResult, GenerateOptions, GenerateResult,
+    Adapter, AdapterError, CallContext, CheckResult, DeltaKind, GenerateOptions, GenerateProgress,
+    GenerateResult,
 };
 
 /// `adapters/pi.py::PiAdapter`. `binary`/`default_model`/`thinking` are
@@ -39,6 +41,7 @@ pub struct PiAdapter {
     extra_args: Vec<String>,
     /// `env`, applied to the child last; its `Debug` shows names only.
     env: EnvPairs,
+    streams: bool,
 }
 
 #[async_trait(?Send)]
@@ -70,6 +73,33 @@ impl Adapter for PiAdapter {
                 ..Default::default()
             },
         );
+        // pi's own argv never changes to signal streaming (issue #856):
+        // `--mode json` already prints one event per line, whether or
+        // not anyone reads them. `streaming` here only decides whether
+        // this call actually wires `on_line` to read them.
+        let streaming = self.streams && call.on_progress.is_some();
+        let on_progress = call.on_progress;
+        let on_line = move |line: &str| {
+            if !streaming {
+                return;
+            }
+            if let Some(delta) = pi_stream_delta(line) {
+                if let Some(on_progress) = on_progress {
+                    on_progress(GenerateProgress {
+                        delta_chars: delta.text.chars().count(),
+                        delta_count: 1,
+                        delta_text: delta.text,
+                        kind: Some(match delta.kind {
+                            electricity_tools::agent_cli::DeltaKind::Text => DeltaKind::Text,
+                            electricity_tools::agent_cli::DeltaKind::Thinking => {
+                                DeltaKind::Thinking
+                            }
+                        }),
+                        ..Default::default()
+                    });
+                }
+            }
+        };
         let proc = run_agent_cli(
             &cmd,
             &self.unset_env,
@@ -78,7 +108,7 @@ impl Adapter for PiAdapter {
             Vec::new(),
             Some(workdir.path().to_path_buf()),
             call.token,
-            None,
+            if streaming { Some(&on_line) } else { None },
             None,
         )
         .await
@@ -92,6 +122,14 @@ impl Adapter for PiAdapter {
             Ok(binary) => check_binary(&self.name, binary),
             Err(err) => check_type_error(&err),
         }
+    }
+
+    fn streams(&self) -> bool {
+        self.streams
+    }
+
+    fn distinguishes_thinking(&self) -> bool {
+        true
     }
 }
 
@@ -107,6 +145,7 @@ fn build(name: &str, cfg: &Value) -> Result<PiAdapter, AdapterError> {
         unset_env: string_list(cfg, "unset_env", name, DEFAULT_UNSET_ENV)?,
         extra_args: string_list(cfg, "extra_args", name, &[])?,
         env: env_pairs(cfg, name)?,
+        streams: stream_flag(cfg, name)?,
     })
 }
 
@@ -220,6 +259,7 @@ mod tests {
             thinking: Value::Str(String::new()),
             unset_env: DEFAULT_UNSET_ENV.iter().map(|s| s.to_string()).collect(),
             extra_args: Vec::new(),
+            streams: false,
         };
         let token = CancellationToken::new();
         let path = EffectPath::root();
@@ -241,6 +281,48 @@ mod tests {
         std::fs::remove_dir_all(&tmp).ok();
     }
 
+    const STREAM_SCRIPT: &str = "#!/bin/sh\necho '{\"type\": \"message_update\", \"delta\": {\"type\": \"thinking_delta\", \"thinking\": \"hmm\"}}'\necho '{\"type\": \"message_update\", \"delta\": {\"type\": \"text_delta\", \"text\": \"hi\"}}'\necho '{\"type\": \"message_end\", \"message\": {\"role\": \"assistant\", \"content\": \"hi\", \"stopReason\": \"end_turn\", \"usage\": {\"input\": 3, \"output\": 5, \"cost\": 0.25}}}'\n";
+
+    #[tokio::test]
+    async fn generate_streams_thinking_then_text_deltas() {
+        let tmp = std::env::temp_dir().join(format!("pi-test-stream-{}", std::process::id()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let binary = write_fake_pi(&tmp, STREAM_SCRIPT);
+        let adapter = PiAdapter {
+            name: "pi".to_string(),
+            env: EnvPairs::default(),
+            binary: Value::Str(binary),
+            default_model: Value::Str(String::new()),
+            thinking: Value::Str(String::new()),
+            unset_env: DEFAULT_UNSET_ENV.iter().map(|s| s.to_string()).collect(),
+            extra_args: Vec::new(),
+            streams: true,
+        };
+        let token = CancellationToken::new();
+        let path = EffectPath::root();
+        let deltas = std::cell::RefCell::new(Vec::<(Option<DeltaKind>, String)>::new());
+        let on_progress = |p: GenerateProgress| deltas.borrow_mut().push((p.kind, p.delta_text));
+        let call = CallContext {
+            path: &path,
+            timeout_seconds: 5,
+            token: &token,
+            on_progress: Some(&on_progress),
+        };
+        let result = adapter
+            .generate("", "hello", &GenerateOptions::default(), &call)
+            .await
+            .unwrap();
+        assert_eq!(result.text, "hi");
+        assert_eq!(
+            *deltas.borrow(),
+            vec![
+                (Some(DeltaKind::Thinking), "hmm".to_string()),
+                (Some(DeltaKind::Text), "hi".to_string()),
+            ]
+        );
+        std::fs::remove_dir_all(&tmp).ok();
+    }
+
     #[tokio::test]
     async fn generate_ignores_json_schema_silently() {
         let tmp = std::env::temp_dir().join(format!("pi-test-schema-{}", std::process::id()));
@@ -254,6 +336,7 @@ mod tests {
             thinking: Value::Str(String::new()),
             unset_env: Vec::new(),
             extra_args: Vec::new(),
+            streams: false,
         };
         let options = GenerateOptions {
             json_schema: Some(Value::Dict(Dict::new())),
@@ -282,6 +365,16 @@ mod tests {
                 "ANTHROPIC_AUTH_TOKEN".to_string()
             ]
         );
+        assert!(adapter.streams);
+        assert!(Adapter::streams(&adapter));
+        assert!(Adapter::distinguishes_thinking(&adapter));
+    }
+
+    #[test]
+    fn build_pi_stream_false_turns_streaming_off() {
+        let cfg = dict(&[("stream", Value::Bool(false))]);
+        let adapter = build("pi", &cfg).unwrap();
+        assert!(!adapter.streams);
     }
 
     #[test]
@@ -322,6 +415,7 @@ mod tests {
             thinking: Value::Str(String::new()),
             unset_env: Vec::new(),
             extra_args: Vec::new(),
+            streams: false,
         };
         let result = adapter.check().await;
         assert!(!result.ok);
@@ -341,6 +435,7 @@ mod tests {
             thinking: Value::Str(String::new()),
             unset_env: Vec::new(),
             extra_args: Vec::new(),
+            streams: false,
         };
         let result = adapter.check().await;
         assert!(!result.ok);
@@ -366,6 +461,7 @@ mod tests {
             thinking: Value::Bool(true),
             unset_env: Vec::new(),
             extra_args: Vec::new(),
+            streams: false,
         };
         let token = CancellationToken::new();
         let path = EffectPath::root();
@@ -400,6 +496,7 @@ mod tests {
             thinking: Value::Str(String::new()),
             unset_env: Vec::new(),
             extra_args: capture_extra_args(&capture),
+            streams: false,
         };
         let token = CancellationToken::new();
         let path = EffectPath::root();
@@ -430,6 +527,7 @@ mod tests {
             thinking: Value::Str(String::new()),
             unset_env: Vec::new(),
             extra_args: capture_extra_args(&capture),
+            streams: false,
         };
         let token = CancellationToken::new();
         let path = EffectPath::root();
@@ -464,6 +562,7 @@ mod tests {
             thinking: Value::Str(String::new()),
             unset_env: Vec::new(),
             extra_args: capture_extra_args(&capture),
+            streams: false,
         };
         let token = CancellationToken::new();
         let path = EffectPath::root();
@@ -498,6 +597,7 @@ mod tests {
             thinking: Value::Str(String::new()),
             unset_env: Vec::new(),
             extra_args: capture_extra_args(&capture),
+            streams: false,
         };
         let token = CancellationToken::new();
         let path = EffectPath::root();
