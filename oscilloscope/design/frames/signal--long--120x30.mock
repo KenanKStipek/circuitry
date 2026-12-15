@@ -1,0 +1,45 @@
+#! tui-mockup 1
+#! size: 120x30
+#! caps: attrs=bold,dim,italic,underline,inverse colors=truecolor glyphs=unicode source=docs
+#! title: osi — signal view
+#! state: long
+#! theme: catppuccin-mocha
+#! note: data: design/fixtures/long (events.jsonl, state.live.json), a public demo document with a dozen prompts (50 to 19,500 sent tokens) and sleep tools in one loop of four sequential passes, about four minutes end to end; cof 0.1.0 + scripted adapter, so prompts finish instantly and tokens arrive as bursts
+#! note: frozen 232 s after run_start, mid the last pass's own cool_down sleep
+#! note: invented: nothing. ETA/Usual read — because this document has no run history
+#! region r1 header 0,0,120,1
+#! region r2 chart 0,1,120,21 Signal · Tokens to scripted-model · Sent Above · Received Below · 100 ms per Column · Log Scale
+#! region r3 list 0,22,62,6 Now · 1 of 1 Slots Busy
+#! region r4 detail 62,22,58,6 Readings
+#! region r5 keybar 0,29,120,1
+#! focus r2
+{accent.primary bold on:statusbar.bg} osi  {/}{fg.default on:statusbar.bg}do.yml {/}{fg.faint on:statusbar.bg}· {/}{fg.default on:statusbar.bg}budding-zebra {/}{fg.faint on:statusbar.bg}· {/}{accent.primary bold on:statusbar.bg}● Running {/}{fg.default on:statusbar.bg}3m52s                                                     {/}{fg.on-accent on:accent.secondary}  SIGNAL  {/}{statusbar.fg on:statusbar.bg}  15:04:11 {/}
+{border.focus}╭─ {/}{fg.default bold}Signal · Tokens to scripted-model · Sent Above · Received Below · 100 ms per Column · Log Scale {/}{border.focus}────────────────────╮{/}
+{border.focus}│  {/}{fg.faint}Run{/}{border.focus}        {/}{accent.primary}▃{/}{border.focus}      {/}{accent.primary}▄{/}{border.focus}      {/}{accent.primary}▅{/}{border.focus}             {/}{accent.primary}▃{/}{border.focus}      {/}{accent.primary}▅{/}{border.focus}       {/}{accent.primary}▆{/}{border.focus}             {/}{accent.primary}▄{/}{border.focus}      {/}{accent.primary}▆{/}{border.focus}      {/}{accent.primary}▇{/}{border.focus}              {/}{accent.primary}▅{/}{border.focus}      {/}{accent.primary}▇{/}{border.focus}      {/}{accent.primary}█{/}{border.focus}    │{/}
+{border.focus}│      {/}{fg.faint}0             30s            1m            1m30s         2m            2m30s          3m            3m30s {/}{accent.primary bold}└{/}{fg.faint}    {/}{accent.primary bold}┘{/}{border.focus}│{/}
+{border.focus}│  {/}{fg.faint}20k                   {/}{accent.primary}█                                                                 {/}{accent.primary bold}┃                           {/}{border.focus}│{/}
+{border.focus}│                        {/}{accent.primary}█                                                                 {/}{accent.primary bold}┃                           {/}{border.focus}│{/}
+{border.focus}│   {/}{fg.faint}2k                   {/}{accent.primary}█                                                                 {/}{accent.primary bold}┃                           {/}{border.focus}│{/}
+{border.focus}│                        {/}{accent.primary}█                                                                 {/}{accent.primary bold}┃                           {/}{border.focus}│{/}
+{border.focus}│  {/}{fg.faint}200                   {/}{accent.primary}█                                                                 {/}{accent.primary bold}┃                           {/}{border.focus}│{/}
+{border.focus}│                        {/}{accent.primary}█                                                                 {/}{accent.primary bold}┃                           {/}{border.focus}│{/}
+{border.focus}│   {/}{fg.faint}20                   {/}{accent.primary}█                                                                 {/}{accent.primary bold}┃                           {/}{border.focus}│{/}
+{border.focus}│                        {/}{accent.primary}█                                                                 {/}{accent.primary bold}┃                           {/}{border.focus}│{/}
+{border.focus}│                        {/}{accent.primary}█                                                                 {/}{accent.primary bold}┃                           {/}{border.focus}│{/}
+{border.focus}│    {/}{fg.faint}0 {/}{border.default}──────────────────{/}{status.success}✓{/}{border.default}─────────────────────────────────────────────────────────────────{/}{accent.primary bold}┃{/}{fg.faint}╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌{/}{border.focus}│{/}
+{border.focus}│   {/}{fg.faint}20                   {/}{status.success}█                                                                 {/}{accent.primary bold}┃                           {/}{border.focus}│{/}
+{border.focus}│  {/}{fg.faint}200                   {/}{status.success}█                                                                 {/}{accent.primary bold}┃                           {/}{border.focus}│{/}
+{border.focus}│   {/}{fg.faint}2k                   {/}{status.success}█                                                                 {/}{accent.primary bold}┃                           {/}{border.focus}│{/}
+{border.focus}│  {/}{fg.faint}20k                   {/}{status.success}▀                                                                 {/}{accent.primary bold}┃                           {/}{border.focus}│{/}
+{border.focus}│      {/}{fg.faint}    3m44s     3m45s     3m46s     3m47s     3m48s     3m49s     3m50s     3m51s    {/}{accent.primary bold}Now 15:04:11 · 3m52s  {/}{fg.faint}Ahead  {/}{border.focus}│{/}
+{border.focus}│                                                                                                                      │{/}
+{border.focus}│ {/}{fg.default bold}Totals {/}{fg.default}↑45.9k{/} {fg.default}↓13.0k{/} {fg.default}·{/} {fg.default bold}58.9 kt  {/}{fg.default}27/30{/} {fg.muted}Effects  ETA {/}{fg.faint}—  {/}{fg.muted}Cost {/}{fg.faint}—                                                         {/}{border.focus}│{/}
+{border.focus}╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯{/}
+{border.default}╭─ {/}{fg.default bold}Now · 1 of 1 Slots Busy {/}{border.default}──────────────────────────────────╮╭─ {/}{fg.default bold}Readings {/}{border.default}─────────────────────────────────────────────╮{/}
+{border.default}│ {/}{accent.primary bold}● {/}{fg.default bold}drafts › iter_3 › cool_down{/}{fg.muted}6.6s · sleep 15 · slot 1      {/}{border.default}││ {/}{fg.muted}Sent     {/}{fg.default}45.9{/} {fg.default}kt{/}                                       {border.default}│{/}
+{border.default}│ {/}{accent.secondary bold}⟳ drafts  {/}{fg.default}3{/} {fg.default}of{/} {fg.default}4{/} {fg.default}passes{/} {fg.default}·{/} {fg.default}14.7{/} {fg.default}kt{/} {fg.default}per{/} {fg.default}pass{/}                 {border.default}││ {/}{fg.muted}Received {/}{fg.default}13.0{/} {fg.default}kt{/}                                       {border.default}│{/}
+{border.default}│ {/}{fg.muted}Last Burst  {/}{fg.default}6.6s{/} {fg.default}ago{/} {fg.muted}· ↑19.5k ↓4.2k · 1 prompt in one step {/}{border.default}││ {/}{fg.muted}Ratio    {/}{fg.default}3.5{/} {fg.default}:{/} {fg.default}1{/}                                       {border.default}│{/}
+{border.default}│                                                            ││ {/}{fg.muted}Peak     {/}{fg.default bold}19.5 kt {/}{fg.muted}at 15:04:05                           {/}{border.default}│{/}
+{border.default}╰────────────────────────────────────────────────────────────╯╰────────────────────────────────────────────────────────╯{/}
+{status.success} ✓ {/}{fg.default}iter_3{/} {fg.default}›{/} {fg.default}polish{/} {fg.default}finished{/} {fg.faint}· ↑19.5k ↓4.2k · 6.6s ago{/}
+{accent.primary bold on:statusbar.bg} ←→ {/}{fg.default on:statusbar.bg}Scrub  {/}{accent.primary bold on:statusbar.bg}+/- {/}{fg.default on:statusbar.bg}Zoom  {/}{accent.primary bold on:statusbar.bg}n {/}{fg.default on:statusbar.bg}Now  {/}{accent.primary bold on:statusbar.bg}enter {/}{fg.default on:statusbar.bg}Open  {/}{accent.primary bold on:statusbar.bg}0-3 {/}{fg.default on:statusbar.bg}Screens                                                      {/}{accent.primary bold on:statusbar.bg}? {/}{fg.default on:statusbar.bg}Help  {/}{accent.primary bold on:statusbar.bg}q {/}{fg.default on:statusbar.bg}Quit {/}

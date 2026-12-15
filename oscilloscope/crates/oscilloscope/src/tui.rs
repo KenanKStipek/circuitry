@@ -9856,17 +9856,36 @@ fn signal_strip_tick_step_s(total_span_s: f64, data_width: usize) -> f64 {
     *SIGNAL_STRIP_TICK_STEPS_S.last().unwrap()
 }
 
-/// A strip tick's own label (§2.2: `0`, `2m`, `4m`) -- round minutes
-/// past a minute, round hours past an hour, plain seconds under one.
+/// A strip tick's own label (§2.2: `0`, `2m`, `4m`): exact, never
+/// rounded to the nearest minute (a tick at 90s reads `1m30s`,
+/// never a misleading `2m`) -- bare `0` at the run's own start, a
+/// trailing unit dropped only when it is exactly zero.
 fn signal_strip_tick_label(seconds: f64) -> String {
-    if seconds <= 0.0 {
-        "0".to_string()
-    } else if seconds >= 3_600.0 {
-        format!("{}h", (seconds / 3_600.0).round() as u64)
-    } else if seconds >= 60.0 {
-        format!("{}m", (seconds / 60.0).round() as u64)
+    let total = seconds.max(0.0).round() as u64;
+    if total == 0 {
+        return "0".to_string();
+    }
+    if total < 60 {
+        return format!("{total}s");
+    }
+    if total < 3_600 {
+        let m = total / 60;
+        let s = total % 60;
+        return if s == 0 {
+            format!("{m}m")
+        } else {
+            format!("{m}m{s:02}s")
+        };
+    }
+    let h = total / 3_600;
+    let m = (total % 3_600) / 60;
+    let s = total % 60;
+    if m == 0 && s == 0 {
+        format!("{h}h")
+    } else if s == 0 {
+        format!("{h}h{m:02}m")
     } else {
-        format!("{}s", seconds.round() as u64)
+        format!("{h}h{m:02}m{s:02}s")
     }
 }
 
@@ -9965,8 +9984,15 @@ fn draw_signal_strip(
         t += step_s;
     }
 
+    // The bracket's own corner glyph overwrites exactly the one
+    // cell it lands on, same as a tick landing on the Now column
+    // already does to that column's own mark -- whatever a tick's
+    // own label left on either side of it stays untouched (the
+    // frames' own convention: a tick reading `7s` just before a
+    // corner becomes `7┘`, never cleared back to blank first).
     let (bracket_left, bracket_right) =
         signal_strip_bracket(detail_start_col, detail_data_width, group_size);
+    let bracket_right = bracket_right.min(data_width.saturating_sub(1));
     let bracket_style = Style::default()
         .fg(ctx.theme.accent_primary)
         .add_modifier(Modifier::BOLD);
@@ -9978,7 +10004,6 @@ fn draw_signal_strip(
             bracket_style,
         );
     }
-    let bracket_right = bracket_right.min(data_width.saturating_sub(1));
     if bracket_right < data_width && bracket_right != bracket_left {
         buf.set_string(
             data_x + bracket_right as u16,
@@ -20942,7 +20967,6 @@ mod tape_frame_goldens {
         oscilloscope_core::plan::PlanTree::from_program(&program)
     }
 
-    const LONG_RUN_START: &str = "2026-12-15T23:00:19.855Z";
     /// 232 s in: `iter_3`'s own `polish` (19,500 sent, 4,200
     /// received, the run's own largest burst) has already finished;
     /// only its `cool_down` sleep, finishing at 240.4 s, is still
@@ -24974,6 +24998,61 @@ mod tape_frame_goldens {
         (rendered, signal_screen)
     }
 
+    /// [`build_signal_screen`]'s own long-fixture sibling: `do.yml`
+    /// as the document name (never `demo.yml`), and no history at
+    /// all -- the long fixture has none of its own, so Usual/ETA
+    /// read as the no-history rule already does everywhere else.
+    fn build_long_signal_screen(
+        plan: &oscilloscope_core::plan::PlanTree,
+        state: &serde_json::Value,
+        events: &[serde_json::Value],
+        process: oscilloscope_core::model::ProcessState,
+        now: &str,
+        column_ms: u64,
+    ) -> (RenderState, oscilloscope_core::screens::SignalScreen) {
+        let history =
+            crate::history_io::HistoryHandle::for_run(None, "do.yml".to_string(), None, None);
+        let mut model = oscilloscope_core::model::RunModel::new();
+        observe_all_events(&mut model, events);
+        let mut rendered = oscilloscope_core::render::build_folded(
+            "do.yml",
+            "cof 0.1.0",
+            plan,
+            &mut model,
+            Some(state),
+            process,
+            0.0,
+            now,
+            &[],
+            true,
+            &Default::default(),
+        );
+        crate::history_io::apply_history_eta(
+            &history,
+            &mut rendered.header,
+            Some(state),
+            plan,
+            now,
+        );
+        let flat = oscilloscope_core::model::flatten_state(state);
+        let signal_screen = oscilloscope_core::screens::build_signal(
+            &rendered.rows,
+            &rendered.unfolded_rows,
+            &rendered.header,
+            &flat,
+            plan,
+            &model,
+            Some(state),
+            column_ms,
+            None,
+            None,
+            now,
+            true,
+            &Default::default(),
+        );
+        (rendered, signal_screen)
+    }
+
     /// Signal's own status line (§3.2's "newest finished step"):
     /// `drafts.iter_1.draft` finishes 2 ms after `gate.reply`, but
     /// the frame still reads `gate › reply finished` -- at the
@@ -25171,6 +25250,111 @@ mod tape_frame_goldens {
         );
     }
 
+    /// Issue #862: a live moment 232 s into the long fixture's own
+    /// four-minute run -- the run strip shows every pass's own
+    /// burst so far, growing left to right as the sent column grows
+    /// pass to pass; the detail stays at its own default zoom,
+    /// following Now.
+    #[test]
+    fn signal_long_187x61_matches_the_frame() {
+        let plan = long_plan();
+        let now = LONG_LIVE_NOW;
+        let (state, events) = long_frozen_at_232s();
+        let (rendered, signal_screen) = build_long_signal_screen(
+            &plan,
+            &state,
+            &events,
+            oscilloscope_core::model::ProcessState::Running,
+            now,
+            100,
+        );
+        assert_signal_frame(
+            "signal--long--187x61",
+            187,
+            61,
+            &rendered,
+            &signal_screen,
+            now,
+            &[],
+        );
+    }
+
+    #[test]
+    fn signal_long_120x30_matches_the_frame() {
+        let plan = long_plan();
+        let now = LONG_LIVE_NOW;
+        let (state, events) = long_frozen_at_232s();
+        let (rendered, signal_screen) = build_long_signal_screen(
+            &plan,
+            &state,
+            &events,
+            oscilloscope_core::model::ProcessState::Running,
+            now,
+            100,
+        );
+        assert_signal_frame(
+            "signal--long--120x30",
+            120,
+            30,
+            &rendered,
+            &signal_screen,
+            now,
+            &[],
+        );
+    }
+
+    #[test]
+    fn signal_long_80x24_matches_the_frame() {
+        let plan = long_plan();
+        let now = LONG_LIVE_NOW;
+        let (state, events) = long_frozen_at_232s();
+        let (rendered, signal_screen) = build_long_signal_screen(
+            &plan,
+            &state,
+            &events,
+            oscilloscope_core::model::ProcessState::Running,
+            now,
+            100,
+        );
+        assert_signal_frame(
+            "signal--long--80x24",
+            80,
+            24,
+            &rendered,
+            &signal_screen,
+            now,
+            &[],
+        );
+    }
+
+    /// Issue #862: once the run has ended, the detail opens with its
+    /// own last burst in view with no key press -- the seconds row
+    /// reads the run's own final seconds, never Now's own default
+    /// window from wherever it last was.
+    #[test]
+    fn signal_ended_187x61_matches_the_frame() {
+        let plan = long_plan();
+        let now = LONG_ENDED_NOW;
+        let (state, events) = long_ended();
+        let (rendered, signal_screen) = build_long_signal_screen(
+            &plan,
+            &state,
+            &events,
+            oscilloscope_core::model::ProcessState::exited(false),
+            now,
+            100,
+        );
+        assert_signal_frame(
+            "signal--ended--187x61",
+            187,
+            61,
+            &rendered,
+            &signal_screen,
+            now,
+            &[],
+        );
+    }
+
     /// A throwaway authoring aid for issue #862, never part of the
     /// real suite (`#[ignore]`): re-renders `name` from `rendered`/
     /// `signal_screen` and overwrites its own `.mock` file (and the
@@ -25250,6 +25434,102 @@ mod tape_frame_goldens {
             "signal--normal--120x30",
             120,
             30,
+            &rendered,
+            &signal_screen,
+            now,
+        );
+    }
+
+    #[test]
+    #[ignore]
+    fn dump_signal_long_187x61() {
+        let plan = long_plan();
+        let now = LONG_LIVE_NOW;
+        let (state, events) = long_frozen_at_232s();
+        let (rendered, signal_screen) = build_long_signal_screen(
+            &plan,
+            &state,
+            &events,
+            oscilloscope_core::model::ProcessState::Running,
+            now,
+            100,
+        );
+        dump_signal_frame_to_mock(
+            "signal--long--187x61",
+            187,
+            61,
+            &rendered,
+            &signal_screen,
+            now,
+        );
+    }
+
+    #[test]
+    #[ignore]
+    fn dump_signal_long_120x30() {
+        let plan = long_plan();
+        let now = LONG_LIVE_NOW;
+        let (state, events) = long_frozen_at_232s();
+        let (rendered, signal_screen) = build_long_signal_screen(
+            &plan,
+            &state,
+            &events,
+            oscilloscope_core::model::ProcessState::Running,
+            now,
+            100,
+        );
+        dump_signal_frame_to_mock(
+            "signal--long--120x30",
+            120,
+            30,
+            &rendered,
+            &signal_screen,
+            now,
+        );
+    }
+
+    #[test]
+    #[ignore]
+    fn dump_signal_long_80x24() {
+        let plan = long_plan();
+        let now = LONG_LIVE_NOW;
+        let (state, events) = long_frozen_at_232s();
+        let (rendered, signal_screen) = build_long_signal_screen(
+            &plan,
+            &state,
+            &events,
+            oscilloscope_core::model::ProcessState::Running,
+            now,
+            100,
+        );
+        dump_signal_frame_to_mock(
+            "signal--long--80x24",
+            80,
+            24,
+            &rendered,
+            &signal_screen,
+            now,
+        );
+    }
+
+    #[test]
+    #[ignore]
+    fn dump_signal_ended_187x61() {
+        let plan = long_plan();
+        let now = LONG_ENDED_NOW;
+        let (state, events) = long_ended();
+        let (rendered, signal_screen) = build_long_signal_screen(
+            &plan,
+            &state,
+            &events,
+            oscilloscope_core::model::ProcessState::exited(false),
+            now,
+            100,
+        );
+        dump_signal_frame_to_mock(
+            "signal--ended--187x61",
+            187,
+            61,
             &rendered,
             &signal_screen,
             now,
