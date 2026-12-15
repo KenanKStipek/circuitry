@@ -159,6 +159,11 @@ Values are JSON-safe:
 - `host:<host>:<port>` — the configured (or default) endpoint is not
   accepting connections
 
+It probes the same endpoint `execute()` would connect to — `host`/`port`
+from config, else `DATABASE_URL`, else `PGHOST`/`PGPORT`, else
+`localhost:5432` (a Unix-socket host is not TCP-probed; a multi-host
+`DATABASE_URL` probes only its first host).
+
 `check()` does not probe credentials — a valid, passwordless connection
 (peer auth, a `.pgpass` file, a connection-pooler default) is not an error
 here, so nothing requires `DATABASE_URL`/`PGPASSWORD` to be set.
