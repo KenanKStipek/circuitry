@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+"""A fake `pi` for c856-pi-stream (issue #856): streams a thinking delta
+then a text delta as ``message_update`` events, picking its final
+behaviour from ``--model``:
+
+- ``streamed-model``/``early-end-model`` share the same two deltas;
+- ``streamed-model`` then prints the matching ``message_end``;
+- ``early-end-model`` exits 0 right after the deltas, with no
+  ``message_end`` at all -- the same "no answer" failure an adapter
+  that never streamed at all gets from an empty reply.
+
+``stream: false`` (the ``pi_no_stream`` alias) never changes pi's own
+argv (#856): this fake answers identically either way, so the ``not_streamed``
+effect proves streaming is on/off only in whether the adapter *reads* these
+same events, never in what they say.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+
+
+def _model() -> str:
+    args = sys.argv[1:]
+    return args[args.index("--model") + 1] if "--model" in args else ""
+
+
+def main() -> int:
+    sys.stdin.read()
+    model = _model()
+
+    print(json.dumps({"type": "session", "id": "sess-c856-pi"}))
+    print(
+        json.dumps(
+            {
+                "type": "message_update",
+                "delta": {"type": "thinking_delta", "thinking": "thinking about it"},
+            }
+        )
+    )
+    print(
+        json.dumps(
+            {"type": "message_update", "delta": {"type": "text_delta", "text": "Paris"}}
+        )
+    )
+    if model == "early-end-model":
+        return 0
+
+    usage = {"input": 5, "output": 2, "cacheRead": 0, "cacheWrite": 0, "cost": {"total": 0.001}}
+    print(
+        json.dumps(
+            {
+                "type": "message_end",
+                "message": {
+                    "role": "assistant",
+                    "content": [{"type": "text", "text": "Paris"}],
+                    "stopReason": "stop",
+                    "usage": usage,
+                },
+            }
+        )
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

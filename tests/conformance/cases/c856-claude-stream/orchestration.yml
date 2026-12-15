@@ -1,0 +1,17 @@
+name: c856-claude-stream
+adapter: claude_code
+effects:
+  - type: prompt
+    name: streamed
+    model: streamed-model
+    template: "say hello"
+  - type: prompt
+    name: early_end
+    model: early-end-model
+    on_error: continue
+    template: "say hello"
+  - type: prompt
+    name: not_streamed
+    provider: claude_no_stream
+    model: streamed-model
+    template: "say hello"
