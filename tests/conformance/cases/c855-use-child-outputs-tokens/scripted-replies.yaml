@@ -1,0 +1,4 @@
+prime.child.ask:
+  - text: "hello"
+    tokens_sent: 4
+    tokens_received: 6

@@ -13,6 +13,7 @@ from .normalize import (
     apply_known_divergence,
     assert_errors_equal,
     assert_events_equal,
+    assert_events_totals_invariant,
     assert_out_serialization,
     assert_states_equal,
     assert_values_equal,
@@ -951,3 +952,37 @@ def test_normalize_recorded_http_requests_never_masks_a_request_body() -> None:
         }
     ]
     assert normalize_recorded_http_requests(requests, []) == requests
+
+
+def test_assert_events_totals_invariant_accepts_a_cost_sum_that_differs_by_float_order() -> None:
+    """#855: the same three costs, summed here in file order but by the
+    totals accumulator in observer-call order, can legitimately differ in
+    float's own last few bits -- `math.isclose` absorbs that, where an
+    exact `!=` would not."""
+    file_order_sum = (0.1 + 0.2) + 0.7
+    other_order_sum = (0.2 + 0.7) + 0.1
+    assert file_order_sum != other_order_sum
+    events_text = _events_text(
+        [
+            _event("end", path="prime.a", cost_usd=0.1),
+            _event("end", path="prime.b", cost_usd=0.2),
+            _event("end", path="prime.c", cost_usd=0.7),
+        ]
+    )
+    assert_events_totals_invariant(events_text, {"cost_usd": other_order_sum})
+
+
+def test_assert_events_totals_invariant_rejects_a_cost_off_by_a_millionth() -> None:
+    events_text = _events_text([_event("end", path="prime.a", cost_usd=1.0)])
+    with pytest.raises(AssertionError):
+        assert_events_totals_invariant(events_text, {"cost_usd": 1.000001})
+
+
+def test_assert_events_totals_invariant_rejects_a_token_count_off_by_one() -> None:
+    events_text = _events_text(
+        [_event("end", path="prime.a", tokens_sent=4, tokens_received=6)]
+    )
+    with pytest.raises(AssertionError):
+        assert_events_totals_invariant(
+            events_text, {"tokens_sent": 5, "tokens_received": 6}
+        )

@@ -1,0 +1,14 @@
+name: c855-use-child-outputs-tokens
+adapter: scripted
+model: m
+effects:
+  - type: use
+    name: child
+    inline: |
+      effects:
+        - type: prompt
+          name: ask
+          template: "hi"
+    outputs:
+      answer:
+        path: prime.ask.value

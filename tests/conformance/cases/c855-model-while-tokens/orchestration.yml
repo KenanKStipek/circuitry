@@ -1,0 +1,16 @@
+name: c855-model-while-tokens
+adapter: scripted
+model: m
+effects:
+  - type: loop
+    name: lp
+    min_iterations: 1
+    max_iterations: 5
+    while:
+      mode: model
+      template: "keep going?"
+    body:
+      - type: tool
+        name: step
+        provider: json
+        params: {mode: stringify, input: {idx: "{{iter.index}}"}}
