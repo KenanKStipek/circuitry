@@ -79,6 +79,14 @@ class Case:
     #: The adapter check below, against `default_adapter` above rather
     #: than a hardcoded `"scripted"`, for the same case.
     expected_adapter: str = "scripted"
+    #: Sibling files `doc` itself references with `path:` (a `use`
+    #: child's own document, named relative to `doc`'s own directory,
+    #: never `inline:`) -- keyed by filename, written alongside
+    #: `do.yml` in the same scratch directory before the engine ever
+    #: runs, so a real `path:` graft resolves exactly as it would for
+    #: a document on disk anywhere else. `None` for every case with
+    #: no such child.
+    extra_files: dict[str, str] | None = None
 
 
 CASES: list[Case] = [
@@ -632,44 +640,41 @@ prime.thank:
     ),
 ]
 
-# Issue #857's own fixture: a `while` loop (`max_iterations` well
-# above the two passes it actually runs) whose body is a `use: inline:`
-# child with declared `outputs:`, so each pass's own prompt and tool
-# drop out of state the moment that pass's `use` completes -- exactly
-# the shape the issue measured a real run's Totals/Store/effects
-# counter getting wrong. `settle`'s own 1s sleep (and `nap`'s 0.3s)
-# are real time, long enough for a 50ms poll to catch the prompt
-# already finished before its own `use` parent collapses it, the same
-# way a real run's live-state writes do -- short enough that this
-# whole case still finishes well inside the recorder's own timeout.
+# Issue #857's own reproduction document: a `while` loop
+# (`max_iterations` well above the two passes it actually runs)
+# whose body is a `use: path:` child -- a real, separate document,
+# not an inline one -- declaring `outputs:`, so each pass's own
+# prompt and tool drop out of state the moment that pass's `use`
+# completes, exactly the shape the issue measured a real run's
+# Totals/Store/effects counter getting wrong. Every sleep here is
+# the document's own real duration (not shortened for the
+# recording): `settle`'s own 4s, `nap`'s 1s and the tree `dynamic`'s
+# own four 3s tools, long enough for a poll to catch a step already
+# finished before its own `use` parent collapses it, the same way a
+# real run's live-state writes do, and for `finally:`'s own two
+# steps to start and end between two such polls (issue #857 rule 6).
 GAP_SHAPES_CASES: list[Case] = [
     Case(
         name="gap_shapes",
         doc="""\
+adapter: scripted
+model: test
 interface:
   inputs:
-    items: {type: array, default: [1, 2]}
+    items: {type: array, default: [1, 2, 3]}
 effects:
   - type: loop
     name: passes
-    max_iterations: 4
+    max_iterations: 6
     while:
       mode: cel
       expr: "state.iter.count < 2"
     body:
       - type: use
         name: pass
+        path: gap-pass.yml
         outputs:
           said: {path: prime.ask.value}
-        inline: |
-          effects:
-            - type: prompt
-              name: ask
-              template: "one question for this pass"
-            - type: tool
-              name: settle
-              provider: shell
-              params: {command: sleep, args: ["1"], allowed_commands: [sleep]}
   - type: loop
     name: items
     each: {in: "input.items", as: "item"}
@@ -677,17 +682,43 @@ effects:
       - type: tool
         name: nap
         provider: shell
-        params: {command: sleep, args: ["0.3"], allowed_commands: [sleep]}
+        params: {command: sleep, args: ["1"], allowed_commands: [sleep]}
+  - type: dynamic
+    name: fan
+    flow: tree
+    effects:
+      - {type: tool, name: a, provider: shell, params: {command: sleep, args: ["3"], allowed_commands: [sleep]}}
+      - {type: tool, name: b, provider: shell, params: {command: sleep, args: ["3"], allowed_commands: [sleep]}}
+      - {type: tool, name: c, provider: shell, params: {command: sleep, args: ["3"], allowed_commands: [sleep]}}
+      - {type: tool, name: d, provider: shell, params: {command: sleep, args: ["3"], allowed_commands: [sleep]}}
 finally:
   - type: use
     name: wrapup
-    inline: |
-      effects:
-        - type: tool
-          name: tidy
-          provider: json
-          params: {mode: stringify, input: {done: true}}
+    path: gap-wrapup.yml
 """,
+        extra_files={
+            "gap-pass.yml": """\
+effects:
+  - type: prompt
+    name: ask
+    template: "one question for this pass"
+  - type: tool
+    name: settle
+    provider: shell
+    params: {command: sleep, args: ["4"], allowed_commands: [sleep]}
+""",
+            "gap-wrapup.yml": """\
+effects:
+  - type: tool
+    name: tidy
+    provider: json
+    params: {mode: stringify, input: {done: true}}
+  - type: tool
+    name: note
+    provider: json
+    params: {mode: stringify, input: {noted: true}}
+""",
+        },
         replies="""\
 prime.passes.iter_0.pass.ask:
   - text: "first answer"
@@ -698,7 +729,7 @@ prime.passes.iter_1.pass.ask:
     tokens_sent: 3200
     tokens_received: 400
 """,
-        timeout_s=20.0,
+        timeout_s=30.0,
     ),
 ]
 
@@ -944,6 +975,9 @@ def record_one(
 
         doc_path = work / "do.yml"
         doc_path.write_text(case.doc, encoding="utf-8")
+        if case.extra_files is not None:
+            for filename, contents in case.extra_files.items():
+                (work / filename).write_text(contents, encoding="utf-8")
 
         # `default_adapter`/`default_model` are Circuitry's own config
         # keys (`cli/config.py`) — a bare `"adapter": "scripted"` is an
@@ -1166,6 +1200,9 @@ def write_fixture(
     out_dir.mkdir(parents=True)
 
     shutil.copy(doc_path, out_dir / "do.yml")
+    if case.extra_files is not None:
+        for filename in case.extra_files:
+            shutil.copy(work / filename, out_dir / filename)
     # Named `config.fixture.json`, not `config.json`: the repository's
     # own `.gitignore` blanket-ignores `config.json` everywhere, to
     # keep a real local config from ever being committed by accident.

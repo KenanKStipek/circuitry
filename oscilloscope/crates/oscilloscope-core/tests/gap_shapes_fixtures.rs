@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use oscilloscope_core::model::{ProcessState, RunModel, StatusKind};
+use oscilloscope_core::observe::{Event, parse_event};
 use oscilloscope_core::plan::PlanTree;
 use oscilloscope_core::render::RowKind;
 use serde_json::Value;
@@ -23,6 +24,12 @@ fn fixtures_dir() -> PathBuf {
 
 struct Fixture {
     snapshots: Vec<(f64, Value)>,
+    /// Every recorded event, each tagged with its own elapsed time
+    /// since `run_start` (the same clock `snapshots`' own `t` is on),
+    /// so [`replay`] can feed both streams in the one interleaved
+    /// order `osi watch` itself sees them in, never events alone or
+    /// state alone.
+    events: Vec<(f64, Event)>,
     plan: PlanTree,
 }
 
@@ -35,7 +42,7 @@ fn load_fixture(name: &str) -> Fixture {
 
     let text = std::fs::read_to_string(dir.join("snapshots.jsonl"))
         .unwrap_or_else(|e| panic!("{name}: couldn't read snapshots.jsonl: {e}"));
-    let snapshots = text
+    let snapshots: Vec<(f64, Value)> = text
         .lines()
         .filter(|l| !l.is_empty())
         .map(|line| {
@@ -44,7 +51,38 @@ fn load_fixture(name: &str) -> Fixture {
             (t, wrapper["state"].clone())
         })
         .collect();
-    Fixture { snapshots, plan }
+
+    let events_text = std::fs::read_to_string(dir.join("events.jsonl"))
+        .unwrap_or_else(|e| panic!("{name}: couldn't read events.jsonl: {e}"));
+    let mut run_start_ts: Option<chrono::DateTime<chrono::FixedOffset>> = None;
+    let events = events_text
+        .lines()
+        .filter(|l| !l.is_empty())
+        .filter_map(|line| {
+            let value: Value = serde_json::from_str(line).expect("valid JSON line");
+            parse_event(&value)
+        })
+        .map(|event| {
+            let ts = match &event {
+                Event::RunStart { ts, .. }
+                | Event::Start { ts, .. }
+                | Event::End { ts, .. }
+                | Event::Dispatch { ts, .. }
+                | Event::Progress { ts, .. }
+                | Event::Report { ts, .. }
+                | Event::RunEnd { ts, .. } => ts,
+            };
+            let parsed = chrono::DateTime::parse_from_rfc3339(ts).expect("a real RFC-3339 ts");
+            let start = *run_start_ts.get_or_insert(parsed);
+            let elapsed = (parsed - start).num_milliseconds() as f64 / 1000.0;
+            (elapsed, event)
+        })
+        .collect();
+    Fixture {
+        snapshots,
+        events,
+        plan,
+    }
 }
 
 /// Replays every one of *fixture*'s own recorded snapshots through a
@@ -56,8 +94,20 @@ fn load_fixture(name: &str) -> Fixture {
 fn replay(fixture: &Fixture) -> (RunModel, Vec<oscilloscope_core::render::RenderState>) {
     let mut model = RunModel::new();
     let mut out = Vec::new();
+    let mut next_event = 0;
     let last = fixture.snapshots.len().saturating_sub(1);
     for (i, (t, state)) in fixture.snapshots.iter().enumerate() {
+        // Every event up to this snapshot's own elapsed time lands
+        // in the model first -- `osi watch` itself tails `--events`
+        // on every tick, never only once at the very end, and a
+        // finished prompt's own `end` line (issue #857 rule 1) must
+        // already be in `step_intervals` by the time a snapshot that
+        // collapsed its node away is observed, or there is nothing
+        // left to backfill its tokens from at all.
+        while next_event < fixture.events.len() && fixture.events[next_event].0 <= *t {
+            model.observe_event(&fixture.events[next_event].1);
+            next_event += 1;
+        }
         let process = if i == last {
             ProcessState::exited(false)
         } else {
@@ -79,6 +129,34 @@ fn replay(fixture: &Fixture) -> (RunModel, Vec<oscilloscope_core::render::Render
             Some(state),
             process,
             *t,
+            &now,
+            &[],
+        );
+        out.push(rendered);
+    }
+    // A handful of lines (the root's own `end`, `run_end`) land after
+    // the last snapshot was ever taken -- drained here, then
+    // re-rendered once more against the same, final state, the same
+    // final read `drain_until_ended` itself takes before `osi watch`
+    // ever draws its own last frame.
+    if next_event < fixture.events.len() {
+        while next_event < fixture.events.len() {
+            model.observe_event(&fixture.events[next_event].1);
+            next_event += 1;
+        }
+        let (last_t, last_state) = fixture.snapshots.last().expect("at least one snapshot");
+        let now = format!(
+            "2026-01-01T00:00:{:06.3}Z",
+            (last_t * 1000.0).round() / 1000.0
+        );
+        let rendered = oscilloscope_core::render::build(
+            "gap_shapes.yml",
+            "test",
+            &fixture.plan,
+            &mut model,
+            Some(last_state),
+            ProcessState::exited(false),
+            *last_t,
             &now,
             &[],
         );
@@ -119,20 +197,24 @@ fn check_rules(engine_fixture_name: &str) {
     );
 
     // Rule 4: the effects counter never claims a total below its own
-    // count, and ends exactly at the engine's own `effects_run` (13
-    // for this document, on both engines).
-    assert!(
-        last.header
-            .effects_planned
-            .is_some_and(|p| p >= last.header.effects_done),
-        "{engine_fixture_name}: effects_planned ({:?}) must never be below effects_done ({})",
-        last.header.effects_planned,
-        last.header.effects_done
-    );
+    // count, and ends exactly at the engine's own `effects_run` (20
+    // for this document, on both engines) -- on every frame, not
+    // only the last, and against `effects_planned_full` (the Totals
+    // row's own figure), not only `effects_planned`.
+    for f in &frames {
+        assert!(
+            f.header
+                .effects_planned_full
+                .is_some_and(|p| p >= f.header.effects_done),
+            "{engine_fixture_name}: effects_planned_full ({:?}) must never be below effects_done ({})",
+            f.header.effects_planned_full,
+            f.header.effects_done
+        );
+    }
     assert_eq!(
         (last.header.effects_done, last.header.effects_planned),
-        (13, Some(13)),
-        "{engine_fixture_name}: the effects counter must end at 13/13"
+        (20, Some(20)),
+        "{engine_fixture_name}: the effects counter must end at 20/20"
     );
 
     // Rule 2: both finished prompts keep their own last known counts
@@ -232,6 +314,44 @@ fn check_rules(engine_fixture_name: &str) {
     assert!(
         ask_rows.iter().any(|r| r.tokens() == 3600),
         "{engine_fixture_name}: pass 2's own 3.6 kt in the Store"
+    );
+
+    // The Tape (issue #857 rule 6): `wrapup`'s own two quick steps
+    // (never seen in state at all, read only from `--events`) still
+    // get a row of their own -- naming both, never nothing -- and
+    // the Done count counts them both, not the one row they draw as.
+    let folded_rows = oscilloscope_core::fold::fold_rows(
+        last.rows.clone(),
+        true,
+        &std::collections::BTreeSet::new(),
+    );
+    let tape = oscilloscope_core::screens::build_tape(
+        &folded_rows,
+        &last.unfolded_rows,
+        &last.header,
+        &flat,
+        &fixture.plan,
+        &model,
+        Some(final_state),
+        None,
+        false,
+        "2026-01-01T00:01:00.000Z",
+    );
+    let quick_steps_what = tape.items.iter().find_map(|item| match item {
+        oscilloscope_core::screens::TapeItem::Row(row) if row.kind == RowKind::QuickSteps => {
+            Some(row.what.clone())
+        }
+        _ => None,
+    });
+    let quick_steps_what = quick_steps_what
+        .unwrap_or_else(|| panic!("{engine_fixture_name}: no quick-steps row on the Tape"));
+    assert!(
+        quick_steps_what.contains("tidy") && quick_steps_what.contains("note"),
+        "{engine_fixture_name}: the quick-steps row must name both steps: {quick_steps_what:?}"
+    );
+    assert_eq!(
+        tape.done, 17,
+        "{engine_fixture_name}: the Tape's own Done count must count both folded steps"
     );
 }
 
