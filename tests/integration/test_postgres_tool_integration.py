@@ -227,3 +227,23 @@ def test_connection_refused_is_retryable() -> None:
     assert result.raw["retryable"] is True
     assert result.raw["sqlstate"] is None
     assert "cannot connect" in (result.stderr or "")
+
+
+def test_check_is_ready_from_database_url_alone(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#853: a deployment that keeps credentials in ``DATABASE_URL`` only
+    (no ``host``/``port`` config) must pass preflight against the real
+    database it would actually connect to, not ``localhost:5432``."""
+    database_url = os.getenv("DATABASE_URL")
+    if not database_url:
+        password = os.getenv("PGPASSWORD", "")
+        user = os.getenv("PGUSER", "postgres")
+        auth = f"{user}:{password}@" if password else f"{user}@"
+        database_url = f"postgresql://{auth}{_HOST}:{_PORT}/{_DBNAME}"
+    monkeypatch.setenv("DATABASE_URL", database_url)
+    monkeypatch.delenv("PGHOST", raising=False)
+    monkeypatch.delenv("PGPORT", raising=False)
+
+    result = PostgresPlugin().check()
+
+    assert result.ok is True
+    assert result.missing == []
