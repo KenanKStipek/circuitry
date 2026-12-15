@@ -1,0 +1,7 @@
+prime.ask:
+  - text: "nonsense"
+    tokens_sent: 5
+    tokens_received: 2
+  - text: "{\"a\": 1}"
+    tokens_sent: 8
+    tokens_received: 3

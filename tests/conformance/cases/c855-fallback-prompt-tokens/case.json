@@ -1,0 +1,7 @@
+{
+  "spec_case": "issue #855 (an effect's own end line carries its token counts and cost)",
+  "description": "A json prompt with provider_fallbacks: whose first attempt (the default model) fails to decode and whose fallback succeeds, both reporting tokens -- the prompt's own end line carries the sum of both attempts (meta.tokens_sent_total/tokens_received_total), the same figure the run's own totals add.",
+  "engines": ["python", "electricity"],
+  "config": "config.json",
+  "expect": "success"
+}
