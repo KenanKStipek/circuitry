@@ -1303,6 +1303,7 @@ def run(req: RunRequest) -> RunResult:
             progress=_compose_progress_observers(progress_observers),
             decision=None if event_log is None else event_log.on_decision,
             open_instance_id=None if event_log is None else event_log.current_instance,
+            pass_started=None if event_log is None else event_log.on_pass,
             _lock=store_lock,
         )
 

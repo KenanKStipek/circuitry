@@ -16,6 +16,17 @@ every other render failure here. This module owns only the clean/render
 logic; the warning text lives in :func:`render_document_label`'s caller,
 ``cli.runtime_shim.run``, which also owns ``--resume``'s re-render and
 ``--label``'s precedence.
+
+An effect's own ``label:`` (#861) is a different template with a different
+job — :func:`render_effect_label` — but shares every rule above: the same
+:func:`clean_label`, the same render-failure-warns-and-continues contract,
+and the same compile-time syntax check (``core.compiler``, not
+``document_check.label_syntax_error``, since it applies inside an effect
+rather than at the document's top level). It additionally scrubs the
+rendered text the way an event line or the state already is
+(:func:`cli.redaction.redact`) — a run's own label never could (it renders
+before anything resolves a secret), but an effect's renders against the
+full context every other template there sees, which can.
 """
 
 from __future__ import annotations
@@ -23,9 +34,15 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from ..cli.redaction import redact
 from .templates import TemplateError, render_template
 
-__all__ = ["MAX_LABEL_LENGTH", "clean_label", "render_document_label"]
+__all__ = [
+    "MAX_LABEL_LENGTH",
+    "clean_label",
+    "render_document_label",
+    "render_effect_label",
+]
 
 #: Cut point, in Unicode code points (not grapheme clusters).
 MAX_LABEL_LENGTH = 64
@@ -97,3 +114,30 @@ def render_document_label(
         return None, f"{exc}; the run continues without a label."
     cleaned = clean_label(rendered)
     return (cleaned or None), None
+
+
+def render_effect_label(
+    label_template: Any, ctx: dict[str, Any]
+) -> tuple[str | None, str | None]:
+    """Render an effect's own ``label:`` (#861) against *ctx* — the same
+    context its other templates see at the moment it starts (a loop's own
+    label renders at the start of every pass, against that pass's own
+    bindings).
+
+    Same contract as :func:`render_document_label` — *label* is ``None``
+    for no template, or empty after cleaning; *warning* is set, *label*
+    ``None``, when rendering raised — plus one more step: the cleaned text
+    is scrubbed (:func:`cli.redaction.redact`) the way every other text an
+    event line or the state already carries is, since this context, unlike
+    a run's own label's, can hold a resolved secret.
+    """
+    if not isinstance(label_template, str) or not label_template:
+        return None, None
+    try:
+        rendered = render_template(label_template, ctx, label="label", escape=False)
+    except TemplateError as exc:
+        return None, f"{exc}; the run continues without a label."
+    cleaned = clean_label(rendered)
+    if not cleaned:
+        return None, None
+    return redact(cleaned), None

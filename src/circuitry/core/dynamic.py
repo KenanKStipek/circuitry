@@ -28,6 +28,7 @@ from .cancellation import (
 )
 from .disabled import is_enabled, write_disabled_node
 from .effect_identity import nested_container
+from .label import render_effect_label
 from .prompt import PromptDefinition, PromptRuntime
 from .resume import ResumeMode, effect_completed_ok
 from .store import Store
@@ -235,6 +236,11 @@ class DynamicDefinition:
     # that skipped `cof check`'s own, scope-aware name validation).
     effect_names: frozenset[str] = field(default_factory=frozenset)
 
+    # An optional Mustache template (#861), rendered against the same
+    # context its own children see, right before this dynamic's own
+    # start fires. See core.label.render_effect_label.
+    label: str | None = None
+
 
 class DynamicRuntime:
     def __init__(
@@ -329,6 +335,19 @@ class DynamicRuntime:
             meta["completed_at"] = _now_iso()
             dyn["value"] = False
             raise ValueError(meta["error"])
+
+        # An optional label (#861), rendered against the same context its
+        # own children see -- computed the same way the real `ctx` just
+        # below is, since nothing it depends on (`ctx_override`, `dyn`) has
+        # changed yet between here and there.
+        label_ctx = (
+            store.state if ctx_override is None else {**ctx_override, self.defn.name: dyn}
+        )
+        label, label_warning = render_effect_label(self.defn.label, label_ctx)
+        if label_warning:
+            logger.warning("Dynamic %r: %s", self.defn.name, label_warning)
+        if label:
+            meta["label"] = label
 
         # Below the unsupported-flow guard, which rejects the container
         # before it ever dispatches: a container that cannot run announces

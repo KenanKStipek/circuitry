@@ -25,6 +25,7 @@ from .cancellation import (
 )
 from .disabled import is_disabled_node, is_enabled
 from .effect_identity import model_call, nested_container
+from .label import render_effect_label
 from .resume import effect_completed_ok
 from .scope import local_writes as _local_writes_state
 from .scope import scope_ctx as _scope_ctx
@@ -194,6 +195,13 @@ class LoopDefinition:
     # unnamed loop has no node to carry it). Observability tagging, not
     # behavior — see DynamicDefinition.labels.
     labels: Mapping[str, Any] | None = None
+
+    # An optional Mustache template (#861) rendered at the start of every
+    # pass, against that pass's own bindings (``as:``/``iter.index``) —
+    # names the pass, not the loop: the loop's own start line carries no
+    # label of its own. See core.label.render_effect_label and
+    # LoopRuntime._execute_body.
+    label: str | None = None
 
 
 class LoopRuntime:
@@ -675,6 +683,7 @@ class LoopRuntime:
                                             parallel=True,
                                             tracker=tree_tracker,
                                             iter_label=f"[{idx}]",
+                                            loop_meta=meta,
                                         )
                                         all_submitted.append(future)
                                         future_to_idx[future] = idx
@@ -877,6 +886,7 @@ class LoopRuntime:
                                     baseline=baseline,
                                     iter_label=f"[{idx}]",
                                     resume=idx == resume_pass,
+                                    loop_meta=meta,
                                 )
                                 iterations_effects.append(iter_effects)
                                 iteration_count += 1
@@ -1157,6 +1167,7 @@ class LoopRuntime:
                                 baseline=baseline,
                                 iter_label=f"[{iteration_count}]",
                                 resume=iteration_count == resume_pass,
+                                loop_meta=meta,
                             )
                             iterations_effects.append(iter_effects)
                             last_completed = iteration_count
@@ -1584,6 +1595,7 @@ Should the loop continue? Answer (yes/no):"""
         tracker: _LoopIterTracker | None = None,
         iter_label: str | None = None,
         resume: bool = False,
+        loop_meta: dict[str, Any] | None = None,
     ) -> tuple[dict[str, Any], dict[str, Any]]:
         """Execute all effects in the loop body for one iteration.
 
@@ -1613,6 +1625,23 @@ Should the loop continue? Answer (yes/no):"""
         from .tool import ToolDefinition, ToolRuntime
         from .use import UseDefinition, UseRuntime
         from .yield_effect import YieldDefinition, YieldRuntime
+
+        # This pass's own label (#861), rendered against *ctx* -- the same
+        # bindings (``as:``/``iter.index``) its body's own templates see --
+        # before anything in it runs, so the `pass` line always precedes
+        # that pass's first effect `start` line. Only a labelled loop's
+        # `meta.pass_labels` exists at all; a loop with no `label:` leaves
+        # this call a no-op and touches neither the node nor --events.
+        if self.defn.label:
+            pass_label, pass_label_warning = render_effect_label(self.defn.label, ctx)
+            if pass_label_warning:
+                logger.warning(
+                    "Loop %r pass %d: %s", self.defn.name, iteration, pass_label_warning
+                )
+            if loop_meta is not None:
+                store.set_pass_label(loop_meta, iteration, pass_label)
+            if pass_label:
+                store.fire_pass_started(iteration, pass_label)
 
         # Create iteration-specific store if named
         if self.defn.name:

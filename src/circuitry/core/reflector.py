@@ -20,6 +20,7 @@ import yaml as _yaml  # type: ignore[import-untyped]
 from ..adapters import Adapter
 from ..cli.redaction import redact
 from .effect_identity import call_path
+from .label import render_effect_label
 from .primes import REFLECTOR_PRIME_V1
 from .store import Store
 from .templates import render_template
@@ -100,6 +101,11 @@ class ReflectorDefinition:
     # or state at compile time.
     allow_tools: frozenset[str] = frozenset()
 
+    # An optional Mustache template (#861), rendered against the same
+    # context its own plan sees, right before this reflector's own
+    # start fires. See core.label.render_effect_label.
+    label: str | None = None
+
 
 class ReflectorRuntime:
     def __init__(
@@ -145,6 +151,15 @@ class ReflectorRuntime:
         meta["error"] = None
 
         reflector_store = store.child(self.defn.name)
+
+        # An optional label (#861), rendered against this run's own state
+        # -- the reflector itself takes no `ctx` of its own; each iteration
+        # below builds its own plan context fresh.
+        label, label_warning = render_effect_label(self.defn.label, store.state)
+        if label_warning:
+            logger.warning("Reflector %r: %s", self.defn.name, label_warning)
+        if label:
+            meta["label"] = label
 
         # Before planning, so the reflector's own start brackets every
         # start/complete pair its inner dynamic and generated effects produce.
