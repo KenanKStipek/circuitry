@@ -1681,7 +1681,17 @@ def assert_events_totals_invariant(events_text: str, totals: dict[str, Any]) -> 
                 f"{optional_sums[key]!r}, but totals[{key!r}] is {want!r}"
             )
     want_cost = totals.get("cost_usd")
-    if cost_sum != want_cost:
+    # Summed in `end`-line order here, but (on either engine) in
+    # observer-call order by the totals accumulator itself -- the same
+    # three-or-more-costs float sum can legitimately differ in its last
+    # few bits between the two orders, so this compares with a
+    # tolerance; every other key above is an exact integer sum.
+    costs_match = (cost_sum is None and want_cost is None) or (
+        cost_sum is not None
+        and want_cost is not None
+        and math.isclose(cost_sum, want_cost, rel_tol=1e-9, abs_tol=1e-12)
+    )
+    if not costs_match:
         raise AssertionError(
             f"events/totals invariant: sum of `end` lines' cost_usd is "
             f"{cost_sum!r}, but totals['cost_usd'] is {want_cost!r}"
