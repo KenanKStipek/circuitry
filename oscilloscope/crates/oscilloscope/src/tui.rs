@@ -20081,6 +20081,7 @@ mod tape_live_tests {
             ts: "2026-10-08T11:46:43Z".to_string(),
             id: Some(1),
             path: "prime.ask".to_string(),
+            label: None,
         });
         model.observe_event(&oscilloscope_core::observe::Event::Progress {
             ts: "2026-10-08T11:46:44Z".to_string(),

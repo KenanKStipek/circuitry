@@ -2187,6 +2187,7 @@ mod tests {
                 ts: "2026-01-01T00:00:00Z".to_string(),
                 id: Some(id),
                 path: "prime.loop.nap".to_string(),
+                label: None,
             });
             model.observe_event(&crate::observe::Event::End {
                 ts: "2026-01-01T00:00:01Z".to_string(),
@@ -2672,11 +2673,13 @@ mod tests {
             ts: "2026-01-01T00:00:10Z".to_string(),
             id: Some(1),
             path: "prime.items.iter_0.nap".to_string(),
+            label: None,
         });
         model.observe_event(&crate::observe::Event::Start {
             ts: "2026-01-01T00:00:15Z".to_string(),
             id: Some(2),
             path: "prime.items.iter_1.nap".to_string(),
+            label: None,
         });
         model.observe_event(&crate::observe::Event::End {
             ts: "2026-01-01T00:00:25Z".to_string(),

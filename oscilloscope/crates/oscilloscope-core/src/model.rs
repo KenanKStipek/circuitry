@@ -1467,6 +1467,19 @@ pub struct RunModel {
     /// node finishes, so a row that keeps what it showed (#857) can
     /// still read a `thought N s` figure for a moment longer.
     prompt_writing_started_at: BTreeMap<String, String>,
+    /// Issue #861/#864: a step's own `label:` off its `start` line,
+    /// by path -- kept after the node itself leaves the state
+    /// (a `use` child with `outputs:`), the same rule the kept
+    /// figures (#857) already follow. A fresh `start` at the same
+    /// path (a retry, or an unnamed loop's own reused path) always
+    /// overwrites it, label absent and all.
+    start_labels: BTreeMap<String, String>,
+    /// Issue #861/#864: a labelled loop's own passes, by the loop's
+    /// own path -- one entry per pass seen on a `pass` line so far,
+    /// `None` for a pass whose own label rendered empty. Never
+    /// shrinks, so a pass this read once labelled keeps answering
+    /// for it even once the loop (or the whole run) has moved on.
+    pass_labels: BTreeMap<String, Vec<Option<String>>>,
 }
 
 /// One entry of [`RunModel::agent_live_sightings`]: `path`'s own
@@ -1584,6 +1597,8 @@ impl RunModel {
             agent_live_sightings: Vec::new(),
             agent_live_plotted_total: BTreeMap::new(),
             prompt_writing_started_at: BTreeMap::new(),
+            start_labels: BTreeMap::new(),
+            pass_labels: BTreeMap::new(),
         }
     }
 
@@ -1619,10 +1634,23 @@ impl RunModel {
                 self.run_start_config = config.clone();
                 self.run_start_label = label.as_deref().and_then(crate::names::clean_label);
             }
-            Event::Start { ts, id, path } => {
+            Event::Start {
+                ts,
+                id,
+                path,
+                label,
+            } => {
                 self.started_at.insert(path.clone(), ts.clone());
                 self.note_event_ts(ts);
                 self.ended_ms.remove(path);
+                match label.as_deref().and_then(crate::names::clean_label) {
+                    Some(cleaned) => {
+                        self.start_labels.insert(path.clone(), cleaned);
+                    }
+                    None => {
+                        self.start_labels.remove(path);
+                    }
+                }
                 // A fresh `start` at a path this instance already saw
                 // `end` for is a retry (or the next tree-flow instance
                 // reusing an unnamed path, DESIGN.md §2.3): either way
@@ -1776,6 +1804,19 @@ impl RunModel {
                 self.latest_report = Some(sighting.clone());
                 self.reports_by_path.insert(path.clone(), sighting);
                 self.report_event_paths.insert(path.clone());
+            }
+            Event::Pass {
+                path,
+                iteration,
+                label,
+                ..
+            } => {
+                let labels = self.pass_labels.entry(path.clone()).or_default();
+                let index = *iteration as usize;
+                if labels.len() <= index {
+                    labels.resize(index + 1, None);
+                }
+                labels[index] = crate::names::clean_label(label);
             }
             Event::Progress {
                 id,
@@ -2561,6 +2602,23 @@ impl RunModel {
     /// this attempt.
     pub fn prompt_writing_started_at(&self, path: &str) -> Option<&str> {
         self.prompt_writing_started_at.get(path).map(String::as_str)
+    }
+
+    /// [`Self::start_labels`]'s own reading for `path` -- `None`
+    /// before any `start` line this path has seen carried one.
+    pub fn start_label(&self, path: &str) -> Option<&str> {
+        self.start_labels.get(path).map(String::as_str)
+    }
+
+    /// [`Self::pass_labels`]'s own reading for `loop_path`'s pass
+    /// `iteration` -- `None` before a `pass` line for that exact
+    /// pass has arrived at all (never seen yet, or seen with an
+    /// empty label).
+    pub fn pass_label(&self, loop_path: &str, iteration: u64) -> Option<&str> {
+        self.pass_labels
+            .get(loop_path)
+            .and_then(|labels| labels.get(iteration as usize))
+            .and_then(|label| label.as_deref())
     }
 
     pub fn backfill_from_final_state(&mut self, state: Option<&Value>, plan: &PlanTree) {
@@ -3800,6 +3858,7 @@ mod tests {
             ts: "t1".to_string(),
             id: Some(2),
             path: "prime.ask".to_string(),
+            label: None,
         });
         assert!(model.progress_at("prime.ask").is_none());
     }
@@ -4018,6 +4077,7 @@ mod tests {
             ts: "2026-01-01T11:00:00Z".to_string(),
             id: Some(1),
             path: "prime.fan.iter_0.work".to_string(),
+            label: None,
         });
         assert_eq!(
             model.event_started_at("prime.fan.iter_0.work"),
@@ -4046,6 +4106,7 @@ mod tests {
             ts: "2026-01-01T11:00:01Z".to_string(),
             id: Some(2),
             path: "prime.fan.iter_0.work".to_string(),
+            label: None,
         });
         assert_eq!(model.event_duration_s("prime.fan.iter_0.work"), None);
         assert_eq!(
@@ -4740,6 +4801,7 @@ mod tests {
             ts: "t0".to_string(),
             id: Some(1),
             path: "prime.fan.a".to_string(),
+            label: None,
         });
         let state = json!({"prime": {"value": null, "meta": {"completed_at": null}}});
         let rows = model.observe(&state, &PlanTree::empty(), ProcessState::Running);
@@ -4753,6 +4815,7 @@ mod tests {
             ts: "t0".to_string(),
             id: Some(1),
             path: "prime.a".to_string(),
+            label: None,
         });
         model.observe_event(&Event::End {
             ts: "t1".to_string(),
@@ -4771,6 +4834,7 @@ mod tests {
             ts: "t0".to_string(),
             id: Some(2),
             path: "prime.b".to_string(),
+            label: None,
         });
         model.observe_event(&Event::End {
             ts: "t1".to_string(),
@@ -4852,6 +4916,7 @@ mod tests {
             ts: "t0".to_string(),
             id: Some(1),
             path: "prime.flaky".to_string(),
+            label: None,
         });
         model.observe_event(&Event::End {
             ts: "t1".to_string(),
@@ -4878,6 +4943,7 @@ mod tests {
             ts: "t0".to_string(),
             id: Some(1),
             path: "prime.slow".to_string(),
+            label: None,
         });
         model.observe_event(&Event::RunEnd {
             ts: "t1".to_string(),
@@ -4898,6 +4964,7 @@ mod tests {
             ts: "t0".to_string(),
             id: Some(1),
             path: "prime.slow".to_string(),
+            label: None,
         });
         assert!(!model.run_ended_by_events());
         let state = json!({"prime": {"value": null, "meta": {"completed_at": null}}});
@@ -4931,6 +4998,7 @@ mod tests {
             ts: "t0".to_string(),
             id: Some(1),
             path: "prime.flaky".to_string(),
+            label: None,
         });
         model.observe_event(&Event::End {
             ts: "t1".to_string(),
@@ -4949,6 +5017,7 @@ mod tests {
             ts: "t2".to_string(),
             id: Some(2),
             path: "prime.flaky".to_string(),
+            label: None,
         });
         let state = json!({"prime": {"value": null, "meta": {"completed_at": null}}});
         let rows = model.observe(&state, &PlanTree::empty(), ProcessState::Running);
@@ -4967,6 +5036,7 @@ mod tests {
             ts: "t0".to_string(),
             id: Some(7),
             path: "prime.flaky".to_string(),
+            label: None,
         });
         model.observe_event(&Event::End {
             ts: "t1".to_string(),
@@ -4997,11 +5067,13 @@ mod tests {
             ts: "t0".to_string(),
             id: Some(1),
             path: "prime.u_nap".to_string(),
+            label: None,
         });
         model.observe_event(&Event::Start {
             ts: "t1".to_string(),
             id: Some(2),
             path: "prime.u_nap".to_string(),
+            label: None,
         });
         model.observe_event(&Event::End {
             ts: "t2".to_string(),
@@ -5148,6 +5220,7 @@ mod tests {
             ts: "2026-01-01T00:00:00Z".to_string(),
             id: Some(1),
             path: "prime.u_nap".to_string(),
+            label: None,
         });
         model.observe_event(&Event::End {
             ts: "2026-01-01T00:00:05Z".to_string(),
@@ -5166,6 +5239,7 @@ mod tests {
             ts: "2026-01-01T00:00:05Z".to_string(),
             id: Some(2),
             path: "prime.u_nap".to_string(),
+            label: None,
         });
         model.observe_event(&Event::End {
             ts: "2026-01-01T00:00:12Z".to_string(),
@@ -5203,6 +5277,7 @@ mod tests {
             ts: "2026-01-01T00:00:00Z".to_string(),
             id: Some(1),
             path: "prime.gate".to_string(),
+            label: None,
         });
         model.observe_event(&Event::End {
             ts: "2026-01-01T00:00:05Z".to_string(),
@@ -5263,11 +5338,13 @@ mod tests {
             ts: "2026-01-01T00:00:00Z".to_string(),
             id: Some(1),
             path: "prime.u_nap".to_string(),
+            label: None,
         });
         model.observe_event(&Event::Start {
             ts: "2026-01-01T00:00:01Z".to_string(),
             id: Some(2),
             path: "prime.u_nap".to_string(),
+            label: None,
         });
         model.observe_event(&Event::End {
             ts: "2026-01-01T00:00:05Z".to_string(),
@@ -5372,6 +5449,7 @@ mod tests {
                 ts: "2026-01-01T00:00:00Z".to_string(),
                 id: Some(id),
                 path: "prime.loop.nap".to_string(),
+                label: None,
             });
             model.observe_event(&Event::End {
                 ts: "2026-01-01T00:01:00Z".to_string(),

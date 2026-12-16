@@ -2413,10 +2413,51 @@ pub(crate) fn tape_row_label(
 /// another's. The final element is always `path`'s own last
 /// segment, with the same if-branch arrow `tape_row_label` draws
 /// when `path` itself is a taken `if`.
+/// Issue #864 rule 7: a step's own label, `start`'s own line
+/// ([`RunModel::start_label`], kept after the node itself leaves
+/// the state) winning over `meta.label` on the node still in state
+/// -- the two never disagree in practice (the engine writes both
+/// from the same rendered text), but the event-sourced reading is
+/// the one that survives a `use` child's own node leaving.
+fn tape_step_label(model: &RunModel, path: &str, node: Option<&NodeMeta>) -> Option<String> {
+    model.start_label(path).map(str::to_string).or_else(|| {
+        node.and_then(|n| n.meta.get("label"))
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    })
+}
+
+/// Issue #864 rule 7: a labelled loop's own pass, the loop's `pass`
+/// line ([`RunModel::pass_label`], kept after the loop itself
+/// leaves the state) winning over the loop node's own `meta.
+/// pass_labels` list, the late-attach fallback when osi never saw
+/// that pass's own `pass` line at all.
+fn tape_pass_label(
+    model: &RunModel,
+    loop_path: &str,
+    iteration: u64,
+    loop_node: Option<&NodeMeta>,
+) -> Option<String> {
+    model
+        .pass_label(loop_path, iteration)
+        .map(str::to_string)
+        .or_else(|| {
+            loop_node
+                .and_then(|n| n.meta.get("pass_labels"))
+                .and_then(Value::as_array)
+                .and_then(|labels| labels.get(iteration as usize))
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        })
+}
+
 pub(crate) fn tape_breadcrumb_segments(
     path: &str,
     flat: &BTreeMap<String, NodeMeta>,
     plan: &PlanTree,
+    model: &RunModel,
 ) -> Vec<String> {
     let parts: Vec<&str> = path.split('.').collect();
     let mut out = Vec::new();
@@ -2432,7 +2473,8 @@ pub(crate) fn tape_breadcrumb_segments(
         let is_last = i == parts.len() - 1;
         if is_last {
             let kind = crate::render::row_kind_for(&cumulative, plan, flat);
-            let display = if kind == RowKind::If {
+            let step_label = tape_step_label(model, &cumulative, flat.get(&cumulative));
+            let base_display = if kind == RowKind::If {
                 flat.get(&cumulative)
                     .and_then(|n| n.branch.clone())
                     .map(|b| format!("{seg} → {b}"))
@@ -2440,11 +2482,17 @@ pub(crate) fn tape_breadcrumb_segments(
             } else {
                 seg.to_string()
             };
+            let display = match step_label {
+                Some(label) if label != *seg => format!("{base_display} · {label}"),
+                _ => base_display,
+            };
             out.push(display);
             continue;
         }
-        if crate::render::pass_index(seg).is_some() {
-            out.push(seg.to_string());
+        if let Some(iteration) = crate::render::pass_index(seg) {
+            let loop_path = parts[..i].join(".");
+            let label = tape_pass_label(model, &loop_path, iteration, flat.get(loop_path.as_str()));
+            out.push(label.unwrap_or_else(|| seg.to_string()));
             continue;
         }
         let entry_kind = plan
@@ -2475,8 +2523,9 @@ pub(crate) fn tape_breadcrumb(
     path: &str,
     flat: &BTreeMap<String, NodeMeta>,
     plan: &PlanTree,
+    model: &RunModel,
 ) -> String {
-    tape_breadcrumb_segments(path, flat, plan).join(" › ")
+    tape_breadcrumb_segments(path, flat, plan, model).join(" › ")
 }
 
 /// [`tape_breadcrumb_segments`] relative to `ancestor` (the tree row
@@ -2489,12 +2538,13 @@ pub(crate) fn tape_breadcrumb_relative(
     ancestor: Option<&str>,
     flat: &BTreeMap<String, NodeMeta>,
     plan: &PlanTree,
+    model: &RunModel,
 ) -> String {
-    let own = tape_breadcrumb_segments(path, flat, plan);
+    let own = tape_breadcrumb_segments(path, flat, plan, model);
     let Some(ancestor) = ancestor else {
         return own.join(" › ");
     };
-    let ancestor_segs = tape_breadcrumb_segments(ancestor, flat, plan);
+    let ancestor_segs = tape_breadcrumb_segments(ancestor, flat, plan, model);
     let common = own
         .iter()
         .zip(ancestor_segs.iter())
@@ -3174,7 +3224,7 @@ fn build_tape_now_tree(
             }
             None => last_report_container = None,
         }
-        let label = tape_breadcrumb_relative(&row.path, ancestor, flat, plan);
+        let label = tape_breadcrumb_relative(&row.path, ancestor, flat, plan, model);
         let ts = flat
             .get(&row.path)
             .and_then(|n| n.created_at.clone())
@@ -3262,10 +3312,15 @@ fn quick_steps_members<'a>(row: &Row, unfolded_rows: &'a [Row]) -> &'a [Row] {
 /// then the fold's own label (`wrapup › 2 quick steps`) -- never
 /// `row.path`'s own last segment (the first folded member's own
 /// name), which would read as though only that one member existed.
-fn quick_steps_label(row: &Row, flat: &BTreeMap<String, NodeMeta>, plan: &PlanTree) -> String {
+fn quick_steps_label(
+    row: &Row,
+    flat: &BTreeMap<String, NodeMeta>,
+    plan: &PlanTree,
+    model: &RunModel,
+) -> String {
     match row.path.rsplit_once('.') {
         Some((parent, _)) => {
-            let parent_crumb = tape_breadcrumb(parent, flat, plan);
+            let parent_crumb = tape_breadcrumb(parent, flat, plan, model);
             if parent_crumb.is_empty() {
                 row.label.clone()
             } else {
@@ -3547,7 +3602,7 @@ pub fn build_tape(
             });
             items.push(TapeItem::Row(TapeRow {
                 path: row.path.clone(),
-                label: quick_steps_label(row, flat, plan),
+                label: quick_steps_label(row, flat, plan, model),
                 kind: row.kind,
                 status: row.status.clone(),
                 ts,
@@ -3603,7 +3658,7 @@ pub fn build_tape(
         usual_so_far += tokens.usual.unwrap_or(0);
         items.push(TapeItem::Row(TapeRow {
             path: row.path.clone(),
-            label: tape_breadcrumb(&row.path, flat, plan),
+            label: tape_breadcrumb(&row.path, flat, plan, model),
             kind: row.kind,
             status: row.status.clone(),
             // Issue #857: a finished row's own clock time
@@ -3694,7 +3749,7 @@ pub fn build_tape(
         }
         items.push(TapeItem::Row(TapeRow {
             path: row.path.clone(),
-            label: tape_breadcrumb(&row.path, flat, plan),
+            label: tape_breadcrumb(&row.path, flat, plan, model),
             kind: row.kind,
             status: content_row.status.clone(),
             ts: None,
@@ -3738,7 +3793,7 @@ pub fn build_tape(
         for item in &mut items {
             if let TapeItem::Row(row) = item {
                 if !row.bold && counts.get(&row.label).copied().unwrap_or(0) > 1 {
-                    row.label = tape_breadcrumb(&row.path, flat, plan);
+                    row.label = tape_breadcrumb(&row.path, flat, plan, model);
                 }
             }
         }
@@ -3879,7 +3934,7 @@ pub fn build_tape(
     // the Tape's own row does -- the full breadcrumb, never the
     // plain relative label `tape_row_label` gives every other
     // screen.
-    let selected_breadcrumb = selected_row.map(|row| tape_breadcrumb(&row.path, flat, plan));
+    let selected_breadcrumb = selected_row.map(|row| tape_breadcrumb(&row.path, flat, plan, model));
     let selected_detail =
         selected_row.map(|row| build_tape_selected_detail(row, flat, model, now, plan));
 
@@ -6577,14 +6632,27 @@ mod tests {
             StatusKind::Running,
         );
         let flat = BTreeMap::new();
+        let model = RunModel::new();
         assert_eq!(
-            tape_breadcrumb_relative(&a.path, Some("prime.groups.iter_0.files"), &flat, &plan),
-            tape_breadcrumb_relative(&b.path, Some("prime.groups.iter_1.files"), &flat, &plan),
+            tape_breadcrumb_relative(
+                &a.path,
+                Some("prime.groups.iter_0.files"),
+                &flat,
+                &plan,
+                &model
+            ),
+            tape_breadcrumb_relative(
+                &b.path,
+                Some("prime.groups.iter_1.files"),
+                &flat,
+                &plan,
+                &model
+            ),
             "both read 'iter_0 › compile' relative to their own files loop"
         );
         assert_ne!(
-            tape_breadcrumb(&a.path, &flat, &plan),
-            tape_breadcrumb(&b.path, &flat, &plan),
+            tape_breadcrumb(&a.path, &flat, &plan, &model),
+            tape_breadcrumb(&b.path, &flat, &plan, &model),
             "their own full breadcrumbs differ by the outer loop's own pass"
         );
 
@@ -6666,6 +6734,7 @@ mod tests {
             ts: "2026-01-01T00:00:00.5Z".to_string(),
             id: Some(1),
             path: "prime.watcher".to_string(),
+            label: None,
         });
         let mut header = base_header();
         header.run_start_ts = Some("2026-01-01T00:00:00Z".to_string());

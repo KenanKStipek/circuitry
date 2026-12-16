@@ -4254,6 +4254,7 @@ mod tests {
                 ts: "2026-01-01T11:00:00Z".to_string(),
                 id: Some(id),
                 path: "prime.u_nap".to_string(),
+                label: None,
             });
             model.observe_event(&Event::End {
                 ts: "2026-01-01T11:00:01Z".to_string(),
@@ -6240,6 +6241,7 @@ mod tests {
             ts: "t0".to_string(),
             id: Some(1),
             path: "prime.ask".to_string(),
+            label: None,
         });
         model.observe_event(&Event::End {
             ts: "t1".to_string(),
@@ -6345,6 +6347,7 @@ mod tests {
             ts: "t0".to_string(),
             id: Some(1),
             path: "prime.fan.iter_0.work".to_string(),
+            label: None,
         });
         let state = json!({"prime": {"value": null, "meta": {"completed_at": null}}});
         let rendered = build(
@@ -6373,6 +6376,7 @@ mod tests {
             ts: "t0".to_string(),
             id: Some(1),
             path: "prime.fan.iter_0.work".to_string(),
+            label: None,
         });
         let state = json!({"prime": {"value": null, "meta": {"completed_at": null}}});
         let rendered = build(
@@ -6402,6 +6406,7 @@ mod tests {
             ts: "2026-01-01T11:00:00Z".to_string(),
             id: Some(1),
             path: "prime.fan.iter_0.work".to_string(),
+            label: None,
         });
         let state = json!({"prime": {"value": null, "meta": {"completed_at": null}}});
         let rendered = build(
@@ -6441,6 +6446,7 @@ mod tests {
                 ts: "2026-01-01T11:00:00Z".to_string(),
                 id: Some(1),
                 path: path.clone(),
+                label: None,
             });
             model.observe_event(&Event::End {
                 ts: "2026-01-01T11:00:01Z".to_string(),
@@ -6493,6 +6499,7 @@ mod tests {
             ts: "t0".to_string(),
             id: Some(1),
             path: "prime.fan.iter_0.ask".to_string(),
+            label: None,
         });
         let state = json!({"prime": {"value": null, "meta": {"completed_at": null}}});
         let rendered = build(
@@ -6532,6 +6539,7 @@ mod tests {
             ts: "t0".to_string(),
             id: Some(1),
             path: "prime.fan.iter_0.ask".to_string(),
+            label: None,
         });
         let state = json!({"prime": {"value": null, "meta": {"completed_at": null},
             "ready": {"value": null, "meta": {"created_at": "t0", "completed_at": null, "adapter": "scripted", "model": "m", "prompt_sent": "1234567890ABCD", "prompt_chars": 14, "waiting_for": null}}
@@ -6571,6 +6579,7 @@ mod tests {
             ts: "t0".to_string(),
             id: Some(1),
             path: "prime.inline_use.ask1".to_string(),
+            label: None,
         });
         let state = json!({"prime": {"value": null, "meta": {"completed_at": null},
             "inline_use": {"value": null, "meta": {"completed_at": null, "inline": true}}
