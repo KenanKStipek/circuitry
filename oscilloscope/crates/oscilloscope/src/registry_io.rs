@@ -248,6 +248,19 @@ impl RegistryHandle {
         }
         let _ = registry::remove_entry(dir, &run_id);
     }
+
+    /// A new run started in the directory this watch is on (issue
+    /// #870): drops this handle's own entry for the run being
+    /// replaced, exactly as [`Self::remove`] already does on detach,
+    /// and clears `skip_write` too -- a watch that deferred to a
+    /// launcher's own entry for the *previous* run must still get a
+    /// chance to write its own for the new one, once that run's own
+    /// `run_start` is known, rather than staying deferred forever on
+    /// a decision made for a run that's already gone.
+    pub fn reset_for_new_run(&mut self) {
+        self.remove();
+        self.skip_write = false;
+    }
 }
 
 impl Drop for RegistryHandle {
@@ -481,6 +494,33 @@ mod tests {
         let path = registry::registry_file_path(&dir, "run-1");
         let entry: RegistryEntry = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(entry.orchestration, "/work/doc.yml");
+    }
+
+    /// Issue #870: the registry entry follows a new run id -- the
+    /// run being replaced loses its own entry, and `ensure_written`
+    /// is free to write the new run's the moment its own `run_start`
+    /// is known, even though this same handle already wrote once.
+    #[test]
+    fn reset_for_new_run_drops_the_old_entry_and_lets_ensure_written_write_a_new_one() {
+        let base = tempfile::tempdir().unwrap();
+        let dir = base.path().join("runs");
+        let mut handle = handle_for(&dir);
+        handle.ensure_written(&running_model("run-1", 1), "/work/doc.yml");
+        let old_path = registry::registry_file_path(&dir, "run-1");
+        assert!(old_path.exists());
+
+        handle.reset_for_new_run();
+        assert!(
+            !old_path.exists(),
+            "the run being replaced must lose its own entry"
+        );
+
+        handle.ensure_written(&running_model("run-2", 2), "/work/doc.yml");
+        let new_path = registry::registry_file_path(&dir, "run-2");
+        assert!(
+            new_path.exists(),
+            "the new run must get its own entry, even though this handle already wrote once"
+        );
     }
 
     #[test]

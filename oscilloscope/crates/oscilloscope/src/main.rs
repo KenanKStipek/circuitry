@@ -3333,6 +3333,131 @@ fn drain_observations(
     state
 }
 
+/// Live state's own top-level `_run_id` (`cli/runtime_shim.py`'s
+/// `state["_run_id"]`, both engines) -- `osi watch`'s own run-switch
+/// detection (issue #870) reads this the same way the header's own
+/// name fallback already does (`render::root_run_id_summary`).
+fn live_state_run_id(state: &serde_json::Value) -> Option<String> {
+    state
+        .get("_run_id")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_string)
+}
+
+/// `osi watch`'s own run-switch detection (issue #870): a `run_start`
+/// read right after [`EventsTailer`] started over, or the live
+/// state's own `_run_id` changing, either alone enough to mean a new
+/// run started in the directory being watched -- both landing in the
+/// same tick still only switch once, since the second check compares
+/// against whatever the first one already decided (`current_run_id`
+/// is updated either way: to the new run's id on a switch, or, the
+/// very first time any run id is seen at all, as this tick's own
+/// baseline with no switch at all). Returns whether this tick
+/// switched, and the events this tick should actually feed into the
+/// model: usually `events` unchanged, but emptied when the tailer
+/// started over and its own first `run_start` names the very run
+/// already on screen -- a file rewritten in place, not a new run,
+/// whose events must never be replayed into the model a second time.
+fn resolve_run_switch(
+    restarted: bool,
+    events: Vec<serde_json::Value>,
+    state: Option<&serde_json::Value>,
+    current_run_id: &mut Option<String>,
+) -> (bool, Vec<serde_json::Value>) {
+    let run_start_id = events.iter().find_map(|v| {
+        if v.get("ev").and_then(serde_json::Value::as_str) != Some("run_start") {
+            return None;
+        }
+        v.get("run_id")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string)
+    });
+    if restarted {
+        if let Some(id) = &run_start_id {
+            if current_run_id.as_deref() == Some(id.as_str()) {
+                return (false, Vec::new());
+            }
+        }
+    }
+    let candidate = run_start_id.or_else(|| state.and_then(live_state_run_id));
+    let Some(candidate) = candidate else {
+        return (false, events);
+    };
+    match current_run_id {
+        Some(cur) if *cur == candidate => (false, events),
+        Some(_) => {
+            *current_run_id = Some(candidate);
+            (true, events)
+        }
+        None => {
+            *current_run_id = Some(candidate);
+            (false, events)
+        }
+    }
+}
+
+/// [`observe_tick`]'s own counterpart for `osi watch` (issue #870):
+/// additionally detects a new run starting in the same directory
+/// ([`resolve_run_switch`]) and, when one has, writes the run being
+/// replaced its own history entry first -- exactly as it stood,
+/// before anything of it is reset (a no-op, same as every other
+/// [`history_io::HistoryHandle::write`] call, for a run that hadn't
+/// actually ended: DESIGN.md's own rule that a run replaced while
+/// still running gets no entry of its own) -- then resets `model`/
+/// `differ` before this tick's own events, the very same batch that
+/// included the new run's own `run_start`, are fed into them. Every
+/// other caller resets for itself, afterward, from this tick's own
+/// returned `bool`: the screen on display, the theme and the plan
+/// all stay; everything else per run does not.
+#[allow(clippy::too_many_arguments)]
+fn observe_tick_watch(
+    live_poller: &mut LiveStatePoller,
+    events_tailer: &mut EventsTailer,
+    differ: &mut Differ,
+    model: &mut RunModel,
+    plan: &PlanTree,
+    current_run_id: &mut Option<String>,
+    last_state: &Option<serde_json::Value>,
+    history: &history_io::HistoryHandle,
+) -> (
+    Vec<oscilloscope_core::diff::LogLine>,
+    Option<serde_json::Value>,
+    bool,
+) {
+    let state = live_poller.poll();
+    let raw_events = events_tailer.poll();
+    let restarted = events_tailer.restart_pending();
+    let saw_run_start = raw_events
+        .iter()
+        .any(|v| v.get("ev").and_then(serde_json::Value::as_str) == Some("run_start"));
+    if restarted && saw_run_start {
+        events_tailer.clear_restart_pending();
+    }
+    let (switched, events_to_process) =
+        resolve_run_switch(restarted, raw_events, state.as_ref(), current_run_id);
+    if switched {
+        history.write(model.run_start_engine(), last_state.as_ref(), model, plan);
+        *model = RunModel::new();
+        *differ = Differ::new();
+    }
+    if let Some(state) = &state {
+        differ.note_preview(state);
+    }
+    let mut lines = Vec::new();
+    for raw_event in events_to_process {
+        if let Some(event) = parse_event(&raw_event) {
+            model.observe_event(&event);
+            lines.extend(differ.diff_event(&event, plan, model));
+        }
+    }
+    if let Some(state) = &state {
+        lines.extend(differ.diff(state, plan));
+    }
+    lines.extend(differ.settle_pending_ends(Instant::now()));
+    oscilloscope_core::diff::sort_log_lines(&mut lines);
+    (lines, state, switched)
+}
+
 /// The drain every path that reaches a run's end takes, once, before
 /// it ever rebuilds a render state or prints a final summary (#494):
 /// keeps calling [`observe_tick`] until a pass yields no new lines —
@@ -3406,13 +3531,50 @@ fn drain_until_ended(
     (lines, final_state, last_live)
 }
 
+/// [`drain_observations`]'s own counterpart for `osi watch`
+/// ([`observe_tick_watch`], issue #870): same printing, plus whether
+/// this tick switched onto a new run.
+#[allow(clippy::too_many_arguments)]
+fn drain_observations_watch(
+    out: &mut impl Write,
+    clock: &mut Clock,
+    live_poller: &mut LiveStatePoller,
+    events_tailer: &mut EventsTailer,
+    differ: &mut Differ,
+    model: &mut RunModel,
+    plan: &PlanTree,
+    current_run_id: &mut Option<String>,
+    last_state: &Option<serde_json::Value>,
+    history: &history_io::HistoryHandle,
+) -> (Option<serde_json::Value>, bool) {
+    let (lines, state, switched) = observe_tick_watch(
+        live_poller,
+        events_tailer,
+        differ,
+        model,
+        plan,
+        current_run_id,
+        last_state,
+        history,
+    );
+    for line in lines {
+        print_line(out, clock, line.ts.as_deref(), &line.text);
+    }
+    (state, switched)
+}
+
 /// `do_watch`'s own plain stop-condition loop, shared with `run_tui_
 /// watch`'s own TUI-unavailable fallback: the
 /// same three ways a watched run ends (DESIGN.md §6.3) — a
 /// completed live-state write, an events `run_end`, or the engine's
 /// own pid (from a `run_start` event) going away — plus a local
 /// signal. Without this sharing, that fallback would report the
-/// run aborted at once, with no actual watching at all.
+/// run aborted at once, with no actual watching at all. Also follows
+/// a run that gets replaced by another one while still going, the
+/// same way `run_tui_watch` does (issue #870) -- the only one of the
+/// three stop conditions above a replaced-while-running watch can
+/// ever reach on its own is the engine's own pid going away, and a
+/// replacement's own fresh pid means it never does.
 #[allow(clippy::too_many_arguments)]
 fn supervise_plain_watch(
     out: &mut impl Write,
@@ -3426,8 +3588,10 @@ fn supervise_plain_watch(
     signals: &mut Option<SignalWatcher>,
     registry: &mut registry_io::RegistryHandle,
     fallback_document: &str,
+    history: &history_io::HistoryHandle,
 ) -> (Option<serde_json::Value>, Option<ForwardSignal>) {
     let mut last_state: Option<serde_json::Value> = None;
+    let mut current_run_id: Option<String> = None;
     let mut warned_no_events = false;
     let events_path = run_dir.join("events.jsonl");
     let mut local_signal: Option<ForwardSignal> = None;
@@ -3438,9 +3602,24 @@ fn supervise_plain_watch(
                 break;
             }
         }
-        if let Some(state) =
-            drain_observations(out, clock, live_poller, events_tailer, differ, model, plan)
-        {
+        let (state, switched) = drain_observations_watch(
+            out,
+            clock,
+            live_poller,
+            events_tailer,
+            differ,
+            model,
+            plan,
+            &mut current_run_id,
+            &last_state,
+            history,
+        );
+        if switched {
+            registry.reset_for_new_run();
+            warned_no_events = false;
+            last_state = None;
+        }
+        if let Some(state) = state {
             last_state = Some(state);
         }
         registry.ensure_written(
@@ -3471,9 +3650,23 @@ fn supervise_plain_watch(
             // one more poll picks it up for the exit-code check below
             // even if this tick's `drain_observations` read the events
             // file first.
-            if let Some(state) =
-                drain_observations(out, clock, live_poller, events_tailer, differ, model, plan)
-            {
+            let (state, switched) = drain_observations_watch(
+                out,
+                clock,
+                live_poller,
+                events_tailer,
+                differ,
+                model,
+                plan,
+                &mut current_run_id,
+                &last_state,
+                history,
+            );
+            if switched {
+                registry.reset_for_new_run();
+                last_state = None;
+            }
+            if let Some(state) = state {
                 last_state = Some(state);
             }
             break;
@@ -3657,6 +3850,7 @@ fn do_watch(args: WatchArgs) -> ExitCode {
         &mut signals,
         &mut registry,
         &args.target,
+        &history,
     );
 
     let code = finish_watch(
@@ -3749,7 +3943,13 @@ fn run_tui_watch(
     // Issue #698: set once `esc` leaves this loop for the Select
     // screen rather than for the process to exit.
     let mut back_to_select = false;
-    let start = Instant::now();
+    let mut start = Instant::now();
+    // `osi watch`'s own run-switch detection (issue #870):
+    // `observe_tick_watch`'s own baseline/compare state, kept across
+    // every tick of this loop, including once the watched run has
+    // ended -- a new run starting in the same directory is caught
+    // then too, not only while this loop still considers one live.
+    let mut current_run_id: Option<String> = None;
 
     let mut app = App::new(true);
     app.opened_from_select = opened_from_select;
@@ -3824,6 +4024,7 @@ fn run_tui_watch(
                 &mut signals,
                 registry,
                 &fallback_document,
+                history,
             );
             let code = finish_watch(
                 &mut out,
@@ -3968,29 +4169,61 @@ fn run_tui_watch(
             }
         }
 
-        if !ended {
-            let (lines, state) = observe_tick(
-                &mut live_poller,
-                &mut events_tailer,
-                &mut differ,
-                &mut model,
-                &plan,
+        // Always ticks, even once `ended` -- a new run starting in
+        // this same directory (issue #870) is caught that way too,
+        // not only while this loop still considers the old one live;
+        // `observe_tick_watch` writes the run being replaced its own
+        // history entry (a no-op unless it had actually ended) and
+        // resets `model`/`differ` itself before this.
+        let (lines, state, switched) = observe_tick_watch(
+            &mut live_poller,
+            &mut events_tailer,
+            &mut differ,
+            &mut model,
+            &plan,
+            &mut current_run_id,
+            &last_state,
+            history,
+        );
+        needs_rebuild |= !lines.is_empty() || switched;
+        needs_draw |= !lines.is_empty() || switched;
+        for line in &lines {
+            push_log_line(
+                &mut log_lines,
+                &mut next_log_seq,
+                format_log_line(&mut clock, line.ts.as_deref(), &line.text),
             );
-            needs_rebuild |= !lines.is_empty();
-            needs_draw |= !lines.is_empty();
-            for line in &lines {
-                push_log_line(
-                    &mut log_lines,
-                    &mut next_log_seq,
-                    format_log_line(&mut clock, line.ts.as_deref(), &line.text),
-                );
-                push_story_line(&mut story, line.clone());
-            }
-            if let Some(state) = state {
-                last_state = Some(state);
-                needs_rebuild = true;
-                needs_draw = true;
-            }
+            push_story_line(&mut story, line.clone());
+        }
+        if switched {
+            // Issue #870 rule 3: everything else per run starts over
+            // too -- the registry entry follows the new run id
+            // (rule 5), the story/log and every highlight baseline
+            // are the new run's own from its very first line, the
+            // clock measures from this run's own start, and the
+            // selection returns to following Now, on whichever
+            // screen the user already has open (untouched: the
+            // screen, the theme, the plan).
+            registry.reset_for_new_run();
+            story.clear();
+            log_lines.clear();
+            next_log_seq = 0;
+            prev_log_total = 0;
+            highlights = highlight::Tracker::new();
+            prev_render_state = None;
+            prev_details_highlight = None;
+            start = Instant::now();
+            warned_no_events = false;
+            ended = false;
+            app.reset_for_new_run();
+            last_state = None;
+        }
+        if let Some(state) = state {
+            last_state = Some(state);
+            needs_rebuild = true;
+            needs_draw = true;
+        }
+        if !ended {
             registry.ensure_written(
                 &model,
                 &watch_document_name(last_state.as_ref(), &fallback_document),
@@ -4015,7 +4248,7 @@ fn run_tui_watch(
                         &mut clock,
                         None,
                         "this run has no --events stream; an aborted run can't be detected \
-                     without one. q detaches.",
+                         without one. q detaches.",
                     ),
                 );
                 warned_no_events = true;
@@ -6368,6 +6601,219 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Issue #870: the very first run id a watch ever sees, from
+    /// either signal, is a baseline -- there is no run being
+    /// replaced yet for it to be a switch away from.
+    #[test]
+    fn resolve_run_switch_is_a_noop_the_first_time_any_run_id_is_seen() {
+        let mut current_run_id: Option<String> = None;
+        let events = vec![serde_json::json!({"ev": "run_start", "run_id": "run-a"})];
+        let (switched, kept) = resolve_run_switch(false, events.clone(), None, &mut current_run_id);
+        assert!(!switched);
+        assert_eq!(kept, events);
+        assert_eq!(current_run_id.as_deref(), Some("run-a"));
+    }
+
+    /// Issue #870 rule 1: a `run_start` read right after the tailer
+    /// started over, naming a different run, is a switch.
+    #[test]
+    fn resolve_run_switch_switches_on_a_run_start_read_after_a_restart() {
+        let mut current_run_id = Some("run-a".to_string());
+        let events = vec![serde_json::json!({"ev": "run_start", "run_id": "run-b"})];
+        let (switched, kept) = resolve_run_switch(true, events.clone(), None, &mut current_run_id);
+        assert!(switched);
+        assert_eq!(kept, events);
+        assert_eq!(current_run_id.as_deref(), Some("run-b"));
+    }
+
+    /// Issue #870 rule 1: the live state's own `_run_id` changing is
+    /// enough on its own, with no `run_start` in this tick's events
+    /// at all.
+    #[test]
+    fn resolve_run_switch_switches_on_the_live_states_own_run_id_alone() {
+        let mut current_run_id = Some("run-a".to_string());
+        let state = serde_json::json!({"_run_id": "run-b"});
+        let (switched, kept) =
+            resolve_run_switch(false, Vec::new(), Some(&state), &mut current_run_id);
+        assert!(switched);
+        assert!(kept.is_empty());
+        assert_eq!(current_run_id.as_deref(), Some("run-b"));
+    }
+
+    /// Issue #870 rule 1: both signals landing in the same tick still
+    /// only switch once -- and a later tick's own sighting of the
+    /// same, now-current id, from either signal, no longer switches
+    /// at all.
+    #[test]
+    fn resolve_run_switch_counts_both_signals_landing_together_as_one_switch() {
+        let mut current_run_id = Some("run-a".to_string());
+        let events = vec![serde_json::json!({"ev": "run_start", "run_id": "run-b"})];
+        let state = serde_json::json!({"_run_id": "run-b"});
+        let (switched, _kept) = resolve_run_switch(true, events, Some(&state), &mut current_run_id);
+        assert!(switched);
+        assert_eq!(current_run_id.as_deref(), Some("run-b"));
+
+        let (switched_again, _kept) = resolve_run_switch(
+            false,
+            Vec::new(),
+            Some(&serde_json::json!({"_run_id": "run-b"})),
+            &mut current_run_id,
+        );
+        assert!(!switched_again, "the same run id must never switch twice");
+    }
+
+    /// Issue #870 rule 1: a tailer that starts over and finds the
+    /// same run_id (a file rewritten in place) is not a new run --
+    /// and its events must be dropped, not replayed into the model
+    /// a second time.
+    #[test]
+    fn resolve_run_switch_drops_events_when_a_restarted_file_names_the_run_already_on_screen() {
+        let mut current_run_id = Some("run-a".to_string());
+        let events = vec![
+            serde_json::json!({"ev": "run_start", "run_id": "run-a"}),
+            serde_json::json!({"ev": "end", "id": 1, "path": "prime.x", "ok": true}),
+        ];
+        let (switched, kept) = resolve_run_switch(true, events, None, &mut current_run_id);
+        assert!(!switched);
+        assert!(
+            kept.is_empty(),
+            "a file rewritten in place must not be replayed into the model"
+        );
+        assert_eq!(current_run_id.as_deref(), Some("run-a"));
+    }
+
+    /// Issue #870: once `observe_tick_watch` detects a genuinely new
+    /// run, nothing of the run being replaced survives in the model
+    /// -- its ended-effects count, its intervals -- and the new
+    /// run's own `run_start` is read into the freshly reset model in
+    /// that same tick.
+    #[test]
+    fn observe_tick_watch_resets_the_model_when_a_new_run_id_follows_a_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let events_path = dir.path().join("events.jsonl");
+        std::fs::write(
+            &events_path,
+            "{\"v\":1,\"seq\":0,\"ts\":\"t\",\"ev\":\"run_start\",\"run_id\":\"run-a\"}\n\
+             {\"v\":1,\"seq\":1,\"ts\":\"t\",\"ev\":\"start\",\"id\":1,\"path\":\"prime.x\"}\n\
+             {\"v\":1,\"seq\":2,\"ts\":\"t\",\"ev\":\"end\",\"id\":1,\"path\":\"prime.x\",\"ok\":true,\"ms\":1}\n\
+             {\"v\":1,\"seq\":3,\"ts\":\"t\",\"ev\":\"end\",\"id\":2,\"path\":\"prime.y\",\"ok\":true,\"ms\":1}\n",
+        )
+        .unwrap();
+        let mut live_poller = LiveStatePoller::new(dir.path().join("state.live.json"));
+        let mut events_tailer = EventsTailer::new(&events_path);
+        let mut differ = Differ::new();
+        let mut model = RunModel::new();
+        let plan = PlanTree::empty();
+        let mut current_run_id: Option<String> = None;
+        let last_state: Option<serde_json::Value> = None;
+        let history = history_io::HistoryHandle::for_watch(None, None, None, None);
+
+        let (_, _, switched) = observe_tick_watch(
+            &mut live_poller,
+            &mut events_tailer,
+            &mut differ,
+            &mut model,
+            &plan,
+            &mut current_run_id,
+            &last_state,
+            &history,
+        );
+        assert!(
+            !switched,
+            "the very first run id seen is a baseline, not a switch"
+        );
+        assert_eq!(model.run_start_id(), Some("run-a"));
+        assert_eq!(model.effects_ended(), Some(2));
+
+        // Run A is replaced while this tailer keeps watching: the
+        // file is truncated and rewritten with a different run_id.
+        std::fs::write(
+            &events_path,
+            "{\"v\":1,\"seq\":0,\"ts\":\"t\",\"ev\":\"run_start\",\"run_id\":\"run-b\"}\n\
+             {\"v\":1,\"seq\":1,\"ts\":\"t\",\"ev\":\"start\",\"id\":1,\"path\":\"prime.x\"}\n",
+        )
+        .unwrap();
+        let (_, _, switched) = observe_tick_watch(
+            &mut live_poller,
+            &mut events_tailer,
+            &mut differ,
+            &mut model,
+            &plan,
+            &mut current_run_id,
+            &last_state,
+            &history,
+        );
+        assert!(
+            switched,
+            "a different run_id read after the tailer started over is a switch"
+        );
+        assert_eq!(model.run_start_id(), Some("run-b"));
+        assert_eq!(
+            model.effects_ended(),
+            Some(0),
+            "none of run A's ended effects may survive the switch"
+        );
+        assert!(
+            model.step_intervals().is_empty(),
+            "none of run A's intervals may survive the switch"
+        );
+    }
+
+    /// Issue #870 rule 1: a tailer that starts over (a real rename,
+    /// not merely a shorter write) and finds the same run_id already
+    /// on screen never double-counts that run's own events.
+    #[test]
+    fn observe_tick_watch_never_double_counts_a_run_rewritten_in_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let events_path = dir.path().join("events.jsonl");
+        let content = "{\"v\":1,\"seq\":0,\"ts\":\"t\",\"ev\":\"run_start\",\"run_id\":\"run-a\"}\n\
+             {\"v\":1,\"seq\":1,\"ts\":\"t\",\"ev\":\"end\",\"id\":1,\"path\":\"prime.x\",\"ok\":true,\"ms\":1}\n";
+        std::fs::write(&events_path, content).unwrap();
+        let mut live_poller = LiveStatePoller::new(dir.path().join("state.live.json"));
+        let mut events_tailer = EventsTailer::new(&events_path);
+        let mut differ = Differ::new();
+        let mut model = RunModel::new();
+        let plan = PlanTree::empty();
+        let mut current_run_id: Option<String> = None;
+        let last_state: Option<serde_json::Value> = None;
+        let history = history_io::HistoryHandle::for_watch(None, None, None, None);
+
+        observe_tick_watch(
+            &mut live_poller,
+            &mut events_tailer,
+            &mut differ,
+            &mut model,
+            &plan,
+            &mut current_run_id,
+            &last_state,
+            &history,
+        );
+        assert_eq!(model.effects_ended(), Some(1));
+
+        // The same run, rewritten in place: a real replacement (a
+        // fresh inode, by rename, DESIGN.md §1.1's own write pattern)
+        // whose own first `run_start` still names `run-a`.
+        let tmp = dir.path().join("events.jsonl.tmp");
+        std::fs::write(&tmp, content).unwrap();
+        std::fs::rename(&tmp, &events_path).unwrap();
+        let (_, _, switched) = observe_tick_watch(
+            &mut live_poller,
+            &mut events_tailer,
+            &mut differ,
+            &mut model,
+            &plan,
+            &mut current_run_id,
+            &last_state,
+            &history,
+        );
+        assert!(!switched, "a file rewritten in place is not a new run");
+        assert_eq!(
+            model.effects_ended(),
+            Some(1),
+            "the same run_id read twice must count its own events once"
+        );
+    }
 
     fn agent_running_state_for_transcript_path_test() -> serde_json::Value {
         // Issue #704 rule 2: the Store only lists a step as a store
