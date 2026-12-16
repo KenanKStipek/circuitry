@@ -2627,10 +2627,11 @@ fn build_level_band(
 }
 
 /// A lane's own name (DESIGN.md §6.3g): the branch's plan name, or
-/// for a tree loop's own pass, the same `pass N` [`build_selected_
-/// pass`]'s label already reads, followed by its own resolved `each`
-/// value when it has one (the Selected pane's own title for that
-/// same pass).
+/// for a tree loop's own pass, the loop's own label for this pass
+/// when it rendered one (#861, [`pass_label`]), else the `each`
+/// value it is for ([`pass_each_value`]), else `pass N` -- never
+/// `pass N` prefixed onto either of the first two, which both
+/// already say which pass they are without it.
 fn band_lane_name(row: &Row, ctx: &Ctx<'_>) -> String {
     if !is_pass_row_path(&row.path) {
         return row.label.clone();
@@ -2643,10 +2644,34 @@ fn band_lane_name(row: &Row, ctx: &Ctx<'_>) -> String {
         .and_then(|s| s.strip_prefix("iter_"))
         .and_then(|s| s.parse().ok())
         .unwrap_or(0);
+    pass_display_name(loop_path, index, ctx)
+}
+
+/// [`band_lane_name`]'s own resolution, shared with [`waiting_pass_lane`]
+/// for a pass that has no row of its own yet.
+fn pass_display_name(loop_path: &str, index: u64, ctx: &Ctx<'_>) -> String {
+    if let Some(label) = pass_label(loop_path, index, ctx.flat) {
+        return label;
+    }
     match pass_each_value(loop_path, index, ctx.plan, ctx.state) {
-        Some(label) => format!("pass {} · {label}", index + 1),
+        Some(item) => item,
         None => format!("pass {}", index + 1),
     }
+}
+
+/// A labelled loop's own pass label (`meta.pass_labels`, issue #861):
+/// the loop's own label rendered for this pass, read off the loop's
+/// own node -- `meta.set_pass_label`'s own `index`, never a separate
+/// path per pass. `None` for an unlabelled loop, or a pass the loop
+/// hasn't reached yet.
+fn pass_label(loop_path: &str, index: u64, flat: &BTreeMap<String, NodeMeta>) -> Option<String> {
+    flat.get(loop_path)?
+        .meta
+        .get("pass_labels")?
+        .as_array()?
+        .get(index as usize)?
+        .as_str()
+        .map(str::to_string)
 }
 
 fn build_band_lane(row: &Row, ctx: &Ctx<'_>) -> BandLane {
@@ -2659,14 +2684,11 @@ fn build_band_lane(row: &Row, ctx: &Ctx<'_>) -> BandLane {
 }
 
 /// A tree loop's own pass with no row of its own yet (DESIGN.md
-/// §6.3g) -- [`band_lane_name`]'s own `pass N` naming, for a pass
+/// §6.3g) -- [`pass_display_name`]'s own naming, for a pass
 /// that has never been dispatched rather than one a real [`Row`]
 /// already describes.
 fn waiting_pass_lane(loop_path: &str, index: u64, ctx: &Ctx<'_>) -> BandLane {
-    let name = match pass_each_value(loop_path, index, ctx.plan, ctx.state) {
-        Some(label) => format!("pass {} · {label}", index + 1),
-        None => format!("pass {}", index + 1),
-    };
+    let name = pass_display_name(loop_path, index, ctx);
     BandLane {
         path: format!("{loop_path}.iter_{index}"),
         name,
@@ -3648,6 +3670,88 @@ mod tests {
             dim: None,
             has_children,
         }
+    }
+
+    fn each_tree_loop_doc() -> PlanTree {
+        compile_doc(
+            "interface:\n  inputs:\n    topics: {type: array, default: [\"cats\", \"dogs\"]}\neffects:\n  - name: drafts\n    type: loop\n    flow: tree\n    each: {in: input.topics, as: topic}\n    body:\n      - name: draft\n        type: tool\n        provider: shell\n        params: {command: echo}\n",
+        )
+    }
+
+    #[test]
+    fn band_lane_name_is_a_labelled_passs_own_label_with_no_pass_n_prefix() {
+        let plan = each_tree_loop_doc();
+        let state = serde_json::json!({
+            "input": {"topics": ["cats", "dogs"]},
+            "prime": {"value": null, "meta": {},
+                "drafts": {"value": null, "meta": {"pass_labels": ["roof", null]}}}
+        });
+        let flat = flat_from(state.clone());
+        let header = minimal_header();
+        let model = crate::model::RunModel::new();
+        let ctx = Ctx {
+            flat: &flat,
+            plan: &plan,
+            unfolded_rows: &[],
+            header: &header,
+            state: Some(&state),
+            model: &model,
+            now: "2026-01-01T00:00:00Z",
+        };
+        let row = running_row("prime.drafts.iter_0");
+        assert_eq!(band_lane_name(&row, &ctx), "roof");
+    }
+
+    #[test]
+    fn band_lane_name_is_the_each_item_with_no_pass_n_prefix_once_unlabelled() {
+        let plan = each_tree_loop_doc();
+        let state = serde_json::json!({
+            "input": {"topics": ["cats", "dogs"]},
+            "prime": {"value": null, "meta": {},
+                "drafts": {"value": null, "meta": {}}}
+        });
+        let flat = flat_from(state.clone());
+        let header = minimal_header();
+        let model = crate::model::RunModel::new();
+        let ctx = Ctx {
+            flat: &flat,
+            plan: &plan,
+            unfolded_rows: &[],
+            header: &header,
+            state: Some(&state),
+            model: &model,
+            now: "2026-01-01T00:00:00Z",
+        };
+        let row = running_row("prime.drafts.iter_0");
+        assert_eq!(band_lane_name(&row, &ctx), "cats");
+        let row = running_row("prime.drafts.iter_1");
+        assert_eq!(band_lane_name(&row, &ctx), "dogs");
+    }
+
+    #[test]
+    fn band_lane_name_falls_back_to_pass_n_once_the_each_item_isnt_plain_text() {
+        let plan = compile_doc(
+            "interface:\n  inputs:\n    topics: {type: array, default: [1, 2]}\neffects:\n  - name: drafts\n    type: loop\n    flow: tree\n    each: {in: input.topics, as: topic}\n    body:\n      - name: draft\n        type: tool\n        provider: shell\n        params: {command: echo}\n",
+        );
+        let state = serde_json::json!({
+            "input": {"topics": [1, 2]},
+            "prime": {"value": null, "meta": {},
+                "drafts": {"value": null, "meta": {}}}
+        });
+        let flat = flat_from(state.clone());
+        let header = minimal_header();
+        let model = crate::model::RunModel::new();
+        let ctx = Ctx {
+            flat: &flat,
+            plan: &plan,
+            unfolded_rows: &[],
+            header: &header,
+            state: Some(&state),
+            model: &model,
+            now: "2026-01-01T00:00:00Z",
+        };
+        let row = running_row("prime.drafts.iter_0");
+        assert_eq!(band_lane_name(&row, &ctx), "pass 1");
     }
 
     #[test]

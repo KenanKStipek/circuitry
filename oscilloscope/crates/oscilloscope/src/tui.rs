@@ -10950,6 +10950,47 @@ fn truncate_label(label: &str, max: usize) -> String {
     }
 }
 
+/// [`truncate_label`], but a cut name leaves one blank cell before
+/// `max` (DESIGN.md §6.3g: a band lane's own name never touches the
+/// glyph that follows it) -- a name that already fits `max` is
+/// unchanged, still filling the column right up to its own edge.
+fn truncate_label_with_gap(label: &str, max: usize) -> String {
+    let count = label.chars().count();
+    if count <= max {
+        label.to_string()
+    } else {
+        format!(
+            "{}…",
+            label
+                .chars()
+                .take(max.saturating_sub(2))
+                .collect::<String>()
+        )
+    }
+}
+
+#[cfg(test)]
+mod truncate_label_with_gap_tests {
+    use super::*;
+
+    #[test]
+    fn a_name_that_fits_is_left_untouched() {
+        assert_eq!(truncate_label_with_gap("cats", 9), "cats");
+    }
+
+    #[test]
+    fn a_name_one_cell_longer_than_its_column_is_cut_with_a_blank_cell_to_spare() {
+        let column = LEVEL_NAME_TEXT_WIDTH;
+        let name: String = "pass 1 abc".chars().take(column + 1).collect();
+        let cut = truncate_label_with_gap(&name, column);
+        assert!(
+            cut.chars().count() < column,
+            "{cut:?} should leave at least one blank cell in a {column}-cell column"
+        );
+        assert!(cut.ends_with('…'), "{cut:?}");
+    }
+}
+
 /// A bar of filled block characters, `value`'s own share of `max`
 /// (issue #527's "scaled to the larger of the two") — `max == 0`
 /// draws an empty bar rather than dividing by zero. Shared by the
@@ -15219,7 +15260,7 @@ fn flow_paint_band(
         match row {
             BandRow::Lane(lane) => {
                 let (glyph, glyph_style) = flow_band_lane_glyph(lane.status, ctx);
-                let name = truncate_label(&lane.name, LEVEL_NAME_TEXT_WIDTH);
+                let name = truncate_label_with_gap(&lane.name, LEVEL_NAME_TEXT_WIDTH);
                 flow_paint_row(
                     buf,
                     area,
