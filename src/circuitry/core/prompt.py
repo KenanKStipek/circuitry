@@ -40,6 +40,7 @@ from .answers import AnswerParseError, parse_boolean_answer, parse_number_answer
 from .cancellation import get_token
 from .concurrency import RUNTIME_CONFIG_KEY as _CONCURRENCY_LIMITER_KEY
 from .effect_identity import model_call
+from .label import render_effect_label
 from .prompt_compose import (
     declared_prompts,
     known_effect_names,
@@ -617,6 +618,12 @@ class PromptDefinition:
     # unmodified.
     split: SplitDef | None = None
 
+    # An optional Mustache template (#861), rendered against the same
+    # context `template`/`messages` render against, right as this prompt
+    # starts -- names the pass it ran in, or the prompt itself. See
+    # core.label.render_effect_label.
+    label: str | None = None
+
 
 class PromptRuntime:
     """
@@ -799,6 +806,13 @@ class PromptRuntime:
             meta.pop("http_status", None)
             meta["completed_at"] = _now_iso()
             node["value"] = None
+            label, label_warning = render_effect_label(self.defn.label, effective_ctx)
+            if label_warning:
+                logger.warning("Prompt %r: %s", self.defn.name, label_warning)
+            if label:
+                meta["label"] = label
+            else:
+                meta.pop("label", None)
             store.fire_effect_start(self.defn.name, node)
             if self.verbose:
                 if self.cb_start is not None:
@@ -902,6 +916,17 @@ class PromptRuntime:
             resolved_model = routed_model
             meta["model"] = resolved_model
             meta["model_reason"] = "router"
+
+        # An optional label (#861), rendered against the same context the
+        # prompt's own template did, right before start fires -- the same
+        # moment the run itself decides what, if anything, names this pass.
+        label, label_warning = render_effect_label(self.defn.label, effective_ctx)
+        if label_warning:
+            logger.warning("Prompt %r: %s", self.defn.name, label_warning)
+        if label:
+            meta["label"] = label
+        else:
+            meta.pop("label", None)
 
         # Everything an observer needs to reason about the decision being
         # dispatched — resolved adapter/model, the rendered prompt, and the

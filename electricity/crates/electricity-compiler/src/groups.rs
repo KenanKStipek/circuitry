@@ -138,6 +138,7 @@ mod tests {
             labels: None,
             enabled: true,
             resume_mode: electricity_bytecode::ResumeMode::Continue,
+            label: None,
         }
     }
 
@@ -171,6 +172,7 @@ mod tests {
             labels: None,
             enabled: true,
             resume_mode: electricity_bytecode::ResumeMode::Continue,
+            label: None,
         }
     }
 
@@ -187,6 +189,7 @@ mod tests {
                 labels: None,
                 enabled: true,
                 resume_mode: electricity_bytecode::ResumeMode::Continue,
+                label: None,
             },
             prompts: IndexMap::new(),
             effect_names: BTreeSet::new(),
@@ -280,6 +283,7 @@ mod tests {
             labels: None,
             enabled: true,
             resume_mode: electricity_bytecode::ResumeMode::Continue,
+            label: None,
         };
         let loop_op = Op {
             path: EffectPath::root().push_name("loop1"),
@@ -305,6 +309,7 @@ mod tests {
             labels: None,
             enabled: true,
             resume_mode: electricity_bytecode::ResumeMode::Continue,
+            label: None,
         };
         let program = root_with(vec![loop_op]);
         let errors = unknown_group_errors(&program, &BTreeSet::new());

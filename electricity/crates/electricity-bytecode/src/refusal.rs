@@ -827,6 +827,7 @@ mod tests {
             labels: None,
             enabled: true,
             resume_mode: ResumeMode::Continue,
+            label: None,
         }
     }
 
@@ -842,6 +843,7 @@ mod tests {
             labels: None,
             enabled: true,
             resume_mode: ResumeMode::Continue,
+            label: None,
         }
     }
 
@@ -862,6 +864,7 @@ mod tests {
             labels: None,
             enabled: true,
             resume_mode: ResumeMode::Continue,
+            label: None,
         }
     }
 
@@ -1862,6 +1865,7 @@ mod tests {
             labels: None,
             enabled: true,
             resume_mode: ResumeMode::Continue,
+            label: None,
         };
         let program = program_with_root(root_block(vec![if_op]));
         let refusal = first_unsupported(&program, false, &m0()).unwrap();
@@ -1889,6 +1893,7 @@ mod tests {
             labels: None,
             enabled: true,
             resume_mode: ResumeMode::Continue,
+            label: None,
         };
         let program = program_with_root(root_block(vec![if_op]));
         let supported = Supported {
@@ -1939,6 +1944,7 @@ mod tests {
             labels: None,
             enabled: true,
             resume_mode: ResumeMode::Continue,
+            label: None,
         };
         let program = program_with_root(root_block(vec![if_op]));
         let refusal = first_unsupported(&program, false, &m0()).unwrap();
@@ -1971,6 +1977,7 @@ mod tests {
             labels: None,
             enabled: true,
             resume_mode: ResumeMode::Continue,
+            label: None,
         };
         let program = program_with_root(root_block(vec![if_op]));
         let refusal = first_unsupported(&program, false, &m0()).unwrap();
@@ -2021,6 +2028,7 @@ mod tests {
             labels: None,
             enabled: true,
             resume_mode: ResumeMode::Continue,
+            label: None,
         };
         let program = program_with_root(root_block(vec![inner]));
         let refusal = first_unsupported(&program, false, &m0()).unwrap();
@@ -2054,6 +2062,7 @@ mod tests {
             labels: None,
             enabled: true,
             resume_mode: ResumeMode::Continue,
+            label: None,
         };
         let program = program_with_root(root_block(vec![loop_op]));
         let refusal = first_unsupported(&program, false, &m0()).unwrap();
@@ -2087,6 +2096,7 @@ mod tests {
             labels: None,
             enabled: true,
             resume_mode: ResumeMode::Continue,
+            label: None,
         };
         let program = program_with_root(root_block(vec![loop_op]));
         let supported = Supported {
@@ -2214,6 +2224,7 @@ mod tests {
             labels: None,
             enabled: true,
             resume_mode: ResumeMode::Continue,
+            label: None,
         };
         let program = program_with_root(root_block(vec![loop_op]));
         let supported = Supported {
@@ -2249,6 +2260,7 @@ mod tests {
             labels: None,
             enabled: true,
             resume_mode: ResumeMode::Continue,
+            label: None,
         };
         let program = program_with_root(root_block(vec![loop_op]));
         let supported = Supported {

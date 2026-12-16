@@ -1,0 +1,7 @@
+{
+  "spec_case": "#861",
+  "description": "A labelled reflector inside an `each` loop, the label reading the loop's own binding (`{{part}}`): the reflector's own `start` line for each pass carries that pass's value, the same context every other effect type's own label already renders against.",
+  "engines": ["python", "electricity"],
+  "config": "config.json",
+  "expect": "success"
+}

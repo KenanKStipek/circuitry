@@ -10,6 +10,7 @@ gives a template that fails to render.
 
 from __future__ import annotations
 
+import logging
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -17,12 +18,15 @@ from typing import Any
 
 from ..cli.redaction import redact
 from ..output import console as _console
+from .label import render_effect_label
 from .prompt_compose import (
     declared_prompts,
     known_effect_names,
     render_with_composition,
 )
 from .store import Store
+
+logger = logging.getLogger(__name__)
 
 
 def _now_iso() -> str:
@@ -57,6 +61,11 @@ class YieldDefinition:
 
     # False = skip execution and write a disabled node (see core.disabled).
     enabled: bool = True
+
+    # An optional Mustache template (#861), rendered against the same
+    # context ``template`` renders against, right before this effect's
+    # own start fires. See core.label.render_effect_label.
+    label: str | None = None
 
 
 class YieldRuntime:
@@ -109,6 +118,14 @@ class YieldRuntime:
         meta["completed_at"] = None
         meta["error"] = None
         meta["dry_run"] = self.dry_run
+
+        label, label_warning = render_effect_label(self.defn.label, effective_ctx)
+        if label_warning:
+            logger.warning("Yield %r: %s", self.defn.name, label_warning)
+        if label:
+            meta["label"] = label
+        else:
+            meta.pop("label", None)
 
         indent = "  " * self.depth
         store.fire_effect_start(self.defn.name, node)

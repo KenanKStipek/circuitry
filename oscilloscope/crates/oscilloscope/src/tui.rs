@@ -16312,6 +16312,7 @@ mod golden_tests {
             labels: None,
             enabled: true,
             resume_mode: electricity_bytecode::ResumeMode::Continue,
+            label: None,
         }
     }
 
@@ -16345,6 +16346,7 @@ mod golden_tests {
             labels: None,
             enabled: true,
             resume_mode: electricity_bytecode::ResumeMode::Continue,
+            label: None,
         }
     }
 
@@ -16392,6 +16394,7 @@ mod golden_tests {
                         labels: None,
                         enabled: true,
                         resume_mode: electricity_bytecode::ResumeMode::Continue,
+                        label: None,
                     },
                 ],
                 overlay: false,
@@ -16400,6 +16403,7 @@ mod golden_tests {
             labels: None,
             enabled: true,
             resume_mode: electricity_bytecode::ResumeMode::Continue,
+            label: None,
         };
         let program = Program {
             root,
@@ -16444,6 +16448,7 @@ mod golden_tests {
                     labels: None,
                     enabled: true,
                     resume_mode: electricity_bytecode::ResumeMode::Continue,
+                    label: None,
                 }],
                 overlay: false,
             }),
@@ -16451,6 +16456,7 @@ mod golden_tests {
             labels: None,
             enabled: true,
             resume_mode: electricity_bytecode::ResumeMode::Continue,
+            label: None,
         };
         let program = Program {
             root,
@@ -19222,6 +19228,7 @@ mod golden_tests {
             labels: None,
             enabled: true,
             resume_mode: electricity_bytecode::ResumeMode::Continue,
+            label: None,
         };
         let program = Program {
             root,

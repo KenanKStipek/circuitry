@@ -1189,8 +1189,19 @@ pub(crate) async fn execute_prompt(
             pop_leaf(&meta_node, "http_status");
             set_leaf(store, &meta_node, "completed_at", now_iso());
             set_leaf(store, &effect_node, "value", Value::None);
+            let (label, label_warning) =
+                super::render_effect_label(op.label.as_ref(), &render_root);
+            if let Some(warning) = label_warning {
+                let name_repr = Value::Str(name.to_string()).py_repr();
+                log::warn!("Prompt {name_repr}: {warning}");
+            }
+            if let Some(label) = &label {
+                set_leaf(store, &meta_node, "label", Value::Str(label.clone()));
+            } else {
+                pop_leaf(&meta_node, "label");
+            }
             let effect_path = frame.effect_path(&op.path);
-            let instance = observer.effect_start(&effect_path);
+            let instance = observer.effect_start(&effect_path, label.as_deref());
             observer.record_totals(&store.snapshot(&meta_node));
             observer.effect_complete(
                 &effect_path,
@@ -1355,8 +1366,21 @@ pub(crate) async fn execute_prompt(
     }
     observer.write();
 
+    // An optional label (#861), rendered against the same context the
+    // prompt's own template did, right before start fires.
+    let (label, label_warning) = super::render_effect_label(op.label.as_ref(), &render_root);
+    if let Some(warning) = label_warning {
+        let name_repr = Value::Str(name.to_string()).py_repr();
+        log::warn!("Prompt {name_repr}: {warning}");
+    }
+    if let Some(label) = &label {
+        set_leaf(store, &meta_node, "label", Value::Str(label.clone()));
+    } else {
+        pop_leaf(&meta_node, "label");
+    }
+
     let effect_path = frame.effect_path(&op.path);
-    let instance = observer.effect_start(&effect_path);
+    let instance = observer.effect_start(&effect_path, label.as_deref());
 
     let (max_attempts, backoff_ms): (u32, u32) = match prompt.retries {
         Some(policy) => (policy.max_attempts, policy.backoff_ms),
@@ -2425,6 +2449,7 @@ mod tests {
             labels: None,
             enabled: true,
             resume_mode: electricity_bytecode::ResumeMode::Continue,
+            label: None,
         };
 
         // Not the attempts-exhausted call site: a later pass's own error

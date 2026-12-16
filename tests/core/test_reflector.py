@@ -328,6 +328,45 @@ def test_reflector_single_iteration() -> None:
     assert planner["meta"]["iterations"][0]["done"] is True
 
 
+def test_reflector_drops_a_stale_label_when_a_reused_node_renders_empty() -> None:
+    """A reused node (an unnamed loop's later pass, a --resume/--state
+    carryover) keeps no earlier pass's own label once a later render
+    comes back empty -- every effect type that writes `meta.label` pops
+    the key instead of leaving it (#861). Only the tool's own removal is
+    pinned by a conformance case; the reflector's is pinned here, since
+    its scripted-reply bookkeeping makes it unwieldy inside that case."""
+    plan_yaml = yaml.dump({"done": True, "effects": []})
+    adapter = _mock_adapter(plan_yaml)
+
+    orch = {
+        "effects": [
+            {
+                "type": "reflector",
+                "name": "planner",
+                "label": "{{input.tag}}",
+                "max_effects": 5,
+                "effects": [
+                    {"type": "prompt", "name": "propose_steps", "template": "Generate a plan."}
+                ],
+            }
+        ]
+    }
+
+    root = compile_orchestration(orch=orch)
+    store = Store(state={"input": {"tag": "first"}})
+
+    DynamicRuntime(root, adapter=adapter, model="test-model").execute(store=store)
+    assert store.state["prime"]["planner"]["meta"]["label"] == "first"
+
+    # The same node, reused (its own node keeps `meta.iterations` and
+    # `meta.generated` across calls, same as an unnamed loop's later
+    # pass reusing a body effect's node) -- this call's own label
+    # renders empty, so the first call's own label must not survive it.
+    store.state["input"]["tag"] = ""
+    DynamicRuntime(root, adapter=adapter, model="test-model").execute(store=store)
+    assert "label" not in store.state["prime"]["planner"]["meta"]
+
+
 def test_reflector_dry_run() -> None:
     """Dry run stops after inner execution without executing generated effects."""
     adapter = _mock_adapter("dry run response")

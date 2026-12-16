@@ -1,0 +1,6 @@
+{
+  "spec_case": "#861",
+  "description": "A `label:` template that renders only whitespace cleans to empty, which is no label at all -- the `start` line gains no `label` key, and `meta.label` is never set.",
+  "engines": ["python", "electricity"],
+  "expect": "success"
+}

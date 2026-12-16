@@ -988,6 +988,147 @@ def test_a_bare_restart_and_saved_state_reference_resolves_the_same_as_dotted_vi
     assert first_value["bare"] == first_value["dotted"] == "SEEDED-SECOND"
 
 
+#: A chain loop's own `label:` (#861), one pass per part; the last part's
+#: own body always fails (`json: parse` on non-JSON text), so a first run
+#: stops mid-pass at iteration 2 with passes 0-1 already complete --
+#: `--resume` then continues only that pass. Port of this file's own
+#: `run` subcommand through `--state` (the conformance harness's own
+#: legacy positional form has none), parametrized over `ENGINES` like
+#: `test_a_bare_restart_and_saved_state_reference_resolves_the_same_as_
+#: dotted_via_state` above.
+RESUME_LABELLED_LOOP_ORCHESTRATION = (
+    "name: resume-labelled-loop\n"
+    "effects:\n"
+    "  - type: loop\n"
+    "    name: parts\n"
+    "    label: \"{{part}}\"\n"
+    "    each: {in: \"input.parts\", as: \"part\"}\n"
+    "    body:\n"
+    "      - type: tool\n"
+    "        name: paint\n"
+    "        provider: json\n"
+    "        params: {mode: parse, input: \"{{{part}}}\"}\n"
+    "interface:\n"
+    "  inputs:\n"
+    "    parts: {type: array, default: ['\"roof\"', '\"siding\"', 'not-json']}\n"
+)
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_resume_over_a_labelled_loop_only_re_fires_the_unfinished_pass(
+    tmp_path: Path, electricity_binary: Path, engine: str,
+) -> None:
+    home_dir = tmp_path / "home"
+    home_dir.mkdir()
+    case_dir = tmp_path / "case"
+    case_dir.mkdir()
+    (case_dir / "orchestration.yml").write_text(
+        RESUME_LABELLED_LOOP_ORCHESTRATION, encoding="utf-8"
+    )
+    (case_dir / "config.json").write_text("{}", encoding="utf-8")
+
+    first_out = case_dir / "first.json"
+    first = _run(
+        engine, electricity_binary, case_dir, home_dir,
+        ["orchestration.yml", "--config", "config.json", "--out", str(first_out)],
+    )
+    assert first.returncode == 1, (engine, first.stdout, first.stderr)
+    first_state = json.loads(first_out.read_text(encoding="utf-8"))
+    assert first_state["prime"]["parts"]["meta"]["completed_passes"] == [0, 1]
+    assert first_state["prime"]["parts"]["meta"]["pass_labels"] == [
+        '"roof"', '"siding"', "not-json",
+    ]
+
+    resumed_events_path = case_dir / "resumed.events.jsonl"
+    resumed_out = case_dir / "resumed.json"
+    resumed = _run(
+        engine, electricity_binary, case_dir, home_dir,
+        [
+            "orchestration.yml", "--config", "config.json",
+            "--state", str(first_out), "--resume", "last", "--force",
+            "--events", str(resumed_events_path), "--out", str(resumed_out),
+        ],
+    )
+    # The resumed pass (`not-json`) fails the same way every time -- the
+    # resumed run reaches it again and fails there too, proving resume
+    # reached it rather than skipping past it.
+    assert resumed.returncode == 1, (engine, resumed.stdout, resumed.stderr)
+
+    resumed_state = json.loads(resumed_out.read_text(encoding="utf-8"))
+    # Unchanged from the first run -- #270's own carryover, now also
+    # proven for `pass_labels`: a resumed run never resets it, and never
+    # re-fires a `pass` line for an already-finished pass, so there is
+    # nothing here to overwrite it with.
+    assert resumed_state["prime"]["parts"]["meta"]["pass_labels"] == [
+        '"roof"', '"siding"', "not-json",
+    ]
+    assert resumed_state["prime"]["parts"]["meta"]["completed_passes"] == [0, 1]
+
+    resumed_events = [
+        json.loads(line)
+        for line in resumed_events_path.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    resumed_passes = [e for e in resumed_events if e.get("ev") == "pass"]
+    # Only the one unfinished pass gets a fresh `pass` line -- passes 0
+    # and 1 are kept from the saved state, never re-dispatched, so
+    # `_execute_body` never runs for them again on this resumed run.
+    assert len(resumed_passes) == 1
+    assert resumed_passes[0]["path"] == "prime.parts"
+    assert resumed_passes[0]["iteration"] == 2
+    assert resumed_passes[0]["label"] == "not-json"
+
+
+#: `tests/conformance/cases/c861-label-unnamed-loop`'s own document: an
+#: unnamed labelled loop has no node of its own, so the harness's own
+#: order check (`tests/conformance/normalize.py::_split_and_check_order`)
+#: asserts nothing about where its `pass` lines fall relative to a
+#: `start` line that doesn't exist for their shared path. Pinned here
+#: instead, straight from `--events`' own file order: each `pass` line
+#: still sits after the previous pass's last `end` and before that
+#: pass's own first `start`.
+_UNNAMED_LOOP_CASE_DIR = Path(__file__).resolve().parent / "cases" / "c861-label-unnamed-loop"
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_an_unnamed_loops_own_pass_line_falls_between_consecutive_passes_bodies(
+    tmp_path: Path, electricity_binary: Path, engine: str,
+) -> None:
+    home_dir = tmp_path / "home"
+    home_dir.mkdir()
+    events_path = tmp_path / "events.jsonl"
+    out_path = tmp_path / "out.json"
+    result = _run(
+        engine, electricity_binary, _UNNAMED_LOOP_CASE_DIR, home_dir,
+        [
+            "orchestration.yml",
+            "--events", str(events_path),
+            "--out", str(out_path),
+        ],
+    )
+    assert result.returncode == 0, (engine, result.stdout, result.stderr)
+
+    events = [
+        json.loads(line)
+        for line in events_path.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    pass_lines = [(i, e) for i, e in enumerate(events) if e.get("ev") == "pass"]
+    assert len(pass_lines) == 2, pass_lines
+
+    last_end_so_far: int | None = None
+    for pass_i, pass_event in pass_lines:
+        if last_end_so_far is not None:
+            assert pass_i > last_end_so_far, (pass_event, last_end_so_far)
+        first_start = next(
+            i for i, e in enumerate(events) if i > pass_i and e.get("ev") == "start"
+        )
+        assert pass_i < first_start, (pass_event, first_start)
+        last_end_so_far = next(
+            i for i, e in enumerate(events) if i > first_start and e.get("ev") == "end"
+        )
+
+
 def _last_refusal_error(result: subprocess.CompletedProcess[str]) -> str:
     """The refusal text from either engine's own `--last`/`--resume last`
     stdout -- cof prints a plain `Error: <message>` line (`console.print`,

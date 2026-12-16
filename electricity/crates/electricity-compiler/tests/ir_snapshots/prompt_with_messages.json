@@ -62,6 +62,7 @@
                   }
                 }
               },
+              "label": null,
               "labels": null,
               "name": "chat",
               "on_error": "Fail",
@@ -80,6 +81,7 @@
         }
       }
     },
+    "label": null,
     "labels": null,
     "name": "prime",
     "on_error": "Fail",

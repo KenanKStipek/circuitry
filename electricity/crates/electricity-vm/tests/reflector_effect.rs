@@ -138,6 +138,7 @@ fn plan_prompt(name: &str) -> Op {
         labels: None,
         enabled: true,
         resume_mode: electricity_bytecode::ResumeMode::Continue,
+        label: None,
     }
 }
 
@@ -213,6 +214,7 @@ fn reflector_leaf_with_inner(
         labels: None,
         enabled: true,
         resume_mode: electricity_bytecode::ResumeMode::Continue,
+        label: None,
     }
 }
 
@@ -316,6 +318,95 @@ fn check_value_ok() -> IndexMap<Value, Value> {
     let mut d = IndexMap::new();
     d.insert(Value::Str("ok".to_string()), Value::Bool(true));
     d
+}
+
+/// A reused node (an unnamed loop's later pass, a `--resume`/`--state`
+/// carryover) keeps no earlier pass's own label once a later render
+/// comes back empty, as on `core/reflector.py`'s side (#861): the
+/// reflector's own node pops `meta.label` instead of
+/// leaving it. Two `execute_root` calls over the same `Store`, the
+/// second with an empty `input.tag`, stand in for a reused node's
+/// second pass.
+#[tokio::test]
+async fn a_reused_node_drops_its_stale_label_when_a_later_render_is_empty() {
+    let mut reflector_op = reflector_leaf(
+        "plan_it",
+        "propose_steps",
+        1,
+        "generated",
+        true,
+        "plan it",
+        8,
+    );
+    reflector_op.label = Some(TemplateText::new("{{input.tag}}", false, Escape::None));
+
+    let store = Store::new();
+    let token = CancellationToken::new();
+    let registry = json_registry();
+    let limiter = Limiter::new();
+    let mut ctx = run_ctx(&registry, &limiter);
+    let adapters = registry_with_scripted();
+    ctx.default_adapter = Rc::new(FakeAdapter::new(
+        "scripted",
+        vec!["done: true\neffects: []", "done: true\neffects: []"],
+    ));
+    ctx.adapters = &adapters;
+    ctx.model = "m";
+    ctx.supported = electricity_bytecode::Supported::current(&[]);
+
+    let root = chain_dynamic(root_path(), "prime", OnError::Fail, vec![reflector_op]);
+    let observer = RecordingObserver::new();
+
+    let mut first_input = IndexMap::new();
+    first_input.insert(
+        Value::Str("tag".to_string()),
+        Value::Str("first".to_string()),
+    );
+    let mut first_dict = IndexMap::new();
+    first_dict.insert(Value::Str("input".to_string()), Value::Dict(first_input));
+    let first_ctx = Value::Dict(first_dict);
+
+    electricity_vm::execute_root(
+        &program(root.clone()),
+        &store,
+        &first_ctx,
+        &ctx,
+        &observer,
+        &token,
+        false,
+    )
+    .await
+    .unwrap();
+
+    let snapshot = store.snapshot(&store.root);
+    let prime = as_dict(get(as_dict(&snapshot), "prime").unwrap());
+    let refl = as_dict(get(prime, "plan_it").unwrap());
+    let meta = as_dict(get(refl, "meta").unwrap());
+    assert_eq!(get(meta, "label"), Some(&Value::Str("first".to_string())));
+
+    let mut second_input = IndexMap::new();
+    second_input.insert(Value::Str("tag".to_string()), Value::Str(String::new()));
+    let mut second_dict = IndexMap::new();
+    second_dict.insert(Value::Str("input".to_string()), Value::Dict(second_input));
+    let second_ctx = Value::Dict(second_dict);
+
+    electricity_vm::execute_root(
+        &program(root),
+        &store,
+        &second_ctx,
+        &ctx,
+        &observer,
+        &token,
+        false,
+    )
+    .await
+    .unwrap();
+
+    let snapshot = store.snapshot(&store.root);
+    let prime = as_dict(get(as_dict(&snapshot), "prime").unwrap());
+    let refl = as_dict(get(prime, "plan_it").unwrap());
+    let meta = as_dict(get(refl, "meta").unwrap());
+    assert_eq!(get(meta, "label"), None);
 }
 
 #[tokio::test]
