@@ -15764,6 +15764,7 @@ fn flow_level_track_line(
             Style::default().fg(ctx.theme.border),
         ));
     }
+    spans.push(Span::styled(" ", Style::default().fg(ctx.theme.border)));
     Line::from(spans)
 }
 
@@ -17217,7 +17218,7 @@ fn draw_flow_level_rail_pane(
             frame_width,
             scroll,
             visible_width,
-            inner.width.saturating_sub(1) as usize,
+            inner.width.saturating_sub(2) as usize,
             ctx,
         )),
         Rect {

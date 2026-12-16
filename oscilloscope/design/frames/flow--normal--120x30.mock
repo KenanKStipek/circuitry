@@ -30,7 +30,7 @@
 {border.focus}│                                                                                                                      │{/}
 {border.focus}│                                                                                                                      │{/}
 {border.focus}│ {/}{fg.muted}◂ Start   ▸ flaky · summary · End                                                                                    {/}{border.focus}│{/}
-{border.focus}│ {/}{accent.primary}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━{/}{border.default}──────────────────────────{/}{border.focus}│{/}
+{border.focus}│ {/}{accent.primary}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━{/}{border.default}────────────────────────── {/}{border.focus}│{/}
 {border.focus}│{/}{border.default}──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────{/}{border.focus}│{/}
 {border.focus}│ {/}{fg.title bold}Totals {/}{fg.default}↑796 ↓69 · {/}{fg.default bold}865 t  +12% {/}{fg.muted}Usual  {/}{fg.default}6/14 {/}{fg.muted}Effects  ETA {/}{fg.default}12:50:52  {/}{fg.muted}Cost {/}{fg.faint}—                                              {/}{border.focus}│{/}
 {border.focus}╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯{/}
@@ -42,5 +42,5 @@
 {border.default}│                                                            ││                                                        │{/}
 {border.default}│                                                            ││                                                        │{/}
 {border.default}╰────────────────────────────────────────────────────────────╯╰────────────────────────────────────────────────────────╯{/}
-{status.success} ✓ {/}{fg.default}iter_1 › draft finished {/}{fg.faint}· ↑118 ↓13 · 0.6s ago{/}
+{status.success} ✓ {/}{fg.default}gate › reply finished {/}{fg.faint}· ↑348 ↓41 · 0.6s ago{/}
 {keyhint.key bold on:statusbar.bg} ←→ {/}{keyhint.desc on:statusbar.bg}Scroll  {/}{keyhint.key bold on:statusbar.bg}↑↓ {/}{keyhint.desc on:statusbar.bg}Lane  {/}{keyhint.key bold on:statusbar.bg}enter {/}{keyhint.desc on:statusbar.bg}In  {/}{keyhint.key bold on:statusbar.bg}esc {/}{keyhint.desc on:statusbar.bg}Out  {/}{keyhint.key bold on:statusbar.bg}[/] {/}{keyhint.desc on:statusbar.bg}Pass  {/}{keyhint.key bold on:statusbar.bg}f {/}{keyhint.desc on:statusbar.bg}Follow  {/}{keyhint.key bold on:statusbar.bg}+/- {/}{keyhint.desc on:statusbar.bg}Lanes  {/}{keyhint.key bold on:statusbar.bg}0-3 {/}{keyhint.desc on:statusbar.bg}Screens                       {/}{keyhint.key bold on:statusbar.bg}? {/}{keyhint.desc on:statusbar.bg}Help  {/}{keyhint.key bold on:statusbar.bg}q {/}{keyhint.desc on:statusbar.bg}Quit {/}
