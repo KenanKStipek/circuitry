@@ -25548,61 +25548,6 @@ mod tape_frame_goldens {
         story
     }
 
-    fn levels_fixture_dir() -> std::path::PathBuf {
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../design/fixtures/levels")
-    }
-
-    fn levels_fixture_plan() -> oscilloscope_core::plan::PlanTree {
-        let dir = levels_fixture_dir();
-        let program = oscilloscope_core::plan::compile(
-            &dir.join("demo.yml"),
-            Some(&dir.join("config.json")),
-            &indexmap::IndexMap::new(),
-        )
-        .unwrap_or_else(|e| panic!("levels/demo.yml doesn't compile: {e}"));
-        oscilloscope_core::plan::PlanTree::from_program(&program)
-    }
-
-    fn levels_fixture_state(which: &str) -> serde_json::Value {
-        let dir = levels_fixture_dir();
-        let text = std::fs::read_to_string(dir.join(format!("run/state.live-{which}.json")))
-            .unwrap_or_else(|e| panic!("state.live-{which}.json: {e}"));
-        serde_json::from_str(&text).expect("valid JSON")
-    }
-
-    fn levels_fixture_events_up_to(now: &str) -> Vec<serde_json::Value> {
-        let now_dt = chrono::DateTime::parse_from_rfc3339(now).expect("now is RFC-3339");
-        let dir = levels_fixture_dir();
-        std::fs::read_to_string(dir.join("run/events.jsonl"))
-            .expect("events.jsonl")
-            .lines()
-            .filter(|l| !l.is_empty())
-            .map(|l| serde_json::from_str::<serde_json::Value>(l).expect("valid JSON line"))
-            .filter(|e| {
-                e.get("ts")
-                    .and_then(serde_json::Value::as_str)
-                    .and_then(|ts| chrono::DateTime::parse_from_rfc3339(ts).ok())
-                    .is_some_and(|ts| ts <= now_dt)
-            })
-            .collect()
-    }
-
-    /// `now`, `frozen_after_s` seconds after the fixture's own
-    /// `run_start` event.
-    fn levels_fixture_now(frozen_after_s: f64) -> String {
-        let dir = levels_fixture_dir();
-        let text = std::fs::read_to_string(dir.join("run/events.jsonl")).expect("events.jsonl");
-        let first: serde_json::Value =
-            serde_json::from_str(text.lines().next().expect("at least one event"))
-                .expect("valid JSON line");
-        let ts = first["ts"].as_str().expect("run_start has ts");
-        let run_start = chrono::DateTime::parse_from_rfc3339(ts).expect("ts is RFC-3339");
-        let now =
-            run_start + chrono::Duration::milliseconds((frozen_after_s * 1000.0).round() as i64);
-        now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
-    }
-
-    #[allow(clippy::too_many_arguments)]
     fn build_flow_screen(
         plan: &oscilloscope_core::plan::PlanTree,
         history: &crate::history_io::HistoryHandle,

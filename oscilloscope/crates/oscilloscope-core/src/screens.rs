@@ -5253,6 +5253,21 @@ fn loop_story_lines(
             let total = r.loop_progress.and_then(|p| p.total)?;
             let node = flat.get(&r.path);
             let ts = node.and_then(|n| n.created_at.clone());
+            // DESIGN.md §6.3f: a loop inside a pass is named with its
+            // own parents down to (never including) the nearest
+            // enclosing loop, the way the Tape's own row already
+            // does for the detail pane's title -- a top-level loop's
+            // own name is unchanged, with no enclosing loop to strip.
+            let name = rows
+                .iter()
+                .filter(|a| {
+                    a.kind == RowKind::Loop
+                        && a.path != r.path
+                        && crate::level::is_under(&a.path, &r.path)
+                })
+                .max_by_key(|a| a.path.len())
+                .map(|anc| crate::format::path_breadcrumb_relative_to(&r.path, &anc.path))
+                .unwrap_or_else(|| r.label.clone());
             // Issue #857: a `while` loop's own total
             // is its `max_iterations` bound, not a known pass count,
             // and its own width is always 1 (it is always chain flow).
@@ -5271,13 +5286,13 @@ fn loop_story_lines(
             let text = if is_each || finished_while_total.is_some() {
                 let total = finished_while_total.unwrap_or(total);
                 match model.loop_wide(plan, &r.path, total, is_each) {
-                    Some(wide) => format!("⟳ {} · {total} passes · {wide} wide", r.label),
-                    None => format!("⟳ {} · {total} passes", r.label),
+                    Some(wide) => format!("⟳ {name} · {total} passes · {wide} wide"),
+                    None => format!("⟳ {name} · {total} passes"),
                 }
             } else {
                 let (done, busy) = tape_loop_pass_counts(rows, &r.path);
                 let current = (done + busy).clamp(1, total.max(1));
-                format!("⟳ {} · pass {current} of up to {total}", r.label)
+                format!("⟳ {name} · pass {current} of up to {total}")
             };
             Some(crate::diff::LogLine {
                 ts,
