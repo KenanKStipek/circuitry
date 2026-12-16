@@ -2134,7 +2134,14 @@ pub fn build_level_rail(
     let is_root = host_idx == 0;
     let mut items = Vec::new();
     if is_root {
-        items.push(LevelItem::Station(start_station(header, zone)));
+        // DESIGN.md §6.3f's own frames: the run's own edges keep their
+        // glyph and name, but carry no headline or detail of their own
+        // here, unlike `build_rail`'s own Start/End (still the run's
+        // start clock and engine, for the All tiles' own rail).
+        let mut start = start_station(header, zone);
+        start.headline = Headline::Blank;
+        start.detail = Detail::Blank;
+        items.push(LevelItem::Station(start));
     }
     items.extend(build_level_children(
         rows,
@@ -2143,7 +2150,10 @@ pub fn build_level_rail(
         &ctx,
     ));
     if is_root {
-        items.push(LevelItem::Station(end_station(header)));
+        let mut end = end_station(header);
+        end.headline = Headline::Blank;
+        end.detail = Detail::Blank;
+        items.push(LevelItem::Station(end));
     }
     items
 }
@@ -2419,11 +2429,21 @@ fn collapsed_loop_station(row: &Row, ctx: &Ctx<'_>) -> Station {
         return container_ahead_station(row, ctx);
     }
     let tokens = row_tokens(&row.path, ctx.flat, ctx.model);
+    // DESIGN.md §6.3f: the loop glyph is the running `⟳` the
+    // breadcrumb above already echoes -- once the loop itself has
+    // ended, its own station reads done/failed like any other
+    // (`✓`/`✗`), the pass count carrying the "this was a loop" news
+    // instead, on the row below.
+    let row_kind = if edge_style(row.status.kind) == EdgeStyle::Live {
+        RowKind::Loop
+    } else {
+        RowKind::Unknown
+    };
     Station {
         path: row.path.clone(),
         selectable: true,
         is_edge: false,
-        row_kind: RowKind::Loop,
+        row_kind,
         status: row.status.kind,
         name: row.label.clone(),
         headline: Headline::Text(loop_level_progress_text(row, ctx)),

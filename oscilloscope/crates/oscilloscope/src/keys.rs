@@ -213,6 +213,12 @@ pub struct App {
     /// three at a time). Absent means the default rule applies
     /// (folded below 100 columns, or with four lanes or more).
     pub flow_lanes_open: std::collections::BTreeMap<String, usize>,
+    /// `tui.rs`'s own last-rendered height for the rail's own level
+    /// body (DESIGN.md §6.3f: "it starts open when the pane has the
+    /// rows"), the same `tree_viewport` lifecycle -- a parallel
+    /// section's own band reads this to pick its own default fold,
+    /// never the fork's older, lane-count-only rule.
+    pub flow_rail_rows: u16,
     /// The Signal screen's own scrub cursor (issue #688, §4: `←→`),
     /// a column index from the trace's own start -- `None` means
     /// following Now, the default; any scrub turns follow off, `n`
@@ -363,6 +369,7 @@ impl App {
             flow_step_out_before: None,
             flow_step_out_after: None,
             flow_lanes_open: std::collections::BTreeMap::new(),
+            flow_rail_rows: 0,
             signal_cursor_col: None,
             signal_drawn_col: None,
             signal_window_start: None,

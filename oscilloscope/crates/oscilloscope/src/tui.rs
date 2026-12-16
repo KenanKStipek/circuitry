@@ -14983,7 +14983,10 @@ fn flow_band_folded(band: &Band, app: &App, area_width: u16) -> bool {
     if let Some(&open) = app.flow_lanes_open.get(&band.path) {
         return open == 0;
     }
-    band.lanes.len() >= 4 || area_width < 100
+    // DESIGN.md §6.3f: "it starts open when the pane has the rows" --
+    // the band's own default is the rail's own row budget, not a
+    // fixed lane count the way a fork's older band already folds at.
+    band.lanes.len() as u16 > app.flow_rail_rows || area_width < 100
 }
 
 fn band_lane_progress_width(progress: &BandProgress) -> usize {
@@ -15426,14 +15429,21 @@ fn flow_level_item_is_ahead(item: &LevelItem) -> bool {
 /// live, the same rule a folded fork's own band already follows.
 fn flow_level_now_arrow_x(items: &[LevelItem], app: &App, area_width: u16) -> Option<usize> {
     let layout = flow_level_layout(items, app, area_width);
-    for (item, &(x_start, _)) in items.iter().zip(layout.iter()) {
+    for (i, (item, &(x_start, _))) in items.iter().zip(layout.iter()).enumerate() {
         match item {
             LevelItem::Station(s) => {
-                if !matches!(
-                    s.row_kind,
-                    oscilloscope_core::render::RowKind::If
-                        | oscilloscope_core::render::RowKind::Loop
-                ) && rail::edge_style(s.status) == EdgeStyle::Live
+                // A parallel section's own host station never gets the
+                // arrow itself (DESIGN.md §6.3f): the band right after
+                // it (`build_level_band`'s own pairing) does, since
+                // that's where the work it stands for actually is.
+                let hosts_a_band = matches!(items.get(i + 1), Some(LevelItem::Band(_)));
+                if !hosts_a_band
+                    && !matches!(
+                        s.row_kind,
+                        oscilloscope_core::render::RowKind::If
+                            | oscilloscope_core::render::RowKind::Loop
+                    )
+                    && rail::edge_style(s.status) == EdgeStyle::Live
                 {
                     return Some(x_start);
                 }
@@ -15460,7 +15470,7 @@ fn flow_level_now_arrow_x(items: &[LevelItem], app: &App, area_width: u16) -> Op
                     .iter()
                     .any(|l| matches!(l.progress, BandProgress::Active { .. }));
                 if has_live {
-                    return Some(x_start);
+                    return Some(x_start + 4); // DESIGN.md §6.3f: the first lane's own content, past "═╦═ " (BAND_LEAD)
                 }
             }
         }
@@ -16972,6 +16982,12 @@ fn draw_flow_level_rail_pane(
         return;
     }
     fill_border_rows(frame, inner, border_color);
+
+    // DESIGN.md §6.3f: a parallel section's own band reads this (set
+    // ahead of `scroll`'s own resolution, so both agree within this
+    // redraw) to pick its own default fold -- "it starts open when
+    // the pane has the rows".
+    app.flow_rail_rows = inner.height.saturating_sub(6);
 
     let visible_width = inner.width as usize;
     let scroll = flow_level_resolve_scroll(
