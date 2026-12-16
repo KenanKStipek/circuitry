@@ -3893,6 +3893,7 @@ mod tests {
             labels: None,
             enabled: true,
             resume_mode: electricity_bytecode::ResumeMode::Continue,
+            label: None,
         };
         let program = electricity_bytecode::Program {
             root: Op {
@@ -3911,6 +3912,7 @@ mod tests {
                         labels: None,
                         enabled: true,
                         resume_mode: electricity_bytecode::ResumeMode::Continue,
+                        label: None,
                     }],
                     overlay: false,
                 }),
@@ -3918,6 +3920,7 @@ mod tests {
                 labels: None,
                 enabled: true,
                 resume_mode: electricity_bytecode::ResumeMode::Continue,
+                label: None,
             },
             prompts: Default::default(),
             effect_names: Default::default(),
@@ -3994,6 +3997,7 @@ mod tests {
                                     labels: None,
                                     enabled: true,
                                     resume_mode: electricity_bytecode::ResumeMode::Continue,
+                                    label: None,
                                 }],
                                 overlay: true,
                             })),
@@ -4003,6 +4007,7 @@ mod tests {
                         labels: None,
                         enabled: true,
                         resume_mode: electricity_bytecode::ResumeMode::Continue,
+                        label: None,
                     }],
                     overlay: false,
                 }),
@@ -4010,6 +4015,7 @@ mod tests {
                 labels: None,
                 enabled: true,
                 resume_mode: electricity_bytecode::ResumeMode::Continue,
+                label: None,
             },
             prompts: Default::default(),
             effect_names: Default::default(),
@@ -4192,6 +4198,7 @@ mod tests {
             labels: None,
             enabled: true,
             resume_mode: electricity_bytecode::ResumeMode::Continue,
+            label: None,
         };
         electricity_bytecode::Program {
             root: Op {
@@ -4205,6 +4212,7 @@ mod tests {
                 labels: None,
                 enabled: true,
                 resume_mode: electricity_bytecode::ResumeMode::Continue,
+                label: None,
             },
             prompts: Default::default(),
             effect_names: Default::default(),
@@ -4274,6 +4282,7 @@ mod tests {
             labels: None,
             enabled: true,
             resume_mode: electricity_bytecode::ResumeMode::Continue,
+            label: None,
         };
         let named = |path: EffectPath, name: &str| {
             let mut op = tool(path);
@@ -4315,6 +4324,7 @@ mod tests {
                             labels: None,
                             enabled: true,
                             resume_mode: electricity_bytecode::ResumeMode::Continue,
+                            label: None,
                         },
                         named(root_path.push_name("b"), "b"),
                     ],
@@ -4324,6 +4334,7 @@ mod tests {
                 labels: None,
                 enabled: true,
                 resume_mode: electricity_bytecode::ResumeMode::Continue,
+                label: None,
             },
             prompts: Default::default(),
             effect_names: Default::default(),
@@ -4419,6 +4430,7 @@ mod tests {
                                     labels: None,
                                     enabled: true,
                                     resume_mode: electricity_bytecode::ResumeMode::Continue,
+                                    label: None,
                                 }],
                                 overlay: true,
                             }),
@@ -4432,6 +4444,7 @@ mod tests {
                         labels: None,
                         enabled: true,
                         resume_mode: electricity_bytecode::ResumeMode::Continue,
+                        label: None,
                     }],
                     overlay: false,
                 }),
@@ -4439,6 +4452,7 @@ mod tests {
                 labels: None,
                 enabled: true,
                 resume_mode: electricity_bytecode::ResumeMode::Continue,
+                label: None,
             },
             prompts: Default::default(),
             effect_names: Default::default(),
@@ -4560,6 +4574,7 @@ mod tests {
                         labels: None,
                         enabled: true,
                         resume_mode: electricity_bytecode::ResumeMode::Continue,
+                        label: None,
                     }],
                     overlay: false,
                 }),
@@ -4567,6 +4582,7 @@ mod tests {
                 labels: None,
                 enabled: true,
                 resume_mode: electricity_bytecode::ResumeMode::Continue,
+                label: None,
             },
             prompts: Default::default(),
             effect_names: Default::default(),

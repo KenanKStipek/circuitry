@@ -1,0 +1,11 @@
+name: c861-label-secret
+effects:
+  - type: tool
+    name: read_value
+    provider: env_vars
+    params: {mode: get, name: "CONFORMANCE_VALUE_861", default: ""}
+  - type: tool
+    name: marker
+    label: "{{prime.read_value.value}}"
+    provider: json
+    params: {mode: stringify, input: {x: 1}}

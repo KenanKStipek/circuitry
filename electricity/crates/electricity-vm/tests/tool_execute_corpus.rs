@@ -267,6 +267,7 @@ async fn golden_corpus_execute_tool() {
             labels: None,
             enabled: true,
             resume_mode: electricity_bytecode::ResumeMode::Continue,
+            label: None,
         };
 
         let store = Store::new();

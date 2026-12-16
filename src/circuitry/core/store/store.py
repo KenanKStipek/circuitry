@@ -182,6 +182,23 @@ def _prefixed_decision_cb(
     return _forward
 
 
+def _prefixed_pass_started_cb(
+    callback: Callable[[str, int, str], None] | None, prefix: str
+) -> Callable[[str, int, str], None] | None:
+    """Wrap ``pass_started`` the same way :func:`_prefixed_dispatch_cb`
+    wraps ``concurrent_dispatch`` (#861) -- a tree loop's own pass starts
+    inside its own worker thread, whose isolated store's ``own_path`` is
+    ``""`` (:func:`_under_prefix` then returns *prefix* itself).
+    """
+    if callback is None or not prefix:
+        return callback
+
+    def _forward(path: str, iteration: int, label: str) -> None:
+        callback(_under_prefix(prefix, path), iteration, label)
+
+    return _forward
+
+
 @dataclass
 class Store:
     """
@@ -249,6 +266,13 @@ class Store:
     #: See ``_OpenInstanceQuery`` above. ``None`` when nothing is wired
     #: (no ``--events``, or a store built without one, e.g. most tests).
     open_instance_id: _OpenInstanceQuery | None = None
+    #: Fired by a labelled loop (#861) at the start of every pass, before
+    #: that pass's first effect -- ``(path, iteration, label)``, where
+    #: ``path`` is the loop's own path (the same fallback :meth:`fire_report`
+    #: uses: this loop's own node, named or not) and ``label`` is already
+    #: rendered, cleaned and scrubbed. Never fired for a pass whose own
+    #: label rendered empty, nor for a loop with no ``label:`` at all.
+    pass_started: Callable[[str, int, str], None] | None = None
     _path_prefix: str = ""
     _lock: threading.RLock = field(default_factory=threading.RLock, repr=False)
     #: The top-level state dict this store is a view into; None for a root.
@@ -365,6 +389,7 @@ class Store:
             progress=self.progress,
             decision=self.decision,
             open_instance_id=self.open_instance_id,
+            pass_started=self.pass_started,
             _path_prefix=new_prefix,
             _lock=self._lock,
             _root_state=self.root_state,
@@ -434,6 +459,7 @@ class Store:
                 open_instance_id=_prefixed_open_instance_id_cb(
                     self.open_instance_id, self._path_prefix
                 ),
+                pass_started=_prefixed_pass_started_cb(self.pass_started, self._path_prefix),
                 _lock=self._lock,
                 _true_root=self.true_root_state,
             )
@@ -593,6 +619,36 @@ class Store:
             return
         path = self.own_path if name is None else self.effect_path(name)
         self.report(path, level, message, data)
+
+    def fire_pass_started(self, iteration: int, label: str) -> None:
+        """Notify ``pass_started`` (if set) that a labelled loop's pass
+        *iteration* begins, before that pass's first effect (#861).
+
+        Always fired at *this* store's own path (:attr:`own_path`) — the
+        loop's own node, named or not — the same fallback
+        :meth:`fire_report` uses for an unnamed effect, since a pass always
+        belongs to the loop currently executing it, never to a further
+        name. Callers only fire this for a pass whose own label did not
+        render empty.
+        """
+        if self.pass_started is None:
+            return
+        self.pass_started(self.own_path, iteration, label)
+
+    def set_pass_label(self, meta: dict[str, Any], index: int, label: str | None) -> None:
+        """Record *label* at pass *index* of a labelled loop's own
+        ``meta.pass_labels`` (#861), padding any earlier, not-yet-started
+        pass with ``None`` — under this store's own lock, so tree flow's
+        own concurrent passes never race the same list.
+        """
+        with self._lock:
+            labels = meta.get("pass_labels")
+            if not isinstance(labels, list):
+                labels = []
+                meta["pass_labels"] = labels
+            while len(labels) <= index:
+                labels.append(None)
+            labels[index] = label
 
     def fire_decision(
         self,

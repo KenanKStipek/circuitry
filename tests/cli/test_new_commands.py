@@ -51,6 +51,37 @@ def test_check_invalid_orchestration(tmp_path: Path):
     assert "Invalid" in result.stdout
 
 
+def test_check_refuses_an_effect_label_whose_mustache_syntax_doesnt_parse(tmp_path: Path):
+    """An effect's own `label:` (#861) is a document error the same way
+    every other malformed template field on that effect already is --
+    `cof check` refuses it before anything would run, with the same
+    text the run-time refusal (`c861-label-malformed`) gives."""
+    orch = _write(
+        tmp_path,
+        "bad_label.yml",
+        "effects:\n"
+        "  - type: loop\n"
+        "    name: parts\n"
+        "    label: \"{{#open\"\n"
+        "    each: {in: \"input.parts\", as: \"part\"}\n"
+        "    body:\n"
+        "      - type: tool\n"
+        "        name: paint\n"
+        "        provider: json\n"
+        "        params: {mode: stringify, input: {part: \"{{part}}\"}}\n"
+        "interface:\n"
+        "  inputs:\n"
+        "    parts: {type: array, default: ['roof']}\n",
+    )
+    result = runner.invoke(app, ["check", str(orch)])
+    assert result.exit_code == 1, result.stdout
+    assert "Invalid" in result.stdout
+    assert (
+        "prime.effects[0].label: malformed Mustache template: unclosed tag at line 1"
+        in result.stdout
+    )
+
+
 def test_check_json_output(tmp_path: Path):
     orch = _write(tmp_path, "valid.yml", VALID_ORCH)
     result = runner.invoke(app, ["check", str(orch), "--json"])

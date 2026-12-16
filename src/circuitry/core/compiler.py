@@ -237,6 +237,19 @@ def _check_templates(
             )
 
 
+def _compile_effect_label(effect: dict[str, Any], *, effect_path: str) -> str | None:
+    """An effect's own ``label:`` (#861): checked for Mustache syntax the
+    same way every other template field on this effect is
+    (:func:`_check_templates`), raised from here since this applies
+    inside an effect rather than at the document's own top level
+    (``document_check.label_syntax_error``). A non-string value is
+    :func:`schema_errors`' job like any other wrong-typed key.
+    """
+    label = effect.get("label")
+    _check_templates(label, effect_path=effect_path, field="label")
+    return label if isinstance(label, str) else None
+
+
 def _compile_allow_tools(
     effect: dict[str, Any], *, label: str, effect_path: str
 ) -> frozenset[str]:
@@ -936,6 +949,7 @@ def _compile_effect(
             resume=resume,
             labels=labels,
             finally_effects=tuple(compiled_finally),
+            label=_compile_effect_label(effect, effect_path=effect_path),
         )
 
     if effect_type in ("conditional", "if"):
@@ -1080,6 +1094,7 @@ def _compile_effect(
             else REFLECTOR_PRIME_V1,
             max_effects=max_effects,
             allow_tools=allow_tools,
+            label=_compile_effect_label(effect, effect_path=effect_path),
         )
 
     raise ValueError(f"Unsupported effect type at '{effect_path}': {effect_type!r}")
@@ -1181,6 +1196,7 @@ def _compile_conditional(
         threshold=threshold,
         on_error=on_error,
         labels=labels,
+        label=_compile_effect_label(effect, effect_path=effect_path),
     )
 
 
@@ -1365,6 +1381,7 @@ def _compile_loop(
         labels=labels,
         flow=flow,
         max_concurrency=max_concurrency,
+        label=_compile_effect_label(effect, effect_path=effect_path),
     )
 
 
@@ -1800,6 +1817,7 @@ def _compile_tool(
         limited=limited,
         confine_to=confine_to,
         prompt_file=prompt_file,
+        label=_compile_effect_label(effect, effect_path=effect_path),
     )
 
 
@@ -1973,6 +1991,7 @@ def _compile_use(
         expect=expect,
         parent_trusted=_current_document_trusted(),
         allow_tools=allow_tools,
+        label=_compile_effect_label(effect, effect_path=effect_path),
     )
 
 
@@ -2025,6 +2044,7 @@ def _compile_yield(effect: dict[str, Any], *, effect_path: str) -> YieldDefiniti
         inputs=inputs,
         on_error=on_error,
         description=description,
+        label=_compile_effect_label(effect, effect_path=effect_path),
     )
 
 
@@ -2351,4 +2371,5 @@ def _compile_prompt(
         description=description,
         group=group,
         split=split_def,
+        label=_compile_effect_label(effect, effect_path=effect_path),
     )

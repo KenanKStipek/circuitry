@@ -1,0 +1,6 @@
+{
+  "spec_case": "#861",
+  "description": "A tree loop's own `label:`, rendered at the start of every pass against that pass's own bindings. Each pass's own `pass` line fires when that pass starts, which may interleave with another pass's own body effects started concurrently; `meta.pass_labels` still collects one entry per pass, by index.",
+  "engines": ["python", "electricity"],
+  "expect": "success"
+}

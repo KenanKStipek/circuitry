@@ -1949,8 +1949,23 @@ pub async fn execute_use_with_ctx<R: ParamsCtx>(
     pop_leaf(&meta_node, "retries_used");
     pop_leaf(&meta_node, "attempts");
 
+    // An optional label (#861), rendered against the same context the
+    // child's own inputs render against, right before this use's own
+    // start fires -- never the `label` text just above, which names the
+    // child orchestration for a verbose line, not this feature.
+    let (own_label, own_label_warning) = super::render_effect_label(op.label.as_ref(), ctx);
+    if let Some(warning) = own_label_warning {
+        let name_repr = Value::Str(name.to_string()).py_repr();
+        log::warn!("Use {name_repr}: {warning}");
+    }
+    if let Some(own_label) = &own_label {
+        set_leaf(store, &meta_node, "label", Value::Str(own_label.clone()));
+    } else {
+        pop_leaf(&meta_node, "label");
+    }
+
     let effect_path = frame.effect_path(&op.path);
-    let instance: InstanceId = observer.effect_start(&effect_path);
+    let instance: InstanceId = observer.effect_start(&effect_path, own_label.as_deref());
 
     if run_ctx.dry_run {
         set_leaf(store, &meta_node, "completed_at", now_iso());
@@ -2267,11 +2282,11 @@ struct ChildObserver<'a> {
 }
 
 impl RunObserver for ChildObserver<'_> {
-    fn effect_start(&self, path: &EffectPath) -> InstanceId {
+    fn effect_start(&self, path: &EffectPath, label: Option<&str>) -> InstanceId {
         if *path == self.root_path {
             return 0;
         }
-        self.parent.effect_start(path)
+        self.parent.effect_start(path, label)
     }
 
     fn effect_complete(
@@ -2295,6 +2310,16 @@ impl RunObserver for ChildObserver<'_> {
     // child [`Frame`], which composes every path through
     // [`Frame::effect_path`], already namespaced under the `use` node.
     // No rewriting needed; forward it unchanged.
+    // A labelled loop's own `pass` line (#861) carries the same
+    // absolute, already-namespaced path its `start`/`end` do -- same
+    // reasoning as `dispatch` just below, forwarded unconditionally
+    // (never gated on `forward_dispatch`: a pass names *this* loop's
+    // own pass regardless of whether a tree dispatch above it also
+    // announces concurrency).
+    fn pass_started(&self, path: &EffectPath, iteration: usize, label: &str) {
+        self.parent.pass_started(path, iteration, label);
+    }
+
     fn dispatch(&self, path: &EffectPath, branches: usize, concurrency: usize) {
         if self.forward_dispatch {
             self.parent.dispatch(path, branches, concurrency);
@@ -2535,6 +2560,7 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             labels: None,
             enabled: true,
             resume_mode: electricity_bytecode::ResumeMode::Continue,
+            label: None,
         };
 
         let store = Store::new();
@@ -2672,6 +2698,7 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             labels: None,
             enabled: true,
             resume_mode: electricity_bytecode::ResumeMode::Continue,
+            label: None,
         };
 
         let store = Store::new();
@@ -2877,6 +2904,7 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             labels: None,
             enabled: true,
             resume_mode: electricity_bytecode::ResumeMode::Continue,
+            label: None,
         };
 
         let store = Store::new();
@@ -2990,6 +3018,7 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             labels: None,
             enabled: true,
             resume_mode: electricity_bytecode::ResumeMode::Continue,
+            label: None,
         };
 
         let store = Store::new();
@@ -3162,6 +3191,7 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             labels: None,
             enabled: true,
             resume_mode: electricity_bytecode::ResumeMode::Continue,
+            label: None,
         };
 
         let store = Store::new();
@@ -3400,6 +3430,7 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             labels: None,
             enabled: true,
             resume_mode: electricity_bytecode::ResumeMode::Continue,
+            label: None,
         };
         let effect_node = store
             .ensure_dict(&prime, Value::Str("step".to_string()))
@@ -3500,6 +3531,7 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             labels: None,
             enabled: true,
             resume_mode: electricity_bytecode::ResumeMode::Continue,
+            label: None,
         };
         let effect_node = store
             .ensure_dict(&store.root, Value::Str("step".to_string()))

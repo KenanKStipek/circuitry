@@ -13,6 +13,7 @@ from .answers import parse_boolean_answer
 from .cancellation import copy_signal_outranked_tag
 from .disabled import is_enabled
 from .effect_identity import model_call
+from .label import render_effect_label
 from .resume import effect_completed_ok
 from .scope import local_writes, scope_ctx
 from .store import Store
@@ -84,6 +85,12 @@ class ConditionalDefinition:
     # only — an unnamed conditional has no node to carry it). Observability
     # tagging, not behavior — see DynamicDefinition.labels.
     labels: Mapping[str, Any] | None = None
+
+    # An optional Mustache template (#861), rendered against the same
+    # context the condition itself evaluates against, right before this
+    # decision's own start fires. An unnamed conditional has no start
+    # event either, so it renders nothing. See core.label.render_effect_label.
+    label: str | None = None
 
 
 class ConditionalRuntime:
@@ -169,6 +176,13 @@ class ConditionalRuntime:
             meta["mode"] = self.defn.condition.mode
             meta["threshold"] = self.defn.threshold
             meta["labels"] = dict(self.defn.labels) if self.defn.labels else None
+            label, label_warning = render_effect_label(self.defn.label, ctx)
+            if label_warning:
+                logger.warning("Conditional %r: %s", self.defn.name, label_warning)
+            if label:
+                meta["label"] = label
+            else:
+                meta.pop("label", None)
             child_store = store.child(self.defn.name)
             # Before the condition is evaluated, so the decision's own start
             # brackets every start/complete pair its branch produces.
@@ -496,7 +510,7 @@ class ConditionalRuntime:
                             timeout_seconds=self.timeout_seconds,
                             verbose=self.verbose,
                             progress_display=self.progress_display,
-                        ).execute(store=child_store)
+                        ).execute(store=child_store, ctx=ctx)
 
                     elif isinstance(effect, ToolDefinition):
                         ToolRuntime(

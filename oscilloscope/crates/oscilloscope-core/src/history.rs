@@ -2269,6 +2269,7 @@ mod tests {
                 labels: None,
                 enabled: true,
                 resume_mode: electricity_bytecode::ResumeMode::Continue,
+                label: None,
             }
         }
 
@@ -2306,6 +2307,7 @@ mod tests {
                         labels: None,
                         enabled: true,
                         resume_mode: electricity_bytecode::ResumeMode::Continue,
+                        label: None,
                     },
                 ],
                 overlay: false,
@@ -2314,6 +2316,7 @@ mod tests {
             labels: None,
             enabled: true,
             resume_mode: electricity_bytecode::ResumeMode::Continue,
+            label: None,
         };
         let program = Program {
             root,
@@ -2426,6 +2429,7 @@ mod tests {
                 labels: None,
                 enabled: true,
                 resume_mode: electricity_bytecode::ResumeMode::Continue,
+                label: None,
             }
         }
 
@@ -2460,6 +2464,7 @@ mod tests {
                     labels: None,
                     enabled: true,
                     resume_mode: electricity_bytecode::ResumeMode::Continue,
+                    label: None,
                 }],
                 overlay: false,
             }),
@@ -2467,6 +2472,7 @@ mod tests {
             labels: None,
             enabled: true,
             resume_mode: electricity_bytecode::ResumeMode::Continue,
+            label: None,
         };
         let program = Program {
             root,
@@ -2599,6 +2605,7 @@ mod tests {
                 labels: None,
                 enabled: true,
                 resume_mode: electricity_bytecode::ResumeMode::Continue,
+                label: None,
             }
         }
 
@@ -2634,6 +2641,7 @@ mod tests {
                     labels: None,
                     enabled: true,
                     resume_mode: electricity_bytecode::ResumeMode::Continue,
+                    label: None,
                 }],
                 overlay: false,
             }),
@@ -2641,6 +2649,7 @@ mod tests {
             labels: None,
             enabled: true,
             resume_mode: electricity_bytecode::ResumeMode::Continue,
+            label: None,
         };
         let program = Program {
             root,

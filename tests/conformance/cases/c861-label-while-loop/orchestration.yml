@@ -1,0 +1,13 @@
+name: c861-label-while-loop
+effects:
+  - type: loop
+    name: counter
+    label: "pass {{iter.index}}"
+    while:
+      mode: cel
+      expr: "state.iter.count < 3"
+    body:
+      - type: tool
+        name: step
+        provider: json
+        params: {mode: stringify, input: {index: "{{iter.index}}"}}

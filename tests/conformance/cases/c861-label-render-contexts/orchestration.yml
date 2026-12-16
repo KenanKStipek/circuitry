@@ -1,0 +1,46 @@
+name: c861-label-render-contexts
+adapter: scripted
+model: test
+interface:
+  inputs:
+    x: {type: string, default: "ex"}
+effects:
+  - type: tool
+    name: seed
+    provider: json
+    params: {mode: stringify, input: {k: 1}}
+  - type: yield
+    name: y1
+    label: "{{input.x}}-{{seed.value}}"
+    template: "yielded"
+  - type: dynamic
+    name: dyn1
+    label: "{{input.x}}-{{seed.value}}"
+    effects:
+      - type: tool
+        name: inner_dyn
+        provider: json
+        params: {mode: stringify, input: {j: 1}}
+  - type: if
+    name: gate
+    label: "{{input.x}}-{{seed.value}}"
+    if: {mode: cel, expr: "true"}
+    then: []
+  - type: use
+    name: child
+    label: "{{input.x}}-{{seed.value}}"
+    inline: |
+      effects:
+        - type: tool
+          name: inner_use
+          provider: json
+          params: {mode: stringify, input: {m: 1}}
+  - type: reflector
+    name: plan_it
+    label: "{{input.x}}-{{seed.value}}"
+    prime_template: "Plan it."
+    allow_tools: [json]
+    effects:
+      - type: prompt
+        name: propose_steps
+        template: "propose steps"

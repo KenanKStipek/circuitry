@@ -20,7 +20,8 @@
     "description",
     "enabled",
     "group",
-    "split"
+    "split",
+    "label"
   ],
   "MessageDef": [
     "role",
@@ -51,7 +52,8 @@
     "group",
     "limited",
     "confine_to",
-    "prompt_file"
+    "prompt_file",
+    "label"
   ],
   "ExpectDef": [
     "mode",
@@ -77,7 +79,8 @@
     "parent_trusted",
     "allow_tools",
     "force_generated",
-    "generating_effect_path_override"
+    "generating_effect_path_override",
+    "label"
   ],
   "YieldDefinition": [
     "name",
@@ -85,7 +88,8 @@
     "inputs",
     "on_error",
     "description",
-    "enabled"
+    "enabled",
+    "label"
   ],
   "ReportDefinition": [
     "message",
@@ -105,7 +109,8 @@
     "prime_template",
     "max_effects",
     "enabled",
-    "allow_tools"
+    "allow_tools",
+    "label"
   ],
   "DynamicDefinition": [
     "name",
@@ -119,7 +124,8 @@
     "labels",
     "enabled",
     "prompts",
-    "effect_names"
+    "effect_names",
+    "label"
   ],
   "ConditionalDefinition": [
     "name",
@@ -129,7 +135,8 @@
     "threshold",
     "on_error",
     "enabled",
-    "labels"
+    "labels",
+    "label"
   ],
   "ConditionDef": [
     "mode",
@@ -149,7 +156,8 @@
     "flow",
     "max_concurrency",
     "enabled",
-    "labels"
+    "labels",
+    "label"
   ],
   "LoopWhileDef": [
     "mode",

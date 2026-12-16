@@ -72,7 +72,7 @@ pub(crate) async fn execute_reflector(
     reflector: &ReflectorOp,
     store: &Store,
     parent: &NodeRef,
-    _ctx_chain: &CtxChain,
+    ctx_chain: &CtxChain,
     frame: &Frame,
     run_ctx: &RunContext<'_>,
     observer: &dyn RunObserver,
@@ -100,8 +100,27 @@ pub(crate) async fn execute_reflector(
     // reflector.py::ReflectorRuntime.execute`'s own matching clear).
     store.set_leaf(&meta_node, key("error"), Value::None);
 
+    // An optional label (#861), rendered against exactly the context a
+    // sibling effect at this position sees (as `core/reflector.py::
+    // ReflectorRuntime.execute` does): the reflector
+    // itself takes no `ctx` of its own for its plan templates (each
+    // iteration below builds that context fresh), but its label is one
+    // context whatever the type, the same `ctx_chain` walk every other
+    // effect's own label already uses.
+    let live_root = LiveRoot::new(ctx_chain, store, frame);
+    let (label, label_warning) = super::render_effect_label(op.label.as_ref(), &live_root);
+    if let Some(warning) = label_warning {
+        let name_repr = Value::Str(name.to_string()).py_repr();
+        log::warn!("Reflector {name_repr}: {warning}");
+    }
+    if let Some(label) = &label {
+        store.set_leaf(&meta_node, key("label"), Value::Str(label.clone()));
+    } else {
+        super::pop_leaf(&meta_node, "label");
+    }
+
     let effect_path = frame.effect_path(&op.path);
-    let instance = observer.effect_start(&effect_path);
+    let instance = observer.effect_start(&effect_path, label.as_deref());
 
     let iterations = std::cmp::max(1, reflector.max_iterations);
 
@@ -248,6 +267,9 @@ async fn run_iteration(
         enabled: true,
         // Synthesized, with no `resume:` of its own -- never read.
         resume_mode: electricity_bytecode::ResumeMode::Continue,
+        // Synthesized -- a reflector's own inner dynamic has no `label:`
+        // of its own, same as every other generated field here.
+        label: None,
     };
     // Issue #516 §4(c): a reflector's own inner `dynamic` always resets
     // to display depth 0, regardless of the reflector's own ambient
@@ -397,6 +419,9 @@ async fn run_iteration(
         // `use_op`'s own `resume_mode` lives on the `UseOp` itself --
         // never read here.
         resume_mode: electricity_bytecode::ResumeMode::Continue,
+        // Synthesized -- a reflector's own generated `use` step has no
+        // `label:` of its own.
+        label: None,
     };
     // `_store_root(store)` at the top level: the reflector's own
     // *containing* scope (`parent`), never the inherited `CtxChain` --
@@ -624,6 +649,7 @@ fn prepend_prime_to_plan_prompt(region: &Region, plan_from_step: &str, prime_tex
                                 labels: op.labels.clone(),
                                 enabled: op.enabled,
                                 resume_mode: op.resume_mode,
+                                label: op.label.clone(),
                             };
                         }
                     }

@@ -4,6 +4,7 @@
 use crate::effects::{PromptOp, ReflectorOp, ReportOp, ResumeMode, ToolOp, UseOp, YieldOp};
 use crate::path::EffectPath;
 use crate::region::Region;
+use crate::template::TemplateText;
 use electricity_value::Value;
 use serde::Serialize;
 
@@ -108,6 +109,13 @@ pub struct Op {
     /// `crate::effects::UseOp::resume_mode` instead, since a `use`
     /// compiles to a `Leaf`, not a `Control`.
     pub resume_mode: ResumeMode,
+    /// `label:` (#861) -- every effect type's own optional Mustache
+    /// template, rendered against the same context its other templates
+    /// see, right as it starts. `None` for `LeafKind::Report`, which has
+    /// no `label:` of its own (it never fires `start`/`complete` at
+    /// all). On a `Region::Loop`, rendered at the start of every pass
+    /// instead of once -- see `electricity-vm`'s own loop exec.
+    pub label: Option<TemplateText>,
 }
 
 impl Op {
@@ -139,6 +147,7 @@ mod python_type_name_tests {
             labels: None,
             enabled: true,
             resume_mode: ResumeMode::Continue,
+            label: None,
         }
     }
 
