@@ -1,0 +1,87 @@
+interface:
+  inputs:
+    topics: {type: array, default: ["alpha", "beta", "gamma"]}
+    cases: {type: array, default: ["unit", "integration", "smoke"]}
+effects:
+  - name: rounds
+    type: loop
+    while: {mode: cel, expr: "state.iter.count < 2"}
+    max_iterations: 3
+    body:
+      - name: round
+        type: use
+        inputs:
+          topics: {from: input.topics}
+        inline: |
+          interface:
+            inputs:
+              topics: {type: array}
+          effects:
+            - name: items
+              type: loop
+              each: {in: input.topics, as: topic}
+              body:
+                - name: ask
+                  type: prompt
+                  template: "One sentence about {{topic}}."
+                - name: check
+                  type: tool
+                  provider: shell
+                  params: {command: sleep, args: ["2"], allowed_commands: ["sleep"]}
+                - name: save
+                  type: tool
+                  provider: shell
+                  params: {command: sleep, args: ["2"], allowed_commands: ["sleep"]}
+  - name: prep
+    type: dynamic
+    flow: tree
+    effects:
+      - name: index
+        type: use
+        inline: |
+          effects:
+            - name: build
+              type: tool
+              provider: shell
+              params: {command: sleep, args: ["1"], allowed_commands: ["sleep"]}
+      - name: tests
+        type: use
+        inputs:
+          cases: {from: input.cases}
+        inline: |
+          interface:
+            inputs:
+              cases: {type: array}
+          effects:
+            - name: suite
+              type: loop
+              each: {in: input.cases, as: case}
+              body:
+                - name: run_case
+                  type: tool
+                  provider: shell
+                  params: {command: sleep, args: ["2"], allowed_commands: ["sleep"]}
+      - name: lint
+        type: use
+        inline: |
+          effects:
+            - name: scan
+              type: tool
+              provider: shell
+              params: {command: sleep, args: ["2"], allowed_commands: ["sleep"]}
+            - name: decide
+              type: prompt
+              template: "Does this pass lint? Answer yes or no."
+      - name: fetch
+        type: use
+        inline: |
+          effects:
+            - name: pull
+              type: tool
+              provider: shell
+              params: {command: sleep, args: ["1"], allowed_commands: ["sleep"]}
+    finally:
+      - name: ready
+        type: tool
+        provider: shell
+        params: {command: sleep, args: ["1"], allowed_commands: ["sleep"]}
