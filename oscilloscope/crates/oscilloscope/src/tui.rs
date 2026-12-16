@@ -25548,6 +25548,61 @@ mod tape_frame_goldens {
         story
     }
 
+    fn levels_fixture_dir() -> std::path::PathBuf {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../design/fixtures/levels")
+    }
+
+    fn levels_fixture_plan() -> oscilloscope_core::plan::PlanTree {
+        let dir = levels_fixture_dir();
+        let program = oscilloscope_core::plan::compile(
+            &dir.join("demo.yml"),
+            Some(&dir.join("config.json")),
+            &indexmap::IndexMap::new(),
+        )
+        .unwrap_or_else(|e| panic!("levels/demo.yml doesn't compile: {e}"));
+        oscilloscope_core::plan::PlanTree::from_program(&program)
+    }
+
+    fn levels_fixture_state(which: &str) -> serde_json::Value {
+        let dir = levels_fixture_dir();
+        let text = std::fs::read_to_string(dir.join(format!("run/state.live-{which}.json")))
+            .unwrap_or_else(|e| panic!("state.live-{which}.json: {e}"));
+        serde_json::from_str(&text).expect("valid JSON")
+    }
+
+    fn levels_fixture_events_up_to(now: &str) -> Vec<serde_json::Value> {
+        let now_dt = chrono::DateTime::parse_from_rfc3339(now).expect("now is RFC-3339");
+        let dir = levels_fixture_dir();
+        std::fs::read_to_string(dir.join("run/events.jsonl"))
+            .expect("events.jsonl")
+            .lines()
+            .filter(|l| !l.is_empty())
+            .map(|l| serde_json::from_str::<serde_json::Value>(l).expect("valid JSON line"))
+            .filter(|e| {
+                e.get("ts")
+                    .and_then(serde_json::Value::as_str)
+                    .and_then(|ts| chrono::DateTime::parse_from_rfc3339(ts).ok())
+                    .is_some_and(|ts| ts <= now_dt)
+            })
+            .collect()
+    }
+
+    /// `now`, `frozen_after_s` seconds after the fixture's own
+    /// `run_start` event.
+    fn levels_fixture_now(frozen_after_s: f64) -> String {
+        let dir = levels_fixture_dir();
+        let text = std::fs::read_to_string(dir.join("run/events.jsonl")).expect("events.jsonl");
+        let first: serde_json::Value =
+            serde_json::from_str(text.lines().next().expect("at least one event"))
+                .expect("valid JSON line");
+        let ts = first["ts"].as_str().expect("run_start has ts");
+        let run_start = chrono::DateTime::parse_from_rfc3339(ts).expect("ts is RFC-3339");
+        let now =
+            run_start + chrono::Duration::milliseconds((frozen_after_s * 1000.0).round() as i64);
+        now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn build_flow_screen(
         plan: &oscilloscope_core::plan::PlanTree,
         history: &crate::history_io::HistoryHandle,
@@ -25640,6 +25695,105 @@ mod tape_frame_goldens {
             })
             .unwrap();
         assert_matches_mock(terminal.backend().buffer(), &mock, name, allowed_cells);
+    }
+
+    /// The levels fixture's own screen, at `host` (`oscilloscope_core::
+    /// level::choose_level`'s own choice, hand-picked here rather than
+    /// recomputed, since both new design frames are each recorded at
+    /// one exact moment), with `selected_path` the Selected pane's own
+    /// focus -- never `None`, both new frames always have one.
+    #[allow(clippy::too_many_arguments)]
+    fn build_levels_flow_screen(
+        which: &str,
+        secs: f64,
+        selected_path: &str,
+        host: &str,
+    ) -> (RenderState, oscilloscope_core::screens::FlowScreen, String) {
+        let plan = levels_fixture_plan();
+        let history =
+            crate::history_io::HistoryHandle::for_run(None, "demo.yml".to_string(), None, None);
+        let now = levels_fixture_now(secs);
+        let state = levels_fixture_state(which);
+        let events = levels_fixture_events_up_to(&now);
+        let mut model = oscilloscope_core::model::RunModel::new();
+        let story = build_story_lines(&events, &state, &plan, &mut model, false);
+        let mut rendered = oscilloscope_core::render::build_folded(
+            "demo.yml",
+            "cof 0.1.0",
+            &plan,
+            &mut model,
+            Some(&state),
+            oscilloscope_core::model::ProcessState::Running,
+            0.0,
+            &now,
+            &[],
+            true,
+            &Default::default(),
+        );
+        crate::history_io::apply_history_eta(
+            &history,
+            &mut rendered.header,
+            Some(&state),
+            &plan,
+            &now,
+        );
+        let flat = oscilloscope_core::model::flatten_state(&state);
+        let flow_screen = oscilloscope_core::screens::build_flow(
+            &rendered.unfolded_rows,
+            &rendered.rows,
+            &flat,
+            &plan,
+            &model,
+            &rendered.header,
+            Some(&state),
+            &story,
+            Some(selected_path),
+            &frame_zone(),
+            rendered.header.run_end_ts.as_deref(),
+            &now,
+            host,
+        );
+        (rendered, flow_screen, now)
+    }
+
+    #[test]
+    fn flow_nested_187x61_matches_the_frame() {
+        let (rendered, flow_screen, now) = build_levels_flow_screen(
+            "nested",
+            17.5,
+            "prime.rounds.iter_1.round.items.iter_1.check",
+            "prime.rounds.iter_1.round.items.iter_1",
+        );
+        let mut app = App::new(false);
+        app.follow = true;
+        assert_flow_frame(
+            "flow--nested--187x61",
+            187,
+            61,
+            &rendered,
+            &flow_screen,
+            &now,
+            &mut app,
+            &[],
+        );
+    }
+
+    #[test]
+    fn flow_parallel_187x61_matches_the_frame() {
+        let (rendered, flow_screen, now) =
+            build_levels_flow_screen("parallel", 25.5, "prime.prep.tests", "prime");
+        let mut app = App::new(false);
+        app.follow = true;
+        assert_flow_frame(
+            "flow--parallel--187x61",
+            187,
+            61,
+            &rendered,
+            &flow_screen,
+            &now,
+            &mut app,
+            &[],
+        );
     }
 
     #[test]
