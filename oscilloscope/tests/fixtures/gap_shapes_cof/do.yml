@@ -1,0 +1,38 @@
+adapter: scripted
+model: test
+interface:
+  inputs:
+    items: {type: array, default: [1, 2, 3]}
+effects:
+  - type: loop
+    name: passes
+    max_iterations: 6
+    while:
+      mode: cel
+      expr: "state.iter.count < 2"
+    body:
+      - type: use
+        name: pass
+        path: gap-pass.yml
+        outputs:
+          said: {path: prime.ask.value}
+  - type: loop
+    name: items
+    each: {in: "input.items", as: "item"}
+    body:
+      - type: tool
+        name: nap
+        provider: shell
+        params: {command: sleep, args: ["1"], allowed_commands: [sleep]}
+  - type: dynamic
+    name: fan
+    flow: tree
+    effects:
+      - {type: tool, name: a, provider: shell, params: {command: sleep, args: ["3"], allowed_commands: [sleep]}}
+      - {type: tool, name: b, provider: shell, params: {command: sleep, args: ["3"], allowed_commands: [sleep]}}
+      - {type: tool, name: c, provider: shell, params: {command: sleep, args: ["3"], allowed_commands: [sleep]}}
+      - {type: tool, name: d, provider: shell, params: {command: sleep, args: ["3"], allowed_commands: [sleep]}}
+finally:
+  - type: use
+    name: wrapup
+    path: gap-wrapup.yml

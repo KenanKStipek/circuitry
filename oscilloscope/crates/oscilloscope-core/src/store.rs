@@ -15,7 +15,7 @@
 //! nothing. Nothing is drawn for a store, or a whole container, that
 //! has not used any tokens at all.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 
@@ -994,13 +994,43 @@ pub struct StoreReadings {
 /// no tile for it at all (nothing to show), so counting from the
 /// tree itself would always read `0 of m` as "no loop running"
 /// rather than "none of its passes have tokens yet".
-fn passes_with_tokens_in_state(path: &str, flat: &BTreeMap<String, NodeMeta>) -> usize {
-    direct_children_of(path, flat)
+fn passes_with_tokens(path: &str, flat: &BTreeMap<String, NodeMeta>, model: &RunModel) -> usize {
+    let mut children: BTreeSet<String> = direct_children_of(path, flat)
         .into_iter()
         .filter(|child| is_pass_segment(child))
+        .collect();
+    // A pass whose only state node (a `use` with `outputs:`) has
+    // dropped its own children keeps no trace in `flat` of what its
+    // tokens were -- `step_intervals` still has the leaf steps osi
+    // observed before it collapsed (issue #857's Store Loop
+    // reading follow-up). One pass over the whole log groups every
+    // interval under `path` by its own pass segment as it goes, both
+    // to discover a pass like that at all and to know whether it has
+    // tokens -- never a second full scan of the log per candidate
+    // pass (issue #857's own indexed-lookups follow-up).
+    let prefix = format!("{path}.");
+    let mut has_tokens: BTreeSet<String> = BTreeSet::new();
+    for interval in model.step_intervals() {
+        let Some(rest) = interval.path.strip_prefix(prefix.as_str()) else {
+            continue;
+        };
+        let Some(seg) = rest.split('.').next() else {
+            continue;
+        };
+        let child = format!("{path}.{seg}");
+        if !is_pass_segment(&child) {
+            continue;
+        }
+        children.insert(child.clone());
+        if interval.tokens_sent.unwrap_or(0) > 0 || interval.tokens_received.unwrap_or(0) > 0 {
+            has_tokens.insert(child);
+        }
+    }
+    children
+        .into_iter()
         .filter(|child| {
             let (sent, received) = crate::model::subtree_tokens(child, flat);
-            sent > 0 || received > 0
+            sent > 0 || received > 0 || has_tokens.contains(child)
         })
         .count()
 }
@@ -1010,11 +1040,26 @@ fn passes_with_tokens_in_state(path: &str, flat: &BTreeMap<String, NodeMeta>) ->
 /// ended `FailedHandled` still gets a figure) --
 /// `plan::resolve_each_len`/`Row::loop_progress` supplies
 /// the planned pass count `m`.
+/// A loop's own total tokens, summed from the already-built table
+/// (state plus `step_intervals`' remembered rows alike, issue
+/// #857) rather than from `flat` alone, which a `use` child that
+/// declared `outputs:` may have nothing left for at all.
+fn loop_total_tokens(path: &str, table: &[StoreTableRow]) -> u64 {
+    let prefix = format!("{path}.");
+    table
+        .iter()
+        .filter(|r| r.path == path || r.path.starts_with(prefix.as_str()))
+        .map(StoreTableRow::tokens)
+        .sum()
+}
+
 pub fn build_store_readings(
     table: &[StoreTableRow],
     flat: &BTreeMap<String, NodeMeta>,
     header: &crate::render::Header,
     rows: &[crate::render::Row],
+    plan: &crate::plan::PlanTree,
+    model: &RunModel,
 ) -> StoreReadings {
     let largest = table
         .first()
@@ -1028,14 +1073,32 @@ pub fn build_store_readings(
     let running_loop = loop_rows
         .iter()
         .find(|r| r.status.kind == crate::model::StatusKind::Running);
-    let chosen = running_loop.or_else(|| {
+    // Issue #857: with no loop running, the one Readings
+    // names is the one with the most tokens, not merely the last
+    // non-`Pending` one in plan order (a token-free `each` loop
+    // that happens to come later would otherwise win).
+    let chosen = running_loop.copied().or_else(|| {
         loop_rows
             .iter()
-            .rfind(|r| r.status.kind != crate::model::StatusKind::Pending)
+            .filter(|r| r.status.kind != crate::model::StatusKind::Pending)
+            .copied()
+            .max_by_key(|r| loop_total_tokens(&r.path, table))
     });
     let loop_progress = chosen.and_then(|row| {
-        let total = row.loop_progress.as_ref().and_then(|p| p.total)?;
-        let with_tokens = passes_with_tokens_in_state(&row.path, flat);
+        let node = flat.get(&row.path);
+        let is_each = plan.loop_is_each(&row.path) || node.is_some_and(NodeMeta::is_each_loop);
+        // A `while` loop's own `progress.total` is its
+        // `max_iterations` bound, not a known pass count (issue
+        // #857): once it has finished, its exact `value.
+        // iterations` is the real pass count it ran, preferred over
+        // that bound.
+        let total = (!is_each)
+            .then(|| node.filter(|n| n.completed_at.is_some()))
+            .flatten()
+            .and_then(|n| n.value.get("iterations"))
+            .and_then(Value::as_u64)
+            .or_else(|| row.loop_progress.as_ref().and_then(|p| p.total))?;
+        let with_tokens = passes_with_tokens(&row.path, flat, model);
         Some((row.label.clone(), with_tokens, total))
     });
 
@@ -1123,8 +1186,46 @@ pub fn build_store(
         + header.tokens_received
         + header.tokens_sent_live_estimate
         + header.tokens_received_live_estimate;
-    let table = build_store_table(&tree, root_path, run_tokens);
-    let readings = build_store_readings(&table, flat, header, rows);
+    let mut table = build_store_table(&tree, root_path, run_tokens);
+    // Issue #857: a `use` child that declared `outputs:`
+    // drops its own prompts from state once it completes, so the
+    // tree above -- built from live state alone -- has nothing left
+    // to find for them. Every one osi has ever actually seen still
+    // gets a row here, from the durable record `RunModel::step_
+    // intervals` keeps even after the state node itself is gone;
+    // the most recent interval wins for a path recorded more than
+    // once (a retry, or an unnamed loop's own reused path).
+    let existing: std::collections::BTreeSet<String> =
+        table.iter().map(|r| r.path.clone()).collect();
+    let mut remembered_paths: std::collections::BTreeSet<String> =
+        std::collections::BTreeSet::new();
+    for interval in model.step_intervals().iter().rev() {
+        if existing.contains(&interval.path) || !remembered_paths.insert(interval.path.clone()) {
+            continue;
+        }
+        let Some(sent) = interval.tokens_sent else {
+            continue;
+        };
+        let received = interval.tokens_received.unwrap_or(0);
+        if sent == 0 && received == 0 {
+            continue;
+        }
+        let share_pct = if run_tokens > 0 {
+            ((sent + received) as f64 / run_tokens as f64 * 100.0).min(100.0)
+        } else {
+            0.0
+        };
+        table.push(StoreTableRow {
+            path: interval.path.clone(),
+            label: crate::format::path_breadcrumb_relative_to(&interval.path, root_path),
+            tokens_sent: sent,
+            tokens_received: received,
+            share_pct,
+            deviation_pct: None,
+        });
+    }
+    table.sort_by_key(|a| std::cmp::Reverse(a.tokens()));
+    let readings = build_store_readings(&table, flat, header, rows, plan, model);
     let largest_usual_step = header
         .history_step_usual
         .values()
@@ -2235,7 +2336,9 @@ mod tests {
         }));
         let header = empty_header();
         let table = build_store_table(&tree, "prime", 261);
-        let readings = build_store_readings(&table, &flat, &header, &rows);
+        let plan = crate::plan::PlanTree::empty();
+        let model = RunModel::new();
+        let readings = build_store_readings(&table, &flat, &header, &rows, &plan, &model);
         assert_eq!(readings.loop_progress, Some(("drafts".to_string(), 2, 3)));
     }
 
@@ -2272,7 +2375,9 @@ mod tests {
         }];
         let header = empty_header();
         let table = build_store_table(&tree, "prime", 0);
-        let readings = build_store_readings(&table, &flat, &header, &rows);
+        let plan = crate::plan::PlanTree::empty();
+        let model = RunModel::new();
+        let readings = build_store_readings(&table, &flat, &header, &rows, &plan, &model);
         assert_eq!(readings.loop_progress, Some(("drafts".to_string(), 0, 3)));
     }
 
@@ -2339,7 +2444,9 @@ mod tests {
         let flat: BTreeMap<String, NodeMeta> = BTreeMap::new();
         let header = empty_header();
         let table = build_store_table(&tree, "prime", 10);
-        let readings = build_store_readings(&table, &flat, &header, &[]);
+        let plan = crate::plan::PlanTree::empty();
+        let model = RunModel::new();
+        let readings = build_store_readings(&table, &flat, &header, &[], &plan, &model);
         assert_eq!(readings.loop_progress, None);
     }
 

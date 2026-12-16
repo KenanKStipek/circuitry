@@ -229,10 +229,28 @@ struct Ctx<'a> {
     now: &'a str,
 }
 
-fn row_tokens(path: &str, flat: &BTreeMap<String, NodeMeta>) -> Option<u64> {
+fn row_tokens(
+    path: &str,
+    flat: &BTreeMap<String, NodeMeta>,
+    model: &crate::model::RunModel,
+) -> Option<u64> {
     let (sent, received) = subtree_tokens(path, flat);
     let total = sent + received;
-    (total > 0).then_some(total)
+    if total > 0 {
+        return Some(total);
+    }
+    if flat.contains_key(path) {
+        return None;
+    }
+    // A kept row's own node has already left state (a `use` child
+    // with declared `outputs:` chief among them, issue #857) -- the
+    // Tape row already falls back to the durable per-step record
+    // for the same reason (`RunModel::last_seen_tokens`); a station
+    // on the rail must read the same figures, never an empty bar.
+    model
+        .last_seen_tokens(path)
+        .map(|(sent, received)| sent + received)
+        .filter(|&total| total > 0)
 }
 
 fn usual_tokens(path: &str, ctx: &Ctx<'_>) -> Option<u64> {
@@ -347,7 +365,7 @@ fn container_ahead_station(row: &Row, ctx: &Ctx<'_>) -> Station {
 fn prompt_headline_detail(row: &Row, ctx: &Ctx<'_>) -> (Headline, Detail) {
     match row.status.kind {
         StatusKind::Done => {
-            let total = row_tokens(&row.path, ctx.flat).unwrap_or(0);
+            let total = row_tokens(&row.path, ctx.flat, ctx.model).unwrap_or(0);
             let usual = usual_tokens(&row.path, ctx);
             (
                 Headline::Tokens { total, usual },
@@ -416,7 +434,7 @@ fn prompt_headline_detail(row: &Row, ctx: &Ctx<'_>) -> (Headline, Detail) {
 fn agent_headline_detail(row: &Row, ctx: &Ctx<'_>) -> (Headline, Detail) {
     match row.status.kind {
         StatusKind::Done => {
-            let total = row_tokens(&row.path, ctx.flat).unwrap_or(0);
+            let total = row_tokens(&row.path, ctx.flat, ctx.model).unwrap_or(0);
             let usual = usual_tokens(&row.path, ctx);
             (
                 Headline::Tokens { total, usual },
@@ -547,7 +565,20 @@ fn loop_station(row: &Row, ctx: &Ctx<'_>) -> Station {
         total: None,
         eta_s: None,
     });
-    let tokens = row_tokens(&row.path, ctx.flat);
+    let node = ctx.flat.get(&row.path);
+    let is_each = ctx.plan.loop_is_each(&row.path) || node.is_some_and(NodeMeta::is_each_loop);
+    // A `while` loop's own `progress.total` is its `max_iterations`
+    // bound, not a known pass count (issue #857): it counts
+    // its own started passes while running, and its exact
+    // `value.iterations` once finished, never the limit.
+    let total = if is_each {
+        progress.total
+    } else {
+        node.filter(|n| n.completed_at.is_some())
+            .and_then(|n| n.value.get("iterations"))
+            .and_then(Value::as_u64)
+    };
+    let tokens = row_tokens(&row.path, ctx.flat, ctx.model);
     Station {
         path: row.path.clone(),
         selectable: true,
@@ -557,7 +588,7 @@ fn loop_station(row: &Row, ctx: &Ctx<'_>) -> Station {
         name: row.label.clone(),
         headline: Headline::LoopProgress {
             done: progress.done,
-            total: progress.total,
+            total,
         },
         detail: tokens.map(Detail::Tokens).unwrap_or(Detail::Blank),
     }
@@ -1242,6 +1273,15 @@ fn loop_lane_count(
     observed: u64,
     ctx: &Ctx<'_>,
 ) -> u64 {
+    // A `while` loop's own `progress.total` is its `max_iterations`
+    // bound, not a known pass count (issue #857): only an
+    // `each` loop's own total previews lanes ahead of what has
+    // actually been observed.
+    let is_each =
+        ctx.plan.loop_is_each(path) || ctx.flat.get(path).is_some_and(NodeMeta::is_each_loop);
+    if !is_each {
+        return observed;
+    }
     if let Some(total) = progress.and_then(|p| p.total) {
         return total.max(observed);
     }
@@ -2500,6 +2540,54 @@ mod tests {
         let (headline, detail) = prompt_headline_detail(&running_row("prime.ask"), &ctx);
         assert!(matches!(headline, Headline::Duration(_)), "{headline:?}");
         assert!(matches!(detail, Detail::Waiting), "{detail:?}");
+    }
+
+    /// Issue #857: a finished prompt's own station keeps its real
+    /// figures once its own node has already left state (a `use`
+    /// child with declared `outputs:`) -- the durable per-step record
+    /// `RunModel` kept for it, same as the Tape row already falls
+    /// back to, never an empty bar reading `0 t`.
+    #[test]
+    fn prompt_headline_detail_keeps_a_kept_rows_tokens() {
+        let flat: BTreeMap<String, NodeMeta> = BTreeMap::new();
+        let plan = PlanTree::empty();
+        let header = minimal_header();
+        let mut model = crate::model::RunModel::new();
+        model.observe(
+            &serde_json::json!({"prime": {"value": null, "meta": {"completed_at": null},
+                "ask": {"value": null, "meta": {"created_at": "2026-01-01T00:00:00Z", "completed_at": null, "error": null}}
+            }}),
+            &plan,
+            crate::model::ProcessState::Running,
+        );
+        model.observe(
+            &serde_json::json!({"prime": {"value": null, "meta": {"completed_at": null},
+                "ask": {"value": "ok", "meta": {"created_at": "2026-01-01T00:00:00Z", "completed_at": "2026-01-01T00:00:01Z",
+                    "error": null, "tokens_sent": 30, "tokens_received": 5}}
+            }}),
+            &plan,
+            crate::model::ProcessState::Running,
+        );
+        let ctx = Ctx {
+            flat: &flat,
+            plan: &plan,
+            unfolded_rows: &[],
+            header: &header,
+            state: None,
+            model: &model,
+            now: "2026-01-01T00:00:02Z",
+        };
+        let mut row = running_row("prime.ask");
+        row.status.kind = StatusKind::Done;
+        let (headline, detail) = prompt_headline_detail(&row, &ctx);
+        assert!(
+            matches!(headline, Headline::Tokens { total: 35, .. }),
+            "{headline:?}"
+        );
+        assert!(
+            matches!(detail, Detail::Bar { total: 35, .. }),
+            "{detail:?}"
+        );
     }
 
     /// A state-backed, non-streaming adapter's own station reads

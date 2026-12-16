@@ -86,6 +86,14 @@ class Case:
     #: The adapter check below, against `default_adapter` above rather
     #: than a hardcoded `"scripted"`, for the same case.
     expected_adapter: str = "scripted"
+    #: Sibling files `doc` itself references with `path:` (a `use`
+    #: child's own document, named relative to `doc`'s own directory,
+    #: never `inline:`) -- keyed by filename, written alongside
+    #: `do.yml` in the same scratch directory before the engine ever
+    #: runs, so a real `path:` graft resolves exactly as it would for
+    #: a document on disk anywhere else. `None` for every case with
+    #: no such child.
+    extra_files: dict[str, str] | None = None
 
 
 CASES: list[Case] = [
@@ -639,6 +647,99 @@ prime.thank:
     ),
 ]
 
+# Issue #857's own reproduction document: a `while` loop
+# (`max_iterations` well above the two passes it actually runs)
+# whose body is a `use: path:` child -- a real, separate document,
+# not an inline one -- declaring `outputs:`, so each pass's own
+# prompt and tool drop out of state the moment that pass's `use`
+# completes, exactly the shape the issue measured a real run's
+# Totals/Store/effects counter getting wrong. Every sleep here is
+# the document's own real duration (not shortened for the
+# recording): `settle`'s own 4s, `nap`'s 1s and the tree `dynamic`'s
+# own four 3s tools, long enough for a poll to catch a step already
+# finished before its own `use` parent collapses it, the same way a
+# real run's live-state writes do, and for `finally:`'s own two
+# steps to start and end between two such polls (issue #857).
+GAP_SHAPES_CASES: list[Case] = [
+    Case(
+        name="gap_shapes",
+        doc="""\
+adapter: scripted
+model: test
+interface:
+  inputs:
+    items: {type: array, default: [1, 2, 3]}
+effects:
+  - type: loop
+    name: passes
+    max_iterations: 6
+    while:
+      mode: cel
+      expr: "state.iter.count < 2"
+    body:
+      - type: use
+        name: pass
+        path: gap-pass.yml
+        outputs:
+          said: {path: prime.ask.value}
+  - type: loop
+    name: items
+    each: {in: "input.items", as: "item"}
+    body:
+      - type: tool
+        name: nap
+        provider: shell
+        params: {command: sleep, args: ["1"], allowed_commands: [sleep]}
+  - type: dynamic
+    name: fan
+    flow: tree
+    effects:
+      - {type: tool, name: a, provider: shell, params: {command: sleep, args: ["3"], allowed_commands: [sleep]}}
+      - {type: tool, name: b, provider: shell, params: {command: sleep, args: ["3"], allowed_commands: [sleep]}}
+      - {type: tool, name: c, provider: shell, params: {command: sleep, args: ["3"], allowed_commands: [sleep]}}
+      - {type: tool, name: d, provider: shell, params: {command: sleep, args: ["3"], allowed_commands: [sleep]}}
+finally:
+  - type: use
+    name: wrapup
+    path: gap-wrapup.yml
+""",
+        extra_files={
+            "gap-pass.yml": """\
+effects:
+  - type: prompt
+    name: ask
+    template: "one question for this pass"
+  - type: tool
+    name: settle
+    provider: shell
+    params: {command: sleep, args: ["4"], allowed_commands: [sleep]}
+""",
+            "gap-wrapup.yml": """\
+effects:
+  - type: tool
+    name: tidy
+    provider: json
+    params: {mode: stringify, input: {done: true}}
+  - type: tool
+    name: note
+    provider: json
+    params: {mode: stringify, input: {noted: true}}
+""",
+        },
+        replies="""\
+prime.passes.iter_0.pass.ask:
+  - text: "first answer"
+    tokens_sent: 3000
+    tokens_received: 500
+prime.passes.iter_1.pass.ask:
+  - text: "second answer"
+    tokens_sent: 3200
+    tokens_received: 400
+""",
+        timeout_s=30.0,
+    ),
+]
+
 # Issue #637's own fixtures: a real `cof` run against the reference
 # fake CLIs under `tests/agent_live_fakes/` (streamed slowly with real
 # `time.sleep`s, so a poll mid-run genuinely catches `meta.live` and
@@ -881,6 +982,9 @@ def record_one(
 
         doc_path = work / "do.yml"
         doc_path.write_text(case.doc, encoding="utf-8")
+        if case.extra_files is not None:
+            for filename, contents in case.extra_files.items():
+                (work / filename).write_text(contents, encoding="utf-8")
 
         # `default_adapter`/`default_model` are Circuitry's own config
         # keys (`cli/config.py`) — a bare `"adapter": "scripted"` is an
@@ -1103,6 +1207,9 @@ def write_fixture(
     out_dir.mkdir(parents=True)
 
     shutil.copy(doc_path, out_dir / "do.yml")
+    if case.extra_files is not None:
+        for filename in case.extra_files:
+            shutil.copy(work / filename, out_dir / filename)
     # Named `config.fixture.json`, not `config.json`: the repository's
     # own `.gitignore` blanket-ignores `config.json` everywhere, to
     # keep a real local config from ever being committed by accident.
@@ -1328,6 +1435,21 @@ def main() -> int:
     # own promise is every other committed fixture untouched.
     if "--parity-only" not in sys.argv:
         for case in COST_FIXTURE_CASES:
+            record_one(case, cof_bin, engine="cof", out_name=f"{case.name}_cof")
+            if electricity_bin is not None:
+                record_one(case, electricity_bin, engine="electricity", out_name=f"{case.name}_electricity")
+            else:
+                print(
+                    f"record_fixtures.py: 'electricity' not found on PATH; "
+                    f"skipping the electricity half of {case.name}",
+                    file=sys.stderr,
+                )
+
+    # GAP_SHAPES_CASES (issue #857): same both-engines pairing as
+    # COST_FIXTURE_CASES, for a dedicated fixture test rather than
+    # `store_fixtures.rs`/`engine_parity.rs`.
+    if "--parity-only" not in sys.argv:
+        for case in GAP_SHAPES_CASES:
             record_one(case, cof_bin, engine="cof", out_name=f"{case.name}_cof")
             if electricity_bin is not None:
                 record_one(case, electricity_bin, engine="electricity", out_name=f"{case.name}_electricity")
