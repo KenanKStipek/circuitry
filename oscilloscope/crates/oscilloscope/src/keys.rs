@@ -473,12 +473,9 @@ impl App {
     /// keeps that column three quarters of the way across, so a run
     /// longer than a quarter of the window's own width can still
     /// have its start scrolled off even though its whole length
-    /// would fit a window starting at column 0 -- [`Self::
-    /// signal_zoom_out`]'s guard above used to compare only the
-    /// run's own length against the window's own width, which
-    /// missed exactly that case, and also missed a window scrubbed
-    /// away from Now far enough that Now itself scrolls back off the
-    /// other edge.
+    /// would fit a window starting at column 0. A window scrubbed
+    /// away from Now far enough that Now itself is off the other
+    /// edge doesn't hold the whole run either.
     fn signal_window_holds_whole_run(&self) -> bool {
         let data_width = signal_data_width(self.signal_terminal_width) as usize;
         let now_col = (self.signal_run_elapsed_ms / self.signal_column_ms.max(1)) as usize;
