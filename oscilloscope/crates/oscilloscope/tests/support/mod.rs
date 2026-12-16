@@ -685,6 +685,29 @@ pub fn assert_no_leftover_process(needle: &Path) {
     );
 }
 
+/// Trims *bytes* to end right after the last complete frame's own
+/// synchronized-update end sequence (`CSI ? 2026 l`, issue #881) --
+/// everything past that point is a frame still arriving in the
+/// capture, not a complete one, so building a screen from it would
+/// show whatever of that frame has landed so far bleeding into
+/// whatever was on screen from the frame before it. Every
+/// `wait_for_screen*` helper below replays only what this returns,
+/// never the raw captured buffer directly, so a screen one of them
+/// hands back is always a complete frame -- never a frame a busy
+/// machine caught this harness mid-write on. Bytes with no complete
+/// frame at all yet (nothing but the alternate-screen entry so far)
+/// are returned unchanged: there is nothing to trim.
+fn complete_frames(bytes: &[u8]) -> &[u8] {
+    const END_SYNCHRONIZED_UPDATE: &[u8] = b"\x1b[?2026l";
+    bytes
+        .windows(END_SYNCHRONIZED_UPDATE.len())
+        .enumerate()
+        .rev()
+        .find(|(_, w)| *w == END_SYNCHRONIZED_UPDATE)
+        .map(|(i, _)| &bytes[..i + END_SYNCHRONIZED_UPDATE.len()])
+        .unwrap_or(bytes)
+}
+
 /// Replays raw terminal output onto a blank character grid: cursor positioning (`CSI r;cH` / `f`,
 /// `CSI nA/B/C/D`), carriage return and line feed move the cursor, clears (`CSI J`/`K`) erase the
 /// cells they target, entering or leaving the alternate screen (`CSI ?1049h`/`l`) clears the whole
@@ -1175,7 +1198,7 @@ pub fn wait_for_screen_text(captured_buf: &DrainedPty, needle: &str, timeout: Du
     let deadline = Instant::now() + timeout;
     loop {
         let whole = captured_buf.lock().unwrap().clone();
-        let screen = screen_grid(&whole, 200, 60).join("\n");
+        let screen = screen_grid(complete_frames(&whole), 200, 60).join("\n");
         if screen.contains(needle) {
             return screen;
         }
@@ -1193,11 +1216,14 @@ pub fn wait_for_screen_text(captured_buf: &DrainedPty, needle: &str, timeout: Du
 }
 
 /// [`wait_for_screen_text`] for several needles: polls until the
-/// replayed screen holds every one of them, or panics -- osi writes
-/// a frame in several pieces, so a screen that shows one row of an
-/// overlay (its title, say) can still be missing the rows below it;
-/// waiting for everything a test then asserts on keeps it from
-/// reading a half-drawn frame.
+/// replayed screen holds every one of them, or panics -- each
+/// replayed screen is already a complete frame ([`complete_frames`]),
+/// but a key's own effects can still land across more than one
+/// redraw (an overlay's title before its body fills in, say), so a
+/// screen that shows one needle can still be missing another from a
+/// frame still to come; waiting for everything a test then asserts
+/// on keeps it from reading a screen that is only partway to the one
+/// it actually wants.
 #[track_caller]
 pub fn wait_for_screen_texts(
     captured_buf: &DrainedPty,
@@ -1207,7 +1233,7 @@ pub fn wait_for_screen_texts(
     let deadline = Instant::now() + timeout;
     loop {
         let whole = captured_buf.lock().unwrap().clone();
-        let screen = screen_grid(&whole, 200, 60).join("\n");
+        let screen = screen_grid(complete_frames(&whole), 200, 60).join("\n");
         if needles.iter().all(|needle| screen.contains(needle)) {
             return screen;
         }
@@ -1237,7 +1263,7 @@ pub fn wait_for_screen(
     let deadline = Instant::now() + timeout;
     loop {
         let whole = captured_buf.lock().unwrap().clone();
-        let screen = screen_grid(&whole, 200, 60).join("\n");
+        let screen = screen_grid(complete_frames(&whole), 200, 60).join("\n");
         if done(&screen) {
             return screen;
         }
@@ -1266,7 +1292,7 @@ pub fn wait_for_screen_text_gone(
     let deadline = Instant::now() + timeout;
     loop {
         let whole = captured_buf.lock().unwrap().clone();
-        let screen = screen_grid(&whole, 200, 60).join("\n");
+        let screen = screen_grid(complete_frames(&whole), 200, 60).join("\n");
         if !screen.contains(needle) {
             return screen;
         }
