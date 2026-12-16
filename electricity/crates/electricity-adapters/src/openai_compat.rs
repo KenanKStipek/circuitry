@@ -16,8 +16,8 @@ use async_trait::async_trait;
 use electricity_json::WriteMode;
 use electricity_value::{Dict, Value};
 use electricity_vm::adapter::{
-    Adapter, AdapterError, CallContext, CheckResult, GenerateOptions, GenerateProgress,
-    GenerateResult, PyExc,
+    Adapter, AdapterError, CallContext, CheckResult, DeltaKind, GenerateOptions,
+    GenerateProgress, GenerateResult, PyExc,
 };
 use electricity_vm::retry::{RetryInfo, status_is_retryable};
 
@@ -461,23 +461,50 @@ pub fn stream_on_line_progress(line: &str, on_progress: Option<&dyn Fn(GenerateP
     let Some(choice) = choices[0].as_dict() else {
         return;
     };
-    let Some(Value::Str(content)) = choice
+    let Some(delta) = choice
         .get(&Value::Str("delta".to_string()))
         .and_then(Value::as_dict)
-        .and_then(|d| d.get(&Value::Str("content".to_string())))
     else {
         return;
     };
-    if !content.is_empty() {
+    let thinking = reasoning_delta_text(delta);
+    if !thinking.is_empty() {
+        on_progress(GenerateProgress {
+            delta_chars: thinking.chars().count(),
+            delta_count: 1,
+            tokens_sent: None,
+            tokens_received: None,
+            delta_text: thinking,
+            kind: Some(DeltaKind::Thinking),
+        });
+    }
+    if let Some(Value::Str(content)) = delta.get(&Value::Str("content".to_string()))
+        && !content.is_empty()
+    {
         on_progress(GenerateProgress {
             delta_chars: content.chars().count(),
             delta_count: 1,
             tokens_sent: None,
             tokens_received: None,
             delta_text: content.clone(),
-            kind: None,
+            kind: Some(DeltaKind::Text),
         });
     }
+}
+
+/// `_openai_compat.py::reasoning_delta_text` -- the thinking text of
+/// one Chat Completions delta, if any: `reasoning_content` when it is
+/// a non-empty string, else `reasoning` (issue #868). A delta that
+/// carries both keys with the same text counts once.
+fn reasoning_delta_text(delta: &Dict) -> String {
+    for key in ["reasoning_content", "reasoning"] {
+        if let Some(Value::Str(s)) = delta.get(&Value::Str(key.to_string()))
+            && !s.is_empty()
+        {
+            return s.clone();
+        }
+    }
+    String::new()
 }
 
 /// `_openai_compat.py::parse_sse_stream` -- `(text, finish_reason,
@@ -904,6 +931,10 @@ impl Adapter for OpenAiCompatibleAdapter {
 
     fn streams(&self) -> bool {
         self.cfg.streams
+    }
+
+    fn distinguishes_thinking(&self) -> bool {
+        true
     }
 
     fn accepts_images(&self) -> bool {

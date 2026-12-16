@@ -11,8 +11,8 @@ use async_trait::async_trait;
 use electricity_json::WriteMode;
 use electricity_value::{Dict, Value};
 use electricity_vm::adapter::{
-    Adapter, AdapterError, CallContext, CheckResult, GenerateOptions, GenerateProgress,
-    GenerateResult, PyExc,
+    Adapter, AdapterError, CallContext, CheckResult, DeltaKind, GenerateOptions,
+    GenerateProgress, GenerateResult, PyExc,
 };
 use electricity_vm::retry::RetryInfo;
 use std::time::Duration;
@@ -243,6 +243,25 @@ fn delta_text(dict: &Dict) -> String {
     }
 }
 
+/// `adapters/ollama.py::_thinking_delta_text` -- one stream chunk's
+/// thinking text, if any (`message.thinking` on the chat endpoint,
+/// `thinking` on the generate endpoint, issue #868). Only a non-empty
+/// string counts; a missing key, `null` or any other type gives none.
+fn thinking_delta_text(dict: &Dict) -> String {
+    match dict.get(&Value::Str("message".to_string())) {
+        Some(Value::Dict(message_dict)) => {
+            match message_dict.get(&Value::Str("thinking".to_string())) {
+                Some(Value::Str(s)) => s.clone(),
+                _ => String::new(),
+            }
+        }
+        _ => match dict.get(&Value::Str("thinking".to_string())) {
+            Some(Value::Str(s)) => s.clone(),
+            _ => String::new(),
+        },
+    }
+}
+
 /// `adapters/ollama.py::_result_from_final` -- the one place both the
 /// streamed and non-streamed paths build their result, so they can't
 /// drift. Fails only when *raw* itself isn't a dict (Python's own
@@ -449,6 +468,17 @@ fn stream_on_line(line: &str, on_progress: Option<&dyn Fn(GenerateProgress)>) {
     if has_error {
         return;
     }
+    let thinking = thinking_delta_text(dict);
+    if !thinking.is_empty() {
+        on_progress(GenerateProgress {
+            delta_chars: thinking.chars().count(),
+            delta_count: 1,
+            tokens_sent: None,
+            tokens_received: None,
+            delta_text: thinking,
+            kind: Some(DeltaKind::Thinking),
+        });
+    }
     let delta = delta_text(dict);
     if !delta.is_empty() {
         on_progress(GenerateProgress {
@@ -457,7 +487,7 @@ fn stream_on_line(line: &str, on_progress: Option<&dyn Fn(GenerateProgress)>) {
             tokens_sent: None,
             tokens_received: None,
             delta_text: delta,
-            kind: None,
+            kind: Some(DeltaKind::Text),
         });
     }
 }
@@ -651,6 +681,10 @@ impl Adapter for OllamaAdapter {
 
     fn streams(&self) -> bool {
         self.streams
+    }
+
+    fn distinguishes_thinking(&self) -> bool {
+        true
     }
 
     async fn check(&self) -> CheckResult {

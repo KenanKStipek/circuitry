@@ -604,7 +604,7 @@ async fn generate_with_fallbacks(
         // `Cell`/`RefCell` give it the one mutation point it needs.
         let streaming = adapter_holder.as_ref().streams();
         // `getattr(adapter, "distinguishes_thinking", False) is True` in
-        // Python (issue #856) -- only `pi`/`claude_code` ever set this.
+        // Python (issue #856, #868).
         let distinguishes_phases = adapter_holder.as_ref().distinguishes_thinking();
         let attempt_number = *live_attempt;
         let tokens_sent_estimate = live::estimate_tokens(prompt_sent);

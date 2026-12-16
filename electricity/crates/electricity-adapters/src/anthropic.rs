@@ -12,8 +12,8 @@ use electricity_json::WriteMode;
 use electricity_value::pycompat::{py_int, py_strip, split_json_lines};
 use electricity_value::{Dict, Value};
 use electricity_vm::adapter::{
-    Adapter, AdapterError, CallContext, CheckResult, GenerateOptions, GenerateProgress,
-    GenerateResult, ImageInput, PyExc,
+    Adapter, AdapterError, CallContext, CheckResult, DeltaKind, GenerateOptions,
+    GenerateProgress, GenerateResult, ImageInput, PyExc,
 };
 use electricity_vm::retry::{RetryInfo, status_is_retryable};
 use std::cell::Cell;
@@ -465,21 +465,39 @@ pub fn stream_on_line_progress(
             let Some(on_progress) = on_progress else {
                 return;
             };
-            let Some(Value::Str(text)) = dict
+            let Some(delta) = dict
                 .get(&Value::Str("delta".to_string()))
                 .and_then(Value::as_dict)
-                .and_then(|d| d.get(&Value::Str("text".to_string())))
             else {
                 return;
             };
-            if !text.is_empty() {
+            let is_thinking = matches!(
+                delta.get(&Value::Str("type".to_string())),
+                Some(Value::Str(t)) if t == "thinking_delta"
+            );
+            if is_thinking {
+                if let Some(Value::Str(thinking)) = delta.get(&Value::Str("thinking".to_string()))
+                    && !thinking.is_empty()
+                {
+                    on_progress(GenerateProgress {
+                        delta_chars: thinking.chars().count(),
+                        delta_count: 1,
+                        tokens_sent: tokens_sent.get(),
+                        tokens_received: None,
+                        delta_text: thinking.clone(),
+                        kind: Some(DeltaKind::Thinking),
+                    });
+                }
+            } else if let Some(Value::Str(text)) = delta.get(&Value::Str("text".to_string()))
+                && !text.is_empty()
+            {
                 on_progress(GenerateProgress {
                     delta_chars: text.chars().count(),
                     delta_count: 1,
                     tokens_sent: tokens_sent.get(),
                     tokens_received: None,
                     delta_text: text.clone(),
-                    kind: None,
+                    kind: Some(DeltaKind::Text),
                 });
             }
         }
@@ -867,6 +885,10 @@ impl Adapter for AnthropicAdapter {
 
     fn streams(&self) -> bool {
         self.streams
+    }
+
+    fn distinguishes_thinking(&self) -> bool {
+        true
     }
 
     async fn check(&self) -> CheckResult {
