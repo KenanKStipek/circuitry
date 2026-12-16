@@ -9543,7 +9543,16 @@ fn draw_signal_chart(
     // three quarters of the way across, the same share a live
     // window keeps ahead of its own focus column, so the burst that
     // actually matters is never a flat line again.
-    let start_col = if scrub_col.is_none() && header.run_end_ts.is_some() {
+    let start_col = if is_fit {
+        // The whole-run fit zoom's own definition (issue #862: "the
+        // column is the run's length divided by the width") already
+        // puts the run's own last column at or near the pane's own
+        // right edge by construction -- the live share's own 3/4
+        // lookahead below, built for a trace that keeps growing,
+        // would otherwise read that as room to scroll into and pull
+        // the window off the run's own start for no reason.
+        0
+    } else if scrub_col.is_none() && header.run_end_ts.is_some() {
         let ends_at_run_end = now_col_abs.saturating_sub(data_width.saturating_sub(1));
         match screen.buckets.iter().rposition(|b| b.sent + b.received > 0) {
             Some(col) if col >= ends_at_run_end && col < ends_at_run_end + data_width => {
@@ -21729,121 +21738,6 @@ mod tape_frame_goldens {
     /// weakened comparison across the whole frame) -- every caller
     /// but one passes `&[]`; see that one's own doc comment for why
     /// its two cells are listed.
-    /// The reverse of `role_color`: the first role name (in a fixed,
-    /// legible preference order) whose colour matches `color`
-    /// exactly, for dumping a rendered buffer back into `.mock` text
-    /// -- an authoring aid only, never read by `assert_matches_mock`
-    /// itself.
-    fn role_for_color(color: Color, theme: &Theme) -> &'static str {
-        let candidates: [(&str, Color); 19] = [
-            ("fg.default", theme.text),
-            ("fg.muted", theme.fg_muted),
-            ("fg.faint", theme.dim),
-            ("fg.on-accent", theme.on_accent),
-            ("border.focus", theme.border_focused),
-            ("border.default", theme.border),
-            ("accent.primary", theme.accent_primary),
-            ("accent.secondary", theme.accent_secondary),
-            ("selection.bg", theme.selection_bg),
-            ("selection.fg", theme.selection_fg),
-            ("status.success", theme.status_done),
-            ("status.warning", theme.warning),
-            ("status.error", theme.status_failed),
-            ("status.info", theme.status_info),
-            ("statusbar.bg", theme.statusbar_bg),
-            ("statusbar.fg", theme.statusbar_fg),
-            ("keyhint.key", theme.keyhint_key),
-            ("keyhint.desc", theme.keyhint_desc),
-            ("bg.surface", theme.bg_surface),
-        ];
-        candidates
-            .iter()
-            .find(|(_, c)| *c == color)
-            .map(|(name, _)| *name)
-            .unwrap_or_else(|| panic!("role_for_color: no role named for {color:?}"))
-    }
-
-    /// Dumps a rendered buffer into the `.mock` text format
-    /// (authoring aid for issue #862's new frames: the renderer is
-    /// the source of truth, this just serialises what it already
-    /// drew). Every run of cells sharing one style on a row becomes
-    /// one `{role [bold|dim] [on:bg-role]}text{/}` span; a bare
-    /// space with the pane's own background becomes a plain
-    /// unstyled space, matching how the existing frames are
-    /// written. `#!` metadata lines are copied from an existing
-    /// frame of the same name when present, else a minimal header
-    /// is written.
-    fn dump_mock_from_buffer(
-        buffer: &ratatui::buffer::Buffer,
-        theme: &Theme,
-        meta_header: &str,
-    ) -> String {
-        let base_bg = theme.background.unwrap_or(Color::Reset);
-        let width = buffer.area.width;
-        let height = buffer.area.height;
-        let mut out = String::new();
-        out.push_str(meta_header);
-        for y in 0..height {
-            let mut row = String::new();
-            let mut x = 0u16;
-            while x < width {
-                let cell = &buffer[(x, y)];
-                let ch = cell.symbol().chars().next().unwrap_or(' ');
-                let bold = cell.modifier.contains(Modifier::BOLD);
-                let dim = cell.modifier.contains(Modifier::DIM);
-                if ch == ' ' && !bold && !dim && cell.bg == base_bg && cell.fg == theme.text {
-                    row.push(' ');
-                    x += 1;
-                    continue;
-                }
-                let fg_role = role_for_color(cell.fg, theme);
-                let mut tag = fg_role.to_string();
-                if bold {
-                    tag.push_str(" bold");
-                }
-                if dim {
-                    tag.push_str(" dim");
-                }
-                if cell.bg != base_bg {
-                    tag.push_str(" on:");
-                    tag.push_str(role_for_color(cell.bg, theme));
-                }
-                row.push('{');
-                row.push_str(&tag);
-                row.push('}');
-                let style = (cell.fg, cell.bg, bold, dim);
-                let mut text = String::new();
-                while x < width {
-                    let c = &buffer[(x, y)];
-                    let cb = c.modifier.contains(Modifier::BOLD);
-                    let cd = c.modifier.contains(Modifier::DIM);
-                    let cs = (c.fg, c.bg, cb, cd);
-                    let cch = c.symbol().chars().next().unwrap_or(' ');
-                    if cs != style
-                        || (cch == ' ' && !bold && !dim && c.bg == base_bg && c.fg == theme.text)
-                    {
-                        break;
-                    }
-                    if cch == '{' || cch == '}' {
-                        text.push(cch);
-                        text.push(cch);
-                    } else {
-                        text.push(cch);
-                    }
-                    x += 1;
-                }
-                row.push_str(&text);
-                row.push_str("{/}");
-            }
-            while row.ends_with(' ') {
-                row.pop();
-            }
-            out.push_str(&row);
-            out.push('\n');
-        }
-        out
-    }
-
     fn assert_matches_mock(
         buffer: &ratatui::buffer::Buffer,
         mock: &MockFrame,
@@ -25805,214 +25699,6 @@ mod tape_frame_goldens {
         );
     }
 
-    /// A throwaway authoring aid for issue #862, never part of the
-    /// real suite (`#[ignore]`): re-renders `name` from `rendered`/
-    /// `signal_screen` and overwrites its own `.mock` file (and the
-    /// `#!` header lines it already carries) with exactly what the
-    /// renderer drew. Run by hand with `cargo test -- --ignored
-    /// dump_signal_frame_to_mock --nocapture`, never by CI.
-    #[allow(dead_code)]
-    fn dump_signal_frame_to_mock(
-        name: &str,
-        width: u16,
-        height: u16,
-        rendered: &RenderState,
-        signal_screen: &oscilloscope_core::screens::SignalScreen,
-        now: &str,
-    ) {
-        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
-        let path = frames_dir().join(format!("{name}.mock"));
-        let existing = std::fs::read_to_string(&path).unwrap_or_default();
-        let meta_header: String = existing
-            .lines()
-            .take_while(|l| l.starts_with("#!"))
-            .map(|l| format!("{l}\n"))
-            .collect();
-        let zone = frame_zone();
-        let mut app = crate::keys::App::new(false);
-        app.screen = oscilloscope_core::screens::Screen::Signal;
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &zone,
-            no_animation: true,
-        };
-        let backend = TestBackend::new(width, height);
-        let mut terminal = Terminal::new(backend).unwrap();
-        terminal
-            .draw(|f| {
-                draw(
-                    f,
-                    rendered,
-                    None,
-                    &[],
-                    &mut app,
-                    None,
-                    &ctx,
-                    0,
-                    now,
-                    None,
-                    None,
-                    None,
-                    Some(signal_screen),
-                    None,
-                )
-            })
-            .unwrap();
-        let body = dump_mock_from_buffer(terminal.backend().buffer(), &theme, &meta_header);
-        std::fs::write(&path, body).unwrap_or_else(|e| panic!("couldn't write {path:?}: {e}"));
-    }
-
-    #[test]
-    #[ignore]
-    fn dump_signal_normal_120x30() {
-        let plan = demo_plan();
-        let (_history_dir, history) = demo_history();
-        let now = RUN2_FROZEN_NOW;
-        let (state, events) = run2_frozen_at_3_62s();
-        let (rendered, signal_screen) = build_signal_screen(
-            &plan,
-            &history,
-            &state,
-            &events,
-            oscilloscope_core::model::ProcessState::Running,
-            now,
-            "cof 0.1.0",
-            100,
-        );
-        dump_signal_frame_to_mock(
-            "signal--normal--120x30",
-            120,
-            30,
-            &rendered,
-            &signal_screen,
-            now,
-        );
-    }
-
-    #[test]
-    #[ignore]
-    fn dump_signal_long_187x61() {
-        let plan = long_plan();
-        let now = LONG_LIVE_NOW;
-        let (state, events) = long_frozen_at_232s();
-        let (rendered, signal_screen) = build_long_signal_screen(
-            &plan,
-            &state,
-            &events,
-            oscilloscope_core::model::ProcessState::Running,
-            now,
-            100,
-        );
-        dump_signal_frame_to_mock(
-            "signal--long--187x61",
-            187,
-            61,
-            &rendered,
-            &signal_screen,
-            now,
-        );
-    }
-
-    #[test]
-    #[ignore]
-    fn dump_signal_long_120x30() {
-        let plan = long_plan();
-        let now = LONG_LIVE_NOW;
-        let (state, events) = long_frozen_at_232s();
-        let (rendered, signal_screen) = build_long_signal_screen(
-            &plan,
-            &state,
-            &events,
-            oscilloscope_core::model::ProcessState::Running,
-            now,
-            100,
-        );
-        dump_signal_frame_to_mock(
-            "signal--long--120x30",
-            120,
-            30,
-            &rendered,
-            &signal_screen,
-            now,
-        );
-    }
-
-    #[test]
-    #[ignore]
-    fn dump_signal_long_80x24() {
-        let plan = long_plan();
-        let now = LONG_LIVE_NOW;
-        let (state, events) = long_frozen_at_232s();
-        let (rendered, signal_screen) = build_long_signal_screen(
-            &plan,
-            &state,
-            &events,
-            oscilloscope_core::model::ProcessState::Running,
-            now,
-            100,
-        );
-        dump_signal_frame_to_mock(
-            "signal--long--80x24",
-            80,
-            24,
-            &rendered,
-            &signal_screen,
-            now,
-        );
-    }
-
-    #[test]
-    #[ignore]
-    fn dump_signal_ended_187x61() {
-        let plan = long_plan();
-        let now = LONG_ENDED_NOW;
-        let (state, events) = long_ended();
-        let (rendered, signal_screen) = build_long_signal_screen(
-            &plan,
-            &state,
-            &events,
-            oscilloscope_core::model::ProcessState::exited(false),
-            now,
-            100,
-        );
-        dump_signal_frame_to_mock(
-            "signal--ended--187x61",
-            187,
-            61,
-            &rendered,
-            &signal_screen,
-            now,
-        );
-    }
-
-    #[test]
-    #[ignore]
-    fn dump_signal_normal_80x24() {
-        let plan = demo_plan();
-        let (_history_dir, history) = demo_history();
-        let now = RUN2_FROZEN_NOW;
-        let (state, events) = run2_frozen_at_3_62s();
-        let (rendered, signal_screen) = build_signal_screen(
-            &plan,
-            &history,
-            &state,
-            &events,
-            oscilloscope_core::model::ProcessState::Running,
-            now,
-            "cof 0.1.0",
-            100,
-        );
-        dump_signal_frame_to_mock(
-            "signal--normal--80x24",
-            80,
-            24,
-            &rendered,
-            &signal_screen,
-            now,
-        );
-    }
-
     /// Issue #690: scrubbed to column 24 (cutoff 2.5s into the run2
     /// fixture, before `tests` has finished and well before `drafts`
     /// has even started) the step rows and the Now pane reconstruct
@@ -26655,6 +26341,48 @@ mod tape_frame_goldens {
         terminal.backend().buffer().clone()
     }
 
+    /// Issue #862: the whole-run fit zoom's own window starts at
+    /// column 0, never the live share's own 3/4 lookahead (which
+    /// reads the run's own last column sitting at the pane's right
+    /// edge -- fit's own definition -- as room to scroll into).
+    fn draw_chart_only_fit(
+        screen: &oscilloscope_core::screens::SignalScreen,
+        width: u16,
+        height: u16,
+        wide: bool,
+    ) -> ratatui::buffer::Buffer {
+        let header = empty_header();
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &frame_zone(),
+            no_animation: true,
+        };
+        let backend = TestBackend::new(width, height);
+        let mut terminal = Terminal::new(backend).unwrap();
+        terminal
+            .draw(|f| {
+                let area = f.area();
+                draw_signal_chart(
+                    f,
+                    area,
+                    screen,
+                    &header,
+                    wide,
+                    theme.border_focused,
+                    None,
+                    oscilloscope_core::multi::format_shared_axis_label,
+                    theme.accent_primary,
+                    None,
+                    true,
+                    &ctx,
+                );
+            })
+            .unwrap();
+        terminal.backend().buffer().clone()
+    }
+
     /// #734: an ended run's own window ends at Run
     /// End, at the pane's own right edge, not the live rule's own
     /// three-quarters share.
@@ -26717,6 +26445,89 @@ mod tape_frame_goldens {
             buffer[(right_edge_x, axis_row_y)].symbol(),
             "\u{2503}",
             "Run End's own sweep must sit at the pane's own right edge"
+        );
+    }
+
+    /// Issue #862: when the run's own last burst sits well outside
+    /// the window a flat Run-End-at-the-right-edge share would show
+    /// (a cool-down sleep running long past it, say), the window
+    /// centres on that last burst the same way scrubbing to it
+    /// would, instead of ending at Run End with nothing in view.
+    #[test]
+    fn an_ended_runs_window_centres_on_a_last_burst_far_from_run_end() {
+        let mut buckets = vec![oscilloscope_core::screens::SignalBucket::default(); 21_001];
+        // The run's only burst, far before Run End (column 21,000):
+        // a flat right-edge-at-Run-End window (about 100 columns
+        // wide at this pane) would show nothing at all.
+        buckets[1_000].sent = 500;
+        let screen = oscilloscope_core::screens::SignalScreen {
+            sent_axis_top: 600,
+            received_axis_top: 80,
+            now_col: Some(21_000),
+            cursor_col: Some(21_000),
+            buckets,
+            ..Default::default()
+        };
+        let buffer = draw_chart_only_ended(&screen, 120, 15, true);
+        let axis_row_y = buffer.area.y + 3 + SIGNAL_SENT_ROWS as u16;
+        let right_edge_x = buffer.area.x + buffer.area.width - 2;
+        assert_ne!(
+            buffer[(right_edge_x, axis_row_y)].symbol(),
+            "\u{2503}",
+            "the window must not end at Run End when the last burst is nowhere near it"
+        );
+        let sent_row_y = buffer.area.y + 3;
+        let row: String = (0..buffer.area.width)
+            .map(|x| {
+                buffer[(x, sent_row_y)]
+                    .symbol()
+                    .chars()
+                    .next()
+                    .unwrap_or(' ')
+            })
+            .collect();
+        assert!(
+            row.chars().any(|c| c != ' '),
+            "the last burst must actually be drawn somewhere in the window: {row:?}"
+        );
+    }
+
+    /// Issue #862: at the whole-run fit zoom, the run's own first
+    /// burst (column 0) stays on screen even though Now (the run's
+    /// own last column) sits at the pane's own right edge, exactly
+    /// fit's own definition -- the live share's own 3/4 lookahead
+    /// must never read that as room to scroll the run's own start
+    /// off the left edge.
+    #[test]
+    fn the_fit_zoom_never_scrolls_the_runs_own_start_off_screen() {
+        let data_width = 100usize;
+        let mut buckets = vec![oscilloscope_core::screens::SignalBucket::default(); data_width];
+        buckets[0].sent = 500;
+        let screen = oscilloscope_core::screens::SignalScreen {
+            sent_axis_top: 600,
+            received_axis_top: 80,
+            now_col: Some(data_width - 1),
+            cursor_col: Some(data_width - 1),
+            buckets,
+            ..Default::default()
+        };
+        let buffer = draw_chart_only_fit(&screen, 120, 15, true);
+        let sent_row_y = buffer.area.y + 3;
+        let row: String = (0..buffer.area.width)
+            .map(|x| {
+                buffer[(x, sent_row_y)]
+                    .symbol()
+                    .chars()
+                    .next()
+                    .unwrap_or(' ')
+            })
+            .collect();
+        let first_filled = row
+            .chars()
+            .position(|c| ('\u{2581}'..='\u{2588}').contains(&c));
+        assert!(
+            first_filled.is_some_and(|c| c < 15),
+            "the run's own first burst must still be in view, near the left edge, at fit: {row:?}"
         );
     }
 
@@ -26951,13 +26762,10 @@ mod tape_frame_goldens {
         );
     }
 
-    /// An axis top of 1,200 or more reads in the same compact `k`
-    /// scale the axis label always has (issue #715): `1.2k`, never
-    /// `1,200 t`'s own thousands separator.
-    /// Issue #862: a decade top in the thousands (`20,000`) reads
-    /// its own exact, no-decimal label (`20k`) at the top row,
-    /// right-aligned in a field still sized by `axis_label_format`'s
-    /// own longer text (`20.0k`, 5 cells) -- the field never shrinks
+    /// A decade top in the thousands (`20,000`) reads its own
+    /// exact, no-decimal label (`20k`) at the top row, right-
+    /// aligned in a field still sized by `axis_label_format`'s own
+    /// longer text (`20.0k`, 5 cells) -- the field never shrinks
     /// just because the decade label it actually draws is shorter.
     #[test]
     fn a_decade_top_in_the_thousands_reads_its_own_short_label() {
@@ -26980,12 +26788,6 @@ mod tape_frame_goldens {
         assert_eq!(row, "  20k");
     }
 
-    /// A single-run Signal's own received label, narrower than its
-    /// own sent labels now that both scale through the same compact
-    /// `k` form (`5.1k` against a plain `300 t` sent top) still fits
-    /// its own field, right-aligned within it -- only a tile
-    /// (`title_override.is_some()`) ever lets the received label
-    /// overflow the gutter the sent side alone sized.
     /// A single-run Signal's own received decade label, at a top
     /// whose own `axis_label_format` text is wider than the sent
     /// side's (`20.0k` against a sent top of `20 t`), still fits

@@ -30,7 +30,7 @@ model and the metadata around each step. Four screens look at one run; two more 
 - **Terminal-honest.** Unicode glyphs and box drawing only, truecolour with 256- and 16-colour fallbacks, bold and dim as the only attributes that carry meaning, `NO_COLOR` respected. Nothing depends on colour alone.
 - **Nothing shown that has not happened.** Rows ahead are faint and say what they *will* do; figures that are not known read `—`. The Store draws only tokens used so far.
 - **One clock.** Every time on a frame comes from the same instant: the header clock, the Now band, the status line's `0.6s ago`, the ETA.
-- **Fixed scales.** The token bar is `▰ = 50 t` and never rescales during a run; the Signal axis is fixed for the run; the Combined Signal shares one scale across runs. Numbers are always printed next to a bar.
+- **Fixed scales.** The token bar is `▰ = 50 t` and never rescales during a run; the single-run Signal's own axis is logarithmic and only ever grows during a run; the Combined Signal shares one fixed scale across runs. Numbers are always printed next to a bar.
 - **Chrome in Title Case, data unchanged.** Panel titles, legends and key labels are Title Case; step names, values and engine text are exactly as the engine wrote them (`gate › reply`, `cats`, `cof 0.1.0`).
 - **Weight rule.** Bold for the running step names, one headline figure per region, deviations, section headings, the Now rule label and the key in a key hint. Faint for what is ahead and for metadata. Everything else regular.
 - **Every advertised key works.** A key in a key bar has a designed effect, and the Help overlay lists exactly the key bars' keys.
@@ -261,23 +261,41 @@ Below 60×24 the too-small screen names the minimum and points at `osi --log`:
 
 **The run strip.** One row of block glyphs for the whole run so far (the whole run, once it has
 ended), fitted to the chart's own width -- a column's own span is the run's length so far divided by the
-width, never less than the detail's own column, so while the run is live the strip rescales as it grows. Its
-own axis row carries round ticks (`0`, `1s`, `2s`, ...) and the bracket `└ ... ┘` marking the span the detail
-below shows, moving with zoom and scrub.
+width, never finer than 100 ms, and never the detail's own zoom: the strip keeps its own resolution
+regardless of how the detail below is zoomed. Three rows, on the same logarithmic scale across them, once
+the chart's own pane reaches 40 inner rows; one below that. Its own axis row carries round ticks (`0`, `1s`,
+`2s`, ...) and the bracket `└ ... ┘` marking the span the detail below shows, moving with zoom and scrub; a
+tick whose own label the bracket or the pane's own edge would overlap is left out whole rather than drawn
+and then partly overwritten.
 
 **The trace.** One column per 100 ms from run start. Tokens sent to the model rise above the axis in the
 primary accent; tokens received fall below it in the success colour; the axis is logarithmic (§3.5), its
-labels (`2k`, `200`, `20`, `0`, `20`, `200`) the decades the run's own columns have reached. A `✓` on the axis
-marks a finished prompt, `◆` a decision. The Now sweep `┃` is the accent rule; the axis ahead of it is dashed.
-Second marks run along the bottom; the Now label `Now 12:50:50 · 3.6s` replaces the marks it covers; `Ahead ·
-plan order · usually ends 12:50:52` names what follows. The trace takes the rows its own pane has, split
-between sent and received in today's proportion once there is more than the minimum to give; a blank row
-gives way to it before any step row does, and a step row only ever gives way oldest first.
+labels (`2k`, `200`, `20`, `0`, `20`, `200`) the decades the run's own columns have reached, drawn from
+whichever of the run's own finest-grained figure and the current zoom's own largest column is bigger, so a
+column several bursts merged into at a coarse zoom never clips. A `✓` on the axis marks a finished prompt,
+`◆` a decision. The Now sweep `┃` is the accent rule; the axis ahead of it is dashed. Second marks run along
+the bottom, worked out in seconds per column so every zoom step agrees with where the trace itself lands;
+the Now label `Now 12:50:50 · 3.6s` replaces the marks it covers; `Ahead · plan order · usually ends 12:50:52`
+names what follows. The trace takes the rows its own pane has, split between sent and received in today's
+proportion once there is more than the minimum to give; the strip and the bursts-named row below (when it
+has anything to show) take their own rows first, then the step rows that will actually draw inside the
+window, oldest dropped first past the pane's own height -- never a row reserved for one that has scrolled
+out of view.
+
+**The bursts are named.** One row directly under the time axis names every burst in the window that no row
+above already names: a step inside a loop pass or a `use` child, by its own leaf name, its glyph and its
+tokens (`✓ polish 23.7 kt`), or, running, what the model is doing (`● polish  writing 12.0s`). A top-level
+prompt's own row already names its burst; so does a decision row's own released steps, and -- for a decision
+row carrying the next loop's own summary as its trailing suffix -- that loop's passes whose tokens land in
+the decision's own column (a pass finishing later still gets its own label here). Several unnamed bursts
+sharing a column collapse into the largest's own label with a trailing ` +N`; a later label moves right when
+there is room before the next burst, otherwise the smaller of the two is dropped.
 
 **Step rows under the axis.** Each finished step at its column: `✓ kind 215 t · +6% · Bug.`, a tool as a bar
 across its duration (`━ tests · sleep 3 · 3.0s ━`), a decision with its branch and the steps it released, a loop as
-a bar up to Now with `2 Running · 1 Queued` and the plan ahead in faint. A running prompt's own row reads its
-phase (`writing`, `thinking`) and elapsed time when the engine publishes it, else today's wording.
+a bar up to Now with `2 Running · 1 Queued` and the plan ahead in faint; once finished, a loop's own row says
+what it did instead (`⟳ drafts 4 passes · 58.9 kt`). A running prompt's own row reads its phase (`writing`,
+`thinking`) and elapsed time when the engine publishes it, else today's wording.
 
 **Now pane** (`Now · 2 of 2 Slots Busy`): the running steps with their slot, who waits for a slot, the loop's
 progress and per-pass tokens, `Last Burst  0.6s ago · ↑584 ↓66 · 3 prompts in one step`, `Next Signal
@@ -285,10 +303,10 @@ iter_2 › draft · next slot · usually 155 t`. **Readings**: Sent, Received, R
 Quiet (time since the last burst).
 
 **Keys.** `←→` scrub a cursor along the axis (the step rows and the Now pane follow the cursor's column);
-`+/-` zoom the time per column (50 ms to 1 min, then five more steps -- 2 s, 5 s, 10 s, 30 s -- land in
-between), one more `-` past 1 min fits the whole run to the width, `+` from there returns to 1 min; `Home`
-moves the cursor to the run's own start, `End` and `n` return it to Now; `enter` opens the step under
-the cursor.
+`+/-` zoom the time per column through ten steps -- `50 ms, 100 ms, 200 ms, 500 ms, 1 s, 2 s, 5 s, 10 s, 30 s,
+1 min` -- one more `-` past `1 min` fits the whole run to the width with no lower bound of a minute, reading
+`Whole Run` in the title, `+` from there returns to `1 min`; `Home` moves the cursor to the run's own start,
+`End` and `n` return it to Now; `enter` opens the step under the cursor.
 
 **At 80×24** the strip is one row plus its own axis row, the Readings pane is dropped and the Now pane
 keeps only the running rows; the title shortens to
@@ -657,7 +675,8 @@ head rule changes with the run:
 Tokens scaled through `t`/`kt`/`Mt`/`Gt`/`Tt` (§3.5); durations `3.0s`, `5.1s`; ages `0.6s ago`; clocks
 `12:50:50` in local time, the same instant on the whole frame; percentages `+47%`, `-16%`, `45%`. Text that does
 not fit is cut with `⋯`, never wrapped in a row; panel titles are shortened before they overflow (`Signal · Sent
-Above · Received Below · Fixed Scale`). Counts in chrome are `6 Done · 2 Running · 4 Ahead` and `6/14 Effects`.
+Above · Received Below · Log Scale` for a single run, `· Fixed Scale` for a tile or the Combined Signal).
+Counts in chrome are `6 Done · 2 Running · 4 Ahead` and `6/14 Effects`.
 
 ---
 

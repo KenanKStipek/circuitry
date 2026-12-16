@@ -185,8 +185,8 @@ fn osi_watch_signal_follows_now_an_hour_into_a_run() {
     assert_no_leftover_process(run_dir.path());
 }
 
-/// The strip\'s axis row -- the one line carrying its own bracket
-/// corner (`└` or `┘`) -- never a step row or the detail\'s own axis
+/// The strip's axis row -- the one line carrying its own bracket
+/// corner (`└` or `┘`) -- never a step row or the detail's own axis
 /// row below it, which can carry neither.
 fn strip_axis_row(screen: &str) -> Option<&str> {
     screen
@@ -194,9 +194,9 @@ fn strip_axis_row(screen: &str) -> Option<&str> {
         .find(|line| line.contains('\u{2514}') || line.contains('\u{2518}'))
 }
 
-/// The bracket\'s own left and right column, within `row`, by the
+/// The bracket's own left and right column, within `row`, by the
 /// first `└` and the last `┘` -- `None` for either corner the
-/// window has scrolled past (issue #862\'s own bracket only ever
+/// window has scrolled past (issue #862's own bracket only ever
 /// draws the corners it actually has room for).
 fn bracket_columns(row: &str) -> (Option<usize>, Option<usize>) {
     let left = row
@@ -212,9 +212,9 @@ fn bracket_columns(row: &str) -> (Option<usize>, Option<usize>) {
 
 /// A PTY test for issue #862: on a live run several minutes long
 /// with four prompts of escalating size, `-` zooms out past 1 min
-/// per column to fit the whole run to the width (the title still
-/// reading `Log Scale`, never the old `Fixed Scale`), and `←`
-/// scrubs the detail\'s own window, moving the run strip\'s own
+/// per column to the whole-run fit (the title reading `Whole Run`,
+/// and still `Log Scale`, never the old `Fixed Scale`), and `←`
+/// scrubs the detail's own window, moving the run strip's own
 /// bracket left with it. The run itself is synthetic, the same way
 /// `osi_watch_signal_follows_now_an_hour_into_a_run` above is.
 #[test]
@@ -334,17 +334,21 @@ fn osi_watch_signal_zooms_to_fit_and_scrubs_the_bracket() {
     );
 
     // `n` back to Now, then `-` past the coarsest zoom level fits
-    // the whole run to the width.
+    // the whole run to the width -- waited for by the title's own
+    // zoom text turning into `Whole Run`, never just `Log Scale`
+    // (which has read true on every screen since `screen_a`, so
+    // waiting for it again would return at once, before the zoom
+    // keys below have actually taken effect).
     send_bytes(&mut master, b"n");
     std::thread::sleep(Duration::from_millis(100));
     for _ in 0..10 {
         send_bytes(&mut master, b"-");
         std::thread::sleep(Duration::from_millis(50));
     }
-    let screen_c = wait_for_screen_text(&captured_buf, "Log Scale", Duration::from_secs(10));
+    let screen_c = wait_for_screen_text(&captured_buf, "Whole Run", Duration::from_secs(10));
     assert!(
-        screen_c.contains("Log Scale"),
-        "the title must still read Log Scale, never Fixed Scale: {screen_c}"
+        screen_c.contains("Whole Run") && screen_c.contains("Log Scale"),
+        "the title must read Whole Run and still Log Scale, never Fixed Scale: {screen_c}"
     );
     let row_c = strip_axis_row(&screen_c)
         .unwrap_or_else(|| panic!("expected the strip's own axis row; screen:\n{screen_c}"));
