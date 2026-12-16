@@ -346,6 +346,24 @@ def reference_as(value: Any) -> Any:
     return value.get(REFERENCE_AS_KEY)
 
 
+def reference_with_default_mistake(value: Any) -> bool:
+    """True for a ``use`` input mistakenly written as a reference with a 'default'.
+
+    A mapping with a string ``from``, a ``default`` key, and no key outside
+    ``from``, ``default`` and ``as`` -- not a reference (:func:`reference_path`
+    requires an exact ``{from}``/``{from, as}`` key set), so it would
+    otherwise reach the child as a literal mapping, silently (#891). Every
+    other mapping -- ``from`` with an unrelated key, or a non-string
+    ``from`` -- stays a literal, as before.
+    """
+    return (
+        isinstance(value, dict)
+        and isinstance(value.get(REFERENCE_KEY), str)
+        and "default" in value
+        and set(value) <= {REFERENCE_KEY, REFERENCE_AS_KEY, "default"}
+    )
+
+
 def validate_reference_as(as_value: Any, *, label: str, effect_path: str) -> None:
     """Hard-error unless a by-reference value's ``as:`` names a supported format."""
     if as_value is None or as_value in REFERENCE_AS_FORMATS:

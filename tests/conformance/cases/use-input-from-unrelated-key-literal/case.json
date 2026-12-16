@@ -1,0 +1,6 @@
+{
+  "spec_case": "orchestration-reference.md 'Inputs by reference' (#891)",
+  "description": "A `use` input that is a mapping with `from` plus an unrelated key stays a literal value, reaching the child unchanged, on both engines.",
+  "engines": ["python", "electricity"],
+  "expect": "success"
+}

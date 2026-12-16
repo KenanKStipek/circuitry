@@ -92,6 +92,29 @@ fn reference_path_only(value: &Value) -> Option<(String, Option<Value>)> {
     ))
 }
 
+/// A `use` input mistakenly written as a reference with `default:` (#891):
+/// a mapping with a string `from`, a `default` key, and no key outside
+/// `from`, `default` and `as` -- not a reference ([`reference_path_only`]
+/// requires an exact `{from}`/`{from, as}` key set), so it would otherwise
+/// reach the child as a literal mapping, silently. Ports
+/// `core/use.py::reference_with_default_mistake`.
+fn reference_with_default_mistake(value: &Value) -> bool {
+    let Value::Dict(dict) = value else {
+        return false;
+    };
+    let from_key = Value::Str("from".to_string());
+    let default_key = Value::Str("default".to_string());
+    let as_key = Value::Str("as".to_string());
+    if !matches!(dict.get(&from_key), Some(Value::Str(_))) {
+        return false;
+    }
+    if !dict.contains_key(&default_key) {
+        return false;
+    }
+    dict.keys()
+        .all(|key| *key == from_key || *key == default_key || *key == as_key)
+}
+
 /// Ports `core/use.py::validate_reference_as`: `as:` must be absent or name
 /// a supported format (`json`). Returns whether `as: json` was asked for.
 fn validate_reference_as(
@@ -358,8 +381,16 @@ pub(crate) fn build_use_inputs(
         }
     }
     for (key, value) in inputs {
+        let label = format!("Use effect '{name}' input '{}'", key_str(key));
+        if reference_with_default_mistake(value) {
+            return Err(CompileError(format!(
+                "{label} at '{effect_path}': a use input's reference is \
+                 {{from: <path>}}, optionally with 'as'; it takes no 'default' -- \
+                 a path that resolves to nothing passes null, and fails the use \
+                 when the child's interface marks the input 'required'."
+            )));
+        }
         if let Some((path, as_value)) = reference_path_only(value) {
-            let label = format!("Use effect '{name}' input '{}'", key_str(key));
             validate_reference_path(&path, &label, effect_path, loop_names)?;
             validate_reference_as(&as_value, &label, effect_path)?;
         }
@@ -742,6 +773,97 @@ mod tests {
     }
 
     #[test]
+    fn use_input_with_default_is_refused() {
+        for bad in [
+            reference_dict(vec![
+                ("from", Value::Str("input.x".to_string())),
+                ("default", Value::List(vec![])),
+            ]),
+            reference_dict(vec![
+                ("from", Value::Str("input.x".to_string())),
+                ("as", Value::Str("json".to_string())),
+                ("default", Value::List(vec![])),
+            ]),
+            reference_dict(vec![
+                ("from", Value::Str("input.x".to_string())),
+                ("default", Value::None),
+            ]),
+        ] {
+            let inputs = dict(vec![("got", bad)]);
+            let err = build_use_inputs(&inputs, "sub", "p", &BTreeSet::new()).unwrap_err();
+            assert_eq!(
+                err.0,
+                "Use effect 'sub' input 'got' at 'p': a use input's reference is \
+                 {from: <path>}, optionally with 'as'; it takes no 'default' -- \
+                 a path that resolves to nothing passes null, and fails the use \
+                 when the child's interface marks the input 'required'."
+            );
+        }
+    }
+
+    #[test]
+    fn use_input_references_without_default_still_build() {
+        let plain = reference_dict(vec![("from", Value::Str("input.x".to_string()))]);
+        let inputs = dict(vec![("got", plain)]);
+        let node = build_use_inputs(&inputs, "sub", "p", &BTreeSet::new()).unwrap();
+        let ParamNode::Map(m) = node else {
+            panic!("expected a map");
+        };
+        assert!(matches!(
+            m.get(&Value::Str("got".to_string())),
+            Some(ParamNode::From { as_json: false, .. })
+        ));
+
+        let with_as = reference_dict(vec![
+            ("from", Value::Str("input.x".to_string())),
+            ("as", Value::Str("json".to_string())),
+        ]);
+        let inputs = dict(vec![("got", with_as)]);
+        let node = build_use_inputs(&inputs, "sub", "p", &BTreeSet::new()).unwrap();
+        let ParamNode::Map(m) = node else {
+            panic!("expected a map");
+        };
+        assert!(matches!(
+            m.get(&Value::Str("got".to_string())),
+            Some(ParamNode::From { as_json: true, .. })
+        ));
+    }
+
+    #[test]
+    fn use_input_literal_with_unrelated_key_stays_a_literal() {
+        let literal = reference_dict(vec![
+            ("from", Value::Str("2024-01-01".to_string())),
+            ("to", Value::Str("2024-12-31".to_string())),
+        ]);
+        let inputs = dict(vec![("got", literal.clone())]);
+        let node = build_use_inputs(&inputs, "sub", "p", &BTreeSet::new()).unwrap();
+        let ParamNode::Map(m) = node else {
+            panic!("expected a map");
+        };
+        assert!(matches!(
+            m.get(&Value::Str("got".to_string())),
+            Some(ParamNode::Literal(v)) if *v == literal
+        ));
+    }
+
+    #[test]
+    fn use_input_non_string_from_with_default_stays_a_literal() {
+        let literal = reference_dict(vec![
+            ("from", Value::Int(5.into())),
+            ("default", Value::List(vec![])),
+        ]);
+        let inputs = dict(vec![("got", literal.clone())]);
+        let node = build_use_inputs(&inputs, "sub", "p", &BTreeSet::new()).unwrap();
+        let ParamNode::Map(m) = node else {
+            panic!("expected a map");
+        };
+        assert!(matches!(
+            m.get(&Value::Str("got".to_string())),
+            Some(ParamNode::Literal(v)) if *v == literal
+        ));
+    }
+
+    #[test]
     fn security_sensitive_rejects_a_reference_anywhere_inside() {
         let mut from_dict = Dict::new();
         from_dict.insert(
@@ -786,6 +908,8 @@ mod tests {
 
     #[test]
     fn use_inputs_reference_has_no_default_support() {
+        // A `from` plus `default` is refused, not a silent literal
+        // passthrough (#891) -- see `use_input_with_default_is_refused`.
         let mut from_dict = Dict::new();
         from_dict.insert(
             Value::Str("from".to_string()),
@@ -793,15 +917,8 @@ mod tests {
         );
         from_dict.insert(Value::Str("default".to_string()), Value::Int(1.into()));
         let inputs = dict(vec![("x", Value::Dict(from_dict))]);
-        // Two keys -> not a reference per core/use.py::reference_path -> literal passthrough.
-        let node = build_use_inputs(&inputs, "u", "p", &BTreeSet::new()).unwrap();
-        match node {
-            ParamNode::Map(m) => assert!(matches!(
-                m.get(&Value::Str("x".to_string())),
-                Some(ParamNode::Literal(Value::Dict(_)))
-            )),
-            _ => panic!("expected a map"),
-        }
+        let err = build_use_inputs(&inputs, "u", "p", &BTreeSet::new()).unwrap_err();
+        assert!(err.0.contains("takes no 'default'"), "{}", err.0);
     }
 
     #[test]

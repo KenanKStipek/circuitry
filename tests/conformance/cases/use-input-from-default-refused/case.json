@@ -1,0 +1,6 @@
+{
+  "spec_case": "orchestration-reference.md 'Inputs by reference' (#891)",
+  "description": "A `use` input written as `{from: <path>, default: ...}` is refused when the document loads, on both engines, rather than reaching the child as a literal mapping.",
+  "engines": ["python", "electricity"],
+  "expect": "failure"
+}
