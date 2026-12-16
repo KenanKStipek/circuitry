@@ -280,11 +280,14 @@ class _LiveAttemptState:
     #: equal in the first phase.
     phase_started_at: str | None = None
     phase_started_monotonic: float | None = None
-    #: Whole milliseconds spent in thinking phases that have *ended* --
-    #: each from its first thinking delta to the first delta of the
-    #: other kind, taken on the monotonic clock (#882). Stays ``0`` while
-    #: the first thinking phase is still running.
-    thinking_ms: int = 0
+    #: Seconds spent in thinking phases that have *ended* -- each from
+    #: its first thinking delta to the first delta of the other kind,
+    #: taken on the monotonic clock (#882), kept unrounded so a run with
+    #: many think/write switches doesn't drift from the sum of the
+    #: published ``phase_started_at`` differences. Converted to whole
+    #: milliseconds only in :meth:`snapshot`. Stays ``0`` while the first
+    #: thinking phase is still running.
+    thinking_seconds: float = 0.0
     #: Running buffers `text_tail`/`thinking_tail` are cut from, each
     #: capped at `_LIVE_TAIL_CHARS` -- never the reply's full length.
     _text_buf: str = ""
@@ -320,9 +323,7 @@ class _LiveAttemptState:
             kind = "thinking" if progress.kind == "thinking" else "writing"
             if kind != self.phase:
                 if self.phase == "thinking" and self.phase_started_monotonic is not None:
-                    self.thinking_ms += round(
-                        (now_monotonic - self.phase_started_monotonic) * 1000
-                    )
+                    self.thinking_seconds += now_monotonic - self.phase_started_monotonic
                 self.phase_started_at = now_iso
                 self.phase_started_monotonic = now_monotonic
                 self.phase = kind
@@ -378,7 +379,7 @@ class _LiveAttemptState:
             data["phase_started_at"] = self.phase_started_at
         if streaming and distinguishes_phases and self._has_thinking:
             data["thinking_chars"] = self.thinking_chars
-            data["thinking_ms"] = self.thinking_ms
+            data["thinking_ms"] = math.floor(self.thinking_seconds * 1000)
         if streaming and self._has_text:
             data["text_tail"] = _live_tail(self._text_buf)
         if streaming and distinguishes_phases and self._has_thinking:

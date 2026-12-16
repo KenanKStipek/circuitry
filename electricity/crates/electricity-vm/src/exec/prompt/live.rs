@@ -4,7 +4,7 @@
 //! streaming adapter's reader (there is no second OS thread here the
 //! way Python's own adapter call has, so no lock is needed at all).
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use electricity_value::{Dict, Value};
 
@@ -64,11 +64,13 @@ pub(crate) struct LiveAttemptState {
     /// format as `first_token_at`; the two are equal in the first phase.
     phase_started_at: Option<String>,
     phase_started_monotonic: Option<Instant>,
-    /// Whole milliseconds spent in thinking phases that have *ended* --
-    /// each from its first thinking delta to the first delta of the
-    /// other kind, taken on the monotonic clock. `0` while the first
-    /// thinking phase is still running.
-    thinking_ms: i64,
+    /// Time spent in thinking phases that have *ended* -- each from its
+    /// first thinking delta to the first delta of the other kind, kept
+    /// unrounded so a run with many think/write switches doesn't drift
+    /// from the sum of the published `phase_started_at` differences.
+    /// Converted to whole milliseconds only in `snapshot`. `Duration::ZERO`
+    /// while the first thinking phase is still running.
+    thinking_duration: Duration,
     thinking_chars: i64,
     text_buf: String,
     thinking_buf: String,
@@ -94,7 +96,7 @@ impl LiveAttemptState {
             phase: None,
             phase_started_at: None,
             phase_started_monotonic: None,
-            thinking_ms: 0,
+            thinking_duration: Duration::ZERO,
             thinking_chars: 0,
             text_buf: String::new(),
             thinking_buf: String::new(),
@@ -152,7 +154,7 @@ impl LiveAttemptState {
                 if self.phase == Some("thinking")
                     && let Some(started) = self.phase_started_monotonic
                 {
-                    self.thinking_ms += (now_monotonic - started).as_millis() as i64;
+                    self.thinking_duration += now_monotonic - started;
                 }
                 self.phase_started_at = Some(now_iso);
                 self.phase_started_monotonic = Some(now_monotonic);
@@ -244,7 +246,10 @@ impl LiveAttemptState {
         }
         if streaming && distinguishes_phases && self.has_thinking {
             dict.insert(key("thinking_chars"), Value::from(self.thinking_chars));
-            dict.insert(key("thinking_ms"), Value::from(self.thinking_ms));
+            dict.insert(
+                key("thinking_ms"),
+                Value::from(self.thinking_duration.as_millis() as i64),
+            );
         }
         if streaming && self.has_text {
             dict.insert(key("text_tail"), Value::Str(self.text_buf.clone()));
@@ -366,7 +371,9 @@ mod tests {
             panic!("snapshot is always a dict");
         };
         assert!(!dict.contains_key(&key("phase")));
+        assert!(!dict.contains_key(&key("phase_started_at")));
         assert!(!dict.contains_key(&key("thinking_chars")));
+        assert!(!dict.contains_key(&key("thinking_ms")));
         assert!(!dict.contains_key(&key("thinking_tail")));
         assert_eq!(
             dict.get(&key("text_tail")),
@@ -376,15 +383,43 @@ mod tests {
 
     #[test]
     fn phase_and_tail_fields_absent_until_there_is_content() {
-        let state = LiveAttemptState::new();
+        let mut state = LiveAttemptState::new();
         let snapshot = state.snapshot(0, "pi", "m", true, 10, true);
         let Value::Dict(dict) = &snapshot else {
             panic!("snapshot is always a dict");
         };
         assert!(!dict.contains_key(&key("phase")));
+        assert!(!dict.contains_key(&key("phase_started_at")));
         assert!(!dict.contains_key(&key("thinking_chars")));
+        assert!(!dict.contains_key(&key("thinking_ms")));
         assert!(!dict.contains_key(&key("text_tail")));
         assert!(!dict.contains_key(&key("thinking_tail")));
+
+        state.apply(&GenerateProgress {
+            delta_chars: 3,
+            delta_count: 1,
+            delta_text: "hmm".to_string(),
+            kind: Some(DeltaKind::Thinking),
+            ..Default::default()
+        });
+        let snapshot = state.snapshot(0, "pi", "m", true, 10, true);
+        let Value::Dict(dict) = &snapshot else {
+            panic!("snapshot is always a dict");
+        };
+        assert_eq!(
+            dict.get(&key("phase")),
+            Some(&Value::Str("thinking".to_string()))
+        );
+        assert_eq!(
+            dict.get(&key("phase_started_at")),
+            dict.get(&key("first_token_at"))
+        );
+        assert_eq!(dict.get(&key("thinking_ms")), Some(&Value::from(0i64)));
+        assert_eq!(
+            dict.get(&key("thinking_tail")),
+            Some(&Value::Str("hmm".to_string()))
+        );
+        assert!(!dict.contains_key(&key("text_tail")));
     }
 
     #[test]
@@ -580,6 +615,43 @@ mod tests {
     }
 
     #[test]
+    fn thinking_ms_does_not_lose_sub_millisecond_stretches_to_separate_rounding() {
+        // Three thinking stretches of 0.4ms each, 1.2ms in total: flooring
+        // each stretch on its own before adding it in would floor every
+        // one of them to 0 and lose the lot. Kept unrounded until
+        // `snapshot` floors the running total instead, so all 1.2ms
+        // survive as 1ms.
+        let mut state = LiveAttemptState::new();
+        let base = Instant::now();
+        let kinds = [
+            DeltaKind::Thinking,
+            DeltaKind::Text,
+            DeltaKind::Thinking,
+            DeltaKind::Text,
+            DeltaKind::Thinking,
+            DeltaKind::Text,
+        ];
+        for (i, kind) in kinds.into_iter().enumerate() {
+            state.apply_at(
+                &GenerateProgress {
+                    delta_chars: 1,
+                    delta_count: 1,
+                    delta_text: "x".to_string(),
+                    kind: Some(kind),
+                    ..Default::default()
+                },
+                base + Duration::from_micros(400 * i as u64),
+                format!("t={i}"),
+            );
+        }
+        let snap = state.snapshot(0, "pi", "m", true, 10, true);
+        let Value::Dict(dict) = &snap else {
+            panic!("dict")
+        };
+        assert_eq!(dict.get(&key("thinking_ms")), Some(&Value::from(1i64)));
+    }
+
+    #[test]
     fn thinking_only_has_no_ended_stretch_yet() {
         let mut state = LiveAttemptState::new();
         let now = Instant::now();
@@ -611,6 +683,10 @@ mod tests {
 
     #[test]
     fn a_retry_attempt_starts_the_phase_clock_over() {
+        // Pins that a fresh `LiveAttemptState` starts with neither key
+        // set, regardless of what an earlier attempt's state held -- not
+        // that a retry actually constructs a fresh one, which is
+        // `exec/prompt.rs`'s own retry loop's doing, not this struct's.
         let mut first = LiveAttemptState::new();
         let base = Instant::now();
         first.apply_at(
