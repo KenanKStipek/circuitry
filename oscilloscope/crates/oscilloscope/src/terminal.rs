@@ -92,9 +92,8 @@ impl TerminalGuard {
         // buffering in canonical (cooked) mode -- switching to raw
         // mode doesn't discard it, so osi's own first read of stdin
         // would otherwise act on a keystroke meant for whatever ran
-        // before it, one tick late (the queued byte is only ever
-        // seen once a *second* real key arrives). `tcflush` with
-        // `TCIFLUSH` drops exactly that: data received but not yet
+        // before it, only once a *second* real key arrives. `tcflush`
+        // with `TCIFLUSH` drops exactly that: data received but not yet
         // read, input side only, never anything still queued to be
         // written. A failed flush is not fatal -- osi carries on
         // the way it always has, same as a failed `disable_raw_mode`
@@ -267,6 +266,28 @@ impl<W: Write> FullScreenTerminal<W> {
     }
 }
 
+/// ratatui's own `Terminal` hides the cursor on every `draw` that
+/// never positions one (every draw in this crate, since nothing here
+/// ever calls `set_cursor_position`), and its own `Drop` would show
+/// it again -- but that drop writes into `FrameBuffer`, which
+/// nothing ever hands to `sink` once this struct is itself gone, so
+/// that write would otherwise be freed with the rest of `pending`
+/// and never reach the real terminal. Showing the cursor here first,
+/// while `sink` is still around to hand it to, then means the inner
+/// `Terminal`'s own drop (next, in field declaration order) finds
+/// the cursor already visible and does nothing.
+///
+/// The lost-terminal paths in `main.rs` `mem::forget` the whole
+/// `FullScreenTerminal` instead of dropping it, skipping this too --
+/// deliberately, since there is no longer a terminal underneath
+/// `sink` to show a cursor on.
+impl<W: Write> Drop for FullScreenTerminal<W> {
+    fn drop(&mut self) {
+        let _ = self.terminal.show_cursor();
+        let _ = self.hand_off();
+    }
+}
+
 impl Drop for TerminalGuard {
     fn drop(&mut self) {
         restore();
@@ -417,6 +438,53 @@ mod tests {
             term.sink().writes.len(),
             2,
             "draw() must add exactly one more write, carrying nothing left over from clear()"
+        );
+    }
+
+    /// Writes into a `Vec<u8>` shared with the test, so it can still
+    /// be read after the `FullScreenTerminal` holding this writer --
+    /// and with it, the only other handle to the `Vec` -- has itself
+    /// been dropped.
+    #[derive(Clone, Default)]
+    struct SharedSink(Rc<RefCell<Vec<u8>>>);
+
+    impl Write for SharedSink {
+        fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+            self.0.borrow_mut().extend_from_slice(data);
+            Ok(data.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// Every full-screen draw hides the cursor (ratatui's own rule,
+    /// since nothing here ever positions one) -- before this fix,
+    /// nothing ever showed it again: the inner `Terminal`'s own
+    /// `Drop` tried to, but wrote into a buffer nobody drained once
+    /// `FullScreenTerminal` itself was on its way out, so the bytes
+    /// never reached the terminal at all.
+    #[test]
+    fn dropping_the_terminal_after_a_draw_shows_the_cursor_again() {
+        let captured = Rc::new(RefCell::new(Vec::new()));
+        {
+            let mut term = FullScreenTerminal::with_sink_and_fixed_size(
+                SharedSink(Rc::clone(&captured)),
+                10,
+                10,
+            )
+            .unwrap();
+            term.draw(|f| {
+                f.render_widget(Paragraph::new("hi"), f.area());
+            })
+            .unwrap();
+        }
+        let written = captured.borrow();
+        assert!(
+            written.ends_with(b"\x1b[?25h"),
+            "dropping the terminal after a draw must show the cursor again; wrote: {:?}",
+            String::from_utf8_lossy(&written)
         );
     }
 }

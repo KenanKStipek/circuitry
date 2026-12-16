@@ -701,7 +701,14 @@ pub fn assert_no_leftover_process(needle: &Path) {
 /// whole, whatever comes after it -- plain text printed once osi has
 /// already left the alternate screen, say) are returned unchanged:
 /// there is nothing to trim.
-fn complete_frames(bytes: &[u8]) -> &[u8] {
+///
+/// Public so every screen read in the PTY suites can go through it,
+/// not only the `wait_for_screen*` helpers below: a one-shot read
+/// right after a raw byte pattern was seen (rather than a polling
+/// wait for a whole screen) can otherwise still catch a frame mid-
+/// write, the same way the helpers below could before they called
+/// this themselves.
+pub fn complete_frames(bytes: &[u8]) -> &[u8] {
     const BEGIN_SYNCHRONIZED_UPDATE: &[u8] = b"\x1b[?2026h";
     const END_SYNCHRONIZED_UPDATE: &[u8] = b"\x1b[?2026l";
     let Some(last_begin) = bytes

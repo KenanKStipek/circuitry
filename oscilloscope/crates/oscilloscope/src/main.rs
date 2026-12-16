@@ -2597,7 +2597,7 @@ fn run_tui(
     }
 
     // Set when the terminal itself went away (see `stdin_hung_up`):
-    // ratatui's own `Terminal::drop` must not run then (below).
+    // dropping `terminal` must not run then (below).
     let mut lost_terminal = false;
     // `OSI_EXIT_TRACE`'s own detail (issue #825): which of
     // `stdin_hung_up`'s poll, the event reader thread's read result,
@@ -3224,10 +3224,12 @@ fn run_tui(
         None => child.wait().expect("waiting for the engine's own exit"),
     };
 
-    // ratatui's own `Terminal::drop` shows the cursor again and reports
-    // a failure with `eprintln!`, which panics (exit 101) when stderr is
-    // the same dead terminal. With the terminal gone there is nothing
-    // left to restore on it, so skip that drop.
+    // Dropping `terminal` shows the cursor again (`FullScreenTerminal`'s
+    // own `Drop`) and hands that write to stdout -- and the inner
+    // `Terminal`'s own drop still reports a failure with `eprintln!`,
+    // which panics (exit 101) when stderr is the same dead terminal.
+    // With the terminal gone there is nothing left to show a cursor on
+    // or to hand that write to, so skip the whole drop.
     if lost_terminal {
         std::mem::forget(terminal);
     } else {
@@ -4109,7 +4111,7 @@ fn do_watch(args: WatchArgs) -> ExitCode {
             theme_name,
             &history,
             &mut registry,
-            spawn_event_reader(),
+            None,
             false,
             true,
             oscilloscope_core::screens::Screen::Tape,
@@ -4217,7 +4219,15 @@ fn run_tui_watch(
     mut theme_name: theme::ThemeName,
     history: &history_io::HistoryHandle,
     registry: &mut registry_io::RegistryHandle,
-    event_rx: EventReader,
+    // `None` when `manage_terminal` is also true: this function then
+    // spawns the reader itself, right after `TerminalGuard::enter`
+    // rather than before it, so the reader thread's own blocking
+    // `event::read()` can never read a key still sitting in the
+    // terminal's canonical-mode queue ahead of `enter`'s own
+    // `tcflush` (issue #883). A run attached from the Select screen
+    // instead carries the already-running reader its own, earlier
+    // `enter` started -- `Some`.
+    event_rx: Option<EventReader>,
     opened_from_select: bool,
     manage_terminal: bool,
     starting_screen: oscilloscope_core::screens::Screen,
@@ -4362,8 +4372,13 @@ fn run_tui_watch(
     }
 
     // Design: crossterm's own blocking `event::read()` runs on its
-    // own thread -- `event_rx` is the caller's own, never a second
-    // one spawned here (issue #698's own `EventReader` doc comment).
+    // own thread -- reused from the caller when one is already
+    // running (`event_rx` was `Some`), never a second one spawned
+    // here in that case (issue #698's own `EventReader` doc comment);
+    // spawned fresh only now, with raw mode and the terminal's own
+    // input queue already flushed above, when this function owns the
+    // whole terminal lifecycle itself (issue #883).
+    let event_rx = event_rx.unwrap_or_else(spawn_event_reader);
     let mut last_draw = Instant::now() - REDRAW_INTERVAL;
     let mut last_rebuild = Instant::now() - RENDER_REBUILD_INTERVAL;
     // See `run_tui`'s own comment above.
@@ -4459,7 +4474,7 @@ fn run_tui_watch(
     }
 
     // Set when the terminal itself went away (see `stdin_hung_up`):
-    // ratatui's own `Terminal::drop` must not run then (below).
+    // dropping `terminal` must not run then (below).
     let mut lost_terminal = false;
     'tui: loop {
         if let Some(watcher) = signals.as_mut() {
@@ -5041,10 +5056,12 @@ fn run_tui_watch(
         }
     }
 
-    // ratatui's own `Terminal::drop` shows the cursor again and reports
-    // a failure with `eprintln!`, which panics (exit 101) when stderr is
-    // the same dead terminal. With the terminal gone there is nothing
-    // left to restore on it, so skip that drop.
+    // Dropping `terminal` shows the cursor again (`FullScreenTerminal`'s
+    // own `Drop`) and hands that write to stdout -- and the inner
+    // `Terminal`'s own drop still reports a failure with `eprintln!`,
+    // which panics (exit 101) when stderr is the same dead terminal.
+    // With the terminal gone there is nothing left to show a cursor on
+    // or to hand that write to, so skip the whole drop.
     if lost_terminal {
         std::mem::forget(terminal);
     } else {
@@ -5136,7 +5153,7 @@ fn run_select(theme_name: theme::ThemeName, no_animation: bool, no_history: bool
             no_animation,
             theme_name,
             no_history,
-            spawn_event_reader(),
+            None,
             oscilloscope_core::screens::Screen::Tape,
         ) {
             WatchOutcome::Exited(code, _) => code,
@@ -5185,7 +5202,7 @@ fn run_select(theme_name: theme::ThemeName, no_animation: bool, no_history: bool
                 no_animation,
                 theme_name,
                 no_history,
-                reader,
+                Some(reader),
                 oscilloscope_core::screens::Screen::Tape,
             ),
             SelectAction::AttachRecent(row) => {
@@ -5528,7 +5545,10 @@ fn attach_discovered_run(
     no_animation: bool,
     theme_name: theme::ThemeName,
     no_history: bool,
-    event_rx: EventReader,
+    // See `run_tui_watch`'s own doc comment on its matching
+    // parameter -- `None` only reaches here from bare `osi`'s own
+    // single-run case, never from a Select-opened attach.
+    event_rx: Option<EventReader>,
     starting_screen: oscilloscope_core::screens::Screen,
 ) -> WatchOutcome {
     let Some(run_dir) = run.run_dir.clone() else {
@@ -5643,7 +5663,7 @@ fn attach_recent_run(
         theme_name,
         &history,
         &mut registry,
-        event_rx,
+        Some(event_rx),
         true,
         // Only reachable from the Select loop, which owns the real
         // `TerminalGuard` for the whole session.
@@ -6177,7 +6197,7 @@ fn run_all_loop(
                     no_animation,
                     theme_name,
                     no_history,
-                    event_rx,
+                    Some(event_rx),
                     all_state.screen,
                 ) {
                     WatchOutcome::Exited(code, output) => {
@@ -6214,7 +6234,7 @@ fn run_all_loop(
                             no_animation,
                             theme_name,
                             no_history,
-                            event_rx,
+                            Some(event_rx),
                             oscilloscope_core::screens::Screen::Signal,
                         ) {
                             WatchOutcome::Exited(code, output) => {
