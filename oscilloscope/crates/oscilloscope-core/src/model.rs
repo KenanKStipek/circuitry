@@ -211,6 +211,20 @@ pub struct PromptLive {
     pub tokens_received_estimate: Option<u64>,
     pub chars_received: Option<u64>,
     pub tokens_per_second: Option<f64>,
+    /// `"thinking"` or `"writing"`, the kind of the latest delta
+    /// (issue #856) -- absent until the first delta of either kind,
+    /// and absent for good from any adapter but `pi`/`claude_code`
+    /// (the other streaming adapters publish `text_tail` only).
+    pub phase: Option<String>,
+    /// Characters of thinking text received so far -- absent until
+    /// the first thinking delta, `pi`/`claude_code` only.
+    pub thinking_chars: Option<u64>,
+    /// The last 400 characters of the reply text received so far --
+    /// absent before the first text delta, present for every
+    /// streaming adapter from then on.
+    pub text_tail: Option<String>,
+    /// The same, for thinking text -- `pi`/`claude_code` only.
+    pub thinking_tail: Option<String>,
 }
 
 impl PromptLive {
@@ -239,6 +253,10 @@ impl PromptLive {
             tokens_received_estimate: u64_field("tokens_received_estimate"),
             chars_received: u64_field("chars_received"),
             tokens_per_second: obj.get("tokens_per_second").and_then(Value::as_f64),
+            phase: str_field("phase"),
+            thinking_chars: u64_field("thinking_chars"),
+            text_tail: str_field("text_tail"),
+            thinking_tail: str_field("thinking_tail"),
         })
     }
 }
@@ -306,7 +324,7 @@ impl ToolLive {
 /// running prompt row and reads the same shape regardless of which
 /// source actually backed it. `None` when neither source has
 /// anything for `path` at all.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct PromptLiveFigures {
     /// `false` only for a state-backed, non-streaming adapter --
     /// always `true` from a `progress` line alone, since that line is
@@ -327,6 +345,25 @@ pub struct PromptLiveFigures {
     pub tokens_received: Option<u64>,
     pub tokens_received_estimate: Option<u64>,
     pub tokens_per_second: Option<f64>,
+    /// Issue #864: `"thinking"` or `"writing"`, straight off
+    /// [`PromptLive::phase`] -- `None` from a `progress` line alone,
+    /// which carries no phase of its own, and for any adapter that
+    /// never publishes one.
+    pub phase: Option<String>,
+    /// Time from the first delta to the moment this attempt's phase
+    /// was first observed as `"writing"` -- osi's own reading of it,
+    /// since the engine publishes no phase-change timestamp
+    /// ([`RunModel::prompt_writing_started_at`]); absent while still
+    /// thinking, and absent once writing began with no thinking
+    /// phase to measure at all.
+    pub thought_elapsed_s: Option<f64>,
+    /// Time since this attempt's phase was first observed as
+    /// `"writing"` -- `None` before then.
+    pub writing_elapsed_s: Option<f64>,
+    /// The last 400 characters of the reply text received so far,
+    /// straight off [`PromptLive::text_tail`] -- `None` from a
+    /// `progress` line alone, and before the first text delta.
+    pub text_tail: Option<String>,
 }
 
 impl PromptLiveFigures {
@@ -378,6 +415,12 @@ pub fn prompt_live_figures(
             (Some(s), Some(ft)) => duration_seconds(s, ft),
             _ => None,
         };
+        let writing_started_at = model.prompt_writing_started_at(path);
+        let writing_elapsed_s = writing_started_at.and_then(|w| duration_seconds(w, now));
+        let thought_elapsed_s = match (live.first_token_at.as_deref(), writing_started_at) {
+            (Some(ft), Some(w)) => duration_seconds(ft, w).filter(|secs| *secs > 0.0),
+            _ => None,
+        };
         return Some(PromptLiveFigures {
             streaming: live.streaming,
             attempt: Some(live.attempt),
@@ -389,6 +432,10 @@ pub fn prompt_live_figures(
             tokens_received: live.tokens_received,
             tokens_received_estimate: live.tokens_received_estimate,
             tokens_per_second: live.tokens_per_second,
+            phase: live.phase.clone(),
+            thought_elapsed_s,
+            writing_elapsed_s,
+            text_tail: live.text_tail.clone(),
         });
     }
     let progress = model.progress_at(path)?;
@@ -421,6 +468,10 @@ pub fn prompt_live_figures(
         tokens_received: None,
         tokens_received_estimate: progress.tokens_received_estimate,
         tokens_per_second,
+        phase: None,
+        thought_elapsed_s: None,
+        writing_elapsed_s: None,
+        text_tail: None,
     })
 }
 
@@ -1406,6 +1457,16 @@ pub struct RunModel {
     /// this equals `node_tokens` exactly, so the next redraw's own
     /// remainder reads `0` and pushes nothing further.
     agent_live_plotted_total: BTreeMap<String, (u64, u64)>,
+    /// Issue #864: the first-observed timestamp of a running
+    /// prompt's own `meta.live.phase` actually reading `"writing"`,
+    /// by path -- the engine publishes no phase-change timestamp of
+    /// its own, so this is osi's own reading of it, approximate to
+    /// `meta.live`'s own publish cadence (at most once a second).
+    /// Cleared on retry ([`Self::observe_prompt_phase`]); kept once
+    /// recorded for the rest of this attempt, including after the
+    /// node finishes, so a row that keeps what it showed (#857) can
+    /// still read a `thought N s` figure for a moment longer.
+    prompt_writing_started_at: BTreeMap<String, String>,
 }
 
 /// One entry of [`RunModel::agent_live_sightings`]: `path`'s own
@@ -1522,6 +1583,7 @@ impl RunModel {
             agent_live_last_seen_at: BTreeMap::new(),
             agent_live_sightings: Vec::new(),
             agent_live_plotted_total: BTreeMap::new(),
+            prompt_writing_started_at: BTreeMap::new(),
         }
     }
 
@@ -2452,6 +2514,39 @@ impl RunModel {
     /// otherwise write every step with no tokens of its own. Called
     /// right before `HistoryHandle::write`; a no-op with no final
     /// state at all (an abort with nothing to write).
+    /// Issue #864: a running prompt's own `meta.live.phase` first
+    /// observed as `"writing"` for `path`, remembered as that
+    /// moment's own `updated_at` (or, failing that, the node's own
+    /// `created_at`) -- the best approximation osi has of when the
+    /// phase actually changed, since the engine publishes no
+    /// timestamp for that moment itself. `retrying` clears a stale
+    /// attempt's own reading, the same way `observe_agent_live`'s
+    /// own totals reset.
+    fn observe_prompt_phase(&mut self, path: &str, node: &NodeMeta, retrying: bool) {
+        if retrying {
+            self.prompt_writing_started_at.remove(path);
+        }
+        let Some(live) = &node.prompt_live else {
+            return;
+        };
+        if live.phase.as_deref() != Some("writing") {
+            return;
+        }
+        if self.prompt_writing_started_at.contains_key(path) {
+            return;
+        }
+        if let Some(ts) = live.updated_at.clone().or_else(|| node.created_at.clone()) {
+            self.prompt_writing_started_at.insert(path.to_string(), ts);
+        }
+    }
+
+    /// [`Self::observe_prompt_phase`]'s own reading for `path` --
+    /// `None` before the phase has ever been observed as `"writing"`
+    /// this attempt.
+    pub fn prompt_writing_started_at(&self, path: &str) -> Option<&str> {
+        self.prompt_writing_started_at.get(path).map(String::as_str)
+    }
+
     pub fn backfill_from_final_state(&mut self, state: Option<&Value>, plan: &PlanTree) {
         let Some(state) = state else {
             return;
@@ -2557,6 +2652,7 @@ impl RunModel {
             }
 
             self.observe_agent_live(path, node, retrying);
+            self.observe_prompt_phase(path, node, retrying);
 
             let kind = if node.is_running() {
                 match &process {
@@ -3523,6 +3619,144 @@ mod tests {
     fn prompt_live_figures_is_none_with_neither_state_nor_a_progress_line() {
         let model = RunModel::new();
         assert_eq!(prompt_live_figures(None, "prime.ask", &model, "now"), None);
+    }
+
+    fn pi_state(path_segment: &str, live_extra: Value) -> Value {
+        let mut live = json!({
+            "v": 1, "attempt": 0, "adapter": "pi", "model": "staged",
+            "started_at": "2026-10-08T11:46:43Z", "updated_at": "2026-10-08T11:46:43Z",
+            "streaming": true, "first_token_at": null,
+            "tokens_sent": null, "tokens_sent_estimate": 100,
+            "tokens_received": null, "tokens_received_estimate": null,
+            "chars_received": 0, "tokens_per_second": null
+        });
+        for (k, v) in live_extra.as_object().unwrap() {
+            live.as_object_mut().unwrap().insert(k.clone(), v.clone());
+        }
+        json!({"prime": {"value": null, "meta": {"completed_at": null},
+            path_segment: {"value": null, "meta": {
+                "created_at": "2026-10-08T11:46:43Z", "completed_at": null,
+                "adapter": "pi", "model": "staged", "prompt_chars": 20,
+                "live": live
+            }}
+        }})
+    }
+
+    /// Issue #864/#856: `pi`'s own `phase` reads straight through to
+    /// [`PromptLiveFigures::phase`], and the row has nothing yet to
+    /// say about how long it has been writing before the phase ever
+    /// becomes `"writing"`.
+    #[test]
+    fn prompt_live_figures_reads_the_thinking_phase_with_no_writing_time_yet() {
+        let plan = PlanTree::empty();
+        let mut model = RunModel::new();
+        let state = pi_state(
+            "ask",
+            json!({"first_token_at": "2026-10-08T11:46:44Z", "phase": "thinking", "thinking_chars": 12}),
+        );
+        model.observe(&state, &plan, ProcessState::Running);
+        let node = flatten_state(&state).get("prime.ask").cloned().unwrap();
+        let live =
+            prompt_live_figures(Some(&node), "prime.ask", &model, "2026-10-08T11:46:46Z").unwrap();
+        assert_eq!(live.phase.as_deref(), Some("thinking"));
+        assert_eq!(live.writing_elapsed_s, None);
+        assert_eq!(live.thought_elapsed_s, None);
+    }
+
+    /// Once a later poll observes `phase: "writing"` for the first
+    /// time, osi remembers that moment's own `updated_at`
+    /// ([`RunModel::prompt_writing_started_at`]) so later reads can
+    /// tell the writing time and the thought time (first token to
+    /// that moment) apart -- re-observing the same `"writing"`
+    /// record again must not move it.
+    #[test]
+    fn prompt_live_figures_reads_the_writing_phase_with_a_thought_time_since_first_token() {
+        let plan = PlanTree::empty();
+        let mut model = RunModel::new();
+        model.observe(
+            &pi_state(
+                "ask",
+                json!({"first_token_at": "2026-10-08T11:46:44Z", "phase": "thinking"}),
+            ),
+            &plan,
+            ProcessState::Running,
+        );
+        let writing_state = pi_state(
+            "ask",
+            json!({
+                "first_token_at": "2026-10-08T11:46:44Z", "updated_at": "2026-10-08T11:46:49Z",
+                "phase": "writing", "thinking_chars": 40, "text_tail": "The roof"
+            }),
+        );
+        model.observe(&writing_state, &plan, ProcessState::Running);
+        // A redraw that re-observes the very same "writing" record
+        // must not move the remembered transition instant.
+        model.observe(&writing_state, &plan, ProcessState::Running);
+        let node = flatten_state(&writing_state).get("prime.ask").cloned().unwrap();
+        let live = prompt_live_figures(Some(&node), "prime.ask", &model, "2026-10-08T11:46:51Z")
+            .unwrap();
+        assert_eq!(live.phase.as_deref(), Some("writing"));
+        assert_eq!(live.text_tail.as_deref(), Some("The roof"));
+        // Writing began at 11:46:49, 2s before "now" (11:46:51).
+        assert_eq!(live.writing_elapsed_s, Some(2.0));
+        // The first token arrived at 11:46:44, 5s before writing began.
+        assert_eq!(live.thought_elapsed_s, Some(5.0));
+    }
+
+    /// A retried attempt must not keep an earlier attempt's own
+    /// writing-phase instant.
+    #[test]
+    fn a_retried_prompt_attempt_clears_the_earlier_writing_instant() {
+        let plan = PlanTree::empty();
+        let mut model = RunModel::new();
+        model.observe(
+            &pi_state(
+                "ask",
+                json!({"first_token_at": "2026-10-08T11:46:44Z", "phase": "writing"}),
+            ),
+            &plan,
+            ProcessState::Running,
+        );
+        assert!(model.prompt_writing_started_at("prime.ask").is_some());
+        let mut retried = pi_state(
+            "ask",
+            json!({
+                "attempt": 1, "started_at": "2026-10-08T11:47:00Z",
+                "updated_at": "2026-10-08T11:47:00Z", "first_token_at": null, "phase": null
+            }),
+        );
+        retried["prime"]["ask"]["meta"]["created_at"] = json!("2026-10-08T11:47:00Z");
+        model.observe(&retried, &plan, ProcessState::Running);
+        assert!(model.prompt_writing_started_at("prime.ask").is_none());
+    }
+
+    /// An adapter with no `phase` field at all (anything but `pi`/
+    /// `claude_code`) reads `phase: None` and neither timing figure.
+    #[test]
+    fn prompt_live_figures_reads_no_phase_from_an_adapter_that_never_publishes_one() {
+        let plan = PlanTree::empty();
+        let mut model = RunModel::new();
+        let state = json!({"prime": {"value": null, "meta": {"completed_at": null},
+            "ask": {"value": null, "meta": {
+                "created_at": "2026-10-08T11:46:43Z", "completed_at": null,
+                "adapter": "ollama", "model": "m", "prompt_chars": 20,
+                "live": {
+                    "v": 1, "attempt": 0, "adapter": "ollama", "model": "m",
+                    "started_at": "2026-10-08T11:46:43Z", "updated_at": "2026-10-08T11:46:44Z",
+                    "streaming": true, "first_token_at": "2026-10-08T11:46:44Z",
+                    "tokens_sent": null, "tokens_sent_estimate": 10,
+                    "tokens_received": null, "tokens_received_estimate": 2,
+                    "chars_received": 11, "tokens_per_second": null
+                }
+            }}
+        }});
+        model.observe(&state, &plan, ProcessState::Running);
+        let node = flatten_state(&state).get("prime.ask").cloned().unwrap();
+        let live =
+            prompt_live_figures(Some(&node), "prime.ask", &model, "2026-10-08T11:46:46Z").unwrap();
+        assert_eq!(live.phase, None);
+        assert_eq!(live.writing_elapsed_s, None);
+        assert_eq!(live.thought_elapsed_s, None);
     }
 
     /// A fresh `start` at a path clears any progress line left over
