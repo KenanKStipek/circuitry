@@ -1,0 +1,6 @@
+{
+  "spec_case": "#861",
+  "description": "An unnamed labelled loop has no node of its own, so its `pass` lines carry the path of the enclosing container it runs in -- the same fallback a decision line's own path already uses for an unnamed `if`/`while`. Nothing appears in state: there is no node to carry `meta.pass_labels` on. The unnamed loop's own body tool is a reused node across passes: its own label renders empty on the third pass, which must not keep the second pass's label -- the tool's own `start` line and final `meta.label` both reflect only the pass that just ran.",
+  "engines": ["python", "electricity"],
+  "expect": "success"
+}

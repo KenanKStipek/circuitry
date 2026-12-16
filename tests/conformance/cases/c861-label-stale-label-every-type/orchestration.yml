@@ -1,0 +1,42 @@
+name: c861-label-stale-label-every-type
+adapter: scripted
+model: test
+effects:
+  - type: loop
+    each: {in: "input.items", as: "item"}
+    body:
+      - type: prompt
+        name: say
+        label: "{{item}}"
+        template: "say {{item}}"
+      - type: use
+        name: child
+        label: "{{item}}"
+        inline: |
+          effects:
+            - type: tool
+              name: inner
+              provider: json
+              params: {mode: stringify, input: {x: 1}}
+      - type: yield
+        name: announce
+        label: "{{item}}"
+        template: "announced"
+      - type: dynamic
+        name: group
+        label: "{{item}}"
+        effects:
+          - type: tool
+            name: inner_dyn
+            provider: json
+            params: {mode: stringify, input: {y: 1}}
+      - type: if
+        name: gate
+        label: "{{item}}"
+        if: {mode: cel, expr: "true"}
+        then: []
+interface:
+  inputs:
+    items:
+      type: array
+      default: ["a", ""]

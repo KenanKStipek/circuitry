@@ -425,6 +425,126 @@ def test_assert_events_equal_allows_unnamed_tree_loop_pass_interleaving() -> Non
     assert_events_equal(actual, expected)
 
 
+def test_assert_events_equal_detects_a_pass_line_after_its_pass_started() -> None:
+    """A labelled loop's own `pass` line (#861) must come after the
+    loop's own start line and before that pass's own first effect start
+    line -- `_split_and_check_order` checks this on each engine's own
+    stream independently, the same internal-consistency check it already
+    runs for every container/child start-before-start pair. An engine
+    that wrote every `pass` line just before the loop's own `end`, say,
+    is caught here even though every path's own event set is otherwise
+    identical."""
+
+    def stream(*, pass_line_last: bool) -> str:
+        events = [_RUN_START, _event("start", path="prime.parts")]
+        pass_event = _event("pass", path="prime.parts", iteration=0, label="roof")
+        body = [
+            _event("start", path="prime.parts.iter_0.paint"),
+            _event("end", path="prime.parts.iter_0.paint"),
+        ]
+        if pass_line_last:
+            events.extend(body)
+            events.append(pass_event)
+        else:
+            events.append(pass_event)
+            events.extend(body)
+        events.append(_event("end", path="prime.parts"))
+        events.append(_RUN_END)
+        return _events_text(events)
+
+    expected = stream(pass_line_last=False)
+    actual = stream(pass_line_last=True)
+    with pytest.raises(AssertionError):
+        assert_events_equal(actual, expected)
+
+
+def test_assert_events_equal_skips_a_pass_line_whose_path_never_starts() -> None:
+    """An unnamed loop has no node of its own: nested inside a named
+    loop's pass, its own `pass` lines carry that *pass's* own path
+    (`prime.parts.iter_0`), which never gets a `start` line of its own
+    -- the order check asserts nothing for a line like this rather than
+    treating the missing start as a bug."""
+    events = [
+        _RUN_START,
+        _event("start", path="prime.parts"),
+        _event("pass", path="prime.parts", iteration=0, label="roof"),
+        _event("pass", path="prime.parts.iter_0", iteration=0, label="x"),
+        _event("start", path="prime.parts.iter_0.iter_0.step"),
+        _event("end", path="prime.parts.iter_0.iter_0.step"),
+        _event("end", path="prime.parts"),
+        _RUN_END,
+    ]
+    stream = _events_text(events)
+    assert_events_equal(stream, stream)
+
+
+def test_assert_events_equal_pairs_a_pass_line_with_the_reusing_pass_own_bracket() -> None:
+    """A named loop (`parts`) nested inside an unnamed outer loop shares
+    one path across every outer pass that reuses it -- the unnamed outer
+    loop contributes no path segment of its own. Each reuse fires its
+    own start/end pair, sequentially, never overlapping; a `pass` line
+    (even one whose own iteration number and nested path repeat
+    identically across reuses) belongs to whichever bracket it actually
+    falls inside, not always the first."""
+    events = [
+        _RUN_START,
+        _event("start", path="prime.parts", id=1),
+        _event("pass", path="prime.parts", iteration=0, label="a"),
+        _event("start", path="prime.parts.iter_0.step", id=2),
+        _event("end", path="prime.parts.iter_0.step", id=2),
+        _event("end", path="prime.parts", id=1),
+        _event("start", path="prime.parts", id=5),
+        _event("pass", path="prime.parts", iteration=0, label="b"),
+        _event("start", path="prime.parts.iter_0.step", id=6),
+        _event("end", path="prime.parts.iter_0.step", id=6),
+        _event("end", path="prime.parts", id=5),
+        _RUN_END,
+    ]
+    stream = _events_text(events)
+    assert_events_equal(stream, stream)
+
+
+def test_assert_events_equal_allows_an_overlapping_pass_line_after_any_own_start() -> None:
+    """A named labelled loop nested inside an unnamed `flow: tree` loop:
+    concurrent runs of the inner loop share this one path (an unnamed
+    loop contributes no path segment of its own), so their own
+    start/end pairs interleave rather than nesting one after another --
+    there is no single bracket to pin a `pass` line inside. Two
+    concurrent passes both start, then both end, before a third pass's
+    own `pass` line fires -- by the sequential k-th-start-pairs-with-
+    k-th-end pairing the non-overlapping case uses, neither of the
+    first two brackets still contains it and the third pass's own
+    start comes later still, so the bracket check alone would wrongly
+    reject a line the relaxed \"some start already came first\" rule
+    (the only one sound here) accepts."""
+    events = [
+        _RUN_START,
+        _event("start", path="prime.shots.inner", id=1),
+        _event("start", path="prime.shots.inner", id=2),
+        _event("end", path="prime.shots.inner", id=1),
+        _event("end", path="prime.shots.inner", id=2),
+        _event("pass", path="prime.shots.inner", iteration=0, label="a"),
+        _event("start", path="prime.shots.inner", id=3),
+        _event("end", path="prime.shots.inner", id=3),
+        _RUN_END,
+    ]
+    stream = _events_text(events)
+    assert_events_equal(stream, stream)
+
+    too_early = [
+        _RUN_START,
+        _event("pass", path="prime.shots.inner", iteration=0, label="a"),
+        _event("start", path="prime.shots.inner", id=1),
+        _event("start", path="prime.shots.inner", id=2),
+        _event("end", path="prime.shots.inner", id=1),
+        _event("end", path="prime.shots.inner", id=2),
+        _RUN_END,
+    ]
+    bad_stream = _events_text(too_early)
+    with pytest.raises(AssertionError):
+        assert_events_equal(bad_stream, bad_stream)
+
+
 def test_assert_events_equal_detects_a_multi_start_path_ending_before_it_starts() -> None:
     """Even on a multi-start path (compared as a multiset across engines),
     one engine's own stream pairing an `end` to an `id` that never started

@@ -7,7 +7,7 @@ use crate::CompileError;
 use crate::compile::Ctx;
 use crate::compile::coerce::{first_truthy, get_bool_default, get_truthy, py_float, py_int};
 use crate::compile::names::validate_name;
-use crate::compile::templates::template_text;
+use crate::compile::templates::{compile_effect_label, template_text};
 use crate::state_ns::{validate_cel_expr, validate_cel_syntax, validate_each_in_path};
 use electricity_bytecode::path::EffectPath;
 use electricity_bytecode::{Condition, Escape, LoopFlow, LoopSpec, NodeKind, OnError, Op, Region};
@@ -508,6 +508,7 @@ fn compile_dynamic(
         labels,
         enabled: true,
         resume_mode,
+        label: compile_effect_label(effect, effect_path)?,
     })
 }
 
@@ -621,6 +622,7 @@ fn compile_conditional(
         // An `if`/`conditional` has no `resume:` of its own on either
         // engine -- never read.
         resume_mode: electricity_bytecode::ResumeMode::Continue,
+        label: compile_effect_label(effect, effect_path)?,
     })
 }
 
@@ -925,6 +927,7 @@ fn compile_loop(
         // A `loop` has no `resume:` of its own on either engine --
         // never read.
         resume_mode: electricity_bytecode::ResumeMode::Continue,
+        label: compile_effect_label(effect, effect_path)?,
     })
 }
 

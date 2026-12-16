@@ -114,6 +114,7 @@ pub fn json_tool_leaf(path: EffectPath, name: &str, params: IndexMap<Value, Para
         labels: None,
         enabled: true,
         resume_mode: electricity_bytecode::ResumeMode::Continue,
+        label: None,
     }
 }
 
@@ -154,6 +155,7 @@ pub fn refused_use_leaf(path: EffectPath, name: &str, on_error: OnError) -> Op {
         labels: None,
         enabled: true,
         resume_mode: electricity_bytecode::ResumeMode::Continue,
+        label: None,
     }
 }
 
@@ -193,6 +195,7 @@ pub fn use_leaf(
         labels: None,
         enabled: true,
         resume_mode: electricity_bytecode::ResumeMode::Continue,
+        label: None,
     }
 }
 
@@ -209,6 +212,7 @@ pub fn chain_dynamic(path: EffectPath, name: &str, on_error: OnError, ops: Vec<O
         labels: None,
         enabled: true,
         resume_mode: electricity_bytecode::ResumeMode::Continue,
+        label: None,
     }
 }
 
@@ -233,6 +237,7 @@ pub fn tree_dynamic(
         labels: None,
         enabled: true,
         resume_mode: electricity_bytecode::ResumeMode::Continue,
+        label: None,
     }
 }
 
@@ -264,6 +269,7 @@ pub fn tree_dynamic_with_finally(
         labels: None,
         enabled: true,
         resume_mode: electricity_bytecode::ResumeMode::Continue,
+        label: None,
     }
 }
 
@@ -292,6 +298,7 @@ pub fn dynamic_with_finally(
         labels: None,
         enabled: true,
         resume_mode: electricity_bytecode::ResumeMode::Continue,
+        label: None,
     }
 }
 
@@ -323,6 +330,7 @@ pub fn cel_if(
         labels: None,
         enabled: true,
         resume_mode: electricity_bytecode::ResumeMode::Continue,
+        label: None,
     }
 }
 
@@ -352,6 +360,7 @@ pub fn model_if(path: EffectPath, name: Option<&str>, template: &str, on_error: 
         labels: None,
         enabled: true,
         resume_mode: electricity_bytecode::ResumeMode::Continue,
+        label: None,
     }
 }
 
@@ -415,7 +424,11 @@ impl RecordingObserver {
 }
 
 impl RunObserver for RecordingObserver {
-    fn effect_start(&self, path: &EffectPath) -> electricity_vm::observer::InstanceId {
+    fn effect_start(
+        &self,
+        path: &EffectPath,
+        _label: Option<&str>,
+    ) -> electricity_vm::observer::InstanceId {
         self.events
             .borrow_mut()
             .push(Event::Start(path.to_string()));
@@ -511,8 +524,12 @@ pub struct CancelOnStart<'a> {
 }
 
 impl RunObserver for CancelOnStart<'_> {
-    fn effect_start(&self, path: &EffectPath) -> electricity_vm::observer::InstanceId {
-        let instance = self.inner.effect_start(path);
+    fn effect_start(
+        &self,
+        path: &EffectPath,
+        label: Option<&str>,
+    ) -> electricity_vm::observer::InstanceId {
+        let instance = self.inner.effect_start(path, label);
         if path.to_string() == self.target {
             self.token.request(2);
         }

@@ -1,0 +1,19 @@
+name: c861-label-unnamed-loop-in-named-pass
+effects:
+  - type: loop
+    name: groups
+    each: {in: "input.groups", as: "group"}
+    body:
+      - type: loop
+        label: "{{part}}"
+        each: {in: "group", as: "part"}
+        body:
+          - type: tool
+            name: step
+            provider: json
+            params: {mode: stringify, input: {part: "{{part}}"}}
+interface:
+  inputs:
+    groups:
+      type: array
+      default: [["a", "b"], ["c"]]

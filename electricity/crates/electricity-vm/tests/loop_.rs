@@ -166,6 +166,7 @@ fn tool_op(
         labels: None,
         enabled: true,
         resume_mode: electricity_bytecode::ResumeMode::Continue,
+        label: None,
     }
 }
 
@@ -202,6 +203,7 @@ fn loop_op(
         labels: None,
         enabled: true,
         resume_mode: electricity_bytecode::ResumeMode::Continue,
+        label: None,
     }
 }
 
@@ -240,7 +242,11 @@ impl RunObserver for DispatchObserver {
         self.dispatches.borrow_mut().push((branches, concurrency));
         self.paths.borrow_mut().push(path.to_string());
     }
-    fn effect_start(&self, _path: &electricity_bytecode::EffectPath) -> InstanceId {
+    fn effect_start(
+        &self,
+        _path: &electricity_bytecode::EffectPath,
+        _label: Option<&str>,
+    ) -> InstanceId {
         0
     }
 }
@@ -1643,6 +1649,7 @@ fn cancel_once_op(path: EffectPath, name: &str) -> Op {
         labels: None,
         enabled: true,
         resume_mode: electricity_bytecode::ResumeMode::Continue,
+        label: None,
     }
 }
 

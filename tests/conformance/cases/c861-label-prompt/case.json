@@ -1,0 +1,7 @@
+{
+  "spec_case": "#861",
+  "description": "An optional `label:` on a prompt effect, a Mustache template rendered against the same context its own `template` renders against, right before its `start` fires. The `start` line gains `label` after `path`; `meta.label` appears in state.",
+  "engines": ["python", "electricity"],
+  "expect": "success",
+  "cli_args": ["-e", "topic=roofing"]
+}

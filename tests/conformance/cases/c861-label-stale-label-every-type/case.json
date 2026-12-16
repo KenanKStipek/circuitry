@@ -1,0 +1,7 @@
+{
+  "spec_case": "#861",
+  "description": "Every effect type that writes `meta.label` -- a prompt, a `use`, a `yield`, a `dynamic` and a named `if` -- drops its own stale label the same way the tool already does: an unnamed loop's reused body renders a non-empty label on the first pass and an empty one on the second, and no node keeps `meta.label` from the first pass; the second pass's own `start` lines carry none.",
+  "engines": ["python", "electricity"],
+  "config": "config.json",
+  "expect": "success"
+}

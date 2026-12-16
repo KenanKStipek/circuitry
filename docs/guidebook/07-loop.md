@@ -265,6 +265,24 @@ prime.render.meta.progress.eta_s      # average pass time × passes remaining; n
 
 It updates every pass — the same `on_write` publish a chain loop already does per pass (so `--live-state` and any state observer see it move), and the same per-iteration publish a `flow: tree` loop's isolated branches already do. A `--verbose` run watching a real terminal (never under `--quiet`/`--json`, never when stdout isn't a TTY) also shows one updating line for the loop currently running — `shots 7/32, ~4 min left` for a bounded `each`, `attempts 2/3` for a bounded `while`. It costs one `time.monotonic()` call and a few float operations per pass: cheap enough to leave on for a multi-hour ladder or film render.
 
+## Naming a pass
+
+`label:` names a pass, so a watcher sees what it is about rather than `iter_2`. It is a Mustache template, rendered at the start of every pass against that pass's own bindings (`as:`, `iter.index`) — the loop's own `name:` is unchanged, and its own `start` line carries no label of its own:
+
+```yaml
+- type: loop
+  name: parts
+  each: {in: "prime.outline.value.parts", as: "part"}
+  label: "{{part.name}}"
+  body:
+    - type: prompt
+      name: paint
+      label: "paint {{part.name}}"
+      template: "Describe {{part.name}} for the final render."
+```
+
+A `--events` watcher sees a `pass` line, naming that pass, right before `paint`'s own `start` line, which carries its own label too (`"label":"paint roof"`, right after `path`) — the name of the part being painted, not `iter_2`. `meta.pass_labels` on `parts` keeps every pass's own label so far, by index, once the run finishes or while it is still going. Any effect can carry a `label:`, the same way — see [Orchestration Reference → Labelling an effect](../orchestration-reference.md#labelling-an-effect) for the cleaning rule, what a render failure does, and where it shows up in state.
+
 ## Errors in a loop
 
 `on_error` on a loop governs a failed *pass*, and the same too-long-collection bounds check an `each` loop runs before its first pass ("The collection is the bound", above): `fail` (default) propagates; `break` ends the loop at the failed pass, keeping what completed before it; `continue` drops the pass and goes on. In a `tree` loop every pass is already running, so `break` and `continue` both let the other passes finish and drop the failed ones, and `fail` raises the lowest-index failure deterministically — naming that pass's iteration — rather than whichever concurrent pass happened to raise first. Under `break` and `continue` alike, `last` is the last pass that completed, never the failed one.
@@ -328,5 +346,5 @@ With `input.suites` as `[{file: tests/test_durations.py, tests: [test_hours_and_
 
 ## See also
 
-- [Orchestration Reference → `loop`](../orchestration-reference.md#loop) and [Referencing a sibling within an iteration](../orchestration-reference.md#referencing-a-sibling-within-an-iteration).
+- [Orchestration Reference → `loop`](../orchestration-reference.md#loop), [Referencing a sibling within an iteration](../orchestration-reference.md#referencing-a-sibling-within-an-iteration), and [Labelling an effect](../orchestration-reference.md#labelling-an-effect).
 - [`learn/loop`](../../src/circuitry/curation/learn/loop.yml) · [`patterns/critique_refine_loop`](../../src/circuitry/curation/patterns/critique_refine_loop.yml).
