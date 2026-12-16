@@ -374,7 +374,7 @@ pub fn py_splitlines(s: &str) -> Vec<String> {
     lines
 }
 
-/// `agent_cli.py::split_json_lines` -- `stdout` split at `\n` only, each
+/// `line_split.py::split_json_lines` -- `stdout` split at `\n` only, each
 /// line's own trailing `\r` dropped, never [`py_splitlines`]'s wider rule
 /// above (which also breaks a line at U+2028, U+2029 and U+0085). A
 /// server or a Node CLI can leave any of those three raw inside a JSON

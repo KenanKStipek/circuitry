@@ -1327,7 +1327,9 @@ def test_run_tracked_on_line_reads_text_through_the_counting_pipe_unchanged() ->
     """
     script = (
         "import sys\n"
-        "sys.stdout.buffer.write('caf\\u00e9 \\u2028 one\\r\\ntwo\\rthree\\n'.encode('utf-8'))\n"
+        "sys.stdout.buffer.write("
+        "'caf\\u00e9 \\u2028 one \\u2029 two \\u0085 three\\r\\nfour\\rfive\\n'"
+        ".encode('utf-8'))\n"
     )
     seen: list[str] = []
     result = run_tracked([sys.executable, "-c", script], on_line=seen.append, timeout=20.0)
@@ -1335,9 +1337,9 @@ def test_run_tracked_on_line_reads_text_through_the_counting_pipe_unchanged() ->
         [sys.executable, "-c", script], capture_output=True, text=True, timeout=20.0, check=False
     )
 
-    assert plain.stdout == "caf\u00e9 \u2028 one\ntwo\nthree\n"
+    assert plain.stdout == "caf\u00e9 \u2028 one \u2029 two \u0085 three\nfour\nfive\n"
     assert result.stdout == plain.stdout
-    assert seen == ["caf\u00e9 \u2028 one", "two", "three"]
+    assert seen == ["caf\u00e9 \u2028 one \u2029 two \u0085 three", "four", "five"]
 
 
 def test_run_tracked_on_line_does_not_wait_for_a_pipe_something_else_keeps_open() -> None:

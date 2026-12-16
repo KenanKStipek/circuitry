@@ -1543,9 +1543,13 @@ mod tests {
     async fn run_tracked_on_line_never_splits_on_a_raw_unicode_line_separator() {
         // U+2028, U+2029 and U+0085 -- `py_splitlines` (and Python's own
         // `str.splitlines()`) treat all three as line boundaries, but a
-        // server or CLI can leave any of them raw inside a JSON string
-        // value (issue #873). `on_line` must see the whole line through
-        // to its own `\n`, never split early on one of these.
+        // CLI can leave any of them raw inside a JSON object it writes
+        // on one line (issue #871). `on_line` must see the whole line
+        // through to its own `\n`, never split early on one of these.
+        // This is `run_tracked`'s own reader, which feeds the `pi`/Claude
+        // Code readers (`agent_cli`, `plugins::agent`); the adapters'
+        // own live feed has a separate `on_line` reader, covered by
+        // `transport::tests::run_curl_streaming_never_splits_on_a_raw_unicode_line_separator`.
         let token = CancellationToken::new();
         let text = "a\u{2028}b\u{2029}c\u{85}d";
         let cmd = vec![
