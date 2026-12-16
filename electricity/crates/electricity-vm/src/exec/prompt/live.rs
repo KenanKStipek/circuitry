@@ -151,8 +151,8 @@ impl LiveAttemptState {
                 "writing"
             };
             if self.phase != Some(kind) {
-                if self.phase == Some("thinking")
-                    && let Some(started) = self.phase_started_monotonic
+                if let (Some("thinking"), Some(started)) =
+                    (self.phase, self.phase_started_monotonic)
                 {
                     self.thinking_duration += now_monotonic - started;
                 }
