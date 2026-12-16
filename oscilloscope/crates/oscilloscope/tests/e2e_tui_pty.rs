@@ -5152,3 +5152,195 @@ fn assert_now_area_has_no_running_row_above_the_band(screen: &str) {
         "expected no running row above the Now band; got:\n{above:?}\nscreen:\n{screen}"
     );
 }
+
+/// Asserts that, from `bytes[0]` on, every byte lies inside one of the
+/// synchronized-update sequences (`CSI ? 2026 h`/`l`) or strictly
+/// between a matching pair -- nothing osi writes through its backend
+/// after the alternate screen is entered ever lands outside a frame
+/// (issue #881). Panics with the offending stretch of bytes and where
+/// it fell otherwise.
+#[track_caller]
+fn assert_every_byte_is_part_of_a_complete_synchronized_frame(bytes: &[u8]) {
+    const BEGIN: &[u8] = b"\x1b[?2026h";
+    const END: &[u8] = b"\x1b[?2026l";
+    let mut i = 0usize;
+    let mut frames = 0usize;
+    while i < bytes.len() {
+        let begin_at = bytes[i..]
+            .windows(BEGIN.len())
+            .position(|w| w == BEGIN)
+            .map(|p| i + p);
+        let Some(begin_at) = begin_at else {
+            panic!(
+                "found {} byte(s) outside any synchronized-update frame at the end of the \
+                 capture: {:?}",
+                bytes[i..].len(),
+                String::from_utf8_lossy(&bytes[i..])
+            );
+        };
+        assert_eq!(
+            begin_at, i,
+            "found {} byte(s) outside any synchronized-update frame, right before the next \
+             one began: {:?}",
+            begin_at - i,
+            String::from_utf8_lossy(&bytes[i..begin_at])
+        );
+        let after_begin = begin_at + BEGIN.len();
+        let end_at = bytes[after_begin..]
+            .windows(END.len())
+            .position(|w| w == END)
+            .map(|p| after_begin + p)
+            .unwrap_or_else(|| {
+                panic!("a synchronized-update begin sequence at byte {begin_at} has no matching end sequence")
+            });
+        i = end_at + END.len();
+        frames += 1;
+    }
+    assert!(
+        frames > 0,
+        "expected at least one synchronized-update frame in the capture"
+    );
+}
+
+/// Issue #881's own PTY acceptance item: on a real pseudo-terminal,
+/// every byte osi writes once the alternate screen is up lies between
+/// a synchronized-update begin and end sequence -- never split across
+/// more than one `write`, and never any cell content drawn outside
+/// either one.
+#[test]
+fn every_byte_after_the_alternate_screen_lies_inside_a_synchronized_frame() {
+    if !e2e_enabled() {
+        eprintln!("skipping: OSI_E2E_COF not set or cof not on PATH");
+        return;
+    }
+    let home = TestHome::new();
+    let work = tempfile::tempdir().unwrap();
+    let out_dir = tempfile::tempdir().unwrap();
+    let doc = write_doc(
+        work.path(),
+        "do.yml",
+        "effects:\n  - name: slow\n    type: tool\n    provider: shell\n    params:\n      command: sleep\n      args: [\"2\"]\n      allowed_commands: [\"sleep\"]\n",
+    );
+    let config = write_doc(work.path(), "config.json", SCRIPTED_CONFIG);
+
+    let (master, slave_path) = open_pty();
+    let mut master = master;
+    let captured_buf = drain_continuously(master.try_clone().expect("dup the pty master"));
+
+    let doc_arg = doc.as_os_str();
+    let config_arg = config.as_os_str();
+    let out_dir_arg = out_dir.path().as_os_str();
+    let child = spawn_osi_on_pty(
+        &home,
+        &slave_path,
+        &[doc_arg, config_arg, OsStr::new("--out-dir"), out_dir_arg],
+    );
+
+    wait_for_pattern(&captured_buf, b"\x1b[?1049h", Duration::from_secs(20));
+    // `REDRAW_INTERVAL` forces a redraw at least once a second even
+    // with nothing else changing, so this alone gives several frames
+    // while the run is still live, on top of whatever the header's
+    // own elapsed time and the run actually finishing draw.
+    std::thread::sleep(Duration::from_millis(1500));
+    wait_for_screen_text(&captured_buf, "Ended", Duration::from_secs(20));
+    send_bytes(&mut master, b"q");
+    let status = wait_with_timeout(child, Duration::from_secs(45));
+    assert!(status.success(), "osi should exit 0, got {status:?}");
+
+    std::thread::sleep(Duration::from_millis(200));
+    let captured = captured_buf.lock().unwrap().clone();
+    let alt_screen_enter = captured
+        .windows(8)
+        .position(|w| w == b"\x1b[?1049h")
+        .expect("alternate screen entry sequence");
+    // The alternate-screen *exit* sequence, written straight to
+    // stdout by `TerminalGuard`'s own restore once the TUI loop has
+    // already ended, and the plain exit summary printed right after
+    // it: neither one goes through the backend this checks, and
+    // nothing requires them to -- only what osi draws while the
+    // alternate screen is up is ever wrapped in a synchronized-update
+    // frame at all.
+    let alt_screen_leave = captured[alt_screen_enter + 8..]
+        .windows(8)
+        .position(|w| w == b"\x1b[?1049l")
+        .map(|p| alt_screen_enter + 8 + p)
+        .expect("alternate screen exit sequence");
+    assert_every_byte_is_part_of_a_complete_synchronized_frame(
+        &captured[alt_screen_enter + 8..alt_screen_leave],
+    );
+
+    assert_no_leftover_process(work.path());
+}
+
+/// Issue #883: a key written into the terminal before osi starts
+/// sits in the line discipline's own input queue, still in canonical
+/// mode (nothing has put the tty into raw mode yet). Without a flush
+/// of that queue right after raw mode begins, osi's own first read of
+/// stdin returns it one key late: `2` typed ahead of time only takes
+/// effect once a *later*, real key arrives, acting as whichever
+/// screen `2` opens rather than whatever that later key itself does.
+#[test]
+fn a_key_typed_before_osi_starts_has_no_effect_even_after_a_later_key() {
+    if !e2e_enabled() {
+        eprintln!("skipping: OSI_E2E_COF not set or cof not on PATH");
+        return;
+    }
+    let home = TestHome::new();
+    let work = tempfile::tempdir().unwrap();
+    let out_dir = tempfile::tempdir().unwrap();
+    let doc = write_doc(
+        work.path(),
+        "do.yml",
+        "effects:\n  - name: hello\n    type: tool\n    provider: shell\n    params:\n      command: echo\n      args: [\"hi\"]\n",
+    );
+    let config = write_doc(work.path(), "config.json", SCRIPTED_CONFIG);
+
+    let (master, slave_path) = open_pty();
+    let mut master = master;
+    let captured_buf = drain_continuously(master.try_clone().expect("dup the pty master"));
+
+    // Written to the pty's master side before osi is even spawned --
+    // exactly what a key typed in the instant between launching osi
+    // and its first frame would deliver. `2` would open the Flow
+    // screen if osi ever acted on it.
+    send_bytes(&mut master, b"2");
+
+    let doc_arg = doc.as_os_str();
+    let config_arg = config.as_os_str();
+    let out_dir_arg = out_dir.path().as_os_str();
+    let child = spawn_osi_on_pty(
+        &home,
+        &slave_path,
+        &[doc_arg, config_arg, OsStr::new("--out-dir"), out_dir_arg],
+    );
+
+    wait_for_pattern(&captured_buf, b"\x1b[?1049h", Duration::from_secs(20));
+    wait_for_screen_text(&captured_buf, "Tape \u{b7}", Duration::from_secs(20));
+
+    // A later key that changes nothing lasting on screen: `p` toggles
+    // previews on, a second `p` toggles them back off. If the early
+    // `2` was never discarded, osi's first read of stdin after raw
+    // mode began would return it right here, switching to the Flow
+    // screen instead of toggling anything.
+    send_bytes(&mut master, b"p");
+    std::thread::sleep(Duration::from_millis(300));
+    send_bytes(&mut master, b"p");
+    std::thread::sleep(Duration::from_millis(300));
+
+    let screen = wait_for_screen_text(&captured_buf, "Tape \u{b7}", Duration::from_secs(10));
+    assert!(
+        !screen.contains("Flow \u{b7}"),
+        "a key typed before osi started should never be acted on later; screen:\n{screen}"
+    );
+
+    // Waited for before quitting, the same way the other short-run
+    // tests do: `q` while the run is still going opens a confirm-
+    // cancel dialog this test never answers, hanging all the way to
+    // its own exit wait's hard timeout instead of exiting cleanly.
+    wait_for_screen_text(&captured_buf, "Ended", Duration::from_secs(20));
+    send_bytes(&mut master, b"q");
+    let status = wait_with_timeout(child, Duration::from_secs(45));
+    assert!(status.success(), "osi should exit 0, got {status:?}");
+
+    assert_no_leftover_process(work.path());
+}
