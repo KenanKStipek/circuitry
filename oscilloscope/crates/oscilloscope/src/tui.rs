@@ -10475,7 +10475,7 @@ fn signal_step_row_spans(
                 spans.push((suffix.clone(), muted));
             }
         }
-        SignalStepKind::Loop { status_text } => {
+        SignalStepKind::Loop { status_text, .. } => {
             spans.push((
                 format!("\u{27f3} {} ", row.label),
                 signal_loop_style(ctx.theme),
@@ -10579,12 +10579,16 @@ fn draw_signal_tile_finished_labels(
 }
 
 /// Whether a step row's own span overlaps the trace's visible
-/// window at all (issue #862): a tool's own bar, or a loop still
-/// running, is drawn even when it started left of the window --
-/// its own end keeps growing with every redraw while it runs,
-/// exactly as its own duration does, so it is never scrolled away
-/// until it actually finishes. Every other row is a plain point in
-/// time, gone once the window has scrolled past its own column.
+/// window at all (issue #862): a tool's own bar, a loop still
+/// running, or a loop that has finished, is drawn even when it
+/// started left of the window -- a running one's own end keeps
+/// growing with every redraw while it runs, exactly as its own
+/// duration does, so it is never scrolled away until it actually
+/// finishes; a finished one's own end is fixed, the same as a
+/// tool's own bar, and is drawn exactly as long as that end is
+/// still in the window, never only while its own start column
+/// still is. Every other row is a plain point in time, gone once
+/// the window has scrolled past its own column.
 fn signal_step_row_is_visible(
     row: &oscilloscope_core::screens::SignalStepRow,
     start_col: usize,
@@ -10600,30 +10604,25 @@ fn signal_step_row_is_visible(
         {
             true
         }
+        SignalStepKind::Loop { end_col, .. } => end_col
+            .map(|ec| ec >= start_col)
+            .unwrap_or(row.col >= start_col),
         _ => row.col >= start_col,
     }
 }
 
 /// A visible step row's own drawing column, clipped at the window's
 /// own left edge for the same rows [`signal_step_row_is_visible`]
-/// lets outlive their own start -- a tool's own bar, or a running
-/// loop's own heading, both read from the window's own edge rather
-/// than off screen to its left.
+/// lets outlive their own start -- a tool's own bar, or a loop's
+/// own heading whether still running or already finished, all read
+/// from the window's own edge rather than off screen to its left.
 fn signal_step_row_visible_col(
     row: &oscilloscope_core::screens::SignalStepRow,
     start_col: usize,
 ) -> usize {
     use oscilloscope_core::screens::SignalStepKind;
     match &row.kind {
-        SignalStepKind::Tool { .. } => row.col.max(start_col),
-        SignalStepKind::Loop { .. }
-            if matches!(
-                row.status,
-                StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued
-            ) =>
-        {
-            row.col.max(start_col)
-        }
+        SignalStepKind::Tool { .. } | SignalStepKind::Loop { .. } => row.col.max(start_col),
         _ => row.col,
     }
 }

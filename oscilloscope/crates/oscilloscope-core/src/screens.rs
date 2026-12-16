@@ -3627,8 +3627,17 @@ pub enum SignalStepKind {
         suffix: String,
     },
     /// `2 Running · 1 Queued` (the same counts the Tape's own
-    /// running loop rows already compute).
-    Loop { status_text: String },
+    /// running loop rows already compute) while the loop is still
+    /// running, `end_col: None` then since a running loop's own row
+    /// is always visible regardless of its own span. Once it has
+    /// finished, `end_col` is `Some`, the same column a `Tool`'s own
+    /// `end_col` would be, read the same way too: visible whenever
+    /// its span reaches into the window at all, not only while its
+    /// own start column still does (issue #862).
+    Loop {
+        status_text: String,
+        end_col: Option<usize>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -4479,7 +4488,23 @@ pub fn build_signal(
                             crate::format::format_tokens(total_tokens)
                         )
                     };
-                    SignalStepKind::Loop { status_text }
+                    // Issue #862: a finished loop's own row is
+                    // drawn whenever its span overlaps the window
+                    // at all, the same rule a Tool's own bar
+                    // already gets -- never only while its own
+                    // start column still does, which left a loop
+                    // that finished with its start long since
+                    // scrolled out of view undrawn even though its
+                    // own end was still in the window.
+                    let end_col = (!is_running).then(|| {
+                        row.duration_s
+                            .map(|d| col + ((d / column_s).round() as usize).max(1) - 1)
+                            .unwrap_or(col)
+                    });
+                    SignalStepKind::Loop {
+                        status_text,
+                        end_col,
+                    }
                 }
                 _ => {
                     let what = tape_tool_what(row, Some(node), plan);
@@ -8966,7 +8991,7 @@ mod tests {
         assert!(
             matches!(
                 scrubbed.step_rows[0].kind,
-                SignalStepKind::Loop { ref status_text } if status_text == "0 Running · 1 Queued"
+                SignalStepKind::Loop { ref status_text, .. } if status_text == "0 Running · 1 Queued"
             ),
             "no pass was actually busy right at the cutoff: {:?}",
             scrubbed.step_rows[0].kind
@@ -9694,7 +9719,7 @@ mod tests {
             .find(|r| r.path == "prime.drafts")
             .expect("the loop's own step row");
         match &loop_row.kind {
-            SignalStepKind::Loop { status_text } => {
+            SignalStepKind::Loop { status_text, .. } => {
                 assert_eq!(status_text, "2 passes \u{b7} 500 t");
             }
             other => panic!("expected a Loop step row, got {other:?}"),
