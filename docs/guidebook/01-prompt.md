@@ -191,10 +191,14 @@ an estimate of what's still arriving, a tokens/sec figure), the same way the
 line. `pi` and `claude_code` also say *what* the model is doing: `phase`
 (`"thinking"` or `"writing"`), `thinking_chars`, and a `text_tail`/
 `thinking_tail` holding the last 400 characters of the reply/thinking text
-received so far, exactly as it arrives. Every streaming adapter publishes
-`text_tail`; `pi`/`claude_code` publish `phase`/`thinking_chars`/
-`thinking_tail` too today, the other streaming adapters don't yet (#868
-tracks `phase` for them). None of this persists:
+received so far, exactly as it arrives — and *since when*: `phase_started_at`
+says when the current unbroken run of `phase` began, and `thinking_ms` says
+how long the thinking phases that have already ended took, so a reader gets
+"thought 25s, writing 12s" without having watched the whole thing itself.
+Every streaming adapter publishes `text_tail`; `pi`/`claude_code` publish
+`phase`/`phase_started_at`/`thinking_chars`/`thinking_ms`/`thinking_tail`
+too today, the other streaming adapters don't yet (#868 tracks `phase` for
+them). None of this persists:
 all of it disappears the moment the attempt ends, so a finished run looks
 exactly like one that never streamed, and the tails never reach
 `--events`, `--out` or a log.
