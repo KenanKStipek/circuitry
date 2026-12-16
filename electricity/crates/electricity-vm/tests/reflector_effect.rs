@@ -322,8 +322,8 @@ fn check_value_ok() -> IndexMap<Value, Value> {
 
 /// A reused node (an unnamed loop's later pass, a `--resume`/`--state`
 /// carryover) keeps no earlier pass's own label once a later render
-/// comes back empty -- `core/reflector.py`'s own matching fix, ported
-/// (#861): the reflector's own node pops `meta.label` instead of
+/// comes back empty, as on `core/reflector.py`'s side (#861): the
+/// reflector's own node pops `meta.label` instead of
 /// leaving it. Two `execute_root` calls over the same `Store`, the
 /// second with an empty `input.tag`, stand in for a reused node's
 /// second pass.

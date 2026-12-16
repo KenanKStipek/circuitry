@@ -153,7 +153,7 @@ class ReflectorRuntime:
         reflector_store = store.child(self.defn.name)
 
         # An optional label (#861), rendered against the same context a
-        # sibling effect at this position sees (#861 fix): the reflector
+        # sibling effect at this position sees (#861): the reflector
         # itself takes no `ctx` of its own for its plan templates -- each
         # iteration below builds that context fresh -- but its label is
         # one context whatever the type, the same rule as every other

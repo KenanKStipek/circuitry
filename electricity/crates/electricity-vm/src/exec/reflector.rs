@@ -101,8 +101,8 @@ pub(crate) async fn execute_reflector(
     store.set_leaf(&meta_node, key("error"), Value::None);
 
     // An optional label (#861), rendered against exactly the context a
-    // sibling effect at this position sees (`core/reflector.py::
-    // ReflectorRuntime.execute`'s own matching fix): the reflector
+    // sibling effect at this position sees (as `core/reflector.py::
+    // ReflectorRuntime.execute` does): the reflector
     // itself takes no `ctx` of its own for its plan templates (each
     // iteration below builds that context fresh), but its label is one
     // context whatever the type, the same `ctx_chain` walk every other
