@@ -1754,7 +1754,11 @@ child a value as it is (an array, an object, a number, a boolean) write `{from: 
   A value JSON can't carry fails the `use` naming the input. `json` is the only `as` value;
   `cof check` rejects any other. A bare `as: null` is the same as omitting `as` entirely.
 - Only a mapping with the key `from` (optionally plus `as`) is a reference. Any other mapping is a
-  literal value.
+  literal value — except one with a string `from`, a `default` key, and no key outside `from`,
+  `default` and `as`: that is refused when the document loads, naming the effect and the input,
+  because a `use` input's reference is `{from: <path>}`, optionally with `as`, and takes no
+  `default` — a path that resolves to nothing already passes `null`, and fails the `use` when the
+  child's interface marks the input `required`.
 
 #### Complete record (opt-in)
 

@@ -1,0 +1,3 @@
+{
+  "error": "Use effect 'with_default' input 'items' at 'prime.effects[0]': a use input's reference is {from: <path>}, optionally with 'as'; it takes no 'default' -- a path that resolves to nothing passes null, and fails the use when the child's interface marks the input 'required'."
+}
