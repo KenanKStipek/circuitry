@@ -60,6 +60,15 @@ pub(crate) struct LiveAttemptState {
     /// `"thinking"`/`"writing"`, the kind of the latest delta -- only
     /// ever set from a delta whose adapter distinguishes the two.
     phase: Option<&'static str>,
+    /// When the current unbroken run of `phase` began -- same clock and
+    /// format as `first_token_at`; the two are equal in the first phase.
+    phase_started_at: Option<String>,
+    phase_started_monotonic: Option<Instant>,
+    /// Whole milliseconds spent in thinking phases that have *ended* --
+    /// each from its first thinking delta to the first delta of the
+    /// other kind, taken on the monotonic clock. `0` while the first
+    /// thinking phase is still running.
+    thinking_ms: i64,
     thinking_chars: i64,
     text_buf: String,
     thinking_buf: String,
@@ -83,6 +92,9 @@ impl LiveAttemptState {
             tokens_received_estimate: 0,
             chars_received: 0,
             phase: None,
+            phase_started_at: None,
+            phase_started_monotonic: None,
+            thinking_ms: 0,
             thinking_chars: 0,
             text_buf: String::new(),
             thinking_buf: String::new(),
@@ -116,24 +128,45 @@ impl LiveAttemptState {
     }
 
     pub(crate) fn apply(&mut self, progress: &GenerateProgress) {
+        self.apply_at(progress, Instant::now(), now_iso_string());
+    }
+
+    /// `apply`'s own body, taking the current instant/timestamp as
+    /// parameters so a test can control the clock precisely -- the same
+    /// reason `tools/clock.rs::ClockPlugin::execute` takes *now* as a
+    /// parameter.
+    fn apply_at(&mut self, progress: &GenerateProgress, now_monotonic: Instant, now_iso: String) {
         if progress.delta_chars > 0 {
             self.chars_received += progress.delta_chars as i64;
             self.tokens_received_estimate += i64::from(progress.delta_count);
             if self.first_token_at.is_none() {
-                self.first_token_at = Some(now_iso_string());
-                self.first_token_monotonic = Some(Instant::now());
+                self.first_token_at = Some(now_iso.clone());
+                self.first_token_monotonic = Some(now_monotonic);
+            }
+            let kind = if progress.kind == Some(DeltaKind::Thinking) {
+                "thinking"
+            } else {
+                "writing"
+            };
+            if self.phase != Some(kind) {
+                if self.phase == Some("thinking")
+                    && let Some(started) = self.phase_started_monotonic
+                {
+                    self.thinking_ms += (now_monotonic - started).as_millis() as i64;
+                }
+                self.phase_started_at = Some(now_iso);
+                self.phase_started_monotonic = Some(now_monotonic);
+                self.phase = Some(kind);
             }
             if progress.kind == Some(DeltaKind::Thinking) {
                 self.thinking_chars += progress.delta_chars as i64;
                 self.thinking_buf.push_str(&progress.delta_text);
                 self.thinking_buf = tail_chars(&self.thinking_buf, LIVE_TAIL_CHARS);
                 self.has_thinking = true;
-                self.phase = Some("thinking");
             } else {
                 self.text_buf.push_str(&progress.delta_text);
                 self.text_buf = tail_chars(&self.text_buf, LIVE_TAIL_CHARS);
                 self.has_text = true;
-                self.phase = Some("writing");
             }
         }
         if let Some(sent) = progress.tokens_sent {
@@ -192,18 +225,26 @@ impl LiveAttemptState {
                 .map(Value::Float)
                 .unwrap_or(Value::None),
         );
-        // Each absent until there is something to say (#856): `phase`
-        // until the first delta of either kind, `thinking_chars`/
-        // `thinking_tail` until the first thinking delta, `text_tail`
-        // until the first text delta. None of the four ever appears with
-        // `stream: false`.
+        // Each absent until there is something to say (#856, #882): `phase`/
+        // `phase_started_at` until the first delta of either kind,
+        // `thinking_chars`/`thinking_ms`/`thinking_tail` until the first
+        // thinking delta, `text_tail` until the first text delta. None of
+        // these ever appears with `stream: false`.
         if streaming && distinguishes_phases {
             if let Some(phase) = self.phase {
                 dict.insert(key("phase"), Value::Str(phase.to_string()));
+                dict.insert(
+                    key("phase_started_at"),
+                    self.phase_started_at
+                        .clone()
+                        .map(Value::Str)
+                        .unwrap_or(Value::None),
+                );
             }
         }
         if streaming && distinguishes_phases && self.has_thinking {
             dict.insert(key("thinking_chars"), Value::from(self.thinking_chars));
+            dict.insert(key("thinking_ms"), Value::from(self.thinking_ms));
         }
         if streaming && self.has_text {
             dict.insert(key("text_tail"), Value::Str(self.text_buf.clone()));
@@ -217,6 +258,8 @@ impl LiveAttemptState {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
 
     #[test]
@@ -389,6 +432,235 @@ mod tests {
             dict2.get(&key("text_tail")),
             Some(&Value::Str("hello".to_string()))
         );
+    }
+
+    #[test]
+    fn phase_started_at_and_thinking_ms_through_six_deltas() {
+        // thinking, thinking, text, text, thinking, text, one second
+        // apart -- `phase_started_at` moves at the 3rd, 5th and 6th
+        // delta (the kind changes there); `thinking_ms` is 0 while the
+        // first thinking stretch is still open, then that stretch's
+        // length once it ends, then both stretches' lengths once the
+        // second one ends too.
+        let mut state = LiveAttemptState::new();
+        let base = Instant::now();
+
+        let delta = |kind: DeltaKind, text: &str| GenerateProgress {
+            delta_chars: text.chars().count(),
+            delta_count: 1,
+            delta_text: text.to_string(),
+            kind: Some(kind),
+            ..Default::default()
+        };
+
+        state.apply_at(&delta(DeltaKind::Thinking, "a"), base, "t=0".to_string());
+        let snap = state.snapshot(0, "pi", "m", true, 10, true);
+        let Value::Dict(dict) = &snap else {
+            panic!("dict")
+        };
+        assert_eq!(
+            dict.get(&key("phase_started_at")),
+            Some(&Value::Str("t=0".to_string()))
+        );
+        assert_eq!(
+            dict.get(&key("phase_started_at")),
+            dict.get(&key("first_token_at"))
+        );
+        assert_eq!(dict.get(&key("thinking_ms")), Some(&Value::from(0i64)));
+
+        state.apply_at(
+            &delta(DeltaKind::Thinking, "b"),
+            base + Duration::from_secs(1),
+            "t=1".to_string(),
+        );
+        let snap = state.snapshot(0, "pi", "m", true, 10, true);
+        let Value::Dict(dict) = &snap else {
+            panic!("dict")
+        };
+        assert_eq!(
+            dict.get(&key("phase_started_at")),
+            Some(&Value::Str("t=0".to_string()))
+        );
+        assert_eq!(dict.get(&key("thinking_ms")), Some(&Value::from(0i64)));
+
+        state.apply_at(
+            &delta(DeltaKind::Text, "c"),
+            base + Duration::from_secs(2),
+            "t=2".to_string(),
+        );
+        let snap = state.snapshot(0, "pi", "m", true, 10, true);
+        let Value::Dict(dict) = &snap else {
+            panic!("dict")
+        };
+        assert_eq!(
+            dict.get(&key("phase_started_at")),
+            Some(&Value::Str("t=2".to_string()))
+        );
+        assert_eq!(dict.get(&key("thinking_ms")), Some(&Value::from(2000i64)));
+
+        state.apply_at(
+            &delta(DeltaKind::Text, "d"),
+            base + Duration::from_secs(3),
+            "t=3".to_string(),
+        );
+        let snap = state.snapshot(0, "pi", "m", true, 10, true);
+        let Value::Dict(dict) = &snap else {
+            panic!("dict")
+        };
+        assert_eq!(
+            dict.get(&key("phase_started_at")),
+            Some(&Value::Str("t=2".to_string()))
+        );
+        assert_eq!(dict.get(&key("thinking_ms")), Some(&Value::from(2000i64)));
+
+        state.apply_at(
+            &delta(DeltaKind::Thinking, "e"),
+            base + Duration::from_secs(4),
+            "t=4".to_string(),
+        );
+        let snap = state.snapshot(0, "pi", "m", true, 10, true);
+        let Value::Dict(dict) = &snap else {
+            panic!("dict")
+        };
+        assert_eq!(
+            dict.get(&key("phase_started_at")),
+            Some(&Value::Str("t=4".to_string()))
+        );
+        assert_eq!(dict.get(&key("thinking_ms")), Some(&Value::from(2000i64)));
+
+        state.apply_at(
+            &delta(DeltaKind::Text, "f"),
+            base + Duration::from_secs(5),
+            "t=5".to_string(),
+        );
+        let snap = state.snapshot(0, "pi", "m", true, 10, true);
+        let Value::Dict(dict) = &snap else {
+            panic!("dict")
+        };
+        assert_eq!(
+            dict.get(&key("phase_started_at")),
+            Some(&Value::Str("t=5".to_string()))
+        );
+        assert_eq!(dict.get(&key("thinking_ms")), Some(&Value::from(3000i64)));
+    }
+
+    #[test]
+    fn text_only_phase_started_at_equals_first_token_at_with_no_thinking_ms() {
+        let mut state = LiveAttemptState::new();
+        let now = Instant::now();
+        state.apply_at(
+            &GenerateProgress {
+                delta_chars: 5,
+                delta_count: 1,
+                delta_text: "hello".to_string(),
+                kind: Some(DeltaKind::Text),
+                ..Default::default()
+            },
+            now,
+            "t=7".to_string(),
+        );
+        let snap = state.snapshot(0, "pi", "m", true, 10, true);
+        let Value::Dict(dict) = &snap else {
+            panic!("dict")
+        };
+        assert_eq!(
+            dict.get(&key("phase")),
+            Some(&Value::Str("writing".to_string()))
+        );
+        assert_eq!(
+            dict.get(&key("phase_started_at")),
+            dict.get(&key("first_token_at"))
+        );
+        assert_eq!(
+            dict.get(&key("phase_started_at")),
+            Some(&Value::Str("t=7".to_string()))
+        );
+        assert!(!dict.contains_key(&key("thinking_chars")));
+        assert!(!dict.contains_key(&key("thinking_ms")));
+    }
+
+    #[test]
+    fn thinking_only_has_no_ended_stretch_yet() {
+        let mut state = LiveAttemptState::new();
+        let now = Instant::now();
+        state.apply_at(
+            &GenerateProgress {
+                delta_chars: 3,
+                delta_count: 1,
+                delta_text: "hmm".to_string(),
+                kind: Some(DeltaKind::Thinking),
+                ..Default::default()
+            },
+            now,
+            "t=9".to_string(),
+        );
+        let snap = state.snapshot(0, "pi", "m", true, 10, true);
+        let Value::Dict(dict) = &snap else {
+            panic!("dict")
+        };
+        assert_eq!(
+            dict.get(&key("phase")),
+            Some(&Value::Str("thinking".to_string()))
+        );
+        assert_eq!(
+            dict.get(&key("phase_started_at")),
+            dict.get(&key("first_token_at"))
+        );
+        assert_eq!(dict.get(&key("thinking_ms")), Some(&Value::from(0i64)));
+    }
+
+    #[test]
+    fn a_retry_attempt_starts_the_phase_clock_over() {
+        let mut first = LiveAttemptState::new();
+        let base = Instant::now();
+        first.apply_at(
+            &GenerateProgress {
+                delta_chars: 3,
+                delta_count: 1,
+                delta_text: "hmm".to_string(),
+                kind: Some(DeltaKind::Thinking),
+                ..Default::default()
+            },
+            base + Duration::from_secs(5),
+            "t=5".to_string(),
+        );
+        first.apply_at(
+            &GenerateProgress {
+                delta_chars: 3,
+                delta_count: 1,
+                delta_text: "bye".to_string(),
+                kind: Some(DeltaKind::Text),
+                ..Default::default()
+            },
+            base + Duration::from_secs(10),
+            "t=10".to_string(),
+        );
+
+        let mut second = LiveAttemptState::new();
+        second.apply_at(
+            &GenerateProgress {
+                delta_chars: 3,
+                delta_count: 1,
+                delta_text: "new".to_string(),
+                kind: Some(DeltaKind::Thinking),
+                ..Default::default()
+            },
+            base + Duration::from_secs(100),
+            "t=100".to_string(),
+        );
+        let snap = second.snapshot(0, "pi", "m", true, 10, true);
+        let Value::Dict(dict) = &snap else {
+            panic!("dict")
+        };
+        assert_eq!(
+            dict.get(&key("phase_started_at")),
+            dict.get(&key("first_token_at"))
+        );
+        assert_eq!(
+            dict.get(&key("phase_started_at")),
+            Some(&Value::Str("t=100".to_string()))
+        );
+        assert_eq!(dict.get(&key("thinking_ms")), Some(&Value::from(0i64)));
     }
 
     #[test]
