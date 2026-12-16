@@ -136,7 +136,7 @@ class ReflectorRuntime:
         self.verbose = verbose
         self.progress_display = progress_display
 
-    def execute(self, *, store: Store) -> None:
+    def execute(self, *, store: Store, ctx: dict[str, Any]) -> None:
         node = store.ensure_dict(self.defn.name)
         node.setdefault("value", None)
         meta = _ensure_dict(node, "meta")
@@ -152,10 +152,13 @@ class ReflectorRuntime:
 
         reflector_store = store.child(self.defn.name)
 
-        # An optional label (#861), rendered against this run's own state
-        # -- the reflector itself takes no `ctx` of its own; each iteration
-        # below builds its own plan context fresh.
-        label, label_warning = render_effect_label(self.defn.label, store.state)
+        # An optional label (#861), rendered against the same context a
+        # sibling effect at this position sees (#861 fix): the reflector
+        # itself takes no `ctx` of its own for its plan templates -- each
+        # iteration below builds that context fresh -- but its label is
+        # one context whatever the type, the same rule as every other
+        # effect's label.
+        label, label_warning = render_effect_label(self.defn.label, ctx)
         if label_warning:
             logger.warning("Reflector %r: %s", self.defn.name, label_warning)
         if label:

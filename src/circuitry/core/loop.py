@@ -301,47 +301,6 @@ class LoopRuntime:
         # Transparent control: effects merge directly into parent
         is_named = bool(self.defn.name)
 
-        if is_named:
-            assert self.defn.name is not None
-            node = store.ensure_dict(self.defn.name)
-            node.setdefault("value", None)
-            meta = node.get("meta")
-            if not isinstance(meta, dict):
-                meta = {}
-                node["meta"] = meta
-            meta["created_at"] = _now_iso()
-            # Clear a previous call's own completed_at/error before this one
-            # runs — this node is reused across a --state/persistence
-            # carryover or a `cof run --resume`, and a stale meta.error left
-            # over from an earlier failed attempt would make a later resume
-            # treat this loop as still unfinished even after it just
-            # completed cleanly (#270 F4). `meta.completed_passes`, read
-            # below to compute resume_from, is deliberately left untouched:
-            # it's the previous call's own authoritative record, not a
-            # stale leftover.
-            meta["completed_at"] = None
-            meta["error"] = None
-            if self.defn.max_iterations is not None:
-                meta["max_iterations"] = self.defn.max_iterations
-            meta["min_iterations"] = self.defn.min_iterations
-            meta["labels"] = dict(self.defn.labels) if self.defn.labels else None
-            child_store = store.child(self.defn.name)
-            iterations_effects: list[dict[str, Any]] = []
-            # Before the first iteration, so the loop's own start brackets
-            # every start/complete pair its body produces.
-            store.fire_effect_start(self.defn.name, node)
-        else:
-            node = None
-            meta = None
-            child_store = store
-            iterations_effects = []
-
-        # Keys the loop's store already carried before the first pass. An
-        # unnamed (transparent) loop writes body effects straight into the
-        # enclosing node, so this is what separates "the enclosing scope" from
-        # "what this iteration produced" when the scope overlay is built.
-        baseline = frozenset(child_store.state)
-
         iteration_count = 0
         # Index of the final pass that ran to completion — what `last` will
         # alias. Tracked separately from iteration_count because a pass that
@@ -395,66 +354,104 @@ class LoopRuntime:
         # loop runs it without asking its condition again: the condition
         # held when the pass started. None when there is no such pass.
         resume_pass: int | None = None
-        if (
-            self.resume
-            and is_named
-            and node is not None
-            and (
+
+        if is_named:
+            assert self.defn.name is not None
+            node = store.ensure_dict(self.defn.name)
+            node.setdefault("value", None)
+            meta = node.get("meta")
+            if not isinstance(meta, dict):
+                meta = {}
+                node["meta"] = meta
+            meta["created_at"] = _now_iso()
+            # Clear a previous call's own completed_at/error before this one
+            # runs — this node is reused across a --state/persistence
+            # carryover or a `cof run --resume`, and a stale meta.error left
+            # over from an earlier failed attempt would make a later resume
+            # treat this loop as still unfinished even after it just
+            # completed cleanly (#270 F4). `meta.completed_passes`, read
+            # below to compute resume_from, is deliberately left untouched:
+            # it's the previous call's own authoritative record, not a
+            # stale leftover.
+            meta["completed_at"] = None
+            meta["error"] = None
+            if self.defn.max_iterations is not None:
+                meta["max_iterations"] = self.defn.max_iterations
+            meta["min_iterations"] = self.defn.min_iterations
+            meta["labels"] = dict(self.defn.labels) if self.defn.labels else None
+            iterations_effects: list[dict[str, Any]] = []
+
+            if self.resume and (
                 self.defn.while_def is not None
                 or (self.defn.each_def is not None and self.defn.flow == "chain")
-            )
-        ):
-            # Which passes actually finished, per the *loop's own* record
-            # (meta.completed_passes, written below on both the success and
-            # the failure path) — not by eyeballing the iter_<N> node and
-            # guessing it looks done. A pass that was only partway written
-            # when the run stopped (an unnamed `if` in the body whose
-            # condition raised before touching the node, or any interruption
-            # between body effects) never reached `completed_indices.append`
-            # on the run that produced it, so it is correctly absent here
-            # even though iter_<N> itself holds some finished-looking
-            # children (#270 F5).
-            assert meta is not None
-            prior_completed = meta.get("completed_passes")
-            prior_set = (
-                {i for i in prior_completed if isinstance(i, int)}
-                if isinstance(prior_completed, list)
-                else set()
-            )
-            idx = 0
-            while idx in prior_set:
-                resume_from = idx + 1
-                idx += 1
-            if resume_from > 0:
-                kept_record = {
-                    "executed_effects": [
-                        {"type": type(e).__name__, "name": getattr(e, "name", None)}
-                        for e in self.defn.body
-                    ],
-                    "count": len(self.defn.body),
-                }
-                for i in range(resume_from):
-                    iterations_effects.append(dict(kept_record))
-                    completed_indices.append(i)
-                iteration_count = resume_from
-                last_completed = resume_from - 1
-                prev_writes = _local_writes_state(
-                    node[f"iter_{last_completed}"], frozenset(), self._body_names()
+            ):
+                # Which passes actually finished, per the *loop's own* record
+                # (meta.completed_passes, written below on both the success and
+                # the failure path) — not by eyeballing the iter_<N> node and
+                # guessing it looks done. A pass that was only partway written
+                # when the run stopped (an unnamed `if` in the body whose
+                # condition raised before touching the node, or any interruption
+                # between body effects) never reached `completed_indices.append`
+                # on the run that produced it, so it is correctly absent here
+                # even though iter_<N> itself holds some finished-looking
+                # children (#270 F5).
+                prior_completed = meta.get("completed_passes")
+                prior_set = (
+                    {i for i in prior_completed if isinstance(i, int)}
+                    if isinstance(prior_completed, list)
+                    else set()
                 )
-            if isinstance(node.get(f"iter_{resume_from}"), dict):
-                resume_pass = resume_from
+                idx = 0
+                while idx in prior_set:
+                    resume_from = idx + 1
+                    idx += 1
+                if resume_from > 0:
+                    kept_record = {
+                        "executed_effects": [
+                            {"type": type(e).__name__, "name": getattr(e, "name", None)}
+                            for e in self.defn.body
+                        ],
+                        "count": len(self.defn.body),
+                    }
+                    for i in range(resume_from):
+                        iterations_effects.append(dict(kept_record))
+                        completed_indices.append(i)
+                    iteration_count = resume_from
+                    last_completed = resume_from - 1
+                    prev_writes = _local_writes_state(
+                        node[f"iter_{last_completed}"], frozenset(), self._body_names()
+                    )
+                if isinstance(node.get(f"iter_{resume_from}"), dict):
+                    resume_pass = resume_from
 
-        # `meta.pass_labels` (#861) never outlives the passes this call
-        # actually resumes from: a named loop's node is reused across an
-        # outer loop's own passes (the #668/#270 reuse this file already
-        # documents above) or a --state/persistence carryover, and an
-        # earlier call's own entries past resume_from (0 on a fresh start)
-        # belong to passes this call is about to redo, not to keep.
-        if is_named:
-            assert meta is not None
+            # `meta.pass_labels` (#861) never outlives the passes this call
+            # actually resumes from: a named loop's node is reused across an
+            # outer loop's own passes (the #668/#270 reuse this file already
+            # documents above) or a --state/persistence carryover, and an
+            # earlier call's own entries past resume_from (0 on a fresh start)
+            # belong to passes this call is about to redo, not to keep. Cut
+            # here, before `fire_effect_start` publishes this run's live
+            # state below -- cut after, the live state would show the
+            # previous run's own list for the moment between the two.
             pass_labels = meta.get("pass_labels")
             if isinstance(pass_labels, list):
                 del pass_labels[resume_from:]
+
+            child_store = store.child(self.defn.name)
+            # Before the first iteration, so the loop's own start brackets
+            # every start/complete pair its body produces.
+            store.fire_effect_start(self.defn.name, node)
+        else:
+            node = None
+            meta = None
+            child_store = store
+            iterations_effects = []
+
+        # Keys the loop's store already carried before the first pass. An
+        # unnamed (transparent) loop writes body effects straight into the
+        # enclosing node, so this is what separates "the enclosing scope" from
+        # "what this iteration produced" when the scope overlay is built.
+        baseline = frozenset(child_store.state)
 
         # Build ancestor context for children (this loop is now a parent)
         from .dynamic import _EFFECT_STYLE as _ES
@@ -1871,7 +1868,7 @@ Should the loop continue? Answer (yes/no):"""
                         timeout_seconds=self.timeout_seconds,
                         verbose=self.verbose,
                         progress_display=self.progress_display,
-                    ).execute(store=iter_store)
+                    ).execute(store=iter_store, ctx=ctx)
 
                 elif is_tool:
                     ToolRuntime(

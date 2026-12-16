@@ -510,7 +510,7 @@ class ConditionalRuntime:
                             timeout_seconds=self.timeout_seconds,
                             verbose=self.verbose,
                             progress_display=self.progress_display,
-                        ).execute(store=child_store)
+                        ).execute(store=child_store, ctx=ctx)
 
                     elif isinstance(effect, ToolDefinition):
                         ToolRuntime(

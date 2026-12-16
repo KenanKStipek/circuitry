@@ -1227,7 +1227,7 @@ class DynamicRuntime:
                     timeout_seconds=self.timeout_seconds,
                     verbose=self.verbose,
                     progress_display=self.progress_display,
-                ).execute(store=store)
+                ).execute(store=store, ctx=ctx)
 
             elif isinstance(effect, ConditionalDefinition):
                 ConditionalRuntime(
