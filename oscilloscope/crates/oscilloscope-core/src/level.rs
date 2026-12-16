@@ -143,6 +143,21 @@ pub(crate) fn loop_breadcrumb_segment(
     flat: &BTreeMap<String, NodeMeta>,
     plan: &PlanTree,
 ) -> String {
+    format!(
+        "{} {}",
+        row.label,
+        loop_progress_count_text(row, flat, plan)
+    )
+}
+
+/// [`loop_breadcrumb_segment`]'s own count, without the loop's own
+/// label -- for a selected band lane's own per-step row (DESIGN.md
+/// §6.3f), whose left-hand column already names the step.
+pub(crate) fn loop_progress_count_text(
+    row: &Row,
+    flat: &BTreeMap<String, NodeMeta>,
+    plan: &PlanTree,
+) -> String {
     let progress = row.loop_progress.unwrap_or(LoopProgress {
         done: 0,
         total: None,
@@ -156,13 +171,12 @@ pub(crate) fn loop_breadcrumb_segment(
     } else {
         progress.done.max(1)
     };
-    let count = match (is_each, progress.total) {
+    match (is_each, progress.total) {
         (true, Some(total)) => format!("{current} of {total}"),
         (true, None) => format!("{current}"),
         (false, Some(bound)) => format!("{current} of ≤{bound}"),
         (false, None) => format!("{current}"),
-    };
-    format!("{} {}", row.label, count)
+    }
 }
 
 #[cfg(test)]

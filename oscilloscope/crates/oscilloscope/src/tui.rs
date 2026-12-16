@@ -13200,7 +13200,10 @@ fn draw_flow_selected_pane(
     now: &str,
 ) {
     let title = if let Some(pass) = &screen.selected_pass {
-        format!("Pass {} · {} · Selected", pass.index, pass.label)
+        match &pass.band_lane_title {
+            Some(lane_title) => format!("{lane_title} · Selected"),
+            None => format!("Pass {} · {} · Selected", pass.index, pass.label),
+        }
     } else if let Some(step) = &screen.selected_step {
         format!("{} · Selected", step.breadcrumb)
     } else {
@@ -13319,13 +13322,29 @@ fn selected_pass_lines(
     status_spans.push(Span::styled(detail, Style::default().fg(ctx.theme.text)));
     lines.push(Line::from(status_spans));
     for step in &pass.steps {
+        let label_span = Span::styled(
+            format!("{:<label_width$}", step.label),
+            Style::default().fg(ctx.theme.fg_muted),
+        );
+        if let Some(count) = &step.loop_count_text {
+            // DESIGN.md §6.3f: a loop step of a selected band lane
+            // reads its own pass count, exactly as a running loop's
+            // own station already does -- never the prompt-shaped
+            // status word and token block the rest of this loop body
+            // builds for a prompt step.
+            let glyph = tape_glyph(RowKind::Loop, step.status.kind);
+            let glyph_style = tape_glyph_style(RowKind::Loop, step.status.kind, ctx.theme);
+            lines.push(Line::from(vec![
+                label_span,
+                Span::styled(format!("{glyph} "), glyph_style),
+                Span::styled(format!("pass {count}"), Style::default().fg(ctx.theme.text)),
+            ]));
+            continue;
+        }
         let glyph = tape_glyph(RowKind::Prompt, step.status.kind);
         let glyph_style = tape_glyph_style(RowKind::Prompt, step.status.kind, ctx.theme);
         let mut spans = vec![
-            Span::styled(
-                format!("{:<label_width$}", step.label),
-                Style::default().fg(ctx.theme.fg_muted),
-            ),
+            label_span,
             Span::styled(
                 format!("{glyph} {}  ", tape_status_kind_word(step.status.kind)),
                 glyph_style,
@@ -14151,7 +14170,7 @@ fn flow_headline_spans(
                 status,
                 StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued
             ) {
-                default_text
+                default_text.add_modifier(Modifier::BOLD)
             } else {
                 muted
             };
@@ -15020,20 +15039,30 @@ fn flow_band_lane_glyph(status: StatusKind, ctx: &DrawCtx) -> (char, Style) {
 /// reads its own glyph and brief text (`\u{27f3} suite 1 of 3`,
 /// `\u{25cf} scan 1.2s`), a finished one its duration and tokens
 /// when it has any, a waiting one nothing at all yet.
-fn flow_band_progress_text(progress: &BandProgress, ctx: &DrawCtx) -> (String, Style) {
+fn flow_band_progress_text(
+    progress: &BandProgress,
+    lane_status: StatusKind,
+    ctx: &DrawCtx,
+) -> Vec<(String, Style)> {
     match progress {
         BandProgress::Active { kind, status, text } => {
-            let glyph_style = if *kind == oscilloscope_core::render::RowKind::Loop {
-                Style::default()
+            let glyph = format!("{} ", tape_glyph(*kind, *status));
+            if *kind == oscilloscope_core::render::RowKind::Loop {
+                // DESIGN.md §6.3f: a running loop's own lane reads its
+                // glyph in the loop's own colour (`accent.secondary`),
+                // its breadcrumb-style progress text in the station's
+                // usual running colour -- the two never share a style.
+                let glyph_style = Style::default()
+                    .fg(ctx.theme.accent_secondary)
+                    .add_modifier(Modifier::BOLD);
+                let text_style = Style::default()
                     .fg(ctx.theme.accent_primary)
-                    .add_modifier(Modifier::BOLD)
+                    .add_modifier(Modifier::BOLD);
+                vec![(glyph, glyph_style), (text.clone(), text_style)]
             } else {
-                tape_glyph_style(*kind, *status, ctx.theme)
-            };
-            (
-                format!("{} {text}", tape_glyph(*kind, *status)),
-                glyph_style,
-            )
+                let glyph_style = tape_glyph_style(*kind, *status, ctx.theme);
+                vec![(format!("{glyph}{text}"), glyph_style)]
+            }
         }
         BandProgress::Finished { duration_s, tokens } => {
             let mut text = oscilloscope_core::format::format_duration(*duration_s);
@@ -15041,9 +15070,17 @@ fn flow_band_progress_text(progress: &BandProgress, ctx: &DrawCtx) -> (String, S
                 text.push(' ');
                 text.push_str(&oscilloscope_core::format::format_tokens(*tokens));
             }
-            (text, Style::default().fg(ctx.theme.fg_muted))
+            // DESIGN.md §6.3f: a finished lane reads its own duration
+            // and tokens in its own status colour, the same colour its
+            // glyph and name already read in, never a flat muted grey.
+            let style = tape_glyph_style(
+                oscilloscope_core::render::RowKind::Unknown,
+                lane_status,
+                ctx.theme,
+            );
+            vec![(text, style)]
         }
-        BandProgress::Waiting => (String::new(), Style::default().fg(ctx.theme.dim)),
+        BandProgress::Waiting => vec![(String::new(), Style::default().fg(ctx.theme.dim))],
     }
 }
 
@@ -15067,7 +15104,6 @@ fn flow_paint_band(
     band: &Band,
     app: &App,
     area_width: u16,
-    next_is_ahead: bool,
     ctx: &DrawCtx,
 ) -> (usize, Style, Style) {
     let tee_style = Style::default().fg(flow_edge_color(
@@ -15101,7 +15137,6 @@ fn flow_paint_band(
             &[(format!("{} lanes + ", band.lanes.len()), bold_text)],
             rail::STATION_WIDTH,
         );
-        let tail_style = if next_is_ahead { faint } else { tee_style };
         flow_put(
             buf,
             area,
@@ -15110,7 +15145,7 @@ fn flow_paint_band(
             x + 13,
             y0,
             "\u{2550}\u{2550} ",
-            tail_style,
+            tee_style,
         );
         let running = band
             .lanes
@@ -15178,7 +15213,7 @@ fn flow_paint_band(
                     &[(format!("{glyph} {name}"), glyph_style)],
                     LEVEL_NAME_COLUMN,
                 );
-                let (progress_text, progress_style) = flow_band_progress_text(&lane.progress, ctx);
+                let progress_spans = flow_band_progress_text(&lane.progress, lane.status, ctx);
                 flow_paint_row(
                     buf,
                     area,
@@ -15186,7 +15221,7 @@ fn flow_paint_band(
                     visible_width,
                     content_x + LEVEL_NAME_COLUMN,
                     y,
-                    &[(progress_text, progress_style)],
+                    &progress_spans,
                     top_progress_w,
                 );
                 // DESIGN.md §6.3f: "the closing joints share one
@@ -15195,7 +15230,6 @@ fn flow_paint_band(
                 // shorter its own progress text is.
                 let close_x = tail_x;
                 if k == 0 {
-                    let tail_style = if next_is_ahead { faint } else { tee_style };
                     flow_put(
                         buf,
                         area,
@@ -15204,7 +15238,7 @@ fn flow_paint_band(
                         close_x,
                         y0,
                         BAND_TAIL,
-                        tail_style,
+                        tee_style,
                     );
                 } else {
                     let cap = if is_last {
@@ -15218,9 +15252,12 @@ fn flow_paint_band(
                         BAND_INNER_CLOSE
                     };
                     let cap_style = if matches!(lane.progress, BandProgress::Active { .. }) {
-                        Style::default().fg(ctx.theme.accent_primary)
+                        tee_style
                     } else {
-                        faint
+                        // DESIGN.md §6.3f: a finished or waiting lane's own
+                        // cap and close read the rail's own past colour, never
+                        // the dim used for ahead work that has not started yet.
+                        Style::default().fg(ctx.theme.border)
                     };
                     flow_put(
                         buf,
@@ -15232,7 +15269,16 @@ fn flow_paint_band(
                         &format!("{cap}\u{2550} "),
                         cap_style,
                     );
-                    flow_put(buf, area, scroll, visible_width, close_x, y, close, faint);
+                    flow_put(
+                        buf,
+                        area,
+                        scroll,
+                        visible_width,
+                        close_x,
+                        y,
+                        close,
+                        cap_style,
+                    );
                 }
             }
             BandRow::More(n) => {
@@ -15397,7 +15443,6 @@ fn flow_paint_level_sequence(
                 last_styles = (h_last, d_last);
             }
             LevelItem::Band(band) => {
-                let next_is_ahead = items.get(i + 1).is_some_and(flow_level_item_is_ahead);
                 let (end, h_last, d_last) = flow_paint_band(
                     buf,
                     area,
@@ -15408,7 +15453,6 @@ fn flow_paint_level_sequence(
                     band,
                     app,
                     area_width,
-                    next_is_ahead,
                     ctx,
                 );
                 cursor = end;
@@ -16243,6 +16287,7 @@ mod flow_layout_tests {
         let pass = oscilloscope_core::screens::SelectedPass {
             index: 0,
             label: "iter_0".to_string(),
+            band_lane_title: None,
             active_label: "Draft".to_string(),
             active_status: oscilloscope_core::model::RowStatus {
                 kind: StatusKind::Done,
@@ -16253,6 +16298,7 @@ mod flow_layout_tests {
             slot: None,
             steps: vec![oscilloscope_core::screens::SelectedPassStep {
                 label: "Draft".to_string(),
+                kind: RowKind::Prompt,
                 status: oscilloscope_core::model::RowStatus {
                     kind: StatusKind::Done,
                     skip_reason: None,
@@ -16263,6 +16309,7 @@ mod flow_layout_tests {
                 cached_in: None,
                 usual: Some(1_500_000),
                 produced: None,
+                loop_count_text: None,
             }],
         };
         let lines = selected_pass_lines(&pass, true, 120, &ctx);
@@ -16289,6 +16336,7 @@ mod flow_layout_tests {
         let pass = oscilloscope_core::screens::SelectedPass {
             index: 0,
             label: "iter_0".to_string(),
+            band_lane_title: None,
             active_label: "Draft".to_string(),
             active_status: oscilloscope_core::model::RowStatus {
                 kind: StatusKind::Done,
@@ -16299,6 +16347,7 @@ mod flow_layout_tests {
             slot: None,
             steps: vec![oscilloscope_core::screens::SelectedPassStep {
                 label: "Draft".to_string(),
+                kind: RowKind::Prompt,
                 status: oscilloscope_core::model::RowStatus {
                     kind: StatusKind::Done,
                     skip_reason: None,
@@ -16309,6 +16358,7 @@ mod flow_layout_tests {
                 cached_in: Some(24_600_000),
                 usual: None,
                 produced: None,
+                loop_count_text: None,
             }],
         };
         let lines = selected_pass_lines(&pass, true, 120, &ctx);

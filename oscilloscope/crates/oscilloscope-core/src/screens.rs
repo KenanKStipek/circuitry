@@ -5151,6 +5151,7 @@ pub struct SelectedDecision {
 #[derive(Debug, Clone, PartialEq)]
 pub struct SelectedPassStep {
     pub label: String,
+    pub kind: RowKind,
     pub status: RowStatus,
     pub sent: u64,
     pub received: u64,
@@ -5160,6 +5161,10 @@ pub struct SelectedPassStep {
     pub cached_in: Option<u64>,
     pub usual: Option<u64>,
     pub produced: Option<String>,
+    /// A loop step's own pass count (DESIGN.md §6.3f: `⟳ pass 1 of
+    /// 3`), [`crate::level::loop_progress_count_text`]'s own text --
+    /// `None` for a prompt step, whose own tokens stand in its place.
+    pub loop_count_text: Option<String>,
 }
 
 /// The selected loop pass (DESIGN.md §2.3, §5's "the selected pass
@@ -5172,6 +5177,12 @@ pub struct SelectedPassStep {
 pub struct SelectedPass {
     pub index: usize,
     pub label: String,
+    /// A selected band lane's own title (DESIGN.md §6.3f: "the pane
+    /// today's code draws for a selected pass, for that branch") --
+    /// the branch's own name, standing in for `Pass N · label` whole,
+    /// never combined with it. `None` for an actual loop pass, whose
+    /// title keeps reading `Pass N · label` as it always has.
+    pub band_lane_title: Option<String>,
     pub active_label: String,
     pub active_status: RowStatus,
     pub active_elapsed_s: Option<f64>,
@@ -5253,17 +5264,20 @@ fn loop_story_lines(
             let total = r.loop_progress.and_then(|p| p.total)?;
             let node = flat.get(&r.path);
             let ts = node.and_then(|n| n.created_at.clone());
-            // DESIGN.md §6.3f: a loop inside a pass is named with its
-            // own parents down to (never including) the nearest
-            // enclosing loop, the way the Tape's own row already
-            // does for the detail pane's title -- a top-level loop's
-            // own name is unchanged, with no enclosing loop to strip.
+            // DESIGN.md §6.3f: a loop or a decision inside a pass or
+            // a branch is named with its own parents down to (never
+            // including) the nearest enclosing parallel section's own
+            // host -- a loop pass or a parallel section's own lane,
+            // both told by `is_parallel_section`, same as a plain
+            // loop was before this named a tree dynamic's branches
+            // too. A top-level loop's own name is unchanged, with no
+            // enclosing section to strip.
             let name = rows
                 .iter()
                 .filter(|a| {
-                    a.kind == RowKind::Loop
-                        && a.path != r.path
+                    a.path != r.path
                         && crate::level::is_under(&a.path, &r.path)
+                        && (a.kind == RowKind::Loop || crate::level::is_parallel_section(a, plan))
                 })
                 .max_by_key(|a| a.path.len())
                 .map(|anc| crate::format::path_breadcrumb_relative_to(&r.path, &anc.path))
@@ -5283,9 +5297,22 @@ fn loop_story_lines(
                 .flatten()
                 .and_then(|n| n.value.get("iterations"))
                 .and_then(Value::as_u64);
+            // DESIGN.md §6.3f: "a sequential loop's line says
+            // nothing about width" -- only a tree-flowed loop's own
+            // line ever reads a width at all; `loop_wide` itself
+            // still reads `Some(1)` for a chain loop (callers that
+            // draw an actual band need that), which the Story line
+            // never repeats back as if it meant something.
+            let is_tree = matches!(
+                plan.loop_flow_and_concurrency(&r.path),
+                Some((Flow::Tree, _))
+            );
             let text = if is_each || finished_while_total.is_some() {
                 let total = finished_while_total.unwrap_or(total);
-                match model.loop_wide(plan, &r.path, total, is_each) {
+                match is_tree
+                    .then(|| model.loop_wide(plan, &r.path, total, is_each))
+                    .flatten()
+                {
                     Some(wide) => format!("⟳ {name} · {total} passes · {wide} wide"),
                     None => format!("⟳ {name} · {total} passes"),
                 }
@@ -5417,10 +5444,50 @@ fn build_selected_pass(
             .position(|(p, _)| *p == pass_path)
             .map(|i| i + 1)
     });
-    let steps = children
+    let steps = selected_pass_steps(&children, flat, plan, header);
+    Some(SelectedPass {
+        index: (pass_index + 1) as usize,
+        label,
+        band_lane_title: None,
+        active_label: active.map(|r| r.label.clone()).unwrap_or_default(),
+        active_status: active.map(|r| r.status.clone()).unwrap_or(RowStatus {
+            kind: StatusKind::Pending,
+            skip_reason: None,
+            retrying: false,
+        }),
+        active_elapsed_s: active.and_then(|r| r.duration_s),
+        slot,
+        steps,
+    })
+}
+
+/// [`build_selected_pass`]'s and [`build_selected_band_lane`]'s
+/// shared per-step list: a prompt reads its own tokens and produced
+/// text, as it always has; a loop reads its own pass count instead
+/// (DESIGN.md §6.3f: `⟳ pass 1 of 3`) -- neither has the other's.
+fn selected_pass_steps(
+    children: &[&Row],
+    flat: &BTreeMap<String, NodeMeta>,
+    plan: &PlanTree,
+    header: &Header,
+) -> Vec<SelectedPassStep> {
+    children
         .iter()
-        .filter(|r| r.kind == RowKind::Prompt)
+        .filter(|r| matches!(r.kind, RowKind::Prompt | RowKind::Loop))
         .map(|r| {
+            if r.kind == RowKind::Loop {
+                return SelectedPassStep {
+                    label: capitalize(&r.label),
+                    kind: RowKind::Loop,
+                    status: r.status.clone(),
+                    sent: 0,
+                    received: 0,
+                    cached_in: None,
+                    usual: None,
+                    produced: None,
+                    loop_count_text: Some(crate::level::loop_progress_count_text(r, flat, plan)),
+                };
+            }
             let (sent, received) = crate::model::subtree_tokens(&r.path, flat);
             let cached_in = crate::model::subtree_cached_tokens(&r.path, flat);
             let usual = tape_row_usual_tokens(&r.path, plan, header);
@@ -5434,18 +5501,62 @@ fn build_selected_pass(
             });
             SelectedPassStep {
                 label: capitalize(&r.label),
+                kind: RowKind::Prompt,
                 status: r.status.clone(),
                 sent,
                 received,
                 cached_in,
                 usual,
                 produced,
+                loop_count_text: None,
             }
         })
+        .collect()
+}
+
+/// A selected band lane's own pane (DESIGN.md §6.3f: "the pane
+/// today's code draws for a selected pass, for that branch") --
+/// `lane_path` is the branch's or pass's own row, directly (never an
+/// `iter_N` path parsed back into a loop and an index, the way
+/// [`build_selected_pass`] reads an actual loop pass); `lane_name` is
+/// whatever the band's own lane already reads (the branch's plan
+/// name, or a tree loop's own `pass N`), standing in for the title's
+/// whole `Pass N · label` rather than extending it.
+fn build_selected_band_lane(
+    lane_path: &str,
+    lane_name: &str,
+    rows: &[Row],
+    flat: &BTreeMap<String, NodeMeta>,
+    plan: &PlanTree,
+    header: &Header,
+) -> Option<SelectedPass> {
+    let lane_row = rows.iter().find(|r| r.path == lane_path)?;
+    let children: Vec<&Row> = rows
+        .iter()
+        .filter(|r| r.depth == lane_row.depth + 1 && r.path.starts_with(&format!("{lane_path}.")))
         .collect();
+    // A tree dynamic's own branch can be a plain step rather than a
+    // `use` child (DESIGN.md §6.3f) -- it has nothing of its own
+    // underneath, so the caller's plain `selected_step` pane is the
+    // one that actually has something to show for it.
+    if children.is_empty() {
+        return None;
+    }
+    let active = children
+        .iter()
+        .find(|r| {
+            matches!(
+                r.status.kind,
+                StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued
+            )
+        })
+        .or_else(|| children.last())
+        .copied();
+    let steps = selected_pass_steps(&children, flat, plan, header);
     Some(SelectedPass {
-        index: (pass_index + 1) as usize,
-        label,
+        index: 0,
+        label: lane_name.to_string(),
+        band_lane_title: Some(lane_name.to_string()),
         active_label: active.map(|r| r.label.clone()).unwrap_or_default(),
         active_status: active.map(|r| r.status.clone()).unwrap_or(RowStatus {
             kind: StatusKind::Pending,
@@ -5453,7 +5564,7 @@ fn build_selected_pass(
             retrying: false,
         }),
         active_elapsed_s: active.and_then(|r| r.duration_s),
-        slot,
+        slot: None,
         steps,
     })
 }
@@ -5558,8 +5669,27 @@ pub fn build_flow(
         }
         Some(_) => None,
     };
-    let selected_pass =
-        pass_path.and_then(|p| build_selected_pass(&p, rows, flat, plan, header, state));
+    // A selected band lane (DESIGN.md §6.3f: "the pane today's code
+    // draws for a selected pass, for that branch") takes the same
+    // slot `selected_pass` already has -- checked before the plain
+    // `selected_step`/`selected_decision` fallback below, the same
+    // way an actual loop pass already does.
+    let selected_band_lane = selected_path.and_then(|p| {
+        level_items.iter().find_map(|item| match item {
+            crate::rail::LevelItem::Band(band) => band
+                .lanes
+                .iter()
+                .find(|l| l.path == p)
+                .map(|l| l.name.clone()),
+            _ => None,
+        })
+    });
+    let selected_pass = pass_path
+        .and_then(|p| build_selected_pass(&p, rows, flat, plan, header, state))
+        .or_else(|| {
+            let (p, name) = selected_path.zip(selected_band_lane)?;
+            build_selected_band_lane(p, &name, rows, flat, plan, header)
+        });
     let mut selected_decision = None;
     let mut selected_step = None;
     if selected_pass.is_none() {
