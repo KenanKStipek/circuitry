@@ -3342,6 +3342,357 @@ mod tests {
         )
     }
 
+    fn build_level_rail_for(plan: &PlanTree, state: &Value, host: &str) -> Vec<LevelItem> {
+        let mut model = crate::model::RunModel::new();
+        let rendered = crate::render::build(
+            "do.yml",
+            "test",
+            plan,
+            &mut model,
+            Some(state),
+            crate::model::ProcessState::Running,
+            0.0,
+            "2026-01-01T00:00:00Z",
+            &[],
+        );
+        let flat = crate::model::flatten_state(state);
+        let zone = chrono::FixedOffset::east_opt(0).unwrap();
+        build_level_rail(
+            &rendered.unfolded_rows,
+            &flat,
+            plan,
+            &rendered.header,
+            Some(state),
+            &zone,
+            &model,
+            "2026-01-01T00:00:00Z",
+            host,
+        )
+    }
+
+    fn level_test_row(
+        path: &str,
+        depth: usize,
+        kind: RowKind,
+        status: StatusKind,
+        has_children: bool,
+    ) -> Row {
+        Row {
+            path: path.to_string(),
+            depth,
+            label: path.rsplit('.').next().unwrap().to_string(),
+            kind,
+            status: crate::model::RowStatus {
+                kind: status,
+                skip_reason: None,
+                retrying: false,
+            },
+            duration_s: None,
+            loop_progress: None,
+            dim: None,
+            has_children,
+        }
+    }
+
+    #[test]
+    fn a_collapsed_sequential_loop_shows_its_pass_count_while_running() {
+        let mut rounds =
+            level_test_row("prime.rounds", 1, RowKind::Loop, StatusKind::Running, true);
+        rounds.loop_progress = Some(crate::render::LoopProgress {
+            done: 2,
+            total: Some(6),
+            eta_s: None,
+        });
+        let rows = vec![
+            level_test_row("prime", 0, RowKind::Root, StatusKind::Running, true),
+            rounds,
+            level_test_row("prime.tail", 1, RowKind::Tool, StatusKind::Pending, false),
+        ];
+        let flat = BTreeMap::new();
+        let plan = PlanTree::empty();
+        let plan_for_header = PlanTree::empty();
+        let mut header_model = crate::model::RunModel::new();
+        let header = crate::render::build(
+            "do.yml",
+            "test",
+            &plan_for_header,
+            &mut header_model,
+            None,
+            crate::model::ProcessState::Running,
+            0.0,
+            "2026-01-01T00:00:00Z",
+            &[],
+        )
+        .header;
+        let model = crate::model::RunModel::new();
+        let zone = chrono::FixedOffset::east_opt(0).unwrap();
+        let items = build_level_rail(
+            &rows,
+            &flat,
+            &plan,
+            &header,
+            None,
+            &zone,
+            &model,
+            "2026-01-01T00:00:00Z",
+            "prime",
+        );
+        let loop_station = items
+            .iter()
+            .find_map(|it| match it {
+                LevelItem::Station(s) if s.path == "prime.rounds" => Some(s),
+                _ => None,
+            })
+            .expect("the loop's own collapsed station");
+        assert_eq!(
+            loop_station.headline,
+            Headline::Text("3 of \u{2264}6".to_string())
+        );
+        // A loop that is not the chosen level never forks: no
+        // `RailItem::Fork`/`Band` of its own anywhere in `items`.
+        assert!(
+            !items
+                .iter()
+                .any(|it| matches!(it, LevelItem::Fork(_) | LevelItem::Band(_)))
+        );
+    }
+
+    #[test]
+    fn a_collapsed_sequential_loop_shows_how_many_passes_it_ran_once_ended() {
+        let mut rounds = level_test_row("prime.rounds", 1, RowKind::Loop, StatusKind::Done, true);
+        rounds.loop_progress = Some(crate::render::LoopProgress {
+            done: 2,
+            total: Some(3),
+            eta_s: None,
+        });
+        let rows = vec![
+            level_test_row("prime", 0, RowKind::Root, StatusKind::Running, true),
+            rounds,
+            level_test_row("prime.tail", 1, RowKind::Tool, StatusKind::Running, false),
+        ];
+        let mut flat = BTreeMap::new();
+        flat.insert(
+            "prime.rounds".to_string(),
+            NodeMeta {
+                created_at: None,
+                completed_at: Some("2026-01-01T00:00:02Z".to_string()),
+                error: None,
+                branch: None,
+                progress_done: None,
+                progress_total: None,
+                progress_eta_s: None,
+                live: None,
+                prompt_live: None,
+                tool_live: None,
+                value: serde_json::json!({"iterations": 2}),
+                meta: serde_json::json!({}),
+            },
+        );
+        let plan = PlanTree::empty();
+        let plan_for_header = PlanTree::empty();
+        let mut header_model = crate::model::RunModel::new();
+        let header = crate::render::build(
+            "do.yml",
+            "test",
+            &plan_for_header,
+            &mut header_model,
+            None,
+            crate::model::ProcessState::Running,
+            0.0,
+            "2026-01-01T00:00:00Z",
+            &[],
+        )
+        .header;
+        let model = crate::model::RunModel::new();
+        let zone = chrono::FixedOffset::east_opt(0).unwrap();
+        let items = build_level_rail(
+            &rows,
+            &flat,
+            &plan,
+            &header,
+            None,
+            &zone,
+            &model,
+            "2026-01-01T00:00:00Z",
+            "prime",
+        );
+        let loop_station = items
+            .iter()
+            .find_map(|it| match it {
+                LevelItem::Station(s) if s.path == "prime.rounds" => Some(s),
+                _ => None,
+            })
+            .expect("the loop's own collapsed station");
+        assert_eq!(
+            loop_station.headline,
+            Headline::Text("2 passes".to_string())
+        );
+    }
+
+    #[test]
+    fn two_or_more_consecutive_quick_steps_merge_into_one_station_with_a_count() {
+        let plan = compile_doc(
+            r#"
+effects:
+  - name: a
+    type: tool
+    provider: shell
+    params: {command: echo, args: ["a"], allowed_commands: ["echo"]}
+  - name: b
+    type: tool
+    provider: shell
+    params: {command: echo, args: ["b"], allowed_commands: ["echo"]}
+  - name: c
+    type: tool
+    provider: shell
+    params: {command: echo, args: ["c"], allowed_commands: ["echo"]}
+"#,
+        );
+        let quick = |start: &str, end: &str| serde_json::json!({"meta": {"created_at": start, "completed_at": end}, "value": "ok"});
+        let state = serde_json::json!({
+            "prime": {
+                "meta": {"created_at": "2026-01-01T00:00:00Z"},
+                "a": quick("2026-01-01T00:00:00.0Z", "2026-01-01T00:00:00.3Z"),
+                "b": quick("2026-01-01T00:00:00.3Z", "2026-01-01T00:00:00.8Z"),
+                "c": quick("2026-01-01T00:00:00.8Z", "2026-01-01T00:00:01.0Z"),
+            }
+        });
+        let items = build_level_rail_for(&plan, &state, "prime");
+        let stations: Vec<&Station> = items
+            .iter()
+            .filter_map(|it| match it {
+                LevelItem::Station(s) if !s.is_edge => Some(s),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(stations.len(), 1, "{stations:?}");
+        assert_eq!(stations[0].name, "a \u{b7}3");
+        assert_eq!(stations[0].path, "prime.a");
+        assert_eq!(
+            stations[0].headline,
+            Headline::Duration(1.0),
+            "{:?}",
+            stations[0].headline
+        );
+    }
+
+    #[test]
+    fn a_tree_dynamics_own_trailing_finally_step_continues_on_the_main_row() {
+        let plan = compile_doc(
+            r#"
+effects:
+  - name: prep
+    type: dynamic
+    flow: tree
+    effects:
+      - name: a
+        type: tool
+        provider: shell
+        params: {command: sleep, args: ["1"], allowed_commands: ["sleep"]}
+      - name: b
+        type: tool
+        provider: shell
+        params: {command: sleep, args: ["1"], allowed_commands: ["sleep"]}
+    finally:
+      - name: ready
+        type: tool
+        provider: shell
+        params: {command: sleep, args: ["1"], allowed_commands: ["sleep"]}
+"#,
+        );
+        let state = serde_json::json!({
+            "prime": {
+                "meta": {"created_at": "2026-01-01T00:00:00Z"},
+                "prep": {
+                    "meta": {"created_at": "2026-01-01T00:00:00Z"},
+                    "a": {"meta": {"created_at": "2026-01-01T00:00:00Z", "completed_at": "2026-01-01T00:00:01Z"}, "value": "ok"},
+                    "b": {"meta": {"created_at": "2026-01-01T00:00:00Z"}, "value": "ok"},
+                    "ready": {"meta": {"created_at": null}}
+                }
+            }
+        });
+        let items = build_level_rail_for(&plan, &state, "prime");
+        let kinds: Vec<&str> = items
+            .iter()
+            .map(|it| match it {
+                LevelItem::Station(s) if s.is_edge && s.name == "Start" => "start",
+                LevelItem::Station(s) if s.is_edge && s.name == "End" => "end",
+                LevelItem::Station(s) => {
+                    if s.path == "prime.prep" {
+                        "prep station"
+                    } else if s.path == "prime.prep.ready" {
+                        "ready station"
+                    } else {
+                        "other station"
+                    }
+                }
+                LevelItem::Band(b) if b.path == "prime.prep" => "prep band",
+                LevelItem::Band(_) => "other band",
+                LevelItem::Fork(_) => "fork",
+            })
+            .collect();
+        assert_eq!(
+            kinds,
+            vec!["start", "prep station", "prep band", "ready station", "end"],
+            "{items:?}"
+        );
+        let band = items
+            .iter()
+            .find_map(|it| match it {
+                LevelItem::Band(b) => Some(b),
+                _ => None,
+            })
+            .expect("the dynamic's own band");
+        assert_eq!(band.lanes.len(), 2);
+        assert_eq!(band.lanes[0].path, "prime.prep.a");
+        assert_eq!(band.lanes[1].path, "prime.prep.b");
+        assert!(matches!(
+            band.lanes[0].progress,
+            BandProgress::Finished { .. }
+        ));
+        assert!(matches!(
+            band.lanes[1].progress,
+            BandProgress::Active { .. }
+        ));
+    }
+
+    #[test]
+    fn a_decision_keeps_its_own_station_and_fork_at_the_chosen_level() {
+        let plan = compile_doc(
+            r#"
+effects:
+  - name: gate
+    type: if
+    if: {mode: cel, expr: "state.input.x"}
+    then:
+      - name: reply
+        type: tool
+        provider: shell
+        params: {command: sleep, args: ["1"], allowed_commands: ["sleep"]}
+  - name: tail
+    type: tool
+    provider: shell
+    params: {command: sleep, args: ["1"], allowed_commands: ["sleep"]}
+"#,
+        );
+        let state = serde_json::json!({
+            "prime": {
+                "meta": {"created_at": "2026-01-01T00:00:00Z"},
+                "gate": {
+                    "meta": {"created_at": "2026-01-01T00:00:00Z", "completed_at": "2026-01-01T00:00:00Z", "branch": "then"},
+                    "reply": {"meta": {"created_at": "2026-01-01T00:00:00Z"}, "value": "ok"}
+                }
+            }
+        });
+        let items = build_level_rail_for(&plan, &state, "prime");
+        assert!(items.iter().any(|it| matches!(it, LevelItem::Station(s) if s.path == "prime.gate" && s.row_kind == RowKind::If)));
+        assert!(
+            items
+                .iter()
+                .any(|it| matches!(it, LevelItem::Fork(f) if f.path == "prime.gate"))
+        );
+    }
+
     /// Issue #635's own vacuous-else shape (ported for #779's unit
     /// test below): `a`'s taken branch is an `else` with no steps at
     /// all, so neither of its own branches ever gets a real node --
