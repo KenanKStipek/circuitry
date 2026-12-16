@@ -244,11 +244,15 @@ While a prompt effect's own attempt runs — streaming or not — its node carri
 | `chars_received` | characters received so far — thinking and reply text counted together |
 | `tokens_per_second` | `tokens_received_estimate` over the time since `first_token_at`, `null` until there have been at least two deltas and 500ms have passed since the first one (otherwise the figure is dividing by noise) |
 | `phase` | `"thinking"` or `"writing"`, the kind of the latest delta — absent until the first delta of either kind. `pi`, `claude_code`, `ollama`, `anthropic` and the OpenAI-compatible family all publish it (#856, #868); a server that sends no thinking field still gets a `phase`, reading `"writing"` from its first text delta |
+| `phase_started_at` | when the current unbroken run of `phase` began — the first delta of either kind, or the first delta after `phase` last changed; present exactly when `phase` is, equal to `first_token_at` in the first phase |
 | `thinking_chars` | characters of thinking text received so far — absent until the first thinking delta |
+| `thinking_ms` | milliseconds spent in thinking phases that have *ended* — present exactly when `thinking_chars` is, `0` until the first thinking phase has ended |
 | `text_tail` | the last 400 characters (Unicode code points, never a split multi-byte character or surrogate pair) of the reply text received so far — present for every streaming adapter once it has sent at least one text delta, absent before then (never `""`) |
 | `thinking_tail` | the same, for thinking text — absent until the first thinking delta |
 
 Both tails are live-only: they leave with the rest of `meta.live` once the attempt ends, never written to `--events`, `--out` or a log, and are otherwise the reply exactly as it arrives. A model that writes its thinking as tagged text inside the reply itself (a `<think>...</think>` block some servers put in `content`/`response` rather than in a separate field) is not a thinking delta either way: that text stays in `text_tail` and in the final `value`, exactly where it is today — only a protocol's own dedicated thinking field (the table above) is ever read as one.
+
+While `phase` is `"thinking"`, the time thought so far is `thinking_ms` plus the time since `phase_started_at`; while it is `"writing"`, the time thought is `thinking_ms` and the time written in this stretch is the time since `phase_started_at`. `phase_started_at` and `thinking_ms` are live-only the same way the tails are, and present under the same conditions `phase`/`thinking_chars` already are.
 
 Published once when the attempt starts, once on the first delta, then at most once a second, with a last write when the attempt ends that removes the key — the same cadence and signal safety the `agent` tool's own live publisher already has, reused as is. `--live-state`'s own coalescing applies on top. A retried attempt starts a fresh record, `attempt` one higher. A dry run writes nothing. See "Watching a Run" below for the matching `--events` `progress` line, whose own keys are unchanged by any of this.
 

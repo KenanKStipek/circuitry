@@ -28,7 +28,9 @@ from circuitry.cli.runtime_shim import RunRequest, run, validate
 
 BODY_MARKER = b"save-to-body-marker-602"
 SECRET_ENV = "CIRCUITRY_TEST_SECRET_602"
-TOKEN = "s3cr3t-token-602-abcdef"
+# Its first and last four characters each hold a letter outside a-f: a test below searches the dumped state for
+# those pieces, and the state is full of hexadecimal digests that a piece like "cdef" turns up in by chance (#889).
+TOKEN = "s3cr3t-token-602-uvwxyz"
 
 _CREDENTIAL_ENV_VARS = ("OPENAI_API_KEY", "CYBERDINER_TOKEN", "CYBERDINER_EXPO_URL")
 

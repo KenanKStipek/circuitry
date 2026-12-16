@@ -274,6 +274,20 @@ class _LiveAttemptState:
     #: ``None`` for one that doesn't (#856).
     phase: str | None = None
     thinking_chars: int = 0
+    #: When the current unbroken run of ``phase`` began -- the first
+    #: delta of either kind, or the first delta after the kind changes
+    #: (#882). Same clock and format as ``first_token_at``; the two are
+    #: equal in the first phase.
+    phase_started_at: str | None = None
+    phase_started_monotonic: float | None = None
+    #: Seconds spent in thinking phases that have *ended* -- each from
+    #: its first thinking delta to the first delta of the other kind,
+    #: taken on the monotonic clock (#882), kept unrounded so a run with
+    #: many think/write switches doesn't drift from the sum of the
+    #: published ``phase_started_at`` differences. Converted to whole
+    #: milliseconds only in :meth:`snapshot`. Stays ``0`` while the first
+    #: thinking phase is still running.
+    thinking_seconds: float = 0.0
     #: Running buffers `text_tail`/`thinking_tail` are cut from, each
     #: capped at `_LIVE_TAIL_CHARS` -- never the reply's full length.
     _text_buf: str = ""
@@ -301,22 +315,29 @@ class _LiveAttemptState:
         if progress.delta_chars > 0:
             self.chars_received += progress.delta_chars
             self.tokens_received_estimate += progress.delta_count
+            now_monotonic = time.monotonic()
+            now_iso = _live_now_iso()
             if self.first_token_at is None:
-                self.first_token_at = _live_now_iso()
-                self.first_token_monotonic = time.monotonic()
+                self.first_token_at = now_iso
+                self.first_token_monotonic = now_monotonic
+            kind = "thinking" if progress.kind == "thinking" else "writing"
+            if kind != self.phase:
+                if self.phase == "thinking" and self.phase_started_monotonic is not None:
+                    self.thinking_seconds += now_monotonic - self.phase_started_monotonic
+                self.phase_started_at = now_iso
+                self.phase_started_monotonic = now_monotonic
+                self.phase = kind
             if progress.kind == "thinking":
                 self.thinking_chars += progress.delta_chars
                 self._thinking_buf = (self._thinking_buf + progress.delta_text)[
                     -_LIVE_TAIL_CHARS:
                 ]
                 self._has_thinking = True
-                self.phase = "thinking"
             else:
                 self._text_buf = (self._text_buf + progress.delta_text)[
                     -_LIVE_TAIL_CHARS:
                 ]
                 self._has_text = True
-                self.phase = "writing"
         if progress.tokens_sent is not None:
             self.tokens_sent = progress.tokens_sent
         if progress.tokens_received is not None:
@@ -348,15 +369,17 @@ class _LiveAttemptState:
             "chars_received": self.chars_received,
             "tokens_per_second": self.tokens_per_second(),
         }
-        # Each absent until there is something to say (#856): `phase`
-        # until the first delta of either kind, `thinking_chars`/
-        # `thinking_tail` until the first thinking delta, `text_tail`
-        # until the first text delta. None of the four ever appears with
-        # `stream: false`.
+        # Each absent until there is something to say (#856, #882): `phase`/
+        # `phase_started_at` until the first delta of either kind,
+        # `thinking_chars`/`thinking_ms`/`thinking_tail` until the first
+        # thinking delta, `text_tail` until the first text delta. None of
+        # these ever appears with `stream: false`.
         if streaming and distinguishes_phases and self.phase is not None:
             data["phase"] = self.phase
+            data["phase_started_at"] = self.phase_started_at
         if streaming and distinguishes_phases and self._has_thinking:
             data["thinking_chars"] = self.thinking_chars
+            data["thinking_ms"] = math.floor(self.thinking_seconds * 1000)
         if streaming and self._has_text:
             data["text_tail"] = _live_tail(self._text_buf)
         if streaming and distinguishes_phases and self._has_thinking:

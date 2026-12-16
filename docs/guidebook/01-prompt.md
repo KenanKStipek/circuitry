@@ -196,7 +196,12 @@ OpenAI-compatible family's `reasoning_content` (or `reasoning` where a
 server renamed the same field), Anthropic's own `thinking_delta`, and
 `pi`/`claude_code`'s own event stream, each read the same way. A server
 that sends no thinking field still gets a `phase`: it just reads
-`"writing"` from its first text delta. None of this persists:
+`"writing"` from its first text delta. It also says *since when*:
+`phase_started_at` says when the current unbroken run of `phase` began,
+and `thinking_ms` says how long the thinking phases that have already
+ended took, so a reader gets "thought 25s, writing 12s" without having
+watched the whole thing itself. Every streaming adapter publishes all of
+these. None of this persists:
 all of it disappears the moment the attempt ends, so a finished run looks
 exactly like one that never streamed, and the tails never reach
 `--events`, `--out` or a log.
