@@ -419,6 +419,15 @@ pub enum FocusDetail {
         /// one (a non-subprocess provider, or one that hasn't
         /// published a first tail yet).
         live: Option<Box<crate::model::ToolLive>>,
+        /// Issue #864: an `http` tool leaf's own call
+        /// (`screens::tool_http_call`) -- `None` for every other
+        /// provider, or one whose own call isn't known at all yet
+        /// (pending, with a templated `url`).
+        http_request: Option<String>,
+        /// The reply's own status and content type, once the call
+        /// has finished (`meta.status_code`, `meta.raw.headers`) --
+        /// `None` while running, or for every other provider.
+        http_response: Option<String>,
     },
     /// Issue #704's own Decision section, for an `if` row's own
     /// `FocusedStep` -- the same data `FlowScreen::selected_decision`
@@ -789,6 +798,7 @@ pub(crate) fn build_focused_step(
             raw_context_window: raw.context_window,
         }
     } else if row.kind == RowKind::Tool {
+        let is_http = is_http_tool_row(row, node, plan);
         FocusDetail::Tool {
             command: tool_rendered_command(&row.path, node, plan),
             exit_code: node
@@ -805,6 +815,10 @@ pub(crate) fn build_focused_step(
                 .map(str::to_string)
                 .filter(|s| !s.is_empty()),
             live: node.and_then(|n| n.tool_live.clone()).map(Box::new),
+            http_request: is_http
+                .then(|| tool_http_call(&row.path, node, plan))
+                .flatten(),
+            http_response: is_http.then(|| tape_http_response_text(node)).flatten(),
         }
     } else if row.kind == RowKind::Prompt || row.kind == RowKind::Reflector {
         FocusDetail::Prompt {
@@ -1627,6 +1641,149 @@ pub(crate) fn tool_rendered_command(
     })
 }
 
+/// An `http` tool step's own call, `"POST host/path"` (issue #864
+/// ): the address comes from `meta.raw.url` once the node has
+/// one, else `meta.params_rendered.url`, else the plan's own static
+/// `url` (`PlanEntry::http_call`, which already carries its own
+/// method too) -- the same cascade [`tool_rendered_command`] already
+/// reads a shell tool's command through. The method is read off
+/// `meta.params_rendered.method` alone, never `meta.raw` (the
+/// engine never echoes it back there).
+pub(crate) fn tool_http_call(
+    path: &str,
+    node: Option<&NodeMeta>,
+    plan: &PlanTree,
+) -> Option<String> {
+    node.and_then(|n| {
+        let url = n
+            .meta
+            .pointer("/raw/url")
+            .and_then(Value::as_str)
+            .or_else(|| {
+                n.meta
+                    .pointer("/params_rendered/url")
+                    .and_then(Value::as_str)
+            })?;
+        let method = n
+            .meta
+            .pointer("/params_rendered/method")
+            .and_then(Value::as_str);
+        crate::plan::format_http_call(method, url)
+    })
+    .or_else(|| {
+        plan.match_path(path)
+            .and_then(|m| m.entries.first())
+            .and_then(|e| e.http_call.clone())
+    })
+}
+
+/// Whether `row` is a tool leaf whose own `provider` is `"http"`
+/// (issue #864) -- read off the node's own `meta.provider`
+/// once there is one, else the plan's own static `provider`, the
+/// same cascade [`is_agent_row`] already reads a tool's provider
+/// through.
+fn is_http_tool_row(row: &Row, node: Option<&NodeMeta>, plan: &PlanTree) -> bool {
+    if row.kind != RowKind::Tool {
+        return false;
+    }
+    let provider = node
+        .and_then(|n| n.meta.get("provider"))
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .or_else(|| {
+            plan.match_path(&row.path)
+                .and_then(|m| m.entries.first())
+                .and_then(|e| e.provider.clone())
+        });
+    provider.as_deref() == Some("http")
+}
+
+/// An `http` tool's own Response pane field (issue #864):
+/// its status and, when the reply carried one, its content type
+/// (`meta.raw.headers["content-type"]`) -- `None` while running,
+/// or for a call the engine never recorded a status for at all.
+fn tape_http_response_text(node: Option<&NodeMeta>) -> Option<String> {
+    let status = node
+        .and_then(|n| n.meta.get("status_code"))
+        .and_then(Value::as_i64)?;
+    let content_type = node
+        .and_then(|n| n.meta.pointer("/raw/headers/content-type"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty());
+    Some(match content_type {
+        Some(ct) => format!("{status} \u{b7} {ct}"),
+        None => status.to_string(),
+    })
+}
+
+/// An `http` tool row's own "what" text once finished or running
+/// (issue #864): `<elapsed> · POST host/path` while it runs;
+/// `<duration> · POST host/path · 200 · <summary>` once it has
+/// finished -- the summary is whatever [`crate::summary::
+/// json_value_summary`] would show for the reply (nothing for an
+/// empty one). Falls back to a kept row's own text
+/// ([`tape_tool_what`]'s own rule) once the node has left the
+/// state.
+fn tape_http_tool_what(
+    row: &Row,
+    node: Option<&NodeMeta>,
+    plan: &PlanTree,
+    kept: Option<&crate::model::KeptRowText>,
+) -> String {
+    let call = tool_http_call(&row.path, node, plan)
+        .or_else(|| kept.map(|k| k.row_tail.clone()).filter(|v| !v.is_empty()));
+    let running = matches!(
+        row.status.kind,
+        StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued
+    );
+    match (row.duration_s, call) {
+        (Some(d), Some(call)) if running => {
+            format!("{} · {call}", crate::format::format_duration(d))
+        }
+        (Some(d), Some(call)) => {
+            let mut what = format!("{} · {call}", crate::format::format_duration(d));
+            if let Some(status) = node
+                .and_then(|n| n.meta.get("status_code"))
+                .and_then(Value::as_i64)
+            {
+                what.push_str(&format!(" · {status}"));
+            }
+            if let Some(summary) = node
+                .filter(|n| !n.value.is_null())
+                .map(|n| crate::summary::json_value_summary(&n.value, 24))
+                .filter(|v| !v.is_empty())
+            {
+                what.push_str(&format!(" · {summary}"));
+            }
+            what
+        }
+        (Some(d), None) => crate::format::format_duration(d),
+        (None, _) if running => "starting".to_string(),
+        (None, Some(call)) => call,
+        (None, None) => String::new(),
+    }
+}
+
+/// The call and the status in front of whatever failure text an
+/// `http` tool's row already has today (issue #864), `"GET
+/// host/path · 404 · "` -- empty for every other provider, or an
+/// `http` call this can't read at all.
+fn tape_http_call_status_prefix(row: &Row, node: Option<&NodeMeta>, plan: &PlanTree) -> String {
+    if !is_http_tool_row(row, node, plan) {
+        return String::new();
+    }
+    let Some(call) = tool_http_call(&row.path, node, plan) else {
+        return String::new();
+    };
+    match node
+        .and_then(|n| n.meta.get("status_code"))
+        .and_then(Value::as_i64)
+    {
+        Some(status) => format!("{call} · {status} · "),
+        None => format!("{call} · "),
+    }
+}
+
 /// A tool row's own "what" text once finished or running: `3.0s ·
 /// sleep 3` -- duration, then the rendered command and its args,
 /// straight from `meta.params_rendered` (the same field `render::
@@ -2357,15 +2514,26 @@ fn tape_row_content(
             if pending {
                 // §2.1's Starting state: a tool ahead reads its own
                 // static command, when every part of it is a plain
-                // literal (issue #678), not just its bare kind.
-                let command = (row.kind == RowKind::Tool)
+                // literal (issue #678), not just its bare kind --
+                // issue #864's own `http` shape reads `tool ·
+                // http`, the call (plan-literal only) following it.
+                let entry = (row.kind == RowKind::Tool)
                     .then(|| plan.match_path(&row.path))
                     .flatten()
-                    .and_then(|m| m.entries.first())
-                    .and_then(|e| e.tool_command.clone());
-                let what = match command {
-                    Some(command) => format!("{} · {command}{queued_suffix}", row.kind.label()),
-                    None => format!("{}{queued_suffix}", row.kind.label()),
+                    .and_then(|m| m.entries.first());
+                let what = if entry.is_some_and(|e| e.provider.as_deref() == Some("http")) {
+                    let call_suffix = entry
+                        .and_then(|e| e.http_call.clone())
+                        .map(|c| format!(" · {c}"))
+                        .unwrap_or_default();
+                    format!("{} · http{call_suffix}{queued_suffix}", row.kind.label())
+                } else {
+                    match entry.and_then(|e| e.tool_command.clone()) {
+                        Some(command) => {
+                            format!("{} · {command}{queued_suffix}", row.kind.label())
+                        }
+                        None => format!("{}{queued_suffix}", row.kind.label()),
+                    }
                 };
                 (what, None, TapeTokens::default())
             } else if skipped {
@@ -2376,9 +2544,11 @@ fn tape_row_content(
                 )
             } else if row.status.kind == StatusKind::Failed {
                 let error = node.and_then(|n| n.error.clone()).unwrap_or_default();
-                (format!("✗ {error}"), None, tokens)
+                let call_status = tape_http_call_status_prefix(row, node, plan);
+                (format!("{call_status}✗ {error}"), None, tokens)
             } else if row.status.kind == StatusKind::FailedHandled {
                 let error = node.and_then(|n| n.error.clone()).unwrap_or_default();
+                let call_status = tape_http_call_status_prefix(row, node, plan);
                 let exit = tape_exit_code(&error)
                     .map(|c| format!("exit {c} · "))
                     .unwrap_or_default();
@@ -2388,7 +2558,11 @@ fn tape_row_content(
                 } else {
                     format!(" · on_error: {mode}")
                 };
-                (format!("{exit}handled{mode_text}"), None, tokens)
+                (
+                    format!("{call_status}{exit}handled{mode_text}"),
+                    None,
+                    tokens,
+                )
             } else if is_agent_row(row, flat, plan) {
                 let is_running = matches!(
                     row.status.kind,
@@ -2437,7 +2611,12 @@ fn tape_row_content(
                     .is_none()
                     .then(|| model.kept_row_text(&row.path))
                     .flatten();
-                (tape_tool_what(row, node, plan, kept), None, tokens)
+                let what = if is_http_tool_row(row, node, plan) {
+                    tape_http_tool_what(row, node, plan, kept)
+                } else {
+                    tape_tool_what(row, node, plan, kept)
+                };
+                (what, None, tokens)
             }
         }
         RowKind::Root
@@ -6312,6 +6491,55 @@ mod tests {
         );
     }
 
+    /// Issue #864: a tool whose own command needs templating
+    /// (`PlanEntry::tool_command` is `None` for it) has no static
+    /// fallback once its node has left the state -- the row reads
+    /// the kept text instead, the same bounded store a kept prompt's
+    /// own text already comes from.
+    #[test]
+    fn tape_tool_what_reads_the_kept_text_for_a_templated_command_once_the_node_is_gone() {
+        static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let tmp = std::env::temp_dir().join(format!(
+            "osi-screens-test-tool-what-kept-{}-{call}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let path = tmp.join("doc.yml");
+        std::fs::write(
+            &path,
+            "effects:\n  - name: flaky\n    type: tool\n    provider: shell\n    params:\n      command: \"{{ steps.pick.value }}\"\n      args: []\n",
+        )
+        .unwrap();
+        let program = crate::plan::compile(&path, None, &indexmap::IndexMap::new())
+            .expect("document compiles");
+        std::fs::remove_dir_all(&tmp).ok();
+        let plan = PlanTree::from_program(&program);
+        let row = Row {
+            path: "prime.flaky".to_string(),
+            depth: 1,
+            label: "flaky".to_string(),
+            kind: RowKind::Tool,
+            status: RowStatus {
+                kind: StatusKind::Done,
+                skip_reason: None,
+                retrying: false,
+            },
+            duration_s: Some(3.0),
+            loop_progress: None,
+            dim: None,
+            has_children: false,
+        };
+        let kept = crate::model::KeptRowText {
+            row_tail: "/usr/bin/ls".to_string(),
+            ..crate::model::KeptRowText::default()
+        };
+        assert_eq!(
+            tape_tool_what(&row, None, &plan, Some(&kept)),
+            "3.0s · /usr/bin/ls"
+        );
+    }
+
     /// Issue #737: a `LikelyRunning` row with no duration at all --
     /// no node of its own yet, and no `--events` start either --
     /// reads `starting`, never a bare provider word with nothing
@@ -6335,6 +6563,161 @@ mod tests {
             has_children: false,
         };
         assert_eq!(tape_tool_what(&row, None, &plan, None), "starting");
+    }
+
+    /// Issue #864: the Waiting row for an `http` tool whose
+    /// own `url` is templated (no plan-literal call to show yet)
+    /// reads the bare `tool \u{b7} http`, never a call it doesn't
+    /// know yet.
+    #[test]
+    fn tape_row_content_shows_http_waiting_with_no_call_for_a_templated_url() {
+        static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let tmp = std::env::temp_dir().join(format!(
+            "osi-screens-test-http-pending-{}-{call}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let path = tmp.join("doc.yml");
+        std::fs::write(
+            &path,
+            "effects:\n  - name: decide\n    type: tool\n    provider: http\n    params:\n      url: \"{{ steps.pick.value }}\"\n",
+        )
+        .unwrap();
+        let program = crate::plan::compile(&path, None, &indexmap::IndexMap::new())
+            .expect("document compiles");
+        std::fs::remove_dir_all(&tmp).ok();
+        let plan = PlanTree::from_program(&program);
+        let flat: BTreeMap<String, NodeMeta> = BTreeMap::new();
+        let model = RunModel::new();
+        let row = tape_row(
+            "prime.decide",
+            1,
+            "decide",
+            RowKind::Tool,
+            StatusKind::Pending,
+        );
+        let (what, _preview, _tokens) = tape_row_content(
+            &row,
+            &flat,
+            &plan,
+            &model,
+            None,
+            false,
+            false,
+            "2026-10-08T11:46:44Z",
+        );
+        assert_eq!(what, "tool \u{b7} http");
+    }
+
+    /// Issue #864: while an `http` call runs, the row reads
+    /// the elapsed time and the call alone -- no status or summary
+    /// yet, the call still going.
+    #[test]
+    fn tape_http_tool_what_shows_elapsed_and_call_while_running() {
+        let plan = PlanTree::empty();
+        let mut node = tape_node("2026-01-01T00:00:00Z", None);
+        node.meta = json!({
+            "provider": "http",
+            "params_rendered": {"url": "http://host/v1/decide", "method": "POST"},
+        });
+        let mut row = tape_row(
+            "prime.decide",
+            1,
+            "decide",
+            RowKind::Tool,
+            StatusKind::Running,
+        );
+        row.duration_s = Some(2.5);
+        assert_eq!(
+            tape_http_tool_what(&row, Some(&node), &plan, None),
+            "2.5s \u{b7} POST host/v1/decide"
+        );
+    }
+
+    /// Issue #864: once an `http` call has finished, its row
+    /// adds the status and the reply's own summary -- a JSON reply
+    /// summarised the way `json_value_summary` already reads any
+    /// other object (its own keys, alphabetically).
+    #[test]
+    fn tape_http_tool_what_shows_duration_call_status_and_json_summary_once_finished() {
+        let plan = PlanTree::empty();
+        let mut node = tape_node("2026-01-01T00:00:00Z", Some("2026-01-01T00:00:03Z"));
+        node.meta = json!({
+            "provider": "http",
+            "params_rendered": {"url": "http://host/v1/decide", "method": "POST"},
+            "raw": {"url": "http://host/v1/decide"},
+            "status_code": 200,
+        });
+        node.value = json!({"choice": "roof", "confidence": 0.93});
+        let mut row = tape_row("prime.decide", 1, "decide", RowKind::Tool, StatusKind::Done);
+        row.duration_s = Some(3.0);
+        assert_eq!(
+            tape_http_tool_what(&row, Some(&node), &plan, None),
+            "3.0s \u{b7} POST host/v1/decide \u{b7} 200 \u{b7} choice roof \u{b7} confidence 0.93"
+        );
+    }
+
+    /// A text reply's own summary is its first words, same as a
+    /// prompt's reply.
+    #[test]
+    fn tape_http_tool_what_shows_the_first_words_of_a_text_reply() {
+        let plan = PlanTree::empty();
+        let mut node = tape_node("2026-01-01T00:00:00Z", Some("2026-01-01T00:00:01Z"));
+        node.meta = json!({
+            "provider": "http",
+            "params_rendered": {"url": "http://host/items/42", "method": "GET"},
+            "raw": {"url": "http://host/items/42"},
+            "status_code": 200,
+        });
+        node.value = Value::String("forty-two items in stock".to_string());
+        let mut row = tape_row("prime.fetch", 1, "fetch", RowKind::Tool, StatusKind::Done);
+        row.duration_s = Some(0.2);
+        assert_eq!(
+            tape_http_tool_what(&row, Some(&node), &plan, None),
+            "0.2s \u{b7} GET host/items/42 \u{b7} 200 \u{b7} forty-two items in stock"
+        );
+    }
+
+    /// An empty reply adds no summary at all -- just the duration,
+    /// the call and the status.
+    #[test]
+    fn tape_http_tool_what_shows_no_summary_for_an_empty_reply() {
+        let plan = PlanTree::empty();
+        let mut node = tape_node("2026-01-01T00:00:00Z", Some("2026-01-01T00:00:01Z"));
+        node.meta = json!({
+            "provider": "http",
+            "params_rendered": {"url": "http://host/ping", "method": "GET"},
+            "raw": {"url": "http://host/ping"},
+            "status_code": 204,
+        });
+        node.value = Value::String(String::new());
+        let mut row = tape_row("prime.ping", 1, "ping", RowKind::Tool, StatusKind::Done);
+        row.duration_s = Some(0.1);
+        assert_eq!(
+            tape_http_tool_what(&row, Some(&node), &plan, None),
+            "0.1s \u{b7} GET host/ping \u{b7} 204"
+        );
+    }
+
+    /// Issue #864: a failed `http` call's row-text prefix
+    /// carries the call and a 5xx status, in front of whatever
+    /// failure text the row already has today.
+    #[test]
+    fn tape_http_call_status_prefix_reads_the_call_and_a_5xx_status() {
+        let plan = PlanTree::empty();
+        let mut node = tape_node("2026-01-01T00:00:00Z", Some("2026-01-01T00:00:01Z"));
+        node.meta = json!({
+            "provider": "http",
+            "params_rendered": {"url": "http://host/boom", "method": "GET"},
+            "raw": {"url": "http://host/boom"},
+            "status_code": 500,
+        });
+        let row = tape_row("prime.boom", 1, "boom", RowKind::Tool, StatusKind::Failed);
+        assert_eq!(
+            tape_http_call_status_prefix(&row, Some(&node), &plan),
+            "GET host/boom \u{b7} 500 \u{b7} "
+        );
     }
 
     /// Issue #704 rule 4's own Meta section: `meta.error` is already

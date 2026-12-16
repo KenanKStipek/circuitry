@@ -1643,11 +1643,22 @@ fn build_kept_row_text(
                 prompt_sent: prompt_sent_str.and_then(KeptHalves::new),
             }
         }
-        RowKind::Tool => KeptRowText {
-            row_tail: crate::screens::tool_rendered_command(path, Some(node), plan)
-                .unwrap_or_default(),
-            ..KeptRowText::default()
-        },
+        RowKind::Tool => {
+            // Issue #864: an `http` tool's own kept text is
+            // its call, not the shell-shaped `tool_rendered_command`
+            // (which an `http` tool's own params have nothing for --
+            // no `command` key at all).
+            let is_http = node.meta.get("provider").and_then(Value::as_str) == Some("http");
+            let row_tail = if is_http {
+                crate::screens::tool_http_call(path, Some(node), plan).unwrap_or_default()
+            } else {
+                crate::screens::tool_rendered_command(path, Some(node), plan).unwrap_or_default()
+            };
+            KeptRowText {
+                row_tail,
+                ..KeptRowText::default()
+            }
+        }
         _ => KeptRowText::default(),
     }
 }

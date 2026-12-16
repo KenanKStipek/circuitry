@@ -3330,7 +3330,11 @@ fn tool_detail_fields(
 ) -> DetailFields {
     use oscilloscope_core::screens::FocusDetail;
     let FocusDetail::Tool {
-        command, exit_code, ..
+        command,
+        exit_code,
+        http_request,
+        http_response,
+        ..
     } = &step.detail
     else {
         return Vec::new();
@@ -3347,6 +3351,15 @@ fn tool_detail_fields(
             Style::default().fg(ctx.theme.status_failed)
         };
         fields.push(("Exit", vec![Span::styled(code.to_string(), style)]));
+    }
+    // Issue #864: an `http` tool's own Request/Response
+    // fields, right after Type (Command/Exit above never draw for
+    // it, its own params having neither of those keys).
+    if let Some(request) = http_request {
+        fields.push(("Request", vec![Span::styled(request.clone(), default)]));
+    }
+    if let Some(response) = http_response {
+        fields.push(("Response", vec![Span::styled(response.clone(), default)]));
     }
     fields
 }
@@ -4075,6 +4088,8 @@ mod detail_renderer_tests {
             stdout: None,
             stderr: None,
             live: None,
+            http_request: None,
+            http_response: None,
         };
         assert_eq!(detail_key_width_for_step(step), "Command".len());
         step.detail = FocusDetail::Plain;
@@ -4775,7 +4790,7 @@ fn tape_normal_detail_lines(
         lines.push(Line::from(""));
         lines.push(tape_detail_line(
             vec![Span::styled(
-                "the full text left the state with its `use` child",
+                "the full text left the state with its use child",
                 muted,
             )],
             width,
@@ -18368,6 +18383,8 @@ mod golden_tests {
                 stdout: (!running).then(|| "compiling\nlinking\ndone".to_string()),
                 stderr: None,
                 live: None,
+                http_request: None,
+                http_response: None,
             },
             status: RowStatus {
                 kind: if running {
