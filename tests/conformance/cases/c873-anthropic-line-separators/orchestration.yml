@@ -1,0 +1,11 @@
+name: c873-anthropic-line-separators
+adapter: anthropic
+model: test-model
+effects:
+  - type: prompt
+    name: streamed
+    template: "say hello"
+  - type: prompt
+    name: nonstreamed
+    provider: anthropic-nostream
+    template: "say hello"

@@ -28,6 +28,7 @@ from ..curl_support import (
     run_curl,
     run_curl_streaming,
 )
+from ..line_split import split_json_lines
 from ..preflight import CheckResult
 from ._retry import AdapterCallError, RetryInfo, classify_curl_exit, status_is_retryable
 from .base import GenerateOptions, GenerateProgress, GenerateResult, last_user_index
@@ -205,7 +206,7 @@ def parse_sse_stream(stdout: str) -> tuple[str, str | None, Any, bool, Any]:
     usage: Any = None
     saw_done = False
     error: Any = None
-    for raw_line in stdout.splitlines():
+    for raw_line in split_json_lines(stdout):
         line = raw_line.strip()
         if not line.startswith("data:"):
             continue

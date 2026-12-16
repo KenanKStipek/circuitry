@@ -1,0 +1,18 @@
+- request:
+    method: POST
+    path: /v1/messages
+  response:
+    status: 200
+    reason: OK
+    headers:
+      Content-Type: text/event-stream
+    body: "event: message_start\ndata: {\"type\": \"message_start\", \"message\": {\"usage\": {\"input_tokens\": 9}}}\n\nevent: content_block_delta\ndata: {\"type\": \"content_block_delta\", \"delta\": {\"type\": \"text_delta\", \"text\": \"one\u2028two\"}}\n\nevent: content_block_delta\ndata: {\"type\": \"content_block_delta\", \"delta\": {\"type\": \"text_delta\", \"text\": \"five\x85six\"}}\n\nevent: content_block_delta\ndata: {\"type\": \"content_block_delta\", \"delta\": {\"type\": \"text_delta\", \"text\": \"three\u2029four\"}}\n\nevent: message_delta\ndata: {\"type\": \"message_delta\", \"delta\": {\"stop_reason\": \"end_turn\"}, \"usage\": {\"output_tokens\": 6}}\n\nevent: message_stop\ndata: {\"type\": \"message_stop\"}\n\n"
+- request:
+    method: POST
+    path: /v1/messages
+  response:
+    status: 200
+    reason: OK
+    headers:
+      Content-Type: application/json
+    body: "{\"content\": [{\"type\": \"text\", \"text\": \"one\u2028twofive\x85sixthree\u2029four\"}], \"usage\": {\"input_tokens\": 9, \"output_tokens\": 6}, \"stop_reason\": \"end_turn\"}"

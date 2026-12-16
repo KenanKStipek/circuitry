@@ -1,0 +1,10 @@
+name: c873-ollama-line-separators
+model: test-model
+effects:
+  - type: prompt
+    name: streamed
+    template: "say hello"
+  - type: prompt
+    name: nonstreamed
+    provider: ollama-nostream
+    template: "say hello"

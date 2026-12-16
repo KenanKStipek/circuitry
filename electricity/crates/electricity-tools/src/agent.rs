@@ -23,13 +23,13 @@
 use crate::agent_cli::{
     AgentCliParseError, AgentCliRunError, ClaudeCommandOpts, DEFAULT_UNSET_ENV,
     PI_ATTACHED_PROMPT_INSTRUCTION, PiCommandOpts, claude_command, parse_claude_output,
-    parse_pi_output, pi_command, run_agent_cli, split_json_lines,
+    parse_pi_output, pi_command, run_agent_cli,
 };
 use crate::agent_live::LiveTracker;
 use crate::subprocess_tool::expand_and_validate;
 use crate::{CheckResult, ErrorCause, PyExc, ToolCall, ToolError, ToolPlugin, ToolResult};
 use async_trait::async_trait;
-use electricity_value::pycompat::py_strip;
+use electricity_value::pycompat::{py_strip, split_json_lines};
 use electricity_value::{CancellationToken, Dict, Value};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
