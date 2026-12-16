@@ -3825,7 +3825,7 @@ pub struct SignalLastFinished {
 /// this used to be): the smallest decade of `floor, floor*10,
 /// floor*100, ...` (`20, 200, 2,000, 20,000, ...` at the one floor
 /// both sent and received now share) that is at least `need`.
-fn signal_log_decade_min(floor: u64, need: u64) -> u64 {
+pub fn signal_log_decade_min(floor: u64, need: u64) -> u64 {
     let mut v = floor.max(1);
     while v < need {
         v = v.saturating_mul(10);
@@ -4532,6 +4532,53 @@ pub fn build_signal(
                             && matches!(r.status.kind, StatusKind::Done | StatusKind::FailedHandled)
                     }) {
                         named_paths.insert(r.path.as_str());
+                    }
+                    // A decision row that carries the next loop's
+                    // own summary as its trailing suffix already
+                    // names that loop's own passes' tokens for the
+                    // one column the decision itself starts in (a
+                    // scripted/instant adapter can land a decision,
+                    // its released reply and a loop's first passes
+                    // all in the same column) -- a pass that finishes
+                    // in a later column is not named by it, and gets
+                    // its own burst label.
+                    if let Some(if_col) = flat
+                        .get(&row.path)
+                        .and_then(|n| n.created_at.as_deref())
+                        .and_then(elapsed_offset)
+                        .map(col_of)
+                    {
+                        let next_loop = top_level
+                            .iter()
+                            .position(|r| r.path == row.path)
+                            .and_then(|idx| top_level.get(idx + 1))
+                            .filter(|r| {
+                                r.kind == RowKind::Loop
+                                    && !matches!(
+                                        r.status.kind,
+                                        StatusKind::Pending | StatusKind::Skipped
+                                    )
+                            });
+                        if let Some(loop_row) = next_loop {
+                            let loop_prefix = format!("{}.", loop_row.path);
+                            for r in rows.iter().filter(|r| {
+                                r.path.starts_with(&loop_prefix)
+                                    && matches!(r.kind, RowKind::Prompt | RowKind::Reflector)
+                            }) {
+                                let Some(node) = flat.get(&r.path) else {
+                                    continue;
+                                };
+                                let Some(end_ts) = node.completed_at.as_deref() else {
+                                    continue;
+                                };
+                                let Some(offset) = elapsed_offset(end_ts) else {
+                                    continue;
+                                };
+                                if col_of(offset) == if_col {
+                                    named_paths.insert(r.path.as_str());
+                                }
+                            }
+                        }
                     }
                 }
                 _ => {}
@@ -9455,6 +9502,118 @@ mod tests {
         );
 
         assert!(signal.burst_labels.is_empty(), "{:?}", signal.burst_labels);
+    }
+
+    /// A decision row that carries the next loop's own summary as
+    /// its trailing suffix already names that loop's passes whose
+    /// tokens land in the decision's own column (a scripted/instant
+    /// adapter can land all of them together) -- but a pass that
+    /// finishes in a later column is not named by it, and still
+    /// gets its own burst label.
+    #[test]
+    fn build_signal_a_loop_pass_finishing_later_than_the_decisions_own_column_still_gets_a_label() {
+        let mut gate = tape_row("prime.gate", 1, "gate", RowKind::If, StatusKind::Done);
+        gate.depth = 1;
+        let mut reply = tape_row(
+            "prime.gate.reply",
+            2,
+            "reply",
+            RowKind::Prompt,
+            StatusKind::Done,
+        );
+        reply.depth = 2;
+        let mut drafts = tape_row(
+            "prime.drafts",
+            1,
+            "drafts",
+            RowKind::Loop,
+            StatusKind::Running,
+        );
+        drafts.loop_progress = Some(crate::render::LoopProgress {
+            done: 0,
+            total: Some(2),
+            eta_s: None,
+        });
+        let mut draft0 = tape_row(
+            "prime.drafts.iter_0.draft",
+            3,
+            "draft",
+            RowKind::Prompt,
+            StatusKind::Done,
+        );
+        draft0.depth = 3;
+        let mut draft1 = tape_row(
+            "prime.drafts.iter_1.draft",
+            3,
+            "draft",
+            RowKind::Prompt,
+            StatusKind::Done,
+        );
+        draft1.depth = 3;
+        let rows = vec![gate, reply, drafts, draft0, draft1];
+        let mut flat = BTreeMap::new();
+        let mut gate_node = signal_node(
+            "2026-01-01T00:00:03.000Z",
+            Some("2026-01-01T00:00:03.010Z"),
+            0,
+            0,
+        );
+        gate_node.branch = Some("then".to_string());
+        flat.insert("prime.gate".to_string(), gate_node);
+        flat.insert(
+            "prime.gate.reply".to_string(),
+            signal_node(
+                "2026-01-01T00:00:03.000Z",
+                Some("2026-01-01T00:00:03.010Z"),
+                100,
+                10,
+            ),
+        );
+        // iter_0's own draft finishes in the gate's own column
+        // (3.0s, column 30) -- already named by the gate's suffix.
+        flat.insert(
+            "prime.drafts.iter_0.draft".to_string(),
+            signal_node(
+                "2026-01-01T00:00:03.000Z",
+                Some("2026-01-01T00:00:03.010Z"),
+                50,
+                5,
+            ),
+        );
+        // iter_1's own draft finishes a full second later (column
+        // 40) -- the gate's suffix never covers it.
+        flat.insert(
+            "prime.drafts.iter_1.draft".to_string(),
+            signal_node(
+                "2026-01-01T00:00:04.000Z",
+                Some("2026-01-01T00:00:04.000Z"),
+                60,
+                6,
+            ),
+        );
+        let mut header = base_header();
+        header.run_start_ts = Some("2026-01-01T00:00:00Z".to_string());
+        let plan = PlanTree::empty();
+        let model = RunModel::new();
+        let signal = build_signal(
+            &rows,
+            &rows,
+            &header,
+            &flat,
+            &plan,
+            &model,
+            None,
+            100,
+            None,
+            None,
+            "2026-01-01T00:00:04.100Z",
+            true,
+            &Default::default(),
+        );
+
+        assert_eq!(signal.burst_labels.len(), 1, "{:?}", signal.burst_labels);
+        assert_eq!(signal.burst_labels[0].label, "draft");
+        assert_eq!(signal.burst_labels[0].tokens, 66);
     }
 
     /// A finished loop's own step row says what it did -- its passes
