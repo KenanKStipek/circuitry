@@ -112,6 +112,7 @@ The atomic execution unit. Performs exactly one model invocation and writes a ty
 | `assets` | array | no | — | Images for a vision model: `[{kind: "image", ref: "path/to/img"}]`. `ref` is a Mustache template rendering to a local path or an `http(s)` URL. Other kinds are skipped with a warning |
 | `retries` | object | no | — | `{max_attempts: N, backoff_ms: M}`. A dispatch failure retries only if classified retryable (429, 408, 5xx, a timeout, a dropped connection); 400/401/403/404/422 and a missing key fail the attempt loop immediately. A reply that came back but failed to decode/validate (see `provider_fallbacks` below) always retries, same as before classification existed. Wait is exponential backoff with jitter from `backoff_ms`, capped at 60s; a provider's `Retry-After` header overrides the computed wait when the adapter can read one, parsed per RFC 9110 §10.2.3 on both engines (all-ASCII-digits means that many seconds; otherwise an HTTP-date — IMF-fixdate, or the obsolete RFC 850/asctime forms — minus now, floored at 0; anything else, including a sign, a fraction, `inf`/`nan` or an unparseable date, is ignored and the computed backoff applies instead). `meta.created_at` is the start of the first attempt, not reset on a retry, so a duration computed from it includes every attempt's backoff; `meta.retries_used` records how many it took, set on both a successful and a failed outcome alike, and is absent (not `0`) when the first attempt is also the last — the same rule a tool's and a `use` effect's `retries` use. Only the deciding attempt's chain survives into the top-level `meta.fallback_attempts`/`meta.error_code`/`meta.http_status` — an earlier attempt's own chain and classification are kept in `meta.attempts` instead, never left on the node's own top-level fields; see [Every attempt](#every-attempt-metaattempts) |
 | `on_error` | string | no | `fail` | `fail`, `skip`, `continue` |
+| `label` | string | no | — | Mustache template rendered when this effect starts, against the same context `template`/`messages` render against — see [Labelling an effect](#labelling-an-effect) |
 | `group` | string | no | — | Joins a named concurrency-group slot (`runtime.concurrency_groups.<name>`) — see [Concurrency Limits](#concurrency-limits). Must name a group `runtime.concurrency_groups` defines; `cof check` rejects an unknown one. Held for the whole dispatch, retries included — but not decomposition's chunk fan-out (see [Complexity Configuration](./complexity-config.md)): decomposition runs before the slot is acquired, and the chunk prompts it generates do not inherit this effect's `group:` |
 | `split` | object | no | — | `{enabled?: bool, budget_tokens?: int, max_parts?: int, separator?: string, merge?: {template: string}}` — the size trigger's per-effect overlay (see [Complexity Configuration](./complexity-config.md#splitting)). `budget_tokens` splits this effect even with `runtime.complexity.splitting.enabled: false`; `enabled: false` always opts it out. `merge.template` is required for any `prompt_type` other than `text` or an array (`array`, or `json` with an array schema), whose parts the runtime joins/concatenates natively |
 
@@ -356,6 +357,7 @@ A named container that executes child effects sequentially (`chain`) or in paral
 | `max_concurrency` | integer | no | unbounded (every child at once) | Max parallel workers when `flow: tree`. No meaning on `flow: chain`, which always runs one child at a time. |
 | `stop_on_error` | boolean | no | `false` | `flow: tree` only. `true` cancels every child that has not started yet as soon as one fails; a child already running cannot be cancelled, finishes on its own, and its failure (if any) is not added to the dynamic's `meta.error` — only the triggering failure is. A cancelled child leaves no node and fires no hooks. No effect on `flow: chain`, where a failing child already stops the ones after it. |
 | `on_error` | string | no | `fail` | `fail`, `skip`, `continue` — same meaning as on a leaf effect (see [Errors](guidebook/05-errors.md)): governs whether a failure anywhere inside this dynamic propagates to *its own* parent (`fail`) or is recorded on this dynamic's own `meta.error` and swallowed there, letting the parent continue (`skip`/`continue`, the same degradation for both). |
+| `label` | string | no | — | Mustache template rendered when this dynamic starts, against the same context its own children see — see [Labelling an effect](#labelling-an-effect) |
 | `resume` | string | no | `continue` | `continue` or `restart`: what [`cof run --resume`](#resume-restart) does with this dynamic when its saved node did not finish without error. `continue` goes on at its first unfinished effect; `restart` runs it from its first effect in a fresh state, `finally` as usual. A finished one is skipped either way. Only `dynamic` and `use` take this key. |
 | `labels` | object | no | — | Arbitrary metadata annotations, recorded on `meta.labels` |
 | `finally` | array | no | — | Cleanup effects. Runs after `effects` completes — success, failure, or a best-effort run on Ctrl-C/SIGTERM/cancellation — always sequentially, regardless of this dynamic's own `flow`; a failing `finally` effect stops the ones listed after it in the same `finally:`, the same way a failing body effect stops the rest of `effects`. Sees state exactly as the body left it (e.g. a started server's own output) — a `finally` effect writes into this dynamic's own node the same way a body effect does (there is no separate `finally` namespace), so it cannot share a name with one of `effects`' own. The original failure (if any) still propagates after `finally` runs — a `finally` failure never hides it, it is added as `meta.finally_error`. On an otherwise-successful run, a `finally` failure fails this dynamic too, unless that `finally` effect has its own `on_error: continue`/`skip`. The first Ctrl-C/SIGTERM/SIGHUP to arrive while a `finally` effect is itself running does not cut it short — see [Resuming a Run](#resuming-a-run-cof-run---resume) below; that holds even when this dynamic's own body already failed and `on_error: continue`/`skip` absorbed that failure, and nothing runs after this dynamic — the run still ends interrupted, never `ok: true`, and the same holds if some other container further up (a `use`, a `dynamic` with no `finally:` of its own, a loop with `on_error: break` or `continue`) is the one whose own `on_error` would otherwise absorb it instead. Also legal at the document root; nowhere else. |
@@ -462,6 +464,7 @@ Evaluates a condition against state and executes exactly one branch (`then` or `
 | `else` | array | no | `[]` | Effects when condition is false |
 | `threshold` | number | no | `0.5` | Deprecated, no effect: the built-in evaluator is a categorical yes/no with no confidence to cut. Still recorded on `meta.threshold`; `cof check` warns when set. |
 | `on_error` | string | no | `fail` | `fail`, `continue`, `skip` |
+| `label` | string | no | — | Mustache template rendered when this decision starts, against the same context the condition itself evaluates against — see [Labelling an effect](#labelling-an-effect) |
 | `labels` | object | no | — | Arbitrary metadata annotations, recorded on `meta.labels` (named only — an unnamed `if` has no node to carry it) |
 
 **`--events`.** Right after the condition evaluates, the stream gets one `decision` line naming the branch it took and the values (or model answer) that decided it — named or not. See [Watching a Run](#watching-a-run-cof-run---events) below.
@@ -537,6 +540,7 @@ Repeats a `body` of effects for each element of a collection (`each`) or while a
 | `max_iterations` | integer | no | — (no cap) | Hard cap on iterations. Unset means the loop runs until its collection is exhausted (`each`) or its condition is false (`while`). For `each`, when set, the collection must not be longer than it unless `each.truncate: true` is set — see [Loop termination](#loop-termination). |
 | `min_iterations` | integer | no | `0` | Minimum iterations to run before the condition is checked at all. A forced pass does not evaluate the condition and discard the answer — it never evaluates it. `while` loops only; on an `each` loop it has no effect and `cof check` warns. |
 | `on_error` | string | no | `fail` | `fail`, `break`, `continue` |
+| `label` | string | no | — | Mustache template rendered at the start of *every pass*, against that pass's own bindings (`each.as`, `iter.index`) — names the pass, not the loop; the loop's own `start` line carries no label of its own. See [Labelling an effect](#labelling-an-effect) |
 | `labels` | object | no | — | Arbitrary metadata annotations, recorded on `meta.labels` (named only — an unnamed loop has no node to carry it) |
 
 **`--events`.** Right after each `while` check (never for an `each` loop, which has no condition to decide), the stream gets one `decision` line naming whether the loop continues and the values (or model answer) that decided it — named or not. A pass `min_iterations` forces without consulting the condition writes no line. See [Watching a Run](#watching-a-run-cof-run---events) below.
@@ -802,6 +806,7 @@ The built-in prime constrains the plan's step descriptions and every generated e
 | `max_steps` | integer | no | `8` | Alias for `max_effects` |
 | `prime_template` | string | no | built-in | Custom prime template for planning, rendered with Mustache (see below). The built-in prime enforces ASD-STE100 Simplified Technical English on generated plan text; supplying your own opts out |
 | `allow_tools` | array of string | no | `[]` | Literal list of tool-plugin provider names the generated plan may use beyond what this document already uses itself, statically. A reflector's plan is always generated, so it is checked against a tool-provider allowance: the providers this document already uses (`type: tool` effects anywhere in it, including a literal `use: inline:` child's own text) plus this list. Must be a literal list of plain strings naming known providers — a Mustache template, a `{from: ...}` reference, or an unknown name is a `cof check` error. See [Generated documents and tools](#generated-documents-and-tools). |
+| `label` | string | no | — | Mustache template rendered when this reflector starts, against the run's own state — see [Labelling an effect](#labelling-an-effect) |
 
 **Example:**
 ```yaml
@@ -913,6 +918,7 @@ Executes a non-LLM side-effect via a named plugin. The plugin runs synchronously
 | `expect` | string or object | no | — | Output check, run after a successful attempt — see [`expect`](#tool-expect) below |
 | `on_error` | string | no | `fail` | `fail`, `skip`, `continue` |
 | `description` | string | no | — | |
+| `label` | string | no | — | Mustache template rendered when this tool starts, against the same context `params`/`params_json` render against — see [Labelling an effect](#labelling-an-effect) |
 | `group` | string | no | — | Joins a named concurrency-group slot (`runtime.concurrency_groups.<name>`) — see [Concurrency Limits](#concurrency-limits). Must name a group `runtime.concurrency_groups` defines; `cof check` rejects an unknown one |
 
 #### Params by reference
@@ -1651,6 +1657,7 @@ Config inheritance: the child executes with the exact same resolved `runtime.*` 
 | `retries` | object | no | — | `{max_attempts, backoff_ms}`. A retry re-runs the **whole child orchestration** from scratch — same shape, default and backoff curve as a prompt's/tool's `retries`. `meta.created_at`/`meta.retries_used` follow the same rule too: `created_at` is the first attempt's start, and `retries_used` is set on success or failure alike, absent (not `0`) when the first attempt is also the last. When more than one attempt ran, `meta.attempts` keeps every one; see [Every attempt](#every-attempt-metaattempts) |
 | `expect` | string or object | no | — | Output check, run after a successful child run, over this effect's own mapped `value`/`meta` plus `state` — same shape as a [tool's `expect`](#tool-expect) |
 | `on_error` | string | no | `fail` | `fail`, `skip`, `continue` |
+| `label` | string | no | — | Mustache template rendered when this use starts, against the same context the child's own inputs render against — see [Labelling an effect](#labelling-an-effect) |
 | `resume` | string | no | `continue` | `continue` or `restart`: what [`cof run --resume`](#resume-restart) does with this `use` when its saved node did not finish without error. `continue` continues inside its child when the saved state holds the child's record; `restart` always runs the child from its start in a fresh state. A finished one is skipped either way. |
 | `description` | string | no | — | |
 | `allow_tools` | array of string | no | `[]` | Literal list of tool-plugin provider names a generated inline child may use beyond what this document already uses itself, statically. Only applies when `inline`'s structure only exists because it was rendered (e.g. `inline: "{{{prime.plan.value}}}"`) — an author-written `inline` whose structure is literal, with only scalar values templated in, is unaffected. Must be a literal list of plain strings naming known providers — a Mustache template, a `{from: ...}` reference, or an unknown name is a `cof check` error. See [Generated documents and tools](#generated-documents-and-tools). |
@@ -1980,6 +1987,7 @@ Renders `template` and stores the text — a prompt as a *value*, with no model 
 | `inputs` | object | no | — | Prompt-local key/value pairs for template rendering, same as a `prompt` effect's |
 | `description` | string | no | — | Human-readable description |
 | `on_error` | string | no | `fail` | `fail`, `skip`, `continue` |
+| `label` | string | no | — | Mustache template rendered when this yield starts, against the same context `template` renders against — see [Labelling an effect](#labelling-an-effect) |
 
 Model-only keys — `prompt_type`, `schema`, `model`, `provider`, `provider_fallbacks`, `params`, `retries`, `timeout_ms`, `deterministic`, `assets`, `group`, `messages` — are not accepted: a `yield` effect never calls a model.
 
@@ -2859,6 +2867,29 @@ Either way, the result is cleaned the same way before it is shown anywhere: ever
 
 Where it shows up: `--events`' `run_start` line gains a `label` field, right after `orchestration`; `runtime.last_run.label` appears in `--out` and `--live-state`. Both are present **only** when the run actually has one, so an existing `--events`/state file with no label is unchanged. `cof run --resume` re-renders the document's label from the resumed run's own inputs, unless `--label` is given on the resuming invocation. Only the root document's `label:` counts — a `use` child's own `label:` is valid in its own file (`cof check` on it alone applies the same rules) but is never read, rendered, or surfaced when that document runs as a child.
 
+### Labelling an effect
+
+Any effect — not only the run as a whole — can carry its own `label:`, a Mustache template rendered right as that effect starts, against the same context its other templates see at that moment (inputs, earlier results, any enclosing loop's own bindings):
+
+```yaml
+effects:
+  - type: loop
+    name: parts
+    each: {in: "prime.outline.value.parts", as: "part"}
+    label: "{{part.name}}"        # rendered at the start of every pass; names that pass
+    body:
+      - type: prompt
+        name: paint
+        label: "paint {{part.name}}"
+        template: "..."
+```
+
+On a loop, the template renders at the start of **every pass**, against that pass's own bindings (`as:`, `iter.index`), and names the pass — the loop's own `start` line carries no label of its own. Every other effect type that fires its own `start` (`prompt`, `tool`, `use`, `yield`, `dynamic`, `if`/`conditional`, `reflector`) renders once, right before that `start`. `report` has no `label:` of its own: it never fires `start`/`complete` at all.
+
+Cleaning and the render-failure contract are the run's own label's, exactly (above): whitespace runs collapse to one space, control characters and escape sequences are dropped, the result is trimmed and cut at 64 Unicode characters, and an empty result after cleaning means no label. It never changes what runs — no path and no state key depends on it; a render failure (a missing variable, say) renders empty and the effect runs anyway with no label. `cof check` rejects a `label:` whose Mustache syntax doesn't parse the same way it rejects every other malformed template field on that effect. The rendered text is additionally scrubbed the way every other text an event line or the state already carries is — a label built from a resolved secret never shows the raw value, where a run's own label (rendered before anything resolves) never could.
+
+Where it shows up: an effect's own `--events` `start` line gains a `label` field, right after `path`, only when it has one. A labelled loop's own pass also writes a `pass` line, right before that pass's first effect's own `start`, only when that pass's label isn't empty — see [`pass`](#watching-a-run-cof-run---events) below. In state, the effect's own `meta.label` carries it, only when it has one; a labelled loop's own `meta.pass_labels` is the list of its passes' labels so far, one entry per pass, `null` for a pass whose own label was empty. An effect with no node of its own (an unnamed `if` or loop) carries its label on its event lines only, never in state. A document with no `label:` on any effect produces byte-identical `--events`/state to one compiled before this field existed.
+
 ---
 
 ## Watching a Run (`cof run --events`)
@@ -2875,7 +2906,8 @@ instant it starts, from whichever worker thread runs it:
 ```json
 {"v":1,"seq":0,"ts":"2026-10-08T19:56:22.433Z","ev":"run_start","run_id":"…","orchestration":"do-thing.yml","config":"config.json","engine":"cof 0.2.0","pid":4242}
 {"v":1,"seq":7,"ts":"…","ev":"dispatch","path":"prime.each_tree","branches":3,"concurrency":2}
-{"v":1,"seq":8,"ts":"…","ev":"start","id":8,"path":"prime.each_tree.iter_0.t_nap"}
+{"v":1,"seq":7,"ts":"…","ev":"pass","path":"prime.each_tree","iteration":0,"label":"slice 1"}
+{"v":1,"seq":8,"ts":"…","ev":"start","id":8,"path":"prime.each_tree.iter_0.t_nap","label":"nap"}
 {"v":1,"seq":12,"ts":"…","ev":"end","id":8,"path":"prime.each_tree.iter_0.t_nap","ok":true,"ms":1008}
 {"v":1,"seq":20,"ts":"…","ev":"end","id":17,"path":"prime.parts.iter_2.part.first","ok":true,"ms":41230,"tokens_sent":3804,"tokens_received":789,"tokens_cached_in":0,"tokens_cache_write":3790,"cost_usd":0.0}
 {"v":1,"seq":21,"ts":"…","ev":"report","path":"prime.each_tree.iter_0","level":"info","message":"Implementing slice 1","data":{"files":["a.py"]}}
@@ -2888,9 +2920,10 @@ instant it starts, from whichever worker thread runs it:
 | `v` | Format version, `1`. |
 | `seq` | Strictly increasing in file order. |
 | `ts` | Wall-clock UTC, millisecond precision. |
-| `ev` | `run_start`, `dispatch`, `start`, `end`, `progress`, `report`, `decision` or `run_end`. A reader skips an `ev` value it doesn't know, so an older reader built before `report`/`progress`/`decision` existed still reads the rest of the stream fine. |
+| `ev` | `run_start`, `dispatch`, `start`, `pass`, `end`, `progress`, `report`, `decision` or `run_end`. A reader skips an `ev` value it doesn't know, so an older reader built before `report`/`progress`/`decision`/`pass` existed still reads the rest of the stream fine. |
 | `config` | `run_start` only, between `orchestration` and `engine` — after `label` when the run has one. The `--config` file's name (its last path component), the same form `orchestration` already uses -- `--config some/dir/config.json` writes `"config.json"`, never the directory. `null` when the run was given no `--config` (config discovery can merge more than one file, so there is no single path to name). Always present. |
-| `label` | `run_start` only, right after `orchestration`, present only when the run has one — see [Labelling a Run](#labelling-a-run). Absent (never `null`) with no label. |
+| `label` | On `run_start`, right after `orchestration`: the run's own label — see [Labelling a Run](#labelling-a-run). On an effect's own `start`, right after `path`: that effect's own `label:` — see [Labelling an effect](#labelling-an-effect). On `pass`: that pass's own label (below). Present only when there is one; absent (never `null`) otherwise. |
+| `pass` | Sent by a labelled loop (#861) at the start of every pass whose own label isn't empty, before that pass's first effect's own `start` — never for an unlabelled loop, or a pass whose label rendered empty. `path` is the loop's own path (named or not, the same fallback `dispatch`'s own `path` uses for an unnamed loop). `iteration` is that pass's own 0-based index; `label` is its own rendered, cleaned, scrubbed text. Carries no `id`: like `report`/`decision`, it fires neither `start` nor `end`, so it is never counted as work. |
 | `id` | Unique per effect *instance* — a pass or a branch each gets its own, so `start`/`end` pair up even when several instances share a path (an unnamed loop body). An `end` whose `start` was not seen on this stream (a double-fire; the start predates this `--events` writer, which cannot happen for `cof` itself but is a rule any reader must handle) carries `id: null`, with no `ms`. |
 | `path` | The absolute state path, as in `--live-state`. |
 | `dispatch` | Sent once by a tree loop or tree `dynamic` before its branches start — the existing `concurrent_dispatch` callback, composed with (never replaced by) this stream. `branches` is the true branch count: the loop's item total, or the dynamic's `len(effects)`. `concurrency` is the ceiling the pool actually enforces — every branch when `max_concurrency` is unset (so `branches == concurrency`), else `min(max_concurrency, branches)`. A 3-item `each` loop under `max_concurrency: 2` sends `"branches":3,"concurrency":2`. Its `path` is always the absolute path its own `start`/`end` events would use — for a named loop, its own child path (`prime.outer.iter_0.inner` for a tree loop `inner` nested inside a tree loop `outer`'s pass `iter_0`); for an **unnamed** tree loop, which has no name of its own to carry a path, the absolute path of whichever container directly encloses its passes instead (the document root `prime`, a named ancestor, or a named loop's own pass node `prime.outer.iter_0`). Two unnamed tree loops dispatching one after another, at the same nesting depth, report that same path. A tree loop inside a `use` child's own document composes the same way: its `path` nests under the `use` effect's own absolute path exactly like its `start`/`end` events do (`prime.sub.fan` for a loop `fan` at the top of a child run as `sub`), never the child's own unnamespaced `prime.fan`. |
