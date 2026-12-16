@@ -170,10 +170,17 @@ fn check(engine: &str) {
         ],
     );
 
-    wait_for_screen(&captured_buf, Duration::from_secs(10), |s| {
+    // Waits for the rows this test then reads, not for a fixed delay
+    // after the first frame: both passes' own `ask` rows and the
+    // finished loop's own row come from the events file, which osi
+    // reads after it has drawn the screen once.
+    wait_for_screen(&captured_buf, Duration::from_secs(20), |s| {
         s.contains("TAPE")
+            && s.contains("iter_0 \u{203a} pass \u{203a} ask")
+            && s.contains("iter_1 \u{203a} pass \u{203a} ask")
+            && s.lines()
+                .any(|l| l.contains("\u{27f3} passes") && l.contains("2 passes"))
     });
-    std::thread::sleep(Duration::from_millis(500));
     let attach_screen = {
         let whole = captured_buf.lock().unwrap().clone();
         support::screen_grid(&whole, 187, 61).join("\n")
@@ -182,12 +189,12 @@ fn check(engine: &str) {
     // Both prompts that finished before osi attached have a row of
     // their own, with the clock time of their own end, and neither
     // reads a false zero -- the real tokens check is conditional
-    // below, since neither engine's own `end` line carries #855's
-    // token keys yet: with no state snapshot ever taken before each
-    // pass's own `use` collapsed it (this instance attached only
-    // after both had already finished) and no token figure on the
-    // `end` line either, there is nothing left to read them from at
-    // all -- the row correctly reads an em dash, never a false zero.
+    // below, on whether this engine's own `end` lines carry token
+    // keys (#855): without them, and with no state snapshot ever
+    // taken before each pass's own `use` collapsed it (this
+    // instance attached only after both had already finished),
+    // there is nothing left to read the figures from at all, and
+    // the row correctly reads an em dash, never a false zero.
     let engine_has_tokens = std::fs::read_to_string(&events_path)
         .unwrap_or_default()
         .lines()

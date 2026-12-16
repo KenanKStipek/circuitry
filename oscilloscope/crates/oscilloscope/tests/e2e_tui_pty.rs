@@ -3319,14 +3319,16 @@ fn history_across_four_runs_shows_usual_tokens_and_a_deviation() {
         // even pressed, so a bare `screen.contains("+20%")` would
         // pass whether or not the `t` view's own per-step deviation
         // ever drew at all.
-        let screen = wait_for_screen_text(&captured_buf, "+20%", Duration::from_secs(10));
-        let ask_row_has_deviation = screen
-            .lines()
-            .any(|line| line.contains("ask") && line.contains("+20%"));
-        assert!(
-            ask_row_has_deviation,
-            "expected the finished `ask` row itself to show a real +20% deviation from its own usual, not —; got:\n{screen}"
-        );
+        // Waited for, too, not only checked: the Totals row can show
+        // its own `+20%` the moment `ask` ends (its `end` line
+        // carries its tokens), before the `t` view has drawn, so a
+        // wait for the bare text can return the screen from before
+        // the key took effect.
+        wait_for_screen(&captured_buf, Duration::from_secs(10), |screen| {
+            screen
+                .lines()
+                .any(|line| line.contains("ask") && line.contains("+20%"))
+        });
     }
 
     send_bytes(&mut master, b"q");
