@@ -2069,6 +2069,7 @@ pub enum LevelItem {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Band {
     pub path: String,
+    pub source_status: StatusKind,
     pub lanes: Vec<BandLane>,
 }
 
@@ -2358,6 +2359,17 @@ fn build_level_band(
             j += 1;
         }
     }
+    // A loop with no real pass observed and no known total at all
+    // has no lane to show yet -- never a dangling band with nothing
+    // in it, the typed container station alone stands in for it,
+    // same as [`build_loop_fork`]'s own doc comment for the old
+    // single-line fork this replaces.
+    if lane_rows.is_empty() && trailing_start.is_none() {
+        return (
+            vec![LevelItem::Station(container_ahead_station(row, ctx))],
+            j,
+        );
+    }
     let lanes: Vec<BandLane> = lane_rows
         .into_iter()
         .map(|r| build_band_lane(r, ctx))
@@ -2392,6 +2404,7 @@ fn build_level_band(
         LevelItem::Station(station),
         LevelItem::Band(Band {
             path: row.path.clone(),
+            source_status: row.status.kind,
             lanes,
         }),
     ];
