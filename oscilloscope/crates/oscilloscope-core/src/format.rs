@@ -217,12 +217,13 @@ pub fn format_tokens_k(n: u64) -> String {
 /// on, so the step has to fit the widest one the row will ever show,
 /// not just the current one, or a later, wider label would overlap
 /// a step chosen for an earlier, narrower one.
-pub fn signal_mark_step_s(cols_per_second: u64, max_elapsed_s: f64) -> u64 {
-    let label_len = format_signal_elapsed(max_elapsed_s).chars().count() as u64;
+pub fn signal_mark_step_s(cols_per_second: f64, max_elapsed_s: f64) -> u64 {
+    let label_len = format_signal_elapsed(max_elapsed_s).chars().count() as f64;
     const CANDIDATES: [u64; 10] = [1, 2, 5, 10, 30, 60, 300, 600, 1800, 3600];
+    let cols_per_second = cols_per_second.max(f64::MIN_POSITIVE);
     CANDIDATES
         .into_iter()
-        .find(|&step| step * cols_per_second.max(1) > label_len)
+        .find(|&step| step as f64 * cols_per_second > label_len)
         .unwrap_or(3600)
 }
 
@@ -540,7 +541,7 @@ mod tests {
     /// -- the example #734 gives.
     #[test]
     fn signal_mark_step_fits_every_second_at_100ms_per_column() {
-        assert_eq!(signal_mark_step_s(10, 3723.0), 1);
+        assert_eq!(signal_mark_step_s(10.0, 3723.0), 1);
     }
 
     /// A one-second-per-column zoom can't fit even a short label
@@ -548,7 +549,7 @@ mod tests {
     /// candidate that does.
     #[test]
     fn signal_mark_step_widens_at_a_coarse_zoom() {
-        assert_eq!(signal_mark_step_s(1, 16.0), 5);
+        assert_eq!(signal_mark_step_s(1.0, 16.0), 5);
     }
 
     /// A long elapsed time's own wider label (`100h00m00s`, ten
@@ -556,6 +557,26 @@ mod tests {
     /// or loops forever.
     #[test]
     fn signal_mark_step_widens_further_for_a_very_long_run() {
-        assert_eq!(signal_mark_step_s(1, 360_000.0), 30);
+        assert_eq!(signal_mark_step_s(1.0, 360_000.0), 30);
+    }
+
+    /// At 5 s per column (`cols_per_second` under 1, issue #862: the
+    /// ticks and the Now label must agree at every zoom step, not
+    /// only the sub-second ones), a short label still fits a mark
+    /// every step without ever flooring `cols_per_second` to a whole
+    /// column.
+    #[test]
+    fn signal_mark_step_works_below_one_column_per_second() {
+        let step = signal_mark_step_s(1.0 / 5.0, 100.0);
+        assert!(step >= 5, "{step}");
+    }
+
+    /// At 1 min per column, `cols_per_second` is `1/60` -- the step
+    /// still resolves (never panics on a value far below 1) and is
+    /// wide enough that the label fits at that resolution.
+    #[test]
+    fn signal_mark_step_works_at_one_minute_per_column() {
+        let step = signal_mark_step_s(1.0 / 60.0, 3_600.0);
+        assert!(step >= 60, "{step}");
     }
 }

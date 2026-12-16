@@ -21,3 +21,14 @@ instant (Unix seconds); each `snap6/<key>/` holds that run's `events.jsonl` and 
 plus the engine's `stdout.txt`/`stderr.txt`. The documents, their six configs and the scripted `replies-*.yaml` the
 runs used sit beside them. Absolute paths inside the live states, configs and the launcher were rewritten to a neutral
 `/tmp/osi-demo/...` prefix; pids, run ids, timestamps and token figures are the recorded ones.
+
+## `long/` — a run of several minutes (issue #862's `signal--long--*` and `signal--ended--187x61`)
+
+A dozen prompts from 50 to 19,500 sent tokens, sleep tools between them, in one loop of four sequential
+passes (`do.yml`, `config.json`, `replies.yaml`), recorded the same way as the runs above: `cof` with the
+scripted adapter, polling `--live-state`, started and left to finish on its own -- about four minutes end to
+end. `state.live.json` and `events.jsonl` are the run's own final ones; the `signal--long--*` frames freeze it
+232 s in (its own last burst, 19,500 sent tokens, already finished; only the pass's own closing sleep still
+running), and `signal--ended--187x61` shows it after `run_end`. This document has no history of its own, so
+Usual and ETA read `—` in those frames. Absolute paths and the recording machine's own username were scrubbed
+the same way the runs above were.
