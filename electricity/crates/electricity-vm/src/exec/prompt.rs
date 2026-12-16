@@ -618,6 +618,11 @@ async fn generate_with_fallbacks(
         // own `LivePublisher._loop`, ported: an update inside the window
         // still goes out within about a second of it).
         let pending_meta = std::cell::Cell::new(false);
+        // Set once any progress call has carried actual reply text (of
+        // either kind) -- a zero-char call (Anthropic's own
+        // `message_start`) never publishes on its own; see `on_progress`
+        // below.
+        let has_content = std::cell::Cell::new(false);
         set_leaf(
             store,
             meta_node,
@@ -650,6 +655,19 @@ async fn generate_with_fallbacks(
 
         let on_progress = |progress: GenerateProgress| {
             live_state.borrow_mut().apply(&progress);
+            if progress.delta_chars > 0 {
+                has_content.set(true);
+            }
+            if !has_content.get() {
+                // Nothing to publish yet (Anthropic's own
+                // `message_start`, which only ever reports
+                // `tokens_sent`, with no reply text of either kind) --
+                // `meta.live`'s own `phase`/tail keys stay absent until
+                // the first real delta anyway (#856), so this attempt's
+                // one immediate-publish slot waits for it instead of
+                // firing on a call with nothing to say.
+                return;
+            }
             let now = std::time::Instant::now();
             let meta_due = match next_meta_due.get() {
                 Some(due) => now >= due,
@@ -719,33 +737,40 @@ async fn generate_with_fallbacks(
             &call,
         ));
         let generate_outcome = loop {
-            let wake_delay = if pending_meta.get() {
-                next_meta_due
-                    .get()
-                    .map_or(std::time::Duration::ZERO, |due| {
-                        due.saturating_duration_since(std::time::Instant::now())
-                    })
-            } else {
-                std::time::Duration::from_secs(3600)
-            };
+            // A fixed, short re-check interval -- not derived from
+            // `next_meta_due` -- so this arm actually wins the race and
+            // re-enters the loop periodically even while `generate_fut`
+            // keeps making its own progress without ever failing or
+            // being cancelled: `tokio::select!`'s own sleep future is
+            // built once per loop iteration, so a delay computed from
+            // `next_meta_due` at that moment would otherwise never
+            // reflect a `pending_meta` that `on_progress` sets *after*
+            // this iteration's `select!` was already constructed, and
+            // this call might make many `on_progress` calls across the
+            // one single iteration a non-erroring `generate_fut` runs
+            // for.
             tokio::select! {
                 biased;
                 () = token.cancelled() => return Err(HardStop::Refused(VmError::Cancelled)),
                 result = &mut generate_fut => break result,
-                () = tokio::time::sleep(wake_delay) => {
+                () = tokio::time::sleep(std::time::Duration::from_millis(200)) => {
                     if pending_meta.get() {
-                        pending_meta.set(false);
-                        let snapshot = live_state.borrow().snapshot(
-                            attempt_number,
-                            adapter_name,
-                            model_name,
-                            streaming,
-                            tokens_sent_estimate,
-                            distinguishes_phases,
-                        );
-                        set_leaf(store, meta_node, "live", snapshot);
-                        observer.write();
-                        next_meta_due.set(Some(std::time::Instant::now() + std::time::Duration::from_secs(1)));
+                        let now = std::time::Instant::now();
+                        let due = next_meta_due.get().is_none_or(|due| now >= due);
+                        if due {
+                            let snapshot = live_state.borrow().snapshot(
+                                attempt_number,
+                                adapter_name,
+                                model_name,
+                                streaming,
+                                tokens_sent_estimate,
+                                distinguishes_phases,
+                            );
+                            set_leaf(store, meta_node, "live", snapshot);
+                            observer.write();
+                            pending_meta.set(false);
+                            next_meta_due.set(Some(now + std::time::Duration::from_secs(1)));
+                        }
                     }
                 }
             }

@@ -11,8 +11,8 @@ use async_trait::async_trait;
 use electricity_json::WriteMode;
 use electricity_value::{Dict, Value};
 use electricity_vm::adapter::{
-    Adapter, AdapterError, CallContext, CheckResult, DeltaKind, GenerateOptions,
-    GenerateProgress, GenerateResult, PyExc,
+    Adapter, AdapterError, CallContext, CheckResult, DeltaKind, GenerateOptions, GenerateProgress,
+    GenerateResult, PyExc,
 };
 use electricity_vm::retry::RetryInfo;
 use std::time::Duration;

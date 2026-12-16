@@ -12,8 +12,8 @@ use electricity_json::WriteMode;
 use electricity_value::pycompat::{py_int, py_strip, split_json_lines};
 use electricity_value::{Dict, Value};
 use electricity_vm::adapter::{
-    Adapter, AdapterError, CallContext, CheckResult, DeltaKind, GenerateOptions,
-    GenerateProgress, GenerateResult, ImageInput, PyExc,
+    Adapter, AdapterError, CallContext, CheckResult, DeltaKind, GenerateOptions, GenerateProgress,
+    GenerateResult, ImageInput, PyExc,
 };
 use electricity_vm::retry::{RetryInfo, status_is_retryable};
 use std::cell::Cell;
