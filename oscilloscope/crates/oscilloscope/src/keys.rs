@@ -8,6 +8,21 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use oscilloscope_core::render::{FullValueField, Row, StateRow};
 use oscilloscope_core::screens::Screen;
 
+/// The Signal chart's own data columns are always a few narrower
+/// than the terminal (its own border and the token axis's gutter);
+/// shared by [`App::signal_step_window_ms`] and the binary's own
+/// `signal_fit_column_ms`, which both need the same estimate of how
+/// many columns a given terminal width actually draws, deliberately
+/// generous so the real pane is never narrower than either guesses.
+const SIGNAL_GUTTER_ESTIMATE: u16 = 14;
+
+/// `terminal_width`'s own data columns, once the gutter above is
+/// subtracted -- never zero, so a caller dividing by this never
+/// panics on a pane too narrow to have drawn at all.
+pub(crate) fn signal_data_width(terminal_width: u16) -> u64 {
+    terminal_width.saturating_sub(SIGNAL_GUTTER_ESTIMATE).max(1) as u64
+}
+
 /// DESIGN.md §6.3's `tab` cycle, issue #527: `Tree` → `Details` →
 /// `State` → `Tree`. The treemap and token bar have no pane of their
 /// own to focus — neither scrolls or takes a selection independent of
@@ -212,9 +227,33 @@ pub struct App {
     /// restores it. `tui::draw` is the only thing that turns a
     /// column into an actual time or screen position.
     pub signal_cursor_col: Option<usize>,
-    /// The Signal screen's own zoom (§3.5/§4: `+`/`-`, 50-1,000 ms
-    /// per column, 100 the frame's own default).
+    /// The Signal screen's own zoom (§3.5/§4: `+`/`-`, 50 ms to 1
+    /// min per column, 100 the frame's own default) -- the value
+    /// actually drawn while [`App::signal_fit_to_run`] is set is
+    /// computed fresh every draw from the run's own length, never
+    /// read back into this field.
     pub signal_column_ms: u64,
+    /// Issue #862's own coarsest zoom: the whole run fits the
+    /// detail's own width. [`Self::signal_zoom_out`] reaches it
+    /// once the window as last drawn can no longer show the run's
+    /// own start and end together; [`Self::signal_zoom_in`] from
+    /// here returns to the coarsest fixed step whose own window is
+    /// still smaller than the run (`SIGNAL_ZOOM_LEVELS_MS`).
+    pub signal_fit_to_run: bool,
+    /// The run's own length so far, in milliseconds, cached from the
+    /// latest draw (issue #862's whole-run zoom rule) -- `signal_
+    /// zoom_in`/`signal_zoom_out` read this, never a value they
+    /// compute themselves, since only the draw side ever sees the
+    /// run's own header. Defaults to `u64::MAX` ("unknown, assume
+    /// long") so a test that drives zoom with no real run behind it
+    /// steps through every fixed level in order, the same as before
+    /// this field existed.
+    pub signal_run_elapsed_ms: u64,
+    /// The terminal's own width, cached the same way and for the
+    /// same reason as `signal_run_elapsed_ms`, which it is always
+    /// read alongside to turn a zoom step into the window (in
+    /// milliseconds) it would actually hold.
+    pub signal_terminal_width: u16,
     /// The latest redraw's own Now column, cached the same way
     /// `tree_viewport` is, so `signal_scrub`'s own clamp (never past
     /// Now) has something to read.
@@ -359,6 +398,9 @@ impl App {
             signal_drawn_col: None,
             signal_window_start: None,
             signal_column_ms: 100,
+            signal_fit_to_run: false,
+            signal_run_elapsed_ms: u64::MAX,
+            signal_terminal_width: 0,
             signal_now_col: None,
             signal_has_step: false,
             flow_has_selection: false,
@@ -415,12 +457,66 @@ impl App {
         self.flow_manual_scroll = false;
     }
 
-    /// §3.5/§4's own zoom levels, 50 ms to 1 s per column -- `+`
+    /// §3.5/§4's own zoom levels, 50 ms to 1 min per column -- `+`
     /// steps toward the front (finer, more columns), `-` toward the
-    /// back.
-    const SIGNAL_ZOOM_LEVELS_MS: [u64; 5] = [50, 100, 200, 500, 1000];
+    /// back. Either one can also cross into or out of [`App::
+    /// signal_fit_to_run`] without stopping at every step in
+    /// between: `-` does nothing once the window as last drawn
+    /// already holds the whole run, its own start and its own end
+    /// together (there is nothing further out to see); short of
+    /// that, `-` goes to fit the moment the *next* coarser step
+    /// would already hold more than the run, rather than walking
+    /// every remaining step first only to squeeze the run into a
+    /// corner of each; `+` from fit lands on the coarsest step
+    /// whose own window is still smaller than the run (issue #862).
+    const SIGNAL_ZOOM_LEVELS_MS: [u64; 10] = [
+        50, 100, 200, 500, 1_000, 2_000, 5_000, 10_000, 30_000, 60_000,
+    ];
+
+    /// A column width's own window, in milliseconds, at the latest
+    /// draw's own cached terminal width -- what [`Self::
+    /// signal_zoom_in`]/[`Self::signal_zoom_out`] compare against
+    /// [`Self::signal_run_elapsed_ms`] to decide whether a step
+    /// still fits short of the whole run.
+    fn signal_step_window_ms(&self, column_ms: u64) -> u64 {
+        column_ms.saturating_mul(signal_data_width(self.signal_terminal_width))
+    }
+
+    /// Whether the window the latest draw actually showed holds the
+    /// run from its own start to its own end: not merely whether a
+    /// window this wide could hold the run's whole length, but
+    /// whether it actually did, at the column the window was drawn
+    /// around. [`crate::tui::trace_window_start`]'s own live window
+    /// keeps that column three quarters of the way across, so a run
+    /// longer than a quarter of the window's own width can still
+    /// have its start scrolled off even though its whole length
+    /// would fit a window starting at column 0. A window scrubbed
+    /// away from Now far enough that Now itself is off the other
+    /// edge doesn't hold the whole run either.
+    fn signal_window_holds_whole_run(&self) -> bool {
+        let data_width = signal_data_width(self.signal_terminal_width) as usize;
+        let now_col = (self.signal_run_elapsed_ms / self.signal_column_ms.max(1)) as usize;
+        let focus_col = self.signal_cursor_col.unwrap_or(now_col);
+        let window_start = crate::tui::trace_window_start(focus_col, data_width);
+        window_start == 0 && window_start + data_width > now_col
+    }
 
     pub fn signal_zoom_in(&mut self) {
+        if self.signal_fit_to_run {
+            // `+` from fit lands on the coarsest fixed step whose
+            // own window is still smaller than the run so far --
+            // never unconditionally the array's own coarsest entry,
+            // which a long enough run would just bounce straight
+            // back out of on the very next `-` (issue #862).
+            let idx = Self::SIGNAL_ZOOM_LEVELS_MS
+                .iter()
+                .rposition(|&ms| self.signal_step_window_ms(ms) < self.signal_run_elapsed_ms)
+                .unwrap_or(0);
+            self.signal_fit_to_run = false;
+            self.signal_column_ms = Self::SIGNAL_ZOOM_LEVELS_MS[idx];
+            self.signal_cursor_col = None;
+            return;
+        }
         let idx = Self::SIGNAL_ZOOM_LEVELS_MS
             .iter()
             .position(|&v| v == self.signal_column_ms)
@@ -436,14 +532,37 @@ impl App {
     }
 
     pub fn signal_zoom_out(&mut self) {
+        if self.signal_fit_to_run {
+            // Already the coarsest zoom there is.
+            return;
+        }
+        // The window as last drawn already holds the whole run,
+        // its own start and its own end together: there is nothing
+        // further out to see. `Whole Run`'s own column, on a run
+        // shorter than the current step's own window, can be finer
+        // than even the finest fixed step -- without this, `-`
+        // would zoom in, not out.
+        if self.signal_window_holds_whole_run() {
+            return;
+        }
         let idx = Self::SIGNAL_ZOOM_LEVELS_MS
             .iter()
             .position(|&v| v == self.signal_column_ms)
             .unwrap_or(1);
-        if idx + 1 < Self::SIGNAL_ZOOM_LEVELS_MS.len() {
-            self.signal_column_ms = Self::SIGNAL_ZOOM_LEVELS_MS[idx + 1];
-            self.signal_cursor_col = None;
+        let next = Self::SIGNAL_ZOOM_LEVELS_MS.get(idx + 1).copied();
+        // The whole-run rule: once the *next* coarser step would
+        // already hold more than the run so far, `-` goes straight
+        // to fit instead of landing on that step first -- never a
+        // step this run doesn't need, and never more than one `-`
+        // away from any step that still fits (issue #862).
+        let next_fits =
+            next.is_some_and(|ms| self.signal_step_window_ms(ms) <= self.signal_run_elapsed_ms);
+        if let (true, Some(ms)) = (next_fits, next) {
+            self.signal_column_ms = ms;
+        } else {
+            self.signal_fit_to_run = true;
         }
+        self.signal_cursor_col = None;
     }
 
     /// `←→` (§4): moves the scrub cursor one column at a time, turning
@@ -468,9 +587,14 @@ impl App {
         self.signal_cursor_col = Some(current.saturating_add(delta).clamp(0, now as i64) as usize);
     }
 
-    /// `n` (§4): the cursor returns to Now.
+    /// `n` (§4), and `End`: the cursor returns to Now.
     pub fn signal_now(&mut self) {
         self.signal_cursor_col = None;
+    }
+
+    /// `Home` (issue #862): the cursor moves to the run's own start.
+    pub fn signal_home(&mut self) {
+        self.signal_cursor_col = Some(0);
     }
 
     /// ←→'s own step on the Flow rail (issue #691): one station's
@@ -1049,6 +1173,12 @@ impl App {
                 let page = self.page_size() as i32;
                 self.move_or_scroll(rows, state_rows, page);
             }
+            // Issue #862: on the Signal screen, `Home` moves the
+            // scrub cursor to the run's own start and `End` returns
+            // it to Now, ahead of the Tape list's own `Home`/`End`
+            // (and `g`/`G`) below, which never apply there.
+            KeyCode::Home if self.screen == Screen::Signal => self.signal_home(),
+            KeyCode::End if self.screen == Screen::Signal => self.signal_now(),
             KeyCode::Home | KeyCode::Char('g') => self.jump(rows, state_rows, true),
             KeyCode::End | KeyCode::Char('G') => self.jump(rows, state_rows, false),
             // Issue #688 (design v1 part 2, §4): ←→ scrub the Signal's
@@ -3500,7 +3630,7 @@ mod tests {
     // -------------------------------------------------------------
 
     #[test]
-    fn signal_zoom_in_and_out_step_through_the_five_levels_and_clamp_at_the_ends() {
+    fn signal_zoom_in_and_out_step_through_the_ten_levels_and_clamp_at_the_fine_end() {
         let mut app = App::new(false);
         app.screen = Screen::Signal;
         assert_eq!(app.signal_column_ms, 100);
@@ -3512,9 +3642,159 @@ mod tests {
         app.signal_zoom_out();
         app.signal_zoom_out();
         app.signal_zoom_out();
-        assert_eq!(app.signal_column_ms, 1000);
         app.signal_zoom_out();
-        assert_eq!(app.signal_column_ms, 1000, "already the coarsest level");
+        app.signal_zoom_out();
+        app.signal_zoom_out();
+        app.signal_zoom_out();
+        app.signal_zoom_out();
+        assert_eq!(app.signal_column_ms, 60_000);
+        assert!(!app.signal_fit_to_run);
+    }
+
+    #[test]
+    fn signal_zoom_out_past_1_minute_fits_the_whole_run_then_zoom_in_returns_to_1_minute() {
+        let mut app = App::new(false);
+        app.screen = Screen::Signal;
+        for _ in 0..9 {
+            app.signal_zoom_out();
+        }
+        assert_eq!(
+            app.signal_column_ms, 60_000,
+            "the array's own coarsest entry"
+        );
+        app.signal_zoom_out();
+        assert!(app.signal_fit_to_run, "one more '-' fits the whole run");
+        app.signal_zoom_out();
+        assert!(app.signal_fit_to_run, "already the coarsest zoom there is");
+        app.signal_zoom_in();
+        assert!(!app.signal_fit_to_run);
+        assert_eq!(
+            app.signal_column_ms, 60_000,
+            "'+' from fit returns to 1 min"
+        );
+    }
+
+    #[test]
+    fn signal_zoom_out_does_nothing_once_the_window_as_last_drawn_holds_a_short_run() {
+        // A 5 s run at 179 data columns and the default 100 ms per
+        // column: Now sits nowhere near three quarters of the way
+        // across, so the window as last drawn already holds the
+        // run's own start and its own end both, and `-` must do
+        // nothing.
+        let mut app = App::new(false);
+        app.screen = Screen::Signal;
+        app.signal_terminal_width = 193; // 179 data columns
+        app.signal_run_elapsed_ms = 5_000;
+        app.signal_zoom_out();
+        assert_eq!(app.signal_column_ms, 100, "unchanged");
+        assert!(
+            !app.signal_fit_to_run,
+            "the window already holds the whole run"
+        );
+    }
+
+    #[test]
+    fn signal_zoom_out_acts_once_a_live_runs_own_start_has_scrolled_off_the_window() {
+        // A live window keeps Now three quarters of the way across
+        // (`trace_window_start`), so a run longer than three
+        // quarters of the window's own width has its own start
+        // scrolled off already, even though the run's whole length
+        // would still fit a window that started at column 0: at 179
+        // data columns and 100 ms per column that line is 13.425 s,
+        // and 15 s crosses it. No fixed step's own window holds more
+        // of a 15 s run without already holding all of it, so `-`
+        // must go straight to `Whole Run`.
+        let mut app = App::new(false);
+        app.screen = Screen::Signal;
+        app.signal_terminal_width = 193; // 179 data columns
+        app.signal_run_elapsed_ms = 15_000;
+        app.signal_zoom_out();
+        assert!(
+            app.signal_fit_to_run,
+            "the run's own start is off screen, so '-' must act"
+        );
+    }
+
+    #[test]
+    fn signal_zoom_out_acts_once_scrubbing_back_has_left_the_runs_own_end_off_screen() {
+        // Scrubbed back near the run's own start, the window
+        // follows the scrub cursor instead of Now (`trace_window_
+        // start`'s own `focus_col`) -- on a run many times longer
+        // than the window, the window's own right edge then falls
+        // far short of the run's own end, which stays off screen
+        // even though the window's own left edge now sits right at
+        // the run's own start.
+        let mut app = App::new(false);
+        app.screen = Screen::Signal;
+        app.signal_terminal_width = 187; // 173 data columns
+        app.signal_run_elapsed_ms = 10 * 60 * 1_000;
+        app.signal_cursor_col = Some(50);
+        assert!(
+            !app.signal_window_holds_whole_run(),
+            "the run's own end is off the scrubbed-back window"
+        );
+        app.signal_zoom_out();
+        assert_ne!(app.signal_column_ms, 100, "'-' must act, not do nothing");
+    }
+
+    #[test]
+    fn signal_zoom_out_reaches_whole_run_within_a_couple_of_steps_on_a_25s_run() {
+        let mut app = App::new(false);
+        app.screen = Screen::Signal;
+        app.signal_terminal_width = 187;
+        app.signal_run_elapsed_ms = 25_000;
+        let mut steps = 0;
+        while !app.signal_fit_to_run && steps < 3 {
+            app.signal_zoom_out();
+            steps += 1;
+        }
+        assert!(
+            app.signal_fit_to_run,
+            "a 25s run must reach Whole Run within a couple of '-' presses"
+        );
+    }
+
+    #[test]
+    fn signal_zoom_in_from_whole_run_lands_on_the_coarsest_step_still_under_a_10min_run() {
+        let mut app = App::new(false);
+        app.screen = Screen::Signal;
+        app.signal_terminal_width = 187;
+        app.signal_run_elapsed_ms = 10 * 60 * 1_000;
+        for _ in 0..10 {
+            app.signal_zoom_out();
+        }
+        assert!(app.signal_fit_to_run, "must have reached Whole Run by now");
+        app.signal_zoom_in();
+        assert!(!app.signal_fit_to_run);
+        assert!(
+            app.signal_step_window_ms(app.signal_column_ms) < app.signal_run_elapsed_ms,
+            "'+' from Whole Run must land on a step whose own window is still smaller than the run: {} ms/col",
+            app.signal_column_ms
+        );
+        // The next coarser fixed step would already hold more than
+        // the run -- `+` must land on the coarsest one that still
+        // fits, never a finer one with room to spare.
+        let idx = App::SIGNAL_ZOOM_LEVELS_MS
+            .iter()
+            .position(|&ms| ms == app.signal_column_ms)
+            .unwrap();
+        if let Some(&coarser) = App::SIGNAL_ZOOM_LEVELS_MS.get(idx + 1) {
+            assert!(
+                app.signal_step_window_ms(coarser) >= app.signal_run_elapsed_ms,
+                "the next coarser step ({coarser} ms/col) should already hold the whole run"
+            );
+        }
+    }
+
+    #[test]
+    fn signal_home_and_end_move_the_cursor_to_the_runs_start_and_back_to_now() {
+        let mut app = App::new(false);
+        app.screen = Screen::Signal;
+        app.signal_now_col = Some(100);
+        app.handle_key(key(KeyCode::Home), &[], &[], true, false, &[]);
+        assert_eq!(app.signal_cursor_col, Some(0));
+        app.handle_key(key(KeyCode::End), &[], &[], true, false, &[]);
+        assert_eq!(app.signal_cursor_col, None, "End returns to Now, same as n");
     }
 
     #[test]
