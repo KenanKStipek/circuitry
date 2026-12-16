@@ -201,8 +201,7 @@ pub(crate) async fn execute_loop(
     // to keep.
     if let Some(meta) = meta.as_ref() {
         if let Some(Slot::Value(Value::List(ref items))) = store.peek(meta, &key("pass_labels")) {
-            let truncated: Vec<Value> =
-                items.iter().take(resume_from as usize).cloned().collect();
+            let truncated: Vec<Value> = items.iter().take(resume_from as usize).cloned().collect();
             store.set_leaf(meta, key("pass_labels"), Value::List(truncated));
         }
     }
