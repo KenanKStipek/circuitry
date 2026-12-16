@@ -1003,8 +1003,13 @@ fn passes_with_tokens(path: &str, flat: &BTreeMap<String, NodeMeta>, model: &Run
     // dropped its own children keeps no trace in `flat` of what its
     // tokens were -- `step_intervals` still has the leaf steps osi
     // observed before it collapsed (issue #857's Store Loop
-    // reading follow-up).
+    // reading follow-up). One pass over the whole log groups every
+    // interval under `path` by its own pass segment as it goes, both
+    // to discover a pass like that at all and to know whether it has
+    // tokens -- never a second full scan of the log per candidate
+    // pass (issue #857's own indexed-lookups follow-up).
     let prefix = format!("{path}.");
+    let mut has_tokens: BTreeSet<String> = BTreeSet::new();
     for interval in model.step_intervals() {
         let Some(rest) = interval.path.strip_prefix(prefix.as_str()) else {
             continue;
@@ -1013,22 +1018,19 @@ fn passes_with_tokens(path: &str, flat: &BTreeMap<String, NodeMeta>, model: &Run
             continue;
         };
         let child = format!("{path}.{seg}");
-        if is_pass_segment(&child) {
-            children.insert(child);
+        if !is_pass_segment(&child) {
+            continue;
+        }
+        children.insert(child.clone());
+        if interval.tokens_sent.unwrap_or(0) > 0 || interval.tokens_received.unwrap_or(0) > 0 {
+            has_tokens.insert(child);
         }
     }
     children
         .into_iter()
         .filter(|child| {
             let (sent, received) = crate::model::subtree_tokens(child, flat);
-            if sent > 0 || received > 0 {
-                return true;
-            }
-            let child_prefix = format!("{child}.");
-            model.step_intervals().iter().any(|iv| {
-                (iv.path == *child || iv.path.starts_with(child_prefix.as_str()))
-                    && (iv.tokens_sent.unwrap_or(0) > 0 || iv.tokens_received.unwrap_or(0) > 0)
-            })
+            sent > 0 || received > 0 || has_tokens.contains(child)
         })
         .count()
 }

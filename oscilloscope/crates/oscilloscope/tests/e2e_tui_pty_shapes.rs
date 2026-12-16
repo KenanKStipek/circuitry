@@ -216,7 +216,7 @@ fn check(engine: Option<&str>) {
     let end_screen = screen();
     samples.push(end_screen.clone());
 
-    // Rule 1: Totals never go down, sample to sample, and read 7.1 kt
+    // Totals never go down, sample to sample, and read 7.1 kt
     // once both prompts have finished (every sample from the items
     // loop onward).
     let totals: Vec<Option<f64>> = samples.iter().map(|s| totals_tokens(s)).collect();
@@ -235,7 +235,7 @@ fn check(engine: Option<&str>) {
         );
     }
 
-    // Rule 2: no finished prompt ever reads as if it had never run,
+    // No finished prompt ever reads as if it had never run,
     // and pass 1's own prompt keeps its counts once its own `use`
     // child has collapsed out of state (every sample from the items
     // loop onward).
@@ -257,7 +257,7 @@ fn check(engine: Option<&str>) {
         );
     }
 
-    // Rule 5: no row exists for a pass of the `while` loop that
+    // No row exists for a pass of the `while` loop that
     // never ran, and the while loop claims no queued passes, at any
     // sampled point.
     if let Some(bad) = samples.iter().find(|s| {
@@ -270,7 +270,7 @@ fn check(engine: Option<&str>) {
         );
     }
 
-    // Rule 4 (`finally:`): `wrapup`'s own steps never read as
+    // `finally:`: `wrapup`'s own steps never read as
     // running before both the `passes` and `items` loops finished.
     assert!(
         !samples[..4].iter().any(|s| {
@@ -324,7 +324,7 @@ fn check(engine: Option<&str>) {
         "the effects counter must end at 20/20"
     );
 
-    // Rule 6: the two quick `finally:` steps, each known only from
+    // The two quick `finally:` steps, each known only from
     // `--events` (never visible in state), still get a row of their
     // own on the Tape, naming both -- and the Tape's own Done count
     // counts them (17 real finished steps, never the 15 that would

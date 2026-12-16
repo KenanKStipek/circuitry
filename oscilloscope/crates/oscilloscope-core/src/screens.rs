@@ -719,10 +719,22 @@ pub(crate) fn build_focused_step(
     // read `since` from at all -- `RunModel::event_started_at` is the
     // same start time the token bar's own running-prompt count
     // already trusts for exactly this case.
+    // A kept row (its own node already gone from state -- a `use`
+    // child with declared `outputs:` chief among them, issue #857)
+    // has no node here at all to read its own start/end from --
+    // `RunModel::last_step_interval` is the same durable per-step
+    // record the Tape row and the rail already fall back to for it.
+    let kept_interval = node
+        .is_none()
+        .then(|| model.last_step_interval(&row.path))
+        .flatten();
     let since_ts = node
         .and_then(|n| n.created_at.clone())
+        .or_else(|| kept_interval.map(|iv| iv.start_ts.clone()))
         .or_else(|| model.event_started_at(&row.path).map(str::to_string));
-    let finished_ts = node.and_then(|n| n.completed_at.clone());
+    let finished_ts = node
+        .and_then(|n| n.completed_at.clone())
+        .or_else(|| kept_interval.map(|iv| iv.end_ts.clone()));
     // A step that has already finished reads its own real duration
     // (`completed_at` - `created_at`), never `now - created_at`: once
     // the whole run has ended, `now` is wall-clock time at render,
@@ -732,14 +744,20 @@ pub(crate) fn build_focused_step(
     // interrupted session's leftover, issue #647) falls back to
     // `run_ended_at` instead of `now` when the caller has it (the
     // run's own end, not osi's wall clock) -- the session ended with
-    // the run, so its own elapsed stops right there too.
-    let elapsed_s =
-        since_ts
-            .as_deref()
-            .and_then(|start| match node.and_then(|n| n.completed_at.as_deref()) {
-                Some(end) => duration_seconds(start, end),
-                None => duration_seconds(start, run_ended_at.unwrap_or(now)),
-            });
+    // the run, so its own elapsed stops right there too. A kept
+    // row's own end, same as its start, comes from `kept_interval`
+    // instead when there's no node to read it from -- never
+    // `run_ended_at`/`now`, which would otherwise grow a finished
+    // step's own duration to the whole run's.
+    let elapsed_s = since_ts.as_deref().and_then(|start| {
+        let end = node
+            .and_then(|n| n.completed_at.as_deref())
+            .or_else(|| kept_interval.map(|iv| iv.end_ts.as_str()));
+        match end {
+            Some(end) => duration_seconds(start, end),
+            None => duration_seconds(start, run_ended_at.unwrap_or(now)),
+        }
+    });
     let details = details_for(&row.path, plan, model, state);
     let agent = is_agent_row(row, flat, plan);
     let detail = if agent {
@@ -811,15 +829,23 @@ pub(crate) fn build_focused_step(
         .dim
         .clone()
         .or_else(|| plan.prompt_model_or_provider(&row.path));
-    let tokens = node
-        .map(|n| crate::model::node_tokens(&n.meta))
-        .and_then(|(sent, received)| {
+    let tokens = match node {
+        Some(n) => {
+            let (sent, received) = crate::model::node_tokens(&n.meta);
             let total = sent + received;
             (total > 0).then_some(total)
-        });
+        }
+        // A kept row's own tokens come from the same durable record
+        // its start/end already fell back to above (issue #857).
+        None => model
+            .last_seen_tokens(&row.path)
+            .map(|(sent, received)| sent + received)
+            .filter(|&total| total > 0),
+    };
     let cost_usd = node
         .and_then(|n| n.meta.get("cost_usd"))
-        .and_then(Value::as_f64);
+        .and_then(Value::as_f64)
+        .or_else(|| kept_interval.and_then(|iv| iv.cost_usd));
     let tokens_cached_in = node.and_then(|n| crate::model::node_cached_tokens(&n.meta).0);
     let attempts = node.map(|n| attempts_for(&n.meta)).unwrap_or_default();
     let retries_used = node
@@ -2050,8 +2076,10 @@ fn tape_row_content(
                     .and_then(Value::as_u64);
                 let what = if is_each || finished_while_total.is_some() {
                     let total = finished_while_total.unwrap_or(total);
-                    let slots = model.loop_wide(plan, &row.path, total);
-                    format!("{total} passes · {slots} wide · {done} done")
+                    match model.loop_wide(plan, &row.path, total, is_each) {
+                        Some(slots) => format!("{total} passes · {slots} wide · {done} done"),
+                        None => format!("{total} passes · {done} done"),
+                    }
                 } else {
                     let busy = u64::from(matches!(
                         row.status.kind,
@@ -2382,7 +2410,16 @@ fn build_tape_selected_detail(
     plan: &PlanTree,
 ) -> TapeSelectedDetail {
     let node = flat.get(&row.path);
-    let finished_ts = node.and_then(|n| n.completed_at.clone());
+    // A kept row (its own node already gone from state, issue #857)
+    // has no `completed_at` of its own left to read here -- the same
+    // durable per-step record the full-screen step already falls
+    // back to for it.
+    let finished_ts = node.and_then(|n| n.completed_at.clone()).or_else(|| {
+        node.is_none()
+            .then(|| model.last_step_interval(&row.path))
+            .flatten()
+            .map(|iv| iv.end_ts.clone())
+    });
     let description = plan.description(&row.path);
     if !matches!(row.kind, RowKind::Prompt | RowKind::Reflector) {
         // Issue #702: a running agent session's own `meta.live`
@@ -2416,12 +2453,19 @@ fn build_tape_selected_detail(
     // instead.
     let (sent, received, cached_in) = if is_running {
         (None, None, None)
-    } else {
-        let (sent, received) = node
-            .map(|n| crate::model::node_tokens(&n.meta))
-            .unwrap_or((0, 0));
-        let cached_in = node.and_then(|n| crate::model::node_cached_tokens(&n.meta).0);
+    } else if let Some(n) = node {
+        let (sent, received) = crate::model::node_tokens(&n.meta);
+        let cached_in = crate::model::node_cached_tokens(&n.meta).0;
         (Some(sent), Some(received), cached_in)
+    } else {
+        // A kept row's own tokens come from the same durable record
+        // its end time already falls back to above (issue #857) --
+        // `None` (never a false `0`) when nothing was ever recorded
+        // for it either.
+        match model.last_seen_tokens(&row.path) {
+            Some((sent, received)) => (Some(sent), Some(received), None),
+            None => (None, None, None),
+        }
     };
     let live = is_running
         .then(|| crate::model::prompt_live_figures(node, &row.path, model, now))
@@ -3655,9 +3699,14 @@ pub fn build_tape(
         let row = find_selected_row(p)?;
         let node = flat.get(p);
         let total = if matches!(row.kind, RowKind::Prompt | RowKind::Reflector) {
-            let (sent, received) = node
-                .map(|n| crate::model::node_tokens(&n.meta))
-                .unwrap_or((0, 0));
+            // A kept row's own tokens come from the same durable
+            // record its pane already falls back to for them (issue
+            // #857) -- a blank Share line otherwise, for as long as
+            // its own node stays gone from state.
+            let (sent, received) = match node {
+                Some(n) => crate::model::node_tokens(&n.meta),
+                None => model.last_seen_tokens(p).unwrap_or((0, 0)),
+            };
             let total = sent + received;
             (total > 0).then_some(total)?
         } else {
@@ -5198,8 +5247,10 @@ fn loop_story_lines(
                 .and_then(Value::as_u64);
             let text = if is_each || finished_while_total.is_some() {
                 let total = finished_while_total.unwrap_or(total);
-                let wide = model.loop_wide(plan, &r.path, total);
-                format!("⟳ {} · {total} passes · {wide} wide", r.label)
+                match model.loop_wide(plan, &r.path, total, is_each) {
+                    Some(wide) => format!("⟳ {} · {total} passes · {wide} wide", r.label),
+                    None => format!("⟳ {} · {total} passes", r.label),
+                }
             } else {
                 let (done, busy) = tape_loop_pass_counts(rows, &r.path);
                 let current = (done + busy).clamp(1, total.max(1));

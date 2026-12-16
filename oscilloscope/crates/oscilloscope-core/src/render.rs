@@ -1706,7 +1706,15 @@ fn build_header(
     let effects_planned_full = if run_has_ended && status == RunStatus::Ok {
         effects_run_from_totals.or(effects_planned_full)
     } else if run_has_ended {
-        effects_planned_full
+        // A `Failed`/`Cancelled` run's own Totals row still reads
+        // the document's real size when the static walk knows it in
+        // full, not what actually ran -- but that walk can itself
+        // under-count a run's own loops and `use` children it has
+        // no way to size in advance, the same way it can for a run
+        // still going (issue #857): never below `effects_done`, even
+        // cut short, so the total it shows is never less than what
+        // the run actually did.
+        effects_planned_full.map(|full| full.max(effects_done))
     } else {
         // The Totals row's own total must grow the same way
         // `effects_planned` just above did, for the same reason
@@ -1739,10 +1747,17 @@ fn build_header(
         // and summing `flat` alone would forget their tokens the
         // same instant, making the Totals row go down mid-run.
         .unwrap_or_else(|| {
+            // A node can still show `completed_at: null` here even
+            // though its own `end` line (#860's token counts on it)
+            // has already landed in `step_intervals` -- a state
+            // snapshot taken between the two never means the effect
+            // ran twice, only that state hasn't caught up with
+            // events yet (issue #857). Counting it here too, on top
+            // of `seen_token_totals` below, would double it.
             let (running_sent, running_received) = flat
-                .values()
-                .filter(|n| n.completed_at.is_none())
-                .fold((0, 0), |(sent, recv), node| {
+                .iter()
+                .filter(|(path, n)| n.completed_at.is_none() && !model.path_ended_by_events(path))
+                .fold((0, 0), |(sent, recv), (_, node)| {
                     let (s, r) = crate::model::node_tokens(&node.meta);
                     (sent + s, recv + r)
                 });
@@ -1998,9 +2013,24 @@ pub(crate) fn leaf_pass_count(
                     _ => {
                         let done = node.and_then(|n| n.progress_done).unwrap_or(0);
                         let in_flight = u64::from(node.is_some_and(NodeMeta::is_running));
-                        let lower = (done + in_flight).max(1);
-                        multiplier = multiplier.saturating_mul(lower);
-                        lower_bound = true;
+                        // A `while` loop that has already finished,
+                        // having run zero passes (issue #857: its own
+                        // `while:` condition read false from the
+                        // first check, or it failed before any pass
+                        // ever started), really did run exactly zero
+                        // of this leaf -- an exact zero, never a
+                        // lower bound guessing at least one more is
+                        // still to come.
+                        if done == 0
+                            && in_flight == 0
+                            && node.is_some_and(|n| n.completed_at.is_some())
+                        {
+                            multiplier = 0;
+                        } else {
+                            let lower = (done + in_flight).max(1);
+                            multiplier = multiplier.saturating_mul(lower);
+                            lower_bound = true;
+                        }
                     }
                 }
             }
@@ -4243,6 +4273,56 @@ mod tests {
         assert!(rendered.header.effects_planned_full.unwrap() >= rendered.header.effects_done);
     }
 
+    /// Issue #857: a run that ended `Failed` keeps its own Totals
+    /// row reading the document's real size (DESIGN.md's documented
+    /// rule), never below what actually ran -- the same floor a run
+    /// still going already gets, since the static plan walk can
+    /// under-count a loop or `use` child it has no way to size in
+    /// advance on a run cut short by a failure too, not only a live
+    /// one.
+    #[test]
+    fn effects_planned_full_is_never_below_effects_done_on_a_failed_run() {
+        let plan = PlanTree::from_program(&unnamed_loop_with_one_leaf_program());
+        let mut model = RunModel::new();
+        // A failed run's own final state keeps only the last pass of
+        // an unnamed loop's reused path -- `effects_done` must read
+        // the engine's own exact `effects_run` instead of the state
+        // walk undercounting it, right alongside `effects_planned_
+        // full`'s own static estimate, which has no way to know the
+        // loop ran 5 passes at all.
+        let state = json!({
+            "runtime": {"last_run": {"completed_at": "t5", "totals": {"effects_run": 5}}},
+            "prime": {"value": null, "meta": {"completed_at": "t5", "error": "boom"},
+                "u_nap": {"value": "ok\n", "meta": {"created_at": "t4", "completed_at": "t5", "provider": "shell"}}
+            }
+        });
+        let rendered = build(
+            "do-thing.yml",
+            "cof",
+            &plan,
+            &mut model,
+            Some(&state),
+            ProcessState::exited(true),
+            1.0,
+            "t5",
+            &[],
+        );
+        assert_eq!(rendered.header.status, RunStatus::Failed);
+        assert_eq!(rendered.header.effects_done, 5);
+        // The static walk's own lower-bound estimate (2: the root
+        // and one pass of the unnamed loop's own leaf) is well below
+        // the 5 the run's own totals say actually ran -- the total
+        // shown must never read less than that real count, even cut
+        // short by the failure.
+        assert!(
+            rendered.header.effects_planned_full.unwrap() >= rendered.header.effects_done,
+            "effects_planned_full ({:?}) must never be below effects_done ({})",
+            rendered.header.effects_planned_full,
+            rendered.header.effects_done
+        );
+        assert_eq!(rendered.header.effects_planned_full, Some(5));
+    }
+
     /// [`named_loop_with_one_leaf_program`], with two leaves per pass
     /// instead of one -- the shape this needs: `prime.fan.iter_N` (the pass container) never gets a
     /// `{value, meta}` node of its own (DESIGN.md §1.3), so its row's
@@ -6114,6 +6194,71 @@ mod tests {
         }
     }
 
+    /// Issue #857: with token counts on `end` lines (#860), a step's
+    /// own `end` line can be read before a redraw's own state
+    /// snapshot has caught up and still shows the node running --
+    /// Totals must read its tokens exactly once, from the durable
+    /// record that `end` line already pushed, never again from
+    /// `flat` because the state node still looks unfinished.
+    #[test]
+    fn totals_do_not_double_count_a_step_whose_end_line_arrived_before_state_caught_up() {
+        let plan = PlanTree::empty();
+        let mut model = RunModel::new();
+        model.observe_event(&Event::Start {
+            ts: "t0".to_string(),
+            id: Some(1),
+            path: "prime.ask".to_string(),
+        });
+        model.observe_event(&Event::End {
+            ts: "t1".to_string(),
+            id: Some(1),
+            path: "prime.ask".to_string(),
+            ok: true,
+            ms: Some(10),
+            error: None,
+            tokens_sent: Some(100),
+            tokens_received: Some(20),
+            tokens_cached_in: None,
+            tokens_cache_write: None,
+            cost_usd: None,
+        });
+        // The node still shows `completed_at: null` (state hasn't
+        // caught up with the `end` line read above yet) -- stress
+        // the guard itself with nonzero figures sitting right on it
+        // regardless (`node_tokens` never leaves them unset for long
+        // in practice), so a redraw that walked `flat` here with no
+        // guard at all would add them a second time, on top of the
+        // durable record the `end` line already filled in.
+        let running_state = json!({"prime": {"value": null, "meta": {"completed_at": null},
+            "ask": {"value": null, "meta": {"created_at": "t0", "completed_at": null, "error": null,
+                "tokens_sent": 100, "tokens_received": 20}}
+        }});
+        let done_state = json!({"prime": {"value": null, "meta": {"completed_at": null},
+            "ask": {"value": "ok", "meta": {"created_at": "t0", "completed_at": "t1", "error": null,
+                "tokens_sent": 100, "tokens_received": 20}}
+        }});
+        let frames = [&running_state, &running_state, &done_state].map(|state| {
+            build(
+                "do.yml",
+                "cof",
+                &plan,
+                &mut model,
+                Some(state),
+                ProcessState::Running,
+                1.0,
+                "t1",
+                &[],
+            )
+        });
+        for rendered in &frames {
+            assert_eq!(
+                (rendered.header.tokens_sent, rendered.header.tokens_received),
+                (100, 20),
+                "Totals must never double this step's tokens, whichever of state or events caught up first"
+            );
+        }
+    }
+
     /// A running agent known only from `--events` (no state node at
     /// all, as `cof` writes a tree-loop pass) is still counted in
     /// flight, from the plan's own `ToolOp.provider`.
@@ -6892,6 +7037,55 @@ mod tests {
         // The root, `wl` itself, and its 3 actual passes -- never the
         // stale `max_iterations` upper bound.
         assert_finished_n_of_n(&plan, &state, 5);
+    }
+
+    /// Issue #857: a `while` loop that finished having run zero
+    /// passes (its own `while:` condition read false from the first
+    /// check) counts zero of its own body leaf once finished --
+    /// never a lower-bound guess of at least one pass still to come,
+    /// which a loop that has already finished can never really have.
+    #[test]
+    fn a_while_loop_that_ran_zero_passes_counts_zero_body_steps_once_finished() {
+        use electricity_bytecode::EffectPath;
+        let loop_path = EffectPath::root().push_name("wl");
+        let pass_path = loop_path.clone().push_pass(electricity_bytecode::LoopId(0));
+        let body_path = pass_path.push_name("tick");
+        let program = wrap_root(vec![while_loop_op(
+            loop_path,
+            Some("wl"),
+            Some(10),
+            vec![tool_leaf(body_path, "tick")],
+        )]);
+        let plan = PlanTree::from_program(&program);
+        let state = json!({
+            "runtime": {"last_run": {"completed_at": "t1"}},
+            "prime": {"value": true, "meta": {"completed_at": "t1", "error": null},
+                "wl": {"value": null, "meta": {"completed_at": "t1", "mode": "cel", "progress": {"done": 0, "total": 10}}}
+            }
+        });
+        // `assert_finished_n_of_n`'s own `effects_planned` always
+        // equals `effects_done` for an ended run by construction
+        // (both read the engine's own count), so it can't tell this
+        // apart from a correct walk on its own -- `effects_planned_
+        // full` is the static walk's own estimate, un-overridden
+        // here since this state has no `runtime.last_run.totals.
+        // effects_run` of its own to prefer instead, so it's checked
+        // directly: the root and `wl` itself, never a guessed body
+        // pass the loop never actually ran.
+        let mut model = RunModel::new();
+        let rendered = build(
+            "do.yml",
+            "cof",
+            &plan,
+            &mut model,
+            Some(&state),
+            ProcessState::exited(false),
+            1.0,
+            "t1",
+            &[],
+        );
+        assert_eq!(rendered.header.effects_planned_full, Some(2));
+        assert_eq!(rendered.header.effects_done, 2);
     }
 
     #[test]

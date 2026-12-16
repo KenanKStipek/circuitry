@@ -1325,6 +1325,23 @@ pub struct RunModel {
     /// kind is never backfilled (it already carries its tokens from
     /// the moment it's pushed).
     unfilled_token_intervals: BTreeMap<String, Vec<usize>>,
+    /// `step_intervals`'s own highest index for each path (issue
+    /// #857) -- [`Self::last_step_interval`]'s own O(1) lookup,
+    /// updated at every push, so it never scans the whole log on
+    /// every row, every frame.
+    last_interval_index: BTreeMap<String, usize>,
+    /// `step_intervals`'s own highest index for each path, among
+    /// only the intervals that carry token figures of their own
+    /// (issue #857) -- [`Self::last_seen_tokens`]'s own O(1) lookup.
+    /// Updated at push (a state-sourced interval, which always
+    /// carries its own tokens already) and at backfill (an events-
+    /// sourced interval, which gets them later, `push_state_
+    /// interval`'s own issue #780 path) alike, but only when the
+    /// newly-known index is higher than whatever is recorded already
+    /// -- backfill can land on an older interval than the newest one
+    /// already indexed here for the same (possibly reused, unnamed-
+    /// loop) path.
+    last_interval_with_tokens_index: BTreeMap<String, usize>,
     /// `(path, created_at)` pairs already turned into a
     /// `step_intervals` entry by `observe`'s own state-based capture
     /// -- the dedup key for that half of the log.
@@ -1488,6 +1505,8 @@ impl RunModel {
             paths_with_id_events: BTreeSet::new(),
             step_intervals: Vec::new(),
             unfilled_token_intervals: BTreeMap::new(),
+            last_interval_index: BTreeMap::new(),
+            last_interval_with_tokens_index: BTreeMap::new(),
             recorded_state_intervals: BTreeSet::new(),
             overflowed_minute_counts: BTreeMap::new(),
             overflowed_total_passes: 0,
@@ -1898,18 +1917,30 @@ impl RunModel {
     /// a chain loop runs one pass at a time by construction. For a
     /// tree loop, the exact `dispatch`-sourced bound when one has
     /// arrived, else the plan's own `max_concurrency`, else `total`
-    /// (every pass could in principle run at once). `path` not
-    /// matching a loop entry at all falls back to the same
-    /// tree-container estimate, for a synthetic row with no plan
-    /// entry of its own.
-    pub fn loop_wide(&self, plan: &PlanTree, path: &str, total: u64) -> u64 {
+    /// (every pass could in principle run at once).
+    ///
+    /// `path` not matching a loop entry at all (`osi watch`/attach
+    /// with no `--plan`, or a loop inside a `use: inline:` child) has
+    /// no plan-sourced flow to read at all -- `is_each` (the node's
+    /// own `meta.mode`, the one thing that still says how the loop
+    /// runs without a plan) stands in for it: a loop that isn't an
+    /// `each` one is never tree flow (DESIGN.md's runtime-semantics:
+    /// there is never a `while` loop in tree flow), so it is `1`
+    /// wide, the same as a chain loop with a plan entry, never
+    /// `total` guessed as if every one of its passes might run at
+    /// once. An `each` loop with no plan entry has only the
+    /// `dispatch`-sourced bound left to say anything real about it;
+    /// `None` (never a guessed `total`) with none recorded.
+    pub fn loop_wide(&self, plan: &PlanTree, path: &str, total: u64, is_each: bool) -> Option<u64> {
         match plan.loop_flow_and_concurrency(path) {
-            Some((Flow::Chain, _)) => 1,
-            Some((Flow::Tree, max_concurrency)) => self
-                .running_or_queued_bound(path)
-                .or_else(|| max_concurrency.map(u64::from))
-                .unwrap_or(total),
-            None => self.running_or_queued_bound(path).unwrap_or(total),
+            Some((Flow::Chain, _)) => Some(1),
+            Some((Flow::Tree, max_concurrency)) => Some(
+                self.running_or_queued_bound(path)
+                    .or_else(|| max_concurrency.map(u64::from))
+                    .unwrap_or(total),
+            ),
+            None if !is_each => Some(1),
+            None => self.running_or_queued_bound(path),
         }
     }
 
@@ -1928,6 +1959,20 @@ impl RunModel {
     /// #857).
     pub fn effects_ended(&self) -> Option<u64> {
         self.latest_event_ts.is_some().then_some(self.effects_ended)
+    }
+
+    /// Whether `path`'s own `end` line has already been read (issue
+    /// #857, with token counts now on it, #860): true for as long as
+    /// `--events` says it ended, even on a frame whose own state
+    /// snapshot simply hasn't caught up and still shows the node
+    /// running -- a sum over `flat`'s own "still running" nodes must
+    /// skip it, or its tokens land in both that sum and the durable
+    /// record its `end` line already pushed into `step_intervals`.
+    /// Cleared the instant a new `start` for the same (possibly
+    /// reused, unnamed-loop) path reopens it, same as `--events`'
+    /// own status for it does.
+    pub fn path_ended_by_events(&self, path: &str) -> bool {
+        self.ended.contains_key(path)
     }
 
     /// Every currently open (not yet ended) id'd `start` at `path` --
@@ -1984,14 +2029,38 @@ impl RunModel {
             return;
         }
         let unfilled = interval.tokens_sent.is_none();
+        let has_tokens = interval.tokens_sent.is_some() && interval.tokens_received.is_some();
         let path = interval.path.clone();
         let index = self.step_intervals.len();
         self.step_intervals.push(interval);
+        // Always the new highest index for `path` -- `index` only
+        // ever grows, one push at a time.
+        self.last_interval_index.insert(path.clone(), index);
+        if has_tokens {
+            self.note_interval_with_tokens(&path, index);
+        }
         if unfilled {
             self.unfilled_token_intervals
                 .entry(path)
                 .or_default()
                 .push(index);
+        }
+    }
+
+    /// Records `index` as `path`'s own newest token-bearing interval
+    /// (issue #857's indexed [`Self::last_seen_tokens`]) -- only if
+    /// it is actually newer than whatever is recorded there already,
+    /// since [`Self::push_state_interval`]'s own backfill can fill in
+    /// an older interval than the newest one already indexed for the
+    /// same (possibly reused, unnamed-loop) path.
+    fn note_interval_with_tokens(&mut self, path: &str, index: usize) {
+        let is_newer = self
+            .last_interval_with_tokens_index
+            .get(path)
+            .is_none_or(|&existing| index > existing);
+        if is_newer {
+            self.last_interval_with_tokens_index
+                .insert(path.to_string(), index);
         }
     }
 
@@ -2038,6 +2107,7 @@ impl RunModel {
                 interval.tokens_sent = Some(tokens_sent);
                 interval.tokens_received = Some(tokens_received);
                 interval.cost_usd = cost_usd;
+                self.note_interval_with_tokens(path, index);
             }
             return;
         }
@@ -2096,19 +2166,17 @@ impl RunModel {
     /// path; a named loop's own `iter_N` paths are each unique
     /// already, so this is unambiguous for them.
     pub fn last_seen_tokens(&self, path: &str) -> Option<(u64, u64)> {
-        self.step_intervals.iter().rev().find_map(|iv| {
-            if iv.path != path {
-                return None;
-            }
-            Some((iv.tokens_sent?, iv.tokens_received?))
-        })
+        let &index = self.last_interval_with_tokens_index.get(path)?;
+        let iv = &self.step_intervals[index];
+        Some((iv.tokens_sent?, iv.tokens_received?))
     }
 
     /// The last finished interval recorded for this exact path, if
     /// any (issue #857) -- a row's own clock time, same as
     /// [`Self::last_seen_tokens`] for its counts.
     pub fn last_step_interval(&self, path: &str) -> Option<&StepInterval> {
-        self.step_intervals.iter().rev().find(|iv| iv.path == path)
+        let &index = self.last_interval_index.get(path)?;
+        Some(&self.step_intervals[index])
     }
 
     /// `step_intervals()[i]`'s own `(start_s, end_s)`, run-relative to
@@ -3696,6 +3764,47 @@ mod tests {
             model.event_started_at("prime.fan.iter_0.work"),
             Some("2026-01-01T11:00:01Z")
         );
+    }
+
+    /// Issue #857: with no plan entry for a loop at all (`osi watch`/
+    /// attach with no `--plan`, or a loop inside a `use: inline:`
+    /// child), a loop that isn't an `each` one is never tree flow
+    /// (DESIGN.md: there is never a `while` loop in tree flow) -- `1`
+    /// wide, never a guessed `total`.
+    #[test]
+    fn loop_wide_with_no_plan_entry_is_1_wide_for_a_loop_that_is_not_each() {
+        let model = RunModel::new();
+        let plan = PlanTree::empty();
+        assert_eq!(model.loop_wide(&plan, "prime.passes", 6, false), Some(1));
+    }
+
+    /// Issue #857: an `each` loop with no plan entry and a `dispatch`
+    /// event of its own still reads its real concurrency from that
+    /// event -- the one thing that says how it actually ran without
+    /// a plan to ask instead.
+    #[test]
+    fn loop_wide_with_no_plan_entry_reads_an_each_loops_own_dispatch_event() {
+        let mut model = RunModel::new();
+        let plan = PlanTree::empty();
+        model.observe_event(&Event::Dispatch {
+            ts: "t".to_string(),
+            path: "prime.items".to_string(),
+            branches: 3,
+            concurrency: Some(2),
+        });
+        assert_eq!(model.loop_wide(&plan, "prime.items", 3, true), Some(2));
+    }
+
+    /// Issue #857: an `each` loop with no plan entry and no
+    /// `dispatch` event either has nothing real to say how many of
+    /// its passes could run at once -- `None` (never a guessed
+    /// `total`, which would otherwise claim every pass might run
+    /// concurrently).
+    #[test]
+    fn loop_wide_with_no_plan_entry_and_no_dispatch_leaves_an_each_loops_width_out() {
+        let model = RunModel::new();
+        let plan = PlanTree::empty();
+        assert_eq!(model.loop_wide(&plan, "prime.items", 3, true), None);
     }
 
     #[test]

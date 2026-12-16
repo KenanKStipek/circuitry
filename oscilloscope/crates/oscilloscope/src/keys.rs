@@ -1075,6 +1075,26 @@ impl App {
             // selected (`flow_has_selection`, the same guard Signal's
             // own `signal_has_step` is), or it would arm with
             // nothing to open yet and spring open later, unasked.
+            // Issue #857: ⏎ on a quick-steps summary row on the
+            // Tape opens the group it folds, in place -- checked
+            // ahead of the Tape's own plain ⏎ just below, which would
+            // otherwise always win first and open it full-screen
+            // instead (`RowKind::QuickSteps` is only ever a Tape row;
+            // this never fires on another screen's own selection).
+            KeyCode::Enter
+                if self.screen == Screen::Tape
+                    && self.pane == Pane::Tree
+                    && self.selected_path.as_deref().is_some_and(|path| {
+                        rows.iter().any(|r| {
+                            r.path == path
+                                && r.kind == oscilloscope_core::render::RowKind::QuickSteps
+                        })
+                    }) =>
+            {
+                if let Some(path) = self.selected_path.clone() {
+                    self.expanded_quick_steps.insert(path);
+                }
+            }
             KeyCode::Enter if self.screen == Screen::Flow && self.flow_has_selection => {
                 self.tape_fullscreen_step = !self.tape_fullscreen_step;
             }
@@ -1091,19 +1111,6 @@ impl App {
             }
             KeyCode::Enter if self.screen == Screen::Signal && self.signal_has_step => {
                 self.tape_fullscreen_step = !self.tape_fullscreen_step;
-            }
-            // Issue #613: ⏎ on a quick-steps summary row expands it
-            // in place -- recognised from the row's own `RowKind`,
-            // not by parsing its label.
-            KeyCode::Enter if self.pane == Pane::Tree => {
-                if let Some(path) = self.selected_path.clone() {
-                    let is_quick_steps = rows.iter().any(|r| {
-                        r.path == path && r.kind == oscilloscope_core::render::RowKind::QuickSteps
-                    });
-                    if is_quick_steps {
-                        self.expanded_quick_steps.insert(path);
-                    }
-                }
             }
             // Issue #535: the state pane collapses/expands with the
             // same two keys, on its own independent collapsed set.
