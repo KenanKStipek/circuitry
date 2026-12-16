@@ -719,10 +719,22 @@ pub(crate) fn build_focused_step(
     // read `since` from at all -- `RunModel::event_started_at` is the
     // same start time the token bar's own running-prompt count
     // already trusts for exactly this case.
+    // A kept row (its own node already gone from state -- a `use`
+    // child with declared `outputs:` chief among them, issue #857)
+    // has no node here at all to read its own start/end from --
+    // `RunModel::last_step_interval` is the same durable per-step
+    // record the Tape row and the rail already fall back to for it.
+    let kept_interval = node
+        .is_none()
+        .then(|| model.last_step_interval(&row.path))
+        .flatten();
     let since_ts = node
         .and_then(|n| n.created_at.clone())
+        .or_else(|| kept_interval.map(|iv| iv.start_ts.clone()))
         .or_else(|| model.event_started_at(&row.path).map(str::to_string));
-    let finished_ts = node.and_then(|n| n.completed_at.clone());
+    let finished_ts = node
+        .and_then(|n| n.completed_at.clone())
+        .or_else(|| kept_interval.map(|iv| iv.end_ts.clone()));
     // A step that has already finished reads its own real duration
     // (`completed_at` - `created_at`), never `now - created_at`: once
     // the whole run has ended, `now` is wall-clock time at render,
@@ -732,14 +744,20 @@ pub(crate) fn build_focused_step(
     // interrupted session's leftover, issue #647) falls back to
     // `run_ended_at` instead of `now` when the caller has it (the
     // run's own end, not osi's wall clock) -- the session ended with
-    // the run, so its own elapsed stops right there too.
-    let elapsed_s =
-        since_ts
-            .as_deref()
-            .and_then(|start| match node.and_then(|n| n.completed_at.as_deref()) {
-                Some(end) => duration_seconds(start, end),
-                None => duration_seconds(start, run_ended_at.unwrap_or(now)),
-            });
+    // the run, so its own elapsed stops right there too. A kept
+    // row's own end, same as its start, comes from `kept_interval`
+    // instead when there's no node to read it from -- never
+    // `run_ended_at`/`now`, which would otherwise grow a finished
+    // step's own duration to the whole run's.
+    let elapsed_s = since_ts.as_deref().and_then(|start| {
+        let end = node
+            .and_then(|n| n.completed_at.as_deref())
+            .or_else(|| kept_interval.map(|iv| iv.end_ts.as_str()));
+        match end {
+            Some(end) => duration_seconds(start, end),
+            None => duration_seconds(start, run_ended_at.unwrap_or(now)),
+        }
+    });
     let details = details_for(&row.path, plan, model, state);
     let agent = is_agent_row(row, flat, plan);
     let detail = if agent {
@@ -811,15 +829,23 @@ pub(crate) fn build_focused_step(
         .dim
         .clone()
         .or_else(|| plan.prompt_model_or_provider(&row.path));
-    let tokens = node
-        .map(|n| crate::model::node_tokens(&n.meta))
-        .and_then(|(sent, received)| {
+    let tokens = match node {
+        Some(n) => {
+            let (sent, received) = crate::model::node_tokens(&n.meta);
             let total = sent + received;
             (total > 0).then_some(total)
-        });
+        }
+        // A kept row's own tokens come from the same durable record
+        // its start/end already fell back to above (issue #857).
+        None => model
+            .last_seen_tokens(&row.path)
+            .map(|(sent, received)| sent + received)
+            .filter(|&total| total > 0),
+    };
     let cost_usd = node
         .and_then(|n| n.meta.get("cost_usd"))
-        .and_then(Value::as_f64);
+        .and_then(Value::as_f64)
+        .or_else(|| kept_interval.and_then(|iv| iv.cost_usd));
     let tokens_cached_in = node.and_then(|n| crate::model::node_cached_tokens(&n.meta).0);
     let attempts = node.map(|n| attempts_for(&n.meta)).unwrap_or_default();
     let retries_used = node
@@ -1952,9 +1978,18 @@ fn tape_row_content(
                         ),
                     }
                 } else {
-                    let (sent, received) = node
+                    // Issue #857: a finished prompt whose own node
+                    // has since left the state (a `use` child that
+                    // declared `outputs:`) still keeps the last counts
+                    // osi actually saw, rather than reading as if it had
+                    // never run at all; one whose counts were truly never
+                    // seen shows —, never a token bar claiming zero.
+                    let seen = node
                         .map(|n| crate::model::node_tokens(&n.meta))
-                        .unwrap_or((0, 0));
+                        .or_else(|| model.last_seen_tokens(&row.path));
+                    let Some((sent, received)) = seen else {
+                        return ("—".to_string(), preview, TapeTokens::default());
+                    };
                     let reply_words = node
                         .filter(|n| !n.value.is_null())
                         .map(|n| crate::summary::json_value_summary(&n.value, 24))
@@ -2004,7 +2039,12 @@ fn tape_row_content(
                 // `done`/`total` to show at all -- `? passes · 0
                 // wide · 0 done` would read as a real count of zero,
                 // not "not known yet" (issue #737).
-                let wide = model.running_or_queued_bound(&row.path);
+                // A chain loop's own width is always 1, even before
+                // its own total resolves (issue #857).
+                let wide = match plan.loop_flow_and_concurrency(&row.path) {
+                    Some((Flow::Chain, _)) => Some(1),
+                    _ => model.running_or_queued_bound(&row.path),
+                };
                 let what = match wide {
                     Some(w) => format!("starting · {w} wide"),
                     None => "starting".to_string(),
@@ -2013,8 +2053,43 @@ fn tape_row_content(
             } else {
                 let done = row.loop_progress.map(|p| p.done).unwrap_or(0);
                 let total = row.loop_progress.and_then(|p| p.total).unwrap_or(0);
-                let slots = model.running_or_queued_bound(&row.path).unwrap_or(total);
-                let what = format!("{total} passes · {slots} wide · {done} done");
+                // A `while` loop's own total is its `max_iterations`
+                // bound, not a pass count it knows up front (issue
+                // #857): it reads as the pass it is on,
+                // of up to that bound, never a wide/done count that
+                // implies passes beyond the current one are already
+                // queued to run. The plan may have no loop entry at
+                // all for this path; the node's own `meta.mode` is
+                // the fallback.
+                let is_each = plan.loop_is_each(&row.path)
+                    || flat.get(&row.path).is_some_and(NodeMeta::is_each_loop);
+                // A finished `while` loop's own `value.iterations` is
+                // the exact pass count it actually ran -- once it has
+                // one, the loop reads the same way a finished `each`
+                // loop does; "pass N of up to M" is only for a loop
+                // still running, whose own next pass is still
+                // undecided.
+                let finished_while_total = (!is_each)
+                    .then(|| node.filter(|n| n.completed_at.is_some()))
+                    .flatten()
+                    .and_then(|n| n.value.get("iterations"))
+                    .and_then(Value::as_u64);
+                let what = if is_each || finished_while_total.is_some() {
+                    let total = finished_while_total.unwrap_or(total);
+                    match model.loop_wide(plan, &row.path, total, is_each) {
+                        Some(slots) => format!("{total} passes · {slots} wide · {done} done"),
+                        None => format!("{total} passes · {done} done"),
+                    }
+                } else {
+                    let busy = u64::from(matches!(
+                        row.status.kind,
+                        StatusKind::Running
+                            | StatusKind::LikelyRunning
+                            | StatusKind::RunningOrQueued
+                    ));
+                    let current = (done + busy).clamp(1, total.max(1));
+                    format!("pass {current} of up to {total}")
+                };
                 // The sparkline: one bar per pass index that has a
                 // token figure of its own so far, oldest first -- one
                 // pass over `flat`, grouped by index, rather than a
@@ -2335,7 +2410,16 @@ fn build_tape_selected_detail(
     plan: &PlanTree,
 ) -> TapeSelectedDetail {
     let node = flat.get(&row.path);
-    let finished_ts = node.and_then(|n| n.completed_at.clone());
+    // A kept row (its own node already gone from state, issue #857)
+    // has no `completed_at` of its own left to read here -- the same
+    // durable per-step record the full-screen step already falls
+    // back to for it.
+    let finished_ts = node.and_then(|n| n.completed_at.clone()).or_else(|| {
+        node.is_none()
+            .then(|| model.last_step_interval(&row.path))
+            .flatten()
+            .map(|iv| iv.end_ts.clone())
+    });
     let description = plan.description(&row.path);
     if !matches!(row.kind, RowKind::Prompt | RowKind::Reflector) {
         // Issue #702: a running agent session's own `meta.live`
@@ -2369,12 +2453,19 @@ fn build_tape_selected_detail(
     // instead.
     let (sent, received, cached_in) = if is_running {
         (None, None, None)
-    } else {
-        let (sent, received) = node
-            .map(|n| crate::model::node_tokens(&n.meta))
-            .unwrap_or((0, 0));
-        let cached_in = node.and_then(|n| crate::model::node_cached_tokens(&n.meta).0);
+    } else if let Some(n) = node {
+        let (sent, received) = crate::model::node_tokens(&n.meta);
+        let cached_in = crate::model::node_cached_tokens(&n.meta).0;
         (Some(sent), Some(received), cached_in)
+    } else {
+        // A kept row's own tokens come from the same durable record
+        // its end time already falls back to above (issue #857) --
+        // `None` (never a false `0`) when nothing was ever recorded
+        // for it either.
+        match model.last_seen_tokens(&row.path) {
+            Some((sent, received)) => (Some(sent), Some(received), None),
+            None => (None, None, None),
+        }
     };
     let live = is_running
         .then(|| crate::model::prompt_live_figures(node, &row.path, model, now))
@@ -2409,13 +2500,17 @@ fn tape_loop_shape_text(
     plan: &PlanTree,
     flat: &BTreeMap<String, NodeMeta>,
     state: Option<&Value>,
-    max_concurrency: Option<u32>,
 ) -> Option<String> {
     let total = flat
         .get(path)
         .and_then(|n| n.progress_total)
         .or_else(|| state.and_then(|root| plan.resolve_each_len(path, root)))?;
-    let wide = max_concurrency.unwrap_or(total as u32);
+    // Issue #857: a chain loop's own width is always 1.
+    let wide = match plan.loop_flow_and_concurrency(path) {
+        Some((Flow::Chain, _)) => 1,
+        Some((Flow::Tree, max_concurrency)) => max_concurrency.map(u64::from).unwrap_or(total),
+        None => total,
+    };
     Some(format!("{total}-pass loop · {wide} wide"))
 }
 
@@ -2467,13 +2562,8 @@ fn build_tape_starting_detail(
                 tools += passes;
             }
             PlanEntryKind::If { named: true, .. } => decisions += 1,
-            PlanEntryKind::Loop {
-                named: true,
-                max_concurrency,
-                ..
-            } => {
-                if let Some(text) = tape_loop_shape_text(path, plan, flat, state, *max_concurrency)
-                {
+            PlanEntryKind::Loop { named: true, .. } => {
+                if let Some(text) = tape_loop_shape_text(path, plan, flat, state) {
                     loop_texts.push(text);
                 }
             }
@@ -2943,16 +3033,31 @@ fn build_tape_now_tree(
             ) {
             let total = row.loop_progress.and_then(|p| p.total);
             let (done, busy) = tape_loop_pass_counts(rows, &row.path);
-            let slots = model.running_or_queued_bound(&row.path).unwrap_or(busy);
-            let mut text = format!("{busy} of {slots} Slots Busy");
-            if let Some(total) = total {
-                let queued = total.saturating_sub(done).saturating_sub(busy);
-                if queued > 0 {
-                    let word = if queued == 1 { "Pass" } else { "Passes" };
-                    text.push_str(&format!(" · {queued} {word} Queued"));
+            // A `while` loop's own total is its `max_iterations`
+            // bound (issue #857): no "N Passes
+            // Queued" for passes it may never even reach. The plan
+            // may have no loop entry at all for this path; the
+            // node's own `meta.mode` is the fallback.
+            if plan.loop_is_each(&row.path)
+                || flat.get(&row.path).is_some_and(NodeMeta::is_each_loop)
+            {
+                let slots = model.running_or_queued_bound(&row.path).unwrap_or(busy);
+                let mut text = format!("{busy} of {slots} Slots Busy");
+                if let Some(total) = total {
+                    let queued = total.saturating_sub(done).saturating_sub(busy);
+                    if queued > 0 {
+                        let word = if queued == 1 { "Pass" } else { "Passes" };
+                        text.push_str(&format!(" · {queued} {word} Queued"));
+                    }
+                }
+                text
+            } else {
+                let current = (done + busy).clamp(1, total.unwrap_or(1).max(1));
+                match total {
+                    Some(total) => format!("pass {current} of up to {total}"),
+                    None => format!("pass {current}"),
                 }
             }
-            text
         } else {
             what
         };
@@ -2973,6 +3078,76 @@ fn build_tape_now_tree(
         }));
     }
     (items, usual_so_far)
+}
+
+/// How many real leaf steps a [`RowKind::QuickSteps`] row's own
+/// label ("N quick steps") stands for.
+fn quick_steps_count(row: &Row) -> usize {
+    row.label
+        .split_once(' ')
+        .and_then(|(n, _)| n.parse().ok())
+        .unwrap_or(0)
+}
+
+/// The real leaf rows a [`RowKind::QuickSteps`] row folds together,
+/// in their own original order -- reconstructed from `unfolded_rows`
+/// (the pre-fold list [`crate::fold::merge_quick_steps`] itself
+/// grouped them from), since the folded row keeps only its first
+/// member's own path and the group's own size.
+fn quick_steps_members<'a>(row: &Row, unfolded_rows: &'a [Row]) -> &'a [Row] {
+    let count = quick_steps_count(row);
+    let Some(start) = unfolded_rows.iter().position(|r| r.path == row.path) else {
+        return &[];
+    };
+    let end = (start + count).min(unfolded_rows.len());
+    &unfolded_rows[start..end]
+}
+
+/// A [`RowKind::QuickSteps`] row's own breadcrumb: its parent's,
+/// then the fold's own label (`wrapup › 2 quick steps`) -- never
+/// `row.path`'s own last segment (the first folded member's own
+/// name), which would read as though only that one member existed.
+fn quick_steps_label(row: &Row, flat: &BTreeMap<String, NodeMeta>, plan: &PlanTree) -> String {
+    match row.path.rsplit_once('.') {
+        Some((parent, _)) => {
+            let parent_crumb = tape_breadcrumb(parent, flat, plan);
+            if parent_crumb.is_empty() {
+                row.label.clone()
+            } else {
+                format!("{parent_crumb} › {}", row.label)
+            }
+        }
+        None => row.label.clone(),
+    }
+}
+
+/// A [`RowKind::QuickSteps`] row's own `what` text: the group's
+/// total duration, then its members' own names, so a step known
+/// only from `--events` still says which steps it actually was --
+/// cut with `⋯`, never silently, once the names alone would run
+/// past a reasonable budget.
+const QUICK_STEPS_NAMES_CHARS: usize = 40;
+
+fn quick_steps_what(row: &Row, members: &[Row]) -> String {
+    let duration = crate::format::format_duration(row.duration_s.unwrap_or(0.0));
+    let names = members
+        .iter()
+        .map(|r| r.label.as_str())
+        .collect::<Vec<_>>()
+        .join(" · ");
+    let count = names.chars().count();
+    let names = if count <= QUICK_STEPS_NAMES_CHARS {
+        names
+    } else {
+        format!(
+            "{}⋯",
+            names
+                .chars()
+                .take(QUICK_STEPS_NAMES_CHARS.saturating_sub(1))
+                .collect::<String>()
+        )
+    };
+    format!("{duration} · {names}")
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3048,16 +3223,17 @@ pub fn build_tape(
         // "pass N of 3"), not a step of its own -- the Tape already
         // shows that pass's children with their own `iter_N › ...`
         // breadcrumb (`tape_row_label`), so keeping the container too
-        // would draw the same pass twice. `QuickSteps`/`Report`/
-        // `Unknown` carry no row text of their own either (§3.4 has no
-        // anatomy for them).
+        // would draw the same pass twice. `Report`/`Unknown` carry no
+        // row text of their own either (§3.4 has no anatomy for
+        // them). A `RowKind::QuickSteps` row does: it gets its own
+        // row below, built from the real steps it folds together
+        // (issue #857's quick-steps follow-up) -- without
+        // that, a run of steps known only from `--events` (never
+        // visible in state at all) would otherwise have no trace of
+        // its own on the Tape anywhere.
         if matches!(
             row.kind,
-            RowKind::Root
-                | RowKind::Pass
-                | RowKind::QuickSteps
-                | RowKind::Report
-                | RowKind::Unknown
+            RowKind::Root | RowKind::Pass | RowKind::Report | RowKind::Unknown
         ) {
             continue;
         }
@@ -3153,7 +3329,19 @@ pub fn build_tape(
             node.and_then(|n| n.completed_at.as_deref())
                 .or_else(|| node.and_then(|n| n.created_at.as_deref()))
         };
-        ts.and_then(elapsed_offset).unwrap_or(f64::INFINITY)
+        // A kept row (its own node already gone from state, a `use`
+        // child with declared `outputs:` chief among them) has no
+        // `node` to read a timestamp from at all -- its place among
+        // the other finished rows comes from the same durable
+        // per-step record the row's own clock time and token counts
+        // already fall back to (issue #857), never last place.
+        ts.and_then(elapsed_offset)
+            .or_else(|| {
+                model
+                    .last_step_interval(row.path.as_str())
+                    .and_then(|iv| elapsed_offset(&iv.end_ts))
+            })
+            .unwrap_or(f64::INFINITY)
     };
     bucket1.sort_by(|a, b| sort_key(a).total_cmp(&sort_key(b)));
 
@@ -3191,6 +3379,32 @@ pub fn build_tape(
     // ever shown as "no history", never divided into.
     let mut usual_so_far: u64 = 0;
     for row in &bucket1 {
+        if row.kind == RowKind::QuickSteps {
+            let members = quick_steps_members(row, unfolded_rows);
+            let ts = members.last().and_then(|m| {
+                flat.get(&m.path)
+                    .and_then(|n| n.completed_at.clone().or_else(|| n.created_at.clone()))
+                    .or_else(|| {
+                        model
+                            .last_step_interval(&m.path)
+                            .map(|iv| iv.end_ts.clone())
+                    })
+            });
+            items.push(TapeItem::Row(TapeRow {
+                path: row.path.clone(),
+                label: quick_steps_label(row, flat, plan),
+                kind: row.kind,
+                status: row.status.clone(),
+                ts,
+                what: quick_steps_what(row, members),
+                what_is_agent_text: false,
+                preview: None,
+                bold: false,
+                indent: 0,
+                tokens: TapeTokens::default(),
+            }));
+            continue;
+        }
         // A loop row's own `N done` reads off `row.loop_progress.done`
         // inside `tape_row_content` -- patched here first with the
         // greater of the engine's own `progress.done` and the real
@@ -3237,9 +3451,17 @@ pub fn build_tape(
             label: tape_breadcrumb(&row.path, flat, plan),
             kind: row.kind,
             status: row.status.clone(),
+            // Issue #857: a finished row's own clock time
+            // survives its node leaving the state, the same as its
+            // token counts.
             ts: flat
                 .get(&row.path)
-                .and_then(|n| n.completed_at.clone().or_else(|| n.created_at.clone())),
+                .and_then(|n| n.completed_at.clone().or_else(|| n.created_at.clone()))
+                .or_else(|| {
+                    model
+                        .last_step_interval(&row.path)
+                        .map(|iv| iv.end_ts.clone())
+                }),
             what,
             what_is_agent_text: tape_row_what_is_agent_text(row, flat, plan),
             preview,
@@ -3415,13 +3637,23 @@ pub fn build_tape(
     // then`), not leaves alone -- only a loop container's own row is
     // excluded, since its passes are each already counted on their
     // own.
+    // A `RowKind::QuickSteps` row counts every real step it folds
+    // together, not just the one summary row it draws as (issue
+    // #857's quick-steps follow-up).
     let done = bucket1
         .iter()
         .filter(|r| {
             r.kind != RowKind::Loop
                 && matches!(r.status.kind, StatusKind::Done | StatusKind::FailedHandled)
         })
-        .count() as u64;
+        .map(|r| {
+            if r.kind == RowKind::QuickSteps {
+                quick_steps_count(r) as u64
+            } else {
+                1
+            }
+        })
+        .sum::<u64>();
     let running = bucket2.len() as u64;
     // Every row ahead counts, container and leaf alike (a failed
     // run's own untaken decision and loop read "skipped" too, same
@@ -3467,9 +3699,14 @@ pub fn build_tape(
         let row = find_selected_row(p)?;
         let node = flat.get(p);
         let total = if matches!(row.kind, RowKind::Prompt | RowKind::Reflector) {
-            let (sent, received) = node
-                .map(|n| crate::model::node_tokens(&n.meta))
-                .unwrap_or((0, 0));
+            // A kept row's own tokens come from the same durable
+            // record its pane already falls back to for them (issue
+            // #857) -- a blank Share line otherwise, for as long as
+            // its own node stays gone from state.
+            let (sent, received) = match node {
+                Some(n) => crate::model::node_tokens(&n.meta),
+                None => model.last_seen_tokens(p).unwrap_or((0, 0)),
+            };
             let total = sent + received;
             (total > 0).then_some(total)?
         } else {
@@ -4091,21 +4328,36 @@ pub fn build_signal(
                 } else if row.status.kind == StatusKind::Done
                     || row.status.kind == StatusKind::FailedHandled
                 {
-                    let Some(node) = node else { continue };
-                    let Some(end_ts) = node.completed_at.as_deref() else {
+                    // A finished prompt's own node may already be
+                    // gone from state (a `use` child that declared
+                    // `outputs:`) -- its last known counts and end
+                    // time still live in `RunModel::step_intervals`
+                    // (issue #857's Peak/Largest follow-up).
+                    let found = match node {
+                        Some(node) => node
+                            .completed_at
+                            .clone()
+                            .map(|end_ts| (end_ts, crate::model::node_tokens(&node.meta))),
+                        None => model.last_step_interval(&row.path).map(|iv| {
+                            (
+                                iv.end_ts.clone(),
+                                (iv.tokens_sent.unwrap_or(0), iv.tokens_received.unwrap_or(0)),
+                            )
+                        }),
+                    };
+                    let Some((end_ts, (sent, received))) = found else {
                         continue;
                     };
-                    let Some(offset) = elapsed_offset(end_ts) else {
+                    let Some(offset) = elapsed_offset(&end_ts) else {
                         continue;
                     };
                     let col = col_of(offset);
                     ensure_len(&mut buckets, col + 1);
-                    let (sent, received) = crate::model::node_tokens(&node.meta);
                     let b = &mut buckets[col];
                     b.sent += sent;
                     b.received += received;
                     b.prompt_count += 1;
-                    b.last_ts = Some(end_ts.to_string());
+                    b.last_ts = Some(end_ts);
                     marks.entry(col).or_insert(SignalMark::Done);
                     let fixed = fixed_cols.entry(col_of_100(offset)).or_default();
                     fixed.0 += sent;
@@ -4301,25 +4553,78 @@ pub fn build_signal(
                     SignalStepKind::Decision { released, suffix }
                 }
                 RowKind::Loop => {
-                    let busy = rows
-                        .iter()
-                        .filter(|r| {
-                            r.path.starts_with(&format!("{}.", row.path))
-                                && r.kind.is_leaf()
-                                && matches!(
-                                    r.status.kind,
-                                    StatusKind::Running
-                                        | StatusKind::LikelyRunning
-                                        | StatusKind::RunningOrQueued
-                                )
-                        })
-                        .count() as u64;
+                    let is_each = plan.loop_is_each(&row.path) || node.is_each_loop();
+                    let is_running = matches!(
+                        row.status.kind,
+                        StatusKind::Running
+                            | StatusKind::LikelyRunning
+                            | StatusKind::RunningOrQueued
+                    );
                     let total = row.loop_progress.and_then(|p| p.total);
                     let done = row.loop_progress.map(|p| p.done).unwrap_or(0);
-                    let queued = total.map(|t| t.saturating_sub(done).saturating_sub(busy));
-                    let status_text = match queued {
-                        Some(queued) => format!("{busy} Running \u{b7} {queued} Queued"),
-                        None => format!("{busy} Running"),
+                    let status_text = if is_running {
+                        let busy = rows
+                            .iter()
+                            .filter(|r| {
+                                r.path.starts_with(&format!("{}.", row.path))
+                                    && r.kind.is_leaf()
+                                    && matches!(
+                                        r.status.kind,
+                                        StatusKind::Running
+                                            | StatusKind::LikelyRunning
+                                            | StatusKind::RunningOrQueued
+                                    )
+                                    // A running `use` child with a real
+                                    // child of its own already discovered
+                                    // is a container, not a running leaf
+                                    // step of its own (issue #857) -- its
+                                    // discovered child is already counted
+                                    // here on its own, so counting the
+                                    // `use` node too would count the same
+                                    // running step twice.
+                                    && (r.kind != RowKind::Use
+                                        || !rows.iter().any(|other| {
+                                            other
+                                                .path
+                                                .starts_with(&format!("{}.", r.path))
+                                        }))
+                            })
+                            .count() as u64;
+                        // A `while` loop's own total is its
+                        // `max_iterations` bound, not a known pass count:
+                        // only an `each` loop's un-dispatched passes are
+                        // a real "Queued" figure.
+                        let queued = is_each
+                            .then(|| total.map(|t| t.saturating_sub(done).saturating_sub(busy)))
+                            .flatten();
+                        match queued {
+                            Some(queued) => format!("{busy} Running \u{b7} {queued} Queued"),
+                            None => format!("{busy} Running"),
+                        }
+                    } else {
+                        // A loop that has finished reads its own exact
+                        // pass count (issue #857), a `while` loop's own
+                        // `value.iterations` the same way a finished
+                        // `each` loop's own full dispatched total does --
+                        // never "Running", which a loop that has already
+                        // finished can never really be.
+                        let finished_while_total = if is_each {
+                            None
+                        } else if node.completed_at.is_some() {
+                            node.value.get("iterations").and_then(Value::as_u64)
+                        } else {
+                            None
+                        };
+                        let final_count = finished_while_total.or(total).unwrap_or(done);
+                        let (tokens, with_tokens) = signal_loop_pass_tokens(&row.path, flat);
+                        if with_tokens > 0 {
+                            format!(
+                                "{final_count} passes \u{b7} {}",
+                                crate::format::format_tokens(tokens)
+                            )
+                        } else {
+                            format!("{final_count} passes")
+                        }
                     };
                     SignalStepKind::Loop { status_text }
                 }
@@ -4363,7 +4668,12 @@ pub fn build_signal(
                     .iter()
                     .filter(|r| {
                         r.path.starts_with(&format!("{}.", row.path))
+                            // Issue #857: a slot (or a busy pass, here) is
+                            // a leaf step that is running -- a container, a `use`
+                            // with real children included, is never one, whatever
+                            // its own `RowKind` is.
                             && r.kind.is_leaf()
+                            && !r.has_children
                             && matches!(
                                 r.status.kind,
                                 StatusKind::Running
@@ -4374,7 +4684,15 @@ pub fn build_signal(
                     .count() as u64;
                 let done = row.loop_progress.map(|p| p.done).unwrap_or(0);
                 let total = row.loop_progress.and_then(|p| p.total);
-                if total.is_none_or(|t| done + busy < t) {
+                // Only an `each` loop's own total is a real pass
+                // count (issue #857): a `while` loop's
+                // own total is its `max_iterations` bound, and
+                // whether it runs a next pass at all is still
+                // undecided, so it gets no "next pass" hint here.
+                if (plan.loop_is_each(&row.path)
+                    || flat.get(&row.path).is_some_and(NodeMeta::is_each_loop))
+                    && total.is_none_or(|t| done + busy < t)
+                {
                     ahead_items.push(format!("iter_{}", done + busy));
                 }
             }
@@ -4430,7 +4748,11 @@ pub fn build_signal(
                 .iter()
                 .filter(|r| {
                     r.path.starts_with(&prefix)
+                        // Issue #857: a slot is a leaf step that is
+                        // running -- a container (a `use` with real children
+                        // included) is never one.
                         && r.kind.is_leaf()
+                        && !r.has_children
                         && matches!(
                             r.status.kind,
                             StatusKind::Running
@@ -4448,7 +4770,10 @@ pub fn build_signal(
         let mut running = Vec::new();
         let mut per_loop_slot: BTreeMap<String, u64> = BTreeMap::new();
         for row in rows.iter().filter(|r| {
+            // Issue #857: a container is never listed as
+            // a slot of its own, whatever its `RowKind` is.
             r.kind.is_leaf()
+                && !r.has_children
                 && matches!(
                     r.status.kind,
                     StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued
@@ -4501,20 +4826,47 @@ pub fn build_signal(
         }
         let loop_summary = running_loops.first().map(|loop_row| {
             let done = loop_row.loop_progress.map(|p| p.done).unwrap_or(0);
-            let total = loop_row
-                .loop_progress
-                .and_then(|p| p.total)
-                .map(|t| t.to_string())
-                .unwrap_or_else(|| "?".to_string());
+            let total = loop_row.loop_progress.and_then(|p| p.total);
             let (tokens, count) = signal_loop_pass_tokens(&loop_row.path, flat);
             let per_pass = match tokens.checked_div(count) {
                 Some(avg) => format!(" \u{b7} {} per pass", crate::format::format_tokens(avg)),
                 None => String::new(),
             };
-            (
-                tape_row_label(loop_row, flat, plan),
-                format!("{done} of {total} passes{per_pass}"),
-            )
+            // A `while` loop's own total is its `max_iterations`
+            // bound, not a known pass count (issue #857): it reads as
+            // the pass it is on, of up to that bound,
+            // never a done/total count that implies passes beyond the
+            // current one are already queued to run.
+            let text = if plan.loop_is_each(&loop_row.path)
+                || flat.get(&loop_row.path).is_some_and(NodeMeta::is_each_loop)
+            {
+                let total_text = total
+                    .map(|t| t.to_string())
+                    .unwrap_or_else(|| "?".to_string());
+                format!("{done} of {total_text} passes{per_pass}")
+            } else {
+                let prefix = format!("{}.", loop_row.path);
+                let busy = rows
+                    .iter()
+                    .filter(|r| {
+                        r.path.starts_with(&prefix)
+                            && r.kind.is_leaf()
+                            && !r.has_children
+                            && matches!(
+                                r.status.kind,
+                                StatusKind::Running
+                                    | StatusKind::LikelyRunning
+                                    | StatusKind::RunningOrQueued
+                            )
+                    })
+                    .count() as u64;
+                let current = (done + busy).clamp(1, total.unwrap_or(1).max(1));
+                match total {
+                    Some(total) => format!("pass {current} of up to {total}{per_pass}"),
+                    None => format!("pass {current}{per_pass}"),
+                }
+            };
+            (tape_row_label(loop_row, flat, plan), text)
         });
 
         // Issue #690: while scrubbed, Last Burst only looks at the
@@ -4631,19 +4983,31 @@ pub fn build_signal(
     let mut largest: Option<(String, u64)> = None;
     let largest_kinds = [RowKind::Prompt, RowKind::Reflector, RowKind::Tool];
     for row in rows.iter().filter(|r| largest_kinds.contains(&r.kind)) {
-        let Some(node) = flat.get(&row.path) else {
+        // A finished step's own node may already be gone from state
+        // (a `use` child that declared `outputs:`) -- its last known
+        // end time and counts still live in `RunModel::step_intervals`
+        // (issue #857's Largest follow-up).
+        let found = match flat.get(&row.path) {
+            Some(node) => node
+                .completed_at
+                .clone()
+                .map(|end_ts| (end_ts, crate::model::node_tokens(&node.meta))),
+            None => model.last_step_interval(&row.path).map(|iv| {
+                (
+                    iv.end_ts.clone(),
+                    (iv.tokens_sent.unwrap_or(0), iv.tokens_received.unwrap_or(0)),
+                )
+            }),
+        };
+        let Some((end_ts, (sent, received))) = found else {
             continue;
         };
-        let in_view = node
-            .completed_at
-            .as_deref()
-            .and_then(elapsed_offset)
+        let in_view = elapsed_offset(&end_ts)
             .map(col_of)
             .is_some_and(|c| cursor.is_none_or(|cur| c <= cur));
         if !in_view {
             continue;
         }
-        let (sent, received) = crate::model::node_tokens(&node.meta);
         let total = sent + received;
         if total == 0 {
             continue;
@@ -4858,28 +5222,43 @@ fn loop_story_lines(
     rows: &[Row],
     flat: &BTreeMap<String, NodeMeta>,
     plan: &PlanTree,
+    model: &RunModel,
 ) -> Vec<crate::diff::LogLine> {
     rows.iter()
         .filter(|r| r.kind == RowKind::Loop)
         .filter_map(|r| {
             let total = r.loop_progress.and_then(|p| p.total)?;
-            let max_concurrency = plan.match_path(&r.path).and_then(|m| {
-                m.entries.iter().find_map(|e| match &e.kind {
-                    PlanEntryKind::Loop {
-                        max_concurrency, ..
-                    } => *max_concurrency,
-                    _ => None,
-                })
-            });
-            // An unbounded loop's own width is its pass count itself
-            // (DESIGN.md §2.3: "max_concurrency or the pass count when
-            // unbounded") -- never skipped just because it has no
-            // `max_concurrency` of its own to report instead.
-            let wide = max_concurrency.unwrap_or(total as u32);
-            let ts = flat.get(&r.path).and_then(|n| n.created_at.clone());
+            let node = flat.get(&r.path);
+            let ts = node.and_then(|n| n.created_at.clone());
+            // Issue #857: a `while` loop's own total
+            // is its `max_iterations` bound, not a known pass count,
+            // and its own width is always 1 (it is always chain flow).
+            // The plan may have no loop entry at all for this path;
+            // the node's own `meta.mode` is the fallback.
+            let is_each =
+                plan.loop_is_each(&r.path) || flat.get(&r.path).is_some_and(NodeMeta::is_each_loop);
+            // A finished `while` loop's own `value.iterations` is the
+            // exact pass count it actually ran -- it then reads the
+            // same way a finished `each` loop does.
+            let finished_while_total = (!is_each)
+                .then(|| node.filter(|n| n.completed_at.is_some()))
+                .flatten()
+                .and_then(|n| n.value.get("iterations"))
+                .and_then(Value::as_u64);
+            let text = if is_each || finished_while_total.is_some() {
+                let total = finished_while_total.unwrap_or(total);
+                match model.loop_wide(plan, &r.path, total, is_each) {
+                    Some(wide) => format!("⟳ {} · {total} passes · {wide} wide", r.label),
+                    None => format!("⟳ {} · {total} passes", r.label),
+                }
+            } else {
+                let (done, busy) = tape_loop_pass_counts(rows, &r.path);
+                let current = (done + busy).clamp(1, total.max(1));
+                format!("⟳ {} · pass {current} of up to {total}", r.label)
+            };
             Some(crate::diff::LogLine {
                 ts,
-                text: format!("⟳ {} · {total} passes · {wide} wide", r.label),
+                text,
                 kind: crate::diff::LogKind::Progress,
                 path: Some(r.path.clone()),
             })
@@ -5074,7 +5453,7 @@ pub fn build_flow(
         .max();
     let unit = tape_unit(largest_usual_step);
     let mut story_lines_with_loops = story_lines.to_vec();
-    story_lines_with_loops.extend(loop_story_lines(rows, flat, plan));
+    story_lines_with_loops.extend(loop_story_lines(rows, flat, plan, model));
     let inferred_decisions = crate::rail::inferred_decisions(&rail.items, flat);
     let story = crate::flow::build_story(&story_lines_with_loops, &inferred_decisions, zone);
     // The default pass only stands in for the selection when there
@@ -5696,8 +6075,12 @@ mod tests {
                 assert_eq!(r.indent, 0);
                 // No separate slots rule any more (issue #737's
                 // layout decision): a running loop's own counts sit
-                // in its own `what` column instead.
-                assert_eq!(r.what, "1 of 1 Slots Busy · 1 Pass Queued");
+                // in its own `what` column instead. With no plan at
+                // all (`PlanTree::empty()`), osi can't tell this loop
+                // is an `each` one, so it reads like a `while` loop
+                // (issue #857): the pass it is on, never a
+                // wide/queued count it can't actually back up.
+                assert_eq!(r.what, "pass 1 of up to 2");
             }
             other => panic!("expected the drafts loop's own tree row, got {other:?}"),
         }
@@ -5711,6 +6094,81 @@ mod tests {
         assert_eq!(tape.done, 2); // `kind` and the loop's own finished pass, `iter_0 › draft`
         assert_eq!(tape.running, 1);
         assert_eq!(tape.ahead, 1);
+    }
+
+    /// Issue #857: a kept row (its own node already gone from state --
+    /// a `use` child with declared `outputs:`) still takes its real
+    /// place among the other finished rows while the run is going,
+    /// ordered by when it actually finished (the durable per-step
+    /// record `RunModel` kept for it), never pushed to the very end
+    /// just because `flat` has nothing left to read a timestamp off.
+    #[test]
+    fn build_tape_orders_a_kept_row_by_when_it_actually_finished() {
+        let rows = vec![
+            tape_row("prime.a", 1, "a", RowKind::Prompt, StatusKind::Done),
+            tape_row("prime.b", 1, "b", RowKind::Prompt, StatusKind::Done),
+            tape_row("prime.c", 1, "c", RowKind::Prompt, StatusKind::Done),
+        ];
+        let mut flat = BTreeMap::new();
+        flat.insert(
+            "prime.a".to_string(),
+            tape_node("2026-01-01T00:00:00Z", Some("2026-01-01T00:00:01Z")),
+        );
+        flat.insert(
+            "prime.c".to_string(),
+            tape_node("2026-01-01T00:00:00Z", Some("2026-01-01T00:00:04Z")),
+        );
+        // `prime.b` has already left `flat` by the time this frame
+        // builds -- only `model`'s own durable record (built here the
+        // same way a real run populates it, by observing it finish
+        // before it's dropped) still knows when it ended.
+        let mut model = RunModel::new();
+        let plan = PlanTree::empty();
+        model.observe(
+            &json!({"prime": {"value": null, "meta": {"completed_at": null},
+                "b": {"value": null, "meta": {"created_at": "2026-01-01T00:00:00Z", "completed_at": null, "error": null}}
+            }}),
+            &plan,
+            ProcessState::Running,
+        );
+        model.observe(
+            &json!({"prime": {"value": null, "meta": {"completed_at": null},
+                "b": {"value": "ok", "meta": {"created_at": "2026-01-01T00:00:00Z", "completed_at": "2026-01-01T00:00:02Z", "error": null}}
+            }}),
+            &plan,
+            ProcessState::Running,
+        );
+        assert_eq!(
+            model
+                .last_step_interval("prime.b")
+                .map(|iv| iv.end_ts.as_str()),
+            Some("2026-01-01T00:00:02Z")
+        );
+
+        let mut header = base_header();
+        header.run_start_ts = Some("2026-01-01T00:00:00Z".to_string());
+        header.status = RunStatus::Running;
+        let tape = build_tape(
+            &rows,
+            &rows,
+            &header,
+            &flat,
+            &plan,
+            &model,
+            None,
+            None,
+            true,
+            "2026-01-01T00:00:05Z",
+        );
+        let order: Vec<String> = tape
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                TapeItem::Row(r) => Some(r.path.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(order, vec!["prime.a", "prime.b", "prime.c"]);
     }
 
     /// Issue #737: `tape_loop_pass_counts` reads a pass's own busy/
@@ -8341,10 +8799,11 @@ mod tests {
             tape_row("prime.slow", 1, "slow", RowKind::Tool, StatusKind::Running),
         ];
         let mut flat = BTreeMap::new();
-        flat.insert(
-            "prime.drafts".to_string(),
-            tape_node("2026-01-01T00:00:00.000Z", Some("2026-01-01T00:00:02.500Z")),
-        );
+        flat.insert("prime.drafts".to_string(), {
+            let mut n = tape_node("2026-01-01T00:00:00.000Z", Some("2026-01-01T00:00:02.500Z"));
+            n.meta = json!({"mode": "each"});
+            n
+        });
         flat.insert(
             "prime.drafts.iter_0.draft".to_string(),
             signal_node(
@@ -8372,6 +8831,7 @@ mod tests {
             "drafts": {"value": null, "meta": {
                 "created_at": "2026-01-01T00:00:00.000Z",
                 "completed_at": "2026-01-01T00:00:02.500Z",
+                "mode": "each",
                 "progress": {"done": 2, "total": 2}},
                 "iter_0": {"draft": {"value": "ok", "meta": {
                     "created_at": "2026-01-01T00:00:00.000Z",
@@ -8459,6 +8919,131 @@ mod tests {
         assert_eq!(live.step_rows[1].path, "prime.slow");
         assert_eq!(live.now_pane.running.len(), 1);
         assert_eq!(live.now_pane.running[0].path, "prime.slow");
+    }
+
+    /// Issue #857: a running `use` child with a real child of its own
+    /// already discovered is a container, not a running leaf step of
+    /// its own -- the loop's own trace row under the axis counts the
+    /// one leaf actually running (`ask`), never the `use` node too.
+    #[test]
+    fn build_signal_loop_row_counts_running_leaves_not_a_use_container() {
+        let rows = vec![
+            tape_row(
+                "prime.passes",
+                1,
+                "passes",
+                RowKind::Loop,
+                StatusKind::Running,
+            ),
+            tape_row(
+                "prime.passes.iter_0.pass",
+                3,
+                "iter_0 › pass",
+                RowKind::Use,
+                StatusKind::Running,
+            ),
+            tape_row(
+                "prime.passes.iter_0.pass.ask",
+                4,
+                "iter_0 › pass › ask",
+                RowKind::Prompt,
+                StatusKind::Running,
+            ),
+        ];
+        let mut flat = BTreeMap::new();
+        flat.insert(
+            "prime.passes".to_string(),
+            tape_node("2026-01-01T00:00:00Z", None),
+        );
+        flat.insert(
+            "prime.passes.iter_0.pass".to_string(),
+            tape_node("2026-01-01T00:00:00Z", None),
+        );
+        flat.insert(
+            "prime.passes.iter_0.pass.ask".to_string(),
+            tape_node("2026-01-01T00:00:00Z", None),
+        );
+        let mut header = base_header();
+        header.run_start_ts = Some("2026-01-01T00:00:00Z".to_string());
+        header.status = RunStatus::Running;
+        let plan = PlanTree::empty();
+        let model = RunModel::new();
+        let signal = build_signal(
+            &rows,
+            &rows,
+            &header,
+            &flat,
+            &plan,
+            &model,
+            None,
+            1000,
+            None,
+            None,
+            "2026-01-01T00:00:01Z",
+            true,
+            &Default::default(),
+        );
+        let loop_row = signal
+            .step_rows
+            .iter()
+            .find(|r| r.path == "prime.passes")
+            .expect("the passes loop has a trace row");
+        match &loop_row.kind {
+            SignalStepKind::Loop { status_text } => assert_eq!(status_text, "1 Running"),
+            other => panic!("expected a loop row, got {other:?}"),
+        }
+    }
+
+    /// Issue #857: a loop that has finished reads its own exact pass
+    /// count under the axis too, never `0 Running` -- a `while` loop
+    /// finished rule here matches the same form an `each` loop uses
+    /// once it, too, has finished.
+    #[test]
+    fn build_signal_loop_row_reads_passes_once_finished_not_running() {
+        let rows = vec![tape_row(
+            "prime.passes",
+            1,
+            "passes",
+            RowKind::Loop,
+            StatusKind::Done,
+        )];
+        let mut flat = BTreeMap::new();
+        flat.insert("prime.passes".to_string(), {
+            let mut n = tape_node("2026-01-01T00:00:00Z", Some("2026-01-01T00:00:02Z"));
+            n.value = json!({"iterations": 2});
+            n
+        });
+        let mut header = base_header();
+        header.run_start_ts = Some("2026-01-01T00:00:00Z".to_string());
+        header.status = RunStatus::Ok;
+        let plan = PlanTree::empty();
+        let model = RunModel::new();
+        let signal = build_signal(
+            &rows,
+            &rows,
+            &header,
+            &flat,
+            &plan,
+            &model,
+            None,
+            1000,
+            None,
+            None,
+            "2026-01-01T00:00:02Z",
+            true,
+            &Default::default(),
+        );
+        let loop_row = signal
+            .step_rows
+            .iter()
+            .find(|r| r.path == "prime.passes")
+            .expect("the passes loop has a trace row");
+        match &loop_row.kind {
+            SignalStepKind::Loop { status_text } => {
+                assert_eq!(status_text, "2 passes");
+            }
+            other => panic!("expected a loop row, got {other:?}"),
+        }
     }
 
     /// Issue #690: scrubbed to before a *finished* run's own real
@@ -8665,6 +9250,11 @@ mod tests {
             ),
         ];
         let mut flat = BTreeMap::new();
+        flat.insert("prime.drafts".to_string(), {
+            let mut n = tape_node("2026-01-01T00:00:00.000Z", None);
+            n.meta = json!({"mode": "each"});
+            n
+        });
         flat.insert(
             "prime.drafts.iter_0.draft".to_string(),
             signal_node(
@@ -8804,6 +9394,11 @@ mod tests {
             ),
         ];
         let mut flat = BTreeMap::new();
+        flat.insert("prime.drafts".to_string(), {
+            let mut n = tape_node("2026-01-01T00:00:00.000Z", None);
+            n.meta = json!({"mode": "each"});
+            n
+        });
         flat.insert(
             "prime.drafts.iter_0.draft".to_string(),
             signal_node(
