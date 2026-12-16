@@ -3692,9 +3692,12 @@ mod tests {
         // A redraw that re-observes the very same "writing" record
         // must not move the remembered transition instant.
         model.observe(&writing_state, &plan, ProcessState::Running);
-        let node = flatten_state(&writing_state).get("prime.ask").cloned().unwrap();
-        let live = prompt_live_figures(Some(&node), "prime.ask", &model, "2026-10-08T11:46:51Z")
+        let node = flatten_state(&writing_state)
+            .get("prime.ask")
+            .cloned()
             .unwrap();
+        let live =
+            prompt_live_figures(Some(&node), "prime.ask", &model, "2026-10-08T11:46:51Z").unwrap();
         assert_eq!(live.phase.as_deref(), Some("writing"));
         assert_eq!(live.text_tail.as_deref(), Some("The roof"));
         // Writing began at 11:46:49, 2s before "now" (11:46:51).

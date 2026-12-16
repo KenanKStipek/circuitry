@@ -1330,7 +1330,11 @@ pub struct TapeSelectedDetail {
     /// once it has finished (`tokens_sent`/`tokens_received` above
     /// carry its final figures instead by then) or when it never had
     /// any live record at all (shown as today, never a crash).
-    pub live: Option<crate::model::PromptLiveFigures>,
+    /// Boxed (issue #864 grew it by two owned strings, the phase and
+    /// reply tail) so `TileScreen`'s own size stays within clippy's
+    /// large-enum-variant budget -- read through exactly like an
+    /// unboxed `Option` would be, `Box<T>` derefs transparently.
+    pub live: Option<Box<crate::model::PromptLiveFigures>>,
     /// The step's own `description:` (issue #716) -- `None` for a
     /// container or a step with none set.
     pub description: Option<String>,
@@ -1673,6 +1677,47 @@ fn tape_prompt_what(sent: u64, received: u64, reply_first_words: Option<&str>) -
 /// delta to measure one. A non-streaming adapter has none of that to
 /// show, only the elapsed time and attempt (today's own tool-row
 /// shape).
+/// A running prompt's own preview line (issue #864): the tail of
+/// the reply so far, once there is any text at all -- replacing the
+/// prompt's own first words the moment the model has written
+/// anything, since what distinguishes one call from another in a
+/// real document is at the end of a routinely boilerplate prompt,
+/// not its start. Before that, the last line of the prompt actually
+/// sent, not the first.
+fn tape_running_prompt_preview(
+    live: &crate::model::PromptLiveFigures,
+    node: Option<&NodeMeta>,
+) -> Option<String> {
+    if let Some(tail) = live.text_tail.as_deref().filter(|t| !t.is_empty()) {
+        return Some(tape_running_reply_preview_line(tail));
+    }
+    let prompt_sent = node
+        .and_then(|n| n.meta.get("prompt_sent"))
+        .and_then(Value::as_str)?;
+    let last_line = prompt_sent
+        .lines()
+        .rev()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or(prompt_sent);
+    Some(tape_preview_line(last_line))
+}
+
+/// The tail of a running prompt's own reply so far (issue #864),
+/// collapsed and cut from the left to [`TAPE_PREVIEW_CHARS`] -- the
+/// opposite end from [`tape_preview_line`]'s own cut, since the end
+/// of the reply so far is what a reader actually wants to see while
+/// it keeps growing, not its start.
+fn tape_running_reply_preview_line(tail: &str) -> String {
+    let collapsed: String = tail.split_whitespace().collect::<Vec<_>>().join(" ");
+    let total = collapsed.chars().count();
+    let kept: String = if total <= TAPE_PREVIEW_CHARS {
+        collapsed
+    } else {
+        collapsed.chars().skip(total - TAPE_PREVIEW_CHARS).collect()
+    };
+    format!("⋯ {kept}")
+}
+
 fn tape_running_prompt_what(
     duration_s: Option<f64>,
     live: &crate::model::PromptLiveFigures,
@@ -1684,20 +1729,29 @@ fn tape_running_prompt_what(
     // received count and rate) is always this attempt's own, so the
     // elapsed next to it must read the same attempt's clock, not one
     // that also counts an earlier attempt's own backoff.
-    let elapsed = live
-        .elapsed_s
-        .or(duration_s)
+    let elapsed_s = live.elapsed_s.or(duration_s);
+    let elapsed = elapsed_s
         .map(crate::format::format_duration)
         .unwrap_or_default();
-    let mut what = elapsed;
-    if let Some(attempt) = live.attempt.filter(|&a| a > 0) {
-        what.push_str(&format!(" · attempt {}", attempt + 1));
-    }
+    let attempt_suffix = live
+        .attempt
+        .filter(|&a| a > 0)
+        .map(|attempt| format!(" · attempt {}", attempt + 1))
+        .unwrap_or_default();
     if !live.streaming {
-        return what;
+        return elapsed + &attempt_suffix;
     }
+    // Issue #864: `pi`/`claude_code` publish `phase`, so a running
+    // prompt through either reads what the model is actually doing
+    // instead of only the elapsed time -- every other streaming
+    // adapter has no `phase` at all (#868 tracks giving them one),
+    // so this whole branch reads exactly the wording issue #675
+    // already shipped for them.
+    let mut what = tape_running_prompt_phase_text(live, elapsed_s, &elapsed, &attempt_suffix);
     if live.waiting_for_first_token {
-        what.push_str(" · waiting for the first token");
+        if live.phase.is_none() {
+            what.push_str(" · waiting for the first token");
+        }
     } else if let Some((n, is_estimate)) = live.tokens_received_or_estimate() {
         let marker = if is_estimate { "≈" } else { "" };
         let rate = live
@@ -1710,6 +1764,56 @@ fn tape_running_prompt_what(
         ));
     }
     what
+}
+
+/// The phase-aware part of [`tape_running_prompt_what`] (issue
+/// #864): `waiting Ns` before the first token, `thinking Ns` while
+/// `phase` is `"thinking"`, `writing Ns · thought Ms` once it is
+/// `"writing"` (the thought time left out when there was none to
+/// measure -- osi attached mid-write, or the model wrote with no
+/// thinking phase at all), or today's bare elapsed time with no
+/// phase at all, the adapter-never-publishes-one case every other
+/// streaming adapter still has.
+fn tape_running_prompt_phase_text(
+    live: &crate::model::PromptLiveFigures,
+    elapsed_s: Option<f64>,
+    elapsed: &str,
+    attempt_suffix: &str,
+) -> String {
+    if live.phase.is_none() {
+        return elapsed.to_string() + attempt_suffix;
+    }
+    if live.waiting_for_first_token {
+        return format!("waiting {elapsed}{attempt_suffix}");
+    }
+    match live.phase.as_deref() {
+        Some("thinking") => {
+            let thinking_elapsed_s = match (elapsed_s, live.first_token_elapsed_s) {
+                (Some(e), Some(f)) => (e - f).max(0.0),
+                _ => 0.0,
+            };
+            format!(
+                "thinking {}{attempt_suffix}",
+                crate::format::format_duration(thinking_elapsed_s)
+            )
+        }
+        Some("writing") => {
+            let writing = live
+                .writing_elapsed_s
+                .map(crate::format::format_duration)
+                .unwrap_or_else(|| elapsed.to_string());
+            let thought = live
+                .thought_elapsed_s
+                .map(|secs| format!(" · thought {}", crate::format::format_duration(secs)))
+                .unwrap_or_default();
+            format!("writing {writing}{thought}{attempt_suffix}")
+        }
+        // A phase string from a future engine version this osi build
+        // doesn't know yet (never `"thinking"`/`"writing"`, both the
+        // only values `docs/orchestration-reference.md` documents)
+        // reads like no phase at all, never a crash.
+        _ => elapsed.to_string() + attempt_suffix,
+    }
 }
 
 /// A running prompt's own token column (issue #675): sent/received
@@ -1963,6 +2067,11 @@ fn tape_row_content(
                         Some(live) => {
                             let what = tape_running_prompt_what(row.duration_s, &live);
                             let tokens = tape_running_prompt_tokens(&live);
+                            let preview = if previews_on {
+                                tape_running_prompt_preview(&live, node)
+                            } else {
+                                None
+                            };
                             (what, preview, tokens)
                         }
                         // No live figures at all (malformed or
@@ -2469,7 +2578,8 @@ fn build_tape_selected_detail(
     };
     let live = is_running
         .then(|| crate::model::prompt_live_figures(node, &row.path, model, now))
-        .flatten();
+        .flatten()
+        .map(Box::new);
     let prompt_sent = node
         .and_then(|n| n.meta.get("prompt_sent"))
         .and_then(Value::as_str)
@@ -6735,6 +6845,122 @@ mod tests {
         );
         assert_eq!(what, "1.0s");
         assert_eq!(tokens, TapeTokens::default());
+    }
+
+    fn pi_live_value(extra: Value) -> Value {
+        let mut live = json!({
+            "v": 1, "attempt": 0, "adapter": "pi", "model": "staged",
+            "started_at": "2026-10-08T11:46:43Z", "updated_at": "2026-10-08T11:46:43Z",
+            "streaming": true, "first_token_at": null,
+            "tokens_sent": null, "tokens_sent_estimate": 100,
+            "tokens_received": null, "tokens_received_estimate": null,
+            "chars_received": 0, "tokens_per_second": null
+        });
+        for (k, v) in extra.as_object().unwrap() {
+            live.as_object_mut().unwrap().insert(k.clone(), v.clone());
+        }
+        live
+    }
+
+    /// Issue #864 rule 4: `pi`'s own `phase: "thinking"` reads
+    /// `thinking Ns` on the row, the time since the first delta
+    /// arrived -- not the bare elapsed time issue #675 shipped
+    /// before `phase` existed.
+    #[test]
+    fn tape_row_content_shows_the_thinking_phase() {
+        let flat = flat_from(
+            json!({"prime": {"value": null, "meta": {"completed_at": null},
+                "ask": {"value": null, "meta": {"created_at": "2026-10-08T11:46:43Z", "completed_at": null,
+                    "adapter": "pi", "model": "staged", "prompt_chars": 40,
+                    "live": pi_live_value(json!({
+                        "first_token_at": "2026-10-08T11:46:44Z", "phase": "thinking", "thinking_chars": 12
+                    }))
+                }}
+            }}),
+        );
+        let plan = PlanTree::empty();
+        let model = RunModel::new();
+        let (what, _preview, _tokens) = tape_row_content(
+            &running_prompt_row(),
+            &flat,
+            &plan,
+            &model,
+            None,
+            false,
+            false,
+            "2026-10-08T11:46:49Z",
+        );
+        assert_eq!(what, "thinking 5.0s");
+    }
+
+    /// Issue #864 rule 4: once `phase` reads `"writing"`, the row
+    /// reads `writing Ns · thought Ms` -- the writing time since osi
+    /// first observed the phase change, the thought time from the
+    /// first delta to that same moment.
+    #[test]
+    fn tape_row_content_shows_the_writing_phase_with_a_thought_time() {
+        let plan = PlanTree::empty();
+        let mut model = RunModel::new();
+        let thinking = json!({"prime": {"value": null, "meta": {"completed_at": null},
+            "ask": {"value": null, "meta": {"created_at": "2026-10-08T11:46:43Z", "completed_at": null,
+                "adapter": "pi", "model": "staged", "prompt_chars": 40,
+                "live": pi_live_value(json!({
+                    "first_token_at": "2026-10-08T11:46:44Z", "phase": "thinking"
+                }))
+            }}
+        }});
+        model.observe(&thinking, &plan, ProcessState::Running);
+        let writing = json!({"prime": {"value": null, "meta": {"completed_at": null},
+            "ask": {"value": null, "meta": {"created_at": "2026-10-08T11:46:43Z", "completed_at": null,
+                "adapter": "pi", "model": "staged", "prompt_chars": 40,
+                "live": pi_live_value(json!({
+                    "first_token_at": "2026-10-08T11:46:44Z", "updated_at": "2026-10-08T11:46:49Z",
+                    "phase": "writing", "text_tail": "The roof is red."
+                }))
+            }}
+        }});
+        model.observe(&writing, &plan, ProcessState::Running);
+        let flat = flat_from(writing);
+        let (what, preview, _tokens) = tape_row_content(
+            &running_prompt_row(),
+            &flat,
+            &plan,
+            &model,
+            None,
+            true,
+            false,
+            "2026-10-08T11:46:51Z",
+        );
+        assert_eq!(what, "writing 2.0s · thought 5.0s");
+        assert_eq!(preview.as_deref(), Some("⋯ The roof is red."));
+    }
+
+    /// Issue #864 rule 5: before any reply text at all, the preview
+    /// line is the prompt's own last line, not its first.
+    #[test]
+    fn tape_row_content_previews_the_prompts_own_last_line_before_any_reply() {
+        let flat = flat_from(
+            json!({"prime": {"value": null, "meta": {"completed_at": null},
+                "ask": {"value": null, "meta": {"created_at": "2026-10-08T11:46:43Z", "completed_at": null,
+                    "adapter": "pi", "model": "staged", "prompt_chars": 40,
+                    "prompt_sent": "Draw the roof.\n\nBe brief.",
+                    "live": pi_live_value(json!({}))
+                }}
+            }}),
+        );
+        let plan = PlanTree::empty();
+        let model = RunModel::new();
+        let (_what, preview, _tokens) = tape_row_content(
+            &running_prompt_row(),
+            &flat,
+            &plan,
+            &model,
+            None,
+            true,
+            false,
+            "2026-10-08T11:46:44Z",
+        );
+        assert_eq!(preview.as_deref(), Some("› Be brief."));
     }
 
     fn running_agent_row() -> Row {
