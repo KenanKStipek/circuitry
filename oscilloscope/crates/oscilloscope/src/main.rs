@@ -2048,22 +2048,21 @@ fn build_flow_screen_if_active(
     ))
 }
 
-/// Issue #862's own fit-to-run zoom: the coarsest column width
-/// that still shows the whole run (so far) inside a pane
-/// `terminal_width` columns wide, never finer than the zoom levels'
-/// own coarsest step (1 min per column) -- a run short enough to
-/// already fit at that step stays at it, exactly as `+` from fit
-/// already returns to it. The chart's own data columns are always
-/// a few narrower than the terminal (its own border and the token
-/// axis's gutter); `GUTTER_ESTIMATE` is deliberately generous, so
-/// the real pane is never narrower than this guesses and the whole
-/// run really does fit once drawn.
+/// Issue #862's own fit-to-run zoom: the column width that fits
+/// the whole run (so far, measured to the run's own end once it
+/// has one) inside a pane `terminal_width` columns wide -- no lower
+/// bound of a minute, so a run of 58 seconds fits at well under a
+/// second per column, same as a run of three hours fits at well
+/// over one. The chart's own data columns are always a few
+/// narrower than the terminal (its own border and the token axis's
+/// gutter); `GUTTER_ESTIMATE` is deliberately generous, so the real
+/// pane is never narrower than this guesses and the whole run
+/// really does fit once drawn.
 fn signal_fit_column_ms(run_elapsed_s: f64, terminal_width: u16) -> u64 {
     const GUTTER_ESTIMATE: u16 = 14;
-    const COARSEST_LEVEL_MS: u64 = 60_000;
     let data_width = terminal_width.saturating_sub(GUTTER_ESTIMATE).max(1) as u64;
     let elapsed_ms = (run_elapsed_s.max(0.0) * 1000.0).ceil() as u64;
-    elapsed_ms.div_ceil(data_width).max(COARSEST_LEVEL_MS)
+    elapsed_ms.div_ceil(data_width).max(1)
 }
 
 /// Screen 1's own model (issue #688, design v1 part 2), built only
@@ -2088,11 +2087,15 @@ fn build_signal_screen_if_active(
     // read back from `app`, which has nowhere to stash one that
     // would stay right as the run (and the terminal) keep changing.
     let column_ms = if app.signal_fit_to_run {
+        // Measured to the run's own end once it has one, never the
+        // wall clock still ticking past it -- otherwise fit keeps
+        // widening after the run is over, for nothing left to show.
+        let fit_now = render_state.header.run_end_ts.as_deref().unwrap_or(now);
         let run_elapsed_s = render_state
             .header
             .run_start_ts
             .as_deref()
-            .and_then(|start| oscilloscope_core::observe::duration_seconds(start, now))
+            .and_then(|start| oscilloscope_core::observe::duration_seconds(start, fit_now))
             .unwrap_or(0.0);
         signal_fit_column_ms(run_elapsed_s, terminal_width)
     } else {
@@ -6408,6 +6411,26 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A run of 58 seconds fits at well under a second per column
+    /// (no 1-minute floor any more): 58s over a 187-wide terminal,
+    /// about 173 data columns once the gutter is subtracted.
+    #[test]
+    fn signal_fit_column_ms_fits_a_58_second_run_finer_than_a_minute() {
+        let ms = signal_fit_column_ms(58.0, 187);
+        assert!(ms < 1_000, "{ms}");
+        assert!(ms > 0, "{ms}");
+    }
+
+    /// A run of over three hours fits at well over a minute per
+    /// column -- fit must keep widening past the old zoom table's
+    /// own coarsest step, never cap there.
+    #[test]
+    fn signal_fit_column_ms_fits_a_run_over_three_hours_coarser_than_a_minute() {
+        let three_hours_and_change = 3.0 * 3_600.0 + 90.0;
+        let ms = signal_fit_column_ms(three_hours_and_change, 187);
+        assert!(ms > 60_000, "{ms}");
+    }
 
     fn agent_running_state_for_transcript_path_test() -> serde_json::Value {
         // Issue #704 rule 2: the Store only lists a step as a store

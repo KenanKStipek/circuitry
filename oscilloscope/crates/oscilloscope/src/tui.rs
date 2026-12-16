@@ -7043,6 +7043,7 @@ fn draw_all_signal_tile(
         // A tile has no scrub of its own: its window always follows
         // Now (issue #734).
         None,
+        false,
         ctx,
     );
     draw_signal_tile_now_pane(frame, sections[1], screen, ctx);
@@ -7812,7 +7813,8 @@ fn draw_combined_seconds_row(
     // seconds row uses ([`signal_mark_step_s`]).
     const COLS_PER_SECOND: u64 = 10;
     let max_elapsed_s = (start_col + data_width) as f64 / COLS_PER_SECOND as f64;
-    let step_s = oscilloscope_core::format::signal_mark_step_s(COLS_PER_SECOND, max_elapsed_s);
+    let step_s =
+        oscilloscope_core::format::signal_mark_step_s(COLS_PER_SECOND as f64, max_elapsed_s);
     let max_sec = (start_col + data_width) as u64 / COLS_PER_SECOND;
     for sec in (0..=max_sec).step_by(step_s.max(1) as usize) {
         let col = sec * COLS_PER_SECOND;
@@ -8752,6 +8754,7 @@ fn draw_signal(
         // Now, never `screen.cursor_col`, which the shared tree
         // selection can hold onto long after the trace has moved on.
         app.signal_cursor_col,
+        app.signal_fit_to_run,
         ctx,
     ));
     if wide {
@@ -8859,11 +8862,28 @@ fn signal_now_pane_rows(screen: &oscilloscope_core::screens::SignalScreen, wide:
     (content.max(1) + 2) as u16
 }
 
-fn signal_title(screen: &oscilloscope_core::screens::SignalScreen, wide: bool) -> String {
-    let column_text = if screen.column_ms >= 1000 {
-        format!("{} s", screen.column_ms / 1000)
-    } else {
+fn signal_title(
+    screen: &oscilloscope_core::screens::SignalScreen,
+    wide: bool,
+    is_fit: bool,
+) -> String {
+    // 50 ms, 1 s, 30 s, 1 min -- never "60 s" for the zoom table's
+    // own coarsest step.
+    let column_text = if screen.column_ms < 1_000 {
         format!("{} ms", screen.column_ms)
+    } else if screen.column_ms < 60_000 {
+        format!("{} s", screen.column_ms / 1_000)
+    } else {
+        format!("{} min", screen.column_ms / 60_000)
+    };
+    // Issue #862: the whole run fit to the pane's own width reads
+    // `Whole Run` in place of "<n> per Column" -- there is no single
+    // column width left to name once `-` has gone past every zoom
+    // step.
+    let scale_text = if is_fit {
+        "Whole Run".to_string()
+    } else {
+        format!("{column_text} per Column")
     };
     // Issue #862: the single-run Signal's own axis is logarithmic
     // now, never the old fixed-scale rule -- a tile and the
@@ -8871,12 +8891,45 @@ fn signal_title(screen: &oscilloscope_core::screens::SignalScreen, wide: bool) -
     // own title never built by this function.
     match (&screen.model_label, wide) {
         (Some(model), true) => format!(
-            "Signal \u{b7} Tokens to {model} \u{b7} Sent Above \u{b7} Received Below \u{b7} {column_text} per Column \u{b7} Log Scale"
+            "Signal \u{b7} Tokens to {model} \u{b7} Sent Above \u{b7} Received Below \u{b7} {scale_text} \u{b7} Log Scale"
         ),
         (None, true) => format!(
-            "Signal \u{b7} Sent Above \u{b7} Received Below \u{b7} {column_text} per Column \u{b7} Log Scale"
+            "Signal \u{b7} Sent Above \u{b7} Received Below \u{b7} {scale_text} \u{b7} Log Scale"
         ),
         (_, false) => "Signal \u{b7} Sent Above \u{b7} Received Below \u{b7} Log Scale".to_string(),
+    }
+}
+
+#[cfg(test)]
+mod signal_title_tests {
+    use super::*;
+
+    fn screen_with_column_ms(column_ms: u64) -> oscilloscope_core::screens::SignalScreen {
+        oscilloscope_core::screens::SignalScreen {
+            column_ms,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn signal_title_writes_the_zoom_steps_in_their_own_units() {
+        assert!(signal_title(&screen_with_column_ms(50), true, false).contains("50 ms per Column"));
+        assert!(
+            signal_title(&screen_with_column_ms(1_000), true, false).contains("1 s per Column")
+        );
+        assert!(
+            signal_title(&screen_with_column_ms(30_000), true, false).contains("30 s per Column")
+        );
+        assert!(
+            signal_title(&screen_with_column_ms(60_000), true, false).contains("1 min per Column")
+        );
+    }
+
+    #[test]
+    fn signal_title_reads_whole_run_at_the_fit_zoom_regardless_of_column_ms() {
+        let title = signal_title(&screen_with_column_ms(1_234), true, true);
+        assert!(title.contains("Whole Run"), "{title}");
+        assert!(!title.contains("per Column"), "{title}");
     }
 }
 
@@ -9367,11 +9420,16 @@ fn draw_signal_chart(
     // selection sits somewhere the trace long since scrolled past.
     // Always `None` for a tile, which has no scrub of its own.
     scrub_col: Option<usize>,
+    // Whether the Signal is at its own "whole run" zoom (issue
+    // #862: one more `-` past the zoom table's own coarsest step) --
+    // read only when `title_override` is `None`, so a tile (which
+    // always passes one) never needs to care.
+    is_fit: bool,
     ctx: &DrawCtx,
 ) -> usize {
     let title = title_override
         .map(str::to_string)
-        .unwrap_or_else(|| signal_title(screen, wide));
+        .unwrap_or_else(|| signal_title(screen, wide, is_fit));
     let block = Block::default()
         .borders(Borders::ALL)
         .border_set(ratatui::symbols::border::ROUNDED)
@@ -10119,23 +10177,33 @@ fn draw_signal_seconds_row(
         },
     };
 
-    let cols_per_second = (1000.0 / screen.column_ms.max(1) as f64).round().max(1.0) as u64;
+    // Issue #862: seconds per column, as a float -- never rounded
+    // or floored to a whole column first, or every zoom step from
+    // 2 s per column up puts its ticks (and so the gap the Now
+    // label is cut to fit) in the wrong place, disagreeing with
+    // where the trace itself and the Now sweep actually land.
+    let column_s = (screen.column_ms.max(1) as f64) / 1_000.0;
+    let cols_per_second = 1.0 / column_s;
     // Issue #734: the step between tick labels, wide enough that the
     // farthest one this row will ever show (`format_signal_elapsed`'s
     // own text, at the window's own right edge) never runs into its
     // neighbour -- the same rule the Combined Signal's own seconds
     // row uses.
-    let max_elapsed_for_spacing = (start_col + content_width) as f64 / cols_per_second as f64;
+    let max_elapsed_for_spacing = (start_col + content_width) as f64 * column_s;
     let seconds_step =
         oscilloscope_core::format::signal_mark_step_s(cols_per_second, max_elapsed_for_spacing);
     let mut seconds = 0u64;
     loop {
-        let abs_col = seconds * cols_per_second;
-        if abs_col < start_col as u64 {
+        // The same bucket a timestamp this far into the run would
+        // land in (`screens::build_signal`'s own `col_of`): floored,
+        // never rounded, so a tick never reads one column later than
+        // the burst it is marking actually started.
+        let abs_col_f = (seconds as f64) / column_s;
+        if abs_col_f < start_col as f64 {
             seconds += seconds_step;
             continue;
         }
-        let col = (abs_col - start_col as u64) as usize;
+        let col = (abs_col_f - start_col as f64).floor() as usize;
         if col >= content_width {
             break;
         }
@@ -26197,6 +26265,7 @@ mod tape_frame_goldens {
                     oscilloscope_core::multi::format_shared_axis_label,
                     theme.accent_primary,
                     scrub_col,
+                    false,
                     &ctx,
                 );
             })
@@ -26238,6 +26307,7 @@ mod tape_frame_goldens {
                     oscilloscope_core::multi::format_shared_axis_label,
                     theme.accent_primary,
                     None,
+                    false,
                     &ctx,
                 );
             })
