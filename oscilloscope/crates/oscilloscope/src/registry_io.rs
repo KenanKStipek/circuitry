@@ -248,6 +248,25 @@ impl RegistryHandle {
         }
         let _ = registry::remove_entry(dir, &run_id);
     }
+
+    /// A new run started in the directory this watch is on (issue
+    /// #870): drops this handle's own entry for the run being
+    /// replaced, exactly as [`Self::remove`] already does on detach,
+    /// and clears `skip_write` too -- a watch that deferred to a
+    /// launcher's own entry for the *previous* run must still get a
+    /// chance to write its own for the new one, once that run's own
+    /// `run_start` is known, rather than staying deferred forever on
+    /// a decision made for a run that's already gone. Also refreshes
+    /// `started_at` to now, rather than this handle's own original
+    /// construction time -- the new run's own entry must sort into
+    /// Select's launch order by when *it* started, not by when this
+    /// watch first attached to the directory, however much earlier
+    /// that was.
+    pub fn reset_for_new_run(&mut self) {
+        self.remove();
+        self.skip_write = false;
+        self.started_at = now_rfc3339();
+    }
 }
 
 impl Drop for RegistryHandle {
@@ -481,6 +500,60 @@ mod tests {
         let path = registry::registry_file_path(&dir, "run-1");
         let entry: RegistryEntry = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(entry.orchestration, "/work/doc.yml");
+    }
+
+    /// Issue #870: the registry entry follows a new run id -- the
+    /// run being replaced loses its own entry, and `ensure_written`
+    /// is free to write the new run's the moment its own `run_start`
+    /// is known, even though this same handle already wrote once.
+    #[test]
+    fn reset_for_new_run_drops_the_old_entry_and_lets_ensure_written_write_a_new_one() {
+        let base = tempfile::tempdir().unwrap();
+        let dir = base.path().join("runs");
+        let mut handle = handle_for(&dir);
+        handle.ensure_written(&running_model("run-1", 1), "/work/doc.yml");
+        let old_path = registry::registry_file_path(&dir, "run-1");
+        assert!(old_path.exists());
+
+        handle.reset_for_new_run();
+        assert!(
+            !old_path.exists(),
+            "the run being replaced must lose its own entry"
+        );
+
+        handle.ensure_written(&running_model("run-2", 2), "/work/doc.yml");
+        let new_path = registry::registry_file_path(&dir, "run-2");
+        assert!(
+            new_path.exists(),
+            "the new run must get its own entry, even though this handle already wrote once"
+        );
+    }
+
+    #[test]
+    fn reset_for_new_run_refreshes_started_at() {
+        let base = tempfile::tempdir().unwrap();
+        let dir = base.path().join("runs");
+        let mut handle = handle_for(&dir);
+        handle.ensure_written(&running_model("run-1", 1), "/work/doc.yml");
+        let old_entry: RegistryEntry = serde_json::from_slice(
+            &std::fs::read(registry::registry_file_path(&dir, "run-1")).unwrap(),
+        )
+        .unwrap();
+
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let before = now_rfc3339();
+        handle.reset_for_new_run();
+        handle.ensure_written(&running_model("run-2", 2), "/work/doc.yml");
+        let after = now_rfc3339();
+        let new_entry: RegistryEntry = serde_json::from_slice(
+            &std::fs::read(registry::registry_file_path(&dir, "run-2")).unwrap(),
+        )
+        .unwrap();
+        assert!(
+            new_entry.started_at > old_entry.started_at,
+            "the new run's own entry must not carry the watch's original attach time"
+        );
+        assert!(before <= new_entry.started_at && new_entry.started_at <= after);
     }
 
     #[test]
