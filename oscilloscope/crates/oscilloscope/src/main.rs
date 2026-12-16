@@ -3531,7 +3531,7 @@ fn observe_tick_watch(
         events_tailer.clear_restart_pending();
     }
     let outgoing_run_id = current_run_id.clone();
-    let (switched, events_to_process, state_is_superseded) = resolve_run_switch(
+    let (switched, events_to_process, _) = resolve_run_switch(
         restarted,
         raw_events,
         state.as_ref(),
@@ -3539,12 +3539,17 @@ fn observe_tick_watch(
         last_run_start_id,
         superseded_run_ids,
     );
-    // A state naming a run this watch has already switched away from
-    // is ignored for the switch above, and must not be shown either
-    // -- the replaced run's own process keeps writing its live state
+    // A state naming a run this watch has switched away from is
+    // ignored for the switch above, and must not be shown either:
+    // the replaced run's own process keeps writing its live state
     // for a while after being replaced, with no way to know it no
-    // longer owns the screen.
-    let state = if state_is_superseded { None } else { state };
+    // longer owns the screen. Asked of the set as it stands after
+    // the switch, so the run this very tick has just left counts
+    // too: with runs back to back, its last live state and the next
+    // run's `run_start` can land between two polls.
+    let state = state.filter(|polled| {
+        live_state_run_id(polled).is_none_or(|id| !superseded_run_ids.contains(&id))
+    });
     if switched {
         let backfill_state = std::fs::read(run_dir.join("state.json"))
             .ok()
@@ -3709,14 +3714,18 @@ fn drain_until_ended_watch(
             last_state,
             history,
         );
+        if switched {
+            // Only this tick's own lines and state are the new run's.
+            // What the earlier ticks of this drain read belongs to the
+            // run that has just ended, whose log is cleared with the
+            // switch.
+            return (tick_lines, None, live_state, true);
+        }
         let done = tick_lines.is_empty();
         if live_state.is_some() {
             last_live = live_state;
         }
         lines.extend(tick_lines);
-        if switched {
-            return (lines, None, last_live, true);
-        }
         if done {
             break;
         }
@@ -7539,6 +7548,95 @@ mod tests {
             "state.json's own run-c must never be used for a's own switch entry"
         );
         assert_eq!(records[0].wall_s, 5.0);
+    }
+
+    /// Runs back to back: the run being left writes its last live
+    /// state, and the next run truncates the events file, between two
+    /// polls. The tick that switches then reads the new run's
+    /// `run_start` together with a live state that still names the
+    /// run it has just left. That state is the old run's: it must not
+    /// be diffed into the new run's fresh log, nor handed back as the
+    /// new run's state.
+    #[test]
+    fn observe_tick_watch_never_shows_the_run_it_just_left_on_the_tick_that_switches() {
+        let dir = tempfile::tempdir().unwrap();
+        let events_path = dir.path().join("events.jsonl");
+        std::fs::write(
+            &events_path,
+            "{\"v\":1,\"seq\":0,\"ts\":\"t\",\"ev\":\"run_start\",\"run_id\":\"run-a\",\"pid\":1111}\n",
+        )
+        .unwrap();
+        let live_state_path = dir.path().join("state.live.json");
+        std::fs::write(&live_state_path, br#"{"_run_id": "run-a"}"#).unwrap();
+        let mut live_poller = LiveStatePoller::new(&live_state_path);
+        let mut events_tailer = EventsTailer::new(&events_path);
+        let mut differ = Differ::new();
+        let mut model = RunModel::new();
+        let plan = PlanTree::empty();
+        let mut current_run_id: Option<String> = None;
+        let mut last_run_start_id: Option<String> = None;
+        let mut superseded_run_ids = HashSet::new();
+        let last_state: Option<serde_json::Value> = None;
+        let history = history_io::HistoryHandle::for_watch(None, None, None, None);
+
+        observe_tick_watch(
+            &mut live_poller,
+            &mut events_tailer,
+            &mut differ,
+            &mut model,
+            &plan,
+            dir.path(),
+            &mut current_run_id,
+            &mut last_run_start_id,
+            &mut superseded_run_ids,
+            &last_state,
+            &history,
+        );
+        assert_eq!(current_run_id.as_deref(), Some("run-a"));
+
+        // Between two polls: run-a's last live state (a step of its
+        // own, finished), then run-b's `run_start` in a truncated
+        // events file. run-b has not written a live state yet.
+        let tmp = dir.path().join("state.live.json.tmp");
+        std::fs::write(
+            &tmp,
+            br#"{"_run_id": "run-a", "prime": {"only_in_a": {"value": 1, "meta": {"created_at": "2026-01-01T00:00:00+00:00", "completed_at": "2026-01-01T00:00:01+00:00"}}}}"#,
+        )
+        .unwrap();
+        std::fs::rename(&tmp, &live_state_path).unwrap();
+        std::fs::write(
+            &events_path,
+            "{\"v\":1,\"seq\":0,\"ts\":\"t\",\"ev\":\"run_start\",\"run_id\":\"run-b\",\"pid\":2222}\n",
+        )
+        .unwrap();
+        let (lines, state, switched) = observe_tick_watch(
+            &mut live_poller,
+            &mut events_tailer,
+            &mut differ,
+            &mut model,
+            &plan,
+            dir.path(),
+            &mut current_run_id,
+            &mut last_run_start_id,
+            &mut superseded_run_ids,
+            &last_state,
+            &history,
+        );
+        assert!(switched, "run-b's own run_start after a restart switches");
+        assert_eq!(model.run_start_pid(), Some(2222));
+        assert!(
+            state.is_none(),
+            "the state polled on this tick names run-a, the run just left: {state:?}"
+        );
+        let from_a: Vec<&str> = lines
+            .iter()
+            .map(|line| line.text.as_str())
+            .filter(|text| text.contains("only_in_a"))
+            .collect();
+        assert!(
+            from_a.is_empty(),
+            "run-a's own step reached run-b's log: {from_a:?}"
+        );
     }
 
     /// electricity's own write order writes the live state, with the
