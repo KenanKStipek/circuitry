@@ -1054,7 +1054,7 @@ trailing `\r` dropped from each line (`split_json_lines`): U+2028, U+2029 and U+
 Node CLI's own `JSON.stringify` leaves raw inside a string, stay inside the line that carries
 them, so a reply containing one reads whole. Claude Code: the whole of stdout, or else the last
 line that parses as a JSON object, is the result — while streaming (`--output-format
-stream-json`) that object's own `type` must be absent, `null` or `"result"`, so a stream that
+stream-json`), the last such line whose `type` is absent, `null` or `"result"`, so a stream that
 ended before its result line has no answer; `is_error: true` (the exact bool,
 never `1`/`1.0`) or a non-zero exit both fail the call (`is_error` checked first), and a non-null
 `structured_output` (including `false`/`0`/`""`) becomes the answer, unwrapped only when the
@@ -1062,11 +1062,11 @@ sent schema itself was wrapped. Tokens: `input_tokens + cache_read_input_tokens 
 cache_creation_input_tokens` sent, `output_tokens` received; cost is `total_cost_usd`. pi: every
 `message_end` event whose own `message.role` is `"assistant"` updates the running usage totals
 and becomes the last answer; `stopReason` `error`/`aborted` or a non-zero exit (checked in that
-order) both fail the call. A raw control character (U+0000–U+001F, a lone `\r` included) inside
-an event's JSON text makes that line invalid JSON, so the event is dropped — the prior assistant
-message answers instead. Every reply's own token/cost
-sums run over every assistant turn the call made, not only the last, through `int()`/`float()`
-coercion (`py_int`, floats truncating toward zero; `NaN`/infinity raise).
+order) both fail the call. A raw control character (U+0000–U+001F) inside a string of an
+event's JSON text makes that line invalid JSON (a raw line break there cuts the line in two
+instead), so the event is dropped — the prior assistant message answers instead. Every reply's
+own token/cost sums run over every assistant turn the call made, not only the last, through
+`int()`/`float()` coercion (`py_int`, floats truncating toward zero; `NaN`/infinity raise).
 
 **Config** (`runtime.adapters.<name>`): `binary` (default `claude`/`pi`), `default_model`
 (default `""`), `thinking` (pi only, default `""`), `unset_env` (default the two names above;

@@ -233,6 +233,27 @@ def test_run_agent_cli_missing_binary_is_an_agent_cli_error(tmp_path: Path) -> N
         run_agent_cli([str(tmp_path / "nope")], env={}, timeout_seconds=5)
 
 
+def test_run_agent_cli_says_so_when_only_the_output_was_late(tmp_path: Path) -> None:
+    """The binary exits at once, but ``on_line`` is still busy with its
+    output when the timeout runs out: the message says what happened, and
+    doesn't claim anything was stopped.
+    """
+    fake = write_fake_cli(tmp_path, "fake", stdout="one\ntwo\n")
+    release = threading.Event()
+
+    def _on_line(line: str) -> None:
+        if line == "one":
+            release.wait(40.0)
+
+    started = time.monotonic()
+    try:
+        with pytest.raises(AgentCliTimeout, match="exited, but its output was still being read after 6s"):
+            run_agent_cli([str(fake)], env=dict(os.environ), timeout_seconds=6, on_line=_on_line)
+    finally:
+        release.set()
+    assert time.monotonic() - started < 25
+
+
 @pytest.mark.skipif(os.name != "posix", reason="process groups are POSIX-only")
 def test_run_agent_cli_timeout_kills_the_whole_process_group(tmp_path: Path) -> None:
     pid_file = tmp_path / "child.pid"

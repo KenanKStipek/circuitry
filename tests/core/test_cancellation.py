@@ -11,6 +11,8 @@ shape without a real sleep or a real signal.
 
 from __future__ import annotations
 
+import io
+import locale
 import logging
 import multiprocessing
 import os
@@ -31,6 +33,7 @@ from process_ownership_support import owned
 from circuitry.core import cancellation
 from circuitry.core.cancellation import (
     CancellationToken,
+    OutputNotHandedOver,
     RunCancelledBySignal,
     acquire_promptly,
     as_completed_promptly,
@@ -1022,15 +1025,17 @@ def test_run_tracked_on_line_lagging_past_5s_still_drains_fully_when_time_remain
 
     def _on_line(line: str) -> None:
         if line == "line-0":
-            time.sleep(6.0)
+            # Long enough to be still running five seconds after the
+            # process has exited, however late on a busy machine that is.
+            time.sleep(9.0)
 
     script = "for i in range(3): print('line-%d' % i)"
     t0 = time.monotonic()
-    result = run_tracked([sys.executable, "-c", script], on_line=_on_line, timeout=20.0)
+    result = run_tracked([sys.executable, "-c", script], on_line=_on_line, timeout=40.0)
     elapsed = time.monotonic() - t0
 
     assert result.stdout == "line-0\nline-1\nline-2\n"
-    assert elapsed < 20.0, f"run_tracked took {elapsed:.1f}s -- it waited out the full timeout"
+    assert elapsed < 40.0, f"run_tracked took {elapsed:.1f}s -- it waited out the full timeout"
 
 
 def test_run_tracked_on_line_never_waits_for_a_slow_callback_once_cancelled(
@@ -1077,12 +1082,14 @@ def test_run_tracked_on_line_still_drains_fully_inside_a_finally_blocks_cleanup(
 
     def _on_line(line: str) -> None:
         if line == "line-0":
-            time.sleep(6.0)
+            # Long enough to be still running five seconds after the
+            # process has exited, however late on a busy machine that is.
+            time.sleep(9.0)
 
     script = "for i in range(3): print('line-%d' % i, flush=True)"
     with token.cleanup():
         result = run_tracked(
-            [sys.executable, "-c", script], on_line=_on_line, new_session=True, timeout=30.0
+            [sys.executable, "-c", script], on_line=_on_line, new_session=True, timeout=40.0
         )
 
     assert result.returncode == 0
@@ -1091,8 +1098,9 @@ def test_run_tracked_on_line_still_drains_fully_inside_a_finally_blocks_cleanup(
 
 def test_run_tracked_on_line_still_inside_the_callback_at_the_deadline_is_a_timeout() -> None:
     """The process exits in time, but ``on_line`` is still busy with its
-    output when the call's own timeout runs out: that is a timeout, never
-    the lines read so far returned as if they were the whole output.
+    output when the call's own timeout runs out: that is a timeout of its
+    own kind (a ``subprocess.TimeoutExpired`` all the same), never the
+    lines read so far returned as if they were the whole output.
     """
     release = threading.Event()
 
@@ -1103,7 +1111,7 @@ def test_run_tracked_on_line_still_inside_the_callback_at_the_deadline_is_a_time
     script = "for i in range(3): print('line-%d' % i, flush=True)"
     t0 = time.monotonic()
     try:
-        with pytest.raises(subprocess.TimeoutExpired):
+        with pytest.raises(OutputNotHandedOver):
             run_tracked([sys.executable, "-c", script], on_line=_on_line, timeout=7.0)
         elapsed = time.monotonic() - t0
     finally:
@@ -1141,6 +1149,126 @@ def test_run_tracked_on_line_does_not_wait_for_a_pipe_something_else_keeps_writi
                 os.kill(int(holder.split()[1]), signal.SIGKILL)
             except ProcessLookupError:
                 pass
+
+
+@pytest.mark.skipif(os.name != "posix", reason="the pipe can only be asked what it holds on POSIX")
+def test_run_tracked_on_line_slower_than_a_background_writer_still_returns_the_output() -> None:
+    """A command that exits cleanly but leaves a background process printing
+    to its stdout faster than ``on_line`` handles a line: the reader never
+    runs out of lines, and is inside ``on_line`` nearly all the time. The
+    command's own output is complete all the same, so ``run_tracked``
+    returns it a few seconds after the exit -- it neither waits out its
+    timeout nor reports one.
+    """
+    script = (
+        "import subprocess, sys\n"
+        "chatter = 'import sys, time\\nfor i in range(3000):\\n    print(\"later %d\" % i, flush=True)\\n    time.sleep(0.02)\\n'\n"
+        "child = subprocess.Popen([sys.executable, '-c', chatter],"
+        " start_new_session=True, stderr=subprocess.DEVNULL)\n"
+        "print('holder %d' % child.pid, flush=True)\n"
+        "for i in range(5): print('own %d' % i, flush=True)\n"
+        "print('done', flush=True)\n"
+    )
+    seen: list[str] = []
+
+    def _on_line(line: str) -> None:
+        seen.append(line)
+        time.sleep(0.03)
+
+    t0 = time.monotonic()
+    try:
+        result = run_tracked([sys.executable, "-c", script], on_line=_on_line, timeout=40.0)
+        elapsed = time.monotonic() - t0
+        own = [line for line in result.stdout.splitlines() if not line.startswith("later ")]
+        assert result.returncode == 0
+        assert own[1:] == ["own 0", "own 1", "own 2", "own 3", "own 4", "done"]
+        assert elapsed < 20.0, f"run_tracked took {elapsed:.1f}s -- it waited on the background process"
+    finally:
+        holder = next((line for line in seen if line.startswith("holder ")), None)
+        if holder is not None:
+            try:
+                os.kill(int(holder.split()[1]), signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+
+
+@pytest.mark.skipif(os.name != "posix", reason="the pipe can only be asked what it holds on POSIX")
+def test_counting_pipe_is_drained_once_what_was_in_it_at_the_exit_has_been_read() -> None:
+    """``_CountingPipe`` says ``drained`` at the start of the first raw read
+    that follows everything the pipe held when ``exit_seen`` was set --
+    never before that, and never while ``exit_seen`` is unset.
+    """
+    read_fd, write_fd = os.pipe()
+    pipe = cancellation._CountingPipe(read_fd)
+    reader = io.BufferedReader(pipe)
+    try:
+        os.write(write_fd, b"one\ntwo\n")
+        assert reader.readline() == b"one\n"
+        assert (pipe.bytes_read, pipe.drained) == (8, False)
+
+        # "two" is already in the buffered layer: no raw read, nothing decided.
+        pipe.exit_seen = True
+        assert reader.readline() == b"two\n"
+        assert (pipe.own_total, pipe.drained) == (None, False)
+
+        # The next raw read finds 6 more bytes in the pipe: they were written
+        # before the exit was seen, so they are still the process's own.
+        os.write(write_fd, b"three\n")
+        assert reader.readline() == b"three\n"
+        assert (pipe.own_total, pipe.bytes_read, pipe.drained) == (14, 14, False)
+
+        # Whatever arrives now is somebody else's: the read that goes to
+        # fetch it starts with everything of the process's own handed on.
+        os.write(write_fd, b"later\n")
+        assert reader.readline() == b"later\n"
+        assert pipe.drained is True
+    finally:
+        os.close(write_fd)
+        reader.close()
+
+
+def test_counting_pipe_decides_nothing_before_the_exit_is_seen() -> None:
+    read_fd, write_fd = os.pipe()
+    pipe = cancellation._CountingPipe(read_fd)
+    reader = io.BufferedReader(pipe)
+    try:
+        os.write(write_fd, b"one\n")
+        assert reader.readline() == b"one\n"
+        os.write(write_fd, b"two\n")
+        assert reader.readline() == b"two\n"
+        os.close(write_fd)
+        write_fd = -1
+        assert reader.readline() == b""
+        assert (pipe.bytes_read, pipe.own_total, pipe.drained) == (8, None, False)
+    finally:
+        if write_fd != -1:
+            os.close(write_fd)
+        reader.close()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="the stream is only rebuilt on POSIX")
+@pytest.mark.skipif(
+    locale.getpreferredencoding(False).lower().replace("-", "") != "utf8",
+    reason="the child's bytes are UTF-8",
+)
+def test_run_tracked_on_line_reads_text_through_the_counting_pipe_unchanged() -> None:
+    """The stream ``on_line``'s reader reads through is rebuilt on a counting
+    pipe: the decoding and the newline translation are what a plain
+    ``subprocess.run(text=True)`` gives, and a line ends at a newline only.
+    """
+    script = (
+        "import sys\n"
+        "sys.stdout.buffer.write('caf\\u00e9 \\u2028 one\\r\\ntwo\\rthree\\n'.encode('utf-8'))\n"
+    )
+    seen: list[str] = []
+    result = run_tracked([sys.executable, "-c", script], on_line=seen.append, timeout=20.0)
+    plain = subprocess.run(
+        [sys.executable, "-c", script], capture_output=True, text=True, timeout=20.0, check=False
+    )
+
+    assert plain.stdout == "caf\u00e9 \u2028 one\ntwo\nthree\n"
+    assert result.stdout == plain.stdout
+    assert seen == ["caf\u00e9 \u2028 one", "two", "three"]
 
 
 def test_run_tracked_on_line_does_not_wait_for_a_pipe_something_else_keeps_open() -> None:

@@ -47,10 +47,12 @@ add on top.
 from __future__ import annotations
 
 import contextvars
+import io
 import logging
 import os
 import queue
 import signal
+import struct
 import subprocess
 import threading
 import time
@@ -1144,16 +1146,113 @@ _ON_LINE_WAIT_BUDGET_S = 5.0
 _ON_LINE_SAMPLE_S = 0.05
 
 
-class _ReaderActivity:
-    """Whether an ``on_line`` reader thread is inside ``on_line`` right now,
-    for the wait that follows the process's exit in :func:`run_tracked`.
-    Written by the reader thread only, read by the thread that waits for it.
+class OutputNotHandedOver(subprocess.TimeoutExpired):
+    """Raised by :func:`run_tracked` when the process exited within its
+    timeout, but its output lines had not all been handed to ``on_line``
+    when the timeout ran out. The process is gone by then, so nothing is
+    killed; whatever it left running is left as after any other exit.
     """
 
-    __slots__ = ("in_callback",)
+
+def _pending_bytes(fd: int) -> int | None:
+    """How many bytes are waiting unread in the pipe behind *fd*, or ``None``
+    where that can't be asked (no ``FIONREAD``, as on Windows)."""
+    try:
+        import fcntl
+        import termios
+    except ImportError:
+        return None
+    try:
+        raw = fcntl.ioctl(fd, termios.FIONREAD, b"\0\0\0\0")
+    except OSError:
+        return None
+    return int(struct.unpack("i", raw)[0])
+
+
+class _CountingPipe(io.FileIO):
+    """The read end of a tracked process's stdout pipe, for the wait that
+    follows the process's exit in :func:`run_tracked`: it can say when
+    everything the process itself wrote has been read and handed on.
+
+    The ``on_line`` reader thread reads through it. A raw read starts only
+    when the buffered layers above it hold no complete line, which means
+    that every line read so far has been handed to ``on_line`` and
+    ``on_line`` has returned. Once ``exit_seen`` is set (the process has
+    exited, so nothing more of its own can arrive), the next raw read
+    fixes how many bytes of its output were still in the pipe
+    (``own_total``), and the first raw read that starts after those have
+    been read sets ``drained``. Everything is decided on the reader
+    thread, at the start of a read: the waiting thread only sets
+    ``exit_seen`` and reads ``drained``.
+    """
+
+    def __init__(self, fd: int) -> None:
+        super().__init__(fd, "rb", closefd=True)
+        self.bytes_read = 0
+        self.exit_seen = False
+        self.own_total: int | None = None
+        self.drained = False
+
+    def readinto(self, buffer: Any) -> int | None:
+        if self.exit_seen and not self.drained:
+            if self.own_total is None:
+                pending = _pending_bytes(self.fileno())
+                if pending is not None:
+                    self.own_total = self.bytes_read + pending
+            if self.own_total is not None and self.bytes_read >= self.own_total:
+                self.drained = True
+        count = super().readinto(buffer)
+        if count:
+            self.bytes_read += count
+        return count
+
+    def readall(self) -> bytes:
+        data = super().readall()
+        self.bytes_read += len(data)
+        return data
+
+
+def _counting_stdout(stream: Any) -> tuple[Any, _CountingPipe | None]:
+    """*stream* -- a ``Popen``'s own stdout, nothing read from it yet --
+    rebuilt on a :class:`_CountingPipe`, with the same buffering, encoding
+    and error handling. ``(stream, None)``, unchanged, when it isn't one of
+    the two shapes ``Popen`` makes, or off POSIX, where the pipe can't be
+    asked how much it holds."""
+    if os.name != "posix":
+        return stream, None
+    text = isinstance(stream, io.TextIOWrapper)
+    buffered = stream.buffer if text else stream
+    if not isinstance(buffered, io.BufferedReader) or not isinstance(buffered.raw, io.FileIO):
+        return stream, None
+    try:
+        # Before anything is taken apart: if this fails, nothing has changed.
+        fd = os.dup(buffered.raw.fileno())
+    except OSError:
+        return stream, None
+    encoding, errors = (stream.encoding, stream.errors) if text else (None, None)
+    if text:
+        stream.detach()
+    buffered.detach().close()
+    pipe = _CountingPipe(fd)
+    rebuilt: Any = io.BufferedReader(pipe)
+    if text:
+        rebuilt = io.TextIOWrapper(rebuilt, encoding=encoding, errors=errors)
+    return rebuilt, pipe
+
+
+class _ReaderActivity:
+    """What an ``on_line`` reader thread is doing, for the wait that follows
+    the process's exit in :func:`run_tracked`: ``in_callback``, whether it
+    is inside ``on_line`` right now (written by the reader thread only),
+    and ``pipe``, the :class:`_CountingPipe` it reads through, when there
+    is one.
+    """
+
+    __slots__ = ("in_callback", "pipe")
 
     def __init__(self) -> None:
         self.in_callback = False
+        self.pipe: _CountingPipe | None = None
 
 
 def _wait_for_line_reader(
@@ -1164,27 +1263,37 @@ def _wait_for_line_reader(
 ) -> bool:
     """Wait for an ``on_line`` reader thread once its process has exited.
     Returns ``True`` only when the call's own *deadline* passed with the
-    reader still inside ``on_line``, which the caller reports as a timeout.
+    reader still handing the process's own output to ``on_line``, which
+    the caller reports as :class:`OutputNotHandedOver`.
 
     A reader that outlives its process is doing one of two things. It is
     still working through output the process already wrote, because
     ``on_line`` is slow (a synchronous ``--events`` write, say): then the
-    wait goes on, so the output is never cut short. Or it is blocked
-    reading a pipe that something else still holds open (a background
-    process the command started), which may even keep writing to it:
-    then nothing the caller needs is still to come. The two are told
-    apart by where the reader spends its time. Time inside ``on_line`` is
-    not counted; time spent waiting for output is, and
-    ``_ON_LINE_WAIT_BUDGET_S`` of it in total ends the wait, so a pipe
-    held open costs what it always did.
+    wait goes on, so the output is never cut short. Or something else
+    still holds the pipe open (a background process the command started),
+    silent or still writing to it: then nothing the caller needs is still
+    to come, and the wait ends ``_ON_LINE_WAIT_BUDGET_S`` after the exit,
+    as it always did.
 
-    For the first ``_ON_LINE_WAIT_BUDGET_S`` nothing else ends the wait: a
-    reader gets that long to reach EOF on every path, a cancellation that
-    killed the process included. After that a cancellation ends it (not
-    inside a ``finally:`` block's own cleanup, which runs to completion),
-    and so does *deadline* for a reader that is inside ``on_line`` when it
-    passes.
+    Where the reader reads through a :class:`_CountingPipe`, the pipe says
+    which it is: ``drained`` means everything the process itself wrote has
+    been read and handed on. Where it can't (off POSIX; a reader that was
+    already blocked on the empty pipe when the process exited, and so
+    never starts another read), time tells the two apart: time inside
+    ``on_line`` is not counted, time spent waiting for output is, and
+    ``_ON_LINE_WAIT_BUDGET_S`` of it in total ends the wait.
+
+    For the first ``_ON_LINE_WAIT_BUDGET_S`` only that budget ends the
+    wait: a reader gets that long to reach EOF on every path, a
+    cancellation that killed the process included, and output a command
+    leaves a child of its own to finish writing is still collected. After
+    that a drained pipe ends it, a cancellation ends it (not inside a
+    ``finally:`` block's own cleanup, which runs to completion), and so
+    does *deadline* for a reader that is inside ``on_line`` when it passes.
     """
+    pipe = activity.pipe
+    if pipe is not None:
+        pipe.exit_seen = True
     started = time.monotonic()
     previous = started
     waited = 0.0
@@ -1199,6 +1308,8 @@ def _wait_for_line_reader(
             return False
         if now - started < _ON_LINE_WAIT_BUDGET_S:
             continue
+        if pipe is not None and pipe.drained:
+            return False
         if token.is_set() and not token.in_cleanup():
             return False
         if working and deadline is not None and now >= deadline:
@@ -1700,7 +1811,8 @@ def run_tracked(
     # only a brief bound, since `_communicate_promptly` already waited for
     # its EOF against the deadline (or an except block's own kill ended the
     # step without waiting for it); `on_line`'s reader has a 5s bound, and
-    # once the process has exited by itself `_wait_for_line_reader` instead.
+    # once `_communicate_promptly` has returned `_wait_for_line_reader`
+    # instead.
     reader_threads: list[tuple[threading.Thread, float | None]] = []
     # Kept so the finally block below can wait for this one thread — and
     # only this one, and only once `_communicate_promptly` has returned —
@@ -1709,11 +1821,11 @@ def run_tracked(
     on_line_thread: threading.Thread | None = None
     on_line_activity = _ReaderActivity()
     # Set when the call's own deadline passed with that reader still
-    # inside `on_line`: reported as a timeout once the process is cleaned up.
+    # handing the process's own output to `on_line`.
     reader_overran = False
     if on_line is not None and proc.stdout is not None:
         stdout_lines = []
-        raw_stdout = proc.stdout
+        raw_stdout, on_line_activity.pipe = _counting_stdout(proc.stdout)
         proc.stdout = None
         on_line_thread = threading.Thread(
             target=_read_lines_promptly,
@@ -1835,22 +1947,24 @@ def run_tracked(
                     continue
                 reader_thread.join(timeout=join_timeout)
             # Only when `_communicate_promptly` returned: the process has
-            # exited, and what is left of its output is whatever
-            # `on_line_thread` has not read yet. `_wait_for_line_reader`
-            # waits for it while it works and stops once it is only
-            # waiting on a pipe something else holds open.
+            # exited (by itself, or killed by a cancellation), and what is
+            # left of its output is whatever `on_line_thread` has not
+            # handed on yet. `_wait_for_line_reader` waits for that and
+            # for nothing else.
             if success and on_line_thread is not None:
                 reader_overran = _wait_for_line_reader(
                     on_line_thread, on_line_activity, token, call_deadline
                 )
 
     if reader_overran and timeout is not None:
-        # The process exited in time, but its output had not all been read
-        # (and handed to `on_line`) when this call's own deadline passed:
-        # a timeout, the same as a live-chunk reader still short of EOF at
+        # The process exited in time, but its output had not all been
+        # handed to `on_line` when this call's own deadline passed: a
+        # timeout, the same as a live-chunk reader still short of EOF at
         # the deadline is, never the lines read so far passed off as the
-        # whole output.
-        raise subprocess.TimeoutExpired(proc.args, timeout)
+        # whole output. Nothing is killed here: the process was reaped
+        # long ago, and a process group whose leader is gone is not safe
+        # to signal this much later (see `_repeat_group_kill`).
+        raise OutputNotHandedOver(proc.args, timeout)
     if stdout_lines is not None:
         stdout = "".join(stdout_lines)
     if decode_errors:

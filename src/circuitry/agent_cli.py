@@ -35,7 +35,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from .core.cancellation import get_token, run_tracked
+from .core.cancellation import OutputNotHandedOver, get_token, run_tracked
 
 #: Variables a parent pi or Claude Code session exports to its children.
 #: A CLI that inherits them acts as part of that session, so they are
@@ -397,8 +397,10 @@ def run_agent_cli(
     ``input`` is written to stdin, which is then closed. Tracked by
     ``core.cancellation``: a cancelled run kills the whole process group and
     raises ``RunCancelledBySignal``. Raises :class:`AgentCliTimeout` after
-    ``timeout_seconds`` (the group is killed first) and
-    :class:`AgentCliError` when the binary cannot be started.
+    ``timeout_seconds`` (the group is killed first; when the binary had
+    exited by then and only its output was still being handed to
+    ``on_line``, nothing is left to kill) and :class:`AgentCliError` when
+    the binary cannot be started.
 
     ``on_line``, when given, sees each line of stdout as it arrives (#636) --
     see :func:`circuitry.core.cancellation.run_tracked`.
@@ -414,6 +416,10 @@ def run_agent_cli(
             new_session=True,
             on_line=on_line,
         )
+    except OutputNotHandedOver as exc:
+        raise AgentCliTimeout(
+            f"{name} exited, but its output was still being read after {timeout_seconds:g}s."
+        ) from exc
     except subprocess.TimeoutExpired as exc:
         raise AgentCliTimeout(
             f"{name} did not finish within {timeout_seconds:g}s; it was stopped "
