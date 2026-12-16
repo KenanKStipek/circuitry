@@ -1122,12 +1122,21 @@ fn pressing_2_during_a_live_run_opens_the_flow_screen() {
         screen.contains("Flow \u{b7}"),
         "expected the Flow screen's own rail pane after pressing 2; screen:\n{screen}"
     );
+    // Issue #863: the level is a container with two or more steps of
+    // its own, or the run -- `gate`'s own `then:` holds one step
+    // (`slow`) alone, so the level stays the run itself, with the
+    // decision drawn alongside the run's own Start/End sentinels,
+    // never just the one leaf station on its own.
     let screen = wait_for_screen_texts(
         &captured_buf,
-        &["◆", "gate", "Story"],
+        &["■ Start", "◆", "gate", "slow", "■ End", "Story"],
         Duration::from_secs(10),
     );
     {
+        assert!(
+            screen.contains("■ Start"),
+            "expected the run's own Start sentinel after pressing 2; screen:\n{screen}"
+        );
         assert!(
             screen.contains("◆"),
             "expected the named if's own decision row after pressing 2; screen:\n{screen}"
@@ -1135,6 +1144,14 @@ fn pressing_2_during_a_live_run_opens_the_flow_screen() {
         assert!(
             screen.contains("gate"),
             "expected gate's own row after pressing 2; screen:\n{screen}"
+        );
+        assert!(
+            screen.contains("slow"),
+            "expected the taken branch's own row after pressing 2; screen:\n{screen}"
+        );
+        assert!(
+            screen.contains("■ End"),
+            "expected the run's own End sentinel after pressing 2; screen:\n{screen}"
         );
         assert!(
             screen.contains("Story"),
@@ -1204,10 +1221,13 @@ fn pressing_2_during_a_live_run_opens_the_flow_screen() {
     assert_no_leftover_process(work.path());
 }
 
-/// Issue #691's own acceptance item: `↓`/`↑` select a lane on the
-/// Flow screen over a live tree loop's own passes, turning follow
-/// off and back on the same way the Tape's own land-back rule
-/// does; `+`/`-` open and fold the selected fork's own lanes.
+/// Issue #863's own band: `↓`/`↑` select a lane on the Flow
+/// screen over a live loop's own passes, turning follow off and
+/// back on the same way the Tape's own land-back rule does; `+`/`-`
+/// fold and open the band. With room for every lane (a tall enough
+/// pane), the band starts open -- one row per lane -- rather than
+/// folded, so `-`/`+` are exercised in that order here, not `+`
+/// first.
 #[test]
 fn flow_up_down_and_plus_minus_select_and_fold_a_live_loops_own_lanes() {
     if !e2e_enabled() {
@@ -1220,7 +1240,7 @@ fn flow_up_down_and_plus_minus_select_and_fold_a_live_loops_own_lanes() {
     let doc = write_doc(
         work.path(),
         "do.yml",
-        "interface:\n  inputs:\n    items: {type: array, default: [\"a\", \"b\", \"c\", \"d\"]}\neffects:\n  - type: loop\n    name: fan\n    each:\n      in: input.items\n    flow: tree\n    max_concurrency: 1\n    body:\n      - name: slow\n        type: tool\n        provider: shell\n        params:\n          command: tail\n          args: [\"-f\", \"/dev/null\"]\n          allowed_commands: [\"tail\"]\n",
+        "interface:\n  inputs:\n    items: {type: array, default: [\"a\", \"b\", \"c\", \"d\"]}\neffects:\n  - type: loop\n    name: fan\n    each:\n      in: input.items\n    flow: tree\n    max_concurrency: 4\n    body:\n      - name: slow\n        type: tool\n        provider: shell\n        params:\n          command: tail\n          args: [\"-f\", \"/dev/null\"]\n          allowed_commands: [\"tail\"]\n",
     );
     let config = write_doc(work.path(), "config.json", SCRIPTED_CONFIG);
 
@@ -1238,39 +1258,53 @@ fn flow_up_down_and_plus_minus_select_and_fold_a_live_loops_own_lanes() {
     );
 
     wait_for_pattern(&captured_buf, b"\x1b[?1049h", Duration::from_secs(20));
+    // Every lane is real and running at once (`max_concurrency: 4`),
+    // so the band never carries an ahead placeholder that `↑`/`↓`
+    // can't actually land on.
     wait_for_step_start(
         &out_dir.path().join("events.jsonl"),
-        "prime.fan.iter_0.slow",
+        "prime.fan.iter_3.slow",
         Duration::from_secs(20),
     );
     std::thread::sleep(SIGNAL_DELAY);
 
-    let before_2 = captured_buf.lock().unwrap().len();
     send_bytes(&mut master, b"2");
-    wait_for_pattern_since(&captured_buf, before_2, b"fan", Duration::from_secs(10));
-    {
-        let whole = captured_buf.lock().unwrap().clone();
-        let screen = support::screen_grid(&whole, 200, 60).join("\n");
-        assert!(
-            screen.contains("fan") && screen.contains("4 lanes"),
-            "expected the loop's own folded lane band after pressing 2; screen:\n{screen}"
-        );
-    }
+    // The band draws open from the very first frame (DESIGN.md
+    // §6.3g: "it starts open when the pane has the rows"): the
+    // host station, the double-lined top join, one row per lane and
+    // the bottom join, all in the one wait.
+    wait_for_screen_texts(
+        &captured_buf,
+        &["fan", "═╦═", "╠═ ● b", "╠═ ● c", "╚═ ● d", "═╩══"],
+        Duration::from_secs(10),
+    );
 
-    // `+` opens three lanes; the fork then draws real lane content
-    // (a station per open lane) instead of the folded band alone.
-    send_bytes(&mut master, b"+");
-    wait_for_screen_text(&captured_buf, "slow", Duration::from_secs(10));
-
-    // `↓` selects the next lane; `↑` selects back.
-    send_bytes(&mut master, b"\x1b[B");
-    std::thread::sleep(Duration::from_millis(400));
+    // `↑` with nothing selected lands on the last lane, `d` -- a
+    // different lane than the one follow is itself on (`a`, the
+    // first running pass): the Selected pane now names it (the
+    // body is one step, so `d`'s own station reads as that step
+    // directly), and the title loses `Following`.
     send_bytes(&mut master, b"\x1b[A");
-    std::thread::sleep(Duration::from_millis(400));
+    wait_for_screen(&captured_buf, Duration::from_secs(10), |screen| {
+        screen.contains("iter_3") && screen.contains("Selected") && !screen.contains("Following")
+    });
 
-    // `-` folds the lanes back into their own band.
+    // `-` folds the band back to its own `N lanes +` block.
     send_bytes(&mut master, b"-");
-    wait_for_screen_text(&captured_buf, "lanes +", Duration::from_secs(10));
+    wait_for_screen_text(&captured_buf, "4 lanes +", Duration::from_secs(10));
+
+    // `+` opens it again -- real lane content (a station per lane)
+    // replaces the folded block.
+    send_bytes(&mut master, b"+");
+    wait_for_screen_texts(
+        &captured_buf,
+        &["╠═ ● b", "╠═ ● c", "╚═ ● d"],
+        Duration::from_secs(10),
+    );
+
+    // `f` brings `Following` back.
+    send_bytes(&mut master, b"f");
+    wait_for_screen_text(&captured_buf, "Following", Duration::from_secs(10));
 
     send_bytes(&mut master, b"q");
     // Confirming a live-run cancel with `y` only works once the
