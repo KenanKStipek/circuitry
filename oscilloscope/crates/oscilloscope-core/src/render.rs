@@ -1769,7 +1769,12 @@ fn build_header(
     // rule as `tokens_sent`/`tokens_received` above, just reading
     // `tokens_cached_in` instead -- `None` once nothing at all has
     // reported it, since "absent" and "reported zero" are different
-    // facts a front end must tell apart.
+    // facts a front end must tell apart. A kept row's own node has
+    // left `flat` (issue #857, same as `tokens_sent`/`_received`
+    // above): `model.kept_cached_in_total` adds the same durable
+    // per-step record's own contribution for exactly those rows on
+    // top, rather than forgetting it the instant a `use` child with
+    // declared `outputs:` drops it from state.
     let tokens_cached_in = state
         .and_then(run_totals)
         .and_then(|totals| totals.get("tokens_cached_in").and_then(Value::as_u64))
@@ -1782,7 +1787,10 @@ fn build_header(
                     total += n;
                 }
             }
-            any.then_some(total)
+            match (any.then_some(total), model.kept_cached_in_total(flat)) {
+                (None, None) => None,
+                (flat_total, kept_total) => Some(flat_total.unwrap_or(0) + kept_total.unwrap_or(0)),
+            }
         });
 
     // Issue #702's cancelled-run case: a leftover `meta.live` whose
@@ -6257,6 +6265,49 @@ mod tests {
                 "Totals must never double this step's tokens, whichever of state or events caught up first"
             );
         }
+    }
+
+    /// Issue #857: the header's own cached-input total keeps a kept
+    /// row's own figure too, the same as `tokens_sent`/`tokens_
+    /// received` already do -- a `use` child with declared
+    /// `outputs:` that reported cached input before it dropped from
+    /// state must not make the Totals row's own cached figure go
+    /// back down to nothing.
+    #[test]
+    fn tokens_cached_in_keeps_a_kept_rows_own_figure() {
+        let plan = PlanTree::empty();
+        let mut model = RunModel::new();
+        model.observe(
+            &json!({"prime": {"value": null, "meta": {"completed_at": null},
+                "ask": {"value": null, "meta": {"created_at": "t0", "completed_at": null, "error": null}}
+            }}),
+            &plan,
+            ProcessState::Running,
+        );
+        model.observe(
+            &json!({"prime": {"value": null, "meta": {"completed_at": null},
+                "ask": {"value": "ok", "meta": {"created_at": "t0", "completed_at": "t1",
+                    "error": null, "tokens_sent": 100, "tokens_received": 20, "tokens_cached_in": 80}}
+            }}),
+            &plan,
+            ProcessState::Running,
+        );
+        // `ask`'s own node has since left state entirely (its `use`
+        // parent, with declared `outputs:`, dropped it once it
+        // succeeded).
+        let state = json!({"prime": {"value": null, "meta": {"completed_at": null}}});
+        let rendered = build(
+            "do.yml",
+            "cof",
+            &plan,
+            &mut model,
+            Some(&state),
+            ProcessState::Running,
+            1.0,
+            "t1",
+            &[],
+        );
+        assert_eq!(rendered.header.tokens_cached_in, Some(80));
     }
 
     /// A running agent known only from `--events` (no state node at

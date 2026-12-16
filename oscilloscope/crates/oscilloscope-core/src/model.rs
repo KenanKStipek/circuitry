@@ -1435,12 +1435,18 @@ pub struct StepInterval {
     pub start_ts: String,
     pub end_ts: String,
     pub ok: bool,
-    /// `None` for an events-sourced interval (DESIGN.md: events carry
-    /// no token/cost figures at all) -- state-sourced intervals
+    /// `None` for an events-sourced interval whose own `end` line
+    /// carried neither (an engine that doesn't write #860's own
+    /// token-count fields on it yet) -- state-sourced intervals
     /// always have a number here, `0` when the node reported none.
     pub tokens_sent: Option<u64>,
     pub tokens_received: Option<u64>,
     pub cost_usd: Option<f64>,
+    /// Issue #627/#780's cached input, the same "absent, not a false
+    /// zero" rule [`node_cached_tokens`] itself follows -- `None`
+    /// for an events-sourced interval with no `end`-line figure of
+    /// its own to carry it either.
+    pub tokens_cached_in: Option<u64>,
 }
 
 /// [`RunModel::step_intervals`]'s own bound (issue #649).
@@ -1582,7 +1588,7 @@ impl RunModel {
                 error,
                 tokens_sent,
                 tokens_received,
-                tokens_cached_in: _,
+                tokens_cached_in,
                 tokens_cache_write: _,
                 cost_usd,
             } => {
@@ -1614,6 +1620,7 @@ impl RunModel {
                                     .is_some()
                                     .then(|| tokens_received.unwrap_or(0)),
                                 cost_usd: *cost_usd,
+                                tokens_cached_in: *tokens_cached_in,
                             });
                         }
                     }
@@ -2075,11 +2082,12 @@ impl RunModel {
     /// Pushes a state-sourced interval (`observe`'s own "just finished"
     /// hook) -- or, when `path` already has id-paired event coverage
     /// (issue #780), backfills tokens and cost onto that events-
-    /// sourced interval instead, since an `end` event carries neither
-    /// (DESIGN.md): the state node is the one source that ever does,
-    /// whichever source gave the interval its own timing. A no-op
-    /// once this exact `(path, created_at)` pass was already recorded
-    /// on an earlier redraw.
+    /// sourced interval instead, when its own `end` event carried
+    /// neither (an engine that doesn't write #860's own token-count
+    /// fields on it yet): the state node is the one source that
+    /// always has them, whichever source gave the interval its own
+    /// timing. A no-op once this exact `(path, created_at)` pass was
+    /// already recorded on an earlier redraw.
     fn push_state_interval(
         &mut self,
         path: &str,
@@ -2089,6 +2097,7 @@ impl RunModel {
     ) {
         let (tokens_sent, tokens_received) = node_tokens(&node.meta);
         let cost_usd = node.meta.get("cost_usd").and_then(Value::as_f64);
+        let tokens_cached_in = node_cached_tokens(&node.meta).0;
         if self.paths_with_id_events.contains(path) {
             // The matching `end` event already pushed this pass's own
             // `StepInterval` with its timing and no tokens (`None`);
@@ -2107,6 +2116,7 @@ impl RunModel {
                 interval.tokens_sent = Some(tokens_sent);
                 interval.tokens_received = Some(tokens_received);
                 interval.cost_usd = cost_usd;
+                interval.tokens_cached_in = tokens_cached_in;
                 self.note_interval_with_tokens(path, index);
             }
             return;
@@ -2124,6 +2134,7 @@ impl RunModel {
             tokens_sent: Some(tokens_sent),
             tokens_received: Some(tokens_received),
             cost_usd,
+            tokens_cached_in,
         });
     }
 
@@ -2149,6 +2160,30 @@ impl RunModel {
                 recv + iv.tokens_received.unwrap_or(0),
             )
         })
+    }
+
+    /// Every cached-input token osi has ever seen for a path that
+    /// has since left `flat` entirely (issue #627/#780/#857, a `use`
+    /// child with declared `outputs:` chief among them), summed over
+    /// every interval recorded for it -- a caller sums `flat`'s own
+    /// present nodes separately, so this only ever adds a kept row's
+    /// contribution, never a still-present one's a second time. The
+    /// same "absent, not a false zero" rule [`node_cached_tokens`]
+    /// itself follows: `None` only when nothing kept has ever
+    /// reported one.
+    pub fn kept_cached_in_total(&self, flat: &BTreeMap<String, NodeMeta>) -> Option<u64> {
+        let mut any = false;
+        let mut total = 0u64;
+        for iv in &self.step_intervals {
+            if flat.contains_key(&iv.path) {
+                continue;
+            }
+            if let Some(n) = iv.tokens_cached_in {
+                any = true;
+                total += n;
+            }
+        }
+        any.then_some(total)
     }
 
     /// The last token figures osi ever actually saw for this exact
