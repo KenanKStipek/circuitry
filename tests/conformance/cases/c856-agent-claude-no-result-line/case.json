@@ -1,0 +1,7 @@
+{
+  "spec_case": "issue #856: the agent tool's claude_code engine, a stream-json turn that ends without its own result line",
+  "description": "The fake prints an init line and one partial assistant message, then exits 0 without ever printing the terminal `result` object. `parse_claude_output`'s own `stream` default (true) applies to the agent tool's Claude engine too, so this fails the attempt `... without an answer`, on_error: continue absorbing it -- never succeeding with empty text the way reading just the last printed line used to.",
+  "engines": ["python", "electricity"],
+  "cli_args": ["-e", "work_dir=__CASE_DIR__"],
+  "expect": "success"
+}

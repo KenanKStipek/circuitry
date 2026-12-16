@@ -1,0 +1,6 @@
+name: c871-pi-line-separators
+adapter: pi
+effects:
+  - type: prompt
+    name: greeting
+    template: "say hello"

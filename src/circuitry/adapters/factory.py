@@ -49,8 +49,9 @@ AdapterBuilder = Callable[..., Adapter]
 def _stream_flag(cfg: dict[str, Any], adapter_name: str) -> bool:
     """``runtime.adapters.<adapter_name>.stream``, defaulting to ``True``.
 
-    Only ``ollama``, ``anthropic``, ``openai`` and the OpenAI-compatible
-    family read this; every other adapter never streams and ignores it.
+    Only ``ollama``, ``anthropic``, ``openai``, the OpenAI-compatible
+    family, ``pi`` and ``claude_code`` read this; every other adapter
+    never streams and ignores it.
     """
     raw = cfg.get("stream", True)
     if not isinstance(raw, bool):
@@ -519,6 +520,7 @@ def _build_pi(cfg: dict[str, Any], name: str = "pi") -> Adapter:
         binary=cfg.get("binary") or "pi",
         default_model=cfg.get("default_model") or "",
         thinking=cfg.get("thinking") or "",
+        streams=_stream_flag(cfg, name),
         unset_env=_string_list(cfg, "unset_env", adapter_name=name, default=DEFAULT_UNSET_ENV),
         extra_args=_string_list(cfg, "extra_args", adapter_name=name),
         env=_env_pairs(cfg, adapter_name=name),
@@ -530,6 +532,7 @@ def _build_claude_code(cfg: dict[str, Any], name: str = "claude_code") -> Adapte
         name=name,
         binary=cfg.get("binary") or "claude",
         default_model=cfg.get("default_model") or "",
+        streams=_stream_flag(cfg, name),
         unset_env=_string_list(cfg, "unset_env", adapter_name=name, default=DEFAULT_UNSET_ENV),
         extra_args=_string_list(cfg, "extra_args", adapter_name=name),
         env=_env_pairs(cfg, adapter_name=name),

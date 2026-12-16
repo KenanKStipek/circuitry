@@ -1,0 +1,10 @@
+{
+  "runtime": {
+    "adapters": {
+      "pi_no_stream": {
+        "adapter": "pi",
+        "stream": false
+      }
+    }
+  }
+}

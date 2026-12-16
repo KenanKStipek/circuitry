@@ -1,0 +1,6 @@
+{
+  "spec_case": "issue #871: a pi reply containing U+2028, U+2029 or U+0085 is still read",
+  "description": "The fake pi's own message_end line carries an assistant reply whose text has raw U+2028, U+2029 and U+0085 in it -- exactly what a real pi (a Node program) would leave unescaped in its own JSON output. Splitting that line's own stdout on anything wider than `\\n` cuts it in two and neither half parses, failing the attempt without an answer; splitting at `\\n` only reads the line whole and keeps the text exactly as it arrived.",
+  "engines": ["python", "electricity"],
+  "expect": "success"
+}

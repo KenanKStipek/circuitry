@@ -1,0 +1,7 @@
+{
+  "spec_case": "issue #856: claude_code streams its own event lines, text and thinking deltas alike",
+  "description": "Three prompt effects against one fake `claude` that, with `--output-format stream-json --verbose --include-partial-messages`, emits a thinking delta then a text delta as `stream_event` lines: `streamed` then prints the terminal `{\"type\": \"result\", ...}` line (success); `early_end` (`on_error: continue`) exits right after the deltas with no result line at all, failing the same way an adapter with no streaming at all fails on an empty reply; `not_streamed` runs the same model through a `claude_no_stream` alias (`stream: false`), which the fake answers with the single `--output-format json` object instead, reaching the identical final value and meta.",
+  "engines": ["python", "electricity"],
+  "config": "config.json",
+  "expect": "success"
+}

@@ -1,0 +1,17 @@
+name: c856-pi-stream
+adapter: pi
+effects:
+  - type: prompt
+    name: streamed
+    model: streamed-model
+    template: "say hello"
+  - type: prompt
+    name: early_end
+    model: early-end-model
+    on_error: continue
+    template: "say hello"
+  - type: prompt
+    name: not_streamed
+    provider: pi_no_stream
+    model: streamed-model
+    template: "say hello"

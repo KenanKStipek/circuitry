@@ -109,7 +109,10 @@ class _AnthropicStream:
             if isinstance(text, str) and text and self._on_progress is not None:
                 self._on_progress(
                     GenerateProgress(
-                        delta_chars=len(text), delta_count=1, tokens_sent=self._tokens_sent
+                        delta_chars=len(text),
+                        delta_count=1,
+                        tokens_sent=self._tokens_sent,
+                        delta_text=text,
                     )
                 )
 

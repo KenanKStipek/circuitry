@@ -14,9 +14,9 @@
 //! replays the sections `electricity-tools::agent_cli` itself implements.
 
 use electricity_tools::agent_cli::{
-    AgentCliParseError, ClaudeCommandOpts, PI_ATTACHED_PROMPT_INSTRUCTION, PiCommandOpts,
-    child_env, claude_command, claude_json_schema, parse_claude_output, parse_pi_output,
-    pi_command, timeout_message,
+    AgentCliParseError, ClaudeCommandOpts, DeltaKind, PI_ATTACHED_PROMPT_INSTRUCTION,
+    PiCommandOpts, child_env, claude_command, claude_json_schema, claude_stream_delta,
+    parse_claude_output, parse_pi_output, pi_command, pi_stream_delta, timeout_message,
 };
 use electricity_tools::process::Completed;
 use electricity_value::Value;
@@ -117,6 +117,7 @@ fn replays_claude_command_cases() {
             persist_session: bool_field(kwargs, "persist_session").unwrap_or(false),
             extra_args: str_list_field(kwargs, "extra_args").unwrap_or_default(),
             strict_mcp: bool_field(kwargs, "strict_mcp").unwrap_or(true),
+            stream: bool_field(kwargs, "stream").unwrap_or(true),
         };
         let argv = claude_command("claude", &opts).expect("claude_command must not fail");
         assert_eq!(argv, list_of_str(field(case, "expected")));
@@ -226,8 +227,46 @@ fn replays_parse_claude_output_cases() {
         } else {
             Some(schema_field.clone())
         };
-        let result = parse_claude_output(&proc, schema.as_ref());
+        let stream = bool_field(case, "stream").unwrap_or(true);
+        let result = parse_claude_output(&proc, schema.as_ref(), stream);
         assert_matches_expected(result, field(case, "expected"));
+    }
+}
+
+#[test]
+fn replays_stream_delta_cases() {
+    let corpus = corpus();
+    for case in cases(&corpus, "stream_delta_cases") {
+        let function = str_field(case, "fn").unwrap();
+        let line = str_field(case, "line").unwrap_or_default();
+        let has_schema = bool_field(case, "has_schema").unwrap_or(false);
+        let got = if function == "pi" {
+            pi_stream_delta(&line)
+        } else {
+            claude_stream_delta(&line, has_schema)
+        };
+        let expected = field(case, "expected");
+        if expected.is_none() {
+            assert!(
+                got.is_none(),
+                "line {line:?} ({function}): expected None, got {got:?}"
+            );
+            continue;
+        }
+        let got = got.unwrap_or_else(|| panic!("line {line:?} ({function}): expected a delta"));
+        let expected_kind = str_field(expected, "kind").unwrap();
+        let expected_text = str_field(expected, "text").unwrap_or_default();
+        let kind_matches = match expected_kind.as_str() {
+            "text" => got.kind == DeltaKind::Text,
+            "thinking" => got.kind == DeltaKind::Thinking,
+            other => panic!("unknown delta kind {other:?}"),
+        };
+        assert!(
+            kind_matches,
+            "line {line:?} ({function}): kind {:?}",
+            got.kind
+        );
+        assert_eq!(got.text, expected_text, "line {line:?} ({function})");
     }
 }
 

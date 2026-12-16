@@ -29,7 +29,6 @@ from __future__ import annotations
 
 import json
 import logging
-import re
 import threading
 import time
 from collections import deque
@@ -39,6 +38,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from .agent_cli import PI_MESSAGE_UPDATE_RE
 from .core.cancellation import deferred_signal_region
 
 #: ``meta.live``'s schema version.
@@ -63,11 +63,6 @@ TRANSCRIPT_LINE_CHARS = 300
 
 #: How much of a command one transcript tool target keeps.
 _TARGET_COMMAND_CHARS = 120
-
-#: pi prints many ``message_update`` delta lines; this is a plain prefix
-#: check, cheaper than a full ``json.loads`` on every one of them, and safe
-#: because pi's own lines always put ``"type"`` first (#636).
-_PI_MESSAGE_UPDATE_RE = re.compile(r'^\{\s*"type"\s*:\s*"message_update"')
 
 logger = logging.getLogger(__name__)
 
@@ -657,7 +652,7 @@ class LiveTracker:
             self._handle_claude_line(line)
 
     def _handle_pi_line(self, line: str) -> None:
-        if _PI_MESSAGE_UPDATE_RE.match(line):
+        if PI_MESSAGE_UPDATE_RE.match(line):
             return
         try:
             event = json.loads(line)

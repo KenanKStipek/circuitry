@@ -5,7 +5,7 @@ import inspect
 import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 if TYPE_CHECKING:
     from ..preflight import CheckResult
@@ -55,12 +55,28 @@ class GenerateProgress:
     ``message_start`` reports ``tokens_sent`` before any text arrives;
     every streaming protocol here reports ``tokens_received`` only on its
     final event) — ``None`` until then.
+
+    ``delta_text`` is the characters this delta actually added (``""`` for
+    a delta that carries no text, e.g. Anthropic's own ``message_start``).
+    It exists only to build ``meta.live``'s ``text_tail``/``thinking_tail``
+    (#856) — never put in ``--events``' own ``progress`` line, which keeps
+    exactly the counts it always has. ``kind`` tells a text delta from a
+    thinking one; ``pi`` and ``claude_code`` are the only adapters that set
+    it today (ollama, the OpenAI-compatible family, anthropic and scripted
+    leave it ``None`` for every delta, and report no delta at all for
+    thinking, which the protocols of the first three do distinguish —
+    #868 tracks publishing it for them too).
+    ``None`` — the default — also covers "not text" (a token-count-only
+    delta), and is always treated as text when it carries any
+    ``delta_text``.
     """
 
     delta_chars: int
     delta_count: int
     tokens_sent: int | None = None
     tokens_received: int | None = None
+    delta_text: str = ""
+    kind: Literal["text", "thinking"] | None = None
 
 
 @dataclass(frozen=True)

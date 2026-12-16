@@ -1,0 +1,12 @@
+name: c856-claude-schema-stream
+adapter: claude_code
+effects:
+  - type: prompt
+    name: ask
+    prompt_type: object
+    template: "Capital of France?"
+    schema:
+      type: object
+      properties:
+        echo: {type: string}
+      required: [echo]
