@@ -11801,8 +11801,15 @@ fn flow_help_key_rows(ctx: &DrawCtx, unit: u64, width: u16) -> Vec<Vec<Line<'sta
         help_row(
             help_cell("lane", default),
             help_cell("one lane per pass or branch", default),
+            help_cell("fork/join", default),
+            help_cell("paths split · rejoin", default),
+            width,
+        ),
+        help_row(
             help_cell("╦ ╩ ╠ ╣ ╚ ╝", default),
-            help_cell("a band opens · joins · closes", default),
+            help_cell("a parallel section opens · joins · closes", default),
+            help_cell("", default),
+            help_cell("", default),
             width,
         ),
         help_row(
@@ -28345,7 +28352,9 @@ mod tape_frame_goldens {
             "folded lanes, N more",
             "token bar, fixed",
             "one lane per pass or branch",
-            "a band opens · joins · closes",
+            "fork/join",
+            "paths split · rejoin",
+            "a parallel section opens · joins · closes",
             "not taken, once decided",
             "Now: clock · elapsed",
             "stations scrolled past the edge",
