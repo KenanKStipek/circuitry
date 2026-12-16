@@ -4682,11 +4682,42 @@ fn tape_normal_detail_lines(
         }
     }
 
+    // Issue #864 rule 8: the reply comes before the prompt sent --
+    // "Reply So Far" while the attempt is still running (the live
+    // tail, growing), "Reply" once it has finished.
+    if let Some(live) = &detail.live {
+        if let Some(tail) = live.text_tail.as_deref().filter(|t| !t.is_empty()) {
+            lines.push(Line::from(""));
+            let title = match live.tokens_received_or_estimate() {
+                Some((n, is_estimate)) => format!(
+                    "Reply So Far · {}{}",
+                    if is_estimate { "≈" } else { "" },
+                    oscilloscope_core::format::format_tokens(n)
+                ),
+                None => "Reply So Far".to_string(),
+            };
+            lines.push(detail_section_rule(&title, width, title_bold));
+            for line in tape_word_wrap(tail, width.saturating_sub(1)) {
+                lines.push(tape_detail_line(vec![Span::styled(line, default)], width));
+            }
+        }
+    } else if let Some(reply) = &detail.reply {
+        lines.push(Line::from(""));
+        let title = format!(
+            "Reply · {}",
+            oscilloscope_core::format::format_tokens(detail.reply_tokens.unwrap_or(0))
+        );
+        lines.push(detail_section_rule(&title, width, title_bold));
+        for line in tape_word_wrap(reply, width.saturating_sub(1)) {
+            lines.push(tape_detail_line(vec![Span::styled(line, default)], width));
+        }
+    }
+
     if let Some(prompt_sent) = &detail.prompt_sent {
         lines.push(Line::from(""));
         // A running prompt's own `tokens_sent` reads `None`
         // (`build_tape_selected_detail`'s own doc comment) -- the
-        // Live block below already carries the sent figure for one
+        // Live block above already carries the sent figure for one
         // of those, so this heading drops its own count rather than
         // print a bogus `0 t`.
         let title = match detail.prompt_sent_tokens {
@@ -4700,18 +4731,6 @@ fn tape_normal_detail_lines(
         };
         lines.push(detail_section_rule(&title, width, title_bold));
         for line in tape_word_wrap(prompt_sent, width.saturating_sub(1)) {
-            lines.push(tape_detail_line(vec![Span::styled(line, default)], width));
-        }
-    }
-
-    if let Some(reply) = &detail.reply {
-        lines.push(Line::from(""));
-        let title = format!(
-            "Reply · {}",
-            oscilloscope_core::format::format_tokens(detail.reply_tokens.unwrap_or(0))
-        );
-        lines.push(detail_section_rule(&title, width, title_bold));
-        for line in tape_word_wrap(reply, width.saturating_sub(1)) {
             lines.push(tape_detail_line(vec![Span::styled(line, default)], width));
         }
     }
