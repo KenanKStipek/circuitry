@@ -226,7 +226,7 @@ Below 60×24 the too-small screen names the minimum and points at `osi --log`:
 ### 2.2 Signal (`1`)
 
 ```text
- osi  demo.yml · ochre-desert · ● Running 3.6s                                                       SIGNAL    12:50:50 
+ osi  demo.yml · ochre-desert · ● Running 3.6s                                                       SIGNAL    12:50:50
 ╭─ Signal · Tokens to scripted-model · Sent Above · Received Below · 100 ms per Column · Log Scale ────────────────────╮
 │  Run ▅                             ▇                                                                                 │
 │      └         1s        2s        3s        4s        5s        6s        7s        8s        9s        10s        ┘│
@@ -255,7 +255,7 @@ Below 60×24 the too-small screen names the minimum and points at `osi --log`:
 │                                                            ││                                                        │
 ╰────────────────────────────────────────────────────────────╯╰────────────────────────────────────────────────────────╯
  ✓ gate › reply finished · ↑348 ↓41 · 0.6s ago
- ←→ Scrub  +/- Zoom  n Now  enter Open  0-3 Screens                                                      ? Help  q Quit 
+ ←→ Scrub  +/- Zoom  n Now  enter Open  0-3 Screens                                                      ? Help  q Quit
 ```
 *`frames/signal--normal--120x30.mock` · [png](frames/signal--normal--120x30.png)*
 
@@ -263,10 +263,10 @@ Below 60×24 the too-small screen names the minimum and points at `osi --log`:
 ended), fitted to the chart's own width -- a column's own span is the run's length so far divided by the
 width, never finer than 100 ms, and never the detail's own zoom: the strip keeps its own resolution
 regardless of how the detail below is zoomed. Three rows, on the same logarithmic scale across them, once
-the chart's own pane reaches 40 inner rows; one below that. Its own axis row carries round ticks (`0`, `1s`,
-`2s`, ...) and the bracket `└ ... ┘` marking the span the detail below shows, moving with zoom and scrub; a
-tick whose own label the bracket or the pane's own edge would overlap is left out whole rather than drawn
-and then partly overwritten.
+the chart's own pane reaches 40 inner rows; one below that. A column holding a failed step is in the error
+colour. Its own axis row carries round ticks (`0`, `1s`, `2s`, ...) and the bracket `└ ... ┘` marking the
+span the detail below shows, moving with zoom and scrub; a tick whose own label the bracket or the pane's
+own edge would overlap is left out whole rather than drawn and then partly overwritten.
 
 **The trace.** One column per 100 ms from run start. Tokens sent to the model rise above the axis in the
 primary accent; tokens received fall below it in the success colour; the axis is logarithmic (§3.5), its
@@ -304,9 +304,12 @@ Quiet (time since the last burst).
 
 **Keys.** `←→` scrub a cursor along the axis (the step rows and the Now pane follow the cursor's column);
 `+/-` zoom the time per column through ten steps -- `50 ms, 100 ms, 200 ms, 500 ms, 1 s, 2 s, 5 s, 10 s, 30 s,
-1 min` -- one more `-` past `1 min` fits the whole run to the width with no lower bound of a minute, reading
-`Whole Run` in the title, `+` from there returns to `1 min`; `Home` moves the cursor to the run's own start,
-`End` and `n` return it to Now; `enter` opens the step under the cursor.
+1 min`. `-` goes to the next coarser step, or straight to fitting the whole run to the width -- reading
+`Whole Run` in the title -- once that next step's own window would already hold more than the run so far;
+once the current step's own window already holds the whole run, `-` does nothing, since `Whole Run`'s own
+column can be finer than even the finest fixed step on a short enough run. `+` from `Whole Run` goes to the
+coarsest fixed step whose own window is still smaller than the run. `Home` moves the cursor to the run's own
+start, `End` and `n` return it to Now; `enter` opens the step under the cursor.
 
 **At 80×24** the strip is one row plus its own axis row, the Readings pane is dropped and the Now pane
 keeps only the running rows; the title shortens to
