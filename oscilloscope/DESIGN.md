@@ -4212,6 +4212,50 @@ it owns, left after #779 fixed the plan-order splice above:
   it. Once the outer decision resolves instead, the inner one goes
   back to being found on its own, in plan order, same as before.
 
+### 6.3f The Flow rail's own level (issue #863, in progress)
+
+The rail no longer flattens the whole plan onto one scrolling track. It draws one
+container's own steps at a time -- while following, the innermost container that holds
+everything running and has more than one step of its own -- with a breadcrumb above it
+naming every loop container between the run's own root and that level, each with its own
+progress.
+
+`oscilloscope_core::level::choose_level` is the one function this comes down to: starting
+at the run's own root, keep descending into a container's one own child (never stop on a
+container with exactly one step of its own -- "a level that is a `use` child with a single
+step shows its parent" is this rule, not a separate one), or into the one child that is
+both live and itself a container; stop once a container's own children are two or more and
+no single one of them is both live and has steps of its own. A container with several
+live children at once (a parallel `dynamic`/tree loop's own branches) never has a single
+one to descend into, so the walk always stops at the parallel section's own host, never
+inside one branch -- the host is still drawn as a station, with its branches as a lane
+band right after it, the same place a decision's fork or a sequential loop's join already
+sits in the plain station sequence.
+
+`choose_level` takes the caller's own previous level as a second argument and prefers
+descending into whichever child still holds it once nothing under the current container is
+uniquely live any more -- the one mechanism behind two rules the frames don't separately
+pin down: a moment between two steps (the container itself still reads running, but no one
+child does yet) never pulls the rail back up to the run's own root, and once a run has
+ended -- nothing anywhere reads running any more -- the same fallback freezes the level
+exactly where the run left off, forever. The breadcrumb (`oscilloscope_core::level::
+breadcrumb`) walks the same ancestor chain and names every `RowKind::Loop` on it (`rounds 2
+of ≤6` for a `while` loop reading its own bound off `loop_progress.total`, `items 5 of 6`
+for an `each` loop); a plain sequential ancestor (`use`, a chain `dynamic`) gets no
+breadcrumb segment of its own -- [`fold_rows`](#) already folds a single-child chain like it
+into the rail's own first station label instead, so naming it twice would be redundant, not
+just noisy.
+
+As of this issue's own first slice, `choose_level`/`breadcrumb` are unit-tested, pure
+functions operating on the Tape's own folded rows -- the rail's own drawing (scoping
+`rail::build_rail`'s station walk to one container's own children, collapsing a sibling
+container that isn't the chosen level to a single station, the new one-row-per-lane style
+for a parallel section, and the `enter`/`esc`/`[`/`]` keys this view needs) has not landed
+yet. The two new design frames (`flow--nested--187x61`, `flow--parallel--187x61`) were
+written by hand against the rules above and the recorded `levels/` fixture, ahead of that
+renderer work, exactly so the renderer has a cell-for-cell target to match rather than the
+other way around.
+
 ### 6.4 Tests
 
 - **Golden tests, with `insta`.** Each fixture is a recorded run: plan, snapshot sequence with times, events, stdout/stderr and exit code. The fixtures are the §1 probes, with paths scrubbed. Two outputs are checked against goldens:
