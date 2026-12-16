@@ -1503,7 +1503,7 @@ def _canonicalize_pass_order(
         key=lambda event: event.get("iteration", 0),
     )
     canonicalized = list(events)
-    for position, pass_event in zip(pass_positions, ordered_passes):
+    for position, pass_event in zip(pass_positions, ordered_passes, strict=True):
         canonicalized[position] = pass_event
     return canonicalized
 
