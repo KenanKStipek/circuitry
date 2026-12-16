@@ -1,0 +1,29 @@
+#!/usr/bin/env python3
+"""A fake `claude` for c856-agent-claude-no-result-line (issue #856):
+reads the prompt from stdin and prints an init line plus one partial
+assistant message, then exits 0 without ever printing the stream's own
+terminal `result` object -- the agent tool's Claude engine must fail
+the attempt `... without an answer`, the same as any other stream that
+ends before its own final event.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+
+sys.stdin.read()  # the prompt text itself never reaches this case's own state
+
+events = [
+    {"type": "system", "subtype": "init", "session_id": "sess-c856-claude", "model": "claude-fake"},
+    {
+        "type": "assistant",
+        "message": {
+            "id": "m1",
+            "model": "claude-fake",
+            "content": [{"type": "text", "text": "partial"}],
+        },
+    },
+]
+for event in events:
+    sys.stdout.write(json.dumps(event) + "\n")

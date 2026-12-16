@@ -181,17 +181,27 @@ A prompt can fail: the adapter times out, the model returns something that will 
 
 ## Watching it while it runs
 
-Ollama, the OpenAI-compatible family, `openai` and `anthropic` stream their
-reply by default: the text arrives in pieces, assembled into the exact same
-value a non-streamed call would have given — same text, same token counts,
-same `finish_reason`, same errors. While one of those attempts is running,
-its node carries `meta.live` (tokens so far, an estimate of what's still
-arriving, a tokens/sec figure), the same way the `agent` tool's own session
-does; `--events` gets a matching `progress` line. Neither persists: both
-disappear the moment the attempt ends, so a finished run looks exactly like
-one that never streamed. `runtime.adapters.<name>.stream: false` turns
-streaming off for one adapter, for a server that misbehaves on a streaming
-request. [The reference](../orchestration-reference.md#streaming-adapters-and-a-prompts-live-progress)
+Ollama, the OpenAI-compatible family, `openai`, `anthropic`, `pi` and
+`claude_code` stream their reply by default: the text arrives in pieces,
+assembled into the exact same value a non-streamed call would have given —
+same text, same token counts, same `finish_reason`, same errors. While one
+of those attempts is running, its node carries `meta.live` (tokens so far,
+an estimate of what's still arriving, a tokens/sec figure), the same way the
+`agent` tool's own session does; `--events` gets a matching `progress`
+line. `pi` and `claude_code` also say *what* the model is doing: `phase`
+(`"thinking"` or `"writing"`), `thinking_chars`, and a `text_tail`/
+`thinking_tail` holding the last 400 characters of the reply/thinking text
+received so far, exactly as it arrives. Every streaming adapter publishes
+`text_tail`; `pi`/`claude_code` publish `phase`/`thinking_chars`/
+`thinking_tail` too today, the other streaming adapters don't yet (#868
+tracks `phase` for them). None of this persists:
+all of it disappears the moment the attempt ends, so a finished run looks
+exactly like one that never streamed, and the tails never reach
+`--events`, `--out` or a log.
+`runtime.adapters.<name>.stream: false` turns streaming off for one
+adapter, for a server that misbehaves on a streaming request — pi's own
+argv never changes either way, only whether the adapter reads its event
+stream as it arrives. [The reference](../orchestration-reference.md#streaming-adapters-and-a-prompts-live-progress)
 has the full table and the `meta.live` key list.
 
 ## What lands in the shadow state

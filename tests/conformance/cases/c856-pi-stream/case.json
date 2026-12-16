@@ -1,0 +1,7 @@
+{
+  "spec_case": "issue #856: pi streams its own event lines, text and thinking deltas alike",
+  "description": "Three prompt effects against one fake `pi` that always emits a thinking delta then a text delta as `message_update` events: `streamed` then prints the matching `message_end` (success); `early_end` (`on_error: continue`) exits right after the deltas with no `message_end` at all, failing the same way an adapter with no streaming at all fails on an empty reply; `not_streamed` runs the same model through a `pi_no_stream` alias (`stream: false`) and reaches the identical final value and meta, since pi's own argv never changes and the adapter only differs in whether it reads the deltas as they arrive.",
+  "engines": ["python", "electricity"],
+  "config": "config.json",
+  "expect": "success"
+}

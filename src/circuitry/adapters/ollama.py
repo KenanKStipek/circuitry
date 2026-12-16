@@ -285,7 +285,9 @@ class OllamaAdapter:
                 return
             delta = _delta_text(event)
             if delta:
-                on_progress(GenerateProgress(delta_chars=len(delta), delta_count=1))
+                on_progress(
+                    GenerateProgress(delta_chars=len(delta), delta_count=1, delta_text=delta)
+                )
 
         body = json.dumps(payload)
         try:

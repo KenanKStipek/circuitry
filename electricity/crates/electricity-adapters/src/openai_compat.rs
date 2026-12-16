@@ -474,6 +474,8 @@ pub fn stream_on_line_progress(line: &str, on_progress: Option<&dyn Fn(GenerateP
             delta_count: 1,
             tokens_sent: None,
             tokens_received: None,
+            delta_text: content.clone(),
+            kind: None,
         });
     }
 }
