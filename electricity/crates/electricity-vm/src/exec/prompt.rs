@@ -1191,6 +1191,8 @@ pub(crate) async fn execute_prompt(
             }
             if let Some(label) = &label {
                 set_leaf(store, &meta_node, "label", Value::Str(label.clone()));
+            } else {
+                pop_leaf(&meta_node, "label");
             }
             let effect_path = frame.effect_path(&op.path);
             let instance = observer.effect_start(&effect_path, label.as_deref());
@@ -1367,6 +1369,8 @@ pub(crate) async fn execute_prompt(
     }
     if let Some(label) = &label {
         set_leaf(store, &meta_node, "label", Value::Str(label.clone()));
+    } else {
+        pop_leaf(&meta_node, "label");
     }
 
     let effect_path = frame.effect_path(&op.path);

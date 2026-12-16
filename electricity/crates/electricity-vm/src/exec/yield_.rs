@@ -197,6 +197,8 @@ pub async fn execute_yield_with_ctx<R: ScopeRoot>(
     }
     if let Some(own_label) = &own_label {
         set_leaf(store, &meta_node, "label", Value::Str(own_label.clone()));
+    } else {
+        super::pop_leaf(&meta_node, "label");
     }
 
     // Unlike a tool/prompt effect, `effect_start` fires *after* these

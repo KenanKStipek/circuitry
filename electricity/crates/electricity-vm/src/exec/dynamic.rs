@@ -264,6 +264,8 @@ pub(crate) fn execute_dynamic<'a>(
         }
         if let Some(own_label) = &own_label {
             store.set_leaf(&meta_node, key("label"), Value::Str(own_label.clone()));
+        } else {
+            super::pop_leaf(&meta_node, "label");
         }
 
         let effect_path = frame.effect_path(&op.path);

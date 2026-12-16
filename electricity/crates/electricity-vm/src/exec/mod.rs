@@ -104,6 +104,16 @@ pub(crate) fn key(s: &str) -> Value {
     Value::Str(s.to_string())
 }
 
+/// Removes *name* from *node* directly, without going through
+/// [`crate::Store::set_leaf`] -- the Rust counterpart of `meta.pop(name,
+/// None)`. Every call site that renders an effect's own `label:` (#861)
+/// uses this when the render comes back empty, so a node reused across
+/// passes (an unnamed loop, a `--resume`) never keeps an earlier pass's
+/// label once a later one renders nothing.
+pub(crate) fn pop_leaf(node: &crate::NodeRef, name: &str) {
+    node.borrow_mut().shift_remove(&key(name));
+}
+
 /// One `decision` line's own payload (#628): `kind`, `mode`, then
 /// *outcome* (`branch` for an `if`; `continue`/`iteration` for a
 /// `while`), then *inputs* (`values`[/`unset`] for a CEL condition;
@@ -261,10 +271,14 @@ pub(crate) fn normalize_labels(labels: Option<&Value>) -> Value {
 /// `(label, warning)`: *label* is `None` for no template, or empty
 /// after cleaning; *warning* is set, *label* `None`, when rendering
 /// raised -- plus one more step a run's own label never needs: the
-/// cleaned text is scrubbed ([`electricity_redaction::redact`]) the way
-/// every other text an event line or the state already carries is,
-/// since this context, unlike a run's own label's, can hold a resolved
-/// secret.
+/// text is scrubbed ([`electricity_redaction::redact`]) the way every
+/// other text an event line or the state already carries is, since this
+/// context, unlike a run's own label's, can hold a resolved secret.
+/// Scrubbed before [`electricity_template::clean_label`]'s own
+/// 64-character cut as well as after it, so a token-shaped value
+/// longer than the cut doesn't lose the trailing segment
+/// [`electricity_redaction::redact`]'s shape rules need to recognize it
+/// and survive the cut unredacted.
 pub(crate) fn render_effect_label<R: electricity_template::ScopeRoot>(
     label: Option<&electricity_bytecode::TemplateText>,
     ctx: &R,
@@ -279,7 +293,9 @@ pub(crate) fn render_effect_label<R: electricity_template::ScopeRoot>(
         false,
     ) {
         Ok(rendered) => {
-            let cleaned = electricity_template::clean_label(&rendered);
+            let scrubbed = electricity_redaction::redact(Value::Str(rendered));
+            let scrubbed = scrubbed.as_str().unwrap_or("").to_string();
+            let cleaned = electricity_template::clean_label(&scrubbed);
             if cleaned.is_empty() {
                 (None, None)
             } else {
@@ -291,6 +307,34 @@ pub(crate) fn render_effect_label<R: electricity_template::ScopeRoot>(
             None,
             Some(format!("{err}; the run continues without a label.")),
         ),
+    }
+}
+
+#[cfg(test)]
+mod render_effect_label_tests {
+    use super::render_effect_label;
+    use electricity_bytecode::{Escape, TemplateText};
+    use electricity_value::{Dict, Value};
+
+    fn ctx(key: &str, value: &str) -> Value {
+        let mut dict = Dict::new();
+        dict.insert(Value::from(key), Value::from(value));
+        Value::Dict(dict)
+    }
+
+    #[test]
+    fn a_token_shaped_value_longer_than_the_cut_is_still_scrubbed() {
+        // A JWT-shaped value over 64 characters, scrubbed before
+        // `clean_label`'s own cut as well as after it (#861): cutting
+        // first would leave a two-segment prefix (no second dot yet),
+        // which no longer looks like a JWT at all, and would pass
+        // through unredacted.
+        let jwt = format!("eyJhbGciOiJIUzI1NiJ9.{}.{}", "p".repeat(50), "s".repeat(10));
+        assert!(jwt.len() > 64);
+        let template = TemplateText::new("{{token}}", false, Escape::None);
+        let (label, warning) = render_effect_label(Some(&template), &ctx("token", &jwt));
+        assert_eq!(label.as_deref(), Some("***REDACTED***"));
+        assert!(warning.is_none());
     }
 }
 

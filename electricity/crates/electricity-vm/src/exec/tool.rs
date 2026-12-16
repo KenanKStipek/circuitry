@@ -1067,6 +1067,8 @@ pub async fn execute_tool<R: ParamsCtx>(
     }
     if let Some(label) = &label {
         set_leaf(store, &meta_node, "label", Value::Str(label.clone()));
+    } else {
+        pop_leaf(&meta_node, "label");
     }
 
     // `store.fire_effect_start(self.defn.name, node)` -- before

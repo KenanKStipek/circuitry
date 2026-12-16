@@ -98,6 +98,8 @@ pub(crate) fn execute_conditional<'a>(
                 }
                 if let Some(own_label) = &own_label {
                     store.set_leaf(&meta, key("label"), Value::Str(own_label.clone()));
+                } else {
+                    super::pop_leaf(&meta, "label");
                 }
 
                 let effect_path = frame.effect_path(&op.path);

@@ -1960,6 +1960,8 @@ pub async fn execute_use_with_ctx<R: ParamsCtx>(
     }
     if let Some(own_label) = &own_label {
         set_leaf(store, &meta_node, "label", Value::Str(own_label.clone()));
+    } else {
+        pop_leaf(&meta_node, "label");
     }
 
     let effect_path = frame.effect_path(&op.path);

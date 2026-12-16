@@ -192,6 +192,21 @@ pub(crate) async fn execute_loop(
         }
     }
 
+    // `meta.pass_labels` (#861) never outlives the passes this call
+    // actually resumes from -- `core/loop.py::LoopRuntime.execute`'s
+    // own truncation, ported: a named loop's node is reused across an
+    // outer loop's own passes or a --state/persistence carryover, and
+    // an earlier call's own entries past `resume_from` (0 outside a
+    // resumed run) belong to passes this call is about to redo, not
+    // to keep.
+    if let Some(meta) = meta.as_ref() {
+        if let Some(Slot::Value(Value::List(ref items))) = store.peek(meta, &key("pass_labels")) {
+            let truncated: Vec<Value> =
+                items.iter().take(resume_from as usize).cloned().collect();
+            store.set_leaf(meta, key("pass_labels"), Value::List(truncated));
+        }
+    }
+
     // `Region::Loop` carries no `LoopId` of
     // its own -- the compiler puts the placeholder on the first body
     // op's own path, right after this loop's own path segments
