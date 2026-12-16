@@ -156,3 +156,16 @@ def test_render_effect_label_scrubs_a_secret_shaped_value() -> None:
     assert label == "***REDACTED***"
     assert warning is None
     assert token not in (label or "")
+
+
+def test_render_effect_label_scrubs_a_token_longer_than_the_cut() -> None:
+    """A JWT-shaped value over 64 characters is scrubbed before
+    `clean_label`'s own cut, not only after -- cutting first would leave
+    a two-segment prefix (no second dot yet), which no longer looks like
+    a JWT to `cli.redaction.redact` at all, so it would pass through
+    unredacted."""
+    jwt = "eyJhbGciOiJIUzI1NiJ9." + "p" * 50 + "." + "s" * 10
+    assert len(jwt) > 64
+    label, warning = render_effect_label("{{token}}", {"token": jwt})
+    assert label == "***REDACTED***"
+    assert warning is None

@@ -124,6 +124,8 @@ class YieldRuntime:
             logger.warning("Yield %r: %s", self.defn.name, label_warning)
         if label:
             meta["label"] = label
+        else:
+            meta.pop("label", None)
 
         indent = "  " * self.depth
         store.fire_effect_start(self.defn.name, node)

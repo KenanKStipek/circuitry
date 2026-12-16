@@ -126,10 +126,14 @@ def render_effect_label(
 
     Same contract as :func:`render_document_label` — *label* is ``None``
     for no template, or empty after cleaning; *warning* is set, *label*
-    ``None``, when rendering raised — plus one more step: the cleaned text
-    is scrubbed (:func:`cli.redaction.redact`) the way every other text an
+    ``None``, when rendering raised — plus one more step: the text is
+    scrubbed (:func:`cli.redaction.redact`) the way every other text an
     event line or the state already carries is, since this context, unlike
-    a run's own label's, can hold a resolved secret.
+    a run's own label's, can hold a resolved secret. Scrubbed *before*
+    :func:`clean_label`'s own 64-character cut as well as after it, so a
+    token-shaped value longer than the cut doesn't lose the trailing
+    segment :func:`cli.redaction.redact`'s shape rules need to recognize
+    it and survive the cut unredacted.
     """
     if not isinstance(label_template, str) or not label_template:
         return None, None
@@ -137,7 +141,7 @@ def render_effect_label(
         rendered = render_template(label_template, ctx, label="label", escape=False)
     except TemplateError as exc:
         return None, f"{exc}; the run continues without a label."
-    cleaned = clean_label(rendered)
+    cleaned = clean_label(redact(rendered))
     if not cleaned:
         return None, None
     return redact(cleaned), None

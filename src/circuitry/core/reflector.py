@@ -160,6 +160,8 @@ class ReflectorRuntime:
             logger.warning("Reflector %r: %s", self.defn.name, label_warning)
         if label:
             meta["label"] = label
+        else:
+            meta.pop("label", None)
 
         # Before planning, so the reflector's own start brackets every
         # start/complete pair its inner dynamic and generated effects produce.

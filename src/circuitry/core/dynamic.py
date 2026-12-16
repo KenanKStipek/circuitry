@@ -348,6 +348,8 @@ class DynamicRuntime:
             logger.warning("Dynamic %r: %s", self.defn.name, label_warning)
         if label:
             meta["label"] = label
+        else:
+            meta.pop("label", None)
 
         # Below the unsupported-flow guard, which rejects the container
         # before it ever dispatches: a container that cannot run announces

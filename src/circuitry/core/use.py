@@ -1518,6 +1518,8 @@ class UseRuntime:
             logger.warning("Use %r: %s", self.defn.name, effect_label_warning)
         if effect_label:
             meta["label"] = effect_label
+        else:
+            meta.pop("label", None)
 
         # The use effect announces itself the way every other effect does, so
         # the child effects forwarded below have a node to hang under. The

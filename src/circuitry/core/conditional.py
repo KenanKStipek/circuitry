@@ -181,6 +181,8 @@ class ConditionalRuntime:
                 logger.warning("Conditional %r: %s", self.defn.name, label_warning)
             if label:
                 meta["label"] = label
+            else:
+                meta.pop("label", None)
             child_store = store.child(self.defn.name)
             # Before the condition is evaluated, so the decision's own start
             # brackets every start/complete pair its branch produces.

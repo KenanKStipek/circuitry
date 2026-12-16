@@ -444,6 +444,18 @@ class LoopRuntime:
             if isinstance(node.get(f"iter_{resume_from}"), dict):
                 resume_pass = resume_from
 
+        # `meta.pass_labels` (#861) never outlives the passes this call
+        # actually resumes from: a named loop's node is reused across an
+        # outer loop's own passes (the #668/#270 reuse this file already
+        # documents above) or a --state/persistence carryover, and an
+        # earlier call's own entries past resume_from (0 on a fresh start)
+        # belong to passes this call is about to redo, not to keep.
+        if is_named:
+            assert meta is not None
+            pass_labels = meta.get("pass_labels")
+            if isinstance(pass_labels, list):
+                del pass_labels[resume_from:]
+
         # Build ancestor context for children (this loop is now a parent)
         from .dynamic import _EFFECT_STYLE as _ES
         from .dynamic import AncestorContext

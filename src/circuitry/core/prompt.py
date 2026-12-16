@@ -744,6 +744,8 @@ class PromptRuntime:
                 logger.warning("Prompt %r: %s", self.defn.name, label_warning)
             if label:
                 meta["label"] = label
+            else:
+                meta.pop("label", None)
             store.fire_effect_start(self.defn.name, node)
             if self.verbose:
                 if self.cb_start is not None:
@@ -856,6 +858,8 @@ class PromptRuntime:
             logger.warning("Prompt %r: %s", self.defn.name, label_warning)
         if label:
             meta["label"] = label
+        else:
+            meta.pop("label", None)
 
         # Everything an observer needs to reason about the decision being
         # dispatched — resolved adapter/model, the rendered prompt, and the

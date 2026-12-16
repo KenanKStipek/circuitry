@@ -801,6 +801,11 @@ class ToolRuntime:
             logger.warning("Tool %r: %s", self.defn.name, label_warning)
         if label:
             meta["label"] = label
+        else:
+            # A reused node (#668's own unnamed-loop/--resume carryover)
+            # must not keep an earlier pass's label once this one's own
+            # render comes back empty.
+            meta.pop("label", None)
 
         # Below the dry-run return, which writes its node without firing
         # complete — start mirrors that exactly so the pair stays balanced.
