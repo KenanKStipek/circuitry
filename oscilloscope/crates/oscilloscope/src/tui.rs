@@ -15989,6 +15989,119 @@ mod flow_layout_tests {
         assert_eq!(x, 0);
     }
 
+    fn level_station(path: &str, status: StatusKind) -> LevelItem {
+        LevelItem::Station(Station {
+            path: path.to_string(),
+            selectable: true,
+            is_edge: false,
+            row_kind: RowKind::Tool,
+            status,
+            name: path.to_string(),
+            headline: Headline::Blank,
+            detail: Detail::Blank,
+        })
+    }
+
+    #[test]
+    fn flow_level_resolve_scroll_never_scrolls_while_now_is_in_view() {
+        let items = vec![level_station("a", StatusKind::Running)];
+        let mut app = App::new(false);
+        let scroll = flow_level_resolve_scroll(&items, &mut app, 200, 100, false);
+        assert_eq!(scroll, 0);
+        assert!(app.follow);
+    }
+
+    #[test]
+    fn flow_level_resolve_scroll_turns_follow_back_on_once_a_manual_scroll_lands_now_back_in_view()
+    {
+        let items = vec![level_station("a", StatusKind::Running)];
+        let mut app = App::new(false);
+        app.follow = false;
+        app.flow_scroll = 0;
+        app.flow_manual_scroll = true;
+        let scroll = flow_level_resolve_scroll(&items, &mut app, 200, 100, false);
+        assert_eq!(scroll, 0);
+        assert!(
+            app.follow,
+            "a manual scroll landed Now back in view: follow resumes"
+        );
+    }
+
+    #[test]
+    fn flow_level_resolve_scroll_never_resumes_follow_without_a_manual_scroll_first() {
+        let items = vec![level_station("a", StatusKind::Running)];
+        let mut app = App::new(false);
+        app.follow = false;
+        app.flow_scroll = 0;
+        assert!(!app.flow_manual_scroll);
+        let scroll = flow_level_resolve_scroll(&items, &mut app, 200, 100, false);
+        assert_eq!(scroll, 0);
+        assert!(
+            !app.follow,
+            "Now being in view on an ordinary redraw must not resume follow on its own"
+        );
+        let scroll = flow_level_resolve_scroll(&items, &mut app, 200, 100, false);
+        assert_eq!(scroll, 0);
+        assert!(!app.follow);
+    }
+
+    #[test]
+    fn flow_level_resolve_scroll_does_not_park_on_the_frontier_while_the_run_is_live() {
+        let mut items: Vec<LevelItem> = (0..40)
+            .map(|i| level_station(&format!("s{i}"), StatusKind::Done))
+            .collect();
+        items.push(level_station("End", StatusKind::Pending));
+        let mut app = App::new(false);
+        app.follow = true;
+        app.flow_scroll = 0;
+        let scroll = flow_level_resolve_scroll(&items, &mut app, 120, 100, false);
+        assert_eq!(scroll, 0, "no Now and no ended run: nothing to scroll to");
+    }
+
+    #[test]
+    fn flow_level_resolve_scroll_parks_on_the_frontier_once_the_run_ended() {
+        let mut items: Vec<LevelItem> = (0..40)
+            .map(|i| level_station(&format!("s{i}"), StatusKind::Done))
+            .collect();
+        items.push(level_station("End", StatusKind::Done));
+        let mut app = App::new(false);
+        app.follow = true;
+        app.flow_scroll = 0;
+        let area_width = 120u16;
+        let visible_width = 100usize;
+        let scroll = flow_level_resolve_scroll(&items, &mut app, area_width, visible_width, true);
+        let frontier =
+            flow_level_frontier_x(&items, &app, area_width).expect("the End station ran");
+        assert!(
+            scroll <= frontier && frontier < scroll + visible_width,
+            "the frontier at {frontier} must be in view after scrolling to {scroll}"
+        );
+        assert!(
+            scroll > 0,
+            "a 41-station ended rail cannot stay at scroll 0"
+        );
+        assert!(app.follow, "follow stays on; it parked the view itself");
+    }
+
+    #[test]
+    fn flow_level_resolve_scroll_brings_the_selected_station_into_view_with_follow_off() {
+        let items: Vec<LevelItem> = (0..40)
+            .map(|i| level_station(&format!("s{i}"), StatusKind::Done))
+            .collect();
+        let mut app = App::new(false);
+        app.follow = false;
+        app.flow_scroll = 0;
+        app.selected_path = Some("s39".to_string());
+        let visible_width = 100usize;
+        let area_width = 200u16;
+        let scroll = flow_level_resolve_scroll(&items, &mut app, area_width, visible_width, true);
+        let x = flow_level_selected_x(&items, &app, area_width, "s39").expect("s39 is on the rail");
+        assert!(
+            scroll <= x && x < scroll + visible_width,
+            "the selected station must be in view: scroll={scroll} x={x}"
+        );
+    }
+
     /// A decision's own two lanes never fold -- its own painted
     /// height is the sum of both three-row lanes, never a flat three
     /// the way an un-nested lane would be.
