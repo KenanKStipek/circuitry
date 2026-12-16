@@ -15045,7 +15045,24 @@ fn flow_band_progress_text(
     ctx: &DrawCtx,
 ) -> Vec<(String, Style)> {
     match progress {
-        BandProgress::Active { kind, status, text } => {
+        BandProgress::Active {
+            kind,
+            status,
+            text,
+            has_inner_station,
+        } => {
+            if !has_inner_station {
+                // DESIGN.md §6.3g: a branch with no inner station of
+                // its own reads its elapsed time alone, in its own
+                // status colour, exactly as a finished lane's duration
+                // does -- its name already read once, to the left.
+                let style = tape_glyph_style(
+                    oscilloscope_core::render::RowKind::Unknown,
+                    lane_status,
+                    ctx.theme,
+                );
+                return vec![(text.clone(), style)];
+            }
             let glyph = format!("{} ", tape_glyph(*kind, *status));
             if *kind == oscilloscope_core::render::RowKind::Loop {
                 // DESIGN.md §6.3g: a running loop's own lane reads its
@@ -15484,12 +15501,10 @@ fn flow_level_now_arrow_x(items: &[LevelItem], app: &App, area_width: u16) -> Op
                 // it (`build_level_band`'s own pairing) does, since
                 // that's where the work it stands for actually is.
                 let hosts_a_band = matches!(items.get(i + 1), Some(LevelItem::Band(_)));
+                // A decision's own station never gets the arrow either: its fork
+                // (the very next item) does, once one of its lanes resolves live.
                 if !hosts_a_band
-                    && !matches!(
-                        s.row_kind,
-                        oscilloscope_core::render::RowKind::If
-                            | oscilloscope_core::render::RowKind::Loop
-                    )
+                    && s.row_kind != oscilloscope_core::render::RowKind::If
                     && rail::edge_style(s.status) == EdgeStyle::Live
                 {
                     return Some(x_start);
@@ -15875,6 +15890,40 @@ mod flow_layout_tests {
         // right after it (flow_layout's own rule); the band itself
         // starts 3 cells into the fork (its own '══ ' lead-in).
         assert_eq!(x, rail::STATION_WIDTH + 3);
+    }
+
+    /// Issue #863: a sequential loop that is not its own level draws
+    /// as one station, with the loop glyph while it runs (DESIGN.md
+    /// §6.3g) -- the Now marker stands above it exactly as it
+    /// would above any other running station, never leaving the row
+    /// empty because the station happens to be a loop's own.
+    #[test]
+    fn flow_level_now_arrow_x_points_at_a_running_collapsed_loop_station() {
+        let items = vec![
+            LevelItem::Station(Station {
+                path: "prime.items".to_string(),
+                selectable: true,
+                is_edge: false,
+                row_kind: RowKind::Loop,
+                status: StatusKind::Running,
+                name: "items".to_string(),
+                headline: Headline::Text("2 of 3".to_string()),
+                detail: Detail::Blank,
+            }),
+            LevelItem::Station(Station {
+                path: "prime.fan".to_string(),
+                selectable: true,
+                is_edge: false,
+                row_kind: RowKind::Tool,
+                status: StatusKind::Pending,
+                name: "fan".to_string(),
+                headline: Headline::Blank,
+                detail: Detail::Blank,
+            }),
+        ];
+        let app = App::new(false);
+        let x = flow_level_now_arrow_x(&items, &app, 200).expect("the running loop station");
+        assert_eq!(x, 0);
     }
 
     /// A decision's own two lanes never fold -- its own painted

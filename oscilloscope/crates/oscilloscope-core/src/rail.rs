@@ -2093,6 +2093,12 @@ pub enum BandProgress {
         kind: RowKind,
         status: StatusKind,
         text: String,
+        /// Whether `text` names a distinct inner station running
+        /// inside the branch (`scan` inside `lint`) rather than the
+        /// branch's own row (a single-step branch has no inner
+        /// station to name -- showing one would repeat the lane's
+        /// own name, already drawn to its left).
+        has_inner_station: bool,
     },
     Finished {
         duration_s: f64,
@@ -2474,7 +2480,13 @@ fn loop_level_progress_text(row: &Row, ctx: &Ctx<'_>) -> String {
         };
         return format!("{total} passes");
     }
-    let current = progress.done + 1;
+    // A loop's own pass count reads whichever of state or events
+    // is ahead: `cof`'s live state can lag `--events` by up to a
+    // second (the two are read independently), so a pass whose own
+    // step has already started by events, but whose state snapshot
+    // hasn't caught up yet, still counts as started.
+    let started_by_events = ctx.model.loop_passes_started(&row.path);
+    let current = progress.done.max(started_by_events.saturating_sub(1)) + 1;
     match (is_each, progress.total) {
         (true, Some(total)) => format!("{current} of {total}"),
         (true, None) => format!("{current}"),
@@ -2677,21 +2689,35 @@ fn band_lane_progress(row: &Row, ctx: &Ctx<'_>) -> BandProgress {
         EdgeStyle::Ahead => BandProgress::Waiting,
         EdgeStyle::Live => {
             let current = band_lane_current(row, ctx);
+            // A branch that is itself a single step, with no inner
+            // station of its own to descend into, reads its own
+            // name already, to the left -- naming it again here
+            // would read it twice (DESIGN.md §6.3g).
+            let has_inner_station = current.path != row.path;
             if current.kind == RowKind::Loop {
+                let text = if has_inner_station {
+                    crate::level::loop_breadcrumb_segment(&current, ctx.flat, ctx.plan)
+                } else {
+                    crate::level::loop_progress_count_text(&current, ctx.flat, ctx.plan)
+                };
                 BandProgress::Active {
                     kind: RowKind::Loop,
                     status: current.status.kind,
-                    text: crate::level::loop_breadcrumb_segment(&current, ctx.flat, ctx.plan),
+                    text,
+                    has_inner_station,
                 }
             } else {
+                let duration = crate::format::format_duration(current.duration_s.unwrap_or(0.0));
+                let text = if has_inner_station {
+                    format!("{} {duration}", current.label)
+                } else {
+                    duration
+                };
                 BandProgress::Active {
                     kind: current.kind,
                     status: current.status.kind,
-                    text: format!(
-                        "{} {}",
-                        current.label,
-                        crate::format::format_duration(current.duration_s.unwrap_or(0.0))
-                    ),
+                    text,
+                    has_inner_station,
                 }
             }
         }
@@ -3687,6 +3713,70 @@ mod tests {
         );
     }
 
+    /// Issue #863: `cof`'s live state can lag `--events` by up to a
+    /// second -- the loop's own collapsed station reads the pass
+    /// `--events` has already started, even while the state snapshot
+    /// still reads the previous one's own `done` count.
+    #[test]
+    fn a_collapsed_sequential_loops_pass_count_follows_events_ahead_of_state() {
+        let mut rounds =
+            level_test_row("prime.rounds", 1, RowKind::Loop, StatusKind::Running, true);
+        rounds.loop_progress = Some(crate::render::LoopProgress {
+            done: 0,
+            total: Some(3),
+            eta_s: None,
+        });
+        let rows = vec![
+            level_test_row("prime", 0, RowKind::Root, StatusKind::Running, true),
+            rounds,
+        ];
+        let flat = BTreeMap::new();
+        let plan = PlanTree::empty();
+        let plan_for_header = PlanTree::empty();
+        let mut header_model = crate::model::RunModel::new();
+        let header = crate::render::build(
+            "do.yml",
+            "test",
+            &plan_for_header,
+            &mut header_model,
+            None,
+            crate::model::ProcessState::Running,
+            0.0,
+            "2026-01-01T00:00:00Z",
+            &[],
+        )
+        .header;
+        let mut model = crate::model::RunModel::new();
+        model.observe_event(&crate::observe::Event::Start {
+            ts: "2026-01-01T00:00:01Z".to_string(),
+            id: None,
+            path: "prime.rounds.iter_1.step".to_string(),
+        });
+        let zone = chrono::FixedOffset::east_opt(0).unwrap();
+        let items = build_level_rail(
+            &rows,
+            &flat,
+            &plan,
+            &header,
+            None,
+            &zone,
+            &model,
+            "2026-01-01T00:00:01Z",
+            "prime",
+        );
+        let loop_station = items
+            .iter()
+            .find_map(|it| match it {
+                LevelItem::Station(s) if s.path == "prime.rounds" => Some(s),
+                _ => None,
+            })
+            .expect("the loop's own collapsed station");
+        assert_eq!(
+            loop_station.headline,
+            Headline::Text("2 of \u{2264}3".to_string())
+        );
+    }
+
     #[test]
     fn a_collapsed_sequential_loop_shows_how_many_passes_it_ran_once_ended() {
         let mut rounds = level_test_row("prime.rounds", 1, RowKind::Loop, StatusKind::Done, true);
@@ -3884,8 +3974,86 @@ effects:
             band.lanes[1].progress,
             BandProgress::Active { .. }
         ));
+        // Issue #863: `b` is a single-step branch with no inner
+        // station of its own -- its own progress text reads its
+        // elapsed time alone, never its own name a second time.
+        match &band.lanes[1].progress {
+            BandProgress::Active {
+                text,
+                has_inner_station,
+                ..
+            } => {
+                assert!(!has_inner_station);
+                assert_eq!(text, "0.0s");
+            }
+            other => panic!("{other:?}"),
+        }
     }
 
+    #[test]
+    fn a_parallel_sections_branch_that_is_a_container_names_its_own_running_step() {
+        let plan = compile_doc(
+            r#"
+effects:
+  - name: prep
+    type: dynamic
+    flow: tree
+    effects:
+      - name: lint
+        type: dynamic
+        effects:
+          - name: scan
+            type: tool
+            provider: shell
+            params: {command: sleep, args: ["1"], allowed_commands: ["sleep"]}
+      - name: fetch
+        type: tool
+        provider: shell
+        params: {command: sleep, args: ["1"], allowed_commands: ["sleep"]}
+"#,
+        );
+        let state = serde_json::json!({
+            "prime": {
+                "meta": {"created_at": "2026-01-01T00:00:00Z"},
+                "prep": {
+                    "meta": {"created_at": "2026-01-01T00:00:00Z"},
+                    "lint": {
+                        "value": null,
+                        "meta": {"created_at": "2026-01-01T00:00:00Z"},
+                        "scan": {"meta": {"created_at": "2026-01-01T00:00:00Z"}, "value": null}
+                    },
+                    "fetch": {"meta": {"created_at": "2026-01-01T00:00:00Z"}, "value": null}
+                }
+            }
+        });
+        let items = build_level_rail_for(&plan, &state, "prime");
+        let band = items
+            .iter()
+            .find_map(|it| match it {
+                LevelItem::Band(b) => Some(b),
+                _ => None,
+            })
+            .expect("the dynamic's own band");
+        let lint = band
+            .lanes
+            .iter()
+            .find(|l| l.name == "lint")
+            .expect("the lint branch's own lane");
+        // Issue #863: `lint` is a container with its own running step
+        // (`scan`) inside it -- unlike a single-step branch, this
+        // lane's own progress text names that inner step.
+        match &lint.progress {
+            BandProgress::Active {
+                text,
+                has_inner_station,
+                ..
+            } => {
+                assert!(has_inner_station);
+                assert!(text.contains("scan"), "{text:?}");
+            }
+            other => panic!("{other:?}"),
+        }
+    }
     #[test]
     fn a_decision_keeps_its_own_station_and_fork_at_the_chosen_level() {
         let plan = compile_doc(
