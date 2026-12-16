@@ -1296,9 +1296,16 @@ def record_design_long_fixture(engine_bin: str) -> None:
     with tempfile.TemporaryDirectory(prefix="osi-record-long-") as scratch:
         home = Path(scratch) / "home"
         home.mkdir()
-        live_state = work / "state.live.json"
+        # Live state and events go to the scratch directory, never
+        # straight into the committed fixture: `cof` writes
+        # `--live-state` throughout the run, several minutes long,
+        # so writing it there directly would leave the committed
+        # fixture mid-run if this script is ever killed or crashes
+        # partway -- only a run that actually finished replaces it,
+        # copied over whole, below.
+        scratch_live_state = Path(scratch) / "state.live.json"
         out_state = Path(scratch) / "state.json"
-        events_path = work / "events.jsonl"
+        scratch_events = Path(scratch) / "events.jsonl"
         env = dict(os.environ)
         for key in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "CYBERDINER_TOKEN", "CYBERDINER_EXPO_URL"):
             env.pop(key, None)
@@ -1311,11 +1318,11 @@ def record_design_long_fixture(engine_bin: str) -> None:
             str(config_path),
             "--quiet",
             "--live-state",
-            str(live_state),
+            str(scratch_live_state),
             "--out",
             str(out_state),
             "--events",
-            str(events_path),
+            str(scratch_events),
         ]
         proc = subprocess.run(
             cmd,
@@ -1327,11 +1334,23 @@ def record_design_long_fixture(engine_bin: str) -> None:
             timeout=DESIGN_LONG_TIMEOUT_S,
             check=False,
         )
-        (work / "stdout.txt").write_bytes(proc.stdout)
-        (work / "stderr.txt").write_bytes(proc.stderr)
-        for path in (events_path, live_state):
+        if proc.returncode != 0 or not scratch_events.exists() or not scratch_live_state.exists():
+            print(
+                f"record_fixtures.py: design/fixtures/long run failed (exit {proc.returncode}), "
+                "leaving the committed fixture untouched",
+                file=sys.stderr,
+            )
+            sys.stderr.buffer.write(proc.stderr)
+            return
+        for path in (scratch_events, scratch_live_state):
             text = path.read_text(encoding="utf-8")
             path.write_text(scrub(text, work, home), encoding="utf-8")
+        # Only now, with a finished run's own output in hand, does
+        # the committed fixture change at all.
+        shutil.copyfile(scratch_events, work / "events.jsonl")
+        shutil.copyfile(scratch_live_state, work / "state.live.json")
+        (work / "stdout.txt").write_bytes(proc.stdout)
+        (work / "stderr.txt").write_bytes(proc.stderr)
 
 
 def check_no_leaked_paths() -> int:
