@@ -2620,7 +2620,7 @@ fn draw_tape_list(
                         let content_zone = (inner.width as usize).saturating_sub(13);
                         let text_width = content_zone.saturating_sub(token_width).saturating_sub(1);
                         let preview_text = if row.preview_is_reply_tail {
-                            oscilloscope_core::names::truncate_display_width_left(
+                            oscilloscope_core::names::truncate_display_width_left_marked(
                                 preview, text_width,
                             )
                         } else {
@@ -4727,6 +4727,18 @@ fn tape_normal_detail_lines(
         for line in tape_word_wrap(reply, width.saturating_sub(1)) {
             lines.push(tape_detail_line(vec![Span::styled(line, default)], width));
         }
+        // Issue #864 rule 3: a kept row's own Reply, once its full
+        // text was too long to keep whole, shows its opening (above)
+        // and closing halves with a `⋯` line of its own between them
+        // -- never word-wrapped into the surrounding text, since that
+        // would collapse the line break the mark needs to read as a
+        // gap rather than more reply.
+        if let Some(closing) = &detail.reply_closing {
+            lines.push(tape_detail_line(vec![Span::styled("⋯", muted)], width));
+            for line in tape_word_wrap(closing, width.saturating_sub(1)) {
+                lines.push(tape_detail_line(vec![Span::styled(line, default)], width));
+            }
+        }
     }
 
     if let Some(prompt_sent) = &detail.prompt_sent {
@@ -4749,6 +4761,25 @@ fn tape_normal_detail_lines(
         for line in tape_word_wrap(prompt_sent, width.saturating_sub(1)) {
             lines.push(tape_detail_line(vec![Span::styled(line, default)], width));
         }
+        if let Some(closing) = &detail.prompt_sent_closing {
+            lines.push(tape_detail_line(vec![Span::styled("⋯", muted)], width));
+            for line in tape_word_wrap(closing, width.saturating_sub(1)) {
+                lines.push(tape_detail_line(vec![Span::styled(line, default)], width));
+            }
+        }
+    }
+
+    // Issue #864 rule 3: a kept row's own pane says so, once, right
+    // after the sections its full text would otherwise have filled.
+    if detail.kept {
+        lines.push(Line::from(""));
+        lines.push(tape_detail_line(
+            vec![Span::styled(
+                "the full text left the state with its `use` child",
+                muted,
+            )],
+            width,
+        ));
     }
 
     // Issue #704 rule 4: the sections every screen's own selection

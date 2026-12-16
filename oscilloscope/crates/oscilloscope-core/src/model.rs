@@ -2,7 +2,7 @@
 //! loop progress, run totals, and `$ref`/`last` alias handling. O-1
 //! work.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use serde_json::Value;
 
@@ -1480,6 +1480,90 @@ pub struct RunModel {
     /// shrinks, so a pass this read once labelled keeps answering
     /// for it even once the loop (or the whole run) has moved on.
     pass_labels: BTreeMap<String, Vec<Option<String>>>,
+    /// Issue #864 rule 3: a finished step's own row and pane text,
+    /// kept alongside its figures (#857) once its node leaves the
+    /// state -- bounded far tighter than `step_intervals`, since a
+    /// kept reply or prompt is a few hundred characters each rather
+    /// than a handful of numbers: only the [`KEPT_ROW_TEXT_CAP`]
+    /// most recently finished steps keep theirs; an older one keeps
+    /// its figures (unbounded, above) and loses its text again,
+    /// same as every step already does once it falls out of here.
+    kept_row_texts: BTreeMap<String, KeptRowText>,
+    /// [`Self::kept_row_texts`]'s own insertion order, oldest
+    /// first -- a path already present moves to the back on a fresh
+    /// insert (a retry, or an unnamed loop's reused path), so the
+    /// cap always drops the step that finished longest ago, not
+    /// whichever happens to sort first by path.
+    kept_row_text_order: VecDeque<String>,
+    /// `(path, completed_at)` pairs [`RunModel::push_state_interval`]
+    /// has already taken a kept-text snapshot for -- its own dedup
+    /// key, independent of `recorded_state_intervals`/`paths_with_
+    /// id_events` (whether this pass's own *figures* needed state's
+    /// backfill at all is a different question from whether its
+    /// node's own text was ever captured).
+    kept_row_text_recorded: BTreeSet<(String, String)>,
+}
+
+/// [`RunModel::kept_row_texts`]'s own bound (issue #864 rule 3).
+const KEPT_ROW_TEXT_CAP: usize = 1_000;
+
+/// A text kept whole up to 800 code points, split into its own
+/// opening and closing 400 once it's longer than that (issue #864
+/// rule 3's pane bullet) -- never the whole middle of a long reply
+/// or prompt, which [`KeptRowText`] itself never stores at all.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeptHalves {
+    pub opening: String,
+    /// `None` when the whole text fit in `opening` alone -- shown
+    /// whole, with no `⋯` line between the two.
+    pub closing: Option<String>,
+}
+
+impl KeptHalves {
+    /// Splits `text` the rule above describes -- `None` for an
+    /// empty text, so a caller never has to tell "never recorded"
+    /// apart from "recorded as nothing" itself.
+    fn new(text: &str) -> Option<Self> {
+        if text.is_empty() {
+            return None;
+        }
+        let chars: Vec<char> = text.chars().collect();
+        if chars.len() <= 800 {
+            return Some(KeptHalves {
+                opening: text.to_string(),
+                closing: None,
+            });
+        }
+        Some(KeptHalves {
+            opening: chars[..400].iter().collect(),
+            closing: Some(chars[chars.len() - 400..].iter().collect()),
+        })
+    }
+}
+
+/// A finished step's own text, kept once its node leaves the state
+/// (issue #864 rule 3) -- recorded at the same "just finished"
+/// moment [`RunModel::push_state_interval`] already records its
+/// figures, from the one node that will ever carry it in full.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct KeptRowText {
+    /// The row's own text after its figures: a prompt or
+    /// reflector's reply first words, or a tool's own rendered
+    /// command (and, for one that has it, a summary of its own
+    /// reply) -- whatever [`crate::screens::tape_row_content`]
+    /// itself would have shown there with the node still present.
+    pub row_tail: String,
+    /// The line under the row: a prompt or reflector's own last
+    /// line sent, already a single collapsed preview line --
+    /// `None` for anything but a prompt/reflector row.
+    pub preview_line: Option<String>,
+    /// The pane's own Reply section -- `None` for anything but a
+    /// prompt/reflector row, or one that never replied.
+    pub reply: Option<KeptHalves>,
+    /// The pane's own Prompt Sent section -- `None` for anything
+    /// but a prompt/reflector row, or one the engine never recorded
+    /// rendered text for.
+    pub prompt_sent: Option<KeptHalves>,
 }
 
 /// One entry of [`RunModel::agent_live_sightings`]: `path`'s own
@@ -1525,6 +1609,48 @@ pub struct StepInterval {
 
 /// [`RunModel::step_intervals`]'s own bound (issue #649).
 pub(crate) const MAX_STEP_INTERVALS: usize = 50_000;
+
+/// [`RunModel::push_state_interval`]'s own kept-text snapshot (issue
+/// #864 rule 3): `node` is the one moment this will ever see the
+/// node in full, the same instant its figures are recorded, so a
+/// prompt/reflector's own reply and prompt sent, and a tool's own
+/// rendered command, are read straight off it, never off `flat`
+/// (which may already have lost it by the next redraw).
+fn build_kept_row_text(
+    path: &str,
+    node: &NodeMeta,
+    plan: &PlanTree,
+    flat: &BTreeMap<String, NodeMeta>,
+) -> KeptRowText {
+    use crate::render::RowKind;
+    match crate::render::row_kind_for(path, plan, flat) {
+        RowKind::Prompt | RowKind::Reflector => {
+            let reply_words = (!node.value.is_null())
+                .then(|| crate::summary::json_value_summary(&node.value, 24))
+                .filter(|v| !v.is_empty());
+            let prompt_sent_str = node.meta.get("prompt_sent").and_then(Value::as_str);
+            let preview_line = prompt_sent_str.map(|s| {
+                let last_line = s.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or(s);
+                crate::screens::tape_preview_line(last_line)
+            });
+            let reply_full = (!node.value.is_null())
+                .then(|| crate::render::display_value(&node.value))
+                .filter(|v| !v.is_empty());
+            KeptRowText {
+                row_tail: reply_words.unwrap_or_default(),
+                preview_line,
+                reply: reply_full.as_deref().and_then(KeptHalves::new),
+                prompt_sent: prompt_sent_str.and_then(KeptHalves::new),
+            }
+        }
+        RowKind::Tool => KeptRowText {
+            row_tail: crate::screens::tool_rendered_command(path, Some(node), plan)
+                .unwrap_or_default(),
+            ..KeptRowText::default()
+        },
+        _ => KeptRowText::default(),
+    }
+}
 
 /// One `report` event, as last seen (#610). `ts`/`level`/`message`
 /// are the header status line and the details pane's own fields;
@@ -1599,6 +1725,9 @@ impl RunModel {
             prompt_writing_started_at: BTreeMap::new(),
             start_labels: BTreeMap::new(),
             pass_labels: BTreeMap::new(),
+            kept_row_texts: BTreeMap::new(),
+            kept_row_text_order: VecDeque::new(),
+            kept_row_text_recorded: BTreeSet::new(),
         }
     }
 
@@ -2213,10 +2342,25 @@ impl RunModel {
         created_at: &str,
         completed_at: &str,
         node: &NodeMeta,
+        plan: &PlanTree,
+        flat: &BTreeMap<String, NodeMeta>,
     ) {
         let (tokens_sent, tokens_received) = node_tokens(&node.meta);
         let cost_usd = node.meta.get("cost_usd").and_then(Value::as_f64);
         let tokens_cached_in = node_cached_tokens(&node.meta).0;
+        // Issue #864 rule 3: the kept-text snapshot is taken here,
+        // once per `(path, completed_at)`, regardless of which
+        // branch below actually handles this path's own figures --
+        // an engine that already writes #860's own token-count
+        // fields on its `end` event (so `unfilled_token_intervals`
+        // never even gets an entry for this path to pop) still needs
+        // its node's own text captured the one time state shows it
+        // finished, which the branching below has nothing to do
+        // with.
+        let kept_key = (path.to_string(), completed_at.to_string());
+        if self.kept_row_text_recorded.insert(kept_key) {
+            self.note_kept_row_text(path, build_kept_row_text(path, node, plan, flat));
+        }
         if self.paths_with_id_events.contains(path) {
             // The matching `end` event already pushed this pass's own
             // `StepInterval` with its timing and no tokens (`None`);
@@ -2255,6 +2399,31 @@ impl RunModel {
             cost_usd,
             tokens_cached_in,
         });
+    }
+
+    /// Records `text` for `path` (issue #864 rule 3), evicting the
+    /// least recently finished entry once [`KEPT_ROW_TEXT_CAP`] is
+    /// exceeded -- a path already present moves to the back of the
+    /// order queue rather than leaving a stale entry there (a retry,
+    /// or an unnamed loop's own reused path).
+    fn note_kept_row_text(&mut self, path: &str, text: KeptRowText) {
+        if let Some(pos) = self.kept_row_text_order.iter().position(|p| p == path) {
+            self.kept_row_text_order.remove(pos);
+        }
+        self.kept_row_text_order.push_back(path.to_string());
+        self.kept_row_texts.insert(path.to_string(), text);
+        while self.kept_row_text_order.len() > KEPT_ROW_TEXT_CAP {
+            if let Some(oldest) = self.kept_row_text_order.pop_front() {
+                self.kept_row_texts.remove(&oldest);
+            }
+        }
+    }
+
+    /// [`Self::kept_row_texts`]'s own reading for `path` (issue #864
+    /// rule 3) -- `None` either because nothing was ever recorded
+    /// for it, or because it fell out of the cap since.
+    pub fn kept_row_text(&self, path: &str) -> Option<&KeptRowText> {
+        self.kept_row_texts.get(path)
     }
 
     /// Every interval logged so far (issue #649's history record) --
@@ -2636,7 +2805,7 @@ impl RunModel {
                 continue;
             }
             if let (Some(created_at), Some(completed_at)) = (&node.created_at, &node.completed_at) {
-                self.push_state_interval(path, created_at, completed_at, node);
+                self.push_state_interval(path, created_at, completed_at, node, plan, &flat);
             }
         }
     }
@@ -2721,7 +2890,7 @@ impl RunModel {
                 if let (Some(created_at), Some(completed_at)) =
                     (&node.created_at, &node.completed_at)
                 {
-                    self.push_state_interval(path, created_at, completed_at, node);
+                    self.push_state_interval(path, created_at, completed_at, node, plan, &flat);
                 }
             }
 
@@ -5626,5 +5795,77 @@ mod tests {
                 "path {path} diverged"
             );
         }
+    }
+
+    /// Issue #864 rule 3: a prompt's own reply and prompt sent, both
+    /// longer than 800 code points, are kept split into their own
+    /// opening and closing 400 once the node that carried them
+    /// leaves the state -- never the whole middle.
+    #[test]
+    fn kept_row_text_splits_a_long_reply_and_prompt_sent_once_the_node_leaves_state() {
+        let plan = PlanTree::empty();
+        let mut model = RunModel::new();
+        let reply = "r".repeat(900);
+        let prompt_sent = "p".repeat(900);
+        let present = json!({"prime": {"value": null, "meta": {}, "pass": {"value": null, "meta": {},
+            "ask": {"value": reply, "meta": {
+                "created_at": "2026-10-08T11:46:43Z", "completed_at": "2026-10-08T11:46:49Z",
+                "adapter": "pi", "model": "staged", "prompt_sent": prompt_sent,
+                "tokens_sent": 10, "tokens_received": 20
+            }}
+        }}});
+        model.observe(&present, &plan, ProcessState::Running);
+        // The `ask` node leaves the state once its own `use` parent
+        // collapses to just its declared `outputs:` (issue #857) --
+        // `pass` keeps its own node, `ask` does not.
+        let left = json!({"prime": {"value": null, "meta": {},
+            "pass": {"value": "first answer", "meta": {"completed_at": "2026-10-08T11:46:49Z"}}
+        }});
+        model.observe(&left, &plan, ProcessState::Running);
+        let kept = model
+            .kept_row_text("prime.pass.ask")
+            .expect("kept text recorded while the node was still present");
+        assert!(kept.row_tail.starts_with("rrrr"), "{:?}", kept.row_tail);
+        let reply_halves = kept.reply.as_ref().expect("a long reply splits");
+        assert_eq!(reply_halves.opening, "r".repeat(400));
+        assert_eq!(
+            reply_halves.closing.as_deref(),
+            Some("r".repeat(400).as_str())
+        );
+        let prompt_halves = kept
+            .prompt_sent
+            .as_ref()
+            .expect("a long prompt sent splits");
+        assert_eq!(prompt_halves.opening, "p".repeat(400));
+        assert_eq!(
+            prompt_halves.closing.as_deref(),
+            Some("p".repeat(400).as_str())
+        );
+    }
+
+    /// Issue #864 rule 3: only the 1,000 most recently finished
+    /// steps keep their own text -- an older one keeps its figures
+    /// (unbounded) and loses its text again once a 1,001st arrives.
+    #[test]
+    fn kept_row_text_drops_the_oldest_past_its_own_thousand_step_cap() {
+        let mut model = RunModel::new();
+        for i in 0..1001 {
+            model.note_kept_row_text(
+                &format!("prime.step_{i}"),
+                KeptRowText {
+                    row_tail: format!("reply {i}"),
+                    ..KeptRowText::default()
+                },
+            );
+        }
+        assert!(model.kept_row_text("prime.step_0").is_none());
+        assert_eq!(
+            model.kept_row_text("prime.step_1").unwrap().row_tail,
+            "reply 1"
+        );
+        assert_eq!(
+            model.kept_row_text("prime.step_1000").unwrap().row_tail,
+            "reply 1000"
+        );
     }
 }

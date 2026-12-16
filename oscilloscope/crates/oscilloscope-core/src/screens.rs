@@ -1339,9 +1339,21 @@ pub struct TapeSelectedDetail {
     /// muted parenthetical right after the sent figure.
     pub tokens_cached_in: Option<u64>,
     pub prompt_sent: Option<String>,
+    /// The closing half of a kept row's own Prompt Sent (issue #864
+    /// rule 3) -- `None` unless the row is kept *and* its own
+    /// prompt sent was long enough to split; a caller draws a `⋯`
+    /// line of its own between `prompt_sent` and this.
+    pub prompt_sent_closing: Option<String>,
     pub prompt_sent_tokens: Option<u64>,
     pub reply: Option<String>,
+    /// [`Self::prompt_sent_closing`]'s own counterpart for the Reply
+    /// section.
+    pub reply_closing: Option<String>,
     pub reply_tokens: Option<u64>,
+    /// Issue #864 rule 3: `true` once this row's own node has left
+    /// the state (a `use` child with `outputs:`) -- a caller says so
+    /// once, after the Prompt Sent section.
+    pub kept: bool,
     /// A running prompt's own live figures (issue #675) -- `None`
     /// once it has finished (`tokens_sent`/`tokens_received` above
     /// carry its final figures instead by then) or when it never had
@@ -1585,7 +1597,11 @@ fn tape_finished_agent_what(
 /// command (`PlanEntry::tool_command`, already known before any run
 /// at all for a tool whose `params` need no templating) the same
 /// literal lookup a pending row already makes.
-fn tool_rendered_command(path: &str, node: Option<&NodeMeta>, plan: &PlanTree) -> Option<String> {
+pub(crate) fn tool_rendered_command(
+    path: &str,
+    node: Option<&NodeMeta>,
+    plan: &PlanTree,
+) -> Option<String> {
     node.and_then(|n| {
         let command = n.meta.pointer("/params_rendered/command")?.as_str()?;
         let args = n
@@ -1618,10 +1634,20 @@ fn tool_rendered_command(path: &str, node: Option<&NodeMeta>, plan: &PlanTree) -
 /// off the already-flattened node so a row's own text costs no more
 /// than this one lookup -- `details_for` re-flattens the whole state
 /// on every call, which a per-row loop here must never pay for).
-fn tape_tool_what(row: &Row, node: Option<&NodeMeta>, plan: &PlanTree) -> String {
+fn tape_tool_what(
+    row: &Row,
+    node: Option<&NodeMeta>,
+    plan: &PlanTree,
+    kept: Option<&crate::model::KeptRowText>,
+) -> String {
     let command = (row.kind == RowKind::Tool)
         .then(|| tool_rendered_command(&row.path, node, plan))
-        .flatten();
+        .flatten()
+        // Issue #864 rule 3: a kept row's own rendered command, for
+        // the one case the plan's own static fallback above can't
+        // cover -- a templated tool whose params only the node
+        // itself, now gone from state, ever rendered.
+        .or_else(|| kept.map(|k| k.row_tail.clone()).filter(|v| !v.is_empty()));
     // A running row with no duration at all -- neither the live
     // state nor `--events` has a start for it yet (issue #737: a
     // `LikelyRunning` row the status inference predicts ahead of
@@ -2003,7 +2029,7 @@ fn tape_loop_each_text(
 /// string regardless.
 const TAPE_PREVIEW_CHARS: usize = 120;
 
-fn tape_preview_line(text: &str) -> String {
+pub(crate) fn tape_preview_line(text: &str) -> String {
     let collapsed: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
     // A plain character budget, never `first_words`'s own "stop at
     // the first sentence" rule -- a prompt template routinely has
@@ -2127,7 +2153,20 @@ fn tape_row_content(
                         .map(tape_preview_line)
                 } else {
                     None
-                };
+                }
+                // Issue #864 rule 3: a kept row's own line under it
+                // (the prompt's last line sent) is part of what it
+                // keeps, not the live-preview feature `previews_on`
+                // (off outside `TapeHead::Normal`, and the `p` key)
+                // gates for an ordinary row -- the one trace of the
+                // prompt sent that survives its node leaving the
+                // state must show regardless of either.
+                .or_else(|| {
+                    node.is_none()
+                        .then(|| model.kept_row_text(&row.path))
+                        .flatten()
+                        .and_then(|k| k.preview_line.clone())
+                });
                 if is_running {
                     match crate::model::prompt_live_figures(node, &row.path, model, now) {
                         Some(live) => {
@@ -2168,7 +2207,17 @@ fn tape_row_content(
                     let reply_words = node
                         .filter(|n| !n.value.is_null())
                         .map(|n| crate::summary::json_value_summary(&n.value, 24))
-                        .filter(|v| !v.is_empty());
+                        .filter(|v| !v.is_empty())
+                        // Issue #864 rule 3: a kept row's own reply
+                        // first words, read back the same way its
+                        // preview line above is.
+                        .or_else(|| {
+                            node.is_none()
+                                .then(|| model.kept_row_text(&row.path))
+                                .flatten()
+                                .map(|k| k.row_tail.clone())
+                                .filter(|v| !v.is_empty())
+                        });
                     let what = tape_prompt_what(sent, received, reply_words.as_deref());
                     let tokens = TapeTokens {
                         sent: Some(sent),
@@ -2384,7 +2433,11 @@ fn tape_row_content(
                     )
                 }
             } else {
-                (tape_tool_what(row, node, plan), None, tokens)
+                let kept = node
+                    .is_none()
+                    .then(|| model.kept_row_text(&row.path))
+                    .flatten();
+                (tape_tool_what(row, node, plan, kept), None, tokens)
             }
         }
         RowKind::Root
@@ -2703,17 +2756,43 @@ fn build_tape_selected_detail(
     let reply = node
         .map(|n| crate::render::display_value(&n.value))
         .filter(|v| !v.is_empty());
+    // Issue #864 rule 3: a kept row (its own node already gone from
+    // state) has neither a `prompt_sent` nor a `reply` left to read
+    // off `node` above -- its pane instead shows the opening and
+    // closing halves recorded at the one moment it was kept.
+    let kept_text = node
+        .is_none()
+        .then(|| model.kept_row_text(&row.path))
+        .flatten();
+    let (prompt_sent, prompt_sent_closing) =
+        match (prompt_sent, kept_text.and_then(|k| k.prompt_sent.as_ref())) {
+            (Some(sent), _) => (Some(sent), None),
+            (None, Some(halves)) => (Some(halves.opening.clone()), halves.closing.clone()),
+            (None, None) => (None, None),
+        };
+    let (reply, reply_closing) = match (reply, kept_text.and_then(|k| k.reply.as_ref())) {
+        (Some(reply), _) => (Some(reply), None),
+        (None, Some(halves)) => (Some(halves.opening.clone()), halves.closing.clone()),
+        (None, None) => (None, None),
+    };
     TapeSelectedDetail {
         finished_ts,
         tokens_sent: sent,
         tokens_received: received,
         tokens_cached_in: cached_in,
         prompt_sent,
+        prompt_sent_closing,
         prompt_sent_tokens: sent,
         live,
         reply,
+        reply_closing,
         reply_tokens: received,
         description,
+        // Issue #864 rule 3: a row with no node yet (events-only,
+        // before state ever attaches) must never read as kept --
+        // only one a kept-text snapshot actually exists for ever
+        // finished and then lost its node.
+        kept: node.is_none() && kept_text.is_some(),
     }
 }
 
@@ -2894,7 +2973,7 @@ fn build_tape_ended_detail(
             .and_then(|n| n.meta.get("provider"))
             .and_then(Value::as_str)
             .unwrap_or("tool");
-        let command = tape_tool_what(row, node, plan);
+        let command = tape_tool_what(row, node, plan, None);
         let what = format!(
             "{} · {provider} · {}",
             row.kind.label(),
@@ -4899,7 +4978,7 @@ pub fn build_signal(
                     SignalStepKind::Loop { status_text }
                 }
                 _ => {
-                    let what = tape_tool_what(row, Some(node), plan);
+                    let what = tape_tool_what(row, Some(node), plan, None);
                     let (cmd, duration) = match what.split_once(" \u{b7} ") {
                         Some((d, c)) => (c.to_string(), d.to_string()),
                         None => (String::new(), what),
@@ -5899,7 +5978,7 @@ mod tests {
             has_children: false,
         };
         assert_eq!(
-            tape_tool_what(&row, None, &plan),
+            tape_tool_what(&row, None, &plan, None),
             "ls /nonexistent-osi-demo"
         );
     }
@@ -5926,7 +6005,7 @@ mod tests {
             dim: None,
             has_children: false,
         };
-        assert_eq!(tape_tool_what(&row, None, &plan), "starting");
+        assert_eq!(tape_tool_what(&row, None, &plan, None), "starting");
     }
 
     /// Issue #704 rule 4's own Meta section: `meta.error` is already

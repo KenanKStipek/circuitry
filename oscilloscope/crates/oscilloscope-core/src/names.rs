@@ -249,7 +249,14 @@ pub fn truncate_display_width_left(text: &str, max_cells: usize) -> String {
     if max_cells == 1 {
         return "⋯".to_string();
     }
-    let budget = max_cells - 2;
+    format!("⋯ {}", keep_display_width_tail(text, max_cells - 2))
+}
+
+/// `text`'s own last `budget` display cells, whitespace the cut
+/// itself exposes at the new start trimmed -- the shared tail-
+/// keeping walk behind [`truncate_display_width_left`] and
+/// [`truncate_display_width_left_marked`].
+fn keep_display_width_tail(text: &str, budget: usize) -> String {
     let chars: Vec<char> = text.chars().collect();
     let mut width = 0usize;
     let mut start = chars.len();
@@ -261,8 +268,26 @@ pub fn truncate_display_width_left(text: &str, max_cells: usize) -> String {
         width += w;
         start = i;
     }
-    let kept: String = chars[start..].iter().collect();
-    format!("⋯ {}", kept.trim_start())
+    chars[start..]
+        .iter()
+        .collect::<String>()
+        .trim_start()
+        .to_string()
+}
+
+/// Same cut as [`truncate_display_width_left`], but the leading
+/// `⋯ ` is never conditional on whether the text actually needed
+/// cutting (issue #864): a running reply's own preview line marks
+/// every draw as "the reply is still coming", not only the draws
+/// long enough to be cut.
+pub fn truncate_display_width_left_marked(text: &str, max_cells: usize) -> String {
+    if max_cells == 0 {
+        return String::new();
+    }
+    if max_cells <= 2 {
+        return "⋯".to_string();
+    }
+    format!("⋯ {}", keep_display_width_tail(text, max_cells - 2))
 }
 
 /// `text`, right-padded with plain spaces to `width` display cells
@@ -690,6 +715,22 @@ mod tests {
     fn truncate_display_width_left_never_leaves_a_leading_space_the_cut_itself_exposed() {
         let cut = truncate_display_width_left("a bb cc dd", 7);
         assert_eq!(cut, "\u{22ef} cc dd");
+    }
+
+    #[test]
+    fn truncate_display_width_left_marked_cuts_like_the_unmarked_version_when_it_must() {
+        let text = "that sets the scene for what follows and a smile in the middle of it";
+        assert_eq!(
+            truncate_display_width_left_marked(text, 40),
+            truncate_display_width_left(text, 40)
+        );
+    }
+
+    #[test]
+    fn truncate_display_width_left_marked_still_marks_text_that_already_fits() {
+        let cut = truncate_display_width_left_marked("amber-falcon", 32);
+        assert_eq!(cut, "\u{22ef} amber-falcon");
+        assert!(display_width(&cut) <= 32);
     }
 
     #[test]

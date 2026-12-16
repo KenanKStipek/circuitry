@@ -236,6 +236,31 @@ fn check_rules(engine_fixture_name: &str) {
         "{engine_fixture_name}: pass 2's prompt"
     );
 
+    // Issue #864 rule 3: the same durable record also keeps what
+    // each finished prompt's own row and pane showed -- its reply's
+    // first words, its own last line sent, and both in full for the
+    // pane (short enough here to be kept whole, no `⋯` split).
+    let kept = model
+        .kept_row_text("prime.passes.iter_0.pass.ask")
+        .unwrap_or_else(|| panic!("{engine_fixture_name}: pass 1's prompt has no kept text"));
+    assert_eq!(kept.row_tail, "first answer");
+    assert_eq!(
+        kept.preview_line.as_deref(),
+        Some("› one question for this pass")
+    );
+    assert_eq!(
+        kept.reply
+            .as_ref()
+            .map(|h| (h.opening.as_str(), h.closing.as_deref())),
+        Some(("first answer", None))
+    );
+    assert_eq!(
+        kept.prompt_sent
+            .as_ref()
+            .map(|h| (h.opening.as_str(), h.closing.as_deref())),
+        Some(("one question for this pass", None))
+    );
+
     // A while loop lists no step of a pass that never
     // started, at any frame, and nothing is left Ahead for one once
     // the run has ended.
