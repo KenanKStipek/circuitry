@@ -1845,8 +1845,8 @@ mod tests {
 
     #[test]
     fn parse_pi_output_a_raw_c0_line_separator_inside_an_event_splits_that_line() {
-        // `\x1c` (a C0 control) is below JSON's own mandatory-escape
-        // range (U+0000-U+001F) -- a real pi could never leave it raw,
+        // `\x1c` (a C0 control) is inside the range JSON requires to be
+        // escaped (U+0000-U+001F) -- a real pi could never leave it raw,
         // unlike U+2028/U+2029/U+0085 above (issue #871), so forcing it
         // in here still gives invalid JSON a strict decoder rejects, not
         // a line-splitting question at all; still "fallback" with `\n`

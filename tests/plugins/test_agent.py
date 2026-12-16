@@ -365,6 +365,46 @@ def test_pi_session_param_resumes_that_session(tmp_path: Path, workdir: Path) ->
 
 # ---------- claude_code ----------
 
+#: Claude Code's stream-json with U+2028, U+2029 and U+0085 raw inside an
+#: assistant line's text, the way Node's own ``JSON.stringify`` leaves them,
+#: and a tool call on that same line. The result line carries no
+#: ``num_turns``, so the turn count comes from the lines themselves.
+LINE_SEPARATOR_AGENT_BODY = """\
+events = [
+    {"type": "system", "subtype": "init", "session_id": "sess-ls"},
+    {"type": "assistant", "message": {"content": [
+        {"type": "text", "text": "one\\u2028two\\u2029three\\u0085four"},
+        {"type": "tool_use", "name": "Write", "input": {"file_path": "out.json"}}]}},
+    {"type": "user", "message": {"content": [{"type": "tool_result", "content": "ok"}]}},
+    {"type": "assistant", "message": {"content": [{"type": "text", "text": "all done"}]}},
+    {"type": "result", "subtype": "success", "is_error": False, "result": "all done",
+     "session_id": "sess-ls", "total_cost_usd": 0.02,
+     "usage": {"input_tokens": 7, "output_tokens": 3, "cache_read_input_tokens": 0,
+               "cache_creation_input_tokens": 0}},
+]
+for event in events:
+    sys.stdout.buffer.write((json.dumps(event, ensure_ascii=False) + "\\n").encode("utf-8"))
+sys.stdout.flush()
+sys.exit(0)
+"""
+
+
+def test_claude_code_counts_a_turn_whose_line_carries_raw_line_separators(
+    tmp_path: Path, workdir: Path
+) -> None:
+    """An assistant line containing U+2028, U+2029 or U+0085 is still one
+    line: its turn and its tool call are counted (#871).
+    """
+    plugin = _plugin(tmp_path, "claude_code", body=LINE_SEPARATOR_AGENT_BODY)
+    result = plugin.execute(
+        params={"prompt": "Task.", "cwd": str(workdir), "env": _env(tmp_path, workdir)},
+        timeout_seconds=30,
+    )
+    assert result.ok
+    assert result.value == "all done"
+    assert (result.raw["turns"], result.raw["tool_calls"]) == (2, 1)
+
+
 
 def test_claude_code_runs_stream_json_with_its_tool_lists_and_stdin_prompt(
     tmp_path: Path, workdir: Path

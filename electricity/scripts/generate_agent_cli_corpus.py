@@ -435,8 +435,8 @@ def _parse_claude_output_cases() -> list[dict[str, Any]]:
             ),
             stream=False,
         ),
-        # issue #871: U+2028, U+2029 and U+0085 are all below the
-        # mandatory-escape range JSON requires (U+0000-U+001F), so
+        # issue #871: U+2028, U+2029 and U+0085 are all outside the
+        # range JSON requires to be escaped (U+0000-U+001F), so
         # `json.dumps(..., ensure_ascii=False)` already leaves them raw --
         # exactly what Node's own `JSON.stringify` does. The streamed
         # `result` line and the single-object reply must parse the same

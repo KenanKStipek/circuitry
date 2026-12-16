@@ -1037,9 +1037,9 @@ def test_run_tracked_on_line_never_waits_for_a_slow_callback_once_cancelled(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Once cancellation is requested, ``run_tracked`` waits for the
-    ``on_line`` reader no longer than its first bounded join, however long
-    ``on_line`` itself is taking -- whether the request lands before the
-    process has exited or after.
+    ``on_line`` reader no longer than the few seconds every reader gets to
+    reach EOF, however long ``on_line`` itself is taking -- whether the
+    request lands before the process has exited or after.
     """
     token = CancellationToken()
     token.arm()
@@ -1060,6 +1060,87 @@ def test_run_tracked_on_line_never_waits_for_a_slow_callback_once_cancelled(
         release.set()
 
     assert elapsed < 20.0, f"run_tracked took {elapsed:.1f}s -- it waited for on_line after the cancellation"
+
+
+def test_run_tracked_on_line_still_drains_fully_inside_a_finally_blocks_cleanup(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A step that runs inside a ``finally:`` block's own cleanup after the
+    run was cancelled runs to completion, and that includes its output: a
+    slow ``on_line`` there is waited for exactly as in a run that was never
+    cancelled.
+    """
+    token = CancellationToken()
+    token.arm()
+    monkeypatch.setattr(cancellation, "_token", token)
+    token.request()
+
+    def _on_line(line: str) -> None:
+        if line == "line-0":
+            time.sleep(6.0)
+
+    script = "for i in range(3): print('line-%d' % i, flush=True)"
+    with token.cleanup():
+        result = run_tracked(
+            [sys.executable, "-c", script], on_line=_on_line, new_session=True, timeout=30.0
+        )
+
+    assert result.returncode == 0
+    assert result.stdout == "line-0\nline-1\nline-2\n"
+
+
+def test_run_tracked_on_line_still_inside_the_callback_at_the_deadline_is_a_timeout() -> None:
+    """The process exits in time, but ``on_line`` is still busy with its
+    output when the call's own timeout runs out: that is a timeout, never
+    the lines read so far returned as if they were the whole output.
+    """
+    release = threading.Event()
+
+    def _on_line(line: str) -> None:
+        if line == "line-0":
+            release.wait(40.0)
+
+    script = "for i in range(3): print('line-%d' % i, flush=True)"
+    t0 = time.monotonic()
+    try:
+        with pytest.raises(subprocess.TimeoutExpired):
+            run_tracked([sys.executable, "-c", script], on_line=_on_line, timeout=7.0)
+        elapsed = time.monotonic() - t0
+    finally:
+        release.set()
+
+    assert elapsed < 20.0, f"run_tracked took {elapsed:.1f}s -- it waited for on_line past the deadline"
+
+
+def test_run_tracked_on_line_does_not_wait_for_a_pipe_something_else_keeps_writing_to() -> None:
+    """A command that exits cleanly but leaves a background process that
+    keeps printing to its stdout: the lines keep coming, but none of them
+    is the command's own output. ``run_tracked`` returns a few seconds
+    after the exit all the same.
+    """
+    script = (
+        "import subprocess, sys\n"
+        "chatter = 'import sys, time\\nfor i in range(80):\\n    print(\"later %d\" % i, flush=True)\\n    time.sleep(0.3)\\n'\n"
+        "child = subprocess.Popen([sys.executable, '-c', chatter],"
+        " start_new_session=True, stderr=subprocess.DEVNULL)\n"
+        "print('holder %d' % child.pid, flush=True)\n"
+        "print('done', flush=True)\n"
+    )
+    seen: list[str] = []
+    t0 = time.monotonic()
+    try:
+        result = run_tracked([sys.executable, "-c", script], on_line=seen.append, timeout=60.0)
+        elapsed = time.monotonic() - t0
+        assert result.returncode == 0
+        assert "done\n" in result.stdout
+        assert elapsed < 15.0, f"run_tracked took {elapsed:.1f}s -- it waited on the background process"
+    finally:
+        holder = next((line for line in seen if line.startswith("holder ")), None)
+        if holder is not None:
+            try:
+                os.kill(int(holder.split()[1]), signal.SIGKILL)
+            except ProcessLookupError:
+                pass
 
 
 def test_run_tracked_on_line_does_not_wait_for_a_pipe_something_else_keeps_open() -> None:

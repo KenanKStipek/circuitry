@@ -1135,26 +1135,75 @@ def _feed_stdin(stdin: Any, data: bytes) -> None:
             pass
 
 
-#: How long :func:`run_tracked` keeps waiting, once the process has exited,
-#: for an ``on_line`` reader that is doing nothing: blocked reading a pipe
-#: that something other than the exited process still holds open.
-_ON_LINE_IDLE_GRACE_S = 5.0
+#: How long, once the process has exited, an ``on_line`` reader may spend
+#: waiting for more output before :func:`run_tracked` stops waiting for it.
+#: Time the reader spends inside ``on_line`` itself is not counted.
+_ON_LINE_WAIT_BUDGET_S = 5.0
+
+#: How often :func:`_wait_for_line_reader` looks at what the reader is doing.
+_ON_LINE_SAMPLE_S = 0.05
 
 
 class _ReaderActivity:
-    """What an ``on_line`` reader thread is doing right now, for the wait
-    that follows the process's exit in :func:`run_tracked`: ``last`` is
-    when it last read a line or came back from ``on_line``
-    (``time.monotonic()``), ``in_callback`` whether it is inside ``on_line``
-    at this moment. Written by the reader thread only, read by the thread
-    that waits for it.
+    """Whether an ``on_line`` reader thread is inside ``on_line`` right now,
+    for the wait that follows the process's exit in :func:`run_tracked`.
+    Written by the reader thread only, read by the thread that waits for it.
     """
 
-    __slots__ = ("in_callback", "last")
+    __slots__ = ("in_callback",)
 
     def __init__(self) -> None:
-        self.last = time.monotonic()
         self.in_callback = False
+
+
+def _wait_for_line_reader(
+    thread: threading.Thread,
+    activity: _ReaderActivity,
+    token: CancellationToken,
+    deadline: float | None,
+) -> bool:
+    """Wait for an ``on_line`` reader thread once its process has exited.
+    Returns ``True`` only when the call's own *deadline* passed with the
+    reader still inside ``on_line``, which the caller reports as a timeout.
+
+    A reader that outlives its process is doing one of two things. It is
+    still working through output the process already wrote, because
+    ``on_line`` is slow (a synchronous ``--events`` write, say): then the
+    wait goes on, so the output is never cut short. Or it is blocked
+    reading a pipe that something else still holds open (a background
+    process the command started), which may even keep writing to it:
+    then nothing the caller needs is still to come. The two are told
+    apart by where the reader spends its time. Time inside ``on_line`` is
+    not counted; time spent waiting for output is, and
+    ``_ON_LINE_WAIT_BUDGET_S`` of it in total ends the wait, so a pipe
+    held open costs what it always did.
+
+    For the first ``_ON_LINE_WAIT_BUDGET_S`` nothing else ends the wait: a
+    reader gets that long to reach EOF on every path, a cancellation that
+    killed the process included. After that a cancellation ends it (not
+    inside a ``finally:`` block's own cleanup, which runs to completion),
+    and so does *deadline* for a reader that is inside ``on_line`` when it
+    passes.
+    """
+    started = time.monotonic()
+    previous = started
+    waited = 0.0
+    while thread.is_alive():
+        thread.join(timeout=_ON_LINE_SAMPLE_S)
+        now = time.monotonic()
+        working = activity.in_callback
+        if not working:
+            waited += now - previous
+        previous = now
+        if waited >= _ON_LINE_WAIT_BUDGET_S:
+            return False
+        if now - started < _ON_LINE_WAIT_BUDGET_S:
+            continue
+        if token.is_set() and not token.in_cleanup():
+            return False
+        if working and deadline is not None and now >= deadline:
+            return thread.is_alive()
+    return False
 
 
 def _read_lines_promptly(
@@ -1207,8 +1256,6 @@ def _read_lines_promptly(
     try:
         for raw_line in stdout:
             lines.append(raw_line)
-            if activity is not None:
-                activity.last = time.monotonic()
             if on_line_failed:
                 continue
             try:
@@ -1220,10 +1267,6 @@ def _read_lines_promptly(
                 logger.exception("run_tracked on_line callback failed; no longer calling it")
             finally:
                 if activity is not None:
-                    # The time first, then the flag: the waiting thread
-                    # reads the flag first, so it never pairs "not inside
-                    # `on_line`" with the time from before a long call.
-                    activity.last = time.monotonic()
                     activity.in_callback = False
     except ValueError as exc:
         decode_error = exc
@@ -1604,8 +1647,8 @@ def run_tracked(
     """
     token = get_token()
     token.check()
-    # `None` when *timeout* is -- an `on_line` reader is then given no
-    # extra time past its own 5s bound either, below.
+    # `None` when *timeout* is: the wait for an `on_line` reader in the
+    # finally block below then has no deadline of its own.
     call_deadline = None if timeout is None else time.monotonic() + timeout
     cmd = list(cmd)
     popen_kwargs: dict[str, Any] = {"cwd": cwd, "env": env}
@@ -1656,13 +1699,18 @@ def run_tracked(
     # `(thread, join_timeout)`: a live-chunk reader's final join below is
     # only a brief bound, since `_communicate_promptly` already waited for
     # its EOF against the deadline (or an except block's own kill ended the
-    # step without waiting for it); `on_line`'s reader keeps its 5s bound.
+    # step without waiting for it); `on_line`'s reader has a 5s bound, and
+    # once the process has exited by itself `_wait_for_line_reader` instead.
     reader_threads: list[tuple[threading.Thread, float | None]] = []
-    # Kept so the finally block below can give this one thread — and only
-    # this one, and only once the run itself succeeded — more than its
-    # initial 5s join (see the finally block's own comment).
+    # Kept so the finally block below can wait for this one thread — and
+    # only this one, and only once `_communicate_promptly` has returned —
+    # by what it is doing rather than for a fixed 5s (see the finally
+    # block's own comment).
     on_line_thread: threading.Thread | None = None
     on_line_activity = _ReaderActivity()
+    # Set when the call's own deadline passed with that reader still
+    # inside `on_line`: reported as a timeout once the process is cleaned up.
+    reader_overran = False
     if on_line is not None and proc.stdout is not None:
         stdout_lines = []
         raw_stdout = proc.stdout
@@ -1713,10 +1761,10 @@ def run_tracked(
     # to this list).
     started_threads: list[tuple[threading.Thread, float | None]] = []
     # Set once `_communicate_promptly` returns without raising — the
-    # finally block's own extra wait for `on_line_thread` is gated on
-    # this, never on a timeout or other-exception path (see that block's
-    # own comment). A cancellation that killed the process returns here
-    # too; that block checks the token itself.
+    # finally block's own wait for `on_line_thread` is gated on this,
+    # never on a timeout or other-exception path (see that block's own
+    # comment). A cancellation that killed the process returns here too;
+    # `_wait_for_line_reader` checks the token itself.
     success = False
     with proc, token.track(proc):
         try:
@@ -1783,33 +1831,26 @@ def run_tracked(
             # never waits for it either, leaving it running as an abandoned
             # daemon thread rather than joining it unboundedly.
             for reader_thread, join_timeout in started_threads:
+                if success and reader_thread is on_line_thread:
+                    continue
                 reader_thread.join(timeout=join_timeout)
             # Only when `_communicate_promptly` returned: the process has
-            # exited, and `on_line_thread` is still alive after its first
-            # join. Either it is still working through output the process
-            # already wrote (a slow `on_line` callback, e.g. a synchronous
-            # `--events` write), or it is blocked reading a pipe that
-            # something else kept open (a background process the command
-            # started). Wait for it while it works, so the output is never
-            # silently cut short, and stop `_ON_LINE_IDLE_GRACE_S` after
-            # it last did anything, so a pipe held open never costs more
-            # than that. This call's own timeout ends the wait, and so
-            # does a cancellation, which never waits past the first join
-            # above however long `on_line` is taking.
+            # exited, and what is left of its output is whatever
+            # `on_line_thread` has not read yet. `_wait_for_line_reader`
+            # waits for it while it works and stops once it is only
+            # waiting on a pipe something else holds open.
             if success and on_line_thread is not None:
-                while on_line_thread.is_alive():
-                    if token.is_set():
-                        break
-                    now = time.monotonic()
-                    if call_deadline is not None and now >= call_deadline:
-                        break
-                    idle = not on_line_activity.in_callback and (
-                        now - on_line_activity.last >= _ON_LINE_IDLE_GRACE_S
-                    )
-                    if idle:
-                        break
-                    on_line_thread.join(timeout=0.05)
+                reader_overran = _wait_for_line_reader(
+                    on_line_thread, on_line_activity, token, call_deadline
+                )
 
+    if reader_overran and timeout is not None:
+        # The process exited in time, but its output had not all been read
+        # (and handed to `on_line`) when this call's own deadline passed:
+        # a timeout, the same as a live-chunk reader still short of EOF at
+        # the deadline is, never the lines read so far passed off as the
+        # whole output.
+        raise subprocess.TimeoutExpired(proc.args, timeout)
     if stdout_lines is not None:
         stdout = "".join(stdout_lines)
     if decode_errors:
