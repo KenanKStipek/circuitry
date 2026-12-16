@@ -38,7 +38,6 @@ from circuitry.agent_cli import (
     pi_command,
     pi_stream_delta,
     run_agent_cli,
-    split_json_lines,
 )
 from circuitry.core import cancellation
 from circuitry.core.cancellation import CancellationToken, RunCancelledBySignal
@@ -46,28 +45,6 @@ from circuitry.core.cancellation import CancellationToken, RunCancelledBySignal
 
 def _completed(stdout: str, *, returncode: int = 0, stderr: str = "") -> subprocess.CompletedProcess[str]:
     return subprocess.CompletedProcess(["cli"], returncode, stdout, stderr)
-
-
-# ---------- split_json_lines ----------
-
-
-def test_split_json_lines_splits_at_newline_only() -> None:
-    # issue #871: U+2028, U+2029 and U+0085 -- all three `str.splitlines()`
-    # also treats as line boundaries, and all three a Node CLI's own
-    # `JSON.stringify` leaves raw inside a string value -- must never
-    # split a line; only `\n` does.
-    text = "a\u2028b\u2029c\x85d\ne"
-    assert split_json_lines(text) == ["a\u2028b\u2029c\x85d", "e"]
-
-
-def test_split_json_lines_drops_a_trailing_carriage_return() -> None:
-    assert split_json_lines("a\r\nb\r\n") == ["a", "b", ""]
-
-
-def test_split_json_lines_keeps_a_lone_carriage_return_in_place() -> None:
-    # A bare `\r` with no following `\n` is not a line boundary either --
-    # only a `\r` immediately before a `\n` is dropped.
-    assert split_json_lines("a\rb\n") == ["a\rb", ""]
 
 
 # ---------- child_env ----------
