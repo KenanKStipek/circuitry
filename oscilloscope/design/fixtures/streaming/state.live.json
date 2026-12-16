@@ -1,6 +1,6 @@
 {
-  "_run_id": "b860a890-b946-4681-941e-c443305cb1d7",
-  "_timestamp": "20261216_075542",
+  "_run_id": "cc6dd19f-d782-49ce-a8a5-a05800e29fa4",
+  "_timestamp": "20261216_170917",
   "input": {
     "parts": [
       {
@@ -15,7 +15,7 @@
     "meta": {
       "adapter": "pi",
       "completed_at": null,
-      "created_at": "2026-12-16T07:55:42.468844+00:00",
+      "created_at": "2026-12-16T17:09:17.449356+00:00",
       "dry_run": false,
       "error": null,
       "flow": "chain",
@@ -30,7 +30,7 @@
           "meta": {
             "adapter": "pi",
             "completed_at": null,
-            "created_at": "2026-12-16T07:55:42.469130+00:00",
+            "created_at": "2026-12-16T17:09:17.449626+00:00",
             "dry_run": false,
             "error": null,
             "fallback_attempts": [],
@@ -39,20 +39,22 @@
               "adapter": "pi",
               "attempt": 0,
               "chars_received": 178,
-              "first_token_at": "2026-12-16T07:55:43.601596+00:00",
+              "first_token_at": "2026-12-16T17:09:18.582511+00:00",
               "model": "staged",
               "phase": "writing",
-              "started_at": "2026-12-16T07:55:42.471275+00:00",
+              "phase_started_at": "2026-12-16T17:09:21.990260+00:00",
+              "started_at": "2026-12-16T17:09:17.451949+00:00",
               "streaming": true,
               "text_tail": "Start at the left corner. Trace a straight line up to the peak, ",
               "thinking_chars": 114,
+              "thinking_ms": 3407,
               "thinking_tail": "Thinking about the shape's own outline, considering where a single pen stroke could start and end without lifting.",
-              "tokens_per_second": 1.0790308641054347,
+              "tokens_per_second": 1.0843218160457366,
               "tokens_received": null,
               "tokens_received_estimate": 5,
               "tokens_sent": null,
               "tokens_sent_estimate": 10,
-              "updated_at": "2026-12-16T07:55:48.235431+00:00",
+              "updated_at": "2026-12-16T17:09:23.193709+00:00",
               "v": 1
             },
             "model": "staged",
@@ -76,7 +78,7 @@
       },
       "meta": {
         "completed_at": null,
-        "created_at": "2026-12-16T07:55:42.468926+00:00",
+        "created_at": "2026-12-16T17:09:17.449424+00:00",
         "each_as": "part",
         "each_in_path": "input.parts",
         "error": null,
@@ -88,7 +90,7 @@
         ],
         "progress": {
           "done": 0,
-          "elapsed_s": 6.7909713834524155e-06,
+          "elapsed_s": 6.875023245811462e-06,
           "eta_s": null,
           "total": 2
         }
@@ -150,8 +152,8 @@
       "document_hash": "051e0e80a8a7c6c971bcca831c38709b435882d848682a5e695cd6de7b8465ae",
       "dry_run": false,
       "orchestration_path": "<SCRUBBED>/streaming.yml",
-      "run_id": "b860a890-b946-4681-941e-c443305cb1d7",
-      "started_at": "2026-12-16T07:55:42.462987+00:00",
+      "run_id": "cc6dd19f-d782-49ce-a8a5-a05800e29fa4",
+      "started_at": "2026-12-16T17:09:17.443784+00:00",
       "validate_only": false,
       "verbose": false
     },

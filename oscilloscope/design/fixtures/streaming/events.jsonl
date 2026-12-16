@@ -1,11 +1,11 @@
-{"v":1,"seq":0,"ts":"2026-12-16T07:55:42.467Z","ev":"run_start","run_id":"b860a890-b946-4681-941e-c443305cb1d7","orchestration":"streaming.yml","config":"config.json","engine":"cof 0.1.0","pid":16296}
-{"v":1,"seq":1,"ts":"2026-12-16T07:55:42.468Z","ev":"start","id":0,"path":"prime"}
-{"v":1,"seq":2,"ts":"2026-12-16T07:55:42.468Z","ev":"start","id":1,"path":"prime.parts"}
-{"v":1,"seq":3,"ts":"2026-12-16T07:55:42.469Z","ev":"pass","path":"prime.parts","iteration":0,"label":"roof"}
-{"v":1,"seq":4,"ts":"2026-12-16T07:55:42.469Z","ev":"report","path":"prime.parts.iter_0","level":"info","message":"drawing the roof"}
-{"v":1,"seq":5,"ts":"2026-12-16T07:55:42.469Z","ev":"start","id":2,"path":"prime.parts.iter_0.draw"}
-{"v":1,"seq":6,"ts":"2026-12-16T07:55:43.601Z","ev":"progress","id":2,"path":"prime.parts.iter_0.draw","ms":1132,"tokens_received_estimate":1,"chars_received":40,"tokens_sent":null,"tokens_sent_estimate":10,"first_token_ms":1132}
-{"v":1,"seq":7,"ts":"2026-12-16T07:55:44.705Z","ev":"progress","id":2,"path":"prime.parts.iter_0.draw","ms":2236,"tokens_received_estimate":2,"chars_received":78,"tokens_sent":null,"tokens_sent_estimate":10,"first_token_ms":1132}
-{"v":1,"seq":8,"ts":"2026-12-16T07:55:45.815Z","ev":"progress","id":2,"path":"prime.parts.iter_0.draw","ms":3346,"tokens_received_estimate":3,"chars_received":114,"tokens_sent":null,"tokens_sent_estimate":10,"first_token_ms":1132}
-{"v":1,"seq":9,"ts":"2026-12-16T07:55:47.025Z","ev":"progress","id":2,"path":"prime.parts.iter_0.draw","ms":4556,"tokens_received_estimate":4,"chars_received":140,"tokens_sent":null,"tokens_sent_estimate":10,"first_token_ms":1132}
-{"v":1,"seq":10,"ts":"2026-12-16T07:55:48.235Z","ev":"progress","id":2,"path":"prime.parts.iter_0.draw","ms":5766,"tokens_received_estimate":5,"chars_received":178,"tokens_sent":null,"tokens_sent_estimate":10,"first_token_ms":1132}
+{"v":1,"seq":0,"ts":"2026-12-16T17:09:17.447Z","ev":"run_start","run_id":"cc6dd19f-d782-49ce-a8a5-a05800e29fa4","orchestration":"streaming.yml","config":"config.json","engine":"cof 0.1.0","pid":72604}
+{"v":1,"seq":1,"ts":"2026-12-16T17:09:17.449Z","ev":"start","id":0,"path":"prime"}
+{"v":1,"seq":2,"ts":"2026-12-16T17:09:17.449Z","ev":"start","id":1,"path":"prime.parts"}
+{"v":1,"seq":3,"ts":"2026-12-16T17:09:17.449Z","ev":"pass","path":"prime.parts","iteration":0,"label":"roof"}
+{"v":1,"seq":4,"ts":"2026-12-16T17:09:17.449Z","ev":"report","path":"prime.parts.iter_0","level":"info","message":"drawing the roof"}
+{"v":1,"seq":5,"ts":"2026-12-16T17:09:17.450Z","ev":"start","id":2,"path":"prime.parts.iter_0.draw"}
+{"v":1,"seq":6,"ts":"2026-12-16T17:09:18.582Z","ev":"progress","id":2,"path":"prime.parts.iter_0.draw","ms":1133,"tokens_received_estimate":1,"chars_received":40,"tokens_sent":null,"tokens_sent_estimate":10,"first_token_ms":1133}
+{"v":1,"seq":7,"ts":"2026-12-16T17:09:19.683Z","ev":"progress","id":2,"path":"prime.parts.iter_0.draw","ms":2234,"tokens_received_estimate":2,"chars_received":78,"tokens_sent":null,"tokens_sent_estimate":10,"first_token_ms":1133}
+{"v":1,"seq":8,"ts":"2026-12-16T17:09:20.785Z","ev":"progress","id":2,"path":"prime.parts.iter_0.draw","ms":3335,"tokens_received_estimate":3,"chars_received":114,"tokens_sent":null,"tokens_sent_estimate":10,"first_token_ms":1133}
+{"v":1,"seq":9,"ts":"2026-12-16T17:09:21.990Z","ev":"progress","id":2,"path":"prime.parts.iter_0.draw","ms":4540,"tokens_received_estimate":4,"chars_received":140,"tokens_sent":null,"tokens_sent_estimate":10,"first_token_ms":1133}
+{"v":1,"seq":10,"ts":"2026-12-16T17:09:23.193Z","ev":"progress","id":2,"path":"prime.parts.iter_0.draw","ms":5744,"tokens_received_estimate":5,"chars_received":178,"tokens_sent":null,"tokens_sent_estimate":10,"first_token_ms":1133}
