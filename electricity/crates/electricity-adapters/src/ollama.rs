@@ -1381,4 +1381,90 @@ mod tests {
             Some(&Value::Bool(true))
         );
     }
+
+    // -- thinking deltas (#868) --
+
+    fn collect_deltas(lines: &[&str]) -> Vec<(Option<DeltaKind>, String)> {
+        let seen = std::cell::RefCell::new(Vec::new());
+        let on_progress = |p: GenerateProgress| seen.borrow_mut().push((p.kind, p.delta_text));
+        for line in lines {
+            stream_on_line(line, Some(&on_progress));
+        }
+        seen.into_inner()
+    }
+
+    #[test]
+    fn stream_on_line_reports_thinking_then_text() {
+        let deltas = collect_deltas(&[
+            r#"{"message": {"thinking": "hmm"}}"#,
+            r#"{"message": {"content": "hi"}}"#,
+        ]);
+        assert_eq!(
+            deltas,
+            vec![
+                (Some(DeltaKind::Thinking), "hmm".to_string()),
+                (Some(DeltaKind::Text), "hi".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn stream_on_line_reports_text_only() {
+        let deltas = collect_deltas(&[r#"{"message": {"content": "hi"}}"#]);
+        assert_eq!(deltas, vec![(Some(DeltaKind::Text), "hi".to_string())]);
+    }
+
+    #[test]
+    fn stream_on_line_reports_interleaved_thinking_and_text() {
+        let deltas = collect_deltas(&[
+            r#"{"message": {"thinking": "a"}}"#,
+            r#"{"message": {"content": "b"}}"#,
+            r#"{"message": {"thinking": "c"}}"#,
+            r#"{"message": {"content": "d"}}"#,
+        ]);
+        assert_eq!(
+            deltas,
+            vec![
+                (Some(DeltaKind::Thinking), "a".to_string()),
+                (Some(DeltaKind::Text), "b".to_string()),
+                (Some(DeltaKind::Thinking), "c".to_string()),
+                (Some(DeltaKind::Text), "d".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn stream_on_line_reports_a_chunk_carrying_both_thinking_and_text_in_order() {
+        // The chat endpoint's own `message.thinking` and `message.content`
+        // can arrive on the very same line -- the thinking delta is always
+        // reported first.
+        let deltas = collect_deltas(&[r#"{"message": {"thinking": "hmm", "content": "hi"}}"#]);
+        assert_eq!(
+            deltas,
+            vec![
+                (Some(DeltaKind::Thinking), "hmm".to_string()),
+                (Some(DeltaKind::Text), "hi".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn stream_on_line_ignores_null_and_non_string_thinking() {
+        let deltas = collect_deltas(&[
+            r#"{"message": {"thinking": null}}"#,
+            r#"{"message": {"thinking": 5}}"#,
+            r#"{"thinking": null}"#,
+        ]);
+        assert_eq!(deltas, Vec::new());
+    }
+
+    #[test]
+    fn ollama_adapter_distinguishes_thinking_is_true() {
+        let adapter = OllamaAdapter {
+            name: "ollama".to_string(),
+            base_url: Value::Str("http://127.0.0.1:1".to_string()),
+            streams: true,
+        };
+        assert!(adapter.distinguishes_thinking());
+    }
 }

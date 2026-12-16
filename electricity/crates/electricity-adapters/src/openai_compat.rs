@@ -2071,4 +2071,89 @@ mod tests {
         .unwrap_err();
         assert!(err.retry.retryable);
     }
+
+    // -- thinking deltas (#868) --
+
+    fn collect_deltas(lines: &[&str]) -> Vec<(Option<DeltaKind>, String)> {
+        let seen = std::cell::RefCell::new(Vec::new());
+        let on_progress = |p: GenerateProgress| seen.borrow_mut().push((p.kind, p.delta_text));
+        for line in lines {
+            stream_on_line_progress(line, Some(&on_progress));
+        }
+        seen.into_inner()
+    }
+
+    #[test]
+    fn stream_on_line_progress_reports_thinking_then_text() {
+        let deltas = collect_deltas(&[
+            r#"data: {"choices":[{"delta":{"reasoning_content":"hmm"}}]}"#,
+            r#"data: {"choices":[{"delta":{"content":"hi"}}]}"#,
+        ]);
+        assert_eq!(
+            deltas,
+            vec![
+                (Some(DeltaKind::Thinking), "hmm".to_string()),
+                (Some(DeltaKind::Text), "hi".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn stream_on_line_progress_reports_text_only() {
+        let deltas = collect_deltas(&[r#"data: {"choices":[{"delta":{"content":"hi"}}]}"#]);
+        assert_eq!(deltas, vec![(Some(DeltaKind::Text), "hi".to_string())]);
+    }
+
+    #[test]
+    fn stream_on_line_progress_reports_interleaved_thinking_and_text() {
+        let deltas = collect_deltas(&[
+            r#"data: {"choices":[{"delta":{"reasoning_content":"a"}}]}"#,
+            r#"data: {"choices":[{"delta":{"content":"b"}}]}"#,
+            r#"data: {"choices":[{"delta":{"reasoning_content":"c"}}]}"#,
+            r#"data: {"choices":[{"delta":{"content":"d"}}]}"#,
+        ]);
+        assert_eq!(
+            deltas,
+            vec![
+                (Some(DeltaKind::Thinking), "a".to_string()),
+                (Some(DeltaKind::Text), "b".to_string()),
+                (Some(DeltaKind::Thinking), "c".to_string()),
+                (Some(DeltaKind::Text), "d".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn stream_on_line_progress_ignores_null_and_non_string_thinking() {
+        let deltas = collect_deltas(&[
+            r#"data: {"choices":[{"delta":{"reasoning_content":null}}]}"#,
+            r#"data: {"choices":[{"delta":{"reasoning_content":5}}]}"#,
+            r#"data: {"choices":[{"delta":{"reasoning":null,"reasoning_content":null}}]}"#,
+        ]);
+        assert_eq!(deltas, Vec::new());
+    }
+
+    #[test]
+    fn stream_on_line_progress_both_reasoning_keys_in_one_delta_report_one_thinking_delta() {
+        // A delta carrying both OpenAI-compatible keys with the same text
+        // reports exactly one thinking delta, `reasoning_content`'s text.
+        let deltas = collect_deltas(&[
+            r#"data: {"choices":[{"delta":{"reasoning_content":"same","reasoning":"same"}}]}"#,
+        ]);
+        assert_eq!(
+            deltas,
+            vec![(Some(DeltaKind::Thinking), "same".to_string())]
+        );
+    }
+
+    #[test]
+    fn open_ai_compatible_adapter_distinguishes_thinking_is_true() {
+        let adapter = OpenAiCompatibleAdapter {
+            provider_name: "groq".to_string(),
+            cfg: OpenAiCompatibleConfig::new("http://127.0.0.1:1", "", "m"),
+            precheck: None,
+            check_override: None,
+        };
+        assert!(adapter.distinguishes_thinking());
+    }
 }

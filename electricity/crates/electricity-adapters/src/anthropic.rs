@@ -1602,4 +1602,101 @@ mod tests {
         assert!(!err.retry.retryable);
         assert!(err.message.contains("bad model"));
     }
+
+    // -- thinking deltas (#868) --
+
+    fn collect_deltas(lines: &[&str]) -> Vec<(Option<DeltaKind>, String)> {
+        let tokens_sent = Cell::new(None);
+        let seen = std::cell::RefCell::new(Vec::new());
+        let on_progress = |p: GenerateProgress| seen.borrow_mut().push((p.kind, p.delta_text));
+        for line in lines {
+            stream_on_line_progress(line, Some(&on_progress), &tokens_sent);
+        }
+        seen.into_inner()
+    }
+
+    #[test]
+    fn stream_on_line_progress_reports_thinking_then_text() {
+        let deltas = collect_deltas(&[
+            r#"data: {"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"hmm"}}"#,
+            r#"data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"hi"}}"#,
+        ]);
+        assert_eq!(
+            deltas,
+            vec![
+                (Some(DeltaKind::Thinking), "hmm".to_string()),
+                (Some(DeltaKind::Text), "hi".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn stream_on_line_progress_reports_text_only() {
+        let deltas = collect_deltas(&[
+            r#"data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"hi"}}"#,
+        ]);
+        assert_eq!(deltas, vec![(Some(DeltaKind::Text), "hi".to_string())]);
+    }
+
+    #[test]
+    fn stream_on_line_progress_reports_interleaved_thinking_and_text() {
+        let deltas = collect_deltas(&[
+            r#"data: {"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"a"}}"#,
+            r#"data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"b"}}"#,
+            r#"data: {"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"c"}}"#,
+            r#"data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"d"}}"#,
+        ]);
+        assert_eq!(
+            deltas,
+            vec![
+                (Some(DeltaKind::Thinking), "a".to_string()),
+                (Some(DeltaKind::Text), "b".to_string()),
+                (Some(DeltaKind::Thinking), "c".to_string()),
+                (Some(DeltaKind::Text), "d".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn stream_on_line_progress_ignores_null_and_non_string_thinking() {
+        let deltas = collect_deltas(&[
+            r#"data: {"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":null}}"#,
+            r#"data: {"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":5}}"#,
+        ]);
+        assert_eq!(deltas, Vec::new());
+    }
+
+    #[test]
+    fn stream_on_line_progress_signature_delta_and_redacted_thinking_give_no_delta() {
+        let deltas = collect_deltas(&[
+            r#"data: {"type":"content_block_delta","delta":{"type":"signature_delta","signature":"c2ln"}}"#,
+            r#"data: {"type":"content_block_start","index":0,"content_block":{"type":"redacted_thinking","data":"xyz"}}"#,
+        ]);
+        assert_eq!(deltas, Vec::new());
+    }
+
+    #[test]
+    fn stream_on_line_progress_malformed_thinking_delta_with_a_text_key_reports_nothing() {
+        // A `content_block_delta` whose `delta.type` is `thinking_delta` and
+        // whose `thinking` is null must never fall through to the `text`
+        // key, even when the delta carries one (issue #868's own malformed
+        // case, matched byte for byte on the Python side).
+        let deltas = collect_deltas(&[
+            r#"data: {"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":null,"text":"leaked"}}"#,
+        ]);
+        assert_eq!(deltas, Vec::new());
+    }
+
+    #[test]
+    fn anthropic_adapter_distinguishes_thinking_is_true() {
+        let adapter = AnthropicAdapter {
+            name: "anthropic".to_string(),
+            base_url: Value::Str("http://127.0.0.1:1".to_string()),
+            default_model: "claude-sonnet-5".to_string(),
+            max_tokens: 4096,
+            streams: true,
+            api_key_env: "ANTHROPIC_API_KEY".to_string(),
+        };
+        assert!(adapter.distinguishes_thinking());
+    }
 }
