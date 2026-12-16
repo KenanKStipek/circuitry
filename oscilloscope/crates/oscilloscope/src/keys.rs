@@ -442,11 +442,18 @@ impl App {
     /// steps toward the front (finer, more columns), `-` toward the
     /// back. Either one can also cross into or out of [`App::
     /// signal_fit_to_run`] without stopping at every step in
-    /// between: `-` goes there the moment the *next* coarser step
-    /// would already hold more than the run so far, rather than
-    /// walking every remaining step first only to squeeze the run
-    /// into a corner of each; `+` from fit lands on the coarsest
-    /// step that still doesn't (issue #862).
+    /// between: `-` does nothing once the *current* step's own
+    /// window already holds the whole run so far (there is nothing
+    /// further out to see, and fit's own column could otherwise be
+    /// finer than even the array's own finest entry); short of
+    /// that, `-` goes to fit the moment the *next* coarser step
+    /// would already hold more than the run, rather than walking
+    /// every remaining step first only to squeeze the run into a
+    /// corner of each; `+` from fit lands on the coarsest step
+    /// whose own window is still smaller than the run (issue #862).
+    /// `Whole Run` is thus only ever entered from a step smaller
+    /// than the run, so its own column is never finer than the step
+    /// it was entered from.
     const SIGNAL_ZOOM_LEVELS_MS: [u64; 10] = [
         50, 100, 200, 500, 1_000, 2_000, 5_000, 10_000, 30_000, 60_000,
     ];
@@ -493,6 +500,17 @@ impl App {
     pub fn signal_zoom_out(&mut self) {
         if self.signal_fit_to_run {
             // Already the coarsest zoom there is.
+            return;
+        }
+        // The current step's own window already holds the whole
+        // run so far: there is nothing further out to see.
+        // `Whole Run`'s own column, on a run shorter than the
+        // current step's own window, can be finer than even the
+        // finest fixed step -- without this, `-` would zoom in, not
+        // out. `Whole Run` is only ever entered from a zoom whose
+        // own window is still smaller than the run, so its own
+        // column is never finer than the step it was entered from.
+        if self.signal_step_window_ms(self.signal_column_ms) >= self.signal_run_elapsed_ms {
             return;
         }
         let idx = Self::SIGNAL_ZOOM_LEVELS_MS
@@ -3590,6 +3608,71 @@ mod tests {
             app.signal_column_ms, 60_000,
             "'+' from fit returns to 1 min"
         );
+    }
+
+    #[test]
+    fn signal_zoom_out_does_nothing_once_the_current_step_already_holds_a_short_run() {
+        // A 2 s run at a terminal wide enough for the default 100
+        // ms per column to already show more than 17 s of window:
+        // `Whole Run`'s own column (about 12 ms) would be finer than
+        // even the finest fixed step, so `-` must do nothing rather
+        // than zoom in while reading as zooming out.
+        let mut app = App::new(false);
+        app.screen = Screen::Signal;
+        app.signal_terminal_width = 187;
+        app.signal_run_elapsed_ms = 2_000;
+        app.signal_zoom_out();
+        assert_eq!(app.signal_column_ms, 100, "unchanged");
+        assert!(!app.signal_fit_to_run, "nothing further out to see");
+    }
+
+    #[test]
+    fn signal_zoom_out_reaches_whole_run_within_a_couple_of_steps_on_a_25s_run() {
+        let mut app = App::new(false);
+        app.screen = Screen::Signal;
+        app.signal_terminal_width = 187;
+        app.signal_run_elapsed_ms = 25_000;
+        let mut steps = 0;
+        while !app.signal_fit_to_run && steps < 3 {
+            app.signal_zoom_out();
+            steps += 1;
+        }
+        assert!(
+            app.signal_fit_to_run,
+            "a 25s run must reach Whole Run within a couple of '-' presses"
+        );
+    }
+
+    #[test]
+    fn signal_zoom_in_from_whole_run_lands_on_the_coarsest_step_still_under_a_10min_run() {
+        let mut app = App::new(false);
+        app.screen = Screen::Signal;
+        app.signal_terminal_width = 187;
+        app.signal_run_elapsed_ms = 10 * 60 * 1_000;
+        for _ in 0..10 {
+            app.signal_zoom_out();
+        }
+        assert!(app.signal_fit_to_run, "must have reached Whole Run by now");
+        app.signal_zoom_in();
+        assert!(!app.signal_fit_to_run);
+        assert!(
+            app.signal_step_window_ms(app.signal_column_ms) < app.signal_run_elapsed_ms,
+            "'+' from Whole Run must land on a step whose own window is still smaller than the run: {} ms/col",
+            app.signal_column_ms
+        );
+        // The next coarser fixed step would already hold more than
+        // the run -- `+` must land on the coarsest one that still
+        // fits, never a finer one with room to spare.
+        let idx = App::SIGNAL_ZOOM_LEVELS_MS
+            .iter()
+            .position(|&ms| ms == app.signal_column_ms)
+            .unwrap();
+        if let Some(&coarser) = App::SIGNAL_ZOOM_LEVELS_MS.get(idx + 1) {
+            assert!(
+                app.signal_step_window_ms(coarser) >= app.signal_run_elapsed_ms,
+                "the next coarser step ({coarser} ms/col) should already hold the whole run"
+            );
+        }
     }
 
     #[test]

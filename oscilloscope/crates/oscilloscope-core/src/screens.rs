@@ -4887,14 +4887,13 @@ pub fn build_signal(
             if named_paths.contains(row.path.as_str()) {
                 continue;
             }
-            let Some(node) = flat.get(&row.path) else {
-                continue;
-            };
+            let node = flat.get(&row.path);
             let is_running = matches!(
                 row.status.kind,
                 StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued
             );
             let (burst_col, tokens, detail) = if is_running {
+                let Some(node) = node else { continue };
                 let Some(now_col) = now_col else { continue };
                 let Some(live) =
                     crate::model::prompt_live_figures(Some(node), &row.path, model, now)
@@ -4929,13 +4928,29 @@ pub fn build_signal(
                 row.status.kind,
                 StatusKind::Done | StatusKind::FailedHandled
             ) {
-                let Some(end_ts) = node.completed_at.as_deref() else {
+                // A finished burst's own node may already be gone
+                // from state (a `use` child with `outputs:`) --
+                // its last known counts and end time still live in
+                // `RunModel::step_intervals`, the same fallback the
+                // strip's own buckets above already read.
+                let found = match node {
+                    Some(node) => node
+                        .completed_at
+                        .as_deref()
+                        .map(|end_ts| (end_ts.to_string(), crate::model::node_tokens(&node.meta))),
+                    None => model.last_step_interval(&row.path).map(|iv| {
+                        (
+                            iv.end_ts.clone(),
+                            (iv.tokens_sent.unwrap_or(0), iv.tokens_received.unwrap_or(0)),
+                        )
+                    }),
+                };
+                let Some((end_ts, (sent, received))) = found else {
                     continue;
                 };
-                let Some(offset) = elapsed_offset(end_ts) else {
+                let Some(offset) = elapsed_offset(&end_ts) else {
                     continue;
                 };
-                let (sent, received) = crate::model::node_tokens(&node.meta);
                 let total = sent + received;
                 (col_of(offset), total, crate::format::format_tokens(total))
             } else {
@@ -10031,6 +10046,83 @@ mod tests {
         assert_eq!(label.label, "draft");
         assert_eq!(label.tokens, 200);
         assert_eq!(label.extra, 0);
+        assert_eq!(label.detail, "200 t");
+    }
+
+    /// Issue #862: a `use` child's own prompt (an `outputs:` child's
+    /// node leaves state once it has finished) still gets its own
+    /// burst label -- the buckets already read its tokens from
+    /// `RunModel::step_intervals` once its node is gone; the label
+    /// must read the very same kept figures, never bail out because
+    /// `flat` has nothing left for it.
+    #[test]
+    fn build_signal_names_a_burst_whose_nodes_use_child_has_left_state() {
+        let mut drafts = tape_row(
+            "prime.drafts",
+            1,
+            "drafts",
+            RowKind::Loop,
+            StatusKind::Running,
+        );
+        drafts.loop_progress = Some(crate::render::LoopProgress {
+            done: 1,
+            total: Some(3),
+            eta_s: None,
+        });
+        let rows = vec![
+            drafts,
+            tape_row(
+                "prime.drafts.iter_0.draft",
+                3,
+                "draft",
+                RowKind::Prompt,
+                StatusKind::Done,
+            ),
+        ];
+        // `prime.drafts.iter_0.draft`'s own node has already left
+        // state by the time this frame builds -- only `model`'s own
+        // durable record still knows its tokens and when it
+        // finished.
+        let flat = BTreeMap::new();
+        let plan = PlanTree::empty();
+        let mut model = RunModel::new();
+        model.observe(
+            &json!({"prime": {"value": null, "meta": {"completed_at": null},
+                "drafts": {"iter_0": {"draft": {"value": null, "meta": {"created_at": "2026-01-01T00:00:00.000Z", "completed_at": null, "error": null}}}}
+            }}),
+            &plan,
+            ProcessState::Running,
+        );
+        model.observe(
+            &json!({"prime": {"value": null, "meta": {"completed_at": null},
+                "drafts": {"iter_0": {"draft": {"value": "ok", "meta": {"created_at": "2026-01-01T00:00:00.000Z", "completed_at": "2026-01-01T00:00:01.000Z", "error": null, "tokens_sent": 150, "tokens_received": 50}}}}
+            }}),
+            &plan,
+            ProcessState::Running,
+        );
+        let mut header = base_header();
+        header.run_start_ts = Some("2026-01-01T00:00:00Z".to_string());
+        let now = "2026-01-01T00:00:02.100Z";
+        let signal = build_signal(
+            &rows,
+            &rows,
+            &header,
+            &flat,
+            &plan,
+            &model,
+            None,
+            100,
+            None,
+            None,
+            now,
+            true,
+            &Default::default(),
+        );
+
+        assert_eq!(signal.burst_labels.len(), 1, "{:?}", signal.burst_labels);
+        let label = &signal.burst_labels[0];
+        assert_eq!(label.label, "draft");
+        assert_eq!(label.tokens, 200);
         assert_eq!(label.detail, "200 t");
     }
 

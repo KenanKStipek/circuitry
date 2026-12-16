@@ -9223,21 +9223,25 @@ fn signal_strip_column_s(run_elapsed_s: f64, strip_width: usize) -> f64 {
     (run_elapsed_s / strip_width as f64).max(0.1)
 }
 
-/// How many of [`oscilloscope_core::screens::SignalScreen::fine_buckets`]'s
-/// own 100 ms buckets make up one strip column `strip_col_s` seconds
-/// wide -- the strip's own basis is always that fixed-resolution
-/// field, never the detail's own, possibly far coarser, `buckets`.
-fn signal_strip_fine_group_size(strip_col_s: f64) -> usize {
-    (strip_col_s / 0.1).round().max(1.0) as usize
-}
-
 /// The strip column a moment `offset_s` seconds into the run falls
-/// into.
+/// into -- the one mapping every strip column shares: a fine
+/// bucket's own start time, a round tick, and the bracket's own
+/// corners all read their column from here, never a bucket count
+/// rounded to a whole number of fine buckets per column (that
+/// rounding drifted far enough, over a long enough run, to pile
+/// every bucket past the strip's own last column into it). Worked
+/// out in whole milliseconds, not the seconds `offset_s` and
+/// `strip_col_s` arrive in: `43.0 * 0.1 / 0.1` is `42.999999999999986`
+/// in floating point, so at the 100 ms floor -- the fine buckets'
+/// own resolution -- bucket 43 would otherwise land one column
+/// short of column 43.
 fn signal_strip_col_of_seconds(offset_s: f64, strip_col_s: f64) -> usize {
     if strip_col_s <= 0.0 {
         return 0;
     }
-    (offset_s / strip_col_s).floor().max(0.0) as usize
+    let offset_ms = (offset_s * 1000.0).max(0.0).round() as u64;
+    let col_ms = (strip_col_s * 1000.0).round().max(1.0) as u64;
+    (offset_ms / col_ms) as usize
 }
 
 /// §2.2's bracket: the strip columns the detail's own visible
@@ -9410,19 +9414,176 @@ mod signal_log_and_strip_tests {
 
     #[test]
     fn signal_strip_column_s_does_not_follow_the_detail_zoom() {
-        // Issue #862: at 1 min per column the detail's own zoom
-        // alone used to decide the strip's resolution too, parking
-        // a 58-second run at one cell on a strip whose axis read in
-        // hours. The strip's own column stays well under a second
-        // regardless of what the detail is zoomed to.
+        // The strip's own resolution is the run's own length over
+        // its own width, never the detail's own zoom: at 1 min per
+        // column in the detail, a 58-second run still stays well
+        // under a second per strip column, never one cell on an
+        // axis that reads in hours.
         let column_s = signal_strip_column_s(58.0, 187);
         assert!(column_s < 1.0, "{column_s}");
     }
 
     #[test]
-    fn signal_strip_fine_group_size_matches_100ms_fine_buckets() {
-        assert_eq!(signal_strip_fine_group_size(0.1), 1);
-        assert_eq!(signal_strip_fine_group_size(12.0), 120);
+    fn signal_strip_col_of_seconds_is_exact_at_the_100ms_floor() {
+        // `43.0 * 0.1 / 0.1` is `42.999999999999986` in plain
+        // floating point -- bucket `i`'s own start time, `i * 0.1`,
+        // must still land in column `i` exactly at the fine
+        // buckets' own 100 ms resolution.
+        for i in [43usize, 81, 86] {
+            let offset_s = i as f64 * 0.1;
+            assert_eq!(signal_strip_col_of_seconds(offset_s, 0.1), i, "bucket {i}");
+        }
+    }
+
+    #[test]
+    fn signal_strip_col_of_seconds_at_0_14s_per_column() {
+        assert_eq!(signal_strip_col_of_seconds(0.0, 0.14), 0);
+        assert_eq!(signal_strip_col_of_seconds(0.14, 0.14), 1);
+        assert_eq!(signal_strip_col_of_seconds(1.4, 0.14), 10);
+    }
+
+    #[test]
+    fn signal_strip_col_of_seconds_at_0_25s_per_column() {
+        assert_eq!(signal_strip_col_of_seconds(0.0, 0.25), 0);
+        assert_eq!(signal_strip_col_of_seconds(0.25, 0.25), 1);
+        assert_eq!(signal_strip_col_of_seconds(2.5, 0.25), 10);
+    }
+
+    #[test]
+    fn signal_strip_totals_places_a_burst_at_its_own_ticks_column_on_a_25s_run() {
+        // 25 s at 179 data columns: a burst 10 s in must land in
+        // exactly the column the "10s" tick itself stands over, and
+        // the strip's own last column must hold only its own share
+        // -- never every fine bucket past the strip's own end, piled
+        // in because a rounded bucket count per column drifted.
+        let data_width = 179usize;
+        let run_elapsed_s = 25.0;
+        let strip_col_s = signal_strip_column_s(run_elapsed_s, data_width);
+        let fine_count = (run_elapsed_s / 0.1_f64).round() as usize;
+        let mut fine_buckets =
+            vec![oscilloscope_core::screens::SignalBucket::default(); fine_count];
+        let burst_bucket = (10.0_f64 / 0.1).round() as usize;
+        fine_buckets[burst_bucket].sent = 500;
+
+        let totals = signal_strip_totals(&fine_buckets, data_width, strip_col_s);
+        let burst_col = totals
+            .iter()
+            .position(|&(t, _)| t > 0)
+            .expect("the burst must be visible somewhere in the strip");
+        let tick_col = signal_strip_col_of_seconds(10.0, strip_col_s);
+        assert_eq!(
+            burst_col, tick_col,
+            "the burst must land in the 10s tick's own column"
+        );
+
+        let mut counts = vec![0u64; data_width];
+        for i in 0..fine_count {
+            let col = signal_strip_col_of_seconds(i as f64 * 0.1, strip_col_s).min(data_width - 1);
+            counts[col] += 1;
+        }
+        let max_share = (strip_col_s / 0.1).ceil() as u64 + 1;
+        assert!(
+            *counts.last().unwrap() <= max_share,
+            "the last column must hold only its own share: {counts:?}"
+        );
+    }
+
+    #[test]
+    fn draw_signal_strip_draws_a_failed_columns_lowest_block_with_no_tokens_at_all() {
+        let theme = crate::theme::Theme::for_name(crate::theme::ThemeName::CatppuccinMocha);
+        let zone = test_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let mut fine_buckets = vec![oscilloscope_core::screens::SignalBucket::default(); 5];
+        fine_buckets[0].failed = true;
+        let screen = oscilloscope_core::screens::SignalScreen {
+            fine_buckets,
+            now_elapsed_s: Some(0.5),
+            ..Default::default()
+        };
+        for glyph_rows in [1u16, 3u16] {
+            let area = Rect::new(0, 0, 12, glyph_rows + 1);
+            let mut buf = ratatui::buffer::Buffer::empty(area);
+            draw_signal_strip(
+                &mut buf,
+                0,
+                glyph_rows,
+                6,
+                4,
+                5,
+                5,
+                0,
+                5,
+                0.1,
+                &screen,
+                theme.border,
+                &ctx,
+            );
+            let bottom_row = glyph_rows - 1;
+            let cell = &buf[(6, bottom_row)];
+            assert_ne!(
+                cell.symbol(),
+                " ",
+                "a failed column with no tokens must still draw its lowest block ({glyph_rows} glyph row(s))"
+            );
+            assert_eq!(
+                cell.fg, theme.status_failed,
+                "that block must be in the error colour ({glyph_rows} glyph row(s))"
+            );
+        }
+    }
+
+    #[test]
+    fn draw_signal_strip_shares_the_detail_axis_tops_decade_even_when_its_own_columns_are_small() {
+        // The strip's own raw columns and the detail's own
+        // bucketed ones are both tiny here -- only the usual
+        // largest step (already folded into `sent_axis_top`) is
+        // large. The strip must still read that history, never a
+        // scale of its own that would draw a 50-token column at
+        // full height for no reason its own size earns.
+        let theme = crate::theme::Theme::for_name(crate::theme::ThemeName::CatppuccinMocha);
+        let zone = test_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let mut fine_buckets = vec![oscilloscope_core::screens::SignalBucket::default(); 5];
+        fine_buckets[0].sent = 50;
+        let screen = oscilloscope_core::screens::SignalScreen {
+            fine_buckets,
+            now_elapsed_s: Some(0.5),
+            sent_axis_top: 20_000,
+            received_axis_top: 20,
+            ..Default::default()
+        };
+        let area = Rect::new(0, 0, 12, 2);
+        let mut buf = ratatui::buffer::Buffer::empty(area);
+        draw_signal_strip(
+            &mut buf,
+            0,
+            1,
+            6,
+            4,
+            5,
+            5,
+            0,
+            5,
+            0.1,
+            &screen,
+            theme.border,
+            &ctx,
+        );
+        let cell = buf[(6, 0)].symbol().to_string();
+        assert_ne!(
+            cell, "\u{2588}",
+            "a 50-token column must not draw full height against a 20,000-token history"
+        );
     }
 
     #[test]
@@ -9639,7 +9800,7 @@ fn draw_signal_chart(
         let visible_step_rows = screen
             .step_rows
             .iter()
-            .filter(|row| signal_step_row_is_visible(row, start_col))
+            .filter(|row| signal_step_row_is_visible(row, start_col, data_width))
             .count();
         let fixed_overhead =
             strip_rows as usize + burst_row_height + 1 /* seconds row */ + 1 /* totals */;
@@ -10094,6 +10255,30 @@ fn signal_strip_tick_label(seconds: f64) -> String {
     }
 }
 
+/// Every fine (100 ms) bucket's own tokens and failure flag,
+/// folded into the strip's own, usually coarser, `data_width`
+/// columns by [`signal_strip_col_of_seconds`] -- the one mapping
+/// [`draw_signal_strip`]'s blocks share with its own ticks and
+/// bracket, so a burst always sits under its own time on the axis
+/// below it.
+fn signal_strip_totals(
+    fine_buckets: &[oscilloscope_core::screens::SignalBucket],
+    data_width: usize,
+    strip_col_s: f64,
+) -> Vec<(u64, bool)> {
+    let mut totals = vec![(0u64, false); data_width];
+    if data_width == 0 {
+        return totals;
+    }
+    for (i, bucket) in fine_buckets.iter().enumerate() {
+        let offset_s = i as f64 * 0.1;
+        let col = signal_strip_col_of_seconds(offset_s, strip_col_s).min(data_width - 1);
+        totals[col].0 += bucket.sent + bucket.received;
+        totals[col].1 |= bucket.failed;
+    }
+    totals
+}
+
 /// §2.2's run strip: one row of block glyphs for the whole run so
 /// far (the whole run, once it has ended), fitted to the chart's
 /// own width, plus its own axis row -- round ticks, and a bracket
@@ -10162,19 +10347,14 @@ fn draw_signal_strip(
     // `buckets` (whatever the detail is zoomed to).
     let run_elapsed_s = screen.now_elapsed_s.unwrap_or(0.0);
     let strip_col_s = signal_strip_column_s(run_elapsed_s, data_width);
-    let fine_group = signal_strip_fine_group_size(strip_col_s);
-
-    let mut totals = vec![(0u64, false); data_width];
-    for (i, bucket) in screen.fine_buckets.iter().enumerate() {
-        let col = (i / fine_group).min(data_width - 1);
-        totals[col].0 += bucket.sent + bucket.received;
-        totals[col].1 |= bucket.failed;
-    }
+    let totals = signal_strip_totals(&screen.fine_buckets, data_width, strip_col_s);
     // Issue #862's own axis-top rule: the first decade that holds
-    // the largest column of the detail at the zoom being drawn and
-    // of the strip -- never only one of the two, or whichever
-    // reads coarser clips at full height for no reason a column
-    // that size didn't earn.
+    // the largest strip column, the largest detail column at the
+    // zoom being drawn, and the usual largest step when history
+    // has one -- the same `sent_axis_top`/`received_axis_top` the
+    // detail below already draws against, so the one top the two
+    // share never reads coarser in one than the other and clips a
+    // column at full height for no reason its own size didn't earn.
     let strip_max = totals.iter().map(|(t, _)| *t).max().unwrap_or(0);
     let detail_max = screen
         .buckets
@@ -10182,9 +10362,10 @@ fn draw_signal_strip(
         .map(|b| b.sent + b.received)
         .max()
         .unwrap_or(0);
+    let detail_top = screen.sent_axis_top.max(screen.received_axis_top);
     let axis_top = oscilloscope_core::screens::signal_log_decade_min(
         oscilloscope_core::screens::SIGNAL_LOG_AXIS_FLOOR,
-        strip_max.max(detail_max),
+        strip_max.max(detail_max).max(detail_top),
     );
 
     let fill_style = Style::default().fg(ctx.theme.accent_primary);
@@ -10198,6 +10379,18 @@ fn draw_signal_strip(
                     let style = if failed { error_style } else { fill_style };
                     buf.set_string(x, y, ch.to_string(), style);
                 }
+                // A failed step with no tokens of its own still
+                // marks its column -- the lowest block, in the
+                // error colour, same as a failed step that did
+                // earn tokens already draws.
+                None if failed => {
+                    buf.set_string(
+                        x,
+                        y,
+                        signal_sent_partial_glyph(0.0).to_string(),
+                        error_style,
+                    );
+                }
                 None => {
                     buf.set_string(x, y, " ", border_style);
                 }
@@ -10206,7 +10399,12 @@ fn draw_signal_strip(
     } else {
         for (col, &(total, failed)) in totals.iter().enumerate() {
             let x = data_x + col as u16;
-            let glyphs = signal_log_sent_column(total, axis_top, glyph_rows as usize);
+            let mut glyphs = signal_log_sent_column(total, axis_top, glyph_rows as usize);
+            if failed && glyphs.iter().all(Option::is_none) {
+                if let Some(last) = glyphs.last_mut() {
+                    *last = Some(signal_sent_partial_glyph(0.0));
+                }
+            }
             let style = if failed { error_style } else { fill_style };
             for (i, cell) in glyphs.into_iter().enumerate() {
                 let ry = y + i as u16;
@@ -10232,23 +10430,24 @@ fn draw_signal_strip(
     );
     let bracket_right = bracket_right.min(data_width.saturating_sub(1));
     // A tick whose own label the bracket would land inside is left
-    // out whole, never drawn then partly overwritten -- the frames'
-    // own `7┘`/`3m30└` were readings of a time that was never on
-    // the clock.
+    // out whole, never drawn then partly overwritten.
     let overlaps_bracket = |col: usize, label_end: usize| {
         (bracket_left >= col && bracket_left < label_end)
             || (bracket_right >= col && bracket_right < label_end)
     };
     let mut t = 0.0;
     loop {
-        let col = (t / strip_col_s).round() as i64;
-        if col as usize >= data_width {
+        // The same mapping the blocks above and the bracket both
+        // use -- a tick never stands over a column its own time
+        // doesn't actually fall in.
+        let col = signal_strip_col_of_seconds(t, strip_col_s);
+        if col >= data_width {
             break;
         }
         let label = signal_strip_tick_label(t);
         let x = data_x + col as u16;
-        let label_end = (col as usize) + label.chars().count();
-        if label_end <= data_width && !overlaps_bracket(col as usize, label_end) {
+        let label_end = col + label.chars().count();
+        if label_end <= data_width && !overlaps_bracket(col, label_end) {
             buf.set_string(x, axis_y, &label, dim);
         }
         t += step_s;
@@ -10626,8 +10825,17 @@ fn draw_signal_tile_finished_labels(
 fn signal_step_row_is_visible(
     row: &oscilloscope_core::screens::SignalStepRow,
     start_col: usize,
+    data_width: usize,
 ) -> bool {
     use oscilloscope_core::screens::SignalStepKind;
+    // A row whose own column has not yet reached the window at all
+    // -- right of its own right edge -- reserves no line: it draws
+    // nothing there for a tool's own bar or a loop's own heading to
+    // keep showing past, the way one already in the window, or
+    // scrolled out its left edge, does.
+    if row.col >= start_col + data_width {
+        return false;
+    }
     match &row.kind {
         SignalStepKind::Tool { end_col, .. } => *end_col >= start_col,
         SignalStepKind::Loop { .. }
@@ -10642,6 +10850,60 @@ fn signal_step_row_is_visible(
             .map(|ec| ec >= start_col)
             .unwrap_or(row.col >= start_col),
         _ => row.col >= start_col,
+    }
+}
+
+#[cfg(test)]
+mod signal_step_row_visibility_tests {
+    use super::*;
+    use oscilloscope_core::render::RowKind;
+    use oscilloscope_core::screens::{SignalStepKind, SignalStepRow};
+
+    fn finished_step(col: usize) -> SignalStepRow {
+        SignalStepRow {
+            path: format!("prime.step_{col}"),
+            label: "step".to_string(),
+            col,
+            row_kind: RowKind::Tool,
+            status: StatusKind::Done,
+            kind: SignalStepKind::Prompt {
+                rest: String::new(),
+            },
+        }
+    }
+
+    #[test]
+    fn a_step_row_right_of_the_window_is_not_visible() {
+        // The window is columns [0, 5): a step at column 7, past
+        // its own right edge, has not happened inside it yet -- it
+        // must reserve no line, the way one already scrolled out
+        // the window's own left edge doesn't either.
+        let row = finished_step(7);
+        assert!(!signal_step_row_is_visible(&row, 0, 5));
+    }
+
+    #[test]
+    fn an_ended_runs_last_burst_followed_by_two_top_level_steps_leaves_room_for_the_burst_row() {
+        // A window that ends right at the run's own last burst: the
+        // two top-level steps that follow it in plan order, past
+        // the window's own right edge, must not count as visible
+        // rows -- or they would push the row naming that last burst
+        // out of a pane too short to hold every row at once.
+        let burst = finished_step(9);
+        let after_1 = finished_step(11);
+        let after_2 = finished_step(13);
+        let rows = [burst, after_1, after_2];
+        let start_col = 0;
+        let data_width = 10; // window: columns [0, 10)
+        let visible: Vec<&SignalStepRow> = rows
+            .iter()
+            .filter(|row| signal_step_row_is_visible(row, start_col, data_width))
+            .collect();
+        assert_eq!(
+            visible.len(),
+            1,
+            "only the burst still inside the window may reserve a row: {visible:?}"
+        );
     }
 }
 
@@ -10749,21 +11011,47 @@ fn draw_signal_burst_labels(
         .burst_labels
         .iter()
         .filter(|b| b.col >= start_col && b.col < start_col + data_width)
-        .map(|b| {
+        .filter_map(|b| {
             let glyph = tape_glyph(b.row_kind, b.status);
             let tail = if b.extra > 0 {
                 format!("{} +{}", b.detail, b.extra)
             } else {
                 b.detail.clone()
             };
-            BurstLabelSpan {
-                col: b.col - start_col,
-                head: format!("{glyph} {} ", b.label),
+            // A running burst's label reads `● polish  writing 12.0s`,
+            // two spaces before its own phase -- a finished one's
+            // `✓ polish 23.7 kt` keeps the usual one.
+            let running = matches!(
+                b.status,
+                StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued
+            );
+            let head = if running {
+                format!("{glyph} {}  ", b.label)
+            } else {
+                format!("{glyph} {} ", b.label)
+            };
+            let text_len = head.chars().count() + tail.chars().count();
+            // A label that doesn't fit between its own burst's
+            // column and the pane's own right edge moves left until
+            // it ends exactly at that edge, never cut mid-word by
+            // the render budget below -- one so wide it can't be
+            // drawn whole even from column 0 is left out entirely,
+            // the same as one that loses the overlap rule just
+            // below is. A running label at Now follows this same
+            // rule, `screen.burst_labels` carrying its own entry the
+            // same way a finished burst's does.
+            if text_len > data_width {
+                return None;
+            }
+            let col = (b.col - start_col).min(data_width - text_len);
+            Some(BurstLabelSpan {
+                col,
+                head,
                 tail,
                 tokens: b.tokens,
                 row_kind: b.row_kind,
                 status: b.status,
-            }
+            })
         })
         .collect();
     for item in signal_place_burst_labels(items, data_width) {
@@ -10788,6 +11076,8 @@ fn draw_signal_burst_labels(
 #[cfg(test)]
 mod signal_burst_label_tests {
     use super::*;
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
 
     fn span(col: usize, head: &str, tail: &str, tokens: u64) -> BurstLabelSpan {
         BurstLabelSpan {
@@ -10842,6 +11132,101 @@ mod signal_burst_label_tests {
         assert_eq!(signal_strip_glyph_rows(40), 3);
         assert_eq!(signal_strip_glyph_rows(61), 3);
     }
+
+    fn a_label_two_columns_from_the_edge(data_width: usize) -> String {
+        // A label far too wide for the two columns its own burst
+        // leaves before the pane's right edge -- it must move left
+        // until it ends exactly there, never cut mid-word.
+        let label = oscilloscope_core::screens::SignalBurstLabel {
+            col: data_width - 2,
+            row_kind: oscilloscope_core::render::RowKind::Prompt,
+            status: StatusKind::Done,
+            label: "polish".to_string(),
+            detail: "23.7 kt".to_string(),
+            tokens: 23_700,
+            extra: 0,
+        };
+        let screen = oscilloscope_core::screens::SignalScreen {
+            burst_labels: vec![label],
+            ..Default::default()
+        };
+        let theme = crate::theme::Theme::for_name(crate::theme::ThemeName::CatppuccinMocha);
+        let zone = test_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let mut terminal = Terminal::new(TestBackend::new(data_width as u16, 1)).unwrap();
+        terminal
+            .draw(|f| {
+                draw_signal_burst_labels(f, 0, 0, data_width as u16, 0, data_width, &screen, &ctx);
+            })
+            .unwrap();
+        let buf = terminal.backend().buffer();
+        (0..data_width as u16)
+            .map(|x| buf[(x, 0)].symbol().chars().next().unwrap_or(' '))
+            .collect()
+    }
+
+    #[test]
+    fn draw_signal_burst_labels_moves_a_label_left_to_end_at_the_edge_at_187_columns() {
+        let row = a_label_two_columns_from_the_edge(187);
+        assert!(
+            row.contains("✓ polish 23.7 kt"),
+            "the label must be drawn whole, moved left to the edge: {row:?}"
+        );
+    }
+
+    #[test]
+    fn draw_signal_burst_labels_moves_a_label_left_to_end_at_the_edge_at_80_columns() {
+        let row = a_label_two_columns_from_the_edge(80);
+        assert!(
+            row.contains("✓ polish 23.7 kt"),
+            "the label must be drawn whole, moved left to the edge: {row:?}"
+        );
+    }
+
+    #[test]
+    fn draw_signal_burst_labels_a_running_label_reads_two_spaces_before_its_phase() {
+        let data_width = 40usize;
+        let label = oscilloscope_core::screens::SignalBurstLabel {
+            col: 2,
+            row_kind: oscilloscope_core::render::RowKind::Prompt,
+            status: StatusKind::Running,
+            label: "polish".to_string(),
+            detail: "writing 12.0s".to_string(),
+            tokens: 100,
+            extra: 0,
+        };
+        let screen = oscilloscope_core::screens::SignalScreen {
+            burst_labels: vec![label],
+            ..Default::default()
+        };
+        let theme = crate::theme::Theme::for_name(crate::theme::ThemeName::CatppuccinMocha);
+        let zone = test_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let mut terminal = Terminal::new(TestBackend::new(data_width as u16, 1)).unwrap();
+        terminal
+            .draw(|f| {
+                draw_signal_burst_labels(f, 0, 0, data_width as u16, 0, data_width, &screen, &ctx);
+            })
+            .unwrap();
+        let buf = terminal.backend().buffer();
+        let row: String = (0..data_width as u16)
+            .map(|x| buf[(x, 0)].symbol().chars().next().unwrap_or(' '))
+            .collect();
+        assert!(
+            row.contains("● polish  writing 12.0s"),
+            "a running burst's label must read two spaces before its own phase: {row:?}"
+        );
+    }
 }
 
 fn draw_signal_step_rows(
@@ -10866,7 +11251,7 @@ fn draw_signal_step_rows(
     // as it is still running past it.
     let mut visible: Vec<SignalVisibleStepRow> = Vec::new();
     for (i, row) in screen.step_rows.iter().enumerate() {
-        if !signal_step_row_is_visible(row, start_col) {
+        if !signal_step_row_is_visible(row, start_col, area.width as usize) {
             continue;
         }
         visible.push(SignalVisibleStepRow {
@@ -26491,10 +26876,12 @@ mod tape_frame_goldens {
     /// Issue #862: when the run's own last burst sits well outside
     /// the window a flat Run-End-at-the-right-edge share would show
     /// (a cool-down sleep running long past it, say), the window
-    /// centres on that last burst the same way scrubbing to it
-    /// would, instead of ending at Run End with nothing in view.
+    /// holds that last burst three quarters of the way across, the
+    /// same share a still-running window already keeps ahead of its
+    /// own focus column, instead of ending at Run End with nothing
+    /// in view.
     #[test]
-    fn an_ended_runs_window_centres_on_a_last_burst_far_from_run_end() {
+    fn an_ended_runs_window_holds_a_last_burst_far_from_run_end_three_quarters_across() {
         let mut buckets = vec![oscilloscope_core::screens::SignalBucket::default(); 21_001];
         // The run's only burst, far before Run End (column 21,000):
         // a flat right-edge-at-Run-End window (about 100 columns
@@ -26527,7 +26914,7 @@ mod tape_frame_goldens {
             })
             .collect();
         assert!(
-            row.chars().any(|c| c != ' '),
+            row.chars().any(|c| "▁▂▃▄▅▆▇█".contains(c)),
             "the last burst must actually be drawn somewhere in the window: {row:?}"
         );
     }

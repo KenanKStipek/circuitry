@@ -6418,9 +6418,9 @@ fn main() -> ExitCode {
 mod tests {
     use super::*;
 
-    /// A run of 58 seconds fits at well under a second per column
-    /// (no 1-minute floor any more): 58s over a 187-wide terminal,
-    /// about 173 data columns once the gutter is subtracted.
+    /// A run of 58 seconds fits at well under a second per column:
+    /// 58s over a 187-wide terminal, about 173 data columns once
+    /// the gutter is subtracted.
     #[test]
     fn signal_fit_column_ms_fits_a_58_second_run_finer_than_a_minute() {
         let ms = signal_fit_column_ms(58.0, 187);

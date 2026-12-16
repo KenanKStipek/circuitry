@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use support::{
     TestHome, assert_no_leftover_process, drain_continuously, open_pty, screen_grid, send_bytes,
-    spawn_osi_on_pty, wait_for_screen_text, wait_with_timeout,
+    spawn_osi_on_pty, wait_for_screen, wait_for_screen_text, wait_with_timeout,
 };
 
 /// A fake engine standing in for `cof`, named `cof` itself so a
@@ -195,18 +195,15 @@ fn strip_axis_row(screen: &str) -> Option<&str> {
 }
 
 /// The bracket's own left and right column, within `row`, by the
-/// first `└` and the last `┘` -- `None` for either corner the
-/// window has scrolled past (issue #862's own bracket only ever
-/// draws the corners it actually has room for).
+/// first `└` and the last `┘` -- a character column (never a byte
+/// offset: the row is full of multi-byte box-drawing and block
+/// glyphs, so the two part ways past the first one), `None` for
+/// either corner the window has scrolled past (issue #862's own
+/// bracket only ever draws the corners it actually has room for).
 fn bracket_columns(row: &str) -> (Option<usize>, Option<usize>) {
-    let left = row
-        .char_indices()
-        .find(|&(_, c)| c == '\u{2514}')
-        .map(|(i, _)| i);
-    let right = row
-        .char_indices()
-        .rfind(|&(_, c)| c == '\u{2518}')
-        .map(|(i, _)| i);
+    let chars: Vec<char> = row.chars().collect();
+    let left = chars.iter().position(|&c| c == '\u{2514}');
+    let right = chars.iter().rposition(|&c| c == '\u{2518}');
     (left, right)
 }
 
@@ -318,11 +315,11 @@ fn osi_watch_signal_zooms_to_fit_and_scrubs_the_bracket() {
         send_bytes(&mut master, b"\x1b[D");
         std::thread::sleep(Duration::from_millis(20));
     }
-    std::thread::sleep(Duration::from_millis(300));
-    let screen_b = {
-        let whole = captured_buf.lock().unwrap().clone();
-        screen_grid(&whole, 200, 60).join("\n")
-    };
+    let screen_b = wait_for_screen(&captured_buf, Duration::from_secs(10), |screen| {
+        strip_axis_row(screen)
+            .and_then(|row| bracket_columns(row).0)
+            .is_some_and(|left| left < left_a)
+    });
     let row_b = strip_axis_row(&screen_b)
         .unwrap_or_else(|| panic!("expected the strip's own axis row; screen:\n{screen_b}"));
     let (left_b, _) = bracket_columns(row_b);
@@ -361,9 +358,16 @@ fn osi_watch_signal_zooms_to_fit_and_scrubs_the_bracket() {
         left_c <= 10,
         "fit must bring the bracket's own left corner near the strip's own start: {left_c}\nrow: {row_c:?}"
     );
+    // Wide enough to tell `Whole Run` (the bracket spans nearly the
+    // strip's own full width) from the coarsest fixed step short of
+    // it: 1 s per column still shows well under the run's own 290 s
+    // in a pane this narrow, so that step's own bracket falls well
+    // short of the row's own end too, never close enough to pass
+    // this bound by accident.
+    let row_width = row_c.chars().count();
     assert!(
-        right_c > left_c + 20,
-        "fit must widen the bracket to most of the strip: {left_c}..{right_c}\nrow: {row_c:?}"
+        right_c + 5 >= row_width,
+        "fit must widen the bracket to the strip's own right edge, not just further than a one-second step would: {right_c} of {row_width}\nrow: {row_c:?}"
     );
 
     send_bytes(&mut master, b"q");
