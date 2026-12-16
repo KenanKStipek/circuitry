@@ -72,7 +72,7 @@ pub(crate) async fn execute_reflector(
     reflector: &ReflectorOp,
     store: &Store,
     parent: &NodeRef,
-    _ctx_chain: &CtxChain,
+    ctx_chain: &CtxChain,
     frame: &Frame,
     run_ctx: &RunContext<'_>,
     observer: &dyn RunObserver,
@@ -100,17 +100,15 @@ pub(crate) async fn execute_reflector(
     // reflector.py::ReflectorRuntime.execute`'s own matching clear).
     store.set_leaf(&meta_node, key("error"), Value::None);
 
-    // An optional label (#861), rendered against the containing scope's
-    // own context -- `store.state` on the Python side
-    // (`core/reflector.py::ReflectorRuntime.execute`): the reflector
-    // itself takes no `ctx` of its own (each iteration below builds its
-    // own plan context fresh), so its label renders against exactly what
-    // `store.state` is there -- a flat snapshot of *this* container's
-    // own node, with no ancestor fallback to `input`/`prime`/`runtime`
-    // the way a live `ctx_chain` walk would give every other effect's
-    // own label. `store.snapshot(parent)`, never `LiveRoot`/`live_ctx`.
-    let (label, label_warning) =
-        super::render_effect_label(op.label.as_ref(), &store.snapshot(parent));
+    // An optional label (#861), rendered against exactly the context a
+    // sibling effect at this position sees (`core/reflector.py::
+    // ReflectorRuntime.execute`'s own matching fix): the reflector
+    // itself takes no `ctx` of its own for its plan templates (each
+    // iteration below builds that context fresh), but its label is one
+    // context whatever the type, the same `ctx_chain` walk every other
+    // effect's own label already uses.
+    let live_root = LiveRoot::new(ctx_chain, store, frame);
+    let (label, label_warning) = super::render_effect_label(op.label.as_ref(), &live_root);
     if let Some(warning) = label_warning {
         let name_repr = Value::Str(name.to_string()).py_repr();
         log::warn!("Reflector {name_repr}: {warning}");
