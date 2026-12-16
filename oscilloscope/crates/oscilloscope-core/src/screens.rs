@@ -5189,7 +5189,24 @@ pub struct SelectedPass {
 /// selection at once.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FlowScreen {
+    /// The All screen's own tile keeps reading this -- the whole
+    /// plan flattened onto one rail, built by [`crate::rail::
+    /// build_rail`] exactly as it always has (issue #863's own level
+    /// never applies there).
     pub rail: crate::rail::Rail,
+    /// The level the rail pane itself actually draws (issue #863) --
+    /// `oscilloscope_core::level::choose_level`'s own choice, as the
+    /// caller resolved it (following or not, and the run-ended
+    /// override following alone gets).
+    pub level: String,
+    /// `level`'s own direct children, as [`crate::rail::
+    /// build_level_rail`] drew them -- what the rail pane itself
+    /// paints while on the Flow screen.
+    pub level_items: Vec<crate::rail::LevelItem>,
+    /// The breadcrumb above the rail (`oscilloscope_core::level::
+    /// breadcrumb`): every loop strictly between the run's own root
+    /// and `level`.
+    pub breadcrumb: Vec<String>,
     pub unit: u64,
     pub story: Vec<crate::flow::StoryEntry>,
     pub selected_pass: Option<SelectedPass>,
@@ -5443,9 +5460,13 @@ pub fn build_flow(
     zone: &dyn ClockZone,
     run_ended_at: Option<&str>,
     now: &str,
+    level: &str,
 ) -> FlowScreen {
     let mut rail = crate::rail::build_rail(rows, flat, plan, header, state, zone, model, now);
     crate::rail::cap_running_lanes(&mut rail.items, &|path| model.running_or_queued_bound(path));
+    let level_items =
+        crate::rail::build_level_rail(rows, flat, plan, header, state, zone, model, now, level);
+    let breadcrumb = crate::level::breadcrumb(rows, flat, plan, level);
     let largest_usual_step = header
         .history_step_usual
         .values()
@@ -5575,6 +5596,9 @@ pub fn build_flow(
     let head = build_run_head(header.run_start_ts.as_deref(), header, folded_rows, flat);
     FlowScreen {
         rail,
+        level: level.to_string(),
+        level_items,
+        breadcrumb,
         unit,
         story,
         selected_pass,
@@ -7572,6 +7596,7 @@ mod tests {
                 &utc(),
                 Some("2026-01-01T11:46:54Z"),
                 now,
+                "prime",
             );
             screen
                 .selected_step
@@ -7751,6 +7776,7 @@ mod tests {
             &utc(),
             None,
             "2026-10-08T11:00:10Z",
+            "prime",
         );
         assert!(screen.selected_step.is_none());
         let decision = screen.selected_decision.expect("a decision selection");
@@ -7813,6 +7839,7 @@ mod tests {
             &utc(),
             None,
             "2026-10-08T11:00:10Z",
+            "prime",
         );
         let pass = screen.selected_pass.expect("the pass is selectable");
         let step = pass.steps.last().expect("the ask step");
@@ -7927,6 +7954,7 @@ mod tests {
             &utc(),
             None,
             "2026-10-08T11:00:10Z",
+            "prime",
         );
         assert!(screen.selected_step.is_none());
         let decision = screen.selected_decision.expect("a decision selection");
@@ -9727,6 +9755,7 @@ mod tests {
             &utc(),
             None,
             "2026-10-08T11:06:02Z",
+            "prime",
         );
         let last_finished = screen.last_finished.expect("a newest finished step");
         assert_eq!(

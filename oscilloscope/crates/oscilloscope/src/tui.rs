@@ -14300,6 +14300,17 @@ fn flow_headline_spans(
             )]
         }
         Headline::AgentTurn(text) => vec![(text.clone(), default_text)],
+        Headline::Text(text) => {
+            let style = if matches!(
+                status,
+                StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued
+            ) {
+                default_text
+            } else {
+                muted
+            };
+            vec![(text.clone(), style)]
+        }
         Headline::Blank => vec![(String::new(), faint)],
     }
 }
@@ -14359,6 +14370,7 @@ fn flow_detail_spans(
         Detail::Waiting => vec![("waiting".to_string(), faint)],
         Detail::Attempt(attempt) => vec![(format!("attempt {attempt}"), faint)],
         Detail::AgentActivity(text) => vec![(text.clone(), muted)],
+        Detail::Text(text) => vec![(text.clone(), muted)],
         Detail::Blank => vec![(String::new(), faint)],
     }
 }
@@ -17136,6 +17148,11 @@ mod golden_tests {
             &zone,
             rendered.header.run_end_ts.as_deref(),
             now,
+            rendered
+                .unfolded_rows
+                .first()
+                .map(|r| r.path.as_str())
+                .unwrap_or_default(),
         );
         let flow_step = flow_screen
             .selected_step
@@ -18747,6 +18764,11 @@ mod golden_tests {
             &test_zone(),
             rendered.header.run_end_ts.as_deref(),
             "2026-01-01T00:00:00Z",
+            rendered
+                .unfolded_rows
+                .first()
+                .map(|r| r.path.as_str())
+                .unwrap_or_default(),
         );
         // 34 tall, not 30: issue #678's shared chrome reserves 4 of
         // those rows (header band, Totals, status line, key bar)
@@ -19078,6 +19100,11 @@ mod golden_tests {
             &test_zone(),
             rendered.header.run_end_ts.as_deref(),
             "2026-01-01T00:00:00Z",
+            rendered
+                .unfolded_rows
+                .first()
+                .map(|r| r.path.as_str())
+                .unwrap_or_default(),
         );
         let mut app = App::new(engine == "watch");
         app.screen = oscilloscope_core::screens::Screen::Flow;
@@ -24615,6 +24642,11 @@ mod tape_frame_goldens {
             &frame_zone(),
             rendered.header.run_end_ts.as_deref(),
             now,
+            rendered
+                .unfolded_rows
+                .first()
+                .map(|r| r.path.as_str())
+                .unwrap_or_default(),
         );
         (rendered, flow_screen)
     }
@@ -27384,6 +27416,11 @@ mod tape_frame_goldens {
             &frame_zone(),
             rendered.header.run_end_ts.as_deref(),
             now,
+            rendered
+                .unfolded_rows
+                .first()
+                .map(|r| r.path.as_str())
+                .unwrap_or_default(),
         );
         assert_eq!(
             flow_screen.selected_step.as_ref().map(|s| s.path.as_str()),

@@ -2035,6 +2035,470 @@ pub fn fork_width(fork: &Fork) -> usize {
     FORK_LEAD + max_lane + FORK_TAIL
 }
 
+// --- The Flow rail's own level (issue #863) -----------------------
+//
+// Everything below draws one container's own steps at a time, at
+// whatever level `oscilloscope_core::level::choose_level` chose --
+// never the whole plan [`build_rail`] above still does, which stays
+// exactly as it is for the All screen's own tiles. A container that
+// isn't the chosen level is one station and nothing follows it,
+// except a parallel section (a tree `dynamic`'s or tree loop's own
+// branches or passes), which draws as a [`Band`] right after its own
+// station, with whatever follows it on the plan's own main row
+// continuing straight after the band closes -- the same place a
+// decision's fork or a sequential loop's join already sits in the
+// plain station sequence.
+
+/// One item of the level's own rail: a plain station, a decision's
+/// fork (built exactly as [`build_rail`]'s own `RowKind::If` case
+/// already does, lanes and all), or a parallel section's own band.
+#[derive(Debug, Clone, PartialEq)]
+pub enum LevelItem {
+    Station(Station),
+    Fork(Fork),
+    Band(Band),
+}
+
+/// A parallel section's own band (DESIGN.md §6.3f): one [`BandLane`]
+/// per branch or pass, in the order a caller draws them (running
+/// lanes first, then finished, then waiting -- [`build_level_rail`]
+/// doesn't itself sort; a caller with limited rows still needs the
+/// plan order within each group to decide which lanes scroll out of
+/// view first, so sorting happens at display time, the same way
+/// folding a fork into its own band already does).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Band {
+    pub path: String,
+    pub lanes: Vec<BandLane>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct BandLane {
+    pub path: String,
+    pub name: String,
+    pub status: StatusKind,
+    pub progress: BandProgress,
+}
+
+/// A lane's own progress, in brief (DESIGN.md §6.3f: `⏳ tests
+/// ⟳ suite 1 of 3`, `● lint ● scan 1.2s`): [`BandProgress::Active`]
+/// is the lane's own deepest currently-live station, read the same
+/// way a collapsed container's headline would be -- a loop reads as
+/// its own breadcrumb segment (`suite 1 of 3`), anything else as its
+/// own name and elapsed time (`scan 1.2s`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum BandProgress {
+    Active {
+        kind: RowKind,
+        status: StatusKind,
+        text: String,
+    },
+    Finished {
+        duration_s: f64,
+        tokens: Option<u64>,
+    },
+    Waiting,
+}
+
+/// The one function this module's own level support comes down to
+/// (DESIGN.md §6.3f): `host`'s own direct children, as one station
+/// per plain step, a decision's own full station and fork, or a
+/// parallel section's own station and band -- the run's own root
+/// additionally gets the `Start`/`End` markers ([`build_rail`]'s own
+/// two), which an inner level never does.
+#[allow(clippy::too_many_arguments)]
+pub fn build_level_rail(
+    rows: &[Row],
+    flat: &BTreeMap<String, NodeMeta>,
+    plan: &PlanTree,
+    header: &Header,
+    state: Option<&Value>,
+    zone: &dyn crate::format::ClockZone,
+    model: &crate::model::RunModel,
+    now: &str,
+    host: &str,
+) -> Vec<LevelItem> {
+    let ctx = Ctx {
+        flat,
+        plan,
+        unfolded_rows: rows,
+        header,
+        state,
+        model,
+        now,
+    };
+    let Some(host_idx) = rows.iter().position(|r| r.path == host) else {
+        return Vec::new();
+    };
+    let is_root = host_idx == 0;
+    let mut items = Vec::new();
+    if is_root {
+        items.push(LevelItem::Station(start_station(header, zone)));
+    }
+    items.extend(build_level_children(
+        rows,
+        host_idx + 1,
+        rows[host_idx].depth + 1,
+        &ctx,
+    ));
+    if is_root {
+        items.push(LevelItem::Station(end_station(header)));
+    }
+    items
+}
+
+/// `rows[start..]`'s own run at `depth`, stopping at the first row
+/// shallower than it -- quick, finished tool steps merged first
+/// ([`merge_quick_level_steps`]), then dispatched one child at a
+/// time ([`build_one_level_child`]).
+fn build_level_children(rows: &[Row], start: usize, depth: usize, ctx: &Ctx<'_>) -> Vec<LevelItem> {
+    let mut end = start;
+    while end < rows.len() && rows[end].depth >= depth {
+        end += 1;
+    }
+    let merged = merge_quick_level_steps(&rows[start..end], depth);
+    let mut items = Vec::new();
+    let mut i = 0;
+    while i < merged.len() {
+        let (built, next) = build_one_level_child(&merged, i, depth, ctx);
+        items.extend(built);
+        i = next;
+    }
+    items
+}
+
+/// Two or more consecutive, finished, quick siblings (issue #613's
+/// own [`crate::fold::is_quick_step`]) merge into one station with a
+/// count (`✓ setup ·3`), the first one's own glyph and a summed
+/// duration standing in for the whole run -- never a step with
+/// children (a quick step never has any) or any other container, so
+/// this is always safe to run before the main per-child walk below
+/// without disturbing a later container's own subtree.
+fn merge_quick_level_steps(rows: &[Row], depth: usize) -> Vec<Row> {
+    let mut out = Vec::with_capacity(rows.len());
+    let mut i = 0;
+    while i < rows.len() {
+        if rows[i].depth == depth && crate::fold::is_quick_step(&rows[i]) {
+            let mut j = i + 1;
+            while j < rows.len() && rows[j].depth == depth && crate::fold::is_quick_step(&rows[j]) {
+                j += 1;
+            }
+            if j - i >= 2 {
+                let run = &rows[i..j];
+                let total: f64 = run.iter().filter_map(|r| r.duration_s).sum();
+                let mut merged = run[0].clone();
+                merged.label = format!("{} ·{}", run[0].label, run.len());
+                merged.duration_s = Some(total);
+                out.push(merged);
+                i = j;
+                continue;
+            }
+        }
+        out.push(rows[i].clone());
+        i += 1;
+    }
+    out
+}
+
+fn skip_level_subtree(rows: &[Row], i: usize, depth: usize) -> usize {
+    let mut j = i + 1;
+    while j < rows.len() && rows[j].depth > depth {
+        j += 1;
+    }
+    j
+}
+
+/// One of `host`'s own direct children, at `depth` -- a decision's
+/// station and fork (unchanged from [`build_rail`]'s own walk), a
+/// parallel section's own station and band ([`build_level_band`]),
+/// or, for anything else, one collapsed station standing in for its
+/// own whole subtree, which this never looks inside of.
+fn build_one_level_child(
+    rows: &[Row],
+    i: usize,
+    depth: usize,
+    ctx: &Ctx<'_>,
+) -> (Vec<LevelItem>, usize) {
+    let row = &rows[i];
+    match row.kind {
+        RowKind::If => {
+            let (fork, next) = build_decision_fork(rows, i, ctx);
+            (
+                vec![
+                    LevelItem::Station(decision_station(row, ctx)),
+                    LevelItem::Fork(fork),
+                ],
+                next,
+            )
+        }
+        RowKind::Loop | RowKind::Dynamic | RowKind::TryFinally
+            if crate::level::is_parallel_section(row, ctx.plan) =>
+        {
+            build_level_band(rows, i, depth, ctx)
+        }
+        RowKind::Loop => {
+            let next = skip_level_subtree(rows, i, depth);
+            (
+                vec![LevelItem::Station(collapsed_loop_station(row, ctx))],
+                next,
+            )
+        }
+        RowKind::Use | RowKind::TryFinally | RowKind::Dynamic => {
+            let next = skip_level_subtree(rows, i, depth);
+            let station = if row.has_children {
+                plain_station(row, ctx)
+            } else {
+                container_ahead_station(row, ctx)
+            };
+            (vec![LevelItem::Station(station)], next)
+        }
+        _ => {
+            let next = skip_level_subtree(rows, i, depth);
+            (vec![LevelItem::Station(plain_station(row, ctx))], next)
+        }
+    }
+}
+
+/// A sequential loop's own collapsed station (DESIGN.md §6.3f): its
+/// own name, which pass it's on while it runs (`2 of 3`, `2 of ≤6`,
+/// [`loop_level_progress_text`]) or how many it ran once it has
+/// ended (`3 passes`), and its tokens on a third row when it has
+/// any. A loop with no progress at all yet and still pending reads
+/// exactly like any other not-yet-started container
+/// ([`container_ahead_station`]).
+fn collapsed_loop_station(row: &Row, ctx: &Ctx<'_>) -> Station {
+    if row.loop_progress.is_none() && row.status.kind == StatusKind::Pending {
+        return container_ahead_station(row, ctx);
+    }
+    let tokens = row_tokens(&row.path, ctx.flat, ctx.model);
+    Station {
+        path: row.path.clone(),
+        selectable: true,
+        is_edge: false,
+        row_kind: RowKind::Loop,
+        status: row.status.kind,
+        name: row.label.clone(),
+        headline: Headline::Text(loop_level_progress_text(row, ctx)),
+        detail: tokens.map(Detail::Tokens).unwrap_or(Detail::Blank),
+    }
+}
+
+/// [`collapsed_loop_station`]'s own count text, and
+/// [`band_lane_progress`]'s for a lane whose own live station is a
+/// loop (there, with the loop's own label ahead of it,
+/// [`crate::level::loop_breadcrumb_segment`]) -- while running, the
+/// same `current of total`/`current of ≤bound` form the breadcrumb
+/// above the rail already reads; once ended, how many passes it ran
+/// in total, never the breadcrumb's own `current of total` (which
+/// would double-count the last one).
+fn loop_level_progress_text(row: &Row, ctx: &Ctx<'_>) -> String {
+    let progress = row.loop_progress.unwrap_or(LoopProgress {
+        done: 0,
+        total: None,
+        eta_s: None,
+    });
+    let node = ctx.flat.get(&row.path);
+    let is_each = ctx.plan.loop_is_each(&row.path) || node.is_some_and(NodeMeta::is_each_loop);
+    if edge_style(row.status.kind) != EdgeStyle::Live {
+        let total = if is_each {
+            progress.total.unwrap_or(progress.done)
+        } else {
+            node.filter(|n| n.completed_at.is_some())
+                .and_then(|n| n.value.get("iterations"))
+                .and_then(Value::as_u64)
+                .unwrap_or(progress.done)
+        };
+        return format!("{total} passes");
+    }
+    let current = progress.done + 1;
+    match (is_each, progress.total) {
+        (true, Some(total)) => format!("{current} of {total}"),
+        (true, None) => format!("{current}"),
+        (false, Some(bound)) => format!("{current} of ≤{bound}"),
+        (false, None) => format!("{current}"),
+    }
+}
+
+/// A parallel section's own station and band (DESIGN.md §6.3f):
+/// `row`'s own direct children split into lanes (a tree loop's own
+/// passes, or a tree `dynamic`'s own named children whose
+/// `parent_flow` is [`Flow::Tree`]) and, for a `dynamic` with its own
+/// `finally:` sharing `row`'s path, whatever comes after the lanes
+/// (not `Tree`-flowed) -- drawn right after the band closes, as this
+/// same level's own next stations, never folded into the band nor
+/// collapsed away.
+fn build_level_band(
+    rows: &[Row],
+    i: usize,
+    depth: usize,
+    ctx: &Ctx<'_>,
+) -> (Vec<LevelItem>, usize) {
+    let row = &rows[i];
+    let mut lane_rows: Vec<&Row> = Vec::new();
+    let mut trailing_start: Option<usize> = None;
+    let mut j = i + 1;
+    while j < rows.len() && rows[j].depth > depth {
+        if rows[j].depth == depth + 1 {
+            let is_lane = trailing_start.is_none()
+                && (row.kind == RowKind::Loop
+                    || ctx.plan.match_path(&rows[j].path).is_some_and(|m| {
+                        m.entries.iter().any(|e| e.parent_flow == Some(Flow::Tree))
+                    }));
+            if is_lane {
+                lane_rows.push(&rows[j]);
+            } else {
+                trailing_start.get_or_insert(j);
+            }
+            let mut end = j + 1;
+            while end < rows.len() && rows[end].depth > depth + 1 {
+                end += 1;
+            }
+            j = end;
+        } else {
+            j += 1;
+        }
+    }
+    let lanes: Vec<BandLane> = lane_rows
+        .into_iter()
+        .map(|r| build_band_lane(r, ctx))
+        .collect();
+    let total = lanes.len();
+    let running = lanes
+        .iter()
+        .filter(|l| matches!(l.progress, BandProgress::Active { .. }))
+        .count();
+    let detail = if running > 0 {
+        Detail::Text(format!("{running} running"))
+    } else if total > 0
+        && lanes
+            .iter()
+            .all(|l| matches!(l.progress, BandProgress::Finished { .. }))
+    {
+        Detail::Text(format!("{total} done"))
+    } else {
+        Detail::Blank
+    };
+    let station = Station {
+        path: row.path.clone(),
+        selectable: true,
+        is_edge: false,
+        row_kind: row.kind,
+        status: row.status.kind,
+        name: row.label.clone(),
+        headline: Headline::Text(format!("{total} wide")),
+        detail,
+    };
+    let mut items = vec![
+        LevelItem::Station(station),
+        LevelItem::Band(Band {
+            path: row.path.clone(),
+            lanes,
+        }),
+    ];
+    if let Some(start) = trailing_start {
+        items.extend(build_level_children(rows, start, depth + 1, ctx));
+    }
+    (items, j)
+}
+
+/// A lane's own name (DESIGN.md §6.3f): the branch's plan name, or
+/// for a tree loop's own pass, the same `pass N` [`build_selected_
+/// pass`]'s label already reads, followed by its own resolved `each`
+/// value when it has one (the Selected pane's own title for that
+/// same pass).
+fn band_lane_name(row: &Row, ctx: &Ctx<'_>) -> String {
+    if !is_pass_row_path(&row.path) {
+        return row.label.clone();
+    }
+    let loop_path = row.path.rsplit_once('.').map(|(p, _)| p).unwrap_or("");
+    let index: u64 = row
+        .path
+        .rsplit('.')
+        .next()
+        .and_then(|s| s.strip_prefix("iter_"))
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
+    match pass_each_value(loop_path, index, ctx.plan, ctx.state) {
+        Some(label) => format!("pass {} · {label}", index + 1),
+        None => format!("pass {}", index + 1),
+    }
+}
+
+fn build_band_lane(row: &Row, ctx: &Ctx<'_>) -> BandLane {
+    BandLane {
+        path: row.path.clone(),
+        name: band_lane_name(row, ctx),
+        status: row.status.kind,
+        progress: band_lane_progress(row, ctx),
+    }
+}
+
+/// A lane's own progress (DESIGN.md §6.3f): a finished lane reads its
+/// duration and tokens, a not-yet-started one has none to show yet,
+/// and a running one reads its own deepest currently-live station
+/// ([`band_lane_current`]) the same way a collapsed container's
+/// headline would.
+fn band_lane_progress(row: &Row, ctx: &Ctx<'_>) -> BandProgress {
+    match edge_style(row.status.kind) {
+        EdgeStyle::Past => BandProgress::Finished {
+            duration_s: row.duration_s.unwrap_or(0.0),
+            tokens: row_tokens(&row.path, ctx.flat, ctx.model),
+        },
+        EdgeStyle::Ahead => BandProgress::Waiting,
+        EdgeStyle::Live => {
+            let current = band_lane_current(row, ctx);
+            if current.kind == RowKind::Loop {
+                BandProgress::Active {
+                    kind: RowKind::Loop,
+                    status: current.status.kind,
+                    text: crate::level::loop_breadcrumb_segment(&current, ctx.flat, ctx.plan),
+                }
+            } else {
+                BandProgress::Active {
+                    kind: current.kind,
+                    status: current.status.kind,
+                    text: format!(
+                        "{} {}",
+                        current.label,
+                        crate::format::format_duration(current.duration_s.unwrap_or(0.0))
+                    ),
+                }
+            }
+        }
+    }
+}
+
+/// A lane's own deepest currently-relevant station: descends through
+/// a sequential wrapper's own live (or, with none live, last) child
+/// until it reaches a loop (stopped at, never entered -- a lane
+/// reads a nested loop's own breadcrumb segment, never one of its
+/// passes) or a leaf with no children of its own left to descend
+/// into.
+fn band_lane_current(root: &Row, ctx: &Ctx<'_>) -> Row {
+    let mut current = root.clone();
+    loop {
+        if current.kind == RowKind::Loop {
+            break;
+        }
+        let children: Vec<&Row> = ctx
+            .unfolded_rows
+            .iter()
+            .filter(|r| {
+                r.depth == current.depth + 1 && crate::level::is_under(&current.path, &r.path)
+            })
+            .collect();
+        let next = children
+            .iter()
+            .find(|r| edge_style(r.status.kind) == EdgeStyle::Live)
+            .or_else(|| children.last());
+        match next {
+            Some(n) => current = (*n).clone(),
+            None => break,
+        }
+    }
+    current
+}
+
 #[cfg(test)]
 mod tests {
 
@@ -3467,6 +3931,7 @@ mod tests {
                 &zone,
                 None,
                 "2026-01-01T00:00:00Z",
+                "prime",
             );
             let decision = screen
                 .selected_decision

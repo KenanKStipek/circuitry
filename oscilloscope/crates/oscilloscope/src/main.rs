@@ -1990,7 +1990,7 @@ fn build_store_screen_if_active(
 /// `build_store_screen_if_active` already follow.
 #[allow(clippy::too_many_arguments)]
 fn build_flow_screen_if_active(
-    app: &App,
+    app: &mut App,
     render_state: &oscilloscope_core::render::RenderState,
     plan: &oscilloscope_core::plan::PlanTree,
     model: &oscilloscope_core::model::RunModel,
@@ -2032,6 +2032,32 @@ fn build_flow_screen_if_active(
         } else {
             selected_path
         };
+    // Issue #863: the rail pane itself draws one container's own
+    // level at a time, `oscilloscope_core::level::choose_level`'s
+    // own choice while following -- once the run has ended,
+    // following shows the run's own level instead of staying wherever
+    // `choose_level`'s own freeze left it, so the finished run's
+    // whole shape is what a follower actually sees. With follow off,
+    // the level never changes by itself: it stays exactly where a
+    // manual `enter`/`esc` last left it.
+    let root_path = root_path.unwrap_or_default();
+    let level = if app.follow {
+        if still_running {
+            oscilloscope_core::level::choose_level(
+                &render_state.unfolded_rows,
+                app.flow_level.as_deref(),
+                plan,
+            )
+            .unwrap_or_else(|| root_path.to_string())
+        } else {
+            root_path.to_string()
+        }
+    } else {
+        app.flow_level
+            .clone()
+            .unwrap_or_else(|| root_path.to_string())
+    };
+    app.flow_level = Some(level.clone());
     Some(oscilloscope_core::screens::build_flow(
         &render_state.unfolded_rows,
         &render_state.rows,
@@ -2045,6 +2071,7 @@ fn build_flow_screen_if_active(
         &LocalZone,
         render_state.header.run_end_ts.as_deref(),
         now,
+        &level,
     ))
 }
 
@@ -2452,7 +2479,7 @@ fn run_tui(
         &now_str,
     );
     let mut flow_screen = build_flow_screen_if_active(
-        &app,
+        &mut app,
         &render_state,
         &plan,
         &model,
@@ -2721,7 +2748,7 @@ fn run_tui(
                 &now_str,
             );
             flow_screen = build_flow_screen_if_active(
-                &app,
+                &mut app,
                 &render_state,
                 &plan,
                 &model,
@@ -2928,7 +2955,7 @@ fn run_tui(
                             &now_str,
                         );
                         flow_screen = build_flow_screen_if_active(
-                            &app,
+                            &mut app,
                             &render_state,
                             &plan,
                             &model,
@@ -3923,7 +3950,7 @@ fn run_tui_watch(
         &now_str,
     );
     let mut flow_screen = build_flow_screen_if_active(
-        &app,
+        &mut app,
         &render_state,
         &plan,
         &model,
@@ -4192,7 +4219,7 @@ fn run_tui_watch(
                 &now_str,
             );
             flow_screen = build_flow_screen_if_active(
-                &app,
+                &mut app,
                 &render_state,
                 &plan,
                 &model,
@@ -4355,7 +4382,7 @@ fn run_tui_watch(
                             &now_str,
                         );
                         flow_screen = build_flow_screen_if_active(
-                            &app,
+                            &mut app,
                             &render_state,
                             &plan,
                             &model,
@@ -6434,6 +6461,11 @@ mod tests {
             &LocalZone,
             rendered.header.run_end_ts.as_deref(),
             "2026-01-01T00:00:01Z",
+            rendered
+                .unfolded_rows
+                .first()
+                .map(|r| r.path.as_str())
+                .unwrap_or_default(),
         );
         let signal_screen = oscilloscope_core::screens::build_signal(
             &rendered.rows,
@@ -8401,7 +8433,7 @@ mod tests {
         app.follow = false;
         app.selected_path = render_state.unfolded_rows.first().map(|r| r.path.clone());
         let flow_screen = build_flow_screen_if_active(
-            &app,
+            &mut app,
             &render_state,
             &plan,
             &model,

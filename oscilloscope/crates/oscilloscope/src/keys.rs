@@ -189,6 +189,13 @@ pub struct App {
     /// every rebuild -- `←→` steps through this list with follow off
     /// or the run ended; `tui::draw_flow` is the only thing that
     /// ever rebuilds it, the same lifecycle `flow_rows` already has.
+    /// The Flow rail's own level (issue #863): `oscilloscope_core::
+    /// level::choose_level`'s own previous choice, the second
+    /// argument its own freeze-the-level rule needs, and -- with
+    /// follow off -- the level a manual `enter`/`esc` last left it
+    /// at, which nothing redraws away on its own. `None` only before
+    /// the first draw.
+    pub flow_level: Option<String>,
     pub flow_lane_stations: Vec<String>,
     /// Issue #704 rule 3: what `←` steps out to when the selection is
     /// already at the selected lane's own first station (`rail::
@@ -351,6 +358,7 @@ impl App {
             flow_scroll: 0,
             flow_manual_scroll: false,
             flow_rows: Vec::new(),
+            flow_level: None,
             flow_lane_stations: Vec::new(),
             flow_step_out_before: None,
             flow_step_out_after: None,

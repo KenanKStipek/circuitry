@@ -114,7 +114,7 @@ fn descend_into<'a>(
     }
 }
 
-fn is_under(container: &str, path: &str) -> bool {
+pub(crate) fn is_under(container: &str, path: &str) -> bool {
     path == container || path.starts_with(&format!("{container}."))
 }
 
@@ -138,7 +138,7 @@ pub fn breadcrumb(
         .collect()
 }
 
-fn loop_breadcrumb_segment(
+pub(crate) fn loop_breadcrumb_segment(
     row: &Row,
     flat: &BTreeMap<String, NodeMeta>,
     plan: &PlanTree,
