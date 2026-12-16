@@ -2135,6 +2135,13 @@ fn build_flow_screen_if_active(
         .and_then(|p| oscilloscope_core::level::enter_level(&render_state.unfolded_rows, p, plan));
     app.flow_exit_target =
         oscilloscope_core::level::exit_level(&render_state.unfolded_rows, &level, plan);
+    // Issue #863: `[`/`]`'s own targets, against the level itself --
+    // `None` off a sequential loop's own pass, where the two keys do
+    // nothing.
+    app.flow_pass_prev =
+        oscilloscope_core::level::adjacent_pass(&render_state.unfolded_rows, &level, false);
+    app.flow_pass_next =
+        oscilloscope_core::level::adjacent_pass(&render_state.unfolded_rows, &level, true);
     Some(oscilloscope_core::screens::build_flow(
         &render_state.unfolded_rows,
         &render_state.rows,

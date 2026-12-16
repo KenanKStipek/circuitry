@@ -288,6 +288,82 @@ pub fn exit_level(rows: &[Row], level: &str, plan: &PlanTree) -> Option<(String,
     }
 }
 
+/// A pass's own loop container and index, told by its own path
+/// shape (`rail::is_pass_row_path`: the last segment is
+/// `iter_<digits>`) -- `None` when `path` is not a pass's own path
+/// at all.
+fn pass_loop_and_index(path: &str) -> Option<(&str, u64)> {
+    if !crate::rail::is_pass_row_path(path) {
+        return None;
+    }
+    let (loop_path, last) = path.rsplit_once('.')?;
+    let idx: u64 = last.strip_prefix("iter_")?.parse().ok()?;
+    Some((loop_path, idx))
+}
+
+/// Every pass index `loop_path`'s own loop actually has a row for.
+fn pass_indices(rows: &[Row], loop_path: &str) -> Vec<u64> {
+    rows.iter()
+        .filter_map(|r| pass_loop_and_index(&r.path))
+        .filter(|(lp, _)| *lp == loop_path)
+        .map(|(_, i)| i)
+        .collect()
+}
+
+/// `[`/`]` at a level inside a sequential loop's own pass (DESIGN.md
+/// §6.3g): the previous/next pass in the order the run made them, at
+/// the same depth -- crossing into the enclosing loop's own
+/// neighbouring pass, recursively, once this loop's own first/last
+/// pass is the one shown (DESIGN.md: "crosses to the last pass of
+/// the inner loop in the outer loop's previous pass", and forward
+/// the same way). `None` when `level` is not a pass's own path, when
+/// there is nowhere further to go (the very first/last pass of the
+/// outermost loop), or when the crossed-to pass has no row of this
+/// same inner loop yet to land on.
+pub fn adjacent_pass(rows: &[Row], level: &str, forward: bool) -> Option<String> {
+    // `level` is the pass's own path plus whatever single-child
+    // suffix the level's own walk added underneath it (DESIGN.md:
+    // "a level that is a `use` child with a single step shows its
+    // parent" applies inside a pass's own body exactly as it does
+    // anywhere else) -- every pass of the same loop shares the same
+    // compiled body, so the same suffix still names the right thing
+    // once `step_pass` has picked the neighbour's own pass path.
+    let mut pass_path = level;
+    let suffix = loop {
+        if crate::rail::is_pass_row_path(pass_path) {
+            break &level[pass_path.len()..];
+        }
+        pass_path = pass_path.rsplit_once('.')?.0;
+    };
+    let target = step_pass(rows, pass_path, forward)?;
+    Some(format!("{target}{suffix}"))
+}
+
+/// [`adjacent_pass`]'s own walk, on a pass's own bare path (never a
+/// level somewhere underneath one): the previous/next pass of the
+/// same loop, or -- at that loop's own first/last pass -- the
+/// enclosing loop's own neighbouring pass's last/first pass of this
+/// same inner loop, recursively.
+fn step_pass(rows: &[Row], pass_path: &str, forward: bool) -> Option<String> {
+    let (loop_path, idx) = pass_loop_and_index(pass_path)?;
+    let own = pass_indices(rows, loop_path);
+    let max_idx = *own.iter().max()?;
+    if forward && idx < max_idx {
+        return Some(format!("{loop_path}.iter_{}", idx + 1));
+    }
+    if !forward && idx > 0 {
+        return Some(format!("{loop_path}.iter_{}", idx - 1));
+    }
+    let (enclosing_pass, inner_name) = loop_path.rsplit_once('.')?;
+    let outer_pass = step_pass(rows, enclosing_pass, forward)?;
+    let inner_loop_path = format!("{outer_pass}.{inner_name}");
+    let inner = pass_indices(rows, &inner_loop_path);
+    let target_idx = if forward { 0 } else { *inner.iter().max()? };
+    inner
+        .contains(&target_idx)
+        .then(|| format!("{inner_loop_path}.iter_{target_idx}"))
+}
+
 pub(crate) fn is_under(container: &str, path: &str) -> bool {
     path == container || path.starts_with(&format!("{container}."))
 }
@@ -926,6 +1002,189 @@ effects:
         assert_eq!(
             exit_level(&rows, "prime.prep.a.inner", &plan),
             Some(("prime".to_string(), "prime.prep.a".to_string()))
+        );
+    }
+
+    #[test]
+    fn adjacent_pass_steps_to_the_previous_and_next_pass_of_the_same_loop() {
+        let rows = vec![
+            row("run", 0, RowKind::Root, StatusKind::Running, true),
+            row("run.loop", 1, RowKind::Loop, StatusKind::Running, true),
+            row("run.loop.iter_0", 2, RowKind::Use, StatusKind::Done, true),
+            row("run.loop.iter_1", 2, RowKind::Use, StatusKind::Done, true),
+            row(
+                "run.loop.iter_2",
+                2,
+                RowKind::Use,
+                StatusKind::Running,
+                true,
+            ),
+        ];
+        assert_eq!(
+            adjacent_pass(&rows, "run.loop.iter_1", false).as_deref(),
+            Some("run.loop.iter_0")
+        );
+        assert_eq!(
+            adjacent_pass(&rows, "run.loop.iter_1", true).as_deref(),
+            Some("run.loop.iter_2")
+        );
+    }
+
+    #[test]
+    fn adjacent_pass_does_nothing_at_the_very_first_or_last_pass_of_a_top_level_loop() {
+        let rows = vec![
+            row("run", 0, RowKind::Root, StatusKind::Running, true),
+            row("run.loop", 1, RowKind::Loop, StatusKind::Running, true),
+            row("run.loop.iter_0", 2, RowKind::Use, StatusKind::Done, true),
+            row(
+                "run.loop.iter_1",
+                2,
+                RowKind::Use,
+                StatusKind::Running,
+                true,
+            ),
+        ];
+        assert_eq!(adjacent_pass(&rows, "run.loop.iter_0", false), None);
+        assert_eq!(adjacent_pass(&rows, "run.loop.iter_1", true), None);
+    }
+
+    #[test]
+    fn adjacent_pass_keeps_the_same_suffix_under_the_neighbouring_passs_own_path() {
+        // The level is a single-step wrapper *inside* the pass
+        // (DESIGN.md: "a level that is a `use` child with a single
+        // step shows its parent"), not the bare pass path itself --
+        // every pass of the same loop shares that same shape, so the
+        // previous pass's own level keeps the identical suffix.
+        let rows = vec![
+            row("run", 0, RowKind::Root, StatusKind::Running, true),
+            row("run.loop", 1, RowKind::Loop, StatusKind::Running, true),
+            row("run.loop.iter_0", 2, RowKind::Use, StatusKind::Done, true),
+            row(
+                "run.loop.iter_0.pass",
+                3,
+                RowKind::Use,
+                StatusKind::Done,
+                true,
+            ),
+            row(
+                "run.loop.iter_1",
+                2,
+                RowKind::Use,
+                StatusKind::Running,
+                true,
+            ),
+            row(
+                "run.loop.iter_1.pass",
+                3,
+                RowKind::Use,
+                StatusKind::Running,
+                true,
+            ),
+        ];
+        assert_eq!(
+            adjacent_pass(&rows, "run.loop.iter_1.pass", false).as_deref(),
+            Some("run.loop.iter_0.pass")
+        );
+    }
+
+    #[test]
+    fn adjacent_pass_is_none_off_a_path_that_is_not_a_pass_at_all() {
+        let rows = vec![
+            row("run", 0, RowKind::Root, StatusKind::Running, true),
+            row("run.loop", 1, RowKind::Loop, StatusKind::Running, true),
+            row(
+                "run.loop.iter_0",
+                2,
+                RowKind::Use,
+                StatusKind::Running,
+                true,
+            ),
+        ];
+        assert_eq!(adjacent_pass(&rows, "run.loop", true), None);
+        assert_eq!(adjacent_pass(&rows, "run", false), None);
+    }
+
+    fn nested_sequential_loop_rows() -> Vec<Row> {
+        vec![
+            row("run", 0, RowKind::Root, StatusKind::Running, true),
+            row("run.rounds", 1, RowKind::Loop, StatusKind::Running, true),
+            row("run.rounds.iter_0", 2, RowKind::Use, StatusKind::Done, true),
+            row(
+                "run.rounds.iter_0.items",
+                3,
+                RowKind::Loop,
+                StatusKind::Done,
+                true,
+            ),
+            row(
+                "run.rounds.iter_0.items.iter_0",
+                4,
+                RowKind::Use,
+                StatusKind::Done,
+                true,
+            ),
+            row(
+                "run.rounds.iter_0.items.iter_1",
+                4,
+                RowKind::Use,
+                StatusKind::Done,
+                true,
+            ),
+            row(
+                "run.rounds.iter_0.items.iter_2",
+                4,
+                RowKind::Use,
+                StatusKind::Done,
+                true,
+            ),
+            row(
+                "run.rounds.iter_1",
+                2,
+                RowKind::Use,
+                StatusKind::Running,
+                true,
+            ),
+            row(
+                "run.rounds.iter_1.items",
+                3,
+                RowKind::Loop,
+                StatusKind::Running,
+                true,
+            ),
+            row(
+                "run.rounds.iter_1.items.iter_0",
+                4,
+                RowKind::Use,
+                StatusKind::Running,
+                true,
+            ),
+        ]
+    }
+
+    #[test]
+    fn adjacent_pass_crosses_backward_to_the_outer_loops_previous_pass_last_inner_pass() {
+        let rows = nested_sequential_loop_rows();
+        assert_eq!(
+            adjacent_pass(&rows, "run.rounds.iter_1.items.iter_0", false).as_deref(),
+            Some("run.rounds.iter_0.items.iter_2")
+        );
+    }
+
+    #[test]
+    fn adjacent_pass_crosses_forward_to_the_outer_loops_next_pass_first_inner_pass() {
+        let rows = nested_sequential_loop_rows();
+        assert_eq!(
+            adjacent_pass(&rows, "run.rounds.iter_0.items.iter_2", true).as_deref(),
+            Some("run.rounds.iter_1.items.iter_0")
+        );
+    }
+
+    #[test]
+    fn adjacent_pass_does_nothing_crossing_past_the_outermost_loops_own_first_pass() {
+        let rows = nested_sequential_loop_rows();
+        assert_eq!(
+            adjacent_pass(&rows, "run.rounds.iter_0.items.iter_0", false),
+            None
         );
     }
 }

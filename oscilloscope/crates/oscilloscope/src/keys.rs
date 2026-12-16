@@ -208,6 +208,13 @@ pub struct App {
     /// holds it, and the station or lane to select there; `None` at
     /// the run's own level, where `esc` keeps its older meaning.
     pub flow_exit_target: Option<(String, String)>,
+    /// `[`'s own target (issue #863): `oscilloscope_core::level::
+    /// adjacent_pass`'s output against the rail's current level,
+    /// `None` off a level that isn't a sequential loop's own pass,
+    /// or at the very first pass there is no further out to.
+    pub flow_pass_prev: Option<String>,
+    /// `]`'s own counterpart.
+    pub flow_pass_next: Option<String>,
     pub flow_lane_stations: Vec<String>,
     /// Issue #704 rule 3: what `←` steps out to when the selection is
     /// already at the selected lane's own first station (`rail::
@@ -379,6 +386,8 @@ impl App {
             flow_level: None,
             flow_enter_target: None,
             flow_exit_target: None,
+            flow_pass_prev: None,
+            flow_pass_next: None,
             flow_lane_stations: Vec::new(),
             flow_step_out_before: None,
             flow_step_out_after: None,
@@ -1162,6 +1171,20 @@ impl App {
                     self.select_tree_path(Some(select));
                     self.follow = false;
                 }
+            }
+            // Issue #863: `[`/`]` walk a sequential loop's own
+            // passes at the current level -- a no-op off one, or at
+            // either end with nowhere further to go
+            // (`flow_pass_prev`/`_next` are `None` there).
+            KeyCode::Char('[') if self.screen == Screen::Flow && self.flow_pass_prev.is_some() => {
+                self.flow_level = self.flow_pass_prev.clone();
+                self.select_tree_path(None);
+                self.follow = false;
+            }
+            KeyCode::Char(']') if self.screen == Screen::Flow && self.flow_pass_next.is_some() => {
+                self.flow_level = self.flow_pass_next.clone();
+                self.select_tree_path(None);
+                self.follow = false;
             }
             KeyCode::Enter if self.screen == Screen::Flow && self.flow_has_selection => {
                 self.tape_fullscreen_step = !self.tape_fullscreen_step;
