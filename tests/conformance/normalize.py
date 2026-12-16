@@ -1434,16 +1434,46 @@ def _split_and_check_order(
             passes.append((i, path, event.get("iteration")))
 
     for pass_index, loop_path, iteration in passes:
-        # A named loop's own node is reused across an outer loop's own
-        # passes (#861's own decision 2) -- each reuse fires its own
-        # start/end pair, sequentially (never overlapping: an outer
-        # pass finishes the inner loop in full before the next one
-        # reuses the same node), so the *k*-th start pairs with the
-        # *k*-th end in stream order. The bracket this pass line
-        # belongs to is the one whose start precedes it and whose end
-        # (if the stream even reached one) still follows it.
+        # Three situations, depending on what the stream holds at
+        # `loop_path`:
+        #
+        # 1. No `start` line at `loop_path` at all -- an unnamed loop has
+        #    no node of its own, so an unnamed labelled loop nested
+        #    inside a named one's pass writes its own `pass` lines under
+        #    that *pass's* own path (the same fallback a `decision`
+        #    line's path already uses for an unnamed `if`/`while`),
+        #    which itself started long before any pass could fire.
+        #    Nothing is asserted for a line like this.
+        # 2. `loop_path`'s own start/end pairs don't overlap one another
+        #    (the ordinary case: a named loop reused one outer pass
+        #    after another, each reuse's start/end pair finishing
+        #    before the next reuse's own begins) -- the *k*-th start
+        #    pairs with the *k*-th end in stream order, the line lies
+        #    inside exactly one such pair, and before the first start
+        #    under `loop_path.iter_<N>.` inside that same pair.
+        # 3. They do overlap (a named labelled loop inside an unnamed
+        #    `flow: tree` loop: concurrent runs of the same path can't
+        #    be told apart by path alone, so their start/end pairs
+        #    interleave instead of nesting one after another) -- all
+        #    that's checkable is that some start at `loop_path` already
+        #    came before the line.
         own_starts = starts_by_path.get(loop_path, [])
+        if not own_starts:
+            continue
         own_ends = ends_by_path.get(loop_path, [])
+        overlapping = any(
+            k + 1 < len(own_starts)
+            and k < len(own_ends)
+            and own_ends[k] > own_starts[k + 1]
+            for k in range(len(own_starts))
+        )
+        if overlapping:
+            if not any(s < pass_index for s in own_starts):
+                raise AssertionError(
+                    f"{label}: {loop_path!r}'s pass line (iteration {iteration!r}) "
+                    f"does not come after any of its own start lines"
+                )
+            continue
         bracket_start: int | None = None
         bracket_end: int | None = None
         for k, s in enumerate(own_starts):
