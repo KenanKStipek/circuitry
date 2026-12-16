@@ -87,6 +87,54 @@ pub struct EventsTailer {
     /// new file at a leftover offset from the old one and read
     /// nonsense from the middle of it instead of starting over.
     identity: Option<(u64, u64)>,
+    /// The file's own first complete line, the last time this
+    /// tailer actually read one (issue #870): a replacement that
+    /// reuses the same path's own inode -- an in-place truncate, not
+    /// a rename, which a run that gets replaced soon after its own
+    /// start (DESIGN.md's own "replaced while still running" rule)
+    /// can easily do, since its own short-lived content is no
+    /// longer than the new run's own first few lines -- defeats the
+    /// length and identity checks above entirely: neither the
+    /// length nor the inode need differ at all. Comparing the first
+    /// line's own bytes instead catches it regardless, since a
+    /// truncated-and-rewritten file's first line (its own
+    /// `run_start`) is always different content from whatever was
+    /// there before. Only ever compared once a *complete* line has
+    /// been read on both sides (`read_first_line`'s own contract) --
+    /// a first line caught mid-write on one poll and completed by
+    /// the next must never read as "changed" against itself.
+    first_line: Option<Vec<u8>>,
+    /// Set the moment a `poll` detects the truncation/replacement
+    /// above, and left set across calls that turn up nothing new
+    /// yet -- `osi watch`'s own run-switch detection (issue #870)
+    /// reads this to tell a `run_start` read off an ordinary,
+    /// continuing file (never a new run on its own) from one read
+    /// right after this tailer started over (which is, unless it
+    /// names the very run already on screen). Cleared only by
+    /// [`EventsTailer::clear_restart_pending`], once a caller has
+    /// actually found that `run_start` and used it -- a replacement
+    /// whose own first line hasn't landed yet on the poll that first
+    /// noticed it must not be forgotten before a later poll gets to
+    /// read it.
+    restart_pending: bool,
+}
+
+/// Reads *file*'s own first line, from the start, up to the first
+/// `\n` within *cap* bytes -- `None` with no complete line there yet
+/// (an empty file, or one whose first line is still being written),
+/// never a partial fragment: a caller comparing this against an
+/// earlier complete line must never see a still-growing one read as
+/// "changed" purely because it isn't finished yet. Leaves *file*'s
+/// own cursor wherever this read ends; every caller here re-seeks
+/// before reading anything else regardless.
+fn read_first_line(file: &mut File, cap: usize) -> Option<Vec<u8>> {
+    file.seek(SeekFrom::Start(0)).ok()?;
+    let mut buf = vec![0u8; cap];
+    let n = file.read(&mut buf).ok()?;
+    buf.truncate(n);
+    let newline_at = buf.iter().position(|&b| b == b'\n')?;
+    buf.truncate(newline_at);
+    Some(buf)
 }
 
 impl EventsTailer {
@@ -96,7 +144,23 @@ impl EventsTailer {
             offset: 0,
             partial: String::new(),
             identity: None,
+            first_line: None,
+            restart_pending: false,
         }
+    }
+
+    /// Whether a truncation or replacement has been seen since the
+    /// last [`EventsTailer::clear_restart_pending`] (issue #870).
+    pub fn restart_pending(&self) -> bool {
+        self.restart_pending
+    }
+
+    /// Clears [`EventsTailer::restart_pending`] -- called once a
+    /// caller has actually read the replacement's own `run_start`
+    /// and acted on it (whether that named a new run or the same one
+    /// rewritten in place).
+    pub fn clear_restart_pending(&mut self) {
+        self.restart_pending = false;
     }
 
     /// Returns every newly complete line since the last call, parsed as
@@ -112,15 +176,28 @@ impl EventsTailer {
             return Vec::new();
         };
         let identity = (meta.dev(), meta.ino());
-        if meta.len() < self.offset || self.identity.is_some_and(|prev| prev != identity) {
+        const FIRST_LINE_CAP: usize = 4096;
+        let first_line = read_first_line(&mut file, FIRST_LINE_CAP);
+        let first_line_changed =
+            self.first_line.is_some() && first_line.is_some() && first_line != self.first_line;
+        if meta.len() < self.offset
+            || self.identity.is_some_and(|prev| prev != identity)
+            || first_line_changed
+        {
             // Truncated, or a different file at the same path
-            // entirely (a fresh run reusing it, replaced by rename --
-            // the length check alone misses a replacement that
-            // happens to be longer than the old offset): start over.
+            // entirely: replaced by rename (the length check alone
+            // misses a replacement that happens to be longer than
+            // the old offset), or truncated in place with a new
+            // first line that happens to leave the length and the
+            // inode alike unchanged -- start over either way.
             self.offset = 0;
             self.partial.clear();
+            self.restart_pending = true;
         }
         self.identity = Some(identity);
+        if first_line.is_some() {
+            self.first_line = first_line;
+        }
         if meta.len() == self.offset {
             return Vec::new();
         }
@@ -666,6 +743,90 @@ mod tests {
             ],
             "should have started over from the new file's own beginning"
         );
+    }
+
+    #[test]
+    fn tailer_detects_a_replacement_truncated_in_place_with_no_inode_or_length_change() {
+        // Issue #870: a run replaced soon after it started (DESIGN.md's
+        // own "replaced while still running" rule) can leave a very
+        // short events file behind -- a new run's own first few
+        // lines, written with the same `open(path, "w")`-style
+        // in-place truncate neither engine renames for, can easily
+        // land at the very same length and the very same inode as
+        // what was there before. Neither the length nor the identity
+        // check alone catches this; only the first line's own bytes
+        // changing does.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("events.jsonl");
+        fs::write(
+            &path,
+            b"{\"ev\":\"run_start\",\"run_id\":\"run-a\"}\n{\"ev\":\"start\",\"path\":\"prime.x\"}\n",
+        )
+        .unwrap();
+
+        let mut tailer = EventsTailer::new(&path);
+        let first = tailer.poll();
+        assert_eq!(
+            first,
+            vec![
+                serde_json::json!({"ev": "run_start", "run_id": "run-a"}),
+                serde_json::json!({"ev": "start", "path": "prime.x"}),
+            ]
+        );
+        assert!(!tailer.restart_pending());
+
+        // Truncated in place (no rename at all -- the same inode,
+        // `std::fs::write` on an existing path), with a different
+        // run's own content of exactly the same length.
+        fs::write(
+            &path,
+            b"{\"ev\":\"run_start\",\"run_id\":\"run-b\"}\n{\"ev\":\"start\",\"path\":\"prime.y\"}\n",
+        )
+        .unwrap();
+
+        let second = tailer.poll();
+        assert!(
+            tailer.restart_pending(),
+            "a same-length, same-inode replacement must still be caught"
+        );
+        assert_eq!(
+            second,
+            vec![
+                serde_json::json!({"ev": "run_start", "run_id": "run-b"}),
+                serde_json::json!({"ev": "start", "path": "prime.y"}),
+            ],
+            "must start over from the new file's own beginning, not read from the old offset"
+        );
+    }
+
+    #[test]
+    fn restart_pending_is_false_until_the_file_is_replaced_and_stays_set_until_cleared() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("events.jsonl");
+        fs::write(&path, b"{\"ev\":\"a\"}\n").unwrap();
+
+        let mut tailer = EventsTailer::new(&path);
+        assert!(!tailer.restart_pending());
+        tailer.poll();
+        assert!(
+            !tailer.restart_pending(),
+            "the very first poll is never a restart -- there is no earlier file to replace"
+        );
+
+        let tmp = dir.path().join("events.jsonl.tmp");
+        fs::write(&tmp, b"{\"ev\":\"b\"}\n").unwrap();
+        fs::rename(&tmp, &path).unwrap();
+        tailer.poll();
+        assert!(tailer.restart_pending());
+
+        // Stays set across a poll that finds nothing new -- a
+        // caller watching for the new run's own `run_start` (issue
+        // #870) must not lose this before it actually arrives.
+        tailer.poll();
+        assert!(tailer.restart_pending());
+
+        tailer.clear_restart_pending();
+        assert!(!tailer.restart_pending());
     }
 
     #[test]
