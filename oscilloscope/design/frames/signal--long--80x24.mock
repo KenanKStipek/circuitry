@@ -32,7 +32,7 @@
 {border.focus}│ {/}{fg.title bold}Totals {/}{fg.default}↑45.9k{/} {fg.default}↓13.0k{/} {fg.default}·{/} {fg.default bold}58.9 kt  {/}{fg.default}27/30{/} {fg.muted}Effects  ETA {/}{fg.faint}—  {/}{fg.muted}Cost {/}{fg.faint}—                 {/}{border.focus}│{/}
 {border.focus}╰──────────────────────────────────────────────────────────────────────────────╯{/}
 {border.default}╭─ {/}{fg.title bold}Now · 1 of 1 Slots Busy {/}{border.default}────────────────────────────────────────────────────╮{/}
-{border.default}│ {/}{accent.primary bold}● {/}{fg.default bold}drafts › iter_3 › cool_down{/}{fg.muted}6.6s · sleep 15 · slot 1                        {/}{border.default}│{/}
+{border.default}│ {/}{accent.primary bold}● {/}{fg.default bold}⋯ › iter_3 › cool_down    {/}{fg.muted}6.6s · sleep 15 · slot 1                         {/}{border.default}│{/}
 {border.default}╰──────────────────────────────────────────────────────────────────────────────╯{/}
 {status.success} ✓ {/}{fg.default}iter_3{/} {fg.default}›{/} {fg.default}polish{/} {fg.default}finished{/} {fg.faint}· ↑19.5k ↓4.2k · 6.6s ago{/}
 {keyhint.key bold on:statusbar.bg} ←→ {/}{keyhint.desc on:statusbar.bg}Scrub  {/}{keyhint.key bold on:statusbar.bg}+/- {/}{keyhint.desc on:statusbar.bg}Zoom  {/}{keyhint.key bold on:statusbar.bg}n {/}{keyhint.desc on:statusbar.bg}Now  {/}{keyhint.key bold on:statusbar.bg}enter {/}{keyhint.desc on:statusbar.bg}Open  {/}{keyhint.key bold on:statusbar.bg}0-3 {/}{keyhint.desc on:statusbar.bg}Screens              {/}{keyhint.key bold on:statusbar.bg}? {/}{keyhint.desc on:statusbar.bg}Help  {/}{keyhint.key bold on:statusbar.bg}q {/}{keyhint.desc on:statusbar.bg}Quit {/}
