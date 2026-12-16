@@ -12,15 +12,19 @@ use crate::plan::{Flow, PlanEntryKind, PlanTree};
 use crate::rail::{EdgeStyle, edge_style};
 use crate::render::{LoopProgress, Row, RowKind};
 
-/// The innermost container that holds everything running and has
-/// more than one step of its own (DESIGN.md §2.3): starting at the
-/// run's own root, keep descending into a container's one own child
-/// (a container with exactly one step of its own is never the
-/// level -- it "shows its parent", so this never stops there), or
-/// into the one child that is both live and itself a container
-/// (holds steps of its own); stop once a container's own children
-/// are two or more and no single one of them both is live and has
-/// children of its own.
+/// The level is a container with two or more steps of its own, or
+/// the run: starting at the run's own root, keep descending into a
+/// container's one own child, or into the one child that is both
+/// live and itself a container (holds steps of its own); stop once
+/// a container's own children are two or more and no single one of
+/// them both is live and has children of its own. `best` tracks the
+/// last container the walk passed with two or more own children (the
+/// run's own root to start, since the run always qualifies as a
+/// fallback) -- when the walk down from the run reaches a leaf
+/// without ever passing another one, `best` is still the run's own
+/// root, so a single-step chain all the way down (an `if` whose
+/// `then:` holds one step, a `use` nested in another `use` around
+/// one step) never pulls the level in past the run.
 ///
 /// `previous` is this same rail's own last level (`None` only on
 /// the very first draw): once nothing under the current container
@@ -39,13 +43,17 @@ pub fn choose_level(rows: &[Row], previous: Option<&str>, plan: &PlanTree) -> Op
     let root = rows.first()?;
     let mut host_path = root.path.clone();
     let mut host_depth = root.depth;
+    let mut best = host_path.clone();
     loop {
         let children: Vec<&Row> = rows
             .iter()
             .filter(|r| r.depth == host_depth + 1 && is_under(&host_path, &r.path))
             .collect();
+        if children.len() >= 2 {
+            best = host_path.clone();
+        }
         let Some(next) = descend_into(&children, previous, plan, rows) else {
-            return Some(host_path);
+            return Some(best);
         };
         host_path = next.path.clone();
         host_depth = next.depth;
@@ -215,10 +223,15 @@ fn entry_descends_to<'a>(children: &[&'a Row], rows: &[Row], plan: &PlanTree) ->
 /// nothing running, the last ("freezes at the last level"). No
 /// `previous` to lean on here, unlike [`choose_level`]'s own walk:
 /// the caller picked `path` by hand, so there is nothing stale to
-/// defer to. `None` when `path` itself never enters its own level at
-/// all (a step, a decision, or a parallel section's own host --
-/// [`is_parallel_section`] -- whose own lanes are each entered on
-/// their own path instead, never through their host).
+/// defer to. `None` both when `path` itself never enters its own
+/// level at all (a step, a decision, or a parallel section's own
+/// host -- [`is_parallel_section`] -- whose own lanes are each
+/// entered on their own path instead, never through their host) and
+/// when `path` leads only through single-child wrappers down to a
+/// leaf, never reaching a container with two or more steps of its
+/// own -- the same "container with two or more steps, or nothing"
+/// rule [`choose_level`] applies, so `enter` on such a path changes
+/// nothing (the key then does what it does on a step).
 pub fn enter_level(rows: &[Row], path: &str, plan: &PlanTree) -> Option<String> {
     let row = rows.iter().find(|r| r.path == path)?;
     if !row.has_children || !enters_its_own_level(row, rows, plan) {
@@ -226,17 +239,21 @@ pub fn enter_level(rows: &[Row], path: &str, plan: &PlanTree) -> Option<String> 
     }
     let mut host_path = path.to_string();
     let mut host_depth = row.depth;
+    let mut best: Option<String> = None;
     loop {
         let children: Vec<&Row> = rows
             .iter()
             .filter(|r| r.depth == host_depth + 1 && is_under(&host_path, &r.path))
             .collect();
+        if children.len() >= 2 {
+            best = Some(host_path.clone());
+        }
         match entry_descends_to(&children, rows, plan) {
             Some(next) => {
                 host_path = next.path.clone();
                 host_depth = next.depth;
             }
-            None => return Some(host_path),
+            None => return best,
         }
     }
 }
@@ -699,6 +716,83 @@ mod tests {
         assert_eq!(
             choose_level(&rows, None, &PlanTree::empty()).as_deref(),
             Some("run.prep")
+        );
+    }
+
+    #[test]
+    fn never_descends_past_an_ifs_own_single_step_branch() {
+        let rows = vec![
+            row("run", 0, RowKind::Root, StatusKind::Running, true),
+            row("run.gate", 1, RowKind::If, StatusKind::Running, true),
+            row(
+                "run.gate.slow",
+                2,
+                RowKind::Tool,
+                StatusKind::Running,
+                false,
+            ),
+        ];
+        // `gate`'s own `then:` holds one step -- a container with
+        // exactly one step of its own is never the level, and
+        // nothing on the way down from `run` ever has two or more,
+        // so the level stays the run itself.
+        assert_eq!(
+            choose_level(&rows, None, &PlanTree::empty()).as_deref(),
+            Some("run")
+        );
+    }
+
+    #[test]
+    fn never_descends_past_a_chain_of_single_step_use_wrappers() {
+        let rows = vec![
+            row("run", 0, RowKind::Root, StatusKind::Running, true),
+            row("run.a", 1, RowKind::Use, StatusKind::Running, true),
+            row("run.a.b", 2, RowKind::Use, StatusKind::Running, true),
+            row("run.a.b.c", 3, RowKind::Tool, StatusKind::Running, false),
+        ];
+        // Two nested `use` wrappers, each with one step of its own,
+        // bottom out at a plain leaf -- never a container with two
+        // or more steps, so the level stays the run itself.
+        assert_eq!(
+            choose_level(&rows, None, &PlanTree::empty()).as_deref(),
+            Some("run")
+        );
+    }
+
+    #[test]
+    fn a_sequential_loops_own_single_step_passes_stay_one_station_on_the_runs_own_rail() {
+        let rows = vec![
+            row("run", 0, RowKind::Root, StatusKind::Running, true),
+            row("run.loop", 1, RowKind::Loop, StatusKind::Running, true),
+            row("run.loop.iter_0", 2, RowKind::Use, StatusKind::Done, true),
+            row(
+                "run.loop.iter_0.step",
+                3,
+                RowKind::Tool,
+                StatusKind::Done,
+                false,
+            ),
+            row(
+                "run.loop.iter_1",
+                2,
+                RowKind::Use,
+                StatusKind::Running,
+                true,
+            ),
+            row(
+                "run.loop.iter_1.step",
+                3,
+                RowKind::Tool,
+                StatusKind::Running,
+                false,
+            ),
+        ];
+        // Unchanged: every pass's own body is one step, so the loop
+        // collapses to one station on the run's own rail regardless
+        // of how many passes it has run.
+        assert_eq!(
+            choose_level(&rows, None, &PlanTree::empty()).as_deref(),
+            Some("run")
         );
     }
 
