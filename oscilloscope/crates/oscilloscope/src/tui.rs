@@ -15178,7 +15178,6 @@ fn flow_paint_band(
                     &[(format!("{glyph} {name}"), glyph_style)],
                     LEVEL_NAME_COLUMN,
                 );
-                let progress_w = band_lane_progress_width(&lane.progress);
                 let (progress_text, progress_style) = flow_band_progress_text(&lane.progress, ctx);
                 flow_paint_row(
                     buf,
@@ -15188,9 +15187,13 @@ fn flow_paint_band(
                     content_x + LEVEL_NAME_COLUMN,
                     y,
                     &[(progress_text, progress_style)],
-                    progress_w,
+                    top_progress_w,
                 );
-                let close_x = content_x + LEVEL_NAME_COLUMN + progress_w;
+                // DESIGN.md §6.3f: "the closing joints share one
+                // column" -- every lane closes at the first lane's
+                // own width (`tail_x`), never its own, however much
+                // shorter its own progress text is.
+                let close_x = tail_x;
                 if k == 0 {
                     let tail_style = if next_is_ahead { faint } else { tee_style };
                     flow_put(

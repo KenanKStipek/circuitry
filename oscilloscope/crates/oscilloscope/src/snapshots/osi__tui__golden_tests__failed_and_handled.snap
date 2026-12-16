@@ -1,6 +1,5 @@
 ---
 source: crates/oscilloscope/src/tui.rs
-assertion_line: 19921
 expression: text
 ---
 " ⠤⠤⠤⠤⠤⠤⠤⠤  do-thing.yml · ✓ Ended 5.0s                                             FLOW    00:00:00 "
@@ -9,7 +8,7 @@ expression: text
 "│                                                                                                  │"
 "│■ Start   ── ✓ a       ── ✗ b       ── · fan     ── ■ End                                         │"
 "│             0.0s         tool         loop                                                       │"
-"│                          usual —                                                                 │"
+"│cof                       usual —                                                                 │"
 "│                                                                                                  │"
 "│                                                                                                  │"
 "│                                                                                                  │"

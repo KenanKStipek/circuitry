@@ -2134,14 +2134,10 @@ pub fn build_level_rail(
     let is_root = host_idx == 0;
     let mut items = Vec::new();
     if is_root {
-        // DESIGN.md §6.3f's own frames: the run's own edges keep their
-        // glyph and name, but carry no headline or detail of their own
-        // here, unlike `build_rail`'s own Start/End (still the run's
-        // start clock and engine, for the All tiles' own rail).
-        let mut start = start_station(header, zone);
-        start.headline = Headline::Blank;
-        start.detail = Detail::Blank;
-        items.push(LevelItem::Station(start));
+        // DESIGN.md §6.3f's own frames: the run's own level keeps
+        // `Start`'s own start clock and engine, exactly like
+        // `build_rail`'s own Start/End for the All tiles' rail.
+        items.push(LevelItem::Station(start_station(header, zone)));
     }
     items.extend(build_level_children(
         rows,

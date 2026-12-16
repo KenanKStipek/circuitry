@@ -1,6 +1,5 @@
 ---
 source: crates/oscilloscope/src/tui.rs
-assertion_line: 19697
 expression: text
 ---
 " ⠔⠒⠒⠤⠤⠔⠒⠒  do-thing.yml · flat-yucca · ● Running 0.0s                              FLOW    00:00:00 "
@@ -8,8 +7,8 @@ expression: text
 "│ run                                                                                              │"
 "│                          ▾ Now 00:00:00 · 0.0s                                                   │"
 "│■ Start   ── ✓ a       ── ● b       ── · fan     ── ■ End                                         │"
-"│             0.0s         0.0s         loop                                                       │"
-"│                                                                                                  │"
+"│11:04:00     0.0s         0.0s         loop                                                       │"
+"│cof                                                                                               │"
 "│                                                                                                  │"
 "│                                                                                                  │"
 "│                                                                                                  │"
