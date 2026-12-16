@@ -1,0 +1,18 @@
+- request:
+    method: POST
+    path: /api/generate
+  response:
+    status: 200
+    reason: OK
+    headers:
+      Content-Type: application/json
+    body: "{\"response\": \"hello \", \"done\": false}\n{\"response\": \"one\u2028two\", \"done\": false}\n{\"response\": \"three\u2029four\", \"done\": false}\n{\"response\": \"five\x85six\", \"done\": false}\n{\"response\": \"\", \"done\": true, \"prompt_eval_count\": 7, \"eval_count\": 5, \"done_reason\": \"stop\"}\n"
+- request:
+    method: POST
+    path: /api/generate
+  response:
+    status: 200
+    reason: OK
+    headers:
+      Content-Type: application/json
+    body: "{\"response\": \"hello one\u2028twothree\u2029fourfive\x85six\", \"prompt_eval_count\": 7, \"eval_count\": 5, \"done_reason\": \"stop\"}"

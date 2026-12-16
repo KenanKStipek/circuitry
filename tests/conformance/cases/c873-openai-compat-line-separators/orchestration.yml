@@ -1,0 +1,11 @@
+name: c873-openai-compat-line-separators
+adapter: lmstudio
+model: test-model
+effects:
+  - type: prompt
+    name: streamed
+    template: "say hello"
+  - type: prompt
+    name: nonstreamed
+    provider: lmstudio-nostream
+    template: "say hello"
