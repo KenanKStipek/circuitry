@@ -878,9 +878,14 @@ fn watch_document_name(state: Option<&serde_json::Value>, fallback: &str) -> Str
 /// rewriting the header line instead of printing diff lines --
 /// `osi watch` owns no engine to forward a signal to, so a local one
 /// just ends the watch, same as `q` does in the TUI (detaching, never
-/// an abort). `--once` skips the loop entirely: one read, one line,
-/// exit 0, for a tmux status line that runs its own command on a
-/// timer instead.
+/// an abort). Also follows a run that gets replaced by another one
+/// while it is still going, the same way `supervise_plain_watch`
+/// does: only reachable when the switch is observed before the
+/// replaced run's own pid goes away, since that pid going away first
+/// ends this loop with nothing left to watch. `--once` skips the
+/// loop entirely: one read, one line, exit 0, for a tmux status line
+/// that runs its own command on a timer instead -- unaffected by any
+/// of this.
 #[allow(clippy::too_many_arguments)]
 fn watch_glance(
     run_dir: PathBuf,
@@ -956,6 +961,9 @@ fn watch_glance(
     let mut signals = SignalWatcher::new().ok();
     let mut last_write = Instant::now() - GLANCE_INTERVAL;
     let mut local_signal: Option<ForwardSignal> = None;
+    let mut current_run_id: Option<String> = None;
+    let mut last_run_start_id: Option<String> = None;
+    let mut start = start;
     loop {
         if let Some(watcher) = signals.as_mut() {
             if let Some(sig) = watcher.pending().into_iter().next() {
@@ -963,13 +971,26 @@ fn watch_glance(
                 break;
             }
         }
-        let (_, state) = observe_tick(
+        let (_, state, switched) = observe_tick_watch(
             &mut live_poller,
             &mut events_tailer,
             &mut differ,
             &mut model,
             &plan,
+            &mut current_run_id,
+            &mut last_run_start_id,
+            &last_state,
+            history,
         );
+        if switched {
+            // A new run replaced the one this line was showing --
+            // the registry entry follows it, and the clock this
+            // line reports measures from this run's own start, not
+            // the watch's original attach time.
+            registry.reset_for_new_run();
+            start = Instant::now();
+            last_state = None;
+        }
         if state.is_some() {
             last_state = state;
         }
@@ -984,13 +1005,30 @@ fn watch_glance(
             break;
         }
         if model.run_ended_by_events() {
-            let (_, state) = observe_tick(
+            let (_, state, switched) = observe_tick_watch(
                 &mut live_poller,
                 &mut events_tailer,
                 &mut differ,
                 &mut model,
                 &plan,
+                &mut current_run_id,
+                &mut last_run_start_id,
+                &last_state,
+                history,
             );
+            if switched {
+                // The re-drain after `run_end` found a new run
+                // already live -- it keeps being watched rather
+                // than being reported as the one that just ended.
+                registry.reset_for_new_run();
+                start = Instant::now();
+                last_state = None;
+                if state.is_some() {
+                    last_state = state;
+                }
+                std::thread::sleep(POLL_INTERVAL);
+                continue;
+            }
             if state.is_some() {
                 last_state = state;
             }
@@ -3355,14 +3393,23 @@ fn live_state_run_id(state: &serde_json::Value) -> Option<String> {
 /// baseline with no switch at all). Returns whether this tick
 /// switched, and the events this tick should actually feed into the
 /// model: usually `events` unchanged, but emptied when the tailer
-/// started over and its own first `run_start` names the very run
-/// already on screen -- a file rewritten in place, not a new run,
-/// whose events must never be replayed into the model a second time.
+/// started over and its own first `run_start` names the run whose
+/// events have already been fed into the model once before -- a file
+/// rewritten in place, not a new run, whose events must never be
+/// replayed a second time. That last check is against
+/// `last_run_start_id`, not `current_run_id`: the live state can
+/// switch `current_run_id` to a run whose own `run_start` the tailer
+/// has not been read yet (electricity writes the live state, with
+/// the new run's `_run_id` already in it, before truncating the
+/// events file), and that run's first batch of events, read on a
+/// later tick once the tailer catches up, must still reach the
+/// model rather than being dropped as already-seen.
 fn resolve_run_switch(
     restarted: bool,
     events: Vec<serde_json::Value>,
     state: Option<&serde_json::Value>,
     current_run_id: &mut Option<String>,
+    last_run_start_id: &mut Option<String>,
 ) -> (bool, Vec<serde_json::Value>) {
     let run_start_id = events.iter().find_map(|v| {
         if v.get("ev").and_then(serde_json::Value::as_str) != Some("run_start") {
@@ -3374,10 +3421,13 @@ fn resolve_run_switch(
     });
     if restarted {
         if let Some(id) = &run_start_id {
-            if current_run_id.as_deref() == Some(id.as_str()) {
+            if last_run_start_id.as_deref() == Some(id.as_str()) {
                 return (false, Vec::new());
             }
         }
+    }
+    if let Some(id) = &run_start_id {
+        *last_run_start_id = Some(id.clone());
     }
     let candidate = run_start_id.or_else(|| state.and_then(live_state_run_id));
     let Some(candidate) = candidate else {
@@ -3417,6 +3467,7 @@ fn observe_tick_watch(
     model: &mut RunModel,
     plan: &PlanTree,
     current_run_id: &mut Option<String>,
+    last_run_start_id: &mut Option<String>,
     last_state: &Option<serde_json::Value>,
     history: &history_io::HistoryHandle,
 ) -> (
@@ -3433,9 +3484,20 @@ fn observe_tick_watch(
     if restarted && saw_run_start {
         events_tailer.clear_restart_pending();
     }
-    let (switched, events_to_process) =
-        resolve_run_switch(restarted, raw_events, state.as_ref(), current_run_id);
+    let (switched, events_to_process) = resolve_run_switch(
+        restarted,
+        raw_events,
+        state.as_ref(),
+        current_run_id,
+        last_run_start_id,
+    );
     if switched {
+        // Same backfill `finish_watch` takes before its own history
+        // write (issue #780): a TUI redraw's own diffing may not
+        // have observed every one of the replaced run's intervals by
+        // the moment the switch lands, mainly on the plain and
+        // `--glance` paths, which never redraw at all.
+        model.backfill_from_final_state(last_state.as_ref(), plan);
         history.write(model.run_start_engine(), last_state.as_ref(), model, plan);
         *model = RunModel::new();
         *differ = Differ::new();
@@ -3544,6 +3606,7 @@ fn drain_observations_watch(
     model: &mut RunModel,
     plan: &PlanTree,
     current_run_id: &mut Option<String>,
+    last_run_start_id: &mut Option<String>,
     last_state: &Option<serde_json::Value>,
     history: &history_io::HistoryHandle,
 ) -> (Option<serde_json::Value>, bool) {
@@ -3554,6 +3617,7 @@ fn drain_observations_watch(
         model,
         plan,
         current_run_id,
+        last_run_start_id,
         last_state,
         history,
     );
@@ -3570,11 +3634,12 @@ fn drain_observations_watch(
 /// own pid (from a `run_start` event) going away — plus a local
 /// signal. Without this sharing, that fallback would report the
 /// run aborted at once, with no actual watching at all. Also follows
-/// a run that gets replaced by another one while still going, the
-/// same way `run_tui_watch` does (issue #870) -- the only one of the
-/// three stop conditions above a replaced-while-running watch can
-/// ever reach on its own is the engine's own pid going away, and a
-/// replacement's own fresh pid means it never does.
+/// a run that gets replaced by another one while it is still going,
+/// the same way `run_tui_watch` does, as long as this loop observes
+/// the switch (a new `run_start` or a changed live-state `_run_id`)
+/// before the replaced run's own pid goes away: once that pid check
+/// fires first, this loop has nothing left to watch and stops, same
+/// as for a run that simply ends with no replacement.
 #[allow(clippy::too_many_arguments)]
 fn supervise_plain_watch(
     out: &mut impl Write,
@@ -3592,6 +3657,7 @@ fn supervise_plain_watch(
 ) -> (Option<serde_json::Value>, Option<ForwardSignal>) {
     let mut last_state: Option<serde_json::Value> = None;
     let mut current_run_id: Option<String> = None;
+    let mut last_run_start_id: Option<String> = None;
     let mut warned_no_events = false;
     let events_path = run_dir.join("events.jsonl");
     let mut local_signal: Option<ForwardSignal> = None;
@@ -3611,6 +3677,7 @@ fn supervise_plain_watch(
             model,
             plan,
             &mut current_run_id,
+            &mut last_run_start_id,
             &last_state,
             history,
         );
@@ -3659,12 +3726,23 @@ fn supervise_plain_watch(
                 model,
                 plan,
                 &mut current_run_id,
+                &mut last_run_start_id,
                 &last_state,
                 history,
             );
             if switched {
+                // A new run already started during this extra poll --
+                // the model now on hand is the new run's own, not yet
+                // ended, so this loop keeps watching it rather than
+                // breaking and reporting it, wrongly, as the run that
+                // just ended.
                 registry.reset_for_new_run();
                 last_state = None;
+                if let Some(state) = state {
+                    last_state = Some(state);
+                }
+                std::thread::sleep(POLL_INTERVAL);
+                continue;
             }
             if let Some(state) = state {
                 last_state = Some(state);
@@ -3950,6 +4028,7 @@ fn run_tui_watch(
     // ended -- a new run starting in the same directory is caught
     // then too, not only while this loop still considers one live.
     let mut current_run_id: Option<String> = None;
+    let mut last_run_start_id: Option<String> = None;
 
     let mut app = App::new(true);
     app.opened_from_select = opened_from_select;
@@ -4182,28 +4261,23 @@ fn run_tui_watch(
             &mut model,
             &plan,
             &mut current_run_id,
+            &mut last_run_start_id,
             &last_state,
             history,
         );
         needs_rebuild |= !lines.is_empty() || switched;
         needs_draw |= !lines.is_empty() || switched;
-        for line in &lines {
-            push_log_line(
-                &mut log_lines,
-                &mut next_log_seq,
-                format_log_line(&mut clock, line.ts.as_deref(), &line.text),
-            );
-            push_story_line(&mut story, line.clone());
-        }
         if switched {
-            // Issue #870 rule 3: everything else per run starts over
-            // too -- the registry entry follows the new run id
-            // (rule 5), the story/log and every highlight baseline
-            // are the new run's own from its very first line, the
-            // clock measures from this run's own start, and the
-            // selection returns to following Now, on whichever
-            // screen the user already has open (untouched: the
-            // screen, the theme, the plan).
+            // Everything else per run starts over too -- the registry
+            // entry follows the new run id, the story/log and every
+            // highlight baseline are the new run's own from its very
+            // first line, the clock measures from this run's own
+            // start, and the selection returns to following Now, on
+            // whichever screen the user already has open (untouched:
+            // the screen, the theme, the plan). This runs before
+            // `lines` is pushed below, so the new run's own lines
+            // (including its `run started` line) land in the fresh
+            // buffers rather than being cleared with the old run's.
             registry.reset_for_new_run();
             story.clear();
             log_lines.clear();
@@ -4217,6 +4291,14 @@ fn run_tui_watch(
             ended = false;
             app.reset_for_new_run();
             last_state = None;
+        }
+        for line in &lines {
+            push_log_line(
+                &mut log_lines,
+                &mut next_log_seq,
+                format_log_line(&mut clock, line.ts.as_deref(), &line.text),
+            );
+            push_story_line(&mut story, line.clone());
         }
         if let Some(state) = state {
             last_state = Some(state);
@@ -6608,49 +6690,74 @@ mod tests {
     #[test]
     fn resolve_run_switch_is_a_noop_the_first_time_any_run_id_is_seen() {
         let mut current_run_id: Option<String> = None;
+        let mut last_run_start_id: Option<String> = None;
         let events = vec![serde_json::json!({"ev": "run_start", "run_id": "run-a"})];
-        let (switched, kept) = resolve_run_switch(false, events.clone(), None, &mut current_run_id);
+        let (switched, kept) = resolve_run_switch(
+            false,
+            events.clone(),
+            None,
+            &mut current_run_id,
+            &mut last_run_start_id,
+        );
         assert!(!switched);
         assert_eq!(kept, events);
         assert_eq!(current_run_id.as_deref(), Some("run-a"));
     }
 
-    /// Issue #870 rule 1: a `run_start` read right after the tailer
-    /// started over, naming a different run, is a switch.
+    /// A `run_start` read right after the tailer started over, naming
+    /// a different run, is a switch.
     #[test]
     fn resolve_run_switch_switches_on_a_run_start_read_after_a_restart() {
         let mut current_run_id = Some("run-a".to_string());
+        let mut last_run_start_id = Some("run-a".to_string());
         let events = vec![serde_json::json!({"ev": "run_start", "run_id": "run-b"})];
-        let (switched, kept) = resolve_run_switch(true, events.clone(), None, &mut current_run_id);
+        let (switched, kept) = resolve_run_switch(
+            true,
+            events.clone(),
+            None,
+            &mut current_run_id,
+            &mut last_run_start_id,
+        );
         assert!(switched);
         assert_eq!(kept, events);
         assert_eq!(current_run_id.as_deref(), Some("run-b"));
     }
 
-    /// Issue #870 rule 1: the live state's own `_run_id` changing is
-    /// enough on its own, with no `run_start` in this tick's events
-    /// at all.
+    /// The live state's own `_run_id` changing is enough on its own,
+    /// with no `run_start` in this tick's events at all.
     #[test]
     fn resolve_run_switch_switches_on_the_live_states_own_run_id_alone() {
         let mut current_run_id = Some("run-a".to_string());
+        let mut last_run_start_id = Some("run-a".to_string());
         let state = serde_json::json!({"_run_id": "run-b"});
-        let (switched, kept) =
-            resolve_run_switch(false, Vec::new(), Some(&state), &mut current_run_id);
+        let (switched, kept) = resolve_run_switch(
+            false,
+            Vec::new(),
+            Some(&state),
+            &mut current_run_id,
+            &mut last_run_start_id,
+        );
         assert!(switched);
         assert!(kept.is_empty());
         assert_eq!(current_run_id.as_deref(), Some("run-b"));
     }
 
-    /// Issue #870 rule 1: both signals landing in the same tick still
-    /// only switch once -- and a later tick's own sighting of the
-    /// same, now-current id, from either signal, no longer switches
-    /// at all.
+    /// Both signals landing in the same tick still only switch once
+    /// -- and a later tick's own sighting of the same, now-current
+    /// id, from either signal, no longer switches at all.
     #[test]
     fn resolve_run_switch_counts_both_signals_landing_together_as_one_switch() {
         let mut current_run_id = Some("run-a".to_string());
+        let mut last_run_start_id = Some("run-a".to_string());
         let events = vec![serde_json::json!({"ev": "run_start", "run_id": "run-b"})];
         let state = serde_json::json!({"_run_id": "run-b"});
-        let (switched, _kept) = resolve_run_switch(true, events, Some(&state), &mut current_run_id);
+        let (switched, _kept) = resolve_run_switch(
+            true,
+            events,
+            Some(&state),
+            &mut current_run_id,
+            &mut last_run_start_id,
+        );
         assert!(switched);
         assert_eq!(current_run_id.as_deref(), Some("run-b"));
 
@@ -6659,28 +6766,81 @@ mod tests {
             Vec::new(),
             Some(&serde_json::json!({"_run_id": "run-b"})),
             &mut current_run_id,
+            &mut last_run_start_id,
         );
         assert!(!switched_again, "the same run id must never switch twice");
     }
 
-    /// Issue #870 rule 1: a tailer that starts over and finds the
-    /// same run_id (a file rewritten in place) is not a new run --
-    /// and its events must be dropped, not replayed into the model
-    /// a second time.
+    /// A tailer that starts over and finds the same run_id (a file
+    /// rewritten in place) is not a new run -- and its events must
+    /// be dropped, not replayed into the model a second time.
     #[test]
     fn resolve_run_switch_drops_events_when_a_restarted_file_names_the_run_already_on_screen() {
         let mut current_run_id = Some("run-a".to_string());
+        let mut last_run_start_id = Some("run-a".to_string());
         let events = vec![
             serde_json::json!({"ev": "run_start", "run_id": "run-a"}),
             serde_json::json!({"ev": "end", "id": 1, "path": "prime.x", "ok": true}),
         ];
-        let (switched, kept) = resolve_run_switch(true, events, None, &mut current_run_id);
+        let (switched, kept) = resolve_run_switch(
+            true,
+            events,
+            None,
+            &mut current_run_id,
+            &mut last_run_start_id,
+        );
         assert!(!switched);
         assert!(
             kept.is_empty(),
             "a file rewritten in place must not be replayed into the model"
         );
         assert_eq!(current_run_id.as_deref(), Some("run-a"));
+    }
+
+    /// electricity writes the live state, with the new run's own
+    /// `_run_id` already in it, before truncating the events file --
+    /// a tick that reads that state first switches `current_run_id`
+    /// before the tailer has ever read the new run's own `run_start`.
+    /// The batch carrying that `run_start`, read on a later tick once
+    /// the tailer catches up, must still reach the model rather than
+    /// being dropped as already-seen, since `current_run_id` already
+    /// names that run by the time it arrives.
+    #[test]
+    fn resolve_run_switch_keeps_a_run_starts_own_batch_after_the_live_state_already_switched() {
+        let mut current_run_id = Some("run-a".to_string());
+        let mut last_run_start_id = Some("run-a".to_string());
+        let state = serde_json::json!({"_run_id": "run-b"});
+        let (switched, _kept) = resolve_run_switch(
+            false,
+            Vec::new(),
+            Some(&state),
+            &mut current_run_id,
+            &mut last_run_start_id,
+        );
+        assert!(switched);
+        assert_eq!(current_run_id.as_deref(), Some("run-b"));
+        assert_eq!(
+            last_run_start_id.as_deref(),
+            Some("run-a"),
+            "no run_start for run-b has been read yet"
+        );
+
+        let events = vec![serde_json::json!({"ev": "run_start", "run_id": "run-b", "pid": 4242})];
+        let (switched_again, kept) = resolve_run_switch(
+            true,
+            events.clone(),
+            None,
+            &mut current_run_id,
+            &mut last_run_start_id,
+        );
+        assert!(
+            !switched_again,
+            "the switch to run-b already happened; this is not a second one"
+        );
+        assert_eq!(
+            kept, events,
+            "run-b's own run_start must not be dropped as already-seen"
+        );
     }
 
     /// Issue #870: once `observe_tick_watch` detects a genuinely new
@@ -6706,6 +6866,7 @@ mod tests {
         let mut model = RunModel::new();
         let plan = PlanTree::empty();
         let mut current_run_id: Option<String> = None;
+        let mut last_run_start_id: Option<String> = None;
         let last_state: Option<serde_json::Value> = None;
         let history = history_io::HistoryHandle::for_watch(None, None, None, None);
 
@@ -6716,6 +6877,7 @@ mod tests {
             &mut model,
             &plan,
             &mut current_run_id,
+            &mut last_run_start_id,
             &last_state,
             &history,
         );
@@ -6725,6 +6887,29 @@ mod tests {
         );
         assert_eq!(model.run_start_id(), Some("run-a"));
         assert_eq!(model.effects_ended(), Some(2));
+
+        // A state poll backfills `prime.x`'s own events-sourced
+        // interval with tokens (its kept figures, read back by path
+        // once it leaves `flat`), and an agent's own live totals give
+        // it a Signal trace sighting too -- both must be gone, not
+        // merely zeroed, the moment the switch to run B lands.
+        model.observe(
+            &serde_json::json!({"prime": {"value": null, "meta": {"completed_at": null},
+                "x": {"value": "done", "meta": {
+                    "created_at": "t", "completed_at": "t2",
+                    "tokens_sent": 5, "tokens_received": 7
+                }},
+                "agent": {"value": null, "meta": {
+                    "created_at": "t", "completed_at": null, "provider": "agent",
+                    "live": {"engine": "pi", "updated_at": "t",
+                        "tokens_sent": 10, "tokens_received": 2}
+                }}
+            }}),
+            &plan,
+            ProcessState::Running,
+        );
+        assert_eq!(model.last_seen_tokens("prime.x"), Some((5, 7)));
+        assert_eq!(model.agent_live_sightings().len(), 1);
 
         // Run A is replaced while this tailer keeps watching: the
         // file is truncated and rewritten with a different run_id.
@@ -6741,6 +6926,7 @@ mod tests {
             &mut model,
             &plan,
             &mut current_run_id,
+            &mut last_run_start_id,
             &last_state,
             &history,
         );
@@ -6758,11 +6944,20 @@ mod tests {
             model.step_intervals().is_empty(),
             "none of run A's intervals may survive the switch"
         );
+        assert_eq!(
+            model.last_seen_tokens("prime.x"),
+            None,
+            "run A's own kept figures for a path that left state must not survive the switch"
+        );
+        assert!(
+            model.agent_live_sightings().is_empty(),
+            "none of run A's own Signal trace may survive the switch"
+        );
     }
 
-    /// Issue #870 rule 1: a tailer that starts over (a real rename,
-    /// not merely a shorter write) and finds the same run_id already
-    /// on screen never double-counts that run's own events.
+    /// A tailer that starts over (a real rename, not merely a
+    /// shorter write) and finds the same run_id already on screen
+    /// never double-counts that run's own events.
     #[test]
     fn observe_tick_watch_never_double_counts_a_run_rewritten_in_place() {
         let dir = tempfile::tempdir().unwrap();
@@ -6776,6 +6971,7 @@ mod tests {
         let mut model = RunModel::new();
         let plan = PlanTree::empty();
         let mut current_run_id: Option<String> = None;
+        let mut last_run_start_id: Option<String> = None;
         let last_state: Option<serde_json::Value> = None;
         let history = history_io::HistoryHandle::for_watch(None, None, None, None);
 
@@ -6786,6 +6982,7 @@ mod tests {
             &mut model,
             &plan,
             &mut current_run_id,
+            &mut last_run_start_id,
             &last_state,
             &history,
         );
@@ -6804,6 +7001,7 @@ mod tests {
             &mut model,
             &plan,
             &mut current_run_id,
+            &mut last_run_start_id,
             &last_state,
             &history,
         );
@@ -6812,6 +7010,101 @@ mod tests {
             model.effects_ended(),
             Some(1),
             "the same run_id read twice must count its own events once"
+        );
+    }
+
+    /// electricity's own write order writes the live state, with the
+    /// new run's `_run_id` already in it, before truncating the
+    /// events file -- a tick that observes that state switches
+    /// before the tailer has ever read the new run's own `run_start`.
+    /// `observe_tick_watch` must still feed that `run_start`, read on
+    /// a later tick, into the model rather than dropping it as
+    /// already-seen.
+    #[test]
+    fn observe_tick_watch_keeps_the_new_runs_pid_when_the_live_state_switches_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let events_path = dir.path().join("events.jsonl");
+        std::fs::write(
+            &events_path,
+            "{\"v\":1,\"seq\":0,\"ts\":\"t\",\"ev\":\"run_start\",\"run_id\":\"run-a\",\"pid\":1111}\n",
+        )
+        .unwrap();
+        let live_state_path = dir.path().join("state.live.json");
+        let mut live_poller = LiveStatePoller::new(&live_state_path);
+        let mut events_tailer = EventsTailer::new(&events_path);
+        let mut differ = Differ::new();
+        let mut model = RunModel::new();
+        let plan = PlanTree::empty();
+        let mut current_run_id: Option<String> = None;
+        let mut last_run_start_id: Option<String> = None;
+        let last_state: Option<serde_json::Value> = None;
+        let history = history_io::HistoryHandle::for_watch(None, None, None, None);
+
+        observe_tick_watch(
+            &mut live_poller,
+            &mut events_tailer,
+            &mut differ,
+            &mut model,
+            &plan,
+            &mut current_run_id,
+            &mut last_run_start_id,
+            &last_state,
+            &history,
+        );
+        assert_eq!(model.run_start_pid(), Some(1111));
+
+        // The live state names run-b before the events file does --
+        // written first, same as electricity's own `write_initial`
+        // followed by `EventLog::open`/`run_start`.
+        let tmp = dir.path().join("state.live.json.tmp");
+        std::fs::write(&tmp, br#"{"_run_id": "run-b"}"#).unwrap();
+        std::fs::rename(&tmp, &live_state_path).unwrap();
+        let (_, _, switched) = observe_tick_watch(
+            &mut live_poller,
+            &mut events_tailer,
+            &mut differ,
+            &mut model,
+            &plan,
+            &mut current_run_id,
+            &mut last_run_start_id,
+            &last_state,
+            &history,
+        );
+        assert!(switched, "the live state's own _run_id changing switches");
+        assert_eq!(
+            model.run_start_pid(),
+            None,
+            "run-b's own run_start has not been read yet"
+        );
+
+        // The events file catches up: truncated and rewritten with
+        // run-b's own run_start, which this tick's tailer restart now
+        // reads for the first time.
+        std::fs::write(
+            &events_path,
+            "{\"v\":1,\"seq\":0,\"ts\":\"t\",\"ev\":\"run_start\",\"run_id\":\"run-b\",\"pid\":2222}\n",
+        )
+        .unwrap();
+        let (_, _, switched) = observe_tick_watch(
+            &mut live_poller,
+            &mut events_tailer,
+            &mut differ,
+            &mut model,
+            &plan,
+            &mut current_run_id,
+            &mut last_run_start_id,
+            &last_state,
+            &history,
+        );
+        assert!(
+            !switched,
+            "the switch to run-b already happened; this is not a second one"
+        );
+        assert_eq!(model.run_start_id(), Some("run-b"));
+        assert_eq!(
+            model.run_start_pid(),
+            Some(2222),
+            "run-b's own run_start must not be dropped as already-seen"
         );
     }
 

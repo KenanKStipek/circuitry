@@ -11,16 +11,42 @@
 
 mod support;
 
+use std::fs::File;
+use std::io::Read;
+use std::os::fd::{FromRawFd, IntoRawFd};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use oscilloscope_core::history;
 use support::{
-    ELECTRICITY_CONFIG, SCRIPTED_CONFIG, TestHome, assert_no_leftover_process,
-    e2e_electricity_enabled, e2e_enabled, open_pty, resize_pty, send_bytes, spawn_osi_on_pty,
-    wait_for_screen, wait_for_step_start, wait_with_timeout, write_doc,
+    DrainedPty, ELECTRICITY_CONFIG, SCRIPTED_CONFIG, TestHome, assert_no_leftover_process,
+    e2e_electricity_enabled, e2e_enabled, open_pty, osi_command, resize_pty, send_bytes,
+    spawn_osi_on_pty, wait_for_step_start, wait_with_timeout, write_doc,
 };
+
+/// [`support::wait_for_screen`], but replayed at this file's own
+/// 187x61 (the size every PTY here is actually resized to) rather
+/// than that helper's hard-coded 200x60 -- a mismatched replay size
+/// can lay a cursor-positioned write out at the wrong cell.
+fn wait_for_screen(
+    captured_buf: &DrainedPty,
+    timeout: Duration,
+    done: impl Fn(&str) -> bool,
+) -> String {
+    let deadline = Instant::now() + timeout;
+    loop {
+        let whole = captured_buf.lock().unwrap().clone();
+        let screen = support::screen_grid(&whole, 187, 61).join("\n");
+        if done(&screen) {
+            return screen;
+        }
+        if Instant::now() >= deadline {
+            panic!("screen never matched within {timeout:?}; screen:\n{screen}");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
 
 /// Two quick tool steps: `step_a` stays running for long enough
 /// (6s) that a second run's own early screen -- caught right after
@@ -226,27 +252,15 @@ fn check_rerun(engine: &str) {
         ],
     );
 
-    let screen = || {
-        let whole = captured_buf.lock().unwrap().clone();
-        support::screen_grid(&whole, 187, 61).join("\n")
-    };
-
     let status1 = wait_with_timeout(engine1, Duration::from_secs(30));
     assert!(
         status1.success(),
         "the first engine run should exit 0, got {status1:?}"
     );
     wait_for_run_end(&events_path, Duration::from_secs(10));
-    wait_for_screen(&captured_buf, Duration::from_secs(15), |s| {
-        s.contains("Ended")
+    let end_screen1 = wait_for_screen(&captured_buf, Duration::from_secs(15), |s| {
+        s.contains("Ended") && effects_counter(s) == Some((3, 3))
     });
-    std::thread::sleep(Duration::from_millis(300));
-    let end_screen1 = screen();
-    assert_eq!(
-        effects_counter(&end_screen1),
-        Some((3, 3)),
-        "the first run must end at 3/3 effects:\n{end_screen1}"
-    );
     assert!(
         end_screen1.contains("\u{2713}") && end_screen1.lines().any(|l| l.contains("step_b")),
         "the first run's own step_b must show finished:\n{end_screen1}"
@@ -261,20 +275,20 @@ fn check_rerun(engine: &str) {
     wait_for_a_different_run_start(&events_path, &run1_id, Duration::from_secs(30));
     wait_for_step_start(&events_path, "prime.step_a", Duration::from_secs(30));
     // Caught mid-flight: step_a is running again, step_b has not
-    // started yet this run -- a window `step_a`'s own 2s sleep makes
-    // comfortably wide.
-    std::thread::sleep(Duration::from_millis(400));
-    let mid_screen = screen();
+    // started yet this run -- `DOC`'s own 6s sleep on step_a makes
+    // this a comfortably wide window, and waiting for the screen
+    // itself to show Running (rather than a fixed sleep) means this
+    // never races a slow redraw either.
+    let mid_screen = wait_for_screen(&captured_buf, Duration::from_secs(15), |s| {
+        s.contains("\u{25cf} Running")
+    });
+    let (count, total) = effects_counter(&mid_screen).unwrap_or_else(|| {
+        panic!("no effects counter drawn on the second run's screen:\n{mid_screen}")
+    });
     assert!(
-        mid_screen.contains("\u{25cf} Running"),
-        "the header must read Running once the second run has started:\n{mid_screen}"
+        count < total,
+        "the second run's own counter must not already read the first run's 3/3: {mid_screen}"
     );
-    if let Some((count, total)) = effects_counter(&mid_screen) {
-        assert!(
-            count < total,
-            "the second run's own counter must not already read the first run's 3/3: {mid_screen}"
-        );
-    }
     let step_b_row = mid_screen.lines().find(|l| l.contains("step_b"));
     assert!(
         step_b_row.is_none_or(|row| !row.contains('\u{2713}')),
@@ -288,15 +302,8 @@ fn check_rerun(engine: &str) {
     );
     wait_for_run_end(&events_path, Duration::from_secs(10));
     wait_for_screen(&captured_buf, Duration::from_secs(15), |s| {
-        s.contains("Ended")
+        s.contains("Ended") && effects_counter(s) == Some((3, 3))
     });
-    std::thread::sleep(Duration::from_millis(300));
-    let end_screen2 = screen();
-    assert_eq!(
-        effects_counter(&end_screen2),
-        Some((3, 3)),
-        "the second run must also end at 3/3 effects:\n{end_screen2}"
-    );
 
     send_bytes(&mut master, b"q");
     let status = wait_with_timeout(osi_child, Duration::from_secs(20));
@@ -345,10 +352,6 @@ fn check_replaced_while_running(engine: &str) {
         ],
     );
 
-    let screen = || {
-        let whole = captured_buf.lock().unwrap().clone();
-        support::screen_grid(&whole, 187, 61).join("\n")
-    };
     wait_for_screen(&captured_buf, Duration::from_secs(15), |s| {
         s.contains("\u{25cf} Running")
     });
@@ -370,12 +373,9 @@ fn check_replaced_while_running(engine: &str) {
     let engine2 = spawn_engine(engine, &home, &doc, &config, run_dir.path());
     wait_for_a_different_run_start(&events_path, &run1_id, Duration::from_secs(30));
     wait_for_step_start(&events_path, "prime.step_a", Duration::from_secs(30));
-    std::thread::sleep(Duration::from_millis(400));
-    let mid_screen = screen();
-    assert!(
-        mid_screen.contains("\u{25cf} Running"),
-        "osi must follow the second run once the first is replaced while still running:\n{mid_screen}"
-    );
+    wait_for_screen(&captured_buf, Duration::from_secs(15), |s| {
+        s.contains("\u{25cf} Running")
+    });
 
     let status2 = wait_with_timeout(engine2, Duration::from_secs(30));
     assert!(
@@ -384,15 +384,8 @@ fn check_replaced_while_running(engine: &str) {
     );
     wait_for_run_end(&events_path, Duration::from_secs(10));
     wait_for_screen(&captured_buf, Duration::from_secs(15), |s| {
-        s.contains("Ended")
+        s.contains("Ended") && effects_counter(s) == Some((3, 3))
     });
-    std::thread::sleep(Duration::from_millis(300));
-    let end_screen2 = screen();
-    assert_eq!(
-        effects_counter(&end_screen2),
-        Some((3, 3)),
-        "the second run must end at 3/3 effects:\n{end_screen2}"
-    );
 
     send_bytes(&mut master, b"q");
     let status = wait_with_timeout(osi_child, Duration::from_secs(20));
@@ -442,4 +435,251 @@ fn osi_watch_follows_a_run_that_replaces_one_still_going_on_electricity() {
         return;
     }
     check_replaced_while_running("electricity");
+}
+
+/// [`support::wait_for_screen`]'s own counterpart for a plain,
+/// non-TTY stream: polls the raw bytes accumulated so far, with no
+/// grid replay at all, since `--log`'s own output is a plain append-
+/// only stream, never a redrawn screen.
+fn wait_for_stdout(
+    captured_buf: &DrainedPty,
+    timeout: Duration,
+    done: impl Fn(&str) -> bool,
+) -> String {
+    let deadline = Instant::now() + timeout;
+    loop {
+        let text = String::from_utf8_lossy(&captured_buf.lock().unwrap()).into_owned();
+        if done(&text) {
+            return text;
+        }
+        if Instant::now() >= deadline {
+            panic!("osi watch --log's own stdout never matched within {timeout:?}:\n{text}");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// `osi watch <dir> --log` follows a run that replaces one still
+/// going, the same way the TUI does, when the switch (a fresh
+/// `run_start`, or the live state's own `_run_id` changing) is
+/// observed before the replaced run's own pid goes away -- the only
+/// order this is ever reachable in, since a plain watch exits the
+/// moment it notices that pid is gone with nothing left to follow.
+fn check_plain_log_follows_a_replacement_still_going(engine: &str) {
+    let home = TestHome::new();
+    let work = tempfile::tempdir().unwrap();
+    let run_dir = tempfile::tempdir().unwrap();
+    let (doc, config) = write_fixture(engine, work.path());
+    let events_path = run_dir.path().join("events.jsonl");
+
+    let engine1 = spawn_engine(engine, &home, &doc, &config, run_dir.path());
+    wait_for_step_start(&events_path, "prime.step_a", Duration::from_secs(30));
+
+    let mut watch = osi_command(&home);
+    watch
+        .arg("watch")
+        .arg(run_dir.path())
+        .arg("--plan")
+        .arg(&doc)
+        .arg("--log");
+    let mut child = watch.spawn().expect("spawn osi watch --log");
+    let stdout = child.stdout.take().expect("piped stdout");
+    // SAFETY: `into_raw_fd` hands this descriptor to the new `File`
+    // outright; `stdout` is never used again once it's been taken.
+    let stdout_file = unsafe { File::from_raw_fd(stdout.into_raw_fd()) };
+    let captured_buf = support::drain_continuously(stdout_file);
+    // Drained on its own thread and discarded, same reasoning as
+    // `wait_with_timeout_capturing_stdout`'s own stderr handling: an
+    // unread pipe can fill and block osi's own write to it forever.
+    let mut stderr_pipe = child.stderr.take().expect("piped stderr");
+    std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = stderr_pipe.read_to_end(&mut buf);
+    });
+
+    let run1_id = run_start_id(&events_path).expect("the first run must have a run_start");
+    wait_for_stdout(&captured_buf, Duration::from_secs(15), |text| {
+        text.contains("run started")
+    });
+
+    // The second engine starts in the same directory while the
+    // first is still going -- osi must observe the switch before
+    // anything notices the first engine's own pid is gone.
+    let engine2 = spawn_engine(engine, &home, &doc, &config, run_dir.path());
+    let run2_id = wait_for_a_different_run_start(&events_path, &run1_id, Duration::from_secs(30));
+    let text = wait_for_stdout(&captured_buf, Duration::from_secs(15), |text| {
+        text.matches("run started").count() >= 2
+    });
+    let marker_positions: Vec<_> = text.match_indices("run started").collect();
+    assert_eq!(
+        marker_positions.len(),
+        2,
+        "expected exactly two run-started lines:\n{text}"
+    );
+    let (second_at, _) = marker_positions[1];
+    assert!(
+        text[second_at..].contains(&run2_id),
+        "the second run started line must name the second run's own id:\n{text}"
+    );
+
+    // Stopped only now that the switch has already been observed --
+    // left running any longer would mean two engines writing the
+    // very same --events/--out/--live-state paths at once.
+    let engine1_pid = engine1.id();
+    unsafe {
+        libc::kill(engine1_pid as i32, libc::SIGKILL);
+    }
+    let _ = wait_with_timeout(engine1, Duration::from_secs(10));
+
+    let status2 = wait_with_timeout(engine2, Duration::from_secs(30));
+    assert!(
+        status2.success(),
+        "the second engine run should exit 0, got {status2:?}"
+    );
+    wait_for_run_end(&events_path, Duration::from_secs(10));
+
+    let status = wait_with_timeout(child, Duration::from_secs(20));
+    assert!(
+        status.success(),
+        "osi watch --log should exit 0 once the second run ends, got {status:?}"
+    );
+
+    let text = String::from_utf8_lossy(&captured_buf.lock().unwrap()).into_owned();
+    assert!(
+        text[second_at..].contains("step_b"),
+        "the second run's own lines must print after its own run started line:\n{text}"
+    );
+
+    assert_no_leftover_process(work.path());
+}
+
+#[test]
+fn osi_watch_log_follows_a_run_that_replaces_one_still_going() {
+    if !e2e_enabled() {
+        eprintln!("skipping: OSI_E2E_COF not set or cof not on PATH");
+        return;
+    }
+    check_plain_log_follows_a_replacement_still_going("cof");
+}
+
+#[test]
+fn osi_watch_log_follows_a_run_that_replaces_one_still_going_on_electricity() {
+    if !e2e_electricity_enabled() {
+        eprintln!("skipping: OSI_E2E_ELECTRICITY not set or electricity not on PATH");
+        return;
+    }
+    check_plain_log_follows_a_replacement_still_going("electricity");
+}
+
+/// The glance line's own status word (`running`/`ok`/...) followed
+/// by its elapsed time, e.g. `"running 1.2s"` -> `Some(1.2)`.
+fn glance_elapsed_seconds(screen: &str, status_word: &str) -> Option<f64> {
+    let idx = screen.find(status_word)?;
+    let rest = screen[idx + status_word.len()..].trim_start();
+    let token = rest.split_whitespace().next()?;
+    token.strip_suffix('s').and_then(|s| s.parse::<f64>().ok())
+}
+
+/// `osi watch <dir> --glance` follows a second run started in the
+/// same directory: the rewritten-in-place line drops back to
+/// `running`, with its own elapsed time measured from the second
+/// run's own start rather than accumulated since the first, once
+/// the second run has started.
+fn check_glance_follows_a_second_run(engine: &str) {
+    let home = TestHome::new();
+    let work = tempfile::tempdir().unwrap();
+    let run_dir = tempfile::tempdir().unwrap();
+    let (doc, config) = write_fixture(engine, work.path());
+    let events_path = run_dir.path().join("events.jsonl");
+
+    // `--glance`'s own loop exits the moment the run it's watching
+    // ends (same narrowing as `--log`'s), so the switch is only ever
+    // reachable while the first engine is still going -- the second
+    // engine must start, and be observed, before the first engine
+    // exits, same ordering as `check_plain_log_follows_a_replacement_
+    // still_going`.
+    let engine1 = spawn_engine(engine, &home, &doc, &config, run_dir.path());
+    wait_for_step_start(&events_path, "prime.step_a", Duration::from_secs(30));
+
+    let (master, slave_path) = open_pty();
+    resize_pty(&slave_path, 187, 61);
+    // Kept alive for this whole function -- dropping the pty master
+    // early would close the slave end out from under `osi` too.
+    let _master = master.try_clone().expect("dup the pty master");
+    let captured_buf = support::drain_continuously(master);
+    let osi_child = spawn_osi_on_pty(
+        &home,
+        &slave_path,
+        &[
+            std::ffi::OsStr::new("watch"),
+            run_dir.path().as_os_str(),
+            std::ffi::OsStr::new("--plan"),
+            doc.as_os_str(),
+            std::ffi::OsStr::new("--glance"),
+        ],
+    );
+
+    // Waits for the first run's own elapsed time to climb past 3s
+    // before the second engine ever starts -- a wide enough gap that
+    // the second run's own, freshly reset elapsed time (checked
+    // below) can never be mistaken for one merely still accumulating
+    // off the first run's own start.
+    wait_for_screen(&captured_buf, Duration::from_secs(15), |s| {
+        s.contains("running ") && glance_elapsed_seconds(s, "running").is_some_and(|e| e >= 3.0)
+    });
+
+    let run1_id = run_start_id(&events_path).expect("the first run must have a run_start");
+
+    let engine2 = spawn_engine(engine, &home, &doc, &config, run_dir.path());
+    wait_for_a_different_run_start(&events_path, &run1_id, Duration::from_secs(30));
+    wait_for_step_start(&events_path, "prime.step_a", Duration::from_secs(30));
+    wait_for_screen(&captured_buf, Duration::from_secs(15), |s| {
+        s.contains("running ") && glance_elapsed_seconds(s, "running").is_some_and(|e| e < 2.0)
+    });
+
+    // Stopped only now that the switch has already been observed --
+    // left running any longer would mean two engines writing the
+    // very same --events/--out/--live-state paths at once.
+    let engine1_pid = engine1.id();
+    unsafe {
+        libc::kill(engine1_pid as i32, libc::SIGKILL);
+    }
+    let _ = wait_with_timeout(engine1, Duration::from_secs(10));
+
+    let status2 = wait_with_timeout(engine2, Duration::from_secs(30));
+    assert!(
+        status2.success(),
+        "the second engine run should exit 0, got {status2:?}"
+    );
+    wait_for_run_end(&events_path, Duration::from_secs(10));
+    let status = wait_with_timeout(osi_child, Duration::from_secs(20));
+    assert!(status.success(), "osi should exit 0, got {status:?}");
+    let final_screen = {
+        let whole = captured_buf.lock().unwrap().clone();
+        support::screen_grid(&whole, 187, 61).join("\n")
+    };
+    assert!(
+        final_screen.contains("ok "),
+        "the second run must end ok too:\n{final_screen}"
+    );
+
+    assert_no_leftover_process(work.path());
+}
+
+#[test]
+fn osi_watch_glance_follows_a_second_run_in_the_same_directory() {
+    if !e2e_enabled() {
+        eprintln!("skipping: OSI_E2E_COF not set or cof not on PATH");
+        return;
+    }
+    check_glance_follows_a_second_run("cof");
+}
+
+#[test]
+fn osi_watch_glance_follows_a_second_run_in_the_same_directory_on_electricity() {
+    if !e2e_electricity_enabled() {
+        eprintln!("skipping: OSI_E2E_ELECTRICITY not set or electricity not on PATH");
+        return;
+    }
+    check_glance_follows_a_second_run("electricity");
 }
