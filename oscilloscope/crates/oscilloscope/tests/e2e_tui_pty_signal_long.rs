@@ -16,8 +16,9 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use support::{
-    TestHome, assert_no_leftover_process, drain_continuously, open_pty, screen_grid, send_bytes,
-    spawn_osi_on_pty, wait_for_screen, wait_for_screen_text, wait_with_timeout,
+    TestHome, assert_no_leftover_process, complete_frames, drain_continuously, open_pty,
+    screen_grid, send_bytes, spawn_osi_on_pty, wait_for_screen, wait_for_screen_text,
+    wait_with_timeout,
 };
 
 /// A fake engine standing in for `cof`, named `cof` itself so a
@@ -166,7 +167,7 @@ fn osi_watch_signal_follows_now_an_hour_into_a_run() {
     std::thread::sleep(Duration::from_secs(2));
     let screen_b = {
         let whole = captured_buf.lock().unwrap().clone();
-        screen_grid(&whole, 200, 60).join("\n")
+        screen_grid(complete_frames(&whole), 200, 60).join("\n")
     };
     let marks_b = now_marks_row(&screen_b)
         .unwrap_or_else(|| panic!("expected a marks row with a Now label; screen:\n{screen_b}"));

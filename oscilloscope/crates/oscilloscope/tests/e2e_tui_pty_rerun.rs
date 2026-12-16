@@ -37,7 +37,7 @@ fn wait_for_screen(
     let deadline = Instant::now() + timeout;
     loop {
         let whole = captured_buf.lock().unwrap().clone();
-        let screen = support::screen_grid(&whole, 187, 61).join("\n");
+        let screen = support::screen_grid(support::complete_frames(&whole), 187, 61).join("\n");
         if done(&screen) {
             return screen;
         }
