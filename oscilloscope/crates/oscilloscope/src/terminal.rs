@@ -87,6 +87,22 @@ pub struct TerminalGuard;
 impl TerminalGuard {
     pub fn enter() -> io::Result<Self> {
         enable_raw_mode()?;
+        // Issue #883: a key typed before osi ever ran can still be
+        // sitting in the input queue the line discipline was
+        // buffering in canonical (cooked) mode -- switching to raw
+        // mode doesn't discard it, so osi's own first read of stdin
+        // would otherwise act on a keystroke meant for whatever ran
+        // before it, one tick late (the queued byte is only ever
+        // seen once a *second* real key arrives). `tcflush` with
+        // `TCIFLUSH` drops exactly that: data received but not yet
+        // read, input side only, never anything still queued to be
+        // written. A failed flush is not fatal -- osi carries on
+        // the way it always has, same as a failed `disable_raw_mode`
+        // or `execute!` elsewhere in this function never aborts the
+        // run on its own.
+        unsafe {
+            let _ = libc::tcflush(libc::STDIN_FILENO, libc::TCIFLUSH);
+        }
         // Raw mode is already on at this point — if
         // entering the alternate screen fails, it must come back off
         // again before returning `Err`, or the caller's own fallback
