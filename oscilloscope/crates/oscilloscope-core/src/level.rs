@@ -177,6 +177,117 @@ fn descend_into<'a>(
     }
 }
 
+/// `descend_into`'s own `several` arm, without a caller's
+/// `previous` to lean on: the live one, or -- DESIGN.md's own
+/// "freezes at the last level" -- the last one, in plan order, once
+/// nothing is live. [`enter_level`] and [`exit_level`] both pick a
+/// host's next child this same way, forward and in reverse.
+fn entry_pick<'a>(children: &[&'a Row]) -> Option<&'a Row> {
+    match children {
+        [] => None,
+        [only] => Some(only),
+        several => {
+            let live: Vec<&&Row> = several
+                .iter()
+                .filter(|r| edge_style(r.status.kind) == EdgeStyle::Live)
+                .collect();
+            match live[..] {
+                [one] => Some(one),
+                _ => several.last().copied(),
+            }
+        }
+    }
+}
+
+/// [`entry_pick`]'s own choice, kept only once it is itself a
+/// container worth entering ([`enters_its_own_level`]) -- the one
+/// check both [`enter_level`]'s own descent and [`exit_level`]'s own
+/// climb need every step of the way.
+fn entry_descends_to<'a>(children: &[&'a Row], rows: &[Row], plan: &PlanTree) -> Option<&'a Row> {
+    entry_pick(children).filter(|c| c.has_children && enters_its_own_level(c, rows, plan))
+}
+
+/// `enter` on a container station (DESIGN.md §6.3g): the level
+/// `path` itself leads to, passing through every single-child
+/// wrapper in between exactly the way the auto-chosen level already
+/// would once a run's own walk reaches it, and through a sequential
+/// loop's own passes the same way -- the running one, or, with
+/// nothing running, the last ("freezes at the last level"). No
+/// `previous` to lean on here, unlike [`choose_level`]'s own walk:
+/// the caller picked `path` by hand, so there is nothing stale to
+/// defer to. `None` when `path` itself never enters its own level at
+/// all (a step, a decision, or a parallel section's own host --
+/// [`is_parallel_section`] -- whose own lanes are each entered on
+/// their own path instead, never through their host).
+pub fn enter_level(rows: &[Row], path: &str, plan: &PlanTree) -> Option<String> {
+    let row = rows.iter().find(|r| r.path == path)?;
+    if !row.has_children || !enters_its_own_level(row, rows, plan) {
+        return None;
+    }
+    let mut host_path = path.to_string();
+    let mut host_depth = row.depth;
+    loop {
+        let children: Vec<&Row> = rows
+            .iter()
+            .filter(|r| r.depth == host_depth + 1 && is_under(&host_path, &r.path))
+            .collect();
+        match entry_descends_to(&children, rows, plan) {
+            Some(next) => {
+                host_path = next.path.clone();
+                host_depth = next.depth;
+            }
+            None => return Some(host_path),
+        }
+    }
+}
+
+/// `esc` (DESIGN.md §6.3g): the level that holds `level`, and the
+/// station or lane to select there -- [`enter_level`]'s own walk,
+/// read backwards. Climbs from `level` one path segment at a time;
+/// a parallel section's own host is never itself a level (skipped
+/// outright, keeping whichever lane was already on the way up as
+/// the selection to land on), and any other ancestor is skipped the
+/// same way only while it is itself nothing but a single-child or
+/// a sequential loop's own pass wrapper around the path already
+/// climbed -- [`entry_descends_to`]'s own choice, asked of exactly
+/// that ancestor's own children, matching the one path already
+/// climbed through it. The run's own root always stops the climb,
+/// whatever its own children would otherwise resolve to on their
+/// own, since every level below it still has somewhere to go out to.
+/// `None` at the run's own level already (the caller keeps today's
+/// meaning there).
+pub fn exit_level(rows: &[Row], level: &str, plan: &PlanTree) -> Option<(String, String)> {
+    let root = rows.first()?.path.clone();
+    if level == root {
+        return None;
+    }
+    let mut cursor = level.to_string();
+    let mut select = level.to_string();
+    loop {
+        let (parent, _) = cursor.rsplit_once('.')?;
+        let parent = parent.to_string();
+        if parent == root {
+            return Some((parent, select));
+        }
+        let parent_row = rows.iter().find(|r| r.path == parent)?;
+        if is_parallel_section(parent_row, plan) {
+            cursor = parent;
+            continue;
+        }
+        let children: Vec<&Row> = rows
+            .iter()
+            .filter(|r| r.depth == parent_row.depth + 1 && is_under(&parent, &r.path))
+            .collect();
+        match entry_descends_to(&children, rows, plan) {
+            Some(next) if next.path == cursor => {
+                select = parent.clone();
+                cursor = parent;
+            }
+            _ => return Some((parent, select)),
+        }
+    }
+}
+
 pub(crate) fn is_under(container: &str, path: &str) -> bool {
     path == container || path.starts_with(&format!("{container}."))
 }
@@ -578,5 +689,243 @@ effects:
         let plan = PlanTree::empty();
         let crumbs = breadcrumb(&rows, &flat, &plan, "run.rounds.iter_1.items.iter_4");
         assert_eq!(crumbs, vec!["rounds 2 of ≤6", "items 5 of 6"]);
+    }
+
+    #[test]
+    fn enter_level_passes_through_a_single_step_containers_chain_to_the_first_with_more_than_one() {
+        let rows = vec![
+            row("run", 0, RowKind::Root, StatusKind::Running, true),
+            row("run.a", 1, RowKind::Use, StatusKind::Running, true),
+            row("run.a.x", 2, RowKind::Use, StatusKind::Running, true),
+            row("run.a.x.p", 3, RowKind::Tool, StatusKind::Done, false),
+            row("run.a.x.q", 3, RowKind::Tool, StatusKind::Running, false),
+        ];
+        let plan = PlanTree::empty();
+        assert_eq!(
+            enter_level(&rows, "run.a", &plan).as_deref(),
+            Some("run.a.x")
+        );
+    }
+
+    #[test]
+    fn enter_level_on_a_sequential_loop_lands_on_the_running_pass() {
+        let rows = vec![
+            row("run", 0, RowKind::Root, StatusKind::Running, true),
+            row("run.loop", 1, RowKind::Loop, StatusKind::Running, true),
+            row("run.loop.iter_0", 2, RowKind::Use, StatusKind::Done, true),
+            row(
+                "run.loop.iter_0.a",
+                3,
+                RowKind::Tool,
+                StatusKind::Done,
+                false,
+            ),
+            row(
+                "run.loop.iter_0.b",
+                3,
+                RowKind::Tool,
+                StatusKind::Done,
+                false,
+            ),
+            row(
+                "run.loop.iter_1",
+                2,
+                RowKind::Use,
+                StatusKind::Running,
+                true,
+            ),
+            row(
+                "run.loop.iter_1.a",
+                3,
+                RowKind::Tool,
+                StatusKind::Done,
+                false,
+            ),
+            row(
+                "run.loop.iter_1.b",
+                3,
+                RowKind::Tool,
+                StatusKind::Running,
+                false,
+            ),
+        ];
+        let plan = PlanTree::empty();
+        assert_eq!(
+            enter_level(&rows, "run.loop", &plan).as_deref(),
+            Some("run.loop.iter_1")
+        );
+    }
+
+    #[test]
+    fn enter_level_on_an_ended_sequential_loop_lands_on_its_last_pass() {
+        let rows = vec![
+            row("run", 0, RowKind::Root, StatusKind::Done, true),
+            row("run.loop", 1, RowKind::Loop, StatusKind::Done, true),
+            row("run.loop.iter_0", 2, RowKind::Use, StatusKind::Done, true),
+            row(
+                "run.loop.iter_0.a",
+                3,
+                RowKind::Tool,
+                StatusKind::Done,
+                false,
+            ),
+            row(
+                "run.loop.iter_0.b",
+                3,
+                RowKind::Tool,
+                StatusKind::Done,
+                false,
+            ),
+            row("run.loop.iter_1", 2, RowKind::Use, StatusKind::Done, true),
+            row(
+                "run.loop.iter_1.a",
+                3,
+                RowKind::Tool,
+                StatusKind::Done,
+                false,
+            ),
+            row(
+                "run.loop.iter_1.b",
+                3,
+                RowKind::Tool,
+                StatusKind::Done,
+                false,
+            ),
+        ];
+        let plan = PlanTree::empty();
+        assert_eq!(
+            enter_level(&rows, "run.loop", &plan).as_deref(),
+            Some("run.loop.iter_1")
+        );
+    }
+
+    #[test]
+    fn enter_level_is_none_on_a_step() {
+        let rows = vec![
+            row("run", 0, RowKind::Root, StatusKind::Done, true),
+            row("run.a", 1, RowKind::Tool, StatusKind::Done, false),
+        ];
+        let plan = PlanTree::empty();
+        assert_eq!(enter_level(&rows, "run.a", &plan), None);
+    }
+
+    fn parallel_fan_rows() -> Vec<Row> {
+        vec![
+            row("prime", 0, RowKind::Root, StatusKind::Running, true),
+            row("prime.prep", 1, RowKind::Dynamic, StatusKind::Running, true),
+            row("prime.prep.a", 2, RowKind::Use, StatusKind::Done, true),
+            row("prime.prep.a.p", 3, RowKind::Tool, StatusKind::Done, false),
+            row("prime.prep.a.q", 3, RowKind::Tool, StatusKind::Done, false),
+            row("prime.prep.b", 2, RowKind::Use, StatusKind::Running, false),
+        ]
+    }
+
+    fn tree_dynamic_plan() -> PlanTree {
+        compile_doc(
+            r#"
+effects:
+  - name: prep
+    type: dynamic
+    flow: tree
+    effects:
+      - name: a
+        type: tool
+        provider: shell
+        params: {command: sleep, args: ["1"], allowed_commands: ["sleep"]}
+      - name: b
+        type: tool
+        provider: shell
+        params: {command: sleep, args: ["1"], allowed_commands: ["sleep"]}
+"#,
+        )
+    }
+
+    #[test]
+    fn enter_level_is_none_on_a_parallel_sections_own_host() {
+        let rows = parallel_fan_rows();
+        let plan = tree_dynamic_plan();
+        assert_eq!(enter_level(&rows, "prime.prep", &plan), None);
+    }
+
+    #[test]
+    fn enter_level_on_a_bands_own_lane_shows_that_lanes_own_level() {
+        let rows = parallel_fan_rows();
+        let plan = tree_dynamic_plan();
+        assert_eq!(
+            enter_level(&rows, "prime.prep.a", &plan).as_deref(),
+            Some("prime.prep.a")
+        );
+    }
+
+    #[test]
+    fn exit_level_is_none_at_the_runs_own_root() {
+        let rows = vec![row("run", 0, RowKind::Root, StatusKind::Running, true)];
+        let plan = PlanTree::empty();
+        assert_eq!(exit_level(&rows, "run", &plan), None);
+    }
+
+    #[test]
+    fn exit_level_restores_the_station_a_single_step_chain_was_entered_from() {
+        let rows = vec![
+            row("run", 0, RowKind::Root, StatusKind::Running, true),
+            row("run.a", 1, RowKind::Use, StatusKind::Running, true),
+            row("run.a.x", 2, RowKind::Use, StatusKind::Running, true),
+            row("run.a.x.p", 3, RowKind::Tool, StatusKind::Done, false),
+            row("run.a.x.q", 3, RowKind::Tool, StatusKind::Running, false),
+        ];
+        let plan = PlanTree::empty();
+        // `enter_level(&rows, "run.a", &plan)` lands on "run.a.x" --
+        // `exit_level` must climb straight back past it to "run.a"
+        // itself, never stopping one level short at "run.a.x".
+        assert_eq!(
+            exit_level(&rows, "run.a.x", &plan),
+            Some(("run".to_string(), "run.a".to_string()))
+        );
+    }
+
+    #[test]
+    fn exit_level_from_a_bands_own_lane_skips_the_host_and_selects_the_lane() {
+        let rows = parallel_fan_rows();
+        let plan = tree_dynamic_plan();
+        assert_eq!(
+            exit_level(&rows, "prime.prep.a", &plan),
+            Some(("prime".to_string(), "prime.prep.a".to_string()))
+        );
+    }
+
+    #[test]
+    fn exit_level_from_inside_a_lane_skips_both_its_own_wrapper_and_the_host() {
+        let mut rows = parallel_fan_rows();
+        // Gives lane `a` one more single-child wrapper of its own
+        // underneath it (`run.a.x` above), so the climb must skip
+        // past both the wrapper and the parallel host in the same
+        // walk, landing on the lane itself, not the wrapper.
+        rows[2] = row("prime.prep.a", 2, RowKind::Use, StatusKind::Running, true);
+        rows[3] = row(
+            "prime.prep.a.inner",
+            3,
+            RowKind::Use,
+            StatusKind::Running,
+            true,
+        );
+        rows[4] = row(
+            "prime.prep.a.inner.p",
+            4,
+            RowKind::Tool,
+            StatusKind::Done,
+            false,
+        );
+        rows.push(row(
+            "prime.prep.a.inner.q",
+            4,
+            RowKind::Tool,
+            StatusKind::Running,
+            false,
+        ));
+        let plan = tree_dynamic_plan();
+        assert_eq!(
+            exit_level(&rows, "prime.prep.a.inner", &plan),
+            Some(("prime".to_string(), "prime.prep.a".to_string()))
+        );
     }
 }

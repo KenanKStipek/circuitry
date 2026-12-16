@@ -2125,6 +2125,16 @@ fn build_flow_screen_if_active(
             .unwrap_or_else(|| root_path.to_string())
     };
     app.flow_level = Some(level.clone());
+    // Issue #863: `enter`'s own target reads whatever is actually
+    // selected right now -- `flow_selected_path`, the same resolved
+    // value the Selected pane itself just built from, never the raw
+    // `app.selected_path`, which follow leaves stale. `esc`'s own
+    // target reads the level alone, never the selection.
+    app.flow_enter_target = flow_selected_path
+        .as_deref()
+        .and_then(|p| oscilloscope_core::level::enter_level(&render_state.unfolded_rows, p, plan));
+    app.flow_exit_target =
+        oscilloscope_core::level::exit_level(&render_state.unfolded_rows, &level, plan);
     Some(oscilloscope_core::screens::build_flow(
         &render_state.unfolded_rows,
         &render_state.rows,

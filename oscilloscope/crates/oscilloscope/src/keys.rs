@@ -196,6 +196,18 @@ pub struct App {
     /// at, which nothing redraws away on its own. `None` only before
     /// the first draw.
     pub flow_level: Option<String>,
+    /// Issue #863: `enter`'s own target, `oscilloscope_core::level::
+    /// enter_level`'s output against the currently selected station
+    /// or band lane -- `None` on a step, a decision or a parallel
+    /// section's own host, where `enter` keeps its older meaning
+    /// (opening the selection full-screen) instead. `tui::draw_flow`'s
+    /// own lifecycle, the same as `flow_lane_stations`.
+    pub flow_enter_target: Option<String>,
+    /// `esc`'s own target, `oscilloscope_core::level::exit_level`'s
+    /// output against the rail's current level -- the level that
+    /// holds it, and the station or lane to select there; `None` at
+    /// the run's own level, where `esc` keeps its older meaning.
+    pub flow_exit_target: Option<(String, String)>,
     pub flow_lane_stations: Vec<String>,
     /// Issue #704 rule 3: what `←` steps out to when the selection is
     /// already at the selected lane's own first station (`rail::
@@ -365,6 +377,8 @@ impl App {
             flow_manual_scroll: false,
             flow_rows: Vec::new(),
             flow_level: None,
+            flow_enter_target: None,
+            flow_exit_target: None,
             flow_lane_stations: Vec::new(),
             flow_step_out_before: None,
             flow_step_out_after: None,
@@ -1125,6 +1139,28 @@ impl App {
             {
                 if let Some(path) = self.selected_path.clone() {
                     self.expanded_quick_steps.insert(path);
+                }
+            }
+            // Issue #863: `enter` on a container station or a band
+            // lane shows that container's own level -- checked ahead
+            // of the plain full-screen toggle just below, which still
+            // wins on a step, a decision or a parallel section's own
+            // host (`flow_enter_target` is `None` there).
+            KeyCode::Enter if self.screen == Screen::Flow && self.flow_enter_target.is_some() => {
+                self.flow_level = self.flow_enter_target.clone();
+                self.select_tree_path(None);
+                self.follow = false;
+            }
+            // Issue #863: `esc` goes one level out, selecting the
+            // station or lane the rail was entered from -- the run's
+            // own level keeps whatever `esc` already does elsewhere
+            // (`flow_exit_target` is `None` there, so this arm never
+            // fires and the generic handling below is unaffected).
+            KeyCode::Esc if self.screen == Screen::Flow && self.flow_exit_target.is_some() => {
+                if let Some((level, select)) = self.flow_exit_target.clone() {
+                    self.flow_level = Some(level);
+                    self.select_tree_path(Some(select));
+                    self.follow = false;
                 }
             }
             KeyCode::Enter if self.screen == Screen::Flow && self.flow_has_selection => {
