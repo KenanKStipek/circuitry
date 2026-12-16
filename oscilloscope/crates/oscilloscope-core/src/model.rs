@@ -4920,12 +4920,13 @@ mod tests {
         assert!(intervals.iter().all(|i| i.path == "prime.u_nap"));
     }
 
-    /// Issue #780: an id-paired `start`/`end` interval carries no
-    /// tokens or cost of its own (DESIGN.md: events never report
-    /// them), but once the matching state node shows the pass
-    /// finished, `observe`'s own "just finished" hook backfills them
-    /// onto that same interval rather than logging a second one or
-    /// leaving it without figures forever.
+    /// Issue #780: an id-paired `start`/`end` interval whose own
+    /// `end` line carries no tokens or cost (an engine that doesn't
+    /// write #860's own token-count fields on it yet) has none of
+    /// its own at push time, but once the matching state node shows
+    /// the pass finished, `observe`'s own "just finished" hook
+    /// backfills them onto that same interval rather than logging a
+    /// second one or leaving it without figures forever.
     #[test]
     fn step_intervals_with_id_events_backfill_tokens_from_state() {
         let mut model = RunModel::new();
