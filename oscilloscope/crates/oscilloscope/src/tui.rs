@@ -2540,6 +2540,29 @@ fn draw_tape_list(
                 lines.push((None, Line::from(spans)));
                 kinds.push(TapeListLineKind::Normal);
             }
+            TapeItem::Caption {
+                message,
+                level,
+                indent,
+            } => {
+                let style = match level {
+                    oscilloscope_core::observe::ReportLevel::Warning => {
+                        Style::default().fg(ctx.theme.warning)
+                    }
+                    oscilloscope_core::observe::ReportLevel::Info => {
+                        Style::default().fg(ctx.theme.fg_muted)
+                    }
+                };
+                let gutter = 9 + 2 + indent * 2;
+                let content_width = (inner.width as usize).saturating_sub(gutter + 2);
+                let text = truncate_text(message, content_width);
+                let spans = vec![
+                    Span::styled(" ".repeat(gutter), Style::default().fg(border_color)),
+                    Span::styled(format!("▸ {text}"), style),
+                ];
+                lines.push((None, Line::from(spans)));
+                kinds.push(TapeListLineKind::Preview);
+            }
             TapeItem::Row(row) => {
                 // The first ahead row after the band (`in_now_area`
                 // set by `NowBand`, below): a running row's own
@@ -6786,6 +6809,30 @@ fn draw_all_tape_tile(
                             format!("{text:<width$}"),
                             Style::default().fg(ctx.theme.dim),
                         ),
+                    ])),
+                    content_row,
+                );
+            }
+            TapeTileLine::Item(TapeItem::Caption {
+                message,
+                level,
+                indent,
+            }) => {
+                let style = match level {
+                    oscilloscope_core::observe::ReportLevel::Warning => {
+                        Style::default().fg(ctx.theme.warning)
+                    }
+                    oscilloscope_core::observe::ReportLevel::Info => {
+                        Style::default().fg(ctx.theme.fg_muted)
+                    }
+                };
+                let gutter = indent * 2;
+                let text_width = (content.width as usize).saturating_sub(gutter + 2);
+                let text = truncate_text(message, text_width);
+                frame.render_widget(
+                    Paragraph::new(Line::from(vec![
+                        Span::raw(" ".repeat(gutter)),
+                        Span::styled(format!("▸ {text}"), style),
                     ])),
                     content_row,
                 );

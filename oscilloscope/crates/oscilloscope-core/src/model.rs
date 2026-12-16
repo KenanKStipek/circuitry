@@ -1824,6 +1824,22 @@ impl RunModel {
         self.reports_by_path.get(path)
     }
 
+    /// Issue #864's own caption rule: the latest report seen at
+    /// `prefix` itself or at any path nested under it (an unnamed
+    /// report further inside `prefix`'s own container, a named one
+    /// too), by `ts` -- `None` when nothing under `prefix` has
+    /// reported at all. A report count this small (narration is
+    /// deliberate, never per-row) makes the plain scan here cheaper
+    /// than it would be worth indexing.
+    pub fn latest_report_under(&self, prefix: &str) -> Option<&ReportSighting> {
+        let under = format!("{prefix}.");
+        self.reports_by_path
+            .iter()
+            .filter(|(p, _)| p.as_str() == prefix || p.starts_with(&under))
+            .max_by_key(|(_, s)| s.ts.clone())
+            .map(|(_, s)| s)
+    }
+
     /// Whether `path` is report-only by the "no plan" fallback:
     /// `osi watch` and a `use: inline:`/`ref:` child have no compiled
     /// plan to resolve a report's own path from, so the paths seen on

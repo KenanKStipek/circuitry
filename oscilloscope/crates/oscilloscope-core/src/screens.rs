@@ -1242,6 +1242,16 @@ pub enum TapeItem {
         document: String,
         engine: String,
     },
+    /// Issue #864: the latest `report` made under a running
+    /// container, shown as a `▸` line above that container's own
+    /// running rows in the Now area -- replaced the moment a later
+    /// report in the same container arrives, gone once the container
+    /// itself is no longer running.
+    Caption {
+        message: String,
+        level: crate::observe::ReportLevel,
+        indent: usize,
+    },
     Row(TapeRow),
     NowBand {
         ts: Option<String>,
@@ -3051,6 +3061,24 @@ fn tape_loop_pass_counts(rows: &[Row], loop_path: &str) -> (u64, u64) {
     (done, busy)
 }
 
+/// Issue #864: the running pass `path` hangs under, directly inside
+/// `loop_path` (`prime.rounds.items` + `prime.rounds.items.iter_3.
+/// roof.ask` -> `prime.rounds.items.iter_3`) -- the same path an
+/// unnamed report made in that pass's own body is seen at
+/// (`docs/orchestration-reference.md`'s report path fallback), so
+/// [`crate::model::RunModel::latest_report_under`] finds it keyed
+/// exactly this way. Falls back to `loop_path` itself when `path`
+/// isn't actually nested under it at all (never happens for a real
+/// `tree_parent` match, kept only so this never panics on a bad
+/// caller).
+fn tape_report_container(path: &str, loop_path: &str) -> String {
+    let prefix = format!("{loop_path}.");
+    match path.strip_prefix(&prefix) {
+        Some(rest) => format!("{loop_path}.{}", rest.split('.').next().unwrap_or(rest)),
+        None => loop_path.to_string(),
+    }
+}
+
 /// The Now area's own tree (issue #737): every running leaf and
 /// every running loop, grouped under
 /// its own nearest running Loop ancestor (`None` for a top-level
@@ -3127,8 +3155,25 @@ fn build_tape_now_tree(
 
     let mut items = Vec::with_capacity(ordered.len());
     let mut usual_so_far = 0u64;
+    let mut last_report_container: Option<String> = None;
     for (depth, row) in ordered {
         let ancestor = tree_parent(&row.path);
+        match ancestor {
+            Some(loop_path) => {
+                let container = tape_report_container(&row.path, loop_path);
+                if last_report_container.as_deref() != Some(container.as_str()) {
+                    if let Some(report) = model.latest_report_under(&container) {
+                        items.push(TapeItem::Caption {
+                            message: report.message.clone(),
+                            level: report.level,
+                            indent: depth,
+                        });
+                    }
+                    last_report_container = Some(container);
+                }
+            }
+            None => last_report_container = None,
+        }
         let label = tape_breadcrumb_relative(&row.path, ancestor, flat, plan);
         let ts = flat
             .get(&row.path)
@@ -6161,6 +6206,7 @@ mod tests {
             .map(|item| match item {
                 TapeItem::RunStarted { .. } => "start".to_string(),
                 TapeItem::Row(r) => r.path.clone(),
+                TapeItem::Caption { .. } => "caption".to_string(),
                 TapeItem::NowBand { .. } => "now".to_string(),
                 TapeItem::RunEnd { .. } => "end".to_string(),
                 TapeItem::HeadRule => "head_rule".to_string(),
@@ -6204,6 +6250,91 @@ mod tests {
         assert_eq!(tape.done, 2); // `kind` and the loop's own finished pass, `iter_0 › draft`
         assert_eq!(tape.running, 1);
         assert_eq!(tape.ahead, 1);
+    }
+
+    /// Issue #864 rule 6: the latest report made under a running
+    /// loop's own pass shows as a `▸` caption right above that
+    /// pass's own running rows in the Now area.
+    #[test]
+    fn build_tape_shows_a_reports_own_caption_above_its_running_pass() {
+        let mut rows = vec![
+            tape_row(
+                "prime.drafts",
+                1,
+                "drafts",
+                RowKind::Loop,
+                StatusKind::Running,
+            ),
+            tape_row(
+                "prime.drafts.iter_0.draft",
+                2,
+                "iter_0 › draft",
+                RowKind::Prompt,
+                StatusKind::Running,
+            ),
+        ];
+        rows[0].loop_progress = Some(crate::render::LoopProgress {
+            done: 0,
+            total: Some(2),
+            eta_s: None,
+        });
+        let mut flat = BTreeMap::new();
+        flat.insert(
+            "prime.drafts".to_string(),
+            tape_node("2026-01-01T00:00:00Z", None),
+        );
+        flat.insert(
+            "prime.drafts.iter_0.draft".to_string(),
+            tape_node("2026-01-01T00:00:00Z", None),
+        );
+        let mut header = base_header();
+        header.run_start_ts = Some("2026-01-01T00:00:00Z".to_string());
+        header.status = RunStatus::Running;
+        let plan = PlanTree::empty();
+        let mut model = RunModel::new();
+        model.observe_event(&crate::observe::Event::Report {
+            ts: "2026-01-01T00:00:00Z".to_string(),
+            path: "prime.drafts.iter_0".to_string(),
+            level: crate::observe::ReportLevel::Info,
+            message: "drawing the roof".to_string(),
+            data: None,
+            data_truncated: false,
+        });
+        let tape = build_tape(
+            &rows,
+            &rows,
+            &header,
+            &flat,
+            &plan,
+            &model,
+            None,
+            None,
+            true,
+            "2026-01-01T00:00:00Z",
+        );
+        let order: Vec<String> = tape
+            .items
+            .iter()
+            .map(|item| match item {
+                TapeItem::RunStarted { .. } => "start".to_string(),
+                TapeItem::Row(r) => r.path.clone(),
+                TapeItem::Caption { message, .. } => format!("caption:{message}"),
+                TapeItem::NowBand { .. } => "now".to_string(),
+                TapeItem::RunEnd { .. } => "end".to_string(),
+                TapeItem::HeadRule => "head_rule".to_string(),
+            })
+            .collect();
+        assert_eq!(
+            order,
+            vec![
+                "start",
+                "now",
+                "prime.drafts",
+                "caption:drawing the roof",
+                "prime.drafts.iter_0.draft",
+                "end",
+            ]
+        );
     }
 
     /// Issue #857: a kept row (its own node already gone from state --
