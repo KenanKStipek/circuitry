@@ -277,6 +277,7 @@ fn project_dynamic_region(op: &Op, region: &Region) -> Json {
         "max_concurrency": max_concurrency,
         "stop_on_error": stop_on_error,
         "on_error": on_error_str(op.on_error),
+        "label": op.label.as_ref().map(|t| Json::String(t.source.clone())).unwrap_or(Json::Null),
         // Not IR-carried -- `definitions_match` never compares it.
         "resume": Json::Null,
         "labels": op.labels.as_ref().map(value_to_json).unwrap_or(Json::Null),
@@ -312,6 +313,7 @@ fn project_conditional_region(op: &Op, region: &Region) -> Json {
         "else_effects": else_effects,
         "threshold": threshold,
         "on_error": on_error_str(op.on_error),
+        "label": op.label.as_ref().map(|t| Json::String(t.source.clone())).unwrap_or(Json::Null),
         "enabled": op.enabled,
         "labels": op.labels.as_ref().map(value_to_json).unwrap_or(Json::Null),
     })
@@ -351,6 +353,7 @@ fn project_loop_region(op: &Op, region: &Region) -> Json {
         "max_iterations": max_iterations.map(|n| Json::Number(n.into())).unwrap_or(Json::Null),
         "min_iterations": min_iterations,
         "on_error": on_error_str(op.on_error),
+        "label": op.label.as_ref().map(|t| Json::String(t.source.clone())).unwrap_or(Json::Null),
         "collect": collect,
         "flow": match flow {
             LoopFlow::Chain => "chain",
@@ -429,6 +432,7 @@ fn project_leaf(op: &Op, leaf: &LeafKind) -> Json {
                 "assets": if prompt.assets.is_empty() { Json::Null } else { Json::Array(prompt.assets.iter().map(|a| json!({"kind": a.kind, "ref": a.reference})).collect()) },
                 "retries": project_prompt_retries(prompt.retries),
                 "on_error": on_error_str(op.on_error),
+                "label": op.label.as_ref().map(|t| Json::String(t.source.clone())).unwrap_or(Json::Null),
                 "description": prompt.description,
                 "enabled": op.enabled,
                 "group": prompt.group,
@@ -443,6 +447,7 @@ fn project_leaf(op: &Op, leaf: &LeafKind) -> Json {
             "model": tool.model,
             "timeout_ms": project_timeout_ms(&tool.timeout_ms),
             "on_error": on_error_str(op.on_error),
+            "label": op.label.as_ref().map(|t| Json::String(t.source.clone())).unwrap_or(Json::Null),
             "description": tool.description,
             "retries": project_retries(tool.retries),
             "expect": project_expect(&tool.expect),
@@ -486,6 +491,7 @@ fn project_leaf(op: &Op, leaf: &LeafKind) -> Json {
                 }).unwrap_or(Json::Null),
                 "validate": use_op.validate,
                 "on_error": on_error_str(op.on_error),
+                "label": op.label.as_ref().map(|t| Json::String(t.source.clone())).unwrap_or(Json::Null),
                 // Not IR-carried -- `definitions_match` never compares it.
                 "resume": Json::Null,
                 "description": use_op.description,
@@ -509,6 +515,7 @@ fn project_leaf(op: &Op, leaf: &LeafKind) -> Json {
             "template": yield_op.template.source,
             "inputs": yield_op.inputs.as_ref().map(param_node_to_json).unwrap_or(Json::Null),
             "on_error": on_error_str(op.on_error),
+            "label": op.label.as_ref().map(|t| Json::String(t.source.clone())).unwrap_or(Json::Null),
             "description": yield_op.description,
             "enabled": op.enabled,
         }),
@@ -547,6 +554,7 @@ fn project_leaf(op: &Op, leaf: &LeafKind) -> Json {
             "allow_tools": Json::Array(
                 reflector.allow_tools.iter().cloned().map(Json::String).collect(),
             ),
+            "label": op.label.as_ref().map(|t| Json::String(t.source.clone())).unwrap_or(Json::Null),
             "enabled": op.enabled,
         }),
     }
