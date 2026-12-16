@@ -117,17 +117,22 @@ class _AnthropicStream:
                     )
         elif etype == "content_block_delta":
             delta = event.get("delta") or {}
-            thinking = _thinking_delta_text(delta)
-            if thinking and self._on_progress is not None:
-                self._on_progress(
-                    GenerateProgress(
-                        delta_chars=len(thinking),
-                        delta_count=1,
-                        tokens_sent=self._tokens_sent,
-                        delta_text=thinking,
-                        kind="thinking",
+            # A malformed `thinking_delta` (a `null`/non-string/empty
+            # `thinking`) must never fall through to the `text` branch
+            # below, even when the delta also carries a `text` key (#868).
+            is_thinking_delta = isinstance(delta, dict) and delta.get("type") == "thinking_delta"
+            if is_thinking_delta:
+                thinking = _thinking_delta_text(delta)
+                if thinking and self._on_progress is not None:
+                    self._on_progress(
+                        GenerateProgress(
+                            delta_chars=len(thinking),
+                            delta_count=1,
+                            tokens_sent=self._tokens_sent,
+                            delta_text=thinking,
+                            kind="thinking",
+                        )
                     )
-                )
             else:
                 text = delta.get("text") if isinstance(delta, dict) else None
                 if isinstance(text, str) and text and self._on_progress is not None:
