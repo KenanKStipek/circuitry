@@ -40,9 +40,11 @@ from circuitry.agent_cli import (
     child_env,
     claude_command,
     claude_json_schema,
+    claude_stream_delta,
     parse_claude_output,
     parse_pi_output,
     pi_command,
+    pi_stream_delta,
     run_agent_cli,
 )
 
@@ -108,6 +110,8 @@ def _claude_command_cases() -> list[dict[str, Any]]:
         {"json_schema": object_schema},
         {"json_schema": array_schema},
         {"model": "claude-x", "json_schema": object_schema},
+        {"stream": False},
+        {"stream": False, "model": "claude-x"},
     ]
     cases = []
     for kwargs in scenarios:
@@ -184,10 +188,11 @@ def _claude_case(
     stdout: str,
     stderr: str = "",
     json_schema: dict[str, Any] | None = None,
+    stream: bool = True,
 ) -> dict[str, Any]:
     proc = subprocess.CompletedProcess(args=["claude"], returncode=returncode, stdout=stdout, stderr=stderr)
     try:
-        result = parse_claude_output(proc, json_schema=json_schema)
+        result = parse_claude_output(proc, json_schema=json_schema, stream=stream)
         expected: dict[str, Any] = {"ok": _result_to_dict(result)}
     except AgentCliError as exc:
         expected = {"error": str(exc)}
@@ -198,6 +203,7 @@ def _claude_case(
         "stdout": stdout,
         "stderr": stderr,
         "json_schema": json_schema,
+        "stream": stream,
         "expected": expected,
     }
 
@@ -332,6 +338,155 @@ def _parse_claude_output_cases() -> list[dict[str, Any]]:
         _claude_case(1, "", "é" * 2000),
         _claude_case(1, "", "é" * 2001),
         _claude_case(0, json.dumps({"result": "  spaced result  ", "is_error": False})),
+        # issue #856: `stream-json`'s own multi-line shape, read by `type`.
+        _claude_case(
+            0,
+            "\n".join(
+                [
+                    json.dumps({"type": "system", "subtype": "init", "session_id": "s1"}),
+                    json.dumps(
+                        {
+                            "type": "stream_event",
+                            "event": {
+                                "type": "content_block_delta",
+                                "delta": {"type": "text_delta", "text": "hi"},
+                            },
+                        }
+                    ),
+                    json.dumps({"type": "result", "result": "hi", "is_error": False}),
+                ]
+            ),
+        ),
+        # A stream that ends before its own result line: no answer, the
+        # same as an early-ended stream for any other adapter.
+        _claude_case(
+            0,
+            "\n".join(
+                [
+                    json.dumps({"type": "system", "subtype": "init", "session_id": "s1"}),
+                    json.dumps(
+                        {
+                            "type": "stream_event",
+                            "event": {
+                                "type": "content_block_delta",
+                                "delta": {"type": "text_delta", "text": "hi"},
+                            },
+                        }
+                    ),
+                ]
+            ),
+        ),
+        # `stream=False` never requires a `"type"` match, matching
+        # `stream=False`'s own single-object `--output-format json` reply.
+        _claude_case(0, json.dumps({"result": "hi", "is_error": False}), stream=False),
+        # A whole body that parses as one JSON object outright, with a
+        # `"type"` that isn't `"result"`: Claude Code printed only its
+        # own init line and exited 0 before any real turn. This fails
+        # the same way an early-ended multi-line stream does -- the
+        # `"type"` check applies to the whole-body case exactly as it
+        # does to the line-scan one.
+        _claude_case(
+            0, json.dumps({"type": "system", "subtype": "init", "session_id": "s1"})
+        ),
+        # issue #856: a `stream-json` transcript and the equivalent
+        # single `--output-format json` object -- same `result`/`usage`/
+        # `session_id`/`total_cost_usd` fields -- parsed by the same
+        # function under each of its own two `stream` values, give the
+        # same `expected` here (cross-checked directly, for Python alone,
+        # by `tests/test_agent_cli.py`'s own equality test).
+        _claude_case(
+            0,
+            "\n".join(
+                [
+                    json.dumps({"type": "system", "subtype": "init", "session_id": "s9"}),
+                    json.dumps(
+                        {
+                            "type": "stream_event",
+                            "event": {
+                                "type": "content_block_delta",
+                                "delta": {"type": "text_delta", "text": "hi"},
+                            },
+                        }
+                    ),
+                    json.dumps(
+                        {
+                            "type": "result",
+                            "is_error": False,
+                            "result": "hi",
+                            "session_id": "s9",
+                            "total_cost_usd": 0.002,
+                            "usage": {"input_tokens": 4, "output_tokens": 2},
+                        }
+                    ),
+                ]
+            ),
+        ),
+        _claude_case(
+            0,
+            json.dumps(
+                {
+                    "type": "result",
+                    "is_error": False,
+                    "result": "hi",
+                    "session_id": "s9",
+                    "total_cost_usd": 0.002,
+                    "usage": {"input_tokens": 4, "output_tokens": 2},
+                }
+            ),
+            stream=False,
+        ),
+        # issue #871: U+2028, U+2029 and U+0085 are all outside the
+        # range JSON requires to be escaped (U+0000-U+001F), so
+        # `json.dumps(..., ensure_ascii=False)` already leaves them raw --
+        # exactly what Node's own `JSON.stringify` does. The streamed
+        # `result` line and the single-object reply must parse the same
+        # `result` text, byte for byte, either way.
+        _claude_case(
+            0,
+            "\n".join(
+                [
+                    json.dumps({"type": "system", "subtype": "init", "session_id": "s10"}),
+                    json.dumps(
+                        {
+                            "type": "result",
+                            "is_error": False,
+                            "result": "line1\u2028line2\u2029line3\x85line4",
+                            "session_id": "s10",
+                        },
+                        ensure_ascii=False,
+                    ),
+                ]
+            ),
+        ),
+        _claude_case(
+            0,
+            json.dumps(
+                {
+                    "type": "result",
+                    "is_error": False,
+                    "result": "line1\u2028line2\u2029line3\x85line4",
+                    "session_id": "s10",
+                },
+                ensure_ascii=False,
+            ),
+            stream=False,
+        ),
+        # A lone "type": null counts the same as no "type" key at
+        # all: stream=False's own single-object reply never carries
+        # one, so a reply that happens to carry an explicit JSON null
+        # there must be read the same way.
+        _claude_case(0, json.dumps({"type": None, "result": "hi", "is_error": False})),
+        _claude_case(
+            0,
+            "\n".join(
+                [
+                    json.dumps({"type": "system", "subtype": "init", "session_id": "s11"}),
+                    json.dumps(
+                        {"type": None, "result": "hi", "is_error": False, "session_id": "s11"}
+                    ),
+                ]
+            ),
+        ),
     ]
 
 
@@ -445,6 +600,11 @@ def _parse_pi_output_cases() -> list[dict[str, Any]]:
             _message_end(assistant("fallback"))
             + "\n"
             + _message_end_with_raw_char("line1\u2028line2", "\u2028")
+        ),
+        _pi_case(
+            _message_end(assistant("fallback"))
+            + "\n"
+            + _message_end_with_raw_char("line1\u2029line2", "\u2029")
         ),
         _pi_case(
             _message_end(assistant("fallback"))
@@ -567,6 +727,122 @@ def _string_list_cases() -> list[dict[str, Any]]:
     return cases
 
 
+def _pi_usage() -> dict[str, Any]:
+    return {
+        "input": 9100,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "totalTokens": 9100,
+        "cost": {"total": 0},
+    }
+
+
+def _pi_message_update(event: dict[str, Any]) -> str:
+    return json.dumps(
+        {"type": "message_update", "usage": _pi_usage(), "assistantMessageEvent": event}
+    )
+
+
+def _stream_delta_cases() -> list[dict[str, Any]]:
+    """issue #856: every line `pi_stream_delta`/`claude_stream_delta` must
+    recognise or reject.
+
+    pi's own lines are real `pi --mode json` (1.8.0) output: one
+    `assistantMessageEvent` (pi's own `AgentEvent`/`AssistantMessageEvent`
+    union, never the Anthropic Messages API's own SSE delta shape) per
+    `message_update` line.
+    """
+    lines = [
+        _pi_message_update({"type": "thinking_start", "contentIndex": 0}),
+        _pi_message_update(
+            {"type": "thinking_delta", "contentIndex": 0, "delta": "Let me think"}
+        ),
+        _pi_message_update(
+            {"type": "thinking_end", "contentIndex": 0, "content": "Let me think about it."}
+        ),
+        _pi_message_update({"type": "text_start", "contentIndex": 1}),
+        _pi_message_update({"type": "text_delta", "contentIndex": 1, "delta": "Par"}),
+        _pi_message_update({"type": "text_delta", "contentIndex": 1, "delta": "is"}),
+        _pi_message_update({"type": "text_end", "contentIndex": 1, "content": "Paris"}),
+        _pi_message_update({"type": "toolcall_start", "id": "t1", "toolName": "write"}),
+        _pi_message_update({"type": "toolcall_delta", "id": "t1", "delta": '{"path"'}),
+        _pi_message_update({"type": "toolcall_end", "id": "t1"}),
+        _pi_message_update({"type": "done", "reason": "stop"}),
+        _pi_message_update({"type": "error", "message": "boom"}),
+        json.dumps({"type": "session", "id": "s1"}),
+        "not json at all",
+        "",
+    ]
+    claude_extra_keys: dict[str, Any] = {
+        "parent_tool_use_id": None,
+        "uuid": "11111111-1111-1111-1111-111111111111",
+        "session_id": "sess-1",
+    }
+
+    def _claude_stream_event(delta: dict[str, Any]) -> str:
+        return json.dumps(
+            {
+                "type": "stream_event",
+                "event": {"type": "content_block_delta", "delta": delta},
+                **claude_extra_keys,
+            }
+        )
+
+    claude_lines = [
+        _claude_stream_event({"type": "text_delta", "text": "hi"}),
+        _claude_stream_event({"type": "thinking_delta", "thinking": "hmm"}),
+        _claude_stream_event({"type": "signature_delta", "signature": "x"}),
+        # Without a schema, an `input_json_delta` (a real tool call's own
+        # streamed arguments) gives no delta.
+        _claude_stream_event({"type": "input_json_delta", "partial_json": "{"}),
+        json.dumps({"type": "system", "subtype": "init"}),
+        json.dumps({"type": "stream_event", "event": {"type": "message_start"}}),
+        "not json at all",
+        "",
+    ]
+    # issue #856: with a schema, Claude Code's own structured-output tool
+    # call streams the answer as `input_json_delta` -- its own
+    # `partial_json` then *is* reply text; `text_delta`/`thinking_delta`
+    # behave the same regardless of `has_schema`.
+    claude_schema_lines = [
+        _claude_stream_event({"type": "input_json_delta", "partial_json": '{"title": "Par'}),
+        _claude_stream_event({"type": "input_json_delta", "partial_json": 'is"}'}),
+        _claude_stream_event({"type": "text_delta", "text": "hi"}),
+        _claude_stream_event({"type": "thinking_delta", "thinking": "hmm"}),
+        _claude_stream_event({"type": "signature_delta", "signature": "x"}),
+    ]
+
+    def _delta(result: Any) -> dict[str, Any] | None:
+        if result is None:
+            return None
+        return {"kind": result.kind, "text": result.text}
+
+    cases = [
+        {"fn": "pi", "line": line, "has_schema": False, "expected": _delta(pi_stream_delta(line))}
+        for line in lines
+    ]
+    cases.extend(
+        {
+            "fn": "claude",
+            "line": line,
+            "has_schema": False,
+            "expected": _delta(claude_stream_delta(line, has_schema=False)),
+        }
+        for line in claude_lines
+    )
+    cases.extend(
+        {
+            "fn": "claude",
+            "line": line,
+            "has_schema": True,
+            "expected": _delta(claude_stream_delta(line, has_schema=True)),
+        }
+        for line in claude_schema_lines
+    )
+    return cases
+
+
 def build_corpus() -> dict[str, Any]:
     return {
         "pi_command_cases": _pi_command_cases(),
@@ -578,6 +854,7 @@ def build_corpus() -> dict[str, Any]:
         "timeout_text_cases": _timeout_text_cases(),
         "check_binary_cases": _check_binary_cases(),
         "string_list_cases": _string_list_cases(),
+        "stream_delta_cases": _stream_delta_cases(),
     }
 
 

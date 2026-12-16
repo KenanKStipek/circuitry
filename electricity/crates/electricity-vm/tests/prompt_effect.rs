@@ -2863,6 +2863,8 @@ impl Adapter for StreamingFakeAdapter {
                 delta_count: 1,
                 tokens_sent: None,
                 tokens_received: None,
+                delta_text: delta.to_string(),
+                kind: None,
             });
         }
         Ok(GenerateResult {

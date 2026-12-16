@@ -456,6 +456,8 @@ fn stream_on_line(line: &str, on_progress: Option<&dyn Fn(GenerateProgress)>) {
             delta_count: 1,
             tokens_sent: None,
             tokens_received: None,
+            delta_text: delta,
+            kind: None,
         });
     }
 }

@@ -237,10 +237,26 @@ def _fallback_attempt_entry(
     return entry
 
 
+#: `meta.live`'s `text_tail`/`thinking_tail` hold this many trailing
+#: characters (code points) of the reply received so far (#856). Live
+#: only: gone with the rest of `meta.live` once the attempt ends, never
+#: written to `--events`, `--out` or a log -- otherwise the reply exactly
+#: as it arrives, the same as the final `value` is.
+_LIVE_TAIL_CHARS = 400
+
+
+def _live_tail(buf: str) -> str:
+    """The last :data:`_LIVE_TAIL_CHARS` characters (code points) of
+    *buf* -- a plain index slice, which Python's own `str` (a sequence of
+    code points, never UTF-16/8 code units) always cuts on a whole one.
+    """
+    return buf[-_LIVE_TAIL_CHARS:]
+
+
 @dataclass
 class _LiveAttemptState:
-    """One attempt's running ``meta.live`` figures (#674), updated from
-    whichever thread the streaming adapter's own reader thread calls
+    """One attempt's running ``meta.live`` figures (#674, #856), updated
+    from whichever thread the streaming adapter's own reader thread calls
     ``on_progress`` from — never the thread running :meth:`PromptRuntime.execute`
     itself. Protected by ``lock`` for exactly that reason.
     """
@@ -253,6 +269,21 @@ class _LiveAttemptState:
     tokens_received: int | None = None
     tokens_received_estimate: int = 0
     chars_received: int = 0
+    #: ``"thinking"``/``"writing"``, the kind of the latest delta — only
+    #: ever set from a delta whose adapter distinguishes the two; stays
+    #: ``None`` for one that doesn't (#856).
+    phase: str | None = None
+    thinking_chars: int = 0
+    #: Running buffers `text_tail`/`thinking_tail` are cut from, each
+    #: capped at `_LIVE_TAIL_CHARS` -- never the reply's full length.
+    _text_buf: str = ""
+    _thinking_buf: str = ""
+    #: Whether a delta of that kind has arrived at all yet -- `text_tail`/
+    #: `thinking_tail` are absent (#856's own "a key is absent when there
+    #: is nothing to supply") until then, never present as `""` while
+    #: the model is still only thinking (or hasn't started).
+    _has_text: bool = False
+    _has_thinking: bool = False
 
     def tokens_per_second(self) -> float | None:
         # Below two deltas, or within 500ms of the first one, the estimate
@@ -273,13 +304,35 @@ class _LiveAttemptState:
             if self.first_token_at is None:
                 self.first_token_at = _live_now_iso()
                 self.first_token_monotonic = time.monotonic()
+            if progress.kind == "thinking":
+                self.thinking_chars += progress.delta_chars
+                self._thinking_buf = (self._thinking_buf + progress.delta_text)[
+                    -_LIVE_TAIL_CHARS:
+                ]
+                self._has_thinking = True
+                self.phase = "thinking"
+            else:
+                self._text_buf = (self._text_buf + progress.delta_text)[
+                    -_LIVE_TAIL_CHARS:
+                ]
+                self._has_text = True
+                self.phase = "writing"
         if progress.tokens_sent is not None:
             self.tokens_sent = progress.tokens_sent
         if progress.tokens_received is not None:
             self.tokens_received = progress.tokens_received
 
-    def snapshot(self, *, attempt: int, adapter: str, model: str, streaming: bool, tokens_sent_estimate: int) -> dict[str, Any]:
-        return {
+    def snapshot(
+        self,
+        *,
+        attempt: int,
+        adapter: str,
+        model: str,
+        streaming: bool,
+        tokens_sent_estimate: int,
+        distinguishes_phases: bool,
+    ) -> dict[str, Any]:
+        data = {
             "v": 1,
             "attempt": attempt,
             "adapter": adapter,
@@ -295,6 +348,20 @@ class _LiveAttemptState:
             "chars_received": self.chars_received,
             "tokens_per_second": self.tokens_per_second(),
         }
+        # Each absent until there is something to say (#856): `phase`
+        # until the first delta of either kind, `thinking_chars`/
+        # `thinking_tail` until the first thinking delta, `text_tail`
+        # until the first text delta. None of the four ever appears with
+        # `stream: false`.
+        if streaming and distinguishes_phases and self.phase is not None:
+            data["phase"] = self.phase
+        if streaming and distinguishes_phases and self._has_thinking:
+            data["thinking_chars"] = self.thinking_chars
+        if streaming and self._has_text:
+            data["text_tail"] = _live_tail(self._text_buf)
+        if streaming and distinguishes_phases and self._has_thinking:
+            data["thinking_tail"] = _live_tail(self._thinking_buf)
+        return data
 
 
 class _PromptSpinner:
@@ -1746,6 +1813,10 @@ class PromptRuntime:
         # access, which `bool()` would read as streaming -- the same
         # reason `adapter_accepts_images` compares this way (#674).
         streaming = getattr(adapter, "streams", False) is True
+        # Same `is True` idiom as `streaming` above, for the same reason
+        # (#856): only `pi` and `claude_code` set this `True`, telling a
+        # thinking delta from a text one in their own event stream.
+        distinguishes_phases = getattr(adapter, "distinguishes_thinking", False) is True
         tokens_sent_estimate = _estimate_tokens(prompt)
         live_state = _LiveAttemptState()
         # Captured once, right now, on this method's own calling thread --
@@ -1766,6 +1837,7 @@ class PromptRuntime:
                 model=model_name,
                 streaming=streaming,
                 tokens_sent_estimate=tokens_sent_estimate,
+                distinguishes_phases=distinguishes_phases,
             )
 
         def _snapshot() -> dict[str, Any]:
@@ -1776,7 +1848,23 @@ class PromptRuntime:
         # non-streaming one has nothing for `LivePublisher`'s own writer
         # thread to do beyond the one write below and the clearing write
         # in `finally` -- skip spawning it at all.
-        publisher = LivePublisher(lambda snapshot: store.set(f"{name}.meta.live", snapshot)) if streaming else None
+        # Guards the race between a publish `LivePublisher.close()`'s own
+        # bounded join didn't actually wait out (still running when it
+        # timed out, #856) and the `finally` block below's own
+        # clear: that publish calls `_publish_live`, which checks this
+        # flag -- set under the same lock, right before the clear -- so a
+        # publish landing after is a no-op instead of re-adding
+        # `meta.live` once the attempt already cleared it.
+        live_cleared_lock = threading.Lock()
+        live_cleared = False
+
+        def _publish_live(snapshot: dict[str, Any]) -> None:
+            with live_cleared_lock:
+                if live_cleared:
+                    return
+                store.set(f"{name}.meta.live", snapshot)
+
+        publisher = LivePublisher(_publish_live) if streaming else None
 
         progress_lock = threading.Lock()
         last_progress_fired_at: list[float | None] = [None]
@@ -1820,6 +1908,8 @@ class PromptRuntime:
         finally:
             if publisher is not None:
                 publisher.close()
+            with live_cleared_lock:
+                live_cleared = True
             store.unset(f"{name}.meta.live")
 
     def _generate_with_fallbacks(

@@ -3,17 +3,19 @@ from __future__ import annotations
 import os
 import tempfile
 from dataclasses import dataclass, field
+from typing import ClassVar
 
 from ..agent_cli import (
     DEFAULT_UNSET_ENV,
     child_env,
     parse_pi_output,
     pi_command,
+    pi_stream_delta,
     run_agent_cli,
 )
 from ..preflight import CheckResult
 from ._agent_cli import agent_cli_call_errors, check_binary, generate_result
-from .base import GenerateOptions, GenerateResult
+from .base import GenerateOptions, GenerateProgress, GenerateResult
 
 
 @dataclass(frozen=True)
@@ -26,12 +28,28 @@ class PiAdapter:
     files are picked up. ``model`` is pi's ``provider/id``; ``thinking`` its
     thinking level. Generation options pi has no flag for are ignored, with
     a warning.
+
+    ``pi --mode json`` already prints one event per line, text and thinking
+    deltas among them, whether or not anyone reads them (#856): the argv
+    never changes. ``streams`` (default ``True``, ``runtime.adapters.pi.
+    stream: false`` to turn off) decides only whether this adapter *reads*
+    them as they arrive and reports them through ``GenerateOptions.
+    on_progress`` — the result is parsed from the complete output exactly
+    the same either way (:func:`~circuitry.agent_cli.parse_pi_output`
+    already fails the call when the stream never reaches its own
+    ``message_end``, streamed or not).
     """
+
+    #: pi's own ``message_update`` events tell a thinking delta from a text
+    #: one (#856) — read by ``core.prompt``'s live-attempt publisher the
+    #: same way it reads ``streams``.
+    distinguishes_thinking: ClassVar[bool] = True
 
     name: str = "pi"
     binary: str = "pi"
     default_model: str = ""
     thinking: str = ""
+    streams: bool = True
     unset_env: tuple[str, ...] = DEFAULT_UNSET_ENV
     extra_args: tuple[str, ...] = ()
     # Values may be credentials-adjacent: never in the repr.
@@ -45,6 +63,25 @@ class PiAdapter:
         timeout_seconds: int = 120,
         options: GenerateOptions | None = None,
     ) -> GenerateResult:
+        on_progress = options.on_progress if options is not None else None
+        streaming = self.streams and on_progress is not None
+
+        def _on_line(line: str) -> None:
+            if not streaming:
+                return
+            delta = pi_stream_delta(line)
+            if delta is None:
+                return
+            assert on_progress is not None
+            on_progress(
+                GenerateProgress(
+                    delta_chars=len(delta.text),
+                    delta_count=1,
+                    delta_text=delta.text,
+                    kind=delta.kind,
+                )
+            )
+
         with tempfile.TemporaryDirectory(prefix="circuitry-pi-") as workdir:
             prompt_file = os.path.join(workdir, "prompt.md")
             with open(prompt_file, "w", encoding="utf-8") as handle:
@@ -62,6 +99,7 @@ class PiAdapter:
                     env=child_env(self.unset_env, env=dict(self.env)),
                     timeout_seconds=timeout_seconds,
                     cwd=workdir,
+                    on_line=_on_line if streaming else None,
                 )
                 result = parse_pi_output(proc)
         return generate_result(self.name, result, options)

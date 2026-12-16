@@ -26,15 +26,19 @@ from circuitry import agent_cli
 from circuitry.agent_cli import (
     DEFAULT_UNSET_ENV,
     PARENT_SESSION_ENV,
+    AgentCliDelta,
     AgentCliError,
     AgentCliTimeout,
     child_env,
     claude_command,
     claude_json_schema,
+    claude_stream_delta,
     parse_claude_output,
     parse_pi_output,
     pi_command,
+    pi_stream_delta,
     run_agent_cli,
+    split_json_lines,
 )
 from circuitry.core import cancellation
 from circuitry.core.cancellation import CancellationToken, RunCancelledBySignal
@@ -42,6 +46,28 @@ from circuitry.core.cancellation import CancellationToken, RunCancelledBySignal
 
 def _completed(stdout: str, *, returncode: int = 0, stderr: str = "") -> subprocess.CompletedProcess[str]:
     return subprocess.CompletedProcess(["cli"], returncode, stdout, stderr)
+
+
+# ---------- split_json_lines ----------
+
+
+def test_split_json_lines_splits_at_newline_only() -> None:
+    # issue #871: U+2028, U+2029 and U+0085 -- all three `str.splitlines()`
+    # also treats as line boundaries, and all three a Node CLI's own
+    # `JSON.stringify` leaves raw inside a string value -- must never
+    # split a line; only `\n` does.
+    text = "a\u2028b\u2029c\x85d\ne"
+    assert split_json_lines(text) == ["a\u2028b\u2029c\x85d", "e"]
+
+
+def test_split_json_lines_drops_a_trailing_carriage_return() -> None:
+    assert split_json_lines("a\r\nb\r\n") == ["a", "b", ""]
+
+
+def test_split_json_lines_keeps_a_lone_carriage_return_in_place() -> None:
+    # A bare `\r` with no following `\n` is not a line boundary either --
+    # only a `\r` immediately before a `\n` is dropped.
+    assert split_json_lines("a\rb\n") == ["a\rb", ""]
 
 
 # ---------- child_env ----------
@@ -104,6 +130,14 @@ def test_pi_command_persist_session_drops_no_session() -> None:
 
 def test_claude_command_defaults_to_one_toolless_unsaved_call() -> None:
     assert claude_command(binary="claude") == [
+        "claude", "-p", "--output-format", "stream-json", "--verbose",
+        "--include-partial-messages", "--tools", "", "--strict-mcp-config",
+        "--no-session-persistence",
+    ]  # fmt: skip
+
+
+def test_claude_command_stream_false_keeps_the_single_object_output_format() -> None:
+    assert claude_command(binary="claude", stream=False) == [
         "claude", "-p", "--output-format", "json", "--tools", "", "--strict-mcp-config",
         "--no-session-persistence",
     ]  # fmt: skip
@@ -126,7 +160,8 @@ def test_claude_command_with_model_schema_session_tools_and_extra_args() -> None
         extra_args=["--max-turns", "3"],
     )
     assert cmd == [
-        "claude", "-p", "--output-format", "json", "--strict-mcp-config", "--resume", "s1",
+        "claude", "-p", "--output-format", "stream-json", "--verbose",
+        "--include-partial-messages", "--strict-mcp-config", "--resume", "s1",
         "--model", "claude-sonnet-4-5", "--json-schema", json.dumps(schema),
         "--max-turns", "3",
     ]  # fmt: skip
@@ -196,6 +231,27 @@ def test_run_agent_cli_passes_stdin_env_and_cwd(tmp_path: Path) -> None:
 def test_run_agent_cli_missing_binary_is_an_agent_cli_error(tmp_path: Path) -> None:
     with pytest.raises(AgentCliError, match="could not be started"):
         run_agent_cli([str(tmp_path / "nope")], env={}, timeout_seconds=5)
+
+
+def test_run_agent_cli_says_so_when_only_the_output_was_late(tmp_path: Path) -> None:
+    """The binary exits at once, but ``on_line`` is still busy with its
+    output when the timeout runs out: the message says what happened, and
+    doesn't claim anything was stopped.
+    """
+    fake = write_fake_cli(tmp_path, "fake", stdout="one\ntwo\n")
+    release = threading.Event()
+
+    def _on_line(line: str) -> None:
+        if line == "one":
+            release.wait(40.0)
+
+    started = time.monotonic()
+    try:
+        with pytest.raises(AgentCliTimeout, match="exited, but its output was still being read after 6s"):
+            run_agent_cli([str(fake)], env=dict(os.environ), timeout_seconds=6, on_line=_on_line)
+    finally:
+        release.set()
+    assert time.monotonic() - started < 25
 
 
 @pytest.mark.skipif(os.name != "posix", reason="process groups are POSIX-only")
@@ -346,3 +402,200 @@ def test_parse_claude_output_is_error_passes_the_cli_message_through() -> None:
 def test_parse_claude_output_nonzero_exit_without_json() -> None:
     with pytest.raises(AgentCliError, match="claude exited with code 1 without an answer: boom"):
         parse_claude_output(_completed("", returncode=1, stderr="boom"))
+
+
+def test_parse_claude_output_stream_json_reads_the_terminal_result_line() -> None:
+    stdout = "\n".join(
+        [
+            json.dumps({"type": "system", "subtype": "init", "session_id": "s1"}),
+            json.dumps(
+                {
+                    "type": "stream_event",
+                    "event": {
+                        "type": "content_block_delta",
+                        "delta": {"type": "text_delta", "text": "hi"},
+                    },
+                }
+            ),
+            claude_result(result="hi"),
+        ]
+    )
+    result = parse_claude_output(_completed(stdout))
+    assert result.text == "hi"
+
+
+def test_parse_claude_output_stream_json_whole_body_is_one_non_result_object() -> None:
+    # issue #856: the whole of stdout parses as one JSON object outright
+    # (no multi-line scan needed at all) -- Claude Code printed only its
+    # own init line and exited 0 before any real turn. The `"type"`
+    # check must still apply: this fails the same way an early-ended
+    # multi-line stream does, never succeeding with empty text.
+    stdout = json.dumps({"type": "system", "subtype": "init", "session_id": "s1"})
+    with pytest.raises(AgentCliError, match="without an answer"):
+        parse_claude_output(_completed(stdout))
+
+
+def test_parse_claude_output_stream_json_without_a_result_line_has_no_answer() -> None:
+    stdout = "\n".join(
+        [
+            json.dumps({"type": "system", "subtype": "init", "session_id": "s1"}),
+            json.dumps(
+                {
+                    "type": "stream_event",
+                    "event": {
+                        "type": "content_block_delta",
+                        "delta": {"type": "text_delta", "text": "hi"},
+                    },
+                }
+            ),
+        ]
+    )
+    with pytest.raises(AgentCliError, match="without an answer"):
+        parse_claude_output(_completed(stdout))
+
+
+def test_parse_claude_output_stream_false_ignores_the_result_type_requirement() -> None:
+    # `stream=False`'s own single-object reply has no `"type"` key at all
+    # in some callers' fakes -- still readable.
+    result = parse_claude_output(_completed('{"result": "hi", "is_error": false}'), stream=False)
+    assert result.text == "hi"
+
+
+def test_parse_claude_output_stream_json_and_single_object_forms_agree() -> None:
+    # issue #856: a `stream-json` transcript and the equivalent single
+    # `--output-format json` object -- the same `result`/`usage`/
+    # `session_id`/`total_cost_usd` fields -- must parse to the exact
+    # same `AgentCliResult`, whichever of `stream`'s two values the
+    # adapter used to run the call.
+    # Carries its own "type": "result" in both forms -- `stream=False`
+    # never requires its absence, so the two wire shapes can be exactly
+    # the same object, and this checks that `raw`, not just the
+    # derived fields, then comes out equal too.
+    result_fields = {
+        "type": "result",
+        "is_error": False,
+        "result": "hi",
+        "session_id": "s9",
+        "total_cost_usd": 0.002,
+        "usage": {"input_tokens": 4, "output_tokens": 2},
+    }
+    streamed_stdout = "\n".join(
+        [
+            json.dumps({"type": "system", "subtype": "init", "session_id": "s9"}),
+            json.dumps(
+                {
+                    "type": "stream_event",
+                    "event": {
+                        "type": "content_block_delta",
+                        "delta": {"type": "text_delta", "text": "hi"},
+                    },
+                }
+            ),
+            json.dumps(result_fields),
+        ]
+    )
+    single_stdout = json.dumps(result_fields)
+    streamed = parse_claude_output(_completed(streamed_stdout), stream=True)
+    single = parse_claude_output(_completed(single_stdout), stream=False)
+    assert streamed == single
+
+
+# ---------- pi_stream_delta / claude_stream_delta ----------
+
+
+# Verbatim lines from a real `pi --mode json` (1.8.0) stream: one
+# `assistantMessageEvent` (pi's own `AgentEvent`/`AssistantMessageEvent`
+# union) per `message_update` line, never the Anthropic Messages API's
+# own SSE delta shape (that's `claude_stream_delta`'s own protocol, read
+# through a `stream_event` wrapper, below).
+PI_THINKING_START = '{"type":"message_update","usage":{"input":9100,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":9100,"cost":{"total":0}},"assistantMessageEvent":{"type":"thinking_start","contentIndex":0}}'
+PI_THINKING_DELTA = '{"type":"message_update","usage":{"input":9100,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":9100,"cost":{"total":0}},"assistantMessageEvent":{"type":"thinking_delta","contentIndex":0,"delta":"Let me think"}}'
+PI_THINKING_END = '{"type":"message_update","usage":{"input":9100,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":9100,"cost":{"total":0}},"assistantMessageEvent":{"type":"thinking_end","contentIndex":0,"content":"Let me think about it."}}'
+PI_TEXT_START = '{"type":"message_update","usage":{"input":9100,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":9100,"cost":{"total":0}},"assistantMessageEvent":{"type":"text_start","contentIndex":1}}'
+PI_TEXT_DELTA_1 = '{"type":"message_update","usage":{"input":9100,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":9100,"cost":{"total":0}},"assistantMessageEvent":{"type":"text_delta","contentIndex":1,"delta":"Par"}}'
+PI_TEXT_DELTA_2 = '{"type":"message_update","usage":{"input":9100,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":9100,"cost":{"total":0}},"assistantMessageEvent":{"type":"text_delta","contentIndex":1,"delta":"is"}}'
+PI_TEXT_END = '{"type":"message_update","usage":{"input":9100,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":9100,"cost":{"total":0}},"assistantMessageEvent":{"type":"text_end","contentIndex":1,"content":"Paris"}}'
+PI_TOOLCALL_DELTA = '{"type":"message_update","usage":{"input":9100,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":9100,"cost":{"total":0}},"assistantMessageEvent":{"type":"toolcall_delta","id":"t1","delta":"{\\"path\\""}}'
+PI_DONE = '{"type":"message_update","usage":{"input":9100,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":9100,"cost":{"total":0}},"assistantMessageEvent":{"type":"done","reason":"stop"}}'
+
+
+def test_pi_stream_delta_reads_text_and_thinking_deltas() -> None:
+    assert pi_stream_delta(PI_THINKING_DELTA) == AgentCliDelta(kind="thinking", text="Let me think")
+    assert pi_stream_delta(PI_TEXT_DELTA_1) == AgentCliDelta(kind="text", text="Par")
+    assert pi_stream_delta(PI_TEXT_DELTA_2) == AgentCliDelta(kind="text", text="is")
+
+
+def test_pi_stream_delta_ignores_everything_that_is_not_a_text_or_thinking_delta() -> None:
+    for line in (
+        PI_THINKING_START,
+        PI_THINKING_END,
+        PI_TEXT_START,
+        PI_TEXT_END,
+        PI_TOOLCALL_DELTA,
+        PI_DONE,
+        json.dumps({"type": "session", "id": "s1"}),
+        "not json at all",
+    ):
+        assert pi_stream_delta(line) is None, line
+
+
+# Verbatim-shaped lines from Claude Code's `--output-format stream-json
+# --include-partial-messages`: the real Anthropic Messages API SSE event
+# wrapped in `{"type": "stream_event", "event": {...}, "parent_tool_use_id":
+# ..., "uuid": ..., "session_id": ...}`.
+CLAUDE_STREAM_EVENT_EXTRA_KEYS = {
+    "parent_tool_use_id": None,
+    "uuid": "11111111-1111-1111-1111-111111111111",
+    "session_id": "sess-1",
+}
+
+
+def _claude_stream_event(delta: dict) -> str:
+    return json.dumps(
+        {
+            "type": "stream_event",
+            "event": {"type": "content_block_delta", "delta": delta},
+            **CLAUDE_STREAM_EVENT_EXTRA_KEYS,
+        }
+    )
+
+
+def test_claude_stream_delta_reads_text_and_thinking_deltas() -> None:
+    text_line = _claude_stream_event({"type": "text_delta", "text": "hi"})
+    thinking_line = _claude_stream_event({"type": "thinking_delta", "thinking": "hmm"})
+    assert claude_stream_delta(text_line) == AgentCliDelta(kind="text", text="hi")
+    assert claude_stream_delta(thinking_line) == AgentCliDelta(kind="thinking", text="hmm")
+
+
+def test_claude_stream_delta_ignores_non_delta_stream_events_and_other_delta_kinds() -> None:
+    assert claude_stream_delta(json.dumps({"type": "system", "subtype": "init"})) is None
+    assert (
+        claude_stream_delta(
+            json.dumps({"type": "stream_event", "event": {"type": "message_start"}}))
+        is None
+    )
+    assert claude_stream_delta("not json") is None
+    assert (
+        claude_stream_delta(_claude_stream_event({"type": "signature_delta", "signature": "x"}))
+        is None
+    )
+    assert (
+        claude_stream_delta(_claude_stream_event({"type": "input_json_delta", "partial_json": "{"}))
+        is None
+    )
+
+
+def test_claude_stream_delta_reads_input_json_delta_as_text_only_with_a_schema() -> None:
+    # #856: with `--json-schema`, Claude Code answers by calling a
+    # structured-output tool instead of ever writing a `text_delta` --
+    # that tool call's own streamed `partial_json` is the reply.
+    line = _claude_stream_event({"type": "input_json_delta", "partial_json": '{"a": 1'})
+    assert claude_stream_delta(line, has_schema=True) == AgentCliDelta(
+        kind="text", text='{"a": 1'
+    )
+    assert claude_stream_delta(line, has_schema=False) is None
+    # `text_delta`/`thinking_delta` are unaffected by `has_schema`.
+    text_line = _claude_stream_event({"type": "text_delta", "text": "hi"})
+    assert claude_stream_delta(text_line, has_schema=True) == AgentCliDelta(
+        kind="text", text="hi"
+    )
