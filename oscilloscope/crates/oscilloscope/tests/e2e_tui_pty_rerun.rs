@@ -48,6 +48,25 @@ fn wait_for_screen(
     }
 }
 
+/// Waits for *captured_buf*'s own background drain thread to stop
+/// reading -- the process on the other end of the pty/pipe has
+/// already exited by the time a caller reaches this (`wait_with_
+/// timeout` already returned), but that thread's own last read can
+/// still land after this point; reading the buffer straight away
+/// risks missing whatever bytes were in flight at that exact moment.
+fn wait_for_drain_to_stop(captured_buf: &DrainedPty, timeout: Duration) {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if captured_buf.stop_reason().is_some() {
+            return;
+        }
+        if Instant::now() >= deadline {
+            panic!("the drain thread never stopped reading within {timeout:?}");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 /// Two quick tool steps: `step_a` stays running for long enough
 /// (6s) that a second run's own early screen -- caught right after
 /// its own `step_a` starts, before its own `step_b` ever does -- is
@@ -61,6 +80,57 @@ effects:
     name: step_a
     provider: shell
     params: {command: sleep, args: [\"6\"], allowed_commands: [sleep]}
+  - type: tool
+    name: step_b
+    provider: shell
+    params: {command: echo, args: [\"done\"], allowed_commands: [echo]}
+";
+
+/// The run that gets stopped in `--log`/`--glance`'s own check that
+/// a run replaced while it is still going never leaks an ended
+/// effect of its own into the one that replaces it: `quick` ends
+/// fast, giving this run at least one ended effect before it's
+/// stopped (without it, the run being replaced never ends anything
+/// at all, and a count of the second run's own ended effects that
+/// happened to include the first run's -- never fixed to reset
+/// between them -- would read the same either way). `step_a`'s own
+/// minute-long sleep is never meant to finish -- this run is always
+/// the one the test stops outright, not merely the one it outlasts,
+/// unlike `DOC`'s own 6s, which depended on outlasting everything
+/// the test did before stopping it; under load, that margin was not
+/// always there.
+const DOC_REPLACED_WHILE_RUNNING: &str = "\
+effects:
+  - type: tool
+    name: quick
+    provider: shell
+    params: {command: echo, args: [\"go\"], allowed_commands: [echo]}
+  - type: tool
+    name: step_a
+    provider: shell
+    params: {command: sleep, args: [\"60\"], allowed_commands: [sleep]}
+  - type: tool
+    name: step_b
+    provider: shell
+    params: {command: echo, args: [\"done\"], allowed_commands: [echo]}
+";
+
+/// [`DOC_REPLACED_WHILE_RUNNING`]'s own replacement, for the second
+/// engine in that same check: the same shape (so the second run's
+/// own `quick` is the same step `DOC_REPLACED_WHILE_RUNNING`'s own
+/// `quick` would collide with, if the model were never reset), but
+/// with a `step_a` that actually finishes -- this run is the one the
+/// test lets run to completion.
+const DOC_REPLACEMENT: &str = "\
+effects:
+  - type: tool
+    name: quick
+    provider: shell
+    params: {command: echo, args: [\"go\"], allowed_commands: [echo]}
+  - type: tool
+    name: step_a
+    provider: shell
+    params: {command: sleep, args: [\"1\"], allowed_commands: [sleep]}
   - type: tool
     name: step_b
     provider: shell
@@ -208,8 +278,12 @@ fn effects_counter(screen: &str) -> Option<(u64, u64)> {
     None
 }
 
-fn write_fixture(engine: &str, work: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
-    let doc = write_doc(work, "do.yml", DOC);
+fn write_fixture(
+    engine: &str,
+    work: &Path,
+    doc_text: &str,
+) -> (std::path::PathBuf, std::path::PathBuf) {
+    let doc = write_doc(work, "do.yml", doc_text);
     let config = write_doc(
         work,
         "config.json",
@@ -231,7 +305,7 @@ fn check_rerun(engine: &str) {
     let home = TestHome::new();
     let work = tempfile::tempdir().unwrap();
     let run_dir = tempfile::tempdir().unwrap();
-    let (doc, config) = write_fixture(engine, work.path());
+    let (doc, config) = write_fixture(engine, work.path(), DOC);
     let events_path = run_dir.path().join("events.jsonl");
 
     let engine1 = spawn_engine(engine, &home, &doc, &config, run_dir.path());
@@ -295,6 +369,28 @@ fn check_rerun(engine: &str) {
         "no finished row of the first run may be left once the second has started: {mid_screen}"
     );
 
+    // The tick that switched pushes the new run's own lines after
+    // clearing the buffers they land in, not before -- the Story
+    // (screen `2`, Flow) must already hold the second run's own
+    // `run started` line (the Story shows a name, never the raw
+    // `run_id`), and never the first run's own. Pushed before the
+    // clear instead, both would be gone: the first run's own
+    // backlog, wiped along with the very line the switch itself just
+    // added.
+    send_bytes(&mut master, b"2");
+    let story_screen = wait_for_screen(&captured_buf, Duration::from_secs(15), |s| {
+        s.contains("run started")
+    });
+    assert_eq!(
+        story_screen.matches("run started").count(),
+        1,
+        "the story must hold exactly the second run's own run started line, never the first run's: {story_screen}"
+    );
+    send_bytes(&mut master, b"0");
+    wait_for_screen(&captured_buf, Duration::from_secs(15), |s| {
+        effects_counter(s).is_some()
+    });
+
     let status2 = wait_with_timeout(engine2, Duration::from_secs(30));
     assert!(
         status2.success(),
@@ -331,7 +427,7 @@ fn check_replaced_while_running(engine: &str) {
     let home = TestHome::new();
     let work = tempfile::tempdir().unwrap();
     let run_dir = tempfile::tempdir().unwrap();
-    let (doc, config) = write_fixture(engine, work.path());
+    let (doc, config) = write_fixture(engine, work.path(), DOC);
     let events_path = run_dir.path().join("events.jsonl");
 
     let engine1 = spawn_engine(engine, &home, &doc, &config, run_dir.path());
@@ -469,7 +565,8 @@ fn check_plain_log_follows_a_replacement_still_going(engine: &str) {
     let home = TestHome::new();
     let work = tempfile::tempdir().unwrap();
     let run_dir = tempfile::tempdir().unwrap();
-    let (doc, config) = write_fixture(engine, work.path());
+    let (doc, config) = write_fixture(engine, work.path(), DOC_REPLACED_WHILE_RUNNING);
+    let doc2 = write_doc(work.path(), "do2.yml", DOC_REPLACEMENT);
     let events_path = run_dir.path().join("events.jsonl");
 
     let engine1 = spawn_engine(engine, &home, &doc, &config, run_dir.path());
@@ -480,7 +577,7 @@ fn check_plain_log_follows_a_replacement_still_going(engine: &str) {
         .arg("watch")
         .arg(run_dir.path())
         .arg("--plan")
-        .arg(&doc)
+        .arg(&doc2)
         .arg("--log");
     let mut child = watch.spawn().expect("spawn osi watch --log");
     let stdout = child.stdout.take().expect("piped stdout");
@@ -504,8 +601,10 @@ fn check_plain_log_follows_a_replacement_still_going(engine: &str) {
 
     // The second engine starts in the same directory while the
     // first is still going -- osi must observe the switch before
-    // anything notices the first engine's own pid is gone.
-    let engine2 = spawn_engine(engine, &home, &doc, &config, run_dir.path());
+    // anything notices the first engine's own pid is gone. It runs
+    // `doc2`, never `doc`: `doc`'s own `step_a` is never meant to
+    // finish, and this run needs to.
+    let engine2 = spawn_engine(engine, &home, &doc2, &config, run_dir.path());
     let run2_id = wait_for_a_different_run_start(&events_path, &run1_id, Duration::from_secs(30));
     let text = wait_for_stdout(&captured_buf, Duration::from_secs(15), |text| {
         text.matches("run started").count() >= 2
@@ -544,10 +643,29 @@ fn check_plain_log_follows_a_replacement_still_going(engine: &str) {
         "osi watch --log should exit 0 once the second run ends, got {status:?}"
     );
 
+    wait_for_drain_to_stop(&captured_buf, Duration::from_secs(5));
     let text = String::from_utf8_lossy(&captured_buf.lock().unwrap()).into_owned();
     assert!(
         text[second_at..].contains("step_b"),
         "the second run's own lines must print after its own run started line:\n{text}"
+    );
+
+    // Only a switch resets the model for the second run -- without
+    // one, the first run's own `quick` (ended before it was stopped)
+    // would still be sitting in it, and the second run's own full
+    // pass over the very same step would read as its second one.
+    let records = history::read_all_records(&home.path().join("history"));
+    assert_eq!(
+        records.len(),
+        1,
+        "the replaced run, which never ended, must get no history entry of its own: {records:?}"
+    );
+    let quick = records[0].steps.get("quick").unwrap_or_else(|| {
+        panic!("the second run's own entry must have a quick step: {records:?}")
+    });
+    assert_eq!(
+        quick.passes, 1,
+        "quick's own pass must be the second run's only, never the first run's added in: {records:?}"
     );
 
     assert_no_leftover_process(work.path());
@@ -589,7 +707,8 @@ fn check_glance_follows_a_second_run(engine: &str) {
     let home = TestHome::new();
     let work = tempfile::tempdir().unwrap();
     let run_dir = tempfile::tempdir().unwrap();
-    let (doc, config) = write_fixture(engine, work.path());
+    let (doc, config) = write_fixture(engine, work.path(), DOC_REPLACED_WHILE_RUNNING);
+    let doc2 = write_doc(work.path(), "do2.yml", DOC_REPLACEMENT);
     let events_path = run_dir.path().join("events.jsonl");
 
     // `--glance`'s own loop exits the moment the run it's watching
@@ -614,7 +733,7 @@ fn check_glance_follows_a_second_run(engine: &str) {
             std::ffi::OsStr::new("watch"),
             run_dir.path().as_os_str(),
             std::ffi::OsStr::new("--plan"),
-            doc.as_os_str(),
+            doc2.as_os_str(),
             std::ffi::OsStr::new("--glance"),
         ],
     );
@@ -630,7 +749,9 @@ fn check_glance_follows_a_second_run(engine: &str) {
 
     let run1_id = run_start_id(&events_path).expect("the first run must have a run_start");
 
-    let engine2 = spawn_engine(engine, &home, &doc, &config, run_dir.path());
+    // `doc2`, never `doc`: `doc`'s own `step_a` is never meant to
+    // finish, and this run needs to.
+    let engine2 = spawn_engine(engine, &home, &doc2, &config, run_dir.path());
     wait_for_a_different_run_start(&events_path, &run1_id, Duration::from_secs(30));
     wait_for_step_start(&events_path, "prime.step_a", Duration::from_secs(30));
     wait_for_screen(&captured_buf, Duration::from_secs(15), |s| {
@@ -654,13 +775,39 @@ fn check_glance_follows_a_second_run(engine: &str) {
     wait_for_run_end(&events_path, Duration::from_secs(10));
     let status = wait_with_timeout(osi_child, Duration::from_secs(20));
     assert!(status.success(), "osi should exit 0, got {status:?}");
-    let final_screen = {
-        let whole = captured_buf.lock().unwrap().clone();
-        support::screen_grid(&whole, 187, 61).join("\n")
-    };
+    // A pty master's own read, on this platform, never reports EOF
+    // just because the only process holding its slave open has
+    // exited (confirmed directly: a trivial child on a bare pty,
+    // with no extra master-side descriptor of its own, still leaves
+    // the master blocked on read forever) -- `wait_for_drain_to_stop`
+    // would never return here. Waiting for the text this assertion
+    // already needs, the same way every other read of this buffer
+    // in this file does, is this file's own answer to the exact same
+    // race: osi exiting doesn't mean this thread's own last read of
+    // its output has already landed in the buffer.
+    let final_screen =
+        wait_for_screen(&captured_buf, Duration::from_secs(5), |s| s.contains("ok "));
     assert!(
         final_screen.contains("ok "),
         "the second run must end ok too:\n{final_screen}"
+    );
+
+    // Only a switch resets the model for the second run -- without
+    // one, the first run's own `quick` (ended before it was stopped)
+    // would still be sitting in it, and the second run's own full
+    // pass over the very same step would read as its second one.
+    let records = history::read_all_records(&home.path().join("history"));
+    assert_eq!(
+        records.len(),
+        1,
+        "the replaced run, which never ended, must get no history entry of its own: {records:?}"
+    );
+    let quick = records[0].steps.get("quick").unwrap_or_else(|| {
+        panic!("the second run's own entry must have a quick step: {records:?}")
+    });
+    assert_eq!(
+        quick.passes, 1,
+        "quick's own pass must be the second run's only, never the first run's added in: {records:?}"
     );
 
     assert_no_leftover_process(work.path());
