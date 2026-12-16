@@ -2053,23 +2053,36 @@ fn build_flow_screen_if_active(
 /// has one) inside a pane `terminal_width` columns wide -- no lower
 /// bound of a minute, so a run of 58 seconds fits at well under a
 /// second per column, same as a run of three hours fits at well
-/// over one. The chart's own data columns are always a few
-/// narrower than the terminal (its own border and the token axis's
-/// gutter); `GUTTER_ESTIMATE` is deliberately generous, so the real
-/// pane is never narrower than this guesses and the whole run
-/// really does fit once drawn.
+/// over one.
 fn signal_fit_column_ms(run_elapsed_s: f64, terminal_width: u16) -> u64 {
-    const GUTTER_ESTIMATE: u16 = 14;
-    let data_width = terminal_width.saturating_sub(GUTTER_ESTIMATE).max(1) as u64;
+    let data_width = keys::signal_data_width(terminal_width);
     let elapsed_ms = (run_elapsed_s.max(0.0) * 1000.0).ceil() as u64;
     elapsed_ms.div_ceil(data_width).max(1)
 }
 
+/// The run's own length so far, measured to its own end once it has
+/// one, never the wall clock still ticking past it -- shared by the
+/// fit-to-run column width below and, cached onto `app`, by the
+/// zoom keys' own whole-run rule (issue #862), which needs the same
+/// figure before the next draw has a fresh one ready.
+fn signal_run_elapsed_s(header: &oscilloscope_core::render::Header, now: &str) -> f64 {
+    let fit_now = header.run_end_ts.as_deref().unwrap_or(now);
+    header
+        .run_start_ts
+        .as_deref()
+        .and_then(|start| oscilloscope_core::observe::duration_seconds(start, fit_now))
+        .unwrap_or(0.0)
+}
+
 /// Screen 1's own model (issue #688, design v1 part 2), built only
 /// while it's actually on display -- the same performance rule the
-/// other three screens' own `_if_active` builders follow.
+/// other three screens' own `_if_active` builders follow. Caches the
+/// run's own elapsed length and the terminal's own width onto `app`
+/// regardless of whether the Signal screen is actually on display,
+/// so the zoom keys have a fresh figure to read the moment the user
+/// switches onto it (issue #862).
 fn build_signal_screen_if_active(
-    app: &App,
+    app: &mut App,
     render_state: &oscilloscope_core::render::RenderState,
     plan: &oscilloscope_core::plan::PlanTree,
     model: &oscilloscope_core::model::RunModel,
@@ -2077,6 +2090,9 @@ fn build_signal_screen_if_active(
     now: &str,
     terminal_width: u16,
 ) -> Option<oscilloscope_core::screens::SignalScreen> {
+    let run_elapsed_s = signal_run_elapsed_s(&render_state.header, now);
+    app.signal_run_elapsed_ms = (run_elapsed_s.max(0.0) * 1000.0).ceil() as u64;
+    app.signal_terminal_width = terminal_width;
     if app.screen != oscilloscope_core::screens::Screen::Signal {
         return None;
     }
@@ -2087,16 +2103,6 @@ fn build_signal_screen_if_active(
     // read back from `app`, which has nowhere to stash one that
     // would stay right as the run (and the terminal) keep changing.
     let column_ms = if app.signal_fit_to_run {
-        // Measured to the run's own end once it has one, never the
-        // wall clock still ticking past it -- otherwise fit keeps
-        // widening after the run is over, for nothing left to show.
-        let fit_now = render_state.header.run_end_ts.as_deref().unwrap_or(now);
-        let run_elapsed_s = render_state
-            .header
-            .run_start_ts
-            .as_deref()
-            .and_then(|start| oscilloscope_core::observe::duration_seconds(start, fit_now))
-            .unwrap_or(0.0);
         signal_fit_column_ms(run_elapsed_s, terminal_width)
     } else {
         app.signal_column_ms
@@ -2498,7 +2504,7 @@ fn run_tui(
         &now_str,
     );
     let mut signal_screen = build_signal_screen_if_active(
-        &app,
+        &mut app,
         &render_state,
         &plan,
         &model,
@@ -2768,7 +2774,7 @@ fn run_tui(
                 &now_str,
             );
             signal_screen = build_signal_screen_if_active(
-                &app,
+                &mut app,
                 &render_state,
                 &plan,
                 &model,
@@ -2976,7 +2982,7 @@ fn run_tui(
                             &now_str,
                         );
                         signal_screen = build_signal_screen_if_active(
-                            &app,
+                            &mut app,
                             &render_state,
                             &plan,
                             &model,
@@ -3972,7 +3978,7 @@ fn run_tui_watch(
         &now_str,
     );
     let mut signal_screen = build_signal_screen_if_active(
-        &app,
+        &mut app,
         &render_state,
         &plan,
         &model,
@@ -4242,7 +4248,7 @@ fn run_tui_watch(
                 &now_str,
             );
             signal_screen = build_signal_screen_if_active(
-                &app,
+                &mut app,
                 &render_state,
                 &plan,
                 &model,
@@ -4406,7 +4412,7 @@ fn run_tui_watch(
                             &now_str,
                         );
                         signal_screen = build_signal_screen_if_active(
-                            &app,
+                            &mut app,
                             &render_state,
                             &plan,
                             &model,

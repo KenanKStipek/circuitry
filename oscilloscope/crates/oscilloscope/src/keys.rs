@@ -8,6 +8,21 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use oscilloscope_core::render::{FullValueField, Row, StateRow};
 use oscilloscope_core::screens::Screen;
 
+/// The Signal chart's own data columns are always a few narrower
+/// than the terminal (its own border and the token axis's gutter);
+/// shared by [`App::signal_step_window_ms`] and the binary's own
+/// `signal_fit_column_ms`, which both need the same estimate of how
+/// many columns a given terminal width actually draws, deliberately
+/// generous so the real pane is never narrower than either guesses.
+const SIGNAL_GUTTER_ESTIMATE: u16 = 14;
+
+/// `terminal_width`'s own data columns, once the gutter above is
+/// subtracted -- never zero, so a caller dividing by this never
+/// panics on a pane too narrow to have drawn at all.
+pub(crate) fn signal_data_width(terminal_width: u16) -> u64 {
+    terminal_width.saturating_sub(SIGNAL_GUTTER_ESTIMATE).max(1) as u64
+}
+
 /// DESIGN.md §6.3's `tab` cycle, issue #527: `Tree` → `Details` →
 /// `State` → `Tree`. The treemap and token bar have no pane of their
 /// own to focus — neither scrolls or takes a selection independent of
@@ -223,6 +238,20 @@ pub struct App {
     /// here returns to 1 min (`SIGNAL_ZOOM_LEVELS_MS`'s own last
     /// entry), never finer.
     pub signal_fit_to_run: bool,
+    /// The run's own length so far, in milliseconds, cached from the
+    /// latest draw (issue #862's whole-run zoom rule) -- `signal_
+    /// zoom_in`/`signal_zoom_out` read this, never a value they
+    /// compute themselves, since only the draw side ever sees the
+    /// run's own header. Defaults to `u64::MAX` ("unknown, assume
+    /// long") so a test that drives zoom with no real run behind it
+    /// steps through every fixed level in order, the same as before
+    /// this field existed.
+    pub signal_run_elapsed_ms: u64,
+    /// The terminal's own width, cached the same way and for the
+    /// same reason as `signal_run_elapsed_ms`, which it is always
+    /// read alongside to turn a zoom step into the window (in
+    /// milliseconds) it would actually hold.
+    pub signal_terminal_width: u16,
     /// The latest redraw's own Now column, cached the same way
     /// `tree_viewport` is, so `signal_scrub`'s own clamp (never past
     /// Now) has something to read.
@@ -368,6 +397,8 @@ impl App {
             signal_window_start: None,
             signal_column_ms: 100,
             signal_fit_to_run: false,
+            signal_run_elapsed_ms: u64::MAX,
+            signal_terminal_width: 0,
             signal_now_col: None,
             signal_has_step: false,
             flow_has_selection: false,
@@ -409,20 +440,39 @@ impl App {
 
     /// §3.5/§4's own zoom levels, 50 ms to 1 min per column -- `+`
     /// steps toward the front (finer, more columns), `-` toward the
-    /// back, and one more `-` past the last entry here sets
-    /// [`App::signal_fit_to_run`] instead of widening the array
-    /// further (issue #862).
+    /// back. Either one can also cross into or out of [`App::
+    /// signal_fit_to_run`] without stopping at every step in
+    /// between: `-` goes there the moment the *next* coarser step
+    /// would already hold more than the run so far, rather than
+    /// walking every remaining step first only to squeeze the run
+    /// into a corner of each; `+` from fit lands on the coarsest
+    /// step that still doesn't (issue #862).
     const SIGNAL_ZOOM_LEVELS_MS: [u64; 10] = [
         50, 100, 200, 500, 1_000, 2_000, 5_000, 10_000, 30_000, 60_000,
     ];
 
+    /// A column width's own window, in milliseconds, at the latest
+    /// draw's own cached terminal width -- what [`Self::
+    /// signal_zoom_in`]/[`Self::signal_zoom_out`] compare against
+    /// [`Self::signal_run_elapsed_ms`] to decide whether a step
+    /// still fits short of the whole run.
+    fn signal_step_window_ms(&self, column_ms: u64) -> u64 {
+        column_ms.saturating_mul(signal_data_width(self.signal_terminal_width))
+    }
+
     pub fn signal_zoom_in(&mut self) {
         if self.signal_fit_to_run {
-            // One step finer than fit is 1 min per column, the
-            // array's own coarsest entry (issue #862: "`+` from
-            // there returns to 1 min").
+            // `+` from fit lands on the coarsest fixed step whose
+            // own window is still smaller than the run so far --
+            // never unconditionally the array's own coarsest entry,
+            // which a long enough run would just bounce straight
+            // back out of on the very next `-` (issue #862).
+            let idx = Self::SIGNAL_ZOOM_LEVELS_MS
+                .iter()
+                .rposition(|&ms| self.signal_step_window_ms(ms) < self.signal_run_elapsed_ms)
+                .unwrap_or(0);
             self.signal_fit_to_run = false;
-            self.signal_column_ms = *Self::SIGNAL_ZOOM_LEVELS_MS.last().unwrap();
+            self.signal_column_ms = Self::SIGNAL_ZOOM_LEVELS_MS[idx];
             self.signal_cursor_col = None;
             return;
         }
@@ -449,15 +499,20 @@ impl App {
             .iter()
             .position(|&v| v == self.signal_column_ms)
             .unwrap_or(1);
-        if idx + 1 < Self::SIGNAL_ZOOM_LEVELS_MS.len() {
-            self.signal_column_ms = Self::SIGNAL_ZOOM_LEVELS_MS[idx + 1];
-            self.signal_cursor_col = None;
+        let next = Self::SIGNAL_ZOOM_LEVELS_MS.get(idx + 1).copied();
+        // The whole-run rule: once the *next* coarser step would
+        // already hold more than the run so far, `-` goes straight
+        // to fit instead of landing on that step first -- never a
+        // step this run doesn't need, and never more than one `-`
+        // away from any step that still fits (issue #862).
+        let next_fits =
+            next.is_some_and(|ms| self.signal_step_window_ms(ms) <= self.signal_run_elapsed_ms);
+        if let (true, Some(ms)) = (next_fits, next) {
+            self.signal_column_ms = ms;
         } else {
-            // One more `-` at the coarsest step fits the whole run
-            // to the width (issue #862).
             self.signal_fit_to_run = true;
-            self.signal_cursor_col = None;
         }
+        self.signal_cursor_col = None;
     }
 
     /// `←→` (§4): moves the scrub cursor one column at a time, turning
