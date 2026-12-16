@@ -1943,7 +1943,7 @@ fn tape_running_prompt_what(
     // adapter has no `phase` at all (#868 tracks giving them one),
     // so this whole branch reads exactly the wording issue #675
     // already shipped for them.
-    let mut what = tape_running_prompt_phase_text(live, elapsed_s, &elapsed, &attempt_suffix);
+    let mut what = tape_running_prompt_phase_text(live, &elapsed, &attempt_suffix);
     if live.waiting_for_first_token {
         if live.phase.is_none() {
             what.push_str(" · waiting for the first token");
@@ -1964,15 +1964,16 @@ fn tape_running_prompt_what(
 
 /// The phase-aware part of [`tape_running_prompt_what`] (issue
 /// #864): `waiting Ns` before the first token, `thinking Ns` while
-/// `phase` is `"thinking"`, `writing Ns · thought Ms` once it is
-/// `"writing"` (the thought time left out when there was none to
-/// measure -- osi attached mid-write, or the model wrote with no
-/// thinking phase at all), or today's bare elapsed time with no
-/// phase at all, the adapter-never-publishes-one case every other
+/// `phase` is `"thinking"` (`Ns` the time spent thinking this
+/// attempt, straight off the engine's own `phase_started_at`/
+/// `thinking_ms`), `writing Ns · thought Ms` once it is `"writing"`
+/// (the thought time left out when `thinking_ms` is zero or absent),
+/// the bare phase word alone from an engine that publishes `phase`
+/// but neither of those two keys, or today's bare elapsed time with
+/// no phase at all, the adapter-never-publishes-one case every other
 /// streaming adapter still has.
 fn tape_running_prompt_phase_text(
     live: &crate::model::PromptLiveFigures,
-    elapsed_s: Option<f64>,
     elapsed: &str,
     attempt_suffix: &str,
 ) -> String {
@@ -1982,28 +1983,27 @@ fn tape_running_prompt_phase_text(
     if live.waiting_for_first_token {
         return format!("waiting {elapsed}{attempt_suffix}");
     }
+    let thinking_s = live.thinking_ms.unwrap_or(0) as f64 / 1000.0;
     match live.phase.as_deref() {
-        Some("thinking") => {
-            let thinking_elapsed_s = match (elapsed_s, live.first_token_elapsed_s) {
-                (Some(e), Some(f)) => (e - f).max(0.0),
-                _ => 0.0,
-            };
-            format!(
+        Some("thinking") => match live.phase_elapsed_s {
+            Some(phase_s) => format!(
                 "thinking {}{attempt_suffix}",
-                crate::format::format_duration(thinking_elapsed_s)
-            )
-        }
-        Some("writing") => {
-            let writing = live
-                .writing_elapsed_s
-                .map(crate::format::format_duration)
-                .unwrap_or_else(|| elapsed.to_string());
-            let thought = live
-                .thought_elapsed_s
-                .map(|secs| format!(" · thought {}", crate::format::format_duration(secs)))
-                .unwrap_or_default();
-            format!("writing {writing}{thought}{attempt_suffix}")
-        }
+                crate::format::format_duration(phase_s + thinking_s)
+            ),
+            None => format!("thinking{attempt_suffix}"),
+        },
+        Some("writing") => match live.phase_elapsed_s {
+            Some(phase_s) => {
+                let writing = crate::format::format_duration(phase_s);
+                let thought = if thinking_s > 0.0 {
+                    format!(" · thought {}", crate::format::format_duration(thinking_s))
+                } else {
+                    String::new()
+                };
+                format!("writing {writing}{thought}{attempt_suffix}")
+            }
+            None => format!("writing{attempt_suffix}"),
+        },
         // A phase string from a future engine version this osi build
         // doesn't know yet (never `"thinking"`/`"writing"`, both the
         // only values `docs/orchestration-reference.md` documents)
@@ -2030,7 +2030,7 @@ pub fn tape_prompt_pane_status_phase_text(
     let elapsed = elapsed_s
         .map(crate::format::format_duration)
         .unwrap_or_default();
-    let text = tape_running_prompt_phase_text(live, elapsed_s, &elapsed, "");
+    let text = tape_running_prompt_phase_text(live, &elapsed, "");
     let mut chars = text.chars();
     let first = chars.next()?;
     Some(first.to_uppercase().collect::<String>() + chars.as_str())
@@ -5092,10 +5092,9 @@ pub fn build_signal(
                 RowKind::Prompt | RowKind::Reflector => {
                     // A running prompt's own step row reads its
                     // phase (issue #856's `meta.live.phase`,
-                    // "thinking" or "writing") when the engine
-                    // publishes it, read as raw JSON since that key
-                    // may not exist in every `NodeMeta`'s own schema
-                    // version yet -- only while the row is actually
+                    // "thinking" or "writing") the same way the
+                    // Tape's own row does (`tape_running_prompt_
+                    // phase_text`) -- only while the row is actually
                     // still running, never off a finished prompt's
                     // own meta, which can still carry a phase from
                     // its last running redraw and must never
@@ -5109,21 +5108,24 @@ pub fn build_signal(
                             | StatusKind::LikelyRunning
                             | StatusKind::RunningOrQueued
                     );
-                    let live_phase = is_running
+                    let live = is_running
                         .then(|| {
-                            node.meta
-                                .get("live")
-                                .and_then(|l| l.get("phase"))
-                                .and_then(Value::as_str)
+                            crate::model::prompt_live_figures(
+                                Some(node),
+                                &row.path,
+                                model,
+                                cursor_now,
+                            )
                         })
-                        .flatten();
-                    if let Some(phase) = live_phase {
-                        let elapsed_s = crate::observe::duration_seconds(start_ts, cursor_now);
-                        let elapsed_text = elapsed_s
+                        .flatten()
+                        .filter(|live| live.phase.is_some());
+                    if let Some(live) = live {
+                        let elapsed = live
+                            .elapsed_s
                             .map(crate::format::format_duration)
                             .unwrap_or_default();
                         SignalStepKind::Prompt {
-                            rest: format!("{phase} {elapsed_text}"),
+                            rest: tape_running_prompt_phase_text(&live, &elapsed, ""),
                         }
                     } else {
                         let (sent, received) = crate::model::node_tokens(&node.meta);
@@ -7913,9 +7915,10 @@ mod tests {
         live
     }
 
-    /// Issue #864 rule 4: `pi`'s own `phase: "thinking"` reads
-    /// `thinking Ns` on the row, the time since the first delta
-    /// arrived -- not the bare elapsed time issue #675 shipped
+    /// Issue #884/#864: `pi`'s own `phase: "thinking"` reads
+    /// `thinking Ns` on the row, the engine's own `phase_started_at`
+    /// plus any `thinking_ms` already spent in an earlier thinking
+    /// stretch -- not the bare elapsed time issue #675 shipped
     /// before `phase` existed.
     #[test]
     fn tape_row_content_shows_the_thinking_phase() {
@@ -7924,7 +7927,7 @@ mod tests {
                 "ask": {"value": null, "meta": {"created_at": "2026-10-08T11:46:43Z", "completed_at": null,
                     "adapter": "pi", "model": "staged", "prompt_chars": 40,
                     "live": pi_live_value(json!({
-                        "first_token_at": "2026-10-08T11:46:44Z", "phase": "thinking", "thinking_chars": 12
+                        "first_token_at": "2026-10-08T11:46:44Z", "phase": "thinking", "phase_started_at": "2026-10-08T11:46:44Z", "thinking_chars": 12, "thinking_ms": 0
                     }))
                 }}
             }}),
@@ -7966,7 +7969,7 @@ mod tests {
                 "adapter": "pi", "model": "staged", "prompt_chars": 40,
                 "live": pi_live_value(json!({
                     "first_token_at": "2026-10-08T11:46:44Z", "updated_at": "2026-10-08T11:46:49Z",
-                    "phase": "writing", "text_tail": "The roof is red."
+                    "phase": "writing", "phase_started_at": "2026-10-08T11:46:49Z", "thinking_ms": 5000, "text_tail": "The roof is red."
                 }))
             }}
         }});
@@ -8011,7 +8014,7 @@ mod tests {
                 "adapter": "pi", "model": "staged", "prompt_chars": 40,
                 "live": pi_live_value(json!({
                     "first_token_at": "2026-10-08T11:46:44Z", "updated_at": "2026-10-08T11:46:49Z",
-                    "phase": "writing", "text_tail": "The roof is red."
+                    "phase": "writing", "phase_started_at": "2026-10-08T11:46:49Z", "thinking_ms": 5000, "text_tail": "The roof is red."
                 }))
             }}
         }});
@@ -8034,7 +8037,7 @@ mod tests {
                 "ask": {"value": null, "meta": {"created_at": "2026-10-08T11:46:43Z", "completed_at": null,
                     "adapter": "pi", "model": "staged", "prompt_chars": 40,
                     "live": pi_live_value(json!({
-                        "first_token_at": "2026-10-08T11:46:44Z", "phase": "thinking", "thinking_chars": 12
+                        "first_token_at": "2026-10-08T11:46:44Z", "phase": "thinking", "phase_started_at": "2026-10-08T11:46:44Z", "thinking_chars": 12, "thinking_ms": 0
                     }))
                 }}
             }}),
@@ -9988,9 +9991,8 @@ mod tests {
     /// A running prompt's own step row reads `meta.live.phase`
     /// (issue #856) when the engine has it, overriding the tokens/
     /// deviation text a prompt still running has nothing real to
-    /// show for -- `NodeMeta` has no typed field for it, so it's
-    /// read here as raw JSON, the same shape a real engine would
-    /// publish.
+    /// show for -- the same elapsed-since-`phase_started_at` figure
+    /// the Tape's own row reads.
     #[test]
     fn build_signal_a_running_prompts_step_row_reads_its_live_phase() {
         let rows = vec![tape_row(
@@ -10004,8 +10006,13 @@ mod tests {
         let mut node = tape_node("2026-01-01T00:00:00.000Z", None);
         node.meta = json!({
             "adapter": "scripted", "model": "scripted-model",
-            "live": {"phase": "writing"},
+            "live": {
+                "adapter": "scripted", "model": "scripted-model",
+                "started_at": "2026-01-01T00:00:00Z", "first_token_at": "2026-01-01T00:00:00Z",
+                "phase": "writing", "phase_started_at": "2026-01-01T00:00:00Z"
+            },
         });
+        node.prompt_live = crate::model::PromptLive::from_value(&node.meta["live"]);
         flat.insert("prime.ask".to_string(), node);
         let mut header = base_header();
         header.run_start_ts = Some("2026-01-01T00:00:00Z".to_string());
