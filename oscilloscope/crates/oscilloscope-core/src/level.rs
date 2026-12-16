@@ -364,6 +364,56 @@ fn step_pass(rows: &[Row], pass_path: &str, forward: bool) -> Option<String> {
         .then(|| format!("{inner_loop_path}.iter_{target_idx}"))
 }
 
+/// The innermost pass `path` lies in, or is, as its loop's own path
+/// and its own index -- read off the path alone.
+fn innermost_pass_loop_and_index(path: &str) -> Option<(&str, u64)> {
+    let mut pass_path = path;
+    loop {
+        if let Some(found) = pass_loop_and_index(pass_path) {
+            return Some(found);
+        }
+        pass_path = pass_path.rsplit_once('.')?.0;
+    }
+}
+
+/// The two ends of the indicator row at a level inside a loop's own
+/// pass (DESIGN.md §6.3g): the passes `[` and `]` go to from there,
+/// as `pass N` (1-indexed) -- [`adjacent_pass`]'s own targets, so
+/// the row never names a pass the key cannot reach, and names the
+/// right one where the key crosses into the enclosing loop's own
+/// neighbouring pass. One more case on the far side: an `each`
+/// loop's next pass is known to come before it has a row of its own
+/// (the loop's own total, or its input's length before any event),
+/// which a `while` loop's bound never says. `None` on a side with no
+/// such pass, and on both at a level inside no pass at all.
+pub fn pass_neighbours(
+    rows: &[Row],
+    flat: &BTreeMap<String, NodeMeta>,
+    plan: &PlanTree,
+    state: Option<&serde_json::Value>,
+    level: &str,
+) -> (Option<String>, Option<String>) {
+    let Some((loop_path, idx)) = innermost_pass_loop_and_index(level) else {
+        return (None, None);
+    };
+    let name = |target: String| {
+        innermost_pass_loop_and_index(&target).map(|(_, i)| format!("pass {}", i + 1))
+    };
+    let prev = adjacent_pass(rows, level, false).and_then(name);
+    let next = adjacent_pass(rows, level, true).and_then(name).or_else(|| {
+        let is_each =
+            plan.loop_is_each(loop_path) || flat.get(loop_path).is_some_and(NodeMeta::is_each_loop);
+        let total = rows
+            .iter()
+            .find(|r| r.path == loop_path)
+            .and_then(|r| r.loop_progress)
+            .and_then(|p| p.total)
+            .or_else(|| state.and_then(|s| plan.resolve_each_len(loop_path, s)));
+        (is_each && total.is_some_and(|t| idx + 1 < t)).then(|| format!("pass {}", idx + 2))
+    });
+    (prev, next)
+}
+
 pub(crate) fn is_under(container: &str, path: &str) -> bool {
     path == container || path.starts_with(&format!("{container}."))
 }
@@ -926,6 +976,83 @@ effects:
             breadcrumb(&rows, &flat, &plan, "run.rounds.iter_1"),
             vec!["rounds 2 of ≤6"],
             "a pass with no label of its own keeps the count alone"
+        );
+    }
+
+    #[test]
+    fn pass_neighbours_name_the_passes_the_two_keys_go_to() {
+        let mut rows = rounds_on_its_second_pass();
+        let flat = BTreeMap::new();
+        let plan = PlanTree::empty();
+        assert_eq!(
+            pass_neighbours(&rows, &flat, &plan, None, "run.rounds.iter_0"),
+            (None, Some("pass 2".to_string()))
+        );
+        assert_eq!(
+            pass_neighbours(&rows, &flat, &plan, None, "run.rounds.iter_1"),
+            (Some("pass 1".to_string()), None),
+            "a `while` loop's bound (6) never promises a third pass"
+        );
+        // A level a single-step container put under the pass has the
+        // same neighbours as the pass itself.
+        rows.push(row(
+            "run.rounds.iter_0.wrap",
+            3,
+            RowKind::Use,
+            StatusKind::Done,
+            true,
+        ));
+        rows.push(row(
+            "run.rounds.iter_1.wrap",
+            3,
+            RowKind::Use,
+            StatusKind::Running,
+            true,
+        ));
+        assert_eq!(
+            pass_neighbours(&rows, &flat, &plan, None, "run.rounds.iter_1.wrap"),
+            (Some("pass 1".to_string()), None)
+        );
+        assert_eq!(
+            pass_neighbours(&rows, &flat, &plan, None, "run"),
+            (None, None)
+        );
+    }
+
+    #[test]
+    fn pass_neighbours_name_an_each_loops_next_pass_before_it_has_started() {
+        let mut items = row("run.items", 1, RowKind::Loop, StatusKind::Running, true);
+        items.loop_progress = Some(LoopProgress {
+            done: 1,
+            total: Some(3),
+            eta_s: None,
+        });
+        let rows = vec![
+            row("run", 0, RowKind::Root, StatusKind::Running, true),
+            items,
+            row("run.items.iter_0", 2, RowKind::Pass, StatusKind::Done, true),
+            row(
+                "run.items.iter_1",
+                2,
+                RowKind::Pass,
+                StatusKind::Running,
+                true,
+            ),
+        ];
+        let mut flat = BTreeMap::new();
+        flat.insert(
+            "run.items".to_string(),
+            loop_node(serde_json::json!({"mode": "each"})),
+        );
+        let plan = PlanTree::empty();
+        assert_eq!(
+            pass_neighbours(&rows, &flat, &plan, None, "run.items.iter_1"),
+            (Some("pass 1".to_string()), Some("pass 3".to_string()))
+        );
+        assert_eq!(
+            pass_neighbours(&rows, &BTreeMap::new(), &plan, None, "run.items.iter_1"),
+            (Some("pass 1".to_string()), None),
+            "the same rows read as a `while` loop's: its total is a bound"
         );
     }
 

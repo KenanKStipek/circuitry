@@ -15739,10 +15739,11 @@ fn flow_level_resolve_scroll(
 }
 
 /// [`flow_indicator_line`]'s own counterpart for the level's own
-/// items (DESIGN.md §6.3g): at the run's own level, `Start`/`End`
-/// stand in on their own side exactly as today; at a level inside a
-/// sequential loop, the neighbouring passes do instead, nothing on a
-/// side with no neighbour.
+/// items (DESIGN.md §6.3g): each side names the stations out of view
+/// there; with none out of view, the neighbouring pass `[`/`]` goes
+/// to from this level (`neighbours`), and on a side with no such pass
+/// the rail's own first or last station (`Start`/`End` at the run's
+/// own level).
 fn flow_level_indicator_line(
     items: &[LevelItem],
     app: &App,

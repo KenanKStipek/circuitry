@@ -5573,42 +5573,20 @@ fn build_selected_band_lane(
 /// `RenderState::rows` -- the tree screen's own folding plays no
 /// The indicator row's own ends at `level` (DESIGN.md §6.3g): at
 /// the run's own root, `(None, None)` -- the caller falls back to
-/// `Start`/`End` on its own; at a level inside a sequential loop,
-/// the previous and next pass's own labels (`pass N`, 1-indexed),
-/// `None` on a side with no neighbour. A loop's own total pass
-/// count, once known at all (`LoopProgress::total`, or an `each`
-/// loop's own input length before any event), decides the far side
-/// even before that pass has a row of its own yet.
+/// `Start`/`End` on its own; at a level inside a loop's own pass,
+/// [`crate::level::pass_neighbours`]' own labels.
 fn level_neighbours(
     rows: &[Row],
+    flat: &BTreeMap<String, NodeMeta>,
     plan: &PlanTree,
     state: Option<&Value>,
     level: &str,
     root_path: &str,
 ) -> (Option<String>, Option<String>) {
-    if level == root_path || !crate::rail::is_pass_row_path(level) {
+    if level == root_path {
         return (None, None);
     }
-    let Some((loop_path, last)) = level.rsplit_once('.') else {
-        return (None, None);
-    };
-    let Some(idx) = last
-        .strip_prefix("iter_")
-        .and_then(|s| s.parse::<u64>().ok())
-    else {
-        return (None, None);
-    };
-    let total = rows
-        .iter()
-        .find(|r| r.path == loop_path)
-        .and_then(|r| r.loop_progress)
-        .and_then(|p| p.total)
-        .or_else(|| state.and_then(|s| plan.resolve_each_len(loop_path, s)));
-    let prev = (idx > 0).then(|| format!("pass {idx}"));
-    let next = total
-        .is_some_and(|t| idx + 1 < t)
-        .then(|| format!("pass {}", idx + 2));
-    (prev, next)
+    crate::level::pass_neighbours(rows, flat, plan, state, level)
 }
 
 /// part in the rail (`rail::build_rail`'s own doc comment).
@@ -5640,7 +5618,7 @@ pub fn build_flow(
         crate::rail::build_level_rail(rows, flat, plan, header, state, zone, model, now, level);
     let breadcrumb = crate::level::breadcrumb(rows, flat, plan, level);
     let root_path = rows.first().map(|r| r.path.as_str()).unwrap_or_default();
-    let level_neighbours = level_neighbours(rows, plan, state, level, root_path);
+    let level_neighbours = level_neighbours(rows, flat, plan, state, level, root_path);
     let largest_usual_step = header
         .history_step_usual
         .values()
