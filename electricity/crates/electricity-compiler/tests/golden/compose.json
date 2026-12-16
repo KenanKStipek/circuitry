@@ -386,7 +386,8 @@
           "inputs": null,
           "on_error": "fail",
           "description": null,
-          "enabled": true
+          "enabled": true,
+          "label": null
         }
       ],
       "flow": "chain",
@@ -402,7 +403,8 @@
       },
       "effect_names": [
         "x"
-      ]
+      ],
+      "label": null
     },
     "definition_error": null,
     "digest": "2480d05ff24ffb7cf171d2ba853ab8d074f6a4c6b4b81c7d21fca3f9bc4c1082",
@@ -864,14 +866,16 @@
               "inputs": null,
               "on_error": "fail",
               "description": null,
-              "enabled": true
+              "enabled": true,
+              "label": null
             }
           ],
           "else_effects": [],
           "threshold": 0.5,
           "on_error": "fail",
           "enabled": true,
-          "labels": null
+          "labels": null,
+          "label": null
         },
         {
           "name": "outer",
@@ -879,7 +883,8 @@
           "inputs": null,
           "on_error": "fail",
           "description": null,
-          "enabled": true
+          "enabled": true,
+          "label": null
         }
       ],
       "flow": "chain",
@@ -895,7 +900,8 @@
         "branch",
         "inner",
         "outer"
-      ]
+      ],
+      "label": null
     },
     "definition_error": null,
     "digest": "7cf621e5f3427b97ed8ecf761a6ae7628e89ad860f0bcce33abc6fcee5a9347b",
@@ -939,7 +945,8 @@
               "inputs": null,
               "on_error": "fail",
               "description": null,
-              "enabled": true
+              "enabled": true,
+              "label": null
             },
             {
               "name": "inner2",
@@ -947,14 +954,16 @@
               "inputs": null,
               "on_error": "fail",
               "description": null,
-              "enabled": true
+              "enabled": true,
+              "label": null
             }
           ],
           "else_effects": [],
           "threshold": 0.5,
           "on_error": "fail",
           "enabled": true,
-          "labels": null
+          "labels": null,
+          "label": null
         }
       ],
       "flow": "chain",
@@ -970,7 +979,8 @@
         "branch",
         "inner",
         "inner2"
-      ]
+      ],
+      "label": null
     },
     "definition_error": null,
     "digest": "68aec12e36570655d5c55214957aede45cca4cedb52580cd5859d049aefb1d61",
@@ -1008,7 +1018,8 @@
               "inputs": null,
               "on_error": "fail",
               "description": null,
-              "enabled": true
+              "enabled": true,
+              "label": null
             },
             {
               "name": "inner2",
@@ -1016,7 +1027,8 @@
               "inputs": null,
               "on_error": "fail",
               "description": null,
-              "enabled": true
+              "enabled": true,
+              "label": null
             }
           ],
           "flow": "chain",
@@ -1028,7 +1040,8 @@
           "labels": null,
           "enabled": true,
           "prompts": {},
-          "effect_names": []
+          "effect_names": [],
+          "label": null
         }
       ],
       "flow": "chain",
@@ -1044,7 +1057,8 @@
         "inner",
         "inner2",
         "loop_ns"
-      ]
+      ],
+      "label": null
     },
     "definition_error": null,
     "digest": "00ae0d7556605e09e2f3ccc1891d010308b9e73d0ce78ffa96f0029fc41c045b",
@@ -1195,7 +1209,8 @@
           "inputs": null,
           "on_error": "fail",
           "description": null,
-          "enabled": true
+          "enabled": true,
+          "label": null
         }
       ],
       "flow": "chain",
@@ -1209,7 +1224,8 @@
       "prompts": {},
       "effect_names": [
         "x"
-      ]
+      ],
+      "label": null
     },
     "definition_error": null,
     "digest": "b45f4338c1d6788f6b50e624560e3d28f747b74c140f6c7a0783e099b4f004db",
@@ -1245,7 +1261,8 @@
           "inputs": null,
           "on_error": "fail",
           "description": null,
-          "enabled": true
+          "enabled": true,
+          "label": null
         }
       ],
       "flow": "chain",
@@ -1261,7 +1278,8 @@
       },
       "effect_names": [
         "x"
-      ]
+      ],
+      "label": null
     },
     "definition_error": null,
     "digest": "255201180dc93797f3c20b3c39d97b1d963e884886d014d0260f59a73b9c73d7",
@@ -1298,7 +1316,8 @@
           "inputs": null,
           "on_error": "fail",
           "description": null,
-          "enabled": true
+          "enabled": true,
+          "label": null
         }
       ],
       "flow": "chain",
@@ -1314,7 +1333,8 @@
       },
       "effect_names": [
         "x"
-      ]
+      ],
+      "label": null
     },
     "definition_error": null,
     "digest": "e2688e557e4125b92b749975838d2a0fef746962a78a3da41416e8828485d985",

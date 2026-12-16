@@ -2059,7 +2059,7 @@ pub enum LevelItem {
     Band(Band),
 }
 
-/// A parallel section's own band (DESIGN.md §6.3f): one [`BandLane`]
+/// A parallel section's own band (DESIGN.md §6.3g): one [`BandLane`]
 /// per branch or pass, in the order a caller draws them (running
 /// lanes first, then finished, then waiting -- [`build_level_rail`]
 /// doesn't itself sort; a caller with limited rows still needs the
@@ -2081,7 +2081,7 @@ pub struct BandLane {
     pub progress: BandProgress,
 }
 
-/// A lane's own progress, in brief (DESIGN.md §6.3f: `⏳ tests
+/// A lane's own progress, in brief (DESIGN.md §6.3g: `⏳ tests
 /// ⟳ suite 1 of 3`, `● lint ● scan 1.2s`): [`BandProgress::Active`]
 /// is the lane's own deepest currently-live station, read the same
 /// way a collapsed container's headline would be -- a loop reads as
@@ -2102,7 +2102,7 @@ pub enum BandProgress {
 }
 
 /// The one function this module's own level support comes down to
-/// (DESIGN.md §6.3f): `host`'s own direct children, as one station
+/// (DESIGN.md §6.3g): `host`'s own direct children, as one station
 /// per plain step, a decision's own full station and fork, or a
 /// parallel section's own station and band -- the run's own root
 /// additionally gets the `Start`/`End` markers ([`build_rail`]'s own
@@ -2134,7 +2134,7 @@ pub fn build_level_rail(
     let is_root = host_idx == 0;
     let mut items = Vec::new();
     if is_root {
-        // DESIGN.md §6.3f's own frames: the run's own level keeps
+        // DESIGN.md §6.3g's own frames: the run's own level keeps
         // `Start`'s own start clock and engine, exactly like
         // `build_rail`'s own Start/End for the All tiles' rail.
         items.push(LevelItem::Station(start_station(header, zone)));
@@ -2176,7 +2176,7 @@ fn build_level_children(rows: &[Row], start: usize, depth: usize, ctx: &Ctx<'_>)
 }
 
 /// A step of the level that has no row of its own yet (DESIGN.md
-/// §6.3f) -- this level's own children end once `rows` does, but the
+/// §6.3g) -- this level's own children end once `rows` does, but the
 /// plan may still name later ones [`PlanTree::later_siblings`] never
 /// dispatched yet, each drawn the same ahead station an already-
 /// observed `Pending` row already draws (`plain_station`).
@@ -2413,7 +2413,7 @@ fn build_one_level_child(
     }
 }
 
-/// A sequential loop's own collapsed station (DESIGN.md §6.3f): its
+/// A sequential loop's own collapsed station (DESIGN.md §6.3g): its
 /// own name, which pass it's on while it runs (`2 of 3`, `2 of ≤6`,
 /// [`loop_level_progress_text`]) or how many it ran once it has
 /// ended (`3 passes`), and its tokens on a third row when it has
@@ -2425,7 +2425,7 @@ fn collapsed_loop_station(row: &Row, ctx: &Ctx<'_>) -> Station {
         return container_ahead_station(row, ctx);
     }
     let tokens = row_tokens(&row.path, ctx.flat, ctx.model);
-    // DESIGN.md §6.3f: the loop glyph is the running `⟳` the
+    // DESIGN.md §6.3g: the loop glyph is the running `⟳` the
     // breadcrumb above already echoes -- once the loop itself has
     // ended, its own station reads done/failed like any other
     // (`✓`/`✗`), the pass count carrying the "this was a loop" news
@@ -2483,7 +2483,7 @@ fn loop_level_progress_text(row: &Row, ctx: &Ctx<'_>) -> String {
     }
 }
 
-/// A parallel section's own station and band (DESIGN.md §6.3f):
+/// A parallel section's own station and band (DESIGN.md §6.3g):
 /// `row`'s own direct children split into lanes (a tree loop's own
 /// passes, or a tree `dynamic`'s own named children whose
 /// `parent_flow` is [`Flow::Tree`]) and, for a `dynamic` with its own
@@ -2537,7 +2537,7 @@ fn build_level_band(
         .into_iter()
         .map(|r| build_band_lane(r, ctx))
         .collect();
-    // DESIGN.md §6.3f: "waiting ones are lanes too" -- a tree loop's
+    // DESIGN.md §6.3g: "waiting ones are lanes too" -- a tree loop's
     // own total (known once `loop_progress.total` is) names every
     // pass it will ever dispatch, not merely the ones a concurrency
     // bound has let run so far; a pass with no row of its own yet
@@ -2553,7 +2553,7 @@ fn build_level_band(
             }
         }
     } else {
-        // DESIGN.md §6.3f: "the branches of a tree dynamic come from
+        // DESIGN.md §6.3g: "the branches of a tree dynamic come from
         // the plan" -- a branch the plan already names but nothing
         // has dispatched yet gets a waiting lane too, the same way a
         // loop's own undispatched pass now does.
@@ -2614,7 +2614,7 @@ fn build_level_band(
     (items, j)
 }
 
-/// A lane's own name (DESIGN.md §6.3f): the branch's plan name, or
+/// A lane's own name (DESIGN.md §6.3g): the branch's plan name, or
 /// for a tree loop's own pass, the same `pass N` [`build_selected_
 /// pass`]'s label already reads, followed by its own resolved `each`
 /// value when it has one (the Selected pane's own title for that
@@ -2647,7 +2647,7 @@ fn build_band_lane(row: &Row, ctx: &Ctx<'_>) -> BandLane {
 }
 
 /// A tree loop's own pass with no row of its own yet (DESIGN.md
-/// §6.3f) -- [`band_lane_name`]'s own `pass N` naming, for a pass
+/// §6.3g) -- [`band_lane_name`]'s own `pass N` naming, for a pass
 /// that has never been dispatched rather than one a real [`Row`]
 /// already describes.
 fn waiting_pass_lane(loop_path: &str, index: u64, ctx: &Ctx<'_>) -> BandLane {
@@ -2663,7 +2663,7 @@ fn waiting_pass_lane(loop_path: &str, index: u64, ctx: &Ctx<'_>) -> BandLane {
     }
 }
 
-/// A lane's own progress (DESIGN.md §6.3f): a finished lane reads its
+/// A lane's own progress (DESIGN.md §6.3g): a finished lane reads its
 /// duration and tokens, a not-yet-started one has none to show yet,
 /// and a running one reads its own deepest currently-live station
 /// ([`band_lane_current`]) the same way a collapsed container's

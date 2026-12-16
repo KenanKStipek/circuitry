@@ -5161,7 +5161,7 @@ pub struct SelectedPassStep {
     pub cached_in: Option<u64>,
     pub usual: Option<u64>,
     pub produced: Option<String>,
-    /// A loop step's own pass count (DESIGN.md §6.3f: `⟳ pass 1 of
+    /// A loop step's own pass count (DESIGN.md §6.3g: `⟳ pass 1 of
     /// 3`), [`crate::level::loop_progress_count_text`]'s own text --
     /// `None` for a prompt step, whose own tokens stand in its place.
     pub loop_count_text: Option<String>,
@@ -5177,7 +5177,7 @@ pub struct SelectedPassStep {
 pub struct SelectedPass {
     pub index: usize,
     pub label: String,
-    /// A selected band lane's own title (DESIGN.md §6.3f: "the pane
+    /// A selected band lane's own title (DESIGN.md §6.3g: "the pane
     /// today's code draws for a selected pass, for that branch") --
     /// the branch's own name, standing in for `Pass N · label` whole,
     /// never combined with it. `None` for an actual loop pass, whose
@@ -5218,7 +5218,7 @@ pub struct FlowScreen {
     /// breadcrumb`): every loop strictly between the run's own root
     /// and `level`.
     pub breadcrumb: Vec<String>,
-    /// The indicator row's own ends at `level` (DESIGN.md §6.3f): at
+    /// The indicator row's own ends at `level` (DESIGN.md §6.3g): at
     /// the run's own root, `(None, None)` -- the indicator falls
     /// back to `Start`/`End` on its own; at a level inside a
     /// sequential loop, the neighbouring passes' own labels, `None`
@@ -5264,7 +5264,7 @@ fn loop_story_lines(
             let total = r.loop_progress.and_then(|p| p.total)?;
             let node = flat.get(&r.path);
             let ts = node.and_then(|n| n.created_at.clone());
-            // DESIGN.md §6.3f: a loop or a decision inside a pass or
+            // DESIGN.md §6.3g: a loop or a decision inside a pass or
             // a branch is named with its own parents down to (never
             // including) the nearest enclosing parallel section's own
             // host -- a loop pass or a parallel section's own lane,
@@ -5297,7 +5297,7 @@ fn loop_story_lines(
                 .flatten()
                 .and_then(|n| n.value.get("iterations"))
                 .and_then(Value::as_u64);
-            // DESIGN.md §6.3f: "a sequential loop's line says
+            // DESIGN.md §6.3g: "a sequential loop's line says
             // nothing about width" -- only a tree-flowed loop's own
             // line ever reads a width at all; `loop_wide` itself
             // still reads `Some(1)` for a chain loop (callers that
@@ -5464,7 +5464,7 @@ fn build_selected_pass(
 /// [`build_selected_pass`]'s and [`build_selected_band_lane`]'s
 /// shared per-step list: a prompt reads its own tokens and produced
 /// text, as it always has; a loop reads its own pass count instead
-/// (DESIGN.md §6.3f: `⟳ pass 1 of 3`) -- neither has the other's.
+/// (DESIGN.md §6.3g: `⟳ pass 1 of 3`) -- neither has the other's.
 fn selected_pass_steps(
     children: &[&Row],
     flat: &BTreeMap<String, NodeMeta>,
@@ -5514,7 +5514,7 @@ fn selected_pass_steps(
         .collect()
 }
 
-/// A selected band lane's own pane (DESIGN.md §6.3f: "the pane
+/// A selected band lane's own pane (DESIGN.md §6.3g: "the pane
 /// today's code draws for a selected pass, for that branch") --
 /// `lane_path` is the branch's or pass's own row, directly (never an
 /// `iter_N` path parsed back into a loop and an index, the way
@@ -5536,7 +5536,7 @@ fn build_selected_band_lane(
         .filter(|r| r.depth == lane_row.depth + 1 && r.path.starts_with(&format!("{lane_path}.")))
         .collect();
     // A tree dynamic's own branch can be a plain step rather than a
-    // `use` child (DESIGN.md §6.3f) -- it has nothing of its own
+    // `use` child (DESIGN.md §6.3g) -- it has nothing of its own
     // underneath, so the caller's plain `selected_step` pane is the
     // one that actually has something to show for it.
     if children.is_empty() {
@@ -5571,7 +5571,7 @@ fn build_selected_band_lane(
 
 /// `rows` is always `render::RenderState::unfolded_rows`, never
 /// `RenderState::rows` -- the tree screen's own folding plays no
-/// The indicator row's own ends at `level` (DESIGN.md §6.3f): at
+/// The indicator row's own ends at `level` (DESIGN.md §6.3g): at
 /// the run's own root, `(None, None)` -- the caller falls back to
 /// `Start`/`End` on its own; at a level inside a sequential loop,
 /// the previous and next pass's own labels (`pass N`, 1-indexed),
@@ -5669,7 +5669,7 @@ pub fn build_flow(
         }
         Some(_) => None,
     };
-    // A selected band lane (DESIGN.md §6.3f: "the pane today's code
+    // A selected band lane (DESIGN.md §6.3g: "the pane today's code
     // draws for a selected pass, for that branch") takes the same
     // slot `selected_pass` already has -- checked before the plain
     // `selected_step`/`selected_decision` fallback below, the same
@@ -7686,6 +7686,7 @@ mod tests {
             labels: None,
             enabled: true,
             resume_mode: electricity_bytecode::ResumeMode::Continue,
+            label: None,
         };
         let root = Op {
             path: root_path,
@@ -7715,6 +7716,7 @@ mod tests {
                     labels: None,
                     enabled: true,
                     resume_mode: electricity_bytecode::ResumeMode::Continue,
+                    label: None,
                 }],
                 overlay: false,
             }),
@@ -7722,6 +7724,7 @@ mod tests {
             labels: None,
             enabled: true,
             resume_mode: electricity_bytecode::ResumeMode::Continue,
+            label: None,
         };
         let program = Program {
             root,

@@ -6,7 +6,7 @@
 use crate::CompileError;
 use electricity_bytecode::{Escape, TemplateText};
 use electricity_template::{SyntaxCheck, template_syntax_error_with};
-use electricity_value::Value;
+use electricity_value::{Dict, Value};
 
 /// Ports `core/compiler.py::_check_templates`: every string leaf nested
 /// anywhere in *value* (through dicts/lists) must be a well-formed
@@ -78,6 +78,31 @@ pub(crate) fn template_text(
 ) -> Result<TemplateText, CompileError> {
     check_templates(&Value::Str(raw.to_string()), effect_path, field, composable)?;
     Ok(TemplateText::new(raw, composable, escape))
+}
+
+/// `core/compiler.py::_compile_effect_label` (#861): an effect's own
+/// `label:`, checked for Mustache syntax the same way every other
+/// template field on this effect is -- non-composable (no `{{> name}}`
+/// splicing, like `if`/`while.template`) and unescaped (a label is
+/// display text, never HTML, the same reasoning `template_text`'s own
+/// prompt-text callers use). A non-string value is schema validation's
+/// job, like any other wrong-typed key -- silently `None` here, the
+/// same as every other optional string field this module's callers
+/// read with `optional_str`.
+pub(crate) fn compile_effect_label(
+    effect: &Dict,
+    effect_path: &str,
+) -> Result<Option<TemplateText>, CompileError> {
+    match effect.get(&Value::Str("label".to_string())) {
+        Some(Value::Str(raw)) => Ok(Some(template_text(
+            raw,
+            effect_path,
+            "label",
+            false,
+            Escape::None,
+        )?)),
+        _ => Ok(None),
+    }
 }
 
 #[cfg(test)]

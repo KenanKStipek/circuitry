@@ -85,6 +85,7 @@ fn mapping() -> BTreeMap<(&'static str, &'static str), &'static str> {
     add("PromptDefinition", "assets", "effects::PromptOp::assets");
     add("PromptDefinition", "retries", "effects::PromptOp::retries");
     add("PromptDefinition", "on_error", "op::Op::on_error");
+    add("PromptDefinition", "label", "op::Op::label");
     add(
         "PromptDefinition",
         "description",
@@ -145,6 +146,7 @@ fn mapping() -> BTreeMap<(&'static str, &'static str), &'static str> {
         "effects::ToolOp::timeout_ms",
     );
     add("ToolDefinition", "on_error", "op::Op::on_error");
+    add("ToolDefinition", "label", "op::Op::label");
     add(
         "ToolDefinition",
         "description",
@@ -199,6 +201,7 @@ fn mapping() -> BTreeMap<(&'static str, &'static str), &'static str> {
     add("UseDefinition", "outputs", "effects::UseOp::outputs");
     add("UseDefinition", "validate", "effects::UseOp::validate");
     add("UseDefinition", "on_error", "op::Op::on_error");
+    add("UseDefinition", "label", "op::Op::label");
     add(
         "UseDefinition",
         "resume",
@@ -239,6 +242,7 @@ fn mapping() -> BTreeMap<(&'static str, &'static str), &'static str> {
     add("YieldDefinition", "template", "effects::YieldOp::template");
     add("YieldDefinition", "inputs", "effects::YieldOp::inputs");
     add("YieldDefinition", "on_error", "op::Op::on_error");
+    add("YieldDefinition", "label", "op::Op::label");
     add(
         "YieldDefinition",
         "description",
@@ -302,6 +306,7 @@ fn mapping() -> BTreeMap<(&'static str, &'static str), &'static str> {
     );
     // ReflectorDefinition has no on_error field of its own in Python.
     add("ReflectorDefinition", "enabled", "op::Op::enabled");
+    add("ReflectorDefinition", "label", "op::Op::label");
 
     // DynamicDefinition -> region::Region::{Block,Parallel,TryFinally}
     add("DynamicDefinition", "name", "op::Op::name");
@@ -331,6 +336,7 @@ fn mapping() -> BTreeMap<(&'static str, &'static str), &'static str> {
         "region::Region::Parallel::stop_on_error",
     );
     add("DynamicDefinition", "on_error", "op::Op::on_error");
+    add("DynamicDefinition", "label", "op::Op::label");
     add(
         "DynamicDefinition",
         "resume",
@@ -377,6 +383,7 @@ fn mapping() -> BTreeMap<(&'static str, &'static str), &'static str> {
         "region::Region::If::threshold",
     );
     add("ConditionalDefinition", "on_error", "op::Op::on_error");
+    add("ConditionalDefinition", "label", "op::Op::label");
     add("ConditionalDefinition", "enabled", "op::Op::enabled");
     add("ConditionalDefinition", "labels", "op::Op::labels");
 
@@ -413,6 +420,7 @@ fn mapping() -> BTreeMap<(&'static str, &'static str), &'static str> {
         "region::Region::Loop::min_iterations",
     );
     add("LoopDefinition", "on_error", "op::Op::on_error");
+    add("LoopDefinition", "label", "op::Op::label");
     add("LoopDefinition", "collect", "region::Region::Loop::collect");
     add(
         "LoopDefinition",

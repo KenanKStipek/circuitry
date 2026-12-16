@@ -57,6 +57,7 @@
                                 }
                               }
                             },
+                            "label": null,
                             "labels": null,
                             "name": "a",
                             "on_error": "Fail",
@@ -114,6 +115,7 @@
                                 }
                               }
                             },
+                            "label": null,
                             "labels": null,
                             "name": "cleanup",
                             "on_error": "Fail",
@@ -137,6 +139,7 @@
                   }
                 }
               },
+              "label": null,
               "labels": null,
               "name": "group",
               "on_error": "Fail",
@@ -155,6 +158,7 @@
         }
       }
     },
+    "label": null,
     "labels": null,
     "name": "prime",
     "on_error": "Fail",

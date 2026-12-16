@@ -13327,7 +13327,7 @@ fn selected_pass_lines(
             Style::default().fg(ctx.theme.fg_muted),
         );
         if let Some(count) = &step.loop_count_text {
-            // DESIGN.md §6.3f: a loop step of a selected band lane
+            // DESIGN.md §6.3g: a loop step of a selected band lane
             // reads its own pass count, exactly as a running loop's
             // own station already does -- never the prompt-shaped
             // status word and token block the rest of this loop body
@@ -14829,7 +14829,7 @@ fn flow_paint_fork(
 }
 
 fn flow_key_bar_items(area_width: u16) -> Vec<(&'static str, &'static str)> {
-    // DESIGN.md §6.3f: the rail's own level keys -- `enter` goes a
+    // DESIGN.md §6.3g: the rail's own level keys -- `enter` goes a
     // level in, `esc` a level out, `[`/`]` steps a sequential loop's
     // own pass, `↑↓` selects a lane.
     let mut items = vec![("←→", "Scroll")];
@@ -14918,7 +14918,7 @@ fn flow_now_text(header: &oscilloscope_core::render::Header, now: &str, ctx: &Dr
 
 use oscilloscope_core::rail::{Band, BandLane, BandProgress, LevelItem};
 
-/// A lane's own name column, text only (DESIGN.md §6.3f's band):
+/// A lane's own name column, text only (DESIGN.md §6.3g's band):
 /// glyph and separating space are two further cells the caller adds
 /// on top.
 const LEVEL_NAME_TEXT_WIDTH: usize = 9;
@@ -14936,14 +14936,14 @@ const BAND_LAST_CAP: char = '\u{255a}';
 const BAND_INNER_CLOSE: &str = "\u{2550}\u{2563}";
 const BAND_LAST_CLOSE: &str = "\u{2550}\u{255d}";
 /// The band's own fixed number of visible lanes at once (DESIGN.md
-/// §6.3f: "more lanes than the pane has rows") -- a static cap
+/// §6.3g: "more lanes than the pane has rows") -- a static cap
 /// rather than the pane's own actual remaining rows, the same
 /// simplification [`flow_lane_window`]'s own fixed `VISIBLE` already
 /// makes for a fork's lanes.
 const BAND_VISIBLE: usize = 8;
 
 /// Running lanes first, then finished, then waiting; plan order
-/// within each group (DESIGN.md §6.3f) -- [`crate::rail::
+/// within each group (DESIGN.md §6.3g) -- [`crate::rail::
 /// build_level_rail`] itself never sorts its own `Band::lanes`, so
 /// every caller that draws one does, here.
 fn flow_sorted_band_lanes(band: &Band) -> Vec<&BandLane> {
@@ -15002,7 +15002,7 @@ fn flow_band_folded(band: &Band, app: &App, area_width: u16) -> bool {
     if let Some(&open) = app.flow_lanes_open.get(&band.path) {
         return open == 0;
     }
-    // DESIGN.md §6.3f: "it starts open when the pane has the rows" --
+    // DESIGN.md §6.3g: "it starts open when the pane has the rows" --
     // the band's own default is the rail's own row budget, not a
     // fixed lane count the way a fork's older band already folds at.
     band.lanes.len() as u16 > app.flow_rail_rows || area_width < 100
@@ -15035,7 +15035,7 @@ fn flow_band_lane_glyph(status: StatusKind, ctx: &DrawCtx) -> (char, Style) {
     )
 }
 
-/// A lane's own progress column (DESIGN.md §6.3f): an active lane
+/// A lane's own progress column (DESIGN.md §6.3g): an active lane
 /// reads its own glyph and brief text (`\u{27f3} suite 1 of 3`,
 /// `\u{25cf} scan 1.2s`), a finished one its duration and tokens
 /// when it has any, a waiting one nothing at all yet.
@@ -15048,7 +15048,7 @@ fn flow_band_progress_text(
         BandProgress::Active { kind, status, text } => {
             let glyph = format!("{} ", tape_glyph(*kind, *status));
             if *kind == oscilloscope_core::render::RowKind::Loop {
-                // DESIGN.md §6.3f: a running loop's own lane reads its
+                // DESIGN.md §6.3g: a running loop's own lane reads its
                 // glyph in the loop's own colour (`accent.secondary`),
                 // its breadcrumb-style progress text in the station's
                 // usual running colour -- the two never share a style.
@@ -15070,7 +15070,7 @@ fn flow_band_progress_text(
                 text.push(' ');
                 text.push_str(&oscilloscope_core::format::format_tokens(*tokens));
             }
-            // DESIGN.md §6.3f: a finished lane reads its own duration
+            // DESIGN.md §6.3g: a finished lane reads its own duration
             // and tokens in its own status colour, the same colour its
             // glyph and name already read in, never a flat muted grey.
             let style = tape_glyph_style(
@@ -15084,7 +15084,7 @@ fn flow_band_progress_text(
     }
 }
 
-/// A parallel section's own band (DESIGN.md §6.3f): the station
+/// A parallel section's own band (DESIGN.md §6.3g): the station
 /// before it already drew its own three rows; this draws one row
 /// per visible lane, double-lined, folding into today's `\u{2550}\u{2550}
 /// N lanes + \u{2550}\u{2550}` block exactly as a fork already does at four
@@ -15224,7 +15224,7 @@ fn flow_paint_band(
                     &progress_spans,
                     top_progress_w,
                 );
-                // DESIGN.md §6.3f: "the closing joints share one
+                // DESIGN.md §6.3g: "the closing joints share one
                 // column" -- every lane closes at the first lane's
                 // own width (`tail_x`), never its own, however much
                 // shorter its own progress text is.
@@ -15254,7 +15254,7 @@ fn flow_paint_band(
                     let cap_style = if matches!(lane.progress, BandProgress::Active { .. }) {
                         tee_style
                     } else {
-                        // DESIGN.md §6.3f: a finished or waiting lane's own
+                        // DESIGN.md §6.3g: a finished or waiting lane's own
                         // cap and close read the rail's own past colour, never
                         // the dim used for ahead work that has not started yet.
                         Style::default().fg(ctx.theme.border)
@@ -15480,7 +15480,7 @@ fn flow_level_now_arrow_x(items: &[LevelItem], app: &App, area_width: u16) -> Op
         match item {
             LevelItem::Station(s) => {
                 // A parallel section's own host station never gets the
-                // arrow itself (DESIGN.md §6.3f): the band right after
+                // arrow itself (DESIGN.md §6.3g): the band right after
                 // it (`build_level_band`'s own pairing) does, since
                 // that's where the work it stands for actually is.
                 let hosts_a_band = matches!(items.get(i + 1), Some(LevelItem::Band(_)));
@@ -15517,7 +15517,7 @@ fn flow_level_now_arrow_x(items: &[LevelItem], app: &App, area_width: u16) -> Op
                     .iter()
                     .any(|l| matches!(l.progress, BandProgress::Active { .. }));
                 if has_live {
-                    return Some(x_start + 4); // DESIGN.md §6.3f: the first lane's own content, past "═╦═ " (BAND_LEAD)
+                    return Some(x_start + 4); // DESIGN.md §6.3g: the first lane's own content, past "═╦═ " (BAND_LEAD)
                 }
             }
         }
@@ -15663,7 +15663,7 @@ fn flow_level_resolve_scroll(
 }
 
 /// [`flow_indicator_line`]'s own counterpart for the level's own
-/// items (DESIGN.md §6.3f): at the run's own level, `Start`/`End`
+/// items (DESIGN.md §6.3g): at the run's own level, `Start`/`End`
 /// stand in on their own side exactly as today; at a level inside a
 /// sequential loop, the neighbouring passes do instead, nothing on a
 /// side with no neighbour.
@@ -17036,7 +17036,7 @@ fn draw_flow_level_rail_pane(
     }
     fill_border_rows(frame, inner, border_color);
 
-    // DESIGN.md §6.3f: a parallel section's own band reads this (set
+    // DESIGN.md §6.3g: a parallel section's own band reads this (set
     // ahead of `scroll`'s own resolution, so both agree within this
     // redraw) to pick its own default fold -- "it starts open when
     // the pane has the rows".
@@ -17051,7 +17051,7 @@ fn draw_flow_level_rail_pane(
         nothing_to_follow,
     );
 
-    // DESIGN.md §6.3f: the breadcrumb above the rail, naming every
+    // DESIGN.md §6.3g: the breadcrumb above the rail, naming every
     // loop container down to the level actually drawn, every one
     // with its own progress; "run" alone at the run's own level.
     // "run" itself and the `›` separators are muted; each segment's
@@ -17386,6 +17386,7 @@ mod golden_tests {
             labels: None,
             enabled: true,
             resume_mode: electricity_bytecode::ResumeMode::Continue,
+            label: None,
         }
     }
 
@@ -17419,6 +17420,7 @@ mod golden_tests {
             labels: None,
             enabled: true,
             resume_mode: electricity_bytecode::ResumeMode::Continue,
+            label: None,
         }
     }
 
@@ -17466,6 +17468,7 @@ mod golden_tests {
                         labels: None,
                         enabled: true,
                         resume_mode: electricity_bytecode::ResumeMode::Continue,
+                        label: None,
                     },
                 ],
                 overlay: false,
@@ -17474,6 +17477,7 @@ mod golden_tests {
             labels: None,
             enabled: true,
             resume_mode: electricity_bytecode::ResumeMode::Continue,
+            label: None,
         };
         let program = Program {
             root,
@@ -17518,6 +17522,7 @@ mod golden_tests {
                     labels: None,
                     enabled: true,
                     resume_mode: electricity_bytecode::ResumeMode::Continue,
+                    label: None,
                 }],
                 overlay: false,
             }),
@@ -17525,6 +17530,7 @@ mod golden_tests {
             labels: None,
             enabled: true,
             resume_mode: electricity_bytecode::ResumeMode::Continue,
+            label: None,
         };
         let program = Program {
             root,
@@ -20311,6 +20317,7 @@ mod golden_tests {
             labels: None,
             enabled: true,
             resume_mode: electricity_bytecode::ResumeMode::Continue,
+            label: None,
         };
         let program = Program {
             root,

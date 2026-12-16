@@ -29,12 +29,13 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
-from .core.cancellation import get_token, run_tracked
+from .core.cancellation import OutputNotHandedOver, get_token, run_tracked
 
 #: Variables a parent pi or Claude Code session exports to its children.
 #: A CLI that inherits them acts as part of that session, so they are
@@ -75,6 +76,20 @@ _STDERR_TAIL_CHARS = 2000
 #: pi stop reasons that mean the call failed.
 _PI_ERROR_STOP_REASONS = frozenset({"error", "aborted"})
 
+#: pi prints many ``message_update`` delta lines; this is a plain prefix
+#: check, cheaper than a full ``json.loads`` on every one of them, and safe
+#: because pi's own lines always put ``"type"`` first. The single source
+#: for this knowledge (#856): ``agent_live.py``'s own ``LiveTracker`` uses
+#: it unparsed, to skip a ``message_update`` line before ever calling
+#: ``json.loads`` on it; :func:`pi_stream_delta` below uses it to decide
+#: whether a line is worth parsing at all.
+PI_MESSAGE_UPDATE_RE = re.compile(r'^\{\s*"type"\s*:\s*"message_update"')
+
+#: Claude Code's own ``--include-partial-messages`` wraps each raw
+#: Anthropic Messages API SSE event in a ``stream_event`` line; the same
+#: cheap prefix check as :data:`PI_MESSAGE_UPDATE_RE`, for the same reason.
+CLAUDE_STREAM_EVENT_RE = re.compile(r'^\{\s*"type"\s*:\s*"stream_event"')
+
 
 class AgentCliError(RuntimeError):
     """A coding-agent CLI call failed; the message names the CLI and carries
@@ -113,6 +128,113 @@ class AgentCliResult:
     cost_usd: float | None = None
     finish_reason: str | None = None
     structured_output: Any = None
+
+
+@dataclass(frozen=True)
+class AgentCliDelta:
+    """One streamed delta read from a coding-agent CLI's own event line
+    (#856): ``kind`` tells a reply-text delta from a thinking delta;
+    ``text`` is the characters this delta added. Never carries anything
+    beyond that one piece of text — no tool arguments, no ids.
+    """
+
+    kind: Literal["text", "thinking"]
+    text: str
+
+
+def pi_stream_delta(line: str) -> AgentCliDelta | None:
+    """One delta from a line of ``pi --mode json``'s event stream, or
+    ``None`` for a line that isn't a ``message_update`` delta, or is one
+    this doesn't recognise (#856).
+
+    pi's own ``message_update`` event is its ``usage`` plus one
+    ``assistantMessageEvent`` (pi's own ``AgentEvent``/``
+    AssistantMessageEvent`` union — not the Anthropic Messages API's own
+    SSE shape, which only ``claude_stream_delta`` below reads). The kinds
+    this reads are ``text_delta``/``thinking_delta``, each with its own
+    ``delta`` as a plain string; every other kind — ``start``,
+    ``thinking_start``/``thinking_end``, ``text_start``/``text_end`` (whose
+    own ``content`` repeats what the deltas already carried), a tool
+    call's own ``toolcall_start``/``toolcall_delta``/``toolcall_end``
+    (never reply text), ``done``, ``error`` — gives no delta.
+    """
+    if not PI_MESSAGE_UPDATE_RE.match(line):
+        return None
+    try:
+        event = json.loads(line)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(event, dict):
+        return None
+    assistant_event = event.get("assistantMessageEvent")
+    if not isinstance(assistant_event, dict):
+        return None
+    kind = assistant_event.get("type")
+    delta = assistant_event.get("delta")
+    if not isinstance(delta, str):
+        return None
+    if kind == "text_delta":
+        return AgentCliDelta(kind="text", text=delta)
+    if kind == "thinking_delta":
+        return AgentCliDelta(kind="thinking", text=delta)
+    return None
+
+
+def claude_stream_delta(line: str, *, has_schema: bool = False) -> AgentCliDelta | None:
+    """One delta from a line of ``claude --output-format stream-json
+    --include-partial-messages``'s event stream, or ``None`` for a line
+    that isn't one, or is one this doesn't recognise (#856).
+
+    ``--include-partial-messages`` wraps each raw Anthropic Messages API
+    SSE event in ``{"type": "stream_event", "event": {...}, ...}``
+    (``parent_tool_use_id``/``uuid``/``session_id`` alongside it, ignored);
+    this reads only its ``content_block_delta`` events, whose own
+    ``delta.type`` is ``text_delta``/``thinking_delta`` with a string
+    ``text``/``thinking`` — a ``signature_delta`` gives no delta, the
+    same as any other ``delta.type``.
+
+    ``has_schema`` -- whether this call itself passed ``--json-schema``
+    (``claude_command``'s own argument, never a property of the CLI's
+    output alone) -- also reads ``input_json_delta``'s own
+    ``partial_json`` as a text delta: with a schema, Claude Code makes
+    the model answer by calling a structured-output tool instead of
+    ever writing a ``text_delta`` for the answer itself, so that tool
+    call's own streamed arguments *are* the reply (issue #856). Without
+    a schema this still gives no delta, exactly as before -- a real
+    tool call's own arguments are never reply text.
+    """
+    if not CLAUDE_STREAM_EVENT_RE.match(line):
+        return None
+    try:
+        event = json.loads(line)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(event, dict) or event.get("type") != "stream_event":
+        return None
+    inner = event.get("event")
+    if not isinstance(inner, dict) or inner.get("type") != "content_block_delta":
+        return None
+    return _delta_from_sse_shape(inner.get("delta"), has_schema=has_schema)
+
+
+def _delta_from_sse_shape(delta: Any, *, has_schema: bool = False) -> AgentCliDelta | None:
+    """An :class:`AgentCliDelta` from an Anthropic Messages API SSE
+    ``content_block_delta``'s own ``delta`` object (``text_delta``/
+    ``thinking_delta``, plus ``input_json_delta`` when ``has_schema``),
+    or ``None`` for anything else — :func:`claude_stream_delta`'s own
+    helper (pi's event shape is unrelated to this one; see
+    :func:`pi_stream_delta`).
+    """
+    if not isinstance(delta, dict):
+        return None
+    dtype = delta.get("type")
+    if dtype == "text_delta" and isinstance(delta.get("text"), str):
+        return AgentCliDelta(kind="text", text=delta["text"])
+    if dtype == "thinking_delta" and isinstance(delta.get("thinking"), str):
+        return AgentCliDelta(kind="thinking", text=delta["thinking"])
+    if has_schema and dtype == "input_json_delta" and isinstance(delta.get("partial_json"), str):
+        return AgentCliDelta(kind="text", text=delta["partial_json"])
+    return None
 
 
 def child_env(
@@ -179,8 +301,18 @@ def claude_command(
     persist_session: bool = False,
     extra_args: Sequence[str] = (),
     strict_mcp: bool = True,
+    stream: bool = True,
 ) -> list[str]:
-    """argv for ``claude -p --output-format json``; the prompt goes on stdin.
+    """argv for ``claude -p``; the prompt goes on stdin.
+
+    ``stream=True`` (the default) runs ``--output-format stream-json
+    --verbose --include-partial-messages``, which prints one JSON event
+    per line as the model replies, text and thinking deltas among them
+    (#856), plus the same terminal result object ``stream=False``'s
+    ``--output-format json`` prints as its one and only line —
+    :func:`parse_claude_output` reads that terminal event either way, so
+    the two never disagree on the answer. ``--verbose`` is required by
+    ``stream-json`` in non-interactive mode.
 
     ``model`` is left to Claude Code's default when empty. ``json_schema``
     adds ``--json-schema`` as :func:`claude_json_schema` sends it (the answer
@@ -192,7 +324,17 @@ def claude_command(
     that session (``--resume``); without one, ``persist_session=False`` adds
     ``--no-session-persistence``. ``extra_args`` go last.
     """
-    cmd = [binary, "-p", "--output-format", "json"]
+    if stream:
+        cmd = [
+            binary,
+            "-p",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--include-partial-messages",
+        ]
+    else:
+        cmd = [binary, "-p", "--output-format", "json"]
     if not tools:
         cmd += ["--tools", ""]
     if strict_mcp:
@@ -255,8 +397,11 @@ def run_agent_cli(
     ``input`` is written to stdin, which is then closed. Tracked by
     ``core.cancellation``: a cancelled run kills the whole process group and
     raises ``RunCancelledBySignal``. Raises :class:`AgentCliTimeout` after
-    ``timeout_seconds`` (the group is killed first) and
-    :class:`AgentCliError` when the binary cannot be started.
+    ``timeout_seconds`` (the group is killed first; when the binary had
+    exited by then and only its output was still being handed to
+    ``on_line``, nothing is killed, and whatever the binary left running
+    is left as after any other exit) and :class:`AgentCliError` when the
+    binary cannot be started.
 
     ``on_line``, when given, sees each line of stdout as it arrives (#636) --
     see :func:`circuitry.core.cancellation.run_tracked`.
@@ -272,6 +417,10 @@ def run_agent_cli(
             new_session=True,
             on_line=on_line,
         )
+    except OutputNotHandedOver as exc:
+        raise AgentCliTimeout(
+            f"{name} exited, but its output was still being read after {timeout_seconds:g}s."
+        ) from exc
     except subprocess.TimeoutExpired as exc:
         raise AgentCliTimeout(
             f"{name} did not finish within {timeout_seconds:g}s; it was stopped "
@@ -285,6 +434,21 @@ def run_agent_cli(
     return proc
 
 
+def split_json_lines(stdout: str) -> list[str]:
+    """``stdout`` split into lines the way one JSON object per line from
+    `pi` or Claude Code must be: at ``\n`` only, each line's own trailing
+    ``\r`` dropped -- never :meth:`str.splitlines`'s own wider rule.
+
+    ``str.splitlines()`` also breaks a line at U+2028, U+2029 and U+0085;
+    a Node CLI's own ``JSON.stringify`` leaves all three raw inside a
+    string value, so a reply containing one cuts the line that carries it
+    in two, and neither half parses as JSON (#871). Used everywhere stdout
+    from `pi` or Claude Code is read as one JSON object per line: both
+    adapters' own parsers and the ``agent`` tool's turn/tool-call count.
+    """
+    return [line.removesuffix("\r") for line in stdout.split("\n")]
+
+
 def parse_pi_output(proc: subprocess.CompletedProcess[str]) -> AgentCliResult:
     """Read ``pi --mode json``'s event stream (one JSON object per line).
 
@@ -295,7 +459,7 @@ def parse_pi_output(proc: subprocess.CompletedProcess[str]) -> AgentCliResult:
     cost are summed over every assistant message.
     """
     events: list[dict[str, Any]] = []
-    for line in (proc.stdout or "").splitlines():
+    for line in split_json_lines(proc.stdout or ""):
         if not line.strip():
             continue
         try:
@@ -355,8 +519,12 @@ def parse_claude_output(
     proc: subprocess.CompletedProcess[str],
     *,
     json_schema: Mapping[str, Any] | None = None,
+    stream: bool = True,
 ) -> AgentCliResult:
-    """Read ``claude --output-format json``'s single result object.
+    """Read ``claude``'s terminal result object — ``--output-format json``'s
+    one and only line, or, with ``stream=True`` (:func:`claude_command`'s
+    own default), ``stream-json``'s last line, the same object under a
+    stream of progress events.
 
     ``is_error`` raises :class:`AgentCliError` carrying Claude Code's own
     ``result`` text (e.g. "... version 2.1.280 or newer is required"). With
@@ -364,8 +532,17 @@ def parse_claude_output(
     that value as JSON; ``json_schema`` is the schema given to
     :func:`claude_command`, so a wrapped answer is unwrapped. Otherwise
     ``text`` is the result text, stripped.
+
+    ``stream=True`` requires the object it picks to be the stream's own
+    terminal ``{"type": "result", ...}`` line (or the whole body, when it
+    parses as one single JSON object outright) — a stream killed or ended
+    before that line ever printed leaves only progress events behind, none
+    of them a dict carrying ``"type": "result"``, so this finds none and
+    the call fails exactly like one with no answer at all (#856). A line
+    with no ``"type"`` key still counts: ``stream=False``'s own single-line
+    reply never carries one.
     """
-    raw = _last_json_object(proc.stdout or "")
+    raw = _last_json_object(proc.stdout or "", require_result_type=stream)
     if raw is None:
         raise AgentCliError(_no_answer_message("claude", proc))
     result_text = raw.get("result")
@@ -477,21 +654,36 @@ def _pi_message_text(message: dict[str, Any]) -> str:
     return "".join(parts).strip()
 
 
-def _last_json_object(stdout: str) -> dict[str, Any] | None:
-    """The whole of ``stdout`` as a JSON object, else its last line that is one."""
+def _last_json_object(
+    stdout: str, *, require_result_type: bool = False
+) -> dict[str, Any] | None:
+    """The whole of ``stdout`` as a JSON object, else its last line that is
+    one — with ``require_result_type``, either way the object's own
+    ``"type"`` must be absent or ``"result"`` (#856): a ``stream-json``
+    line that isn't the terminal result always carries some other
+    ``"type"`` (``system``, ``assistant``, ``stream_event``, ...), and a
+    run that printed only one such object as its whole body (killed or
+    ended before the result line) is rejected the same way -- never
+    mistaking mid-stream progress, whole-body or line, for the answer.
+    """
     try:
         whole = json.loads(stdout)
     except json.JSONDecodeError:
         whole = None
     if isinstance(whole, dict):
-        return whole
-    for line in reversed(stdout.splitlines()):
+        if not require_result_type or whole.get("type") in (None, "result"):
+            return whole
+        return None
+    for line in reversed(split_json_lines(stdout)):
         try:
             candidate = json.loads(line)
         except json.JSONDecodeError:
             continue
-        if isinstance(candidate, dict):
-            return candidate
+        if not isinstance(candidate, dict):
+            continue
+        if require_result_type and candidate.get("type") not in (None, "result"):
+            continue
+        return candidate
     return None
 
 

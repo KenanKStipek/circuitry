@@ -1458,6 +1458,7 @@ mod tests {
             labels: None,
             enabled: true,
             resume_mode: electricity_bytecode::ResumeMode::Continue,
+            label: None,
         }
     }
 
@@ -1482,6 +1483,7 @@ mod tests {
             labels: None,
             enabled: true,
             resume_mode: electricity_bytecode::ResumeMode::Continue,
+            label: None,
         }
     }
 
@@ -1534,6 +1536,7 @@ mod tests {
                 labels: None,
                 enabled: true,
                 resume_mode: electricity_bytecode::ResumeMode::Continue,
+                label: None,
             });
 
             let root = Op {
@@ -1547,6 +1550,7 @@ mod tests {
                 labels: None,
                 enabled: true,
                 resume_mode: electricity_bytecode::ResumeMode::Continue,
+                label: None,
             };
             Program {
                 root,
@@ -1595,6 +1599,7 @@ mod tests {
                 labels: None,
                 enabled: true,
                 resume_mode: electricity_bytecode::ResumeMode::Continue,
+                label: None,
             }
         }
 
@@ -1612,6 +1617,7 @@ mod tests {
             labels: None,
             enabled: true,
             resume_mode: electricity_bytecode::ResumeMode::Continue,
+            label: None,
         };
         let program = Program {
             root,
@@ -1658,6 +1664,7 @@ mod tests {
                 labels: None,
                 enabled: true,
                 resume_mode: electricity_bytecode::ResumeMode::Continue,
+                label: None,
             }
         }
 
@@ -1675,6 +1682,7 @@ mod tests {
             labels: None,
             enabled: true,
             resume_mode: electricity_bytecode::ResumeMode::Continue,
+            label: None,
         };
         let program = Program {
             root,
@@ -1723,6 +1731,7 @@ mod tests {
                 labels: None,
                 enabled: true,
                 resume_mode: electricity_bytecode::ResumeMode::Continue,
+                label: None,
             },
         ];
         let root = Op {
@@ -1753,6 +1762,7 @@ mod tests {
                     labels: None,
                     enabled: true,
                     resume_mode: electricity_bytecode::ResumeMode::Continue,
+                    label: None,
                 }],
                 overlay: false,
             }),
@@ -1760,6 +1770,7 @@ mod tests {
             labels: None,
             enabled: true,
             resume_mode: electricity_bytecode::ResumeMode::Continue,
+            label: None,
         };
         let program = Program {
             root,
@@ -1814,6 +1825,7 @@ mod tests {
                     labels: None,
                     enabled: true,
                     resume_mode: electricity_bytecode::ResumeMode::Continue,
+                    label: None,
                 }],
                 overlay: false,
             }),
@@ -1821,6 +1833,7 @@ mod tests {
             labels: None,
             enabled: true,
             resume_mode: electricity_bytecode::ResumeMode::Continue,
+            label: None,
         };
         let program = Program {
             root,
@@ -1859,6 +1872,7 @@ mod tests {
                         labels: None,
                         enabled: true,
                         resume_mode: electricity_bytecode::ResumeMode::Continue,
+                        label: None,
                     }],
                     overlay: false,
                 }),
@@ -1866,6 +1880,7 @@ mod tests {
                 labels: None,
                 enabled: true,
                 resume_mode: electricity_bytecode::ResumeMode::Continue,
+                label: None,
             },
             prompts: Default::default(),
             effect_names: Default::default(),
@@ -1896,6 +1911,7 @@ mod tests {
             labels: None,
             enabled: true,
             resume_mode: electricity_bytecode::ResumeMode::Continue,
+            label: None,
         };
         let program = Program {
             root,
@@ -1951,6 +1967,7 @@ mod tests {
                     labels: None,
                     enabled: true,
                     resume_mode: electricity_bytecode::ResumeMode::Continue,
+                    label: None,
                 }],
                 overlay: false,
             }),
@@ -1958,6 +1975,7 @@ mod tests {
             labels: None,
             enabled: true,
             resume_mode: electricity_bytecode::ResumeMode::Continue,
+            label: None,
         };
         let program = Program {
             root,
@@ -2015,6 +2033,7 @@ mod tests {
                     labels: None,
                     enabled: true,
                     resume_mode: electricity_bytecode::ResumeMode::Continue,
+                    label: None,
                 }],
                 overlay: false,
             }),
@@ -2022,6 +2041,7 @@ mod tests {
             labels: None,
             enabled: true,
             resume_mode: electricity_bytecode::ResumeMode::Continue,
+            label: None,
         };
         let program = Program {
             root,
@@ -2438,6 +2458,7 @@ mod tests {
                     labels: None,
                     enabled: true,
                     resume_mode: electricity_bytecode::ResumeMode::Continue,
+                    label: None,
                 }],
                 overlay: false,
             }),
@@ -2445,6 +2466,7 @@ mod tests {
             labels: None,
             enabled: true,
             resume_mode: electricity_bytecode::ResumeMode::Continue,
+            label: None,
         };
         let program = Program {
             root,
@@ -2473,6 +2495,7 @@ mod tests {
                 labels: None,
                 enabled: true,
                 resume_mode: electricity_bytecode::ResumeMode::Continue,
+                label: None,
             },
             prompts: Default::default(),
             effect_names: Default::default(),
@@ -2523,6 +2546,7 @@ mod tests {
                     labels: None,
                     enabled: true,
                     resume_mode: electricity_bytecode::ResumeMode::Continue,
+                    label: None,
                 }],
                 overlay: false,
             }),
@@ -2530,6 +2554,7 @@ mod tests {
             labels: None,
             enabled: true,
             resume_mode: electricity_bytecode::ResumeMode::Continue,
+            label: None,
         };
         let program = Program {
             root,
@@ -2584,6 +2609,7 @@ mod tests {
                     labels: None,
                     enabled: true,
                     resume_mode: electricity_bytecode::ResumeMode::Continue,
+                    label: None,
                 }],
                 overlay: false,
             }),
@@ -2591,6 +2617,7 @@ mod tests {
             labels: None,
             enabled: true,
             resume_mode: electricity_bytecode::ResumeMode::Continue,
+            label: None,
         };
         let program = Program {
             root,
@@ -2651,6 +2678,7 @@ mod tests {
                         labels: None,
                         enabled: true,
                         resume_mode: electricity_bytecode::ResumeMode::Continue,
+                        label: None,
                     },
                     tool_op(b_path, "b"),
                 ],
@@ -2660,6 +2688,7 @@ mod tests {
             labels: None,
             enabled: true,
             resume_mode: electricity_bytecode::ResumeMode::Continue,
+            label: None,
         };
         let program = Program {
             root,
@@ -2724,6 +2753,7 @@ mod tests {
                         labels: None,
                         enabled: true,
                         resume_mode: electricity_bytecode::ResumeMode::Continue,
+                        label: None,
                     },
                     tool_op(b_path, "b"),
                 ],
@@ -2733,6 +2763,7 @@ mod tests {
             labels: None,
             enabled: true,
             resume_mode: electricity_bytecode::ResumeMode::Continue,
+            label: None,
         };
         let program = Program {
             root,
@@ -2819,6 +2850,7 @@ mod tests {
                         labels: None,
                         enabled: true,
                         resume_mode: electricity_bytecode::ResumeMode::Continue,
+                        label: None,
                     },
                     tool_op(b_path, "b"),
                 ],
@@ -2828,6 +2860,7 @@ mod tests {
             labels: None,
             enabled: true,
             resume_mode: electricity_bytecode::ResumeMode::Continue,
+            label: None,
         };
         let program = Program {
             root,
@@ -2873,6 +2906,7 @@ mod tests {
             labels: None,
             enabled: true,
             resume_mode: electricity_bytecode::ResumeMode::Continue,
+            label: None,
         };
         let program = Program {
             root,
@@ -2919,6 +2953,7 @@ mod tests {
                     labels: None,
                     enabled: true,
                     resume_mode: electricity_bytecode::ResumeMode::Continue,
+                    label: None,
                 }],
                 overlay: false,
             }),
@@ -2926,6 +2961,7 @@ mod tests {
             labels: None,
             enabled: true,
             resume_mode: electricity_bytecode::ResumeMode::Continue,
+            label: None,
         };
         let program = Program {
             root,
@@ -3004,11 +3040,13 @@ mod tests {
                 labels: None,
                 enabled: true,
                 resume_mode: electricity_bytecode::ResumeMode::Continue,
+                label: None,
             }])),
             on_error: OnError::Fail,
             labels: None,
             enabled: true,
             resume_mode: electricity_bytecode::ResumeMode::Continue,
+            label: None,
         };
         let plan = PlanTree::from_program(&program_with_root(root));
         let m = plan.match_path("prime.gate").expect("the if's own node");
@@ -3062,11 +3100,13 @@ mod tests {
                 labels: None,
                 enabled: true,
                 resume_mode: electricity_bytecode::ResumeMode::Continue,
+                label: None,
             }])),
             on_error: OnError::Fail,
             labels: None,
             enabled: true,
             resume_mode: electricity_bytecode::ResumeMode::Continue,
+            label: None,
         };
         let plan = PlanTree::from_program(&program_with_root(root));
         let decisions = plan.unnamed_if_decisions();
@@ -3112,11 +3152,13 @@ mod tests {
                 labels: None,
                 enabled: true,
                 resume_mode: electricity_bytecode::ResumeMode::Continue,
+                label: None,
             }])),
             on_error: OnError::Fail,
             labels: None,
             enabled: true,
             resume_mode: electricity_bytecode::ResumeMode::Continue,
+            label: None,
         };
         let plan = PlanTree::from_program(&program_with_root(root));
         let decisions = plan.unnamed_if_decisions();
@@ -3157,6 +3199,7 @@ mod tests {
                             labels: None,
                             enabled: true,
                             resume_mode: electricity_bytecode::ResumeMode::Continue,
+                            label: None,
                         },
                     ],
                     max_concurrency: None,
@@ -3166,11 +3209,13 @@ mod tests {
                 labels: None,
                 enabled: true,
                 resume_mode: electricity_bytecode::ResumeMode::Continue,
+                label: None,
             }])),
             on_error: OnError::Fail,
             labels: None,
             enabled: true,
             resume_mode: electricity_bytecode::ResumeMode::Continue,
+            label: None,
         };
         let plan = PlanTree::from_program(&program_with_root(root));
         let decisions = plan.unnamed_if_decisions();
@@ -3224,6 +3269,7 @@ mod tests {
                             labels: None,
                             enabled: true,
                             resume_mode: electricity_bytecode::ResumeMode::Continue,
+                            label: None,
                         },
                     ],
                     max_concurrency: None,
@@ -3233,11 +3279,13 @@ mod tests {
                 labels: None,
                 enabled: true,
                 resume_mode: electricity_bytecode::ResumeMode::Continue,
+                label: None,
             }])),
             on_error: OnError::Fail,
             labels: None,
             enabled: true,
             resume_mode: electricity_bytecode::ResumeMode::Continue,
+            label: None,
         };
         let plan = PlanTree::from_program(&program_with_root(root));
         assert!(plan.is_unnamed_loop_body_path("prime.fan.u_nap"));
@@ -3280,6 +3328,7 @@ mod tests {
                         labels: None,
                         enabled: true,
                         resume_mode: electricity_bytecode::ResumeMode::Continue,
+                        label: None,
                     }])),
                     flow: electricity_bytecode::LoopFlow::Chain,
                     max_concurrency: None,
@@ -3291,11 +3340,13 @@ mod tests {
                 labels: None,
                 enabled: true,
                 resume_mode: electricity_bytecode::ResumeMode::Continue,
+                label: None,
             }])),
             on_error: OnError::Fail,
             labels: None,
             enabled: true,
             resume_mode: electricity_bytecode::ResumeMode::Continue,
+            label: None,
         };
         let plan = PlanTree::from_program(&program_with_root(root));
         let decisions = plan.unnamed_if_decisions();
@@ -3364,6 +3415,7 @@ mod tests {
                         labels: None,
                         enabled: true,
                         resume_mode: electricity_bytecode::ResumeMode::Continue,
+                        label: None,
                     }])),
                     flow: electricity_bytecode::LoopFlow::Chain,
                     max_concurrency: None,
@@ -3375,11 +3427,13 @@ mod tests {
                 labels: None,
                 enabled: true,
                 resume_mode: electricity_bytecode::ResumeMode::Continue,
+                label: None,
             }])),
             on_error: OnError::Fail,
             labels: None,
             enabled: true,
             resume_mode: electricity_bytecode::ResumeMode::Continue,
+            label: None,
         };
         let plan = PlanTree::from_program(&program_with_root(root));
         assert!(plan.is_unnamed_loop_body_path("prime.fan.iter_0.nap"));
@@ -3415,11 +3469,13 @@ mod tests {
                 labels: None,
                 enabled: true,
                 resume_mode: electricity_bytecode::ResumeMode::Continue,
+                label: None,
             }])),
             on_error: OnError::Fail,
             labels: None,
             enabled: true,
             resume_mode: electricity_bytecode::ResumeMode::Continue,
+            label: None,
         };
         let plan = PlanTree::from_program(&program_with_root(root));
         let m = plan.match_path("prime.gate").expect("the if's own node");

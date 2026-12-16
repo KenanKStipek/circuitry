@@ -87,9 +87,11 @@
 //! than copying it, so a render never copies the outer scopes — root
 //! state included — on a section push or a tag lookup.
 
+mod clean;
 mod render;
 mod tokenizer;
 
+pub use clean::{MAX_LABEL_LENGTH, clean_label};
 pub use electricity_value::Value;
 pub use render::{ScopeRoot, json_splice, step};
 

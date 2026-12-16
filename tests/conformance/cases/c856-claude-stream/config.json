@@ -1,0 +1,10 @@
+{
+  "runtime": {
+    "adapters": {
+      "claude_no_stream": {
+        "adapter": "claude_code",
+        "stream": false
+      }
+    }
+  }
+}

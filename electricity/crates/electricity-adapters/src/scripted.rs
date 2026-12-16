@@ -842,6 +842,8 @@ impl Adapter for ScriptedAdapter {
                                 delta_count: 1,
                                 tokens_sent: None,
                                 tokens_received: None,
+                                delta_text: chunk.clone(),
+                                kind: None,
                             });
                         }
                     }

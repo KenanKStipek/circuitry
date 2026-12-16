@@ -44,6 +44,7 @@ from .cancellation import RunCancelledBySignal, get_token
 from .concurrency import RUNTIME_CONFIG_KEY as _CONCURRENCY_LIMITER_KEY
 from .effect_identity import model_call
 from .expect import ExpectDef, evaluate_expect, expect_failure_summary
+from .label import render_effect_label
 from .parsed_stdout import dropped_stdout_fields, drops_parsed_stdout
 from .prompt import RetryPolicyDef
 from .prompt_compose import (
@@ -506,6 +507,11 @@ class ToolDefinition:
     #: ``prompt`` is then absent from :attr:`params`.
     prompt_file: DispatchFileSource | None = None
 
+    #: An optional Mustache template (#861), rendered against the same
+    #: context ``params``/``params_json`` render against, right as this
+    #: tool starts. See core.label.render_effect_label.
+    label: str | None = None
+
 
 #: Fallback when neither the effect's ``timeout_ms`` nor
 #: ``runtime.tools.timeout_seconds`` in config is set. Tools get their own
@@ -787,6 +793,19 @@ class ToolRuntime:
                 else:
                     _console.print(line)
             return
+
+        # An optional label (#861), rendered against the same context
+        # params/params_json render against, right before start fires.
+        label, label_warning = render_effect_label(self.defn.label, ctx)
+        if label_warning:
+            logger.warning("Tool %r: %s", self.defn.name, label_warning)
+        if label:
+            meta["label"] = label
+        else:
+            # A reused node (#668's own unnamed-loop/--resume carryover)
+            # must not keep an earlier pass's label once this one's own
+            # render comes back empty.
+            meta.pop("label", None)
 
         # Below the dry-run return, which writes its node without firing
         # complete — start mirrors that exactly so the pair stays balanced.

@@ -1,0 +1,13 @@
+name: c861-label-prompt
+interface:
+  inputs:
+    topic:
+      type: string
+      default: "siding"
+adapter: scripted
+model: test
+effects:
+  - type: prompt
+    name: paint
+    label: "paint {{input.topic}}"
+    template: "Describe {{input.topic}}."

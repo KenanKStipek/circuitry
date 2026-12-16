@@ -214,7 +214,7 @@ pub struct App {
     /// (folded below 100 columns, or with four lanes or more).
     pub flow_lanes_open: std::collections::BTreeMap<String, usize>,
     /// `tui.rs`'s own last-rendered height for the rail's own level
-    /// body (DESIGN.md §6.3f: "it starts open when the pane has the
+    /// body (DESIGN.md §6.3g: "it starts open when the pane has the
     /// rows"), the same `tree_viewport` lifecycle -- a parallel
     /// section's own band reads this to pick its own default fold,
     /// never the fork's older, lane-count-only rule.
@@ -411,6 +411,23 @@ impl App {
             self.tape_run_end_fired = true;
             self.tape_run_end_target = target;
         }
+    }
+
+    /// A new run started in the directory this watch is on (issue
+    /// #870): the selection returns to following Now, on whichever
+    /// screen the user already has open (`screen` itself is untouched
+    /// -- DESIGN.md's own "what stays" rule). `tape_run_end_fired`/
+    /// `tape_run_end_target` are the previous run's own one-shot
+    /// jump-to-end state (`Self::tape_select_run_end_once`) -- left
+    /// set, the new run's own end would never fire it at all.
+    pub fn reset_for_new_run(&mut self) {
+        self.follow = true;
+        self.selected_path = None;
+        self.tape_run_end_fired = false;
+        self.tape_run_end_target = None;
+        self.signal_cursor_col = None;
+        self.flow_scroll = 0;
+        self.flow_manual_scroll = false;
     }
 
     /// §3.5/§4's own zoom levels, 50 ms to 1 s per column -- `+`
@@ -2171,6 +2188,38 @@ pub fn visible_state_rows<'a>(rows: &'a [StateRow], app: &App) -> Vec<&'a StateR
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Issue #870: a new run starting in the directory a watch is on
+    /// returns the selection to following Now and lets the run-end
+    /// jump fire again for the new run -- but never touches the
+    /// screen the user is already on.
+    #[test]
+    fn reset_for_new_run_returns_to_following_now_but_leaves_the_screen_alone() {
+        let mut app = App::new(true);
+        app.screen = Screen::Signal;
+        app.follow = false;
+        app.selected_path = Some("prime.old_run_row".to_string());
+        app.tape_run_end_fired = true;
+        app.tape_run_end_target = Some("prime.old_run_row".to_string());
+        app.signal_cursor_col = Some(12);
+        app.flow_scroll = 7;
+        app.flow_manual_scroll = true;
+
+        app.reset_for_new_run();
+
+        assert!(app.follow);
+        assert_eq!(app.selected_path, None);
+        assert!(!app.tape_run_end_fired);
+        assert_eq!(app.tape_run_end_target, None);
+        assert_eq!(app.signal_cursor_col, None);
+        assert_eq!(app.flow_scroll, 0);
+        assert!(!app.flow_manual_scroll);
+        assert_eq!(
+            app.screen,
+            Screen::Signal,
+            "the screen the user is on must stay"
+        );
+    }
 
     #[test]
     fn follow_moves_the_tree_selection_without_taking_the_details_from_the_state_pane() {

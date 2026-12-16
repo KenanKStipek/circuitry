@@ -172,6 +172,10 @@ pub fn compile_document(
         enabled: true,
         // The document root has no `resume:` of its own -- never read.
         resume_mode: electricity_bytecode::ResumeMode::Continue,
+        // The document root is a synthetic wrapper, never a `label:` key
+        // of the document's own -- `core/compiler.py` never compiles one
+        // for its own `"prime"` root either.
+        label: None,
     };
 
     let runtime_block = dict_get(document, "runtime").cloned();

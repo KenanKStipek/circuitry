@@ -1,0 +1,21 @@
+name: c861-label-reflector-in-loop
+adapter: scripted
+model: test
+effects:
+  - type: loop
+    name: parts
+    each: {in: "input.parts", as: "part"}
+    body:
+      - type: reflector
+        name: plan_it
+        label: "{{part}}"
+        prime_template: "Plan it."
+        effects:
+          - type: prompt
+            name: propose_steps
+            template: "propose steps"
+interface:
+  inputs:
+    parts:
+      type: array
+      default: ["roof", "siding"]

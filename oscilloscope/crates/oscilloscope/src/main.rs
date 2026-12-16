@@ -14,6 +14,7 @@
 //! the *first* token against the top level's own (empty) flag set
 //! before ever reaching `RunArgs` — this dispatch avoids that entirely.
 
+use std::collections::HashSet;
 use std::io::{IsTerminal, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -878,9 +879,14 @@ fn watch_document_name(state: Option<&serde_json::Value>, fallback: &str) -> Str
 /// rewriting the header line instead of printing diff lines --
 /// `osi watch` owns no engine to forward a signal to, so a local one
 /// just ends the watch, same as `q` does in the TUI (detaching, never
-/// an abort). `--once` skips the loop entirely: one read, one line,
-/// exit 0, for a tmux status line that runs its own command on a
-/// timer instead.
+/// an abort). Also follows a run that gets replaced by another one
+/// while it is still going, the same way `supervise_plain_watch`
+/// does: only reachable when the switch is observed before the
+/// replaced run's own pid goes away, since that pid going away first
+/// ends this loop with nothing left to watch. `--once` skips the
+/// loop entirely: one read, one line, exit 0, for a tmux status line
+/// that runs its own command on a timer instead -- unaffected by any
+/// of this.
 #[allow(clippy::too_many_arguments)]
 fn watch_glance(
     run_dir: PathBuf,
@@ -956,6 +962,10 @@ fn watch_glance(
     let mut signals = SignalWatcher::new().ok();
     let mut last_write = Instant::now() - GLANCE_INTERVAL;
     let mut local_signal: Option<ForwardSignal> = None;
+    let mut current_run_id: Option<String> = None;
+    let mut last_run_start_id: Option<String> = None;
+    let mut superseded_run_ids: HashSet<String> = HashSet::new();
+    let mut start = start;
     loop {
         if let Some(watcher) = signals.as_mut() {
             if let Some(sig) = watcher.pending().into_iter().next() {
@@ -963,13 +973,28 @@ fn watch_glance(
                 break;
             }
         }
-        let (_, state) = observe_tick(
+        let (_, state, switched) = observe_tick_watch(
             &mut live_poller,
             &mut events_tailer,
             &mut differ,
             &mut model,
             &plan,
+            &run_dir,
+            &mut current_run_id,
+            &mut last_run_start_id,
+            &mut superseded_run_ids,
+            &last_state,
+            history,
         );
+        if switched {
+            // A new run replaced the one this line was showing --
+            // the registry entry follows it, and the clock this
+            // line reports measures from this run's own start, not
+            // the watch's original attach time.
+            registry.reset_for_new_run();
+            start = Instant::now();
+            last_state = None;
+        }
         if state.is_some() {
             last_state = state;
         }
@@ -984,13 +1009,32 @@ fn watch_glance(
             break;
         }
         if model.run_ended_by_events() {
-            let (_, state) = observe_tick(
+            let (_, state, switched) = observe_tick_watch(
                 &mut live_poller,
                 &mut events_tailer,
                 &mut differ,
                 &mut model,
                 &plan,
+                &run_dir,
+                &mut current_run_id,
+                &mut last_run_start_id,
+                &mut superseded_run_ids,
+                &last_state,
+                history,
             );
+            if switched {
+                // The re-drain after `run_end` found a new run
+                // already live -- it keeps being watched rather
+                // than being reported as the one that just ended.
+                registry.reset_for_new_run();
+                start = Instant::now();
+                last_state = None;
+                if state.is_some() {
+                    last_state = state;
+                }
+                std::thread::sleep(POLL_INTERVAL);
+                continue;
+            }
             if state.is_some() {
                 last_state = state;
             }
@@ -1827,13 +1871,36 @@ fn stdin_hung_up() -> bool {
         events: libc::POLLIN,
         revents: 0,
     }];
-    // `poll` itself erroring on fd 0 (EBADF, most plausibly) means
-    // there is no usable terminal fd left either, same conclusion as
-    // a hang-up bit actually being set.
-    if unsafe { libc::poll(fds.as_mut_ptr(), 1, 0) } < 0 {
-        return true;
+    loop {
+        let polled = if unsafe { libc::poll(fds.as_mut_ptr(), 1, 0) } < 0 {
+            Err(std::io::Error::last_os_error())
+        } else {
+            Ok(fds[0].revents)
+        };
+        if let Some(gone) = hang_up_verdict(polled) {
+            return gone;
+        }
     }
-    fds[0].revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0
+}
+
+/// What one `poll(2)` of the terminal says about it: `Some(true)` when
+/// it is gone, `Some(false)` when it is there, `None` when the call
+/// said nothing and has to be made again.
+///
+/// A hang-up bit means gone. So does `poll` itself failing on fd 0
+/// (`EBADF`, most plausibly): there is no usable terminal fd left
+/// either. A call cut short by a signal (`EINTR`) is the one failure
+/// that says nothing about the terminal. On macOS a signal sent to osi
+/// can end even this zero-timeout call that way, and reading it as a
+/// hang-up made osi exit 129 and send the engine a SIGHUP in place of
+/// the signal it had actually been sent. The signal is the loop's own
+/// to handle on its next pass.
+fn hang_up_verdict(polled: std::io::Result<libc::c_short>) -> Option<bool> {
+    match polled {
+        Ok(revents) => Some(revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0),
+        Err(err) if err.kind() == std::io::ErrorKind::Interrupted => None,
+        Err(_) => Some(true),
+    }
 }
 
 /// From a real `sample` of a
@@ -3360,6 +3427,215 @@ fn drain_observations(
     state
 }
 
+/// Live state's own top-level `_run_id` (`cli/runtime_shim.py`'s
+/// `state["_run_id"]`, both engines) -- `osi watch`'s own run-switch
+/// detection (issue #870) reads this the same way the header's own
+/// name fallback already does (`render::root_run_id_summary`).
+fn live_state_run_id(state: &serde_json::Value) -> Option<String> {
+    state
+        .get("_run_id")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_string)
+}
+
+/// `osi watch`'s own run-switch detection (issue #870): a `run_start`
+/// read right after [`EventsTailer`] started over, or the live
+/// state's own `_run_id` changing, either alone enough to mean a new
+/// run started in the directory being watched -- both landing in the
+/// same tick still only switch once, since the second check compares
+/// against whatever the first one already decided (`current_run_id`
+/// is updated either way: to the new run's id on a switch, or, the
+/// very first time any run id is seen at all, as this tick's own
+/// baseline with no switch at all). Returns whether this tick
+/// switched, the events this tick should actually feed into the
+/// model (usually `events` unchanged, but emptied when the tailer
+/// started over and its own first `run_start` names the run whose
+/// events have already been fed into the model once before -- a file
+/// rewritten in place, not a new run, whose events must never be
+/// replayed a second time), and whether the live state polled this
+/// tick names a run already superseded and must therefore be dropped
+/// entirely by the caller, not merely left out of the switch
+/// decision (not shown). That replay check is against
+/// `last_run_start_id`, not `current_run_id`: the live state can
+/// switch `current_run_id` to a run whose own `run_start` the tailer
+/// has not been read yet (electricity writes the live state, with
+/// the new run's `_run_id` already in it, before truncating the
+/// events file), and that run's first batch of events, read on a
+/// later tick once the tailer catches up, must still reach the
+/// model rather than being dropped as already-seen.
+///
+/// `superseded_run_ids` holds every id this watch has ever switched
+/// away from. Once a run is in it, osi never switches to it again: a
+/// live run A replaced by B, still writing its own live state for a
+/// while after, must not switch osi back to A the next time A writes
+/// it (A's process has no way to know it has been replaced, and
+/// keeps writing until it notices its own output truncated out from
+/// under it or simply exits). A run_start naming a superseded id is
+/// just as impossible to switch to again, for the same reason.
+fn resolve_run_switch(
+    restarted: bool,
+    events: Vec<serde_json::Value>,
+    state: Option<&serde_json::Value>,
+    current_run_id: &mut Option<String>,
+    last_run_start_id: &mut Option<String>,
+    superseded_run_ids: &mut std::collections::HashSet<String>,
+) -> (bool, Vec<serde_json::Value>, bool) {
+    let run_start_id = events.iter().find_map(|v| {
+        if v.get("ev").and_then(serde_json::Value::as_str) != Some("run_start") {
+            return None;
+        }
+        v.get("run_id")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string)
+    });
+    if restarted {
+        if let Some(id) = &run_start_id {
+            if last_run_start_id.as_deref() == Some(id.as_str()) {
+                return (false, Vec::new(), false);
+            }
+        }
+    }
+    if let Some(id) = &run_start_id {
+        *last_run_start_id = Some(id.clone());
+    }
+    let state_run_id = state.and_then(live_state_run_id);
+    let state_is_superseded = state_run_id
+        .as_deref()
+        .is_some_and(|id| superseded_run_ids.contains(id));
+    let state_candidate = if state_is_superseded {
+        None
+    } else {
+        state_run_id
+    };
+    let candidate = run_start_id.or(state_candidate);
+    let Some(candidate) = candidate else {
+        return (false, events, state_is_superseded);
+    };
+    if superseded_run_ids.contains(&candidate) {
+        return (false, Vec::new(), state_is_superseded);
+    }
+    match current_run_id {
+        Some(cur) if *cur == candidate => (false, events, state_is_superseded),
+        Some(cur) => {
+            superseded_run_ids.insert(std::mem::replace(cur, candidate));
+            (true, events, state_is_superseded)
+        }
+        None => {
+            *current_run_id = Some(candidate);
+            (false, events, state_is_superseded)
+        }
+    }
+}
+
+/// [`observe_tick`]'s own counterpart for `osi watch` (issue #870):
+/// additionally detects a new run starting in the same directory
+/// ([`resolve_run_switch`]) and, when one has, writes the run being
+/// replaced its own history entry first -- exactly as it stood,
+/// before anything of it is reset (a no-op, same as every other
+/// [`history_io::HistoryHandle::write`] call, for a run that hadn't
+/// actually ended: DESIGN.md's own rule that a run replaced while
+/// still running gets no entry of its own) -- then resets `model`/
+/// `differ` before this tick's own events, the very same batch that
+/// included the new run's own `run_start`, are fed into them. Every
+/// other caller resets for itself, afterward, from this tick's own
+/// returned `bool`: the screen on display, the theme and the plan
+/// all stay; everything else per run does not.
+///
+/// The entry it writes for the run being replaced is not always
+/// `last_state`: a run that ends and is immediately replaced, within
+/// one tick (back-to-back runs in a loop), never has its own ended
+/// state read by this watch at all before the switch lands --
+/// `last_state` still holds whatever running state preceded it. This
+/// reads `run_dir`'s own `state.json` the same way [`finish_watch`]
+/// does, and uses it for the backfill and the entry instead whenever
+/// it holds an ended state naming the very run being replaced;
+/// otherwise (no such file, not ended yet, or naming some other run
+/// entirely -- already overwritten by a run started since) this
+/// falls back to `last_state`, as before.
+#[allow(clippy::too_many_arguments)]
+fn observe_tick_watch(
+    live_poller: &mut LiveStatePoller,
+    events_tailer: &mut EventsTailer,
+    differ: &mut Differ,
+    model: &mut RunModel,
+    plan: &PlanTree,
+    run_dir: &Path,
+    current_run_id: &mut Option<String>,
+    last_run_start_id: &mut Option<String>,
+    superseded_run_ids: &mut std::collections::HashSet<String>,
+    last_state: &Option<serde_json::Value>,
+    history: &history_io::HistoryHandle,
+) -> (
+    Vec<oscilloscope_core::diff::LogLine>,
+    Option<serde_json::Value>,
+    bool,
+) {
+    let state = live_poller.poll();
+    let raw_events = events_tailer.poll();
+    let restarted = events_tailer.restart_pending();
+    let saw_run_start = raw_events
+        .iter()
+        .any(|v| v.get("ev").and_then(serde_json::Value::as_str) == Some("run_start"));
+    if restarted && saw_run_start {
+        events_tailer.clear_restart_pending();
+    }
+    let outgoing_run_id = current_run_id.clone();
+    let (switched, events_to_process, _) = resolve_run_switch(
+        restarted,
+        raw_events,
+        state.as_ref(),
+        current_run_id,
+        last_run_start_id,
+        superseded_run_ids,
+    );
+    // A state naming a run this watch has switched away from is
+    // ignored for the switch above, and must not be shown either:
+    // the replaced run's own process keeps writing its live state
+    // for a while after being replaced, with no way to know it no
+    // longer owns the screen. Asked of the set as it stands after
+    // the switch, so the run this very tick has just left counts
+    // too: with runs back to back, its last live state and the next
+    // run's `run_start` can land between two polls.
+    let state = state.filter(|polled| {
+        live_state_run_id(polled).is_none_or(|id| !superseded_run_ids.contains(&id))
+    });
+    if switched {
+        let backfill_state = std::fs::read(run_dir.join("state.json"))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+            .filter(|candidate| {
+                oscilloscope_core::model::run_ended(candidate)
+                    && live_state_run_id(candidate) == outgoing_run_id
+            });
+        let backfill_source = backfill_state.as_ref().or(last_state.as_ref());
+        // Same backfill `finish_watch` takes before its own history
+        // write (issue #780): a TUI redraw's own diffing may not
+        // have observed every one of the replaced run's intervals by
+        // the moment the switch lands, mainly on the plain and
+        // `--glance` paths, which never redraw at all.
+        model.backfill_from_final_state(backfill_source, plan);
+        history.write(model.run_start_engine(), backfill_source, model, plan);
+        *model = RunModel::new();
+        *differ = Differ::new();
+    }
+    if let Some(state) = &state {
+        differ.note_preview(state);
+    }
+    let mut lines = Vec::new();
+    for raw_event in events_to_process {
+        if let Some(event) = parse_event(&raw_event) {
+            model.observe_event(&event);
+            lines.extend(differ.diff_event(&event, plan, model));
+        }
+    }
+    if let Some(state) = &state {
+        lines.extend(differ.diff(state, plan));
+    }
+    lines.extend(differ.settle_pending_ends(Instant::now()));
+    oscilloscope_core::diff::sort_log_lines(&mut lines);
+    (lines, state, switched)
+}
+
 /// The drain every path that reaches a run's end takes, once, before
 /// it ever rebuilds a render state or prints a final summary (#494):
 /// keeps calling [`observe_tick`] until a pass yields no new lines —
@@ -3433,13 +3709,137 @@ fn drain_until_ended(
     (lines, final_state, last_live)
 }
 
+/// [`drain_until_ended`]'s own counterpart for `osi watch`'s TUI loop
+/// (issue #870): the exact same once-more drain every path that
+/// reaches a run's end takes (#494), but ticking with
+/// [`observe_tick_watch`] rather than the plain [`observe_tick`] --
+/// a new run already starting in this same directory, truncating the
+/// events file during this very drain (runs back to back in a loop,
+/// with no gap between one ending and the next starting), must be
+/// caught here the same way it's caught anywhere else, not fed into
+/// the *ending* run's own model as more of its events, which used to
+/// leave the new run's own `run_start` unreplayed and, once the next
+/// tick finally did notice the switch, its own pid missing. Stops at
+/// the first tick that switches, exactly like every other caller of
+/// [`observe_tick_watch`] -- that tick's own lines are already the
+/// new run's, not the ended one's, since the switch inside
+/// `observe_tick_watch` resets `model`/`differ` before processing
+/// them. The caller decides how to react to a switch mid-drain, the
+/// same way it already does for one anywhere else; the final `bool`
+/// says whether this returned early that way.
+#[allow(clippy::too_many_arguments)]
+fn drain_until_ended_watch(
+    out_path: &Path,
+    live_poller: &mut LiveStatePoller,
+    events_tailer: &mut EventsTailer,
+    differ: &mut Differ,
+    model: &mut RunModel,
+    plan: &PlanTree,
+    run_dir: &Path,
+    current_run_id: &mut Option<String>,
+    last_run_start_id: &mut Option<String>,
+    superseded_run_ids: &mut HashSet<String>,
+    last_state: &Option<serde_json::Value>,
+    history: &history_io::HistoryHandle,
+) -> (
+    Vec<oscilloscope_core::diff::LogLine>,
+    Option<serde_json::Value>,
+    Option<serde_json::Value>,
+    bool,
+) {
+    let mut lines = Vec::new();
+    let mut last_live = None;
+    loop {
+        let (tick_lines, live_state, switched) = observe_tick_watch(
+            live_poller,
+            events_tailer,
+            differ,
+            model,
+            plan,
+            run_dir,
+            current_run_id,
+            last_run_start_id,
+            superseded_run_ids,
+            last_state,
+            history,
+        );
+        if switched {
+            // Only this tick's own lines and state are the new run's.
+            // What the earlier ticks of this drain read belongs to the
+            // run that has just ended, whose log is cleared with the
+            // switch.
+            return (tick_lines, None, live_state, true);
+        }
+        let done = tick_lines.is_empty();
+        if live_state.is_some() {
+            last_live = live_state;
+        }
+        lines.extend(tick_lines);
+        if done {
+            break;
+        }
+    }
+    let final_state = std::fs::read(out_path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
+    if let Some(state) = &final_state {
+        lines.extend(differ.diff(state, plan));
+    }
+    lines.extend(differ.flush_pending_ends());
+    (lines, final_state, last_live, false)
+}
+
+/// [`drain_observations`]'s own counterpart for `osi watch`
+/// ([`observe_tick_watch`], issue #870): same printing, plus whether
+/// this tick switched onto a new run.
+#[allow(clippy::too_many_arguments)]
+fn drain_observations_watch(
+    out: &mut impl Write,
+    clock: &mut Clock,
+    live_poller: &mut LiveStatePoller,
+    events_tailer: &mut EventsTailer,
+    differ: &mut Differ,
+    model: &mut RunModel,
+    plan: &PlanTree,
+    run_dir: &Path,
+    current_run_id: &mut Option<String>,
+    last_run_start_id: &mut Option<String>,
+    superseded_run_ids: &mut HashSet<String>,
+    last_state: &Option<serde_json::Value>,
+    history: &history_io::HistoryHandle,
+) -> (Option<serde_json::Value>, bool) {
+    let (lines, state, switched) = observe_tick_watch(
+        live_poller,
+        events_tailer,
+        differ,
+        model,
+        plan,
+        run_dir,
+        current_run_id,
+        last_run_start_id,
+        superseded_run_ids,
+        last_state,
+        history,
+    );
+    for line in lines {
+        print_line(out, clock, line.ts.as_deref(), &line.text);
+    }
+    (state, switched)
+}
+
 /// `do_watch`'s own plain stop-condition loop, shared with `run_tui_
 /// watch`'s own TUI-unavailable fallback: the
 /// same three ways a watched run ends (DESIGN.md §6.3) — a
 /// completed live-state write, an events `run_end`, or the engine's
 /// own pid (from a `run_start` event) going away — plus a local
 /// signal. Without this sharing, that fallback would report the
-/// run aborted at once, with no actual watching at all.
+/// run aborted at once, with no actual watching at all. Also follows
+/// a run that gets replaced by another one while it is still going,
+/// the same way `run_tui_watch` does, as long as this loop observes
+/// the switch (a new `run_start` or a changed live-state `_run_id`)
+/// before the replaced run's own pid goes away: once that pid check
+/// fires first, this loop has nothing left to watch and stops, same
+/// as for a run that simply ends with no replacement.
 #[allow(clippy::too_many_arguments)]
 fn supervise_plain_watch(
     out: &mut impl Write,
@@ -3453,8 +3853,12 @@ fn supervise_plain_watch(
     signals: &mut Option<SignalWatcher>,
     registry: &mut registry_io::RegistryHandle,
     fallback_document: &str,
+    history: &history_io::HistoryHandle,
 ) -> (Option<serde_json::Value>, Option<ForwardSignal>) {
     let mut last_state: Option<serde_json::Value> = None;
+    let mut current_run_id: Option<String> = None;
+    let mut last_run_start_id: Option<String> = None;
+    let mut superseded_run_ids: HashSet<String> = HashSet::new();
     let mut warned_no_events = false;
     let events_path = run_dir.join("events.jsonl");
     let mut local_signal: Option<ForwardSignal> = None;
@@ -3465,9 +3869,27 @@ fn supervise_plain_watch(
                 break;
             }
         }
-        if let Some(state) =
-            drain_observations(out, clock, live_poller, events_tailer, differ, model, plan)
-        {
+        let (state, switched) = drain_observations_watch(
+            out,
+            clock,
+            live_poller,
+            events_tailer,
+            differ,
+            model,
+            plan,
+            run_dir,
+            &mut current_run_id,
+            &mut last_run_start_id,
+            &mut superseded_run_ids,
+            &last_state,
+            history,
+        );
+        if switched {
+            registry.reset_for_new_run();
+            warned_no_events = false;
+            last_state = None;
+        }
+        if let Some(state) = state {
             last_state = Some(state);
         }
         registry.ensure_written(
@@ -3498,9 +3920,36 @@ fn supervise_plain_watch(
             // one more poll picks it up for the exit-code check below
             // even if this tick's `drain_observations` read the events
             // file first.
-            if let Some(state) =
-                drain_observations(out, clock, live_poller, events_tailer, differ, model, plan)
-            {
+            let (state, switched) = drain_observations_watch(
+                out,
+                clock,
+                live_poller,
+                events_tailer,
+                differ,
+                model,
+                plan,
+                run_dir,
+                &mut current_run_id,
+                &mut last_run_start_id,
+                &mut superseded_run_ids,
+                &last_state,
+                history,
+            );
+            if switched {
+                // A new run already started during this extra poll --
+                // the model now on hand is the new run's own, not yet
+                // ended, so this loop keeps watching it rather than
+                // breaking and reporting it, wrongly, as the run that
+                // just ended.
+                registry.reset_for_new_run();
+                last_state = None;
+                if let Some(state) = state {
+                    last_state = Some(state);
+                }
+                std::thread::sleep(POLL_INTERVAL);
+                continue;
+            }
+            if let Some(state) = state {
                 last_state = Some(state);
             }
             break;
@@ -3684,6 +4133,7 @@ fn do_watch(args: WatchArgs) -> ExitCode {
         &mut signals,
         &mut registry,
         &args.target,
+        &history,
     );
 
     let code = finish_watch(
@@ -3776,7 +4226,15 @@ fn run_tui_watch(
     // Issue #698: set once `esc` leaves this loop for the Select
     // screen rather than for the process to exit.
     let mut back_to_select = false;
-    let start = Instant::now();
+    let mut start = Instant::now();
+    // `osi watch`'s own run-switch detection (issue #870):
+    // `observe_tick_watch`'s own baseline/compare state, kept across
+    // every tick of this loop, including once the watched run has
+    // ended -- a new run starting in the same directory is caught
+    // then too, not only while this loop still considers one live.
+    let mut current_run_id: Option<String> = None;
+    let mut last_run_start_id: Option<String> = None;
+    let mut superseded_run_ids: HashSet<String> = HashSet::new();
 
     let mut app = App::new(true);
     app.opened_from_select = opened_from_select;
@@ -3851,6 +4309,7 @@ fn run_tui_watch(
                 &mut signals,
                 registry,
                 &fallback_document,
+                history,
             );
             let code = finish_watch(
                 &mut out,
@@ -3995,29 +4454,66 @@ fn run_tui_watch(
             }
         }
 
-        if !ended {
-            let (lines, state) = observe_tick(
-                &mut live_poller,
-                &mut events_tailer,
-                &mut differ,
-                &mut model,
-                &plan,
+        // Always ticks, even once `ended` -- a new run starting in
+        // this same directory (issue #870) is caught that way too,
+        // not only while this loop still considers the old one live;
+        // `observe_tick_watch` writes the run being replaced its own
+        // history entry (a no-op unless it had actually ended) and
+        // resets `model`/`differ` itself before this.
+        let (lines, state, switched) = observe_tick_watch(
+            &mut live_poller,
+            &mut events_tailer,
+            &mut differ,
+            &mut model,
+            &plan,
+            &run_dir,
+            &mut current_run_id,
+            &mut last_run_start_id,
+            &mut superseded_run_ids,
+            &last_state,
+            history,
+        );
+        needs_rebuild |= !lines.is_empty() || switched;
+        needs_draw |= !lines.is_empty() || switched;
+        if switched {
+            // Everything else per run starts over too -- the registry
+            // entry follows the new run id, the story/log and every
+            // highlight baseline are the new run's own from its very
+            // first line, the clock measures from this run's own
+            // start, and the selection returns to following Now, on
+            // whichever screen the user already has open (untouched:
+            // the screen, the theme, the plan). This runs before
+            // `lines` is pushed below, so the new run's own lines
+            // (including its `run started` line) land in the fresh
+            // buffers rather than being cleared with the old run's.
+            registry.reset_for_new_run();
+            story.clear();
+            log_lines.clear();
+            next_log_seq = 0;
+            prev_log_total = 0;
+            highlights = highlight::Tracker::new();
+            prev_render_state = None;
+            prev_details_highlight = None;
+            start = Instant::now();
+            warned_no_events = false;
+            ended = false;
+            app.reset_for_new_run();
+            last_state = None;
+        }
+        for line in &lines {
+            push_log_line(
+                &mut log_lines,
+                &mut next_log_seq,
+                format_log_line(&mut clock, line.ts.as_deref(), &line.text),
             );
-            needs_rebuild |= !lines.is_empty();
-            needs_draw |= !lines.is_empty();
-            for line in &lines {
-                push_log_line(
-                    &mut log_lines,
-                    &mut next_log_seq,
-                    format_log_line(&mut clock, line.ts.as_deref(), &line.text),
-                );
-                push_story_line(&mut story, line.clone());
-            }
-            if let Some(state) = state {
-                last_state = Some(state);
-                needs_rebuild = true;
-                needs_draw = true;
-            }
+            push_story_line(&mut story, line.clone());
+        }
+        if let Some(state) = state {
+            last_state = Some(state);
+            needs_rebuild = true;
+            needs_draw = true;
+        }
+        if !ended {
             registry.ensure_written(
                 &model,
                 &watch_document_name(last_state.as_ref(), &fallback_document),
@@ -4042,7 +4538,7 @@ fn run_tui_watch(
                         &mut clock,
                         None,
                         "this run has no --events stream; an aborted run can't be detected \
-                     without one. q detaches.",
+                         without one. q detaches.",
                     ),
                 );
                 warned_no_events = true;
@@ -4074,38 +4570,90 @@ fn run_tui_watch(
                 // more as the authoritative final write, so this
                 // loop's own post-exit screen can't show a dead-pid
                 // or events-only ending as `aborted` with every write
-                // already sitting on disk.
-                let (more_lines, out_state, last_live) = drain_until_ended(
-                    &run_dir.join("state.json"),
-                    &mut live_poller,
-                    &mut events_tailer,
-                    &mut differ,
-                    &mut model,
-                    &plan,
-                );
-                for line in &more_lines {
-                    push_log_line(
+                // already sitting on disk. Ticks with the same
+                // switch detection the rest of this loop uses
+                // (issue #870): a new run already starting in this
+                // same directory during this very drain (runs back
+                // to back, with no gap between one ending and the
+                // next starting) is caught here the same way, rather
+                // than being fed into this ended run's own model as
+                // more of its events.
+                let (more_lines, out_state, last_live, switched_during_drain) =
+                    drain_until_ended_watch(
+                        &run_dir.join("state.json"),
+                        &mut live_poller,
+                        &mut events_tailer,
+                        &mut differ,
+                        &mut model,
+                        &plan,
+                        &run_dir,
+                        &mut current_run_id,
+                        &mut last_run_start_id,
+                        &mut superseded_run_ids,
+                        &last_state,
+                        history,
+                    );
+                if switched_during_drain {
+                    // The switch itself, inside `observe_tick_watch`,
+                    // already wrote the replaced run's own history
+                    // entry and reset `model`/`differ` for the new
+                    // one -- everything else per run starts over
+                    // here too, the same reset the top of this loop
+                    // already runs for every other switch, so the
+                    // new run's own lines (its `run_start` included)
+                    // land in buffers this run has not shared with
+                    // the one it replaced.
+                    registry.reset_for_new_run();
+                    story.clear();
+                    log_lines.clear();
+                    next_log_seq = 0;
+                    prev_log_total = 0;
+                    highlights = highlight::Tracker::new();
+                    prev_render_state = None;
+                    prev_details_highlight = None;
+                    start = Instant::now();
+                    warned_no_events = false;
+                    ended = false;
+                    app.reset_for_new_run();
+                    last_state = None;
+                    if let Some(state) = out_state.or(last_live) {
+                        last_state = Some(state);
+                    }
+                    for line in &more_lines {
+                        push_log_line(
+                            &mut log_lines,
+                            &mut next_log_seq,
+                            format_log_line(&mut clock, line.ts.as_deref(), &line.text),
+                        );
+                        push_story_line(&mut story, line.clone());
+                    }
+                    needs_rebuild = true;
+                    needs_draw = true;
+                } else {
+                    for line in &more_lines {
+                        push_log_line(
+                            &mut log_lines,
+                            &mut next_log_seq,
+                            format_log_line(&mut clock, line.ts.as_deref(), &line.text),
+                        );
+                        push_story_line(&mut story, line.clone());
+                    }
+                    if let Some(state) = out_state.or(last_live) {
+                        last_state = Some(state);
+                    }
+                    push_run_end_story_line(
+                        &differ,
+                        last_state.as_ref(),
+                        &run_dir,
+                        &model,
+                        &mut clock,
                         &mut log_lines,
                         &mut next_log_seq,
-                        format_log_line(&mut clock, line.ts.as_deref(), &line.text),
+                        &mut story,
                     );
-                    push_story_line(&mut story, line.clone());
+                    needs_rebuild = true;
+                    needs_draw = true;
                 }
-                if let Some(state) = out_state.or(last_live) {
-                    last_state = Some(state);
-                }
-                push_run_end_story_line(
-                    &differ,
-                    last_state.as_ref(),
-                    &run_dir,
-                    &model,
-                    &mut clock,
-                    &mut log_lines,
-                    &mut next_log_seq,
-                    &mut story,
-                );
-                needs_rebuild = true;
-                needs_draw = true;
             }
         }
 
@@ -6396,6 +6944,852 @@ fn main() -> ExitCode {
 mod tests {
     use super::*;
 
+    /// Issue #870: the very first run id a watch ever sees, from
+    /// either signal, is a baseline -- there is no run being
+    /// replaced yet for it to be a switch away from.
+    #[test]
+    fn resolve_run_switch_is_a_noop_the_first_time_any_run_id_is_seen() {
+        let mut current_run_id: Option<String> = None;
+        let mut last_run_start_id: Option<String> = None;
+        let mut superseded_run_ids = HashSet::new();
+        let events = vec![serde_json::json!({"ev": "run_start", "run_id": "run-a"})];
+        let (switched, kept, _) = resolve_run_switch(
+            false,
+            events.clone(),
+            None,
+            &mut current_run_id,
+            &mut last_run_start_id,
+            &mut superseded_run_ids,
+        );
+        assert!(!switched);
+        assert_eq!(kept, events);
+        assert_eq!(current_run_id.as_deref(), Some("run-a"));
+    }
+
+    /// A `run_start` read right after the tailer started over, naming
+    /// a different run, is a switch.
+    #[test]
+    fn resolve_run_switch_switches_on_a_run_start_read_after_a_restart() {
+        let mut current_run_id = Some("run-a".to_string());
+        let mut last_run_start_id = Some("run-a".to_string());
+        let mut superseded_run_ids = HashSet::new();
+        let events = vec![serde_json::json!({"ev": "run_start", "run_id": "run-b"})];
+        let (switched, kept, _) = resolve_run_switch(
+            true,
+            events.clone(),
+            None,
+            &mut current_run_id,
+            &mut last_run_start_id,
+            &mut superseded_run_ids,
+        );
+        assert!(switched);
+        assert_eq!(kept, events);
+        assert_eq!(current_run_id.as_deref(), Some("run-b"));
+    }
+
+    /// The live state's own `_run_id` changing is enough on its own,
+    /// with no `run_start` in this tick's events at all.
+    #[test]
+    fn resolve_run_switch_switches_on_the_live_states_own_run_id_alone() {
+        let mut current_run_id = Some("run-a".to_string());
+        let mut last_run_start_id = Some("run-a".to_string());
+        let mut superseded_run_ids = HashSet::new();
+        let state = serde_json::json!({"_run_id": "run-b"});
+        let (switched, kept, _) = resolve_run_switch(
+            false,
+            Vec::new(),
+            Some(&state),
+            &mut current_run_id,
+            &mut last_run_start_id,
+            &mut superseded_run_ids,
+        );
+        assert!(switched);
+        assert!(kept.is_empty());
+        assert_eq!(current_run_id.as_deref(), Some("run-b"));
+    }
+
+    /// Both signals landing in the same tick still only switch once
+    /// -- and a later tick's own sighting of the same, now-current
+    /// id, from either signal, no longer switches at all.
+    #[test]
+    fn resolve_run_switch_counts_both_signals_landing_together_as_one_switch() {
+        let mut current_run_id = Some("run-a".to_string());
+        let mut last_run_start_id = Some("run-a".to_string());
+        let mut superseded_run_ids = HashSet::new();
+        let events = vec![serde_json::json!({"ev": "run_start", "run_id": "run-b"})];
+        let state = serde_json::json!({"_run_id": "run-b"});
+        let (switched, _kept, _) = resolve_run_switch(
+            true,
+            events,
+            Some(&state),
+            &mut current_run_id,
+            &mut last_run_start_id,
+            &mut superseded_run_ids,
+        );
+        assert!(switched);
+        assert_eq!(current_run_id.as_deref(), Some("run-b"));
+
+        let (switched_again, _kept, _) = resolve_run_switch(
+            false,
+            Vec::new(),
+            Some(&serde_json::json!({"_run_id": "run-b"})),
+            &mut current_run_id,
+            &mut last_run_start_id,
+            &mut superseded_run_ids,
+        );
+        assert!(!switched_again, "the same run id must never switch twice");
+    }
+
+    /// A tailer that starts over and finds the same run_id (a file
+    /// rewritten in place) is not a new run -- and its events must
+    /// be dropped, not replayed into the model a second time.
+    #[test]
+    fn resolve_run_switch_drops_events_when_a_restarted_file_names_the_run_already_on_screen() {
+        let mut current_run_id = Some("run-a".to_string());
+        let mut last_run_start_id = Some("run-a".to_string());
+        let mut superseded_run_ids = HashSet::new();
+        let events = vec![
+            serde_json::json!({"ev": "run_start", "run_id": "run-a"}),
+            serde_json::json!({"ev": "end", "id": 1, "path": "prime.x", "ok": true}),
+        ];
+        let (switched, kept, _) = resolve_run_switch(
+            true,
+            events,
+            None,
+            &mut current_run_id,
+            &mut last_run_start_id,
+            &mut superseded_run_ids,
+        );
+        assert!(!switched);
+        assert!(
+            kept.is_empty(),
+            "a file rewritten in place must not be replayed into the model"
+        );
+        assert_eq!(current_run_id.as_deref(), Some("run-a"));
+    }
+
+    /// electricity writes the live state, with the new run's own
+    /// `_run_id` already in it, before truncating the events file --
+    /// a tick that reads that state first switches `current_run_id`
+    /// before the tailer has ever read the new run's own `run_start`.
+    /// The batch carrying that `run_start`, read on a later tick once
+    /// the tailer catches up, must still reach the model rather than
+    /// being dropped as already-seen, since `current_run_id` already
+    /// names that run by the time it arrives.
+    #[test]
+    fn resolve_run_switch_keeps_a_run_starts_own_batch_after_the_live_state_already_switched() {
+        let mut current_run_id = Some("run-a".to_string());
+        let mut last_run_start_id = Some("run-a".to_string());
+        let mut superseded_run_ids = HashSet::new();
+        let state = serde_json::json!({"_run_id": "run-b"});
+        let (switched, _kept, _) = resolve_run_switch(
+            false,
+            Vec::new(),
+            Some(&state),
+            &mut current_run_id,
+            &mut last_run_start_id,
+            &mut superseded_run_ids,
+        );
+        assert!(switched);
+        assert_eq!(current_run_id.as_deref(), Some("run-b"));
+        assert_eq!(
+            last_run_start_id.as_deref(),
+            Some("run-a"),
+            "no run_start for run-b has been read yet"
+        );
+
+        let events = vec![serde_json::json!({"ev": "run_start", "run_id": "run-b", "pid": 4242})];
+        let (switched_again, kept, _) = resolve_run_switch(
+            true,
+            events.clone(),
+            None,
+            &mut current_run_id,
+            &mut last_run_start_id,
+            &mut superseded_run_ids,
+        );
+        assert!(
+            !switched_again,
+            "the switch to run-b already happened; this is not a second one"
+        );
+        assert_eq!(
+            kept, events,
+            "run-b's own run_start must not be dropped as already-seen"
+        );
+    }
+
+    /// Issue #870: a run already replaced never takes the screen back
+    /// -- A, then a state naming B (one switch), then a state naming
+    /// A again (A's own process has no way to know it's been
+    /// replaced, and keeps writing its live state for a while after)
+    /// must not switch back; the model still holds B's own
+    /// `run_start` id, not A's. B again, after that, is still not a
+    /// second switch.
+    #[test]
+    fn resolve_run_switch_never_switches_back_to_a_run_it_already_left() {
+        let mut current_run_id = Some("run-a".to_string());
+        let mut last_run_start_id = Some("run-a".to_string());
+        let mut superseded_run_ids = HashSet::new();
+
+        let (switched, _kept, _) = resolve_run_switch(
+            false,
+            Vec::new(),
+            Some(&serde_json::json!({"_run_id": "run-b"})),
+            &mut current_run_id,
+            &mut last_run_start_id,
+            &mut superseded_run_ids,
+        );
+        assert!(switched, "a's own state yields to b's");
+        assert_eq!(current_run_id.as_deref(), Some("run-b"));
+
+        let (switched_back, _kept, state_is_superseded) = resolve_run_switch(
+            false,
+            Vec::new(),
+            Some(&serde_json::json!({"_run_id": "run-a"})),
+            &mut current_run_id,
+            &mut last_run_start_id,
+            &mut superseded_run_ids,
+        );
+        assert!(
+            !switched_back,
+            "a's own state, written after osi already switched away from it, must never switch back"
+        );
+        assert!(
+            state_is_superseded,
+            "a's state must be reported as superseded, so the caller drops it rather than showing it"
+        );
+        assert_eq!(
+            current_run_id.as_deref(),
+            Some("run-b"),
+            "the model still holds b's own run_start id and pid"
+        );
+
+        let (switched_again, _kept, state_is_superseded) = resolve_run_switch(
+            false,
+            Vec::new(),
+            Some(&serde_json::json!({"_run_id": "run-b"})),
+            &mut current_run_id,
+            &mut last_run_start_id,
+            &mut superseded_run_ids,
+        );
+        assert!(
+            !switched_again,
+            "b's own state again is not a second switch"
+        );
+        assert!(!state_is_superseded);
+    }
+
+    /// Issue #870: once `observe_tick_watch` detects a genuinely new
+    /// run, nothing of the run being replaced survives in the model
+    /// -- its ended-effects count, its intervals -- and the new
+    /// run's own `run_start` is read into the freshly reset model in
+    /// that same tick.
+    #[test]
+    fn observe_tick_watch_resets_the_model_when_a_new_run_id_follows_a_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let events_path = dir.path().join("events.jsonl");
+        std::fs::write(
+            &events_path,
+            "{\"v\":1,\"seq\":0,\"ts\":\"t\",\"ev\":\"run_start\",\"run_id\":\"run-a\"}\n\
+             {\"v\":1,\"seq\":1,\"ts\":\"t\",\"ev\":\"start\",\"id\":1,\"path\":\"prime.x\"}\n\
+             {\"v\":1,\"seq\":2,\"ts\":\"t\",\"ev\":\"end\",\"id\":1,\"path\":\"prime.x\",\"ok\":true,\"ms\":1}\n\
+             {\"v\":1,\"seq\":3,\"ts\":\"t\",\"ev\":\"end\",\"id\":2,\"path\":\"prime.y\",\"ok\":true,\"ms\":1}\n",
+        )
+        .unwrap();
+        let mut live_poller = LiveStatePoller::new(dir.path().join("state.live.json"));
+        let mut events_tailer = EventsTailer::new(&events_path);
+        let mut differ = Differ::new();
+        let mut model = RunModel::new();
+        let plan = PlanTree::empty();
+        let mut current_run_id: Option<String> = None;
+        let mut last_run_start_id: Option<String> = None;
+        let mut superseded_run_ids = HashSet::new();
+        let last_state: Option<serde_json::Value> = None;
+        let history = history_io::HistoryHandle::for_watch(None, None, None, None);
+
+        let (_, _, switched) = observe_tick_watch(
+            &mut live_poller,
+            &mut events_tailer,
+            &mut differ,
+            &mut model,
+            &plan,
+            dir.path(),
+            &mut current_run_id,
+            &mut last_run_start_id,
+            &mut superseded_run_ids,
+            &last_state,
+            &history,
+        );
+        assert!(
+            !switched,
+            "the very first run id seen is a baseline, not a switch"
+        );
+        assert_eq!(model.run_start_id(), Some("run-a"));
+        assert_eq!(model.effects_ended(), Some(2));
+
+        // A state poll backfills `prime.x`'s own events-sourced
+        // interval with tokens (its kept figures, read back by path
+        // once it leaves `flat`), and an agent's own live totals give
+        // it a Signal trace sighting too -- both must be gone, not
+        // merely zeroed, the moment the switch to run B lands.
+        model.observe(
+            &serde_json::json!({"prime": {"value": null, "meta": {"completed_at": null},
+                "x": {"value": "done", "meta": {
+                    "created_at": "t", "completed_at": "t2",
+                    "tokens_sent": 5, "tokens_received": 7
+                }},
+                "agent": {"value": null, "meta": {
+                    "created_at": "t", "completed_at": null, "provider": "agent",
+                    "live": {"engine": "pi", "updated_at": "t",
+                        "tokens_sent": 10, "tokens_received": 2}
+                }}
+            }}),
+            &plan,
+            ProcessState::Running,
+        );
+        assert_eq!(model.last_seen_tokens("prime.x"), Some((5, 7)));
+        assert_eq!(model.agent_live_sightings().len(), 1);
+
+        // Run A is replaced while this tailer keeps watching: the
+        // file is truncated and rewritten with a different run_id.
+        std::fs::write(
+            &events_path,
+            "{\"v\":1,\"seq\":0,\"ts\":\"t\",\"ev\":\"run_start\",\"run_id\":\"run-b\"}\n\
+             {\"v\":1,\"seq\":1,\"ts\":\"t\",\"ev\":\"start\",\"id\":1,\"path\":\"prime.x\"}\n",
+        )
+        .unwrap();
+        let (_, _, switched) = observe_tick_watch(
+            &mut live_poller,
+            &mut events_tailer,
+            &mut differ,
+            &mut model,
+            &plan,
+            dir.path(),
+            &mut current_run_id,
+            &mut last_run_start_id,
+            &mut superseded_run_ids,
+            &last_state,
+            &history,
+        );
+        assert!(
+            switched,
+            "a different run_id read after the tailer started over is a switch"
+        );
+        assert_eq!(model.run_start_id(), Some("run-b"));
+        assert_eq!(
+            model.effects_ended(),
+            Some(0),
+            "none of run A's ended effects may survive the switch"
+        );
+        assert!(
+            model.step_intervals().is_empty(),
+            "none of run A's intervals may survive the switch"
+        );
+        assert_eq!(
+            model.last_seen_tokens("prime.x"),
+            None,
+            "run A's own kept figures for a path that left state must not survive the switch"
+        );
+        assert!(
+            model.agent_live_sightings().is_empty(),
+            "none of run A's own Signal trace may survive the switch"
+        );
+    }
+
+    /// A tailer that starts over (a real rename, not merely a
+    /// shorter write) and finds the same run_id already on screen
+    /// never double-counts that run's own events.
+    #[test]
+    fn observe_tick_watch_never_double_counts_a_run_rewritten_in_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let events_path = dir.path().join("events.jsonl");
+        let content = "{\"v\":1,\"seq\":0,\"ts\":\"t\",\"ev\":\"run_start\",\"run_id\":\"run-a\"}\n\
+             {\"v\":1,\"seq\":1,\"ts\":\"t\",\"ev\":\"end\",\"id\":1,\"path\":\"prime.x\",\"ok\":true,\"ms\":1}\n";
+        std::fs::write(&events_path, content).unwrap();
+        let mut live_poller = LiveStatePoller::new(dir.path().join("state.live.json"));
+        let mut events_tailer = EventsTailer::new(&events_path);
+        let mut differ = Differ::new();
+        let mut model = RunModel::new();
+        let plan = PlanTree::empty();
+        let mut current_run_id: Option<String> = None;
+        let mut last_run_start_id: Option<String> = None;
+        let mut superseded_run_ids = HashSet::new();
+        let last_state: Option<serde_json::Value> = None;
+        let history = history_io::HistoryHandle::for_watch(None, None, None, None);
+
+        observe_tick_watch(
+            &mut live_poller,
+            &mut events_tailer,
+            &mut differ,
+            &mut model,
+            &plan,
+            dir.path(),
+            &mut current_run_id,
+            &mut last_run_start_id,
+            &mut superseded_run_ids,
+            &last_state,
+            &history,
+        );
+        assert_eq!(model.effects_ended(), Some(1));
+
+        // The same run, rewritten in place: a real replacement (a
+        // fresh inode, by rename, DESIGN.md §1.1's own write pattern)
+        // whose own first `run_start` still names `run-a`.
+        let tmp = dir.path().join("events.jsonl.tmp");
+        std::fs::write(&tmp, content).unwrap();
+        std::fs::rename(&tmp, &events_path).unwrap();
+        let (_, _, switched) = observe_tick_watch(
+            &mut live_poller,
+            &mut events_tailer,
+            &mut differ,
+            &mut model,
+            &plan,
+            dir.path(),
+            &mut current_run_id,
+            &mut last_run_start_id,
+            &mut superseded_run_ids,
+            &last_state,
+            &history,
+        );
+        assert!(!switched, "a file rewritten in place is not a new run");
+        assert_eq!(
+            model.effects_ended(),
+            Some(1),
+            "the same run_id read twice must count its own events once"
+        );
+    }
+
+    /// Issue #870: a run that ends and is immediately replaced,
+    /// within one tick (runs back to back, with no gap between one
+    /// ending and the next starting), never has its own ended state
+    /// read by this watch at all before the switch lands -- the last
+    /// state this watch actually read is still a running one. The
+    /// switch itself reads the run directory's own `state.json` (the
+    /// same authoritative final write `finish_watch` always reads),
+    /// and when it holds an ended state naming the very run being
+    /// replaced, backfills and records *that* instead.
+    #[test]
+    fn observe_tick_watch_backfills_the_switch_from_state_json_when_it_names_the_outgoing_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let events_path = dir.path().join("events.jsonl");
+        std::fs::write(
+            &events_path,
+            "{\"v\":1,\"seq\":0,\"ts\":\"t\",\"ev\":\"run_start\",\"run_id\":\"run-a\"}\n",
+        )
+        .unwrap();
+        let live_state_path = dir.path().join("state.live.json");
+        let mut live_poller = LiveStatePoller::new(&live_state_path);
+        let mut events_tailer = EventsTailer::new(&events_path);
+        let mut differ = Differ::new();
+        let mut model = RunModel::new();
+        let plan = PlanTree::empty();
+        let mut current_run_id: Option<String> = None;
+        let mut last_run_start_id: Option<String> = None;
+        let mut superseded_run_ids = HashSet::new();
+        let history_dir = tempfile::tempdir().unwrap();
+        let document = "/tmp/does-not-need-to-exist.yml".to_string();
+        let history = history_io::HistoryHandle::for_watch(
+            Some(history_dir.path().to_path_buf()),
+            None,
+            None,
+            None,
+        );
+
+        // Establishes run-a as the baseline, no switch yet.
+        observe_tick_watch(
+            &mut live_poller,
+            &mut events_tailer,
+            &mut differ,
+            &mut model,
+            &plan,
+            dir.path(),
+            &mut current_run_id,
+            &mut last_run_start_id,
+            &mut superseded_run_ids,
+            &None,
+            &history,
+        );
+
+        // osi's own last read of run A: a running state.
+        std::fs::write(
+            &live_state_path,
+            serde_json::json!({
+                "_run_id": "run-a",
+                "runtime": {"last_run": {"orchestration_path": document}},
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let (_, state, switched) = observe_tick_watch(
+            &mut live_poller,
+            &mut events_tailer,
+            &mut differ,
+            &mut model,
+            &plan,
+            dir.path(),
+            &mut current_run_id,
+            &mut last_run_start_id,
+            &mut superseded_run_ids,
+            &None,
+            &history,
+        );
+        assert!(!switched);
+        let last_state = state;
+
+        // `state.json` holds run A's own ended state -- its own
+        // `run_end`/final live-state write, never read by this
+        // watch's own live-state poller (which only ever reads
+        // `state.live.json`).
+        std::fs::write(
+            dir.path().join("state.json"),
+            serde_json::json!({
+                "_run_id": "run-a",
+                "runtime": {"last_run": {
+                    "orchestration_path": document,
+                    "run_id": "run-a",
+                    "document_hash": "h1",
+                    "started_at": "2024-01-01T00:00:00Z",
+                    "completed_at": "2024-01-01T00:00:09Z",
+                    "totals": {"effects_run": 1, "tokens_sent": 0, "tokens_received": 0},
+                }},
+                "prime": {"value": true, "meta": {"completed_at": "2024-01-01T00:00:09Z", "error": null}},
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        // Run B starts, truncating the events file with a fresh
+        // `run_start`.
+        std::fs::write(
+            &events_path,
+            "{\"v\":1,\"seq\":0,\"ts\":\"t\",\"ev\":\"run_start\",\"run_id\":\"run-b\"}\n",
+        )
+        .unwrap();
+        let (_, _, switched) = observe_tick_watch(
+            &mut live_poller,
+            &mut events_tailer,
+            &mut differ,
+            &mut model,
+            &plan,
+            dir.path(),
+            &mut current_run_id,
+            &mut last_run_start_id,
+            &mut superseded_run_ids,
+            &last_state,
+            &history,
+        );
+        assert!(switched);
+
+        let records = oscilloscope_core::history::read_all_records(history_dir.path());
+        assert_eq!(records.len(), 1, "{records:?}");
+        assert_eq!(records[0].run_id, "run-a");
+        assert_eq!(
+            records[0].wall_s, 9.0,
+            "the entry must carry state.json's own totals, not the running state this watch last read"
+        );
+        assert_eq!(records[0].outcome, oscilloscope_core::history::Outcome::Ok);
+    }
+
+    /// [`observe_tick_watch_backfills_the_switch_from_state_json_when_it_names_the_outgoing_run`],
+    /// but `state.json` names some other run entirely (already
+    /// overwritten by a run started since, or simply stale) -- the
+    /// switch must fall back to the last state this watch actually
+    /// read, exactly as it did before this backfill existed, rather
+    /// than recording a run that was never actually being replaced.
+    #[test]
+    fn observe_tick_watch_ignores_state_json_naming_a_different_run_than_the_outgoing_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let events_path = dir.path().join("events.jsonl");
+        std::fs::write(
+            &events_path,
+            "{\"v\":1,\"seq\":0,\"ts\":\"t\",\"ev\":\"run_start\",\"run_id\":\"run-a\"}\n",
+        )
+        .unwrap();
+        let mut live_poller = LiveStatePoller::new(dir.path().join("state.live.json"));
+        let mut events_tailer = EventsTailer::new(&events_path);
+        let mut differ = Differ::new();
+        let mut model = RunModel::new();
+        let plan = PlanTree::empty();
+        let mut current_run_id: Option<String> = None;
+        let mut last_run_start_id: Option<String> = None;
+        let mut superseded_run_ids = HashSet::new();
+        let history_dir = tempfile::tempdir().unwrap();
+        let document = "/tmp/does-not-need-to-exist.yml".to_string();
+        let history = history_io::HistoryHandle::for_watch(
+            Some(history_dir.path().to_path_buf()),
+            None,
+            None,
+            None,
+        );
+
+        observe_tick_watch(
+            &mut live_poller,
+            &mut events_tailer,
+            &mut differ,
+            &mut model,
+            &plan,
+            dir.path(),
+            &mut current_run_id,
+            &mut last_run_start_id,
+            &mut superseded_run_ids,
+            &None,
+            &history,
+        );
+
+        // The last state this watch actually read: run A's own
+        // ended state.
+        let last_state = Some(serde_json::json!({
+            "_run_id": "run-a",
+            "runtime": {"last_run": {
+                "orchestration_path": document,
+                "run_id": "run-a",
+                "document_hash": "h1",
+                "started_at": "2024-01-01T00:00:00Z",
+                "completed_at": "2024-01-01T00:00:05Z",
+                "totals": {"effects_run": 1, "tokens_sent": 0, "tokens_received": 0},
+            }},
+            "prime": {"value": true, "meta": {"completed_at": "2024-01-01T00:00:05Z", "error": null}},
+        }));
+
+        // `state.json` names a different run entirely -- stale, or
+        // already overwritten by a run started since.
+        std::fs::write(
+            dir.path().join("state.json"),
+            serde_json::json!({
+                "_run_id": "run-c",
+                "runtime": {"last_run": {
+                    "orchestration_path": document,
+                    "run_id": "run-c",
+                    "document_hash": "h1",
+                    "started_at": "2024-01-01T00:00:00Z",
+                    "completed_at": "2024-01-01T00:00:59Z",
+                    "totals": {"effects_run": 9, "tokens_sent": 0, "tokens_received": 0},
+                }},
+                "prime": {"value": true, "meta": {"completed_at": "2024-01-01T00:00:59Z", "error": null}},
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        std::fs::write(
+            &events_path,
+            "{\"v\":1,\"seq\":0,\"ts\":\"t\",\"ev\":\"run_start\",\"run_id\":\"run-b\"}\n",
+        )
+        .unwrap();
+        let (_, _, switched) = observe_tick_watch(
+            &mut live_poller,
+            &mut events_tailer,
+            &mut differ,
+            &mut model,
+            &plan,
+            dir.path(),
+            &mut current_run_id,
+            &mut last_run_start_id,
+            &mut superseded_run_ids,
+            &last_state,
+            &history,
+        );
+        assert!(switched);
+
+        let records = oscilloscope_core::history::read_all_records(history_dir.path());
+        assert_eq!(records.len(), 1, "{records:?}");
+        assert_eq!(
+            records[0].run_id, "run-a",
+            "state.json's own run-c must never be used for a's own switch entry"
+        );
+        assert_eq!(records[0].wall_s, 5.0);
+    }
+
+    /// Runs back to back: the run being left writes its last live
+    /// state, and the next run truncates the events file, between two
+    /// polls. The tick that switches then reads the new run's
+    /// `run_start` together with a live state that still names the
+    /// run it has just left. That state is the old run's: it must not
+    /// be diffed into the new run's fresh log, nor handed back as the
+    /// new run's state.
+    #[test]
+    fn observe_tick_watch_never_shows_the_run_it_just_left_on_the_tick_that_switches() {
+        let dir = tempfile::tempdir().unwrap();
+        let events_path = dir.path().join("events.jsonl");
+        std::fs::write(
+            &events_path,
+            "{\"v\":1,\"seq\":0,\"ts\":\"t\",\"ev\":\"run_start\",\"run_id\":\"run-a\",\"pid\":1111}\n",
+        )
+        .unwrap();
+        let live_state_path = dir.path().join("state.live.json");
+        std::fs::write(&live_state_path, br#"{"_run_id": "run-a"}"#).unwrap();
+        let mut live_poller = LiveStatePoller::new(&live_state_path);
+        let mut events_tailer = EventsTailer::new(&events_path);
+        let mut differ = Differ::new();
+        let mut model = RunModel::new();
+        let plan = PlanTree::empty();
+        let mut current_run_id: Option<String> = None;
+        let mut last_run_start_id: Option<String> = None;
+        let mut superseded_run_ids = HashSet::new();
+        let last_state: Option<serde_json::Value> = None;
+        let history = history_io::HistoryHandle::for_watch(None, None, None, None);
+
+        observe_tick_watch(
+            &mut live_poller,
+            &mut events_tailer,
+            &mut differ,
+            &mut model,
+            &plan,
+            dir.path(),
+            &mut current_run_id,
+            &mut last_run_start_id,
+            &mut superseded_run_ids,
+            &last_state,
+            &history,
+        );
+        assert_eq!(current_run_id.as_deref(), Some("run-a"));
+
+        // Between two polls: run-a's last live state (a step of its
+        // own, finished), then run-b's `run_start` in a truncated
+        // events file. run-b has not written a live state yet.
+        let tmp = dir.path().join("state.live.json.tmp");
+        std::fs::write(
+            &tmp,
+            br#"{"_run_id": "run-a", "prime": {"only_in_a": {"value": 1, "meta": {"created_at": "2026-01-01T00:00:00+00:00", "completed_at": "2026-01-01T00:00:01+00:00"}}}}"#,
+        )
+        .unwrap();
+        std::fs::rename(&tmp, &live_state_path).unwrap();
+        std::fs::write(
+            &events_path,
+            "{\"v\":1,\"seq\":0,\"ts\":\"t\",\"ev\":\"run_start\",\"run_id\":\"run-b\",\"pid\":2222}\n",
+        )
+        .unwrap();
+        let (lines, state, switched) = observe_tick_watch(
+            &mut live_poller,
+            &mut events_tailer,
+            &mut differ,
+            &mut model,
+            &plan,
+            dir.path(),
+            &mut current_run_id,
+            &mut last_run_start_id,
+            &mut superseded_run_ids,
+            &last_state,
+            &history,
+        );
+        assert!(switched, "run-b's own run_start after a restart switches");
+        assert_eq!(model.run_start_pid(), Some(2222));
+        assert!(
+            state.is_none(),
+            "the state polled on this tick names run-a, the run just left: {state:?}"
+        );
+        let from_a: Vec<&str> = lines
+            .iter()
+            .map(|line| line.text.as_str())
+            .filter(|text| text.contains("only_in_a"))
+            .collect();
+        assert!(
+            from_a.is_empty(),
+            "run-a's own step reached run-b's log: {from_a:?}"
+        );
+    }
+
+    /// electricity's own write order writes the live state, with the
+    /// new run's `_run_id` already in it, before truncating the
+    /// events file -- a tick that observes that state switches
+    /// before the tailer has ever read the new run's own `run_start`.
+    /// `observe_tick_watch` must still feed that `run_start`, read on
+    /// a later tick, into the model rather than dropping it as
+    /// already-seen.
+    #[test]
+    fn observe_tick_watch_keeps_the_new_runs_pid_when_the_live_state_switches_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let events_path = dir.path().join("events.jsonl");
+        std::fs::write(
+            &events_path,
+            "{\"v\":1,\"seq\":0,\"ts\":\"t\",\"ev\":\"run_start\",\"run_id\":\"run-a\",\"pid\":1111}\n",
+        )
+        .unwrap();
+        let live_state_path = dir.path().join("state.live.json");
+        let mut live_poller = LiveStatePoller::new(&live_state_path);
+        let mut events_tailer = EventsTailer::new(&events_path);
+        let mut differ = Differ::new();
+        let mut model = RunModel::new();
+        let plan = PlanTree::empty();
+        let mut current_run_id: Option<String> = None;
+        let mut last_run_start_id: Option<String> = None;
+        let mut superseded_run_ids = HashSet::new();
+        let last_state: Option<serde_json::Value> = None;
+        let history = history_io::HistoryHandle::for_watch(None, None, None, None);
+
+        observe_tick_watch(
+            &mut live_poller,
+            &mut events_tailer,
+            &mut differ,
+            &mut model,
+            &plan,
+            dir.path(),
+            &mut current_run_id,
+            &mut last_run_start_id,
+            &mut superseded_run_ids,
+            &last_state,
+            &history,
+        );
+        assert_eq!(model.run_start_pid(), Some(1111));
+
+        // The live state names run-b before the events file does --
+        // written first, same as electricity's own `write_initial`
+        // followed by `EventLog::open`/`run_start`.
+        let tmp = dir.path().join("state.live.json.tmp");
+        std::fs::write(&tmp, br#"{"_run_id": "run-b"}"#).unwrap();
+        std::fs::rename(&tmp, &live_state_path).unwrap();
+        let (_, _, switched) = observe_tick_watch(
+            &mut live_poller,
+            &mut events_tailer,
+            &mut differ,
+            &mut model,
+            &plan,
+            dir.path(),
+            &mut current_run_id,
+            &mut last_run_start_id,
+            &mut superseded_run_ids,
+            &last_state,
+            &history,
+        );
+        assert!(switched, "the live state's own _run_id changing switches");
+        assert_eq!(
+            model.run_start_pid(),
+            None,
+            "run-b's own run_start has not been read yet"
+        );
+
+        // The events file catches up: truncated and rewritten with
+        // run-b's own run_start, which this tick's tailer restart now
+        // reads for the first time.
+        std::fs::write(
+            &events_path,
+            "{\"v\":1,\"seq\":0,\"ts\":\"t\",\"ev\":\"run_start\",\"run_id\":\"run-b\",\"pid\":2222}\n",
+        )
+        .unwrap();
+        let (_, _, switched) = observe_tick_watch(
+            &mut live_poller,
+            &mut events_tailer,
+            &mut differ,
+            &mut model,
+            &plan,
+            dir.path(),
+            &mut current_run_id,
+            &mut last_run_start_id,
+            &mut superseded_run_ids,
+            &last_state,
+            &history,
+        );
+        assert!(
+            !switched,
+            "the switch to run-b already happened; this is not a second one"
+        );
+        assert_eq!(model.run_start_id(), Some("run-b"));
+        assert_eq!(
+            model.run_start_pid(),
+            Some(2222),
+            "run-b's own run_start must not be dropped as already-seen"
+        );
+    }
+
     fn agent_running_state_for_transcript_path_test() -> serde_json::Value {
         // Issue #704 rule 2: the Store only lists a step as a store
         // at all once it has tokens of its own -- a running agent's
@@ -7912,6 +9306,118 @@ mod tests {
         assert_eq!(render_state.header.status, RunStatus::Ok);
         // The root counts too (issue #620), alongside `hello`.
         assert_eq!(render_state.header.effects_done, 2);
+    }
+
+    /// Issue #870: the drain every path takes at a run's end must
+    /// not swallow the next run's own first line. `drain_until_
+    /// ended` reads with the plain tick, which has no notion of a
+    /// switch at all and would feed run B's own `run_start` into run
+    /// A's model as just more of its events; `drain_until_ended_
+    /// watch` ticks with the same switch detection the rest of the
+    /// watch loop uses instead, so a new run already on disk by the
+    /// time the drain runs is caught here the same way, with its own
+    /// `run_start` read into a model freshly reset for it.
+    #[test]
+    fn drain_until_ended_watch_catches_a_new_run_already_started_by_the_time_it_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let plan = PlanTree::empty();
+        let mut live_poller = LiveStatePoller::new(dir.path().join("state.live.json"));
+        let events_path = dir.path().join("events.jsonl");
+        let mut events_tailer = EventsTailer::new(&events_path);
+        let mut differ = Differ::new();
+        let mut model = RunModel::new();
+        let mut current_run_id: Option<String> = None;
+        let mut last_run_start_id: Option<String> = None;
+        let mut superseded_run_ids = HashSet::new();
+        let history = history_io::HistoryHandle::for_watch(None, None, None, None);
+
+        // Run A: started, one effect ended.
+        std::fs::write(
+            &events_path,
+            "{\"v\":1,\"seq\":0,\"ts\":\"t\",\"ev\":\"run_start\",\"run_id\":\"run-a\",\"pid\":1111}\n\
+             {\"v\":1,\"seq\":1,\"ts\":\"t\",\"ev\":\"end\",\"id\":1,\"path\":\"prime.x\",\"ok\":true,\"ms\":1}\n",
+        )
+        .unwrap();
+        let last_state: Option<serde_json::Value> = None;
+        observe_tick_watch(
+            &mut live_poller,
+            &mut events_tailer,
+            &mut differ,
+            &mut model,
+            &plan,
+            dir.path(),
+            &mut current_run_id,
+            &mut last_run_start_id,
+            &mut superseded_run_ids,
+            &last_state,
+            &history,
+        );
+        assert_eq!(model.run_start_pid(), Some(1111));
+        let last_state = Some(serde_json::json!({"_run_id": "run-a"}));
+
+        // Run B has already started by the time the drain runs: the
+        // events file is truncated and rewritten with its own
+        // `run_start` -- the same race a run ending with another
+        // already starting back to back leaves.
+        std::fs::write(
+            &events_path,
+            "{\"v\":1,\"seq\":0,\"ts\":\"t\",\"ev\":\"run_start\",\"run_id\":\"run-b\",\"pid\":2222}\n",
+        )
+        .unwrap();
+
+        let (_lines, out_state, _last_live, switched) = drain_until_ended_watch(
+            &dir.path().join("state.json"),
+            &mut live_poller,
+            &mut events_tailer,
+            &mut differ,
+            &mut model,
+            &plan,
+            dir.path(),
+            &mut current_run_id,
+            &mut last_run_start_id,
+            &mut superseded_run_ids,
+            &last_state,
+            &history,
+        );
+        assert!(
+            switched,
+            "a new run already started by the time the drain runs must be caught, not merged into the ended run's model"
+        );
+        assert!(out_state.is_none(), "no state.json exists for this run");
+        assert_eq!(
+            model.run_start_pid(),
+            Some(2222),
+            "run b's own run_start must be read into a model freshly reset for it, not merged into run a's"
+        );
+    }
+
+    #[test]
+    fn hang_up_verdict_asks_again_when_a_signal_cut_the_poll_short() {
+        let interrupted = std::io::Error::from_raw_os_error(libc::EINTR);
+        assert_eq!(
+            hang_up_verdict(Err(interrupted)),
+            None,
+            "a poll a signal interrupted says nothing about the terminal"
+        );
+    }
+
+    #[test]
+    fn hang_up_verdict_reads_a_hang_up_bit_or_a_dead_fd_as_gone() {
+        assert_eq!(hang_up_verdict(Ok(libc::POLLHUP)), Some(true));
+        assert_eq!(
+            hang_up_verdict(Ok(libc::POLLIN | libc::POLLHUP)),
+            Some(true)
+        );
+        assert_eq!(hang_up_verdict(Ok(libc::POLLERR)), Some(true));
+        assert_eq!(hang_up_verdict(Ok(libc::POLLNVAL)), Some(true));
+        let bad_fd = std::io::Error::from_raw_os_error(libc::EBADF);
+        assert_eq!(hang_up_verdict(Err(bad_fd)), Some(true));
+    }
+
+    #[test]
+    fn hang_up_verdict_reads_a_quiet_or_readable_terminal_as_there() {
+        assert_eq!(hang_up_verdict(Ok(0)), Some(false));
+        assert_eq!(hang_up_verdict(Ok(libc::POLLIN)), Some(false));
     }
 
     #[test]

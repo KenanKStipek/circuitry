@@ -56,6 +56,7 @@
                                 }
                               }
                             },
+                            "label": null,
                             "labels": null,
                             "name": "handle",
                             "on_error": "Fail",
@@ -95,6 +96,7 @@
                   }
                 }
               },
+              "label": null,
               "labels": null,
               "name": "parallel_iterate",
               "on_error": "Fail",
@@ -113,6 +115,7 @@
         }
       }
     },
+    "label": null,
     "labels": null,
     "name": "prime",
     "on_error": "Fail",

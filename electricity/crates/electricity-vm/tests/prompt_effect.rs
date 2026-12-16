@@ -60,6 +60,7 @@ fn prompt_leaf(path: EffectPath, name: &str, op: PromptOp, on_error: OnError) ->
         labels: None,
         enabled: true,
         resume_mode: electricity_bytecode::ResumeMode::Continue,
+        label: None,
     }
 }
 
@@ -2862,6 +2863,8 @@ impl Adapter for StreamingFakeAdapter {
                 delta_count: 1,
                 tokens_sent: None,
                 tokens_received: None,
+                delta_text: delta.to_string(),
+                kind: None,
             });
         }
         Ok(GenerateResult {
@@ -2897,7 +2900,11 @@ struct LiveCapturingObserver<'a> {
 }
 
 impl RunObserver for LiveCapturingObserver<'_> {
-    fn effect_start(&self, _path: &EffectPath) -> electricity_vm::observer::InstanceId {
+    fn effect_start(
+        &self,
+        _path: &EffectPath,
+        _label: Option<&str>,
+    ) -> electricity_vm::observer::InstanceId {
         1
     }
 
@@ -3008,7 +3015,11 @@ struct NestedLiveCapturingObserver {
 }
 
 impl RunObserver for NestedLiveCapturingObserver {
-    fn effect_start(&self, _path: &EffectPath) -> electricity_vm::observer::InstanceId {
+    fn effect_start(
+        &self,
+        _path: &EffectPath,
+        _label: Option<&str>,
+    ) -> electricity_vm::observer::InstanceId {
         1
     }
 

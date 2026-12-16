@@ -56,6 +56,7 @@
                                 }
                               }
                             },
+                            "label": null,
                             "labels": null,
                             "name": "tick",
                             "on_error": "Fail",
@@ -96,6 +97,7 @@
                   }
                 }
               },
+              "label": null,
               "labels": null,
               "name": "poll",
               "on_error": "Fail",
@@ -114,6 +116,7 @@
         }
       }
     },
+    "label": null,
     "labels": null,
     "name": "prime",
     "on_error": "Fail",

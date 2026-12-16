@@ -34,7 +34,7 @@
 //!   No real CLI-reported cost reaches this.
 
 use crate::process::{self, ProcError, RunOpts};
-use electricity_value::pycompat::{PyIntError, py_int, py_splitlines, py_strip};
+use electricity_value::pycompat::{PyIntError, py_int, py_strip};
 use electricity_value::{CancellationToken, Dict, Value};
 use std::collections::HashMap;
 use std::fmt;
@@ -239,6 +239,7 @@ pub struct ClaudeCommandOpts {
     pub persist_session: bool,
     pub extra_args: Vec<String>,
     pub strict_mcp: bool,
+    pub stream: bool,
 }
 
 impl Default for ClaudeCommandOpts {
@@ -251,6 +252,7 @@ impl Default for ClaudeCommandOpts {
             persist_session: false,
             extra_args: Vec::new(),
             strict_mcp: true,
+            stream: true,
         }
     }
 }
@@ -259,16 +261,25 @@ impl Default for ClaudeCommandOpts {
 /// `json.dumps(claude_json_schema(json_schema))` can't be written
 /// (`electricity_json::WriteError` -- unreachable for a schema that
 /// itself came from decoded JSON, since dates/bytes can't appear in it).
+///
+/// `stream` (default `true`) runs `--output-format stream-json
+/// --verbose --include-partial-messages`, printing text and thinking
+/// deltas as the model replies (issue #856); `false` keeps the single
+/// `--output-format json` object.
 pub fn claude_command(
     binary: &str,
     opts: &ClaudeCommandOpts,
 ) -> Result<Vec<String>, electricity_json::WriteError> {
-    let mut cmd = vec![
-        binary.to_string(),
-        "-p".to_string(),
-        "--output-format".to_string(),
-        "json".to_string(),
-    ];
+    let mut cmd = vec![binary.to_string(), "-p".to_string()];
+    if opts.stream {
+        cmd.push("--output-format".to_string());
+        cmd.push("stream-json".to_string());
+        cmd.push("--verbose".to_string());
+        cmd.push("--include-partial-messages".to_string());
+    } else {
+        cmd.push("--output-format".to_string());
+        cmd.push("json".to_string());
+    }
     if !opts.tools {
         cmd.push("--tools".to_string());
         cmd.push(String::new());
@@ -410,6 +421,132 @@ pub async fn run_agent_cli(
     }
 }
 
+/// `agent_cli.py::AgentCliDelta` -- one streamed delta read from a
+/// coding-agent CLI's own event line (issue #856).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentCliDelta {
+    pub kind: DeltaKind,
+    pub text: String,
+}
+
+/// `agent_cli.py::AgentCliDelta.kind` -- a reply-text delta or a
+/// thinking one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeltaKind {
+    Text,
+    Thinking,
+}
+
+/// `agent_cli.py::pi_stream_delta`. Python's own prefix-regex prefilter
+/// (`PI_MESSAGE_UPDATE_RE`) exists only to skip a full `json.loads` on
+/// every one of pi's many non-delta lines cheaply; `electricity_json::
+/// loads` has no comparable cost to dodge, so this parses every line
+/// outright and reads `"type"` from the result instead.
+///
+/// pi's own `message_update` event is its `usage` plus one
+/// `assistantMessageEvent` (pi's own `AgentEvent`/`AssistantMessageEvent`
+/// union -- not the Anthropic Messages API's own SSE shape, which only
+/// [`claude_stream_delta`] reads). The kinds this reads are
+/// `text_delta`/`thinking_delta`, each with its own `delta` as a plain
+/// string; every other kind (`start`, `thinking_start`/`thinking_end`,
+/// `text_start`/`text_end`, a tool call's own `toolcall_start`/
+/// `toolcall_delta`/`toolcall_end`, `done`, `error`) gives no delta.
+pub fn pi_stream_delta(line: &str) -> Option<AgentCliDelta> {
+    let value = electricity_json::loads(line).ok()?;
+    let dict = value.as_dict()?;
+    if dict.get(&Value::Str("type".to_string())) != Some(&Value::Str("message_update".to_string()))
+    {
+        return None;
+    }
+    let assistant_event = dict
+        .get(&Value::Str("assistantMessageEvent".to_string()))?
+        .as_dict()?;
+    let kind = assistant_event.get(&Value::Str("type".to_string()));
+    let Some(Value::Str(delta)) = assistant_event.get(&Value::Str("delta".to_string())) else {
+        return None;
+    };
+    if kind == Some(&Value::Str("text_delta".to_string())) {
+        return Some(AgentCliDelta {
+            kind: DeltaKind::Text,
+            text: delta.clone(),
+        });
+    }
+    if kind == Some(&Value::Str("thinking_delta".to_string())) {
+        return Some(AgentCliDelta {
+            kind: DeltaKind::Thinking,
+            text: delta.clone(),
+        });
+    }
+    None
+}
+
+/// `agent_cli.py::claude_stream_delta`. `--include-partial-messages`
+/// wraps each raw Anthropic Messages API SSE event in `{"type":
+/// "stream_event", "event": {...}, ...}` (`parent_tool_use_id`/`uuid`/
+/// `session_id` alongside it, ignored); this reads only its
+/// `content_block_delta` events, whose own `delta.type` is
+/// `text_delta`/`thinking_delta` with a string `text`/`thinking` -- a
+/// `signature_delta` gives no delta, the same as any other `delta.type`.
+///
+/// `has_schema` -- whether this call itself passed `--json-schema`
+/// (never a property of the output alone) -- also reads
+/// `input_json_delta`'s own `partial_json` as a text delta: with a
+/// schema, Claude Code makes the model answer by calling a
+/// structured-output tool instead of ever writing a `text_delta` for
+/// the answer itself, so that tool call's own streamed arguments *are*
+/// the reply (issue #856). Without a schema this still gives no delta,
+/// exactly as before.
+pub fn claude_stream_delta(line: &str, has_schema: bool) -> Option<AgentCliDelta> {
+    let value = electricity_json::loads(line).ok()?;
+    let dict = value.as_dict()?;
+    if dict.get(&Value::Str("type".to_string())) != Some(&Value::Str("stream_event".to_string())) {
+        return None;
+    }
+    let inner = dict.get(&Value::Str("event".to_string()))?.as_dict()?;
+    if inner.get(&Value::Str("type".to_string()))
+        != Some(&Value::Str("content_block_delta".to_string()))
+    {
+        return None;
+    }
+    delta_from_sse_shape(inner.get(&Value::Str("delta".to_string())), has_schema)
+}
+
+/// `agent_cli.py::_delta_from_sse_shape` -- [`claude_stream_delta`]'s own
+/// helper (pi's event shape is unrelated to this one; see
+/// [`pi_stream_delta`]).
+fn delta_from_sse_shape(delta: Option<&Value>, has_schema: bool) -> Option<AgentCliDelta> {
+    let dict = delta?.as_dict()?;
+    match dict.get(&Value::Str("type".to_string())) {
+        Some(Value::Str(t)) if t == "text_delta" => match dict.get(&Value::Str("text".to_string()))
+        {
+            Some(Value::Str(text)) => Some(AgentCliDelta {
+                kind: DeltaKind::Text,
+                text: text.clone(),
+            }),
+            _ => None,
+        },
+        Some(Value::Str(t)) if has_schema && t == "input_json_delta" => {
+            match dict.get(&Value::Str("partial_json".to_string())) {
+                Some(Value::Str(text)) => Some(AgentCliDelta {
+                    kind: DeltaKind::Text,
+                    text: text.clone(),
+                }),
+                _ => None,
+            }
+        }
+        Some(Value::Str(t)) if t == "thinking_delta" => {
+            match dict.get(&Value::Str("thinking".to_string())) {
+                Some(Value::Str(text)) => Some(AgentCliDelta {
+                    kind: DeltaKind::Thinking,
+                    text: text.clone(),
+                }),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
 /// `os.path.basename` on POSIX: the text after the last `/`, or the
 /// whole string when there is none (issue #520's settled question 14:
 /// no Windows work, so no `\`-aware variant).
@@ -445,10 +582,24 @@ fn timeout_duration(timeout_seconds: f64) -> Duration {
     Duration::try_from_secs_f64(timeout_seconds.max(0.0)).unwrap_or(Duration::MAX)
 }
 
+/// `agent_cli.py::split_json_lines` -- `stdout` split at `\n` only, each
+/// line's own trailing `\r` dropped, never [`electricity_value::pycompat::py_splitlines`]'s
+/// wider rule (which also breaks a line at U+2028, U+2029 and U+0085 --
+/// raw inside a JSON string value a Node CLI's own `JSON.stringify`
+/// leaves them, issue #871). Used everywhere stdout from `pi` or Claude
+/// Code is read as one JSON object per line: both adapters' own parsers
+/// here and the `agent` tool's turn/tool-call count (`agent.rs`).
+pub fn split_json_lines(stdout: &str) -> Vec<String> {
+    stdout
+        .split('\n')
+        .map(|line| line.strip_suffix('\r').unwrap_or(line).to_string())
+        .collect()
+}
+
 /// `agent_cli.py::parse_pi_output`.
 pub fn parse_pi_output(proc: &process::Completed) -> Result<AgentCliResult, AgentCliParseError> {
     let mut events: Vec<Dict> = Vec::new();
-    for line in py_splitlines(&proc.stdout) {
+    for line in split_json_lines(&proc.stdout) {
         if py_strip(&line).is_empty() {
             continue;
         }
@@ -582,12 +733,16 @@ fn pi_message_text(message: &Dict) -> String {
     }
 }
 
-/// `agent_cli.py::parse_claude_output`.
+/// `agent_cli.py::parse_claude_output`. `stream` (default `true` at the
+/// call site) requires the object this picks to be the stream's own
+/// terminal `{"type": "result", ...}` line, or the whole body when it
+/// parses as one single JSON object outright (issue #856).
 pub fn parse_claude_output(
     proc: &process::Completed,
     json_schema: Option<&Value>,
+    stream: bool,
 ) -> Result<AgentCliResult, AgentCliParseError> {
-    let Some(raw) = last_json_object(&proc.stdout) else {
+    let Some(raw) = last_json_object(&proc.stdout, stream) else {
         return Err(AgentCliParseError::Message(no_answer_message(
             "claude", proc,
         )));
@@ -761,21 +916,47 @@ fn is_number(value: &Value) -> bool {
     matches!(value, Value::Int(_) | Value::Float(_))
 }
 
-/// `agent_cli.py::_last_json_object`.
-fn last_json_object(stdout: &str) -> Option<Dict> {
+/// `agent_cli.py::_last_json_object`. `require_result_type` (issue #856):
+/// a dict -- the whole body, or one of its lines -- is skipped when its
+/// own `"type"` is present and isn't `"result"`: a `stream-json` line
+/// that isn't the terminal result always carries some other `"type"`
+/// (`system`, `assistant`, `stream_event`, ...), so a stream killed or
+/// ended before its own result line ever printed -- whether its output
+/// was one such object outright or many lines of them -- finds none
+/// here, the same as no answer at all. A dict with no `"type"` key
+/// still counts: `stream=false`'s own single-line reply never carries
+/// one.
+fn last_json_object(stdout: &str, require_result_type: bool) -> Option<Dict> {
     if let Ok(value) = electricity_json::loads(stdout) {
         if let Some(dict) = value.as_dict() {
-            return Some(dict.clone());
+            return result_type_allows(dict, require_result_type).then(|| dict.clone());
         }
     }
-    last_json_object_from_lines(stdout)
+    last_json_object_from_lines(stdout, require_result_type)
 }
 
-fn last_json_object_from_lines(stdout: &str) -> Option<Dict> {
-    for line in py_splitlines(stdout).into_iter().rev() {
+fn result_type_allows(dict: &Dict, require_result_type: bool) -> bool {
+    if !require_result_type {
+        return true;
+    }
+    // `Value::None` (a JSON `null`) counts the same as the key being
+    // absent -- `agent_cli.py`'s own `.get("type") in (None, "result")`
+    // already reads a lone `{"type": null, ...}` result the same way a
+    // `stream: false` reply with no `"type"` key at all is read.
+    match dict.get(&Value::Str("type".to_string())) {
+        None | Some(Value::None) => true,
+        Some(Value::Str(s)) => s == "result",
+        Some(_) => false,
+    }
+}
+
+fn last_json_object_from_lines(stdout: &str, require_result_type: bool) -> Option<Dict> {
+    for line in split_json_lines(stdout).into_iter().rev() {
         if let Ok(value) = electricity_json::loads(&line) {
             if let Some(dict) = value.as_dict() {
-                return Some(dict.clone());
+                if result_type_allows(dict, require_result_type) {
+                    return Some(dict.clone());
+                }
             }
         }
     }
@@ -976,6 +1157,34 @@ mod tests {
 
     // --- child_env / env_removal_names -------------------------------
 
+    // split_json_lines
+
+    #[test]
+    fn split_json_lines_splits_at_newline_only() {
+        // issue #871: U+2028, U+2029 and U+0085 -- all three
+        // `electricity_value::pycompat::py_splitlines` also treats as line
+        // boundaries, and all three a Node CLI's own `JSON.stringify`
+        // leaves raw inside a string value -- must never split a line;
+        // only `\n` does.
+        let text = "a\u{2028}b\u{2029}c\u{85}d\ne";
+        assert_eq!(
+            split_json_lines(text),
+            vec!["a\u{2028}b\u{2029}c\u{85}d", "e"]
+        );
+    }
+
+    #[test]
+    fn split_json_lines_drops_a_trailing_carriage_return() {
+        assert_eq!(split_json_lines("a\r\nb\r\n"), vec!["a", "b", ""]);
+    }
+
+    #[test]
+    fn split_json_lines_keeps_a_lone_carriage_return_in_place() {
+        // A bare `\r` with no following `\n` is not a line boundary
+        // either -- only a `\r` immediately before a `\n` is dropped.
+        assert_eq!(split_json_lines("a\rb\n"), vec!["a\rb", ""]);
+    }
+
     #[test]
     fn env_removal_names_unions_parent_session_env_and_unset_env() {
         let names = env_removal_names(&["ANTHROPIC_API_KEY".to_string(), "MY_VAR".to_string()]);
@@ -1081,6 +1290,30 @@ mod tests {
                 "claude",
                 "-p",
                 "--output-format",
+                "stream-json",
+                "--verbose",
+                "--include-partial-messages",
+                "--tools",
+                "",
+                "--strict-mcp-config",
+                "--no-session-persistence",
+            ]
+        );
+    }
+
+    #[test]
+    fn claude_command_stream_false_keeps_the_single_object_output_format() {
+        let opts = ClaudeCommandOpts {
+            stream: false,
+            ..ClaudeCommandOpts::default()
+        };
+        let cmd = claude_command("claude", &opts).unwrap();
+        assert_eq!(
+            cmd,
+            vec![
+                "claude",
+                "-p",
+                "--output-format",
                 "json",
                 "--tools",
                 "",
@@ -1176,7 +1409,7 @@ mod tests {
     #[test]
     fn parse_claude_output_reads_a_plain_text_result() {
         let proc = completed(r#"{"result": "hello", "is_error": false}"#, "", 0);
-        let result = parse_claude_output(&proc, None).unwrap();
+        let result = parse_claude_output(&proc, None, true).unwrap();
         assert_eq!(result.text, "hello");
         assert!(result.structured_output.is_none());
     }
@@ -1188,7 +1421,7 @@ mod tests {
             "",
             0,
         );
-        let err = parse_claude_output(&proc, None).unwrap_err();
+        let err = parse_claude_output(&proc, None, true).unwrap_err();
         assert_eq!(err.to_string(), "claude failed (error_max_turns): boom");
     }
 
@@ -1199,21 +1432,21 @@ mod tests {
             "",
             0,
         );
-        let err = parse_claude_output(&proc, None).unwrap_err();
+        let err = parse_claude_output(&proc, None, true).unwrap_err();
         assert_eq!(err.to_string(), "claude failed: no message");
     }
 
     #[test]
     fn parse_claude_output_is_error_true_wins_over_a_nonzero_exit_check_order() {
         let proc = completed(r#"{"result": "x", "is_error": true}"#, "stderr text", 2);
-        let err = parse_claude_output(&proc, None).unwrap_err();
+        let err = parse_claude_output(&proc, None, true).unwrap_err();
         assert_eq!(err.to_string(), "claude failed: x");
     }
 
     #[test]
     fn parse_claude_output_nonzero_exit_with_a_good_result_still_fails() {
         let proc = completed(r#"{"result": "ok", "is_error": false}"#, "oops", 2);
-        let err = parse_claude_output(&proc, None).unwrap_err();
+        let err = parse_claude_output(&proc, None, true).unwrap_err();
         assert_eq!(
             err.to_string(),
             "claude exited with code 2 without an answer: oops"
@@ -1223,7 +1456,7 @@ mod tests {
     #[test]
     fn parse_claude_output_no_json_at_all_reports_the_tail_of_stderr() {
         let proc = completed("not json", "some stderr", 1);
-        let err = parse_claude_output(&proc, None).unwrap_err();
+        let err = parse_claude_output(&proc, None, true).unwrap_err();
         assert_eq!(
             err.to_string(),
             "claude exited with code 1 without an answer: some stderr"
@@ -1237,7 +1470,7 @@ mod tests {
             "",
             0,
         );
-        let result = parse_claude_output(&proc, None).unwrap();
+        let result = parse_claude_output(&proc, None, true).unwrap();
         assert_eq!(result.text, "final");
     }
 
@@ -1274,7 +1507,7 @@ mod tests {
             "",
             0,
         );
-        let result = parse_claude_output(&proc, Some(&Value::Dict(schema))).unwrap();
+        let result = parse_claude_output(&proc, Some(&Value::Dict(schema)), true).unwrap();
         assert_eq!(result.text, "[1, 2]");
         assert_eq!(
             result.structured_output,
@@ -1303,7 +1536,7 @@ mod tests {
             "",
             0,
         );
-        let result = parse_claude_output(&proc, None).unwrap();
+        let result = parse_claude_output(&proc, None, true).unwrap();
         assert_eq!(result.text, "false");
         assert_eq!(result.structured_output, Some(Value::Bool(false)));
     }
@@ -1345,7 +1578,7 @@ mod tests {
             "",
             0,
         );
-        let result = parse_claude_output(&proc, None).unwrap();
+        let result = parse_claude_output(&proc, None, true).unwrap();
         assert_eq!(result.tokens_sent, Some(17));
         assert_eq!(result.tokens_received, Some(7));
         assert_eq!(result.cost_usd, Some(0.5));
@@ -1372,7 +1605,7 @@ mod tests {
             "",
             0,
         );
-        let err = parse_claude_output(&proc, None).unwrap_err();
+        let err = parse_claude_output(&proc, None, true).unwrap_err();
         assert!(matches!(err, AgentCliParseError::Numeric(_)));
         assert_eq!(err.to_string(), "cannot convert float NaN to integer");
     }
@@ -1596,25 +1829,28 @@ mod tests {
     }
 
     #[test]
-    fn parse_pi_output_a_raw_line_separator_inside_an_event_splits_that_line() {
-        // `str.splitlines()` treats U+2028 as a line boundary, so a
-        // single JSON event containing a raw one in a string value
-        // becomes two non-JSON fragments and is dropped (issue #520's
-        // settled question 8).
+    fn parse_pi_output_a_raw_line_separator_inside_an_event_is_read_in_place() {
+        // A raw U+2028 inside a JSON string value is never escaped by a
+        // real pi's (a Node program's) own JSON output -- split only at
+        // `\n`, not `str.splitlines()`'s wider rule, this event's own
+        // line is read whole, so it answers instead of the prior one
+        // (issue #871).
         let event = assistant_message_end("ok");
         let truncated = event.replace("ok", "line1\u{2028}line2");
         let stdout = format!("{}\n{}\n", assistant_message_end("fallback"), truncated);
         let proc = completed(&stdout, "", 0);
         let result = parse_pi_output(&proc).unwrap();
-        assert_eq!(result.text, "fallback");
+        assert_eq!(result.text, "line1\u{2028}line2");
     }
 
     #[test]
     fn parse_pi_output_a_raw_c0_line_separator_inside_an_event_splits_that_line() {
-        // `\x1c` (one of the four C0 "other line/paragraph separator"
-        // controls `str.splitlines()` treats as a boundary) is the same
-        // quirk as U+2028, pinned separately since nothing covered it
-        // (PR #525).
+        // `\x1c` (a C0 control) is inside the range JSON requires to be
+        // escaped (U+0000-U+001F) -- a real pi could never leave it raw,
+        // unlike U+2028/U+2029/U+0085 above (issue #871), so forcing it
+        // in here still gives invalid JSON a strict decoder rejects, not
+        // a line-splitting question at all; still "fallback" with `\n`
+        // the only line boundary, the same as before.
         let event = assistant_message_end("ok");
         let truncated = event.replace("ok", "line1\x1cline2");
         let stdout = format!("{}\n{}\n", assistant_message_end("fallback"), truncated);
@@ -1624,16 +1860,27 @@ mod tests {
     }
 
     #[test]
-    fn parse_pi_output_a_raw_c1_next_line_separator_inside_an_event_splits_that_line() {
-        // `\x85` (NEL, a C1 control `str.splitlines()` also treats as a
-        // boundary) -- the same quirk as U+2028, pinned separately since
-        // nothing covered it (PR #525).
+    fn parse_pi_output_a_raw_paragraph_separator_inside_an_event_is_read_in_place() {
+        // U+2029, the same case as U+2028 above (issue #871).
+        let event = assistant_message_end("ok");
+        let truncated = event.replace("ok", "line1\u{2029}line2");
+        let stdout = format!("{}\n{}\n", assistant_message_end("fallback"), truncated);
+        let proc = completed(&stdout, "", 0);
+        let result = parse_pi_output(&proc).unwrap();
+        assert_eq!(result.text, "line1\u{2029}line2");
+    }
+
+    #[test]
+    fn parse_pi_output_a_raw_c1_next_line_separator_inside_an_event_is_read_in_place() {
+        // `\x85` (NEL) is the same case as U+2028 above -- a real pi
+        // never escapes it either, and it is read as part of its own
+        // line now, not split (issue #871).
         let event = assistant_message_end("ok");
         let truncated = event.replace("ok", "line1\u{85}line2");
         let stdout = format!("{}\n{}\n", assistant_message_end("fallback"), truncated);
         let proc = completed(&stdout, "", 0);
         let result = parse_pi_output(&proc).unwrap();
-        assert_eq!(result.text, "fallback");
+        assert_eq!(result.text, "line1\u{85}line2");
     }
 
     // --- _no_answer_message --------------------------------------------

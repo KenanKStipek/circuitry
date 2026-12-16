@@ -1,0 +1,6 @@
+{
+  "spec_case": "#861",
+  "description": "A chain loop's own `label:`, rendered at the start of every pass against that pass's own bindings (`as:`/`iter.index`). Each pass writes its own `pass` event line; `meta.pass_labels` collects one entry per pass, by index. The loop's own `start` line carries no `label` of its own.",
+  "engines": ["python", "electricity"],
+  "expect": "success"
+}

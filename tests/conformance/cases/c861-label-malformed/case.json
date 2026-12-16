@@ -1,0 +1,7 @@
+{
+  "spec_case": "#861",
+  "description": "A loop's own `label:` whose Mustache syntax doesn't parse is a `cof check`/electricity check error, the same text every other malformed template field on that effect already gets.",
+  "engines": ["python", "electricity"],
+  "expect": "failure",
+  "error_compare": "exact"
+}

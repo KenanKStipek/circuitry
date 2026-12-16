@@ -62,12 +62,42 @@ pub struct ImageInput {
 /// `message_start` reports `tokens_sent` before any text arrives;
 /// every streaming protocol reports `tokens_received` only on its
 /// final event) -- `None` until then.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GenerateProgress {
     pub delta_chars: usize,
     pub delta_count: u32,
     pub tokens_sent: Option<i64>,
     pub tokens_received: Option<i64>,
+    /// The characters this delta actually added (`""` for a delta that
+    /// carries no text, e.g. Anthropic's own `message_start`) --
+    /// `adapters/base.py::GenerateProgress.delta_text` (issue #856).
+    /// Never put in `--events`' own `progress` line.
+    pub delta_text: String,
+    /// `adapters/base.py::GenerateProgress.kind` -- `None` (the
+    /// default) means either "this protocol has no separate thinking
+    /// channel" or "not text"; `pi`/`claude_code` are the only
+    /// adapters that ever set `Some(DeltaKind::Thinking)`.
+    pub kind: Option<DeltaKind>,
+}
+
+/// `adapters/base.py::GenerateProgress.kind`'s two values.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeltaKind {
+    Text,
+    Thinking,
+}
+
+impl Default for GenerateProgress {
+    fn default() -> Self {
+        GenerateProgress {
+            delta_chars: 0,
+            delta_count: 1,
+            tokens_sent: None,
+            tokens_received: None,
+            delta_text: String::new(),
+            kind: None,
+        }
+    }
 }
 
 /// Per-call generation settings a `prompt` effect hands its adapter
@@ -225,8 +255,16 @@ pub trait Adapter {
     /// accidentally pick up via `..Default::default()`): `false` for
     /// every adapter that doesn't override this -- most of them;
     /// only `ollama`/`openai`/`anthropic`/the OpenAI-compatible family/
-    /// `scripted` ever stream.
+    /// `scripted`/`pi`/`claude_code` ever stream.
     fn streams(&self) -> bool {
+        false
+    }
+
+    /// Whether this adapter's own event stream tells a thinking delta
+    /// from a text one (`getattr(adapter, "distinguishes_thinking",
+    /// False) is True` in Python, issue #856) -- `false` for every
+    /// adapter that doesn't override this; only `pi`/`claude_code` do.
+    fn distinguishes_thinking(&self) -> bool {
         false
     }
 }

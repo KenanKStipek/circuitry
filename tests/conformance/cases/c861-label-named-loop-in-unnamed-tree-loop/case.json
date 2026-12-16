@@ -1,0 +1,7 @@
+{
+  "spec_case": "#861",
+  "description": "A named labelled loop (`parts`) nested inside an unnamed `flow: tree` loop: the unnamed outer loop contributes no path segment, so every concurrent branch reuses the exact same `prime.parts` path, and their own start/end pairs interleave rather than nesting one after another -- the other of the two shapes the harness's own order check used to reject as a bug (trying to bracket-pair overlapping start/end pairs), now checking only that some start at that path already came before each `pass` line.",
+  "engines": ["python", "electricity"],
+  "expect": "success",
+  "sort_warnings": true
+}

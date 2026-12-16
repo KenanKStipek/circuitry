@@ -282,6 +282,35 @@ class EventLog:
         except Exception as exc:
             self._disable("dispatch", exc)
 
+    def on_pass(self, path: str, iteration: int, label: str) -> None:
+        """Write one ``pass`` line (#861): a labelled loop's own pass
+        *iteration* starting, before that pass's first ``start`` line --
+        ``v``, ``seq``, ``ts``, ``ev``, ``path`` (the loop's own), then
+        ``iteration`` (0-based) and ``label`` (already rendered, cleaned
+        and scrubbed). Never called for a pass whose own label rendered
+        empty, nor for a loop with no ``label:`` at all -- see
+        ``Store.fire_pass_started``.
+        """
+        if self._disabled:
+            return
+        try:
+            with self._lock:
+                if self._disabled:
+                    return
+                self._write_line(
+                    {
+                        "v": 1,
+                        "seq": self._take_seq(),
+                        "ts": _now_iso_ms(),
+                        "ev": "pass",
+                        "path": path,
+                        "iteration": iteration,
+                        "label": label,
+                    }
+                )
+        except Exception as exc:
+            self._disable("pass", exc)
+
     def current_instance(self, path: str) -> tuple[int, float] | None:
         """The ``(instance id, started at)`` currently open for *path* --
         ``Store.open_instance_id``'s own backing call (issue #674): a
@@ -294,7 +323,6 @@ class EventLog:
             return self._open_by_path.get(path)
 
     def on_start(self, path: str, node: dict[str, Any]) -> None:
-        del node
         if self._disabled:
             return
         try:
@@ -306,16 +334,22 @@ class EventLog:
                 started_at = time.monotonic()
                 self._stack_for(path).append((instance_id, started_at))
                 self._open_by_path[path] = (instance_id, started_at)
-                self._write_line(
-                    {
-                        "v": 1,
-                        "seq": self._take_seq(),
-                        "ts": _now_iso_ms(),
-                        "ev": "start",
-                        "id": instance_id,
-                        "path": path,
-                    }
-                )
+                payload = {
+                    "v": 1,
+                    "seq": self._take_seq(),
+                    "ts": _now_iso_ms(),
+                    "ev": "start",
+                    "id": instance_id,
+                    "path": path,
+                }
+                # Present only when this effect has one (#861), right
+                # after `path` -- an unlabelled effect's `start` line is
+                # byte-for-byte what it was before this field existed.
+                meta = node.get("meta") if isinstance(node, dict) else None
+                label = meta.get("label") if isinstance(meta, dict) else None
+                if label:
+                    payload["label"] = label
+                self._write_line(payload)
         except Exception as exc:
             self._disable("start", exc)
 

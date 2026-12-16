@@ -53,7 +53,7 @@ pub fn choose_level(rows: &[Row], previous: Option<&str>, plan: &PlanTree) -> Op
 }
 
 /// Whether `row` (a loop) collapses to one station wherever it
-/// sits, never entered as a level of its own (DESIGN.md §6.3f: "a
+/// sits, never entered as a level of its own (DESIGN.md §6.3g: "a
 /// sequential loop's station... reads which pass it is on under its
 /// name") -- true once any one of its own passes' own body, followed
 /// all the way down through every single-child wrapper in between,
@@ -95,7 +95,7 @@ fn collapses_to_a_single_leaf(row: &Row, rows: &[Row]) -> bool {
 }
 
 /// Whether `row` is ever worth entering as a level of its own at all
-/// (DESIGN.md §6.3f): never a parallel section, and never a loop
+/// (DESIGN.md §6.3g): never a parallel section, and never a loop
 /// whose own body collapses to one station regardless of which pass
 /// is running.
 fn enters_its_own_level(row: &Row, rows: &[Row], plan: &PlanTree) -> bool {
@@ -121,7 +121,7 @@ pub(crate) fn is_parallel_section(row: &Row, plan: &PlanTree) -> bool {
         // `TryFinally` row at the dynamic's own path, with no
         // `Dynamic` plan entry of its own left on that exact path --
         // told apart by its own children instead, each carrying the
-        // dynamic's `Tree` flow as `parent_flow` (DESIGN.md §6.3f).
+        // dynamic's `Tree` flow as `parent_flow` (DESIGN.md §6.3g).
         RowKind::TryFinally => plan.all_paths().iter().any(|p| {
             p.rsplit_once('.').map(|(parent, _)| parent) == Some(row.path.as_str())
                 && plan
@@ -145,7 +145,7 @@ fn descend_into<'a>(
 ) -> Option<&'a Row> {
     match children {
         [] => None,
-        // DESIGN.md §6.3f: "a level that is a `use` child with a
+        // DESIGN.md §6.3g: "a level that is a `use` child with a
         // single step shows its parent" -- a sole child with no
         // steps of its own (a plain leaf) has nothing a level could
         // draw underneath it, so the walk stops one short of it,
@@ -215,7 +215,7 @@ pub(crate) fn loop_breadcrumb_segment(
 
 /// [`loop_breadcrumb_segment`]'s own count, without the loop's own
 /// label -- for a selected band lane's own per-step row (DESIGN.md
-/// §6.3f), whose left-hand column already names the step.
+/// §6.3g), whose left-hand column already names the step.
 pub(crate) fn loop_progress_count_text(
     row: &Row,
     flat: &BTreeMap<String, NodeMeta>,

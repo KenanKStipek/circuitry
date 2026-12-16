@@ -1,0 +1,16 @@
+name: c861-label-unnamed-loop
+effects:
+  - type: loop
+    label: "{{part}}"
+    each: {in: "input.parts", as: "part"}
+    body:
+      - type: tool
+        name: step
+        label: "{{part}}"
+        provider: json
+        params: {mode: stringify, input: {part: "{{part}}"}}
+interface:
+  inputs:
+    parts:
+      type: array
+      default: ["roof", "siding", ""]
