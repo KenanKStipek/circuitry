@@ -1135,17 +1135,19 @@ def _feed_stdin(stdin: Any, data: bytes) -> None:
             pass
 
 
-#: How long :func:`run_tracked` keeps waiting, after a clean exit, for an
-#: ``on_line`` reader that is doing nothing: blocked reading a pipe that
-#: something other than the exited process still holds open.
+#: How long :func:`run_tracked` keeps waiting, once the process has exited,
+#: for an ``on_line`` reader that is doing nothing: blocked reading a pipe
+#: that something other than the exited process still holds open.
 _ON_LINE_IDLE_GRACE_S = 5.0
 
 
 class _ReaderActivity:
     """What an ``on_line`` reader thread is doing right now, for the wait
-    that follows a clean exit in :func:`run_tracked`: ``last`` is when it
-    last read a line or came back from ``on_line`` (``time.monotonic()``),
-    ``in_callback`` whether it is inside ``on_line`` at this moment.
+    that follows the process's exit in :func:`run_tracked`: ``last`` is
+    when it last read a line or came back from ``on_line``
+    (``time.monotonic()``), ``in_callback`` whether it is inside ``on_line``
+    at this moment. Written by the reader thread only, read by the thread
+    that waits for it.
     """
 
     __slots__ = ("in_callback", "last")
@@ -1218,8 +1220,11 @@ def _read_lines_promptly(
                 logger.exception("run_tracked on_line callback failed; no longer calling it")
             finally:
                 if activity is not None:
-                    activity.in_callback = False
+                    # The time first, then the flag: the waiting thread
+                    # reads the flag first, so it never pairs "not inside
+                    # `on_line`" with the time from before a long call.
                     activity.last = time.monotonic()
+                    activity.in_callback = False
     except ValueError as exc:
         decode_error = exc
         buffer = getattr(stdout, "buffer", None)
@@ -1708,9 +1713,10 @@ def run_tracked(
     # to this list).
     started_threads: list[tuple[threading.Thread, float | None]] = []
     # Set once `_communicate_promptly` returns without raising — the
-    # finally block's own extra join for `on_line_thread` is gated on
-    # this, never on a timeout/cancellation/other-exception path (see
-    # that block's own comment).
+    # finally block's own extra wait for `on_line_thread` is gated on
+    # this, never on a timeout or other-exception path (see that block's
+    # own comment). A cancellation that killed the process returns here
+    # too; that block checks the token itself.
     success = False
     with proc, token.track(proc):
         try:
@@ -1778,18 +1784,22 @@ def run_tracked(
             # daemon thread rather than joining it unboundedly.
             for reader_thread, join_timeout in started_threads:
                 reader_thread.join(timeout=join_timeout)
-            # On the success path only: the process has exited, and
-            # `on_line_thread` is still alive after its first join. Either
-            # it is still working through output the process already
-            # wrote (a slow `on_line` callback, e.g. a synchronous
+            # Only when `_communicate_promptly` returned: the process has
+            # exited, and `on_line_thread` is still alive after its first
+            # join. Either it is still working through output the process
+            # already wrote (a slow `on_line` callback, e.g. a synchronous
             # `--events` write), or it is blocked reading a pipe that
             # something else kept open (a background process the command
             # started). Wait for it while it works, so the output is never
             # silently cut short, and stop `_ON_LINE_IDLE_GRACE_S` after
             # it last did anything, so a pipe held open never costs more
-            # than that. This call's own timeout bounds both.
+            # than that. This call's own timeout ends the wait, and so
+            # does a cancellation, which never waits past the first join
+            # above however long `on_line` is taking.
             if success and on_line_thread is not None:
                 while on_line_thread.is_alive():
+                    if token.is_set():
+                        break
                     now = time.monotonic()
                     if call_deadline is not None and now >= call_deadline:
                         break

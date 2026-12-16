@@ -1033,6 +1033,35 @@ def test_run_tracked_on_line_lagging_past_5s_still_drains_fully_when_time_remain
     assert elapsed < 20.0, f"run_tracked took {elapsed:.1f}s -- it waited out the full timeout"
 
 
+def test_run_tracked_on_line_never_waits_for_a_slow_callback_once_cancelled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Once cancellation is requested, ``run_tracked`` waits for the
+    ``on_line`` reader no longer than its first bounded join, however long
+    ``on_line`` itself is taking -- whether the request lands before the
+    process has exited or after.
+    """
+    token = CancellationToken()
+    token.arm()
+    monkeypatch.setattr(cancellation, "_token", token)
+    release = threading.Event()
+
+    def _on_line(line: str) -> None:
+        if line == "line-0":
+            token.request()
+            release.wait(40.0)
+
+    script = "for i in range(3): print('line-%d' % i, flush=True)"
+    t0 = time.monotonic()
+    try:
+        run_tracked([sys.executable, "-c", script], on_line=_on_line, new_session=True, timeout=None)
+        elapsed = time.monotonic() - t0
+    finally:
+        release.set()
+
+    assert elapsed < 20.0, f"run_tracked took {elapsed:.1f}s -- it waited for on_line after the cancellation"
+
+
 def test_run_tracked_on_line_does_not_wait_for_a_pipe_something_else_keeps_open() -> None:
     """A command that exits cleanly but leaves a background process holding
     its stdout (and only its stdout) open: the ``on_line`` reader never
