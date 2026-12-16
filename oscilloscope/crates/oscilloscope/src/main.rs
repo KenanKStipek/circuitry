@@ -1871,13 +1871,36 @@ fn stdin_hung_up() -> bool {
         events: libc::POLLIN,
         revents: 0,
     }];
-    // `poll` itself erroring on fd 0 (EBADF, most plausibly) means
-    // there is no usable terminal fd left either, same conclusion as
-    // a hang-up bit actually being set.
-    if unsafe { libc::poll(fds.as_mut_ptr(), 1, 0) } < 0 {
-        return true;
+    loop {
+        let polled = if unsafe { libc::poll(fds.as_mut_ptr(), 1, 0) } < 0 {
+            Err(std::io::Error::last_os_error())
+        } else {
+            Ok(fds[0].revents)
+        };
+        if let Some(gone) = hang_up_verdict(polled) {
+            return gone;
+        }
     }
-    fds[0].revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0
+}
+
+/// What one `poll(2)` of the terminal says about it: `Some(true)` when
+/// it is gone, `Some(false)` when it is there, `None` when the call
+/// said nothing and has to be made again.
+///
+/// A hang-up bit means gone. So does `poll` itself failing on fd 0
+/// (`EBADF`, most plausibly): there is no usable terminal fd left
+/// either. A call cut short by a signal (`EINTR`) is the one failure
+/// that says nothing about the terminal. On macOS a signal sent to osi
+/// can end even this zero-timeout call that way, and reading it as a
+/// hang-up made osi exit 129 and send the engine a SIGHUP in place of
+/// the signal it had actually been sent. The signal is the loop's own
+/// to handle on its next pass.
+fn hang_up_verdict(polled: std::io::Result<libc::c_short>) -> Option<bool> {
+    match polled {
+        Ok(revents) => Some(revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0),
+        Err(err) if err.kind() == std::io::ErrorKind::Interrupted => None,
+        Err(_) => Some(true),
+    }
 }
 
 /// From a real `sample` of a
@@ -9335,6 +9358,35 @@ mod tests {
             Some(2222),
             "run b's own run_start must be read into a model freshly reset for it, not merged into run a's"
         );
+    }
+
+    #[test]
+    fn hang_up_verdict_asks_again_when_a_signal_cut_the_poll_short() {
+        let interrupted = std::io::Error::from_raw_os_error(libc::EINTR);
+        assert_eq!(
+            hang_up_verdict(Err(interrupted)),
+            None,
+            "a poll a signal interrupted says nothing about the terminal"
+        );
+    }
+
+    #[test]
+    fn hang_up_verdict_reads_a_hang_up_bit_or_a_dead_fd_as_gone() {
+        assert_eq!(hang_up_verdict(Ok(libc::POLLHUP)), Some(true));
+        assert_eq!(
+            hang_up_verdict(Ok(libc::POLLIN | libc::POLLHUP)),
+            Some(true)
+        );
+        assert_eq!(hang_up_verdict(Ok(libc::POLLERR)), Some(true));
+        assert_eq!(hang_up_verdict(Ok(libc::POLLNVAL)), Some(true));
+        let bad_fd = std::io::Error::from_raw_os_error(libc::EBADF);
+        assert_eq!(hang_up_verdict(Err(bad_fd)), Some(true));
+    }
+
+    #[test]
+    fn hang_up_verdict_reads_a_quiet_or_readable_terminal_as_there() {
+        assert_eq!(hang_up_verdict(Ok(0)), Some(false));
+        assert_eq!(hang_up_verdict(Ok(libc::POLLIN)), Some(false));
     }
 
     #[test]
