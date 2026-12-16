@@ -2664,7 +2664,11 @@ fn pass_display_name(loop_path: &str, index: u64, ctx: &Ctx<'_>) -> String {
 /// own node -- `meta.set_pass_label`'s own `index`, never a separate
 /// path per pass. `None` for an unlabelled loop, or a pass the loop
 /// hasn't reached yet.
-fn pass_label(loop_path: &str, index: u64, flat: &BTreeMap<String, NodeMeta>) -> Option<String> {
+pub(crate) fn pass_label(
+    loop_path: &str,
+    index: u64,
+    flat: &BTreeMap<String, NodeMeta>,
+) -> Option<String> {
     flat.get(loop_path)?
         .meta
         .get("pass_labels")?

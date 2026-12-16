@@ -5659,7 +5659,12 @@ pub fn build_flow(
     // the rail must not make every other station's own pane
     // unreachable).
     let pass_path = match selected_path {
-        None => default_pass_path(rows).map(str::to_string),
+        // Nothing selected: the pass whose own steps the rail shows,
+        // when the level is inside one -- after `enter`, `[` or `]`
+        // that is not always the pass being run -- and the default
+        // pass at every other level.
+        None => crate::level::innermost_pass(rows, level)
+            .or_else(|| default_pass_path(rows).map(str::to_string)),
         Some(p)
             if rows
                 .iter()

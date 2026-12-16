@@ -370,12 +370,16 @@ pub(crate) fn is_under(container: &str, path: &str) -> bool {
 
 /// The breadcrumb above the rail (DESIGN.md §2.3): every loop
 /// container strictly between the run's own root and `focus`, each
-/// with its own progress (`rounds 2 of ≤6`, `items 5 of 6`) --
-/// `focus` itself never gets its own segment (its own steps are the
-/// rail, not a breadcrumb entry), and a plain sequential container
-/// on the way down (a `use`, a chain `dynamic`) contributes none
-/// either: [`crate::fold::fold_rows`] already folds it into the
-/// rail's own first station's label instead.
+/// with the pass of it that `focus` lies in (`rounds 2 of ≤6`,
+/// `items 5 of 6`) and that pass's own label after the count when
+/// it has one (`parts 1 of 2 · roof`) -- the pass whose steps the
+/// rail shows, which is not the pass the loop is on once `[`, `]`
+/// or `enter` went to an earlier one. `focus` itself never gets
+/// its own segment (its own steps are the rail, not a breadcrumb
+/// entry), and a plain sequential container on the way down (a
+/// `use`, a chain `dynamic`) contributes none either:
+/// [`crate::fold::fold_rows`] already folds it into the rail's own
+/// first station's label instead.
 pub fn breadcrumb(
     rows: &[Row],
     flat: &BTreeMap<String, NodeMeta>,
@@ -384,8 +388,44 @@ pub fn breadcrumb(
 ) -> Vec<String> {
     rows.iter()
         .filter(|r| r.kind == RowKind::Loop && is_under(&r.path, focus) && r.path != focus)
-        .map(|r| loop_breadcrumb_segment(r, flat, plan))
+        .map(|r| match pass_index_under(&r.path, focus) {
+            Some(index) => {
+                let count = loop_count_text(r, flat, plan, index + 1);
+                match crate::rail::pass_label(&r.path, index, flat) {
+                    Some(label) => format!("{} {count} · {label}", r.label),
+                    None => format!("{} {count}", r.label),
+                }
+            }
+            None => loop_breadcrumb_segment(r, flat, plan),
+        })
         .collect()
+}
+
+/// Which pass of `loop_path`'s own loop `path` lies in (the `iter_N`
+/// directly under the loop): `None` when `path` is not inside one of
+/// its passes.
+fn pass_index_under(loop_path: &str, path: &str) -> Option<u64> {
+    path.strip_prefix(loop_path)?
+        .strip_prefix('.')?
+        .split('.')
+        .next()?
+        .strip_prefix("iter_")?
+        .parse()
+        .ok()
+}
+
+/// The innermost pass `level` lies in, or is: the pass whose own
+/// steps the rail shows at that level, for the Selected pane to
+/// describe while no station is selected. `None` at a level that is
+/// inside no loop's pass.
+pub fn innermost_pass(rows: &[Row], level: &str) -> Option<String> {
+    let mut path = level;
+    loop {
+        if crate::rail::is_pass_row_path(path) && rows.iter().any(|r| r.path == path) {
+            return Some(path.to_string());
+        }
+        path = path.rsplit_once('.')?.0;
+    }
 }
 
 pub(crate) fn loop_breadcrumb_segment(
@@ -413,15 +453,28 @@ pub(crate) fn loop_progress_count_text(
         total: None,
         eta_s: None,
     });
-    let is_each =
-        plan.loop_is_each(&row.path) || flat.get(&row.path).is_some_and(NodeMeta::is_each_loop);
     let running = edge_style(row.status.kind) == EdgeStyle::Live;
     let current = if running {
         progress.done + 1
     } else {
         progress.done.max(1)
     };
-    match (is_each, progress.total) {
+    loop_count_text(row, flat, plan, current)
+}
+
+/// `current` against the loop's own total (`2 of 3` for an each
+/// loop) or bound (`2 of ≤6` for a `while` loop); `current` alone
+/// when neither is known.
+fn loop_count_text(
+    row: &Row,
+    flat: &BTreeMap<String, NodeMeta>,
+    plan: &PlanTree,
+    current: u64,
+) -> String {
+    let total = row.loop_progress.and_then(|p| p.total);
+    let is_each =
+        plan.loop_is_each(&row.path) || flat.get(&row.path).is_some_and(NodeMeta::is_each_loop);
+    match (is_each, total) {
         (true, Some(total)) => format!("{current} of {total}"),
         (true, None) => format!("{current}"),
         (false, Some(bound)) => format!("{current} of ≤{bound}"),
@@ -765,6 +818,138 @@ effects:
         let plan = PlanTree::empty();
         let crumbs = breadcrumb(&rows, &flat, &plan, "run.rounds.iter_1.items.iter_4");
         assert_eq!(crumbs, vec!["rounds 2 of ≤6", "items 5 of 6"]);
+    }
+
+    fn loop_node(meta: serde_json::Value) -> NodeMeta {
+        NodeMeta {
+            created_at: None,
+            completed_at: None,
+            error: None,
+            branch: None,
+            progress_done: None,
+            progress_total: None,
+            progress_eta_s: None,
+            live: None,
+            prompt_live: None,
+            tool_live: None,
+            value: serde_json::Value::Null,
+            meta,
+        }
+    }
+
+    /// A `while` loop on its second pass, with both passes' own steps.
+    fn rounds_on_its_second_pass() -> Vec<Row> {
+        let mut rounds = row("run.rounds", 1, RowKind::Loop, StatusKind::Running, true);
+        rounds.loop_progress = Some(LoopProgress {
+            done: 1,
+            total: Some(6),
+            eta_s: None,
+        });
+        vec![
+            row("run", 0, RowKind::Root, StatusKind::Running, true),
+            rounds,
+            row(
+                "run.rounds.iter_0",
+                2,
+                RowKind::Pass,
+                StatusKind::Done,
+                true,
+            ),
+            row(
+                "run.rounds.iter_0.ask",
+                3,
+                RowKind::Prompt,
+                StatusKind::Done,
+                false,
+            ),
+            row(
+                "run.rounds.iter_0.settle",
+                3,
+                RowKind::Tool,
+                StatusKind::Done,
+                false,
+            ),
+            row(
+                "run.rounds.iter_1",
+                2,
+                RowKind::Pass,
+                StatusKind::Running,
+                true,
+            ),
+            row(
+                "run.rounds.iter_1.ask",
+                3,
+                RowKind::Prompt,
+                StatusKind::Done,
+                false,
+            ),
+            row(
+                "run.rounds.iter_1.settle",
+                3,
+                RowKind::Tool,
+                StatusKind::Running,
+                false,
+            ),
+        ]
+    }
+
+    #[test]
+    fn breadcrumb_counts_the_pass_on_the_rail_not_the_pass_the_loop_is_on() {
+        let rows = rounds_on_its_second_pass();
+        let flat = BTreeMap::new();
+        let plan = PlanTree::empty();
+        assert_eq!(
+            breadcrumb(&rows, &flat, &plan, "run.rounds.iter_0"),
+            vec!["rounds 1 of ≤6"],
+            "the earlier pass, shown after `[`, while the loop itself is on its second"
+        );
+        assert_eq!(
+            breadcrumb(&rows, &flat, &plan, "run.rounds.iter_1"),
+            vec!["rounds 2 of ≤6"]
+        );
+    }
+
+    #[test]
+    fn breadcrumb_puts_a_pass_label_after_its_count() {
+        let rows = rounds_on_its_second_pass();
+        let mut flat = BTreeMap::new();
+        flat.insert(
+            "run.rounds".to_string(),
+            loop_node(serde_json::json!({"pass_labels": ["roof", null]})),
+        );
+        let plan = PlanTree::empty();
+        assert_eq!(
+            breadcrumb(&rows, &flat, &plan, "run.rounds.iter_0"),
+            vec!["rounds 1 of ≤6 · roof"]
+        );
+        assert_eq!(
+            breadcrumb(&rows, &flat, &plan, "run.rounds.iter_1"),
+            vec!["rounds 2 of ≤6"],
+            "a pass with no label of its own keeps the count alone"
+        );
+    }
+
+    #[test]
+    fn innermost_pass_is_the_pass_a_level_lies_in_or_is() {
+        let mut rows = rounds_on_its_second_pass();
+        rows.push(row(
+            "run.rounds.iter_1.wrap",
+            3,
+            RowKind::Use,
+            StatusKind::Running,
+            true,
+        ));
+        assert_eq!(
+            innermost_pass(&rows, "run.rounds.iter_0").as_deref(),
+            Some("run.rounds.iter_0")
+        );
+        assert_eq!(
+            innermost_pass(&rows, "run.rounds.iter_1.wrap").as_deref(),
+            Some("run.rounds.iter_1"),
+            "a level a single-step container put under the pass"
+        );
+        assert_eq!(innermost_pass(&rows, "run"), None);
+        assert_eq!(innermost_pass(&rows, "run.rounds"), None);
     }
 
     #[test]

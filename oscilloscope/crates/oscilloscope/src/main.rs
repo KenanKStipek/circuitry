@@ -2088,17 +2088,7 @@ fn build_flow_screen_if_active(
     // actually is then, the same as every other screen already does
     // post-run.
     let still_running = render_state.header.status == RunStatus::Running;
-    let flow_selected_path =
-        if (app.follow && still_running) || selected_path.as_deref() == root_path {
-            // Issue #703's rule 5: following lands on whichever step is
-            // actually running, not only on the default pass -- `None`
-            // (the default-pass fallback below) only when the running
-            // step is itself inside a loop pass, or nothing is running.
-            oscilloscope_core::screens::default_follow_path(&render_state.unfolded_rows)
-                .map(str::to_string)
-        } else {
-            selected_path
-        };
+    let nothing_selected = selected_path.as_deref() == root_path;
     // Issue #863: the rail pane itself draws one container's own
     // level at a time, `oscilloscope_core::level::choose_level`'s
     // own choice while following -- once the run has ended,
@@ -2125,6 +2115,29 @@ fn build_flow_screen_if_active(
             .unwrap_or_else(|| root_path.to_string())
     };
     app.flow_level = Some(level.clone());
+    let following_live = app.follow && still_running;
+    let flow_selected_path = if following_live || nothing_selected {
+        if !following_live
+            && oscilloscope_core::level::innermost_pass(&render_state.unfolded_rows, &level)
+                .is_some()
+        {
+            // Follow is off and nothing is selected at a level inside
+            // a loop's own pass (`enter`, `[` or `]` just went there):
+            // the Selected pane describes the pass on the rail,
+            // `build_flow`'s own default for no selection, never a
+            // step that happens to be running in some other pass.
+            None
+        } else {
+            // Issue #703's rule 5: following lands on whichever step is
+            // actually running, not only on the default pass -- `None`
+            // (the default-pass fallback below) only when the running
+            // step is itself inside a loop pass, or nothing is running.
+            oscilloscope_core::screens::default_follow_path(&render_state.unfolded_rows)
+                .map(str::to_string)
+        }
+    } else {
+        selected_path
+    };
     // Issue #863: `enter`'s own target reads whatever is actually
     // selected right now -- `flow_selected_path`, the same resolved
     // value the Selected pane itself just built from, never the raw
@@ -9968,6 +9981,138 @@ mod tests {
         assert!(
             flow_screen.selected_pass.is_some(),
             "a root selection must still land on the rail's own default pass: {flow_screen:?}"
+        );
+    }
+
+    /// Issue #863: with follow off and nothing selected at a level
+    /// inside a loop's own pass (`[` just went to an earlier pass),
+    /// the breadcrumb counts that pass and the Selected pane
+    /// describes it -- never the pass the loop is on, whose steps
+    /// are not the ones on the rail.
+    #[test]
+    fn flow_screen_names_and_describes_the_pass_on_the_rail_with_follow_off_and_nothing_selected() {
+        let plan = PlanTree::empty();
+        let mut model = RunModel::new();
+        let state = serde_json::json!({"prime": {"value": null, "meta": {"completed_at": null},
+            "passes": {"value": null, "meta": {"completed_at": null, "progress": {"done": 1, "total": 6}},
+                "iter_0": {
+                    "ask": {"value": "a", "meta": {"created_at": "t0", "completed_at": "t1"}},
+                    "settle": {"value": "b", "meta": {"created_at": "t1", "completed_at": "t2"}}
+                },
+                "iter_1": {
+                    "ask": {"value": "c", "meta": {"created_at": "t2", "completed_at": "t3"}},
+                    "settle": {"value": null, "meta": {"created_at": "t3", "completed_at": null}}
+                }
+            }
+        }});
+        let render_state = oscilloscope_core::render::build(
+            "do.yml",
+            "watch",
+            &plan,
+            &mut model,
+            Some(&state),
+            ProcessState::Running,
+            0.0,
+            "t3",
+            &[],
+        );
+        let root = render_state.unfolded_rows[0].path.clone();
+        let build = |level: &str, selected: &str| {
+            let mut app = App::new(false);
+            app.screen = oscilloscope_core::screens::Screen::Flow;
+            app.follow = false;
+            app.flow_level = Some(level.to_string());
+            app.selected_path = Some(selected.to_string());
+            build_flow_screen_if_active(
+                &mut app,
+                &render_state,
+                &plan,
+                &model,
+                Some(&state),
+                &[],
+                "t3",
+            )
+            .expect("Flow is the active screen")
+        };
+        let first = format!("{root}.passes.iter_0");
+        let second = format!("{root}.passes.iter_1");
+        let shown = build(&first, &root);
+        assert_eq!(shown.breadcrumb, vec!["passes 1 of ≤6"]);
+        let picked = build(&first, &first);
+        let pane = |screen: &oscilloscope_core::screens::FlowScreen| {
+            let pass = screen.selected_pass.as_ref().expect("a pass pane");
+            (pass.index, pass.active_status.kind)
+        };
+        assert_eq!(
+            pane(&shown),
+            pane(&picked),
+            "nothing selected at the first pass's level reads as that pass selected"
+        );
+        let running = build(&second, &root);
+        assert_eq!(running.breadcrumb, vec!["passes 2 of ≤6"]);
+        assert_ne!(pane(&shown), pane(&running));
+    }
+
+    /// Issue #863: the same with the work somewhere else entirely --
+    /// a finished loop's pass on the rail (`enter` on its station)
+    /// while a later top-level step runs. With nothing selected the
+    /// Selected pane still describes the pass on the rail, never the
+    /// running step, which is not one of that rail's stations.
+    #[test]
+    fn flow_screen_describes_a_finished_pass_on_the_rail_while_a_step_outside_it_runs() {
+        let plan = PlanTree::empty();
+        let mut model = RunModel::new();
+        let state = serde_json::json!({"prime": {"value": null, "meta": {"completed_at": null},
+            "passes": {"value": null, "meta": {"created_at": "t0", "completed_at": "t4", "progress": {"done": 2, "total": 6}},
+                "iter_0": {
+                    "ask": {"value": "a", "meta": {"created_at": "t0", "completed_at": "t1"}},
+                    "settle": {"value": "b", "meta": {"created_at": "t1", "completed_at": "t2"}}
+                },
+                "iter_1": {
+                    "ask": {"value": "c", "meta": {"created_at": "t2", "completed_at": "t3"}},
+                    "settle": {"value": "d", "meta": {"created_at": "t3", "completed_at": "t4"}}
+                }
+            },
+            "wrapup": {"value": null, "meta": {"provider": "shell", "created_at": "t4", "completed_at": null}}
+        }});
+        let render_state = oscilloscope_core::render::build(
+            "do.yml",
+            "watch",
+            &plan,
+            &mut model,
+            Some(&state),
+            ProcessState::Running,
+            0.0,
+            "t5",
+            &[],
+        );
+        let root = render_state.unfolded_rows[0].path.clone();
+        assert_eq!(
+            oscilloscope_core::screens::default_follow_path(&render_state.unfolded_rows),
+            Some(format!("{root}.wrapup").as_str()),
+            "the step being run is outside the loop"
+        );
+        let mut app = App::new(false);
+        app.screen = oscilloscope_core::screens::Screen::Flow;
+        app.follow = false;
+        app.flow_level = Some(format!("{root}.passes.iter_1"));
+        app.selected_path = Some(root.clone());
+        let screen = build_flow_screen_if_active(
+            &mut app,
+            &render_state,
+            &plan,
+            &model,
+            Some(&state),
+            &[],
+            "t5",
+        )
+        .expect("Flow is the active screen");
+        assert_eq!(screen.breadcrumb, vec!["passes 2 of ≤6"]);
+        assert!(
+            screen.selected_pass.is_some() && screen.selected_step.is_none(),
+            "the pane describes the pass on the rail: {:?} / {:?}",
+            screen.selected_pass,
+            screen.selected_step
         );
     }
 }
