@@ -9262,9 +9262,10 @@ mod signal_log_and_strip_tests {
         assert_eq!(signal_log_fraction(5, 1), Some(1.0));
     }
 
-    /// The ruling's own worked example: a largest sent column of
-    /// 584 t holds a top of 2,000 (2k); over 5 rows, 215 t and 584 t
-    /// reach about 3.4 and 4.1 rows respectively.
+    /// The design's own worked example (a top of 2,000 over five
+    /// rows): a largest sent column of 584 t holds that top (2k);
+    /// over 5 rows, 215 t and 584 t reach about 3.4 and 4.1 rows
+    /// respectively.
     #[test]
     fn signal_log_fraction_matches_the_demo_frames_own_worked_example() {
         let top = 2_000;
@@ -9292,9 +9293,9 @@ mod signal_log_and_strip_tests {
         assert!(small[1..].iter().all(Option::is_none), "{small:?}");
     }
 
-    /// The ruling's own worked example, sent side: 5 rows, top
-    /// 2,000 -- from the top the labels are 2k, 200, blank, 20,
-    /// blank.
+    /// The design's own worked example (a top of 2,000 over five
+    /// rows), sent side: from the top the labels are 2k, 200,
+    /// blank, 20, blank.
     #[test]
     fn signal_log_row_labels_matches_the_demo_frames_own_worked_example() {
         let labels = signal_log_row_labels(2_000, 5);
@@ -9302,9 +9303,9 @@ mod signal_log_and_strip_tests {
         assert_eq!(from_top, vec![Some(2_000), Some(200), None, Some(20), None]);
     }
 
-    /// The ruling's own worked example, received side: 2 rows, top
-    /// 200 -- 20 on the first row below the axis, 200 on the
-    /// second.
+    /// The design's own worked example (a top of 2,000 over five
+    /// rows), received side, at a smaller top and row count of its
+    /// own: 20 on the first row below the axis, 200 on the second.
     #[test]
     fn signal_log_row_labels_matches_the_received_sides_worked_example() {
         assert_eq!(signal_log_row_labels(200, 2), vec![Some(20), Some(200)]);

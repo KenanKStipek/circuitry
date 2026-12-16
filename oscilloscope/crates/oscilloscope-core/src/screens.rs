@@ -8450,10 +8450,11 @@ mod tests {
     }
 
     /// A running prompt's own step row reads `meta.live.phase`
-    /// (issue #856, not yet on `main` as a typed field -- read here
-    /// as raw JSON, the same shape a real engine would publish)
-    /// when the engine has it, overriding the tokens/deviation text
-    /// a prompt still running has nothing real to show for.
+    /// (issue #856) when the engine has it, overriding the tokens/
+    /// deviation text a prompt still running has nothing real to
+    /// show for -- `NodeMeta` has no typed field for it, so it's
+    /// read here as raw JSON, the same shape a real engine would
+    /// publish.
     #[test]
     fn build_signal_a_running_prompts_step_row_reads_its_live_phase() {
         let rows = vec![tape_row(

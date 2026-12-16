@@ -12,7 +12,7 @@ generate_*.py --check` sense: a run's exact timing is never reproducible,
 so the committed fixtures are *inputs* to the golden tests, not derived
 outputs CI re-checks against this script. Re-run it by hand (`python
 oscilloscope/scripts/record_fixtures.py`) only when a fixture needs to
-change or a new case is added; review the diff like any other commit.
+change or a new case is added; check the diff like any other commit.
 
 Every run gets its own temporary HOME, a hard per-case timeout, and the
 four credential variables this repository's CLAUDE.md names removed. Each
@@ -1175,7 +1175,7 @@ def record_design_long_fixture(engine_bin: str) -> None:
     than a `Case`'s own synthetic document, and over several minutes
     instead of `HARD_TIMEOUT_S`. Overwrites that directory's own
     `events.jsonl`/`state.live.json`/`stdout.txt`/`stderr.txt`; a
-    real run's own timing is never reproducible, so review the diff
+    real run's own timing is never reproducible, so check the diff
     like any other commit, the same caution this module's own
     docstring already gives every other case.
     """
