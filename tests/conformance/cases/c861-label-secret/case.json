@@ -1,6 +1,6 @@
 {
   "spec_case": "#861",
-  "description": "A `label:` template that renders a configured secret's resolved value (read into state through an unrelated `env_vars` effect, since a secret's own `{secret: name}` resolution never reaches a template's context) is scrubbed the same way `meta.error`/`params_rendered` already are -- the rendered text never carries the raw value on `--events` or in state.",
+  "description": "A `label:` template that renders a configured secret's resolved value (read into state through an unrelated `env_vars` effect, since a secret's own `{secret: name}` resolution never reaches a template's context) goes through the same shape-based scrub every string an event line or the state already carries does: the whole label text is exactly the token-shaped value here, so it is replaced wholesale on `--events` and in state -- the same scrub would leave a token embedded in a longer label (`deploy <token>`) unredacted, since only the whole string's own shape is checked.",
   "engines": ["python", "electricity"],
   "expect": "success",
   "config": "config.json",

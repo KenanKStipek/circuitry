@@ -1,0 +1,6 @@
+{
+  "spec_case": "#861",
+  "description": "An unnamed labelled loop nested inside a named loop's own pass has no node of its own, so its `pass` lines carry the path of the enclosing pass (`prime.groups.iter_<N>`), which never gets a `start` line of its own -- one of the two shapes the harness's own order check used to reject as a bug (an absent start for a `pass` line's own path), now correctly asserting nothing for it.",
+  "engines": ["python", "electricity"],
+  "expect": "success"
+}

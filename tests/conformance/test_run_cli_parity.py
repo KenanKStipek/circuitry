@@ -1079,6 +1079,56 @@ def test_resume_over_a_labelled_loop_only_re_fires_the_unfinished_pass(
     assert resumed_passes[0]["label"] == "not-json"
 
 
+#: `tests/conformance/cases/c861-label-unnamed-loop`'s own document: an
+#: unnamed labelled loop has no node of its own, so the harness's own
+#: order check (`tests/conformance/normalize.py::_split_and_check_order`)
+#: asserts nothing about where its `pass` lines fall relative to a
+#: `start` line that doesn't exist for their shared path. Pinned here
+#: instead, straight from `--events`' own file order: each `pass` line
+#: still sits after the previous pass's last `end` and before that
+#: pass's own first `start`.
+_UNNAMED_LOOP_CASE_DIR = Path(__file__).resolve().parent / "cases" / "c861-label-unnamed-loop"
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_an_unnamed_loops_own_pass_line_falls_between_consecutive_passes_bodies(
+    tmp_path: Path, electricity_binary: Path, engine: str,
+) -> None:
+    home_dir = tmp_path / "home"
+    home_dir.mkdir()
+    events_path = tmp_path / "events.jsonl"
+    out_path = tmp_path / "out.json"
+    result = _run(
+        engine, electricity_binary, _UNNAMED_LOOP_CASE_DIR, home_dir,
+        [
+            "orchestration.yml",
+            "--events", str(events_path),
+            "--out", str(out_path),
+        ],
+    )
+    assert result.returncode == 0, (engine, result.stdout, result.stderr)
+
+    events = [
+        json.loads(line)
+        for line in events_path.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    pass_lines = [(i, e) for i, e in enumerate(events) if e.get("ev") == "pass"]
+    assert len(pass_lines) == 2, pass_lines
+
+    last_end_so_far: int | None = None
+    for pass_i, pass_event in pass_lines:
+        if last_end_so_far is not None:
+            assert pass_i > last_end_so_far, (pass_event, last_end_so_far)
+        first_start = next(
+            i for i, e in enumerate(events) if i > pass_i and e.get("ev") == "start"
+        )
+        assert pass_i < first_start, (pass_event, first_start)
+        last_end_so_far = next(
+            i for i, e in enumerate(events) if i > first_start and e.get("ev") == "end"
+        )
+
+
 def _last_refusal_error(result: subprocess.CompletedProcess[str]) -> str:
     """The refusal text from either engine's own `--last`/`--resume last`
     stdout -- cof prints a plain `Error: <message>` line (`console.print`,

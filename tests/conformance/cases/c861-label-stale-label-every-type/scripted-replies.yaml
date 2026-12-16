@@ -1,0 +1,7 @@
+prime.say:
+  - text: "ok1"
+    tokens_sent: 1
+    tokens_received: 1
+  - text: "ok2"
+    tokens_sent: 1
+    tokens_received: 1

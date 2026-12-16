@@ -1,0 +1,8 @@
+prime.parts.iter_0.plan_it.inner.propose_steps:
+  - text: |
+      done: true
+      effects: []
+prime.parts.iter_1.plan_it.inner.propose_steps:
+  - text: |
+      done: true
+      effects: []

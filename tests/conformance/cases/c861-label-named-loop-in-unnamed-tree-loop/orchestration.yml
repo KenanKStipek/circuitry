@@ -1,0 +1,20 @@
+name: c861-label-named-loop-in-unnamed-tree-loop
+effects:
+  - type: loop
+    flow: tree
+    each: {in: "input.groups", as: "group"}
+    body:
+      - type: loop
+        name: parts
+        label: "{{part}}"
+        each: {in: "group", as: "part"}
+        body:
+          - type: tool
+            name: step
+            provider: json
+            params: {mode: stringify, input: {part: "{{part}}"}}
+interface:
+  inputs:
+    groups:
+      type: array
+      default: [["a", "b"], ["c"]]
