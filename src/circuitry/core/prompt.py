@@ -1825,7 +1825,7 @@ class PromptRuntime:
         # in `finally` -- skip spawning it at all.
         # Guards the race between a publish `LivePublisher.close()`'s own
         # bounded join didn't actually wait out (still running when it
-        # timed out, #856 follow-up) and the `finally` block below's own
+        # timed out, #856) and the `finally` block below's own
         # clear: that publish calls `_publish_live`, which checks this
         # flag -- set under the same lock, right before the clear -- so a
         # publish landing after is a no-op instead of re-adding

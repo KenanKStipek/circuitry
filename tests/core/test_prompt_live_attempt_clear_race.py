@@ -1,4 +1,4 @@
-"""``PromptRuntime._live_attempt``'s own race (#856 follow-up): a publish
+"""``PromptRuntime._live_attempt``'s own race (#856): a publish
 still in flight when ``LivePublisher.close()``'s bounded join times out
 must never land after the attempt's own ``finally`` clears ``meta.live``.
 """

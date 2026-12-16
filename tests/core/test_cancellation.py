@@ -1017,7 +1017,7 @@ def test_run_tracked_on_line_lagging_past_5s_still_drains_fully_when_time_remain
     -- a slow synchronous ``on_line`` callback, not a child that kept the
     pipe open -- gets the rest of this call's own timeout too, rather
     than ``run_tracked`` returning with the lines collected so far and
-    silently cutting the output short (#856 follow-up).
+    silently cutting the output short (#856).
     """
 
     def _on_line(line: str) -> None:
@@ -1031,6 +1031,43 @@ def test_run_tracked_on_line_lagging_past_5s_still_drains_fully_when_time_remain
 
     assert result.stdout == "line-0\nline-1\nline-2\n"
     assert elapsed < 20.0, f"run_tracked took {elapsed:.1f}s -- it waited out the full timeout"
+
+
+def test_run_tracked_on_line_does_not_wait_for_a_pipe_something_else_keeps_open() -> None:
+    """A command that exits cleanly but leaves a background process holding
+    its stdout (and only its stdout) open: the ``on_line`` reader never
+    sees EOF. ``run_tracked`` returns the output a few seconds after the
+    exit and never waits out the rest of its own timeout for a reader that
+    is doing nothing.
+    """
+    script = (
+        "import subprocess, sys\n"
+        "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(25)'],"
+        " start_new_session=True, stderr=subprocess.DEVNULL)\n"
+        "print('holder %d' % child.pid, flush=True)\n"
+        "print('done', flush=True)\n"
+    )
+    seen: list[str] = []
+    holder_pid: int | None = None
+    t0 = time.monotonic()
+    try:
+        result = run_tracked([sys.executable, "-c", script], on_line=seen.append, timeout=60.0)
+        elapsed = time.monotonic() - t0
+        for line in seen:
+            if line.startswith("holder "):
+                holder_pid = int(line.split()[1])
+        assert result.returncode == 0
+        assert result.stdout.endswith("done\n")
+        assert elapsed < 15.0, f"run_tracked took {elapsed:.1f}s -- it waited on the held-open pipe"
+    finally:
+        for line in seen:
+            if line.startswith("holder "):
+                holder_pid = int(line.split()[1])
+        if holder_pid is not None:
+            try:
+                os.kill(holder_pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
 
 
 def test_run_tracked_decode_error_mid_stream_drains_to_eof_then_fails(

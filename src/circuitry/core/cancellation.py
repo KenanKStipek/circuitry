@@ -1135,11 +1135,32 @@ def _feed_stdin(stdin: Any, data: bytes) -> None:
             pass
 
 
+#: How long :func:`run_tracked` keeps waiting, after a clean exit, for an
+#: ``on_line`` reader that is doing nothing: blocked reading a pipe that
+#: something other than the exited process still holds open.
+_ON_LINE_IDLE_GRACE_S = 5.0
+
+
+class _ReaderActivity:
+    """What an ``on_line`` reader thread is doing right now, for the wait
+    that follows a clean exit in :func:`run_tracked`: ``last`` is when it
+    last read a line or came back from ``on_line`` (``time.monotonic()``),
+    ``in_callback`` whether it is inside ``on_line`` at this moment.
+    """
+
+    __slots__ = ("in_callback", "last")
+
+    def __init__(self) -> None:
+        self.last = time.monotonic()
+        self.in_callback = False
+
+
 def _read_lines_promptly(
     stdout: Any,
     on_line: Callable[[str], None],
     lines: list[str],
     decode_errors: list[BaseException],
+    activity: _ReaderActivity | None = None,
 ) -> None:
     """Read *stdout* line by line, append each raw line to *lines* and call
     *on_line* with it (trailing newline stripped), until EOF (#636 follow-up
@@ -1184,13 +1205,21 @@ def _read_lines_promptly(
     try:
         for raw_line in stdout:
             lines.append(raw_line)
+            if activity is not None:
+                activity.last = time.monotonic()
             if on_line_failed:
                 continue
             try:
+                if activity is not None:
+                    activity.in_callback = True
                 on_line(raw_line.rstrip("\n"))
             except Exception:
                 on_line_failed = True
                 logger.exception("run_tracked on_line callback failed; no longer calling it")
+            finally:
+                if activity is not None:
+                    activity.in_callback = False
+                    activity.last = time.monotonic()
     except ValueError as exc:
         decode_error = exc
         buffer = getattr(stdout, "buffer", None)
@@ -1628,13 +1657,14 @@ def run_tracked(
     # this one, and only once the run itself succeeded — more than its
     # initial 5s join (see the finally block's own comment).
     on_line_thread: threading.Thread | None = None
+    on_line_activity = _ReaderActivity()
     if on_line is not None and proc.stdout is not None:
         stdout_lines = []
         raw_stdout = proc.stdout
         proc.stdout = None
         on_line_thread = threading.Thread(
             target=_read_lines_promptly,
-            args=(raw_stdout, on_line, stdout_lines, decode_errors),
+            args=(raw_stdout, on_line, stdout_lines, decode_errors, on_line_activity),
             daemon=True,
         )
         reader_threads.append((on_line_thread, 5.0))
@@ -1748,18 +1778,27 @@ def run_tracked(
             # daemon thread rather than joining it unboundedly.
             for reader_thread, join_timeout in started_threads:
                 reader_thread.join(timeout=join_timeout)
-            # On the success path only: the process has already exited and
-            # closed its end of the pipe, so `on_line_thread` lagging past
-            # its initial 5s join (a slow `on_line` callback, e.g. a
-            # synchronous `--events` write) means it is still draining
-            # already-written output, not blocked on a child that kept the
-            # pipe open — keep joining it, up to this call's own remaining
-            # timeout, rather than using the lines collected so far and
-            # silently cutting the output short.
-            if success and on_line_thread is not None and on_line_thread.is_alive():
-                remaining = None if call_deadline is None else max(0.0, call_deadline - time.monotonic())
-                if remaining is None or remaining > 0:
-                    on_line_thread.join(timeout=remaining)
+            # On the success path only: the process has exited, and
+            # `on_line_thread` is still alive after its first join. Either
+            # it is still working through output the process already
+            # wrote (a slow `on_line` callback, e.g. a synchronous
+            # `--events` write), or it is blocked reading a pipe that
+            # something else kept open (a background process the command
+            # started). Wait for it while it works, so the output is never
+            # silently cut short, and stop `_ON_LINE_IDLE_GRACE_S` after
+            # it last did anything, so a pipe held open never costs more
+            # than that. This call's own timeout bounds both.
+            if success and on_line_thread is not None:
+                while on_line_thread.is_alive():
+                    now = time.monotonic()
+                    if call_deadline is not None and now >= call_deadline:
+                        break
+                    idle = not on_line_activity.in_callback and (
+                        now - on_line_activity.last >= _ON_LINE_IDLE_GRACE_S
+                    )
+                    if idle:
+                        break
+                    on_line_thread.join(timeout=0.05)
 
     if stdout_lines is not None:
         stdout = "".join(stdout_lines)
