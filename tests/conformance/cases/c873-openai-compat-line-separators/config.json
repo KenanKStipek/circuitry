@@ -1,0 +1,14 @@
+{
+  "runtime": {
+    "adapters": {
+      "lmstudio": {
+        "base_url": "http://127.0.0.1:__MOCK_HTTP_PORT__/v1"
+      },
+      "lmstudio-nostream": {
+        "adapter": "lmstudio",
+        "base_url": "http://127.0.0.1:__MOCK_HTTP_PORT__/v1",
+        "stream": false
+      }
+    }
+  }
+}

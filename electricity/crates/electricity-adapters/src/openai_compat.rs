@@ -503,7 +503,7 @@ pub fn parse_sse_stream(stdout: &str) -> SseStream {
     let mut saw_done = false;
     let mut saw_data_line = false;
     let mut error: Option<Value> = None;
-    for raw_line in electricity_value::pycompat::py_splitlines(stdout) {
+    for raw_line in electricity_value::pycompat::split_json_lines(stdout) {
         let line = electricity_value::pycompat::py_strip(&raw_line);
         let Some(rest) = line.strip_prefix("data:") else {
             continue;
@@ -1773,6 +1773,24 @@ mod tests {
         assert_eq!(sent, Some(3));
         assert_eq!(received, Some(2));
         assert_eq!(cached_in, None);
+    }
+
+    #[test]
+    fn parse_sse_stream_keeps_a_raw_unicode_line_separator_inside_a_delta() {
+        // A delta whose own text has a raw U+2028 inside it -- valid
+        // JSON (only U+0000-U+001F needs escaping), left raw by a real
+        // server. Splitting the collected body at `\n` only (never
+        // `py_splitlines`'s wider rule, which also treats U+2028 as a
+        // line boundary) reads this SSE line whole (issue #873).
+        let body = concat!(
+            "data: {\"choices\":[{\"delta\":{\"content\":\"hi\u{2028}there\"},",
+            "\"finish_reason\":\"stop\"}]}\n",
+            "data: [DONE]\n",
+        );
+        let parsed = parse_sse_stream(body);
+        assert_eq!(parsed.text, "hi\u{2028}there");
+        assert_eq!(parsed.finish_reason, Some("stop".to_string()));
+        assert!(parsed.saw_done);
     }
 
     #[test]

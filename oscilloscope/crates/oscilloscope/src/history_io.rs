@@ -332,6 +332,12 @@ impl HistoryHandle {
             let _ = writeln!(std::io::stderr(), "osi: couldn't write run history: {err}");
             return;
         }
+        // The cached `records`/`stats` were read before this run's
+        // own record existed -- a switch to a new run must compute
+        // its own ETA from statistics that include the run just
+        // recorded, not from a cache one record short of it.
+        *self.records.borrow_mut() = None;
+        *self.stats.borrow_mut() = None;
         let _ = history::evict_if_needed(dir);
     }
 }

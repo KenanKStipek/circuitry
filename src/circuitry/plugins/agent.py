@@ -113,11 +113,11 @@ from ..agent_cli import (
     parse_pi_output,
     pi_command,
     run_agent_cli,
-    split_json_lines,
 )
 from ..agent_live import LiveTracker
 from ..core import schema_corners
 from ..core.prompt_files import is_dispatch_file
+from ..line_split import split_json_lines
 from ..preflight import CheckResult
 from ._subprocess import _expand_and_validate, resolve_binary
 from .base import ToolResult

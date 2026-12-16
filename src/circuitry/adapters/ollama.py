@@ -16,6 +16,7 @@ from ..curl_support import (
     run_curl,
     run_curl_streaming,
 )
+from ..line_split import split_json_lines
 from ..preflight import CheckResult
 from ._retry import AdapterCallError, RetryInfo, classify_curl_exit
 from .base import (
@@ -129,7 +130,7 @@ def _parse_ndjson_stream(stdout: str) -> tuple[dict[str, Any], str, bool, Any]:
     text_parts: list[str] = []
     saw_done = False
     error: Any = None
-    for raw_line in stdout.splitlines():
+    for raw_line in split_json_lines(stdout):
         line = raw_line.strip()
         if not line:
             continue
