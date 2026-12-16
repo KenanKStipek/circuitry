@@ -44,12 +44,62 @@ pub fn choose_level(rows: &[Row], previous: Option<&str>, plan: &PlanTree) -> Op
             .iter()
             .filter(|r| r.depth == host_depth + 1 && is_under(&host_path, &r.path))
             .collect();
-        let Some(next) = descend_into(&children, previous, plan) else {
+        let Some(next) = descend_into(&children, previous, plan, rows) else {
             return Some(host_path);
         };
         host_path = next.path.clone();
         host_depth = next.depth;
     }
+}
+
+/// Whether `row` (a loop) collapses to one station wherever it
+/// sits, never entered as a level of its own (DESIGN.md §6.3f: "a
+/// sequential loop's station... reads which pass it is on under its
+/// name") -- true once any one of its own passes' own body, followed
+/// all the way down through every single-child wrapper in between,
+/// bottoms out at a plain leaf with nothing of its own underneath.
+/// Every pass of the same loop shares the same compiled body, so one
+/// pass answers for all of them.
+fn loop_body_collapses(row: &Row, rows: &[Row]) -> bool {
+    if row.kind != RowKind::Loop {
+        return false;
+    }
+    let passes: Vec<&Row> = rows
+        .iter()
+        .filter(|r| r.depth == row.depth + 1 && is_under(&row.path, &r.path))
+        .collect();
+    // The pass actually about to be entered next (the live one, or
+    // the last once none is) is the one that answers this -- a
+    // synthetic shape aside, every real pass of the same loop shares
+    // the same compiled body anyway.
+    let Some(pass) = passes
+        .iter()
+        .find(|r| edge_style(r.status.kind) == EdgeStyle::Live)
+        .or_else(|| passes.last())
+    else {
+        return false;
+    };
+    collapses_to_a_single_leaf(pass, rows)
+}
+
+fn collapses_to_a_single_leaf(row: &Row, rows: &[Row]) -> bool {
+    let children: Vec<&Row> = rows
+        .iter()
+        .filter(|r| r.depth == row.depth + 1 && is_under(&row.path, &r.path))
+        .collect();
+    match children[..] {
+        [] => true,
+        [only] => collapses_to_a_single_leaf(only, rows),
+        _ => false,
+    }
+}
+
+/// Whether `row` is ever worth entering as a level of its own at all
+/// (DESIGN.md §6.3f): never a parallel section, and never a loop
+/// whose own body collapses to one station regardless of which pass
+/// is running.
+fn enters_its_own_level(row: &Row, rows: &[Row], plan: &PlanTree) -> bool {
+    !is_parallel_section(row, plan) && !loop_body_collapses(row, rows)
 }
 
 /// Whether `row` is a parallel `dynamic` or `loop` (`Flow::Tree`):
@@ -91,23 +141,36 @@ fn descend_into<'a>(
     children: &[&'a Row],
     previous: Option<&str>,
     plan: &PlanTree,
+    rows: &[Row],
 ) -> Option<&'a Row> {
     match children {
         [] => None,
-        [only] => (!is_parallel_section(only, plan)).then_some(only),
+        // DESIGN.md §6.3f: "a level that is a `use` child with a
+        // single step shows its parent" -- a sole child with no
+        // steps of its own (a plain leaf) has nothing a level could
+        // draw underneath it, so the walk stops one short of it,
+        // leaving the leaf itself as `host`'s one real station.
+        [only] => (only.has_children && enters_its_own_level(only, rows, plan)).then_some(only),
         several => {
             let live: Vec<&&Row> = several
                 .iter()
                 .filter(|r| edge_style(r.status.kind) == EdgeStyle::Live)
                 .collect();
+            // Exactly one live child is never ambiguous -- `previous`
+            // is for the moments this isn't (DESIGN.md: "a moment
+            // between two steps" with nothing live yet, or several
+            // lanes live at once), never a tie-break against it once
+            // the run has unambiguously moved on to a sibling of
+            // wherever `previous` was (issue #863's own live run: a
+            // stale `previous` still "under" an already-finished
+            // sibling must never pull the walk back into it just
+            // because a path-containment check happens to match).
             if let [one] = live[..] {
-                if one.has_children && !is_parallel_section(one, plan) {
-                    return Some(one);
-                }
+                return (one.has_children && enters_its_own_level(one, rows, plan)).then_some(one);
             }
             previous.and_then(|prev| {
                 several.iter().copied().find(|c| {
-                    c.has_children && !is_parallel_section(c, plan) && is_under(&c.path, prev)
+                    c.has_children && enters_its_own_level(c, rows, plan) && is_under(&c.path, prev)
                 })
             })
         }
