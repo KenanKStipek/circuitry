@@ -1325,6 +1325,212 @@ fn flow_up_down_and_plus_minus_select_and_fold_a_live_loops_own_lanes() {
     assert_no_leftover_process(work.path());
 }
 
+/// Issue #863's own levels, on a sequential `while` loop of two
+/// passes (a quick step, then one that runs for about two seconds),
+/// followed by one more step: while pass 1 runs, with no key
+/// pressed, the breadcrumb names it and the rail holds both of its
+/// own steps; `[` and `]` walk to the other pass once the loop has
+/// moved on, turning follow off and `f` back on; `esc` shows the
+/// run's own level, with the loop collapsed to one station naming
+/// its own progress; `enter` on that station goes back in.
+#[test]
+fn flow_levels_walk_a_while_loops_own_passes_and_back_out_to_the_run() {
+    if !e2e_enabled() {
+        eprintln!("skipping: OSI_E2E_COF not set or cof not on PATH");
+        return;
+    }
+    let home = TestHome::new();
+    let work = tempfile::tempdir().unwrap();
+    let out_dir = tempfile::tempdir().unwrap();
+    let doc = write_doc(
+        work.path(),
+        "do.yml",
+        "effects:\n  - name: rounds\n    type: loop\n    while:\n      mode: cel\n      expr: \"state.iter.count < 2\"\n    max_iterations: 5\n    body:\n      - name: quick\n        type: tool\n        provider: shell\n        params:\n          command: sleep\n          args: [\"0\"]\n          allowed_commands: [\"sleep\"]\n      - name: slow\n        type: tool\n        provider: shell\n        params:\n          command: sleep\n          args: [\"2\"]\n          allowed_commands: [\"sleep\"]\n  - name: after\n    type: tool\n    provider: shell\n    params:\n      command: sleep\n      args: [\"0.1\"]\n      allowed_commands: [\"sleep\"]\n",
+    );
+    let config = write_doc(work.path(), "config.json", SCRIPTED_CONFIG);
+
+    let (master, slave_path) = open_pty();
+    let mut master = master;
+    let captured_buf = drain_continuously(master.try_clone().expect("dup the pty master"));
+
+    let doc_arg = doc.as_os_str();
+    let config_arg = config.as_os_str();
+    let out_dir_arg = out_dir.path().as_os_str();
+    let child = spawn_osi_on_pty(
+        &home,
+        &slave_path,
+        &[doc_arg, config_arg, OsStr::new("--out-dir"), out_dir_arg],
+    );
+
+    wait_for_pattern(&captured_buf, b"\x1b[?1049h", Duration::from_secs(20));
+    wait_for_step_start(
+        &out_dir.path().join("events.jsonl"),
+        "prime.rounds.iter_0.slow",
+        Duration::from_secs(20),
+    );
+    std::thread::sleep(SIGNAL_DELAY);
+
+    send_bytes(&mut master, b"2");
+    // Pass 1 is live, no key pressed yet: the breadcrumb and both of
+    // the pass's own steps, all in the one wait.
+    wait_for_screen_texts(
+        &captured_buf,
+        &["rounds 1 of ≤5", "quick", "slow"],
+        Duration::from_secs(10),
+    );
+
+    // Pass 2 starts on its own, with follow still on and no key
+    // pressed -- the level moves with it.
+    wait_for_step_start(
+        &out_dir.path().join("events.jsonl"),
+        "prime.rounds.iter_1.slow",
+        Duration::from_secs(20),
+    );
+    wait_for_screen_text(&captured_buf, "rounds 2 of ≤5", Duration::from_secs(10));
+
+    // `[` shows pass 1 again: its own breadcrumb, both of its steps
+    // (long since finished), and no `Following` any more.
+    send_bytes(&mut master, b"[");
+    wait_for_screen(&captured_buf, Duration::from_secs(10), |screen| {
+        screen.contains("rounds 1 of ≤5")
+            && screen.contains("quick")
+            && screen.contains("slow")
+            && !screen.contains("Following")
+    });
+
+    // `]` shows pass 2 again, still with follow off.
+    send_bytes(&mut master, b"]");
+    wait_for_screen(&captured_buf, Duration::from_secs(10), |screen| {
+        screen.contains("rounds 2 of ≤5") && !screen.contains("Following")
+    });
+
+    // `f` brings `Following` back.
+    send_bytes(&mut master, b"f");
+    wait_for_screen_text(&captured_buf, "Following", Duration::from_secs(10));
+
+    // `esc` shows the run's own level: the loop collapsed to one
+    // station, naming its own progress, between the run's own
+    // Start and End.
+    send_bytes(&mut master, b"\x1b");
+    wait_for_screen(&captured_buf, Duration::from_secs(10), |screen| {
+        screen.contains("■ Start")
+            && screen.contains("rounds")
+            && screen.contains("2 of ≤5")
+            && screen.contains("■ End")
+    });
+
+    // `enter` on the loop's own station goes back in, to its last
+    // pass's own two steps.
+    send_bytes(&mut master, b"\r");
+    wait_for_screen(&captured_buf, Duration::from_secs(10), |screen| {
+        screen.contains("rounds 2 of ≤5") && screen.contains("quick") && screen.contains("slow")
+    });
+
+    wait_for_pattern(&captured_buf, b"Ended", Duration::from_secs(30));
+    send_bytes(&mut master, b"q");
+    let status = wait_with_timeout(child, Duration::from_secs(30));
+    assert!(status.success(), "osi should exit 0, got {status:?}");
+
+    assert_no_leftover_process(work.path());
+}
+
+/// [`flow_levels_walk_a_while_loops_own_passes_and_back_out_to_the_run`],
+/// against a real `electricity` build instead of `cof`.
+#[test]
+fn flow_levels_walk_a_while_loops_own_passes_and_back_out_to_the_run_on_electricity() {
+    if !e2e_electricity_enabled() {
+        eprintln!("skipping: OSI_E2E_ELECTRICITY not set or electricity not on PATH");
+        return;
+    }
+    let home = TestHome::new();
+    let work = tempfile::tempdir().unwrap();
+    let out_dir = tempfile::tempdir().unwrap();
+    let doc = write_doc(
+        work.path(),
+        "do.yml",
+        "effects:\n  - name: rounds\n    type: loop\n    while:\n      mode: cel\n      expr: \"state.iter.count < 2\"\n    max_iterations: 5\n    body:\n      - name: quick\n        type: tool\n        provider: shell\n        params:\n          command: sleep\n          args: [\"0\"]\n          allowed_commands: [\"sleep\"]\n      - name: slow\n        type: tool\n        provider: shell\n        params:\n          command: sleep\n          args: [\"2\"]\n          allowed_commands: [\"sleep\"]\n  - name: after\n    type: tool\n    provider: shell\n    params:\n      command: sleep\n      args: [\"0.1\"]\n      allowed_commands: [\"sleep\"]\n",
+    );
+    let config = write_doc(work.path(), "config.json", ELECTRICITY_CONFIG);
+
+    let (master, slave_path) = open_pty();
+    let mut master = master;
+    let captured_buf = drain_continuously(master.try_clone().expect("dup the pty master"));
+
+    let doc_arg = doc.as_os_str();
+    let config_arg = config.as_os_str();
+    let out_dir_arg = out_dir.path().as_os_str();
+    let child = spawn_osi_on_pty(
+        &home,
+        &slave_path,
+        &[
+            doc_arg,
+            config_arg,
+            OsStr::new("--engine"),
+            OsStr::new("electricity"),
+            OsStr::new("--out-dir"),
+            out_dir_arg,
+        ],
+    );
+
+    wait_for_pattern(&captured_buf, b"\x1b[?1049h", Duration::from_secs(20));
+    wait_for_step_start(
+        &out_dir.path().join("events.jsonl"),
+        "prime.rounds.iter_0.slow",
+        Duration::from_secs(20),
+    );
+    std::thread::sleep(SIGNAL_DELAY);
+
+    send_bytes(&mut master, b"2");
+    wait_for_screen_texts(
+        &captured_buf,
+        &["rounds 1 of ≤5", "quick", "slow"],
+        Duration::from_secs(10),
+    );
+
+    wait_for_step_start(
+        &out_dir.path().join("events.jsonl"),
+        "prime.rounds.iter_1.slow",
+        Duration::from_secs(20),
+    );
+    wait_for_screen_text(&captured_buf, "rounds 2 of ≤5", Duration::from_secs(10));
+
+    send_bytes(&mut master, b"[");
+    wait_for_screen(&captured_buf, Duration::from_secs(10), |screen| {
+        screen.contains("rounds 1 of ≤5")
+            && screen.contains("quick")
+            && screen.contains("slow")
+            && !screen.contains("Following")
+    });
+
+    send_bytes(&mut master, b"]");
+    wait_for_screen(&captured_buf, Duration::from_secs(10), |screen| {
+        screen.contains("rounds 2 of ≤5") && !screen.contains("Following")
+    });
+
+    send_bytes(&mut master, b"f");
+    wait_for_screen_text(&captured_buf, "Following", Duration::from_secs(10));
+
+    send_bytes(&mut master, b"\x1b");
+    wait_for_screen(&captured_buf, Duration::from_secs(10), |screen| {
+        screen.contains("■ Start")
+            && screen.contains("rounds")
+            && screen.contains("2 of ≤5")
+            && screen.contains("■ End")
+    });
+
+    send_bytes(&mut master, b"\r");
+    wait_for_screen(&captured_buf, Duration::from_secs(10), |screen| {
+        screen.contains("rounds 2 of ≤5") && screen.contains("quick") && screen.contains("slow")
+    });
+
+    wait_for_pattern(&captured_buf, b"Ended", Duration::from_secs(30));
+    send_bytes(&mut master, b"q");
+    let status = wait_with_timeout(child, Duration::from_secs(30));
+    assert!(status.success(), "osi should exit 0, got {status:?}");
+
+    assert_no_leftover_process(work.path());
+}
+
 /// Issue #693 item 4: two unnamed `if`s sharing the same host, one
 /// resolving `then` and the other `else` -- selecting each decision
 /// in turn (← after the run ends, issue #704 rule 3) must show that
