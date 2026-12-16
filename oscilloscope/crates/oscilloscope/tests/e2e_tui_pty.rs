@@ -5375,10 +5375,10 @@ fn a_key_typed_before_osi_starts_has_no_effect_even_after_a_later_key() {
     assert_no_leftover_process(work.path());
 }
 
-/// Issue #883, on the `osi watch` path: nothing spawns the event-
-/// reader thread until after `TerminalGuard::enter` has already
-/// flushed the terminal's own input queue there either, so the same
-/// discard applies attaching to a run as it does starting one.
+/// Issue #883, on the `osi watch` path: the terminal's own input
+/// queue is flushed when osi takes the terminal over there too, so a
+/// key typed before osi started is dropped attaching to a run as it
+/// is starting one.
 #[test]
 fn a_key_typed_before_osi_watch_starts_has_no_effect_even_after_a_later_key() {
     if !e2e_enabled() {

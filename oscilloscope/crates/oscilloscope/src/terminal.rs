@@ -277,12 +277,21 @@ impl<W: Write> FullScreenTerminal<W> {
 /// `Terminal`'s own drop (next, in field declaration order) finds
 /// the cursor already visible and does nothing.
 ///
+/// Anything still in `pending` when this runs is a frame a panic cut
+/// short inside `draw`: the begin sequence of a synchronized update
+/// with no end, and whatever was painted up to the panic. It is
+/// dropped on purpose, never handed over -- by then the panic hook
+/// has already given the terminal back and printed its message, and
+/// an update that is begun and never ended (or a clear a resize put
+/// in front of the frame) would land on top of that.
+///
 /// The lost-terminal paths in `main.rs` `mem::forget` the whole
 /// `FullScreenTerminal` instead of dropping it, skipping this too --
 /// deliberately, since there is no longer a terminal underneath
 /// `sink` to show a cursor on.
 impl<W: Write> Drop for FullScreenTerminal<W> {
     fn drop(&mut self) {
+        self.pending.borrow_mut().clear();
         let _ = self.terminal.show_cursor();
         let _ = self.hand_off();
     }
@@ -460,11 +469,10 @@ mod tests {
     }
 
     /// Every full-screen draw hides the cursor (ratatui's own rule,
-    /// since nothing here ever positions one) -- before this fix,
-    /// nothing ever showed it again: the inner `Terminal`'s own
-    /// `Drop` tried to, but wrote into a buffer nobody drained once
-    /// `FullScreenTerminal` itself was on its way out, so the bytes
-    /// never reached the terminal at all.
+    /// since nothing here ever positions one), and the inner
+    /// `Terminal`'s own `Drop` shows it again by writing into a
+    /// buffer nothing hands over -- so `FullScreenTerminal`'s own
+    /// drop is what puts the show sequence on the terminal.
     #[test]
     fn dropping_the_terminal_after_a_draw_shows_the_cursor_again() {
         let captured = Rc::new(RefCell::new(Vec::new()));
@@ -485,6 +493,41 @@ mod tests {
             written.ends_with(b"\x1b[?25h"),
             "dropping the terminal after a draw must show the cursor again; wrote: {:?}",
             String::from_utf8_lossy(&written)
+        );
+    }
+
+    /// A panic inside the render closure leaves the begin sequence of
+    /// a synchronized update, and whatever was painted before the
+    /// panic, in the buffer. The drop that runs while the panic
+    /// unwinds hands none of it to the terminal: only the show-cursor
+    /// sequence arrives.
+    #[test]
+    fn dropping_the_terminal_after_a_draw_that_panicked_hands_over_only_the_cursor() {
+        let captured = Rc::new(RefCell::new(Vec::new()));
+        let sink = SharedSink(Rc::clone(&captured));
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            let mut term = FullScreenTerminal::with_sink_and_fixed_size(sink, 10, 10).unwrap();
+            term.draw(|f| {
+                f.render_widget(Paragraph::new("first"), f.area());
+            })
+            .unwrap();
+            let _ = term.draw(|f| {
+                f.render_widget(Paragraph::new("second"), f.area());
+                panic!("a panic in the middle of a frame");
+            });
+        }));
+        assert!(outcome.is_err(), "the render closure must have panicked");
+        let written = captured.borrow();
+        let first_frame_end = written
+            .windows(END_SYNCHRONIZED_UPDATE.len())
+            .rposition(|w| w == END_SYNCHRONIZED_UPDATE)
+            .expect("the first, whole frame must have been handed over")
+            + END_SYNCHRONIZED_UPDATE.len();
+        assert_eq!(
+            &written[first_frame_end..],
+            b"\x1b[?25h",
+            "after the last whole frame only the show-cursor sequence may arrive; got: {:?}",
+            String::from_utf8_lossy(&written[first_frame_end..])
         );
     }
 }

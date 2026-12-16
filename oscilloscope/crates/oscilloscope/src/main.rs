@@ -3225,11 +3225,9 @@ fn run_tui(
     };
 
     // Dropping `terminal` shows the cursor again (`FullScreenTerminal`'s
-    // own `Drop`) and hands that write to stdout -- and the inner
-    // `Terminal`'s own drop still reports a failure with `eprintln!`,
-    // which panics (exit 101) when stderr is the same dead terminal.
-    // With the terminal gone there is nothing left to show a cursor on
-    // or to hand that write to, so skip the whole drop.
+    // own `Drop`) and hands that write to stdout. With the terminal
+    // gone there is nothing left to show a cursor on or to hand that
+    // write to, so skip the whole drop.
     if lost_terminal {
         std::mem::forget(terminal);
     } else {
@@ -5057,11 +5055,9 @@ fn run_tui_watch(
     }
 
     // Dropping `terminal` shows the cursor again (`FullScreenTerminal`'s
-    // own `Drop`) and hands that write to stdout -- and the inner
-    // `Terminal`'s own drop still reports a failure with `eprintln!`,
-    // which panics (exit 101) when stderr is the same dead terminal.
-    // With the terminal gone there is nothing left to show a cursor on
-    // or to hand that write to, so skip the whole drop.
+    // own `Drop`) and hands that write to stdout. With the terminal
+    // gone there is nothing left to show a cursor on or to hand that
+    // write to, so skip the whole drop.
     if lost_terminal {
         std::mem::forget(terminal);
     } else {
