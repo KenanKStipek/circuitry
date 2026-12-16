@@ -9,7 +9,7 @@ use crate::curl_text::{classify_curl_outcome, curl_error_code, curl_failure_mess
 use crate::transport::{TransportFailure, run_curl, run_curl_streaming};
 use async_trait::async_trait;
 use electricity_json::WriteMode;
-use electricity_value::pycompat::{py_int, py_splitlines, py_strip};
+use electricity_value::pycompat::{py_int, py_strip, split_json_lines};
 use electricity_value::{Dict, Value};
 use electricity_vm::adapter::{
     Adapter, AdapterError, CallContext, CheckResult, GenerateOptions, GenerateProgress,
@@ -515,7 +515,7 @@ pub fn parse_anthropic_stream(stdout: &str) -> AnthropicStream {
     let mut saw_event = false;
     let mut error_message: Option<String> = None;
     let mut error_type: Option<String> = None;
-    for raw_line in py_splitlines(stdout) {
+    for raw_line in split_json_lines(stdout) {
         let line = py_strip(&raw_line);
         let Some(rest) = line.strip_prefix("data:") else {
             continue;
@@ -1204,6 +1204,25 @@ mod tests {
         assert!(parsed.saw_message_stop);
         assert!(parsed.saw_event);
         assert!(parsed.error_message.is_none());
+    }
+
+    #[test]
+    fn parse_anthropic_stream_keeps_a_raw_unicode_line_separator_inside_a_delta() {
+        // A delta whose own text has a raw U+2028 inside it -- valid
+        // JSON (only U+0000-U+001F needs escaping), left raw by a real
+        // server. Splitting the collected body at `\n` only (never
+        // `py_splitlines`'s wider rule, which also treats U+2028 as a
+        // line boundary) reads this SSE line whole (issue #873).
+        let body = concat!(
+            "data: {\"type\":\"content_block_delta\",\"delta\":",
+            "{\"text\":\"hi\u{2028}there\"}}\n",
+            "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}\n",
+            "data: {\"type\":\"message_stop\"}\n",
+        );
+        let parsed = parse_anthropic_stream(body);
+        assert_eq!(parsed.text, "hi\u{2028}there");
+        assert_eq!(parsed.stop_reason, Some("end_turn".to_string()));
+        assert!(parsed.saw_message_stop);
     }
 
     #[test]

@@ -374,6 +374,23 @@ pub fn py_splitlines(s: &str) -> Vec<String> {
     lines
 }
 
+/// `agent_cli.py::split_json_lines` -- `stdout` split at `\n` only, each
+/// line's own trailing `\r` dropped, never [`py_splitlines`]'s wider rule
+/// above (which also breaks a line at U+2028, U+2029 and U+0085). A
+/// server or a Node CLI can leave any of those three raw inside a JSON
+/// string value (issue #871, #873), so splitting at `\n` only is the one
+/// rule every reader of a collected, one-JSON-object/SSE-event-per-line
+/// stream uses: the `pi`/Claude Code readers
+/// (`electricity-tools::agent_cli`/`agent`) and the `ollama`,
+/// OpenAI-compatible and `anthropic` adapters' curl-collected
+/// NDJSON/SSE bodies (`electricity-adapters::{ollama,openai_compat,anthropic}`).
+pub fn split_json_lines(stdout: &str) -> Vec<String> {
+    stdout
+        .split('\n')
+        .map(|line| line.strip_suffix('\r').unwrap_or(line).to_string())
+        .collect()
+}
+
 /// `round(x, 6)`: correctly rounded on the *exact* binary value of
 /// *x*, with half-even tie-breaking, exactly like CPython's `round()`
 /// builtin for a float (`float.__round__`, `Objects/floatobject.c::
@@ -910,5 +927,30 @@ mod urlencode_tests {
         assert_eq!(PyExc::DecompositionError.name(), "DecompositionError");
         assert_eq!(PyExc::DecompositionError.to_string(), "DecompositionError");
         assert!(!PyExc::DecompositionError.is_value_error_class());
+    }
+
+    #[test]
+    fn split_json_lines_splits_at_newline_only() {
+        // issue #871, #873: U+2028, U+2029 and U+0085 -- all three
+        // `py_splitlines` also treats as line boundaries, and all three a
+        // server or a Node CLI's own `JSON.stringify` can leave raw inside
+        // a JSON string value -- must never split a line; only `\n` does.
+        let text = "a\u{2028}b\u{2029}c\u{85}d\ne";
+        assert_eq!(
+            split_json_lines(text),
+            vec!["a\u{2028}b\u{2029}c\u{85}d", "e"]
+        );
+    }
+
+    #[test]
+    fn split_json_lines_drops_a_trailing_carriage_return() {
+        assert_eq!(split_json_lines("a\r\nb\r\n"), vec!["a", "b", ""]);
+    }
+
+    #[test]
+    fn split_json_lines_keeps_a_lone_carriage_return_in_place() {
+        // A bare `\r` with no following `\n` is not a line boundary
+        // either -- only a `\r` immediately before a `\n` is dropped.
+        assert_eq!(split_json_lines("a\rb\n"), vec!["a\rb", ""]);
     }
 }
