@@ -9226,10 +9226,9 @@ fn signal_strip_column_s(run_elapsed_s: f64, strip_width: usize) -> f64 {
 /// The strip column a moment `offset_s` seconds into the run falls
 /// into -- the one mapping every strip column shares: a fine
 /// bucket's own start time, a round tick, and the bracket's own
-/// corners all read their column from here, never a bucket count
-/// rounded to a whole number of fine buckets per column (that
-/// rounding drifted far enough, over a long enough run, to pile
-/// every bucket past the strip's own last column into it). Worked
+/// corners all read their column from here, so a block always sits
+/// under its own time on the axis, and no column but the last can
+/// hold more than its own share. Worked
 /// out in whole milliseconds, not the seconds `offset_s` and
 /// `strip_col_s` arrive in: `43.0 * 0.1 / 0.1` is `42.999999999999986`
 /// in floating point, so at the 100 ms floor -- the fine buckets'
@@ -9453,9 +9452,8 @@ mod signal_log_and_strip_tests {
     fn signal_strip_totals_places_a_burst_at_its_own_ticks_column_on_a_25s_run() {
         // 25 s at 179 data columns: a burst 10 s in must land in
         // exactly the column the "10s" tick itself stands over, and
-        // the strip's own last column must hold only its own share
-        // -- never every fine bucket past the strip's own end, piled
-        // in because a rounded bucket count per column drifted.
+        // the strip's own last column must hold only its own share,
+        // never every fine bucket past the strip's own end.
         let data_width = 179usize;
         let run_elapsed_s = 25.0;
         let strip_col_s = signal_strip_column_s(run_elapsed_s, data_width);
