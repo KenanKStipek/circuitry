@@ -1,0 +1,26 @@
+name: streaming
+interface:
+  inputs:
+    parts:
+      type: array
+      default: [{name: roof}, {name: door}]
+effects:
+  - type: loop
+    name: parts
+    each: {in: input.parts, as: part}
+    label: "{{part.name}}"
+    body:
+      - type: report
+        message: "drawing the {{part.name}}"
+      - type: prompt
+        name: draw
+        provider: pi
+        model: staged
+        template: "Draw the {{part.name}} as one path.\n\nBe brief."
+      - type: tool
+        name: save
+        provider: shell
+        params:
+          command: sleep
+          args: ["1"]
+          allowed_commands: ["sleep"]

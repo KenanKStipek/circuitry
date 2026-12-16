@@ -1,0 +1,165 @@
+{
+  "_run_id": "b860a890-b946-4681-941e-c443305cb1d7",
+  "_timestamp": "20261216_075542",
+  "input": {
+    "parts": [
+      {
+        "name": "roof"
+      },
+      {
+        "name": "door"
+      }
+    ]
+  },
+  "prime": {
+    "meta": {
+      "adapter": "pi",
+      "completed_at": null,
+      "created_at": "2026-12-16T07:55:42.468844+00:00",
+      "dry_run": false,
+      "error": null,
+      "flow": "chain",
+      "labels": null,
+      "model": "staged",
+      "tokens_received": null,
+      "tokens_sent": null
+    },
+    "parts": {
+      "iter_0": {
+        "draw": {
+          "meta": {
+            "adapter": "pi",
+            "completed_at": null,
+            "created_at": "2026-12-16T07:55:42.469130+00:00",
+            "dry_run": false,
+            "error": null,
+            "fallback_attempts": [],
+            "fallback_recovered": false,
+            "live": {
+              "adapter": "pi",
+              "attempt": 0,
+              "chars_received": 178,
+              "first_token_at": "2026-12-16T07:55:43.601596+00:00",
+              "model": "staged",
+              "phase": "writing",
+              "started_at": "2026-12-16T07:55:42.471275+00:00",
+              "streaming": true,
+              "text_tail": "Start at the left corner. Trace a straight line up to the peak, ",
+              "thinking_chars": 114,
+              "thinking_tail": "Thinking about the shape's own outline, considering where a single pen stroke could start and end without lifting.",
+              "tokens_per_second": 1.0790308641054347,
+              "tokens_received": null,
+              "tokens_received_estimate": 5,
+              "tokens_sent": null,
+              "tokens_sent_estimate": 10,
+              "updated_at": "2026-12-16T07:55:48.235431+00:00",
+              "v": 1
+            },
+            "model": "staged",
+            "model_reason": "explicit",
+            "prompt_chars": 37,
+            "prompt_sent": "Draw the roof as one path.\n\nBe brief.",
+            "prompt_sent_sha256": "944a561dc42e7e0dfa1821dc758489946a914935551c87b5ae8c3a9776fef9a8",
+            "prompt_type": "text",
+            "tokens_cache_write": null,
+            "tokens_cache_write_total": null,
+            "tokens_cached_in": null,
+            "tokens_cached_in_total": null,
+            "tokens_received": null,
+            "tokens_received_total": null,
+            "tokens_sent": null,
+            "tokens_sent_total": null,
+            "waiting_for": null
+          },
+          "value": null
+        }
+      },
+      "meta": {
+        "completed_at": null,
+        "created_at": "2026-12-16T07:55:42.468926+00:00",
+        "each_as": "part",
+        "each_in_path": "input.parts",
+        "error": null,
+        "labels": null,
+        "min_iterations": 0,
+        "mode": "each",
+        "pass_labels": [
+          "roof"
+        ],
+        "progress": {
+          "done": 0,
+          "elapsed_s": 6.7909713834524155e-06,
+          "eta_s": null,
+          "total": 2
+        }
+      },
+      "value": null
+    },
+    "value": null
+  },
+  "runtime": {
+    "effective_settings": {
+      "adapter": "pi",
+      "model": "staged",
+      "out": "<SCRUBBED>/state.json",
+      "plugins": [],
+      "runtime": {
+        "_allowlists": {
+          "adapters": null,
+          "tools": null
+        },
+        "_capability_allow": [],
+        "_orchestration_dir": "<SCRUBBED>",
+        "adapters": {
+          "ollama": {
+            "base_url": "http://localhost:11434"
+          }
+        },
+        "plugins": {
+          "comfyui": {
+            "base_url": "http://localhost:8188"
+          }
+        }
+      },
+      "sources": {
+        "adapter": "config",
+        "adapters.pi.timeout_seconds": "default",
+        "complexity": "default",
+        "complexity.decomposition": "default",
+        "complexity.decomposition.max_depth": "default",
+        "complexity.decomposition.on_failure": "default",
+        "complexity.decomposition.threshold": "default",
+        "complexity.routing": "default",
+        "complexity.routing.bands": "default",
+        "complexity.scoring": "default",
+        "complexity.splitting": "default",
+        "complexity.splitting.max_concurrency": "default",
+        "complexity.splitting.max_depth": "default",
+        "complexity.splitting.max_input_tokens": "default",
+        "complexity.splitting.max_parts": "default",
+        "complexity.splitting.models": "default",
+        "complexity.splitting.on_failure": "default",
+        "model": "config",
+        "out": "cli",
+        "plugins": "default",
+        "runtime": "config"
+      }
+    },
+    "last_run": {
+      "completed_at": null,
+      "document_hash": "051e0e80a8a7c6c971bcca831c38709b435882d848682a5e695cd6de7b8465ae",
+      "dry_run": false,
+      "orchestration_path": "<SCRUBBED>/streaming.yml",
+      "run_id": "b860a890-b946-4681-941e-c443305cb1d7",
+      "started_at": "2026-12-16T07:55:42.462987+00:00",
+      "validate_only": false,
+      "verbose": false
+    },
+    "plugins": {
+      "configured": [],
+      "contract_version": "1",
+      "events": [],
+      "loaded": []
+    }
+  }
+}
