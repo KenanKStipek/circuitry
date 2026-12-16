@@ -620,7 +620,7 @@ async fn generate_with_fallbacks(
         // the `generate` call flushes it on its own once that window
         // ends, even if no further delta ever arrives (`agent_live.py`'s
         // own `LivePublisher._loop`, ported: an update inside the window
-        // still goes out within about a second of it).
+        // still goes out when the window ends).
         let pending_meta = std::cell::Cell::new(false);
         // `on_progress` notifies this whenever an update becomes pending
         // inside the throttle window, so the wait loop below recomputes
@@ -658,10 +658,10 @@ async fn generate_with_fallbacks(
         }
         impl Drop for ClearLiveOnDrop<'_> {
             fn drop(&mut self) {
-                // `agent_live.py`'s own `finally:` -- `LivePublisher.close()`
-                // publishes a still-pending snapshot before the caller
-                // unsets `meta.live`, on every exit (success, failure or
-                // cancellation alike).
+                // `core/prompt.py`'s own `_live_attempt` `finally:` --
+                // `LivePublisher.close()` publishes a still-pending
+                // snapshot before the caller unsets `meta.live`, on
+                // every exit (success, failure or cancellation alike).
                 if self.pending_meta.get() {
                     let snapshot = self.live_state.borrow().snapshot(
                         self.attempt_number,
@@ -714,8 +714,11 @@ async fn generate_with_fallbacks(
                 next_meta_due.set(Some(tokio_now + std::time::Duration::from_secs(1)));
                 pending_meta.set(false);
             } else {
-                pending_meta.set(true);
-                wake_notify.notify_one();
+                // The due time cannot move while an update is pending:
+                // wake the wait only when one becomes pending.
+                if !pending_meta.replace(true) {
+                    wake_notify.notify_one();
+                }
             }
             if progress.delta_chars == 0 {
                 return;
@@ -753,11 +756,12 @@ async fn generate_with_fallbacks(
         // `generate` future (what `select!` does to the losing branch)
         // is what actually aborts an in-flight HTTP connection.
         //
-        // A third arm races a wake timer against it so a `meta.live`
-        // update that landed inside `on_progress`'s own 1 s throttle
-        // window still goes out within about a second of it even if no
-        // further delta ever arrives -- `pending_meta` is this attempt's
-        // own flag for that, set by `on_progress` above.
+        // Two more arms publish a `meta.live` update that landed inside
+        // `on_progress`'s own 1 s throttle window when that window ends,
+        // even if no further delta ever arrives: `wake_notify` re-enters
+        // the loop when an update becomes pending (`pending_meta`, set by
+        // `on_progress` above), and the timer then sleeps until that
+        // update is due.
         let mut generate_fut = std::pin::pin!(adapter_holder.as_ref().generate(
             model_name,
             prompt_sent,
@@ -2631,6 +2635,37 @@ mod tests {
             .is_some_and(|meta| meta.contains_key(&key("live")))
     }
 
+    /// Every state write, as the `chars_received` the live state showed
+    /// at that moment (`None` with no `live` key).
+    struct RecordingObserver {
+        store: Rc<Store>,
+        history: std::cell::RefCell<Vec<Option<i64>>>,
+    }
+    impl RunObserver for RecordingObserver {
+        fn write(&self) {
+            self.history
+                .borrow_mut()
+                .push(live_chars(&self.store, "ask"));
+        }
+    }
+    impl RecordingObserver {
+        fn new(store: &Rc<Store>) -> Self {
+            Self {
+                store: Rc::clone(store),
+                history: std::cell::RefCell::new(Vec::new()),
+            }
+        }
+
+        /// The writes that showed a live state with characters in it.
+        fn published(&self) -> Vec<i64> {
+            self.history
+                .borrow()
+                .iter()
+                .filter_map(|chars| chars.filter(|n| *n > 0))
+                .collect()
+        }
+    }
+
     fn streaming_prompt_test_op() -> Op {
         Op {
             path: EffectPath::root(),
@@ -2790,7 +2825,6 @@ mod tests {
             Adapter, AdapterError, CallContext, CheckResult, GenerateOptions, GenerateProgress,
             GenerateResult,
         };
-        use crate::observer::NullObserver;
 
         struct FakeAdapter {
             store: Rc<Store>,
@@ -2889,6 +2923,7 @@ mod tests {
         );
         let token = CancellationToken::new();
         let ctx_chain: CtxChain = vec![CtxSource::Live(Rc::clone(&store.root))];
+        let observer = RecordingObserver::new(&store);
 
         execute_prompt(
             &op,
@@ -2898,11 +2933,15 @@ mod tests {
             &ctx_chain,
             &Frame::root(),
             &run_ctx,
-            &NullObserver,
+            &observer,
             &token,
         )
         .await
         .unwrap();
+
+        // The first delta at once, then one publish per interval: never
+        // one per delta, and never two for one interval.
+        assert_eq!(observer.published(), vec![1, 5, 10]);
     }
 
     #[tokio::test(start_paused = true)]
@@ -2965,18 +3004,6 @@ mod tests {
             }
         }
 
-        struct RecordingObserver {
-            store: Rc<Store>,
-            history: std::cell::RefCell<Vec<Option<i64>>>,
-        }
-        impl RunObserver for RecordingObserver {
-            fn write(&self) {
-                self.history
-                    .borrow_mut()
-                    .push(live_chars(&self.store, "ask"));
-            }
-        }
-
         let store = Rc::new(Store::new());
         let op = streaming_prompt_test_op();
         let registry = ToolRegistry::new();
@@ -2998,10 +3025,7 @@ mod tests {
         );
         let token = CancellationToken::new();
         let ctx_chain: CtxChain = vec![CtxSource::Live(Rc::clone(&store.root))];
-        let observer = RecordingObserver {
-            store: Rc::clone(&store),
-            history: std::cell::RefCell::new(Vec::new()),
-        };
+        let observer = RecordingObserver::new(&store);
 
         execute_prompt(
             &op,
@@ -3027,7 +3051,6 @@ mod tests {
             Adapter, AdapterError, CallContext, CheckResult, GenerateOptions, GenerateProgress,
             GenerateResult,
         };
-        use crate::observer::NullObserver;
 
         struct FakeAdapter;
 
@@ -3096,6 +3119,7 @@ mod tests {
         );
         let token = CancellationToken::new();
         let ctx_chain: CtxChain = vec![CtxSource::Live(Rc::clone(&store.root))];
+        let observer = RecordingObserver::new(&store);
         let started = tokio::time::Instant::now();
 
         let err = execute_prompt(
@@ -3106,7 +3130,7 @@ mod tests {
             &ctx_chain,
             &Frame::root(),
             &run_ctx,
-            &NullObserver,
+            &observer,
             &token,
         )
         .await
@@ -3114,6 +3138,8 @@ mod tests {
 
         assert_eq!(err, VmError::Cancelled);
         assert_eq!(started.elapsed(), std::time::Duration::from_millis(300));
+        // The update that was pending went out before `live` was removed.
+        assert_eq!(observer.published(), vec![1, 2]);
         assert!(!has_live_key(&store, "ask"));
     }
 }
