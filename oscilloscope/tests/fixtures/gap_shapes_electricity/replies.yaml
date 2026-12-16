@@ -1,0 +1,8 @@
+prime.passes.iter_0.pass.ask:
+  - text: "first answer"
+    tokens_sent: 3000
+    tokens_received: 500
+prime.passes.iter_1.pass.ask:
+  - text: "second answer"
+    tokens_sent: 3200
+    tokens_received: 400

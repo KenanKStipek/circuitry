@@ -2195,6 +2195,11 @@ mod tests {
                 ok: true,
                 ms: Some(1000),
                 error: None,
+                tokens_sent: None,
+                tokens_received: None,
+                tokens_cached_in: None,
+                tokens_cache_write: None,
+                cost_usd: None,
             });
         }
         let state = serde_json::json!({
@@ -2671,6 +2676,11 @@ mod tests {
             ok: true,
             ms: Some(15_000),
             error: None,
+            tokens_sent: None,
+            tokens_received: None,
+            tokens_cached_in: None,
+            tokens_cache_write: None,
+            cost_usd: None,
         });
         model.observe_event(&crate::observe::Event::End {
             ts: "2026-01-01T00:00:30Z".to_string(),
@@ -2679,6 +2689,11 @@ mod tests {
             ok: true,
             ms: Some(15_000),
             error: None,
+            tokens_sent: None,
+            tokens_received: None,
+            tokens_cached_in: None,
+            tokens_cache_write: None,
+            cost_usd: None,
         });
 
         let state = serde_json::json!({
