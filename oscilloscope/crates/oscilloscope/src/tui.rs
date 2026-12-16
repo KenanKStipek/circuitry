@@ -14809,21 +14809,11 @@ fn flow_paint_fork(
     )
 }
 
-fn flow_key_bar_items(
-    area_width: u16,
-    selecting_stations: bool,
-) -> Vec<(&'static str, &'static str)> {
-    // Issue #704 rule 3: with follow off or the run ended, ←→ moves
-    // the selected lane's own station cursor instead of scrolling --
-    // the bar's own label follows whichever one actually happens.
-    let mut items = vec![(
-        "←→",
-        if selecting_stations {
-            "Select"
-        } else {
-            "Scroll"
-        },
-    )];
+fn flow_key_bar_items(area_width: u16) -> Vec<(&'static str, &'static str)> {
+    // DESIGN.md §6.3f: the rail's own level keys -- `enter` goes a
+    // level in, `esc` a level out, `[`/`]` steps a sequential loop's
+    // own pass, `↑↓` selects a lane.
+    let mut items = vec![("←→", "Scroll")];
     // Below the three-pane threshold (DESIGN.md's own §5, 100×30,
     // the same one the Story pane itself drops below), `↑↓ Lane` goes
     // too -- there's no Story pane left for it to change the
@@ -14831,9 +14821,11 @@ fn flow_key_bar_items(
     if area_width >= 100 {
         items.push(("↑↓", "Lane"));
     }
-    items.push(("+/-", "Lanes"));
+    items.push(("enter", "In"));
+    items.push(("esc", "Out"));
+    items.push(("[/]", "Pass"));
     items.push(("f", "Follow"));
-    items.push(("enter", "Open"));
+    items.push(("+/-", "Lanes"));
     if area_width >= 80 {
         items.push(("0-3", "Screens"));
     }
@@ -15343,9 +15335,8 @@ fn flow_paint_level_sequence(
                 );
                 last_styles = (h_last, d_last);
                 cursor += rail::STATION_WIDTH;
-                if let Some(LevelItem::Station(next)) = items.get(i + 1) {
-                    let style = Style::default()
-                        .fg(flow_edge_color(rail::edge_style(next.status), ctx.theme));
+                if let Some(LevelItem::Station(_)) = items.get(i + 1) {
+                    let style = Style::default().fg(ctx.theme.border);
                     flow_put(
                         buf,
                         area,
@@ -15701,7 +15692,6 @@ fn flow_level_track_line(
             Style::default().fg(ctx.theme.border),
         ));
     }
-    spans.push(Span::styled(" ", Style::default().fg(ctx.theme.border)));
     Line::from(spans)
 }
 
@@ -16995,16 +16985,24 @@ fn draw_flow_level_rail_pane(
     // DESIGN.md §6.3f: the breadcrumb above the rail, naming every
     // loop container down to the level actually drawn, every one
     // with its own progress; "run" alone at the run's own level.
-    let mut breadcrumb_text = " run".to_string();
+    // "run" itself and the `›` separators are muted; each segment's
+    // own name and progress stay at full text brightness.
+    let mut breadcrumb_spans = vec![Span::styled(
+        " run".to_string(),
+        Style::default().fg(ctx.theme.fg_muted),
+    )];
     for segment in &screen.breadcrumb {
-        breadcrumb_text.push_str(" \u{203a} ");
-        breadcrumb_text.push_str(segment);
+        breadcrumb_spans.push(Span::styled(
+            " \u{203a} ".to_string(),
+            Style::default().fg(ctx.theme.dim),
+        ));
+        breadcrumb_spans.push(Span::styled(
+            segment.clone(),
+            Style::default().fg(ctx.theme.text),
+        ));
     }
     frame.render_widget(
-        Paragraph::new(Line::from(Span::styled(
-            breadcrumb_text,
-            Style::default().fg(ctx.theme.text),
-        ))),
+        Paragraph::new(Line::from(breadcrumb_spans)),
         Rect {
             x: inner.x,
             y: inner.y,
@@ -17101,7 +17099,7 @@ fn draw_flow_level_rail_pane(
             frame_width,
             scroll,
             visible_width,
-            inner.width.saturating_sub(2) as usize,
+            inner.width.saturating_sub(1) as usize,
             ctx,
         )),
         Rect {
@@ -17195,12 +17193,7 @@ fn draw_flow(
     let key_bar_items = if app.tape_fullscreen_step {
         fullscreen_step_key_bar_items(full_area.width >= 80)
     } else {
-        let run_ended = matches!(
-            screen.head,
-            oscilloscope_core::screens::TapeHead::Ended { .. }
-                | oscilloscope_core::screens::TapeHead::Failed { .. }
-        );
-        flow_key_bar_items(full_area.width, !app.follow || run_ended)
+        flow_key_bar_items(full_area.width)
     };
     draw_key_bar(frame, sections[3], &key_bar_items, ctx);
 

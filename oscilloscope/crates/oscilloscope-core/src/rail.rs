@@ -2165,7 +2165,154 @@ fn build_level_children(rows: &[Row], start: usize, depth: usize, ctx: &Ctx<'_>)
         items.extend(built);
         i = next;
     }
+    items.extend(build_level_ahead_children(&rows[start..end], depth, ctx));
     items
+}
+
+/// A step of the level that has no row of its own yet (DESIGN.md
+/// §6.3f) -- this level's own children end once `rows` does, but the
+/// plan may still name later ones [`PlanTree::later_siblings`] never
+/// dispatched yet, each drawn the same ahead station an already-
+/// observed `Pending` row already draws (`plain_station`).
+fn build_level_ahead_children(rows: &[Row], depth: usize, ctx: &Ctx<'_>) -> Vec<LevelItem> {
+    let own: Vec<&Row> = rows.iter().filter(|r| r.depth == depth).collect();
+    let Some(last) = own.last() else {
+        return Vec::new();
+    };
+    let Some((host, _)) = last.path.rsplit_once('.') else {
+        return Vec::new();
+    };
+    let template = crate::plan::normalize_pass_segments(last.path.as_str());
+    let names: Vec<String> = ctx
+        .plan
+        .later_siblings(&template)
+        .iter()
+        .map(|templated| {
+            templated
+                .rsplit('.')
+                .next()
+                .unwrap_or(templated)
+                .to_string()
+        })
+        .collect();
+    if !names.is_empty() {
+        return names
+            .into_iter()
+            .map(|name| {
+                let path = format!("{host}.{name}");
+                let kind = crate::render::row_kind_for(&path, ctx.plan, ctx.flat);
+                LevelItem::Station(plain_station(&ahead_row(path, depth, name, kind), ctx))
+            })
+            .collect();
+    }
+    // The plan has no knowledge of this host's own children at all (a
+    // `use: inline:` child's own loop body, DESIGN.md's own
+    // "discovered from observations alone" gap) -- when the host is
+    // itself a loop pass, a *sibling* pass of the same loop that has
+    // already observed more of its own body stands in for the plan
+    // instead, the same way `missing_loop_pass_rows` already borrows a
+    // sibling pass's own shape elsewhere. `plain_station` reads the
+    // sibling's own real path (the only one with a state node at all,
+    // so the only one `command_text` can read a real command off of)
+    // for everything but its own identity, which is `host`'s.
+    sibling_pass_ahead_rows(host, depth, own.len(), ctx)
+        .into_iter()
+        .map(|(real_path, row)| {
+            let mut station = plain_station(&row, ctx);
+            station.path = real_path;
+            LevelItem::Station(station)
+        })
+        .collect()
+}
+
+fn ahead_row(path: String, depth: usize, label: String, kind: RowKind) -> Row {
+    Row {
+        path,
+        depth,
+        label,
+        kind,
+        status: crate::model::RowStatus {
+            kind: StatusKind::Pending,
+            skip_reason: None,
+            retrying: false,
+        },
+        duration_s: None,
+        loop_progress: None,
+        dim: None,
+        has_children: false,
+    }
+}
+
+/// [`build_level_ahead_children`]'s own fallback for a host the plan
+/// has no static shape for at all: `host`'s own later siblings,
+/// borrowed from whichever sibling pass of the same loop
+/// (`host`'s own parent, minus its trailing `iter_N`) has observed
+/// the most children of its own at `depth` -- the run's own earlier
+/// pass stands in for the declared body no `PlanTree` entry exists
+/// for. `already` is how many of that shape `host` has already
+/// contributed itself; nothing when no sibling knows more than that,
+/// including when `host` isn't a loop pass at all.
+fn sibling_pass_ahead_rows(
+    host: &str,
+    depth: usize,
+    already: usize,
+    ctx: &Ctx<'_>,
+) -> Vec<(String, Row)> {
+    let Some((loop_path, pass_seg)) = host.rsplit_once('.') else {
+        return Vec::new();
+    };
+    if crate::render::pass_index(pass_seg).is_none() {
+        return Vec::new();
+    }
+    let prefix = format!("{loop_path}.");
+    let mut best: Vec<&Row> = Vec::new();
+    let mut i = 0;
+    while i < ctx.unfolded_rows.len() {
+        let row = &ctx.unfolded_rows[i];
+        if row.depth == depth
+            && row.path != host
+            && row.path.starts_with(&prefix)
+            && row.path[prefix.len()..]
+                .split_once('.')
+                .is_some_and(|(pass, _)| crate::render::pass_index(pass).is_some())
+        {
+            let pass_prefix = format!(
+                "{loop_path}.{}",
+                row.path[prefix.len()..].split_once('.').unwrap().0
+            );
+            let mut siblings = vec![row];
+            let mut j = i + 1;
+            while j < ctx.unfolded_rows.len()
+                && ctx.unfolded_rows[j].depth == depth
+                && ctx.unfolded_rows[j]
+                    .path
+                    .starts_with(&format!("{pass_prefix}."))
+            {
+                siblings.push(&ctx.unfolded_rows[j]);
+                j += 1;
+            }
+            if siblings.len() > best.len() {
+                best = siblings;
+            }
+            i = j;
+        } else {
+            i += 1;
+        }
+    }
+    if best.len() <= already {
+        return Vec::new();
+    }
+    best[already..]
+        .iter()
+        .map(|row| {
+            let name = row.path.rsplit('.').next().unwrap_or(&row.path);
+            let real_path = format!("{host}.{name}");
+            (
+                real_path,
+                ahead_row(row.path.clone(), depth, name.to_string(), row.kind),
+            )
+        })
+        .collect()
 }
 
 /// Two or more consecutive, finished, quick siblings (issue #613's
