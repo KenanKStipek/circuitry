@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 
 use crate::model::NodeMeta;
-use crate::plan::PlanTree;
+use crate::plan::{Flow, PlanEntryKind, PlanTree};
 use crate::rail::{EdgeStyle, edge_style};
 use crate::render::{LoopProgress, Row, RowKind};
 
@@ -35,7 +35,7 @@ use crate::render::{LoopProgress, Row, RowKind};
 /// very same fallback is what keeps the level exactly where the run
 /// left off, forever (DESIGN.md: "a `while` loop that has ended
 /// reads as a finished loop").
-pub fn choose_level(rows: &[Row], previous: Option<&str>) -> Option<String> {
+pub fn choose_level(rows: &[Row], previous: Option<&str>, plan: &PlanTree) -> Option<String> {
     let root = rows.first()?;
     let mut host_path = root.path.clone();
     let mut host_depth = root.depth;
@@ -44,7 +44,7 @@ pub fn choose_level(rows: &[Row], previous: Option<&str>) -> Option<String> {
             .iter()
             .filter(|r| r.depth == host_depth + 1 && is_under(&host_path, &r.path))
             .collect();
-        let Some(next) = descend_into(&children, previous) else {
+        let Some(next) = descend_into(&children, previous, plan) else {
             return Some(host_path);
         };
         host_path = next.path.clone();
@@ -52,27 +52,52 @@ pub fn choose_level(rows: &[Row], previous: Option<&str>) -> Option<String> {
     }
 }
 
+/// Whether `row` is a parallel `dynamic` or `loop` (`Flow::Tree`):
+/// the walk never descends into one of these by itself, since its
+/// own several branches or passes can each be live at once, and the
+/// level is then the container that *holds* the parallel section,
+/// never the section itself (DESIGN.md: "the host is still drawn as
+/// a station, with its branches as a lane band right after it"). A
+/// named lane going in by itself (`enter`) is a different, later
+/// step this function never takes on its own.
+fn is_parallel_section(row: &Row, plan: &PlanTree) -> bool {
+    match row.kind {
+        RowKind::Dynamic => plan.match_path(&row.path).is_some_and(|m| {
+            m.entries
+                .iter()
+                .any(|e| matches!(&e.kind, PlanEntryKind::Dynamic { flow: Flow::Tree }))
+        }),
+        RowKind::Loop => plan
+            .loop_flow_and_concurrency(&row.path)
+            .is_some_and(|(flow, _)| flow == Flow::Tree),
+        _ => false,
+    }
+}
+
 /// `choose_level`'s own next step: the child to descend into, or
 /// `None` once `host`'s own children are the level itself.
-fn descend_into<'a>(children: &[&'a Row], previous: Option<&str>) -> Option<&'a Row> {
+fn descend_into<'a>(
+    children: &[&'a Row],
+    previous: Option<&str>,
+    plan: &PlanTree,
+) -> Option<&'a Row> {
     match children {
         [] => None,
-        [only] => Some(only),
+        [only] => (!is_parallel_section(only, plan)).then_some(only),
         several => {
             let live: Vec<&&Row> = several
                 .iter()
                 .filter(|r| edge_style(r.status.kind) == EdgeStyle::Live)
                 .collect();
             if let [one] = live[..] {
-                if one.has_children {
+                if one.has_children && !is_parallel_section(one, plan) {
                     return Some(one);
                 }
             }
             previous.and_then(|prev| {
-                several
-                    .iter()
-                    .copied()
-                    .find(|c| c.has_children && is_under(&c.path, prev))
+                several.iter().copied().find(|c| {
+                    c.has_children && !is_parallel_section(c, plan) && is_under(&c.path, prev)
+                })
             })
         }
     }
@@ -160,7 +185,10 @@ mod tests {
             row("run.wrap.a", 2, RowKind::Tool, StatusKind::Done, false),
             row("run.wrap.b", 2, RowKind::Tool, StatusKind::Running, false),
         ];
-        assert_eq!(choose_level(&rows, None).as_deref(), Some("run.wrap"));
+        assert_eq!(
+            choose_level(&rows, None, &PlanTree::empty()).as_deref(),
+            Some("run.wrap")
+        );
     }
 
     #[test]
@@ -171,7 +199,10 @@ mod tests {
             row("run.b", 1, RowKind::Tool, StatusKind::Running, false),
             row("run.c", 1, RowKind::Tool, StatusKind::Pending, false),
         ];
-        assert_eq!(choose_level(&rows, None).as_deref(), Some("run"));
+        assert_eq!(
+            choose_level(&rows, None, &PlanTree::empty()).as_deref(),
+            Some("run")
+        );
     }
 
     #[test]
@@ -183,7 +214,10 @@ mod tests {
             row("run.b.x", 2, RowKind::Tool, StatusKind::Done, false),
             row("run.b.y", 2, RowKind::Tool, StatusKind::Running, false),
         ];
-        assert_eq!(choose_level(&rows, None).as_deref(), Some("run.b"));
+        assert_eq!(
+            choose_level(&rows, None, &PlanTree::empty()).as_deref(),
+            Some("run.b")
+        );
     }
 
     #[test]
@@ -193,7 +227,10 @@ mod tests {
             row("run.a", 1, RowKind::Tool, StatusKind::Done, false),
             row("run.b", 1, RowKind::Tool, StatusKind::Running, false),
         ];
-        assert_eq!(choose_level(&rows, None).as_deref(), Some("run"));
+        assert_eq!(
+            choose_level(&rows, None, &PlanTree::empty()).as_deref(),
+            Some("run")
+        );
     }
 
     #[test]
@@ -228,7 +265,7 @@ mod tests {
         // stop one level up at `run.loop` just because this instant
         // has no running leaf of its own.
         assert_eq!(
-            choose_level(&rows, Some("run.loop.iter_0")).as_deref(),
+            choose_level(&rows, Some("run.loop.iter_0"), &PlanTree::empty()).as_deref(),
             Some("run.loop.iter_0")
         );
     }
@@ -263,7 +300,7 @@ mod tests {
             ),
         ];
         assert_eq!(
-            choose_level(&rows, Some("run.loop.iter_1")).as_deref(),
+            choose_level(&rows, Some("run.loop.iter_1"), &PlanTree::empty()).as_deref(),
             Some("run.loop.iter_1")
         );
     }
@@ -281,7 +318,62 @@ mod tests {
         // Two lanes are live at once -- the walk must stop at
         // `run.prep` itself, never pick one of the two to descend
         // into.
-        assert_eq!(choose_level(&rows, None).as_deref(), Some("run.prep"));
+        assert_eq!(
+            choose_level(&rows, None, &PlanTree::empty()).as_deref(),
+            Some("run.prep")
+        );
+    }
+
+    fn compile_doc(yaml: &str) -> PlanTree {
+        let dir = tempfile::tempdir().unwrap();
+        let doc = dir.path().join("do.yml");
+        std::fs::write(&doc, yaml).unwrap();
+        let program = crate::plan::compile(&doc, None, &indexmap::IndexMap::new())
+            .unwrap_or_else(|e| panic!("doesn't compile: {e}"));
+        PlanTree::from_program(&program)
+    }
+
+    #[test]
+    fn never_descends_into_a_tree_dynamic_even_as_the_one_live_child() {
+        let plan = compile_doc(
+            r#"
+effects:
+  - name: rounds
+    type: loop
+    while: {mode: cel, expr: "state.iter.count < 2"}
+    max_iterations: 3
+    body:
+      - name: step
+        type: tool
+        provider: shell
+        params: {command: sleep, args: ["1"], allowed_commands: ["sleep"]}
+  - name: prep
+    type: dynamic
+    flow: tree
+    effects:
+      - name: a
+        type: tool
+        provider: shell
+        params: {command: sleep, args: ["1"], allowed_commands: ["sleep"]}
+      - name: b
+        type: tool
+        provider: shell
+        params: {command: sleep, args: ["1"], allowed_commands: ["sleep"]}
+"#,
+        );
+        let rows = vec![
+            row("prime", 0, RowKind::Root, StatusKind::Running, true),
+            row("prime.rounds", 1, RowKind::Loop, StatusKind::Done, true),
+            row("prime.prep", 1, RowKind::Dynamic, StatusKind::Running, true),
+            row("prime.prep.a", 2, RowKind::Use, StatusKind::Done, false),
+            row("prime.prep.b", 2, RowKind::Use, StatusKind::Running, false),
+        ];
+        // `prep` is the only live child at the run's own level, and it
+        // does have steps of its own -- the old rule would descend
+        // into it. A tree dynamic is never the level by itself: the
+        // walk must stop at the run's own root, with `prep` drawn as
+        // one of its stations and its own band right after it.
+        assert_eq!(choose_level(&rows, None, &plan).as_deref(), Some("prime"));
     }
 
     #[test]
