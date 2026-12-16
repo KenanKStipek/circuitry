@@ -192,10 +192,11 @@ line. Every one of these adapters also says *what* the model is doing:
 `phase` (`"thinking"` or `"writing"`), `thinking_chars`, and a `text_tail`/
 `thinking_tail` holding the last 400 characters of the reply/thinking text
 received so far, exactly as it arrives — Ollama's own `thinking` field, the
-OpenAI-compatible family's `reasoning_content`/`reasoning`, Anthropic's own
-`thinking_delta`, and `pi`/`claude_code`'s own event stream, each read the
-same way. A server that sends no thinking field behaves exactly as before:
-`phase` just reads `"writing"` from its first text delta. None of this persists:
+OpenAI-compatible family's `reasoning_content` (or `reasoning` where a
+server renamed the same field), Anthropic's own `thinking_delta`, and
+`pi`/`claude_code`'s own event stream, each read the same way. A server
+that sends no thinking field still gets a `phase`: it just reads
+`"writing"` from its first text delta. None of this persists:
 all of it disappears the moment the attempt ends, so a finished run looks
 exactly like one that never streamed, and the tails never reach
 `--events`, `--out` or a log.
