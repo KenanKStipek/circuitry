@@ -12,6 +12,7 @@ from ..curl_support import (
     run_curl,
     run_curl_streaming,
 )
+from ..line_split import split_json_lines
 from ..preflight import CheckResult
 from ._retry import AdapterCallError, RetryInfo, classify_curl_exit, status_is_retryable
 from .base import (
@@ -151,7 +152,7 @@ def parse_anthropic_stream(
     saw_message_stop = False
     error_message: str | None = None
     error_type: str | None = None
-    for raw_line in stdout.splitlines():
+    for raw_line in split_json_lines(stdout):
         line = raw_line.strip()
         if not line.startswith("data:"):
             continue
