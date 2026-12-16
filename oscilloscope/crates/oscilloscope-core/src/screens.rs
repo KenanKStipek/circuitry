@@ -1224,6 +1224,12 @@ pub struct TapeRow {
     /// on -- the text actually sent once finished, the plan's own
     /// unrendered template while still ahead.
     pub preview: Option<String>,
+    /// Issue #864: `true` only while `preview` is the tail of a
+    /// running reply so far -- a front end cuts that one from the
+    /// left, to keep its own end, the opposite of every other
+    /// preview's cut (`truncate_text`'s own right cut, which keeps
+    /// the start).
+    pub preview_is_reply_tail: bool,
     /// Bold: the running rows below the Now band (§3.4).
     pub bold: bool,
     /// Levels deep in the Now area's own tree (issue #737), two
@@ -1713,19 +1719,16 @@ fn tape_running_prompt_preview(
 }
 
 /// The tail of a running prompt's own reply so far (issue #864),
-/// collapsed and cut from the left to [`TAPE_PREVIEW_CHARS`] -- the
-/// opposite end from [`tape_preview_line`]'s own cut, since the end
-/// of the reply so far is what a reader actually wants to see while
-/// it keeps growing, not its start.
+/// every run of whitespace -- a line break included -- collapsed to
+/// one plain space. `text_tail` is already bounded to its own last
+/// 400 characters by the engine, so nothing more is cut here: a
+/// front end cuts the rest from the left, to the row's real drawn
+/// width in display cells, since the end of the reply so far is
+/// what a reader actually wants to see while it keeps growing, not
+/// its start (the opposite end from [`tape_preview_line`]'s own
+/// cut).
 fn tape_running_reply_preview_line(tail: &str) -> String {
-    let collapsed: String = tail.split_whitespace().collect::<Vec<_>>().join(" ");
-    let total = collapsed.chars().count();
-    let kept: String = if total <= TAPE_PREVIEW_CHARS {
-        collapsed
-    } else {
-        collapsed.chars().skip(total - TAPE_PREVIEW_CHARS).collect()
-    };
-    format!("⋯ {kept}")
+    tail.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn tape_running_prompt_what(
@@ -1824,6 +1827,30 @@ fn tape_running_prompt_phase_text(
         // reads like no phase at all, never a crash.
         _ => elapsed.to_string() + attempt_suffix,
     }
+}
+
+/// The detail pane's own `Status` field while a prompt runs (issue
+/// #864 bullet 3): the same phase-aware wording
+/// [`tape_running_prompt_phase_text`] already gives the row's own
+/// `what` column, with no attempt suffix (the pane already has an
+/// `Attempt` field of its own) and its first letter capitalised,
+/// since the pane's `Status` field reads as a short sentence, never
+/// a row's own dense column. `None` without a `phase` at all --
+/// the pane's `Status` field keeps today's bare elapsed time
+/// instead, unchanged.
+pub fn tape_prompt_pane_status_phase_text(
+    live: &crate::model::PromptLiveFigures,
+    duration_s: Option<f64>,
+) -> Option<String> {
+    live.phase.as_ref()?;
+    let elapsed_s = live.elapsed_s.or(duration_s);
+    let elapsed = elapsed_s
+        .map(crate::format::format_duration)
+        .unwrap_or_default();
+    let text = tape_running_prompt_phase_text(live, elapsed_s, &elapsed, "");
+    let mut chars = text.chars();
+    let first = chars.next()?;
+    Some(first.to_uppercase().collect::<String>() + chars.as_str())
 }
 
 /// A running prompt's own token column (issue #675): sent/received
@@ -1990,6 +2017,35 @@ fn tape_preview_line(text: &str) -> String {
         truncated
     };
     format!("› {body}")
+}
+
+/// Whether `row`'s own `preview` is the tail of a running reply so
+/// far (issue #864): the one case a front end cuts from the left,
+/// to keep the reply's own end, rather than from the right the way
+/// every other preview still is. Re-derives the same condition
+/// [`tape_running_prompt_preview`] itself uses, rather than thread
+/// a flag back out of [`tape_row_content`]'s own tuple, which the
+/// tests calling it directly never asked for.
+fn tape_row_preview_is_reply_tail(
+    row: &Row,
+    flat: &BTreeMap<String, NodeMeta>,
+    model: &RunModel,
+    now: &str,
+) -> bool {
+    if !matches!(row.kind, RowKind::Prompt | RowKind::Reflector) {
+        return false;
+    }
+    let is_running = matches!(
+        row.status.kind,
+        StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued
+    );
+    if !is_running {
+        return false;
+    }
+    let node = flat.get(&row.path);
+    crate::model::prompt_live_figures(node, &row.path, model, now)
+        .and_then(|live| live.text_tail)
+        .is_some_and(|t| !t.is_empty())
 }
 
 /// Whether a row's own `what` ([`tape_row_content`]) is the running
@@ -3277,6 +3333,7 @@ fn build_tape_now_tree(
             what,
             what_is_agent_text: tape_row_what_is_agent_text(row, flat, plan),
             preview,
+            preview_is_reply_tail: tape_row_preview_is_reply_tail(row, flat, model, now),
             bold: true,
             indent: depth,
             tokens,
@@ -3609,6 +3666,7 @@ pub fn build_tape(
                 what: quick_steps_what(row, members),
                 what_is_agent_text: false,
                 preview: None,
+                preview_is_reply_tail: false,
                 bold: false,
                 indent: 0,
                 tokens: TapeTokens::default(),
@@ -3675,6 +3733,7 @@ pub fn build_tape(
             what,
             what_is_agent_text: tape_row_what_is_agent_text(row, flat, plan),
             preview,
+            preview_is_reply_tail: tape_row_preview_is_reply_tail(row, flat, model, now),
             bold: false,
             indent: 0,
             tokens,
@@ -3756,6 +3815,7 @@ pub fn build_tape(
             what,
             what_is_agent_text: tape_row_what_is_agent_text(row, flat, plan),
             preview,
+            preview_is_reply_tail: tape_row_preview_is_reply_tail(row, flat, model, now),
             bold: false,
             indent: 0,
             tokens,
@@ -7132,7 +7192,165 @@ mod tests {
             "2026-10-08T11:46:51Z",
         );
         assert_eq!(what, "writing 2.0s · thought 5.0s");
-        assert_eq!(preview.as_deref(), Some("⋯ The roof is red."));
+        // The left cut to the row's real drawn width, and the ⋯ that
+        // marks it, are a front end's own job now (issue #864 bullet
+        // 2) -- this only collapses whitespace.
+        assert_eq!(preview.as_deref(), Some("The roof is red."));
+    }
+
+    /// Issue #864 bullet 3: the detail pane's own `Status` field
+    /// reads the same capitalised phase text while the prompt is
+    /// writing, with no attempt suffix -- the pane already has its
+    /// own `Attempt` field for that.
+    #[test]
+    fn tape_prompt_pane_status_phase_text_capitalises_the_writing_phase() {
+        let plan = PlanTree::empty();
+        let mut model = RunModel::new();
+        let thinking = json!({"prime": {"value": null, "meta": {"completed_at": null},
+            "ask": {"value": null, "meta": {"created_at": "2026-10-08T11:46:43Z", "completed_at": null,
+                "adapter": "pi", "model": "staged", "prompt_chars": 40,
+                "live": pi_live_value(json!({
+                    "first_token_at": "2026-10-08T11:46:44Z", "phase": "thinking"
+                }))
+            }}
+        }});
+        model.observe(&thinking, &plan, ProcessState::Running);
+        let writing = json!({"prime": {"value": null, "meta": {"completed_at": null},
+            "ask": {"value": null, "meta": {"created_at": "2026-10-08T11:46:43Z", "completed_at": null,
+                "adapter": "pi", "model": "staged", "prompt_chars": 40,
+                "live": pi_live_value(json!({
+                    "first_token_at": "2026-10-08T11:46:44Z", "updated_at": "2026-10-08T11:46:49Z",
+                    "phase": "writing", "text_tail": "The roof is red."
+                }))
+            }}
+        }});
+        model.observe(&writing, &plan, ProcessState::Running);
+        let flat = flat_from(writing);
+        let now = "2026-10-08T11:46:51Z";
+        let live =
+            crate::model::prompt_live_figures(flat.get("prime.ask"), "prime.ask", &model, now)
+                .unwrap();
+        let text = tape_prompt_pane_status_phase_text(&live, Some(8.0));
+        assert_eq!(text.as_deref(), Some("Writing 2.0s · thought 5.0s"));
+    }
+
+    /// The same field while the model is still thinking -- `Thinking
+    /// Ns`, not `Waiting`/`Writing`.
+    #[test]
+    fn tape_prompt_pane_status_phase_text_capitalises_the_thinking_phase() {
+        let flat = flat_from(
+            json!({"prime": {"value": null, "meta": {"completed_at": null},
+                "ask": {"value": null, "meta": {"created_at": "2026-10-08T11:46:43Z", "completed_at": null,
+                    "adapter": "pi", "model": "staged", "prompt_chars": 40,
+                    "live": pi_live_value(json!({
+                        "first_token_at": "2026-10-08T11:46:44Z", "phase": "thinking", "thinking_chars": 12
+                    }))
+                }}
+            }}),
+        );
+        let model = RunModel::new();
+        let now = "2026-10-08T11:46:49Z";
+        let live =
+            crate::model::prompt_live_figures(flat.get("prime.ask"), "prime.ask", &model, now)
+                .unwrap();
+        let text = tape_prompt_pane_status_phase_text(&live, Some(6.0));
+        assert_eq!(text.as_deref(), Some("Thinking 5.0s"));
+    }
+
+    /// Without a `phase` from the adapter at all, the pane's own
+    /// `Status` field has nothing of this kind to read -- today's
+    /// bare elapsed time keeps showing instead (issue #864 bullet
+    /// 3: "without a phase from the adapter, today's wording").
+    #[test]
+    fn tape_prompt_pane_status_phase_text_is_none_without_a_phase_at_all() {
+        let flat = flat_from(
+            json!({"prime": {"value": null, "meta": {"completed_at": null},
+                "ask": {"value": null, "meta": {"created_at": "2026-10-08T11:46:43Z", "completed_at": null,
+                    "adapter": "ollama", "model": "m", "prompt_chars": 40,
+                    "live": {"v": 1, "attempt": 0, "adapter": "ollama", "model": "m",
+                        "started_at": "2026-10-08T11:46:43Z", "updated_at": "2026-10-08T11:46:44Z",
+                        "streaming": true, "first_token_at": null,
+                        "tokens_sent": null, "tokens_sent_estimate": 100,
+                        "tokens_received": null, "tokens_received_estimate": null,
+                        "chars_received": 0, "tokens_per_second": null}
+                }}
+            }}),
+        );
+        let model = RunModel::new();
+        let now = "2026-10-08T11:46:49Z";
+        let live =
+            crate::model::prompt_live_figures(flat.get("prime.ask"), "prime.ask", &model, now)
+                .unwrap();
+        assert_eq!(tape_prompt_pane_status_phase_text(&live, Some(6.0)), None);
+    }
+
+    /// Issue #864 bullet 2: a running prompt's own preview is the
+    /// one kind a front end cuts from the left -- true only once
+    /// there is reply text to show, never while still waiting for
+    /// the first token, and never for a row that isn't a running
+    /// prompt at all.
+    #[test]
+    fn tape_row_preview_is_reply_tail_is_true_once_the_reply_has_started() {
+        let plan = PlanTree::empty();
+        let mut model = RunModel::new();
+        let writing = json!({"prime": {"value": null, "meta": {"completed_at": null},
+            "ask": {"value": null, "meta": {"created_at": "2026-10-08T11:46:43Z", "completed_at": null,
+                "adapter": "pi", "model": "staged", "prompt_chars": 40,
+                "live": pi_live_value(json!({
+                    "first_token_at": "2026-10-08T11:46:44Z", "phase": "writing",
+                    "text_tail": "The roof is red."
+                }))
+            }}
+        }});
+        model.observe(&writing, &plan, ProcessState::Running);
+        let flat = flat_from(writing);
+        let now = "2026-10-08T11:46:51Z";
+        assert!(tape_row_preview_is_reply_tail(
+            &running_prompt_row(),
+            &flat,
+            &model,
+            now
+        ));
+    }
+
+    #[test]
+    fn tape_row_preview_is_reply_tail_is_false_while_still_waiting_for_the_first_token() {
+        let flat = flat_from(
+            json!({"prime": {"value": null, "meta": {"completed_at": null},
+                "ask": {"value": null, "meta": {"created_at": "2026-10-08T11:46:43Z", "completed_at": null,
+                    "adapter": "pi", "model": "staged", "prompt_chars": 40,
+                    "live": pi_live_value(json!({}))
+                }}
+            }}),
+        );
+        let model = RunModel::new();
+        let now = "2026-10-08T11:46:44Z";
+        assert!(!tape_row_preview_is_reply_tail(
+            &running_prompt_row(),
+            &flat,
+            &model,
+            now
+        ));
+    }
+
+    #[test]
+    fn tape_row_preview_is_reply_tail_is_false_for_a_row_that_is_not_running() {
+        let flat = flat_from(
+            json!({"prime": {"value": null, "meta": {"completed_at": "2026-10-08T11:46:49Z"},
+                "ask": {"value": "ok", "meta": {"created_at": "2026-10-08T11:46:43Z",
+                    "completed_at": "2026-10-08T11:46:49Z",
+                    "adapter": "pi", "model": "staged", "prompt_chars": 40}}
+            }}),
+        );
+        let model = RunModel::new();
+        let now = "2026-10-08T11:46:51Z";
+        let mut row = running_prompt_row();
+        row.status = RowStatus {
+            kind: StatusKind::Done,
+            skip_reason: None,
+            retrying: false,
+        };
+        assert!(!tape_row_preview_is_reply_tail(&row, &flat, &model, now));
     }
 
     /// Issue #864 rule 5: before any reply text at all, the preview

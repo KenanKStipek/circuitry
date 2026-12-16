@@ -231,6 +231,40 @@ pub fn truncate_display_width(text: &str, max_cells: usize) -> String {
     cut
 }
 
+/// `text`, cut to at most `max_cells` display cells, keeping its
+/// own end rather than its start, with a leading `⋯ ` (the mark
+/// itself, one cell, then one plain space) once it doesn't fit
+/// whole (issue #864: a running reply's own preview line keeps the
+/// end of the reply so far, the opposite cut from
+/// [`truncate_display_width`]'s own). Whitespace the cut itself
+/// exposes at the new start is trimmed first, so the mark is never
+/// followed by more than its own one space.
+pub fn truncate_display_width_left(text: &str, max_cells: usize) -> String {
+    if display_width(text) <= max_cells {
+        return text.to_string();
+    }
+    if max_cells == 0 {
+        return String::new();
+    }
+    if max_cells == 1 {
+        return "⋯".to_string();
+    }
+    let budget = max_cells - 2;
+    let chars: Vec<char> = text.chars().collect();
+    let mut width = 0usize;
+    let mut start = chars.len();
+    for (i, ch) in chars.iter().enumerate().rev() {
+        let w = unicode_width::UnicodeWidthChar::width(*ch).unwrap_or(0);
+        if width + w > budget {
+            break;
+        }
+        width += w;
+        start = i;
+    }
+    let kept: String = chars[start..].iter().collect();
+    format!("⋯ {}", kept.trim_start())
+}
+
 /// `text`, right-padded with plain spaces to `width` display cells
 /// (issue #752's §3: "never byte or char counts") -- the column-
 /// padding equivalent of [`truncate_display_width`]: `format!("{:<
@@ -632,6 +666,38 @@ mod tests {
     #[test]
     fn truncate_display_width_leaves_text_that_already_fits_unchanged() {
         assert_eq!(truncate_display_width("amber-falcon", 32), "amber-falcon");
+    }
+
+    #[test]
+    fn truncate_display_width_left_keeps_the_tail_with_one_space_after_the_mark() {
+        let text = "that sets the scene for what follows and a smile in the middle of it";
+        let cut = truncate_display_width_left(text, 40);
+        assert!(cut.starts_with("\u{22ef} "));
+        assert!(!cut.starts_with("\u{22ef}  "));
+        assert!(cut.ends_with("in the middle of it"));
+        assert_eq!(display_width(&cut), 40);
+    }
+
+    #[test]
+    fn truncate_display_width_left_leaves_text_that_already_fits_unchanged() {
+        assert_eq!(
+            truncate_display_width_left("amber-falcon", 32),
+            "amber-falcon"
+        );
+    }
+
+    #[test]
+    fn truncate_display_width_left_never_leaves_a_leading_space_the_cut_itself_exposed() {
+        let cut = truncate_display_width_left("a bb cc dd", 7);
+        assert_eq!(cut, "\u{22ef} cc dd");
+    }
+
+    #[test]
+    fn truncate_display_width_left_counts_wide_characters_as_two_cells() {
+        let text = "ab\u{4e2d}\u{6587}cd";
+        let cut = truncate_display_width_left(text, 4);
+        assert_eq!(display_width(&cut), 4);
+        assert!(cut.ends_with("cd"));
     }
 
     #[test]

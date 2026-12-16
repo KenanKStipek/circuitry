@@ -2619,7 +2619,13 @@ fn draw_tape_list(
                         // what text above it.
                         let content_zone = (inner.width as usize).saturating_sub(13);
                         let text_width = content_zone.saturating_sub(token_width).saturating_sub(1);
-                        let preview_text = truncate_text(preview, text_width);
+                        let preview_text = if row.preview_is_reply_tail {
+                            oscilloscope_core::names::truncate_display_width_left(
+                                preview, text_width,
+                            )
+                        } else {
+                            truncate_text(preview, text_width)
+                        };
                         let gutter_style = if selected {
                             preview_style
                         } else {
@@ -4462,16 +4468,26 @@ fn tape_normal_detail_lines(
         }
         status_value.push_str(&usual_busy);
     }
+    // Issue #864 bullet 3: while a prompt runs with a phase from
+    // its adapter, the Status field reads the phase instead of the
+    // plain elapsed time ("Waiting 8s", "Thinking 25s", "Writing
+    // 12s · thought 25s") -- unchanged for every other row, and for
+    // a streaming prompt whose adapter never publishes one.
+    let phase_status_text = detail.live.as_ref().and_then(|live| {
+        oscilloscope_core::screens::tape_prompt_pane_status_phase_text(live, step.elapsed_s)
+    });
     fields.push((
         "Status",
-        if status_value.is_empty() {
-            vec![Span::styled(format!("{glyph} {word}"), glyph_style)]
-        } else {
-            vec![
+        match &phase_status_text {
+            Some(text) => vec![Span::styled(format!("{glyph} {text}"), glyph_style)],
+            None if status_value.is_empty() => {
+                vec![Span::styled(format!("{glyph} {word}"), glyph_style)]
+            }
+            None => vec![
                 Span::styled(format!("{glyph} {word} "), glyph_style),
                 Span::styled("· ", muted),
                 Span::styled(status_value, default),
-            ]
+            ],
         },
     ));
 
