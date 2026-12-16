@@ -1415,14 +1415,62 @@ def _split_and_check_order(
 
     starts: dict[str, int] = {}
     ends: dict[str, int] = {}
+    all_starts: list[tuple[str, int]] = []
+    starts_by_path: dict[str, list[int]] = {}
+    ends_by_path: dict[str, list[int]] = {}
+    passes: list[tuple[int, str, Any]] = []
     for i, event in enumerate(events):
         path = event.get("path")
         if path is None:
             continue
         if event.get("ev") == "start":
             starts.setdefault(path, i)
+            all_starts.append((path, i))
+            starts_by_path.setdefault(path, []).append(i)
         elif event.get("ev") == "end":
             ends[path] = i
+            ends_by_path.setdefault(path, []).append(i)
+        elif event.get("ev") == "pass":
+            passes.append((i, path, event.get("iteration")))
+
+    for pass_index, loop_path, iteration in passes:
+        # A named loop's own node is reused across an outer loop's own
+        # passes (#861's own decision 2) -- each reuse fires its own
+        # start/end pair, sequentially (never overlapping: an outer
+        # pass finishes the inner loop in full before the next one
+        # reuses the same node), so the *k*-th start pairs with the
+        # *k*-th end in stream order. The bracket this pass line
+        # belongs to is the one whose start precedes it and whose end
+        # (if the stream even reached one) still follows it.
+        own_starts = starts_by_path.get(loop_path, [])
+        own_ends = ends_by_path.get(loop_path, [])
+        bracket_start: int | None = None
+        bracket_end: int | None = None
+        for k, s in enumerate(own_starts):
+            e = own_ends[k] if k < len(own_ends) else None
+            if s < pass_index and (e is None or pass_index < e):
+                bracket_start, bracket_end = s, e
+        if bracket_start is None:
+            raise AssertionError(
+                f"{label}: {loop_path!r}'s pass line (iteration {iteration!r}) "
+                f"does not come after its own start line"
+            )
+        pass_prefix = f"{loop_path}.iter_{iteration}."
+        first_body_start = min(
+            (
+                i
+                for path, i in all_starts
+                if path.startswith(pass_prefix)
+                and bracket_start < i
+                and (bracket_end is None or i < bracket_end)
+            ),
+            default=None,
+        )
+        if first_body_start is not None and not pass_index < first_body_start:
+            raise AssertionError(
+                f"{label}: {loop_path!r}'s pass line (iteration {iteration!r}) "
+                f"does not come before that pass's first start line"
+            )
 
     for child_path, child_start in starts.items():
         for parent_path, parent_start in starts.items():

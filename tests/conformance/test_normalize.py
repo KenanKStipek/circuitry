@@ -425,6 +425,39 @@ def test_assert_events_equal_allows_unnamed_tree_loop_pass_interleaving() -> Non
     assert_events_equal(actual, expected)
 
 
+def test_assert_events_equal_detects_a_pass_line_after_its_pass_started() -> None:
+    """A labelled loop's own `pass` line (#861) must come after the
+    loop's own start line and before that pass's own first effect start
+    line -- `_split_and_check_order` checks this on each engine's own
+    stream independently, the same internal-consistency check it already
+    runs for every container/child start-before-start pair. An engine
+    that wrote every `pass` line just before the loop's own `end`, say,
+    is caught here even though every path's own event set is otherwise
+    identical."""
+
+    def stream(*, pass_line_last: bool) -> str:
+        events = [_RUN_START, _event("start", path="prime.parts")]
+        pass_event = _event("pass", path="prime.parts", iteration=0, label="roof")
+        body = [
+            _event("start", path="prime.parts.iter_0.paint"),
+            _event("end", path="prime.parts.iter_0.paint"),
+        ]
+        if pass_line_last:
+            events.extend(body)
+            events.append(pass_event)
+        else:
+            events.append(pass_event)
+            events.extend(body)
+        events.append(_event("end", path="prime.parts"))
+        events.append(_RUN_END)
+        return _events_text(events)
+
+    expected = stream(pass_line_last=False)
+    actual = stream(pass_line_last=True)
+    with pytest.raises(AssertionError):
+        assert_events_equal(actual, expected)
+
+
 def test_assert_events_equal_detects_a_multi_start_path_ending_before_it_starts() -> None:
     """Even on a multi-start path (compared as a multiset across engines),
     one engine's own stream pairing an `end` to an `id` that never started
