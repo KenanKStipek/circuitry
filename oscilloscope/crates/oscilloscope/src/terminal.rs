@@ -251,9 +251,7 @@ impl<W: Write> FullScreenTerminal<W> {
         let terminal = Terminal::with_options(
             CrosstermBackend::new(FrameBuffer(Rc::clone(&pending))),
             ratatui::TerminalOptions {
-                viewport: ratatui::Viewport::Fixed(ratatui::layout::Rect::new(
-                    0, 0, width, height,
-                )),
+                viewport: ratatui::Viewport::Fixed(ratatui::layout::Rect::new(0, 0, width, height)),
             },
         )?;
         Ok(Self {

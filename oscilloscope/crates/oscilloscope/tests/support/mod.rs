@@ -685,27 +685,43 @@ pub fn assert_no_leftover_process(needle: &Path) {
     );
 }
 
-/// Trims *bytes* to end right after the last complete frame's own
-/// synchronized-update end sequence (`CSI ? 2026 l`, issue #881) --
-/// everything past that point is a frame still arriving in the
-/// capture, not a complete one, so building a screen from it would
-/// show whatever of that frame has landed so far bleeding into
-/// whatever was on screen from the frame before it. Every
-/// `wait_for_screen*` helper below replays only what this returns,
-/// never the raw captured buffer directly, so a screen one of them
-/// hands back is always a complete frame -- never a frame a busy
-/// machine caught this harness mid-write on. Bytes with no complete
-/// frame at all yet (nothing but the alternate-screen entry so far)
-/// are returned unchanged: there is nothing to trim.
+/// Trims *bytes* to drop a synchronized-update frame (`CSI ? 2026
+/// h`...`CSI ? 2026 l`, issue #881) this capture caught mid-write --
+/// a begin sequence with no matching end one yet is a frame still
+/// arriving, not a complete one, so building a screen from bytes
+/// that include it would show whatever of that frame has landed so
+/// far bleeding into whatever was on screen from the frame before
+/// it. Every `wait_for_screen*` helper below replays only what this
+/// returns, never the raw captured buffer directly, so a screen one
+/// of them hands back is always a complete frame -- never a frame a
+/// busy machine caught this harness mid-write on.
+///
+/// Bytes with no begin sequence at all, and bytes whose *last* begin
+/// sequence already has its own matching end (every frame so far is
+/// whole, whatever comes after it -- plain text printed once osi has
+/// already left the alternate screen, say) are returned unchanged:
+/// there is nothing to trim.
 fn complete_frames(bytes: &[u8]) -> &[u8] {
+    const BEGIN_SYNCHRONIZED_UPDATE: &[u8] = b"\x1b[?2026h";
     const END_SYNCHRONIZED_UPDATE: &[u8] = b"\x1b[?2026l";
-    bytes
-        .windows(END_SYNCHRONIZED_UPDATE.len())
+    let Some(last_begin) = bytes
+        .windows(BEGIN_SYNCHRONIZED_UPDATE.len())
         .enumerate()
         .rev()
-        .find(|(_, w)| *w == END_SYNCHRONIZED_UPDATE)
-        .map(|(i, _)| &bytes[..i + END_SYNCHRONIZED_UPDATE.len()])
-        .unwrap_or(bytes)
+        .find(|(_, w)| *w == BEGIN_SYNCHRONIZED_UPDATE)
+        .map(|(i, _)| i)
+    else {
+        return bytes;
+    };
+    let after_begin = last_begin + BEGIN_SYNCHRONIZED_UPDATE.len();
+    let has_matching_end = bytes[after_begin..]
+        .windows(END_SYNCHRONIZED_UPDATE.len())
+        .any(|w| w == END_SYNCHRONIZED_UPDATE);
+    if has_matching_end {
+        bytes
+    } else {
+        &bytes[..last_begin]
+    }
 }
 
 /// Replays raw terminal output onto a blank character grid: cursor positioning (`CSI r;cH` / `f`,

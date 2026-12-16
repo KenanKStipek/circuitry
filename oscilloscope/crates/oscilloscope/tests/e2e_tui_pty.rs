@@ -5179,7 +5179,8 @@ fn assert_every_byte_is_part_of_a_complete_synchronized_frame(bytes: &[u8]) {
             );
         };
         assert_eq!(
-            begin_at, i,
+            begin_at,
+            i,
             "found {} byte(s) outside any synchronized-update frame, right before the next \
              one began: {:?}",
             begin_at - i,
