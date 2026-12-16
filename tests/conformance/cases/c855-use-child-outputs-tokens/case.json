@@ -1,0 +1,7 @@
+{
+  "spec_case": "issue #855 (an effect's own end line carries its token counts and cost)",
+  "description": "A prompt inside a use child that declares outputs: -- the prompt's own effect node never lands in the parent's final state, only its declared output does, but its end line still carries its tokens (from the live effect_complete stream, never a walk of the finished state tree) and the run's own totals still sum them.",
+  "engines": ["python", "electricity"],
+  "config": "config.json",
+  "expect": "success"
+}

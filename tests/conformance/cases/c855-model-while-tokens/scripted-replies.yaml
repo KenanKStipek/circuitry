@@ -1,0 +1,7 @@
+prime.lp:
+  - text: "yes"
+    tokens_sent: 13
+    tokens_received: 1
+  - text: "no"
+    tokens_sent: 14
+    tokens_received: 1

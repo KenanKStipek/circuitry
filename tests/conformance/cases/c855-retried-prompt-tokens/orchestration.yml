@@ -1,0 +1,10 @@
+name: c855-retried-prompt-tokens
+adapter: scripted
+model: m
+effects:
+  - type: prompt
+    name: ask
+    template: "give json"
+    prompt_type: json
+    schema: {type: object, required: [a]}
+    retries: {max_attempts: 2, backoff_ms: 1}

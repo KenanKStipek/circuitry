@@ -1,0 +1,4 @@
+prime.fetch:
+  - text: "yes"
+    tokens_sent: 9
+    tokens_received: 1
