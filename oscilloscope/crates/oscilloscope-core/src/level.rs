@@ -1,0 +1,341 @@
+//! The Flow rail's own level (issue #863): which one container's
+//! own steps it draws, while following. Operates purely on
+//! [`crate::render::Row`]s a caller already built (the same folded
+//! list [`crate::screens::build_flow`] now hands to [`crate::rail::
+//! build_rail`] too), so a unit test needs no plan, no state and no
+//! model -- only the row shapes a real run already produces.
+
+use std::collections::BTreeMap;
+
+use crate::model::NodeMeta;
+use crate::plan::PlanTree;
+use crate::rail::{EdgeStyle, edge_style};
+use crate::render::{LoopProgress, Row, RowKind};
+
+/// The innermost container that holds everything running and has
+/// more than one step of its own (DESIGN.md §2.3): starting at the
+/// run's own root, keep descending into a container's one own child
+/// (a container with exactly one step of its own is never the
+/// level -- it "shows its parent", so this never stops there), or
+/// into the one child that is both live and itself a container
+/// (holds steps of its own); stop once a container's own children
+/// are two or more and no single one of them both is live and has
+/// children of its own.
+///
+/// `previous` is this same rail's own last level (`None` only on
+/// the very first draw): once nothing under the current container
+/// is uniquely live, the walk keeps descending into whichever child
+/// still holds `previous` rather than stopping early -- the one
+/// mechanism behind two different rules at once. A moment between
+/// two steps, with the container's own status still live but no one
+/// child of its own live yet, never pulls the rail back up to the
+/// run's own root, since `previous`'s own branch is still right
+/// there to keep descending into (DESIGN.md: "keep the level").
+/// Once the run has ended, nothing is live anywhere any more, so the
+/// very same fallback is what keeps the level exactly where the run
+/// left off, forever (DESIGN.md: "a `while` loop that has ended
+/// reads as a finished loop").
+pub fn choose_level(rows: &[Row], previous: Option<&str>) -> Option<String> {
+    let root = rows.first()?;
+    let mut host_path = root.path.clone();
+    let mut host_depth = root.depth;
+    loop {
+        let children: Vec<&Row> = rows
+            .iter()
+            .filter(|r| r.depth == host_depth + 1 && is_under(&host_path, &r.path))
+            .collect();
+        let Some(next) = descend_into(&children, previous) else {
+            return Some(host_path);
+        };
+        host_path = next.path.clone();
+        host_depth = next.depth;
+    }
+}
+
+/// `choose_level`'s own next step: the child to descend into, or
+/// `None` once `host`'s own children are the level itself.
+fn descend_into<'a>(children: &[&'a Row], previous: Option<&str>) -> Option<&'a Row> {
+    match children {
+        [] => None,
+        [only] => Some(only),
+        several => {
+            let live: Vec<&&Row> = several
+                .iter()
+                .filter(|r| edge_style(r.status.kind) == EdgeStyle::Live)
+                .collect();
+            if let [one] = live[..] {
+                if one.has_children {
+                    return Some(one);
+                }
+            }
+            previous.and_then(|prev| {
+                several
+                    .iter()
+                    .copied()
+                    .find(|c| c.has_children && is_under(&c.path, prev))
+            })
+        }
+    }
+}
+
+fn is_under(container: &str, path: &str) -> bool {
+    path == container || path.starts_with(&format!("{container}."))
+}
+
+/// The breadcrumb above the rail (DESIGN.md §2.3): every loop
+/// container strictly between the run's own root and `focus`, each
+/// with its own progress (`rounds 2 of ≤6`, `items 5 of 6`) --
+/// `focus` itself never gets its own segment (its own steps are the
+/// rail, not a breadcrumb entry), and a plain sequential container
+/// on the way down (a `use`, a chain `dynamic`) contributes none
+/// either: [`crate::fold::fold_rows`] already folds it into the
+/// rail's own first station's label instead.
+pub fn breadcrumb(
+    rows: &[Row],
+    flat: &BTreeMap<String, NodeMeta>,
+    plan: &PlanTree,
+    focus: &str,
+) -> Vec<String> {
+    rows.iter()
+        .filter(|r| r.kind == RowKind::Loop && is_under(&r.path, focus) && r.path != focus)
+        .map(|r| loop_breadcrumb_segment(r, flat, plan))
+        .collect()
+}
+
+fn loop_breadcrumb_segment(
+    row: &Row,
+    flat: &BTreeMap<String, NodeMeta>,
+    plan: &PlanTree,
+) -> String {
+    let progress = row.loop_progress.unwrap_or(LoopProgress {
+        done: 0,
+        total: None,
+        eta_s: None,
+    });
+    let is_each =
+        plan.loop_is_each(&row.path) || flat.get(&row.path).is_some_and(NodeMeta::is_each_loop);
+    let running = edge_style(row.status.kind) == EdgeStyle::Live;
+    let current = if running {
+        progress.done + 1
+    } else {
+        progress.done.max(1)
+    };
+    let count = match (is_each, progress.total) {
+        (true, Some(total)) => format!("{current} of {total}"),
+        (true, None) => format!("{current}"),
+        (false, Some(bound)) => format!("{current} of ≤{bound}"),
+        (false, None) => format!("{current}"),
+    };
+    format!("{} {}", row.label, count)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{RowStatus, StatusKind};
+
+    fn row(path: &str, depth: usize, kind: RowKind, status: StatusKind, has_children: bool) -> Row {
+        Row {
+            path: path.to_string(),
+            depth,
+            label: path.rsplit('.').next().unwrap().to_string(),
+            kind,
+            status: RowStatus {
+                kind: status,
+                skip_reason: None,
+                retrying: false,
+            },
+            duration_s: None,
+            loop_progress: None,
+            dim: None,
+            has_children,
+        }
+    }
+
+    #[test]
+    fn descends_through_a_single_child_use_wrapper() {
+        let rows = vec![
+            row("run", 0, RowKind::Root, StatusKind::Running, true),
+            row("run.wrap", 1, RowKind::Use, StatusKind::Running, true),
+            row("run.wrap.a", 2, RowKind::Tool, StatusKind::Done, false),
+            row("run.wrap.b", 2, RowKind::Tool, StatusKind::Running, false),
+        ];
+        assert_eq!(choose_level(&rows, None).as_deref(), Some("run.wrap"));
+    }
+
+    #[test]
+    fn stops_at_the_innermost_container_with_two_or_more_own_steps() {
+        let rows = vec![
+            row("run", 0, RowKind::Root, StatusKind::Running, true),
+            row("run.a", 1, RowKind::Tool, StatusKind::Done, false),
+            row("run.b", 1, RowKind::Tool, StatusKind::Running, false),
+            row("run.c", 1, RowKind::Tool, StatusKind::Pending, false),
+        ];
+        assert_eq!(choose_level(&rows, None).as_deref(), Some("run"));
+    }
+
+    #[test]
+    fn descends_into_the_one_live_child_that_itself_has_steps() {
+        let rows = vec![
+            row("run", 0, RowKind::Root, StatusKind::Running, true),
+            row("run.a", 1, RowKind::Tool, StatusKind::Done, false),
+            row("run.b", 1, RowKind::Use, StatusKind::Running, true),
+            row("run.b.x", 2, RowKind::Tool, StatusKind::Done, false),
+            row("run.b.y", 2, RowKind::Tool, StatusKind::Running, false),
+        ];
+        assert_eq!(choose_level(&rows, None).as_deref(), Some("run.b"));
+    }
+
+    #[test]
+    fn never_descends_into_a_live_leaf_with_no_steps_of_its_own() {
+        let rows = vec![
+            row("run", 0, RowKind::Root, StatusKind::Running, true),
+            row("run.a", 1, RowKind::Tool, StatusKind::Done, false),
+            row("run.b", 1, RowKind::Tool, StatusKind::Running, false),
+        ];
+        assert_eq!(choose_level(&rows, None).as_deref(), Some("run"));
+    }
+
+    #[test]
+    fn keeps_the_level_between_two_steps_with_nothing_live_yet() {
+        let rows = vec![
+            row("run", 0, RowKind::Root, StatusKind::Running, true),
+            row("run.loop", 1, RowKind::Loop, StatusKind::Running, true),
+            row(
+                "run.loop.iter_0",
+                2,
+                RowKind::Use,
+                StatusKind::Running,
+                true,
+            ),
+            row(
+                "run.loop.iter_0.a",
+                3,
+                RowKind::Tool,
+                StatusKind::Done,
+                false,
+            ),
+            row(
+                "run.loop.iter_0.b",
+                3,
+                RowKind::Tool,
+                StatusKind::Done,
+                false,
+            ),
+        ];
+        // Nothing under `run.loop.iter_0` reads as live right now --
+        // the walk must still land back on it, from last time, never
+        // stop one level up at `run.loop` just because this instant
+        // has no running leaf of its own.
+        assert_eq!(
+            choose_level(&rows, Some("run.loop.iter_0")).as_deref(),
+            Some("run.loop.iter_0")
+        );
+    }
+
+    #[test]
+    fn freezes_at_the_last_level_once_the_run_has_ended() {
+        let rows = vec![
+            row("run", 0, RowKind::Root, StatusKind::Done, true),
+            row("run.loop", 1, RowKind::Loop, StatusKind::Done, true),
+            row("run.loop.iter_0", 2, RowKind::Use, StatusKind::Done, true),
+            row(
+                "run.loop.iter_0.a",
+                3,
+                RowKind::Tool,
+                StatusKind::Done,
+                false,
+            ),
+            row("run.loop.iter_1", 2, RowKind::Use, StatusKind::Done, true),
+            row(
+                "run.loop.iter_1.a",
+                3,
+                RowKind::Tool,
+                StatusKind::Done,
+                false,
+            ),
+            row(
+                "run.loop.iter_1.b",
+                3,
+                RowKind::Tool,
+                StatusKind::Done,
+                false,
+            ),
+        ];
+        assert_eq!(
+            choose_level(&rows, Some("run.loop.iter_1")).as_deref(),
+            Some("run.loop.iter_1")
+        );
+    }
+
+    #[test]
+    fn stops_at_a_parallel_sections_own_host_with_several_live_lanes() {
+        let rows = vec![
+            row("run", 0, RowKind::Root, StatusKind::Running, true),
+            row("run.prep", 1, RowKind::Dynamic, StatusKind::Running, true),
+            row("run.prep.index", 2, RowKind::Use, StatusKind::Done, true),
+            row("run.prep.tests", 2, RowKind::Use, StatusKind::Running, true),
+            row("run.prep.lint", 2, RowKind::Use, StatusKind::Running, true),
+            row("run.prep.fetch", 2, RowKind::Use, StatusKind::Done, true),
+        ];
+        // Two lanes are live at once -- the walk must stop at
+        // `run.prep` itself, never pick one of the two to descend
+        // into.
+        assert_eq!(choose_level(&rows, None).as_deref(), Some("run.prep"));
+    }
+
+    #[test]
+    fn breadcrumb_names_every_loop_above_the_focus_with_its_own_progress() {
+        let mut rounds = row("run.rounds", 1, RowKind::Loop, StatusKind::Running, true);
+        rounds.loop_progress = Some(LoopProgress {
+            done: 1,
+            total: Some(6),
+            eta_s: None,
+        });
+        let mut items = row(
+            "run.rounds.iter_1.items",
+            2,
+            RowKind::Loop,
+            StatusKind::Running,
+            true,
+        );
+        items.loop_progress = Some(LoopProgress {
+            done: 4,
+            total: Some(6),
+            eta_s: None,
+        });
+        let rows = vec![
+            row("run", 0, RowKind::Root, StatusKind::Running, true),
+            rounds,
+            items,
+            row(
+                "run.rounds.iter_1.items.iter_4",
+                3,
+                RowKind::Use,
+                StatusKind::Running,
+                true,
+            ),
+        ];
+        let mut flat = BTreeMap::new();
+        flat.insert(
+            "run.rounds.iter_1.items".to_string(),
+            NodeMeta {
+                created_at: None,
+                completed_at: None,
+                error: None,
+                branch: None,
+                progress_done: None,
+                progress_total: None,
+                progress_eta_s: None,
+                live: None,
+                prompt_live: None,
+                tool_live: None,
+                value: serde_json::Value::Null,
+                meta: serde_json::json!({"mode": "each"}),
+            },
+        );
+        let plan = PlanTree::empty();
+        let crumbs = breadcrumb(&rows, &flat, &plan, "run.rounds.iter_1.items.iter_4");
+        assert_eq!(crumbs, vec!["rounds 2 of ≤6", "items 5 of 6"]);
+    }
+}
