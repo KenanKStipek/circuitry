@@ -1,0 +1,12 @@
+{"v":1,"seq":0,"ts":"2026-12-16T01:48:01.173Z","ev":"run_start","run_id":"e8e5927a-f291-4f3a-b703-4257e1446b84","orchestration":"orchestration.yml","config":null,"engine":"cof 0.1.0","pid":41127}
+{"v":1,"seq":1,"ts":"2026-12-16T01:48:01.174Z","ev":"start","id":0,"path":"prime"}
+{"v":1,"seq":2,"ts":"2026-12-16T01:48:01.174Z","ev":"pass","path":"prime","iteration":0,"label":"roof"}
+{"v":1,"seq":3,"ts":"2026-12-16T01:48:01.174Z","ev":"start","id":1,"path":"prime.step","label":"roof"}
+{"v":1,"seq":4,"ts":"2026-12-16T01:48:01.175Z","ev":"end","id":1,"path":"prime.step","ok":true,"ms":0}
+{"v":1,"seq":5,"ts":"2026-12-16T01:48:01.175Z","ev":"pass","path":"prime","iteration":1,"label":"siding"}
+{"v":1,"seq":6,"ts":"2026-12-16T01:48:01.175Z","ev":"start","id":2,"path":"prime.step","label":"siding"}
+{"v":1,"seq":7,"ts":"2026-12-16T01:48:01.175Z","ev":"end","id":2,"path":"prime.step","ok":true,"ms":0}
+{"v":1,"seq":8,"ts":"2026-12-16T01:48:01.175Z","ev":"start","id":3,"path":"prime.step"}
+{"v":1,"seq":9,"ts":"2026-12-16T01:48:01.175Z","ev":"end","id":3,"path":"prime.step","ok":true,"ms":0}
+{"v":1,"seq":10,"ts":"2026-12-16T01:48:01.175Z","ev":"end","id":0,"path":"prime","ok":true,"ms":1}
+{"v":1,"seq":11,"ts":"2026-12-16T01:48:01.175Z","ev":"run_end","ok":true}

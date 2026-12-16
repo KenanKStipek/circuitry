@@ -85,6 +85,7 @@ from .use import (
     _namespaced_decision_cb,
     _namespaced_effect_cb,
     _namespaced_open_instance_id_cb,
+    _namespaced_pass_started_cb,
     _namespaced_progress_cb,
     _namespaced_report_cb,
     _record_children_enabled,
@@ -1071,6 +1072,7 @@ def _build_child_store(
         open_instance_id=_namespaced_open_instance_id_cb(
             parent_store.open_instance_id, node_path
         ),
+        pass_started=_namespaced_pass_started_cb(parent_store.pass_started, node_path),
         _lock=parent_store._lock,
     )
 

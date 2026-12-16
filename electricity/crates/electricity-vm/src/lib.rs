@@ -467,6 +467,7 @@ mod tests {
                 labels: None,
                 enabled: true,
                 resume_mode: electricity_bytecode::ResumeMode::Continue,
+                label: None,
             },
             prompts: indexmap::IndexMap::new(),
             effect_names: BTreeSet::new(),

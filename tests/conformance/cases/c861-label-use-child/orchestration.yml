@@ -1,0 +1,23 @@
+name: c861-label-use-child
+effects:
+  - type: use
+    name: child_use
+    inline: |
+      interface:
+        inputs:
+          parts: {type: array, default: ["roof", ""]}
+      effects:
+        - type: tool
+          name: paint
+          label: "paint it"
+          provider: json
+          params: {mode: stringify, input: {x: 1}}
+        - type: loop
+          name: parts
+          label: "{{=<% %>=}}{{part}}<%={{ }}=%>"
+          each: {in: "input.parts", as: "part"}
+          body:
+            - type: tool
+              name: step
+              provider: json
+              params: {mode: stringify, input: {part: "{{=<% %>=}}{{part}}<%={{ }}=%>"}}

@@ -1,0 +1,6 @@
+{
+  "spec_case": "#861",
+  "description": "A `while` loop's own `label:` using `{{iter.index}}`, rendered at the start of every pass.",
+  "engines": ["python", "electricity"],
+  "expect": "success"
+}

@@ -1,0 +1,15 @@
+{"v":1,"seq":0,"ts":"2026-12-15T22:35:57.286Z","ev":"run_start","run_id":"00b9ce05-a614-4393-b287-823a94bd4487","orchestration":"orchestration.yml","config":null,"engine":"cof 0.1.0","pid":95579}
+{"v":1,"seq":1,"ts":"2026-12-15T22:35:57.287Z","ev":"start","id":0,"path":"prime"}
+{"v":1,"seq":2,"ts":"2026-12-15T22:35:57.287Z","ev":"start","id":1,"path":"prime.parts"}
+{"v":1,"seq":3,"ts":"2026-12-15T22:35:57.288Z","ev":"pass","path":"prime.parts","iteration":0,"label":"roof"}
+{"v":1,"seq":4,"ts":"2026-12-15T22:35:57.288Z","ev":"start","id":2,"path":"prime.parts.iter_0.paint"}
+{"v":1,"seq":5,"ts":"2026-12-15T22:35:57.288Z","ev":"end","id":2,"path":"prime.parts.iter_0.paint","ok":true,"ms":0}
+{"v":1,"seq":6,"ts":"2026-12-15T22:35:57.288Z","ev":"pass","path":"prime.parts","iteration":1,"label":"siding"}
+{"v":1,"seq":7,"ts":"2026-12-15T22:35:57.288Z","ev":"start","id":3,"path":"prime.parts.iter_1.paint"}
+{"v":1,"seq":8,"ts":"2026-12-15T22:35:57.288Z","ev":"end","id":3,"path":"prime.parts.iter_1.paint","ok":true,"ms":0}
+{"v":1,"seq":9,"ts":"2026-12-15T22:35:57.288Z","ev":"pass","path":"prime.parts","iteration":2,"label":"trim"}
+{"v":1,"seq":10,"ts":"2026-12-15T22:35:57.288Z","ev":"start","id":4,"path":"prime.parts.iter_2.paint"}
+{"v":1,"seq":11,"ts":"2026-12-15T22:35:57.288Z","ev":"end","id":4,"path":"prime.parts.iter_2.paint","ok":true,"ms":0}
+{"v":1,"seq":12,"ts":"2026-12-15T22:35:57.288Z","ev":"end","id":1,"path":"prime.parts","ok":true,"ms":1}
+{"v":1,"seq":13,"ts":"2026-12-15T22:35:57.288Z","ev":"end","id":0,"path":"prime","ok":true,"ms":1}
+{"v":1,"seq":14,"ts":"2026-12-15T22:35:57.288Z","ev":"run_end","ok":true}

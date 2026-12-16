@@ -1,0 +1,6 @@
+{
+  "spec_case": "#861",
+  "description": "A named labelled loop inside an unnamed outer loop: the inner loop's node is reused on the outer loop's second pass, which runs fewer inner passes than the first. `meta.pass_labels` cuts to the passes this call actually runs, instead of keeping an earlier outer pass's own leftover entries.",
+  "engines": ["python", "electricity"],
+  "expect": "success"
+}

@@ -181,12 +181,32 @@ pub async fn execute_yield_with_ctx<R: ScopeRoot>(
     set_leaf(store, &meta_node, "error", Value::None);
     set_leaf(store, &meta_node, "dry_run", Value::Bool(run_ctx.dry_run));
 
+    // An optional label (#861), rendered against the same context
+    // `template` renders against (`effective_ctx` -- *ctx* overlaid
+    // with the effect's own raw `inputs:`, when any), right before
+    // start fires.
+    let (own_label, own_label_warning) = match &yield_op.inputs {
+        Some(ParamNode::Literal(Value::Dict(inputs))) if !inputs.is_empty() => {
+            super::render_effect_label(op.label.as_ref(), &InputsOverlay { inputs, inner: ctx })
+        }
+        _ => super::render_effect_label(op.label.as_ref(), ctx),
+    };
+    if let Some(warning) = own_label_warning {
+        let name_repr = Value::Str(name.to_string()).py_repr();
+        log::warn!("Yield {name_repr}: {warning}");
+    }
+    if let Some(own_label) = &own_label {
+        set_leaf(store, &meta_node, "label", Value::Str(own_label.clone()));
+    } else {
+        super::pop_leaf(&meta_node, "label");
+    }
+
     // Unlike a tool/prompt effect, `effect_start` fires *after* these
     // meta writes and *before* the render -- the node (and its fresh
     // meta) must already be visible for a self-reference (`{{> self}}`)
     // to resolve against it.
     let effect_path = frame.effect_path(&op.path);
-    let instance = observer.effect_start(&effect_path);
+    let instance = observer.effect_start(&effect_path, own_label.as_deref());
     observer.write();
 
     // `if self.dry_run: node["value"] = None; meta["completed_at"] =
@@ -319,6 +339,7 @@ mod tests {
             labels: None,
             enabled: true,
             resume_mode: electricity_bytecode::ResumeMode::Continue,
+            label: None,
         }
     }
 

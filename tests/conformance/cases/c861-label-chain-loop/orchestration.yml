@@ -1,0 +1,16 @@
+name: c861-label-chain-loop
+effects:
+  - type: loop
+    name: parts
+    label: "{{part}}"
+    each: {in: "input.parts", as: "part"}
+    body:
+      - type: tool
+        name: paint
+        provider: json
+        params: {mode: stringify, input: {part: "{{part}}"}}
+interface:
+  inputs:
+    parts:
+      type: array
+      default: ["roof", "siding", "trim"]

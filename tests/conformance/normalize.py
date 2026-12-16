@@ -1415,14 +1415,92 @@ def _split_and_check_order(
 
     starts: dict[str, int] = {}
     ends: dict[str, int] = {}
+    all_starts: list[tuple[str, int]] = []
+    starts_by_path: dict[str, list[int]] = {}
+    ends_by_path: dict[str, list[int]] = {}
+    passes: list[tuple[int, str, Any]] = []
     for i, event in enumerate(events):
         path = event.get("path")
         if path is None:
             continue
         if event.get("ev") == "start":
             starts.setdefault(path, i)
+            all_starts.append((path, i))
+            starts_by_path.setdefault(path, []).append(i)
         elif event.get("ev") == "end":
             ends[path] = i
+            ends_by_path.setdefault(path, []).append(i)
+        elif event.get("ev") == "pass":
+            passes.append((i, path, event.get("iteration")))
+
+    for pass_index, loop_path, iteration in passes:
+        # Three situations, depending on what the stream holds at
+        # `loop_path`:
+        #
+        # 1. No `start` line at `loop_path` at all -- an unnamed loop has
+        #    no node of its own, so an unnamed labelled loop nested
+        #    inside a named one's pass writes its own `pass` lines under
+        #    that *pass's* own path (the same fallback a `decision`
+        #    line's path already uses for an unnamed `if`/`while`),
+        #    which itself started long before any pass could fire.
+        #    Nothing is asserted for a line like this.
+        # 2. `loop_path`'s own start/end pairs don't overlap one another
+        #    (the ordinary case: a named loop reused one outer pass
+        #    after another, each reuse's start/end pair finishing
+        #    before the next reuse's own begins) -- the *k*-th start
+        #    pairs with the *k*-th end in stream order, the line lies
+        #    inside exactly one such pair, and before the first start
+        #    under `loop_path.iter_<N>.` inside that same pair.
+        # 3. They do overlap (a named labelled loop inside an unnamed
+        #    `flow: tree` loop: concurrent runs of the same path can't
+        #    be told apart by path alone, so their start/end pairs
+        #    interleave instead of nesting one after another) -- all
+        #    that's checkable is that some start at `loop_path` already
+        #    came before the line.
+        own_starts = starts_by_path.get(loop_path, [])
+        if not own_starts:
+            continue
+        own_ends = ends_by_path.get(loop_path, [])
+        overlapping = any(
+            k + 1 < len(own_starts)
+            and k < len(own_ends)
+            and own_ends[k] > own_starts[k + 1]
+            for k in range(len(own_starts))
+        )
+        if overlapping:
+            if not any(s < pass_index for s in own_starts):
+                raise AssertionError(
+                    f"{label}: {loop_path!r}'s pass line (iteration {iteration!r}) "
+                    f"does not come after any of its own start lines"
+                )
+            continue
+        bracket_start: int | None = None
+        bracket_end: int | None = None
+        for k, s in enumerate(own_starts):
+            e = own_ends[k] if k < len(own_ends) else None
+            if s < pass_index and (e is None or pass_index < e):
+                bracket_start, bracket_end = s, e
+        if bracket_start is None:
+            raise AssertionError(
+                f"{label}: {loop_path!r}'s pass line (iteration {iteration!r}) "
+                f"does not come after its own start line"
+            )
+        pass_prefix = f"{loop_path}.iter_{iteration}."
+        first_body_start = min(
+            (
+                i
+                for path, i in all_starts
+                if path.startswith(pass_prefix)
+                and bracket_start < i
+                and (bracket_end is None or i < bracket_end)
+            ),
+            default=None,
+        )
+        if first_body_start is not None and not pass_index < first_body_start:
+            raise AssertionError(
+                f"{label}: {loop_path!r}'s pass line (iteration {iteration!r}) "
+                f"does not come before that pass's first start line"
+            )
 
     for child_path, child_start in starts.items():
         for parent_path, parent_start in starts.items():
@@ -1460,14 +1538,52 @@ def _group_events_by_path(events: list[dict[str, Any]]) -> dict[str, list[dict[s
     too strict: genuinely concurrent passes are free to interleave in a
     different order on either engine. `assert_events_equal` compares such
     a path's own events as a sorted multiset instead, via
-    [`_raw_group_events_by_path`]'s own id-pairing check first."""
+    [`_raw_group_events_by_path`]'s own id-pairing check first.
+
+    A labelled tree loop's own `pass` lines (#861) are the other case: they
+    all share the loop's own single path (there is only one `start` there,
+    the loop's own), but a concurrent pass's own `pass` line is free to
+    land in a different relative order on either engine, the same
+    concurrency `start`'s multi-path case already allows for. Canonicalized
+    here, not left to the multiset fallback above, since it would also
+    have to apply to this path's `start`/`dispatch`/`end` -- there is
+    exactly one of each, so their own order is still worth checking
+    directly. [`_canonicalize_pass_order`] stable-sorts only the `pass`
+    events, by their own `iteration`, leaving every other event's position
+    untouched."""
     groups: dict[str, list[dict[str, Any]]] = {}
     for event in events:
         path = event.get("path")
         if path is None:
             continue
         groups.setdefault(path, []).append(_comparable_event(event))
+    for path, group in groups.items():
+        groups[path] = _canonicalize_pass_order(group)
     return groups
+
+
+def _canonicalize_pass_order(
+    events: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """*events* (one path's own comparable list) with its `pass` lines, if
+    any, stable-sorted by their own `iteration` -- a labelled tree loop's
+    concurrent passes don't commit to a dispatch order between engines
+    (`_group_events_by_path`'s own doc comment), but `iteration` is a
+    stable identity either engine assigns the same way, so sorting by it
+    still catches a wrong count, a duplicate, or a mismatched label. Every
+    other event (`start`, `dispatch`, `end` -- at most one of each on a
+    loop's own path) keeps its original position."""
+    pass_positions = [i for i, event in enumerate(events) if event.get("ev") == "pass"]
+    if not pass_positions:
+        return events
+    ordered_passes = sorted(
+        (event for event in events if event.get("ev") == "pass"),
+        key=lambda event: event.get("iteration", 0),
+    )
+    canonicalized = list(events)
+    for position, pass_event in zip(pass_positions, ordered_passes, strict=True):
+        canonicalized[position] = pass_event
+    return canonicalized
 
 
 def _raw_group_events_by_path(

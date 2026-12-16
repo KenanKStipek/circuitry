@@ -1,0 +1,7 @@
+name: c861-label-cleans-to-empty
+effects:
+  - type: tool
+    name: marker
+    label: "   {{input.missing}}   "
+    provider: json
+    params: {mode: stringify, input: {x: 1}}

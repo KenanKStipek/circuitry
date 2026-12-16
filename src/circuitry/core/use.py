@@ -27,6 +27,7 @@ from .document_check import structural_errors
 from .effect_identity import call_path, model_call, nested_container
 from .expect import ExpectDef, evaluate_expect, expect_failure_summary
 from .interface_inputs import check_interface_inputs
+from .label import render_effect_label
 from .outputs import normalize_outputs
 from .prompt import RetryPolicyDef
 from .prompt_compose import (
@@ -219,6 +220,27 @@ def _namespaced_open_instance_id_cb(
         return callback(f"{node_path}.{relative}")
 
     return _query
+
+
+def _namespaced_pass_started_cb(
+    callback: Callable[[str, int, str], None] | None, node_path: str
+) -> Callable[[str, int, str], None] | None:
+    """Wrap ``pass_started`` the same way :func:`_namespaced_dispatch_cb`
+    wraps ``concurrent_dispatch`` (#861) -- an unnamed loop that is the
+    child's own root lands its pass at *node_path* itself, same as that
+    loop's own ``concurrent_dispatch``/``start``/``end`` already do.
+    """
+    if callback is None:
+        return None
+
+    def _forward(child_path: str, iteration: int, label: str) -> None:
+        relative = _relative_child_path(child_path)
+        if relative is None:
+            callback(node_path, iteration, label)
+            return
+        callback(f"{node_path}.{relative}", iteration, label)
+
+    return _forward
 
 
 def _grafted_snapshot(
@@ -766,6 +788,11 @@ class UseDefinition:
     #: node path is the generating effect); set by ``ReflectorRuntime`` to
     #: the reflector's own path for its synthetic 'use'.
     generating_effect_path_override: str | None = None
+
+    # An optional Mustache template (#861), rendered against the same
+    # context the child's own inputs render against, right before this
+    # use's own start fires. See core.label.render_effect_label.
+    label: str | None = None
 
 
 class UseRuntime:
@@ -1482,6 +1509,18 @@ class UseRuntime:
         attempt_index = 0
         attempts: list[dict[str, Any]] = []
 
+        # An optional label (#861), rendered against the same context the
+        # child's own inputs render against, right before this use's own
+        # start fires -- never the `label` text just above, which names the
+        # child orchestration for a verbose line, not this feature.
+        effect_label, effect_label_warning = render_effect_label(self.defn.label, ctx)
+        if effect_label_warning:
+            logger.warning("Use %r: %s", self.defn.name, effect_label_warning)
+        if effect_label:
+            meta["label"] = effect_label
+        else:
+            meta.pop("label", None)
+
         # The use effect announces itself the way every other effect does, so
         # the child effects forwarded below have a node to hang under. The
         # matching complete fires from the `finally` — every exit path,
@@ -1792,6 +1831,7 @@ class UseRuntime:
                         open_instance_id=_namespaced_open_instance_id_cb(
                             store.open_instance_id, node_path
                         ),
+                        pass_started=_namespaced_pass_started_cb(store.pass_started, node_path),
                         _lock=store._lock,
                     )
 
