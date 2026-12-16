@@ -1172,38 +1172,54 @@ def _pending_bytes(fd: int) -> int | None:
 class _CountingPipe(io.FileIO):
     """The read end of a tracked process's stdout pipe, for the wait that
     follows the process's exit in :func:`run_tracked`: it can say when
-    everything the process itself wrote has been read and handed on.
+    the process's own output has been read and handed on, and what keeps
+    arriving is somebody else's.
 
     The ``on_line`` reader thread reads through it. A raw read starts only
     when the buffered layers above it hold no complete line, which means
-    that every line read so far has been handed to ``on_line`` and
-    ``on_line`` has returned. Once ``exit_seen`` is set (the process has
-    exited, so nothing more of its own can arrive), the next raw read
-    fixes how many bytes of its output were still in the pipe
-    (``own_total``), and the first raw read that starts after those have
-    been read sets ``drained``. Everything is decided on the reader
-    thread, at the start of a read: the waiting thread only sets
-    ``exit_seen`` and reads ``drained``.
+    that every complete line read so far has been handed to ``on_line``
+    and ``on_line`` has returned. The waiting thread sets ``exit_seen``
+    once the process has exited (nothing more of its own can arrive then),
+    after noting in ``pending_at_exit`` how many bytes the pipe held at
+    that moment. The reader's next raw read fixes ``own_total``, the
+    count of bytes after which nothing in the stream can be the process's
+    own: what it has read so far plus what is still unread of
+    ``pending_at_exit`` (bytes that were in the pipe before the exit
+    count as the process's own, whoever wrote them). ``drained`` is set
+    when a raw read that started at or after ``own_total`` returns data:
+    the stream goes on past the process's own output, so that output's
+    complete lines have all been handed on. A read there that returns
+    nothing is the end of the stream, and one that never returns is a
+    pipe something else holds open in silence: neither sets ``drained``,
+    and the reader thread ending, or the wait's own budget, covers them.
+    Everything but ``exit_seen`` and ``pending_at_exit`` is written on
+    the reader thread only.
     """
 
     def __init__(self, fd: int) -> None:
         super().__init__(fd, "rb", closefd=True)
         self.bytes_read = 0
+        self.pending_at_exit: int | None = None
         self.exit_seen = False
         self.own_total: int | None = None
         self.drained = False
 
     def readinto(self, buffer: Any) -> int | None:
+        past_own = False
         if self.exit_seen and not self.drained:
             if self.own_total is None:
                 pending = _pending_bytes(self.fileno())
                 if pending is not None:
-                    self.own_total = self.bytes_read + pending
-            if self.own_total is not None and self.bytes_read >= self.own_total:
-                self.drained = True
+                    at_exit = self.pending_at_exit
+                    self.own_total = self.bytes_read + (
+                        pending if at_exit is None else min(pending, at_exit)
+                    )
+            past_own = self.own_total is not None and self.bytes_read >= self.own_total
         count = super().readinto(buffer)
         if count:
             self.bytes_read += count
+            if past_own:
+                self.drained = True
         return count
 
     def readall(self) -> bytes:
@@ -1214,29 +1230,41 @@ class _CountingPipe(io.FileIO):
 
 def _counting_stdout(stream: Any) -> tuple[Any, _CountingPipe | None]:
     """*stream* -- a ``Popen``'s own stdout, nothing read from it yet --
-    rebuilt on a :class:`_CountingPipe`, with the same buffering, encoding
-    and error handling. ``(stream, None)``, unchanged, when it isn't one of
-    the two shapes ``Popen`` makes, or off POSIX, where the pipe can't be
-    asked how much it holds."""
+    rebuilt on a :class:`_CountingPipe`, with the same buffer size,
+    encoding, error handling and newline translation. ``(stream, None)``,
+    unchanged, when it isn't one of the two shapes ``Popen`` makes, when
+    the rebuild fails, or off POSIX, where the pipe can't be asked how
+    much it holds."""
     if os.name != "posix":
         return stream, None
     text = isinstance(stream, io.TextIOWrapper)
     buffered = stream.buffer if text else stream
     if not isinstance(buffered, io.BufferedReader) or not isinstance(buffered.raw, io.FileIO):
         return stream, None
+    # The new stream is built in full before the old one is touched: if
+    # any step fails, nothing has changed.
     try:
-        # Before anything is taken apart: if this fails, nothing has changed.
         fd = os.dup(buffered.raw.fileno())
     except OSError:
         return stream, None
-    encoding, errors = (stream.encoding, stream.errors) if text else (None, None)
+    try:
+        pipe = _CountingPipe(fd)
+    except Exception:
+        os.close(fd)
+        return stream, None
+    try:
+        # The size `io.open` itself picks for a buffered binary stream,
+        # which is how `Popen` opened the original.
+        block = getattr(os.fstat(fd), "st_blksize", 0)
+        rebuilt: Any = io.BufferedReader(pipe, block if block > 1 else io.DEFAULT_BUFFER_SIZE)
+        if text:
+            rebuilt = io.TextIOWrapper(rebuilt, encoding=stream.encoding, errors=stream.errors)
+    except Exception:
+        pipe.close()
+        return stream, None
     if text:
         stream.detach()
     buffered.detach().close()
-    pipe = _CountingPipe(fd)
-    rebuilt: Any = io.BufferedReader(pipe)
-    if text:
-        rebuilt = io.TextIOWrapper(rebuilt, encoding=encoding, errors=errors)
     return rebuilt, pipe
 
 
@@ -1273,13 +1301,14 @@ def _wait_for_line_reader(
     still holds the pipe open (a background process the command started),
     silent or still writing to it: then nothing the caller needs is still
     to come, and the wait ends ``_ON_LINE_WAIT_BUDGET_S`` after the exit,
-    as it always did.
+    or as soon after that as the lines that were already in the pipe at
+    the exit have been handed on.
 
     Where the reader reads through a :class:`_CountingPipe`, the pipe says
-    which it is: ``drained`` means everything the process itself wrote has
-    been read and handed on. Where it can't (off POSIX; a reader that was
-    already blocked on the empty pipe when the process exited, and so
-    never starts another read), time tells the two apart: time inside
+    when a writer other than the process is feeding it: ``drained`` means
+    the stream has gone on past the process's own output, whose complete
+    lines have therefore all been handed on. Where it can't (off POSIX;
+    a pipe held open in silence), time tells the two apart: time inside
     ``on_line`` is not counted, time spent waiting for output is, and
     ``_ON_LINE_WAIT_BUDGET_S`` of it in total ends the wait.
 
@@ -1293,6 +1322,13 @@ def _wait_for_line_reader(
     """
     pipe = activity.pipe
     if pipe is not None:
+        # In this order: the reader takes `pending_at_exit` into account
+        # only once it sees `exit_seen`.
+        try:
+            pipe.pending_at_exit = _pending_bytes(pipe.fileno())
+        except ValueError:
+            # The reader has reached the end of the stream and closed it.
+            pass
         pipe.exit_seen = True
     started = time.monotonic()
     previous = started

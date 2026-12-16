@@ -1193,10 +1193,11 @@ def test_run_tracked_on_line_slower_than_a_background_writer_still_returns_the_o
 
 
 @pytest.mark.skipif(os.name != "posix", reason="the pipe can only be asked what it holds on POSIX")
-def test_counting_pipe_is_drained_once_what_was_in_it_at_the_exit_has_been_read() -> None:
-    """``_CountingPipe`` says ``drained`` at the start of the first raw read
-    that follows everything the pipe held when ``exit_seen`` was set --
-    never before that, and never while ``exit_seen`` is unset.
+def test_counting_pipe_is_drained_once_the_stream_goes_on_past_the_processs_own_output() -> None:
+    """``_CountingPipe`` says ``drained`` when a raw read that starts after
+    everything the pipe can still hold of the process's own output
+    returns more data -- never before that, and never while ``exit_seen``
+    is unset.
     """
     read_fd, write_fd = os.pipe()
     pipe = cancellation._CountingPipe(read_fd)
@@ -1211,20 +1212,88 @@ def test_counting_pipe_is_drained_once_what_was_in_it_at_the_exit_has_been_read(
         assert reader.readline() == b"two\n"
         assert (pipe.own_total, pipe.drained) == (None, False)
 
-        # The next raw read finds 6 more bytes in the pipe: they were written
-        # before the exit was seen, so they are still the process's own.
+        # The next raw read finds 6 more bytes in the pipe. Nobody noted
+        # what the pipe held at the exit, so they count as the process's own.
         os.write(write_fd, b"three\n")
         assert reader.readline() == b"three\n"
         assert (pipe.own_total, pipe.bytes_read, pipe.drained) == (14, 14, False)
 
-        # Whatever arrives now is somebody else's: the read that goes to
-        # fetch it starts with everything of the process's own handed on.
+        # Whatever arrives now is somebody else's: the read that fetches it
+        # started with everything of the process's own handed on.
         os.write(write_fd, b"later\n")
         assert reader.readline() == b"later\n"
         assert pipe.drained is True
     finally:
         os.close(write_fd)
         reader.close()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="the pipe can only be asked what it holds on POSIX")
+def test_counting_pipe_counts_only_what_the_pipe_held_at_the_exit_as_the_processs_own() -> None:
+    """Bytes that arrive after the exit are somebody else's, however long
+    the reader takes to come back for them.
+    """
+    read_fd, write_fd = os.pipe()
+    pipe = cancellation._CountingPipe(read_fd)
+    reader = io.BufferedReader(pipe)
+    try:
+        os.write(write_fd, b"one\n")
+        assert reader.readline() == b"one\n"
+
+        # The process exits with the pipe empty; a writer that is left fills it.
+        pipe.pending_at_exit = 0
+        pipe.exit_seen = True
+        os.write(write_fd, b"later\n" * 50)
+        assert reader.readline() == b"later\n"
+        assert (pipe.own_total, pipe.drained) == (4, True)
+    finally:
+        os.close(write_fd)
+        reader.close()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="the pipe can only be asked what it holds on POSIX")
+def test_counting_pipe_is_not_drained_by_the_end_of_the_stream() -> None:
+    """A last line with no newline is only handed on once the stream ends:
+    the read that finds the end says nothing about ``drained``, so the
+    reader is waited for until it has handed that line on.
+    """
+    read_fd, write_fd = os.pipe()
+    pipe = cancellation._CountingPipe(read_fd)
+    reader = io.BufferedReader(pipe)
+    try:
+        os.write(write_fd, b"one\nlast")
+        os.close(write_fd)
+        write_fd = -1
+        assert reader.readline() == b"one\n"
+        pipe.pending_at_exit = 0
+        pipe.exit_seen = True
+        assert reader.readline() == b"last"
+        assert (pipe.own_total, pipe.bytes_read, pipe.drained) == (8, 8, False)
+    finally:
+        if write_fd != -1:
+            os.close(write_fd)
+        reader.close()
+
+
+def test_run_tracked_on_line_waits_for_a_last_line_that_has_no_newline() -> None:
+    """The process's last line has no newline, so the reader gets it only
+    at the end of the stream -- here long after the process has exited,
+    because ``on_line`` is slow. ``run_tracked`` returns that line too, and
+    only once ``on_line`` has returned for it.
+    """
+    finished: list[str] = []
+
+    def _on_line(line: str) -> None:
+        # The first call is still running five seconds after the process
+        # has exited, however late on a busy machine that is.
+        time.sleep(9.0 if line == "first" else 2.0)
+        finished.append(line)
+
+    script = "import sys; sys.stdout.write('first\\nlast'); sys.stdout.flush()"
+    result = run_tracked([sys.executable, "-c", script], on_line=_on_line, timeout=60.0)
+
+    assert result.stdout == "first\nlast"
+    assert finished == ["first", "last"]
 
 
 def test_counting_pipe_decides_nothing_before_the_exit_is_seen() -> None:

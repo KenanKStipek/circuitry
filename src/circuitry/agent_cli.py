@@ -399,8 +399,9 @@ def run_agent_cli(
     raises ``RunCancelledBySignal``. Raises :class:`AgentCliTimeout` after
     ``timeout_seconds`` (the group is killed first; when the binary had
     exited by then and only its output was still being handed to
-    ``on_line``, nothing is left to kill) and :class:`AgentCliError` when
-    the binary cannot be started.
+    ``on_line``, nothing is killed, and whatever the binary left running
+    is left as after any other exit) and :class:`AgentCliError` when the
+    binary cannot be started.
 
     ``on_line``, when given, sees each line of stdout as it arrives (#636) --
     see :func:`circuitry.core.cancellation.run_tracked`.
