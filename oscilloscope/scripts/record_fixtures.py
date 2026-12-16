@@ -1215,10 +1215,10 @@ def record_design_long_fixture(engine_bin: str) -> None:
             cwd=work,
             env=env,
             stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            capture_output=True,
             start_new_session=True,
             timeout=DESIGN_LONG_TIMEOUT_S,
+            check=False,
         )
         (work / "stdout.txt").write_bytes(proc.stdout)
         (work / "stderr.txt").write_bytes(proc.stderr)
