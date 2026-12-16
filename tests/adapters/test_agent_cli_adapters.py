@@ -210,7 +210,8 @@ def test_claude_code_prompt_effect_sends_the_prompt_on_stdin(
     seen = read_record(record)
     assert seen["stdin"] == "Capital of France?"
     assert seen["argv"] == [
-        "-p", "--output-format", "json", "--tools", "", "--strict-mcp-config",
+        "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
+        "--tools", "", "--strict-mcp-config",
         "--no-session-persistence", "--model", "claude-sonnet-4-5",
     ]  # fmt: skip
     assert not Path(seen["cwd"]).exists()

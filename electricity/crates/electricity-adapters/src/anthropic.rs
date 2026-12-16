@@ -456,6 +456,8 @@ pub fn stream_on_line_progress(
                     delta_count: 1,
                     tokens_sent: Some(sent),
                     tokens_received: None,
+                    delta_text: String::new(),
+                    kind: None,
                 });
             }
         }
@@ -476,6 +478,8 @@ pub fn stream_on_line_progress(
                     delta_count: 1,
                     tokens_sent: tokens_sent.get(),
                     tokens_received: None,
+                    delta_text: text.clone(),
+                    kind: None,
                 });
             }
         }

@@ -185,7 +185,9 @@ class StreamAssembly:
         delta = choices[0].get("delta") or {}
         content = delta.get("content") if isinstance(delta, dict) else None
         if isinstance(content, str) and content:
-            self._on_progress(GenerateProgress(delta_chars=len(content), delta_count=1))
+            self._on_progress(
+                GenerateProgress(delta_chars=len(content), delta_count=1, delta_text=content)
+            )
 
 
 def parse_sse_stream(stdout: str) -> tuple[str, str | None, Any, bool, Any]:

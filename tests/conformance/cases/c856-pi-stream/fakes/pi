@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+"""A fake `pi` for c856-pi-stream (issue #856): streams a real
+`pi --mode json` (1.8.0) sequence -- `thinking_start`/`thinking_delta`/
+`thinking_end`, `text_start`/`text_delta` (twice)/`text_end`, a
+`toolcall_delta` (never reply text) and `done`, each inside its own
+`message_update` line -- picking its final behaviour from `--model`:
+
+- ``streamed-model``/``early-end-model`` share the same sequence;
+- ``streamed-model`` then prints the matching ``message_end``;
+- ``early-end-model`` exits 0 right after ``done``, with no
+  ``message_end`` at all -- the same "no answer" failure an adapter
+  that never streamed at all gets from an empty reply.
+
+``stream: false`` (the ``pi_no_stream`` alias) never changes pi's own
+argv (#856): this fake answers identically either way, so the ``not_streamed``
+effect proves streaming is on/off only in whether the adapter *reads* these
+same events, never in what they say.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+
+USAGE = {
+    "input": 5,
+    "output": 2,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "totalTokens": 7,
+    "cost": {"total": 0.001},
+}
+
+
+def _model() -> str:
+    args = sys.argv[1:]
+    return args[args.index("--model") + 1] if "--model" in args else ""
+
+
+def _update(event: dict) -> str:
+    return json.dumps({"type": "message_update", "usage": USAGE, "assistantMessageEvent": event})
+
+
+def main() -> int:
+    sys.stdin.read()
+    model = _model()
+
+    print(json.dumps({"type": "session", "id": "sess-c856-pi"}))
+    print(_update({"type": "thinking_start", "contentIndex": 0}))
+    print(_update({"type": "thinking_delta", "contentIndex": 0, "delta": "thinking "}))
+    print(_update({"type": "thinking_delta", "contentIndex": 0, "delta": "about it"}))
+    print(
+        _update(
+            {"type": "thinking_end", "contentIndex": 0, "content": "thinking about it"}
+        )
+    )
+    print(_update({"type": "text_start", "contentIndex": 1}))
+    print(_update({"type": "text_delta", "contentIndex": 1, "delta": "Par"}))
+    print(_update({"type": "text_delta", "contentIndex": 1, "delta": "is"}))
+    print(_update({"type": "text_end", "contentIndex": 1, "content": "Paris"}))
+    # A tool call's own delta is never reply text -- excluded from both
+    # text_tail and chars_received.
+    print(_update({"type": "toolcall_start", "id": "t1", "toolName": "write"}))
+    print(_update({"type": "toolcall_delta", "id": "t1", "delta": '{"path"'}))
+    print(_update({"type": "toolcall_end", "id": "t1"}))
+    print(_update({"type": "done", "reason": "stop"}))
+    if model == "early-end-model":
+        return 0
+
+    print(
+        json.dumps(
+            {
+                "type": "message_end",
+                "message": {
+                    "role": "assistant",
+                    "content": [
+                        {"type": "thinking", "thinking": "thinking about it"},
+                        {"type": "text", "text": "Paris"},
+                    ],
+                    "stopReason": "stop",
+                    "usage": USAGE,
+                },
+            }
+        )
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -23,7 +23,7 @@
 use crate::agent_cli::{
     AgentCliParseError, AgentCliRunError, ClaudeCommandOpts, DEFAULT_UNSET_ENV,
     PI_ATTACHED_PROMPT_INSTRUCTION, PiCommandOpts, claude_command, parse_claude_output,
-    parse_pi_output, pi_command, run_agent_cli,
+    parse_pi_output, pi_command, run_agent_cli, split_json_lines,
 };
 use crate::agent_live::LiveTracker;
 use crate::subprocess_tool::expand_and_validate;
@@ -490,6 +490,12 @@ async fn run_claude_turn(
             persist_session: true,
             extra_args: args,
             strict_mcp: !trust_project_settings,
+            // This engine already does its own stream-json switch below
+            // (`stream_json`, no `--include-partial-messages`: one line
+            // per turn/tool call is enough for the agent tool's own live
+            // tracking) -- issue #856's own `stream: true` default is for
+            // the `claude_code` prompt adapter, a different caller.
+            stream: false,
         },
     )
     .map_err(|err| TurnOutcome::Raise(ToolError::message(format!("agent: {err:?}"))))?;
@@ -509,12 +515,12 @@ async fn run_claude_turn(
     )
     .await;
     let proc = run_result.map_err(turn_outcome_from_run_error)?;
-    let result = parse_claude_output(&proc, None)
+    let result = parse_claude_output(&proc, None, true)
         .map_err(|err| TurnOutcome::Failed(TurnFailure::from(err)))?;
     let mut turns = 0i64;
     let mut tool_calls = 0i64;
-    for line in proc.stdout.lines() {
-        let Ok(event) = electricity_json::loads(line) else {
+    for line in split_json_lines(&proc.stdout) {
+        let Ok(event) = electricity_json::loads(&line) else {
             continue;
         };
         let Some(event) = event.as_dict() else {

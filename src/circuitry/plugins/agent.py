@@ -113,6 +113,7 @@ from ..agent_cli import (
     parse_pi_output,
     pi_command,
     run_agent_cli,
+    split_json_lines,
 )
 from ..agent_live import LiveTracker
 from ..core import schema_corners
@@ -302,6 +303,13 @@ class ClaudeCodeEngine:
                 persist_session=True,
                 extra_args=[*args, *self.options.extra_args],
                 strict_mcp=not self.trust_project_settings,
+                # This engine already does its own stream-json switch
+                # below (``_stream_json``, no ``--include-partial-
+                # messages``: one line per turn/tool call is enough for
+                # the agent tool's own live tracking) -- #856's own
+                # ``stream=True`` default is for the ``claude_code``
+                # prompt adapter, a different caller entirely.
+                stream=False,
             )
         )
         proc = run_agent_cli(
@@ -317,7 +325,7 @@ class ClaudeCodeEngine:
         result = parse_claude_output(proc)
         turns = 0
         tool_calls = 0
-        for line in (proc.stdout or "").splitlines():
+        for line in split_json_lines(proc.stdout or ""):
             try:
                 event = json.loads(line)
             except json.JSONDecodeError:

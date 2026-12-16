@@ -1,0 +1,6 @@
+{
+  "spec_case": "issue #856: claude_code streams a JSON-schema prompt's answer as its structured-output tool call's own input_json_delta events",
+  "description": "With a schema, Claude Code's model answers by calling a structured-output tool instead of ever writing a text_delta: the fake streams a thinking delta, then the tool call's own input_json_delta events carrying the answer's JSON text, then the terminal result line with structured_output set. The final value is the parsed structured_output, exactly as it is without streaming.",
+  "engines": ["python", "electricity"],
+  "expect": "success"
+}
