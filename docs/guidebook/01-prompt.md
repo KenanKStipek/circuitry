@@ -192,9 +192,9 @@ line. `pi` and `claude_code` also say *what* the model is doing: `phase`
 (`"thinking"` or `"writing"`), `thinking_chars`, and a `text_tail`/
 `thinking_tail` holding the last 400 characters of the reply/thinking text
 received so far, exactly as it arrives. Every streaming adapter publishes
-`text_tail`; `pi`/`claude_code` are the only two whose own protocol tells
-thinking apart from reply text today, so they are the only two that also
-publish `phase`/`thinking_chars`/`thinking_tail`. None of this persists:
+`text_tail`; `pi`/`claude_code` publish `phase`/`thinking_chars`/
+`thinking_tail` too today, the other streaming adapters don't yet (#868
+tracks `phase` for them). None of this persists:
 all of it disappears the moment the attempt ends, so a finished run looks
 exactly like one that never streamed, and the tails never reach
 `--events`, `--out` or a log.

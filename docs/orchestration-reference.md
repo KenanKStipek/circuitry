@@ -242,12 +242,12 @@ While a prompt effect's own attempt runs — streaming or not — its node carri
 | `tokens_received_estimate` | one per delta received so far — a running estimate, never the final figure; for `pi`/`claude_code`, a thinking delta counts towards it exactly like a text one |
 | `chars_received` | characters received so far — for `pi`/`claude_code`, thinking and reply text counted together |
 | `tokens_per_second` | `tokens_received_estimate` over the time since `first_token_at`, `null` until there have been at least two deltas and 500ms have passed since the first one (otherwise the figure is dividing by noise) |
-| `phase` | `"thinking"` or `"writing"`, the kind of the latest delta — absent until the first delta of either kind, and for every adapter except `pi`/`claude_code`, the only two whose protocol tells thinking apart from reply text today (#868 tracks it for the rest) |
+| `phase` | `"thinking"` or `"writing"`, the kind of the latest delta — absent until the first delta of either kind; `pi` and `claude_code` publish `phase`, `thinking_chars` and `thinking_tail` today, the other streaming adapters publish `text_tail` only (#868 tracks `phase` for them) |
 | `thinking_chars` | characters of thinking text received so far — absent until the first thinking delta |
 | `text_tail` | the last 400 characters (Unicode code points, never a split multi-byte character or surrogate pair) of the reply text received so far — present for every streaming adapter once it has sent at least one text delta, absent before then (never `""`) |
 | `thinking_tail` | the same, for thinking text — absent until the first thinking delta |
 
-Both tails are live-only: they leave with the rest of `meta.live` once the attempt ends, never written to `--events`, `--out` or a log, and are otherwise the reply exactly as it arrives — the same text the final `value` will carry once the attempt completes.
+Both tails are live-only: they leave with the rest of `meta.live` once the attempt ends, never written to `--events`, `--out` or a log, and are otherwise the reply exactly as it arrives.
 
 Published once when the attempt starts, once on the first delta, then at most once a second, with a last write when the attempt ends that removes the key — the same cadence and signal safety the `agent` tool's own live publisher already has, reused as is. `--live-state`'s own coalescing applies on top. A retried attempt starts a fresh record, `attempt` one higher. A dry run writes nothing. See "Watching a Run" below for the matching `--events` `progress` line, whose own keys are unchanged by any of this.
 
