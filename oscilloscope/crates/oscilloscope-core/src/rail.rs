@@ -2533,23 +2533,60 @@ fn build_level_band(
             j,
         );
     }
-    let lanes: Vec<BandLane> = lane_rows
+    let mut lanes: Vec<BandLane> = lane_rows
         .into_iter()
         .map(|r| build_band_lane(r, ctx))
         .collect();
+    // DESIGN.md §6.3f: "waiting ones are lanes too" -- a tree loop's
+    // own total (known once `loop_progress.total` is) names every
+    // pass it will ever dispatch, not merely the ones a concurrency
+    // bound has let run so far; a pass with no row of its own yet
+    // gets the same waiting lane a sibling that already ran would
+    // read as `pass N` without one.
+    if row.kind == RowKind::Loop {
+        if let Some(total) = row.loop_progress.and_then(|p| p.total) {
+            for index in 0..total {
+                let path = format!("{}.iter_{index}", row.path);
+                if !lanes.iter().any(|l| l.path == path) {
+                    lanes.push(waiting_pass_lane(&row.path, index, ctx));
+                }
+            }
+        }
+    } else {
+        // DESIGN.md §6.3f: "the branches of a tree dynamic come from
+        // the plan" -- a branch the plan already names but nothing
+        // has dispatched yet gets a waiting lane too, the same way a
+        // loop's own undispatched pass now does.
+        for path in ctx.plan.all_paths() {
+            let is_branch =
+                path.rsplit_once('.').map(|(parent, _)| parent) == Some(row.path.as_str())
+                    && ctx.plan.match_path(path).is_some_and(|m| {
+                        m.entries.iter().any(|e| e.parent_flow == Some(Flow::Tree))
+                    });
+            if is_branch && !lanes.iter().any(|l| l.path == *path) {
+                let name = path.rsplit('.').next().unwrap_or(path).to_string();
+                lanes.push(BandLane {
+                    path: path.clone(),
+                    name,
+                    status: StatusKind::Pending,
+                    progress: BandProgress::Waiting,
+                });
+            }
+        }
+    }
     let total = lanes.len();
     let running = lanes
         .iter()
         .filter(|l| matches!(l.progress, BandProgress::Active { .. }))
         .count();
+    let done = lanes
+        .iter()
+        .filter(|l| matches!(l.progress, BandProgress::Finished { .. }))
+        .count();
     let detail = if running > 0 {
         Detail::Text(format!("{running} running"))
-    } else if total > 0
-        && lanes
-            .iter()
-            .all(|l| matches!(l.progress, BandProgress::Finished { .. }))
-    {
-        Detail::Text(format!("{total} done"))
+    } else if done > 0 {
+        Detail::Text(format!("{done} done"))
     } else {
         Detail::Blank
     };
@@ -2606,6 +2643,23 @@ fn build_band_lane(row: &Row, ctx: &Ctx<'_>) -> BandLane {
         name: band_lane_name(row, ctx),
         status: row.status.kind,
         progress: band_lane_progress(row, ctx),
+    }
+}
+
+/// A tree loop's own pass with no row of its own yet (DESIGN.md
+/// §6.3f) -- [`band_lane_name`]'s own `pass N` naming, for a pass
+/// that has never been dispatched rather than one a real [`Row`]
+/// already describes.
+fn waiting_pass_lane(loop_path: &str, index: u64, ctx: &Ctx<'_>) -> BandLane {
+    let name = match pass_each_value(loop_path, index, ctx.plan, ctx.state) {
+        Some(label) => format!("pass {} · {label}", index + 1),
+        None => format!("pass {}", index + 1),
+    };
+    BandLane {
+        path: format!("{loop_path}.iter_{index}"),
+        name,
+        status: StatusKind::Pending,
+        progress: BandProgress::Waiting,
     }
 }
 
