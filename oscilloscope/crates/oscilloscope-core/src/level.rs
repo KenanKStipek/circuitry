@@ -60,12 +60,23 @@ pub fn choose_level(rows: &[Row], previous: Option<&str>, plan: &PlanTree) -> Op
 /// a station, with its branches as a lane band right after it"). A
 /// named lane going in by itself (`enter`) is a different, later
 /// step this function never takes on its own.
-fn is_parallel_section(row: &Row, plan: &PlanTree) -> bool {
+pub(crate) fn is_parallel_section(row: &Row, plan: &PlanTree) -> bool {
     match row.kind {
         RowKind::Dynamic => plan.match_path(&row.path).is_some_and(|m| {
             m.entries
                 .iter()
                 .any(|e| matches!(&e.kind, PlanEntryKind::Dynamic { flow: Flow::Tree }))
+        }),
+        // A tree `dynamic` with its own `finally:` compiles to one
+        // `TryFinally` row at the dynamic's own path, with no
+        // `Dynamic` plan entry of its own left on that exact path --
+        // told apart by its own children instead, each carrying the
+        // dynamic's `Tree` flow as `parent_flow` (DESIGN.md §6.3f).
+        RowKind::TryFinally => plan.all_paths().iter().any(|p| {
+            p.rsplit_once('.').map(|(parent, _)| parent) == Some(row.path.as_str())
+                && plan
+                    .match_path(p)
+                    .is_some_and(|m| m.entries.iter().any(|e| e.parent_flow == Some(Flow::Tree)))
         }),
         RowKind::Loop => plan
             .loop_flow_and_concurrency(&row.path)
@@ -373,6 +384,67 @@ effects:
         // into it. A tree dynamic is never the level by itself: the
         // walk must stop at the run's own root, with `prep` drawn as
         // one of its stations and its own band right after it.
+        assert_eq!(choose_level(&rows, None, &plan).as_deref(), Some("prime"));
+    }
+
+    #[test]
+    fn never_descends_into_a_tree_dynamic_with_its_own_finally_either() {
+        let plan = compile_doc(
+            r#"
+effects:
+  - name: rounds
+    type: loop
+    while: {mode: cel, expr: "state.iter.count < 2"}
+    max_iterations: 3
+    body:
+      - name: step
+        type: tool
+        provider: shell
+        params: {command: sleep, args: ["1"], allowed_commands: ["sleep"]}
+  - name: prep
+    type: dynamic
+    flow: tree
+    effects:
+      - name: a
+        type: tool
+        provider: shell
+        params: {command: sleep, args: ["1"], allowed_commands: ["sleep"]}
+      - name: b
+        type: tool
+        provider: shell
+        params: {command: sleep, args: ["1"], allowed_commands: ["sleep"]}
+    finally:
+      - name: ready
+        type: tool
+        provider: shell
+        params: {command: sleep, args: ["1"], allowed_commands: ["sleep"]}
+"#,
+        );
+        let rows = vec![
+            row("prime", 0, RowKind::Root, StatusKind::Running, true),
+            row("prime.rounds", 1, RowKind::Loop, StatusKind::Done, true),
+            row(
+                "prime.prep",
+                1,
+                RowKind::TryFinally,
+                StatusKind::Running,
+                true,
+            ),
+            row("prime.prep.a", 2, RowKind::Use, StatusKind::Done, false),
+            row("prime.prep.b", 2, RowKind::Use, StatusKind::Running, false),
+            row(
+                "prime.prep.ready",
+                2,
+                RowKind::Tool,
+                StatusKind::Pending,
+                false,
+            ),
+        ];
+        // A `finally:` clause compiles `prep` to one `TryFinally` row
+        // (never a separate `Dynamic` row of its own), sharing the
+        // dynamic's own path -- the walk must still stop at the
+        // run's own root, exactly as it does with no `finally:` at
+        // all.
         assert_eq!(choose_level(&rows, None, &plan).as_deref(), Some("prime"));
     }
 

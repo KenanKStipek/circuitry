@@ -211,6 +211,9 @@ pub struct PromptLive {
     pub tokens_received_estimate: Option<u64>,
     pub chars_received: Option<u64>,
     pub tokens_per_second: Option<f64>,
+    /// Issue #863: what the adapter says it's doing right now
+    /// (`writing`, `thinking`, ...), when it publishes one at all.
+    pub phase: Option<String>,
 }
 
 impl PromptLive {
@@ -239,6 +242,7 @@ impl PromptLive {
             tokens_received_estimate: u64_field("tokens_received_estimate"),
             chars_received: u64_field("chars_received"),
             tokens_per_second: obj.get("tokens_per_second").and_then(Value::as_f64),
+            phase: str_field("phase"),
         })
     }
 }

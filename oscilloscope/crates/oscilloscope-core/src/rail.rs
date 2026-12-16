@@ -108,6 +108,11 @@ pub enum Headline {
     /// whichever of the two it actually has -- `turn 4 · bash`,
     /// `turn 4`, or `bash` alone.
     AgentTurn(String),
+    /// A precomputed line of text this type's own variants don't
+    /// otherwise fit (issue #863): a collapsed sequential loop's own
+    /// pass count (`2 of ≤6`, `3 passes` once it has ended) and a
+    /// running prompt's own phase (`writing 37s`).
+    Text(String),
     Blank,
 }
 
@@ -140,6 +145,9 @@ pub enum Detail {
     /// whichever it actually has (issue #703's rule 4): `ctx 41k`,
     /// `+12 −12`.
     AgentActivity(String),
+    /// A precomputed line of text (issue #863): a parallel section's
+    /// own activity line (`2 running`, `4 done`).
+    Text(String),
     Blank,
 }
 
@@ -310,11 +318,34 @@ fn condense_condition(text: &str) -> String {
 }
 
 fn plain_station(row: &Row, ctx: &Ctx<'_>) -> Station {
-    let (headline, detail) = match row.kind {
+    let (mut headline, detail) = match row.kind {
         RowKind::Prompt => prompt_headline_detail(row, ctx),
         RowKind::Tool => tool_headline_detail(row, ctx),
         _ => (Headline::Blank, Detail::Blank),
     };
+    // Issue #863: a running prompt's own station reads its phase
+    // off `meta.live.phase` when the adapter publishes one (`writing
+    // 37s`), over the received-tokens/duration headline
+    // `prompt_headline_detail` otherwise picks -- unchanged wording
+    // without it.
+    if row.kind == RowKind::Prompt && edge_style(row.status.kind) == EdgeStyle::Live {
+        if let Some(phase) = ctx
+            .flat
+            .get(&row.path)
+            .and_then(|n| n.prompt_live.as_ref())
+            .and_then(|live| live.phase.clone())
+        {
+            let elapsed = crate::model::prompt_live_figures(
+                ctx.flat.get(&row.path),
+                &row.path,
+                ctx.model,
+                ctx.now,
+            )
+            .and_then(|f| f.elapsed_s)
+            .unwrap_or(0.0);
+            headline = Headline::Text(format!("{phase} {}s", elapsed.round() as i64));
+        }
+    }
     Station {
         path: row.path.clone(),
         selectable: true,
