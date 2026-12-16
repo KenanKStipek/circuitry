@@ -3803,7 +3803,9 @@ fn detail_key_width_for_step(step: &oscilloscope_core::screens::FocusedStep) -> 
     match &step.detail {
         FocusDetail::Prompt { .. } => "First token".len(),
         FocusDetail::Agent { .. } => "Context".len(),
-        FocusDetail::Tool { .. } => "Command".len(),
+        // An `http` call's own `Response` key (issue #864) is one
+        // character wider than a plain tool's `Command`.
+        FocusDetail::Tool { .. } => "Response".len(),
         FocusDetail::Decision(_) | FocusDetail::Loop(_) | FocusDetail::Plain => "Status".len(),
     }
 }
@@ -4091,7 +4093,7 @@ mod detail_renderer_tests {
             http_request: None,
             http_response: None,
         };
-        assert_eq!(detail_key_width_for_step(step), "Command".len());
+        assert_eq!(detail_key_width_for_step(step), "Response".len());
         step.detail = FocusDetail::Plain;
         assert_eq!(detail_key_width_for_step(step), "Status".len());
     }
@@ -18415,6 +18417,54 @@ mod golden_tests {
         }
     }
 
+    /// An `http` tool step's own finished `FocusedStep` -- `Command`/
+    /// `Exit` stay `None` (an http call's own params have neither),
+    /// `Request`/`Response` carry the call and its reply summary.
+    fn http_focused_step() -> oscilloscope_core::screens::FocusedStep {
+        use oscilloscope_core::model::RowStatus;
+        use oscilloscope_core::screens::{FocusDetail, FocusedStep};
+        FocusedStep {
+            path: "prime.fetch".to_string(),
+            breadcrumb: "fetch".to_string(),
+            kind_label: "tool",
+            provider_or_model: Some("http".to_string()),
+            since_ts: None,
+            finished_ts: Some("2026-01-01T00:00:01Z".to_string()),
+            elapsed_s: Some(1.2),
+            detail: FocusDetail::Tool {
+                command: None,
+                exit_code: None,
+                stdout: None,
+                stderr: None,
+                live: None,
+                http_request: Some("POST example.com/widgets".to_string()),
+                http_response: Some("200 · 2 widgets".to_string()),
+            },
+            status: RowStatus {
+                kind: StatusKind::Done,
+                skip_reason: None,
+                retrying: false,
+            },
+            error: None,
+            value: None,
+            received: None,
+            tokens: None,
+            cost_usd: None,
+            tokens_cached_in: None,
+            value_full: None,
+            prompt_sent_full: None,
+            params_rendered_full: None,
+            usual_tokens: None,
+            share_pct: None,
+            attempts: Vec::new(),
+            retries_used: None,
+            meta_extra: Vec::new(),
+            usual_busy_p50_s: None,
+            usual_busy_p90_s: None,
+            description: None,
+        }
+    }
+
     /// `tool_focused_step`'s own minimal [`oscilloscope_core::
     /// screens::TapeScreen`], with it selected -- every field `tape_
     /// normal_detail_lines` doesn't read stays empty/`None`.
@@ -18598,6 +18648,49 @@ mod golden_tests {
         assert!(text.contains("updated 54.0s ago"), "{text}");
         assert!(!text.contains("· 54.0s ago"), "{text}");
         assert!(!text.contains("Errors"), "{text}");
+    }
+
+    /// Issue #864: an `http` tool's own pane right-aligns every key
+    /// to `Response`, its widest -- `Status`, `Type` and `Request`
+    /// each start their own value at the same column `Response`'s
+    /// does, not one cell to its left.
+    #[test]
+    fn http_tool_detail_pane_starts_every_value_at_the_same_column() {
+        let theme = crate::theme::Theme::for_name(crate::theme::ThemeName::CatppuccinMocha);
+        let zone = test_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let screen = tool_tape_screen(http_focused_step());
+        let lines =
+            tape_normal_detail_lines(&screen, 80, 40, None, "2026-01-01T00:00:01Z", false, &ctx);
+        let value_col = |label: &str| {
+            lines
+                .iter()
+                .map(|l| l.to_string())
+                .find(|l| l.trim_start().starts_with(label))
+                .map(|l| l.find(label).unwrap() + label.len())
+                .unwrap_or_else(|| panic!("no {label} line in detail pane"))
+        };
+        let status_col = value_col("Status");
+        let type_col = value_col("Type");
+        let request_col = value_col("Request");
+        let response_col = value_col("Response");
+        assert_eq!(
+            status_col, response_col,
+            "Status: {status_col} Response: {response_col}"
+        );
+        assert_eq!(
+            type_col, response_col,
+            "Type: {type_col} Response: {response_col}"
+        );
+        assert_eq!(
+            request_col, response_col,
+            "Request: {request_col} Response: {response_col}"
+        );
     }
 
     /// Issue #716: the selected effect's own `description:` comes
