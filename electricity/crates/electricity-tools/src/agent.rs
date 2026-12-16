@@ -23,7 +23,7 @@
 use crate::agent_cli::{
     AgentCliParseError, AgentCliRunError, ClaudeCommandOpts, DEFAULT_UNSET_ENV,
     PI_ATTACHED_PROMPT_INSTRUCTION, PiCommandOpts, claude_command, parse_claude_output,
-    parse_pi_output, pi_command, run_agent_cli,
+    parse_pi_output, pi_command, run_agent_cli, split_json_lines,
 };
 use crate::agent_live::LiveTracker;
 use crate::subprocess_tool::expand_and_validate;
@@ -519,8 +519,8 @@ async fn run_claude_turn(
         .map_err(|err| TurnOutcome::Failed(TurnFailure::from(err)))?;
     let mut turns = 0i64;
     let mut tool_calls = 0i64;
-    for line in proc.stdout.lines() {
-        let Ok(event) = electricity_json::loads(line) else {
+    for line in split_json_lines(&proc.stdout) {
+        let Ok(event) = electricity_json::loads(&line) else {
             continue;
         };
         let Some(event) = event.as_dict() else {

@@ -1305,6 +1305,86 @@
           "structured_output": null
         }
       }
+    },
+    {
+      "returncode": 0,
+      "stdout": "{\"type\": \"system\", \"subtype\": \"init\", \"session_id\": \"s10\"}\n{\"type\": \"result\", \"is_error\": false, \"result\": \"line1\u2028line2\u2029line3\u0085line4\", \"session_id\": \"s10\"}",
+      "stderr": "",
+      "json_schema": null,
+      "stream": true,
+      "expected": {
+        "ok": {
+          "text": "line1\u2028line2\u2029line3\u0085line4",
+          "session_id": "s10",
+          "tokens_sent": null,
+          "tokens_received": null,
+          "tokens_cached_in": null,
+          "tokens_cache_write": null,
+          "cost_usd": null,
+          "finish_reason": null,
+          "structured_output": null
+        }
+      }
+    },
+    {
+      "returncode": 0,
+      "stdout": "{\"type\": \"result\", \"is_error\": false, \"result\": \"line1\u2028line2\u2029line3\u0085line4\", \"session_id\": \"s10\"}",
+      "stderr": "",
+      "json_schema": null,
+      "stream": false,
+      "expected": {
+        "ok": {
+          "text": "line1\u2028line2\u2029line3\u0085line4",
+          "session_id": "s10",
+          "tokens_sent": null,
+          "tokens_received": null,
+          "tokens_cached_in": null,
+          "tokens_cache_write": null,
+          "cost_usd": null,
+          "finish_reason": null,
+          "structured_output": null
+        }
+      }
+    },
+    {
+      "returncode": 0,
+      "stdout": "{\"type\": null, \"result\": \"hi\", \"is_error\": false}",
+      "stderr": "",
+      "json_schema": null,
+      "stream": true,
+      "expected": {
+        "ok": {
+          "text": "hi",
+          "session_id": null,
+          "tokens_sent": null,
+          "tokens_received": null,
+          "tokens_cached_in": null,
+          "tokens_cache_write": null,
+          "cost_usd": null,
+          "finish_reason": null,
+          "structured_output": null
+        }
+      }
+    },
+    {
+      "returncode": 0,
+      "stdout": "{\"type\": \"system\", \"subtype\": \"init\", \"session_id\": \"s11\"}\n{\"type\": null, \"result\": \"hi\", \"is_error\": false, \"session_id\": \"s11\"}",
+      "stderr": "",
+      "json_schema": null,
+      "stream": true,
+      "expected": {
+        "ok": {
+          "text": "hi",
+          "session_id": "s11",
+          "tokens_sent": null,
+          "tokens_received": null,
+          "tokens_cached_in": null,
+          "tokens_cache_write": null,
+          "cost_usd": null,
+          "finish_reason": null,
+          "structured_output": null
+        }
+      }
     }
   ],
   "parse_pi_output_cases": [
@@ -1514,7 +1594,25 @@
       "stderr": "",
       "expected": {
         "ok": {
-          "text": "fallback",
+          "text": "line1\u2028line2",
+          "session_id": null,
+          "tokens_sent": null,
+          "tokens_received": null,
+          "tokens_cached_in": null,
+          "tokens_cache_write": null,
+          "cost_usd": null,
+          "finish_reason": null,
+          "structured_output": null
+        }
+      }
+    },
+    {
+      "returncode": 0,
+      "stdout": "{\"type\": \"message_end\", \"message\": {\"role\": \"assistant\", \"content\": \"fallback\"}}\n{\"type\": \"message_end\", \"message\": {\"role\": \"assistant\", \"content\": \"line1\u2029line2\"}}",
+      "stderr": "",
+      "expected": {
+        "ok": {
+          "text": "line1\u2029line2",
           "session_id": null,
           "tokens_sent": null,
           "tokens_received": null,
@@ -1550,7 +1648,7 @@
       "stderr": "",
       "expected": {
         "ok": {
-          "text": "fallback",
+          "text": "line1\u0085line2",
           "session_id": null,
           "tokens_sent": null,
           "tokens_received": null,

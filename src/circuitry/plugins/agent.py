@@ -113,6 +113,7 @@ from ..agent_cli import (
     parse_pi_output,
     pi_command,
     run_agent_cli,
+    split_json_lines,
 )
 from ..agent_live import LiveTracker
 from ..core import schema_corners
@@ -324,7 +325,7 @@ class ClaudeCodeEngine:
         result = parse_claude_output(proc)
         turns = 0
         tool_calls = 0
-        for line in (proc.stdout or "").splitlines():
+        for line in split_json_lines(proc.stdout or ""):
             try:
                 event = json.loads(line)
             except json.JSONDecodeError:

@@ -51,10 +51,11 @@ def main() -> int:
 
     if model == "raw-u2028-split":
         print(_message_end({"role": "assistant", "content": "first answer", "stopReason": "end_turn"}))
-        # A raw U+2028 inside the JSON text (never escaped by `json.
-        # dumps`) splits this whole line in two under `str.splitlines`/
-        # `py_splitlines` -- neither half parses as JSON, so this event
-        # is dropped entirely and the prior assistant message answers.
+        # A raw U+2028 inside the JSON text is never escaped by
+        # `json.dumps`, the same as a real pi (a Node program) leaves
+        # it inside its own JSON output (issue #871) -- read whole,
+        # since only `\n` ends a line, so this second message_end
+        # answers instead of the first.
         corrupted = json.dumps(
             {
                 "type": "message_end",

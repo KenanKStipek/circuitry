@@ -34,7 +34,7 @@
 //!   No real CLI-reported cost reaches this.
 
 use crate::process::{self, ProcError, RunOpts};
-use electricity_value::pycompat::{PyIntError, py_int, py_splitlines, py_strip};
+use electricity_value::pycompat::{PyIntError, py_int, py_strip};
 use electricity_value::{CancellationToken, Dict, Value};
 use std::collections::HashMap;
 use std::fmt;
@@ -582,10 +582,24 @@ fn timeout_duration(timeout_seconds: f64) -> Duration {
     Duration::try_from_secs_f64(timeout_seconds.max(0.0)).unwrap_or(Duration::MAX)
 }
 
+/// `agent_cli.py::split_json_lines` -- `stdout` split at `\n` only, each
+/// line's own trailing `\r` dropped, never [`electricity_value::pycompat::py_splitlines`]'s
+/// wider rule (which also breaks a line at U+2028, U+2029 and U+0085 --
+/// raw inside a JSON string value a Node CLI's own `JSON.stringify`
+/// leaves them, issue #871). Used everywhere stdout from `pi` or Claude
+/// Code is read as one JSON object per line: both adapters' own parsers
+/// here and the `agent` tool's turn/tool-call count (`agent.rs`).
+pub fn split_json_lines(stdout: &str) -> Vec<String> {
+    stdout
+        .split('\n')
+        .map(|line| line.strip_suffix('\r').unwrap_or(line).to_string())
+        .collect()
+}
+
 /// `agent_cli.py::parse_pi_output`.
 pub fn parse_pi_output(proc: &process::Completed) -> Result<AgentCliResult, AgentCliParseError> {
     let mut events: Vec<Dict> = Vec::new();
-    for line in py_splitlines(&proc.stdout) {
+    for line in split_json_lines(&proc.stdout) {
         if py_strip(&line).is_empty() {
             continue;
         }
@@ -925,12 +939,19 @@ fn result_type_allows(dict: &Dict, require_result_type: bool) -> bool {
     if !require_result_type {
         return true;
     }
-    let type_field = dict.get(&Value::Str("type".to_string()));
-    type_field.is_none() || type_field == Some(&Value::Str("result".to_string()))
+    // `Value::None` (a JSON `null`) counts the same as the key being
+    // absent -- `agent_cli.py`'s own `.get("type") in (None, "result")`
+    // already reads a lone `{"type": null, ...}` result the same way a
+    // `stream: false` reply with no `"type"` key at all is read.
+    match dict.get(&Value::Str("type".to_string())) {
+        None | Some(Value::None) => true,
+        Some(Value::Str(s)) => s == "result",
+        Some(_) => false,
+    }
 }
 
 fn last_json_object_from_lines(stdout: &str, require_result_type: bool) -> Option<Dict> {
-    for line in py_splitlines(stdout).into_iter().rev() {
+    for line in split_json_lines(stdout).into_iter().rev() {
         if let Ok(value) = electricity_json::loads(&line) {
             if let Some(dict) = value.as_dict() {
                 if result_type_allows(dict, require_result_type) {
@@ -1135,6 +1156,34 @@ mod tests {
     }
 
     // --- child_env / env_removal_names -------------------------------
+
+    // split_json_lines
+
+    #[test]
+    fn split_json_lines_splits_at_newline_only() {
+        // issue #871: U+2028, U+2029 and U+0085 -- all three
+        // `electricity_value::pycompat::py_splitlines` also treats as line
+        // boundaries, and all three a Node CLI's own `JSON.stringify`
+        // leaves raw inside a string value -- must never split a line;
+        // only `\n` does.
+        let text = "a\u{2028}b\u{2029}c\u{85}d\ne";
+        assert_eq!(
+            split_json_lines(text),
+            vec!["a\u{2028}b\u{2029}c\u{85}d", "e"]
+        );
+    }
+
+    #[test]
+    fn split_json_lines_drops_a_trailing_carriage_return() {
+        assert_eq!(split_json_lines("a\r\nb\r\n"), vec!["a", "b", ""]);
+    }
+
+    #[test]
+    fn split_json_lines_keeps_a_lone_carriage_return_in_place() {
+        // A bare `\r` with no following `\n` is not a line boundary
+        // either -- only a `\r` immediately before a `\n` is dropped.
+        assert_eq!(split_json_lines("a\rb\n"), vec!["a\rb", ""]);
+    }
 
     #[test]
     fn env_removal_names_unions_parent_session_env_and_unset_env() {
@@ -1780,25 +1829,28 @@ mod tests {
     }
 
     #[test]
-    fn parse_pi_output_a_raw_line_separator_inside_an_event_splits_that_line() {
-        // `str.splitlines()` treats U+2028 as a line boundary, so a
-        // single JSON event containing a raw one in a string value
-        // becomes two non-JSON fragments and is dropped (issue #520's
-        // settled question 8).
+    fn parse_pi_output_a_raw_line_separator_inside_an_event_is_read_in_place() {
+        // A raw U+2028 inside a JSON string value is never escaped by a
+        // real pi's (a Node program's) own JSON output -- split only at
+        // `\n`, not `str.splitlines()`'s wider rule, this event's own
+        // line is read whole, so it answers instead of the prior one
+        // (issue #871).
         let event = assistant_message_end("ok");
         let truncated = event.replace("ok", "line1\u{2028}line2");
         let stdout = format!("{}\n{}\n", assistant_message_end("fallback"), truncated);
         let proc = completed(&stdout, "", 0);
         let result = parse_pi_output(&proc).unwrap();
-        assert_eq!(result.text, "fallback");
+        assert_eq!(result.text, "line1\u{2028}line2");
     }
 
     #[test]
     fn parse_pi_output_a_raw_c0_line_separator_inside_an_event_splits_that_line() {
-        // `\x1c` (one of the four C0 "other line/paragraph separator"
-        // controls `str.splitlines()` treats as a boundary) is the same
-        // quirk as U+2028, pinned separately since nothing covered it
-        // (PR #525).
+        // `\x1c` (a C0 control) is below JSON's own mandatory-escape
+        // range (U+0000-U+001F) -- a real pi could never leave it raw,
+        // unlike U+2028/U+2029/U+0085 above (issue #871), so forcing it
+        // in here still gives invalid JSON a strict decoder rejects, not
+        // a line-splitting question at all; still "fallback" with `\n`
+        // the only line boundary, the same as before.
         let event = assistant_message_end("ok");
         let truncated = event.replace("ok", "line1\x1cline2");
         let stdout = format!("{}\n{}\n", assistant_message_end("fallback"), truncated);
@@ -1808,16 +1860,27 @@ mod tests {
     }
 
     #[test]
-    fn parse_pi_output_a_raw_c1_next_line_separator_inside_an_event_splits_that_line() {
-        // `\x85` (NEL, a C1 control `str.splitlines()` also treats as a
-        // boundary) -- the same quirk as U+2028, pinned separately since
-        // nothing covered it (PR #525).
+    fn parse_pi_output_a_raw_paragraph_separator_inside_an_event_is_read_in_place() {
+        // U+2029, the same case as U+2028 above (issue #871).
+        let event = assistant_message_end("ok");
+        let truncated = event.replace("ok", "line1\u{2029}line2");
+        let stdout = format!("{}\n{}\n", assistant_message_end("fallback"), truncated);
+        let proc = completed(&stdout, "", 0);
+        let result = parse_pi_output(&proc).unwrap();
+        assert_eq!(result.text, "line1\u{2029}line2");
+    }
+
+    #[test]
+    fn parse_pi_output_a_raw_c1_next_line_separator_inside_an_event_is_read_in_place() {
+        // `\x85` (NEL) is the same case as U+2028 above -- a real pi
+        // never escapes it either, and it is read as part of its own
+        // line now, not split (issue #871).
         let event = assistant_message_end("ok");
         let truncated = event.replace("ok", "line1\u{85}line2");
         let stdout = format!("{}\n{}\n", assistant_message_end("fallback"), truncated);
         let proc = completed(&stdout, "", 0);
         let result = parse_pi_output(&proc).unwrap();
-        assert_eq!(result.text, "fallback");
+        assert_eq!(result.text, "line1\u{85}line2");
     }
 
     // --- _no_answer_message --------------------------------------------

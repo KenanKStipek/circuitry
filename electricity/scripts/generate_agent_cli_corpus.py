@@ -435,6 +435,58 @@ def _parse_claude_output_cases() -> list[dict[str, Any]]:
             ),
             stream=False,
         ),
+        # issue #871: U+2028, U+2029 and U+0085 are all below the
+        # mandatory-escape range JSON requires (U+0000-U+001F), so
+        # `json.dumps(..., ensure_ascii=False)` already leaves them raw --
+        # exactly what Node's own `JSON.stringify` does. The streamed
+        # `result` line and the single-object reply must parse the same
+        # `result` text, byte for byte, either way.
+        _claude_case(
+            0,
+            "\n".join(
+                [
+                    json.dumps({"type": "system", "subtype": "init", "session_id": "s10"}),
+                    json.dumps(
+                        {
+                            "type": "result",
+                            "is_error": False,
+                            "result": "line1\u2028line2\u2029line3\x85line4",
+                            "session_id": "s10",
+                        },
+                        ensure_ascii=False,
+                    ),
+                ]
+            ),
+        ),
+        _claude_case(
+            0,
+            json.dumps(
+                {
+                    "type": "result",
+                    "is_error": False,
+                    "result": "line1\u2028line2\u2029line3\x85line4",
+                    "session_id": "s10",
+                },
+                ensure_ascii=False,
+            ),
+            stream=False,
+        ),
+        # A lone "type": null counts the same as no "type" key at
+        # all: stream=False's own single-object reply never carries
+        # one, so a reply that happens to carry an explicit JSON null
+        # there must be read the same way.
+        _claude_case(0, json.dumps({"type": None, "result": "hi", "is_error": False})),
+        _claude_case(
+            0,
+            "\n".join(
+                [
+                    json.dumps({"type": "system", "subtype": "init", "session_id": "s11"}),
+                    json.dumps(
+                        {"type": None, "result": "hi", "is_error": False, "session_id": "s11"}
+                    ),
+                ]
+            ),
+        ),
     ]
 
 
@@ -548,6 +600,11 @@ def _parse_pi_output_cases() -> list[dict[str, Any]]:
             _message_end(assistant("fallback"))
             + "\n"
             + _message_end_with_raw_char("line1\u2028line2", "\u2028")
+        ),
+        _pi_case(
+            _message_end(assistant("fallback"))
+            + "\n"
+            + _message_end_with_raw_char("line1\u2029line2", "\u2029")
         ),
         _pi_case(
             _message_end(assistant("fallback"))

@@ -427,6 +427,21 @@ def run_agent_cli(
     return proc
 
 
+def split_json_lines(stdout: str) -> list[str]:
+    """``stdout`` split into lines the way one JSON object per line from
+    `pi` or Claude Code must be: at ``\n`` only, each line's own trailing
+    ``\r`` dropped -- never :meth:`str.splitlines`'s own wider rule.
+
+    ``str.splitlines()`` also breaks a line at U+2028, U+2029 and U+0085;
+    a Node CLI's own ``JSON.stringify`` leaves all three raw inside a
+    string value, so a reply containing one cuts the line that carries it
+    in two, and neither half parses as JSON (#871). Used everywhere stdout
+    from `pi` or Claude Code is read as one JSON object per line: both
+    adapters' own parsers and the ``agent`` tool's turn/tool-call count.
+    """
+    return [line.removesuffix("\r") for line in stdout.split("\n")]
+
+
 def parse_pi_output(proc: subprocess.CompletedProcess[str]) -> AgentCliResult:
     """Read ``pi --mode json``'s event stream (one JSON object per line).
 
@@ -437,7 +452,7 @@ def parse_pi_output(proc: subprocess.CompletedProcess[str]) -> AgentCliResult:
     cost are summed over every assistant message.
     """
     events: list[dict[str, Any]] = []
-    for line in (proc.stdout or "").splitlines():
+    for line in split_json_lines(proc.stdout or ""):
         if not line.strip():
             continue
         try:
@@ -652,7 +667,7 @@ def _last_json_object(
         if not require_result_type or whole.get("type") in (None, "result"):
             return whole
         return None
-    for line in reversed(stdout.splitlines()):
+    for line in reversed(split_json_lines(stdout)):
         try:
             candidate = json.loads(line)
         except json.JSONDecodeError:
