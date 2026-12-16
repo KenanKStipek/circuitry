@@ -6,7 +6,7 @@
 #! theme: catppuccin-mocha
 #! note: data: osi-spike/demo/run2 (events.jsonl, state.json), frozen 3.62 s after run_start; cof 0.1.0 + scripted adapter, so prompts finish instantly and tokens arrive as bursts
 #! note: invented: nothing. ETA reads — because this document has no run history
-#! note: craft-ok CR6 the run strip and the logarithmic axis (issue #862) replace the fixed scale; the trace fills the rows a 14-effect demo run used to leave blank
+#! note: craft-ok CR6 a 14-effect demo run leaves rows free; a real run fills them
 #! note: usual = median of 3 real history runs (demo/hist)
 #! region r1 header 0,0,120,1
 #! region r2 chart 0,1,120,18 Signal · Tokens to scripted-model · Sent Above · Received Below · 100 ms per Column · Log Scale
