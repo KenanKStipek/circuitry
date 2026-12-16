@@ -36,6 +36,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 from .core.cancellation import OutputNotHandedOver, get_token, run_tracked
+from .line_split import split_json_lines
 
 #: Variables a parent pi or Claude Code session exports to its children.
 #: A CLI that inherits them acts as part of that session, so they are
@@ -432,21 +433,6 @@ def run_agent_cli(
     # as a CLI failure.
     get_token().check()
     return proc
-
-
-def split_json_lines(stdout: str) -> list[str]:
-    """``stdout`` split into lines the way one JSON object per line from
-    `pi` or Claude Code must be: at ``\n`` only, each line's own trailing
-    ``\r`` dropped -- never :meth:`str.splitlines`'s own wider rule.
-
-    ``str.splitlines()`` also breaks a line at U+2028, U+2029 and U+0085;
-    a Node CLI's own ``JSON.stringify`` leaves all three raw inside a
-    string value, so a reply containing one cuts the line that carries it
-    in two, and neither half parses as JSON (#871). Used everywhere stdout
-    from `pi` or Claude Code is read as one JSON object per line: both
-    adapters' own parsers and the ``agent`` tool's turn/tool-call count.
-    """
-    return [line.removesuffix("\r") for line in stdout.split("\n")]
 
 
 def parse_pi_output(proc: subprocess.CompletedProcess[str]) -> AgentCliResult:

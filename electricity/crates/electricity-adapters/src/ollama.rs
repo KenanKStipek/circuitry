@@ -381,7 +381,7 @@ fn parse_ndjson_stream(stdout: &str) -> NdjsonStream {
     let mut text = String::new();
     let mut saw_done = false;
     let mut error: Option<Value> = None;
-    for raw_line in electricity_value::pycompat::py_splitlines(stdout) {
+    for raw_line in electricity_value::pycompat::split_json_lines(stdout) {
         let line = electricity_value::pycompat::py_strip(&raw_line);
         if line.is_empty() {
             continue;
@@ -1301,17 +1301,16 @@ mod tests {
     }
 
     #[test]
-    fn parse_ndjson_stream_splits_on_a_unicode_line_separator_inside_a_json_string_like_python() {
-        // A delta whose own text happens to contain U+2028 -- Python's
-        // `str.splitlines()` treats it as a line boundary, breaking this
-        // one NDJSON line into two lines neither of which parses as JSON
-        // on its own, so the delta is silently dropped; Rust's `str::
-        // lines()` alone would not split here, keeping it instead, a
-        // divergence this parses the same, Python way.
+    fn parse_ndjson_stream_keeps_a_raw_unicode_line_separator_inside_a_json_string() {
+        // A delta whose own text has a raw U+2028 inside it -- valid
+        // JSON (only U+0000-U+001F needs escaping), left raw by a real
+        // Ollama server. Splitting the collected body at `\n` only
+        // (never `py_splitlines`'s wider rule, which also treats U+2028
+        // as a line boundary) reads this NDJSON line whole (issue #873).
         let body = "{\"message\": {\"content\": \"hi\u{2028}there\"}, \"done\": true}\n";
         let parsed = parse_ndjson_stream(body);
-        assert_eq!(parsed.text, "");
-        assert!(!parsed.saw_done);
+        assert_eq!(parsed.text, "hi\u{2028}there");
+        assert!(parsed.saw_done);
     }
 
     #[tokio::test]

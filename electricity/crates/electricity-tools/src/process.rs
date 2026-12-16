@@ -1540,6 +1540,43 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn run_tracked_on_line_never_splits_on_a_raw_unicode_line_separator() {
+        // U+2028, U+2029 and U+0085 -- `py_splitlines` (and Python's own
+        // `str.splitlines()`) treat all three as line boundaries, but a
+        // CLI can leave any of them raw inside a JSON object it writes
+        // on one line (issue #871). `on_line` must see the whole line
+        // through to its own `\n`, never split early on one of these.
+        // This is `run_tracked`'s own reader, which feeds the `pi`/Claude
+        // Code readers (`agent_cli`, `plugins::agent`); the adapters'
+        // own live feed has a separate `on_line` reader, covered by
+        // `transport::tests::run_curl_streaming_never_splits_on_a_raw_unicode_line_separator`.
+        let token = CancellationToken::new();
+        let text = "a\u{2028}b\u{2029}c\u{85}d";
+        let cmd = vec![
+            "sh".to_string(),
+            "-c".to_string(),
+            format!("printf '%s\\n' '{text}'"),
+        ];
+        let lines: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+        let lines_for_callback = Rc::clone(&lines);
+        let on_line = move |line: &str| {
+            lines_for_callback.borrow_mut().push(line.to_string());
+        };
+        let completed = run_tracked(
+            &cmd,
+            &RunOpts::default(),
+            &token,
+            None,
+            Some(&on_line),
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(completed.stdout, format!("{text}\n"));
+        assert_eq!(lines.borrow().as_slice(), [text.to_string()]);
+    }
+
+    #[tokio::test]
     async fn run_tracked_on_line_never_calls_back_for_an_output_with_no_trailing_content() {
         let token = CancellationToken::new();
         let cmd = vec![

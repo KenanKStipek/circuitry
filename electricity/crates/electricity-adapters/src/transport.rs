@@ -1441,4 +1441,31 @@ mod tests {
             vec!["first".to_string(), "unterminated".to_string()]
         );
     }
+
+    #[tokio::test]
+    async fn run_curl_streaming_never_splits_on_a_raw_unicode_line_separator() {
+        // U+2028, U+2029 and U+0085 -- `py_splitlines` treats all three as
+        // line boundaries, but a provider can leave any of them raw inside
+        // a JSON string value on one NDJSON/SSE line (issue #873).
+        // `drain_lines` (this adapter crate's own live-progress reader)
+        // must see the whole line through to its own `\n`.
+        let addr = spawn_server(
+            "HTTP/1.1 200 OK\r\nContent-Length: 20\r\nConnection: close\r\n\r\na\u{2028}b\u{2029}c\u{85}d\nsecond\n",
+        );
+        let url = format!("http://{addr}/path");
+        let seen = std::cell::RefCell::new(Vec::new());
+        let mut on_line = |line: &str| seen.borrow_mut().push(line.to_string());
+        let outcome = run_curl_streaming(&url, &[], None, 5, &mut on_line)
+            .await
+            .unwrap();
+        assert_eq!(outcome.returncode, 0);
+        assert_eq!(outcome.stdout, "a\u{2028}b\u{2029}c\u{85}d\nsecond\n");
+        assert_eq!(
+            *seen.borrow(),
+            vec![
+                "a\u{2028}b\u{2029}c\u{85}d".to_string(),
+                "second".to_string()
+            ]
+        );
+    }
 }
