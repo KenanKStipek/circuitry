@@ -328,7 +328,10 @@ fn check_kept_row(engine: Option<&str>) {
     );
 
     send_bytes(&mut master, b"q");
-    std::thread::sleep(Duration::from_millis(200));
+    // Confirming a live-run cancel with `y` only works once the
+    // confirm dialog is actually on screen -- a fixed delay here
+    // raced it on a loaded machine.
+    wait_for_screen_text(&captured, "cancel the run", Duration::from_secs(10));
     send_bytes(&mut master, b"y");
     let _status = wait_with_timeout(child, Duration::from_secs(30));
 
