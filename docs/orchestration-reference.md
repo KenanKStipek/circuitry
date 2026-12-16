@@ -242,7 +242,7 @@ While a prompt effect's own attempt runs — streaming or not — its node carri
 | `tokens_received_estimate` | one per delta received so far — a running estimate, never the final figure; for `pi`/`claude_code`, a thinking delta counts towards it exactly like a text one |
 | `chars_received` | characters received so far — for `pi`/`claude_code`, thinking and reply text counted together |
 | `tokens_per_second` | `tokens_received_estimate` over the time since `first_token_at`, `null` until there have been at least two deltas and 500ms have passed since the first one (otherwise the figure is dividing by noise) |
-| `phase` | `"thinking"` or `"writing"`, the kind of the latest delta — absent until the first delta of either kind, and for every adapter except `pi`/`claude_code`, the only two whose protocol tells thinking apart from reply text today ([#868](https://github.com/KenanKStipek/circuitry/issues/868) tracks it for the rest) |
+| `phase` | `"thinking"` or `"writing"`, the kind of the latest delta — absent until the first delta of either kind, and for every adapter except `pi`/`claude_code`, the only two whose protocol tells thinking apart from reply text today (#868 tracks it for the rest) |
 | `thinking_chars` | characters of thinking text received so far — absent until the first thinking delta |
 | `text_tail` | the last 400 characters (Unicode code points, never a split multi-byte character or surrogate pair) of the reply text received so far — present for every streaming adapter once it has sent at least one text delta, absent before then (never `""`) |
 | `thinking_tail` | the same, for thinking text — absent until the first thinking delta |
