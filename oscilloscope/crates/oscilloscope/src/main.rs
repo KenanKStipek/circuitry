@@ -3441,11 +3441,10 @@ fn live_state_run_id(state: &serde_json::Value) -> Option<String> {
 /// away from. Once a run is in it, osi never switches to it again: a
 /// live run A replaced by B, still writing its own live state for a
 /// while after, must not switch osi back to A the next time A writes
-/// it (part of issue #870's own follow-up -- A's process has no way
-/// to know it has been replaced, and keeps writing until it notices
-/// its own output truncated out from under it or simply exits). A
-/// run_start naming a superseded id is just as impossible to switch
-/// to again, for the same reason.
+/// it (A's process has no way to know it has been replaced, and
+/// keeps writing until it notices its own output truncated out from
+/// under it or simply exits). A run_start naming a superseded id is
+/// just as impossible to switch to again, for the same reason.
 fn resolve_run_switch(
     restarted: bool,
     events: Vec<serde_json::Value>,

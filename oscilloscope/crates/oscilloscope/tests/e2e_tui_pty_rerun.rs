@@ -332,13 +332,17 @@ fn check_rerun(engine: &str) {
         "the first engine run should exit 0, got {status1:?}"
     );
     wait_for_run_end(&events_path, Duration::from_secs(10));
-    let end_screen1 = wait_for_screen(&captured_buf, Duration::from_secs(15), |s| {
-        s.contains("Ended") && effects_counter(s) == Some((3, 3))
+    // The first run's own end, with its step_b row finished. osi
+    // writes a frame in several pieces, so every wait here is for
+    // all of what it reads off the screen at once -- a screen caught
+    // between two pieces has the new header over the frame before
+    // it.
+    wait_for_screen(&captured_buf, Duration::from_secs(15), |s| {
+        s.contains("Ended")
+            && effects_counter(s) == Some((3, 3))
+            && s.lines()
+                .any(|l| l.contains("step_b") && l.contains('\u{2713}'))
     });
-    assert!(
-        end_screen1.contains("\u{2713}") && end_screen1.lines().any(|l| l.contains("step_b")),
-        "the first run's own step_b must show finished:\n{end_screen1}"
-    );
 
     let run1_id = run_start_id(&events_path).expect("the first run must have a run_start");
 
@@ -350,24 +354,19 @@ fn check_rerun(engine: &str) {
     wait_for_step_start(&events_path, "prime.step_a", Duration::from_secs(30));
     // Caught mid-flight: step_a is running again, step_b has not
     // started yet this run -- `DOC`'s own 6s sleep on step_a makes
-    // this a comfortably wide window, and waiting for the screen
-    // itself to show Running (rather than a fixed sleep) means this
-    // never races a slow redraw either.
-    let mid_screen = wait_for_screen(&captured_buf, Duration::from_secs(15), |s| {
+    // this a comfortably wide window. The screen must come to read
+    // Running with a counter short of its total (never the first
+    // run's 3/3) and no finished step_b row left over from the first
+    // run -- all three on one screen, since the header alone can be
+    // the first piece of a frame whose counter and rows are still
+    // the frame before it.
+    wait_for_screen(&captured_buf, Duration::from_secs(15), |s| {
         s.contains("\u{25cf} Running")
+            && effects_counter(s).is_some_and(|(count, total)| count < total)
+            && s.lines()
+                .find(|l| l.contains("step_b"))
+                .is_none_or(|row| !row.contains('\u{2713}'))
     });
-    let (count, total) = effects_counter(&mid_screen).unwrap_or_else(|| {
-        panic!("no effects counter drawn on the second run's screen:\n{mid_screen}")
-    });
-    assert!(
-        count < total,
-        "the second run's own counter must not already read the first run's 3/3: {mid_screen}"
-    );
-    let step_b_row = mid_screen.lines().find(|l| l.contains("step_b"));
-    assert!(
-        step_b_row.is_none_or(|row| !row.contains('\u{2713}')),
-        "no finished row of the first run may be left once the second has started: {mid_screen}"
-    );
 
     // The tick that switched pushes the new run's own lines after
     // clearing the buffers they land in, not before -- the Story
