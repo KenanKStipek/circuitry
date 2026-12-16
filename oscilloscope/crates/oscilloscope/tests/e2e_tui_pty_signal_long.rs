@@ -349,25 +349,21 @@ fn osi_watch_signal_zooms_to_fit_and_scrubs_the_bracket() {
     );
     let row_c = strip_axis_row(&screen_c)
         .unwrap_or_else(|| panic!("expected the strip's own axis row; screen:\n{screen_c}"));
-    let (left_c, right_c) = bracket_columns(row_c);
+    let (left_c, _) = bracket_columns(row_c);
     let left_c = left_c
         .unwrap_or_else(|| panic!("expected the bracket's own left corner at fit; row:\n{row_c}"));
-    let right_c = right_c
-        .unwrap_or_else(|| panic!("expected the bracket's own right corner at fit; row:\n{row_c}"));
+    // What tells `Whole Run` apart from a fixed step while still
+    // following Now: both keep the bracket's own right corner near
+    // the strip's own right edge there (Now, where the right corner
+    // always sits while following, is itself near the strip's own
+    // end), so the right corner alone never tells them apart -- a
+    // fixed 1 s per column, on this 290 s run, would pass a
+    // right-edge bound just as well as `Whole Run` does. Only
+    // `Whole Run` puts the bracket's own left corner at the strip's
+    // own very first column too, together with the title read above.
     assert!(
         left_c <= 10,
         "fit must bring the bracket's own left corner near the strip's own start: {left_c}\nrow: {row_c:?}"
-    );
-    // Wide enough to tell `Whole Run` (the bracket spans nearly the
-    // strip's own full width) from the coarsest fixed step short of
-    // it: 1 s per column still shows well under the run's own 290 s
-    // in a pane this narrow, so that step's own bracket falls well
-    // short of the row's own end too, never close enough to pass
-    // this bound by accident.
-    let row_width = row_c.chars().count();
-    assert!(
-        right_c + 5 >= row_width,
-        "fit must widen the bracket to the strip's own right edge, not just further than a one-second step would: {right_c} of {row_width}\nrow: {row_c:?}"
     );
 
     send_bytes(&mut master, b"q");

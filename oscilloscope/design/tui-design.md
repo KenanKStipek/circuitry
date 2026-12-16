@@ -263,10 +263,13 @@ Below 60×24 the too-small screen names the minimum and points at `osi --log`:
 ended), fitted to the chart's own width -- a column's own span is the run's length so far divided by the
 width, never finer than 100 ms, and never the detail's own zoom: the strip keeps its own resolution
 regardless of how the detail below is zoomed. Three rows, on the same logarithmic scale across them, once
-the chart's own pane reaches 40 inner rows; one below that. A column holding a failed step is in the error
-colour. Its own axis row carries round ticks (`0`, `1s`, `2s`, ...) and the bracket `└ ... ┘` marking the
-span the detail below shows, moving with zoom and scrub; a tick whose own label the bracket or the pane's
-own edge would overlap is left out whole rather than drawn and then partly overwritten.
+the chart's own pane reaches 40 inner rows; one below that. A column's own height is read against the first
+decade that holds the strip's own largest column, and never below the detail's own two tops (§3.5) -- not
+the same top as either one: a strip column holds sent plus received together where the detail keeps them on
+two separate scales, so the strip's own top often reads a decade coarser. A column holding a failed step is
+in the error colour. Its own axis row carries round ticks (`0`, `1s`, `2s`, ...) and the bracket `└ ... ┘`
+marking the span the detail below shows, moving with zoom and scrub; a tick whose own label the bracket or
+the pane's own edge would overlap is left out whole rather than drawn and then partly overwritten.
 
 **The trace.** One column per 100 ms from run start. Tokens sent to the model rise above the axis in the
 primary accent; tokens received fall below it in the success colour; the axis is logarithmic (§3.5), its

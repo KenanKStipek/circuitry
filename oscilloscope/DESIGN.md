@@ -4222,10 +4222,11 @@ height reaches 40 (`tui::signal_strip_glyph_rows`), one below that. A strip colu
 the strip's own resolution stays independent of it, so a run that still fits one screen keeps a strip several
 times finer than a coarsely zoomed-out detail, rather than following it out to the same few wide columns.
 Each strip column sums the `fine_buckets` that fall inside its own span (sent plus received together) and
-draws at the fraction of a decade top it reaches on the same logarithmic scale the detail uses below (never
-zero for a nonzero column); the top is the first decade holding the largest column of the strip or of the
-detail at the zoom being drawn, so neither the strip nor the detail ever clips a column for the other's own
-basis being too fine. A column holding a handled failure draws in the error colour instead, whether or not it
+draws at the fraction of a decade top of its own it reaches (never zero for a nonzero column); the top is
+the first decade holding the strip's own largest column, and never below the detail's own two tops
+(`sent_axis_top`/`received_axis_top`) -- not the same value as either, since a strip column holds both
+directions together where the detail keeps each on its own scale, so the strip's own top often reads a
+decade coarser than the detail's, never clipping a column for being too fine. A column holding a handled failure draws in the error colour instead, whether or not it
 has any tokens of its own, and from every leaf kind, not only a prompt's. The strip's own axis row carries
 round ticks (`tui::signal_strip_tick_step_s`/`_tick_label`, a candidate list of nice second/minute/hour steps,
 the smallest that keeps every tick at least eight columns from its neighbour; a tick not landing on an exact
@@ -4240,7 +4241,7 @@ The token axis itself is logarithmic now, replacing the old fixed, linear one th
 passage above describes: `screens::signal_axis_top` still names the smallest of the decade series `20, 200,
 2,000, 20,000, ...` that holds the largest sent (or received) column so far, or the usual largest step from
 history, whichever is bigger -- recomputed from the running maxima on every call, so it only ever grows,
-never a doubling series and never a 1.5x headroom rule any more. Unlike the strip's own shared top above, the
+never a doubling series and never a 1.5x headroom rule any more. Unlike the strip's own top above, the
 detail's own `sent_axis_top`/`received_axis_top` read the larger of the run's own finest-grained figure and
 the current zoom's own largest column, so a column several finer bursts merged into at a coarse zoom is never
 cut for exceeding a top only the unzoomed figures set. A column's own height, over `rows` rows, is
