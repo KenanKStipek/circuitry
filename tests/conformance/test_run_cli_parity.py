@@ -991,12 +991,11 @@ def test_a_bare_restart_and_saved_state_reference_resolves_the_same_as_dotted_vi
 #: A chain loop's own `label:` (#861), one pass per part; the last part's
 #: own body always fails (`json: parse` on non-JSON text), so a first run
 #: stops mid-pass at iteration 2 with passes 0-1 already complete --
-#: `--resume` then continues only that pass. python-only (the conformance
-#: harness's own `--state` form has no electricity equivalent yet, same as
+#: `--resume` then continues only that pass. Port of this file's own
+#: `run` subcommand through `--state` (the conformance harness's own
+#: legacy positional form has none), parametrized over `ENGINES` like
 #: `test_a_bare_restart_and_saved_state_reference_resolves_the_same_as_
-#: dotted_via_state` above); calls `_run("cof", ...)` directly rather than
-#: parametrizing over `ENGINES`, since electricity does not implement
-#: `label:` yet.
+#: dotted_via_state` above.
 RESUME_LABELLED_LOOP_ORCHESTRATION = (
     "name: resume-labelled-loop\n"
     "effects:\n"
@@ -1015,8 +1014,9 @@ RESUME_LABELLED_LOOP_ORCHESTRATION = (
 )
 
 
+@pytest.mark.parametrize("engine", ENGINES)
 def test_resume_over_a_labelled_loop_only_re_fires_the_unfinished_pass(
-    tmp_path: Path, electricity_binary: Path,
+    tmp_path: Path, electricity_binary: Path, engine: str,
 ) -> None:
     home_dir = tmp_path / "home"
     home_dir.mkdir()
@@ -1029,10 +1029,10 @@ def test_resume_over_a_labelled_loop_only_re_fires_the_unfinished_pass(
 
     first_out = case_dir / "first.json"
     first = _run(
-        "cof", electricity_binary, case_dir, home_dir,
+        engine, electricity_binary, case_dir, home_dir,
         ["orchestration.yml", "--config", "config.json", "--out", str(first_out)],
     )
-    assert first.returncode == 1, (first.stdout, first.stderr)
+    assert first.returncode == 1, (engine, first.stdout, first.stderr)
     first_state = json.loads(first_out.read_text(encoding="utf-8"))
     assert first_state["prime"]["parts"]["meta"]["completed_passes"] == [0, 1]
     assert first_state["prime"]["parts"]["meta"]["pass_labels"] == [
@@ -1042,7 +1042,7 @@ def test_resume_over_a_labelled_loop_only_re_fires_the_unfinished_pass(
     resumed_events_path = case_dir / "resumed.events.jsonl"
     resumed_out = case_dir / "resumed.json"
     resumed = _run(
-        "cof", electricity_binary, case_dir, home_dir,
+        engine, electricity_binary, case_dir, home_dir,
         [
             "orchestration.yml", "--config", "config.json",
             "--state", str(first_out), "--resume", "last", "--force",
@@ -1052,7 +1052,7 @@ def test_resume_over_a_labelled_loop_only_re_fires_the_unfinished_pass(
     # The resumed pass (`not-json`) fails the same way every time -- the
     # resumed run reaches it again and fails there too, proving resume
     # reached it rather than skipping past it.
-    assert resumed.returncode == 1, (resumed.stdout, resumed.stderr)
+    assert resumed.returncode == 1, (engine, resumed.stdout, resumed.stderr)
 
     resumed_state = json.loads(resumed_out.read_text(encoding="utf-8"))
     # Unchanged from the first run -- #270's own carryover, now also

@@ -1,0 +1,7 @@
+{
+  "spec_case": "#861",
+  "description": "One render context for every effect type: a labelled reflector, dynamic, named `if`, `use` and `yield`, each with a label reading both an input (`{{input.x}}`) and an earlier sibling's own value. Every type but the reflector renders the input; the reflector's own label renders only against the containing scope (its own templates take no `ctx` of their own), the same narrower context on both engines, so `{{input.x}}` there renders empty while the bare sibling reference still resolves.",
+  "engines": ["python", "electricity"],
+  "config": "config.json",
+  "expect": "success"
+}

@@ -1,6 +1,6 @@
 {
   "spec_case": "#861",
-  "description": "A labelled effect inside a `use` child: its `start` line and `meta.label` carry the label under the child's own namespaced path, the same as every other field a child effect writes.",
+  "description": "A labelled effect, and a labelled loop, inside a `use` child: every `start`/`pass` line and `meta.label`/`meta.pass_labels` entry carries the label under the child's own namespaced path, the same as every other field a child effect writes. The loop's second pass's own label renders empty, so its `pass_labels` entry is `null`.",
   "engines": ["python", "electricity"],
   "expect": "success"
 }
