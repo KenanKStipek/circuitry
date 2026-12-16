@@ -130,7 +130,7 @@
 
     "EffectLabel": {
       "type": "string",
-      "description": "Mustache template rendered when this effect starts, against the same context its other templates see at that moment (inputs, earlier results, any enclosing loop's bindings). Cleaned and scrubbed the same way a run's own 'label' is: whitespace runs collapsed to one space, control characters and escape sequences dropped, trimmed, and cut at 64 characters; empty after cleaning means no label. A render failure warns once and the effect runs anyway with no label; a template that does not parse is a cof check error. Appears as 'label' on this effect's --events 'start' line and as meta.label in state, both only when it has one."
+      "description": "Mustache template rendered when this effect starts, against the same context its other templates see at that moment (inputs, earlier results, any enclosing loop's bindings). Cleaned the same way a run's own 'label' is: whitespace runs collapsed to one space, control characters and escape sequences dropped, trimmed, and cut at 64 characters; empty after cleaning means no label. Also scrubbed the way every other text an event line or the state already carries is -- a run's own 'label' is never scrubbed, since it renders before anything resolves a secret. A missing variable renders empty and warns about nothing; a template that does not parse is a cof check error, or, if it still reaches a run unchecked, warns once and the effect runs anyway with no label. Appears as 'label' on this effect's --events 'start' line and as meta.label in state, both only when it has one."
     },
 
     "ResumeMode": {
