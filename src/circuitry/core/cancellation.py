@@ -54,6 +54,7 @@ import queue
 import signal
 import struct
 import subprocess
+import sys
 import threading
 import time
 from collections.abc import Callable, Iterable, Iterator, Sequence
@@ -1526,6 +1527,127 @@ def _translate_newlines(data: bytes, encoding: str, errors: str) -> str:
     return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
+#: How long :func:`_wait_after_kill` polls `Popen.poll()` for a process
+#: `kill_process_group` already sent SIGKILL to before giving up on that
+#: and reaping it directly instead (#838).
+_KILL_WAIT_DEADLINE_SECONDS = 5.0
+
+
+def _wait_after_kill(
+    proc: subprocess.Popen[Any],
+    pgid: int | None,
+    pgid_seen_gone: list[bool],
+    *,
+    deadline_seconds: float = _KILL_WAIT_DEADLINE_SECONDS,
+    poll_seconds: float = _SIGNAL_POLL_SECONDS,
+) -> None:
+    """Wait for *proc*, whose group :func:`kill_process_group` has already
+    sent SIGKILL, with a deadline -- never ``Popen.wait()``'s own
+    unbounded wait (#838: a `cof` caught stuck for thirteen hours right
+    there, in the untimed branch of ``Popen._wait``, blocked taking
+    ``Popen``'s own ``_waitpid_lock`` -- a plain ``threading.Lock`` that
+    was left held, by a call this run's own cancellation path never
+    entered itself).
+
+    Polls with ``proc.poll()``, never ``wait()`` itself: ``poll()``'s own
+    ``_internal_poll`` only ever takes that same lock with a non-blocking
+    ``acquire(False)``, returning ``None`` at once instead of blocking
+    when some other call already holds it, stuck or not. Re-sends SIGKILL
+    to *pgid* on the same cadence :func:`_communicate_promptly` already
+    uses, for the same reason a single ``killpg`` from the signal handler
+    can still race a child the group's own leader forked right at that
+    instant.
+
+    Falls back to :func:`_reap_with_waitpid` -- a direct, lock-free
+    ``os.waitpid`` -- once *deadline_seconds* passes with ``poll()``
+    never once reporting the process gone: at that point something has
+    held ``_waitpid_lock`` for far longer than a killed child could ever
+    take to become a zombie, so waiting on it any further, through any
+    call that still goes anywhere near it, would only repeat the bug
+    this function exists to end.
+    """
+    deadline = time.monotonic() + deadline_seconds
+    while proc.poll() is None and time.monotonic() < deadline:
+        if pgid is not None and not pgid_seen_gone and _repeat_group_kill(pgid):
+            pgid_seen_gone.append(True)
+        time.sleep(poll_seconds)
+    if proc.returncode is None:
+        _reap_with_waitpid(proc)
+
+
+def _kill_and_wait_after_cancellation(
+    proc: subprocess.Popen[Any], pgid: int | None, pgid_seen_gone: list[bool]
+) -> None:
+    """``kill_process_group(proc)`` plus a bounded, reaping wait -- shared
+    by every exception path in :func:`run_tracked` that must end *proc*
+    rather than let it (or a wait for it) outlive the exception unwinding
+    past it (#838, #893).
+
+    One more ``killpg`` after the wait, unless :func:`_wait_after_kill`
+    (via `_communicate_promptly`'s own repeat-kill cadence) already
+    confirmed *pgid* empty: a child the group's own leader forked at the
+    exact instant of the first kill must not be left running past this
+    call either, the same reasoning as :func:`_repeat_group_kill`'s own
+    docstring.
+    """
+    kill_process_group(proc)
+    _wait_after_kill(proc, pgid, pgid_seen_gone)
+    if not pgid_seen_gone:
+        _repeat_group_kill(pgid)
+
+
+def _reap_with_waitpid(proc: subprocess.Popen[Any], *, deadline_seconds: float = 2.0) -> None:
+    """Set *proc*'s own ``returncode`` via a direct ``os.waitpid`` call,
+    bypassing ``Popen``'s own ``_waitpid_lock`` entirely (#838) -- called
+    only once :func:`_wait_after_kill`'s own deadline has already passed
+    with ``poll()`` never once seeing the process reaped through it.
+
+    POSIX only, like the rest of this module's own process-group handling
+    -- falls back to a plain, unbounded ``proc.wait()`` on any other
+    platform, exactly as before this function existed: *proc* there was
+    never put in its own process group either (see
+    :func:`kill_process_group`'s own docstring), and nothing has
+    established the same stuck-lock hazard off this platform.
+
+    ``os.waitpid(pid, os.WNOHANG)`` touches none of ``Popen``'s own
+    locking -- it is the same raw syscall ``Popen._try_wait`` wraps, used
+    directly here instead of through any ``Popen`` method that would take
+    that lock first. A process already sent SIGKILL should already be a
+    zombie by the time this runs (:func:`_wait_after_kill` already waited
+    several seconds and repeated the kill); this still polls a short
+    while rather than assuming so on the very first call, and always sets
+    ``returncode`` to something before returning, never leaves it unset
+    -- so a later ``Popen.__exit__``/``wait()`` call on the same object
+    (its own ``if self.returncode is not None: return self.returncode``
+    check, the very first thing either one does) never reaches that lock
+    either.
+    """
+    if proc.returncode is not None:
+        return
+    if os.name != "posix":
+        proc.wait()
+        return
+    deadline = time.monotonic() + deadline_seconds
+    while proc.returncode is None:
+        try:
+            pid, sts = os.waitpid(proc.pid, os.WNOHANG)
+        except ChildProcessError:
+            proc.returncode = 0
+            break
+        if pid == proc.pid:
+            try:
+                proc.returncode = os.waitstatus_to_exitcode(sts)
+            except ValueError:
+                proc.returncode = -signal.SIGKILL
+            break
+        if time.monotonic() >= deadline:
+            # Never leave this unset: a later `Popen.__exit__`/`wait()`
+            # call would otherwise reach `Popen`'s own lock again (#838).
+            proc.returncode = -signal.SIGKILL
+            break
+        time.sleep(0.05)
+
+
 def _communicate_promptly(
     proc: subprocess.Popen[Any],
     *,
@@ -1808,17 +1930,39 @@ def run_tracked(
         popen_kwargs["text"] = True
     if pass_fds:
         popen_kwargs["pass_fds"] = tuple(pass_fds)
-    proc = subprocess.Popen(
-        cmd,
-        start_new_session=(os.name == "posix" and (token.armed or new_session)),
-        **popen_kwargs,
-    )
-    # Captured once, right after Popen, not re-derived later: a pgid
-    # can never be reused while any member of it is still alive, so
-    # this stays valid through every repeat kill below, including one
-    # needed because of a process this same pgid's own leader forked
-    # after this (#385, see _repeat_group_kill's own docstring).
-    pgid = _isolated_pgid(proc)
+    # #893: a first signal's handler must not raise anywhere between
+    # creating this step's own process and handing it to the token --
+    # from `Popen()` through `track_cm.__enter__()` registering it.
+    # `CancellationToken.request` still runs off the raw signal
+    # regardless (`cli.interrupts._SignalWatcher`), so a process already
+    # tracked by the time a signal lands is still killed at once; this
+    # region only defers the *exception* a first signal's own handler
+    # would otherwise raise into `Popen()` itself (orphaning the child it
+    # had just forked, #893's own 35-of-39 case) or between `Popen()`
+    # returning and this process being tracked at all. The region is
+    # exited explicitly below, inside the `try` whose `except
+    # BaseException` kills and reaps this same process -- never before
+    # it -- so a parked exception that surfaces there is still caught by
+    # that cleanup rather than escaping around it.
+    region = deferred_signal_region()
+    region.__enter__()
+    try:
+        proc = subprocess.Popen(
+            cmd,
+            start_new_session=(os.name == "posix" and (token.armed or new_session)),
+            **popen_kwargs,
+        )
+        # Captured once, right after Popen, not re-derived later: a pgid
+        # can never be reused while any member of it is still alive, so
+        # this stays valid through every repeat kill below, including one
+        # needed because of a process this same pgid's own leader forked
+        # after this (#385, see _repeat_group_kill's own docstring).
+        pgid = _isolated_pgid(proc)
+        track_cm = token.track(proc)
+        track_cm.__enter__()
+    except BaseException:
+        region.__exit__(*sys.exc_info())
+        raise
     # A plain local in `_communicate_promptly` itself would be lost the
     # moment an exception unwinds through it -- this list is how it
     # tells the `except` blocks below not to repeat a `killpg` against a
@@ -1914,83 +2058,84 @@ def run_tracked(
     # comment). A cancellation that killed the process returns here too;
     # `_wait_for_line_reader` checks the token itself.
     success = False
-    with proc, token.track(proc):
-        try:
-            # Started only once *proc* is already tracked -- not right
-            # after `Popen` -- so a signal delivered between stealing
-            # `proc.stdout`/`proc.stderr` above and getting here, or a
-            # failed `Thread.start()` itself, can't orphan the child:
-            # either way `proc` is already inside `token.track(proc)` and
-            # this `with` block's own cleanup below still runs (#636
-            # follow-up).
-            for reader_thread, join_timeout in reader_threads:
-                reader_thread.start()
-                started_threads.append((reader_thread, join_timeout))
+    try:
+        with proc:
             try:
-                stdout, stderr = _communicate_promptly(
-                    proc, input=input, timeout=timeout, pgid=pgid,
-                    pgid_seen_gone=pgid_seen_gone,
-                    reader_done_events=reader_done_events,
-                )
-                success = True
-            except subprocess.TimeoutExpired:
-                # Never waits for a reader's own EOF (#741 follow-up) --
-                # exactly like a plain `communicate()` timing out never
-                # does either. Killing the group closes the write end of
-                # a pipe a same-group background child was still holding
-                # open, which is what lets the reader thread actually
-                # finish during the brief join below; a child outside the
-                # group (a detached session) is left exactly as it would
-                # be left with no live wiring at all -- still running,
-                # its reader thread still blocked, abandoned as a daemon
-                # thread rather than waited on.
-                kill_process_group(proc)
-                proc.wait()
-                # One more, after the process we were tracking has actually
-                # exited: a child it forked at the exact instant of the kill
-                # above must not be left running past a timed-out step
-                # either -- unless `_communicate_promptly` already confirmed
-                # the group empty, in which case the pgid may already be
-                # free for the kernel to reuse, and this would risk reaching
-                # an unrelated process instead of this one's own.
-                if not pgid_seen_gone:
-                    _repeat_group_kill(pgid)
-                raise
+                # *proc* is already tracked (above) -- the deferred-signal
+                # region opened before `Popen()` closes right here,
+                # lexically inside this `try`, so a signal parked while
+                # `Popen()`/`track_cm.__enter__()` ran is only ever raised
+                # once this `except` is in a position to kill and reap
+                # the very process it names (#893).
+                region.__exit__(None, None, None)
             except BaseException:
-                # Cancellation already killed this process's group from the
-                # signal handler; this is the fallback for anything else
-                # that unwinds through here, the same as ``run_binary``.
-                # Never waits for a reader's own EOF either, for the same
-                # reason as the timeout path above.
-                kill_process_group(proc)
-                proc.wait()
-                if not pgid_seen_gone:
-                    _repeat_group_kill(pgid)
+                _kill_and_wait_after_cancellation(proc, pgid, pgid_seen_gone)
                 raise
-        finally:
-            # The process has been waited on by now on every path above
-            # (normally inside `communicate()`, or by the `except` blocks'
-            # own `proc.wait()`). On the success path, `_communicate_promptly`
-            # already waited for every live-chunk reader's own EOF against
-            # the step's deadline (#741 follow-up), so this join is only
-            # ever a brief formality there; on a timeout/cancellation/other
-            # exception, a reader can still be blocked reading a pipe this
-            # step's own kill never reached (a detached session) -- this
-            # never waits for it either, leaving it running as an abandoned
-            # daemon thread rather than joining it unboundedly.
-            for reader_thread, join_timeout in started_threads:
-                if success and reader_thread is on_line_thread:
-                    continue
-                reader_thread.join(timeout=join_timeout)
-            # Only when `_communicate_promptly` returned: the process has
-            # exited (by itself, or killed by a cancellation), and what is
-            # left of its output is whatever `on_line_thread` has not
-            # handed on yet. `_wait_for_line_reader` waits for that and
-            # for nothing else.
-            if success and on_line_thread is not None:
-                reader_overran = _wait_for_line_reader(
-                    on_line_thread, on_line_activity, token, call_deadline
-                )
+            try:
+                # Started only once *proc* is already tracked -- not right
+                # after `Popen` -- so a signal delivered between stealing
+                # `proc.stdout`/`proc.stderr` above and getting here, or a
+                # failed `Thread.start()` itself, can't orphan the child:
+                # either way `proc` is already inside `token.track(proc)` and
+                # this `with` block's own cleanup below still runs (#636
+                # follow-up).
+                for reader_thread, join_timeout in reader_threads:
+                    reader_thread.start()
+                    started_threads.append((reader_thread, join_timeout))
+                try:
+                    stdout, stderr = _communicate_promptly(
+                        proc, input=input, timeout=timeout, pgid=pgid,
+                        pgid_seen_gone=pgid_seen_gone,
+                        reader_done_events=reader_done_events,
+                    )
+                    success = True
+                except subprocess.TimeoutExpired:
+                    # Never waits for a reader's own EOF (#741 follow-up) --
+                    # exactly like a plain `communicate()` timing out never
+                    # does either. Killing the group closes the write end of
+                    # a pipe a same-group background child was still holding
+                    # open, which is what lets the reader thread actually
+                    # finish during the brief join below; a child outside the
+                    # group (a detached session) is left exactly as it would
+                    # be left with no live wiring at all -- still running,
+                    # its reader thread still blocked, abandoned as a daemon
+                    # thread rather than waited on.
+                    _kill_and_wait_after_cancellation(proc, pgid, pgid_seen_gone)
+                    raise
+                except BaseException:
+                    # Cancellation already killed this process's group from the
+                    # signal handler; this is the fallback for anything else
+                    # that unwinds through here, the same as ``run_binary``.
+                    # Never waits for a reader's own EOF either, for the same
+                    # reason as the timeout path above.
+                    _kill_and_wait_after_cancellation(proc, pgid, pgid_seen_gone)
+                    raise
+            finally:
+                # The process has been waited on by now on every path above
+                # (normally inside `communicate()`, or by the `except` blocks'
+                # own `_wait_after_kill`). On the success path, `_communicate_promptly`
+                # already waited for every live-chunk reader's own EOF against
+                # the step's deadline (#741 follow-up), so this join is only
+                # ever a brief formality there; on a timeout/cancellation/other
+                # exception, a reader can still be blocked reading a pipe this
+                # step's own kill never reached (a detached session) -- this
+                # never waits for it either, leaving it running as an abandoned
+                # daemon thread rather than joining it unboundedly.
+                for reader_thread, join_timeout in started_threads:
+                    if success and reader_thread is on_line_thread:
+                        continue
+                    reader_thread.join(timeout=join_timeout)
+                # Only when `_communicate_promptly` returned: the process has
+                # exited (by itself, or killed by a cancellation), and what is
+                # left of its output is whatever `on_line_thread` has not
+                # handed on yet. `_wait_for_line_reader` waits for that and
+                # for nothing else.
+                if success and on_line_thread is not None:
+                    reader_overran = _wait_for_line_reader(
+                        on_line_thread, on_line_activity, token, call_deadline
+                    )
+    finally:
+        track_cm.__exit__(None, None, None)
 
     if reader_overran and timeout is not None:
         # The process exited in time, but its output had not all been
