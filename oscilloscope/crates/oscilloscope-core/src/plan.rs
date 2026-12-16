@@ -468,6 +468,43 @@ impl PlanTree {
         root.pointer(&pointer)?.as_array().map(|a| a.len() as u64)
     }
 
+    /// A named loop's own flow and `max_concurrency`, or `None` when
+    /// `path` doesn't match a loop entry at all -- issue #857's
+    /// "wide" is the loop's real concurrency, never its pass count: 1
+    /// for a chain loop (there is never a `while` loop in tree flow,
+    /// runtime-semantics §5.5), the concurrency cap or the pass count
+    /// for a tree loop.
+    pub fn loop_flow_and_concurrency(&self, path: &str) -> Option<(Flow, Option<u32>)> {
+        self.match_path(path)?
+            .entries
+            .iter()
+            .find_map(|e| match &e.kind {
+                PlanEntryKind::Loop {
+                    flow,
+                    max_concurrency,
+                    ..
+                } => Some((*flow, *max_concurrency)),
+                _ => None,
+            })
+    }
+
+    /// Whether `path` is a named `each` loop -- `false` for a `while`
+    /// loop (issue #857: only an `each` loop knows its passes
+    /// up front) and for anything that isn't a loop entry at all.
+    pub fn loop_is_each(&self, path: &str) -> bool {
+        self.match_path(path).is_some_and(|m| {
+            m.entries.iter().any(|e| {
+                matches!(
+                    &e.kind,
+                    PlanEntryKind::Loop {
+                        each_in_path: Some(_),
+                        ..
+                    }
+                )
+            })
+        })
+    }
+
     /// `path`'s earlier siblings in declaration order within its own
     /// enclosing chain (`Region::Block`) — empty for a path that isn't
     /// a direct child of one (the document root's own entry, a tree
@@ -1170,7 +1207,18 @@ fn walk_region(
         }
         Region::TryFinally { body, finally } => {
             walk_region(body, graft, trie, ctx);
-            walk_region(finally, graft, trie, ctx);
+            // `finally`'s own first op waits on every one of `body`'s
+            // top-level members, not just the ones in its own (fresh,
+            // per-`Region::Block`) `earlier` list -- otherwise the
+            // chain-flow heuristic (DESIGN.md §2.1 rule 1) sees an
+            // empty earlier-siblings list for it and calls it
+            // `LikelyRunning` from the first moment, before the try
+            // body has even started.
+            let mut earlier = collect_branch_paths(body, graft);
+            match finally.as_ref() {
+                Region::Block { ops, .. } => walk_block(ops, graft, &mut earlier, trie, ctx),
+                other => walk_region(other, graft, trie, ctx),
+            }
         }
     }
 }

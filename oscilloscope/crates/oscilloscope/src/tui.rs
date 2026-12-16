@@ -1815,6 +1815,39 @@ fn truncate_text(text: &str, max_chars: usize) -> String {
     }
 }
 
+/// A breadcrumb label (`build › iter_2 › built › tries › iter_0 ›
+/// reply`), cut to fit `max_chars`: whole parent segments drop from
+/// the front first, replaced by a single `⋯` (issue #857) --
+/// the step's own name, the breadcrumb's last segment, is the one
+/// part that says what is actually running, so a plain tail cut
+/// (`truncate_text`'s own rule, right for other text) must never be
+/// what drops it here. Falls back to a plain character cut of the
+/// step's own name alone once even `⋯ › {name}` doesn't fit.
+fn truncate_breadcrumb_keep_name(label: &str, max_chars: usize) -> String {
+    if label.chars().count() <= max_chars {
+        return label.to_string();
+    }
+    let segments: Vec<&str> = label.split(" › ").collect();
+    let Some((last, parents)) = segments.split_last() else {
+        return truncate_text(label, max_chars);
+    };
+    if parents.is_empty() {
+        return truncate_text(last, max_chars);
+    }
+    for keep in (0..parents.len()).rev() {
+        let kept = &parents[parents.len() - keep..];
+        let candidate = if kept.is_empty() {
+            format!("⋯ › {last}")
+        } else {
+            format!("⋯ › {} › {last}", kept.join(" › "))
+        };
+        if candidate.chars().count() <= max_chars {
+            return candidate;
+        }
+    }
+    truncate_text(last, max_chars)
+}
+
 /// The Tape's own bordered list title, shortened to `budget` chars
 /// before the border ever has to clip it (issue #684): `base`
 /// (`Tape · N Done · M Running · K Ahead · ▰ = unit t`) is never cut
@@ -9810,6 +9843,7 @@ fn draw_signal_now_pane(
         .add_modifier(Modifier::BOLD);
     let mut y = inner.y;
     let bottom = inner.y + inner.height;
+    const NOW_PANE_NAME_WIDTH: usize = 26;
     for row in &screen.now_pane.running {
         if y >= bottom {
             return;
@@ -9818,10 +9852,16 @@ fn draw_signal_now_pane(
             .slot
             .map(|s| format!(" \u{b7} slot {s}"))
             .unwrap_or_default();
+        // Issue #857: a long name must never run into its
+        // own time with no separator -- `truncate_text` always
+        // leaves room for the padding to add at least one space,
+        // the way `{:<26}` alone never does once the name itself
+        // is already 26 characters or longer.
+        let name = truncate_breadcrumb_keep_name(&row.label, NOW_PANE_NAME_WIDTH - 1);
         let line = pad_line(
             vec![
                 Span::styled("\u{25cf} ", running_style),
-                Span::styled(format!("{:<26}", row.label), bold),
+                Span::styled(format!("{name:<NOW_PANE_NAME_WIDTH$}"), bold),
                 Span::styled(format!("{}{slot}", row.what), muted),
             ],
             (inner.width - 1) as usize,
@@ -9950,7 +9990,7 @@ fn draw_signal_tile_now_pane(
         if y >= bottom {
             break;
         }
-        let name = truncate_text(&row.label, NAME_WIDTH - 1);
+        let name = truncate_breadcrumb_keep_name(&row.label, NAME_WIDTH - 1);
         let line = pad_line(
             vec![
                 Span::styled("● ", running_glyph_style),
@@ -9968,7 +10008,7 @@ fn draw_signal_tile_now_pane(
         if y >= bottom {
             break;
         }
-        let name = truncate_text(&row.label, NAME_WIDTH - 1);
+        let name = truncate_breadcrumb_keep_name(&row.label, NAME_WIDTH - 1);
         let line = pad_line(
             vec![
                 Span::styled("· ", faint),

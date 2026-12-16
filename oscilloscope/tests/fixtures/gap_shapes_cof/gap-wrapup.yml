@@ -1,0 +1,9 @@
+effects:
+  - type: tool
+    name: tidy
+    provider: json
+    params: {mode: stringify, input: {done: true}}
+  - type: tool
+    name: note
+    provider: json
+    params: {mode: stringify, input: {noted: true}}

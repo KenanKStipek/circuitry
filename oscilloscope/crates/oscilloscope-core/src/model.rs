@@ -587,6 +587,16 @@ impl NodeMeta {
     pub fn is_ok(&self) -> bool {
         self.completed_at.is_some() && self.error.is_none()
     }
+
+    /// This node's own `meta.mode == "each"` -- the fallback
+    /// `loop_is_each` call sites need for a loop the plan has no
+    /// entry for at all: `PlanTree::empty()` (`osi watch`/attach with
+    /// no `--plan`), or an `each` loop inside a `use: inline` child,
+    /// which the plan never grafts either way. Both engines write
+    /// `meta.mode` on every loop node regardless of plan coverage.
+    pub fn is_each_loop(&self) -> bool {
+        self.meta.get("mode").and_then(Value::as_str) == Some("each")
+    }
 }
 
 /// Walks a live-state (or final `--out`) snapshot's `prime` subtree,
@@ -1228,6 +1238,13 @@ pub struct RunModel {
     /// (an abort) still has this to end its elapsed time at, as long
     /// as something ever started or finished.
     latest_event_ts: Option<String>,
+    /// Every `end` event seen so far, counted once each regardless of
+    /// path (issue #857): the exact count the engine's own
+    /// `effects_run` counts, a container's own line included, so the
+    /// Totals row's effects counter can read it directly rather than
+    /// walking state, which a step that starts and ends between two
+    /// reads never shows up in at all.
+    effects_ended: u64,
     /// The instant elapsed time froze at, the first time a run was
     /// seen as not running with no other known instant to end at
     /// all -- set once, by [`RunModel::freeze_end_ts`], and never
@@ -1308,6 +1325,23 @@ pub struct RunModel {
     /// kind is never backfilled (it already carries its tokens from
     /// the moment it's pushed).
     unfilled_token_intervals: BTreeMap<String, Vec<usize>>,
+    /// `step_intervals`'s own highest index for each path (issue
+    /// #857) -- [`Self::last_step_interval`]'s own O(1) lookup,
+    /// updated at every push, so it never scans the whole log on
+    /// every row, every frame.
+    last_interval_index: BTreeMap<String, usize>,
+    /// `step_intervals`'s own highest index for each path, among
+    /// only the intervals that carry token figures of their own
+    /// (issue #857) -- [`Self::last_seen_tokens`]'s own O(1) lookup.
+    /// Updated at push (a state-sourced interval, which always
+    /// carries its own tokens already) and at backfill (an events-
+    /// sourced interval, which gets them later, `push_state_
+    /// interval`'s own issue #780 path) alike, but only when the
+    /// newly-known index is higher than whatever is recorded already
+    /// -- backfill can land on an older interval than the newest one
+    /// already indexed here for the same (possibly reused, unnamed-
+    /// loop) path.
+    last_interval_with_tokens_index: BTreeMap<String, usize>,
     /// `(path, created_at)` pairs already turned into a
     /// `step_intervals` entry by `observe`'s own state-based capture
     /// -- the dedup key for that half of the log.
@@ -1401,12 +1435,18 @@ pub struct StepInterval {
     pub start_ts: String,
     pub end_ts: String,
     pub ok: bool,
-    /// `None` for an events-sourced interval (DESIGN.md: events carry
-    /// no token/cost figures at all) -- state-sourced intervals
+    /// `None` for an events-sourced interval whose own `end` line
+    /// carried neither (an engine that doesn't write #860's own
+    /// token-count fields on it yet) -- state-sourced intervals
     /// always have a number here, `0` when the node reported none.
     pub tokens_sent: Option<u64>,
     pub tokens_received: Option<u64>,
     pub cost_usd: Option<f64>,
+    /// Issue #627/#780's cached input, the same "absent, not a false
+    /// zero" rule [`node_cached_tokens`] itself follows -- `None`
+    /// for an events-sourced interval with no `end`-line figure of
+    /// its own to carry it either.
+    pub tokens_cached_in: Option<u64>,
 }
 
 /// [`RunModel::step_intervals`]'s own bound (issue #649).
@@ -1458,6 +1498,7 @@ impl RunModel {
             run_end: None,
             run_end_ts: None,
             latest_event_ts: None,
+            effects_ended: 0,
             frozen_end_ts: None,
             latest_report: None,
             reports_by_path: BTreeMap::new(),
@@ -1470,6 +1511,8 @@ impl RunModel {
             paths_with_id_events: BTreeSet::new(),
             step_intervals: Vec::new(),
             unfilled_token_intervals: BTreeMap::new(),
+            last_interval_index: BTreeMap::new(),
+            last_interval_with_tokens_index: BTreeMap::new(),
             recorded_state_intervals: BTreeSet::new(),
             overflowed_minute_counts: BTreeMap::new(),
             overflowed_total_passes: 0,
@@ -1543,21 +1586,41 @@ impl RunModel {
                 ok,
                 ms,
                 error,
+                tokens_sent,
+                tokens_received,
+                tokens_cached_in,
+                tokens_cache_write: _,
+                cost_usd,
             } => {
+                self.effects_ended += 1;
                 self.ended_ms.insert(path.clone(), *ms);
                 self.note_event_ts(ts);
                 match id {
                     Some(id) => {
                         self.open_by_id.remove(id);
                         if let Some(start_ts) = self.start_ts_by_id.remove(id) {
+                            // Issue #855/#857: an `end` line's own
+                            // token counts, once an engine writes them, are
+                            // preferred over anything a later state snapshot
+                            // observes for the same effect -- they survive a
+                            // `use` child's own node leaving the state, where
+                            // state's own figures do not. `tokens_received`
+                            // only counts when `tokens_sent` is also present
+                            // (the same "both or neither" shape the run
+                            // totals themselves follow), so a line carrying
+                            // only one of the two never backfills a lopsided
+                            // figure.
                             self.push_step_interval(StepInterval {
                                 path: path.clone(),
                                 start_ts,
                                 end_ts: ts.clone(),
                                 ok: *ok,
-                                tokens_sent: None,
-                                tokens_received: None,
-                                cost_usd: None,
+                                tokens_sent: *tokens_sent,
+                                tokens_received: tokens_sent
+                                    .is_some()
+                                    .then(|| tokens_received.unwrap_or(0)),
+                                cost_usd: *cost_usd,
+                                tokens_cached_in: *tokens_cached_in,
                             });
                         }
                     }
@@ -1855,11 +1918,68 @@ impl RunModel {
         Some(info.concurrency.unwrap_or(info.branches))
     }
 
+    /// A named loop's own real concurrency (issue #857): `1`
+    /// for a chain loop, regardless of anything a `dispatch` event or
+    /// the plan's own `max_concurrency` might otherwise suggest --
+    /// a chain loop runs one pass at a time by construction. For a
+    /// tree loop, the exact `dispatch`-sourced bound when one has
+    /// arrived, else the plan's own `max_concurrency`, else `total`
+    /// (every pass could in principle run at once).
+    ///
+    /// `path` not matching a loop entry at all (`osi watch`/attach
+    /// with no `--plan`, or a loop inside a `use: inline:` child) has
+    /// no plan-sourced flow to read at all -- `is_each` (the node's
+    /// own `meta.mode`, the one thing that still says how the loop
+    /// runs without a plan) stands in for it: a loop that isn't an
+    /// `each` one is never tree flow (DESIGN.md's runtime-semantics:
+    /// there is never a `while` loop in tree flow), so it is `1`
+    /// wide, the same as a chain loop with a plan entry, never
+    /// `total` guessed as if every one of its passes might run at
+    /// once. An `each` loop with no plan entry has only the
+    /// `dispatch`-sourced bound left to say anything real about it;
+    /// `None` (never a guessed `total`) with none recorded.
+    pub fn loop_wide(&self, plan: &PlanTree, path: &str, total: u64, is_each: bool) -> Option<u64> {
+        match plan.loop_flow_and_concurrency(path) {
+            Some((Flow::Chain, _)) => Some(1),
+            Some((Flow::Tree, max_concurrency)) => Some(
+                self.running_or_queued_bound(path)
+                    .or_else(|| max_concurrency.map(u64::from))
+                    .unwrap_or(total),
+            ),
+            None if !is_each => Some(1),
+            None => self.running_or_queued_bound(path),
+        }
+    }
+
     /// `path`'s own latest `start` event `ts` -- a renderer's own
     /// fallback for a row events alone confirm running, before any
     /// state node exists for it to read `created_at` from at all.
     pub fn event_started_at(&self, path: &str) -> Option<&str> {
         self.started_at.get(path).map(String::as_str)
+    }
+
+    /// Every `end` line `--events` has carried so far, counted once
+    /// each regardless of path -- `None` without a single event
+    /// ever observed at all (no `--events` stream), so a caller can
+    /// tell "zero ends so far" apart from "nothing to read this
+    /// from" and fall back to counting from state instead (issue
+    /// #857).
+    pub fn effects_ended(&self) -> Option<u64> {
+        self.latest_event_ts.is_some().then_some(self.effects_ended)
+    }
+
+    /// Whether `path`'s own `end` line has already been read (issue
+    /// #857, with token counts now on it, #860): true for as long as
+    /// `--events` says it ended, even on a frame whose own state
+    /// snapshot simply hasn't caught up and still shows the node
+    /// running -- a sum over `flat`'s own "still running" nodes must
+    /// skip it, or its tokens land in both that sum and the durable
+    /// record its `end` line already pushed into `step_intervals`.
+    /// Cleared the instant a new `start` for the same (possibly
+    /// reused, unnamed-loop) path reopens it, same as `--events`'
+    /// own status for it does.
+    pub fn path_ended_by_events(&self, path: &str) -> bool {
+        self.ended.contains_key(path)
     }
 
     /// Every currently open (not yet ended) id'd `start` at `path` --
@@ -1916,14 +2036,38 @@ impl RunModel {
             return;
         }
         let unfilled = interval.tokens_sent.is_none();
+        let has_tokens = interval.tokens_sent.is_some() && interval.tokens_received.is_some();
         let path = interval.path.clone();
         let index = self.step_intervals.len();
         self.step_intervals.push(interval);
+        // Always the new highest index for `path` -- `index` only
+        // ever grows, one push at a time.
+        self.last_interval_index.insert(path.clone(), index);
+        if has_tokens {
+            self.note_interval_with_tokens(&path, index);
+        }
         if unfilled {
             self.unfilled_token_intervals
                 .entry(path)
                 .or_default()
                 .push(index);
+        }
+    }
+
+    /// Records `index` as `path`'s own newest token-bearing interval
+    /// (issue #857's indexed [`Self::last_seen_tokens`]) -- only if
+    /// it is actually newer than whatever is recorded there already,
+    /// since [`Self::push_state_interval`]'s own backfill can fill in
+    /// an older interval than the newest one already indexed for the
+    /// same (possibly reused, unnamed-loop) path.
+    fn note_interval_with_tokens(&mut self, path: &str, index: usize) {
+        let is_newer = self
+            .last_interval_with_tokens_index
+            .get(path)
+            .is_none_or(|&existing| index > existing);
+        if is_newer {
+            self.last_interval_with_tokens_index
+                .insert(path.to_string(), index);
         }
     }
 
@@ -1938,11 +2082,12 @@ impl RunModel {
     /// Pushes a state-sourced interval (`observe`'s own "just finished"
     /// hook) -- or, when `path` already has id-paired event coverage
     /// (issue #780), backfills tokens and cost onto that events-
-    /// sourced interval instead, since an `end` event carries neither
-    /// (DESIGN.md): the state node is the one source that ever does,
-    /// whichever source gave the interval its own timing. A no-op
-    /// once this exact `(path, created_at)` pass was already recorded
-    /// on an earlier redraw.
+    /// sourced interval instead, when its own `end` event carried
+    /// neither (an engine that doesn't write #860's own token-count
+    /// fields on it yet): the state node is the one source that
+    /// always has them, whichever source gave the interval its own
+    /// timing. A no-op once this exact `(path, created_at)` pass was
+    /// already recorded on an earlier redraw.
     fn push_state_interval(
         &mut self,
         path: &str,
@@ -1952,6 +2097,7 @@ impl RunModel {
     ) {
         let (tokens_sent, tokens_received) = node_tokens(&node.meta);
         let cost_usd = node.meta.get("cost_usd").and_then(Value::as_f64);
+        let tokens_cached_in = node_cached_tokens(&node.meta).0;
         if self.paths_with_id_events.contains(path) {
             // The matching `end` event already pushed this pass's own
             // `StepInterval` with its timing and no tokens (`None`);
@@ -1970,6 +2116,8 @@ impl RunModel {
                 interval.tokens_sent = Some(tokens_sent);
                 interval.tokens_received = Some(tokens_received);
                 interval.cost_usd = cost_usd;
+                interval.tokens_cached_in = tokens_cached_in;
+                self.note_interval_with_tokens(path, index);
             }
             return;
         }
@@ -1986,6 +2134,7 @@ impl RunModel {
             tokens_sent: Some(tokens_sent),
             tokens_received: Some(tokens_received),
             cost_usd,
+            tokens_cached_in,
         });
     }
 
@@ -1995,6 +2144,74 @@ impl RunModel {
     /// clock minute and in total, with no per-path timing.
     pub fn step_intervals(&self) -> &[StepInterval] {
         &self.step_intervals
+    }
+
+    /// Every token osi has ever actually seen, summed over every
+    /// finished interval it has recorded (issue #857) --
+    /// monotonically increasing across a run, never reduced merely
+    /// because a `use` child's own node later left the state. A
+    /// still-running node has no interval here yet (its own live
+    /// estimate, counted separately, covers it instead), so this
+    /// never double-counts one still in flight.
+    pub fn seen_token_totals(&self) -> (u64, u64) {
+        self.step_intervals.iter().fold((0, 0), |(sent, recv), iv| {
+            (
+                sent + iv.tokens_sent.unwrap_or(0),
+                recv + iv.tokens_received.unwrap_or(0),
+            )
+        })
+    }
+
+    /// Every cached-input token osi has ever seen for a path that
+    /// has since left `flat` entirely (issue #627/#780/#857, a `use`
+    /// child with declared `outputs:` chief among them), summed over
+    /// every interval recorded for it -- a caller sums `flat`'s own
+    /// present nodes separately, so this only ever adds a kept row's
+    /// contribution, never a still-present one's a second time. The
+    /// same "absent, not a false zero" rule [`node_cached_tokens`]
+    /// itself follows: `None` only when nothing kept has ever
+    /// reported one.
+    pub fn kept_cached_in_total(&self, flat: &BTreeMap<String, NodeMeta>) -> Option<u64> {
+        let mut any = false;
+        let mut total = 0u64;
+        for iv in &self.step_intervals {
+            if flat.contains_key(&iv.path) {
+                continue;
+            }
+            if let Some(n) = iv.tokens_cached_in {
+                any = true;
+                total += n;
+            }
+        }
+        any.then_some(total)
+    }
+
+    /// The last token figures osi ever actually saw for this exact
+    /// path (issue #857) -- a row whose own node has since
+    /// left the state (a `use` child that declared `outputs:`)
+    /// still reads its last known counts from here, rather than as
+    /// if it had never run at all. `None` either because nothing
+    /// was ever recorded for this path, or because what was
+    /// recorded (an events-sourced interval never backfilled with
+    /// state) never actually carried any token figures -- told
+    /// apart from a provider genuinely reporting zero, which is
+    /// `Some((0, 0))` here, the same "absent, not a false zero"
+    /// rule [`node_tokens`] itself follows. The most recent
+    /// matching interval wins, for an unnamed loop's own reused
+    /// path; a named loop's own `iter_N` paths are each unique
+    /// already, so this is unambiguous for them.
+    pub fn last_seen_tokens(&self, path: &str) -> Option<(u64, u64)> {
+        let &index = self.last_interval_with_tokens_index.get(path)?;
+        let iv = &self.step_intervals[index];
+        Some((iv.tokens_sent?, iv.tokens_received?))
+    }
+
+    /// The last finished interval recorded for this exact path, if
+    /// any (issue #857) -- a row's own clock time, same as
+    /// [`Self::last_seen_tokens`] for its counts.
+    pub fn last_step_interval(&self, path: &str) -> Option<&StepInterval> {
+        let &index = self.last_interval_index.get(path)?;
+        Some(&self.step_intervals[index])
     }
 
     /// `step_intervals()[i]`'s own `(start_s, end_s)`, run-relative to
@@ -2405,7 +2622,12 @@ impl RunModel {
                                 })
                             })
                     });
-                    if !has_real_pass {
+                    // A `while` loop's own `progress.total` is its
+                    // `max_iterations` bound, not a real pass count
+                    // (issue #857) -- only an `each` loop's total
+                    // is known up front, so only an `each` loop gets rows
+                    // padded ahead of its own dispatched passes.
+                    if !has_real_pass && plan.loop_is_each(loop_path) {
                         let total = flat
                             .get(loop_path)
                             .and_then(|n| n.progress_total)
@@ -3558,6 +3780,11 @@ mod tests {
             ok: true,
             ms: Some(300),
             error: None,
+            tokens_sent: None,
+            tokens_received: None,
+            tokens_cached_in: None,
+            tokens_cache_write: None,
+            cost_usd: None,
         });
         assert_eq!(model.event_duration_s("prime.fan.iter_0.work"), Some(0.3));
 
@@ -3572,6 +3799,47 @@ mod tests {
             model.event_started_at("prime.fan.iter_0.work"),
             Some("2026-01-01T11:00:01Z")
         );
+    }
+
+    /// Issue #857: with no plan entry for a loop at all (`osi watch`/
+    /// attach with no `--plan`, or a loop inside a `use: inline:`
+    /// child), a loop that isn't an `each` one is never tree flow
+    /// (DESIGN.md: there is never a `while` loop in tree flow) -- `1`
+    /// wide, never a guessed `total`.
+    #[test]
+    fn loop_wide_with_no_plan_entry_is_1_wide_for_a_loop_that_is_not_each() {
+        let model = RunModel::new();
+        let plan = PlanTree::empty();
+        assert_eq!(model.loop_wide(&plan, "prime.passes", 6, false), Some(1));
+    }
+
+    /// Issue #857: an `each` loop with no plan entry and a `dispatch`
+    /// event of its own still reads its real concurrency from that
+    /// event -- the one thing that says how it actually ran without
+    /// a plan to ask instead.
+    #[test]
+    fn loop_wide_with_no_plan_entry_reads_an_each_loops_own_dispatch_event() {
+        let mut model = RunModel::new();
+        let plan = PlanTree::empty();
+        model.observe_event(&Event::Dispatch {
+            ts: "t".to_string(),
+            path: "prime.items".to_string(),
+            branches: 3,
+            concurrency: Some(2),
+        });
+        assert_eq!(model.loop_wide(&plan, "prime.items", 3, true), Some(2));
+    }
+
+    /// Issue #857: an `each` loop with no plan entry and no
+    /// `dispatch` event either has nothing real to say how many of
+    /// its passes could run at once -- `None` (never a guessed
+    /// `total`, which would otherwise claim every pass might run
+    /// concurrently).
+    #[test]
+    fn loop_wide_with_no_plan_entry_and_no_dispatch_leaves_an_each_loops_width_out() {
+        let model = RunModel::new();
+        let plan = PlanTree::empty();
+        assert_eq!(model.loop_wide(&plan, "prime.items", 3, true), None);
     }
 
     #[test]
@@ -4240,6 +4508,11 @@ mod tests {
             ok: true,
             ms: Some(5),
             error: None,
+            tokens_sent: None,
+            tokens_received: None,
+            tokens_cached_in: None,
+            tokens_cache_write: None,
+            cost_usd: None,
         });
         model.observe_event(&Event::Start {
             ts: "t0".to_string(),
@@ -4253,6 +4526,11 @@ mod tests {
             ok: false,
             ms: Some(5),
             error: Some("boom".to_string()),
+            tokens_sent: None,
+            tokens_received: None,
+            tokens_cached_in: None,
+            tokens_cache_write: None,
+            cost_usd: None,
         });
         let state = json!({"prime": {"value": null, "meta": {"completed_at": null}}});
         let rows = model.observe(&state, &PlanTree::empty(), ProcessState::Running);
@@ -4329,6 +4607,11 @@ mod tests {
             ok: false,
             ms: Some(5),
             error: Some("boom".to_string()),
+            tokens_sent: None,
+            tokens_received: None,
+            tokens_cached_in: None,
+            tokens_cache_write: None,
+            cost_usd: None,
         });
         let state = json!({"prime": {"value": null, "meta": {"completed_at": null}}});
         let rows = model.observe(&state, &plan, ProcessState::Running);
@@ -4403,6 +4686,11 @@ mod tests {
             ok: false,
             ms: Some(5),
             error: Some("boom".to_string()),
+            tokens_sent: None,
+            tokens_received: None,
+            tokens_cached_in: None,
+            tokens_cache_write: None,
+            cost_usd: None,
         });
         model.observe_event(&Event::Start {
             ts: "t2".to_string(),
@@ -4434,6 +4722,11 @@ mod tests {
             ok: true,
             ms: Some(5),
             error: None,
+            tokens_sent: None,
+            tokens_received: None,
+            tokens_cached_in: None,
+            tokens_cache_write: None,
+            cost_usd: None,
         });
         let state = json!({"prime": {"value": null, "meta": {"completed_at": null}}});
         let rows = model.observe(&state, &PlanTree::empty(), ProcessState::exited(true));
@@ -4464,6 +4757,11 @@ mod tests {
             ok: true,
             ms: Some(5),
             error: None,
+            tokens_sent: None,
+            tokens_received: None,
+            tokens_cached_in: None,
+            tokens_cache_write: None,
+            cost_usd: None,
         });
         assert!(model.open_by_id.values().any(|p| p == "prime.u_nap"));
         assert_eq!(
@@ -4605,6 +4903,11 @@ mod tests {
             ok: true,
             ms: Some(5000),
             error: None,
+            tokens_sent: None,
+            tokens_received: None,
+            tokens_cached_in: None,
+            tokens_cache_write: None,
+            cost_usd: None,
         });
         model.observe_event(&Event::Start {
             ts: "2026-01-01T00:00:05Z".to_string(),
@@ -4618,6 +4921,11 @@ mod tests {
             ok: true,
             ms: Some(7000),
             error: None,
+            tokens_sent: None,
+            tokens_received: None,
+            tokens_cached_in: None,
+            tokens_cache_write: None,
+            cost_usd: None,
         });
         let intervals = model.step_intervals();
         assert_eq!(intervals.len(), 2);
@@ -4628,12 +4936,13 @@ mod tests {
         assert!(intervals.iter().all(|i| i.path == "prime.u_nap"));
     }
 
-    /// Issue #780: an id-paired `start`/`end` interval carries no
-    /// tokens or cost of its own (DESIGN.md: events never report
-    /// them), but once the matching state node shows the pass
-    /// finished, `observe`'s own "just finished" hook backfills them
-    /// onto that same interval rather than logging a second one or
-    /// leaving it without figures forever.
+    /// Issue #780: an id-paired `start`/`end` interval whose own
+    /// `end` line carries no tokens or cost (an engine that doesn't
+    /// write #860's own token-count fields on it yet) has none of
+    /// its own at push time, but once the matching state node shows
+    /// the pass finished, `observe`'s own "just finished" hook
+    /// backfills them onto that same interval rather than logging a
+    /// second one or leaving it without figures forever.
     #[test]
     fn step_intervals_with_id_events_backfill_tokens_from_state() {
         let mut model = RunModel::new();
@@ -4649,6 +4958,11 @@ mod tests {
             ok: true,
             ms: Some(5000),
             error: None,
+            tokens_sent: None,
+            tokens_received: None,
+            tokens_cached_in: None,
+            tokens_cache_write: None,
+            cost_usd: None,
         });
         let intervals = model.step_intervals();
         assert_eq!(intervals.len(), 1);
@@ -4709,6 +5023,11 @@ mod tests {
             ok: true,
             ms: Some(5000),
             error: None,
+            tokens_sent: None,
+            tokens_received: None,
+            tokens_cached_in: None,
+            tokens_cache_write: None,
+            cost_usd: None,
         });
         model.observe_event(&Event::End {
             ts: "2026-01-01T00:00:06Z".to_string(),
@@ -4717,6 +5036,11 @@ mod tests {
             ok: true,
             ms: Some(5000),
             error: None,
+            tokens_sent: None,
+            tokens_received: None,
+            tokens_cached_in: None,
+            tokens_cache_write: None,
+            cost_usd: None,
         });
         let intervals = model.step_intervals();
         assert_eq!(intervals.len(), 2);
@@ -4803,6 +5127,11 @@ mod tests {
                 ok: true,
                 ms: Some(60_000),
                 error: None,
+                tokens_sent: None,
+                tokens_received: None,
+                tokens_cached_in: None,
+                tokens_cache_write: None,
+                cost_usd: None,
             });
         }
         assert_eq!(model.step_intervals().len(), MAX_STEP_INTERVALS);

@@ -1047,7 +1047,14 @@ every existing test, sees the full, unfolded tree): on by default,
   own path. A step that is running, failed, queued or still pending
   is never folded into one of these. `⏎` on that row expands the
   group in place (adds its key to a per-session set folding skips);
-  `←` removes it again.
+  `←` removes it again. The frames never show one of these on the
+  Tape, so draw it from the rule alone: the last member's own clock
+  time; the breadcrumb of its parent, then the fold's own label
+  (`wrapup › 2 quick steps`); in the `what` column, the group's own
+  total duration, then its members' own names joined with ` · `, cut
+  with `⋯` once they would not otherwise fit; an empty token column.
+  The Tape's own Done count counts every member a folded row stands
+  for, never the one row it draws as.
 - **Pass labels.** A loop pass is labelled `pass N of M` in the
   orchestration pane (1-based; `pass N` alone while the loop's own
   `progress.total` isn't known yet) -- the state pane keeps the real

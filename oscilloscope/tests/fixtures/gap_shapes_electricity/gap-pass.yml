@@ -1,0 +1,8 @@
+effects:
+  - type: prompt
+    name: ask
+    template: "one question for this pass"
+  - type: tool
+    name: settle
+    provider: shell
+    params: {command: sleep, args: ["4"], allowed_commands: [sleep]}
