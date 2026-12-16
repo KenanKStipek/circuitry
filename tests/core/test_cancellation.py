@@ -1011,6 +1011,28 @@ def test_run_tracked_on_line_failure_does_not_stop_draining_stdout(
     assert any("on_line" in record.message for record in caplog.records)
 
 
+def test_run_tracked_on_line_lagging_past_5s_still_drains_fully_when_time_remains() -> None:
+    """The initial 5s join for the ``on_line`` reader thread is only a
+    first bound: a reader still draining already-printed output past it
+    -- a slow synchronous ``on_line`` callback, not a child that kept the
+    pipe open -- gets the rest of this call's own timeout too, rather
+    than ``run_tracked`` returning with the lines collected so far and
+    silently cutting the output short (#856 follow-up).
+    """
+
+    def _on_line(line: str) -> None:
+        if line == "line-0":
+            time.sleep(6.0)
+
+    script = "for i in range(3): print('line-%d' % i)"
+    t0 = time.monotonic()
+    result = run_tracked([sys.executable, "-c", script], on_line=_on_line, timeout=20.0)
+    elapsed = time.monotonic() - t0
+
+    assert result.stdout == "line-0\nline-1\nline-2\n"
+    assert elapsed < 20.0, f"run_tracked took {elapsed:.1f}s -- it waited out the full timeout"
+
+
 def test_run_tracked_decode_error_mid_stream_drains_to_eof_then_fails(
     caplog: pytest.LogCaptureFixture,
 ) -> None:

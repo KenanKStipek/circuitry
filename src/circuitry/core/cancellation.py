@@ -1570,6 +1570,9 @@ def run_tracked(
     """
     token = get_token()
     token.check()
+    # `None` when *timeout* is -- an `on_line` reader is then given no
+    # extra time past its own 5s bound either, below.
+    call_deadline = None if timeout is None else time.monotonic() + timeout
     cmd = list(cmd)
     popen_kwargs: dict[str, Any] = {"cwd": cwd, "env": env}
     if capture_output:
@@ -1621,18 +1624,20 @@ def run_tracked(
     # its EOF against the deadline (or an except block's own kill ended the
     # step without waiting for it); `on_line`'s reader keeps its 5s bound.
     reader_threads: list[tuple[threading.Thread, float | None]] = []
+    # Kept so the finally block below can give this one thread — and only
+    # this one, and only once the run itself succeeded — more than its
+    # initial 5s join (see the finally block's own comment).
+    on_line_thread: threading.Thread | None = None
     if on_line is not None and proc.stdout is not None:
         stdout_lines = []
         raw_stdout = proc.stdout
         proc.stdout = None
-        reader_threads.append((
-            threading.Thread(
-                target=_read_lines_promptly,
-                args=(raw_stdout, on_line, stdout_lines, decode_errors),
-                daemon=True,
-            ),
-            5.0,
-        ))
+        on_line_thread = threading.Thread(
+            target=_read_lines_promptly,
+            args=(raw_stdout, on_line, stdout_lines, decode_errors),
+            daemon=True,
+        )
+        reader_threads.append((on_line_thread, 5.0))
     if on_live_chunk is not None:
         if proc.stdout is not None:
             stdout_chunks = []
@@ -1672,6 +1677,11 @@ def run_tracked(
     # raised (#636's `reader_started` flag, generalized from one thread
     # to this list).
     started_threads: list[tuple[threading.Thread, float | None]] = []
+    # Set once `_communicate_promptly` returns without raising — the
+    # finally block's own extra join for `on_line_thread` is gated on
+    # this, never on a timeout/cancellation/other-exception path (see
+    # that block's own comment).
+    success = False
     with proc, token.track(proc):
         try:
             # Started only once *proc* is already tracked -- not right
@@ -1690,6 +1700,7 @@ def run_tracked(
                     pgid_seen_gone=pgid_seen_gone,
                     reader_done_events=reader_done_events,
                 )
+                success = True
             except subprocess.TimeoutExpired:
                 # Never waits for a reader's own EOF (#741 follow-up) --
                 # exactly like a plain `communicate()` timing out never
@@ -1737,6 +1748,18 @@ def run_tracked(
             # daemon thread rather than joining it unboundedly.
             for reader_thread, join_timeout in started_threads:
                 reader_thread.join(timeout=join_timeout)
+            # On the success path only: the process has already exited and
+            # closed its end of the pipe, so `on_line_thread` lagging past
+            # its initial 5s join (a slow `on_line` callback, e.g. a
+            # synchronous `--events` write) means it is still draining
+            # already-written output, not blocked on a child that kept the
+            # pipe open — keep joining it, up to this call's own remaining
+            # timeout, rather than using the lines collected so far and
+            # silently cutting the output short.
+            if success and on_line_thread is not None and on_line_thread.is_alive():
+                remaining = None if call_deadline is None else max(0.0, call_deadline - time.monotonic())
+                if remaining is None or remaining > 0:
+                    on_line_thread.join(timeout=remaining)
 
     if stdout_lines is not None:
         stdout = "".join(stdout_lines)

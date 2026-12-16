@@ -1823,7 +1823,23 @@ class PromptRuntime:
         # non-streaming one has nothing for `LivePublisher`'s own writer
         # thread to do beyond the one write below and the clearing write
         # in `finally` -- skip spawning it at all.
-        publisher = LivePublisher(lambda snapshot: store.set(f"{name}.meta.live", snapshot)) if streaming else None
+        # Guards the race between a publish `LivePublisher.close()`'s own
+        # bounded join didn't actually wait out (still running when it
+        # timed out, #856 follow-up) and the `finally` block below's own
+        # clear: that publish calls `_publish_live`, which checks this
+        # flag -- set under the same lock, right before the clear -- so a
+        # publish landing after is a no-op instead of re-adding
+        # `meta.live` once the attempt already cleared it.
+        live_cleared_lock = threading.Lock()
+        live_cleared = False
+
+        def _publish_live(snapshot: dict[str, Any]) -> None:
+            with live_cleared_lock:
+                if live_cleared:
+                    return
+                store.set(f"{name}.meta.live", snapshot)
+
+        publisher = LivePublisher(_publish_live) if streaming else None
 
         progress_lock = threading.Lock()
         last_progress_fired_at: list[float | None] = [None]
@@ -1867,6 +1883,8 @@ class PromptRuntime:
         finally:
             if publisher is not None:
                 publisher.close()
+            with live_cleared_lock:
+                live_cleared = True
             store.unset(f"{name}.meta.live")
 
     def _generate_with_fallbacks(
