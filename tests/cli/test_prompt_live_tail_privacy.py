@@ -103,11 +103,24 @@ def _invoke(tmp_path: Path, config: dict[str, Any], stream: Path) -> dict[str, P
         ],
         env={"FAKE_STREAM": str(stream)},
     )
-    assert result.exit_code == 0, result.stdout
-    _assert_marker_absent_everywhere(tmp_path, files_before, result.stdout, MARKER_THINKING)
+    assert result.exit_code == 0, result.output
+    _assert_marker_absent_everywhere(tmp_path, files_before, result.output, MARKER_THINKING)
     _assert_marker_absent_everywhere(
-        tmp_path, files_before, result.stdout, MARKER_TEXT_MIDSTREAM
+        tmp_path, files_before, result.output, MARKER_TEXT_MIDSTREAM
     )
+    # A reader that reads nothing (a fake CLI that never streamed, a
+    # broken `on_progress` wiring, ...) would trivially pass every
+    # marker-absence check above -- this fails that case by requiring
+    # the attempt to have actually published a `progress` line.
+    events_lines = [
+        json.loads(line)
+        for line in paths["events"].read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    assert any(
+        line.get("ev") == "progress" and line.get("path") == "prime.greeting"
+        for line in events_lines
+    ), events_lines
     return paths
 
 
