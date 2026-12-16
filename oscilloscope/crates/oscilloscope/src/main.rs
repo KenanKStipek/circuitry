@@ -44,8 +44,6 @@ use oscilloscope_core::observe::{
     tail_transcript_lines,
 };
 use oscilloscope_core::plan::PlanTree;
-use ratatui::Terminal;
-use ratatui::backend::CrosstermBackend;
 
 use keys::App;
 use oscilloscope_core::supervise::{
@@ -2422,8 +2420,8 @@ fn run_tui(
     )> = None;
     let mut theme_banner_until: Option<Instant> = None;
 
-    let guard_and_terminal = TerminalGuard::enter()
-        .and_then(|g| Terminal::new(CrosstermBackend::new(std::io::stdout())).map(|t| (g, t)));
+    let guard_and_terminal =
+        TerminalGuard::enter().and_then(|g| terminal::FullScreenTerminal::new().map(|t| (g, t)));
     let (_guard, mut terminal) = match guard_and_terminal {
         Ok(pair) => pair,
         Err(err) => {
@@ -4296,16 +4294,13 @@ fn run_tui_watch(
     // real guard also owns tearing it down.
     let (_guard, guard_and_terminal) = if manage_terminal {
         let pair = TerminalGuard::enter()
-            .and_then(|g| Terminal::new(CrosstermBackend::new(std::io::stdout())).map(|t| (g, t)));
+            .and_then(|g| terminal::FullScreenTerminal::new().map(|t| (g, t)));
         match pair {
             Ok((g, t)) => (Some(g), Ok(t)),
             Err(err) => (None, Err(err)),
         }
     } else {
-        (
-            None,
-            Terminal::new(CrosstermBackend::new(std::io::stdout())),
-        )
+        (None, terminal::FullScreenTerminal::new())
     };
     let mut terminal = match guard_and_terminal {
         Ok(t) => t,
@@ -5334,7 +5329,7 @@ fn run_select_screen(
     // without this, the first draw below would only send the cells
     // that differ from blank, leaving that old content on screen
     // underneath the new one.
-    let mut terminal = match Terminal::new(CrosstermBackend::new(std::io::stdout())) {
+    let mut terminal = match terminal::FullScreenTerminal::new() {
         Ok(t) => t,
         Err(err) => {
             eprintln!("osi: couldn't start the TUI ({err})");
@@ -6288,7 +6283,7 @@ fn run_all_grid_screen(
     event_rx: EventReader,
     all_state: &mut keys::AllState,
 ) -> (AllAction, EventReader, theme::ThemeName) {
-    let mut terminal = match Terminal::new(CrosstermBackend::new(std::io::stdout())) {
+    let mut terminal = match terminal::FullScreenTerminal::new() {
         Ok(t) => t,
         Err(err) => {
             eprintln!("osi: couldn't start the TUI ({err})");
@@ -6523,7 +6518,7 @@ fn run_combined_signal_leg(
     event_rx: EventReader,
     all_state: &mut keys::AllState,
 ) -> (CombinedLegAction, EventReader, theme::ThemeName) {
-    let mut terminal = match Terminal::new(CrosstermBackend::new(std::io::stdout())) {
+    let mut terminal = match terminal::FullScreenTerminal::new() {
         Ok(t) => t,
         Err(err) => {
             eprintln!("osi: couldn't start the TUI ({err})");
