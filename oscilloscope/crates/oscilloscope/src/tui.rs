@@ -14876,11 +14876,24 @@ fn flow_paint_fork(
     )
 }
 
-fn flow_key_bar_items(area_width: u16) -> Vec<(&'static str, &'static str)> {
+fn flow_key_bar_items(
+    area_width: u16,
+    selecting_stations: bool,
+) -> Vec<(&'static str, &'static str)> {
     // DESIGN.md §6.3g: the rail's own level keys -- `enter` goes a
     // level in, `esc` a level out, `[`/`]` steps a sequential loop's
-    // own pass, `↑↓` selects a lane.
-    let mut items = vec![("←→", "Scroll")];
+    // own pass, `↑↓` selects a lane. Issue #704 rule 3, unchanged by
+    // the level: with follow off or the run ended, `←→` moves the
+    // selected station instead of scrolling the rail, and the bar's
+    // own label follows whichever one actually happens.
+    let mut items = vec![(
+        "←→",
+        if selecting_stations {
+            "Select"
+        } else {
+            "Scroll"
+        },
+    )];
     // Below the three-pane threshold (DESIGN.md's own §5, 100×30,
     // the same one the Story pane itself drops below), `↑↓ Lane` goes
     // too -- there's no Story pane left for it to change the
@@ -17360,7 +17373,12 @@ fn draw_flow(
     let key_bar_items = if app.tape_fullscreen_step {
         fullscreen_step_key_bar_items(full_area.width >= 80)
     } else {
-        flow_key_bar_items(full_area.width)
+        let run_ended = matches!(
+            screen.head,
+            oscilloscope_core::screens::TapeHead::Ended { .. }
+                | oscilloscope_core::screens::TapeHead::Failed { .. }
+        );
+        flow_key_bar_items(full_area.width, !app.follow || run_ended)
     };
     draw_key_bar(frame, sections[3], &key_bar_items, ctx);
 

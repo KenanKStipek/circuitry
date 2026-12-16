@@ -25,4 +25,4 @@ expression: text
 "│ tool · shell                                                                                     │"
 "╰──────────────────────────────────────────────────────────────────────────────────────────────────╯"
 "                                                                                                    "
-" ←→ Scroll  ↑↓ Lane  enter In  esc Out  [/] Pass  f Follow  +/- Lanes  0-3 Screens   ? Help  q Quit "
+" ←→ Select  ↑↓ Lane  enter In  esc Out  [/] Pass  f Follow  +/- Lanes  0-3 Screens   ? Help  q Quit "
