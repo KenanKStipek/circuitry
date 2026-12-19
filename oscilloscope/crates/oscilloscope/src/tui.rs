@@ -1848,6 +1848,43 @@ fn truncate_breadcrumb_keep_name(label: &str, max_chars: usize) -> String {
     truncate_text(last, max_chars)
 }
 
+/// The Flow rail's own breadcrumb row (DESIGN.md §6.3g / §2.3):
+/// `run`, then one `›`-joined segment per container on the way down
+/// to the level actually drawn -- cut from the left with a single
+/// `⋯` when it doesn't fit `width`, keeping as many of its own
+/// trailing (innermost) segments as still do
+/// ([`truncate_breadcrumb_keep_name`]'s own rule), rather than a
+/// plain paragraph's own hard clip on the right. `run` itself draws
+/// in `muted`, every `⋯` and every `›` in `dim`; a real segment's
+/// own text draws in `text`.
+fn flow_breadcrumb_spans(
+    segments: &[String],
+    width: usize,
+    muted: Style,
+    dim: Style,
+    text: Style,
+) -> Vec<Span<'static>> {
+    let mut parts: Vec<String> = vec!["run".to_string()];
+    parts.extend(segments.iter().cloned());
+    let label = parts.join(" › ");
+    let cut = truncate_breadcrumb_keep_name(&label, width.saturating_sub(1));
+    let mut spans = vec![Span::styled(" ".to_string(), muted)];
+    for (i, token) in cut.split(" › ").enumerate() {
+        if i > 0 {
+            spans.push(Span::styled(" › ".to_string(), dim));
+        }
+        let style = if token == "run" {
+            muted
+        } else if token == "⋯" {
+            dim
+        } else {
+            text
+        };
+        spans.push(Span::styled(token.to_string(), style));
+    }
+    spans
+}
+
 /// The Tape's own bordered list title, shortened to `budget` chars
 /// before the border ever has to clip it (issue #684): `base`
 /// (`Tape · N Done · M Running · K Ahead · ▰ = unit t`) is never cut
@@ -18989,24 +19026,20 @@ fn draw_flow_level_rail_pane(
     );
 
     // DESIGN.md §6.3g: the breadcrumb above the rail, naming every
-    // loop container down to the level actually drawn, every one
-    // with its own progress; "run" alone at the run's own level.
-    // "run" itself and the `›` separators are muted; each segment's
-    // own name and progress stay at full text brightness.
-    let mut breadcrumb_spans = vec![Span::styled(
-        " run".to_string(),
+    // container down to the level actually drawn that is one of
+    // several steps of its own parent, every loop with its own
+    // progress; "run" alone at the run's own level. "run" itself
+    // and the `›` separators are muted; each segment's own name
+    // and progress stay at full text brightness. Cut from the left
+    // with `⋯`, keeping the innermost levels, once it does not fit
+    // -- never a plain paragraph's own hard clip on the right.
+    let breadcrumb_spans = flow_breadcrumb_spans(
+        &screen.breadcrumb,
+        inner.width as usize,
         Style::default().fg(ctx.theme.fg_muted),
-    )];
-    for segment in &screen.breadcrumb {
-        breadcrumb_spans.push(Span::styled(
-            " \u{203a} ".to_string(),
-            Style::default().fg(ctx.theme.dim),
-        ));
-        breadcrumb_spans.push(Span::styled(
-            segment.clone(),
-            Style::default().fg(ctx.theme.text),
-        ));
-    }
+        Style::default().fg(ctx.theme.dim),
+        Style::default().fg(ctx.theme.text),
+    );
     frame.render_widget(
         Paragraph::new(Line::from(breadcrumb_spans)),
         Rect {
@@ -22790,6 +22823,53 @@ mod tape_breadcrumb_tests {
         );
         assert_eq!(tape_loop_counts("loop · each g · 2 passes"), None);
         assert_eq!(tape_loop_counts("3 passes · 2 wide · 1 done"), None);
+    }
+}
+
+/// Issue #863: the Flow rail's own breadcrumb row, cut from the
+/// left with a single ⋯ when it does not fit, keeping the
+/// innermost (trailing) levels -- never a plain paragraph's own
+/// hard clip on the right.
+#[cfg(test)]
+mod flow_breadcrumb_tests {
+    use super::*;
+
+    fn plain(spans: Vec<Span<'static>>) -> String {
+        spans.into_iter().map(|s| s.content.into_owned()).collect()
+    }
+
+    #[test]
+    fn a_short_chain_draws_in_full() {
+        let text = plain(flow_breadcrumb_spans(
+            &["rounds 2 of ≤6".to_string()],
+            40,
+            Style::default(),
+            Style::default(),
+            Style::default(),
+        ));
+        assert_eq!(text, " run › rounds 2 of ≤6");
+    }
+
+    #[test]
+    fn a_long_chain_cuts_from_the_left_keeping_the_innermost_levels() {
+        let segments = vec![
+            "groups 2 of ≤6".to_string(),
+            "files 3 of 8".to_string(),
+            "build".to_string(),
+        ];
+        let text = plain(flow_breadcrumb_spans(
+            &segments,
+            40,
+            Style::default(),
+            Style::default(),
+            Style::default(),
+        ));
+        assert!(text.chars().count() <= 40, "{text:?}");
+        assert_eq!(text, " ⋯ › files 3 of 8 › build");
+        assert!(
+            !text.contains("run"),
+            "run itself should be the first to drop; {text:?}"
+        );
     }
 }
 

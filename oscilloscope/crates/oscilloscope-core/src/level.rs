@@ -531,12 +531,15 @@ pub(crate) fn is_under(container: &str, path: &str) -> bool {
 /// `items 5 of 6`) and that pass's own label after the count when
 /// it has one (`parts 1 of 2 · roof`) -- the pass whose steps the
 /// rail shows, which is not the pass the loop is on once `[`, `]`
-/// or `enter` went to an earlier one. `focus` itself never gets
-/// its own segment (its own steps are the rail, not a breadcrumb
-/// entry), and a plain sequential container on the way down (a
-/// `use`, a chain `dynamic`) contributes none either:
-/// [`crate::fold::fold_rows`] already folds it into the rail's own
-/// first station's label instead.
+/// or `enter` went to an earlier one. Every other container on the
+/// way down gets a plain segment, its own name alone, but only once
+/// it is one of several steps of its own parent (a `use` among
+/// other steps, a tree dynamic's own branch) -- [`crate::fold::
+/// fold_rows`] already folds a parent's own lone step into the
+/// rail's own first station's label instead, so that one
+/// contributes no segment of its own. `focus` itself never gets its
+/// own segment (its own steps are the rail, not a breadcrumb
+/// entry).
 pub fn breadcrumb(
     rows: &[Row],
     flat: &BTreeMap<String, NodeMeta>,
@@ -544,18 +547,51 @@ pub fn breadcrumb(
     focus: &str,
 ) -> Vec<String> {
     rows.iter()
-        .filter(|r| r.kind == RowKind::Loop && is_under(&r.path, focus) && r.path != focus)
-        .map(|r| match pass_index_under(&r.path, focus) {
-            Some(index) => {
-                let count = loop_count_text(r, flat, plan, index + 1);
-                match crate::rail::pass_label(&r.path, index, flat) {
-                    Some(label) => format!("{} {count} · {label}", r.label),
-                    None => format!("{} {count}", r.label),
-                }
+        .filter(|r| {
+            is_under(&r.path, focus)
+                && r.path != focus
+                && r.kind != RowKind::Root
+                && r.kind != RowKind::Pass
+                && (r.kind == RowKind::Loop || is_one_of_several_steps(rows, r))
+        })
+        .map(|r| {
+            if r.kind != RowKind::Loop {
+                return r.label.clone();
             }
-            None => loop_breadcrumb_segment(r, flat, plan),
+            match pass_index_under(&r.path, focus) {
+                Some(index) => {
+                    let count = loop_count_text(r, flat, plan, index + 1);
+                    match crate::rail::pass_label(&r.path, index, flat) {
+                        Some(label) => format!("{} {count} · {label}", r.label),
+                        None => format!("{} {count}", r.label),
+                    }
+                }
+                None => loop_breadcrumb_segment(r, flat, plan),
+            }
         })
         .collect()
+}
+
+/// Whether `row` is one of two or more direct children of its own
+/// parent row -- the breadcrumb's own test for a non-loop container
+/// on the way down to `focus` (a `use` among other steps, a tree
+/// dynamic's own branch), since a parent's lone step is folded away
+/// before the breadcrumb ever sees it. `false` for the run's own
+/// root, which has no parent of its own.
+fn is_one_of_several_steps(rows: &[Row], row: &Row) -> bool {
+    let Some(parent_depth) = row.depth.checked_sub(1) else {
+        return false;
+    };
+    let Some(parent) = rows
+        .iter()
+        .find(|p| p.depth == parent_depth && is_under(&p.path, &row.path))
+    else {
+        return false;
+    };
+    rows.iter()
+        .filter(|r| r.depth == row.depth && is_under(&parent.path, &r.path))
+        .count()
+        >= 2
 }
 
 /// Which pass of `loop_path`'s own loop `path` lies in (the `iter_N`
@@ -1067,6 +1103,24 @@ effects:
         let plan = PlanTree::empty();
         let crumbs = breadcrumb(&rows, &flat, &plan, "run.rounds.iter_1.items.iter_4");
         assert_eq!(crumbs, vec!["rounds 2 of ≤6", "items 5 of 6"]);
+    }
+
+    /// Issue #863: a non-loop container on the way down (`b`, a
+    /// `use` among `a` and `b`, both of their parent's own steps)
+    /// gets its own plain segment, with no count of its own -- the
+    /// generic container `a` folds away on its own (a leaf, not an
+    /// ancestor of `focus` at all), so only `b` shows.
+    #[test]
+    fn breadcrumb_names_a_container_that_is_one_of_several_steps_of_its_parent() {
+        let rows = vec![
+            row("run", 0, RowKind::Root, StatusKind::Running, true),
+            row("run.a", 1, RowKind::Tool, StatusKind::Done, false),
+            row("run.b", 1, RowKind::Use, StatusKind::Running, true),
+            row("run.b.inner", 2, RowKind::Tool, StatusKind::Running, false),
+        ];
+        let flat = BTreeMap::new();
+        let plan = PlanTree::empty();
+        assert_eq!(breadcrumb(&rows, &flat, &plan, "run.b.inner"), vec!["b"]);
     }
 
     fn loop_node(meta: serde_json::Value) -> NodeMeta {
