@@ -77,7 +77,13 @@ from .effective_settings import (
     resolve_effective_settings,
     secret_definition_sources,
 )
-from .events import EventLog, _effect_totals_fields, _int_field, _int_field_optional
+from .events import (
+    EventLog,
+    _effect_totals_fields,
+    _expect_totals_fields,
+    _int_field,
+    _int_field_optional,
+)
 from .interrupts import SigHupInterrupt, SigTermInterrupt
 from .library_sources import LibraryRegistry, LibrarySourceError
 from .live_state import LiveStateMirror
@@ -363,6 +369,18 @@ def _run_totals(state: dict[str, Any], *, wall_time_s: float) -> dict[str, Any]:
         cost = meta.get("cost_usd")
         if isinstance(cost, (int, float)) and not isinstance(cost, bool):
             cost_usd = (cost_usd or 0.0) + cost
+        # A model-mode `expect:` check's own tokens/cost, summed over every
+        # attempt it ran (#866) -- the same walk `_effect_totals_fields`
+        # does for the live accumulator below.
+        expect_fields = _expect_totals_fields(meta)
+        tokens_sent += expect_fields.get("tokens_sent", 0)
+        tokens_received += expect_fields.get("tokens_received", 0)
+        if "tokens_cached_in" in expect_fields:
+            tokens_cached_in = (tokens_cached_in or 0) + expect_fields["tokens_cached_in"]
+        if "tokens_cache_write" in expect_fields:
+            tokens_cache_write = (tokens_cache_write or 0) + expect_fields["tokens_cache_write"]
+        if "cost_usd" in expect_fields:
+            cost_usd = (cost_usd or 0.0) + expect_fields["cost_usd"]
     totals: dict[str, Any] = {
         "wall_time_s": wall_time_s,
         "effects_run": effects_run,

@@ -4328,11 +4328,17 @@ long before the run's own end.
 **The bursts are named (issue #862).** One row directly under the time axis (`tui::draw_signal_burst_labels`,
 between the seconds row and the ordinary step rows, present only while it has something to draw in the
 window) names every burst in the visible window that no [`screens::SignalStepRow`] above it already names:
-a step inside a loop pass or a `use` child, by its own leaf name (never its breadcrumb), its glyph and its
-tokens, sent and received together (`✓ polish 23.7 kt`); a running one reads what the model is doing instead,
-when the engine says so (issue #856's `meta.live.phase`), in the same `{phase} {elapsed}` form a top-level
-running prompt's own row already uses. The "already named" set (`screens::build_signal`'s own `named_paths`)
-is exact, built from the same three things a step row's own text is built from, nothing else:
+a step inside a loop pass or a `use` child, by its own `label:` (issue #861) when it has one, else its own
+bare leaf name (never its breadcrumb), with the nearest ancestor pass's own label in front when that pass has
+one too (`roof › ask`), its glyph and its tokens, sent and received together (`✓ polish 23.7 kt`); a running
+one reads what the model is doing instead, when the engine says so (issue #856's `meta.live.phase`), in the
+same `{phase} {elapsed}` form a top-level running prompt's own row already uses. Two bursts in the same
+visible window whose labels would still read the same (issue #885) each fall back instead to the nearest
+ancestor loop's own name and 1-based pass number in front of the same identity (`items 4 › ask`, `items 5 ›
+ask`), the loop nearest the leaf winning over any outer one; a label alone in the window is never
+disambiguated, staying as short as it already is (`screens::build_signal`'s own
+`burst_label_and_disambiguator`). The "already named" set (`screens::build_signal`'s own `named_paths`) is
+exact, built from the same three things a step row's own text is built from, nothing else:
 
 1. a step that has its own row under the axis at all -- any top-level prompt or reflector;
 2. a decision row's own `released` steps (the branch it actually took);
@@ -4347,12 +4353,22 @@ is exact, built from the same three things a step row's own text is built from, 
 
 Several unnamed bursts sharing one column (rare, but two of a loop's own passes can round to the same one)
 collapse into the largest's own label, the rest counted in a trailing ` +N`. Labels are placed left to right;
-a later one that would overlap the one before it moves right when there is room before the next burst's own
-column (and the window's own right edge), otherwise the smaller of the two (by its own tokens) is dropped
-rather than drawn on top of the other (`tui::signal_place_burst_labels`). A finished loop's own step row says
-what it did instead of how many of its own steps are still running once it has none left to: every pass it
-made and their tokens together (`⟳ drafts 4 passes · 58.9 kt`), the live `N Running · M Queued` wording kept
-only while it still is.
+a later one is moved right to clear the one before it, keeping at least two cells free between one label's
+own end and the next one's own start (issue #885), when there is room before the next burst's own column
+(and the window's own right edge); otherwise the smaller of the two (by its own tokens) is dropped rather
+than drawn on top of, or touching, the other (`tui::signal_place_burst_labels`). A finished loop's own step
+row says what it did instead of how many of its own steps are still running once it has none left to: every
+pass it made and their tokens together (`⟳ drafts 4 passes · 58.9 kt`, or `⟳ drafts 1 pass · 14.6 kt` for a
+loop that ran exactly once -- `format::format_pass_count` never reads "1 passes", here or anywhere else a
+loop's own pass count is written out), the live `N Running · M Queued` wording kept only while it still is.
+
+**Step rows move left at the pane's own right edge (issue #885).** A step row whose own text would
+otherwise run past the data window's own right edge (`tui::draw_signal_step_rows`) moves left until it ends
+exactly there, drawn whole -- the same rule the burst labels above it already follow. A tool bar's own
+length (its own count of bar characters standing for its duration) is never changed by this, only where it
+starts. One that still cannot be drawn whole even moved all the way to the window's own left edge is cut
+with `⋯` instead, the same mark `store_cut_spans` already uses for the Largest Stores table and a tile's own
+lines, never left clipped with no mark at all.
 
 **Zoom gains a fit-to-run step, and `Home`/`End` (issue #862).** `keys::App::SIGNAL_ZOOM_LEVELS_MS` grows from
 five entries to ten (`50, 100, 200, 500, 1_000, 2_000, 5_000, 10_000, 30_000, 60_000`). `signal_zoom_out`

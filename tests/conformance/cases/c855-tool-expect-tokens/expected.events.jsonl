@@ -1,6 +1,6 @@
-{"v":1,"seq":0,"ts":"2026-12-15T20:36:43.405Z","ev":"run_start","run_id":"f9f53cba-8c00-4063-b041-3996cb38041d","orchestration":"orchestration.yml","label":"c855-tool-expect-tokens","config":"config.json","engine":"cof 0.1.0","pid":84970}
-{"v":1,"seq":1,"ts":"2026-12-15T20:36:43.407Z","ev":"start","id":0,"path":"prime"}
-{"v":1,"seq":2,"ts":"2026-12-15T20:36:43.407Z","ev":"start","id":1,"path":"prime.fetch"}
-{"v":1,"seq":3,"ts":"2026-12-15T20:36:43.407Z","ev":"end","id":1,"path":"prime.fetch","ok":true,"ms":0}
-{"v":1,"seq":4,"ts":"2026-12-15T20:36:43.407Z","ev":"end","id":0,"path":"prime","ok":true,"ms":0}
-{"v":1,"seq":5,"ts":"2026-12-15T20:36:43.407Z","ev":"run_end","ok":true}
+{"v":1,"seq":0,"ts":"2026-12-19T19:51:08.301Z","ev":"run_start","run_id":"a6f43bfc-1316-46ba-be8f-18624db5c89c","orchestration":"orchestration.yml","label":"c855-tool-expect-tokens","config":"config.json","engine":"cof 0.1.0","pid":19217}
+{"v":1,"seq":1,"ts":"2026-12-19T19:51:08.303Z","ev":"start","id":0,"path":"prime"}
+{"v":1,"seq":2,"ts":"2026-12-19T19:51:08.303Z","ev":"start","id":1,"path":"prime.fetch"}
+{"v":1,"seq":3,"ts":"2026-12-19T19:51:08.303Z","ev":"end","id":1,"path":"prime.fetch","ok":true,"ms":0,"tokens_sent":9,"tokens_received":1}
+{"v":1,"seq":4,"ts":"2026-12-19T19:51:08.303Z","ev":"end","id":0,"path":"prime","ok":true,"ms":0}
+{"v":1,"seq":5,"ts":"2026-12-19T19:51:08.303Z","ev":"run_end","ok":true}

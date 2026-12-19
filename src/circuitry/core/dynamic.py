@@ -28,6 +28,7 @@ from .cancellation import (
 )
 from .disabled import is_enabled, write_disabled_node
 from .effect_identity import nested_container
+from .expect import expect_attempts
 from .label import render_effect_label
 from .prompt import PromptDefinition, PromptRuntime
 from .resume import ResumeMode, effect_completed_ok
@@ -1551,9 +1552,10 @@ def _sum_tokens(d: dict) -> tuple[int, int]:
         recv += meta.get("tokens_received") or 0
         # A tool/use's own expect: {mode: model} spends tokens too (#273),
         # recorded under meta.expect rather than meta directly — counted
-        # here so a parent dynamic's own token total still includes them.
-        expect = meta.get("expect")
-        if isinstance(expect, dict):
+        # here, over every attempt that ran one, retried ones included
+        # (#866), so a parent dynamic's own token total counts a retried
+        # check's spend the same way the run's totals do.
+        for expect in expect_attempts(meta):
             sent += expect.get("tokens_sent") or 0
             recv += expect.get("tokens_received") or 0
     # A named loop's `last` is an alias of its final completed pass's own
