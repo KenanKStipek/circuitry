@@ -86,12 +86,9 @@ pub fn sort_log_lines(lines: &mut [LogLine]) {
 /// used to flow straight into the log otherwise, breaking the
 /// one-line-per-entry shape every other entry keeps.
 fn truncate_chars(s: &str, max: usize) -> String {
-    let first_line = s.split_once('\n').map_or(s, |(line, _)| line);
-    if first_line.chars().nth(max).is_none() {
-        first_line.to_string()
-    } else {
-        first_line.chars().take(max).collect()
-    }
+    // Looks at no more than `max` characters of the first line, so a
+    // multi-megabyte single-line value is never scanned to its end.
+    s.chars().take_while(|&c| c != '\n').take(max).collect()
 }
 
 /// Caps a possibly multi-line failure reason to `max` characters,

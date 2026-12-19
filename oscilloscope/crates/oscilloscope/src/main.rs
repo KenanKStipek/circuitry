@@ -6197,8 +6197,9 @@ impl AllRunSlot {
     }
 
     /// This run's own [`CombinedSlotData`] (issue #698's `u`): the
-    /// same rows `build` already builds for a tile, independent of whichever screen the grid's own tiles
-    /// are showing -- the Combined Signal always reads every run's
+    /// same rows `build` already builds for a tile, independent of
+    /// whichever screen the grid's own tiles are showing -- the
+    /// Combined Signal always reads every run's
     /// own Signal-shaped data, regardless.
     fn build_combined_slot_data(&mut self, now: &str) -> CombinedSlotData {
         let engine_label = self.run.engine.clone().unwrap_or_else(|| "cof".to_string());

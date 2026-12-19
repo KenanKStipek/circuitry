@@ -41,7 +41,10 @@ pub struct LiveStatePoller {
     last: Option<FileFingerprint>,
     /// The file's bytes, read into the same buffer on every poll, so
     /// a state of tens of megabytes isn't allocated afresh each time
-    /// it changes (issue #865).
+    /// it changes (issue #865). It is kept between polls on purpose:
+    /// on the large-state benchmark, keeping it gives a lower resident
+    /// peak than freeing it after each parse, which leaves the
+    /// allocator a new, slightly larger block to find every time.
     bytes: Vec<u8>,
 }
 
