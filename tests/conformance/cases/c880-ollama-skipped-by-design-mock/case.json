@@ -1,0 +1,8 @@
+{
+  "spec_case": "issue #880: a blank ollama stream line is skipped by design, with no warning",
+  "description": "ollama's NDJSON stream carries blank lines between the good ones -- skipped by design, so the assembled reply is whole and the prompt's meta has no warnings key at all.",
+  "engines": ["python", "electricity"],
+  "config": "config.json",
+  "expect": "success",
+  "mock_http_fixture": "mock-http.yaml"
+}
