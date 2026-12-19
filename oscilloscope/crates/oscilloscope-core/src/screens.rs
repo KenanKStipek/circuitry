@@ -7310,6 +7310,7 @@ mod tests {
     fn base_header() -> crate::render::Header {
         crate::render::Header {
             document: "feature-0417.yml".to_string(),
+            description: None,
             engine: "cof".to_string(),
             run_id: None,
             label: None,

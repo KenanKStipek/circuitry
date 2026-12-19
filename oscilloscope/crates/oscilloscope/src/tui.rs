@@ -4383,6 +4383,7 @@ mod detail_renderer_tests {
     fn totals_row_header(tokens_cached_in: Option<u64>) -> oscilloscope_core::render::Header {
         oscilloscope_core::render::Header {
             document: "demo.yml".to_string(),
+            description: None,
             engine: "cof".to_string(),
             run_id: None,
             label: None,
@@ -24067,6 +24068,7 @@ mod highlight_tests {
         RenderState {
             header: Header {
                 document: "do-thing.yml".to_string(),
+                description: None,
                 engine: "cof".to_string(),
                 run_id: None,
                 label: None,
@@ -25668,6 +25670,7 @@ mod tape_frame_goldens {
         let rendered = RenderState {
             header: Header {
                 document: "demo.yml".to_string(),
+                description: None,
                 engine: "cof".to_string(),
                 run_id: None,
                 label: None,

@@ -229,6 +229,11 @@ pub struct Header {
     /// shows it in place of the generated name wherever one is
     /// shown; `None` with no label at all.
     pub label: Option<String>,
+    /// The document's own top-level `description:` (issue #908), from
+    /// the plan ([`PlanTree::document_description`]) -- the run's own pane
+    /// shows it under the name and file. `None` when the document has
+    /// none, or with no plan.
+    pub description: Option<String>,
     pub status: RunStatus,
     pub elapsed_s: f64,
     /// The run's own start (issue #613's "one clock"/"run start and
@@ -1909,6 +1914,7 @@ fn build_header(
 
     Header {
         document: document_file_name(document),
+        description: plan.document_description().map(str::to_string),
         engine: engine.to_string(),
         run_id,
         label,

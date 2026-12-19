@@ -59,6 +59,21 @@ pub fn compile(
     check_for_run(path, &options)
 }
 
+/// A document's own top-level `description:` (issue #908): a string,
+/// or `None` with none at all (an engine refuses a non-string one
+/// when it loads the document, so osi never shows one), or when the
+/// file can no longer be read.
+fn read_document_description(path: &Path) -> Option<String> {
+    let document = electricity_compiler::load_document(path).ok()?;
+    match document
+        .as_dict()?
+        .get(&electricity_value::Value::Str("description".to_string()))?
+    {
+        electricity_value::Value::Str(text) => Some(text.clone()),
+        _ => None,
+    }
+}
+
 /// The config [`compile_with_discovery`] actually used, when it used
 /// one at all: a `use: path:` child must
 /// compile against this exact same config, not the original call's
@@ -417,6 +432,11 @@ pub struct PlanTree {
     /// named `if`'s branch, applied to every transparent loop's body
     /// found while walking a chain.
     unnamed_loop_body_paths: HashSet<String>,
+    /// The document's own top-level `description:` (issue #908),
+    /// plain text the run's own pane shows. Not part of the compiled
+    /// program, so read off the document file itself; `None` when
+    /// the document has none.
+    document_description: Option<String>,
 }
 
 impl PlanTree {
@@ -432,6 +452,7 @@ impl PlanTree {
             branch_alternates: HashMap::new(),
             unnamed_if_decisions: Vec::new(),
             unnamed_loop_body_paths: HashSet::new(),
+            document_description: None,
         }
     }
 
@@ -646,7 +667,16 @@ impl PlanTree {
             branch_alternates,
             unnamed_if_decisions,
             unnamed_loop_body_paths,
+            document_description: program
+                .document
+                .as_ref()
+                .and_then(|doc| read_document_description(Path::new(&doc.path_as_given))),
         }
+    }
+
+    /// The document's own top-level `description:` (issue #908).
+    pub fn document_description(&self) -> Option<&str> {
+        self.document_description.as_deref()
     }
 
     /// Matches a concrete dotted path (as seen in state or an event)
@@ -1565,6 +1595,34 @@ mod tests {
             resume_mode: electricity_bytecode::ResumeMode::Continue,
             label: None,
         }
+    }
+
+    /// Issue #908: the document's own top-level `description:`, read
+    /// off the document file; `None` with no `description:`, and for
+    /// a plan with no document at all.
+    #[test]
+    fn document_description_reads_the_documents_own_top_level_description() {
+        let dir = tempfile::tempdir().unwrap();
+        let with = dir.path().join("with.yml");
+        std::fs::write(
+            &with,
+            "name: tidy\ndescription: Tidies the inbox.\neffects:\n  - {type: report, message: hi}\n",
+        )
+        .unwrap();
+        let program = compile(&with, None, &indexmap::IndexMap::new()).unwrap();
+        assert_eq!(
+            PlanTree::from_program(&program).document_description(),
+            Some("Tidies the inbox.")
+        );
+
+        let without = dir.path().join("without.yml");
+        std::fs::write(&without, "effects:\n  - {type: report, message: hi}\n").unwrap();
+        let program = compile(&without, None, &indexmap::IndexMap::new()).unwrap();
+        assert_eq!(
+            PlanTree::from_program(&program).document_description(),
+            None
+        );
+        assert_eq!(PlanTree::empty().document_description(), None);
     }
 
     /// An unnamed report reuses its container's own path -- `path`
