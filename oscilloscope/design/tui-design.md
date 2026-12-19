@@ -309,10 +309,14 @@ out of view.
 **The bursts are named.** One row directly under the time axis names every burst in the window that no row
 above already names: a step inside a loop pass or a `use` child, by its own label when it has one, else its
 own bare name, its glyph and its tokens (`✓ polish 23.7 kt`), or, running, what the model is doing
-(`● polish  writing 12.0s`). A step that runs inside a pass whose own loop has a label carries that label in
-front of its own (`roof › ask`). Two labels in the same window that would otherwise read the same each fall
-back instead to the loop's own name and 1-based pass number in front (`items 4 › ask`, `items 5 › ask`); a
-label alone in the window stays as short as it already is. A top-level prompt's own row already names its
+(`● polish  writing 12.0s`). A step that runs inside a labelled pass carries the label of the nearest such
+pass in front of its own (`roof › ask`), also through an unlabelled pass between them. Two labels in the
+same window that would otherwise read the same each fall back instead to the passes in which they differ,
+as each loop's own name and 1-based pass number, outermost first (`items 4 › ask`, `items 5 › ask`; in
+nested loops only the loops whose pass differs are named); two bursts whose passes also match (the same
+pass of one loop, under two different `use` children) keep reading the same. A label alone in the window
+stays as short as it already is. Widths, and the two cells kept between labels, are counted in display
+cells. A top-level prompt's own row already names its
 burst; so does a decision row's own released steps, and -- for a decision row carrying the next loop's own
 summary as its trailing suffix -- that loop's passes whose tokens land in the decision's own column (a pass
 finishing later still gets its own label here). Several unnamed bursts sharing a column collapse into the
