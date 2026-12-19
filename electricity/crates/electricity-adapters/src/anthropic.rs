@@ -512,7 +512,10 @@ pub fn stream_on_line_progress(
 /// `adapters/anthropic.py::parse_anthropic_stream` -- a completed
 /// Anthropic Messages API SSE stream, parsed in full -- the
 /// authoritative result for a streamed call, built the same way the
-/// non-streamed path builds its one JSON object's.
+/// non-streamed path builds its one JSON object's. `skipped` counts a
+/// `data:` line whose payload is non-empty (skipped by design) and
+/// still fails to parse as a JSON object (#880); `first_skipped` is
+/// the first such payload, or `""` when `skipped` is `0`.
 pub struct AnthropicStream {
     pub text: String,
     pub tokens_sent: Option<i64>,
@@ -524,6 +527,8 @@ pub struct AnthropicStream {
     pub saw_event: bool,
     pub error_message: Option<String>,
     pub error_type: Option<String>,
+    pub skipped: usize,
+    pub first_skipped: String,
 }
 
 pub fn parse_anthropic_stream(stdout: &str) -> AnthropicStream {
@@ -537,6 +542,8 @@ pub fn parse_anthropic_stream(stdout: &str) -> AnthropicStream {
     let mut saw_event = false;
     let mut error_message: Option<String> = None;
     let mut error_type: Option<String> = None;
+    let mut skipped = 0usize;
+    let mut first_skipped = String::new();
     for raw_line in split_json_lines(stdout) {
         let line = py_strip(&raw_line);
         let Some(rest) = line.strip_prefix("data:") else {
@@ -547,9 +554,17 @@ pub fn parse_anthropic_stream(stdout: &str) -> AnthropicStream {
             continue;
         }
         let Ok(event) = electricity_json::loads(payload) else {
+            skipped += 1;
+            if first_skipped.is_empty() {
+                first_skipped = payload.to_string();
+            }
             continue;
         };
         let Some(dict) = event.as_dict() else {
+            skipped += 1;
+            if first_skipped.is_empty() {
+                first_skipped = payload.to_string();
+            }
             continue;
         };
         saw_event = true;
@@ -641,6 +656,8 @@ pub fn parse_anthropic_stream(stdout: &str) -> AnthropicStream {
         saw_event,
         error_message,
         error_type,
+        skipped,
+        first_skipped,
     }
 }
 
@@ -659,8 +676,10 @@ fn stream_error_status(error_type: Option<&str>) -> Option<u16> {
     }
 }
 
-/// The pure half of [`Adapter::generate`]'s streaming path.
+/// The pure half of [`Adapter::generate`]'s streaming path. *name* is
+/// `self.name`, used for the skipped-stream-line warning.
 pub fn interpret_streaming_outcome(
+    name: &str,
     outcome: &crate::transport::CurlOutcome,
     model: &str,
     url: &str,
@@ -792,6 +811,12 @@ pub fn interpret_streaming_outcome(
             .map(Value::Str)
             .unwrap_or(Value::None),
     );
+    let warning = crate::skipped_stream_lines_warning(
+        name,
+        parsed.skipped,
+        &parsed.first_skipped,
+        &[api_key],
+    );
     Ok(GenerateResult {
         text: py_strip(&parsed.text).to_string(),
         raw: Value::Dict(raw),
@@ -800,7 +825,11 @@ pub fn interpret_streaming_outcome(
         tokens_cached_in: parsed.tokens_cached_in,
         tokens_cache_write: parsed.tokens_cache_write,
         finish_reason: parsed.stop_reason,
-        warnings: Vec::new(),
+        warnings: if warning.is_empty() {
+            Vec::new()
+        } else {
+            vec![warning]
+        },
         cost_usd: None,
     })
 }
@@ -878,7 +907,7 @@ impl Adapter for AnthropicAdapter {
             )
             .await
             .map_err(transport_failure_error)?;
-            interpret_streaming_outcome(&outcome, model, &url, &api_key)
+            interpret_streaming_outcome(&self.name, &outcome, model, &url, &api_key)
         } else {
             let outcome = run_curl(&url, &headers, Some(&body), call.timeout_seconds)
                 .await
@@ -1263,7 +1292,8 @@ mod tests {
             "data: {\"type\":\"message_stop\"}\n",
         );
         let outcome = success(body);
-        let result = interpret_streaming_outcome(&outcome, "m", "http://x", "k").unwrap();
+        let result =
+            interpret_streaming_outcome("anthropic", &outcome, "m", "http://x", "k").unwrap();
         assert_eq!(result.tokens_sent, Some(3 + 100 + 20));
         assert_eq!(result.tokens_received, Some(5));
         assert_eq!(result.tokens_cached_in, Some(100));
@@ -1335,6 +1365,78 @@ mod tests {
         let parsed = parse_anthropic_stream(body);
         assert_eq!(parsed.error_message, Some("{}".to_string()));
         assert_eq!(parsed.error_type, None);
+    }
+
+    #[test]
+    fn parse_anthropic_stream_counts_a_data_payload_that_fails_to_parse() {
+        let body = concat!(
+            "data: not json\n",
+            "data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",",
+            "\"text\":\"hi\"}}\n",
+            "data: {\"type\":\"message_stop\"}\n",
+        );
+        let parsed = parse_anthropic_stream(body);
+        assert_eq!(parsed.text, "hi");
+        assert!(parsed.saw_message_stop);
+        assert_eq!(parsed.skipped, 1);
+        assert_eq!(parsed.first_skipped, "not json");
+    }
+
+    #[test]
+    fn parse_anthropic_stream_counts_a_data_payload_that_is_valid_json_but_not_an_object() {
+        let body = concat!(
+            "data: [1]\n",
+            "data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",",
+            "\"text\":\"hi\"}}\n",
+            "data: {\"type\":\"message_stop\"}\n",
+        );
+        let parsed = parse_anthropic_stream(body);
+        assert_eq!(parsed.text, "hi");
+        assert!(parsed.saw_message_stop);
+        assert_eq!(parsed.skipped, 1);
+        assert_eq!(parsed.first_skipped, "[1]");
+    }
+
+    #[test]
+    fn parse_anthropic_stream_never_counts_a_line_skipped_by_design() {
+        // A blank line, an SSE comment, and `event:` lines are all
+        // skipped by design -- none is a `data:` line's own payload, so
+        // none can ever fail to parse as one.
+        let body = concat!(
+            "\n",
+            ": keep-alive\n",
+            "event: content_block_delta\n",
+            "data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",",
+            "\"text\":\"hi\"}}\n",
+            "event: message_stop\n",
+            "data: {\"type\":\"message_stop\"}\n",
+        );
+        let parsed = parse_anthropic_stream(body);
+        assert_eq!(parsed.text, "hi");
+        assert!(parsed.saw_message_stop);
+        assert_eq!(parsed.skipped, 0);
+        assert_eq!(parsed.first_skipped, "");
+    }
+
+    #[test]
+    fn interpret_streaming_outcome_adds_the_skipped_stream_lines_warning() {
+        let body = concat!(
+            "data: not json\n",
+            "data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",",
+            "\"text\":\"hi\"}}\n",
+            "data: {\"type\":\"message_stop\"}\n",
+        );
+        let outcome = success(body);
+        let result =
+            interpret_streaming_outcome("anthropic", &outcome, "m", "http://x", "k").unwrap();
+        assert_eq!(
+            result.warnings,
+            vec![
+                "adapter 'anthropic' skipped 1 stream line(s) that failed to parse; first: \
+                 'not json'"
+                    .to_string()
+            ]
+        );
     }
 
     #[test]

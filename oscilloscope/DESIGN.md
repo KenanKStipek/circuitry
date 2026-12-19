@@ -3966,9 +3966,14 @@ full-screen step). `PlanTree` grows `PlanEntry::description` (read
 from a tool/prompt/`use`/yield leaf's own compiled `description:`;
 `None` for a report, which has no plan row, or a container, whose
 schema has no `description:` of its own); `FocusedStep` and
-`TapeSelectedDetail` both carry it through, and `tape_normal_detail_
-lines`/`focused_step_full_lines` print it in full, ahead of
-everything else. A new shared renderer (`detail_field_lines`/
+`TapeSelectedDetail` both carry it through. The description shows
+first, wrapped to the pane, in every pane that shows one step: the
+Tape's detail pane (`tape_normal_detail_lines`), the full-screen
+step, which is the Signal's step pane and the Store's
+(`focused_step_full_lines`), and the Flow's Selected pane
+(`flow_selected_step_lines`, issue #909), all through one
+`detail_description_lines`. A step with none starts with the pane's
+own first line, as does a container. A new shared renderer (`detail_field_lines`/
 `wrap_detail_value`/`detail_section_rule`/`detail_key_style`) lays
 out every key/value field (Status, Type, Tokens, Usual, Share, the
 Agent block's own fields, and now a tool step's own Command and

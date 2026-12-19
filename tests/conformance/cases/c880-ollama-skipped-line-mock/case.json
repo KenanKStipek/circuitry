@@ -1,0 +1,8 @@
+{
+  "spec_case": "issue #880: a skipped ollama stream line warns, but doesn't drop the reply",
+  "description": "ollama's NDJSON stream carries one line that is not blank (not skipped by design) and fails to parse as JSON between two good lines; the assembled reply is whole and the prompt's meta.warnings names the adapter, the count and the first skipped line.",
+  "engines": ["python", "electricity"],
+  "config": "config.json",
+  "expect": "success",
+  "mock_http_fixture": "mock-http.yaml"
+}

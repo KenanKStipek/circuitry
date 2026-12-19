@@ -1,0 +1,11 @@
+{
+  "spec_case": "issue #880: a skipped anthropic stream line warns, but doesn't drop the reply",
+  "description": "an Anthropic Messages API SSE stream carries one data: line whose payload is non-empty and fails to parse as a JSON object between two good events; the assembled reply is whole and the prompt's meta.warnings names the adapter, the count and the first skipped line.",
+  "engines": ["python", "electricity"],
+  "config": "config.json",
+  "expect": "success",
+  "mock_http_fixture": "mock-http.yaml",
+  "fake_credentials": {
+    "ANTHROPIC_API_KEY": "circuitry-test-fake-anthropic-key"
+  }
+}

@@ -409,6 +409,7 @@ dependencies = [
  "base64",
  "electricity-bytecode",
  "electricity-json",
+ "electricity-redaction",
  "electricity-tools",
  "electricity-value",
  "electricity-vm",
