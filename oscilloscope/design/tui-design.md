@@ -307,19 +307,30 @@ window, oldest dropped first past the pane's own height -- never a row reserved 
 out of view.
 
 **The bursts are named.** One row directly under the time axis names every burst in the window that no row
-above already names: a step inside a loop pass or a `use` child, by its own leaf name, its glyph and its
-tokens (`✓ polish 23.7 kt`), or, running, what the model is doing (`● polish  writing 12.0s`). A top-level
-prompt's own row already names its burst; so does a decision row's own released steps, and -- for a decision
-row carrying the next loop's own summary as its trailing suffix -- that loop's passes whose tokens land in
-the decision's own column (a pass finishing later still gets its own label here). Several unnamed bursts
-sharing a column collapse into the largest's own label with a trailing ` +N`; a later label moves right when
-there is room before the next burst, otherwise the smaller of the two is dropped.
+above already names: a step inside a loop pass or a `use` child, by its own label when it has one, else its
+own bare name, its glyph and its tokens (`✓ polish 23.7 kt`), or, running, what the model is doing
+(`● polish  writing 12.0s`). A step that runs inside a pass whose own loop has a label carries that label in
+front of its own (`roof › ask`). Two labels in the same window that would otherwise read the same each fall
+back instead to the loop's own name and 1-based pass number in front (`items 4 › ask`, `items 5 › ask`); a
+label alone in the window stays as short as it already is. A top-level prompt's own row already names its
+burst; so does a decision row's own released steps, and -- for a decision row carrying the next loop's own
+summary as its trailing suffix -- that loop's passes whose tokens land in the decision's own column (a pass
+finishing later still gets its own label here). Several unnamed bursts sharing a column collapse into the
+largest's own label with a trailing ` +N`; a later label is moved right to clear the one before it, keeping
+at least two cells free between one label's own end and the next one's own start, when there is room before
+the next burst, otherwise the smaller of the two is dropped rather than drawn on top of, or touching, the
+other.
 
 **Step rows under the axis.** Each finished step at its column: `✓ kind 215 t · +6% · Bug.`, a tool as a bar
 across its duration (`━ tests · sleep 3 · 3.0s ━`), a decision with its branch and the steps it released, a loop as
 a bar up to Now with `2 Running · 1 Queued` and the plan ahead in faint; once finished, a loop's own row says
-what it did instead (`⟳ drafts 4 passes · 58.9 kt`). A running prompt's own row reads its phase (`writing`,
-`thinking`) and elapsed time when the engine publishes it, else today's wording.
+what it did instead (`⟳ drafts 4 passes · 58.9 kt`, or `⟳ drafts 1 pass · 14.6 kt` for a loop that ran
+exactly once -- never "1 passes", here or anywhere else a loop's own pass count is written out). A running
+prompt's own row reads its phase (`writing`, `thinking`) and elapsed time when the engine publishes it, else
+today's wording. A row whose own text would run past the pane's right edge moves left until it ends exactly
+there, drawn whole, the same rule a burst label above it already follows -- a tool bar's own length is never
+changed by this, only where it starts; one that still cannot be drawn whole even moved all the way to the
+window's own left edge is cut with `⋯` instead.
 
 **Now pane** (`Now · 2 of 2 Slots Busy`): the running steps with their slot, who waits for a slot, the loop's
 progress and per-pass tokens, `Last Burst  0.6s ago · ↑584 ↓66 · 3 prompts in one step`, `Next Signal
