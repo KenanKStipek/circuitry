@@ -11372,16 +11372,33 @@ fn draw_signal_burst_labels(
     frame
         .buffer_mut()
         .set_string(data_x, y, " ".repeat(data_width), dim);
-    let items: Vec<BurstLabelSpan> = screen
+    let visible: Vec<&oscilloscope_core::screens::SignalBurstLabel> = screen
         .burst_labels
         .iter()
         .filter(|b| b.col >= start_col && b.col < start_col + data_width)
+        .collect();
+    // Issue #885: two bursts in the same visible window whose
+    // labels would otherwise read the same each fall back to their
+    // own disambiguated form (the nearest ancestor pass's own loop
+    // name and pass number in front) -- a label alone in the
+    // window stays as short as it already is.
+    let mut label_counts: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    for b in &visible {
+        *label_counts.entry(b.label.as_str()).or_insert(0) += 1;
+    }
+    let items: Vec<BurstLabelSpan> = visible
+        .into_iter()
         .filter_map(|b| {
             let glyph = tape_glyph(b.row_kind, b.status);
             let tail = if b.extra > 0 {
                 format!("{} +{}", b.detail, b.extra)
             } else {
                 b.detail.clone()
+            };
+            let label = if label_counts.get(b.label.as_str()).copied().unwrap_or(0) > 1 {
+                b.disambiguated_label.as_deref().unwrap_or(&b.label)
+            } else {
+                b.label.as_str()
             };
             // A running burst's label reads `● polish  writing 12.0s`,
             // two spaces before its own phase -- a finished one's
@@ -11391,9 +11408,9 @@ fn draw_signal_burst_labels(
                 StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued
             );
             let head = if running {
-                format!("{glyph} {}  ", b.label)
+                format!("{glyph} {label}  ")
             } else {
-                format!("{glyph} {} ", b.label)
+                format!("{glyph} {label} ")
             };
             let text_len = head.chars().count() + tail.chars().count();
             // A label that doesn't fit between its own burst's
@@ -11507,6 +11524,7 @@ mod signal_burst_label_tests {
             row_kind: oscilloscope_core::render::RowKind::Prompt,
             status: StatusKind::Done,
             label: "polish".to_string(),
+            disambiguated_label: None,
             detail: "23.7 kt".to_string(),
             tokens: 23_700,
             extra: 0,
@@ -11565,6 +11583,7 @@ mod signal_burst_label_tests {
             row_kind: oscilloscope_core::render::RowKind::Prompt,
             status: StatusKind::Running,
             label: "polish".to_string(),
+            disambiguated_label: None,
             detail: "writing 12.0s".to_string(),
             tokens: 0,
             extra: 0,
@@ -11609,6 +11628,7 @@ mod signal_burst_label_tests {
             row_kind: oscilloscope_core::render::RowKind::Prompt,
             status: StatusKind::Running,
             label: "polish".to_string(),
+            disambiguated_label: None,
             detail: "writing 12.0s".to_string(),
             tokens: 100,
             extra: 0,
@@ -11638,6 +11658,96 @@ mod signal_burst_label_tests {
         assert!(
             row.contains("● polish  writing 12.0s"),
             "a running burst's label must read two spaces before its own phase: {row:?}"
+        );
+    }
+
+    /// Issue #885: two bursts in the same view whose labels would
+    /// otherwise read the same each fall back to their own
+    /// disambiguated form; a label alone in the window never does.
+    #[test]
+    fn draw_signal_burst_labels_disambiguates_only_within_a_colliding_group() {
+        let data_width = 60usize;
+        let make = |col: usize, disambiguated: &str| oscilloscope_core::screens::SignalBurstLabel {
+            col,
+            row_kind: oscilloscope_core::render::RowKind::Prompt,
+            status: StatusKind::Done,
+            label: "ask".to_string(),
+            disambiguated_label: Some(disambiguated.to_string()),
+            detail: "10 t".to_string(),
+            tokens: 10,
+            extra: 0,
+        };
+        let screen = oscilloscope_core::screens::SignalScreen {
+            burst_labels: vec![
+                make(0, "items 4 \u{203a} ask"),
+                make(20, "items 5 \u{203a} ask"),
+            ],
+            ..Default::default()
+        };
+        let theme = crate::theme::Theme::for_name(crate::theme::ThemeName::CatppuccinMocha);
+        let zone = test_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let mut terminal = Terminal::new(TestBackend::new(data_width as u16, 1)).unwrap();
+        terminal
+            .draw(|f| {
+                draw_signal_burst_labels(f, 0, 0, data_width as u16, 0, data_width, &screen, &ctx);
+            })
+            .unwrap();
+        let buf = terminal.backend().buffer();
+        let row: String = (0..data_width as u16)
+            .map(|x| buf[(x, 0)].symbol().chars().next().unwrap_or(' '))
+            .collect();
+        assert!(
+            row.contains("items 4 \u{203a} ask") && row.contains("items 5 \u{203a} ask"),
+            "colliding bursts must both read their own disambiguated form: {row:?}"
+        );
+    }
+
+    /// A burst label alone in the window stays as short as it
+    /// already is, never disambiguated against nothing.
+    #[test]
+    fn draw_signal_burst_labels_never_disambiguates_a_label_alone_in_the_window() {
+        let data_width = 40usize;
+        let label = oscilloscope_core::screens::SignalBurstLabel {
+            col: 0,
+            row_kind: oscilloscope_core::render::RowKind::Prompt,
+            status: StatusKind::Done,
+            label: "ask".to_string(),
+            disambiguated_label: Some("items 4 \u{203a} ask".to_string()),
+            detail: "10 t".to_string(),
+            tokens: 10,
+            extra: 0,
+        };
+        let screen = oscilloscope_core::screens::SignalScreen {
+            burst_labels: vec![label],
+            ..Default::default()
+        };
+        let theme = crate::theme::Theme::for_name(crate::theme::ThemeName::CatppuccinMocha);
+        let zone = test_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let mut terminal = Terminal::new(TestBackend::new(data_width as u16, 1)).unwrap();
+        terminal
+            .draw(|f| {
+                draw_signal_burst_labels(f, 0, 0, data_width as u16, 0, data_width, &screen, &ctx);
+            })
+            .unwrap();
+        let buf = terminal.backend().buffer();
+        let row: String = (0..data_width as u16)
+            .map(|x| buf[(x, 0)].symbol().chars().next().unwrap_or(' '))
+            .collect();
+        assert!(
+            row.contains("ask") && !row.contains("items 4"),
+            "a label alone in the window must stay as short as it already is: {row:?}"
         );
     }
 }

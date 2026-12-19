@@ -2808,7 +2808,7 @@ fn loop_level_progress_text(row: &Row, ctx: &Ctx<'_>) -> String {
                 .and_then(Value::as_u64)
                 .unwrap_or(progress.done)
         };
-        return format!("{total} passes");
+        return crate::format::format_pass_count(total);
     }
     // A loop's own pass count reads whichever of state or events
     // is ahead: `cof`'s live state can lag `--events` by up to a

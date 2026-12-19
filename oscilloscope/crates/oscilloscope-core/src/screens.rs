@@ -2175,7 +2175,10 @@ fn tape_loop_each_text(
         .and_then(|n| n.progress_total)
         .or_else(|| state.and_then(|root| plan.resolve_each_len(path, root)));
     match total {
-        Some(total) => format!(" · each {each_as} · {total} passes"),
+        Some(total) => format!(
+            " \u{b7} each {each_as} \u{b7} {}",
+            crate::format::format_pass_count(total)
+        ),
         None => format!(" · each {each_as}"),
     }
 }
@@ -3266,7 +3269,9 @@ fn build_tape_failed_detail(
                     .and_then(|n| n.progress_total)
                     .or_else(|| state.and_then(|root| plan.resolve_each_len(&row.path, root)));
                 match total {
-                    Some(total) => format!("{label} · {total} passes"),
+                    Some(total) => {
+                        format!("{label} \u{b7} {}", crate::format::format_pass_count(total))
+                    }
                     None => label,
                 }
             }
@@ -4455,17 +4460,26 @@ pub struct SignalStepRow {
 
 /// §2.2's burst-naming row (issue #862): a burst from a step inside
 /// a loop pass or a `use` child, which no [`SignalStepRow`] above
-/// already names -- `label` is the leaf's own name, never its
-/// breadcrumb, `detail` already reads `23.7 kt` (finished) or
-/// `writing 12.0s` (running, when the engine says what the model is
-/// doing), and `extra` is how many further unnamed bursts this same
-/// column's own largest one stands in for.
+/// already names -- `label` is the leaf's own label (issue #861)
+/// when it has one, else its own bare name, with the nearest
+/// ancestor pass's own label in front when that pass has one
+/// (`roof › ask`, issue #885), never the full breadcrumb; `detail`
+/// already reads `23.7 kt` (finished) or `writing 12.0s` (running,
+/// when the engine says what the model is doing), and `extra` is
+/// how many further unnamed bursts this same column's own largest
+/// one stands in for.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SignalBurstLabel {
     pub col: usize,
     pub row_kind: RowKind,
     pub status: StatusKind,
     pub label: String,
+    /// `label`, with the nearest ancestor pass's own loop name and
+    /// 1-based pass number in front (issue #885: `items 4 \u{203a}
+    /// ask`), `None` with no ancestor pass at all -- never drawn on
+    /// its own, only a fallback the renderer reaches for when
+    /// `label` reads the same as another burst's in the same view.
+    pub disambiguated_label: Option<String>,
     pub detail: String,
     pub tokens: u64,
     pub extra: u64,
@@ -5308,11 +5322,12 @@ pub fn build_signal(
                         let (tokens, with_tokens) = signal_loop_pass_tokens(&row.path, flat);
                         if with_tokens > 0 {
                             format!(
-                                "{final_count} passes \u{b7} {}",
+                                "{} \u{b7} {}",
+                                crate::format::format_pass_count(final_count),
                                 crate::format::format_tokens(tokens)
                             )
                         } else {
-                            format!("{final_count} passes")
+                            crate::format::format_pass_count(final_count)
                         }
                     };
                     // Issue #862: a finished loop's own row is
@@ -5444,9 +5459,38 @@ pub fn build_signal(
             row_kind: RowKind,
             status: StatusKind,
             label: String,
+            disambiguated_label: Option<String>,
             detail: String,
             tokens: u64,
         }
+        // Issue #885: a burst's own display name, and the nearest
+        // ancestor pass's own loop name and 1-based pass number for
+        // the renderer to fall back on once two labels in the same
+        // view would otherwise read the same -- the loop nearest
+        // the leaf wins, outer loops never consulted once a nearer
+        // one has already decided the prefix.
+        let burst_label_and_disambiguator =
+            |path: &str, bare_name: &str| -> (String, Option<String>) {
+                let identity = tape_step_label(model, path, flat.get(path))
+                    .unwrap_or_else(|| bare_name.to_string());
+                let parts: Vec<&str> = path.split('.').collect();
+                let nearest = parts.iter().enumerate().rev().find_map(|(i, seg)| {
+                    let iteration = crate::render::pass_index(seg)?;
+                    let loop_path = parts[..i].join(".");
+                    let loop_name = parts[i - 1].to_string();
+                    let pass_label =
+                        tape_pass_label(model, &loop_path, iteration, flat.get(loop_path.as_str()));
+                    Some((loop_name, iteration + 1, pass_label))
+                });
+                let disambiguated = nearest.as_ref().map(|(loop_name, pass_number, _)| {
+                    format!("{loop_name} {pass_number} \u{203a} {identity}")
+                });
+                let label = match nearest {
+                    Some((_, _, Some(pass_label))) => format!("{pass_label} \u{203a} {identity}"),
+                    _ => identity,
+                };
+                (label, disambiguated)
+            };
         let mut by_col: BTreeMap<usize, Vec<BurstCandidate>> = BTreeMap::new();
         for row in rows {
             if !matches!(row.kind, RowKind::Prompt | RowKind::Reflector) {
@@ -5524,10 +5568,12 @@ pub fn build_signal(
             } else {
                 continue;
             };
+            let (label, disambiguated_label) = burst_label_and_disambiguator(&row.path, &row.label);
             by_col.entry(burst_col).or_default().push(BurstCandidate {
                 row_kind: row.kind,
                 status: row.status.kind,
-                label: row.label.clone(),
+                label,
+                disambiguated_label,
                 detail,
                 tokens,
             });
@@ -5542,6 +5588,7 @@ pub fn build_signal(
                     row_kind: winner.row_kind,
                     status: winner.status,
                     label: winner.label,
+                    disambiguated_label: winner.disambiguated_label,
                     detail: winner.detail,
                     tokens: winner.tokens,
                     extra: items.len() as u64,
@@ -11315,6 +11362,55 @@ mod tests {
     /// run had ended by the cutoff, not whether it has since on the
     /// live clock -- a finished run scrubbed back to a column that
     /// was still live must still read that way.
+    /// Issue #885: a finished loop that ran exactly one pass
+    /// reads "1 pass" under the axis, never "1 passes".
+    #[test]
+    fn build_signal_loop_row_reads_1_pass_not_1_passes() {
+        let rows = vec![tape_row(
+            "prime.passes",
+            1,
+            "passes",
+            RowKind::Loop,
+            StatusKind::Done,
+        )];
+        let mut flat = BTreeMap::new();
+        flat.insert("prime.passes".to_string(), {
+            let mut n = tape_node("2026-01-01T00:00:00Z", Some("2026-01-01T00:00:01Z"));
+            n.value = json!({"iterations": 1});
+            n
+        });
+        let mut header = base_header();
+        header.run_end_ts = Some("2026-01-01T00:00:01Z".to_string());
+        let plan = PlanTree::empty();
+        let model = RunModel::new();
+        let signal = build_signal(
+            &rows,
+            &rows,
+            &header,
+            &flat,
+            &plan,
+            &model,
+            None,
+            1000,
+            None,
+            None,
+            "2026-01-01T00:00:01Z",
+            true,
+            &Default::default(),
+        );
+        let loop_row = signal
+            .step_rows
+            .iter()
+            .find(|r| r.path == "prime.passes")
+            .expect("the passes loop has a trace row");
+        match &loop_row.kind {
+            SignalStepKind::Loop { status_text, .. } => {
+                assert_eq!(status_text, "1 pass");
+            }
+            other => panic!("expected a loop row, got {other:?}"),
+        }
+    }
+
     #[test]
     fn build_signal_ahead_suffix_shows_end_scrubbed_before_a_finished_runs_own_end() {
         let rows = vec![tape_row(
@@ -11767,6 +11863,129 @@ mod tests {
         assert_eq!(label.tokens, 200);
         assert_eq!(label.extra, 0);
         assert_eq!(label.detail, "200 t");
+    }
+
+    /// Issue #885: a burst label names its step by the step's own
+    /// `label:` (issue #861) when it has one, never its bare name.
+    #[test]
+    fn build_signal_burst_label_prefers_the_steps_own_label() {
+        let mut drafts = tape_row(
+            "prime.drafts",
+            1,
+            "drafts",
+            RowKind::Loop,
+            StatusKind::Running,
+        );
+        drafts.loop_progress = Some(crate::render::LoopProgress {
+            done: 1,
+            total: Some(3),
+            eta_s: None,
+        });
+        let rows = vec![
+            drafts,
+            tape_row(
+                "prime.drafts.iter_0.draft",
+                3,
+                "draft",
+                RowKind::Prompt,
+                StatusKind::Done,
+            ),
+        ];
+        let mut flat = BTreeMap::new();
+        let mut leaf = signal_node(
+            "2026-01-01T00:00:00.000Z",
+            Some("2026-01-01T00:00:01.000Z"),
+            150,
+            50,
+        );
+        leaf.meta["label"] = json!("paint");
+        flat.insert("prime.drafts.iter_0.draft".to_string(), leaf);
+        let header = base_header();
+        let plan = PlanTree::empty();
+        let model = RunModel::new();
+        let now = "2026-01-01T00:00:02.100Z";
+        let signal = build_signal(
+            &rows,
+            &rows,
+            &header,
+            &flat,
+            &plan,
+            &model,
+            None,
+            100,
+            None,
+            None,
+            now,
+            true,
+            &Default::default(),
+        );
+
+        assert_eq!(signal.burst_labels.len(), 1, "{:?}", signal.burst_labels);
+        assert_eq!(signal.burst_labels[0].label, "paint");
+    }
+
+    /// Issue #885: when the step runs inside a pass that has a
+    /// label, the nearest such label goes in front of the burst's
+    /// own name.
+    #[test]
+    fn build_signal_burst_label_carries_the_nearest_pass_label_in_front() {
+        let mut drafts = tape_row(
+            "prime.drafts",
+            1,
+            "drafts",
+            RowKind::Loop,
+            StatusKind::Running,
+        );
+        drafts.loop_progress = Some(crate::render::LoopProgress {
+            done: 1,
+            total: Some(3),
+            eta_s: None,
+        });
+        let rows = vec![
+            drafts,
+            tape_row(
+                "prime.drafts.iter_0.draft",
+                3,
+                "draft",
+                RowKind::Prompt,
+                StatusKind::Done,
+            ),
+        ];
+        let mut flat = BTreeMap::new();
+        flat.insert(
+            "prime.drafts.iter_0.draft".to_string(),
+            signal_node(
+                "2026-01-01T00:00:00.000Z",
+                Some("2026-01-01T00:00:01.000Z"),
+                150,
+                50,
+            ),
+        );
+        let mut loop_node = tape_node("2026-01-01T00:00:00.000Z", None);
+        loop_node.meta = json!({"pass_labels": ["roof"]});
+        flat.insert("prime.drafts".to_string(), loop_node);
+        let header = base_header();
+        let plan = PlanTree::empty();
+        let model = RunModel::new();
+        let now = "2026-01-01T00:00:02.100Z";
+        let signal = build_signal(
+            &rows,
+            &rows,
+            &header,
+            &flat,
+            &plan,
+            &model,
+            None,
+            100,
+            None,
+            None,
+            now,
+            true,
+            &Default::default(),
+        );
+
+        assert_eq!(signal.burst_labels.len(), 1, "{:?}", signal.burst_labels);
+        assert_eq!(signal.burst_labels[0].label, "roof \u{203a} draft");
     }
 
     /// Issue #862: a `use` child's own prompt (an `outputs:` child's
