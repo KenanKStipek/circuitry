@@ -1,7 +1,7 @@
-{"v":1,"seq":0,"ts":"2026-12-19T17:04:05.177Z","ev":"run_start","run_id":"e8e62825-32fa-4076-9120-38c4347f46ff","orchestration":"orchestration.yml","config":"materialized-config.json","engine":"cof 0.1.0","pid":35030}
-{"v":1,"seq":1,"ts":"2026-12-19T17:04:05.178Z","ev":"start","id":0,"path":"prime"}
-{"v":1,"seq":2,"ts":"2026-12-19T17:04:05.179Z","ev":"start","id":1,"path":"prime.greeting"}
-{"v":1,"seq":3,"ts":"2026-12-19T17:04:05.201Z","ev":"progress","id":1,"path":"prime.greeting","ms":23,"tokens_received_estimate":1,"chars_received":6,"tokens_sent":null,"tokens_sent_estimate":3,"first_token_ms":23}
-{"v":1,"seq":4,"ts":"2026-12-19T17:04:05.202Z","ev":"end","id":1,"path":"prime.greeting","ok":true,"ms":23,"tokens_sent":7,"tokens_received":5}
-{"v":1,"seq":5,"ts":"2026-12-19T17:04:05.202Z","ev":"end","id":0,"path":"prime","ok":true,"ms":24}
-{"v":1,"seq":6,"ts":"2026-12-19T17:04:05.202Z","ev":"run_end","ok":true}
+{"v":1,"seq":0,"ts":"2026-12-19T21:50:58.023Z","ev":"run_start","run_id":"726d424c-5347-4761-aba3-406e8fd1aeee","orchestration":"orchestration.yml","label":"c880-openai-compat-skipped-line-mock","config":"materialized-config.json","engine":"cof 0.1.0","pid":3321}
+{"v":1,"seq":1,"ts":"2026-12-19T21:50:58.024Z","ev":"start","id":0,"path":"prime"}
+{"v":1,"seq":2,"ts":"2026-12-19T21:50:58.024Z","ev":"start","id":1,"path":"prime.greeting"}
+{"v":1,"seq":3,"ts":"2026-12-19T21:50:58.048Z","ev":"progress","id":1,"path":"prime.greeting","ms":23,"tokens_received_estimate":1,"chars_received":6,"tokens_sent":null,"tokens_sent_estimate":3,"first_token_ms":23}
+{"v":1,"seq":4,"ts":"2026-12-19T21:50:58.048Z","ev":"end","id":1,"path":"prime.greeting","ok":true,"ms":24,"tokens_sent":7,"tokens_received":5}
+{"v":1,"seq":5,"ts":"2026-12-19T21:50:58.048Z","ev":"end","id":0,"path":"prime","ok":true,"ms":24}
+{"v":1,"seq":6,"ts":"2026-12-19T21:50:58.048Z","ev":"run_end","ok":true}
