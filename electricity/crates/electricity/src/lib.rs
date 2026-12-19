@@ -897,6 +897,87 @@ fn meta_completed_at_is_truthy(meta: &electricity_value::Dict) -> bool {
     }
 }
 
+/// Every `expect:` check an effect's own `meta` shows was run, one
+/// `Dict` per attempt that had one (#866): `meta.attempts`'s own
+/// `expect` entries when there were retries -- the deciding attempt's
+/// included, as that list's last entry -- else just `meta.expect` for
+/// a node that only ever ran one attempt, which never gets an
+/// `attempts` list at all.
+fn expect_attempts(meta: &electricity_value::Dict) -> Vec<&electricity_value::Dict> {
+    if let Some(Value::List(attempts)) = meta.get(&Value::Str("attempts".to_string())) {
+        if !attempts.is_empty() {
+            return attempts
+                .iter()
+                .filter_map(|a| a.as_dict())
+                .filter_map(|a| a.get(&Value::Str("expect".to_string())))
+                .filter_map(|e| e.as_dict())
+                .collect();
+        }
+    }
+    match meta.get(&Value::Str("expect".to_string())) {
+        Some(Value::Dict(d)) => vec![d],
+        _ => Vec::new(),
+    }
+}
+
+/// A model-mode `expect:` check's own tokens/cost, summed over every
+/// attempt that ran one, retried ones included (#866). `has_any` is
+/// `true` once at least one attempt ran a check at all -- `tokens_sent`/
+/// `tokens_received` are then part of the effect's own totals fields
+/// even when their sum is `0`, the same zero-included presence rule the
+/// effect's own base call follows.
+struct ExpectTotals {
+    has_any: bool,
+    sent: i64,
+    received: i64,
+    cached_in: Option<i64>,
+    cache_write: Option<i64>,
+    cost: Option<f64>,
+}
+
+fn expect_totals(meta: &electricity_value::Dict) -> ExpectTotals {
+    let mut totals = ExpectTotals {
+        has_any: false,
+        sent: 0,
+        received: 0,
+        cached_in: None,
+        cache_write: None,
+        cost: None,
+    };
+    for expect in expect_attempts(meta) {
+        totals.has_any = true;
+        if let Some(Value::Int(electricity_value::IntValue::Small(n))) =
+            expect.get(&Value::Str("tokens_sent".to_string()))
+        {
+            totals.sent += n;
+        }
+        if let Some(Value::Int(electricity_value::IntValue::Small(n))) =
+            expect.get(&Value::Str("tokens_received".to_string()))
+        {
+            totals.received += n;
+        }
+        if let Some(Value::Int(electricity_value::IntValue::Small(n))) =
+            expect.get(&Value::Str("tokens_cached_in".to_string()))
+        {
+            totals.cached_in = Some(totals.cached_in.unwrap_or(0) + n);
+        }
+        if let Some(Value::Int(electricity_value::IntValue::Small(n))) =
+            expect.get(&Value::Str("tokens_cache_write".to_string()))
+        {
+            totals.cache_write = Some(totals.cache_write.unwrap_or(0) + n);
+        }
+        let cost = match expect.get(&Value::Str("cost_usd".to_string())) {
+            Some(Value::Int(electricity_value::IntValue::Small(n))) => Some(*n as f64),
+            Some(Value::Float(f)) => Some(*f),
+            _ => None,
+        };
+        if let Some(cost) = cost {
+            totals.cost = Some(totals.cost.unwrap_or(0.0) + cost);
+        }
+    }
+    totals
+}
+
 /// What one effect's own `meta` added to `runtime.last_run.totals`
 /// (issue #855): the same fields [`Totals::observe_meta`] sums, with
 /// the same `<field>_total`-before-plain precedence, the same
@@ -904,40 +985,60 @@ fn meta_completed_at_is_truthy(meta: &electricity_value::Dict) -> bool {
 /// the same `completed_at` presence rule (#855), in the order
 /// `--events`' `end` line carries them. A container (`use`, `dynamic`,
 /// a plain `loop`/`if`) never sets any of these fields on its own
-/// `meta`, so it naturally yields none here either; a model-mode
-/// `expect:`'s own tokens live nested at `meta.expect` rather than at
-/// these top-level keys, excluded here the same way they are excluded
-/// from the totals (#786).
+/// `meta` directly, but a model-mode `expect:` check on a `tool` or
+/// `use` alike spends its own tokens on every attempt it ran, retried
+/// ones included, and those are summed in here too (#866) -- a `use`'s
+/// own line can carry these keys purely from its `expect:` check even
+/// though it makes no base call of its own.
 pub(crate) fn effect_totals_fields(meta: &electricity_value::Dict) -> Vec<(&'static str, Value)> {
     if !meta_completed_at_is_truthy(meta) {
         return Vec::new();
     }
-    let mut fields = Vec::new();
-    if let Some(sent) = Totals::int_field_optional(meta, &["tokens_sent_total", "tokens_sent"]) {
-        fields.push(("tokens_sent", Value::from(sent)));
-    }
-    if let Some(received) =
-        Totals::int_field_optional(meta, &["tokens_received_total", "tokens_received"])
-    {
-        fields.push(("tokens_received", Value::from(received)));
-    }
-    if let Some(cached_in) =
-        Totals::int_field_optional(meta, &["tokens_cached_in_total", "tokens_cached_in"])
-    {
-        fields.push(("tokens_cached_in", Value::from(cached_in)));
-    }
-    if let Some(cache_write) =
-        Totals::int_field_optional(meta, &["tokens_cache_write_total", "tokens_cache_write"])
-    {
-        fields.push(("tokens_cache_write", Value::from(cache_write)));
-    }
-    let cost = match meta.get(&Value::Str("cost_usd".to_string())) {
-        Some(Value::Int(electricity_value::IntValue::Small(n))) => Some(Value::from(*n as f64)),
-        Some(Value::Float(f)) => Some(Value::from(*f)),
+    let own_sent = Totals::int_field_optional(meta, &["tokens_sent_total", "tokens_sent"]);
+    let own_received =
+        Totals::int_field_optional(meta, &["tokens_received_total", "tokens_received"]);
+    let own_cached_in =
+        Totals::int_field_optional(meta, &["tokens_cached_in_total", "tokens_cached_in"]);
+    let own_cache_write =
+        Totals::int_field_optional(meta, &["tokens_cache_write_total", "tokens_cache_write"]);
+    let own_cost = match meta.get(&Value::Str("cost_usd".to_string())) {
+        Some(Value::Int(electricity_value::IntValue::Small(n))) => Some(*n as f64),
+        Some(Value::Float(f)) => Some(*f),
         _ => None,
     };
-    if let Some(cost) = cost {
-        fields.push(("cost_usd", cost));
+
+    let expect = expect_totals(meta);
+
+    let mut fields = Vec::new();
+    if own_sent.is_some() || expect.has_any {
+        fields.push((
+            "tokens_sent",
+            Value::from(own_sent.unwrap_or(0) + expect.sent),
+        ));
+    }
+    if own_received.is_some() || expect.has_any {
+        fields.push((
+            "tokens_received",
+            Value::from(own_received.unwrap_or(0) + expect.received),
+        ));
+    }
+    if own_cached_in.is_some() || expect.cached_in.is_some() {
+        fields.push((
+            "tokens_cached_in",
+            Value::from(own_cached_in.unwrap_or(0) + expect.cached_in.unwrap_or(0)),
+        ));
+    }
+    if own_cache_write.is_some() || expect.cache_write.is_some() {
+        fields.push((
+            "tokens_cache_write",
+            Value::from(own_cache_write.unwrap_or(0) + expect.cache_write.unwrap_or(0)),
+        ));
+    }
+    if own_cost.is_some() || expect.cost.is_some() {
+        fields.push((
+            "cost_usd",
+            Value::from(own_cost.unwrap_or(0.0) + expect.cost.unwrap_or(0.0)),
+        ));
     }
     fields
 }

@@ -320,6 +320,9 @@ pub async fn evaluate_model_expect<R: ScopeRoot>(
     if let Some(cache_write) = result.tokens_cache_write {
         meta_map.insert(Value::from("tokens_cache_write"), Value::from(cache_write));
     }
+    if let Some(cost_usd) = result.cost_usd {
+        meta_map.insert(Value::from("cost_usd"), Value::from(cost_usd));
+    }
 
     match super::prompt::answers::parse_boolean_answer(&result.text) {
         Ok(passed) => {
@@ -979,6 +982,7 @@ mod tests {
                     Value::from("answer"),
                     Value::from("tokens_sent"),
                     Value::from("tokens_received"),
+                    Value::from("cost_usd"),
                     Value::from("error"),
                     Value::from("result"),
                 ]
@@ -1024,6 +1028,7 @@ mod tests {
                     Value::from("tokens_received"),
                     Value::from("tokens_cached_in"),
                     Value::from("tokens_cache_write"),
+                    Value::from("cost_usd"),
                     Value::from("result"),
                 ]
             );

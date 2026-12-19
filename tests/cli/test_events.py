@@ -357,11 +357,10 @@ def test_end_carries_nothing_for_a_container_effect(tmp_path: Path) -> None:
         assert key not in end
 
 
-def test_end_excludes_a_model_mode_expects_own_tokens(tmp_path: Path) -> None:
-    """#855/#786: a tool/use's own `expect: {mode: model}` re-ask's tokens
-    live nested at `meta.expect`, never at these top-level keys -- they
-    never reach the run's own totals either, so excluding them here keeps
-    the two in agreement."""
+def test_end_includes_a_model_mode_expects_own_tokens(tmp_path: Path) -> None:
+    """#866: a tool/use's own `expect: {mode: model}` re-ask's tokens, from
+    `meta.expect`, reach this `end` line -- a `use` makes no base call of
+    its own, so this line carries them with no other token key to add to."""
     log = EventLog(tmp_path / "events.jsonl")
     log.on_start("prime.fetch", {})
     log.on_complete(
@@ -369,6 +368,7 @@ def test_end_excludes_a_model_mode_expects_own_tokens(tmp_path: Path) -> None:
         {
             "meta": {
                 "error": None,
+                "completed_at": "2024-01-01T00:00:00Z",
                 "expect": {"mode": "model", "tokens_sent": 9, "tokens_received": 1},
             }
         },
@@ -376,8 +376,83 @@ def test_end_excludes_a_model_mode_expects_own_tokens(tmp_path: Path) -> None:
     log.close()
 
     end = next(e for e in _lines(tmp_path / "events.jsonl") if e["ev"] == "end")
-    assert "tokens_sent" not in end
-    assert "tokens_received" not in end
+    assert end["tokens_sent"] == 9
+    assert end["tokens_received"] == 1
+
+
+def test_end_sums_a_model_mode_expects_tokens_with_the_effects_own_call(
+    tmp_path: Path,
+) -> None:
+    """#866: a `tool`'s own base call and its `expect:` check's re-ask both
+    spend tokens -- this line carries their sum."""
+    log = EventLog(tmp_path / "events.jsonl")
+    log.on_start("prime.fetch", {})
+    log.on_complete(
+        "prime.fetch",
+        {
+            "meta": {
+                "error": None,
+                "completed_at": "2024-01-01T00:00:00Z",
+                "tokens_sent": 20,
+                "tokens_received": 4,
+                "expect": {"mode": "model", "tokens_sent": 9, "tokens_received": 1},
+            }
+        },
+    )
+    log.close()
+
+    end = next(e for e in _lines(tmp_path / "events.jsonl") if e["ev"] == "end")
+    assert end["tokens_sent"] == 29
+    assert end["tokens_received"] == 5
+
+
+def test_end_sums_a_model_mode_expects_tokens_over_every_retried_attempt(
+    tmp_path: Path,
+) -> None:
+    """#866: an `expect:` check re-asked on a retried attempt spends its own
+    tokens too -- this line sums every attempt's own `expect`, not just the
+    deciding one's."""
+    log = EventLog(tmp_path / "events.jsonl")
+    log.on_start("prime.fetch", {})
+    log.on_complete(
+        "prime.fetch",
+        {
+            "meta": {
+                "error": None,
+                "completed_at": "2024-01-01T00:00:00Z",
+                "expect": {"mode": "model", "tokens_sent": 9, "tokens_received": 1},
+                "attempts": [
+                    {
+                        "created_at": "2024-01-01T00:00:00Z",
+                        "completed_at": "2024-01-01T00:00:00Z",
+                        "value": None,
+                        "error": "expect failed: ok?",
+                        "expect": {
+                            "mode": "model",
+                            "tokens_sent": 5,
+                            "tokens_received": 1,
+                        },
+                    },
+                    {
+                        "created_at": "2024-01-01T00:00:00Z",
+                        "completed_at": "2024-01-01T00:00:00Z",
+                        "value": "ok",
+                        "error": None,
+                        "expect": {
+                            "mode": "model",
+                            "tokens_sent": 9,
+                            "tokens_received": 1,
+                        },
+                    },
+                ],
+            }
+        },
+    )
+    log.close()
+
+    end = next(e for e in _lines(tmp_path / "events.jsonl") if e["ev"] == "end")
+    assert end["tokens_sent"] == 14
+    assert end["tokens_received"] == 2
 
 
 def test_end_omits_token_keys_without_completed_at(tmp_path: Path) -> None:
