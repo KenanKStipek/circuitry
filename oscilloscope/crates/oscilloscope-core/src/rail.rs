@@ -4553,6 +4553,7 @@ effects:
         );
     }
 
+    /// `cof`'s live state can lag `--events` by up to a
     /// second -- the loop's own collapsed station reads the pass
     /// `--events` has already started, even while the state snapshot
     /// still reads the previous one's own `done` count.
