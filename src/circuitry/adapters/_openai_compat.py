@@ -28,7 +28,7 @@ from ..curl_support import (
     run_curl,
     run_curl_streaming,
 )
-from ..line_split import split_json_lines
+from ..line_split import skipped_stream_lines_warning, split_json_lines
 from ..preflight import CheckResult
 from ._retry import AdapterCallError, RetryInfo, classify_curl_exit, status_is_retryable
 from .base import GenerateOptions, GenerateProgress, GenerateResult, last_user_index
@@ -218,21 +218,29 @@ class StreamAssembly:
             )
 
 
-def parse_sse_stream(stdout: str) -> tuple[str, str | None, Any, bool, Any]:
-    """``(text, finish_reason, usage, saw_done, error)`` from a completed
-    SSE Chat Completions stream, parsed in full — the authoritative
-    result for a streamed call, built the same way the non-streamed path
-    builds its one JSON object's. ``saw_done`` is whether a ``data:
-    [DONE]`` sentinel was seen; ``error`` is the first ``{"error": ...}``
-    event's own value, if any (OpenRouter, vLLM and others can send one
-    mid-stream, over an HTTP 200 response, once generation has already
-    started).
+def parse_sse_stream(
+    stdout: str,
+) -> tuple[str, str | None, Any, bool, Any, int, str]:
+    """``(text, finish_reason, usage, saw_done, error, skipped,
+    first_skipped)`` from a completed SSE Chat Completions stream, parsed
+    in full — the authoritative result for a streamed call, built the
+    same way the non-streamed path builds its one JSON object's.
+    ``saw_done`` is whether a ``data: [DONE]`` sentinel was seen; ``error``
+    is the first ``{"error": ...}`` event's own value, if any (OpenRouter,
+    vLLM and others can send one mid-stream, over an HTTP 200 response,
+    once generation has already started). ``skipped`` counts a ``data:``
+    line whose payload is neither empty nor ``[DONE]`` (both skipped by
+    design) and still fails to parse as a JSON object (#880);
+    ``first_skipped`` is the first such payload, or ``""`` when ``skipped``
+    is 0.
     """
     text_parts: list[str] = []
     finish_reason: str | None = None
     usage: Any = None
     saw_done = False
     error: Any = None
+    skipped = 0
+    first_skipped = ""
     for raw_line in split_json_lines(stdout):
         line = raw_line.strip()
         if not line.startswith("data:"):
@@ -246,8 +254,12 @@ def parse_sse_stream(stdout: str) -> tuple[str, str | None, Any, bool, Any]:
         try:
             event = json.loads(payload)
         except json.JSONDecodeError:
+            skipped += 1
+            first_skipped = first_skipped or payload
             continue
         if not isinstance(event, dict):
+            skipped += 1
+            first_skipped = first_skipped or payload
             continue
         line_error = event.get("error")
         if line_error is not None and error is None:
@@ -267,7 +279,7 @@ def parse_sse_stream(stdout: str) -> tuple[str, str | None, Any, bool, Any]:
         content = delta.get("content") if isinstance(delta, dict) else None
         if isinstance(content, str) and content:
             text_parts.append(content)
-    return "".join(text_parts), finish_reason, usage, saw_done, error
+    return "".join(text_parts), finish_reason, usage, saw_done, error, skipped, first_skipped
 
 
 def chat_completion(
@@ -371,7 +383,9 @@ def chat_completion(
         )
 
     if assembly is not None and assembly.saw_data_line:
-        text, finish_reason, usage, saw_done, stream_error = parse_sse_stream(proc.stdout)
+        text, finish_reason, usage, saw_done, stream_error, skipped, first_skipped = (
+            parse_sse_stream(proc.stdout)
+        )
 
         if stream_error is not None:
             error_body = json.dumps({"error": stream_error})
@@ -410,9 +424,11 @@ def chat_completion(
             "choices": [{"message": {"content": text}, "finish_reason": finish_reason}],
             "usage": usage,
         }
+        warning = skipped_stream_lines_warning("OpenAI-compatible", skipped, first_skipped)
         return GenerateResult(
             text=text.strip(),
             raw=raw,
+            warnings=(warning,) if warning else (),
             tokens_sent=tokens_sent,
             tokens_received=tokens_received,
             tokens_cached_in=tokens_cached_in,

@@ -23,7 +23,7 @@ def test_ollama_ndjson_stream_keeps_a_raw_line_separator_inside_a_delta() -> Non
         '{"response": "' + text + '", "done": true, '
         '"prompt_eval_count": 1, "eval_count": 1, "done_reason": "stop"}\n'
     )
-    final_raw, parsed_text, saw_done, error = _parse_ndjson_stream(body)
+    final_raw, parsed_text, saw_done, error, _skipped, _first_skipped = _parse_ndjson_stream(body)
     assert parsed_text == text
     assert saw_done
     assert error is None
@@ -37,7 +37,9 @@ def test_openai_compat_sse_stream_keeps_a_raw_paragraph_separator_inside_a_delta
         '"finish_reason": "stop"}]}\n'
         "data: [DONE]\n"
     )
-    text_out, finish_reason, _usage, saw_done, error = parse_sse_stream(body)
+    text_out, finish_reason, _usage, saw_done, error, _skipped, _first_skipped = (
+        parse_sse_stream(body)
+    )
     assert text_out == text
     assert finish_reason == "stop"
     assert saw_done
@@ -62,6 +64,8 @@ def test_anthropic_sse_stream_keeps_a_raw_next_line_separator_inside_a_delta() -
         saw_message_stop,
         error_message,
         _error_type,
+        _skipped,
+        _first_skipped,
     ) = parse_anthropic_stream(body)
     assert text_out == text
     assert stop_reason == "end_turn"

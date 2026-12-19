@@ -12,6 +12,7 @@ from ..curl_support import (
     run_curl,
     run_curl_streaming,
 )
+from ..line_split import skipped_stream_lines_warning
 from ..preflight import CheckResult
 from ._openai_compat import (
     StreamAssembly,
@@ -129,7 +130,9 @@ class OpenAIAdapter:
             )
 
         if assembly is not None and assembly.saw_data_line:
-            text, finish_reason, usage, saw_done, stream_error = parse_sse_stream(proc.stdout)
+            text, finish_reason, usage, saw_done, stream_error, skipped, first_skipped = (
+                parse_sse_stream(proc.stdout)
+            )
 
             if stream_error is not None:
                 error_body = json.dumps({"error": stream_error})
@@ -162,12 +165,14 @@ class OpenAIAdapter:
                 )
 
             tokens_sent, tokens_received, tokens_cached_in = usage_tokens(usage)
+            warning = skipped_stream_lines_warning(self.name, skipped, first_skipped)
             return GenerateResult(
                 text=text.strip(),
                 raw={
                     "choices": [{"message": {"content": text}, "finish_reason": finish_reason}],
                     "usage": usage,
                 },
+                warnings=(warning,) if warning else (),
                 tokens_sent=tokens_sent,
                 tokens_received=tokens_received,
                 tokens_cached_in=tokens_cached_in,
