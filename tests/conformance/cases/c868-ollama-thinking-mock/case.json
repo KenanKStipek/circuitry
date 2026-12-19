@@ -1,0 +1,8 @@
+{
+  "spec_case": "issue #868: ollama streams a thinking delta before the reply",
+  "description": "A streamed ollama reply whose NDJSON chunks carry `thinking` before `response` -- the assembled value is the reply text only, never the thinking text. A second effect gets the identical reply with no `thinking` field at all; both effects' token counts and finish_reason match, and the first effect's `progress` line stops at a whole thinking chunk, so its own `chars_received` already counts thinking text before any reply text has arrived.",
+  "engines": ["python", "electricity"],
+  "config": "config.json",
+  "expect": "success",
+  "mock_http_fixture": "mock-http.yaml"
+}

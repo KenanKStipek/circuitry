@@ -114,6 +114,20 @@ def _delta_text(event: dict[str, Any]) -> str:
     return response if isinstance(response, str) else ""
 
 
+def _thinking_delta_text(event: dict[str, Any]) -> str:
+    """One stream chunk's thinking text, if any -- ``message.thinking`` on
+    the chat endpoint, ``thinking`` on the generate endpoint (#868). Only
+    a non-empty string counts; a missing key, ``null`` or any other type
+    gives none.
+    """
+    message = event.get("message")
+    if isinstance(message, dict):
+        thinking = message.get("thinking")
+        return thinking if isinstance(thinking, str) else ""
+    thinking = event.get("thinking")
+    return thinking if isinstance(thinking, str) else ""
+
+
 def _parse_ndjson_stream(stdout: str) -> tuple[dict[str, Any], str, bool, Any]:
     """``(final_raw, text, saw_done, error)`` from a completed NDJSON
     streaming body, parsed in full — the authoritative result for a
@@ -156,6 +170,10 @@ def _parse_ndjson_stream(stdout: str) -> tuple[dict[str, Any], str, bool, Any]:
 @dataclass(frozen=True)
 class OllamaAdapter:
     accepts_images: ClassVar[bool] = True
+    #: A stream chunk's own "thinking" (generate endpoint) or
+    #: "message.thinking" (chat endpoint) tells a thinking delta from a
+    #: text one -- #868.
+    distinguishes_thinking: ClassVar[bool] = True
     name: str = "ollama"
     base_url: str = "http://localhost:11434"
     #: Whether this instance sends ``stream: true``; the instance-level
@@ -284,10 +302,22 @@ class OllamaAdapter:
                 return
             if not isinstance(event, dict) or event.get("error") is not None:
                 return
+            thinking = _thinking_delta_text(event)
+            if thinking:
+                on_progress(
+                    GenerateProgress(
+                        delta_chars=len(thinking),
+                        delta_count=1,
+                        delta_text=thinking,
+                        kind="thinking",
+                    )
+                )
             delta = _delta_text(event)
             if delta:
                 on_progress(
-                    GenerateProgress(delta_chars=len(delta), delta_count=1, delta_text=delta)
+                    GenerateProgress(
+                        delta_chars=len(delta), delta_count=1, delta_text=delta, kind="text"
+                    )
                 )
 
         body = json.dumps(payload)

@@ -1,0 +1,10 @@
+name: c868-anthropic-thinking-mock
+model: test-model
+adapter: anthropic
+effects:
+  - type: prompt
+    name: with_thinking
+    template: "say hello"
+  - type: prompt
+    name: without_thinking
+    template: "say hello"

@@ -1,0 +1,11 @@
+{
+  "spec_case": "issue #868: anthropic streams a thinking_delta content block before the text one",
+  "description": "A streamed Anthropic reply whose `thinking` content block (`thinking_delta` events, a `signature_delta` at its end) precedes the `text` block -- the assembled value is the reply text only, never the thinking text. A second effect gets the identical reply with no thinking block at all; both effects' token counts and `stop_reason` match.",
+  "engines": ["python", "electricity"],
+  "config": "config.json",
+  "expect": "success",
+  "mock_http_fixture": "mock-http.yaml",
+  "fake_credentials": {
+    "ANTHROPIC_API_KEY": "circuitry-test-fake-anthropic-key"
+  }
+}

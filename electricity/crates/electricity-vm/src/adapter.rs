@@ -75,8 +75,7 @@ pub struct GenerateProgress {
     pub delta_text: String,
     /// `adapters/base.py::GenerateProgress.kind` -- `None` (the
     /// default) means either "this protocol has no separate thinking
-    /// channel" or "not text"; `pi`/`claude_code` are the only
-    /// adapters that ever set `Some(DeltaKind::Thinking)`.
+    /// channel" or "not text".
     pub kind: Option<DeltaKind>,
 }
 
@@ -262,8 +261,8 @@ pub trait Adapter {
 
     /// Whether this adapter's own event stream tells a thinking delta
     /// from a text one (`getattr(adapter, "distinguishes_thinking",
-    /// False) is True` in Python, issue #856) -- `false` for every
-    /// adapter that doesn't override this; only `pi`/`claude_code` do.
+    /// False) is True` in Python, issues #856, #868) -- `false` for
+    /// every adapter that doesn't override this.
     fn distinguishes_thinking(&self) -> bool {
         false
     }

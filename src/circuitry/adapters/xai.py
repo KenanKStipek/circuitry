@@ -20,6 +20,10 @@ from .base import GenerateOptions, GenerateResult
 @dataclass(frozen=True)
 class XaiAdapter:
     accepts_images: ClassVar[bool] = True
+    #: Every delta from this adapter's own stream (``reasoning_content``/
+    #: ``reasoning``, where the server sends one) tells a thinking delta
+    #: from a text one -- #868.
+    distinguishes_thinking: ClassVar[bool] = True
     name: str = "xai"
     base_url: str = "https://api.x.ai/v1"
     default_model: str = "grok-2-latest"

@@ -116,6 +116,21 @@ def parse_chat_response(raw: dict[str, Any]) -> tuple[str, str | None]:
     return (text.strip() if isinstance(text, str) else "", finish_reason)
 
 
+def reasoning_delta_text(delta: Any) -> str:
+    """The thinking text of one Chat Completions ``delta``, if any --
+    ``reasoning_content`` when it is a non-empty string, else
+    ``reasoning`` (#868). A delta that carries both keys with the same
+    text counts once.
+    """
+    if not isinstance(delta, dict):
+        return ""
+    for key in ("reasoning_content", "reasoning"):
+        value = delta.get(key)
+        if isinstance(value, str) and value:
+            return value
+    return ""
+
+
 def stream_error_retry_info(error: Any) -> RetryInfo:
     """Classify an ``{"error": ...}`` payload seen mid-SSE-stream, the same
     way an HTTP error status would be: a numeric ``code`` is read as the
@@ -184,10 +199,22 @@ class StreamAssembly:
         if not (choices and isinstance(choices, list) and isinstance(choices[0], dict)):
             return
         delta = choices[0].get("delta") or {}
+        thinking = reasoning_delta_text(delta)
+        if thinking:
+            self._on_progress(
+                GenerateProgress(
+                    delta_chars=len(thinking),
+                    delta_count=1,
+                    delta_text=thinking,
+                    kind="thinking",
+                )
+            )
         content = delta.get("content") if isinstance(delta, dict) else None
         if isinstance(content, str) and content:
             self._on_progress(
-                GenerateProgress(delta_chars=len(content), delta_count=1, delta_text=content)
+                GenerateProgress(
+                    delta_chars=len(content), delta_count=1, delta_text=content, kind="text"
+                )
             )
 
 

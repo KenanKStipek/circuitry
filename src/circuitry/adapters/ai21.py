@@ -21,6 +21,10 @@ from .base import GenerateOptions, GenerateResult
 @dataclass(frozen=True)
 class AI21Adapter:
     accepts_images: ClassVar[bool] = True
+    #: Every delta from this adapter's own stream (``reasoning_content``/
+    #: ``reasoning``, where the server sends one) tells a thinking delta
+    #: from a text one -- #868.
+    distinguishes_thinking: ClassVar[bool] = True
     name: str = "ai21"
     base_url: str = "https://api.ai21.com/studio/v1"
     default_model: str = "jamba-large"
