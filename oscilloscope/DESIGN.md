@@ -3920,7 +3920,9 @@ named or inferred decision and a fork's own host (a loop, a parallel
 taken lane's stations right in; a loop's or a `dynamic`'s own lanes
 stay their own separate zones, reached only by ↑↓ first, the same as
 before. Following a live run, ←→ still scrolls the rail exactly as
-it already did.
+it already did. On the Flow's level rail (§6.3g), ←→ and ↑↓ reach
+only what the level draws: its own stations in order, and the lanes
+of the band drawn at that level.
 
 The full-screen step (`enter`, shared by every screen) now has every
 section the run recorded, each only when the node has data for it:
@@ -4477,7 +4479,8 @@ uniquely live any more -- the one mechanism behind two rules the frames don't se
 pin down: a moment between two steps (the container itself still reads running, but no one
 child does yet) never pulls the rail back up to the run's own root, and once a run has
 ended -- nothing anywhere reads running any more -- the same fallback freezes the level
-exactly where the run left off, forever. The breadcrumb (`oscilloscope_core::level::
+exactly where the run left off. The Flow screen does not keep that frozen level: once the
+run has ended and follow is on, `main.rs` shows the run's own level instead. The breadcrumb (`oscilloscope_core::level::
 breadcrumb`) walks the same ancestor chain and names every `RowKind::Loop` on it (`rounds 2
 of ≤6` for a `while` loop reading its own bound off `loop_progress.total`, `items 5 of 6`
 for an `each` loop), and every other container on the way down that is one of two or more
