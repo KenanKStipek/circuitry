@@ -54,6 +54,7 @@ import queue
 import signal
 import struct
 import subprocess
+import sys
 import threading
 import time
 from collections.abc import Callable, Iterable, Iterator, Sequence
@@ -1526,6 +1527,141 @@ def _translate_newlines(data: bytes, encoding: str, errors: str) -> str:
     return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
+#: How long :func:`_wait_after_kill` waits (``Popen.wait`` with a timeout) for a process
+#: `kill_process_group` already sent SIGKILL to before giving up on that
+#: and reaping it directly instead (#838).
+_KILL_WAIT_DEADLINE_SECONDS = 5.0
+
+
+def _wait_after_kill(
+    proc: subprocess.Popen[Any],
+    pgid: int | None,
+    pgid_seen_gone: list[bool],
+    *,
+    deadline_seconds: float | None = None,
+    poll_seconds: float = _SIGNAL_POLL_SECONDS,
+) -> None:
+    """Wait for *proc*, whose group :func:`kill_process_group` has already
+    sent SIGKILL, with a deadline -- never ``Popen.wait()``'s own
+    unbounded wait (#838: a `cof` was found blocked right there, in the
+    untimed branch of ``Popen._wait``, taking ``Popen``'s own
+    ``_waitpid_lock`` -- a plain ``threading.Lock`` that had been left
+    held).
+
+    Waits in slices with ``proc.wait(timeout=...)``, never a plain
+    ``poll()`` plus ``sleep()``: unlike ``poll()``'s own ``_internal_poll``,
+    which gives up the instant a non-blocking ``acquire(False)`` on that
+    same lock fails and returns ``None`` right away regardless, a timed
+    ``wait()`` keeps retrying that same non-blocking acquire with its own
+    backoff for the whole slice, reaping the process the moment it can
+    rather than only at the next slice's edge -- so an uncancelled step
+    that merely timed out, which also reaches this function, waits no
+    longer than it would have waited for ``communicate()`` to notice on
+    its own. Re-sends SIGKILL to *pgid* on the same cadence
+    :func:`_communicate_promptly` already uses, for the same reason a
+    single ``killpg`` from the signal handler can still race a child the
+    group's own leader forked right at that instant.
+
+    Falls back to :func:`_reap_with_waitpid` -- a direct, lock-free
+    ``os.waitpid`` -- once *deadline_seconds* passes with ``wait()``
+    never once reporting the process gone: at that point something has
+    held ``_waitpid_lock`` for far longer than a killed child could ever
+    take to become a zombie, so waiting on it any further, through any
+    call that still goes anywhere near it, would only repeat the bug
+    this function exists to end. *deadline_seconds*, left at its default
+    of ``None``, reads module-level :data:`_KILL_WAIT_DEADLINE_SECONDS`
+    at call time rather than once at import time.
+    """
+    if deadline_seconds is None:
+        deadline_seconds = _KILL_WAIT_DEADLINE_SECONDS
+    deadline = time.monotonic() + deadline_seconds
+    while proc.returncode is None:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        if pgid is not None and not pgid_seen_gone and _repeat_group_kill(pgid):
+            pgid_seen_gone.append(True)
+        try:
+            proc.wait(timeout=min(poll_seconds, remaining))
+        except subprocess.TimeoutExpired:
+            continue
+    if proc.returncode is None:
+        _reap_with_waitpid(proc)
+
+
+def _kill_and_wait_after_cancellation(
+    proc: subprocess.Popen[Any], pgid: int | None, pgid_seen_gone: list[bool]
+) -> None:
+    """``kill_process_group(proc)`` plus a bounded, reaping wait -- shared
+    by every exception path in :func:`run_tracked` that must end *proc*
+    rather than let it (or a wait for it) outlive the exception unwinding
+    past it (#838, #893).
+
+    One more ``killpg`` after the wait, unless :func:`_wait_after_kill`
+    (via `_communicate_promptly`'s own repeat-kill cadence) already
+    confirmed *pgid* empty: a child the group's own leader forked at the
+    exact instant of the first kill must not be left running past this
+    call either, the same reasoning as :func:`_repeat_group_kill`'s own
+    docstring.
+    """
+    kill_process_group(proc)
+    _wait_after_kill(proc, pgid, pgid_seen_gone)
+    if not pgid_seen_gone:
+        _repeat_group_kill(pgid)
+
+
+def _reap_with_waitpid(proc: subprocess.Popen[Any], *, deadline_seconds: float = 2.0) -> None:
+    """Set *proc*'s own ``returncode`` via a direct ``os.waitpid`` call,
+    bypassing ``Popen``'s own ``_waitpid_lock`` entirely (#838) -- called
+    only once :func:`_wait_after_kill`'s own deadline has already passed
+    with ``wait()`` never once seeing the process reaped through it.
+
+    POSIX only, like the rest of this module's own process-group handling
+    -- falls back to a plain, unbounded ``proc.wait()`` on any other
+    platform, exactly as before this function existed: *proc* there was
+    never put in its own process group either (see
+    :func:`kill_process_group`'s own docstring), and nothing has
+    established the same stuck-lock hazard off this platform.
+
+    ``os.waitpid(pid, os.WNOHANG)`` touches none of ``Popen``'s own
+    locking -- it is the same raw syscall ``Popen._try_wait`` wraps, used
+    directly here instead of through any ``Popen`` method that would take
+    that lock first. A process already sent SIGKILL should already be a
+    zombie by the time this runs (:func:`_wait_after_kill` already waited
+    several seconds and repeated the kill); this still polls a short
+    while rather than assuming so on the very first call, and always sets
+    ``returncode`` to something before returning, never leaves it unset
+    -- so a later ``Popen.__exit__``/``wait()`` call on the same object
+    (its own ``if self.returncode is not None: return self.returncode``
+    check, the very first thing either one does) never reaches that lock
+    either.
+    """
+    if proc.returncode is not None:
+        return
+    if os.name != "posix":
+        proc.wait()
+        return
+    deadline = time.monotonic() + deadline_seconds
+    while proc.returncode is None:
+        try:
+            pid, sts = os.waitpid(proc.pid, os.WNOHANG)
+        except ChildProcessError:
+            proc.returncode = 0
+            break
+        if pid == proc.pid:
+            try:
+                proc.returncode = os.waitstatus_to_exitcode(sts)
+            except ValueError:
+                proc.returncode = -signal.SIGKILL
+            break
+        if time.monotonic() >= deadline:
+            # Never leave this unset: a later `Popen.__exit__`/`wait()`
+            # call would otherwise reach `Popen`'s own lock again (#838).
+            proc.returncode = -signal.SIGKILL
+            break
+        time.sleep(0.05)
+
+
 def _communicate_promptly(
     proc: subprocess.Popen[Any],
     *,
@@ -1808,189 +1944,222 @@ def run_tracked(
         popen_kwargs["text"] = True
     if pass_fds:
         popen_kwargs["pass_fds"] = tuple(pass_fds)
-    proc = subprocess.Popen(
-        cmd,
-        start_new_session=(os.name == "posix" and (token.armed or new_session)),
-        **popen_kwargs,
-    )
-    # Captured once, right after Popen, not re-derived later: a pgid
-    # can never be reused while any member of it is still alive, so
-    # this stays valid through every repeat kill below, including one
-    # needed because of a process this same pgid's own leader forked
-    # after this (#385, see _repeat_group_kill's own docstring).
-    pgid = _isolated_pgid(proc)
+    # #893: a first signal's handler must not raise anywhere between
+    # creating this step's own process and this step being fully wired
+    # and ready to run -- from `Popen()` through `track_cm.__enter__()`
+    # registering it and the reader threads built below, ending inside
+    # the `try` just below this comment, not at `track_cm.__enter__()`
+    # itself. `CancellationToken.request` still runs off the raw signal
+    # regardless (`cli.interrupts._SignalWatcher`), so a process already
+    # tracked by the time a signal lands is still killed at once; this
+    # region only defers the *exception* a first signal's own handler
+    # would otherwise raise into `Popen()` itself (orphaning the child it
+    # had just forked) or anywhere before this step is fully wired and
+    # running. The region is exited explicitly below, inside one of the
+    # `try` blocks whose own `except BaseException` kills and reaps this
+    # same process -- never before it -- so a parked exception that
+    # surfaces there is still caught by that cleanup rather than
+    # escaping around it.
+    region = deferred_signal_region()
+    region.__enter__()
+    try:
+        proc = subprocess.Popen(
+            cmd,
+            start_new_session=(os.name == "posix" and (token.armed or new_session)),
+            **popen_kwargs,
+        )
+        # Captured once, right after Popen, not re-derived later: a pgid
+        # can never be reused while any member of it is still alive, so
+        # this stays valid through every repeat kill below, including one
+        # needed because of a process this same pgid's own leader forked
+        # after this (#385, see _repeat_group_kill's own docstring).
+        pgid = _isolated_pgid(proc)
+        track_cm = token.track(proc)
+        track_cm.__enter__()
+    except BaseException:
+        region.__exit__(*sys.exc_info())
+        raise
     # A plain local in `_communicate_promptly` itself would be lost the
     # moment an exception unwinds through it -- this list is how it
     # tells the `except` blocks below not to repeat a `killpg` against a
     # pgid it already confirmed empty (#411 follow-up).
     pgid_seen_gone: list[bool] = []
-    # `on_line`'s reader thread owns `proc.stdout` from here on -- the same
-    # steal-the-attribute trick `_communicate_promptly` already plays with
-    # `proc.stdin`, so `communicate()` below never touches it and `with
-    # proc:`'s own `__exit__` never double-closes it.
-    stdout_lines: list[str] | None = None
-    decode_errors: list[BaseException] = []
-    # `on_live_chunk` steals both `proc.stdout` and `proc.stderr` the same
-    # way, but reads each one's raw `.buffer` directly rather than the
-    # `TextIOWrapper` itself -- `stdout_chunks`/`stderr_chunks` accumulate
-    # the untouched bytes, decoded once below, after both reader threads
-    # reach EOF, into `stdout`/`stderr` (#741).
-    stdout_chunks: list[bytes] | None = None
-    stderr_chunks: list[bytes] | None = None
-    stdout_encoding = stdout_errors = stderr_encoding = stderr_errors = ""
-    # Set by a live-chunk reader thread in its own `finally`, once it has
-    # truly reached EOF (or stopped reading on an `OSError`) -- the step's
-    # deadline, not an unbounded wait, is what `_communicate_promptly`
-    # bounds waiting for these by (#741 follow-up).
-    reader_done_events: list[threading.Event] = []
-    # `(thread, join_timeout)`: a live-chunk reader's final join below is
-    # only a brief bound, since `_communicate_promptly` already waited for
-    # its EOF against the deadline (or an except block's own kill ended the
-    # step without waiting for it); `on_line`'s reader has a 5s bound, and
-    # once `_communicate_promptly` has returned `_wait_for_line_reader`
-    # instead.
-    reader_threads: list[tuple[threading.Thread, float | None]] = []
-    # Kept so the finally block below can wait for this one thread — and
-    # only this one, and only once `_communicate_promptly` has returned —
-    # by what it is doing rather than for a fixed 5s (see the finally
-    # block's own comment).
-    on_line_thread: threading.Thread | None = None
-    on_line_activity = _ReaderActivity()
-    # Set when the call's own deadline passed with that reader still
-    # handing the process's own output to `on_line`.
-    reader_overran = False
-    if on_line is not None and proc.stdout is not None:
-        stdout_lines = []
-        raw_stdout, on_line_activity.pipe = _counting_stdout(proc.stdout)
-        proc.stdout = None
-        on_line_thread = threading.Thread(
-            target=_read_lines_promptly,
-            args=(raw_stdout, on_line, stdout_lines, decode_errors, on_line_activity),
-            daemon=True,
-        )
-        reader_threads.append((on_line_thread, 5.0))
-    if on_live_chunk is not None:
-        if proc.stdout is not None:
-            stdout_chunks = []
-            text_stdout: Any = proc.stdout
-            stdout_encoding, stdout_errors = text_stdout.encoding, text_stdout.errors
-            raw_stdout_buffer = text_stdout.buffer
+    try:
+        # `on_line`'s reader thread owns `proc.stdout` from here on -- the same
+        # steal-the-attribute trick `_communicate_promptly` already plays with
+        # `proc.stdin`, so `communicate()` below never touches it and `with
+        # proc:`'s own `__exit__` never double-closes it.
+        stdout_lines: list[str] | None = None
+        decode_errors: list[BaseException] = []
+        # `on_live_chunk` steals both `proc.stdout` and `proc.stderr` the same
+        # way, but reads each one's raw `.buffer` directly rather than the
+        # `TextIOWrapper` itself -- `stdout_chunks`/`stderr_chunks` accumulate
+        # the untouched bytes, decoded once below, after both reader threads
+        # reach EOF, into `stdout`/`stderr` (#741).
+        stdout_chunks: list[bytes] | None = None
+        stderr_chunks: list[bytes] | None = None
+        stdout_encoding = stdout_errors = stderr_encoding = stderr_errors = ""
+        # Set by a live-chunk reader thread in its own `finally`, once it has
+        # truly reached EOF (or stopped reading on an `OSError`) -- the step's
+        # deadline, not an unbounded wait, is what `_communicate_promptly`
+        # bounds waiting for these by (#741 follow-up).
+        reader_done_events: list[threading.Event] = []
+        # `(thread, join_timeout)`: a live-chunk reader's final join below is
+        # only a brief bound, since `_communicate_promptly` already waited for
+        # its EOF against the deadline (or an except block's own kill ended the
+        # step without waiting for it); `on_line`'s reader has a 5s bound, and
+        # once `_communicate_promptly` has returned `_wait_for_line_reader`
+        # instead.
+        reader_threads: list[tuple[threading.Thread, float | None]] = []
+        # Kept so the finally block below can wait for this one thread — and
+        # only this one, and only once `_communicate_promptly` has returned —
+        # by what it is doing rather than for a fixed 5s (see the finally
+        # block's own comment).
+        on_line_thread: threading.Thread | None = None
+        on_line_activity = _ReaderActivity()
+        # Set when the call's own deadline passed with that reader still
+        # handing the process's own output to `on_line`.
+        reader_overran = False
+        if on_line is not None and proc.stdout is not None:
+            stdout_lines = []
+            raw_stdout, on_line_activity.pipe = _counting_stdout(proc.stdout)
             proc.stdout = None
-            stdout_done = threading.Event()
-            reader_done_events.append(stdout_done)
-            reader_threads.append((
-                threading.Thread(
-                    target=_read_raw_for_live_promptly,
-                    args=(raw_stdout_buffer, "stdout", on_live_chunk, stdout_chunks, stdout_done),
-                    daemon=True,
-                ),
-                _SIGNAL_POLL_SECONDS,
-            ))
-        if proc.stderr is not None:
-            stderr_chunks = []
-            text_stderr: Any = proc.stderr
-            stderr_encoding, stderr_errors = text_stderr.encoding, text_stderr.errors
-            raw_stderr_buffer = text_stderr.buffer
-            proc.stderr = None
-            stderr_done = threading.Event()
-            reader_done_events.append(stderr_done)
-            reader_threads.append((
-                threading.Thread(
-                    target=_read_raw_for_live_promptly,
-                    args=(raw_stderr_buffer, "stderr", on_live_chunk, stderr_chunks, stderr_done),
-                    daemon=True,
-                ),
-                _SIGNAL_POLL_SECONDS,
-            ))
-    # Only threads whose own `.start()` actually succeeded land here --
-    # joining one that never started raises `RuntimeError: cannot join
-    # thread before it is started`, masking whatever `.start()` itself
-    # raised (#636's `reader_started` flag, generalized from one thread
-    # to this list).
-    started_threads: list[tuple[threading.Thread, float | None]] = []
-    # Set once `_communicate_promptly` returns without raising — the
-    # finally block's own wait for `on_line_thread` is gated on this,
-    # never on a timeout or other-exception path (see that block's own
-    # comment). A cancellation that killed the process returns here too;
-    # `_wait_for_line_reader` checks the token itself.
-    success = False
-    with proc, token.track(proc):
+            on_line_thread = threading.Thread(
+                target=_read_lines_promptly,
+                args=(raw_stdout, on_line, stdout_lines, decode_errors, on_line_activity),
+                daemon=True,
+            )
+            reader_threads.append((on_line_thread, 5.0))
+        if on_live_chunk is not None:
+            if proc.stdout is not None:
+                stdout_chunks = []
+                text_stdout: Any = proc.stdout
+                stdout_encoding, stdout_errors = text_stdout.encoding, text_stdout.errors
+                raw_stdout_buffer = text_stdout.buffer
+                proc.stdout = None
+                stdout_done = threading.Event()
+                reader_done_events.append(stdout_done)
+                reader_threads.append((
+                    threading.Thread(
+                        target=_read_raw_for_live_promptly,
+                        args=(raw_stdout_buffer, "stdout", on_live_chunk, stdout_chunks, stdout_done),
+                        daemon=True,
+                    ),
+                    _SIGNAL_POLL_SECONDS,
+                ))
+            if proc.stderr is not None:
+                stderr_chunks = []
+                text_stderr: Any = proc.stderr
+                stderr_encoding, stderr_errors = text_stderr.encoding, text_stderr.errors
+                raw_stderr_buffer = text_stderr.buffer
+                proc.stderr = None
+                stderr_done = threading.Event()
+                reader_done_events.append(stderr_done)
+                reader_threads.append((
+                    threading.Thread(
+                        target=_read_raw_for_live_promptly,
+                        args=(raw_stderr_buffer, "stderr", on_live_chunk, stderr_chunks, stderr_done),
+                        daemon=True,
+                    ),
+                    _SIGNAL_POLL_SECONDS,
+                ))
+        # Only threads whose own `.start()` actually succeeded land here --
+        # joining one that never started raises `RuntimeError: cannot join
+        # thread before it is started`, masking whatever `.start()` itself
+        # raised (#636's `reader_started` flag, generalized from one thread
+        # to this list).
+        started_threads: list[tuple[threading.Thread, float | None]] = []
+        # Set once `_communicate_promptly` returns without raising — the
+        # finally block's own wait for `on_line_thread` is gated on this,
+        # never on a timeout or other-exception path (see that block's own
+        # comment). A cancellation that killed the process returns here too;
+        # `_wait_for_line_reader` checks the token itself.
+        success = False
+    except BaseException:
         try:
-            # Started only once *proc* is already tracked -- not right
-            # after `Popen` -- so a signal delivered between stealing
-            # `proc.stdout`/`proc.stderr` above and getting here, or a
-            # failed `Thread.start()` itself, can't orphan the child:
-            # either way `proc` is already inside `token.track(proc)` and
-            # this `with` block's own cleanup below still runs (#636
-            # follow-up).
-            for reader_thread, join_timeout in reader_threads:
-                reader_thread.start()
-                started_threads.append((reader_thread, join_timeout))
-            try:
-                stdout, stderr = _communicate_promptly(
-                    proc, input=input, timeout=timeout, pgid=pgid,
-                    pgid_seen_gone=pgid_seen_gone,
-                    reader_done_events=reader_done_events,
-                )
-                success = True
-            except subprocess.TimeoutExpired:
-                # Never waits for a reader's own EOF (#741 follow-up) --
-                # exactly like a plain `communicate()` timing out never
-                # does either. Killing the group closes the write end of
-                # a pipe a same-group background child was still holding
-                # open, which is what lets the reader thread actually
-                # finish during the brief join below; a child outside the
-                # group (a detached session) is left exactly as it would
-                # be left with no live wiring at all -- still running,
-                # its reader thread still blocked, abandoned as a daemon
-                # thread rather than waited on.
-                kill_process_group(proc)
-                proc.wait()
-                # One more, after the process we were tracking has actually
-                # exited: a child it forked at the exact instant of the kill
-                # above must not be left running past a timed-out step
-                # either -- unless `_communicate_promptly` already confirmed
-                # the group empty, in which case the pgid may already be
-                # free for the kernel to reuse, and this would risk reaching
-                # an unrelated process instead of this one's own.
-                if not pgid_seen_gone:
-                    _repeat_group_kill(pgid)
-                raise
-            except BaseException:
-                # Cancellation already killed this process's group from the
-                # signal handler; this is the fallback for anything else
-                # that unwinds through here, the same as ``run_binary``.
-                # Never waits for a reader's own EOF either, for the same
-                # reason as the timeout path above.
-                kill_process_group(proc)
-                proc.wait()
-                if not pgid_seen_gone:
-                    _repeat_group_kill(pgid)
-                raise
+            _kill_and_wait_after_cancellation(proc, pgid, pgid_seen_gone)
         finally:
-            # The process has been waited on by now on every path above
-            # (normally inside `communicate()`, or by the `except` blocks'
-            # own `proc.wait()`). On the success path, `_communicate_promptly`
-            # already waited for every live-chunk reader's own EOF against
-            # the step's deadline (#741 follow-up), so this join is only
-            # ever a brief formality there; on a timeout/cancellation/other
-            # exception, a reader can still be blocked reading a pipe this
-            # step's own kill never reached (a detached session) -- this
-            # never waits for it either, leaving it running as an abandoned
-            # daemon thread rather than joining it unboundedly.
-            for reader_thread, join_timeout in started_threads:
-                if success and reader_thread is on_line_thread:
-                    continue
-                reader_thread.join(timeout=join_timeout)
-            # Only when `_communicate_promptly` returned: the process has
-            # exited (by itself, or killed by a cancellation), and what is
-            # left of its output is whatever `on_line_thread` has not
-            # handed on yet. `_wait_for_line_reader` waits for that and
-            # for nothing else.
-            if success and on_line_thread is not None:
-                reader_overran = _wait_for_line_reader(
-                    on_line_thread, on_line_activity, token, call_deadline
-                )
+            track_cm.__exit__(*sys.exc_info())
+            region.__exit__(*sys.exc_info())
+        raise
+    try:
+        with proc:
+            try:
+                # *proc* is already tracked (above) -- the deferred-signal
+                # region opened before `Popen()` closes right here,
+                # lexically inside this `try`, so a signal parked while
+                # `Popen()`/`track_cm.__enter__()` ran is only ever raised
+                # once this `except` is in a position to kill and reap
+                # the very process it names (#893).
+                region.__exit__(None, None, None)
+            except BaseException:
+                _kill_and_wait_after_cancellation(proc, pgid, pgid_seen_gone)
+                raise
+            try:
+                # Started only once *proc* is already tracked -- not right
+                # after `Popen` -- so a signal delivered between stealing
+                # `proc.stdout`/`proc.stderr` above and getting here, or a
+                # failed `Thread.start()` itself, can't orphan the child:
+                # either way `proc` is already inside `token.track(proc)` and
+                # this `with` block's own cleanup below still runs (#636
+                # follow-up).
+                for reader_thread, join_timeout in reader_threads:
+                    reader_thread.start()
+                    started_threads.append((reader_thread, join_timeout))
+                try:
+                    stdout, stderr = _communicate_promptly(
+                        proc, input=input, timeout=timeout, pgid=pgid,
+                        pgid_seen_gone=pgid_seen_gone,
+                        reader_done_events=reader_done_events,
+                    )
+                    success = True
+                except subprocess.TimeoutExpired:
+                    # Never waits for a reader's own EOF (#741 follow-up) --
+                    # exactly like a plain `communicate()` timing out never
+                    # does either. Killing the group closes the write end of
+                    # a pipe a same-group background child was still holding
+                    # open, which is what lets the reader thread actually
+                    # finish during the brief join below; a child outside the
+                    # group (a detached session) is left exactly as it would
+                    # be left with no live wiring at all -- still running,
+                    # its reader thread still blocked, abandoned as a daemon
+                    # thread rather than waited on.
+                    _kill_and_wait_after_cancellation(proc, pgid, pgid_seen_gone)
+                    raise
+                except BaseException:
+                    # Cancellation already killed this process's group from the
+                    # signal handler; this is the fallback for anything else
+                    # that unwinds through here, the same as ``run_binary``.
+                    # Never waits for a reader's own EOF either, for the same
+                    # reason as the timeout path above.
+                    _kill_and_wait_after_cancellation(proc, pgid, pgid_seen_gone)
+                    raise
+            finally:
+                # The process has been waited on by now on every path above
+                # (normally inside `communicate()`, or by the `except` blocks'
+                # own `_wait_after_kill`). On the success path, `_communicate_promptly`
+                # already waited for every live-chunk reader's own EOF against
+                # the step's deadline (#741 follow-up), so this join is only
+                # ever a brief formality there; on a timeout/cancellation/other
+                # exception, a reader can still be blocked reading a pipe this
+                # step's own kill never reached (a detached session) -- this
+                # never waits for it either, leaving it running as an abandoned
+                # daemon thread rather than joining it unboundedly.
+                for reader_thread, join_timeout in started_threads:
+                    if success and reader_thread is on_line_thread:
+                        continue
+                    reader_thread.join(timeout=join_timeout)
+                # Only when `_communicate_promptly` returned: the process has
+                # exited (by itself, or killed by a cancellation), and what is
+                # left of its output is whatever `on_line_thread` has not
+                # handed on yet. `_wait_for_line_reader` waits for that and
+                # for nothing else.
+                if success and on_line_thread is not None:
+                    reader_overran = _wait_for_line_reader(
+                        on_line_thread, on_line_activity, token, call_deadline
+                    )
+    finally:
+        track_cm.__exit__(None, None, None)
 
     if reader_overran and timeout is not None:
         # The process exited in time, but its output had not all been
