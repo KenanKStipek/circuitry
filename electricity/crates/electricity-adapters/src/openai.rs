@@ -225,8 +225,10 @@ pub fn interpret_outcome(
     })
 }
 
-/// The pure half of [`Adapter::generate`]'s streaming path.
+/// The pure half of [`Adapter::generate`]'s streaming path. *name* is
+/// `self.name`, used for the skipped-stream-line warning.
 pub fn interpret_streaming_outcome(
+    name: &str,
     outcome: &crate::transport::CurlOutcome,
     model: &str,
     url: &str,
@@ -345,6 +347,12 @@ pub fn interpret_streaming_outcome(
         Value::Str("usage".to_string()),
         parsed.usage.clone().unwrap_or(Value::None),
     );
+    let warning = crate::skipped_stream_lines_warning(
+        name,
+        parsed.skipped,
+        &parsed.first_skipped,
+        &[api_key],
+    );
     Ok(GenerateResult {
         text: electricity_value::pycompat::py_strip(&parsed.text).to_string(),
         raw: Value::Dict(raw),
@@ -353,7 +361,11 @@ pub fn interpret_streaming_outcome(
         tokens_cached_in,
         tokens_cache_write: None,
         finish_reason: parsed.finish_reason,
-        warnings: Vec::new(),
+        warnings: if warning.is_empty() {
+            Vec::new()
+        } else {
+            vec![warning]
+        },
         cost_usd: None,
     })
 }
@@ -429,7 +441,7 @@ impl Adapter for OpenAiAdapter {
             )
             .await
             .map_err(transport_failure_error)?;
-            interpret_streaming_outcome(&outcome, model, &url, &api_key)
+            interpret_streaming_outcome(&self.name, &outcome, model, &url, &api_key)
         } else {
             let outcome = run_curl(&url, &headers, Some(&body), call.timeout_seconds)
                 .await
@@ -744,7 +756,8 @@ mod tests {
             status: None,
             retry_after: None,
         };
-        let result = interpret_streaming_outcome(&outcome, "m", "http://x", "sk-test").unwrap();
+        let result =
+            interpret_streaming_outcome("openai", &outcome, "m", "http://x", "sk-test").unwrap();
         assert_eq!(result.tokens_sent, Some(100));
         assert_eq!(result.tokens_cached_in, Some(96));
         assert_eq!(result.tokens_cache_write, None);
@@ -763,8 +776,35 @@ mod tests {
             status: None,
             retry_after: None,
         };
-        let err = interpret_streaming_outcome(&outcome, "m", "http://x", "sk-test").unwrap_err();
+        let err = interpret_streaming_outcome("openai", &outcome, "m", "http://x", "sk-test")
+            .unwrap_err();
         assert_eq!(err.retry.error_code, Some("BadRequestError".to_string()));
+    }
+
+    #[test]
+    fn interpret_streaming_outcome_adds_the_skipped_stream_lines_warning() {
+        let outcome = crate::transport::CurlOutcome {
+            returncode: 0,
+            stdout: concat!(
+                "data: not json\n",
+                "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"},\"finish_reason\":\"stop\"}]}\n",
+                "data: [DONE]\n",
+            )
+            .to_string(),
+            stderr: String::new(),
+            status: None,
+            retry_after: None,
+        };
+        let result =
+            interpret_streaming_outcome("openai", &outcome, "m", "http://x", "sk-test").unwrap();
+        assert_eq!(
+            result.warnings,
+            vec![
+                "adapter 'openai' skipped 1 stream line(s) that failed to parse; first: \
+                 'not json'"
+                    .to_string()
+            ]
+        );
     }
 
     #[tokio::test]

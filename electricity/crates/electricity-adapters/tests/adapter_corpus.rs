@@ -537,6 +537,7 @@ fn openai_streaming_outcome_interpretation_matches_circuitry() {
         let outcome = outcome_from_case(case);
         let model = get(case, "model").as_str().unwrap();
         let actual = openai::interpret_streaming_outcome(
+            "openai",
             &outcome,
             model,
             "https://api.openai.com/v1/chat/completions",
@@ -605,6 +606,7 @@ fn anthropic_streaming_outcome_interpretation_matches_circuitry() {
         let outcome = outcome_from_case(case);
         let model = get(case, "model").as_str().unwrap();
         let actual = anthropic::interpret_streaming_outcome(
+            "anthropic",
             &outcome,
             model,
             "https://api.anthropic.com/v1/messages",
@@ -786,6 +788,7 @@ fn openai_compat_streamed_success_matches_a_non_streamed_body_with_the_same_repl
 fn openai_streamed_success_matches_a_non_streamed_body_with_the_same_reply() {
     let streamed = outcome_from_case(&list(&corpus(), "openai_streaming_outcome_cases")[0]);
     let streamed_result = openai::interpret_streaming_outcome(
+        "openai",
         &streamed,
         "m",
         "https://api.openai.com/v1/chat/completions",
@@ -826,6 +829,7 @@ fn openai_streamed_success_matches_a_non_streamed_body_with_the_same_reply() {
 fn anthropic_streamed_success_matches_a_non_streamed_body_with_the_same_reply() {
     let streamed = outcome_from_case(&list(&corpus(), "anthropic_streaming_outcome_cases")[0]);
     let streamed_result = anthropic::interpret_streaming_outcome(
+        "anthropic",
         &streamed,
         "m",
         "https://api.anthropic.com/v1/messages",

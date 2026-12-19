@@ -16,7 +16,7 @@ from ..curl_support import (
     run_curl,
     run_curl_streaming,
 )
-from ..line_split import split_json_lines
+from ..line_split import skipped_stream_lines_warning, split_json_lines
 from ..preflight import CheckResult
 from ._retry import AdapterCallError, RetryInfo, classify_curl_exit
 from .base import (
@@ -85,11 +85,14 @@ def _request(
     return endpoint, payload
 
 
-def _result_from_final(raw: dict[str, Any], text: str) -> GenerateResult:
+def _result_from_final(raw: dict[str, Any], text: str, warning: str = "") -> GenerateResult:
     """``GenerateResult`` from Ollama's own reply shape, given the finished
     text and the final JSON object (the whole non-streamed body, or the
     last ``done: true`` line of a streamed one) — the one place both the
     streamed and non-streamed paths build their result, so they can't drift.
+    *warning* (#880) is :func:`~circuitry.line_split.skipped_stream_lines_warning`
+    for the streamed path, or ``""`` on the non-streamed one, which never
+    skips a line.
     """
     tokens_sent = raw.get("prompt_eval_count")
     tokens_received = raw.get("eval_count")
@@ -97,6 +100,7 @@ def _result_from_final(raw: dict[str, Any], text: str) -> GenerateResult:
     return GenerateResult(
         text=(text or "").strip(),
         raw=raw,
+        warnings=(warning,) if warning else (),
         tokens_sent=int(tokens_sent) if isinstance(tokens_sent, int) else None,
         tokens_received=int(tokens_received)
         if isinstance(tokens_received, int)
@@ -128,22 +132,28 @@ def _thinking_delta_text(event: dict[str, Any]) -> str:
     return thinking if isinstance(thinking, str) else ""
 
 
-def _parse_ndjson_stream(stdout: str) -> tuple[dict[str, Any], str, bool, Any]:
-    """``(final_raw, text, saw_done, error)`` from a completed NDJSON
-    streaming body, parsed in full — the authoritative result for a
-    streamed call, built the same way the non-streamed path builds its
-    one JSON object's. ``final_raw`` is the last line that isn't an
-    ``error`` payload; ``saw_done`` is whether any line carried
+def _parse_ndjson_stream(
+    stdout: str,
+) -> tuple[dict[str, Any], str, bool, Any, int, str]:
+    """``(final_raw, text, saw_done, error, skipped, first_skipped)`` from
+    a completed NDJSON streaming body, parsed in full — the authoritative
+    result for a streamed call, built the same way the non-streamed path
+    builds its one JSON object's. ``final_raw`` is the last line that isn't
+    an ``error`` payload; ``saw_done`` is whether any line carried
     ``done: true``; ``error`` is the first ``{"error": ...}`` line's own
     value, if any (Ollama can send one mid-stream, over an HTTP 200
     response, once generation has already started — curl's own
     ``--fail-with-body`` never catches this, since the status line was
-    already 200).
+    already 200). ``skipped`` counts a line that is neither blank (skipped
+    by design) nor valid JSON carrying a dict (#880); ``first_skipped`` is
+    the first such line, or ``""`` when ``skipped`` is 0.
     """
     final_raw: dict[str, Any] = {}
     text_parts: list[str] = []
     saw_done = False
     error: Any = None
+    skipped = 0
+    first_skipped = ""
     for raw_line in split_json_lines(stdout):
         line = raw_line.strip()
         if not line:
@@ -151,8 +161,12 @@ def _parse_ndjson_stream(stdout: str) -> tuple[dict[str, Any], str, bool, Any]:
         try:
             event = json.loads(line)
         except json.JSONDecodeError:
+            skipped += 1
+            first_skipped = first_skipped or line
             continue
         if not isinstance(event, dict):
+            skipped += 1
+            first_skipped = first_skipped or line
             continue
         line_error = event.get("error")
         if line_error is not None and error is None:
@@ -164,7 +178,7 @@ def _parse_ndjson_stream(stdout: str) -> tuple[dict[str, Any], str, bool, Any]:
         delta = _delta_text(event)
         if delta:
             text_parts.append(delta)
-    return final_raw, "".join(text_parts), saw_done, error
+    return final_raw, "".join(text_parts), saw_done, error, skipped, first_skipped
 
 
 @dataclass(frozen=True)
@@ -278,16 +292,20 @@ class OllamaAdapter:
         timeout_seconds: int,
         model: str | None,
         on_progress: Any,
-    ) -> tuple[dict[str, Any], str]:
-        """Issue a streaming ``POST`` and return ``(final_raw, text)``,
-        parsed from the *complete* ``proc.stdout`` once the call finishes
-        (:func:`_parse_ndjson_stream`) — never from ``on_line``'s own
-        incremental reading, whose only job is to drive *on_progress* as
-        each line arrives. This is exactly how the non-streamed path
-        parses its one JSON object, so the two can't drift, and a partial
-        read that ``on_line`` happened to see (e.g. a line cut off by a
-        disconnect, never valid JSON on its own) can never leak into the
-        result.
+    ) -> tuple[dict[str, Any], str, str]:
+        """Issue a streaming ``POST`` and return ``(final_raw, text,
+        warning)``, parsed from the *complete* ``proc.stdout`` once the
+        call finishes (:func:`_parse_ndjson_stream`) — never from
+        ``on_line``'s own incremental reading, whose only job is to drive
+        *on_progress* as each line arrives. This is exactly how the
+        non-streamed path parses its one JSON object, so the two can't
+        drift, and a partial read that ``on_line`` happened to see (e.g. a
+        line cut off by a disconnect, never valid JSON on its own) can
+        never leak into the result. ``warning`` (#880) is
+        :func:`~circuitry.line_split.skipped_stream_lines_warning` for any
+        line :func:`_parse_ndjson_stream` had to skip, or ``""`` --
+        including on the plain-JSON-body fallback below, where nothing was
+        actually lost.
         """
 
         def on_line(line: str) -> None:
@@ -337,19 +355,23 @@ class OllamaAdapter:
                 proc=proc, url=url, timeout_seconds=timeout_seconds, model=model, streaming=True
             )
 
-        final_raw, text, saw_done, stream_error = _parse_ndjson_stream(proc.stdout)
+        final_raw, text, saw_done, stream_error, skipped, first_skipped = _parse_ndjson_stream(
+            proc.stdout
+        )
 
         if not final_raw and stream_error is None:
             # The server answered a streaming request with one plain JSON
             # body instead of NDJSON — parse the whole body the
-            # non-streamed way, so the two paths can't drift apart.
+            # non-streamed way, so the two paths can't drift apart. Every
+            # other line was a fragment of that same body, not a lost
+            # one, so this never warns.
             try:
                 final_raw = json.loads(proc.stdout)
             except json.JSONDecodeError as e:
                 raise RuntimeError(
                     f"curl returned non-JSON response: {proc.stdout[:200]}"
                 ) from e
-            return final_raw, _delta_text(final_raw)
+            return final_raw, _delta_text(final_raw), ""
 
         if stream_error is not None:
             error_body = json.dumps({"error": stream_error})
@@ -383,7 +405,7 @@ class OllamaAdapter:
                 retry_info=classify_curl_exit(18, ""),
             )
 
-        return final_raw, text
+        return final_raw, text, skipped_stream_lines_warning(self.name, skipped, first_skipped)
 
     def list_models(self, *, timeout_seconds: float = 2.0) -> list[str]:
         """Locally installed tag names, e.g. ``["gpt-oss:20b", "phi3:mini"]``.
@@ -430,8 +452,9 @@ class OllamaAdapter:
             model=model, prompt=prompt, options=options, stream=self.streams
         )
         url = self.base_url.rstrip("/") + endpoint
+        warning = ""
         if self.streams:
-            raw, text = self._curl_json_streaming(
+            raw, text, warning = self._curl_json_streaming(
                 url=url,
                 payload=payload,
                 timeout_seconds=timeout_seconds,
@@ -451,7 +474,7 @@ class OllamaAdapter:
         # Ollama commonly returns:
         # - prompt_eval_count (tokens processed for prompt)
         # - eval_count (tokens generated)
-        return _result_from_final(raw, text)
+        return _result_from_final(raw, text, warning)
 
     def check(self) -> CheckResult:
         missing: list[str] = []

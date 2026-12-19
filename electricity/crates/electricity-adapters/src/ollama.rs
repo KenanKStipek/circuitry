@@ -268,7 +268,11 @@ fn thinking_delta_text(dict: &Dict) -> String {
 /// `raw.get(...)` raising `AttributeError`) -- *text* is always
 /// already a plain string by the time it gets here ([`delta_text`]
 /// never raises), so this never fails on its account.
-fn result_from_final(raw: Value, text: String) -> Result<GenerateResult, AdapterError> {
+fn result_from_final(
+    raw: Value,
+    text: String,
+    warning: String,
+) -> Result<GenerateResult, AdapterError> {
     let (tokens_sent, tokens_received, finish_reason) = {
         let dict = raw.as_dict().ok_or_else(|| attribute_error(&raw, "get"))?;
         let int_if_pyint = |value: Option<&Value>| -> Option<i64> {
@@ -295,7 +299,11 @@ fn result_from_final(raw: Value, text: String) -> Result<GenerateResult, Adapter
         tokens_cached_in: None,
         tokens_cache_write: None,
         finish_reason,
-        warnings: Vec::new(),
+        warnings: if warning.is_empty() {
+            Vec::new()
+        } else {
+            vec![warning]
+        },
         cost_usd: None,
     })
 }
@@ -379,20 +387,25 @@ pub fn interpret_outcome(
         .ok_or_else(|| attribute_error(&raw, "get"))?
         .clone();
     let text = delta_text(&dict);
-    result_from_final(raw, text)
+    result_from_final(raw, text, String::new())
 }
 
 /// `adapters/ollama.py::_parse_ndjson_stream` -- `(final_raw, text,
-/// saw_done, error)` from a completed NDJSON streaming body, parsed
-/// in full. `final_raw` stays `{}` (empty) when no line carried a
-/// recognisable dict event at all -- [`interpret_streaming_outcome`]
-/// reads that as "the server answered with one plain JSON body
-/// instead of NDJSON", same as Python.
+/// saw_done, error, skipped, first_skipped)` from a completed NDJSON
+/// streaming body, parsed in full. `final_raw` stays `{}` (empty) when
+/// no line carried a recognisable dict event at all --
+/// [`interpret_streaming_outcome`] reads that as "the server answered
+/// with one plain JSON body instead of NDJSON", same as Python.
+/// `skipped` counts a line that is neither blank (skipped by design)
+/// nor valid JSON carrying a dict (#880); `first_skipped` is the
+/// first such line, or `""` when `skipped` is `0`.
 struct NdjsonStream {
     final_raw: Value,
     text: String,
     saw_done: bool,
     error: Option<Value>,
+    skipped: usize,
+    first_skipped: String,
 }
 
 fn parse_ndjson_stream(stdout: &str) -> NdjsonStream {
@@ -400,15 +413,25 @@ fn parse_ndjson_stream(stdout: &str) -> NdjsonStream {
     let mut text = String::new();
     let mut saw_done = false;
     let mut error: Option<Value> = None;
+    let mut skipped = 0usize;
+    let mut first_skipped = String::new();
     for raw_line in electricity_value::pycompat::split_json_lines(stdout) {
         let line = electricity_value::pycompat::py_strip(&raw_line);
         if line.is_empty() {
             continue;
         }
         let Ok(event) = electricity_json::loads(line) else {
+            skipped += 1;
+            if first_skipped.is_empty() {
+                first_skipped = line.to_string();
+            }
             continue;
         };
         let Some(dict) = event.as_dict() else {
+            skipped += 1;
+            if first_skipped.is_empty() {
+                first_skipped = line.to_string();
+            }
             continue;
         };
         let line_error = dict
@@ -435,6 +458,8 @@ fn parse_ndjson_stream(stdout: &str) -> NdjsonStream {
         text,
         saw_done,
         error,
+        skipped,
+        first_skipped,
     }
 }
 
@@ -527,7 +552,7 @@ pub fn interpret_streaming_outcome(
             .ok_or_else(|| attribute_error(&raw, "get"))?
             .clone();
         let text = delta_text(&dict);
-        return result_from_final(raw, text);
+        return result_from_final(raw, text, String::new());
     }
 
     if let Some(error) = parsed.error {
@@ -577,7 +602,9 @@ pub fn interpret_streaming_outcome(
         });
     }
 
-    result_from_final(parsed.final_raw, parsed.text)
+    let warning =
+        crate::skipped_stream_lines_warning(name, parsed.skipped, &parsed.first_skipped, &[]);
+    result_from_final(parsed.final_raw, parsed.text, warning)
 }
 
 fn transport_failure_error(failure: TransportFailure) -> AdapterError {
@@ -1345,6 +1372,18 @@ mod tests {
         let parsed = parse_ndjson_stream(body);
         assert_eq!(parsed.text, "hi\u{2028}there");
         assert!(parsed.saw_done);
+    }
+
+    #[test]
+    fn parse_ndjson_stream_counts_a_line_that_is_valid_json_but_not_an_object() {
+        // `[1]` parses as JSON, but has no `.get("error")` to call -- the
+        // `as_dict()` check this exercises is what turns that into a
+        // counted skip rather than an attempt to read a field off a list.
+        let body = "[1]\n{\"response\": \"hi\", \"done\": true}\n";
+        let parsed = parse_ndjson_stream(body);
+        assert_eq!(parsed.text, "hi");
+        assert_eq!(parsed.skipped, 1);
+        assert_eq!(parsed.first_skipped, "[1]");
     }
 
     #[tokio::test]

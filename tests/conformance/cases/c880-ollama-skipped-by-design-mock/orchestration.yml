@@ -1,0 +1,6 @@
+name: c880-ollama-skipped-by-design-mock
+model: test-model
+effects:
+  - type: prompt
+    name: greeting
+    template: "say hello"
