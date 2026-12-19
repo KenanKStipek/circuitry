@@ -86,7 +86,10 @@ reply's own moving tail once there is one to show, cut from the left to the row'
 pass reads its own label in place of `iter_N` (`roof › draw`, not `iter_0 › draw`); a labelled step reads its
 own name followed by ` · <label>` when its label differs from its name. Unlabelled ones read exactly as before.
 
-**Top to bottom.** `■ Run Started` with the document and engine. Finished rows in the order they finished, each
+**Top to bottom.** `■ Run Started` with the document and engine. It is the list's own first selectable line:
+`↑` from the top row, or `Home`/`g`, lands on it, and the detail pane, `Run Started · Selected`, is the run's
+own -- Name (the run's own name, when it has one), File, Description (the document's own `description:`,
+wrapped, when it has one), Started and Engine. Finished rows in the order they finished, each
 prompt followed by one faint preview line (`› Is this issue a bug…`) of the text actually sent, when previews are
 on (`p`); a still-running prompt's own preview line instead follows its reply's own tail as it grows, prefixed
 `⋯ ` to mark that more is still coming (`⋯ Start at the left corner. Trace a straight line up to the peak,`).
@@ -410,7 +413,10 @@ levels.
 ten cells: glyph and name, the headline figure (`215 t +6%`, `3.0s`, `→ then`, `72 t`), and the bar or
 detail (`▰▰▰▰▱▱▱▱`, `sleep 3`, the condition `kind!=""`). Connectors are `──` for the past, the accent colour
 for the live edge, faint ahead. The run's own level keeps `■ Start` (the start time and engine under it) and
-`■ End`; an inner level has neither (`flow--nested--187x61`). A decision forks into its taken and untaken
+`■ End`; an inner level has neither (`flow--nested--187x61`). `■ Start` stands for the run itself: `←`
+from the level's first station selects it, and the pane below the rail, `Start · Selected`, is the run's own,
+the same fields as the Tape's `Run Started` pane (the engine by its bare name, as the station shows it).
+`■ End` is never selected. A decision forks into its taken and untaken
 lanes (`· reply  not taken`). `▾ Now 12:50:50 · 3.6s` sits above the running station, the band's first live
 lane, or a running container drawn as one station.
 
@@ -653,14 +659,16 @@ that run; Readings. `esc` returns to the tiles.
 ### 3.1 Header band
 
 `osi  <where> · <name> · <status>` on the left; the screen chip and the clock on the right. *Where* is the
-document (`demo.yml`), `Select` or `All`. *Status* is `● Running 3.6s`, `✓ Ended 5.1s`, `✗ Failed 0.0s`, `◌ Starting
+run's own name when it has one (`streaming`: the document's own `name:`, rendered at run start, or `--label`),
+else the document's file name (`demo.yml`); `Select` or `All` off a single run. *Status* is `● Running 3.6s`, `✓ Ended 5.1s`, `✗ Failed 0.0s`, `◌ Starting
 0.0s`, `● 6 Running`, `◌ Nothing Running`. The chip is the screen's name in capitals on the secondary accent:
 `TAPE`, `SIGNAL`, `FLOW`, `STORE`, `SELECT`, `ALL · TAPE`, `ALL · COMBINED SIGNAL`. The band sits on the inset
 background.
 
 **The name.** Every run gets a short, memorable name (`amber-falcon`), two words from fixed adjective and
 noun lists, hashed from its own run id (FNV-1a 64) so the same run reads the same name on every screen,
-including its own entry in Recent Runs once it has ended. It shows right after the document: in the header
+including its own entry in Recent Runs once it has ended. It shows right after the run's own name or the
+document: in the header
 band above, in Select's running list and Recent Runs, in the plain listing of bare `osi` without a terminal,
 in the All screen's tile bands, and in the Combined Signal's legend and Per Run table. A run with no name
 yet (`run_start` hasn't arrived) shows none; two runs that land on the same name on one screen both add the
@@ -670,9 +678,12 @@ with no name yet.
 
 Wherever the name sits in a column of its own (Select's running list and Recent Runs), that column is as
 wide as the longest name actually on screen, never a fixed width. At 60-99 columns, once that and every
-other field no longer all fit, the config gives way first (cut with `⋯`), then the document; a run's own
-header band instead cuts the name itself (`⋯`, or drops it outright under four cells) so the clock on the
-right is never clipped. In the All screen's own tile band the config is still what gives way first, since
+other field no longer all fit, the config gives way first (cut with `⋯`), then the document. A run's own
+header band, short of room, gives up the generated name first (cut with `⋯`, or dropped outright with its
+`· ` under four cells), then cuts the run's own name at its end with `⋯`; a file name is never cut there, and
+the clock on the right is never clipped. `--glance`'s one line shows the run's own name in the document's place
+too, never the generated name, and cuts a long name at its end with `…` where it would keep a file name's
+tail. In the All screen's own tile band the config is still what gives way first, since
 the name there is never cut.
 
 ### 3.2 Status line and key bar
@@ -790,9 +801,9 @@ Counts in chrome are `6 Done · 2 Running · 4 Ahead` and `6/14 Effects`.
 | Where | Keys |
 | --- | --- |
 | Everywhere | `0`–`3` Screens (Tape, Signal, Flow, Store) · `T` Colour theme · `?` Help · `q` Quit, confirms while a run is live · `c` Cancel the run, confirms (listed in Help) · `esc` closes the help, or goes back to where the screen was opened from |
-| Tape | `↑↓` Select · `enter` Open the step · `tab` Focus the detail pane (`↑↓`/`PgUp`/`PgDn`/`Home`/`End` scroll it, `esc` or `tab` again gives focus back; below 100 columns, where the pane never draws, neither does this key) · `p` Previews on or off · `t` Tokens: units or vs usual |
+| Tape | `↑↓` Select (`↑` from the top row reaches `■ Run Started`) · `enter` Open the step · `tab` Focus the detail pane (`↑↓`/`PgUp`/`PgDn`/`Home`/`End` scroll it, `esc` or `tab` again gives focus back; below 100 columns, where the pane never draws, neither does this key) · `p` Previews on or off · `t` Tokens: units or vs usual |
 | Signal | `←→` Scrub · `+/-` Zoom (50 ms to 1 min per column, then fit the whole run) · `Home` Cursor to the run's start · `End`/`n` Now · `enter` Open the step under the cursor |
-| Flow | `←→` Scroll · `↑↓` Lane · `enter` In · `esc` Out · `[/]` Pass · `f` Follow · `+/-` Lanes |
+| Flow | `←→` Scroll (on the run's own level, `←` from the first station selects `■ Start`; `■ End` is never selected) · `↑↓` Lane · `enter` In · `esc` Out · `[/]` Pass · `f` Follow · `+/-` Lanes |
 | Store | `↑↓` Select · `enter` Open |
 | Select | `↑↓` Select · `enter` Open the run, or All |
 | All | `0`–`3` Screens on every tile · `←→↑↓` Focus · `enter` Open the focused run · `u` Combined Signal · `esc` Select |
@@ -805,7 +816,8 @@ it draws. `q` asks for confirmation while a run is live
 and quits at once otherwise. Below 80 columns only the Tape is offered, so its key bar drops `0-3`.
 
 **Keys the shipped TUI binds that the frames do not show** (`crates/oscilloscope/src/keys.rs`): `j`/`k`,
-`PageUp`/`PageDown`, `Home`/`End`, `g`/`G` keep working as movement aliases on the Tape's own list (also
+`PageUp`/`PageDown`, `Home`/`End`, `g`/`G` keep working as movement aliases on the Tape's own list (`Home`/`g`
+land on `■ Run Started`; also
 binding its own detail pane, once `tab` has given it focus) and belong in Help; on the Signal, `Home`/`End`
 are its own keys instead (the row above), never the Tape's list jump. `/` filter and `e` errors-only act on the
 Tape's rows and belong in Help. `t` cycles the theme today; the design uses `t` for the token column, so
