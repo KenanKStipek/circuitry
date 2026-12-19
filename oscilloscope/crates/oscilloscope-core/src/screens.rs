@@ -2217,19 +2217,14 @@ fn tape_loop_each_text(
 const TAPE_PREVIEW_CHARS: usize = 120;
 
 pub(crate) fn tape_preview_line(text: &str) -> String {
-    let collapsed: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
     // A plain character budget, never `first_words`'s own "stop at
     // the first sentence" rule -- a prompt template routinely has
     // an embedded period well before its own end (a value like
     // "kind: Bug." ends mid-phrase), which would cut a preview
     // there instead of near this budget's own, much wider edge.
-    let truncated: String = collapsed.chars().take(TAPE_PREVIEW_CHARS).collect();
-    let body = if truncated.chars().count() < collapsed.chars().count() {
-        format!("{truncated}⋯")
-    } else {
-        truncated
-    };
-    format!("› {body}")
+    let (body, cut) = crate::render::collapse_whitespace_prefix(text, TAPE_PREVIEW_CHARS);
+    let ellipsis = if cut { "⋯" } else { "" };
+    format!("› {body}{ellipsis}")
 }
 
 /// Whether `row`'s own `preview` is the tail of a running reply so
@@ -6806,6 +6801,28 @@ pub fn build_flow(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Issue #865: a prompt row's preview line keeps 120 characters
+    /// of the prompt with its whitespace collapsed, and marks the cut
+    /// only when there was more.
+    #[test]
+    fn tape_preview_line_keeps_its_budget_and_marks_only_a_real_cut() {
+        assert_eq!(tape_preview_line("  a\n\n b\tc  "), "› a b c");
+        assert_eq!(tape_preview_line(""), "› ");
+        let exact = "x".repeat(TAPE_PREVIEW_CHARS);
+        assert_eq!(tape_preview_line(&exact), format!("› {exact}"));
+        assert_eq!(
+            tape_preview_line(&format!("{exact}y")),
+            format!("› {exact}⋯")
+        );
+        // The space between two words counts toward the budget too.
+        let words = format!("{} {}", "x".repeat(TAPE_PREVIEW_CHARS), "y");
+        assert_eq!(tape_preview_line(&words), format!("› {exact}⋯"));
+        let long = "ä ".repeat(100_000);
+        let line = tape_preview_line(&long);
+        assert_eq!(line.chars().count(), 2 + TAPE_PREVIEW_CHARS + 1);
+        assert!(line.ends_with("ä ⋯"));
+    }
 
     /// Issue #872: `/` must still find a quick-steps summary row by
     /// typing one of its own folded members' names, not only the

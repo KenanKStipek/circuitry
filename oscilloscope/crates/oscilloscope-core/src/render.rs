@@ -539,11 +539,10 @@ pub struct RenderState {
 const DETAILS_PREVIEW_CHARS: usize = 200;
 
 fn preview(s: &str, max: usize) -> String {
-    let count = s.chars().count();
-    if count <= max {
-        s.to_string()
-    } else {
-        format!("{}…", s.chars().take(max).collect::<String>())
+    // Finds the cut without counting the rest of a long text.
+    match s.char_indices().nth(max) {
+        None => s.to_string(),
+        Some((cut, _)) => format!("{}…", &s[..cut]),
     }
 }
 
@@ -1312,10 +1311,34 @@ fn report_details(path: &str, node: &NodeMeta, model: &RunModel, title: Option<S
 }
 
 /// Whitespace runs, including newlines, collapsed to one space (issue
-/// #535) -- applied before [`preview`]'s own truncation, so a cut
-/// snippet's `…` lands after real content, not mid-run of spaces.
-fn collapse_whitespace(s: &str) -> String {
-    s.split_whitespace().collect::<Vec<_>>().join(" ")
+/// #535), then [`preview`]'s own truncation, so a cut snippet's `…`
+/// lands after real content, not mid-run of spaces.
+fn collapsed_preview(s: &str, max: usize) -> String {
+    let (mut out, cut) = collapse_whitespace_prefix(s, max);
+    if cut {
+        out.push('…');
+    }
+    out
+}
+
+/// The first `max` characters of `s` with every whitespace run,
+/// including newlines, read as one space, and whether anything was
+/// left past them. Only those characters are ever built: a prompt or
+/// a reply can be megabytes long.
+pub(crate) fn collapse_whitespace_prefix(s: &str, max: usize) -> (String, bool) {
+    let mut out = String::new();
+    let mut taken = 0usize;
+    for (i, word) in s.split_whitespace().enumerate() {
+        let space = (i > 0).then_some(' ');
+        for c in space.into_iter().chain(word.chars()) {
+            if taken == max {
+                return (out, true);
+            }
+            out.push(c);
+            taken += 1;
+        }
+    }
+    (out, false)
 }
 
 /// The `sent` block (issues #535 and #587): always present for a
@@ -1328,7 +1351,7 @@ fn collapse_whitespace(s: &str) -> String {
 /// ([`crate::model::prompt_sent_or_placeholder`]).
 fn build_sent_block(meta: &Value, node: &NodeMeta) -> TokenBlock {
     let text = crate::model::prompt_sent_or_placeholder(meta).unwrap_or_default();
-    let snippet = Some(preview(&collapse_whitespace(&text), DETAILS_PREVIEW_CHARS));
+    let snippet = Some(collapsed_preview(&text, DETAILS_PREVIEW_CHARS));
     if node.is_running() {
         let chars = crate::model::prompt_chars_for_estimate(meta).unwrap_or(0);
         TokenBlock {
@@ -1372,7 +1395,7 @@ fn build_received_block(meta: &Value, node: &NodeMeta) -> TokenBlock {
         .and_then(Value::as_str)
         .map(str::to_string)
         .unwrap_or_else(|| json_summary_or_display_value(node.value, DETAILS_PREVIEW_CHARS));
-    let snippet = Some(preview(&collapse_whitespace(&text), DETAILS_PREVIEW_CHARS));
+    let snippet = Some(collapsed_preview(&text, DETAILS_PREVIEW_CHARS));
     let (_, received) = crate::model::node_tokens(meta);
     TokenBlock {
         snippet,
@@ -2722,6 +2745,45 @@ mod tests {
     use super::*;
     use crate::observe::Event;
     use serde_json::json;
+
+    /// Issue #865: `preview` and `collapsed_preview` build only the
+    /// characters they keep, and read the same as collapsing and
+    /// counting the whole text first.
+    #[test]
+    fn collapsed_preview_matches_collapsing_the_whole_text_first() {
+        fn whole_text_preview(s: &str, max: usize) -> String {
+            let collapsed = s.split_whitespace().collect::<Vec<_>>().join(" ");
+            if collapsed.chars().count() <= max {
+                collapsed
+            } else {
+                format!("{}…", collapsed.chars().take(max).collect::<String>())
+            }
+        }
+        let texts = [
+            "",
+            "   ",
+            "one",
+            "  one  two\n\nthree\tfour  ",
+            "äöü ßé  ñ\n漢字 かな",
+            "abcdefghij",
+            "abcde fghij",
+        ];
+        for text in texts {
+            for max in 0..14 {
+                assert_eq!(
+                    collapsed_preview(text, max),
+                    whole_text_preview(text, max),
+                    "{text:?} at {max}"
+                );
+                let plain = if text.chars().count() <= max {
+                    text.to_string()
+                } else {
+                    format!("{}…", text.chars().take(max).collect::<String>())
+                };
+                assert_eq!(preview(text, max), plain, "{text:?} at {max}");
+            }
+        }
+    }
 
     /// Issue #714: `osi watch <dir> --plan /path/to/ticket.yml`
     /// shows `ticket.yml` in the header, never the whole absolute

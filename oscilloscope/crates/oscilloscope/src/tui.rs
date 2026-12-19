@@ -3232,30 +3232,38 @@ fn tape_word_wrap(text: &str, width: usize) -> Vec<String> {
     if width == 0 {
         return Vec::new();
     }
-    let collapsed: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    // Every run of whitespace reads as one space; each word's
+    // characters are counted once, however many lines it is cut into.
     let mut lines = Vec::new();
     let mut current = String::new();
-    for word in collapsed.split(' ') {
+    let mut current_chars = 0usize;
+    for word in text.split_whitespace() {
         let mut word = word;
-        if current.is_empty() && word.chars().count() > width {
-            while word.chars().count() > width {
-                let mut chars = word.chars();
-                let head: String = chars.by_ref().take(width).collect();
-                lines.push(head);
-                word = chars.as_str();
+        let mut word_chars = word.chars().count();
+        if current.is_empty() {
+            while word_chars > width {
+                let (cut, _) = word
+                    .char_indices()
+                    .nth(width)
+                    .expect("a word longer than `width` has a character at `width`");
+                lines.push(word[..cut].to_string());
+                word = &word[cut..];
+                word_chars -= width;
             }
         }
         let extra = if current.is_empty() { 0 } else { 1 };
-        if current.chars().count() + extra + word.chars().count() > width {
+        if current_chars + extra + word_chars > width {
             if !current.is_empty() {
                 lines.push(std::mem::take(&mut current));
             }
             current.push_str(word);
+            current_chars = word_chars;
         } else {
             if !current.is_empty() {
                 current.push(' ');
             }
             current.push_str(word);
+            current_chars += extra + word_chars;
         }
     }
     if !current.is_empty() {
@@ -3278,6 +3286,19 @@ mod tape_word_wrap_tests {
             vec!["abcd", "efgh", "ij", "kl"]
         );
         assert_eq!(tape_word_wrap("ääääää", 3), vec!["äää", "äää"]);
+    }
+
+    #[test]
+    fn tape_word_wrap_collapses_whitespace_and_keeps_a_long_word_after_a_line_whole() {
+        assert_eq!(tape_word_wrap("", 4), vec![""]);
+        assert_eq!(tape_word_wrap(" \n\t ", 4), vec![""]);
+        assert_eq!(tape_word_wrap("ab\n\ncd  ef", 5), vec!["ab cd", "ef"]);
+        assert_eq!(
+            tape_word_wrap("ab abcdefgh i", 4),
+            vec!["ab", "abcdefgh", "i"]
+        );
+        assert_eq!(tape_word_wrap("abcdefgh", 4), vec!["abcd", "efgh"]);
+        assert!(tape_word_wrap("abc", 0).is_empty());
     }
 }
 
