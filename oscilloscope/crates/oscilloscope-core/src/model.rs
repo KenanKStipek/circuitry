@@ -939,8 +939,8 @@ pub fn node_tokens(meta: &Value) -> (u64, u64) {
 /// tokens to report in the first place, DESIGN.md §1.2), a finished
 /// prompt's own missing figure means the adapter simply never wrote
 /// it, not that it sent or received nothing: a front end must tell
-/// the two apart the same way it already does for [`node_cached_
-/// tokens`].
+/// the two apart the same way it already does for
+/// [`node_cached_tokens`].
 pub fn node_tokens_if_reported(meta: &Value) -> (Option<u64>, Option<u64>) {
     let sent = meta
         .get("tokens_sent_total")
@@ -2645,13 +2645,30 @@ impl RunModel {
                 // itself would for the same figures.
                 self.seen_tokens_sent_total += tokens_sent.unwrap_or(0);
                 self.seen_tokens_received_total += tokens_received.unwrap_or(0);
-            } else {
+                // Issue #872: noted here too, so a later redraw of
+                // this exact, already-backfilled pass (its node still
+                // sitting in state, unchanged) finds `open_by_id`
+                // empty for this path below and never queues its
+                // already-settled figures a second time.
+                self.pending_state_tokens_noted
+                    .insert(path.to_string(), created_at.to_string());
+            } else if self.open_by_id.values().any(|p| p == path) {
                 // Issue #872: this pass's own `end` line hasn't been
-                // read yet at all -- there is no unfilled interval
-                // to backfill above. Remembered here instead, so a
-                // `use` parent with `outputs:` that completes (and
-                // drops this child from state) before that line
-                // finally arrives doesn't cost it its own figures.
+                // read yet at all -- there is no unfilled interval to
+                // backfill above, and its own `start` is still open,
+                // so that line really is still coming. Remembered
+                // here instead, so a `use` parent with `outputs:`
+                // that completes (and drops this child from state)
+                // before that line finally arrives doesn't cost it
+                // its own figures. Guarded on `open_by_id` rather
+                // than reached unconditionally: once this pass's own
+                // `end` line has already been read and backfilled
+                // above, `open_by_id` no longer has an entry for this
+                // path, so a further redraw of the same finished node
+                // skips this branch entirely -- without the guard,
+                // the next pass reusing this path (a retry, or an
+                // unnamed loop) would wrongly take its predecessor's
+                // already-settled figures as its own.
                 self.note_pending_state_tokens(
                     path,
                     created_at,
@@ -5952,9 +5969,106 @@ mod tests {
         assert_eq!(intervals[0].tokens_sent, Some(348));
         assert_eq!(intervals[0].tokens_received, Some(41));
         assert_eq!(intervals[0].cost_usd, Some(0.012));
-        // The backfill's running-sum lines count these tokens into
-        // Totals exactly once, the moment they're finally known.
+        // This pending snapshot already carries its own tokens by
+        // the time the `end` line pushes its interval, so Totals
+        // come from `push_step_interval`'s own counting here, not
+        // from `push_state_interval`'s backfill branch (covered by
+        // `push_state_interval_does_not_carry_one_passes_tokens_
+        // into_the_next` below instead).
         assert_eq!(model.seen_token_totals(), (348, 41));
+    }
+
+    /// Issue #872: a redraw of a pass whose own `end` line has
+    /// already been read and backfilled must not queue its figures
+    /// as pending again -- the next pass reusing the same path (a
+    /// retry, or an unnamed loop's own next instance) would then
+    /// wrongly take its predecessor's already-settled figures as
+    /// its own. Both passes here have their own `end` line read
+    /// first, before the matching state snapshot backfills it; an
+    /// extra redraw after each backfill, on the same still-finished
+    /// state, is exactly the redraw that used to re-queue the first
+    /// pass's figures for the second to pick up.
+    #[test]
+    fn push_state_interval_does_not_carry_one_passes_tokens_into_the_next() {
+        let mut model = RunModel::new();
+
+        model.observe_event(&Event::Start {
+            ts: "2026-01-01T00:00:00.000Z".to_string(),
+            id: Some(1),
+            path: "prime.gate".to_string(),
+            label: None,
+        });
+        model.observe_event(&Event::End {
+            ts: "2026-01-01T00:00:05.000Z".to_string(),
+            id: Some(1),
+            path: "prime.gate".to_string(),
+            ok: true,
+            ms: Some(5000),
+            error: None,
+            tokens_sent: None,
+            tokens_received: None,
+            tokens_cached_in: None,
+            tokens_cache_write: None,
+            cost_usd: None,
+        });
+        let state_pass1 = json!({"prime": {"value": null, "meta": {"completed_at": null},
+            "gate": {"value": "ok", "meta": {
+                "created_at": "2026-01-01T00:00:00.123456+00:00",
+                "completed_at": "2026-01-01T00:00:05.654321+00:00",
+                "error": null,
+                "tokens_sent": 100,
+                "tokens_received": 10,
+                "cost_usd": 0.01
+            }}
+        }});
+        model.observe(&state_pass1, &PlanTree::empty(), ProcessState::Running);
+        // An extra redraw on the same, still-finished state.
+        model.observe(&state_pass1, &PlanTree::empty(), ProcessState::Running);
+
+        // A second pass reuses the same path; its own `end` line is
+        // also read before the matching state snapshot backfills it.
+        model.observe_event(&Event::Start {
+            ts: "2026-01-01T00:00:10.000Z".to_string(),
+            id: Some(2),
+            path: "prime.gate".to_string(),
+            label: None,
+        });
+        model.observe_event(&Event::End {
+            ts: "2026-01-01T00:00:15.000Z".to_string(),
+            id: Some(2),
+            path: "prime.gate".to_string(),
+            ok: true,
+            ms: Some(5000),
+            error: None,
+            tokens_sent: None,
+            tokens_received: None,
+            tokens_cached_in: None,
+            tokens_cache_write: None,
+            cost_usd: None,
+        });
+        let state_pass2 = json!({"prime": {"value": null, "meta": {"completed_at": null},
+            "gate": {"value": "ok", "meta": {
+                "created_at": "2026-01-01T00:00:10.123456+00:00",
+                "completed_at": "2026-01-01T00:00:15.654321+00:00",
+                "error": null,
+                "tokens_sent": 200,
+                "tokens_received": 20,
+                "cost_usd": 0.02
+            }}
+        }});
+        model.observe(&state_pass2, &PlanTree::empty(), ProcessState::Running);
+        model.observe(&state_pass2, &PlanTree::empty(), ProcessState::Running);
+
+        let intervals = model.step_intervals();
+        assert_eq!(intervals.len(), 2);
+        assert_eq!(intervals[0].tokens_sent, Some(100));
+        assert_eq!(intervals[0].tokens_received, Some(10));
+        assert_eq!(intervals[1].tokens_sent, Some(200));
+        assert_eq!(intervals[1].tokens_received, Some(20));
+        // Each pass's own figures counted exactly once -- never the
+        // first pass's figures counted twice while the second pass's
+        // own figures are lost.
+        assert_eq!(model.seen_token_totals(), (300, 30));
     }
 
     /// Issue #780: two concurrently open passes at the same unnamed
