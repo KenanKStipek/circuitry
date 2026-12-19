@@ -1317,6 +1317,17 @@ def test_a_killed_pytest_run_leaves_no_server_running(tmp_path: Path, target: st
 _SERVICE_SIGNAL_LIKE = [KeyboardInterrupt, SigTermInterrupt]
 
 
+def _fork_exec_patch_target() -> tuple[Any, str, Any]:
+    """The process-wide fork+exec hook ``Popen._execute_child`` calls:
+    ``subprocess._fork_exec`` from 3.11 on, ``_posixsubprocess.fork_exec``
+    directly on 3.10, which has no such name on ``subprocess`` itself."""
+    if hasattr(subprocess, "_fork_exec"):
+        return subprocess, "_fork_exec", subprocess._fork_exec
+    import _posixsubprocess
+
+    return _posixsubprocess, "fork_exec", _posixsubprocess.fork_exec
+
+
 def _inject_service_signal(exc_type: type[BaseException]) -> None:
     """Exactly what ``cli.interrupts``'s own handler does for a first
     signal: park the exception if a `deferred_signal_region` is active,
@@ -1362,7 +1373,7 @@ def test_signal_as_the_fork_returns_inside_popen_during_start_still_ends_the_ser
     """The exception lands the instant ``_fork_exec`` -- the C call that
     does the actual ``fork()``+``exec()`` -- returns, before ``Popen``
     has stored the pid anywhere this plugin can see it."""
-    real_fork_exec = subprocess._fork_exec  # type: ignore[attr-defined]
+    owner, attr, real_fork_exec = _fork_exec_patch_target()
     pids: list[int] = []
 
     def _fake_fork_exec(*args: Any, **kwargs: Any) -> int:
@@ -1372,7 +1383,7 @@ def test_signal_as_the_fork_returns_inside_popen_during_start_still_ends_the_ser
             _inject_service_signal(exc_type)
         return pid
 
-    monkeypatch.setattr(subprocess, "_fork_exec", _fake_fork_exec)
+    monkeypatch.setattr(owner, attr, _fake_fork_exec)
 
     try:
         with pytest.raises(exc_type):

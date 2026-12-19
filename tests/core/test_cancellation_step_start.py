@@ -47,6 +47,17 @@ def _reset_token() -> Iterator[None]:
     get_token().reset()
 
 
+def _fork_exec_patch_target() -> tuple[Any, str, Any]:
+    """The process-wide fork+exec hook ``Popen._execute_child`` calls:
+    ``subprocess._fork_exec`` from 3.11 on, ``_posixsubprocess.fork_exec``
+    directly on 3.10, which has no such name on ``subprocess`` itself."""
+    if hasattr(subprocess, "_fork_exec"):
+        return subprocess, "_fork_exec", subprocess._fork_exec
+    import _posixsubprocess
+
+    return _posixsubprocess, "fork_exec", _posixsubprocess.fork_exec
+
+
 def _inject(exc_type: type[BaseException]) -> None:
     """Exactly what ``cli.interrupts``'s own handler does for a first
     signal: park the exception if a `deferred_signal_region` is active,
@@ -114,23 +125,23 @@ def test_signal_as_the_fork_returns_inside_popen_still_ends_the_child(
     ``Popen.__init__`` has even stored the pid on ``self`` (#893's own
     35-of-39 case)."""
     marker = f"cancel893-fork-{uuid.uuid4()}"
-    real_fork_exec = subprocess._fork_exec  # type: ignore[attr-defined]
+    owner, attr, real_fork_exec = _fork_exec_patch_target()
     pids: list[int] = []
 
     def _fake_fork_exec(*args: Any, **kwargs: Any) -> int:
         pid = real_fork_exec(*args, **kwargs)
-        # Only the first call injects -- `_fork_exec` is a process-wide
-        # hook, so a plain `ps` call this test's own cleanup makes later
-        # (via `subprocess.run`, also uncached by `posix_spawn`'s fast
-        # path once `close_fds` is true, the default) would otherwise
-        # trigger a second, unguarded injection outside the `pytest.
-        # raises` block below.
+        # Only the first call injects -- the fork+exec hook is a
+        # process-wide one, so a plain `ps` call this test's own cleanup
+        # makes later (via `subprocess.run`, also uncached by
+        # `posix_spawn`'s fast path once `close_fds` is true, the
+        # default) would otherwise trigger a second, unguarded injection
+        # outside the `pytest.raises` block below.
         if not pids:
             pids.append(pid)
             _inject(exc_type)
         return pid
 
-    monkeypatch.setattr(subprocess, "_fork_exec", _fake_fork_exec)
+    monkeypatch.setattr(owner, attr, _fake_fork_exec)
 
     start = time.monotonic()
     with pytest.raises(exc_type):
