@@ -68,6 +68,7 @@ import signal
 import socket
 import ssl
 import subprocess
+import sys
 import threading
 import time
 import urllib.error
@@ -80,7 +81,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from ..core.cancellation import get_token
+from ..core.cancellation import deferred_signal_region, get_token
 from ..preflight import CheckResult
 from .base import ToolResult, _as_bool
 from .shell import is_bare_command_name
@@ -680,6 +681,26 @@ class ServicePlugin:
                 log_path.parent.mkdir(parents=True, exist_ok=True)
                 with log_path.open("ab") as log_fh:
                     log_offset = log_fh.tell()
+                    # A first signal's own handler must not raise from
+                    # before this process exists until its record has
+                    # been saved -- otherwise a signal landing inside
+                    # `Popen()` itself (forking the child before this
+                    # call can store its pid), between `Popen()`
+                    # returning and `_started` being written, or while
+                    # the record below is still being built leaves a
+                    # running service this interpreter has no record of
+                    # and `service stop`/`status` can never find again
+                    # (#893). Unlike `core.cancellation.run_tracked`'s own
+                    # process, this one is deliberately never killed by a
+                    # cancelled run once its record is saved -- it is
+                    # meant to outlive it -- so the region defers the
+                    # exception only until just before `self._save`,
+                    # checked there so a signal parked anywhere in this
+                    # stretch still lands inside the `except` below,
+                    # which kills the process instead of ever saving a
+                    # record for it.
+                    region = deferred_signal_region()
+                    region.__enter__()
                     try:
                         proc = subprocess.Popen(
                             argv,
@@ -691,11 +712,15 @@ class ServicePlugin:
                             start_new_session=True,
                         )
                     except OSError as exc:
+                        region.__exit__(*sys.exc_info())
                         raise RuntimeError(f"service {name!r}: cannot start {argv[0]!r}: {exc}") from exc
-                with _started_lock:
-                    _started[proc.pid] = proc
-                started = True
+                    except BaseException:
+                        region.__exit__(*sys.exc_info())
+                        raise
                 try:
+                    with _started_lock:
+                        _started[proc.pid] = proc
+                    started = True
                     start_time = process_start_time(proc.pid)
                     if start_time is None:
                         raise RuntimeError(f"pid {proc.pid} vanished before it could be recorded")
@@ -713,9 +738,13 @@ class ServicePlugin:
                     }
                     if namespace:
                         record["namespace"] = namespace
+                    region.__exit__(None, None, None)
                     self._save(state_dir, key, record)
                 except BaseException:
-                    self._terminate_group(proc.pid, grace_seconds=grace)
+                    try:
+                        self._terminate_group(proc.pid, grace_seconds=grace)
+                    finally:
+                        region.__exit__(*sys.exc_info())
                     raise
 
         try:
