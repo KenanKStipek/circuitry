@@ -1128,10 +1128,13 @@ fn pressing_2_during_a_live_run_opens_the_flow_screen() {
     // its own, or the run -- `gate`'s own `then:` holds one step
     // (`slow`) alone, so the level stays the run itself, with the
     // decision drawn alongside the run's own Start/End sentinels,
-    // never just the one leaf station on its own.
+    // never just the one leaf station on its own. The breadcrumb row
+    // (`run`, above the Now marker's own row) is only ever drawn by
+    // the level rail -- the earlier, flattened rail had no such row,
+    // so checking for it tells the two apart.
     let screen = wait_for_screen_texts(
         &captured_buf,
-        &["■ Start", "◆", "gate", "slow", "■ End", "Story"],
+        &["■ Start", "◆", "gate", "slow", "■ End", "Story", "run"],
         Duration::from_secs(10),
     );
     {
@@ -1158,6 +1161,12 @@ fn pressing_2_during_a_live_run_opens_the_flow_screen() {
         assert!(
             screen.contains("Story"),
             "expected the Story pane's own border title after pressing 2; screen:\n{screen}"
+        );
+        let breadcrumb_line = screen.lines().find(|line| line.trim() == "run");
+        assert!(
+            breadcrumb_line.is_some(),
+            "expected the level rail's own breadcrumb row (`run`) after pressing 2, a row \
+             only the level rail draws; screen:\n{screen}"
         );
     }
 

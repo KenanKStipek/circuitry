@@ -10414,4 +10414,110 @@ mod tests {
              level, never back on the hand-picked pass"
         );
     }
+
+    /// Issue #863: once the run has ended, following must show the
+    /// run's own level, never stay on whichever inner level a loop's
+    /// own pass was last followed at -- `choose_level`'s own freeze
+    /// rule (DESIGN.md §6.3g) would otherwise keep it there forever,
+    /// since `flow_followed_level` still names that pass and nothing
+    /// reads as live any more to pull the walk back out on its own.
+    #[test]
+    fn once_the_run_has_ended_following_shows_the_runs_own_level_not_the_last_followed_pass() {
+        let plan = PlanTree::empty();
+        let mut model = RunModel::new();
+        let passes_with_iter_1_running = serde_json::json!({"value": null, "meta": {"created_at": "t0", "completed_at": null},
+            "iter_0": {
+                "ask": {"value": "a", "meta": {"created_at": "t0", "completed_at": "t1"}},
+                "settle": {"value": "b", "meta": {"created_at": "t1", "completed_at": "t2"}}
+            },
+            "iter_1": {
+                "ask": {"value": "c", "meta": {"created_at": "t2", "completed_at": "t3"}},
+                "settle": {"value": null, "meta": {"provider": "shell", "created_at": "t3", "completed_at": null}}
+            }
+        });
+        let state_running = serde_json::json!({"prime": {
+            "value": null, "meta": {"created_at": "t0", "completed_at": null},
+            "rounds": passes_with_iter_1_running
+        }});
+        let render_state = oscilloscope_core::render::build(
+            "do.yml",
+            "watch",
+            &plan,
+            &mut model,
+            Some(&state_running),
+            ProcessState::Running,
+            0.0,
+            "t3",
+            &[],
+        );
+        let root = render_state.unfolded_rows[0].path.clone();
+        let mut app = App::new(false);
+        app.screen = oscilloscope_core::screens::Screen::Flow;
+        app.follow = true;
+        app.selected_path = Some(root.clone());
+        build_flow_screen_if_active(
+            &mut app,
+            &render_state,
+            &plan,
+            &model,
+            Some(&state_running),
+            &[],
+            "t3",
+        )
+        .expect("Flow is the active screen");
+        let running_pass_level = format!("{root}.rounds.iter_1");
+        assert_eq!(
+            app.flow_level.as_deref(),
+            Some(running_pass_level.as_str()),
+            "the running pass has two steps of its own, so it is the level \
+             while the run is still going"
+        );
+        assert_eq!(
+            app.flow_followed_level.as_deref(),
+            Some(running_pass_level.as_str())
+        );
+
+        let passes_finished = serde_json::json!({"value": null, "meta": {"created_at": "t0", "completed_at": "t4"},
+            "iter_0": {
+                "ask": {"value": "a", "meta": {"created_at": "t0", "completed_at": "t1"}},
+                "settle": {"value": "b", "meta": {"created_at": "t1", "completed_at": "t2"}}
+            },
+            "iter_1": {
+                "ask": {"value": "c", "meta": {"created_at": "t2", "completed_at": "t3"}},
+                "settle": {"value": "d", "meta": {"created_at": "t3", "completed_at": "t4"}}
+            }
+        });
+        let state_ended = serde_json::json!({"prime": {
+            "value": null, "meta": {"created_at": "t0", "completed_at": "t4"},
+            "rounds": passes_finished
+        }});
+        let mut model = RunModel::new();
+        let render_state = oscilloscope_core::render::build(
+            "do.yml",
+            "watch",
+            &plan,
+            &mut model,
+            Some(&state_ended),
+            ProcessState::exited(false),
+            0.0,
+            "t4",
+            &[],
+        );
+        build_flow_screen_if_active(
+            &mut app,
+            &render_state,
+            &plan,
+            &model,
+            Some(&state_ended),
+            &[],
+            "t4",
+        )
+        .expect("Flow is the active screen");
+        assert_eq!(
+            app.flow_level.as_deref(),
+            Some(root.as_str()),
+            "the ended run's own level must be the run itself, never the \
+             pass that was still being followed when it ended"
+        );
+    }
 }
