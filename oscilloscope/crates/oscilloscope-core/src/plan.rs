@@ -1194,27 +1194,48 @@ fn static_http_call(params: &electricity_bytecode::ParamNode) -> Option<String> 
     format_http_call(method.as_deref(), &url)
 }
 
+/// *rest* (the text right after `scheme://`) with any userinfo
+/// dropped, following the engine's own rule for it
+/// (`http_conventions.redact_url`, `require_colon=True`: a password
+/// hidden behind a `/`, `?` or `#` must not survive just because it
+/// cuts the naive authority boundary short). The authority is *rest*
+/// up to its first `/`, `?` or `#`; when it holds an `@`, that is the
+/// userinfo boundary -- unless an `@` appears later still (in the
+/// path, query or fragment) with a `:` anywhere before it, in which
+/// case the whole span up to that later `@` is the userinfo instead
+/// (a password itself containing the very separator that cut the
+/// authority short). No `:` at all before a later `@` leaves it
+/// alone -- it's text, not a credential (`https://host/a@b`).
+fn strip_http_userinfo(rest: &str) -> &str {
+    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    if let Some(last_at) = rest.rfind('@') {
+        if last_at >= authority_end && rest[..last_at].contains(':') {
+            return &rest[last_at + 1..];
+        }
+    }
+    match rest[..authority_end].rfind('@') {
+        Some(at) => &rest[at + 1..],
+        None => rest,
+    }
+}
+
 /// The address an `http` tool's own call shows (issue #864):
 /// *url*'s own host, the port when one is written, and the path --
-/// never its scheme, the user name or password before an `@`, its
-/// query string or its fragment. `None` for anything that isn't
-/// `scheme://...` to begin with (never reached with a real `http`/
-/// `https` URL, which the tool itself already requires).
+/// never its scheme, the user name or password before an `@`
+/// ([`strip_http_userinfo`]), its query string or its fragment.
+/// `None` for anything that isn't `scheme://...` to begin with
+/// (never reached with a real `http`/`https` URL, which the tool
+/// itself already requires).
 fn parse_http_address(url: &str) -> Option<String> {
     let colon = url.find(':')?;
     let after_scheme = url[colon + 1..].strip_prefix("//")?;
-    let authority_end = after_scheme
-        .find(['/', '?', '#'])
-        .unwrap_or(after_scheme.len());
-    let authority = &after_scheme[..authority_end];
-    let mut path = &after_scheme[authority_end..];
+    let rest = strip_http_userinfo(after_scheme);
+    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let host_port = &rest[..authority_end];
+    let mut path = &rest[authority_end..];
     if let Some(end) = path.find(['?', '#']) {
         path = &path[..end];
     }
-    let host_port = match authority.rfind('@') {
-        Some(at) => &authority[at + 1..],
-        None => authority,
-    };
     if host_port.is_empty() {
         return None;
     }
@@ -3566,6 +3587,56 @@ mod tests {
                 "https://alice:s3cret@api.example.com:8443/v1/decide?topic=roof#top"
             ),
             Some("api.example.com:8443/v1/decide".to_string())
+        );
+    }
+
+    /// A password containing a `/` must not survive past it: the
+    /// naive authority boundary (the first `/`, `?` or `#`) lands
+    /// inside the userinfo itself, but the later `@` is still found.
+    #[test]
+    fn parse_http_address_drops_a_password_holding_a_slash() {
+        assert_eq!(
+            parse_http_address("https://bob:pa/ss@host/x"),
+            Some("host/x".to_string())
+        );
+    }
+
+    /// The same, for a password holding a `?`.
+    #[test]
+    fn parse_http_address_drops_a_password_holding_a_question_mark() {
+        assert_eq!(
+            parse_http_address("https://bob:pa?ss@host/x"),
+            Some("host/x".to_string())
+        );
+    }
+
+    /// The same, for a password holding a `#`.
+    #[test]
+    fn parse_http_address_drops_a_password_holding_a_hash() {
+        assert_eq!(
+            parse_http_address("https://bob:pa#ss@host/x"),
+            Some("host/x".to_string())
+        );
+    }
+
+    /// A user name with no password (no `:` at all) is still
+    /// userinfo and is still dropped.
+    #[test]
+    fn parse_http_address_drops_a_user_name_with_no_password() {
+        assert_eq!(
+            parse_http_address("https://bob@host/x"),
+            Some("host/x".to_string())
+        );
+    }
+
+    /// An `@` with no userinfo at all -- no `:` before it anywhere,
+    /// and the authority itself holds none -- is just text in the
+    /// path, not a credential, and survives untouched.
+    #[test]
+    fn parse_http_address_keeps_an_at_sign_with_no_userinfo() {
+        assert_eq!(
+            parse_http_address("https://host/a@b"),
+            Some("host/a@b".to_string())
         );
     }
 
