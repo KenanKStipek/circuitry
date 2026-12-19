@@ -1476,11 +1476,15 @@ pub struct RunModel {
     /// overwrites it, label absent and all.
     start_labels: BTreeMap<String, String>,
     /// Issue #861/#864: a labelled loop's own passes, by the loop's
-    /// own path -- one entry per pass seen on a `pass` line so far,
-    /// `None` for a pass whose own label rendered empty. Never
+    /// own path, each keyed by its own pass's `iteration` -- one
+    /// entry per pass seen on a `pass` line so far, `None` for a
+    /// pass whose own label rendered empty. Keyed by the untrusted
+    /// `iteration` the events file carries rather than held in a
+    /// `Vec` indexed by it, so a huge or adversarial value costs one
+    /// map entry, never an allocation or index sized to it. Never
     /// shrinks, so a pass this read once labelled keeps answering
     /// for it even once the loop (or the whole run) has moved on.
-    pass_labels: BTreeMap<String, Vec<Option<String>>>,
+    pass_labels: BTreeMap<String, BTreeMap<u64, Option<String>>>,
     /// Issue #864 rule 3: a finished step's own row and pane text,
     /// kept alongside its figures (#857) once its node leaves the
     /// state -- bounded far tighter than `step_intervals`, since a
@@ -1952,11 +1956,7 @@ impl RunModel {
                 ..
             } => {
                 let labels = self.pass_labels.entry(path.clone()).or_default();
-                let index = *iteration as usize;
-                if labels.len() <= index {
-                    labels.resize(index + 1, None);
-                }
-                labels[index] = crate::names::clean_label(label);
+                labels.insert(*iteration, crate::names::clean_label(label));
             }
             Event::Progress {
                 id,
@@ -2764,7 +2764,7 @@ impl RunModel {
     pub fn pass_label(&self, loop_path: &str, iteration: u64) -> Option<&str> {
         self.pass_labels
             .get(loop_path)
-            .and_then(|labels| labels.get(iteration as usize))
+            .and_then(|labels| labels.get(&iteration))
             .and_then(|label| label.as_deref())
     }
 
@@ -3191,6 +3191,33 @@ mod tests {
     use super::*;
     use crate::observe::Event;
     use serde_json::json;
+
+    /// A `pass` line's own `iteration` is read straight off an
+    /// events file -- nothing trusts it to be small. A pass label
+    /// keyed by it must cost one map entry, never an allocation or
+    /// an index sized to the value itself.
+    #[test]
+    fn pass_label_survives_a_huge_iteration_without_allocating_or_panicking() {
+        let mut model = RunModel::new();
+        model.observe_event(&Event::Pass {
+            ts: "2026-01-01T00:00:00Z".to_string(),
+            path: "prime.drafts".to_string(),
+            iteration: u64::MAX,
+            label: "roof".to_string(),
+        });
+        model.observe_event(&Event::Pass {
+            ts: "2026-01-01T00:00:01Z".to_string(),
+            path: "prime.drafts".to_string(),
+            iteration: 1_000_000_000_000,
+            label: "wall".to_string(),
+        });
+        assert_eq!(model.pass_label("prime.drafts", u64::MAX), Some("roof"));
+        assert_eq!(
+            model.pass_label("prime.drafts", 1_000_000_000_000),
+            Some("wall")
+        );
+        assert_eq!(model.pass_label("prime.drafts", 0), None);
+    }
 
     #[test]
     fn agent_live_parses_every_documented_field() {

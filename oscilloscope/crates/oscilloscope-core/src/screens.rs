@@ -2711,8 +2711,7 @@ fn tape_step_label(model: &RunModel, path: &str, node: Option<&NodeMeta>) -> Opt
     model.start_label(path).map(str::to_string).or_else(|| {
         node.and_then(|n| n.meta.get("label"))
             .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
+            .and_then(crate::names::clean_label)
     })
 }
 
@@ -2736,8 +2735,7 @@ fn tape_pass_label(
                 .and_then(Value::as_array)
                 .and_then(|labels| labels.get(iteration as usize))
                 .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-                .map(str::to_string)
+                .and_then(crate::names::clean_label)
         })
 }
 
@@ -7664,6 +7662,71 @@ mod tests {
             "a folded-away leaf must still resolve its own full-screen step"
         );
         assert_eq!(tape.selected_breadcrumb.as_deref(), Some("b"));
+    }
+
+    /// A step's own `meta.label` fallback (no `start` line for its
+    /// own path yet, the late-attach case) goes through the same
+    /// cleaning an event-sourced label already gets -- a control
+    /// character inside it is dropped, not shown raw.
+    #[test]
+    fn tape_step_label_cleans_control_characters_in_the_meta_fallback() {
+        let model = RunModel::new();
+        let mut node = tape_node("2026-01-01T00:00:00Z", None);
+        node.meta = json!({"label": "ro\u{0007}of"});
+        assert_eq!(
+            tape_step_label(&model, "prime.draw", Some(&node)),
+            Some("roof".to_string())
+        );
+    }
+
+    /// The same fallback strips an ANSI escape sequence rather than
+    /// showing its raw bytes.
+    #[test]
+    fn tape_step_label_strips_an_escape_sequence_in_the_meta_fallback() {
+        let model = RunModel::new();
+        let mut node = tape_node("2026-01-01T00:00:00Z", None);
+        node.meta = json!({"label": "\u{1b}[31mroof\u{1b}[0m"});
+        assert_eq!(
+            tape_step_label(&model, "prime.draw", Some(&node)),
+            Some("roof".to_string())
+        );
+    }
+
+    /// A step label that cleans to nothing at all is no label, not
+    /// an empty string shown in its place.
+    #[test]
+    fn tape_step_label_is_none_when_the_meta_fallback_cleans_to_nothing() {
+        let model = RunModel::new();
+        let mut node = tape_node("2026-01-01T00:00:00Z", None);
+        node.meta = json!({"label": "\u{0007}\u{0008}"});
+        assert_eq!(tape_step_label(&model, "prime.draw", Some(&node)), None);
+    }
+
+    /// A pass's own `meta.pass_labels` fallback (osi attached
+    /// mid-run, so it never saw this pass's own `pass` line) is cut
+    /// to 64 characters, the same as an event-sourced label.
+    #[test]
+    fn tape_pass_label_cuts_the_meta_fallback_to_64_characters() {
+        let model = RunModel::new();
+        let mut node = tape_node("2026-01-01T00:00:00Z", None);
+        let long = "a".repeat(200);
+        node.meta = json!({"pass_labels": [long]});
+        let label = tape_pass_label(&model, "prime.drafts", 0, Some(&node)).unwrap();
+        assert_eq!(label.chars().count(), 64);
+        assert_eq!(label, "a".repeat(64));
+    }
+
+    /// The same fallback keeps a wide character intact rather than
+    /// splitting one in half.
+    #[test]
+    fn tape_pass_label_keeps_wide_characters_in_the_meta_fallback() {
+        let model = RunModel::new();
+        let mut node = tape_node("2026-01-01T00:00:00Z", None);
+        node.meta = json!({"pass_labels": ["\u{5c4b}\u{6839} roof"]});
+        assert_eq!(
+            tape_pass_label(&model, "prime.drafts", 0, Some(&node)),
+            Some("\u{5c4b}\u{6839} roof".to_string())
+        );
     }
 
     #[test]
