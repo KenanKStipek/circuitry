@@ -1909,7 +1909,13 @@ pub fn visible_rows<'a>(rows: &'a [Row], app: &App) -> Vec<&'a Row> {
 /// them at all. `depth`/`duration_s`/`loop_progress`/`dim`/
 /// `has_children` carry no weight for movement (`move_tree_selection`/
 /// `jump` read only `path`), so each synthetic `Row` here is a
-/// placeholder beyond `path`/`label`/`kind`/`status`.
+/// placeholder beyond `path`/`label`/`kind`/`status`. Never filtered
+/// (issue #872): this is also the order `draw_tape_list` draws, which
+/// never hides a row for any filter either, so filtering only this
+/// list would desync the Tape's own selection from what's on screen
+/// -- `/` on the Tape instead jumps the selection to a match
+/// ([`tape_row_matching_filter`]), rather than restricting either
+/// list.
 pub fn visible_rows_for_tape(
     screen: &oscilloscope_core::screens::TapeScreen,
 ) -> Vec<oscilloscope_core::render::Row> {
@@ -1933,6 +1939,27 @@ pub fn visible_rows_for_tape(
             _ => None,
         })
         .collect()
+}
+
+/// The first row on the Tape that `/`'s own filter text matches
+/// (issue #872), in the screen's own draw order -- by its own
+/// `path`/`label`, or, for a quick-steps summary row, by one of the
+/// real steps it folds together (`screens::tape_row_matches_filter`).
+/// `main`'s own key loop calls this once, on the `Enter` that closes
+/// the filter dialog while the Tape is open, and jumps the selection
+/// there instead of hiding any row.
+pub fn tape_row_matching_filter(
+    screen: &oscilloscope_core::screens::TapeScreen,
+    filter: &str,
+) -> Option<String> {
+    screen.items.iter().find_map(|item| match item {
+        oscilloscope_core::screens::TapeItem::Row(row)
+            if oscilloscope_core::screens::tape_row_matches_filter(row, filter) =>
+        {
+            Some(row.path.clone())
+        }
+        _ => None,
+    })
 }
 
 fn matches_or_has_match(rows: &[Row], row: &Row, pred: &dyn Fn(&Row) -> bool) -> bool {
@@ -4598,5 +4625,72 @@ mod tests {
         app.tape_detail_bottom = 3;
         app.select_tree_path(Some("prime.a".to_string()));
         assert_eq!(app.tape_detail_bottom, usize::MAX);
+    }
+
+    /// Issue #872's own criterion: `/` with one of a quick-steps
+    /// row's own folded members' names finds and selects that row,
+    /// even though its own label and path never mention that name.
+    #[test]
+    fn tape_row_matching_filter_finds_a_quick_steps_row_by_a_folded_members_name() {
+        use oscilloscope_core::model::{RowStatus, StatusKind};
+        use oscilloscope_core::render::RowKind;
+        use oscilloscope_core::screens::{TapeHead, TapeItem, TapeRow, TapeScreen, TapeTokens};
+        let status = RowStatus {
+            kind: StatusKind::Done,
+            skip_reason: None,
+            retrying: false,
+        };
+        let quick_steps = TapeRow {
+            path: "prime.wrapup.cleanup".to_string(),
+            label: "2 quick steps".to_string(),
+            kind: RowKind::QuickSteps,
+            status: status.clone(),
+            ts: None,
+            what: "2.0s".to_string(),
+            what_is_agent_text: false,
+            preview: None,
+            preview_is_reply_tail: false,
+            bold: false,
+            indent: 0,
+            tokens: TapeTokens::default(),
+            folded_labels: vec!["cleanup".to_string(), "notify".to_string()],
+        };
+        let other = TapeRow {
+            path: "prime.other".to_string(),
+            label: "other".to_string(),
+            kind: RowKind::Tool,
+            status,
+            ts: None,
+            what: "ls".to_string(),
+            what_is_agent_text: false,
+            preview: None,
+            preview_is_reply_tail: false,
+            bold: false,
+            indent: 0,
+            tokens: TapeTokens::default(),
+            folded_labels: Vec::new(),
+        };
+        let screen = TapeScreen {
+            unit: 50,
+            items: vec![TapeItem::Row(other), TapeItem::Row(quick_steps)],
+            done: 2,
+            running: 0,
+            ahead: 0,
+            head: TapeHead::Normal,
+            selected: None,
+            selected_breadcrumb: None,
+            selected_usual: None,
+            selected_share_pct: None,
+            selected_detail: None,
+            starting_detail: None,
+            ended_detail: None,
+            failed_detail: None,
+            usual_so_far_tokens: None,
+        };
+        assert_eq!(
+            tape_row_matching_filter(&screen, "notify").as_deref(),
+            Some("prime.wrapup.cleanup")
+        );
+        assert_eq!(tape_row_matching_filter(&screen, "nonexistent"), None);
     }
 }
