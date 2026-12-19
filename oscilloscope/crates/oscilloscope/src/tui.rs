@@ -16967,21 +16967,29 @@ const BAND_LAST_CLOSE: &str = "\u{2550}\u{255d}";
 /// makes for a fork's lanes.
 const BAND_VISIBLE: usize = 8;
 
+/// Running first, then finished, then waiting (DESIGN.md §6.3g) --
+/// the one rank [`flow_sorted_band_lanes`] sorts by and
+/// [`flow_band_top_row_is_active`] counts by, so the two never
+/// disagree on which group a lane falls into.
+fn band_lane_rank(l: &BandLane) -> u8 {
+    match l.progress {
+        BandProgress::Active { .. } => 0,
+        BandProgress::Finished { .. } => 1,
+        BandProgress::Waiting => 2,
+    }
+}
+
 /// Running lanes first, then finished, then waiting; plan order
 /// within each group (DESIGN.md §6.3g) -- [`crate::rail::
 /// build_level_rail`] itself never sorts its own `Band::lanes`, so
 /// every caller that draws one does, here.
 fn flow_sorted_band_lanes(band: &Band) -> Vec<&BandLane> {
-    let rank = |l: &BandLane| match l.progress {
-        BandProgress::Active { .. } => 0,
-        BandProgress::Finished { .. } => 1,
-        BandProgress::Waiting => 2,
-    };
     let mut lanes: Vec<(usize, &BandLane)> = band.lanes.iter().enumerate().collect();
-    lanes.sort_by_key(|&(i, l)| (rank(l), i));
+    lanes.sort_by_key(|&(i, l)| (band_lane_rank(l), i));
     lanes.into_iter().map(|(_, l)| l).collect()
 }
 
+#[derive(Debug)]
 enum BandRow<'a> {
     Lane(&'a BandLane),
     More(usize),
@@ -17040,26 +17048,153 @@ fn band_lane_progress_width(progress: &BandProgress) -> usize {
     }
 }
 
+/// Whether [`flow_band_rows`]'s own first visible row, after its
+/// rank-then-plan-order sort and its selection-anchored window,
+/// is an active lane -- found from the group sizes and, past
+/// `BAND_VISIBLE`, the selected lane's own position among them,
+/// never the full sorted list `flow_band_rows` builds to draw every
+/// row, so [`flow_band_width`] can call this once per item on every
+/// one of its own several callers a frame.
+fn flow_band_top_row_is_active(band: &Band, app: &App) -> bool {
+    let total = band.lanes.len();
+    let active = band.lanes.iter().filter(|l| band_lane_rank(l) == 0).count();
+    if total == 0 || total <= BAND_VISIBLE {
+        return active > 0;
+    }
+    let finished = band.lanes.iter().filter(|l| band_lane_rank(l) == 1).count();
+    let selected = app.selected_path.as_deref().and_then(|selected| {
+        band.lanes
+            .iter()
+            .enumerate()
+            .find(|(_, l)| selected == l.path || selected.starts_with(&format!("{}.", l.path)))
+    });
+    let anchor = match selected {
+        Some((i, lane)) => {
+            let rank = band_lane_rank(lane);
+            let same_rank_before = band.lanes[..i]
+                .iter()
+                .filter(|l| band_lane_rank(l) == rank)
+                .count();
+            match rank {
+                0 => same_rank_before,
+                1 => active + same_rank_before,
+                _ => active + finished + same_rank_before,
+            }
+        }
+        None => 0,
+    };
+    let visible = BAND_VISIBLE - 1;
+    let max_start = total - visible;
+    let start = anchor.saturating_sub(visible - 1).min(max_start);
+    start < active
+}
+
 fn flow_band_width(band: &Band, app: &App, area_width: u16) -> usize {
     if flow_band_folded(band, app, area_width) {
         return rail::FOLD_BAND_WIDTH;
     }
-    // The width only needs whether the top-ranked lane is active (an
-    // active lane's progress column is wider than a finished or
-    // waiting one's, [`band_lane_progress_width`]'s own two cases),
-    // never the full sort `flow_band_rows` builds for drawing --
-    // `flow_level_layout` calls this once per item on every one of
-    // its own several callers a frame.
-    let progress_w = if band
-        .lanes
-        .iter()
-        .any(|l| matches!(l.progress, BandProgress::Active { .. }))
-    {
+    // The same first-visible-row rule `flow_band_rows` draws the
+    // tail column from (an active lane's progress column is wider
+    // than a finished or waiting one's, [`band_lane_progress_width`]'s
+    // own two cases).
+    let progress_w = if flow_band_top_row_is_active(band, app) {
         2 + LEVEL_PROGRESS_TEXT_WIDTH
     } else {
         LEVEL_PROGRESS_TEXT_WIDTH
     };
     4 + LEVEL_NAME_COLUMN + progress_w + 5
+}
+
+#[cfg(test)]
+mod flow_band_width_tests {
+    use super::*;
+    use oscilloscope_core::rail::{Band, BandLane, BandProgress};
+    use oscilloscope_core::render::RowKind;
+
+    fn waiting_lane(path: &str) -> BandLane {
+        BandLane {
+            path: path.to_string(),
+            name: path.to_string(),
+            status: StatusKind::Pending,
+            progress: BandProgress::Waiting,
+        }
+    }
+
+    fn active_lane(path: &str) -> BandLane {
+        BandLane {
+            path: path.to_string(),
+            name: path.to_string(),
+            status: StatusKind::Running,
+            progress: BandProgress::Active {
+                kind: RowKind::Tool,
+                status: StatusKind::Running,
+                text: "running".to_string(),
+                has_inner_station: false,
+            },
+        }
+    }
+
+    fn open_band(lanes: Vec<BandLane>) -> (Band, App) {
+        let band = Band {
+            path: "prime".to_string(),
+            source_status: StatusKind::Running,
+            lanes,
+        };
+        let mut app = App::new(false);
+        app.flow_lanes_open.insert(band.path.clone(), 1);
+        (band, app)
+    }
+
+    // Scrolling `↑↓` to the band's own last waiting lane, past its one
+    // running lane, moved `flow_band_rows`' first row off the running
+    // lane without `flow_band_width` agreeing: the "any lane active"
+    // check this replaced stayed true regardless of what scrolled out
+    // of view, so the column stayed at the wider, active-lane width
+    // two cells too wide for the narrower row `flow_band_rows` drew.
+    #[test]
+    fn flow_band_width_narrows_once_the_running_lane_scrolls_out_of_the_selected_window() {
+        let mut lanes = vec![active_lane("prime.a")];
+        for i in 0..8 {
+            lanes.push(waiting_lane(&format!("prime.w{i}")));
+        }
+        let (band, mut app) = open_band(lanes);
+        app.selected_path = Some("prime.w7".to_string());
+
+        let rows = flow_band_rows(&band, &app);
+        let first_row_is_active = matches!(
+            rows.first(),
+            Some(BandRow::Lane(l)) if matches!(l.progress, BandProgress::Active { .. })
+        );
+        assert!(
+            !first_row_is_active,
+            "selecting the last waiting lane must scroll the running lane out of view: {rows:?}"
+        );
+        assert_eq!(
+            flow_band_top_row_is_active(&band, &app),
+            first_row_is_active
+        );
+
+        let narrow_width = 4 + LEVEL_NAME_COLUMN + LEVEL_PROGRESS_TEXT_WIDTH + 5;
+        assert_eq!(flow_band_width(&band, &app, 200), narrow_width);
+    }
+
+    #[test]
+    fn flow_band_width_stays_wide_while_the_running_lane_is_still_the_first_row() {
+        let mut lanes = vec![active_lane("prime.a")];
+        for i in 0..8 {
+            lanes.push(waiting_lane(&format!("prime.w{i}")));
+        }
+        let (band, app) = open_band(lanes);
+
+        let rows = flow_band_rows(&band, &app);
+        assert!(matches!(
+            rows.first(),
+            Some(BandRow::Lane(l)) if matches!(l.progress, BandProgress::Active { .. })
+        ));
+
+        let wide_width = 4 + LEVEL_NAME_COLUMN + 2 + LEVEL_PROGRESS_TEXT_WIDTH + 5;
+        assert_eq!(flow_band_width(&band, &app, 200), wide_width);
+    }
 }
 
 fn flow_band_lane_glyph(status: StatusKind, ctx: &DrawCtx) -> (char, Style) {
