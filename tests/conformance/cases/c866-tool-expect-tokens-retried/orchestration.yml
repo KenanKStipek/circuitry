@@ -1,0 +1,12 @@
+name: c866-tool-expect-tokens-retried
+adapter: scripted
+model: m
+effects:
+  - type: tool
+    name: fetch
+    provider: json
+    params: {mode: parse, input: "{\"ok\": true}"}
+    retries: {max_attempts: 2, backoff_ms: 1}
+    expect:
+      mode: model
+      template: "is this ok?"

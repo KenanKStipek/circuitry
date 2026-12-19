@@ -1,0 +1,4 @@
+prime.stage.fetch:
+  - text: "yes"
+    tokens_sent: 7
+    tokens_received: 1

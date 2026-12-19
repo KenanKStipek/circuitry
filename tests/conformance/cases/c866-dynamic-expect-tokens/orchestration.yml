@@ -1,0 +1,14 @@
+name: c866-dynamic-expect-tokens
+adapter: scripted
+model: m
+effects:
+  - type: dynamic
+    name: stage
+    effects:
+      - type: tool
+        name: fetch
+        provider: json
+        params: {mode: parse, input: "{\"ok\": true}"}
+        expect:
+          mode: model
+          template: "is this ok?"
