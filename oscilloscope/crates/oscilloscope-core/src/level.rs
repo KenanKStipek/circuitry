@@ -41,7 +41,8 @@ use crate::render::{LoopProgress, Row, RowKind};
 /// reads as a finished loop").
 pub fn choose_level(rows: &[Row], previous: Option<&str>, plan: &PlanTree) -> Option<String> {
     let root = rows.first()?;
-    let mut host_path = root.path.clone();
+    let root_path = root.path.clone();
+    let mut host_path = root_path.clone();
     let mut host_depth = root.depth;
     let mut best = host_path.clone();
     loop {
@@ -61,9 +62,19 @@ pub fn choose_level(rows: &[Row], previous: Option<&str>, plan: &PlanTree) -> Op
         // own station and band stand in for the whole chain. The
         // walk stops the instant it reaches one, never descending
         // into its own branches or passes the way it would a plain
-        // container's.
+        // container's. But when the run's own only step is already
+        // a parallel section, with no wrapper of any kind in
+        // between, the run's own level still draws the section's
+        // station and band in its place (`build_level_rail`), so
+        // the run itself, not the section, is the level: `best` is
+        // still the run's own root here, since no wrapper raised
+        // its own children count to two or more on the way down.
         if is_parallel_section(next, plan) {
-            return Some(next.path.clone());
+            return Some(if host_path == root_path {
+                best
+            } else {
+                next.path.clone()
+            });
         }
         host_path = next.path.clone();
         host_depth = next.depth;
@@ -1608,6 +1619,19 @@ effects:
             enter_level(&rows, "prime.wrap", &plan).as_deref(),
             Some("prime.wrap.prep")
         );
+    }
+
+    #[test]
+    fn choose_level_keeps_the_runs_own_root_when_its_only_step_is_already_a_parallel_section() {
+        let rows = parallel_fan_rows();
+        let plan = tree_dynamic_plan();
+        // `prep` is `prime`'s own only step, with no wrapper of any
+        // kind in between -- `prime`'s own rail already draws
+        // `prep`'s own station and band in its place, so the run
+        // itself stays the level, keeping its own Start/End, rather
+        // than the walk landing on `prep` the way it does once a
+        // wrapper sits between the run and the section.
+        assert_eq!(choose_level(&rows, None, &plan).as_deref(), Some("prime"));
     }
 
     #[test]
