@@ -155,9 +155,22 @@ pub struct App {
     pub fold_enabled: bool,
     /// Quick-steps groups (keyed by their own representative path,
     /// `oscilloscope_core::fold`'s first-step convention) the user
-    /// asked ⏎ to expand in place -- the existing collapse key (`←`)
-    /// removes a path from here, folding that group again.
-    pub expanded_quick_steps: std::collections::BTreeSet<String>,
+    /// asked ⏎ to expand in place on the Tape -- the existing
+    /// collapse key (`←`) removes a path from here, folding that
+    /// group again. The Signal shares this set rather than keeping
+    /// one of its own: it folds the very same rows the Tape already
+    /// did (`render::build_folded`), so a group open on one reads
+    /// open on the other.
+    pub tape_expanded_quick_steps: std::collections::BTreeSet<String>,
+    /// The Flow's own counterpart of `tape_expanded_quick_steps` --
+    /// a group `enter` opened in place on the Flow's own rail
+    /// (`oscilloscope_core::rail::flow_level_quick_group`) never
+    /// opens the Tape's matching group, or the reverse: the two
+    /// screens draw the same steps through unrelated folding passes
+    /// (`fold_rows` for the Tape, `build_level_rail` for the Flow),
+    /// each with its own idea of where the selection and the level
+    /// currently are.
+    pub flow_expanded_quick_steps: std::collections::BTreeSet<String>,
     /// Which screen is on display (issue #626, #632, #650): `0`-`3`
     /// all switch here now. Selection, follow, folding, filters and
     /// collapsed rows
@@ -236,7 +249,7 @@ pub struct App {
     /// `enter`'s own "open in place" target on a merged quick-steps
     /// station (`oscilloscope_core::rail::flow_level_quick_group`'s
     /// own answer): `Some(path)` only while that group isn't already
-    /// in `expanded_quick_steps` -- checked ahead of `flow_enter_
+    /// in `flow_expanded_quick_steps` -- checked ahead of `flow_enter_
     /// target`, which is `None` for a plain step like this one.
     pub flow_quick_open_target: Option<String>,
     /// `↑↓`'s own list: every band lane's own path at the level the
@@ -446,7 +459,8 @@ impl App {
             state_viewport: 0,
             details_viewport: 0,
             fold_enabled: true,
-            expanded_quick_steps: std::collections::BTreeSet::new(),
+            tape_expanded_quick_steps: std::collections::BTreeSet::new(),
+            flow_expanded_quick_steps: std::collections::BTreeSet::new(),
             details_source: Pane::Tree,
             screen: Screen::default(),
             flow_scroll: 0,
@@ -777,6 +791,12 @@ impl App {
         // `default_follow_path` keeps showing instead regardless of
         // where `[`/`]` just stepped to.
         self.follow = false;
+        // Issue #901: the same clear `flow_select_station`,
+        // `flow_pass_prev` and `flow_pass_next` already do -- without
+        // it, a later `↑`/`↓` on the Flow can still land back on the
+        // followed row and arm `follow` again, even though `[`/`]`
+        // just turned it off here.
+        self.flow_land_back_armed = false;
     }
 
     /// The fork `+`/`-` act on (issue #677 §9.3's "the selected
@@ -1266,7 +1286,7 @@ impl App {
                     }) =>
             {
                 if let Some(path) = self.selected_path.clone() {
-                    self.expanded_quick_steps.insert(path);
+                    self.tape_expanded_quick_steps.insert(path);
                 }
             }
             // Issue #863: `enter` on the Flow's own merged
@@ -1279,7 +1299,7 @@ impl App {
                 if self.screen == Screen::Flow && self.flow_quick_open_target.is_some() =>
             {
                 if let Some(path) = self.flow_quick_open_target.clone() {
-                    self.expanded_quick_steps.insert(path);
+                    self.flow_expanded_quick_steps.insert(path);
                 }
             }
             // Issue #863: `enter` on a container station or a band
@@ -2677,7 +2697,7 @@ mod tests {
         let mut app = App::new(false);
         app.selected_path = Some("prime.a".to_string());
         app.handle_key(key(KeyCode::Enter), &visible, &[], true, false, &[]);
-        assert!(app.expanded_quick_steps.is_empty());
+        assert!(app.tape_expanded_quick_steps.is_empty());
     }
 
     #[test]
@@ -3091,6 +3111,27 @@ mod tests {
         app.flow_land_back_armed = true;
         app.flow_exit_target = Some(("prime".to_string(), "prime.wrap".to_string()));
         app.handle_key(key(KeyCode::Esc), &[], &[], true, false, &[]);
+        assert!(!app.flow_land_back_armed);
+    }
+
+    /// `[`/`]` on a full-screen step turn follow off, the same as
+    /// `flow_select_station`, `flow_pass_prev` and `flow_pass_next`
+    /// already do, and must disarm the land-back flag the same way
+    /// those three do too -- left armed, a later `↑`/`↓` could still
+    /// turn follow back on by itself.
+    #[test]
+    fn fullscreen_step_on_the_flow_disarms_the_land_back_flag() {
+        let mut app = App::new(false);
+        app.screen = Screen::Flow;
+        app.tape_fullscreen_step = true;
+        app.flow_land_back_armed = true;
+        app.flow_rows = vec![
+            row("prime.a", 1, StatusKind::Done),
+            row("prime.b", 1, StatusKind::Done),
+        ];
+        app.selected_path = Some("prime.a".to_string());
+        app.handle_key(key(KeyCode::Char(']')), &[], &[], true, false, &[]);
+        assert_eq!(app.selected_path.as_deref(), Some("prime.b"));
         assert!(!app.flow_land_back_armed);
     }
 

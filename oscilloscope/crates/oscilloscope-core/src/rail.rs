@@ -2596,6 +2596,15 @@ pub fn flow_level_quick_group(rows: &[Row], plan: &PlanTree, level: &str, path: 
     let Some(host_idx) = rows.iter().position(|r| r.path == level) else {
         return false;
     };
+    // `build_level_band` draws a parallel section's own lanes as
+    // `BandLane`s, one per lane, never through `merge_quick_level_
+    // steps`'s run-of-siblings merge -- a finished lane never merges
+    // into one quick-steps row, however quick it finished, so this
+    // must agree rather than arm `App::flow_quick_open_target` for a
+    // group the band never actually draws merged.
+    if crate::level::is_parallel_section(&rows[host_idx], plan) {
+        return false;
+    }
     let depth = rows[host_idx].depth + 1;
     let unnamed = unnamed_if_decisions_at(level, plan);
     let mut protected: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
@@ -4384,6 +4393,64 @@ effects:
             items.len(),
             2,
             "nothing else -- never the lanes' own content drawn again as further stations"
+        );
+    }
+
+    /// `build_level_band` never merges a parallel section's own
+    /// lanes into one row the way `merge_quick_level_steps` merges
+    /// plain siblings (the test just above: two finished lanes stay
+    /// two `BandLane`s) -- `flow_level_quick_group` must agree, or
+    /// `enter` on a finished lane wrongly arms `App::flow_quick_
+    /// open_target` for a group the band never actually draws
+    /// merged, doing nothing visible on the first press.
+    #[test]
+    fn flow_level_quick_group_never_merges_a_parallel_sections_own_lanes() {
+        let plan = compile_doc(
+            r#"
+effects:
+  - name: fan
+    type: dynamic
+    flow: tree
+    effects:
+      - name: a
+        type: tool
+        provider: shell
+        params: {command: echo}
+      - name: b
+        type: tool
+        provider: shell
+        params: {command: echo}
+"#,
+        );
+        let quick_row = |path: &str, depth: usize, has_children: bool| Row {
+            path: path.to_string(),
+            depth,
+            label: path.rsplit('.').next().unwrap().to_string(),
+            kind: if has_children {
+                RowKind::Dynamic
+            } else {
+                RowKind::Tool
+            },
+            status: crate::model::RowStatus {
+                kind: StatusKind::Done,
+                skip_reason: None,
+                retrying: false,
+            },
+            duration_s: Some(0.3),
+            loop_progress: None,
+            dim: None,
+            has_children,
+        };
+        let rows = vec![
+            level_test_row("prime", 0, RowKind::Root, StatusKind::Done, true),
+            quick_row("prime.fan", 1, true),
+            quick_row("prime.fan.a", 2, false),
+            quick_row("prime.fan.b", 2, false),
+        ];
+        assert!(
+            !flow_level_quick_group(&rows, &plan, "prime.fan", "prime.fan.a"),
+            "a parallel section's own lanes never merge into one quick-steps row, \
+             even once both finish inside a second"
         );
     }
 
