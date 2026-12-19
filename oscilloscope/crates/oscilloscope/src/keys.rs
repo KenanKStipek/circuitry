@@ -199,11 +199,11 @@ pub struct App {
     /// container with no `RowKind::Pass` row of its own, is still on
     /// the rail and must still be reachable.
     pub flow_rows: Vec<Row>,
-    /// Issue #704 rule 3: the selected lane's own stations in plan
-    /// order (`rail::lane_stations`'s own output), refreshed on
-    /// every rebuild -- `←→` steps through this list with follow off
-    /// or the run ended; `tui::draw_flow` is the only thing that
-    /// ever rebuilds it, the same lifecycle `flow_rows` already has.
+    /// The level's own stations in plan order (`rail::
+    /// flow_level_stations`'s own output), refreshed on every
+    /// rebuild -- `←→` steps through this list with follow off or
+    /// the run ended; `tui::draw_flow` is the only thing that ever
+    /// rebuilds it, the same lifecycle `flow_rows` already has.
     /// The Flow rail's own level (issue #863): `oscilloscope_core::
     /// level::choose_level`'s own previous choice, the second
     /// argument its own freeze-the-level rule needs, and -- with
@@ -218,6 +218,10 @@ pub struct App {
     /// (opening the selection full-screen) instead. `tui::draw_flow`'s
     /// own lifecycle, the same as `flow_lane_stations`.
     pub flow_enter_target: Option<String>,
+    /// `↑↓`'s own list: every band lane's own path at the level the
+    /// rail just drew (`rail::flow_level_band_lane_paths`'s own
+    /// output), the same lifecycle as `flow_lane_stations`.
+    pub flow_band_lanes: Vec<String>,
     /// `esc`'s own target, `oscilloscope_core::level::exit_level`'s
     /// output against the rail's current level -- the level that
     /// holds it, and the station or lane to select there; `None` at
@@ -231,15 +235,6 @@ pub struct App {
     /// `]`'s own counterpart.
     pub flow_pass_next: Option<String>,
     pub flow_lane_stations: Vec<String>,
-    /// Issue #704 rule 3: what `←` steps out to when the selection is
-    /// already at the selected lane's own first station (`rail::
-    /// step_out_of_lane`'s own output, `tui::draw_flow`'s own
-    /// lifecycle) -- `None` with no enclosing fork at all (already
-    /// at the rail's own top level).
-    pub flow_step_out_before: Option<String>,
-    /// `flow_step_out_before`'s own `→` counterpart, for the lane's
-    /// own last station.
-    pub flow_step_out_after: Option<String>,
     /// Per-fork lane-open overrides (issue #691's `+`/`-`), keyed by
     /// the fork's own path: `0` folds it into its own band, the
     /// fork's own lane count fully opens it, anything in between is
@@ -428,8 +423,7 @@ impl App {
             flow_pass_prev: None,
             flow_pass_next: None,
             flow_lane_stations: Vec::new(),
-            flow_step_out_before: None,
-            flow_step_out_after: None,
+            flow_band_lanes: Vec::new(),
             flow_lanes_open: std::collections::BTreeMap::new(),
             flow_rail_rows: 0,
             signal_cursor_col: None,
@@ -652,43 +646,35 @@ impl App {
         }
     }
 
-    /// ↑↓ on the Flow screen (issue #691, §4): moves the selected
-    /// lane over every loop pass the run has, in plan order -- the
-    /// rail's own lane concept, read off `self.flow_rows` (the
-    /// rail's own unfolded rows), never the tree pane's own folded,
-    /// filtered list, or a pass folding absorbs into a breadcrumb
-    /// (still on the rail) would be unreachable.
+    /// ↑↓ on the Flow screen: moves the selected lane over the band
+    /// drawn at the current level (`self.flow_band_lanes`, refreshed
+    /// every redraw against the level the rail just drew) -- never a
+    /// pass or branch the rail doesn't show at this level.
     pub fn flow_select_lane(&mut self, delta: i32) {
-        let paths: Vec<&str> = self
-            .flow_rows
-            .iter()
-            .filter(|r| Self::row_is_pass(&r.path))
-            .map(|r| r.path.as_str())
-            .collect();
-        if paths.is_empty() {
+        if self.flow_band_lanes.is_empty() {
             return;
         }
         let idx = self
             .selected_path
             .as_deref()
-            .and_then(|p| paths.iter().position(|q| *q == p));
+            .and_then(|p| self.flow_band_lanes.iter().position(|q| q.as_str() == p));
         let next = match idx {
-            Some(i) => (i as i32 + delta).clamp(0, paths.len() as i32 - 1) as usize,
+            Some(i) => (i as i32 + delta).clamp(0, self.flow_band_lanes.len() as i32 - 1) as usize,
             None if delta >= 0 => 0,
-            None => paths.len() - 1,
+            None => self.flow_band_lanes.len() - 1,
         };
-        self.select_tree_path(Some(paths[next].to_string()));
+        self.select_tree_path(Some(self.flow_band_lanes[next].clone()));
         let rows: Vec<&Row> = self.flow_rows.iter().collect();
         self.follow = self.lands_back_on_the_followed_row(&rows);
     }
 
-    /// `←→` on the Flow screen with follow off or the run ended
-    /// (issue #704 rule 3): moves over the selected lane's own
-    /// stations, in plan order (`self.flow_lane_stations`, refreshed
-    /// every redraw against the current selection) -- a plain
-    /// station, a decision (named or inferred) or a fork's own host
-    /// (a loop, a parallel `dynamic`) are all stations here, never
-    /// one of a fork's own lanes, which `↑↓` alone still reaches.
+    /// `←→` on the Flow screen with follow off or the run ended:
+    /// moves over the level's own stations, in plan order
+    /// (`self.flow_lane_stations`, refreshed every redraw against
+    /// the level the rail just drew) -- a plain station, a decision
+    /// (named or inferred) or a parallel section's own host are all
+    /// stations here, never one of a band's own lanes, which `↑↓`
+    /// alone reaches.
     pub fn flow_select_station(&mut self, delta: i32) {
         if self.flow_lane_stations.is_empty() {
             return;
@@ -697,45 +683,6 @@ impl App {
             .selected_path
             .as_deref()
             .and_then(|p| self.flow_lane_stations.iter().position(|q| q.as_str() == p));
-        // Issue #704 rule 3: already at the selected lane's own end
-        // in the direction of travel -- step out of it instead of
-        // clamping in place, so ←→ can always leave a lane.
-        if let Some(i) = idx {
-            let last = self.flow_lane_stations.len() - 1;
-            if delta < 0 && i == 0 {
-                if let Some(target) = self.flow_step_out_before.clone() {
-                    self.select_tree_path(Some(target));
-                    self.follow = false;
-                }
-                return;
-            }
-            if delta > 0 && i == last {
-                if let Some(target) = self.flow_step_out_after.clone() {
-                    self.select_tree_path(Some(target));
-                    self.follow = false;
-                }
-                return;
-            }
-        }
-        // Issue #704 rule 3: a bare pass path (`↑↓`'s own selection,
-        // never one of `flow_lane_stations`' own entries) is already
-        // at its own zone's own edge in both directions at once --
-        // step out to the fork host's own neighbour the same way,
-        // rather than entering the pass's own first/last station the
-        // way landing here from some other screen's unrelated
-        // selection still should.
-        if idx.is_none() {
-            let step_out = if delta >= 0 {
-                self.flow_step_out_after.clone()
-            } else {
-                self.flow_step_out_before.clone()
-            };
-            if let Some(target) = step_out {
-                self.select_tree_path(Some(target));
-                self.follow = false;
-                return;
-            }
-        }
         let next = match idx {
             Some(i) => {
                 (i as i32 + delta).clamp(0, self.flow_lane_stations.len() as i32 - 1) as usize
@@ -3018,6 +2965,10 @@ mod tests {
         let mut app = App::new(false);
         app.screen = Screen::Flow;
         app.flow_rows = rows.to_vec();
+        app.flow_band_lanes = vec![
+            "prime.drafts.iter_0".to_string(),
+            "prime.drafts.iter_1".to_string(),
+        ];
         app.handle_key(key(KeyCode::Down), &visible, &[], true, false, &[]);
         assert_eq!(app.selected_path.as_deref(), Some("prime.drafts.iter_0"));
         app.handle_key(key(KeyCode::Down), &visible, &[], true, false, &[]);
@@ -3044,6 +2995,10 @@ mod tests {
         let mut app = App::new(false);
         app.screen = Screen::Flow;
         app.flow_rows = rows.to_vec();
+        app.flow_band_lanes = vec![
+            "prime.drafts.iter_0".to_string(),
+            "prime.drafts.iter_1".to_string(),
+        ];
         assert!(app.follow);
         app.handle_key(key(KeyCode::Down), &visible, &[], true, false, &[]);
         assert_eq!(app.selected_path.as_deref(), Some("prime.drafts.iter_0"));
@@ -3073,6 +3028,10 @@ mod tests {
         let mut app = App::new(false);
         app.screen = Screen::Flow;
         app.flow_rows = rows.to_vec();
+        app.flow_band_lanes = vec![
+            "prime.drafts.iter_0".to_string(),
+            "prime.drafts.iter_1".to_string(),
+        ];
         app.handle_key(key(KeyCode::Char('j')), &visible, &[], true, false, &[]);
         assert_eq!(app.selected_path.as_deref(), Some("prime.drafts.iter_0"));
         app.handle_key(key(KeyCode::Char('j')), &visible, &[], true, false, &[]);
@@ -3283,6 +3242,10 @@ mod tests {
         let mut app = App::new(false);
         app.screen = Screen::Flow;
         app.flow_rows = rows.to_vec();
+        app.flow_band_lanes = vec![
+            "prime.fan.iter_0".to_string(),
+            "prime.fan.iter_1".to_string(),
+        ];
         app.handle_key(key(KeyCode::Down), &visible, &[], true, false, &[]);
         assert_eq!(app.selected_path.as_deref(), Some("prime.fan.iter_0"));
         app.handle_key(key(KeyCode::Down), &visible, &[], true, false, &[]);

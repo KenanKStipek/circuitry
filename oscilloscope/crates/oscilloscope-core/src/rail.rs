@@ -2161,8 +2161,52 @@ pub fn build_level_rail(
     items
 }
 
+/// `←→` on the Flow screen with follow off or the run ended: `items`'
+/// own stations in plan order -- a decision fork's own taken lane
+/// inlined right after its own station ([`flatten_lane_stations`],
+/// unchanged from the whole-run rail's own rule), a parallel
+/// section's own band skipped outright (`enter` on one of its lanes
+/// reaches a level of its own instead; `↑↓` alone moves between the
+/// band's own lanes, [`flow_level_band_lane_paths`]). Built fresh
+/// from the level actually drawn ([`build_level_rail`]'s own
+/// output), never the whole-run rail [`lane_stations`] still reads,
+/// so `←→` can only ever land on a station the rail shows.
+pub fn flow_level_stations(items: &[LevelItem]) -> Vec<String> {
+    let mut out = Vec::new();
+    for item in items {
+        match item {
+            LevelItem::Station(s) if s.selectable && !s.path.is_empty() => {
+                out.push(s.path.clone());
+            }
+            LevelItem::Station(_) | LevelItem::Band(_) => {}
+            LevelItem::Fork(fork) => {
+                if let Some(taken) = fork.lanes.iter().find(|l| l.ghost.is_none()) {
+                    out.extend(flatten_lane_stations(&taken.items));
+                }
+            }
+        }
+    }
+    out.dedup();
+    out
+}
+
+/// `↑↓`'s own counterpart: every band lane's own path at this same
+/// level, in the order [`build_level_band`] drew them -- the level
+/// can hold at most one parallel section's own band today, but this
+/// reads every one `items` has, in case a host ever draws more than
+/// one band of its own children side by side.
+pub fn flow_level_band_lane_paths(items: &[LevelItem]) -> Vec<String> {
+    items
+        .iter()
+        .filter_map(|item| match item {
+            LevelItem::Band(band) => Some(band),
+            _ => None,
+        })
+        .flat_map(|band| band.lanes.iter().map(|l| l.path.clone()))
+        .collect()
+}
+
 /// `rows[start..]`'s own run at `depth`, stopping at the first row
-/// shallower than it. An unnamed `if` on `host` writes no row of its
 /// own ([`build_level`]'s own doc comment) -- spliced in here from
 /// [`PlanTree::unnamed_if_decisions`] exactly the way `build_level`
 /// already does for the flat rail, before quick, finished tool steps

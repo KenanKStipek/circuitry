@@ -19158,23 +19158,14 @@ fn draw_flow(
     app.flow_has_selection = screen.selected_pass.is_some()
         || screen.selected_step.is_some()
         || screen.selected_decision.is_some();
-    // Issue #704 rule 3: `←→`'s own station list for the next key,
-    // the selected lane's stations against the rail this redraw
-    // just built -- one frame stale at worst, the same lifecycle
-    // `flow_rows` already has.
-    app.flow_lane_stations =
-        oscilloscope_core::rail::lane_stations(&screen.rail, app.selected_path.as_deref());
-    // Issue #704 rule 3: what ←/→ step out to once the selection is
-    // already at the selected lane's own first/last station -- same
-    // lifecycle as `flow_lane_stations` above.
-    app.flow_step_out_before = app
-        .selected_path
-        .as_deref()
-        .and_then(|p| oscilloscope_core::rail::step_out_of_lane(&screen.rail, p, false));
-    app.flow_step_out_after = app
-        .selected_path
-        .as_deref()
-        .and_then(|p| oscilloscope_core::rail::step_out_of_lane(&screen.rail, p, true));
+    // `←→`'s own station list for the next key, and `↑↓`'s own band
+    // lanes, both against the level the rail actually drew this
+    // redraw ([`oscilloscope_core::rail::flow_level_stations`]/
+    // [`oscilloscope_core::rail::flow_level_band_lane_paths`]) --
+    // one frame stale at worst, the same lifecycle `flow_rows`
+    // already has.
+    app.flow_lane_stations = oscilloscope_core::rail::flow_level_stations(&screen.level_items);
+    app.flow_band_lanes = oscilloscope_core::rail::flow_level_band_lane_paths(&screen.level_items);
     let sections = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
@@ -28106,6 +28097,41 @@ mod tape_frame_goldens {
             &mut app,
             &[],
         );
+    }
+
+    /// `←→`/`↑↓` with follow off, or once the run has ended,
+    /// select only what the rail actually drew for this level
+    /// (`screen.level_items`) -- never a station or a pass
+    /// belonging to some other level of the whole run, which the
+    /// older whole-run rail (`screen.rail`) still names at a nested
+    /// host. Before this wired `app.flow_lane_stations`/`flow_band_
+    /// lanes` from `screen.level_items`, this failed: `screen.rail`'s
+    /// own flattened stations differ from the level's.
+    #[test]
+    fn flow_lane_and_station_lists_come_from_the_level_the_rail_drew_not_the_whole_run() {
+        let (_rendered, flow_screen, _now) = build_levels_flow_screen(
+            "nested",
+            17.5,
+            "prime.rounds.iter_1.round.items.iter_1.check",
+            "prime.rounds.iter_1.round.items.iter_1",
+        );
+        let mut app = App::new(false);
+        app.flow_lane_stations =
+            oscilloscope_core::rail::flow_level_stations(&flow_screen.level_items);
+        app.flow_band_lanes =
+            oscilloscope_core::rail::flow_level_band_lane_paths(&flow_screen.level_items);
+        let whole_run_stations = oscilloscope_core::rail::lane_stations(&flow_screen.rail, None);
+        assert_ne!(
+            app.flow_lane_stations, whole_run_stations,
+            "a nested level's own stations are a different, shorter list than the whole run's"
+        );
+        let level = "prime.rounds.iter_1.round.items.iter_1";
+        for path in &app.flow_lane_stations {
+            assert!(
+                path == level || path.starts_with(&format!("{level}.")),
+                "{path} is outside the level the rail drew"
+            );
+        }
     }
 
     #[test]
