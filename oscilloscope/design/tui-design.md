@@ -405,8 +405,8 @@ with `═╩══` on the rail's main row, `╠═`/`═╣` below and `╚═`
 branch, or for a tree loop the pass's own label, else the item, else `pass N` (`cats`, `dogs`, `birds`); its
 own progress names a running inner step with its own glyph (`● tests    ⟳ suite 1 of 3`), a single step's own
 name and running time, a finished duration and tokens, a waiting glyph and name, or `✗ <step>` once failed.
-More lanes than rows scroll with `↑↓` (the last row reading `⋯ N more` once there are), a window of three
-lanes.
+Up to eight lanes show at once; past that, `↑↓` scrolls a window of seven lanes with the eighth row reading
+`⋯ N more`.
 
 **Follow rule.** The rail never scrolls while Now is in view; it runs off the right edge instead. When Now would
 leave the view, the rail scrolls to a station boundary that puts Now at about 60 % of the width. The indicator line
