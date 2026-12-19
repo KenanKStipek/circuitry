@@ -1869,8 +1869,8 @@ fn tape_prompt_what(sent: u64, received: u64, reply_first_words: Option<&str>) -
 /// row's own `what` column is cut from the right the moment the
 /// pane is too narrow for the rest of it (`tape_what_text`), so
 /// whatever comes after this point is the first thing to go. After
-/// that: for a streaming adapter, `waiting for the first token`
-/// before its own first delta, else how much has come back so far
+/// that: for a streaming adapter, `waiting <elapsed>` before its
+/// own first delta, else how much has come back so far
 /// (exact once the provider has reported it, `≈` while it's still
 /// an estimate) and the rate, once there's been enough of a second
 /// delta to measure one. A non-streaming adapter has none of that to
@@ -1944,44 +1944,44 @@ fn tape_running_prompt_what(
     // so this whole branch reads exactly the wording issue #675
     // already shipped for them.
     let mut what = tape_running_prompt_phase_text(live, &elapsed, &attempt_suffix);
-    if live.waiting_for_first_token {
-        if live.phase.is_none() {
-            what.push_str(" · waiting for the first token");
+    if !live.waiting_for_first_token {
+        if let Some((n, is_estimate)) = live.tokens_received_or_estimate() {
+            let marker = if is_estimate { "≈" } else { "" };
+            let rate = live
+                .tokens_per_second
+                .map(|r| format!(" · {}/s", crate::format::format_tokens(r.round() as u64)))
+                .unwrap_or_default();
+            what.push_str(&format!(
+                " · ↓{marker}{}{rate}",
+                crate::format::format_tokens(n)
+            ));
         }
-    } else if let Some((n, is_estimate)) = live.tokens_received_or_estimate() {
-        let marker = if is_estimate { "≈" } else { "" };
-        let rate = live
-            .tokens_per_second
-            .map(|r| format!(" · {}/s", crate::format::format_tokens(r.round() as u64)))
-            .unwrap_or_default();
-        what.push_str(&format!(
-            " · ↓{marker}{}{rate}",
-            crate::format::format_tokens(n)
-        ));
     }
     what
 }
 
 /// The phase-aware part of [`tape_running_prompt_what`] (issue
-/// #864): `waiting Ns` before the first token, `thinking Ns` while
-/// `phase` is `"thinking"` (`Ns` the time spent thinking this
-/// attempt, straight off the engine's own `phase_started_at`/
-/// `thinking_ms`), `writing Ns · thought Ms` once it is `"writing"`
-/// (the thought time left out when `thinking_ms` is zero or absent),
-/// the bare phase word alone from an engine that publishes `phase`
-/// but neither of those two keys, or today's bare elapsed time with
-/// no phase at all, the adapter-never-publishes-one case every other
-/// streaming adapter still has.
+/// #864): `waiting Ns` before the first token -- whenever
+/// `first_token_at` is still absent, whether or not the adapter has
+/// published a `phase` yet -- `thinking Ns` while `phase` is
+/// `"thinking"` (`Ns` the time spent thinking this attempt, straight
+/// off the engine's own `phase_started_at`/`thinking_ms`), `writing
+/// Ns · thought Ms` once it is `"writing"` (the thought time left
+/// out when `thinking_ms` is zero or absent), the bare phase word
+/// alone from an engine that publishes `phase` but neither of those
+/// two keys, or today's bare elapsed time with no phase at all, the
+/// adapter-never-publishes-one case every other streaming adapter
+/// still has.
 fn tape_running_prompt_phase_text(
     live: &crate::model::PromptLiveFigures,
     elapsed: &str,
     attempt_suffix: &str,
 ) -> String {
-    if live.phase.is_none() {
-        return elapsed.to_string() + attempt_suffix;
-    }
     if live.waiting_for_first_token {
         return format!("waiting {elapsed}{attempt_suffix}");
+    }
+    if live.phase.is_none() {
+        return elapsed.to_string() + attempt_suffix;
     }
     let thinking_s = live.thinking_ms.unwrap_or(0) as f64 / 1000.0;
     match live.phase.as_deref() {
@@ -7709,9 +7709,8 @@ mod tests {
         row
     }
 
-    /// §2.1's running-prompt anatomy (issue #675): before the first
-    /// delta, the row reads "waiting for the first token", not a
-    /// bogus `↑0 ↓0`.
+    /// §2.1's running-prompt anatomy: before the first delta, the
+    /// row reads `waiting <elapsed>`, not a bogus `↑0 ↓0`.
     #[test]
     fn tape_row_content_shows_waiting_for_the_first_token() {
         let flat = flat_from(
@@ -7738,7 +7737,7 @@ mod tests {
             false,
             "2026-10-08T11:46:44.2Z",
         );
-        assert_eq!(what, "1.2s · waiting for the first token");
+        assert_eq!(what, "waiting 1.2s");
         assert!(tokens.live);
     }
 
@@ -7869,7 +7868,7 @@ mod tests {
             false,
             "2026-10-08T11:46:51Z",
         );
-        assert_eq!(what, "1.0s · attempt 2 · waiting for the first token");
+        assert_eq!(what, "waiting 1.0s · attempt 2");
     }
 
     /// A node whose `meta.live` is malformed (or missing entirely)
