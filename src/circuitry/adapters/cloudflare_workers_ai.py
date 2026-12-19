@@ -33,6 +33,10 @@ def _resolve_base_url(explicit: str, account_id: str) -> str:
 @dataclass(frozen=True)
 class CloudflareWorkersAIAdapter:
     accepts_images: ClassVar[bool] = True
+    #: Every delta from this adapter's own stream (``reasoning_content``/
+    #: ``reasoning``, where the server sends one) tells a thinking delta
+    #: from a text one -- #868.
+    distinguishes_thinking: ClassVar[bool] = True
     name: str = "cloudflare-workers-ai"
     base_url: str = ""
     account_id: str = ""
