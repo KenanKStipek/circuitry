@@ -1339,15 +1339,16 @@ fn flow_up_down_and_plus_minus_select_and_fold_a_live_loops_own_lanes() {
 }
 
 /// [`flow_levels_walk_a_while_loops_own_passes_and_back_out_to_the_run`]
-/// and its electricity twin share this document: pass 1's own
-/// `slow` step sleeps briefly, but pass 2's holds until the test
-/// writes `release` (at most 60 s) -- every key and read the test
-/// makes once pass 2 has started happens while that step is still
-/// running, instead of racing a fixed sleep.
-fn doc_while_with_held_second_pass(release: &Path) -> String {
+/// and its electricity twin share this document: each pass's own
+/// `slow` step holds until the test writes its own release file (at
+/// most 60 s) -- every key and read the test makes while a pass is
+/// current happens while that pass's `slow` step is still running,
+/// instead of racing a fixed sleep.
+fn doc_while_with_held_second_pass(release_1: &Path, release_2: &Path) -> String {
     format!(
-        "effects:\n  - name: rounds\n    type: loop\n    while:\n      mode: cel\n      expr: \"state.iter.count < 2\"\n    max_iterations: 5\n    body:\n      - name: quick\n        type: tool\n        provider: shell\n        params:\n          command: sleep\n          args: [\"0\"]\n          allowed_commands: [\"sleep\"]\n      - name: slow\n        type: tool\n        provider: shell\n        params:\n          command: sh\n          args: [\"-c\", \"if [ {{{{_loop_index}}}} -eq 0 ]; then sleep 2; else i=0; while [ ! -f '{}' ] && [ $i -lt 600 ]; do sleep 0.1; i=$((i+1)); done; fi\"]\n          allowed_commands: [\"sh\"]\n  - name: after\n    type: tool\n    provider: shell\n    params:\n      command: sleep\n      args: [\"0.1\"]\n      allowed_commands: [\"sleep\"]\n",
-        release.display()
+        "effects:\n  - name: rounds\n    type: loop\n    while:\n      mode: cel\n      expr: \"state.iter.count < 2\"\n    max_iterations: 5\n    body:\n      - name: quick\n        type: tool\n        provider: shell\n        params:\n          command: sleep\n          args: [\"0\"]\n          allowed_commands: [\"sleep\"]\n      - name: slow\n        type: tool\n        provider: shell\n        params:\n          command: sh\n          args: [\"-c\", \"if [ {{{{_loop_index}}}} -eq 0 ]; then f='{}'; else f='{}'; fi; i=0; while [ ! -f \"$f\" ] && [ $i -lt 600 ]; do sleep 0.1; i=$((i+1)); done\"]\n          allowed_commands: [\"sh\"]\n  - name: after\n    type: tool\n    provider: shell\n    params:\n      command: sleep\n      args: [\"0.1\"]\n      allowed_commands: [\"sleep\"]\n",
+        release_1.display(),
+        release_2.display()
     )
 }
 
@@ -1369,11 +1370,12 @@ fn flow_levels_walk_a_while_loops_own_passes_and_back_out_to_the_run() {
     let home = TestHome::new();
     let work = tempfile::tempdir().unwrap();
     let out_dir = tempfile::tempdir().unwrap();
-    let release = work.path().join("release");
+    let release_1 = work.path().join("release-1");
+    let release_2 = work.path().join("release-2");
     let doc = write_doc(
         work.path(),
         "do.yml",
-        &doc_while_with_held_second_pass(&release),
+        &doc_while_with_held_second_pass(&release_1, &release_2),
     );
     let config = write_doc(work.path(), "config.json", SCRIPTED_CONFIG);
 
@@ -1406,6 +1408,9 @@ fn flow_levels_walk_a_while_loops_own_passes_and_back_out_to_the_run() {
         &["rounds 1 of ≤5", "quick", "slow"],
         Duration::from_secs(10),
     );
+
+    // Only now does pass 1's `slow` step end.
+    std::fs::write(&release_1, b"").expect("release pass 1's slow step");
 
     // Pass 2 starts on its own, with follow still on and no key
     // pressed -- the level moves with it.
@@ -1455,8 +1460,8 @@ fn flow_levels_walk_a_while_loops_own_passes_and_back_out_to_the_run() {
     });
 
     // Every key and read above has happened while pass 2's `slow`
-    // step was still parked on `release` -- only now does it end.
-    std::fs::write(&release, b"").expect("release pass 2's slow step");
+    // step was still parked on `release_2` -- only now does it end.
+    std::fs::write(&release_2, b"").expect("release pass 2's slow step");
 
     wait_for_pattern(&captured_buf, b"Ended", Duration::from_secs(30));
     send_bytes(&mut master, b"q");
@@ -1477,11 +1482,12 @@ fn flow_levels_walk_a_while_loops_own_passes_and_back_out_to_the_run_on_electric
     let home = TestHome::new();
     let work = tempfile::tempdir().unwrap();
     let out_dir = tempfile::tempdir().unwrap();
-    let release = work.path().join("release");
+    let release_1 = work.path().join("release-1");
+    let release_2 = work.path().join("release-2");
     let doc = write_doc(
         work.path(),
         "do.yml",
-        &doc_while_with_held_second_pass(&release),
+        &doc_while_with_held_second_pass(&release_1, &release_2),
     );
     let config = write_doc(work.path(), "config.json", ELECTRICITY_CONFIG);
 
@@ -1520,6 +1526,8 @@ fn flow_levels_walk_a_while_loops_own_passes_and_back_out_to_the_run_on_electric
         Duration::from_secs(10),
     );
 
+    std::fs::write(&release_1, b"").expect("release pass 1's slow step");
+
     wait_for_step_start(
         &out_dir.path().join("events.jsonl"),
         "prime.rounds.iter_1.slow",
@@ -1557,8 +1565,8 @@ fn flow_levels_walk_a_while_loops_own_passes_and_back_out_to_the_run_on_electric
     });
 
     // Every key and read above has happened while pass 2's `slow`
-    // step was still parked on `release` -- only now does it end.
-    std::fs::write(&release, b"").expect("release pass 2's slow step");
+    // step was still parked on `release_2` -- only now does it end.
+    std::fs::write(&release_2, b"").expect("release pass 2's slow step");
 
     wait_for_pattern(&captured_buf, b"Ended", Duration::from_secs(30));
     send_bytes(&mut master, b"q");
