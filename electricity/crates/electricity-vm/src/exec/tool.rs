@@ -2221,7 +2221,15 @@ pub async fn execute_tool<R: ParamsCtx>(
                     Value::from(cache_write),
                 );
             }
-            if total_tokens_sent.is_some() || total_tokens_received.is_some() {
+            // #866: also fires when this failed pass's only spend was a
+            // model-mode `expect:` check on one of its attempts, retried ones
+            // included -- such a check never sets `tokens_sent_total`/
+            // `.received_total` above, which only ever carry the tool's own
+            // dispatch call.
+            if total_tokens_sent.is_some()
+                || total_tokens_received.is_some()
+                || super::condition_model::attempts_report_expect_tokens(&retry_attempts)
+            {
                 observer.record_totals(&store.snapshot(&meta_node));
             }
             // Set on failure too (#421), same as success below -- absent,
@@ -2276,15 +2284,18 @@ pub async fn execute_tool<R: ParamsCtx>(
         // unlike `tokens_sent_total`/`tokens_received_total` above, only
         // ever written once the attempt actually succeeds. `record_totals`
         // is only called here when this provider actually reported a
-        // token count (`systemone` is the only one that ever does) --
-        // every other tool's own success stays exactly as it was before,
-        // with no new `Totals` event, matching this crate's own pinned
-        // call counts for a loop/if's own model-mode condition.
+        // token count (`systemone` is the only one that ever does), or
+        // when a model-mode `expect:` check ran on any attempt of this
+        // pass (#866, retried ones included -- the summed value
+        // `effect_totals_fields` reads back off this snapshot already
+        // covers every one of them) -- every other tool's own success
+        // stays exactly as it was before, with no new `Totals` event.
         let reported_tokens = attempt_tokens_sent.is_some()
             || attempt_tokens_received.is_some()
             || attempt_tokens_cached_in.is_some()
             || attempt_tokens_cache_write.is_some()
-            || attempt_cost_usd.is_some();
+            || attempt_cost_usd.is_some()
+            || super::condition_model::attempts_report_expect_tokens(&retry_attempts);
         if let Some(sent) = attempt_tokens_sent {
             set_leaf(store, &meta_node, "tokens_sent", Value::from(sent));
         }
@@ -3732,6 +3743,121 @@ mod tests {
             Some(5),
             "a tool's own model expect must dispatch with its own resolved timeout, \
              never run_ctx.adapter_timeout_seconds"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_tools_own_json_dispatch_reports_no_tokens_but_its_model_expect_still_does() {
+        // #866: `json` never reports a token count of its own, so
+        // `attempt_tokens_sent`/`.received` stay `None` -- this tool's only
+        // spend is its own `expect:` check's, and `record_totals` must still
+        // fire for it to reach `runtime.last_run.totals` at all.
+        let mut params = IndexMap::new();
+        params.insert(Value::from("mode"), template("parse"));
+        params.insert(Value::from("input"), template("{\"ok\": true}"));
+        let mut tool = tool_op(params.clone());
+        tool.expect = Some(ExpectCondition::Model {
+            template: electricity_bytecode::TemplateText::new(
+                "ok?",
+                false,
+                electricity_bytecode::Escape::Html,
+            ),
+        });
+        let op = Op {
+            kind: electricity_bytecode::NodeKind::Leaf(Box::new(
+                electricity_bytecode::LeafKind::Tool(tool.clone()),
+            )),
+            ..tool_node(OnError::Fail)
+        };
+        let store = crate::Store::new();
+        let registry = json_registry();
+        let limiter = crate::Limiter::new();
+        let runtime_config = Value::None;
+        let adapters = crate::adapter::AdapterRegistry::new();
+        let complexity = electricity_config::ComplexitySettings::default();
+        let dir = std::path::PathBuf::from(".");
+        let declared_prompts: indexmap::IndexMap<String, String> = indexmap::IndexMap::new();
+        let effect_names: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+        let adapter = std::rc::Rc::new(TimeoutCapturingAdapter::default());
+        let run_ctx = RunContext {
+            registry: &registry,
+            limiter: &limiter,
+            model: "m",
+            adapter: "fake",
+            runtime_config: &runtime_config,
+            dry_run: false,
+            armed: false,
+            adapters: &adapters,
+            default_adapter: adapter,
+            model_locked: false,
+            adapter_timeout_seconds: 120,
+            complexity: &complexity,
+            decomposition_depth: 0,
+            orchestration_dir: dir.as_path(),
+            declared_prompts: &declared_prompts,
+            effect_names: &effect_names,
+            supported: electricity_bytecode::Supported::m0(&[]),
+        };
+        let token = CancellationToken::new();
+
+        #[derive(Default)]
+        struct CapturingObserver {
+            calls: std::cell::Cell<u32>,
+            last: std::cell::RefCell<Option<Value>>,
+        }
+        impl RunObserver for CapturingObserver {
+            fn record_totals(&self, meta: &Value) {
+                self.calls.set(self.calls.get() + 1);
+                *self.last.borrow_mut() = Some(meta.clone());
+            }
+        }
+        let observer = CapturingObserver::default();
+
+        execute_tool(
+            &op,
+            &tool,
+            &store,
+            &store.root,
+            &Value::None,
+            &Frame::root(),
+            &run_ctx,
+            &observer,
+            &token,
+        )
+        .await
+        .expect("a model expect answered 'yes' must succeed");
+
+        assert_eq!(
+            observer.calls.get(),
+            1,
+            "the expect-only spend must still reach record_totals"
+        );
+        let last = observer
+            .last
+            .borrow()
+            .clone()
+            .expect("record_totals was called");
+        let expect_meta = last
+            .as_dict()
+            .unwrap()
+            .get(&Value::from("expect"))
+            .unwrap()
+            .as_dict()
+            .unwrap();
+        assert_eq!(
+            expect_meta.get(&Value::from("tokens_sent")),
+            Some(&Value::from(1i64))
+        );
+        assert_eq!(
+            expect_meta.get(&Value::from("tokens_received")),
+            Some(&Value::from(1i64))
+        );
+        assert!(
+            !last
+                .as_dict()
+                .unwrap()
+                .contains_key(&Value::from("tokens_sent")),
+            "the json tool's own dispatch never sets tokens_sent directly -- only its expect: check did"
         );
     }
 
