@@ -165,6 +165,17 @@ pub fn format_tokens(n: u64) -> String {
     }
 }
 
+/// `1 pass`, `3 passes` (issue #885: a loop that ran exactly one
+/// pass must not read "1 passes" wherever a count of its passes is
+/// written out).
+pub fn format_pass_count(n: u64) -> String {
+    if n == 1 {
+        "1 pass".to_string()
+    } else {
+        format!("{n} passes")
+    }
+}
+
 /// A Tokens line's own cached-input parenthetical (issue #627/#780):
 /// `(24.6 Mt cached)`, right after the sent figure -- `None` for
 /// `None` or `Some(0)`, since a line with nothing cached draws
