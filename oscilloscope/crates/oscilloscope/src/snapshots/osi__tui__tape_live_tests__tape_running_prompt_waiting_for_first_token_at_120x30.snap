@@ -15,7 +15,7 @@ expression: "tape_snapshot_at(120, 30, &waiting_for_first_token_state(), TAPE_NO
 "│                                                                          ││                                          │"
 "│11:46:43 ■ Run Started        do-thing.yml · cof                          ││                                          │"
 "│━━ Now 11:46:44 · 1.0s ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━││                                          │"
-"│11:46:43 ● ask                1.0s · waiting for the fir⋯ ▰▰▰▰▰▰▰▱   350 t││                                          │"
+"│11:46:43 ● ask                waiting 1.0s                ▰▰▰▰▰▰▰▱   350 t││                                          │"
 "│             › Reply as the maintainer.                                   ││                                          │"
 "│         ■ Run End            ETA — · no history yet                      ││                                          │"
 "│                                                                          ││                                          │"

@@ -92,8 +92,7 @@ on (`p`); a still-running prompt's own preview line instead follows its reply's 
 `⋯ ` to mark that more is still coming (`⋯ Start at the left corner. Trace a straight line up to the peak,`).
 The latest `report` line whose path sits under a running loop or `use` child shows as one `▸` caption line
 above that container's own running rows (`▸ drawing the roof`), replaced by the next one and gone once the
-container ends; a finished pass with no label of its own keeps its last report as its own summary wherever a
-summary is shown. The **Now band**, `━━ Now 12:50:50 · 3.6s ━━`, a full-width rule in the accent colour. Below it, the
+container ends. The **Now band**, `━━ Now 12:50:50 · 3.6s ━━`, a full-width rule in the accent colour. Below it, the
 Now area's own tree: every running step and every running loop, each loop's own counts in its `what` column
 rather than a separate rule, its running children indented two cells per level under it. Then the rows ahead, faint, with their type first (`prompt · queued`, `tool · sleep 1 · queued`) and
 `usually 155 t` in the token column when history knows the step. `■ Run End` closes the list with the usual total
@@ -657,8 +656,7 @@ ended run. Its own preview line, once previews are on, follows the tail of `meta
 the text sent, cut from the left to the row's own width and prefixed `⋯ ` to mark that more is still coming;
 whitespace runs and newlines in the tail collapse to one space each. The latest `report` line under a running
 loop or `use` child shows as one `▸` caption line above that container's own running rows, replaced the moment
-a later one arrives and gone once the container itself ends; a finished pass with no label of its own keeps
-its own last report as its summary wherever a summary is shown. An `http` tool's own row and pane read the
+a later one arrives and gone once the container itself ends. An `http` tool's own row and pane read the
 method, the host and path (never the query string or userinfo), the status and the reply's own summary. A row
 whose own node has left the state (a step of a completed `use` child with `outputs:`) keeps the text it last
 showed -- the reply's own first words, its own preview line, and for its own pane, the opening and closing

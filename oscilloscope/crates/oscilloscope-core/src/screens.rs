@@ -3455,6 +3455,7 @@ fn tape_report_container(path: &str, loop_path: &str) -> String {
 fn build_tape_now_tree(
     bucket2: &[&Row],
     running_loops: &[&Row],
+    running_use_children: &[&Row],
     rows: &[Row],
     flat: &BTreeMap<String, NodeMeta>,
     plan: &PlanTree,
@@ -3515,6 +3516,19 @@ fn build_tape_now_tree(
     let mut ordered: Vec<(usize, &Row)> = Vec::new();
     walk(&None, 0, &children, &mut ordered);
 
+    // The nearest running `use` child ancestor of `path` with no
+    // running loop between it and `path` -- the use-child analogue
+    // of `tree_parent`'s own loop-pass container, for a row with no
+    // loop ancestor at all to caption it (issue #864: a top-level
+    // `use` child's own latest report, the same as a loop pass's).
+    let nearest_running_use_child = |path: &str| -> Option<&str> {
+        running_use_children
+            .iter()
+            .filter(|u| path.starts_with(&format!("{}.", u.path)))
+            .max_by_key(|u| u.path.len())
+            .map(|u| u.path.as_str())
+    };
+
     let mut items = Vec::with_capacity(ordered.len());
     let mut usual_so_far = 0u64;
     let mut last_report_container: Option<String> = None;
@@ -3534,7 +3548,22 @@ fn build_tape_now_tree(
                     last_report_container = Some(container);
                 }
             }
-            None => last_report_container = None,
+            None => {
+                if let Some(use_path) = nearest_running_use_child(&row.path) {
+                    if last_report_container.as_deref() != Some(use_path) {
+                        if let Some(report) = model.latest_report_under(use_path) {
+                            items.push(TapeItem::Caption {
+                                message: report.message.clone(),
+                                level: report.level,
+                                indent: depth,
+                            });
+                        }
+                        last_report_container = Some(use_path.to_string());
+                    }
+                } else {
+                    last_report_container = None;
+                }
+            }
         }
         let label = tape_breadcrumb_relative(&row.path, ancestor, flat, plan, model);
         let ts = flat
@@ -3721,6 +3750,12 @@ pub fn build_tape(
     let mut bucket1: Vec<&Row> = Vec::new();
     let mut bucket2: Vec<&Row> = Vec::new();
     let mut bucket3: Vec<&Row> = Vec::new();
+    // A running `use` child superseded by a started descendant
+    // (never a row of its own, same as `is_superseded_container`
+    // below) -- kept so the Now tree can still caption it the same
+    // way it captions a running loop pass, even though it has no
+    // row of its own to carry that caption.
+    let mut running_use_children: Vec<&Row> = Vec::new();
     // Every loop currently running, in no particular order yet (the
     // Now area's own tree, built below, orders and indents them) --
     // issue #737 moved a running loop out of `bucket1` entirely: it
@@ -3799,6 +3834,9 @@ pub fn build_tape(
             // showing, and the design's own single-loop frames never
             // draw one either (only ever the design's own `✓`/`✗`
             // once it, too, has finished).
+            if row.kind == RowKind::Use {
+                running_use_children.push(row);
+            }
             continue;
         } else if is_active_container {
             bucket2.push(row);
@@ -4008,6 +4046,7 @@ pub fn build_tape(
     let (tree_items, tree_usual) = build_tape_now_tree(
         &bucket2,
         &running_loops,
+        &running_use_children,
         rows,
         flat,
         plan,
@@ -7238,6 +7277,80 @@ mod tests {
                 "prime.drafts",
                 "caption:drawing the roof",
                 "prime.drafts.iter_0.draft",
+                "end",
+            ]
+        );
+    }
+
+    /// A running `use` child with no loop ancestor of its own gets
+    /// a caption the same way a running loop pass does -- its own
+    /// path is the report's container, since (unlike a loop) it has
+    /// no passes of its own to tell apart.
+    #[test]
+    fn build_tape_shows_a_reports_own_caption_above_a_running_use_child() {
+        let rows = vec![
+            tape_row("prime.setup", 1, "setup", RowKind::Use, StatusKind::Running),
+            tape_row(
+                "prime.setup.draft",
+                2,
+                "draft",
+                RowKind::Prompt,
+                StatusKind::Running,
+            ),
+        ];
+        let mut flat = BTreeMap::new();
+        flat.insert(
+            "prime.setup".to_string(),
+            tape_node("2026-01-01T00:00:00Z", None),
+        );
+        flat.insert(
+            "prime.setup.draft".to_string(),
+            tape_node("2026-01-01T00:00:00Z", None),
+        );
+        let mut header = base_header();
+        header.run_start_ts = Some("2026-01-01T00:00:00Z".to_string());
+        header.status = RunStatus::Running;
+        let plan = PlanTree::empty();
+        let mut model = RunModel::new();
+        model.observe_event(&crate::observe::Event::Report {
+            ts: "2026-01-01T00:00:00Z".to_string(),
+            path: "prime.setup".to_string(),
+            level: crate::observe::ReportLevel::Info,
+            message: "priming the draft".to_string(),
+            data: None,
+            data_truncated: false,
+        });
+        let tape = build_tape(
+            &rows,
+            &rows,
+            &header,
+            &flat,
+            &plan,
+            &model,
+            None,
+            None,
+            true,
+            "2026-01-01T00:00:00Z",
+        );
+        let order: Vec<String> = tape
+            .items
+            .iter()
+            .map(|item| match item {
+                TapeItem::RunStarted { .. } => "start".to_string(),
+                TapeItem::Row(r) => r.path.clone(),
+                TapeItem::Caption { message, .. } => format!("caption:{message}"),
+                TapeItem::NowBand { .. } => "now".to_string(),
+                TapeItem::RunEnd { .. } => "end".to_string(),
+                TapeItem::HeadRule => "head_rule".to_string(),
+            })
+            .collect();
+        assert_eq!(
+            order,
+            vec![
+                "start",
+                "now",
+                "caption:priming the draft",
+                "prime.setup.draft",
                 "end",
             ]
         );
