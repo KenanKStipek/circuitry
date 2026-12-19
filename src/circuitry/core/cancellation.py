@@ -1538,7 +1538,7 @@ def _wait_after_kill(
     pgid: int | None,
     pgid_seen_gone: list[bool],
     *,
-    deadline_seconds: float = _KILL_WAIT_DEADLINE_SECONDS,
+    deadline_seconds: float | None = None,
     poll_seconds: float = _SIGNAL_POLL_SECONDS,
 ) -> None:
     """Wait for *proc*, whose group :func:`kill_process_group` has already
@@ -1549,28 +1549,46 @@ def _wait_after_kill(
     was left held, by a call this run's own cancellation path never
     entered itself).
 
-    Polls with ``proc.poll()``, never ``wait()`` itself: ``poll()``'s own
-    ``_internal_poll`` only ever takes that same lock with a non-blocking
-    ``acquire(False)``, returning ``None`` at once instead of blocking
-    when some other call already holds it, stuck or not. Re-sends SIGKILL
-    to *pgid* on the same cadence :func:`_communicate_promptly` already
-    uses, for the same reason a single ``killpg`` from the signal handler
-    can still race a child the group's own leader forked right at that
-    instant.
+    Waits in slices with ``proc.wait(timeout=...)``, never a plain
+    ``poll()`` plus ``sleep()``: unlike ``poll()``'s own ``_internal_poll``,
+    which gives up the instant a non-blocking ``acquire(False)`` on that
+    same lock fails and returns ``None`` right away regardless, a timed
+    ``wait()`` keeps retrying that same non-blocking acquire with its own
+    backoff for the whole slice, reaping the process the moment it can
+    rather than only at the next slice's edge -- so an uncancelled step
+    that merely timed out, which also reaches this function, waits no
+    longer than it would have waited for ``communicate()`` to notice on
+    its own. Re-sends SIGKILL to *pgid* on the same cadence
+    :func:`_communicate_promptly` already uses, for the same reason a
+    single ``killpg`` from the signal handler can still race a child the
+    group's own leader forked right at that instant.
 
     Falls back to :func:`_reap_with_waitpid` -- a direct, lock-free
-    ``os.waitpid`` -- once *deadline_seconds* passes with ``poll()``
+    ``os.waitpid`` -- once *deadline_seconds* passes with ``wait()``
     never once reporting the process gone: at that point something has
     held ``_waitpid_lock`` for far longer than a killed child could ever
     take to become a zombie, so waiting on it any further, through any
     call that still goes anywhere near it, would only repeat the bug
-    this function exists to end.
+    this function exists to end. *deadline_seconds*, left at its default
+    of ``None``, reads module-level :data:`_KILL_WAIT_DEADLINE_SECONDS`
+    at call time rather than once at import time, so a test can lower it
+    (``monkeypatch.setattr(cancellation, "_KILL_WAIT_DEADLINE_SECONDS", ...)``)
+    without this function's own default argument having already captured
+    the old value.
     """
+    if deadline_seconds is None:
+        deadline_seconds = _KILL_WAIT_DEADLINE_SECONDS
     deadline = time.monotonic() + deadline_seconds
-    while proc.poll() is None and time.monotonic() < deadline:
+    while proc.returncode is None:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
         if pgid is not None and not pgid_seen_gone and _repeat_group_kill(pgid):
             pgid_seen_gone.append(True)
-        time.sleep(poll_seconds)
+        try:
+            proc.wait(timeout=min(poll_seconds, remaining))
+        except subprocess.TimeoutExpired:
+            continue
     if proc.returncode is None:
         _reap_with_waitpid(proc)
 

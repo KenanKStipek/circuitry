@@ -22,6 +22,7 @@ import os
 import signal
 import subprocess
 import sys
+import threading
 import time
 import uuid
 from collections.abc import Iterator
@@ -261,13 +262,20 @@ def test_run_tracked_still_ends_and_reaps_when_popens_own_wait_lock_is_held(
 ) -> None:
     """#838: once a step's process has been killed, the wait for it must
     not depend on ``Popen``'s own ``_waitpid_lock`` -- held here by hand,
-    for the rest of the test, simulating it left taken for good (#838's
-    own report found it held with no thread anywhere near it, cause
-    unknown). `run_tracked` must still end and the child must still be
-    reaped, via the lock-free fallback.
+    for the rest of the test, simulating it left taken for good. `run_
+    tracked` must still end and the child must still be reaped, via the
+    lock-free fallback.
+
+    Lowers the module's own kill-wait deadline first, so the fallback
+    kicks in well under a second rather than after the real one; without
+    the fix, this call would never return at all, so it runs on a thread
+    joined with a timeout instead of directly -- a hang then fails this
+    test instead of the whole suite.
     """
+    monkeypatch.setattr(cancellation, "_KILL_WAIT_DEADLINE_SECONDS", 0.2)
     marker = f"cancel893-stucklock-{uuid.uuid4()}"
     captured: dict[str, Any] = {}
+    outcome: dict[str, BaseException | None] = {}
 
     def _fake_communicate_promptly(proc: Any, **kwargs: Any) -> Any:
         captured["proc"] = proc
@@ -278,26 +286,78 @@ def test_run_tracked_still_ends_and_reaps_when_popens_own_wait_lock_is_held(
         cancellation, "_communicate_promptly", _fake_communicate_promptly
     )
 
+    def _call() -> None:
+        try:
+            run_tracked(_sleep_forever_cmd(marker), new_session=True, timeout=10.0)
+        except BaseException as exc:
+            outcome["exc"] = exc
+        else:
+            outcome["exc"] = None
+
     start = time.monotonic()
-    with pytest.raises(KeyboardInterrupt):
-        run_tracked(_sleep_forever_cmd(marker), new_session=True, timeout=10.0)
+    thread = threading.Thread(target=_call, daemon=True)
+    thread.start()
+    thread.join(timeout=5.0)
     elapsed = time.monotonic() - start
 
-    assert "proc" in captured, "the fake _communicate_promptly was never reached"
-    assert elapsed < cancellation._KILL_WAIT_DEADLINE_SECONDS + 3.0, (
-        f"run_tracked took {elapsed:.2f}s to return"
+    assert not thread.is_alive(), (
+        f"run_tracked was still stuck after {elapsed:.2f}s with the wait lock held"
     )
+    assert isinstance(outcome.get("exc"), KeyboardInterrupt)
+    assert elapsed < 1.0, f"run_tracked took {elapsed:.2f}s to return"
+
+    assert "proc" in captured, "the fake _communicate_promptly was never reached"
     assert captured["proc"].returncode is not None, "returncode was never set"
     assert _wait_until_pid_gone(captured["proc"].pid), "the child was never reaped"
 
 
-def test_an_uncancelled_run_tracked_call_is_unaffected() -> None:
+def test_an_uncancelled_run_tracked_call_is_unaffected(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """No signal, no injection: `run_tracked`'s own deferred-signal
     region around `Popen()`/`track()` must cost nothing -- same result,
     same quick return, and nothing extra killed."""
+    kill_calls: list[Any] = []
+
+    def _track_kill(proc: Any) -> None:
+        kill_calls.append(proc)
+
+    monkeypatch.setattr(cancellation, "kill_process_group", _track_kill)
     result = run_tracked([sys.executable, "-c", "print('ok')"])
+    assert kill_calls == [], "a successful run_tracked call killed something"
     assert result.stdout == "ok\n"
     assert result.returncode == 0
+
+
+def test_an_uncancelled_timeout_does_not_sleep_a_poll_slice(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A step that merely times out -- no signal, no cancellation --
+    must not wait out a full, fixed poll slice after the kill before
+    reaping the process: the cleanup that follows a kill must never call
+    `time.sleep` itself, only `proc.wait(timeout=...)`, which returns the
+    moment the kernel reaps the child rather than after a fixed slice
+    regardless. Counts every long sleep instead of measuring wall time --
+    `Popen.wait`'s own internal backoff never sleeps this long on its
+    own, so any sleep this long can only be this module's former poll
+    loop."""
+    long_sleeps: list[float] = []
+    real_sleep = time.sleep
+
+    def _tracking_sleep(seconds: float) -> None:
+        if seconds >= 0.1:
+            long_sleeps.append(seconds)
+        real_sleep(seconds)
+
+    monkeypatch.setattr(cancellation.time, "sleep", _tracking_sleep)
+
+    marker = f"cancel893-timeout-{uuid.uuid4()}"
+    with pytest.raises(subprocess.TimeoutExpired):
+        run_tracked(_sleep_forever_cmd(marker), new_session=True, timeout=0.2)
+
+    assert long_sleeps == [], (
+        f"cancellation.py's own cleanup slept a full poll slice after the kill: {long_sleeps}"
+    )
 
 
 def test_a_second_signal_during_the_popen_region_still_exits_at_once(
