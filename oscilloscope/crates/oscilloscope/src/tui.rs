@@ -27575,7 +27575,7 @@ mod tape_frame_goldens {
         let mut app = crate::keys::App::new(false);
         app.selected_path = Some("prime.tests".to_string());
         app.tape_run_end_target = Some("prime.tests".to_string());
-        let rows = crate::keys::visible_rows_for_tape(&tape_screen, None);
+        let rows = crate::keys::visible_rows_for_tape(&tape_screen);
         let visible: Vec<&oscilloscope_core::render::Row> = rows.iter().collect();
         app.handle_key(
             crossterm::event::KeyEvent::new(
@@ -27837,7 +27837,7 @@ mod tape_frame_goldens {
         let mut app = crate::keys::App::new(false);
         app.selected_path = Some("prime.flaky".to_string());
         app.tape_run_end_target = Some("prime.flaky".to_string());
-        let rows = crate::keys::visible_rows_for_tape(&tape_screen, None);
+        let rows = crate::keys::visible_rows_for_tape(&tape_screen);
         let visible: Vec<&oscilloscope_core::render::Row> = rows.iter().collect();
         app.handle_key(
             crossterm::event::KeyEvent::new(

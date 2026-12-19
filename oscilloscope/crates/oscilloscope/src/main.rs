@@ -2946,7 +2946,7 @@ fn run_tui(
             if app.screen == oscilloscope_core::screens::Screen::Tape {
                 tape_screen
                     .as_ref()
-                    .map(|s| keys::visible_rows_for_tape(s, app.filter.as_deref()))
+                    .map(keys::visible_rows_for_tape)
                     .unwrap_or_default()
             } else {
                 Vec::new()
@@ -2983,6 +2983,14 @@ fn run_tui(
                 Ok(Ok(ev)) => match ev {
                     CEvent::Key(key) if key.kind == KeyEventKind::Press => {
                         let running = exit_status.is_none();
+                        // Issue #872: `/`'s own `Enter` on the Tape jumps the
+                        // selection to a match instead of filtering any list --
+                        // captured before `handle_key` below runs, since it
+                        // clears `app.dialog` as part of the same key.
+                        let tape_filter_submitted = app.screen
+                            == oscilloscope_core::screens::Screen::Tape
+                            && key.code == crossterm::event::KeyCode::Enter
+                            && matches!(app.dialog, keys::Dialog::FilterInput(_));
                         let has_prompt_sent = details_selection_path(&app).is_some_and(|p| {
                             oscilloscope_core::render::full_value(
                                 &p,
@@ -3084,6 +3092,16 @@ fn run_tui(
                             // `handle_key` never actually returns
                             // this here.
                             keys::Action::BackToSelect | keys::Action::None => {}
+                        }
+                        if tape_filter_submitted {
+                            if let Some(filter) = app.filter.as_deref() {
+                                if let Some(path) = tape_screen
+                                    .as_ref()
+                                    .and_then(|s| keys::tape_row_matching_filter(s, filter))
+                                {
+                                    app.select_tree_path(Some(path));
+                                }
+                            }
                         }
                         needs_rebuild = true;
                         needs_draw = true;
@@ -4904,7 +4922,7 @@ fn run_tui_watch(
             if app.screen == oscilloscope_core::screens::Screen::Tape {
                 tape_screen
                     .as_ref()
-                    .map(|s| keys::visible_rows_for_tape(s, app.filter.as_deref()))
+                    .map(keys::visible_rows_for_tape)
                     .unwrap_or_default()
             } else {
                 Vec::new()
@@ -4935,6 +4953,14 @@ fn run_tui_watch(
                         // `c` does nothing, and `q` detaches at once,
                         // with no confirm, whether the watched run is
                         // still going or not.
+                        // Issue #872: `/`'s own `Enter` on the Tape jumps the
+                        // selection to a match instead of filtering any list --
+                        // captured before `handle_key` below runs, since it
+                        // clears `app.dialog` as part of the same key.
+                        let tape_filter_submitted = app.screen
+                            == oscilloscope_core::screens::Screen::Tape
+                            && key.code == crossterm::event::KeyCode::Enter
+                            && matches!(app.dialog, keys::Dialog::FilterInput(_));
                         let has_prompt_sent = details_selection_path(&app).is_some_and(|p| {
                             oscilloscope_core::render::full_value(
                                 &p,
@@ -5013,6 +5039,16 @@ fn run_tui_watch(
                                     Some(Instant::now() + std::time::Duration::from_secs(2));
                             }
                             keys::Action::Cancel | keys::Action::None => {}
+                        }
+                        if tape_filter_submitted {
+                            if let Some(filter) = app.filter.as_deref() {
+                                if let Some(path) = tape_screen
+                                    .as_ref()
+                                    .and_then(|s| keys::tape_row_matching_filter(s, filter))
+                                {
+                                    app.select_tree_path(Some(path));
+                                }
+                            }
                         }
                         needs_rebuild = true;
                         needs_draw = true;
