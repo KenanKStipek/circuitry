@@ -476,27 +476,31 @@ pub fn stream_on_line_progress(
                 Some(Value::Str(t)) if t == "thinking_delta"
             );
             if is_thinking {
-                if let Some(Value::Str(thinking)) = delta.get(&Value::Str("thinking".to_string()))
-                    && !thinking.is_empty()
+                if let Some(thinking) = delta
+                    .get(&Value::Str("thinking".to_string()))
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
                 {
                     on_progress(GenerateProgress {
                         delta_chars: thinking.chars().count(),
                         delta_count: 1,
                         tokens_sent: tokens_sent.get(),
                         tokens_received: None,
-                        delta_text: thinking.clone(),
+                        delta_text: thinking.to_string(),
                         kind: Some(DeltaKind::Thinking),
                     });
                 }
-            } else if let Some(Value::Str(text)) = delta.get(&Value::Str("text".to_string()))
-                && !text.is_empty()
+            } else if let Some(text) = delta
+                .get(&Value::Str("text".to_string()))
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
             {
                 on_progress(GenerateProgress {
                     delta_chars: text.chars().count(),
                     delta_count: 1,
                     tokens_sent: tokens_sent.get(),
                     tokens_received: None,
-                    delta_text: text.clone(),
+                    delta_text: text.to_string(),
                     kind: Some(DeltaKind::Text),
                 });
             }

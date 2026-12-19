@@ -478,15 +478,17 @@ pub fn stream_on_line_progress(line: &str, on_progress: Option<&dyn Fn(GenerateP
             kind: Some(DeltaKind::Thinking),
         });
     }
-    if let Some(Value::Str(content)) = delta.get(&Value::Str("content".to_string()))
-        && !content.is_empty()
+    if let Some(content) = delta
+        .get(&Value::Str("content".to_string()))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
     {
         on_progress(GenerateProgress {
             delta_chars: content.chars().count(),
             delta_count: 1,
             tokens_sent: None,
             tokens_received: None,
-            delta_text: content.clone(),
+            delta_text: content.to_string(),
             kind: Some(DeltaKind::Text),
         });
     }
@@ -498,10 +500,12 @@ pub fn stream_on_line_progress(line: &str, on_progress: Option<&dyn Fn(GenerateP
 /// carries both keys with the same text counts once.
 fn reasoning_delta_text(delta: &Dict) -> String {
     for key in ["reasoning_content", "reasoning"] {
-        if let Some(Value::Str(s)) = delta.get(&Value::Str(key.to_string()))
-            && !s.is_empty()
+        if let Some(s) = delta
+            .get(&Value::Str(key.to_string()))
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
         {
-            return s.clone();
+            return s.to_string();
         }
     }
     String::new()
