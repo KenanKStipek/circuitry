@@ -173,7 +173,7 @@ struct RunArgs {
     /// `--adapter <name>` (issue #728, `run` only).
     adapter: Option<String>,
     /// `--label TEXT` (#752, `run` only) -- literal text, never
-    /// rendered, that wins over the document's own top-level `label:`.
+    /// rendered, that wins over the document's own top-level `name:`.
     label: Option<String>,
     /// `--quiet` (issue #728, `run` only) -- accepted for parity; has
     /// no observable effect today (USAGE's own note).
@@ -361,7 +361,7 @@ const OPTION_TABLE: &[OptionRow] = &[
         metavar: Some("text"),
         scope: Scope::Run,
         help: "Literal text for this run's label, beating the document's top-level \
-               label: template. Never rendered. Cleaned the same way either way: \
+               name: template. Never rendered. Cleaned the same way either way: \
                whitespace collapsed to one space, control characters and escape \
                sequences dropped, trimmed, cut at 64 characters; empty after cleaning \
                means no label.",

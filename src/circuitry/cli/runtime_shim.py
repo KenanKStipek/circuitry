@@ -33,7 +33,7 @@ from ..core.compiler import (
 from ..core.concurrency import RUNTIME_CONFIG_KEY as _CONCURRENCY_LIMITER_KEY
 from ..core.concurrency import RunConcurrencyLimiter
 from ..core.document_check import (
-    label_syntax_error,
+    name_syntax_error,
     structural_errors,
     unknown_key_warnings,
 )
@@ -204,7 +204,7 @@ class RunRequest:
     decompose_override: bool | None = None
     split_override: bool | None = None
     # ``--label TEXT`` (#752): literal text, never rendered, that wins over
-    # the document's own top-level ``label:`` template. Cleaned the same way
+    # the document's own top-level ``name:`` template (#908). Cleaned the same way
     # either way (``core.label.clean_label``) before it reaches ``--events``'
     # ``run_start`` or ``runtime.last_run.label`` — both omit the key with no
     # label, the same whether that's because neither was given or because
@@ -782,8 +782,8 @@ def run(req: RunRequest) -> RunResult:
         # its final resolved values (declared `default:`s applied, `-e`/
         # `--state` overrides merged, and — for `--resume` — the resumed
         # run's own inputs). `--label` is literal text and always wins over
-        # the document's own; otherwise the document's top-level `label:`
-        # template renders against `{"input": ...}` only — nothing has run
+        # the document's own; otherwise the document's top-level `name:`
+        # template (#908) renders against `{"input": ...}` only — nothing has run
         # yet. A render failure warns once (`core.label`) and the run
         # continues with no label; either way the result passes through
         # the same cleaning before it reaches `--events`/`runtime.last_run`.
@@ -791,7 +791,7 @@ def run(req: RunRequest) -> RunResult:
             run_label = _clean_label(req.label_override) or None
         else:
             run_label, label_warning = render_document_label(
-                orch.get("label") if isinstance(orch, dict) else None,
+                orch.get("name") if isinstance(orch, dict) else None,
                 {"input": input_ns},
             )
             if label_warning is not None:
@@ -845,7 +845,7 @@ def run(req: RunRequest) -> RunResult:
         }
         if run_label:
             # Absent entirely with no label, so an existing --out/state file
-            # with no `label:`/`--label` is byte-for-byte unchanged (#752).
+            # with no `name:`/`--label` is byte-for-byte unchanged (#752).
             state["runtime"]["last_run"]["label"] = run_label
 
         # Redact credential-bearing fields before embedding in state, since
@@ -1792,11 +1792,11 @@ def validate(
                 "warnings": lint_warnings,
             }
 
-        label_error = label_syntax_error(orch)
-        if label_error is not None:
+        name_error = name_syntax_error(orch)
+        if name_error is not None:
             return {
                 "ok": False,
-                "errors": [label_error],
+                "errors": [name_error],
                 "warnings": lint_warnings,
             }
 
