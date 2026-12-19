@@ -123,8 +123,7 @@ def test_signal_as_the_fork_returns_inside_popen_still_ends_the_child(
 ) -> None:
     """The exception lands the instant ``_fork_exec`` -- the C call that
     does the actual ``fork()``+``exec()`` -- returns, before
-    ``Popen.__init__`` has even stored the pid on ``self`` (#893's own
-    35-of-39 case)."""
+    ``Popen.__init__`` has even stored the pid on ``self``."""
     marker = f"cancel893-fork-{uuid.uuid4()}"
     owner, attr, real_fork_exec = _fork_exec_patch_target()
     pids: list[int] = []
@@ -311,6 +310,55 @@ def test_run_tracked_still_ends_and_reaps_when_popens_own_wait_lock_is_held(
     assert _wait_until_pid_gone(captured["proc"].pid), "the child was never reaped"
 
 
+def test_run_tracked_cleans_up_when_building_its_own_reader_threads_raises(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The process is already tracked by the time ``run_tracked`` builds
+    its own reader threads for ``on_line``/``on_live_chunk`` -- a
+    ``threading.Thread(...)`` call failing there (``RuntimeError: can't
+    start new thread``) must still end with the child killed and
+    reaped, the deferred-signal region closed, and the original
+    exception propagating, exactly like a failure anywhere else in this
+    stretch. Confirmed by reverting the fix under test: that version
+    leaves the region open, so the ``_defer_depth`` assertion below
+    fails instead."""
+    marker = f"cancel893-readerthread-{uuid.uuid4()}"
+    captured: dict[str, Any] = {}
+
+    real_isolated_pgid = cancellation._isolated_pgid
+
+    def _capture_pgid(proc: Any) -> Any:
+        captured["pid"] = proc.pid
+        return real_isolated_pgid(proc)
+
+    monkeypatch.setattr(cancellation, "_isolated_pgid", _capture_pgid)
+
+    real_thread = cancellation.threading.Thread
+
+    def _fake_thread(*args: Any, **kwargs: Any) -> Any:
+        if kwargs.get("target") is cancellation._read_lines_promptly:
+            raise RuntimeError("can't start new thread")
+        return real_thread(*args, **kwargs)
+
+    monkeypatch.setattr(cancellation.threading, "Thread", _fake_thread)
+
+    depth_before = cancellation._defer_depth
+
+    with pytest.raises(RuntimeError, match="can't start new thread"):
+        run_tracked(
+            _sleep_forever_cmd(marker),
+            new_session=True,
+            timeout=10.0,
+            on_line=lambda line: None,
+        )
+
+    assert cancellation._defer_depth == depth_before, (
+        "the deferred-signal region was left open after the exception"
+    )
+    assert "pid" in captured, "the fake _isolated_pgid was never reached"
+    assert _wait_until_pid_gone(captured["pid"]), "the child was never reaped"
+
+
 def test_an_uncancelled_run_tracked_call_is_unaffected(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -364,10 +412,12 @@ def test_a_second_signal_during_the_popen_region_still_exits_at_once(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A second SIGINT/SIGTERM must still take the immediate `os._exit`
-    path while the main thread is inside `run_tracked`'s own deferred
-    region -- the same invariant #555 already established for every
-    `deferred_signal_region`, confirmed again here for this one specific
-    use of it."""
+    path while the main thread is inside a `deferred_signal_region` --
+    the same invariant #555 already established for every use of one.
+    This enters a bare region directly rather than calling `run_tracked`,
+    since `run_tracked`'s own region is just one more caller of it and
+    the invariant does not depend on what that caller is doing inside
+    it."""
     from circuitry.cli.interrupts import _make_handler, _SignalCount
 
     exit_codes: list[int] = []

@@ -1543,11 +1543,10 @@ def _wait_after_kill(
 ) -> None:
     """Wait for *proc*, whose group :func:`kill_process_group` has already
     sent SIGKILL, with a deadline -- never ``Popen.wait()``'s own
-    unbounded wait (#838: a `cof` caught stuck for thirteen hours right
-    there, in the untimed branch of ``Popen._wait``, blocked taking
-    ``Popen``'s own ``_waitpid_lock`` -- a plain ``threading.Lock`` that
-    was left held, by a call this run's own cancellation path never
-    entered itself).
+    unbounded wait (#838: a `cof` was found blocked right there, in the
+    untimed branch of ``Popen._wait``, taking ``Popen``'s own
+    ``_waitpid_lock`` -- a plain ``threading.Lock`` that had been left
+    held).
 
     Waits in slices with ``proc.wait(timeout=...)``, never a plain
     ``poll()`` plus ``sleep()``: unlike ``poll()``'s own ``_internal_poll``,
@@ -1949,19 +1948,21 @@ def run_tracked(
     if pass_fds:
         popen_kwargs["pass_fds"] = tuple(pass_fds)
     # #893: a first signal's handler must not raise anywhere between
-    # creating this step's own process and handing it to the token --
-    # from `Popen()` through `track_cm.__enter__()` registering it.
-    # `CancellationToken.request` still runs off the raw signal
+    # creating this step's own process and this step being fully wired
+    # and ready to run -- from `Popen()` through `track_cm.__enter__()`
+    # registering it and the reader threads built below, ending inside
+    # the `try` just below this comment, not at `track_cm.__enter__()`
+    # itself. `CancellationToken.request` still runs off the raw signal
     # regardless (`cli.interrupts._SignalWatcher`), so a process already
     # tracked by the time a signal lands is still killed at once; this
     # region only defers the *exception* a first signal's own handler
     # would otherwise raise into `Popen()` itself (orphaning the child it
-    # had just forked, #893's own 35-of-39 case) or between `Popen()`
-    # returning and this process being tracked at all. The region is
-    # exited explicitly below, inside the `try` whose `except
-    # BaseException` kills and reaps this same process -- never before
-    # it -- so a parked exception that surfaces there is still caught by
-    # that cleanup rather than escaping around it.
+    # had just forked) or anywhere before this step is fully wired and
+    # running. The region is exited explicitly below, inside one of the
+    # `try` blocks whose own `except BaseException` kills and reaps this
+    # same process -- never before it -- so a parked exception that
+    # surfaces there is still caught by that cleanup rather than
+    # escaping around it.
     region = deferred_signal_region()
     region.__enter__()
     try:
@@ -1986,96 +1987,104 @@ def run_tracked(
     # tells the `except` blocks below not to repeat a `killpg` against a
     # pgid it already confirmed empty (#411 follow-up).
     pgid_seen_gone: list[bool] = []
-    # `on_line`'s reader thread owns `proc.stdout` from here on -- the same
-    # steal-the-attribute trick `_communicate_promptly` already plays with
-    # `proc.stdin`, so `communicate()` below never touches it and `with
-    # proc:`'s own `__exit__` never double-closes it.
-    stdout_lines: list[str] | None = None
-    decode_errors: list[BaseException] = []
-    # `on_live_chunk` steals both `proc.stdout` and `proc.stderr` the same
-    # way, but reads each one's raw `.buffer` directly rather than the
-    # `TextIOWrapper` itself -- `stdout_chunks`/`stderr_chunks` accumulate
-    # the untouched bytes, decoded once below, after both reader threads
-    # reach EOF, into `stdout`/`stderr` (#741).
-    stdout_chunks: list[bytes] | None = None
-    stderr_chunks: list[bytes] | None = None
-    stdout_encoding = stdout_errors = stderr_encoding = stderr_errors = ""
-    # Set by a live-chunk reader thread in its own `finally`, once it has
-    # truly reached EOF (or stopped reading on an `OSError`) -- the step's
-    # deadline, not an unbounded wait, is what `_communicate_promptly`
-    # bounds waiting for these by (#741 follow-up).
-    reader_done_events: list[threading.Event] = []
-    # `(thread, join_timeout)`: a live-chunk reader's final join below is
-    # only a brief bound, since `_communicate_promptly` already waited for
-    # its EOF against the deadline (or an except block's own kill ended the
-    # step without waiting for it); `on_line`'s reader has a 5s bound, and
-    # once `_communicate_promptly` has returned `_wait_for_line_reader`
-    # instead.
-    reader_threads: list[tuple[threading.Thread, float | None]] = []
-    # Kept so the finally block below can wait for this one thread — and
-    # only this one, and only once `_communicate_promptly` has returned —
-    # by what it is doing rather than for a fixed 5s (see the finally
-    # block's own comment).
-    on_line_thread: threading.Thread | None = None
-    on_line_activity = _ReaderActivity()
-    # Set when the call's own deadline passed with that reader still
-    # handing the process's own output to `on_line`.
-    reader_overran = False
-    if on_line is not None and proc.stdout is not None:
-        stdout_lines = []
-        raw_stdout, on_line_activity.pipe = _counting_stdout(proc.stdout)
-        proc.stdout = None
-        on_line_thread = threading.Thread(
-            target=_read_lines_promptly,
-            args=(raw_stdout, on_line, stdout_lines, decode_errors, on_line_activity),
-            daemon=True,
-        )
-        reader_threads.append((on_line_thread, 5.0))
-    if on_live_chunk is not None:
-        if proc.stdout is not None:
-            stdout_chunks = []
-            text_stdout: Any = proc.stdout
-            stdout_encoding, stdout_errors = text_stdout.encoding, text_stdout.errors
-            raw_stdout_buffer = text_stdout.buffer
+    try:
+        # `on_line`'s reader thread owns `proc.stdout` from here on -- the same
+        # steal-the-attribute trick `_communicate_promptly` already plays with
+        # `proc.stdin`, so `communicate()` below never touches it and `with
+        # proc:`'s own `__exit__` never double-closes it.
+        stdout_lines: list[str] | None = None
+        decode_errors: list[BaseException] = []
+        # `on_live_chunk` steals both `proc.stdout` and `proc.stderr` the same
+        # way, but reads each one's raw `.buffer` directly rather than the
+        # `TextIOWrapper` itself -- `stdout_chunks`/`stderr_chunks` accumulate
+        # the untouched bytes, decoded once below, after both reader threads
+        # reach EOF, into `stdout`/`stderr` (#741).
+        stdout_chunks: list[bytes] | None = None
+        stderr_chunks: list[bytes] | None = None
+        stdout_encoding = stdout_errors = stderr_encoding = stderr_errors = ""
+        # Set by a live-chunk reader thread in its own `finally`, once it has
+        # truly reached EOF (or stopped reading on an `OSError`) -- the step's
+        # deadline, not an unbounded wait, is what `_communicate_promptly`
+        # bounds waiting for these by (#741 follow-up).
+        reader_done_events: list[threading.Event] = []
+        # `(thread, join_timeout)`: a live-chunk reader's final join below is
+        # only a brief bound, since `_communicate_promptly` already waited for
+        # its EOF against the deadline (or an except block's own kill ended the
+        # step without waiting for it); `on_line`'s reader has a 5s bound, and
+        # once `_communicate_promptly` has returned `_wait_for_line_reader`
+        # instead.
+        reader_threads: list[tuple[threading.Thread, float | None]] = []
+        # Kept so the finally block below can wait for this one thread — and
+        # only this one, and only once `_communicate_promptly` has returned —
+        # by what it is doing rather than for a fixed 5s (see the finally
+        # block's own comment).
+        on_line_thread: threading.Thread | None = None
+        on_line_activity = _ReaderActivity()
+        # Set when the call's own deadline passed with that reader still
+        # handing the process's own output to `on_line`.
+        reader_overran = False
+        if on_line is not None and proc.stdout is not None:
+            stdout_lines = []
+            raw_stdout, on_line_activity.pipe = _counting_stdout(proc.stdout)
             proc.stdout = None
-            stdout_done = threading.Event()
-            reader_done_events.append(stdout_done)
-            reader_threads.append((
-                threading.Thread(
-                    target=_read_raw_for_live_promptly,
-                    args=(raw_stdout_buffer, "stdout", on_live_chunk, stdout_chunks, stdout_done),
-                    daemon=True,
-                ),
-                _SIGNAL_POLL_SECONDS,
-            ))
-        if proc.stderr is not None:
-            stderr_chunks = []
-            text_stderr: Any = proc.stderr
-            stderr_encoding, stderr_errors = text_stderr.encoding, text_stderr.errors
-            raw_stderr_buffer = text_stderr.buffer
-            proc.stderr = None
-            stderr_done = threading.Event()
-            reader_done_events.append(stderr_done)
-            reader_threads.append((
-                threading.Thread(
-                    target=_read_raw_for_live_promptly,
-                    args=(raw_stderr_buffer, "stderr", on_live_chunk, stderr_chunks, stderr_done),
-                    daemon=True,
-                ),
-                _SIGNAL_POLL_SECONDS,
-            ))
-    # Only threads whose own `.start()` actually succeeded land here --
-    # joining one that never started raises `RuntimeError: cannot join
-    # thread before it is started`, masking whatever `.start()` itself
-    # raised (#636's `reader_started` flag, generalized from one thread
-    # to this list).
-    started_threads: list[tuple[threading.Thread, float | None]] = []
-    # Set once `_communicate_promptly` returns without raising — the
-    # finally block's own wait for `on_line_thread` is gated on this,
-    # never on a timeout or other-exception path (see that block's own
-    # comment). A cancellation that killed the process returns here too;
-    # `_wait_for_line_reader` checks the token itself.
-    success = False
+            on_line_thread = threading.Thread(
+                target=_read_lines_promptly,
+                args=(raw_stdout, on_line, stdout_lines, decode_errors, on_line_activity),
+                daemon=True,
+            )
+            reader_threads.append((on_line_thread, 5.0))
+        if on_live_chunk is not None:
+            if proc.stdout is not None:
+                stdout_chunks = []
+                text_stdout: Any = proc.stdout
+                stdout_encoding, stdout_errors = text_stdout.encoding, text_stdout.errors
+                raw_stdout_buffer = text_stdout.buffer
+                proc.stdout = None
+                stdout_done = threading.Event()
+                reader_done_events.append(stdout_done)
+                reader_threads.append((
+                    threading.Thread(
+                        target=_read_raw_for_live_promptly,
+                        args=(raw_stdout_buffer, "stdout", on_live_chunk, stdout_chunks, stdout_done),
+                        daemon=True,
+                    ),
+                    _SIGNAL_POLL_SECONDS,
+                ))
+            if proc.stderr is not None:
+                stderr_chunks = []
+                text_stderr: Any = proc.stderr
+                stderr_encoding, stderr_errors = text_stderr.encoding, text_stderr.errors
+                raw_stderr_buffer = text_stderr.buffer
+                proc.stderr = None
+                stderr_done = threading.Event()
+                reader_done_events.append(stderr_done)
+                reader_threads.append((
+                    threading.Thread(
+                        target=_read_raw_for_live_promptly,
+                        args=(raw_stderr_buffer, "stderr", on_live_chunk, stderr_chunks, stderr_done),
+                        daemon=True,
+                    ),
+                    _SIGNAL_POLL_SECONDS,
+                ))
+        # Only threads whose own `.start()` actually succeeded land here --
+        # joining one that never started raises `RuntimeError: cannot join
+        # thread before it is started`, masking whatever `.start()` itself
+        # raised (#636's `reader_started` flag, generalized from one thread
+        # to this list).
+        started_threads: list[tuple[threading.Thread, float | None]] = []
+        # Set once `_communicate_promptly` returns without raising — the
+        # finally block's own wait for `on_line_thread` is gated on this,
+        # never on a timeout or other-exception path (see that block's own
+        # comment). A cancellation that killed the process returns here too;
+        # `_wait_for_line_reader` checks the token itself.
+        success = False
+    except BaseException:
+        try:
+            _kill_and_wait_after_cancellation(proc, pgid, pgid_seen_gone)
+        finally:
+            track_cm.__exit__(*sys.exc_info())
+            region.__exit__(*sys.exc_info())
+        raise
     try:
         with proc:
             try:
