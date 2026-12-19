@@ -2836,7 +2836,7 @@ fn pressing_3_during_osi_watch_of_a_live_run_opens_the_store_screen() {
     ] {
         cof.env_remove(key);
     }
-    let mut cof_child = cof.spawn().expect("spawn cof");
+    let cof_child = cof.spawn().expect("spawn cof");
 
     wait_for_step_start(&events_path, "prime.slow", Duration::from_secs(20));
 
@@ -2871,13 +2871,18 @@ fn pressing_3_during_osi_watch_of_a_live_run_opens_the_store_screen() {
 
     // `q` under `osi watch` detaches immediately, no confirm needed
     // (watch owns no engine to cancel) -- the still-running `cof`
-    // process is this test's own, cleaned up after.
+    // process is this test's own, ended below.
     send_bytes(&mut master, b"q");
     let status = wait_with_timeout(child, Duration::from_secs(30));
     assert!(status.success(), "osi watch should exit 0, got {status:?}");
 
-    let _ = cof_child.kill();
-    let _ = cof_child.wait();
+    // A SIGTERM, not a kill: `cof`'s own signal handling ends its
+    // step itself before it exits, rather than leaving an orphaned
+    // `tail` for nothing to reap once this `cof` is gone.
+    unsafe {
+        libc::kill(cof_child.id() as i32, libc::SIGTERM);
+    }
+    wait_with_timeout(cof_child, Duration::from_secs(10));
 
     assert_no_leftover_process(work.path());
 }
@@ -2928,7 +2933,7 @@ fn osi_watch_writes_its_own_registry_entry_and_removes_it_on_detach() {
     ] {
         cof.env_remove(key);
     }
-    let mut cof_child = cof.spawn().expect("spawn cof");
+    let cof_child = cof.spawn().expect("spawn cof");
 
     wait_for_step_start(&events_path, "prime.slow", Duration::from_secs(20));
 
@@ -2964,7 +2969,7 @@ fn osi_watch_writes_its_own_registry_entry_and_removes_it_on_detach() {
 
     // `q` under `osi watch` detaches immediately -- the watched
     // `cof` process keeps running underneath, this test's own to
-    // kill and clean up after.
+    // end below.
     send_bytes(&mut master, b"q");
     let status = wait_with_timeout(child, Duration::from_secs(30));
     assert!(status.success(), "osi watch should exit 0, got {status:?}");
@@ -2975,8 +2980,13 @@ fn osi_watch_writes_its_own_registry_entry_and_removes_it_on_detach() {
         "expected the watch's own registry entry to be gone once it detached"
     );
 
-    let _ = cof_child.kill();
-    let _ = cof_child.wait();
+    // A SIGTERM, not a kill: `cof`'s own signal handling ends its
+    // step itself before it exits, rather than leaving an orphaned
+    // `tail` for nothing to reap once this `cof` is gone.
+    unsafe {
+        libc::kill(cof_child.id() as i32, libc::SIGTERM);
+    }
+    wait_with_timeout(cof_child, Duration::from_secs(10));
 
     assert_no_leftover_process(work.path());
 }

@@ -616,14 +616,161 @@ pub fn write_doc(dir: &Path, name: &str, contents: &str) -> PathBuf {
     path
 }
 
-/// No process whose own argv names `needle` (a test's unique work
+/// A process whose own argv names `needle` (a test's unique work
 /// directory, or run directory, that the doc/config paths `cof` and
-/// anything it spawned in turn were invoked with) should still exist
-/// once osi has exited. A plain `HOME` path doesn't work as the
-/// needle: it is only ever set as an environment variable, which
-/// never appears in a process's own argv, so a `pgrep -f` against it
-/// can never match anything regardless of whether a process actually
-/// survived (#424).
+/// anything it spawned in turn were invoked with) is a leftover. A
+/// plain `HOME` path doesn't work as the needle: it is only ever set
+/// as an environment variable, which never appears in a process's
+/// own argv, so a `pgrep -f` against it can never match anything
+/// regardless of whether a process actually survived (#424).
+///
+/// A step run by a killed engine (`tail -f /dev/null`, say) has no
+/// path on its own command line at all, so a second check also looks
+/// at working directories: any process whose own `cwd` is `needle`
+/// itself, or a descendant of it, is a leftover too, whatever its
+/// command line -- including one whose parent has already exited and
+/// been reaped, since that never removes its own `cwd`.
+struct LeftoverProcess {
+    pid: u32,
+    cwd: Option<PathBuf>,
+    command: String,
+}
+
+/// `pgrep -f needle`, each hit's own command line read back from `ps`
+/// for [`LeftoverProcess::command`].
+fn leftover_processes_by_argv(needle: &Path) -> Vec<LeftoverProcess> {
+    let pgrep = Command::new("pgrep")
+        .arg("-f")
+        .arg(needle.display().to_string())
+        .output()
+        .expect("pgrep should be available");
+    String::from_utf8_lossy(&pgrep.stdout)
+        .lines()
+        .filter_map(|line| line.trim().parse::<u32>().ok())
+        .map(|pid| LeftoverProcess {
+            command: process_command_line(pid),
+            cwd: process_cwd(pid),
+            pid,
+        })
+        .collect()
+}
+
+#[cfg(target_os = "macos")]
+fn process_command_line(pid: u32) -> String {
+    Command::new("ps")
+        .args(["-o", "command=", "-p"])
+        .arg(pid.to_string())
+        .output()
+        .ok()
+        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "<gone>".to_string())
+}
+
+#[cfg(target_os = "macos")]
+fn process_cwd(pid: u32) -> Option<PathBuf> {
+    let out = Command::new("lsof")
+        .args(["-a", "-d", "cwd", "-p"])
+        .arg(pid.to_string())
+        .arg("-Fn")
+        .output()
+        .ok()?;
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .find_map(|line| line.strip_prefix('n'))
+        .map(PathBuf::from)
+}
+
+/// Every process on the machine whose own `cwd` is *needle* or a
+/// descendant of it, found with a single `lsof +D` over that subtree
+/// (`-d cwd` so a process that merely has a file under *needle* open,
+/// without that being its own `cwd`, is never counted) rather than
+/// one `lsof -p <pid>` per candidate pid.
+#[cfg(target_os = "macos")]
+fn leftover_processes_by_cwd(needle: &Path) -> Vec<LeftoverProcess> {
+    let Some(out) = Command::new("lsof")
+        .args(["-a", "-d", "cwd", "+D"])
+        .arg(needle)
+        .arg("-Fpn")
+        .output()
+        .ok()
+    else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    let mut pid: Option<u32> = None;
+    let mut cwd: Option<PathBuf> = None;
+    for line in String::from_utf8_lossy(&out.stdout).lines() {
+        if let Some(p) = line.strip_prefix('p') {
+            if let (Some(pid), Some(cwd)) = (pid.take(), cwd.take()) {
+                found.push(LeftoverProcess {
+                    command: process_command_line(pid),
+                    cwd: Some(cwd),
+                    pid,
+                });
+            }
+            pid = p.parse().ok();
+        } else if let Some(n) = line.strip_prefix('n') {
+            cwd = Some(PathBuf::from(n));
+        }
+    }
+    if let (Some(pid), Some(cwd)) = (pid, cwd) {
+        found.push(LeftoverProcess {
+            command: process_command_line(pid),
+            cwd: Some(cwd),
+            pid,
+        });
+    }
+    found
+}
+
+#[cfg(target_os = "linux")]
+fn process_command_line(pid: u32) -> String {
+    std::fs::read(format!("/proc/{pid}/cmdline"))
+        .ok()
+        .map(|bytes| {
+            bytes
+                .split(|b| *b == 0)
+                .filter(|part| !part.is_empty())
+                .map(|part| String::from_utf8_lossy(part).into_owned())
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "<gone>".to_string())
+}
+
+#[cfg(target_os = "linux")]
+fn process_cwd(pid: u32) -> Option<PathBuf> {
+    std::fs::read_link(format!("/proc/{pid}/cwd")).ok()
+}
+
+/// [`leftover_processes_by_cwd`]'s own Linux implementation: no
+/// single syscall or tool lists every process by its `cwd`, so this
+/// walks `/proc/<pid>/cwd` for every pid instead.
+#[cfg(target_os = "linux")]
+fn leftover_processes_by_cwd(needle: &Path) -> Vec<LeftoverProcess> {
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter_map(|entry| entry.file_name().to_str()?.parse::<u32>().ok())
+        .filter_map(|pid| {
+            let cwd = process_cwd(pid)?;
+            if cwd == needle || cwd.starts_with(needle) {
+                Some(LeftoverProcess {
+                    command: process_command_line(pid),
+                    cwd: Some(cwd),
+                    pid,
+                })
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
 /// Every `osi-<pid>-<nanos>` entry directly under the real temp
 /// directory right now (`unique_run_dir`'s own default-`--out-dir`
 /// naming) -- a before/after diff around one test's own osi spawn(s)
@@ -667,21 +814,49 @@ pub fn assert_no_leftover_process(needle: &Path) {
     // loaded machine: poll for up to 10 s rather than sleep a fixed
     // 300 ms and fail a process that is still on its way out.
     let deadline = Instant::now() + Duration::from_secs(10);
-    let ps = loop {
-        let ps = Command::new("pgrep")
-            .arg("-f")
-            .arg(needle.display().to_string())
-            .output()
-            .expect("pgrep should be available");
-        if ps.stdout.is_empty() || Instant::now() >= deadline {
-            break ps;
+    let found = loop {
+        let mut found = leftover_processes_by_argv(needle);
+        for by_cwd in leftover_processes_by_cwd(needle) {
+            if !found.iter().any(|p| p.pid == by_cwd.pid) {
+                found.push(by_cwd);
+            }
+        }
+        if found.is_empty() || Instant::now() >= deadline {
+            break found;
         }
         std::thread::sleep(Duration::from_millis(100));
     };
-    assert!(
-        ps.stdout.is_empty(),
-        "a process matching {needle:?} survived osi's exit: {}",
-        String::from_utf8_lossy(&ps.stdout)
+    if found.is_empty() {
+        return;
+    }
+    // Ended here, so that a process this test left behind can never
+    // leak into the next test's own count: the assertion below
+    // still fails this one.
+    for leftover in &found {
+        unsafe {
+            libc::kill(leftover.pid as libc::pid_t, libc::SIGKILL);
+        }
+    }
+    let listing = found
+        .iter()
+        .map(|p| {
+            format!(
+                "  pid {} cwd {}: {}",
+                p.pid,
+                p.cwd
+                    .as_ref()
+                    .map(|c| c.display().to_string())
+                    .unwrap_or_else(|| "<unknown>".to_string()),
+                p.command
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    panic!(
+        "{} process{} survived osi's exit under {needle:?} (by command line or working \
+         directory):\n{listing}",
+        found.len(),
+        if found.len() == 1 { "" } else { "es" },
     );
 }
 
