@@ -4474,12 +4474,13 @@ pub struct SignalBurstLabel {
     pub row_kind: RowKind,
     pub status: StatusKind,
     pub label: String,
-    /// `label`, with the nearest ancestor pass's own loop name and
-    /// 1-based pass number in front (issue #885: `items 4 \u{203a}
-    /// ask`), `None` with no ancestor pass at all -- never drawn on
-    /// its own, only a fallback the renderer reaches for when
-    /// `label` reads the same as another burst's in the same view.
-    pub disambiguated_label: Option<String>,
+    /// Every ancestor loop pass of this burst's own step, outermost
+    /// first, as (loop name, 1-based pass number) -- never drawn on
+    /// its own, only what the renderer reaches for when `label`
+    /// reads the same as another burst's in the same view, to put
+    /// in front whichever passes differ within that group (issue
+    /// #885: `items 4 \u{203a} ask`, `items 5 \u{203a} ask`).
+    pub ancestor_passes: Vec<(String, u64)>,
     pub detail: String,
     pub tokens: u64,
     pub extra: u64,
@@ -5459,7 +5460,7 @@ pub fn build_signal(
             row_kind: RowKind,
             status: StatusKind,
             label: String,
-            disambiguated_label: Option<String>,
+            ancestor_passes: Vec<(String, u64)>,
             detail: String,
             tokens: u64,
         }
@@ -5470,26 +5471,42 @@ pub fn build_signal(
         // the leaf wins, outer loops never consulted once a nearer
         // one has already decided the prefix.
         let burst_label_and_disambiguator =
-            |path: &str, bare_name: &str| -> (String, Option<String>) {
+            |path: &str, bare_name: &str| -> (String, Vec<(String, u64)>) {
                 let identity = tape_step_label(model, path, flat.get(path))
                     .unwrap_or_else(|| bare_name.to_string());
                 let parts: Vec<&str> = path.split('.').collect();
-                let nearest = parts.iter().enumerate().rev().find_map(|(i, seg)| {
+                // Every ancestor pass, outermost first, for the
+                // renderer's own disambiguation within a colliding
+                // group of labels (issue #885) -- `i == 0` is
+                // skipped, the same as `tape_breadcrumb_segments`,
+                // so a run whose own root segment happens to read
+                // `iter_N` is never read as a pass.
+                let mut passes: Vec<(String, u64)> = Vec::new();
+                for (i, seg) in parts.iter().enumerate() {
+                    if i == 0 {
+                        continue;
+                    }
+                    if let Some(iteration) = crate::render::pass_index(seg) {
+                        passes.push((parts[i - 1].to_string(), iteration + 1));
+                    }
+                }
+                // The nearest ancestor pass that itself carries a
+                // label (issue #885: an unlabelled inner pass never
+                // hides an outer one's, `roof \u{203a} ask` through
+                // an unlabelled inner pass).
+                let nearest_pass_label = parts.iter().enumerate().rev().find_map(|(i, seg)| {
+                    if i == 0 {
+                        return None;
+                    }
                     let iteration = crate::render::pass_index(seg)?;
                     let loop_path = parts[..i].join(".");
-                    let loop_name = parts[i - 1].to_string();
-                    let pass_label =
-                        tape_pass_label(model, &loop_path, iteration, flat.get(loop_path.as_str()));
-                    Some((loop_name, iteration + 1, pass_label))
+                    tape_pass_label(model, &loop_path, iteration, flat.get(loop_path.as_str()))
                 });
-                let disambiguated = nearest.as_ref().map(|(loop_name, pass_number, _)| {
-                    format!("{loop_name} {pass_number} \u{203a} {identity}")
-                });
-                let label = match nearest {
-                    Some((_, _, Some(pass_label))) => format!("{pass_label} \u{203a} {identity}"),
-                    _ => identity,
+                let label = match nearest_pass_label {
+                    Some(pass_label) => format!("{pass_label} \u{203a} {identity}"),
+                    None => identity,
                 };
-                (label, disambiguated)
+                (label, passes)
             };
         let mut by_col: BTreeMap<usize, Vec<BurstCandidate>> = BTreeMap::new();
         for row in rows {
@@ -5568,12 +5585,12 @@ pub fn build_signal(
             } else {
                 continue;
             };
-            let (label, disambiguated_label) = burst_label_and_disambiguator(&row.path, &row.label);
+            let (label, ancestor_passes) = burst_label_and_disambiguator(&row.path, &row.label);
             by_col.entry(burst_col).or_default().push(BurstCandidate {
                 row_kind: row.kind,
                 status: row.status.kind,
                 label,
-                disambiguated_label,
+                ancestor_passes,
                 detail,
                 tokens,
             });
@@ -5588,7 +5605,7 @@ pub fn build_signal(
                     row_kind: winner.row_kind,
                     status: winner.status,
                     label: winner.label,
-                    disambiguated_label: winner.disambiguated_label,
+                    ancestor_passes: winner.ancestor_passes,
                     detail: winner.detail,
                     tokens: winner.tokens,
                     extra: items.len() as u64,
@@ -11986,6 +12003,129 @@ mod tests {
 
         assert_eq!(signal.burst_labels.len(), 1, "{:?}", signal.burst_labels);
         assert_eq!(signal.burst_labels[0].label, "roof \u{203a} draft");
+        assert_eq!(
+            signal.burst_labels[0].ancestor_passes,
+            vec![("drafts".to_string(), 1)],
+            "the renderer's own fallback text (`drafts 1 \u{203a} draft`) is built from this"
+        );
+    }
+
+    /// Issue #885: an unlabelled inner pass never hides an outer
+    /// pass's own label -- the search for the nearest labelled pass
+    /// keeps going outward past it, rather than stopping at the
+    /// closest pass whether it has a label or not.
+    #[test]
+    fn build_signal_burst_label_carries_the_nearest_labelled_pass_through_an_unlabelled_inner_one()
+    {
+        let mut roof = tape_row("prime.roof", 1, "roof", RowKind::Loop, StatusKind::Running);
+        roof.loop_progress = Some(crate::render::LoopProgress {
+            done: 1,
+            total: Some(3),
+            eta_s: None,
+        });
+        let rows = vec![
+            roof,
+            tape_row(
+                "prime.roof.iter_0.attempts.iter_0.ask",
+                4,
+                "ask",
+                RowKind::Prompt,
+                StatusKind::Done,
+            ),
+        ];
+        let mut flat = BTreeMap::new();
+        flat.insert(
+            "prime.roof.iter_0.attempts.iter_0.ask".to_string(),
+            signal_node(
+                "2026-01-01T00:00:00.000Z",
+                Some("2026-01-01T00:00:01.000Z"),
+                150,
+                50,
+            ),
+        );
+        let mut loop_node = tape_node("2026-01-01T00:00:00.000Z", None);
+        loop_node.meta = json!({"pass_labels": ["roof"]});
+        flat.insert("prime.roof".to_string(), loop_node);
+        let header = base_header();
+        let plan = PlanTree::empty();
+        let model = RunModel::new();
+        let now = "2026-01-01T00:00:02.100Z";
+        let signal = build_signal(
+            &rows,
+            &rows,
+            &header,
+            &flat,
+            &plan,
+            &model,
+            None,
+            100,
+            None,
+            None,
+            now,
+            true,
+            &Default::default(),
+        );
+
+        assert_eq!(signal.burst_labels.len(), 1, "{:?}", signal.burst_labels);
+        assert_eq!(signal.burst_labels[0].label, "roof \u{203a} ask");
+        assert_eq!(
+            signal.burst_labels[0].ancestor_passes,
+            vec![("roof".to_string(), 1), ("attempts".to_string(), 1)]
+        );
+    }
+
+    /// Issue #885: a run whose own root segment happens to read
+    /// `iter_N` (an orchestration literally named `iter_1`) must
+    /// never be read as a loop pass -- the root carries no identity
+    /// of its own to disambiguate against, the same reason
+    /// `tape_breadcrumb_segments` skips it.
+    #[test]
+    fn build_signal_burst_label_does_not_panic_on_a_root_segment_that_reads_iter_n() {
+        // Depth 2, not 1: a depth-1 row is always already named by
+        // its own step row (`build_signal_a_top_level_prompts_burst_is_not_also_labelled`)
+        // and never reaches the burst path this test means to
+        // exercise -- the path's own root segment, `iter_1`, is the
+        // only thing under test here.
+        let rows = vec![tape_row(
+            "iter_1.ask",
+            2,
+            "ask",
+            RowKind::Prompt,
+            StatusKind::Done,
+        )];
+        let mut flat = BTreeMap::new();
+        flat.insert(
+            "iter_1.ask".to_string(),
+            signal_node(
+                "2026-01-01T00:00:00.000Z",
+                Some("2026-01-01T00:00:01.000Z"),
+                150,
+                50,
+            ),
+        );
+        let header = base_header();
+        let plan = PlanTree::empty();
+        let model = RunModel::new();
+        let now = "2026-01-01T00:00:02.100Z";
+        let signal = build_signal(
+            &rows,
+            &rows,
+            &header,
+            &flat,
+            &plan,
+            &model,
+            None,
+            100,
+            None,
+            None,
+            now,
+            true,
+            &Default::default(),
+        );
+
+        assert_eq!(signal.burst_labels.len(), 1, "{:?}", signal.burst_labels);
+        assert_eq!(signal.burst_labels[0].label, "ask");
+        assert_eq!(signal.burst_labels[0].ancestor_passes, Vec::new());
     }
 
     /// Issue #862: a `use` child's own prompt (an `outputs:` child's

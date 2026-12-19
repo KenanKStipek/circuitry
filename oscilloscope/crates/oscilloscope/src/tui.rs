@@ -11400,7 +11400,8 @@ struct BurstLabelSpan {
 
 impl BurstLabelSpan {
     fn text_len(&self) -> usize {
-        self.head.chars().count() + self.tail.chars().count()
+        oscilloscope_core::names::display_width(&self.head)
+            + oscilloscope_core::names::display_width(&self.tail)
     }
 }
 
@@ -11473,14 +11474,55 @@ fn draw_signal_burst_labels(
         .iter()
         .filter(|b| b.col >= start_col && b.col < start_col + data_width)
         .collect();
-    // Issue #885: two bursts in the same visible window whose
-    // labels would otherwise read the same each fall back to their
-    // own disambiguated form (the nearest ancestor pass's own loop
-    // name and pass number in front) -- a label alone in the
-    // window stays as short as it already is.
-    let mut label_counts: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    // Issue #885: two or more bursts in the same visible window
+    // whose labels would otherwise read the same each fall back to
+    // their own disambiguated form -- only the ancestor passes
+    // that differ somewhere within that colliding group, outermost
+    // first, go in front (`items 4 \u{203a} ask`, `items 5 \u{203a}
+    // ask` when the `items` pass differs and an inner one doesn't).
+    // A label alone in the window stays as short as it already is;
+    // a group whose members' ancestor passes also match exactly
+    // (one loop, the same pass number, under two different `use`
+    // children) has nothing left to put in front, so it keeps
+    // reading the same.
+    let mut groups: std::collections::HashMap<
+        &str,
+        Vec<&oscilloscope_core::screens::SignalBurstLabel>,
+    > = std::collections::HashMap::new();
     for b in &visible {
-        *label_counts.entry(b.label.as_str()).or_insert(0) += 1;
+        groups.entry(b.label.as_str()).or_default().push(b);
+    }
+    let mut disambiguated: std::collections::HashMap<usize, String> =
+        std::collections::HashMap::new();
+    for group in groups.values() {
+        if group.len() < 2 {
+            continue;
+        }
+        let max_len = group
+            .iter()
+            .map(|b| b.ancestor_passes.len())
+            .max()
+            .unwrap_or(0);
+        let differing: Vec<usize> = (0..max_len)
+            .filter(|&i| {
+                let first = group[0].ancestor_passes.get(i);
+                group[1..].iter().any(|b| b.ancestor_passes.get(i) != first)
+            })
+            .collect();
+        if differing.is_empty() {
+            continue;
+        }
+        for b in group {
+            let prefix = differing
+                .iter()
+                .filter_map(|&i| b.ancestor_passes.get(i))
+                .map(|(name, n)| format!("{name} {n}"))
+                .collect::<Vec<_>>()
+                .join(" ");
+            if !prefix.is_empty() {
+                disambiguated.insert(b.col, format!("{prefix} \u{203a} {}", b.label));
+            }
+        }
     }
     let items: Vec<BurstLabelSpan> = visible
         .into_iter()
@@ -11491,11 +11533,10 @@ fn draw_signal_burst_labels(
             } else {
                 b.detail.clone()
             };
-            let label = if label_counts.get(b.label.as_str()).copied().unwrap_or(0) > 1 {
-                b.disambiguated_label.as_deref().unwrap_or(&b.label)
-            } else {
-                b.label.as_str()
-            };
+            let label = disambiguated
+                .get(&b.col)
+                .map(String::as_str)
+                .unwrap_or(&b.label);
             // A running burst's label reads `● polish  writing 12.0s`,
             // two spaces before its own phase -- a finished one's
             // `✓ polish 23.7 kt` keeps the usual one.
@@ -11508,7 +11549,8 @@ fn draw_signal_burst_labels(
             } else {
                 format!("{glyph} {label} ")
             };
-            let text_len = head.chars().count() + tail.chars().count();
+            let text_len = oscilloscope_core::names::display_width(&head)
+                + oscilloscope_core::names::display_width(&tail);
             // A label that doesn't fit between its own burst's
             // column and the pane's own right edge moves left until
             // it ends exactly at that edge, never cut mid-word by
@@ -11540,7 +11582,7 @@ fn draw_signal_burst_labels(
         let budget = (right_edge - x) as usize;
         let head_style = tape_glyph_style(item.row_kind, item.status, ctx.theme);
         let head: String = item.head.chars().take(budget).collect();
-        let head_width = head.chars().count() as u16;
+        let head_width = oscilloscope_core::names::display_width(&head) as u16;
         frame.buffer_mut().set_string(x, y, &head, head_style);
         let tail_x = x + head_width;
         if tail_x < right_edge && head.chars().count() == item.head.chars().count() {
@@ -11633,7 +11675,7 @@ mod signal_burst_label_tests {
             row_kind: oscilloscope_core::render::RowKind::Prompt,
             status: StatusKind::Done,
             label: "polish".to_string(),
-            disambiguated_label: None,
+            ancestor_passes: Vec::new(),
             detail: "23.7 kt".to_string(),
             tokens: 23_700,
             extra: 0,
@@ -11692,7 +11734,7 @@ mod signal_burst_label_tests {
             row_kind: oscilloscope_core::render::RowKind::Prompt,
             status: StatusKind::Running,
             label: "polish".to_string(),
-            disambiguated_label: None,
+            ancestor_passes: Vec::new(),
             detail: "writing 12.0s".to_string(),
             tokens: 0,
             extra: 0,
@@ -11737,7 +11779,7 @@ mod signal_burst_label_tests {
             row_kind: oscilloscope_core::render::RowKind::Prompt,
             status: StatusKind::Running,
             label: "polish".to_string(),
-            disambiguated_label: None,
+            ancestor_passes: Vec::new(),
             detail: "writing 12.0s".to_string(),
             tokens: 100,
             extra: 0,
@@ -11770,27 +11812,42 @@ mod signal_burst_label_tests {
         );
     }
 
+    fn row_text(
+        terminal: &mut Terminal<TestBackend>,
+        data_width: usize,
+        screen: &oscilloscope_core::screens::SignalScreen,
+        ctx: &DrawCtx,
+    ) -> String {
+        terminal
+            .draw(|f| {
+                draw_signal_burst_labels(f, 0, 0, data_width as u16, 0, data_width, screen, ctx);
+            })
+            .unwrap();
+        let buf = terminal.backend().buffer();
+        (0..data_width as u16)
+            .map(|x| buf[(x, 0)].symbol().chars().next().unwrap_or(' '))
+            .collect()
+    }
+
     /// Issue #885: two bursts in the same view whose labels would
     /// otherwise read the same each fall back to their own
-    /// disambiguated form; a label alone in the window never does.
+    /// disambiguated form (the ancestor pass that differs, in
+    /// front); a label alone in the window never does.
     #[test]
     fn draw_signal_burst_labels_disambiguates_only_within_a_colliding_group() {
         let data_width = 60usize;
-        let make = |col: usize, disambiguated: &str| oscilloscope_core::screens::SignalBurstLabel {
+        let make = |col: usize, pass: u64| oscilloscope_core::screens::SignalBurstLabel {
             col,
             row_kind: oscilloscope_core::render::RowKind::Prompt,
             status: StatusKind::Done,
             label: "ask".to_string(),
-            disambiguated_label: Some(disambiguated.to_string()),
+            ancestor_passes: vec![("items".to_string(), pass)],
             detail: "10 t".to_string(),
             tokens: 10,
             extra: 0,
         };
         let screen = oscilloscope_core::screens::SignalScreen {
-            burst_labels: vec![
-                make(0, "items 4 \u{203a} ask"),
-                make(20, "items 5 \u{203a} ask"),
-            ],
+            burst_labels: vec![make(0, 4), make(20, 5)],
             ..Default::default()
         };
         let theme = crate::theme::Theme::for_name(crate::theme::ThemeName::CatppuccinMocha);
@@ -11802,18 +11859,94 @@ mod signal_burst_label_tests {
             no_animation: true,
         };
         let mut terminal = Terminal::new(TestBackend::new(data_width as u16, 1)).unwrap();
-        terminal
-            .draw(|f| {
-                draw_signal_burst_labels(f, 0, 0, data_width as u16, 0, data_width, &screen, &ctx);
-            })
-            .unwrap();
-        let buf = terminal.backend().buffer();
-        let row: String = (0..data_width as u16)
-            .map(|x| buf[(x, 0)].symbol().chars().next().unwrap_or(' '))
-            .collect();
+        let row = row_text(&mut terminal, data_width, &screen, &ctx);
         assert!(
             row.contains("items 4 \u{203a} ask") && row.contains("items 5 \u{203a} ask"),
             "colliding bursts must both read their own disambiguated form: {row:?}"
+        );
+    }
+
+    /// Issue #885: a nested loop's own outer pass stays out of the
+    /// front when only the inner one actually differs within the
+    /// colliding group -- the issue's own `attempts 1 \u{203a} ask`,
+    /// `attempts 2 \u{203a} ask` example, the outer `items` pass the
+    /// same for both.
+    #[test]
+    fn draw_signal_burst_labels_puts_only_the_differing_pass_in_front() {
+        let data_width = 60usize;
+        let make = |col: usize, attempt: u64| oscilloscope_core::screens::SignalBurstLabel {
+            col,
+            row_kind: oscilloscope_core::render::RowKind::Prompt,
+            status: StatusKind::Done,
+            label: "ask".to_string(),
+            ancestor_passes: vec![("items".to_string(), 4), ("attempts".to_string(), attempt)],
+            detail: "10 t".to_string(),
+            tokens: 10,
+            extra: 0,
+        };
+        let screen = oscilloscope_core::screens::SignalScreen {
+            burst_labels: vec![make(0, 1), make(20, 2)],
+            ..Default::default()
+        };
+        let theme = crate::theme::Theme::for_name(crate::theme::ThemeName::CatppuccinMocha);
+        let zone = test_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let mut terminal = Terminal::new(TestBackend::new(data_width as u16, 1)).unwrap();
+        let row = row_text(&mut terminal, data_width, &screen, &ctx);
+        assert!(
+            row.contains("attempts 1 \u{203a} ask") && row.contains("attempts 2 \u{203a} ask"),
+            "colliding bursts must read the pass that actually differs: {row:?}"
+        );
+        assert!(
+            !row.contains("items 4"),
+            "a pass that matches across the whole colliding group carries no information and must not be put in front: {row:?}"
+        );
+    }
+
+    /// Issue #885: two bursts whose ancestor passes also match
+    /// exactly (one loop, the same pass number, under two different
+    /// `use` children) keep reading the same -- there is nothing
+    /// left to put in front that would tell them apart.
+    #[test]
+    fn draw_signal_burst_labels_keeps_reading_the_same_when_ancestor_passes_also_match() {
+        let data_width = 40usize;
+        let make = |col: usize| oscilloscope_core::screens::SignalBurstLabel {
+            col,
+            row_kind: oscilloscope_core::render::RowKind::Prompt,
+            status: StatusKind::Done,
+            label: "ask".to_string(),
+            ancestor_passes: vec![("attempts".to_string(), 1)],
+            detail: "10 t".to_string(),
+            tokens: 10,
+            extra: 0,
+        };
+        let screen = oscilloscope_core::screens::SignalScreen {
+            burst_labels: vec![make(0), make(20)],
+            ..Default::default()
+        };
+        let theme = crate::theme::Theme::for_name(crate::theme::ThemeName::CatppuccinMocha);
+        let zone = test_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let mut terminal = Terminal::new(TestBackend::new(data_width as u16, 1)).unwrap();
+        let row = row_text(&mut terminal, data_width, &screen, &ctx);
+        assert_eq!(
+            row.matches("ask").count(),
+            2,
+            "both must still read the same, plain label: {row:?}"
+        );
+        assert!(
+            !row.contains("attempts"),
+            "a pass that matches across the whole colliding group carries no information: {row:?}"
         );
     }
 
@@ -11827,7 +11960,7 @@ mod signal_burst_label_tests {
             row_kind: oscilloscope_core::render::RowKind::Prompt,
             status: StatusKind::Done,
             label: "ask".to_string(),
-            disambiguated_label: Some("items 4 \u{203a} ask".to_string()),
+            ancestor_passes: vec![("items".to_string(), 4)],
             detail: "10 t".to_string(),
             tokens: 10,
             extra: 0,
@@ -11845,18 +11978,83 @@ mod signal_burst_label_tests {
             no_animation: true,
         };
         let mut terminal = Terminal::new(TestBackend::new(data_width as u16, 1)).unwrap();
+        let row = row_text(&mut terminal, data_width, &screen, &ctx);
+        assert!(
+            row.contains("ask") && !row.contains("items 4"),
+            "a label alone in the window must stay as short as it already is: {row:?}"
+        );
+    }
+
+    /// Issue #885: a burst label with user-chosen CJK text keeps its
+    /// own two-cell gap from the label before it -- the gap check
+    /// must measure both labels' own display width, not their char
+    /// count.
+    #[test]
+    fn draw_signal_burst_labels_keeps_the_two_cell_gap_for_a_cjk_label() {
+        let data_width = 40usize;
+        let cjk = oscilloscope_core::screens::SignalBurstLabel {
+            col: 0,
+            row_kind: oscilloscope_core::render::RowKind::Prompt,
+            status: StatusKind::Done,
+            label: "\u{6ce8}\u{6ce8}\u{6ce8}".to_string(),
+            ancestor_passes: Vec::new(),
+            detail: "10 t".to_string(),
+            tokens: 10,
+            extra: 0,
+        };
+        let b = oscilloscope_core::screens::SignalBurstLabel {
+            col: 11,
+            row_kind: oscilloscope_core::render::RowKind::Prompt,
+            status: StatusKind::Done,
+            label: "b".to_string(),
+            ancestor_passes: Vec::new(),
+            detail: "20 t".to_string(),
+            tokens: 20,
+            extra: 0,
+        };
+        let screen = oscilloscope_core::screens::SignalScreen {
+            burst_labels: vec![cjk, b],
+            ..Default::default()
+        };
+        let theme = crate::theme::Theme::for_name(crate::theme::ThemeName::CatppuccinMocha);
+        let zone = test_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let mut terminal = Terminal::new(TestBackend::new(data_width as u16, 1)).unwrap();
         terminal
             .draw(|f| {
                 draw_signal_burst_labels(f, 0, 0, data_width as u16, 0, data_width, &screen, &ctx);
             })
             .unwrap();
         let buf = terminal.backend().buffer();
-        let row: String = (0..data_width as u16)
+        // One char per cell (ratatui's own continuation cell, the
+        // second half of a wide grapheme, reads back as a plain
+        // space) -- read by cell index, never by the row's own byte
+        // offset, which a multi-byte CJK char ahead would throw off.
+        let cells: Vec<char> = (0..data_width as u16)
             .map(|x| buf[(x, 0)].symbol().chars().next().unwrap_or(' '))
             .collect();
-        assert!(
-            row.contains("ask") && !row.contains("items 4"),
-            "a label alone in the window must stay as short as it already is: {row:?}"
+        // "注注注" is 3 characters but 6 display cells -- the CJK
+        // label's own head and tail (glyph, two spaces, the label,
+        // its own tail) end at cell 12; a char-counting gap would
+        // place "b" at cell 12, on top of the CJK label's own last
+        // cell, rather than past the two-cell gap at cell 15.
+        assert_eq!(cells[12], 't', "{cells:?}");
+        assert_eq!(
+            cells[13], ' ',
+            "the two-cell gap must stay clear: {cells:?}"
+        );
+        assert_eq!(
+            cells[14], ' ',
+            "the two-cell gap must stay clear: {cells:?}"
+        );
+        assert_eq!(
+            cells[15], '\u{2713}',
+            "b's own label must start past the CJK label's own two-cell gap: {cells:?}"
         );
     }
 }
@@ -11918,7 +12116,10 @@ fn draw_signal_step_rows(
         // row whose own full text simply runs long.
         let spans: Vec<(String, Style)> =
             signal_step_row_spans(v.row, v.visible_col, screen, v.orig_index == last_idx, ctx);
-        let total_len: usize = spans.iter().map(|(text, _)| text.chars().count()).sum();
+        let total_len: usize = spans
+            .iter()
+            .map(|(text, _)| oscilloscope_core::names::display_width(text))
+            .sum();
         let available = right_edge.saturating_sub(data_x) as usize;
         // Issue #885: a row whose own text would run past the
         // pane's right edge moves left until it ends exactly there,
@@ -11970,7 +12171,7 @@ fn draw_signal_step_rows(
             // such marker here, and the frame's own rows run right
             // up to the border with a clean cut instead).
             let clipped: String = text.chars().take(budget).collect();
-            let width = clipped.chars().count() as u16;
+            let width = oscilloscope_core::names::display_width(&clipped) as u16;
             frame.buffer_mut().set_string(x, y, &clipped, style);
             x += width;
             last_style = Some(style);
