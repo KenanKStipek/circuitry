@@ -13352,21 +13352,12 @@ fn agent_transcript_tail_lines(
     lines
 }
 
-/// Cuts `label` to `max` characters, with a trailing `…` when it did
-/// (§3.8's own row-text ellipsis).
+/// Cuts `label` to `max` display cells, with a trailing mark when it
+/// did (§3.8's own row-text ellipsis) -- a CJK character or an emoji
+/// counts two cells, same as a terminal actually draws it, never one
+/// per `char` (issue #900).
 fn truncate_label(label: &str, max: usize) -> String {
-    let count = label.chars().count();
-    if count <= max {
-        label.to_string()
-    } else {
-        format!(
-            "{}…",
-            label
-                .chars()
-                .take(max.saturating_sub(1))
-                .collect::<String>()
-        )
-    }
+    oscilloscope_core::names::truncate_display_width(label, max)
 }
 
 /// [`truncate_label`], but a cut name leaves one blank cell before
@@ -13374,17 +13365,10 @@ fn truncate_label(label: &str, max: usize) -> String {
 /// glyph that follows it) -- a name that already fits `max` is
 /// unchanged, still filling the column right up to its own edge.
 fn truncate_label_with_gap(label: &str, max: usize) -> String {
-    let count = label.chars().count();
-    if count <= max {
+    if oscilloscope_core::names::display_width(label) <= max {
         label.to_string()
     } else {
-        format!(
-            "{}…",
-            label
-                .chars()
-                .take(max.saturating_sub(2))
-                .collect::<String>()
-        )
+        oscilloscope_core::names::truncate_display_width(label, max.saturating_sub(1))
     }
 }
 
@@ -13406,7 +13390,22 @@ mod truncate_label_with_gap_tests {
             cut.chars().count() < column,
             "{cut:?} should leave at least one blank cell in a {column}-cell column"
         );
-        assert!(cut.ends_with('…'), "{cut:?}");
+        assert!(cut.ends_with('\u{22ef}'), "{cut:?}");
+    }
+
+    #[test]
+    fn a_name_whose_cells_outrun_its_characters_is_cut_by_cell_not_by_char() {
+        // Nine CJK characters count 9 by `.chars().count()` but 18
+        // display cells -- the old char-counting rule left this
+        // unchanged, far past its own 9-cell column (issue #900).
+        let column = LEVEL_NAME_TEXT_WIDTH;
+        let name = "\u{6ce8}".repeat(column);
+        let cut = truncate_label_with_gap(&name, column);
+        assert!(
+            oscilloscope_core::names::display_width(&cut) < column,
+            "{cut:?} should leave at least one blank cell in a {column}-cell column"
+        );
+        assert!(cut.ends_with('\u{22ef}'), "{cut:?}");
     }
 }
 
@@ -16498,8 +16497,16 @@ fn flow_put(
     if y_rel >= area.height {
         return;
     }
-    for (i, ch) in text.chars().enumerate() {
-        let x_full_i = x_full + i;
+    let mut cell_offset = 0usize;
+    for ch in text.chars() {
+        // A CJK character or an emoji takes two display cells, not
+        // one, so the next char's own column must skip both (issue
+        // #900) -- `encode_utf8` avoids a `String` allocation per char
+        // just to ask its own width.
+        let mut ch_bytes = [0u8; 4];
+        let width = oscilloscope_core::names::display_width(ch.encode_utf8(&mut ch_bytes));
+        let x_full_i = x_full + cell_offset;
+        cell_offset += width;
         if x_full_i < scroll || x_full_i >= scroll + visible_width {
             continue;
         }
@@ -16533,7 +16540,7 @@ fn flow_paint_row(
     let mut last_style = Style::default();
     for (text, style) in spans {
         flow_put(buf, area, scroll, visible_width, cursor, y, text, *style);
-        cursor += text.chars().count();
+        cursor += oscilloscope_core::names::display_width(text);
         last_style = *style;
     }
     let used = cursor - x;
@@ -17564,6 +17571,97 @@ fn flow_band_width(band: &Band, app: &App, area_width: u16) -> usize {
         LEVEL_PROGRESS_TEXT_WIDTH
     };
     4 + LEVEL_NAME_COLUMN + progress_w + 5
+}
+
+#[cfg(test)]
+mod flow_paint_band_wide_name_tests {
+    use super::*;
+    use oscilloscope_core::rail::{Band, BandLane, BandProgress};
+    use oscilloscope_core::render::RowKind;
+
+    #[test]
+    fn a_wide_lane_name_renders_every_character_and_keeps_the_bands_own_joints_aligned() {
+        let raw_name = "\u{6ce8}\u{6587}\u{4e2d}\u{6587}\u{1f600}".to_string();
+        let lanes = vec![
+            BandLane {
+                path: "prime.a".to_string(),
+                name: raw_name.clone(),
+                status: StatusKind::Running,
+                progress: BandProgress::Active {
+                    kind: RowKind::Tool,
+                    status: StatusKind::Running,
+                    text: String::new(),
+                    has_inner_station: false,
+                },
+            },
+            BandLane {
+                path: "prime.b".to_string(),
+                name: "b".to_string(),
+                status: StatusKind::Done,
+                progress: BandProgress::Finished {
+                    duration_s: 1.0,
+                    tokens: None,
+                },
+            },
+        ];
+        let band = Band {
+            path: "prime".to_string(),
+            source_status: StatusKind::Running,
+            lanes,
+        };
+        let mut app = App::new(false);
+        app.flow_lanes_open.insert(band.path.clone(), 1);
+        let theme = crate::theme::Theme::for_name(crate::theme::ThemeName::Dracula);
+        let zone = test_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: false,
+        };
+        let area = Rect::new(0, 0, 60, 2);
+        let mut buf = ratatui::buffer::Buffer::empty(area);
+        flow_paint_band(&mut buf, area, 0, 60, 0, 0, &band, &app, 60, &ctx);
+
+        let empty = ratatui::buffer::Buffer::empty(area);
+        let rendered: std::collections::HashMap<(u16, u16), String> = empty
+            .diff(&buf)
+            .into_iter()
+            .map(|(x, y, cell)| ((x, y), cell.symbol().to_string()))
+            .collect();
+
+        let content_x: u16 = 4;
+        let name_x: u16 = content_x + 2;
+        let expected_name = truncate_label_with_gap(&raw_name, LEVEL_NAME_TEXT_WIDTH);
+        assert_ne!(
+            expected_name, raw_name,
+            "the fixture name must actually need cutting for this test to mean anything"
+        );
+        let mut x = name_x;
+        for ch in expected_name.chars() {
+            let mut ch_bytes = [0u8; 4];
+            let width = oscilloscope_core::names::display_width(ch.encode_utf8(&mut ch_bytes));
+            assert_eq!(
+                rendered.get(&(x, 0)).map(String::as_str),
+                Some(ch.to_string().as_str()),
+                "expected {ch:?} at column {x}, row 0's own rendered cells: {rendered:?}"
+            );
+            x += width as u16;
+        }
+
+        let progress_w = 2 + LEVEL_PROGRESS_TEXT_WIDTH;
+        let tail_x = (content_x as usize + LEVEL_NAME_COLUMN + progress_w) as u16;
+        assert_eq!(rendered.get(&(1, 0)).map(String::as_str), Some("\u{2566}"));
+        assert_eq!(
+            rendered.get(&(tail_x + 1, 0)).map(String::as_str),
+            Some("\u{2569}")
+        );
+        assert_eq!(rendered.get(&(1, 1)).map(String::as_str), Some("\u{255a}"));
+        assert_eq!(
+            rendered.get(&(tail_x + 1, 1)).map(String::as_str),
+            Some("\u{255d}")
+        );
+    }
 }
 
 #[cfg(test)]

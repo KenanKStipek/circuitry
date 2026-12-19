@@ -1251,6 +1251,29 @@ pub struct TapeRow {
     /// and every row ahead).
     pub indent: usize,
     pub tokens: TapeTokens,
+    /// Every real step name a [`RowKind::QuickSteps`] row folds
+    /// together (issue #872) -- empty for every other kind. The one
+    /// place a folded member's own name survives once the fold
+    /// drops its own `Row`, so `/` can still find the summary row
+    /// that took its place by typing it.
+    pub folded_labels: Vec<String>,
+}
+
+/// Whether `row` matches `filter` (issue #872: the Tape's own `/`,
+/// substring, case-insensitive, same as the Flow's own filter) --
+/// directly, by its own `path` or `label`, or, for a [`RowKind::
+/// QuickSteps`] row, by any one of the real steps it folds together
+/// ([`TapeRow::folded_labels`]), the one place a folded member's own
+/// name still survives once the fold drops its own `Row` in place of
+/// it.
+pub fn tape_row_matches_filter(row: &TapeRow, filter: &str) -> bool {
+    let filter = filter.to_lowercase();
+    row.path.to_lowercase().contains(&filter)
+        || row.label.to_lowercase().contains(&filter)
+        || row
+            .folded_labels
+            .iter()
+            .any(|l| l.to_lowercase().contains(&filter))
 }
 
 /// A non-row line in the Tape's own list (§2.1): the bookends, the
@@ -2360,7 +2383,15 @@ fn tape_row_content(
                     // never run at all; one whose counts were truly never
                     // seen shows —, never a token bar claiming zero.
                     let seen = node
-                        .map(|n| crate::model::node_tokens(&n.meta))
+                        .and_then(|n| {
+                            let (sent, received) = crate::model::node_tokens_if_reported(&n.meta);
+                            match (sent, received) {
+                                (None, None) => None,
+                                (sent, received) => {
+                                    Some((sent.unwrap_or(0), received.unwrap_or(0)))
+                                }
+                            }
+                        })
                         .or_else(|| model.last_seen_tokens(&row.path));
                     let Some((sent, received)) = seen else {
                         return ("—".to_string(), preview, TapeTokens::default());
@@ -2913,9 +2944,12 @@ fn build_tape_selected_detail(
     let (sent, received, cached_in) = if is_running {
         (None, None, None)
     } else if let Some(n) = node {
-        let (sent, received) = crate::model::node_tokens(&n.meta);
+        // Issue #872: a prompt's own adapter can finish without
+        // ever writing its token counts at all -- `None` here, same
+        // as the kept branch below, rather than a false `0`.
+        let (sent, received) = crate::model::node_tokens_if_reported(&n.meta);
         let cached_in = crate::model::node_cached_tokens(&n.meta).0;
-        (Some(sent), Some(received), cached_in)
+        (sent, received, cached_in)
     } else {
         // A kept row's own tokens come from the same durable record
         // its end time already falls back to above (issue #857) --
@@ -3628,6 +3662,7 @@ fn build_tape_now_tree(
             bold: true,
             indent: depth,
             tokens,
+            folded_labels: Vec::new(),
         }));
     }
     (items, usual_so_far)
@@ -3970,6 +4005,7 @@ pub fn build_tape(
                 bold: false,
                 indent: 0,
                 tokens: TapeTokens::default(),
+                folded_labels: members.iter().map(|m| m.label.clone()).collect(),
             }));
             continue;
         }
@@ -4019,6 +4055,7 @@ pub fn build_tape(
             label: tape_breadcrumb(&row.path, flat, plan, model),
             kind: row.kind,
             status: row.status.clone(),
+            folded_labels: Vec::new(),
             // Issue #857: a finished row's own clock time
             // survives its node leaving the state, the same as its
             // token counts.
@@ -4112,6 +4149,7 @@ pub fn build_tape(
             label: tape_breadcrumb(&row.path, flat, plan, model),
             kind: row.kind,
             status: content_row.status.clone(),
+            folded_labels: Vec::new(),
             ts: None,
             what,
             what_is_agent_text: tape_row_what_is_agent_text(row, flat, plan),
@@ -6763,6 +6801,36 @@ pub fn build_flow(
 mod tests {
     use super::*;
 
+    /// Issue #872: `/` must still find a quick-steps summary row by
+    /// typing one of its own folded members' names, not only the
+    /// summary's own first-member path or "N quick steps" label,
+    /// which is all a plain substring match against the row itself
+    /// would ever see.
+    #[test]
+    fn tape_row_matches_filter_finds_a_folded_members_own_name() {
+        let row = TapeRow {
+            path: "prime.wrapup.cleanup".to_string(),
+            label: "2 quick steps".to_string(),
+            kind: RowKind::QuickSteps,
+            status: RowStatus {
+                kind: StatusKind::Done,
+                skip_reason: None,
+                retrying: false,
+            },
+            ts: None,
+            what: "2.0s".to_string(),
+            what_is_agent_text: false,
+            preview: None,
+            preview_is_reply_tail: false,
+            bold: false,
+            indent: 0,
+            tokens: TapeTokens::default(),
+            folded_labels: vec!["cleanup".to_string(), "notify".to_string()],
+        };
+        assert!(tape_row_matches_filter(&row, "notify"));
+        assert!(!tape_row_matches_filter(&row, "nonexistent"));
+    }
+
     /// A tool with no `params_rendered` yet (a loop pass's own tool
     /// child, concurrently started with its siblings, before its own
     /// `start` event has landed) still shows the plan's own static
@@ -8285,6 +8353,43 @@ mod tests {
         let mut row = tape_row("prime.ask", 1, "ask", RowKind::Prompt, StatusKind::Running);
         row.duration_s = Some(1.0);
         row
+    }
+
+    /// Issue #872: a finished prompt whose adapter never reported
+    /// any token counts at all -- never even a zero -- shows `—`,
+    /// not a bar claiming it sent and received nothing.
+    #[test]
+    fn tape_row_content_shows_an_em_dash_for_a_finished_prompt_with_no_reported_counts() {
+        let state = json!({"prime": {"value": null, "meta": {"completed_at": null},
+            "ask": {"value": "ok", "meta": {"created_at": "2026-10-08T11:46:43Z",
+                "completed_at": "2026-10-08T11:46:49Z",
+                "adapter": "ollama", "model": "m", "prompt_chars": 40}}
+        }});
+        let plan = PlanTree::empty();
+        let mut model = RunModel::new();
+        model.observe(&state, &plan, ProcessState::Running);
+
+        // The `ask` node then leaves state entirely (its `use` parent
+        // completing with `outputs:`), the same shape issue #857
+        // covers -- `tape_row_content` then has only `model`'s own
+        // kept figures to fall back on.
+        let flat = flat_from(json!({"prime": {"value": "ok", "meta": {
+            "completed_at": "2026-10-08T11:46:49Z"
+        }}}));
+        let mut row = tape_row("prime.ask", 1, "ask", RowKind::Prompt, StatusKind::Done);
+        row.duration_s = Some(6.0);
+        let (what, _preview, tokens) = tape_row_content(
+            &row,
+            &flat,
+            &plan,
+            &model,
+            None,
+            false,
+            false,
+            "2026-10-08T11:46:51Z",
+        );
+        assert_eq!(what, "—");
+        assert_eq!(tokens, TapeTokens::default());
     }
 
     /// §2.1's running-prompt anatomy: before the first delta, the

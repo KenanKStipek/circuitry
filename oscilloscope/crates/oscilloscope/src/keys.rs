@@ -155,9 +155,22 @@ pub struct App {
     pub fold_enabled: bool,
     /// Quick-steps groups (keyed by their own representative path,
     /// `oscilloscope_core::fold`'s first-step convention) the user
-    /// asked ⏎ to expand in place -- the existing collapse key (`←`)
-    /// removes a path from here, folding that group again.
-    pub expanded_quick_steps: std::collections::BTreeSet<String>,
+    /// asked ⏎ to expand in place on the Tape -- the existing
+    /// collapse key (`←`) removes a path from here, folding that
+    /// group again. The Signal shares this set rather than keeping
+    /// one of its own: it folds the very same rows the Tape already
+    /// did (`render::build_folded`), so a group open on one reads
+    /// open on the other.
+    pub tape_expanded_quick_steps: std::collections::BTreeSet<String>,
+    /// The Flow's own counterpart of `tape_expanded_quick_steps` --
+    /// a group `enter` opened in place on the Flow's own rail
+    /// (`oscilloscope_core::rail::flow_level_quick_group`) never
+    /// opens the Tape's matching group, or the reverse: the two
+    /// screens draw the same steps through unrelated folding passes
+    /// (`fold_rows` for the Tape, `build_level_rail` for the Flow),
+    /// each with its own idea of where the selection and the level
+    /// currently are.
+    pub flow_expanded_quick_steps: std::collections::BTreeSet<String>,
     /// Which screen is on display (issue #626, #632, #650): `0`-`3`
     /// all switch here now. Selection, follow, folding, filters and
     /// collapsed rows
@@ -236,7 +249,7 @@ pub struct App {
     /// `enter`'s own "open in place" target on a merged quick-steps
     /// station (`oscilloscope_core::rail::flow_level_quick_group`'s
     /// own answer): `Some(path)` only while that group isn't already
-    /// in `expanded_quick_steps` -- checked ahead of `flow_enter_
+    /// in `flow_expanded_quick_steps` -- checked ahead of `flow_enter_
     /// target`, which is `None` for a plain step like this one.
     pub flow_quick_open_target: Option<String>,
     /// `↑↓`'s own list: every band lane's own path at the level the
@@ -446,7 +459,8 @@ impl App {
             state_viewport: 0,
             details_viewport: 0,
             fold_enabled: true,
-            expanded_quick_steps: std::collections::BTreeSet::new(),
+            tape_expanded_quick_steps: std::collections::BTreeSet::new(),
+            flow_expanded_quick_steps: std::collections::BTreeSet::new(),
             details_source: Pane::Tree,
             screen: Screen::default(),
             flow_scroll: 0,
@@ -777,6 +791,12 @@ impl App {
         // `default_follow_path` keeps showing instead regardless of
         // where `[`/`]` just stepped to.
         self.follow = false;
+        // Issue #901: the same clear `flow_select_station`,
+        // `flow_pass_prev` and `flow_pass_next` already do -- without
+        // it, a later `↑`/`↓` on the Flow can still land back on the
+        // followed row and arm `follow` again, even though `[`/`]`
+        // just turned it off here.
+        self.flow_land_back_armed = false;
     }
 
     /// The fork `+`/`-` act on (issue #677 §9.3's "the selected
@@ -1266,7 +1286,7 @@ impl App {
                     }) =>
             {
                 if let Some(path) = self.selected_path.clone() {
-                    self.expanded_quick_steps.insert(path);
+                    self.tape_expanded_quick_steps.insert(path);
                 }
             }
             // Issue #863: `enter` on the Flow's own merged
@@ -1279,7 +1299,7 @@ impl App {
                 if self.screen == Screen::Flow && self.flow_quick_open_target.is_some() =>
             {
                 if let Some(path) = self.flow_quick_open_target.clone() {
-                    self.expanded_quick_steps.insert(path);
+                    self.flow_expanded_quick_steps.insert(path);
                 }
             }
             // Issue #863: `enter` on a container station or a band
@@ -1889,7 +1909,13 @@ pub fn visible_rows<'a>(rows: &'a [Row], app: &App) -> Vec<&'a Row> {
 /// them at all. `depth`/`duration_s`/`loop_progress`/`dim`/
 /// `has_children` carry no weight for movement (`move_tree_selection`/
 /// `jump` read only `path`), so each synthetic `Row` here is a
-/// placeholder beyond `path`/`label`/`kind`/`status`.
+/// placeholder beyond `path`/`label`/`kind`/`status`. Never filtered
+/// (issue #872): this is also the order `draw_tape_list` draws, which
+/// never hides a row for any filter either, so filtering only this
+/// list would desync the Tape's own selection from what's on screen
+/// -- `/` on the Tape instead jumps the selection to a match
+/// ([`tape_row_matching_filter`]), rather than restricting either
+/// list.
 pub fn visible_rows_for_tape(
     screen: &oscilloscope_core::screens::TapeScreen,
 ) -> Vec<oscilloscope_core::render::Row> {
@@ -1913,6 +1939,27 @@ pub fn visible_rows_for_tape(
             _ => None,
         })
         .collect()
+}
+
+/// The first row on the Tape that `/`'s own filter text matches
+/// (issue #872), in the screen's own draw order -- by its own
+/// `path`/`label`, or, for a quick-steps summary row, by one of the
+/// real steps it folds together (`screens::tape_row_matches_filter`).
+/// `main`'s own key loop calls this once, on the `Enter` that closes
+/// the filter dialog while the Tape is open, and jumps the selection
+/// there instead of hiding any row.
+pub fn tape_row_matching_filter(
+    screen: &oscilloscope_core::screens::TapeScreen,
+    filter: &str,
+) -> Option<String> {
+    screen.items.iter().find_map(|item| match item {
+        oscilloscope_core::screens::TapeItem::Row(row)
+            if oscilloscope_core::screens::tape_row_matches_filter(row, filter) =>
+        {
+            Some(row.path.clone())
+        }
+        _ => None,
+    })
 }
 
 fn matches_or_has_match(rows: &[Row], row: &Row, pred: &dyn Fn(&Row) -> bool) -> bool {
@@ -2677,7 +2724,7 @@ mod tests {
         let mut app = App::new(false);
         app.selected_path = Some("prime.a".to_string());
         app.handle_key(key(KeyCode::Enter), &visible, &[], true, false, &[]);
-        assert!(app.expanded_quick_steps.is_empty());
+        assert!(app.tape_expanded_quick_steps.is_empty());
     }
 
     #[test]
@@ -3091,6 +3138,27 @@ mod tests {
         app.flow_land_back_armed = true;
         app.flow_exit_target = Some(("prime".to_string(), "prime.wrap".to_string()));
         app.handle_key(key(KeyCode::Esc), &[], &[], true, false, &[]);
+        assert!(!app.flow_land_back_armed);
+    }
+
+    /// `[`/`]` on a full-screen step turn follow off, the same as
+    /// `flow_select_station`, `flow_pass_prev` and `flow_pass_next`
+    /// already do, and must disarm the land-back flag the same way
+    /// those three do too -- left armed, a later `↑`/`↓` could still
+    /// turn follow back on by itself.
+    #[test]
+    fn fullscreen_step_on_the_flow_disarms_the_land_back_flag() {
+        let mut app = App::new(false);
+        app.screen = Screen::Flow;
+        app.tape_fullscreen_step = true;
+        app.flow_land_back_armed = true;
+        app.flow_rows = vec![
+            row("prime.a", 1, StatusKind::Done),
+            row("prime.b", 1, StatusKind::Done),
+        ];
+        app.selected_path = Some("prime.a".to_string());
+        app.handle_key(key(KeyCode::Char(']')), &[], &[], true, false, &[]);
+        assert_eq!(app.selected_path.as_deref(), Some("prime.b"));
         assert!(!app.flow_land_back_armed);
     }
 
@@ -4557,5 +4625,72 @@ mod tests {
         app.tape_detail_bottom = 3;
         app.select_tree_path(Some("prime.a".to_string()));
         assert_eq!(app.tape_detail_bottom, usize::MAX);
+    }
+
+    /// Issue #872's own criterion: `/` with one of a quick-steps
+    /// row's own folded members' names finds and selects that row,
+    /// even though its own label and path never mention that name.
+    #[test]
+    fn tape_row_matching_filter_finds_a_quick_steps_row_by_a_folded_members_name() {
+        use oscilloscope_core::model::{RowStatus, StatusKind};
+        use oscilloscope_core::render::RowKind;
+        use oscilloscope_core::screens::{TapeHead, TapeItem, TapeRow, TapeScreen, TapeTokens};
+        let status = RowStatus {
+            kind: StatusKind::Done,
+            skip_reason: None,
+            retrying: false,
+        };
+        let quick_steps = TapeRow {
+            path: "prime.wrapup.cleanup".to_string(),
+            label: "2 quick steps".to_string(),
+            kind: RowKind::QuickSteps,
+            status: status.clone(),
+            ts: None,
+            what: "2.0s".to_string(),
+            what_is_agent_text: false,
+            preview: None,
+            preview_is_reply_tail: false,
+            bold: false,
+            indent: 0,
+            tokens: TapeTokens::default(),
+            folded_labels: vec!["cleanup".to_string(), "notify".to_string()],
+        };
+        let other = TapeRow {
+            path: "prime.other".to_string(),
+            label: "other".to_string(),
+            kind: RowKind::Tool,
+            status,
+            ts: None,
+            what: "ls".to_string(),
+            what_is_agent_text: false,
+            preview: None,
+            preview_is_reply_tail: false,
+            bold: false,
+            indent: 0,
+            tokens: TapeTokens::default(),
+            folded_labels: Vec::new(),
+        };
+        let screen = TapeScreen {
+            unit: 50,
+            items: vec![TapeItem::Row(other), TapeItem::Row(quick_steps)],
+            done: 2,
+            running: 0,
+            ahead: 0,
+            head: TapeHead::Normal,
+            selected: None,
+            selected_breadcrumb: None,
+            selected_usual: None,
+            selected_share_pct: None,
+            selected_detail: None,
+            starting_detail: None,
+            ended_detail: None,
+            failed_detail: None,
+            usual_so_far_tokens: None,
+        };
+        assert_eq!(
+            tape_row_matching_filter(&screen, "notify").as_deref(),
+            Some("prime.wrapup.cleanup")
+        );
+        assert_eq!(tape_row_matching_filter(&screen, "nonexistent"), None);
     }
 }
