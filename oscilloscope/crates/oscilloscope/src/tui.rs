@@ -22295,6 +22295,42 @@ mod tape_frame_goldens {
         (state, events)
     }
 
+    /// Issue #864's own streaming fixture (`design/fixtures/streaming/`):
+    /// a labelled `each` loop (`roof` then `door`) whose body reports,
+    /// asks a prompt through the `pi` adapter and runs a `sleep` tool --
+    /// the `tape--streaming--*` frames' own source.
+    fn streaming_plan() -> oscilloscope_core::plan::PlanTree {
+        let doc = fixtures_dir().join("streaming/streaming.yml");
+        let config = fixtures_dir().join("streaming/config.json");
+        let program =
+            oscilloscope_core::plan::compile(&doc, Some(&config), &indexmap::IndexMap::new())
+                .unwrap_or_else(|e| panic!("streaming.yml doesn't compile: {e}"));
+        oscilloscope_core::plan::PlanTree::from_program(&program)
+    }
+
+    /// The streaming fixture's own recorded state and events --
+    /// already frozen, by `record_fixtures.py --streaming-design-
+    /// fixture`, at the instant the first pass's prompt is a few
+    /// seconds into writing its reply, so no truncation is needed
+    /// here the way [`run2_frozen_at_3_62s`]/[`long_frozen_at_232s`]
+    /// need it.
+    fn streaming_fixture() -> (serde_json::Value, Vec<serde_json::Value>) {
+        let run_dir = fixtures_dir().join("streaming");
+        let state = load_json(&run_dir.join("state.live.json"));
+        let events = load_events(&run_dir.join("events.jsonl"));
+        (state, events)
+    }
+
+    /// The streaming fixture's own "now": `updated_at` on the running
+    /// prompt's own live block, the instant the fixture was frozen at.
+    fn streaming_now(state: &serde_json::Value) -> String {
+        state
+            .pointer("/prime/parts/iter_0/draw/meta/live/updated_at")
+            .and_then(serde_json::Value::as_str)
+            .unwrap()
+            .to_string()
+    }
+
     /// A real, disk-backed [`crate::history_io::HistoryHandle`] over
     /// `design/fixtures/hist/run-h1..3` (issue #678's own "usual"
     /// figures): each recorded with the real recorder (`history::
@@ -25243,6 +25279,121 @@ mod tape_frame_goldens {
                 model.observe_event(&event);
             }
         }
+    }
+
+    /// Issue #864: a running streamed prompt inside a labelled loop
+    /// pass, with a report caption above it -- the phase and tails
+    /// read straight off `meta.live`, the row and the pane's own
+    /// title read the pass's own label (`roof`), and the ahead
+    /// row for the loop's own second pass still reads `iter_1`,
+    /// having no `pass` line of its own yet.
+    #[test]
+    fn tape_streaming_187x61_matches_the_frame() {
+        let plan = streaming_plan();
+        let history = crate::history_io::HistoryHandle::for_run(
+            None,
+            "streaming.yml".to_string(),
+            None,
+            None,
+        );
+        let (state, events) = streaming_fixture();
+        let now = streaming_now(&state);
+        let (rendered, tape_screen) = build_tape_screen(
+            &plan,
+            &history,
+            &state,
+            &events,
+            oscilloscope_core::model::ProcessState::Running,
+            &now,
+            "cof 0.1.0",
+            Some("prime.parts.iter_0.draw"),
+            true,
+        );
+        assert_tape_frame(
+            "tape--streaming--187x61",
+            187,
+            61,
+            &rendered,
+            &tape_screen,
+            Some("prime.parts.iter_0.draw"),
+            |app| app.follow = false,
+            &now,
+            &[],
+        );
+    }
+
+    #[test]
+    fn tape_streaming_120x30_matches_the_frame() {
+        let plan = streaming_plan();
+        let history = crate::history_io::HistoryHandle::for_run(
+            None,
+            "streaming.yml".to_string(),
+            None,
+            None,
+        );
+        let (state, events) = streaming_fixture();
+        let now = streaming_now(&state);
+        let (rendered, tape_screen) = build_tape_screen(
+            &plan,
+            &history,
+            &state,
+            &events,
+            oscilloscope_core::model::ProcessState::Running,
+            &now,
+            "cof 0.1.0",
+            Some("prime.parts.iter_0.draw"),
+            true,
+        );
+        assert_tape_frame(
+            "tape--streaming--120x30",
+            120,
+            30,
+            &rendered,
+            &tape_screen,
+            Some("prime.parts.iter_0.draw"),
+            |app| app.follow = false,
+            &now,
+            &[],
+        );
+    }
+
+    /// Previews are off at this size (same as `tape--normal--80x24`'s
+    /// own), so the running prompt's own preview line is absent here
+    /// too; the report caption still draws, since that is not gated
+    /// by the previews toggle.
+    #[test]
+    fn tape_streaming_80x24_matches_the_frame() {
+        let plan = streaming_plan();
+        let history = crate::history_io::HistoryHandle::for_run(
+            None,
+            "streaming.yml".to_string(),
+            None,
+            None,
+        );
+        let (state, events) = streaming_fixture();
+        let now = streaming_now(&state);
+        let (rendered, tape_screen) = build_tape_screen(
+            &plan,
+            &history,
+            &state,
+            &events,
+            oscilloscope_core::model::ProcessState::Running,
+            &now,
+            "cof 0.1.0",
+            Some("prime.parts.iter_0.draw"),
+            true,
+        );
+        assert_tape_frame(
+            "tape--streaming--80x24",
+            80,
+            24,
+            &rendered,
+            &tape_screen,
+            Some("prime.parts.iter_0.draw"),
+            |app| app.follow = false,
+            &now,
+            &[],
+        );
     }
 
     #[test]
