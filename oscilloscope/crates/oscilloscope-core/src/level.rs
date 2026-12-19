@@ -394,9 +394,13 @@ fn pass_indices(rows: &[Row], loop_path: &str) -> Vec<u64> {
 /// the inner loop in the outer loop's previous pass", and forward
 /// the same way). `None` when `level` is not a pass's own path, when
 /// there is nowhere further to go (the very first/last pass of the
-/// outermost loop), or when the crossed-to pass has no row of this
-/// same inner loop yet to land on.
-pub fn adjacent_pass(rows: &[Row], level: &str, forward: bool) -> Option<String> {
+/// outermost loop), when the crossed-to pass has no row of this
+/// same inner loop yet to land on, or when `level` lies in a tree
+/// loop's own lane rather than a sequential loop's own pass (DESIGN.md:
+/// the two keys "do nothing outside a sequential loop's pass"; a
+/// tree loop's lanes are a parallel section, never passes `[`/`]`
+/// step between).
+pub fn adjacent_pass(rows: &[Row], level: &str, forward: bool, plan: &PlanTree) -> Option<String> {
     // `level` is the pass's own path plus whatever single-child
     // suffix the level's own walk added underneath it (DESIGN.md:
     // "a level that is a `use` child with a single step shows its
@@ -411,17 +415,39 @@ pub fn adjacent_pass(rows: &[Row], level: &str, forward: bool) -> Option<String>
         }
         pass_path = pass_path.rsplit_once('.')?.0;
     };
-    let target = step_pass(rows, pass_path, forward)?;
-    Some(format!("{target}{suffix}"))
+    let target = step_pass(rows, pass_path, forward, plan)?;
+    // When the neighbouring pass has no row at this same level path yet
+    // (its own wrapper not built, or it took another branch), fall back
+    // to the level `enter` would reach inside that pass, else the pass
+    // itself (DESIGN.md: the keys never land on a path the rail cannot
+    // draw).
+    let candidate = format!("{target}{suffix}");
+    if rows.iter().any(|r| r.path == candidate) {
+        return Some(candidate);
+    }
+    Some(enter_level(rows, &target, plan).unwrap_or(target))
+}
+
+/// Whether `loop_path`'s own loop runs its passes in parallel
+/// (`Flow::Tree`) -- a loop the plan doesn't know about (a
+/// hand-built test row with no plan behind it) is never tree flow.
+fn loop_is_tree_flow(plan: &PlanTree, loop_path: &str) -> bool {
+    plan.loop_flow_and_concurrency(loop_path)
+        .is_some_and(|(flow, _)| flow == Flow::Tree)
 }
 
 /// [`adjacent_pass`]'s own walk, on a pass's own bare path (never a
 /// level somewhere underneath one): the previous/next pass of the
 /// same loop, or -- at that loop's own first/last pass -- the
 /// enclosing loop's own neighbouring pass's last/first pass of this
-/// same inner loop, recursively.
-fn step_pass(rows: &[Row], pass_path: &str, forward: bool) -> Option<String> {
+/// same inner loop, recursively. `None` once `pass_path`'s own loop
+/// runs in tree flow: its lanes are a parallel section, not passes
+/// these two keys step between.
+fn step_pass(rows: &[Row], pass_path: &str, forward: bool, plan: &PlanTree) -> Option<String> {
     let (loop_path, idx) = pass_loop_and_index(pass_path)?;
+    if loop_is_tree_flow(plan, loop_path) {
+        return None;
+    }
     let own = pass_indices(rows, loop_path);
     let max_idx = *own.iter().max()?;
     if forward && idx < max_idx {
@@ -431,7 +457,7 @@ fn step_pass(rows: &[Row], pass_path: &str, forward: bool) -> Option<String> {
         return Some(format!("{loop_path}.iter_{}", idx - 1));
     }
     let (enclosing_pass, inner_name) = loop_path.rsplit_once('.')?;
-    let outer_pass = step_pass(rows, enclosing_pass, forward)?;
+    let outer_pass = step_pass(rows, enclosing_pass, forward, plan)?;
     let inner_loop_path = format!("{outer_pass}.{inner_name}");
     let inner = pass_indices(rows, &inner_loop_path);
     let target_idx = if forward { 0 } else { *inner.iter().max()? };
@@ -472,21 +498,26 @@ pub fn pass_neighbours(
     let Some((loop_path, idx)) = innermost_pass_loop_and_index(level) else {
         return (None, None);
     };
+    if loop_is_tree_flow(plan, loop_path) {
+        return (None, None);
+    }
     let name = |target: String| {
         innermost_pass_loop_and_index(&target).map(|(_, i)| format!("pass {}", i + 1))
     };
-    let prev = adjacent_pass(rows, level, false).and_then(name);
-    let next = adjacent_pass(rows, level, true).and_then(name).or_else(|| {
-        let is_each =
-            plan.loop_is_each(loop_path) || flat.get(loop_path).is_some_and(NodeMeta::is_each_loop);
-        let total = rows
-            .iter()
-            .find(|r| r.path == loop_path)
-            .and_then(|r| r.loop_progress)
-            .and_then(|p| p.total)
-            .or_else(|| state.and_then(|s| plan.resolve_each_len(loop_path, s)));
-        (is_each && total.is_some_and(|t| idx + 1 < t)).then(|| format!("pass {}", idx + 2))
-    });
+    let prev = adjacent_pass(rows, level, false, plan).and_then(name);
+    let next = adjacent_pass(rows, level, true, plan)
+        .and_then(name)
+        .or_else(|| {
+            let is_each = plan.loop_is_each(loop_path)
+                || flat.get(loop_path).is_some_and(NodeMeta::is_each_loop);
+            let total = rows
+                .iter()
+                .find(|r| r.path == loop_path)
+                .and_then(|r| r.loop_progress)
+                .and_then(|p| p.total)
+                .or_else(|| state.and_then(|s| plan.resolve_each_len(loop_path, s)));
+            (is_each && total.is_some_and(|t| idx + 1 < t)).then(|| format!("pass {}", idx + 2))
+        });
     (prev, next)
 }
 
@@ -1782,11 +1813,11 @@ effects:
             ),
         ];
         assert_eq!(
-            adjacent_pass(&rows, "run.loop.iter_1", false).as_deref(),
+            adjacent_pass(&rows, "run.loop.iter_1", false, &PlanTree::empty()).as_deref(),
             Some("run.loop.iter_0")
         );
         assert_eq!(
-            adjacent_pass(&rows, "run.loop.iter_1", true).as_deref(),
+            adjacent_pass(&rows, "run.loop.iter_1", true, &PlanTree::empty()).as_deref(),
             Some("run.loop.iter_2")
         );
     }
@@ -1805,8 +1836,14 @@ effects:
                 true,
             ),
         ];
-        assert_eq!(adjacent_pass(&rows, "run.loop.iter_0", false), None);
-        assert_eq!(adjacent_pass(&rows, "run.loop.iter_1", true), None);
+        assert_eq!(
+            adjacent_pass(&rows, "run.loop.iter_0", false, &PlanTree::empty()),
+            None
+        );
+        assert_eq!(
+            adjacent_pass(&rows, "run.loop.iter_1", true, &PlanTree::empty()),
+            None
+        );
     }
 
     #[test]
@@ -1843,7 +1880,7 @@ effects:
             ),
         ];
         assert_eq!(
-            adjacent_pass(&rows, "run.loop.iter_1.pass", false).as_deref(),
+            adjacent_pass(&rows, "run.loop.iter_1.pass", false, &PlanTree::empty()).as_deref(),
             Some("run.loop.iter_0.pass")
         );
     }
@@ -1861,8 +1898,11 @@ effects:
                 true,
             ),
         ];
-        assert_eq!(adjacent_pass(&rows, "run.loop", true), None);
-        assert_eq!(adjacent_pass(&rows, "run", false), None);
+        assert_eq!(
+            adjacent_pass(&rows, "run.loop", true, &PlanTree::empty()),
+            None
+        );
+        assert_eq!(adjacent_pass(&rows, "run", false, &PlanTree::empty()), None);
     }
 
     fn nested_sequential_loop_rows() -> Vec<Row> {
@@ -1926,7 +1966,13 @@ effects:
     fn adjacent_pass_crosses_backward_to_the_outer_loops_previous_pass_last_inner_pass() {
         let rows = nested_sequential_loop_rows();
         assert_eq!(
-            adjacent_pass(&rows, "run.rounds.iter_1.items.iter_0", false).as_deref(),
+            adjacent_pass(
+                &rows,
+                "run.rounds.iter_1.items.iter_0",
+                false,
+                &PlanTree::empty()
+            )
+            .as_deref(),
             Some("run.rounds.iter_0.items.iter_2")
         );
     }
@@ -1935,7 +1981,13 @@ effects:
     fn adjacent_pass_crosses_forward_to_the_outer_loops_next_pass_first_inner_pass() {
         let rows = nested_sequential_loop_rows();
         assert_eq!(
-            adjacent_pass(&rows, "run.rounds.iter_0.items.iter_2", true).as_deref(),
+            adjacent_pass(
+                &rows,
+                "run.rounds.iter_0.items.iter_2",
+                true,
+                &PlanTree::empty()
+            )
+            .as_deref(),
             Some("run.rounds.iter_1.items.iter_0")
         );
     }
@@ -1944,8 +1996,121 @@ effects:
     fn adjacent_pass_does_nothing_crossing_past_the_outermost_loops_own_first_pass() {
         let rows = nested_sequential_loop_rows();
         assert_eq!(
-            adjacent_pass(&rows, "run.rounds.iter_0.items.iter_0", false),
+            adjacent_pass(
+                &rows,
+                "run.rounds.iter_0.items.iter_0",
+                false,
+                &PlanTree::empty()
+            ),
             None
+        );
+    }
+
+    fn tree_each_loop_plan() -> PlanTree {
+        compile_doc(
+            "interface:\n  inputs:\n    topics: {type: array, default: [\"cats\", \"dogs\"]}\neffects:\n  - name: drafts\n    type: loop\n    flow: tree\n    each: {in: input.topics, as: topic}\n    body:\n      - name: draft\n        type: tool\n        provider: shell\n        params: {command: echo}\n",
+        )
+    }
+
+    #[test]
+    fn adjacent_pass_does_nothing_across_a_tree_loops_own_lanes() {
+        // Without the loop-flow check this reads the two lanes as
+        // the sequential passes `[`/`]` step between (same `iter_N`
+        // path shape) and crosses from `iter_0` to `iter_1`.
+        let plan = tree_each_loop_plan();
+        let rows = vec![
+            row("prime", 0, RowKind::Root, StatusKind::Running, true),
+            row("prime.drafts", 1, RowKind::Loop, StatusKind::Running, true),
+            row(
+                "prime.drafts.iter_0",
+                2,
+                RowKind::Use,
+                StatusKind::Done,
+                true,
+            ),
+            row(
+                "prime.drafts.iter_1",
+                2,
+                RowKind::Use,
+                StatusKind::Running,
+                true,
+            ),
+        ];
+        assert_eq!(
+            adjacent_pass(&rows, "prime.drafts.iter_0", true, &plan),
+            None
+        );
+        assert_eq!(
+            adjacent_pass(&rows, "prime.drafts.iter_1", false, &plan),
+            None
+        );
+    }
+
+    #[test]
+    fn adjacent_pass_falls_back_to_the_level_enter_would_reach_when_the_neighbour_has_no_matching_row()
+     {
+        // Pass 1's own wrapper holds different children than pass 0's
+        // (`p`/`q` rather than `x`/`y`), so the level's own suffix
+        // (`.wrap.x`) never exists under pass 1 -- without the
+        // fallback this would return the non-existent path and the
+        // rail would draw nothing.
+        let rows = vec![
+            row("run", 0, RowKind::Root, StatusKind::Running, true),
+            row("run.loop", 1, RowKind::Loop, StatusKind::Running, true),
+            row("run.loop.iter_0", 2, RowKind::Use, StatusKind::Done, true),
+            row(
+                "run.loop.iter_0.wrap",
+                3,
+                RowKind::Use,
+                StatusKind::Done,
+                true,
+            ),
+            row(
+                "run.loop.iter_0.wrap.x",
+                4,
+                RowKind::Use,
+                StatusKind::Done,
+                false,
+            ),
+            row(
+                "run.loop.iter_0.wrap.y",
+                4,
+                RowKind::Use,
+                StatusKind::Done,
+                false,
+            ),
+            row(
+                "run.loop.iter_1",
+                2,
+                RowKind::Use,
+                StatusKind::Running,
+                true,
+            ),
+            row(
+                "run.loop.iter_1.wrap",
+                3,
+                RowKind::Use,
+                StatusKind::Running,
+                true,
+            ),
+            row(
+                "run.loop.iter_1.wrap.p",
+                4,
+                RowKind::Use,
+                StatusKind::Running,
+                false,
+            ),
+            row(
+                "run.loop.iter_1.wrap.q",
+                4,
+                RowKind::Use,
+                StatusKind::Done,
+                false,
+            ),
+        ];
+        assert_eq!(
+            adjacent_pass(&rows, "run.loop.iter_0.wrap.x", true, &PlanTree::empty()).as_deref(),
+            Some("run.loop.iter_1.wrap")
         );
     }
 }

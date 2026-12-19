@@ -2150,9 +2150,9 @@ fn build_flow_screen_if_active(
     // `None` off a sequential loop's own pass, where the two keys do
     // nothing.
     app.flow_pass_prev =
-        oscilloscope_core::level::adjacent_pass(&render_state.unfolded_rows, &level, false);
+        oscilloscope_core::level::adjacent_pass(&render_state.unfolded_rows, &level, false, plan);
     app.flow_pass_next =
-        oscilloscope_core::level::adjacent_pass(&render_state.unfolded_rows, &level, true);
+        oscilloscope_core::level::adjacent_pass(&render_state.unfolded_rows, &level, true, plan);
     Some(oscilloscope_core::screens::build_flow(
         &render_state.unfolded_rows,
         &render_state.rows,
