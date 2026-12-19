@@ -267,7 +267,8 @@ def _unknown_keys(orch: Any) -> tuple[list[str], list[str]]:
 
     top_known = _known_top_level_keys()
     for key in orch:
-        if key == "label":
+        # Compared the way a near miss is, so `Label:` or `LABEL:` is refused too.
+        if isinstance(key, str) and key.strip().lower().replace("-", "_") == "label":
             errors.append(_TOP_LEVEL_LABEL_ERROR)
         elif key not in top_known:
             report(key, top_known, "top level", "the document")

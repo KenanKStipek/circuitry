@@ -2201,7 +2201,7 @@ pub async fn run_orchestration_with_config(
     );
     if let Some(label_text) = &run_label {
         // Absent entirely with no label, so an existing --out/state file
-        // with no `label:`/`--label` is byte-for-byte unchanged (#752).
+        // with no `name:`/`--label` is byte-for-byte unchanged (#752).
         store.set_leaf(
             &last_run_node,
             Value::Str("label".to_string()),

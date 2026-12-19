@@ -265,7 +265,7 @@ The runtime already has exactly the right hooks (`on_effect_start`/`on_effect_co
 | `dispatch` | Sent once by a tree loop or tree dynamic before its branches start. This is the existing `concurrent_dispatch` callback. `branches` is the true branch count (an `each` loop's item total, or a `dynamic`'s effect count); `concurrency`, when present, is the ceiling — at most this many run at once. `concurrency` is optional: a stream from a `cof` built before it was added has `branches` alone, and osi still works, just with a less precise bound (DESIGN.md §2.1 rule 4). |
 | `error` | Present only when `ok` is false. Its first 500 characters, already redacted. |
 | `report` | A `report` effect (#605): `path`/`level`/`message`, then `data` or `data_truncated` — see electricity's own `runtime-semantics.md` §8.7 for the exact shape. Never paired with a `start`/`end` (no `id`, never counted toward `effects_run`); `path` is the report's own state path when it is named, else its enclosing container's. osi's own handling of this line is #610 (§2.4's log line, §6.3's header and details pane). |
-| `label` | `run_start`'s own optional field (issue #752): the run's own label, when it has one — a caller's `--label TEXT`, or the document's own `label:` template rendered against its inputs. Both engines clean it before writing it (whitespace runs collapsed to one space, control characters and escape sequences dropped, trimmed, cut to 64 characters); osi cleans it again on every read, since a file it reads back can be written by anything else. `runtime.last_run.label` carries the same, cleaned text, for `osi watch` with no `--events` stream at all. |
+| `label` | `run_start`'s own optional field (issue #752): the run's own label, when it has one — a caller's `--label TEXT`, or the document's own `name:` template rendered against its inputs. Both engines clean it before writing it (whitespace runs collapsed to one space, control characters and escape sequences dropped, trimmed, cut to 64 characters); osi cleans it again on every read, since a file it reads back can be written by anything else. `runtime.last_run.label` carries the same, cleaned text, for `osi watch` with no `--events` stream at all. |
 
 What the format leaves out, and why:
 
@@ -3306,7 +3306,7 @@ than that for one run just because its label happens to be long; the
 header shows a label in full regardless, cut with `⋯` only once the
 header itself has no room for it, and never at the cost of the clock.
 `osi <doc> --label TEXT` passes the literal text to whichever engine
-it launches, winning over the document's own `label:` template; `osi
+it launches, winning over the document's own `name:` template; `osi
 watch` has no `--label` of its own, since it never launches anything.
 An engine too old to have `--label` at all (the same `--help` probe
 that already detects `--events`/`--live-state` support) never gets

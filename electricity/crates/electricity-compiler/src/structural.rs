@@ -236,7 +236,8 @@ fn unknown_keys(document: &Value) -> (Vec<String>, Vec<String>) {
 
     for key in dict.keys() {
         let key_str = key.as_str();
-        if key_str == Some("label") {
+        // Compared the way a near miss is, so `Label:` or `LABEL:` is refused too.
+        if key_str.is_some_and(|s| s.trim().to_lowercase().replace('-', "_") == "label") {
             errors.push(TOP_LEVEL_LABEL_ERROR.to_string());
             continue;
         }
@@ -582,6 +583,25 @@ mod tests {
             vec!["top level: key 'label' is now 'name' — use name: instead.".to_string()]
         );
         assert!(unknown_key_warnings(&doc).is_empty());
+    }
+
+    #[test]
+    fn top_level_label_in_any_case_is_the_same_error() {
+        for key in ["Label", "LABEL", " label "] {
+            let mut dict = Dict::new();
+            dict.insert(
+                Value::Str(key.to_string()),
+                Value::Str("ticket {{input.ticket}}".to_string()),
+            );
+            dict.insert(Value::Str("effects".to_string()), Value::List(vec![]));
+            let doc = Value::Dict(dict);
+            assert_eq!(
+                unknown_key_errors(&doc),
+                vec!["top level: key 'label' is now 'name' — use name: instead.".to_string()],
+                "key {key:?}"
+            );
+            assert!(unknown_key_warnings(&doc).is_empty(), "key {key:?}");
+        }
     }
 
     #[test]

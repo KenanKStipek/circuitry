@@ -102,9 +102,10 @@ call, in this order, and *any* non-empty result blocks the run with
    `max_iterations:`. These are **errors**, not warnings — the schema itself
    allows unknown keys (effects and the top level are schema-open), so a typo
    would otherwise be silently ignored. A top-level `label:` is always an
-   error here too, whatever its value (#908): `name:` took over its job, and
-   the message is Circuitry's own sentence, `top level: key 'label' is now
-   'name' — use name: instead.` An effect's own `label:` (#861) is unrelated.
+   error here too, whatever its value (#908), and so is `Label:` or
+   `LABEL:`: the key is compared the way a near miss is. The message is
+   Circuitry's own sentence, `top level: key 'label' is now 'name' — use
+   name: instead.` An effect's own `label:` (#861) is unrelated.
    A top-level `name:` or `description:` that isn't a string is a
    JSON-schema error (below), naming the key.
 2. **JSON-schema errors** (`core/document_check.py:116` `schema_errors`) —

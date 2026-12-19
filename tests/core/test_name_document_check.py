@@ -57,6 +57,13 @@ def test_a_non_string_top_level_label_is_refused_the_same_way() -> None:
     assert structural_errors({"label": 123, "effects": _EFFECTS}) == [_LABEL_REFUSAL]
 
 
+@pytest.mark.parametrize("key", ["Label", "LABEL", " label "])
+def test_a_top_level_label_in_any_case_is_refused_the_same_way(key: str) -> None:
+    doc = {key: "ticket {{input.ticket}}", "effects": _EFFECTS}
+    assert structural_errors(doc) == [_LABEL_REFUSAL]
+    assert unknown_key_warnings(doc) == []
+
+
 def test_name_syntax_error_on_malformed_template() -> None:
     reason = name_syntax_error({"name": "{{#open", "effects": _EFFECTS})
     assert reason is not None
