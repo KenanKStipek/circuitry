@@ -893,6 +893,23 @@ mod tests {
     }
 
     #[test]
+    fn parse_event_reads_a_pass_line() {
+        let value: Value = serde_json::from_str(
+            r#"{"v":1,"seq":3,"ts":"t","ev":"pass","path":"prime.drafts","iteration":2,"label":"roof"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            parse_event(&value),
+            Some(Event::Pass {
+                ts: "t".to_string(),
+                path: "prime.drafts".to_string(),
+                iteration: 2,
+                label: "roof".to_string(),
+            })
+        );
+    }
+
+    #[test]
     fn parse_event_reads_end_with_null_id() {
         let value: Value = serde_json::from_str(
             r#"{"v":1,"seq":1,"ts":"t","ev":"end","id":null,"path":"prime.x","ok":true}"#,

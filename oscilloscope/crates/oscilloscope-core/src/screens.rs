@@ -7282,6 +7282,96 @@ mod tests {
         );
     }
 
+    /// A caption shows only the latest report under its own
+    /// container -- an earlier one is replaced the instant a later
+    /// one arrives, never shown alongside it.
+    #[test]
+    fn build_tape_caption_is_replaced_by_a_later_report_under_the_same_pass() {
+        let mut rows = vec![
+            tape_row(
+                "prime.drafts",
+                1,
+                "drafts",
+                RowKind::Loop,
+                StatusKind::Running,
+            ),
+            tape_row(
+                "prime.drafts.iter_0.draft",
+                2,
+                "iter_0 › draft",
+                RowKind::Prompt,
+                StatusKind::Running,
+            ),
+        ];
+        rows[0].loop_progress = Some(crate::render::LoopProgress {
+            done: 0,
+            total: Some(2),
+            eta_s: None,
+        });
+        let mut flat = BTreeMap::new();
+        flat.insert(
+            "prime.drafts".to_string(),
+            tape_node("2026-01-01T00:00:00Z", None),
+        );
+        flat.insert(
+            "prime.drafts.iter_0.draft".to_string(),
+            tape_node("2026-01-01T00:00:00Z", None),
+        );
+        let mut header = base_header();
+        header.run_start_ts = Some("2026-01-01T00:00:00Z".to_string());
+        header.status = RunStatus::Running;
+        let plan = PlanTree::empty();
+        let mut model = RunModel::new();
+        model.observe_event(&crate::observe::Event::Report {
+            ts: "2026-01-01T00:00:00Z".to_string(),
+            path: "prime.drafts.iter_0".to_string(),
+            level: crate::observe::ReportLevel::Info,
+            message: "drawing the roof".to_string(),
+            data: None,
+            data_truncated: false,
+        });
+        model.observe_event(&crate::observe::Event::Report {
+            ts: "2026-01-01T00:00:01Z".to_string(),
+            path: "prime.drafts.iter_0".to_string(),
+            level: crate::observe::ReportLevel::Info,
+            message: "framing the roof".to_string(),
+            data: None,
+            data_truncated: false,
+        });
+        let tape = build_tape(
+            &rows,
+            &rows,
+            &header,
+            &flat,
+            &plan,
+            &model,
+            None,
+            None,
+            true,
+            "2026-01-01T00:00:01Z",
+        );
+        let order: Vec<String> = tape
+            .items
+            .iter()
+            .map(|item| match item {
+                TapeItem::RunStarted { .. } => "start".to_string(),
+                TapeItem::Row(r) => r.path.clone(),
+                TapeItem::Caption { message, .. } => format!("caption:{message}"),
+                TapeItem::NowBand { .. } => "now".to_string(),
+                TapeItem::RunEnd { .. } => "end".to_string(),
+                TapeItem::HeadRule => "head_rule".to_string(),
+            })
+            .collect();
+        assert!(
+            order.contains(&"caption:framing the roof".to_string()),
+            "{order:?}"
+        );
+        assert!(
+            !order.contains(&"caption:drawing the roof".to_string()),
+            "{order:?}"
+        );
+    }
+
     /// A running `use` child with no loop ancestor of its own gets
     /// a caption the same way a running loop pass does -- its own
     /// path is the report's container, since (unlike a loop) it has
@@ -7842,6 +7932,41 @@ mod tests {
         );
     }
 
+    /// Issue #861/#864 rule 7: a labelled step reads its own name
+    /// followed by ` · <label>` when its label differs from it.
+    #[test]
+    fn tape_breadcrumb_appends_a_steps_own_label_when_it_differs_from_its_name() {
+        let flat = BTreeMap::new();
+        let plan = PlanTree::empty();
+        let mut model = RunModel::new();
+        model.observe_event(&crate::observe::Event::Start {
+            ts: "2026-01-01T00:00:00Z".to_string(),
+            id: None,
+            path: "prime.draw".to_string(),
+            label: Some("draw the roof".to_string()),
+        });
+        assert_eq!(
+            tape_breadcrumb("prime.draw", &flat, &plan, &model),
+            "draw · draw the roof"
+        );
+    }
+
+    /// A step labelled exactly its own name reads as though
+    /// unlabelled -- no redundant ` · draw` suffix.
+    #[test]
+    fn tape_breadcrumb_has_no_suffix_when_the_label_matches_the_steps_own_name() {
+        let flat = BTreeMap::new();
+        let plan = PlanTree::empty();
+        let mut model = RunModel::new();
+        model.observe_event(&crate::observe::Event::Start {
+            ts: "2026-01-01T00:00:00Z".to_string(),
+            id: None,
+            path: "prime.draw".to_string(),
+            label: Some("draw".to_string()),
+        });
+        assert_eq!(tape_breadcrumb("prime.draw", &flat, &plan, &model), "draw");
+    }
+
     #[test]
     fn tape_row_is_under_a_queued_pass_matches_a_pass_or_its_own_leaf() {
         assert!(tape_row_is_under_a_queued_pass("prime.drafts.iter_2"));
@@ -8120,6 +8245,98 @@ mod tests {
             "2026-10-08T11:46:49Z",
         );
         assert_eq!(what, "thinking 5.0s");
+    }
+
+    /// Once `phase` reads `"writing"` with no thinking time at all
+    /// (`thinking_ms` zero), the row reads `writing Ns` alone --
+    /// never a bogus `· thought 0.0s`.
+    #[test]
+    fn tape_row_content_shows_the_writing_phase_with_thinking_ms_zero() {
+        let flat = flat_from(
+            json!({"prime": {"value": null, "meta": {"completed_at": null},
+                "ask": {"value": null, "meta": {"created_at": "2026-10-08T11:46:43Z", "completed_at": null,
+                    "adapter": "pi", "model": "staged", "prompt_chars": 40,
+                    "live": pi_live_value(json!({
+                        "first_token_at": "2026-10-08T11:46:44Z", "phase": "writing",
+                        "phase_started_at": "2026-10-08T11:46:44Z", "thinking_ms": 0, "text_tail": "The roof is red."
+                    }))
+                }}
+            }}),
+        );
+        let plan = PlanTree::empty();
+        let model = RunModel::new();
+        let (what, _preview, _tokens) = tape_row_content(
+            &running_prompt_row(),
+            &flat,
+            &plan,
+            &model,
+            None,
+            false,
+            false,
+            "2026-10-08T11:46:49Z",
+        );
+        assert_eq!(what, "writing 5.0s");
+    }
+
+    /// The same, with `thinking_ms` absent entirely rather than
+    /// present and zero.
+    #[test]
+    fn tape_row_content_shows_the_writing_phase_with_thinking_ms_absent() {
+        let flat = flat_from(
+            json!({"prime": {"value": null, "meta": {"completed_at": null},
+                "ask": {"value": null, "meta": {"created_at": "2026-10-08T11:46:43Z", "completed_at": null,
+                    "adapter": "pi", "model": "staged", "prompt_chars": 40,
+                    "live": pi_live_value(json!({
+                        "first_token_at": "2026-10-08T11:46:44Z", "phase": "writing",
+                        "phase_started_at": "2026-10-08T11:46:44Z", "text_tail": "The roof is red."
+                    }))
+                }}
+            }}),
+        );
+        let plan = PlanTree::empty();
+        let model = RunModel::new();
+        let (what, _preview, _tokens) = tape_row_content(
+            &running_prompt_row(),
+            &flat,
+            &plan,
+            &model,
+            None,
+            false,
+            false,
+            "2026-10-08T11:46:49Z",
+        );
+        assert_eq!(what, "writing 5.0s");
+    }
+
+    /// An engine that publishes `phase` without either
+    /// `phase_started_at` or `thinking_ms` gives the row only the
+    /// bare phase word, no times at all -- never a crash reading a
+    /// key that isn't there.
+    #[test]
+    fn tape_row_content_shows_the_bare_phase_word_with_neither_timing_key() {
+        let flat = flat_from(
+            json!({"prime": {"value": null, "meta": {"completed_at": null},
+                "ask": {"value": null, "meta": {"created_at": "2026-10-08T11:46:43Z", "completed_at": null,
+                    "adapter": "pi", "model": "staged", "prompt_chars": 40,
+                    "live": pi_live_value(json!({
+                        "first_token_at": "2026-10-08T11:46:44Z", "phase": "writing"
+                    }))
+                }}
+            }}),
+        );
+        let plan = PlanTree::empty();
+        let model = RunModel::new();
+        let (what, _preview, _tokens) = tape_row_content(
+            &running_prompt_row(),
+            &flat,
+            &plan,
+            &model,
+            None,
+            false,
+            false,
+            "2026-10-08T11:46:49Z",
+        );
+        assert_eq!(what, "writing");
     }
 
     /// Issue #864 rule 4: once `phase` reads `"writing"`, the row
