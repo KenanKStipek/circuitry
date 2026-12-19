@@ -17145,12 +17145,9 @@ mod flow_band_width_tests {
         (band, app)
     }
 
-    // Scrolling `↑↓` to the band's own last waiting lane, past its one
-    // running lane, moved `flow_band_rows`' first row off the running
-    // lane without `flow_band_width` agreeing: the "any lane active"
-    // check this replaced stayed true regardless of what scrolled out
-    // of view, so the column stayed at the wider, active-lane width
-    // two cells too wide for the narrower row `flow_band_rows` drew.
+    // `flow_band_width` follows the band's first visible row: once
+    // `↑↓` has scrolled past the one running lane to a waiting one,
+    // the column narrows to the width `flow_band_rows` draws.
     #[test]
     fn flow_band_width_narrows_once_the_running_lane_scrolls_out_of_the_selected_window() {
         let mut lanes = vec![active_lane("prime.a")];

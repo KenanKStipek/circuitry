@@ -87,7 +87,7 @@ pub fn choose_level(rows: &[Row], previous: Option<&str>, plan: &PlanTree) -> Op
         // still the run's own root here, since no wrapper raised
         // its own children count to two or more on the way down.
         if is_parallel_section(next, plan) {
-            return Some(if host_path == root_path {
+            return Some(if best == root_path {
                 best
             } else {
                 next.path.clone()
@@ -350,6 +350,31 @@ pub fn enter_level(rows: &[Row], path: &str, plan: &PlanTree) -> Option<String> 
 /// every level below it still has somewhere to go out to. `None` at
 /// the run's own level already (the caller keeps today's meaning
 /// there).
+/// Whether `path` is `root`, or reached from it through containers
+/// that are each their own parent's only step.
+fn only_steps_up_to(rows: &[Row], path: &str, root: &str) -> bool {
+    let mut path = path.to_string();
+    loop {
+        if path == root {
+            return true;
+        }
+        let Some(row) = rows.iter().find(|r| r.path == path) else {
+            return false;
+        };
+        let Some((parent, _)) = path.rsplit_once('.') else {
+            return false;
+        };
+        let siblings = rows
+            .iter()
+            .filter(|r| r.depth == row.depth && is_under(parent, &r.path))
+            .count();
+        if siblings != 1 {
+            return false;
+        }
+        path = parent.to_string();
+    }
+}
+
 pub fn exit_level(rows: &[Row], level: &str, plan: &PlanTree) -> Option<(String, String)> {
     let root = rows.first()?.path.clone();
     if level == root {
@@ -372,6 +397,12 @@ pub fn exit_level(rows: &[Row], level: &str, plan: &PlanTree) -> Option<(String,
                 .count()
                 == 1;
             if is_only_child {
+                // A section reached from the run through nothing but
+                // single-step containers is drawn, station and band, on
+                // the run's own level, which keeps `■ Start`/`■ End`.
+                if only_steps_up_to(rows, grandparent, &root) {
+                    return Some((root, select));
+                }
                 return Some((parent, select));
             }
             cursor = parent;
@@ -394,7 +425,15 @@ pub fn exit_level(rows: &[Row], level: &str, plan: &PlanTree) -> Option<(String,
             .collect();
         match entry_descends_to(&children, rows, plan) {
             Some(next) if next.path == cursor => {
-                select = parent.clone();
+                // A parallel section stays selected as itself: its
+                // ancestors draw its station in their own place.
+                let selects_a_section = rows
+                    .iter()
+                    .find(|r| r.path == select)
+                    .is_some_and(|r| is_parallel_section(r, plan));
+                if !selects_a_section {
+                    select = parent.clone();
+                }
                 cursor = parent;
             }
             _ => return Some((parent, select)),
@@ -1564,7 +1603,8 @@ effects:
     }
 
     #[test]
-    fn exit_level_from_a_bands_own_lane_lands_on_the_band_with_the_lane_selected() {
+    fn exit_level_from_a_lane_of_the_runs_only_step_lands_on_the_runs_level_with_the_lane_selected()
+    {
         let rows = parallel_fan_rows();
         let plan = tree_dynamic_plan();
         // `prep` is `prime`'s only step, so `prime`'s own rail draws
@@ -1573,12 +1613,13 @@ effects:
         // where the station and band this lane belongs to are drawn.
         assert_eq!(
             exit_level(&rows, "prime.prep.a", &plan),
-            Some(("prime.prep".to_string(), "prime.prep.a".to_string()))
+            Some(("prime".to_string(), "prime.prep.a".to_string()))
         );
     }
 
     #[test]
-    fn choose_level_and_enter_level_land_on_a_parallel_section_behind_a_single_step_wrapper() {
+    fn choose_level_keeps_the_runs_level_and_enter_goes_into_a_section_behind_a_single_step_wrapper()
+     {
         let plan = compile_doc_with_child(
             "effects:\n  - name: wrap\n    type: use\n    path: child.yml\n",
             r#"
@@ -1623,15 +1664,12 @@ effects:
             ),
         ];
         // `wrap` is the run's own only step, and its own only step
-        // in turn is `prep`, a parallel section -- following must
-        // land on `prep` itself, with its own station and band
-        // drawn in `wrap`'s place, never stopping at `wrap` with no
-        // band at all, and `enter` on `wrap`'s own station reaches
-        // the same place by hand.
-        assert_eq!(
-            choose_level(&rows, None, &plan).as_deref(),
-            Some("prime.wrap.prep")
-        );
+        // in turn is `prep`, a parallel section: the run's own rail
+        // draws `prep`'s station and band in `wrap`'s place, so
+        // following keeps the run's level, with its Start/End,
+        // never stopping at `wrap`; `enter` on that station goes
+        // into `prep` by hand.
+        assert_eq!(choose_level(&rows, None, &plan).as_deref(), Some("prime"));
         assert_eq!(
             enter_level(&rows, "prime.wrap", &plan).as_deref(),
             Some("prime.wrap.prep")
@@ -1753,7 +1791,7 @@ effects:
     }
 
     #[test]
-    fn exit_level_from_a_lane_stops_at_the_parallel_sections_own_floor() {
+    fn exit_level_from_a_lane_under_single_step_wrappers_lands_on_the_runs_level() {
         let plan = compile_doc(
             r#"
 effects:
@@ -1800,19 +1838,15 @@ effects:
                 false,
             ),
         ];
-        // `wrap`'s only step is `prep`, a parallel section that is
-        // in turn `wrap`'s own only step -- `prep`'s own station and
-        // band are what `prime`'s rail actually draws in `wrap`'s
-        // place (the same floor `choose_level` and `enter_level`
-        // land on), so the climb from one of its own lanes stops at
-        // `prep`'s own path rather than skipping past it onto `wrap`,
-        // whose own path nothing is drawn at.
+        // `wrap` is the run's only step and `prep`, a parallel
+        // section, is `wrap`'s only step: `prime`'s rail draws
+        // `prep`'s station and band in `wrap`'s place, so going out
+        // of one of its lanes lands on the run's own level with that
+        // lane still selected, never on `wrap`, whose own path
+        // nothing is drawn at.
         assert_eq!(
             exit_level(&rows, "prime.wrap.prep.a", &plan),
-            Some((
-                "prime.wrap.prep".to_string(),
-                "prime.wrap.prep.a".to_string()
-            ))
+            Some(("prime".to_string(), "prime.wrap.prep.a".to_string()))
         );
     }
 
@@ -1875,7 +1909,7 @@ effects:
     }
 
     #[test]
-    fn exit_level_from_inside_a_lane_skips_its_own_wrapper_and_stops_at_the_host() {
+    fn exit_level_from_inside_a_lane_skips_its_own_wrapper_and_stops_at_the_runs_level() {
         let mut rows = parallel_fan_rows();
         // Gives lane `a` one more single-child wrapper of its own
         // underneath it (`run.a.x` above), so the climb must skip
@@ -1908,7 +1942,70 @@ effects:
         let plan = tree_dynamic_plan();
         assert_eq!(
             exit_level(&rows, "prime.prep.a.inner", &plan),
-            Some(("prime.prep".to_string(), "prime.prep.a".to_string()))
+            Some(("prime".to_string(), "prime.prep.a".to_string()))
+        );
+    }
+
+    #[test]
+    fn exit_level_from_a_section_under_a_single_step_wrapper_selects_the_section_its_parent_draws()
+    {
+        // `wrap` is one of two steps of the run, and its only step is the
+        // parallel section `prep`: the run's rail draws `prep`'s own
+        // station in `wrap`'s place, so going out of `prep` selects
+        // `prep` itself, never the wrapper nothing is drawn at.
+        let rows = vec![
+            row("prime", 0, RowKind::Root, StatusKind::Running, true),
+            row("prime.x", 1, RowKind::Tool, StatusKind::Done, false),
+            row("prime.wrap", 1, RowKind::Dynamic, StatusKind::Running, true),
+            row(
+                "prime.wrap.prep",
+                2,
+                RowKind::Dynamic,
+                StatusKind::Running,
+                true,
+            ),
+            row(
+                "prime.wrap.prep.a",
+                3,
+                RowKind::Tool,
+                StatusKind::Running,
+                false,
+            ),
+            row(
+                "prime.wrap.prep.b",
+                3,
+                RowKind::Tool,
+                StatusKind::Running,
+                false,
+            ),
+        ];
+        let plan = compile_doc(
+            r#"
+effects:
+  - name: x
+    type: tool
+    provider: shell
+    params: {command: sleep, args: ["1"], allowed_commands: ["sleep"]}
+  - name: wrap
+    type: dynamic
+    effects:
+      - name: prep
+        type: dynamic
+        flow: tree
+        effects:
+          - name: a
+            type: tool
+            provider: shell
+            params: {command: sleep, args: ["1"], allowed_commands: ["sleep"]}
+          - name: b
+            type: tool
+            provider: shell
+            params: {command: sleep, args: ["1"], allowed_commands: ["sleep"]}
+"#,
+        );
+        assert_eq!(
+            exit_level(&rows, "prime.wrap.prep", &plan),
+            Some(("prime".to_string(), "prime.wrap.prep".to_string()))
         );
     }
 
