@@ -2357,7 +2357,15 @@ fn tape_row_content(
                     // never run at all; one whose counts were truly never
                     // seen shows —, never a token bar claiming zero.
                     let seen = node
-                        .map(|n| crate::model::node_tokens(&n.meta))
+                        .and_then(|n| {
+                            let (sent, received) = crate::model::node_tokens_if_reported(&n.meta);
+                            match (sent, received) {
+                                (None, None) => None,
+                                (sent, received) => {
+                                    Some((sent.unwrap_or(0), received.unwrap_or(0)))
+                                }
+                            }
+                        })
                         .or_else(|| model.last_seen_tokens(&row.path));
                     let Some((sent, received)) = seen else {
                         return ("—".to_string(), preview, TapeTokens::default());
@@ -2910,9 +2918,12 @@ fn build_tape_selected_detail(
     let (sent, received, cached_in) = if is_running {
         (None, None, None)
     } else if let Some(n) = node {
-        let (sent, received) = crate::model::node_tokens(&n.meta);
+        // Issue #872: a prompt's own adapter can finish without
+        // ever writing its token counts at all -- `None` here, same
+        // as the kept branch below, rather than a false `0`.
+        let (sent, received) = crate::model::node_tokens_if_reported(&n.meta);
         let cached_in = crate::model::node_cached_tokens(&n.meta).0;
-        (Some(sent), Some(received), cached_in)
+        (sent, received, cached_in)
     } else {
         // A kept row's own tokens come from the same durable record
         // its end time already falls back to above (issue #857) --
