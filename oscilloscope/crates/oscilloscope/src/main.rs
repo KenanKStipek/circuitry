@@ -2153,6 +2153,22 @@ fn build_flow_screen_if_active(
         oscilloscope_core::level::adjacent_pass(&render_state.unfolded_rows, &level, false, plan);
     app.flow_pass_next =
         oscilloscope_core::level::adjacent_pass(&render_state.unfolded_rows, &level, true, plan);
+    // Issue #863 follow-up: `enter`'s own "open in place" target, on
+    // a merged quick-steps station that isn't already open -- once
+    // it is, the group draws as its own stations and `enter` falls
+    // through to the plain full-screen toggle instead.
+    app.flow_quick_open_target = flow_selected_path
+        .as_deref()
+        .filter(|p| {
+            !app.expanded_quick_steps.contains(*p)
+                && oscilloscope_core::rail::flow_level_quick_group(
+                    &render_state.unfolded_rows,
+                    plan,
+                    &level,
+                    p,
+                )
+        })
+        .map(str::to_string);
     Some(oscilloscope_core::screens::build_flow(
         &render_state.unfolded_rows,
         &render_state.rows,
@@ -2167,6 +2183,7 @@ fn build_flow_screen_if_active(
         render_state.header.run_end_ts.as_deref(),
         now,
         &level,
+        &app.expanded_quick_steps,
     ))
 }
 
@@ -7970,6 +7987,7 @@ mod tests {
                 .first()
                 .map(|r| r.path.as_str())
                 .unwrap_or_default(),
+            &Default::default(),
         );
         let signal_screen = oscilloscope_core::screens::build_signal(
             &rendered.rows,
@@ -10062,6 +10080,97 @@ mod tests {
             flow_screen.selected_pass.is_some(),
             "a root selection must still land on the rail's own default pass: {flow_screen:?}"
         );
+    }
+
+    /// Issue #863 follow-up: `enter` on a merged quick-steps station
+    /// on the Flow opens it in place, the same "expand in place" the
+    /// Tape's own quick-steps row already does -- before this fix,
+    /// `enter` had no target to arm for a plain step like this one,
+    /// so it fell straight through to the full-screen toggle instead.
+    #[test]
+    fn enter_on_the_flows_own_merged_quick_steps_station_opens_it_in_place() {
+        let plan = PlanTree::empty();
+        let mut model = RunModel::new();
+        let quick = |start: &str, end: &str| serde_json::json!({"value": "ok", "meta": {"provider": "shell", "created_at": start, "completed_at": end}});
+        let state = serde_json::json!({"prime": {"value": null, "meta": {"completed_at": null},
+            "a": quick("2026-01-01T00:00:00.0Z", "2026-01-01T00:00:00.3Z"),
+            "b": quick("2026-01-01T00:00:00.3Z", "2026-01-01T00:00:00.8Z"),
+            "c": quick("2026-01-01T00:00:00.8Z", "2026-01-01T00:00:01.0Z")
+        }});
+        let render_state = oscilloscope_core::render::build(
+            "do.yml",
+            "watch",
+            &plan,
+            &mut model,
+            Some(&state),
+            ProcessState::exited(true),
+            0.0,
+            "2026-01-01T00:00:01.0Z",
+            &[],
+        );
+        let mut app = App::new(false);
+        app.screen = oscilloscope_core::screens::Screen::Flow;
+        app.follow = false;
+        app.selected_path = Some("prime.a".to_string());
+        let flow_screen = build_flow_screen_if_active(
+            &mut app,
+            &render_state,
+            &plan,
+            &model,
+            Some(&state),
+            &[],
+            "2026-01-01T00:00:01.0Z",
+        )
+        .expect("Flow is the active screen");
+        let merged = flow_screen
+            .level_items
+            .iter()
+            .find_map(|it| match it {
+                oscilloscope_core::rail::LevelItem::Station(s) if s.path == "prime.a" => Some(s),
+                _ => None,
+            })
+            .expect("the three quick steps merge into one station");
+        assert_eq!(merged.name, "a \u{b7}3");
+        assert_eq!(app.flow_quick_open_target.as_deref(), Some("prime.a"));
+
+        app.handle_key(
+            crossterm::event::KeyEvent::new(
+                crossterm::event::KeyCode::Enter,
+                crossterm::event::KeyModifiers::NONE,
+            ),
+            &[],
+            &[],
+            true,
+            false,
+            &[],
+        );
+        assert!(app.expanded_quick_steps.contains("prime.a"));
+        assert!(
+            !app.tape_fullscreen_step,
+            "opening in place must never also arm the full-screen toggle"
+        );
+
+        let reopened = build_flow_screen_if_active(
+            &mut app,
+            &render_state,
+            &plan,
+            &model,
+            Some(&state),
+            &[],
+            "2026-01-01T00:00:01.0Z",
+        )
+        .expect("Flow is the active screen");
+        let own_stations: Vec<&str> = reopened
+            .level_items
+            .iter()
+            .filter_map(|it| match it {
+                oscilloscope_core::rail::LevelItem::Station(s) if !s.is_edge => {
+                    Some(s.path.as_str())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(own_stations, vec!["prime.a", "prime.b", "prime.c"]);
     }
 
     /// Issue #863: with follow off and nothing selected at a level

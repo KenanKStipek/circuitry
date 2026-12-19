@@ -20187,6 +20187,7 @@ mod golden_tests {
                 .first()
                 .map(|r| r.path.as_str())
                 .unwrap_or_default(),
+            &Default::default(),
         );
         let flow_step = flow_screen
             .selected_step
@@ -21803,6 +21804,7 @@ mod golden_tests {
                 .first()
                 .map(|r| r.path.as_str())
                 .unwrap_or_default(),
+            &Default::default(),
         );
         // 34 tall, not 30: issue #678's shared chrome reserves 4 of
         // those rows (header band, Totals, status line, key bar)
@@ -22139,6 +22141,7 @@ mod golden_tests {
                 .first()
                 .map(|r| r.path.as_str())
                 .unwrap_or_default(),
+            &Default::default(),
         );
         let mut app = App::new(engine == "watch");
         app.screen = oscilloscope_core::screens::Screen::Flow;
@@ -27960,6 +27963,7 @@ mod tape_frame_goldens {
                 .first()
                 .map(|r| r.path.as_str())
                 .unwrap_or_default(),
+            &Default::default(),
         );
         (rendered, flow_screen)
     }
@@ -28065,6 +28069,7 @@ mod tape_frame_goldens {
             rendered.header.run_end_ts.as_deref(),
             &now,
             host,
+            &Default::default(),
         );
         (rendered, flow_screen, now)
     }
@@ -31101,6 +31106,7 @@ mod tape_frame_goldens {
                 .first()
                 .map(|r| r.path.as_str())
                 .unwrap_or_default(),
+            &Default::default(),
         );
         assert_eq!(
             flow_screen.selected_step.as_ref().map(|s| s.path.as_str()),

@@ -218,6 +218,12 @@ pub struct App {
     /// (opening the selection full-screen) instead. `tui::draw_flow`'s
     /// own lifecycle, the same as `flow_lane_stations`.
     pub flow_enter_target: Option<String>,
+    /// `enter`'s own "open in place" target on a merged quick-steps
+    /// station (`oscilloscope_core::rail::flow_level_quick_group`'s
+    /// own answer): `Some(path)` only while that group isn't already
+    /// in `expanded_quick_steps` -- checked ahead of `flow_enter_
+    /// target`, which is `None` for a plain step like this one.
+    pub flow_quick_open_target: Option<String>,
     /// `↑↓`'s own list: every band lane's own path at the level the
     /// rail just drew (`rail::flow_level_band_lane_paths`'s own
     /// output), the same lifecycle as `flow_lane_stations`.
@@ -419,6 +425,7 @@ impl App {
             flow_rows: Vec::new(),
             flow_level: None,
             flow_enter_target: None,
+            flow_quick_open_target: None,
             flow_exit_target: None,
             flow_pass_prev: None,
             flow_pass_next: None,
@@ -1224,6 +1231,19 @@ impl App {
                     }) =>
             {
                 if let Some(path) = self.selected_path.clone() {
+                    self.expanded_quick_steps.insert(path);
+                }
+            }
+            // Issue #863 follow-up: `enter` on the Flow's own merged
+            // quick-steps station opens it in place, the same
+            // "expand in place" the Tape's own quick-steps row does
+            // just above -- checked ahead of `flow_enter_target`,
+            // which is `None` on a plain step like this one, and so
+            // would otherwise fall through to the full-screen toggle.
+            KeyCode::Enter
+                if self.screen == Screen::Flow && self.flow_quick_open_target.is_some() =>
+            {
+                if let Some(path) = self.flow_quick_open_target.clone() {
                     self.expanded_quick_steps.insert(path);
                 }
             }

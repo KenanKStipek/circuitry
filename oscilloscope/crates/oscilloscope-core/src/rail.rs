@@ -848,6 +848,20 @@ fn build_level(
     (items, i)
 }
 
+/// `host`'s own unnamed `if` decisions, each already concretized to
+/// `host`'s own concrete pass -- the same lookup [`build_level_children`]'s
+/// own decision splicing already did, factored out here so
+/// [`flow_level_quick_group`] can read the same protected paths
+/// without a second copy of the plan filter.
+fn unnamed_if_decisions_at(host: &str, plan: &PlanTree) -> Vec<UnnamedIfDecision> {
+    let normalized_host = crate::plan::normalize_pass_segments(host);
+    plan.unnamed_if_decisions()
+        .iter()
+        .filter(|d| d.host_path == normalized_host)
+        .map(|d| concretize_decision(d, &normalized_host, host))
+        .collect()
+}
+
 /// `decision`, with its own host and every path either branch
 /// contributes rewritten from `normalized_host`'s own `iter_*`
 /// placeholder to `host`'s own concrete pass (a no-op when `decision`
@@ -2124,6 +2138,7 @@ pub fn build_level_rail(
     model: &crate::model::RunModel,
     now: &str,
     host: &str,
+    expanded_quick_steps: &std::collections::BTreeSet<String>,
 ) -> Vec<LevelItem> {
     let ctx = Ctx {
         flat,
@@ -2153,7 +2168,13 @@ pub fn build_level_rail(
     // its own band, exactly as it would draw sitting inside some
     // other level's rail instead ([`build_level_band`]).
     if crate::level::is_parallel_section(&rows[host_idx], plan) {
-        let (band, _) = build_level_band(rows, host_idx, rows[host_idx].depth, &ctx);
+        let (band, _) = build_level_band(
+            rows,
+            host_idx,
+            rows[host_idx].depth,
+            &ctx,
+            expanded_quick_steps,
+        );
         items.extend(band);
     } else {
         items.extend(build_level_children(
@@ -2162,6 +2183,7 @@ pub fn build_level_rail(
             rows[host_idx].depth + 1,
             host,
             &ctx,
+            expanded_quick_steps,
         ));
     }
     if is_root {
@@ -2233,25 +2255,20 @@ fn build_level_children(
     depth: usize,
     host: &str,
     ctx: &Ctx<'_>,
+    expanded_quick_steps: &std::collections::BTreeSet<String>,
 ) -> Vec<LevelItem> {
     let mut end = start;
     while end < rows.len() && rows[end].depth >= depth {
         end += 1;
     }
-    let normalized_host = crate::plan::normalize_pass_segments(host);
-    let unnamed: Vec<UnnamedIfDecision> = ctx
-        .plan
-        .unnamed_if_decisions()
-        .iter()
-        .filter(|d| d.host_path == normalized_host)
-        .map(|d| concretize_decision(d, &normalized_host, host))
-        .collect();
+    let unnamed: Vec<UnnamedIfDecision> = unnamed_if_decisions_at(host, ctx.plan);
     let mut protected: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
     for d in &unnamed {
         protected.extend(d.then_paths.iter().map(String::as_str));
         protected.extend(d.else_paths.iter().map(String::as_str));
     }
-    let merged = merge_quick_level_steps(&rows[start..end], depth, &protected);
+    let merged =
+        merge_quick_level_steps(&rows[start..end], depth, &protected, expanded_quick_steps);
 
     let mut unnamed_emitted = vec![false; unnamed.len()];
     let mut hidden: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
@@ -2327,7 +2344,7 @@ fn build_level_children(
             continue;
         }
 
-        let (built, next) = build_one_level_child(&merged, i, depth, ctx);
+        let (built, next) = build_one_level_child(&merged, i, depth, ctx, expanded_quick_steps);
         items.extend(built);
         i = next;
     }
@@ -2506,11 +2523,16 @@ fn sibling_pass_ahead_rows(
 /// (an unnamed `if`'s own branch paths at this same host, issue
 /// #863) never merges, even when quick: `build_level_children`'s
 /// own decision splicing matches these rows by their exact path
-/// afterwards, which a merge would have already erased.
+/// afterwards, which a merge would have already erased. A run whose
+/// first step's own path is in `expanded_quick_steps` (`enter`'s own
+/// "open in place", the Tape's own [`crate::fold::merge_quick_steps`]
+/// rule) is left exactly as it was, drawn as its own stations
+/// instead.
 fn merge_quick_level_steps(
     rows: &[Row],
     depth: usize,
     protected: &std::collections::BTreeSet<&str>,
+    expanded_quick_steps: &std::collections::BTreeSet<String>,
 ) -> Vec<Row> {
     let mut out = Vec::with_capacity(rows.len());
     let mut i = 0;
@@ -2528,12 +2550,16 @@ fn merge_quick_level_steps(
                 j += 1;
             }
             if j - i >= 2 {
-                let run = &rows[i..j];
-                let total: f64 = run.iter().filter_map(|r| r.duration_s).sum();
-                let mut merged = run[0].clone();
-                merged.label = format!("{} ·{}", run[0].label, run.len());
-                merged.duration_s = Some(total);
-                out.push(merged);
+                if expanded_quick_steps.contains(&rows[i].path) {
+                    out.extend(rows[i..j].iter().cloned());
+                } else {
+                    let run = &rows[i..j];
+                    let total: f64 = run.iter().filter_map(|r| r.duration_s).sum();
+                    let mut merged = run[0].clone();
+                    merged.label = format!("{} ·{}", run[0].label, run.len());
+                    merged.duration_s = Some(total);
+                    out.push(merged);
+                }
                 i = j;
                 continue;
             }
@@ -2542,6 +2568,50 @@ fn merge_quick_level_steps(
         i += 1;
     }
     out
+}
+
+/// Whether `path` names the first of a run [`merge_quick_level_steps`]
+/// would merge at `level`'s own rail, were it not already in
+/// `expanded_quick_steps` -- `enter`'s own question, asked straight
+/// off `rows` ahead of drawing, the same run of depth-level siblings
+/// `build_level_children` walks, with the same unnamed-`if` paths
+/// left out of it.
+pub fn flow_level_quick_group(rows: &[Row], plan: &PlanTree, level: &str, path: &str) -> bool {
+    let Some(host_idx) = rows.iter().position(|r| r.path == level) else {
+        return false;
+    };
+    let depth = rows[host_idx].depth + 1;
+    let unnamed = unnamed_if_decisions_at(level, plan);
+    let mut protected: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
+    for d in &unnamed {
+        protected.extend(d.then_paths.iter().map(String::as_str));
+        protected.extend(d.else_paths.iter().map(String::as_str));
+    }
+    let siblings: Vec<&Row> = rows[host_idx + 1..]
+        .iter()
+        .take_while(|r| r.depth >= depth)
+        .filter(|r| r.depth == depth)
+        .collect();
+    let mut i = 0;
+    while i < siblings.len() {
+        if crate::fold::is_quick_step(siblings[i]) && !protected.contains(siblings[i].path.as_str())
+        {
+            let mut j = i + 1;
+            while j < siblings.len()
+                && crate::fold::is_quick_step(siblings[j])
+                && !protected.contains(siblings[j].path.as_str())
+            {
+                j += 1;
+            }
+            if j - i >= 2 && siblings[i].path == path {
+                return true;
+            }
+            i = j;
+        } else {
+            i += 1;
+        }
+    }
+    false
 }
 
 fn skip_level_subtree(rows: &[Row], i: usize, depth: usize) -> usize {
@@ -2589,6 +2659,7 @@ fn build_one_level_child(
     i: usize,
     depth: usize,
     ctx: &Ctx<'_>,
+    expanded_quick_steps: &std::collections::BTreeSet<String>,
 ) -> (Vec<LevelItem>, usize) {
     let row = &rows[i];
     // DESIGN.md: chasing through `row`'s own chain of single-child
@@ -2603,7 +2674,8 @@ fn build_one_level_child(
         if let Some(floor) = single_child_parallel_floor(rows, row, ctx) {
             let next = skip_level_subtree(rows, i, depth);
             let floor_idx = rows.iter().position(|r| r.path == floor.path).unwrap();
-            let (band, _) = build_level_band(rows, floor_idx, floor.depth, ctx);
+            let (band, _) =
+                build_level_band(rows, floor_idx, floor.depth, ctx, expanded_quick_steps);
             return (band, next);
         }
     }
@@ -2621,7 +2693,7 @@ fn build_one_level_child(
         RowKind::Loop | RowKind::Dynamic | RowKind::TryFinally
             if crate::level::is_parallel_section(row, ctx.plan) =>
         {
-            build_level_band(rows, i, depth, ctx)
+            build_level_band(rows, i, depth, ctx, expanded_quick_steps)
         }
         RowKind::Loop => {
             let next = skip_level_subtree(rows, i, depth);
@@ -2735,6 +2807,7 @@ fn build_level_band(
     i: usize,
     depth: usize,
     ctx: &Ctx<'_>,
+    expanded_quick_steps: &std::collections::BTreeSet<String>,
 ) -> (Vec<LevelItem>, usize) {
     let row = &rows[i];
     let mut lane_rows: Vec<&Row> = Vec::new();
@@ -2855,7 +2928,14 @@ fn build_level_band(
         }),
     ];
     if let Some(start) = trailing_start {
-        items.extend(build_level_children(rows, start, depth + 1, &row.path, ctx));
+        items.extend(build_level_children(
+            rows,
+            start,
+            depth + 1,
+            &row.path,
+            ctx,
+            expanded_quick_steps,
+        ));
     }
     (items, j)
 }
@@ -3896,6 +3976,41 @@ mod tests {
             &model,
             "2026-01-01T00:00:00Z",
             host,
+            &Default::default(),
+        )
+    }
+
+    fn build_level_rail_for_expanded(
+        plan: &PlanTree,
+        state: &Value,
+        host: &str,
+        expanded_quick_steps: &std::collections::BTreeSet<String>,
+    ) -> Vec<LevelItem> {
+        let mut model = crate::model::RunModel::new();
+        let rendered = crate::render::build(
+            "do.yml",
+            "test",
+            plan,
+            &mut model,
+            Some(state),
+            crate::model::ProcessState::Running,
+            0.0,
+            "2026-01-01T00:00:00Z",
+            &[],
+        );
+        let flat = crate::model::flatten_state(state);
+        let zone = chrono::FixedOffset::east_opt(0).unwrap();
+        build_level_rail(
+            &rendered.unfolded_rows,
+            &flat,
+            plan,
+            &rendered.header,
+            Some(state),
+            &zone,
+            &model,
+            "2026-01-01T00:00:00Z",
+            host,
+            expanded_quick_steps,
         )
     }
 
@@ -4047,6 +4162,7 @@ mod tests {
             &model,
             "2026-01-01T00:00:00Z",
             "prime",
+            &Default::default(),
         );
         let loop_station = items
             .iter()
@@ -4131,6 +4247,7 @@ effects:
             &model,
             "2026-01-01T00:00:00Z",
             "prime",
+            &Default::default(),
         );
         let band = items
             .iter()
@@ -4224,6 +4341,7 @@ effects:
             &model,
             "2026-01-01T00:00:00Z",
             "prime.rounds.iter_0.prep",
+            &Default::default(),
         );
         assert!(
             matches!(&items[0], LevelItem::Station(s) if s.path == "prime.rounds.iter_0.prep"),
@@ -4280,7 +4398,7 @@ effects:
                 now: "2026-01-01T00:00:00Z",
             };
             let t0 = std::time::Instant::now();
-            let (items, _) = build_level_band(&rows, 0, 0, &ctx);
+            let (items, _) = build_level_band(&rows, 0, 0, &ctx, &Default::default());
             (items, t0.elapsed())
         }
         fn lane_count(items: &[LevelItem]) -> usize {
@@ -4356,6 +4474,7 @@ effects:
             &model,
             "2026-01-01T00:00:01Z",
             "prime",
+            &Default::default(),
         );
         let loop_station = items
             .iter()
@@ -4428,6 +4547,7 @@ effects:
             &model,
             "2026-01-01T00:00:00Z",
             "prime",
+            &Default::default(),
         );
         let loop_station = items
             .iter()
@@ -4486,6 +4606,58 @@ effects:
             Headline::Duration(1.0),
             "{:?}",
             stations[0].headline
+        );
+    }
+
+    /// Issue #863 follow-up: once `enter` has opened a merged
+    /// quick-steps station in place (`prime.a` in `expanded_quick_
+    /// steps`), the level's own rail draws its three steps as their
+    /// own stations again instead of the one merged count -- without
+    /// this fix, `merge_quick_level_steps` took no such set at all,
+    /// so this run always drew as a single `a ·3` station regardless
+    /// of what had been opened.
+    #[test]
+    fn an_opened_quick_steps_group_draws_as_its_own_stations_again() {
+        let plan = compile_doc(
+            r#"
+effects:
+  - name: a
+    type: tool
+    provider: shell
+    params: {command: echo, args: ["a"], allowed_commands: ["echo"]}
+  - name: b
+    type: tool
+    provider: shell
+    params: {command: echo, args: ["b"], allowed_commands: ["echo"]}
+  - name: c
+    type: tool
+    provider: shell
+    params: {command: echo, args: ["c"], allowed_commands: ["echo"]}
+"#,
+        );
+        let quick = |start: &str, end: &str| serde_json::json!({"meta": {"created_at": start, "completed_at": end}, "value": "ok"});
+        let state = serde_json::json!({
+            "prime": {
+                "meta": {"created_at": "2026-01-01T00:00:00Z"},
+                "a": quick("2026-01-01T00:00:00.0Z", "2026-01-01T00:00:00.3Z"),
+                "b": quick("2026-01-01T00:00:00.3Z", "2026-01-01T00:00:00.8Z"),
+                "c": quick("2026-01-01T00:00:00.8Z", "2026-01-01T00:00:01.0Z"),
+            }
+        });
+        let mut expanded = std::collections::BTreeSet::new();
+        expanded.insert("prime.a".to_string());
+        let items = build_level_rail_for_expanded(&plan, &state, "prime", &expanded);
+        let stations: Vec<&Station> = items
+            .iter()
+            .filter_map(|it| match it {
+                LevelItem::Station(s) if !s.is_edge => Some(s),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            stations.iter().map(|s| s.path.as_str()).collect::<Vec<_>>(),
+            vec!["prime.a", "prime.b", "prime.c"],
+            "{stations:?}"
         );
     }
 
@@ -5336,6 +5508,7 @@ effects:
                 None,
                 "2026-01-01T00:00:00Z",
                 "prime",
+                &Default::default(),
             );
             let decision = screen
                 .selected_decision
