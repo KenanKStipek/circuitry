@@ -1251,6 +1251,29 @@ pub struct TapeRow {
     /// and every row ahead).
     pub indent: usize,
     pub tokens: TapeTokens,
+    /// Every real step name a [`RowKind::QuickSteps`] row folds
+    /// together (issue #872) -- empty for every other kind. The one
+    /// place a folded member's own name survives once the fold
+    /// drops its own `Row`, so `/` can still find the summary row
+    /// that took its place by typing it.
+    pub folded_labels: Vec<String>,
+}
+
+/// Whether `row` matches `filter` (issue #872: the Tape's own `/`,
+/// substring, case-insensitive, same as the Flow's own filter) --
+/// directly, by its own `path` or `label`, or, for a [`RowKind::
+/// QuickSteps`] row, by any one of the real steps it folds together
+/// ([`TapeRow::folded_labels`]), the one place a folded member's own
+/// name still survives once the fold drops its own `Row` in place of
+/// it.
+pub fn tape_row_matches_filter(row: &TapeRow, filter: &str) -> bool {
+    let filter = filter.to_lowercase();
+    row.path.to_lowercase().contains(&filter)
+        || row.label.to_lowercase().contains(&filter)
+        || row
+            .folded_labels
+            .iter()
+            .any(|l| l.to_lowercase().contains(&filter))
 }
 
 /// A non-row line in the Tape's own list (§2.1): the bookends, the
@@ -3634,6 +3657,7 @@ fn build_tape_now_tree(
             bold: true,
             indent: depth,
             tokens,
+            folded_labels: Vec::new(),
         }));
     }
     (items, usual_so_far)
@@ -3976,6 +4000,7 @@ pub fn build_tape(
                 bold: false,
                 indent: 0,
                 tokens: TapeTokens::default(),
+                folded_labels: members.iter().map(|m| m.label.clone()).collect(),
             }));
             continue;
         }
@@ -4025,6 +4050,7 @@ pub fn build_tape(
             label: tape_breadcrumb(&row.path, flat, plan, model),
             kind: row.kind,
             status: row.status.clone(),
+            folded_labels: Vec::new(),
             // Issue #857: a finished row's own clock time
             // survives its node leaving the state, the same as its
             // token counts.
@@ -4118,6 +4144,7 @@ pub fn build_tape(
             label: tape_breadcrumb(&row.path, flat, plan, model),
             kind: row.kind,
             status: content_row.status.clone(),
+            folded_labels: Vec::new(),
             ts: None,
             what,
             what_is_agent_text: tape_row_what_is_agent_text(row, flat, plan),
@@ -6709,6 +6736,36 @@ pub fn build_flow(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Issue #872: `/` must still find a quick-steps summary row by
+    /// typing one of its own folded members' names, not only the
+    /// summary's own first-member path or "N quick steps" label,
+    /// which is all a plain substring match against the row itself
+    /// would ever see.
+    #[test]
+    fn tape_row_matches_filter_finds_a_folded_members_own_name() {
+        let row = TapeRow {
+            path: "prime.wrapup.cleanup".to_string(),
+            label: "2 quick steps".to_string(),
+            kind: RowKind::QuickSteps,
+            status: RowStatus {
+                kind: StatusKind::Done,
+                skip_reason: None,
+                retrying: false,
+            },
+            ts: None,
+            what: "2.0s".to_string(),
+            what_is_agent_text: false,
+            preview: None,
+            preview_is_reply_tail: false,
+            bold: false,
+            indent: 0,
+            tokens: TapeTokens::default(),
+            folded_labels: vec!["cleanup".to_string(), "notify".to_string()],
+        };
+        assert!(tape_row_matches_filter(&row, "notify"));
+        assert!(!tape_row_matches_filter(&row, "nonexistent"));
+    }
 
     /// A tool with no `params_rendered` yet (a loop pass's own tool
     /// child, concurrently started with its siblings, before its own

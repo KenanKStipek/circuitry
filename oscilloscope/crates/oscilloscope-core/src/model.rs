@@ -1408,6 +1408,23 @@ pub struct RunModel {
     /// in again -- `recorded_state_intervals` for the state-sourced
     /// half, `id` uniqueness for the events-sourced half.
     step_intervals: Vec<StepInterval>,
+    /// Every token ever folded into [`Self::seen_token_totals`] so
+    /// far (issue #872) -- updated wherever an interval's own
+    /// tokens become known, in [`Self::push_step_interval`] (a
+    /// state-sourced interval, or an events-sourced one whose `end`
+    /// line already carried them) and in [`Self::push_state_interval`]'s
+    /// own backfill branch (an events-sourced interval filled in
+    /// later), counted exactly once per interval either way. Kept
+    /// apart from folding `step_intervals` itself at read time
+    /// because that log is capped at [`MAX_STEP_INTERVALS`] (issue
+    /// #649): without a running sum, a run with more passes than
+    /// the cap would see Totals stop growing once the log fills,
+    /// even though osi has gone on seeing tokens for every pass
+    /// since.
+    seen_tokens_sent_total: u64,
+    /// [`Self::seen_tokens_sent_total`]'s own counterpart for
+    /// received tokens.
+    seen_tokens_received_total: u64,
     /// `step_intervals` indices, by path, still waiting for
     /// `push_state_interval`'s own backfill (issue #780): pushed
     /// alongside an events-sourced interval with no tokens of its
@@ -1809,6 +1826,8 @@ impl RunModel {
             start_ts_by_id: BTreeMap::new(),
             paths_with_id_events: BTreeSet::new(),
             step_intervals: Vec::new(),
+            seen_tokens_sent_total: 0,
+            seen_tokens_received_total: 0,
             unfilled_token_intervals: BTreeMap::new(),
             pending_state_tokens: BTreeMap::new(),
             pending_state_tokens_order: VecDeque::new(),
@@ -2415,6 +2434,15 @@ impl RunModel {
     /// #780) can find it in one lookup, never a scan of the whole
     /// log.
     fn push_step_interval(&mut self, interval: StepInterval) {
+        let has_tokens = interval.tokens_sent.is_some() && interval.tokens_received.is_some();
+        // Issue #872: counted here, before the cap check below, so a
+        // pass dropped once the log is full still grows Totals --
+        // `step_intervals` itself stops growing, but osi has still
+        // actually seen this pass's own tokens.
+        if has_tokens {
+            self.seen_tokens_sent_total += interval.tokens_sent.unwrap_or(0);
+            self.seen_tokens_received_total += interval.tokens_received.unwrap_or(0);
+        }
         if self.step_intervals.len() >= MAX_STEP_INTERVALS {
             self.overflowed_total_passes += 1;
             self.bump_overflowed_minute(&interval.start_ts);
@@ -2422,7 +2450,6 @@ impl RunModel {
             return;
         }
         let unfilled = interval.tokens_sent.is_none();
-        let has_tokens = interval.tokens_sent.is_some() && interval.tokens_received.is_some();
         let path = interval.path.clone();
         let index = self.step_intervals.len();
         self.step_intervals.push(interval);
@@ -2569,6 +2596,12 @@ impl RunModel {
                 interval.cost_usd = cost_usd;
                 interval.tokens_cached_in = tokens_cached_in;
                 self.note_interval_with_tokens(path, index);
+                // Issue #872: this interval was pushed unfilled, so
+                // `push_step_interval` never counted it into Totals
+                // -- now that its tokens are finally known, counted
+                // here instead, exactly once.
+                self.seen_tokens_sent_total += tokens_sent;
+                self.seen_tokens_received_total += tokens_received;
             } else {
                 // Issue #872: this pass's own `end` line hasn't been
                 // read yet at all -- there is no unfilled interval
@@ -2645,14 +2678,13 @@ impl RunModel {
     /// because a `use` child's own node later left the state. A
     /// still-running node has no interval here yet (its own live
     /// estimate, counted separately, covers it instead), so this
-    /// never double-counts one still in flight.
+    /// never double-counts one still in flight. Reads [`Self::seen_
+    /// tokens_sent_total`]/[`Self::seen_tokens_received_total`]
+    /// (issue #872) rather than folding `step_intervals` itself,
+    /// which stops growing past [`MAX_STEP_INTERVALS`] while a run
+    /// this long keeps going.
     pub fn seen_token_totals(&self) -> (u64, u64) {
-        self.step_intervals.iter().fold((0, 0), |(sent, recv), iv| {
-            (
-                sent + iv.tokens_sent.unwrap_or(0),
-                recv + iv.tokens_received.unwrap_or(0),
-            )
-        })
+        (self.seen_tokens_sent_total, self.seen_tokens_received_total)
     }
 
     /// Every cached-input token osi has ever seen for a path that
@@ -3640,6 +3672,24 @@ mod tests {
         let model = RunModel::new();
         let figures = step_tokens_so_far(Some(&node), "prime.gate", &model, "2026-10-08T11:46:59Z");
         assert_eq!(figures.tokens_cached_in, Some(24_600_000));
+    }
+
+    /// Issue #872: a finished prompt whose adapter never wrote
+    /// `tokens_sent`/`tokens_received` at all reads unknown, never a
+    /// false `0`/`0` the way a tool's or container's own absent
+    /// tokens (always `0` by design) correctly do.
+    #[test]
+    fn step_tokens_so_far_leaves_a_finished_prompts_never_reported_tokens_as_none() {
+        let meta = json!({
+            "created_at": "2026-10-08T11:46:43Z", "completed_at": "2026-10-08T11:46:58Z",
+            "adapter": "scripted", "model": "m", "prompt_chars": 5
+        });
+        let node = NodeMeta::from_object(&Value::Null, &meta);
+        let model = RunModel::new();
+        let figures = step_tokens_so_far(Some(&node), "prime.ask", &model, "2026-10-08T11:46:59Z");
+        assert_eq!(figures.tokens_sent, None);
+        assert_eq!(figures.tokens_received, None);
+        assert_eq!(figures.total(), None);
     }
 
     /// Issue #627/#780: a running agent's own live `meta.live.
@@ -5794,6 +5844,67 @@ mod tests {
         assert_eq!(intervals[0].cost_usd, Some(0.012));
     }
 
+    /// Issue #872: state can show an id-paired pass already finished
+    /// before the matching `end` line has been read at all -- there
+    /// is no unfilled interval yet for the usual backfill above to
+    /// find. Without `pending_state_tokens`, the figures are simply
+    /// dropped; the parent's own node is also made to vanish from a
+    /// later snapshot (the `use`-with-`outputs:` shape issue #872
+    /// describes) before that `end` line finally arrives, so nothing
+    /// about the child is left in state to re-read them from either.
+    #[test]
+    fn push_state_interval_keeps_a_passes_tokens_until_its_end_line_is_read() {
+        let mut model = RunModel::new();
+        model.observe_event(&Event::Start {
+            ts: "2026-01-01T00:00:00Z".to_string(),
+            id: Some(1),
+            path: "prime.gate".to_string(),
+            label: None,
+        });
+        let state = json!({"prime": {"value": null, "meta": {"completed_at": null},
+            "gate": {"value": "ok", "meta": {
+                "created_at": "2026-01-01T00:00:00Z",
+                "completed_at": "2026-01-01T00:00:05Z",
+                "error": null,
+                "tokens_sent": 348,
+                "tokens_received": 41,
+                "cost_usd": 0.012
+            }}
+        }});
+        model.observe(&state, &PlanTree::empty(), ProcessState::Running);
+        // Events cover this path, and its own `end` line hasn't
+        // arrived yet -- nothing logged so far.
+        assert_eq!(model.step_intervals().len(), 0);
+
+        // The child then vanishes from state entirely (its `use`
+        // parent completing, dropping it), before the `end` line
+        // arrives.
+        let parent_done = json!({"prime": {"value": "done", "meta": {
+            "completed_at": "2026-01-01T00:00:05Z"
+        }}});
+        model.observe(&parent_done, &PlanTree::empty(), ProcessState::Running);
+
+        model.observe_event(&Event::End {
+            ts: "2026-01-01T00:00:05Z".to_string(),
+            id: Some(1),
+            path: "prime.gate".to_string(),
+            ok: true,
+            ms: Some(5000),
+            error: None,
+            tokens_sent: None,
+            tokens_received: None,
+            tokens_cached_in: None,
+            tokens_cache_write: None,
+            cost_usd: None,
+        });
+
+        let intervals = model.step_intervals();
+        assert_eq!(intervals.len(), 1);
+        assert_eq!(intervals[0].tokens_sent, Some(348));
+        assert_eq!(intervals[0].tokens_received, Some(41));
+        assert_eq!(intervals[0].cost_usd, Some(0.012));
+    }
+
     /// Issue #780: two concurrently open passes at the same unnamed
     /// path (`unfilled_token_intervals`'s own doc comment: "an
     /// unnamed path reused by concurrent instances") each keep
@@ -5943,6 +6054,45 @@ mod tests {
         // one bucket per minute, 3 events each (3 dropped passes).
         assert_eq!(minutes.get("2026-01-01T00:00"), Some(&3));
         assert_eq!(minutes.get("2026-01-01T00:01"), Some(&3));
+    }
+
+    /// Issue #872: once more than [`MAX_STEP_INTERVALS`] passes have
+    /// been logged, `step_intervals` itself stops growing (the cap,
+    /// issue #649), but osi has still actually seen every pass's own
+    /// tokens -- `seen_token_totals` must keep growing with them,
+    /// never stall at whatever the capped log's own sum happened to
+    /// be the moment it filled.
+    #[test]
+    fn seen_token_totals_keep_growing_past_the_cap() {
+        let mut model = RunModel::new();
+        let total_passes = MAX_STEP_INTERVALS + 3;
+        for i in 0..total_passes {
+            let id = i as i64 + 1;
+            model.observe_event(&Event::Start {
+                ts: "2026-01-01T00:00:00Z".to_string(),
+                id: Some(id),
+                path: "prime.loop.nap".to_string(),
+                label: None,
+            });
+            model.observe_event(&Event::End {
+                ts: "2026-01-01T00:01:00Z".to_string(),
+                id: Some(id),
+                path: "prime.loop.nap".to_string(),
+                ok: true,
+                ms: Some(60_000),
+                error: None,
+                tokens_sent: Some(1),
+                tokens_received: Some(1),
+                tokens_cached_in: None,
+                tokens_cache_write: None,
+                cost_usd: None,
+            });
+        }
+        assert_eq!(model.step_intervals().len(), MAX_STEP_INTERVALS);
+        assert_eq!(
+            model.seen_token_totals(),
+            (total_passes as u64, total_passes as u64)
+        );
     }
 
     /// Issue #587: `runtime.state.prompt_sent: sha256`/`head:<N>` and

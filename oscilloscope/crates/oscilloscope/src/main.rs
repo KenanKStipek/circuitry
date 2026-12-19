@@ -2946,7 +2946,7 @@ fn run_tui(
             if app.screen == oscilloscope_core::screens::Screen::Tape {
                 tape_screen
                     .as_ref()
-                    .map(keys::visible_rows_for_tape)
+                    .map(|s| keys::visible_rows_for_tape(s, app.filter.as_deref()))
                     .unwrap_or_default()
             } else {
                 Vec::new()
@@ -4904,7 +4904,7 @@ fn run_tui_watch(
             if app.screen == oscilloscope_core::screens::Screen::Tape {
                 tape_screen
                     .as_ref()
-                    .map(keys::visible_rows_for_tape)
+                    .map(|s| keys::visible_rows_for_tape(s, app.filter.as_deref()))
                     .unwrap_or_default()
             } else {
                 Vec::new()

@@ -939,6 +939,7 @@ mod tests {
             bold: false,
             indent: 0,
             tokens: Default::default(),
+            folded_labels: Vec::new(),
         }
     }
 
@@ -960,6 +961,7 @@ mod tests {
             bold: true,
             indent,
             tokens: Default::default(),
+            folded_labels: Vec::new(),
         }
     }
 

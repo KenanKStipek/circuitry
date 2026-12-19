@@ -1889,15 +1889,25 @@ pub fn visible_rows<'a>(rows: &'a [Row], app: &App) -> Vec<&'a Row> {
 /// them at all. `depth`/`duration_s`/`loop_progress`/`dim`/
 /// `has_children` carry no weight for movement (`move_tree_selection`/
 /// `jump` read only `path`), so each synthetic `Row` here is a
-/// placeholder beyond `path`/`label`/`kind`/`status`.
+/// placeholder beyond `path`/`label`/`kind`/`status`. `filter`
+/// (issue #872) drops every row that doesn't match it
+/// (`screens::tape_row_matches_filter`, which also checks a
+/// `QuickSteps` row's own folded members) from this list, the same
+/// way `visible_rows`' own filter already restricts the Flow's.
 pub fn visible_rows_for_tape(
     screen: &oscilloscope_core::screens::TapeScreen,
+    filter: Option<&str>,
 ) -> Vec<oscilloscope_core::render::Row> {
     screen
         .items
         .iter()
         .filter_map(|item| match item {
             oscilloscope_core::screens::TapeItem::Row(row) => {
+                if let Some(filter) = filter {
+                    if !oscilloscope_core::screens::tape_row_matches_filter(row, filter) {
+                        return None;
+                    }
+                }
                 Some(oscilloscope_core::render::Row {
                     path: row.path.clone(),
                     depth: 0,
@@ -4557,5 +4567,72 @@ mod tests {
         app.tape_detail_bottom = 3;
         app.select_tree_path(Some("prime.a".to_string()));
         assert_eq!(app.tape_detail_bottom, usize::MAX);
+    }
+
+    /// Issue #872: a filter must restrict the very list `↑`/`↓`
+    /// moves the Tape's own selection through, not merely be set and
+    /// otherwise ignored -- and a quick-steps summary row stays
+    /// reachable by typing one of its own folded members' names.
+    #[test]
+    fn visible_rows_for_tape_restricts_the_movement_list_to_the_filter() {
+        use oscilloscope_core::model::{RowStatus, StatusKind};
+        use oscilloscope_core::render::RowKind;
+        use oscilloscope_core::screens::{TapeHead, TapeItem, TapeRow, TapeScreen, TapeTokens};
+        let status = RowStatus {
+            kind: StatusKind::Done,
+            skip_reason: None,
+            retrying: false,
+        };
+        let quick_steps = TapeRow {
+            path: "prime.wrapup.cleanup".to_string(),
+            label: "2 quick steps".to_string(),
+            kind: RowKind::QuickSteps,
+            status: status.clone(),
+            ts: None,
+            what: "2.0s".to_string(),
+            what_is_agent_text: false,
+            preview: None,
+            preview_is_reply_tail: false,
+            bold: false,
+            indent: 0,
+            tokens: TapeTokens::default(),
+            folded_labels: vec!["cleanup".to_string(), "notify".to_string()],
+        };
+        let other = TapeRow {
+            path: "prime.other".to_string(),
+            label: "other".to_string(),
+            kind: RowKind::Tool,
+            status,
+            ts: None,
+            what: "ls".to_string(),
+            what_is_agent_text: false,
+            preview: None,
+            preview_is_reply_tail: false,
+            bold: false,
+            indent: 0,
+            tokens: TapeTokens::default(),
+            folded_labels: Vec::new(),
+        };
+        let screen = TapeScreen {
+            unit: 50,
+            items: vec![TapeItem::Row(quick_steps), TapeItem::Row(other)],
+            done: 2,
+            running: 0,
+            ahead: 0,
+            head: TapeHead::Normal,
+            selected: None,
+            selected_breadcrumb: None,
+            selected_usual: None,
+            selected_share_pct: None,
+            selected_detail: None,
+            starting_detail: None,
+            ended_detail: None,
+            failed_detail: None,
+            usual_so_far_tokens: None,
+        };
+        assert_eq!(visible_rows_for_tape(&screen, None).len(), 2);
+        let filtered = visible_rows_for_tape(&screen, Some("notify"));
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].path, "prime.wrapup.cleanup");
     }
 }
