@@ -2256,7 +2256,9 @@ pub fn flow_level_band_lane_paths(items: &[LevelItem]) -> Vec<String> {
 }
 
 /// `rows[start..]`'s own run at `depth`, stopping at the first row
-/// own ([`build_level`]'s own doc comment) -- spliced in here from
+/// shallower than it, the same rule [`build_level`]'s own doc
+/// comment gives for its own single-level walk -- unnamed if-
+/// decisions get spliced in here from
 /// [`PlanTree::unnamed_if_decisions`] exactly the way `build_level`
 /// already does for the flat rail, before quick, finished tool steps
 /// merge ([`merge_quick_level_steps`], which never merges one of

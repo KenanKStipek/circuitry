@@ -211,12 +211,7 @@ pub struct App {
     /// container with no `RowKind::Pass` row of its own, is still on
     /// the rail and must still be reachable.
     pub flow_rows: Vec<Row>,
-    /// The level's own stations in plan order (`rail::
-    /// flow_level_stations`'s own output), refreshed on every
-    /// rebuild -- `←→` steps through this list with follow off or
-    /// the run ended; `tui::draw_flow` is the only thing that ever
-    /// rebuilds it, the same lifecycle `flow_rows` already has.
-    /// The Flow rail's own level (issue #863): the level actually
+    /// The Flow rail's own level: the level actually
     /// drawn, whether that is `flow_followed_level` while following,
     /// or -- with follow off -- the level a manual `enter`/`esc` last
     /// left it at, which nothing redraws away on its own. `None` only
@@ -261,6 +256,11 @@ pub struct App {
     pub flow_pass_prev: Option<String>,
     /// `]`'s own counterpart.
     pub flow_pass_next: Option<String>,
+    /// The level's own stations in plan order (`rail::
+    /// flow_level_stations`'s own output), refreshed on every
+    /// rebuild -- `←→` steps through this list with follow off or
+    /// the run ended; `tui::draw_flow` is the only thing that ever
+    /// rebuilds it, the same lifecycle `flow_rows` already has.
     pub flow_lane_stations: Vec<String>,
     /// Per-fork lane-open overrides (issue #691's `+`/`-`), keyed by
     /// the fork's own path: `0` folds it into its own band, the
