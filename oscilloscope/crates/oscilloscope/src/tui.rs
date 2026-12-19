@@ -44,6 +44,40 @@ fn test_zone() -> chrono::FixedOffset {
     chrono::FixedOffset::east_opt(0).unwrap()
 }
 
+/// A run's header for a pane test: `run.yml` on `cof`, started at
+/// `2026-01-01T00:00:00Z`, with `label` as the run's own name and
+/// `description` as the document's own.
+#[cfg(test)]
+fn test_run_header(
+    label: Option<&str>,
+    description: Option<&str>,
+) -> oscilloscope_core::render::Header {
+    let plan = oscilloscope_core::plan::PlanTree::empty();
+    let mut model = oscilloscope_core::model::RunModel::new();
+    model.observe_event(&oscilloscope_core::observe::Event::RunStart {
+        ts: "2026-01-01T00:00:00Z".to_string(),
+        run_id: "936ff268-5f52-479a-887f-fda1a47dae63".to_string(),
+        pid: None,
+        engine: None,
+        config: None,
+        label: label.map(str::to_string),
+    });
+    let mut header = oscilloscope_core::render::build(
+        "run.yml",
+        "cof",
+        &plan,
+        &mut model,
+        None,
+        oscilloscope_core::model::ProcessState::Running,
+        5.0,
+        "2026-01-01T00:00:05Z",
+        &[],
+    )
+    .header;
+    header.description = description.map(str::to_string);
+    header
+}
+
 // ---------------------------------------------------------------------
 // The Tape (screen 0, issue #678)
 // ---------------------------------------------------------------------
@@ -2594,6 +2628,25 @@ fn draw_tape_list(
                 document,
                 engine,
             } => {
+                // Selectable under the root's own path (issue #908),
+                // drawn selected the way `tape_row_line` draws a row:
+                // every span on `selection.bg`, the name alone in
+                // `selection.fg`.
+                let selected = app.selected_path.as_deref() == Some("prime");
+                let bg = |s: Style| {
+                    if selected {
+                        s.bg(ctx.theme.selection_bg)
+                    } else {
+                        s
+                    }
+                };
+                let name_style = if selected {
+                    Style::default()
+                        .fg(ctx.theme.selection_fg)
+                        .add_modifier(Modifier::BOLD)
+                } else {
+                    Style::default().fg(ctx.theme.fg_muted)
+                };
                 let mut spans = Vec::new();
                 if !narrow {
                     let ts_text = ts
@@ -2601,29 +2654,32 @@ fn draw_tape_list(
                         .and_then(|t| oscilloscope_core::format::format_clock_time(t, ctx.zone))
                         .map(|t| format!("{t} "))
                         .unwrap_or_else(|| " ".repeat(9));
-                    spans.push(Span::styled(ts_text, Style::default().fg(ctx.theme.dim)));
+                    spans.push(Span::styled(
+                        ts_text,
+                        bg(Style::default().fg(ctx.theme.dim)),
+                    ));
                 }
                 if narrow {
                     let used: usize = spans.iter().map(|s| s.content.chars().count()).sum();
                     let width = (inner.width as usize).saturating_sub(used);
                     spans.push(Span::styled(
                         format!("{:<width$}", "■ Run Started"),
-                        Style::default().fg(ctx.theme.fg_muted),
+                        bg(name_style),
                     ));
                 } else {
                     spans.push(Span::styled(
                         format!("■ {:<name_width$}", "Run Started"),
-                        Style::default().fg(ctx.theme.fg_muted),
+                        bg(name_style),
                     ));
                     let used: usize = spans.iter().map(|s| s.content.chars().count()).sum();
                     let text = format!("{document} · {engine}");
                     let width = (inner.width as usize).saturating_sub(used);
                     spans.push(Span::styled(
                         format!("{text:<width$}"),
-                        Style::default().fg(ctx.theme.dim),
+                        bg(Style::default().fg(ctx.theme.dim)),
                     ));
                 }
-                lines.push((None, Line::from(spans)));
+                lines.push((Some("prime".to_string()), Line::from(spans)));
                 kinds.push(TapeListLineKind::Normal);
             }
             TapeItem::Caption {
@@ -4338,6 +4394,7 @@ mod detail_renderer_tests {
             no_animation: true,
         };
         let screen = long_reply_tape_screen();
+        let header = test_run_header(None, None);
         let mut app = crate::keys::App::new(false);
         app.selected_path = Some("prime.ask".to_string());
         let backend = ratatui::backend::TestBackend::new(60, 10);
@@ -4348,6 +4405,7 @@ mod detail_renderer_tests {
                     f,
                     f.area(),
                     &screen,
+                    &header,
                     &mut app,
                     None,
                     "2026-01-01T00:00:05Z",
@@ -4368,6 +4426,7 @@ mod detail_renderer_tests {
                     f,
                     f.area(),
                     &screen,
+                    &header,
                     &mut app,
                     None,
                     "2026-01-01T00:00:05Z",
@@ -5382,11 +5441,47 @@ fn tape_failed_detail_lines(
     lines
 }
 
+/// The run's own pane (issue #908): the Tape's `■ Run Started · Selected`
+/// and the Flow's `Start · Selected` -- the run's name (when it has
+/// one), its file, its description (when it has one, wrapped), and
+/// the start clock and engine the selected row itself already shows
+/// (`ts`/`engine`: the Tape's row carries the engine's version, the
+/// Flow's station the bare engine name).
+fn run_started_pane_lines(
+    header: &oscilloscope_core::render::Header,
+    ts: Option<&str>,
+    engine: &str,
+    width: usize,
+    ctx: &DrawCtx,
+) -> Vec<Line<'static>> {
+    let default = Style::default().fg(ctx.theme.text);
+    let mut fields: DetailFields = Vec::new();
+    if let Some(name) = &header.label {
+        fields.push(("Name", vec![Span::styled(name.clone(), default)]));
+    }
+    fields.push(("File", vec![Span::styled(header.document.clone(), default)]));
+    if let Some(description) = &header.description {
+        fields.push((
+            "Description",
+            vec![Span::styled(description.clone(), default)],
+        ));
+    }
+    let started = ts
+        .and_then(|t| oscilloscope_core::format::format_clock_time(t, ctx.zone))
+        .map(|t| Span::styled(t, default))
+        .unwrap_or_else(|| Span::styled("—", Style::default().fg(ctx.theme.dim)));
+    fields.push(("Started", vec![started]));
+    fields.push(("Engine", vec![Span::styled(engine.to_string(), default)]));
+    let key_width = detail_field_key_width(&fields);
+    detail_field_lines(&fields, key_width, width, ctx)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn draw_tape_detail(
     frame: &mut Frame,
     area: Rect,
     screen: &oscilloscope_core::screens::TapeScreen,
+    header: &oscilloscope_core::render::Header,
     app: &mut App,
     transcript_view: Option<&oscilloscope_core::transcript::TranscriptView>,
     now: &str,
@@ -5405,7 +5500,20 @@ fn draw_tape_detail(
     // details always have.
     let ended_row_selected = app.tape_run_end_target.is_some()
         && app.tape_run_end_target.as_deref() == app.selected_path.as_deref();
+    // `■ Run Started`, selected under the root's own path (issue
+    // #908): its start clock and engine, as the row itself shows them.
+    let run_started = screen
+        .items
+        .iter()
+        .find_map(|item| match item {
+            oscilloscope_core::screens::TapeItem::RunStarted { ts, engine, .. } => {
+                Some((ts.as_deref(), engine.as_str()))
+            }
+            _ => None,
+        })
+        .filter(|_| app.selected_path.as_deref() == Some("prime"));
     let title = match &screen.head {
+        _ if run_started.is_some() => "Run Started · Selected".to_string(),
         TapeHead::Starting => "Run · Starting".to_string(),
         TapeHead::Ended { .. } if ended_row_selected => "Run · Ended".to_string(),
         TapeHead::Failed { .. } if ended_row_selected => "Run · Failed".to_string(),
@@ -5444,6 +5552,10 @@ fn draw_tape_detail(
     let width = content_area.width as usize;
     let mut prompt_sent_end = None;
     let lines = match &screen.head {
+        _ if run_started.is_some() => {
+            let (ts, engine) = run_started.unwrap_or_default();
+            run_started_pane_lines(header, ts, engine, width, ctx)
+        }
         TapeHead::Starting => screen
             .starting_detail
             .as_ref()
@@ -8936,7 +9048,7 @@ fn draw_tape(
         // Issue #684: the list, and so the Now band, isn't on
         // screen at all here -- nothing to say is out of view.
         app.tape_now_out_of_view = false;
-        draw_tape_detail(frame, body, screen, app, transcript_view, now, ctx);
+        draw_tape_detail(frame, body, screen, header, app, transcript_view, now, ctx);
         draw_tape_status_line(
             frame,
             sections[2],
@@ -8977,7 +9089,16 @@ fn draw_tape(
             full_area.height >= 30,
             ctx,
         );
-        draw_tape_detail(frame, cols[1], screen, app, transcript_view, now, ctx);
+        draw_tape_detail(
+            frame,
+            cols[1],
+            screen,
+            header,
+            app,
+            transcript_view,
+            now,
+            ctx,
+        );
     } else {
         draw_tape_list(
             frame,
@@ -15731,12 +15852,18 @@ fn draw_flow_selected_pane(
     area: Rect,
     wide: bool,
     screen: &oscilloscope_core::screens::FlowScreen,
+    header: &oscilloscope_core::render::Header,
     app: &mut App,
     transcript_view: Option<&oscilloscope_core::transcript::TranscriptView>,
     ctx: &DrawCtx,
     now: &str,
 ) {
-    let title = if let Some(pass) = &screen.selected_pass {
+    // `■ Start`, selected under the root's own path (issue #908):
+    // the run's own pane, with the clock and engine the station shows.
+    let start_selected = app.selected_path.as_deref() == Some("prime");
+    let title = if start_selected {
+        "Start · Selected".to_string()
+    } else if let Some(pass) = &screen.selected_pass {
         match &pass.band_lane_title {
             Some(lane_title) => format!("{lane_title} · Selected"),
             None => format!("Pass {} · {} · Selected", pass.index, pass.label),
@@ -15748,7 +15875,15 @@ fn draw_flow_selected_pane(
     };
     let viewport = area.height.saturating_sub(2) as usize;
     let content_width = (area.width as usize).saturating_sub(3);
-    let lines = if let Some(pass) = &screen.selected_pass {
+    let lines = if start_selected {
+        run_started_pane_lines(
+            header,
+            header.run_start_ts.as_deref(),
+            &header.engine,
+            content_width,
+            ctx,
+        )
+    } else if let Some(pass) = &screen.selected_pass {
         selected_pass_lines(pass, wide, content_width, ctx)
     } else if let Some(decision) = &screen.selected_decision {
         decision_detail_lines(decision, ctx)
@@ -20294,7 +20429,17 @@ fn draw_flow(
     if app.tape_fullscreen_step
         && (screen.selected_pass.is_some() || screen.selected_decision.is_some())
     {
-        draw_flow_selected_pane(frame, body, wide, screen, app, transcript_view, ctx, now);
+        draw_flow_selected_pane(
+            frame,
+            body,
+            wide,
+            screen,
+            header,
+            app,
+            transcript_view,
+            ctx,
+            now,
+        );
         return;
     }
     let base_panes_height = if wide { 8 } else { 4 };
@@ -20327,7 +20472,17 @@ fn draw_flow(
             .direction(Direction::Horizontal)
             .constraints([Constraint::Length(pass_width), Constraint::Min(0)])
             .split(rows_split[1]);
-        draw_flow_selected_pane(frame, cols[0], wide, screen, app, transcript_view, ctx, now);
+        draw_flow_selected_pane(
+            frame,
+            cols[0],
+            wide,
+            screen,
+            header,
+            app,
+            transcript_view,
+            ctx,
+            now,
+        );
         draw_flow_story_pane(frame, cols[1], screen, ctx);
     } else {
         draw_flow_selected_pane(
@@ -20335,6 +20490,7 @@ fn draw_flow(
             rows_split[1],
             wide,
             screen,
+            header,
             app,
             transcript_view,
             ctx,
@@ -21020,6 +21176,7 @@ mod golden_tests {
             head: Default::default(),
             usual_so_far_tokens: None,
         };
+        let header = test_run_header(None, None);
         let mut app = crate::keys::App::new(false);
         let mut terminal = Terminal::new(TestBackend::new(width, 14)).unwrap();
         terminal
@@ -21029,6 +21186,7 @@ mod golden_tests {
                     f.area(),
                     true,
                     &screen,
+                    &header,
                     &mut app,
                     None,
                     &ctx,
@@ -21547,6 +21705,7 @@ mod golden_tests {
             no_animation: true,
         };
         let screen = prompt_detail_tape_screen(2, 60);
+        let header = test_run_header(None, None);
         let mut app = crate::keys::App::new(false);
         app.selected_path = Some("prime.ask".to_string());
         let backend = TestBackend::new(50, 14);
@@ -21557,6 +21716,7 @@ mod golden_tests {
                     f,
                     f.area(),
                     &screen,
+                    &header,
                     &mut app,
                     None,
                     "2026-01-01T00:00:05Z",
@@ -21582,6 +21742,7 @@ mod golden_tests {
                     f,
                     f.area(),
                     &screen,
+                    &header,
                     &mut app,
                     None,
                     "2026-01-01T00:00:05Z",
@@ -21607,6 +21768,7 @@ mod golden_tests {
                         f,
                         f.area(),
                         &screen,
+                        &header,
                         &mut app,
                         None,
                         "2026-01-01T00:00:05Z",

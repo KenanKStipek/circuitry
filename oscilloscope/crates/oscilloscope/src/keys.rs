@@ -1915,7 +1915,9 @@ pub fn visible_rows<'a>(rows: &'a [Row], app: &App) -> Vec<&'a Row> {
 /// list would desync the Tape's own selection from what's on screen
 /// -- `/` on the Tape instead jumps the selection to a match
 /// ([`tape_row_matching_filter`]), rather than restricting either
-/// list.
+/// list. `■ Run Started` is the list's own first line and is
+/// selectable too (issue #908), under the root's own path `prime`,
+/// so `↑` from the top row and `Home` reach the run's own pane.
 pub fn visible_rows_for_tape(
     screen: &oscilloscope_core::screens::TapeScreen,
 ) -> Vec<oscilloscope_core::render::Row> {
@@ -1923,6 +1925,23 @@ pub fn visible_rows_for_tape(
         .items
         .iter()
         .filter_map(|item| match item {
+            oscilloscope_core::screens::TapeItem::RunStarted { .. } => {
+                Some(oscilloscope_core::render::Row {
+                    path: "prime".to_string(),
+                    depth: 0,
+                    label: "Run Started".to_string(),
+                    kind: oscilloscope_core::render::RowKind::Root,
+                    status: oscilloscope_core::model::RowStatus {
+                        kind: oscilloscope_core::model::StatusKind::Done,
+                        skip_reason: None,
+                        retrying: false,
+                    },
+                    duration_s: None,
+                    loop_progress: None,
+                    dim: None,
+                    has_children: false,
+                })
+            }
             oscilloscope_core::screens::TapeItem::Row(row) => {
                 Some(oscilloscope_core::render::Row {
                     path: row.path.clone(),

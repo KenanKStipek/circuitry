@@ -1716,13 +1716,17 @@ fn build_loop_fork(rows: &[Row], i: usize, ctx: &Ctx<'_>) -> (Fork, usize) {
     )
 }
 
+/// `Start` stands for the run itself, under the root's own path
+/// `prime` (issue #908): `←` from the first station of the run's own
+/// level reaches it, and the Selected pane shows the run's own pane.
+/// `End` keeps the empty path, which no `←→` list ever holds.
 fn start_station(header: &Header, zone: &dyn crate::format::ClockZone) -> Station {
     let clock = header
         .run_start_ts
         .as_deref()
         .and_then(|ts| crate::format::format_clock_time(ts, zone));
     Station {
-        path: String::new(),
+        path: "prime".to_string(),
         selectable: true,
         is_edge: true,
         row_kind: RowKind::Root,
@@ -1848,11 +1852,10 @@ fn rail_item_path(item: &RailItem) -> Option<&str> {
 fn flatten_lane_stations(items: &[RailItem]) -> Vec<String> {
     let mut out = Vec::new();
     for item in items {
-        // The Start/End sentinel stations share an identical empty
-        // path (`rail::start_station`/`end_station`'s own doc) --
-        // neither names a real effect for `enter`/the Selected pane
-        // to show, and the empty path can't tell the two apart from
-        // each other, so neither is a station `←→` can land on.
+        // The End sentinel's own empty path (`end_station`) names
+        // nothing for `enter`/the Selected pane to show, so it is
+        // never a station `←→` can land on; Start's is the root's
+        // own `prime` (`start_station`).
         if let Some(path) = rail_item_path(item).filter(|p| !p.is_empty()) {
             out.push(path.to_string());
         }
@@ -3350,41 +3353,24 @@ mod tests {
         );
     }
 
-    /// Issue #704 rule 3: the Start/End sentinel stations
-    /// (`start_station`/`end_station`) share an identical empty
-    /// path -- neither is a station `←→` can land on, since the
-    /// empty path can't tell the two apart and resolves to no real
-    /// effect at all.
+    /// Issue #908: `Start` (`start_station`) stands for the run under
+    /// the root's own path `prime`, so `←` from the first station
+    /// reaches it; `End` (`end_station`) keeps the empty path and is
+    /// never a station `←→` can land on.
     #[test]
-    fn lane_stations_excludes_the_start_and_end_sentinels() {
+    fn lane_stations_reaches_start_but_never_end() {
+        let header = minimal_header();
+        let zone = chrono::FixedOffset::east_opt(0).unwrap();
         let rail = super::Rail {
             items: vec![
-                super::RailItem::Station(super::Station {
-                    path: String::new(),
-                    selectable: true,
-                    is_edge: true,
-                    row_kind: crate::render::RowKind::Root,
-                    status: StatusKind::Done,
-                    name: "Start".to_string(),
-                    headline: super::Headline::Blank,
-                    detail: super::Detail::Blank,
-                }),
+                super::RailItem::Station(super::start_station(&header, &zone)),
                 nav_station("prime.a"),
-                super::RailItem::Station(super::Station {
-                    path: String::new(),
-                    selectable: true,
-                    is_edge: true,
-                    row_kind: crate::render::RowKind::Root,
-                    status: StatusKind::Done,
-                    name: "End".to_string(),
-                    headline: super::Headline::Blank,
-                    detail: super::Detail::Blank,
-                }),
+                super::RailItem::Station(super::end_station(&header)),
             ],
         };
         assert_eq!(
             super::lane_stations(&rail, Some("prime.a")),
-            vec!["prime.a".to_string()]
+            vec!["prime".to_string(), "prime.a".to_string()]
         );
     }
 
@@ -5244,6 +5230,7 @@ effects:
         assert_eq!(
             lane_stations(&before_rail, None),
             vec![
+                "prime".to_string(),
                 "prime.__if".to_string(),
                 "prime.a_then".to_string(),
                 "prime.__if_1".to_string(),
@@ -5282,6 +5269,7 @@ effects:
         assert_eq!(
             lane_stations(&after_rail, None),
             vec![
+                "prime".to_string(),
                 "prime.__if".to_string(),
                 "prime.__if_1".to_string(),
                 "prime.b_then".to_string(),
@@ -5366,7 +5354,11 @@ effects:
         );
         assert_eq!(
             lane_stations(&rail, None),
-            vec!["prime.__if".to_string(), "prime.b_step".to_string()],
+            vec![
+                "prime".to_string(),
+                "prime.__if".to_string(),
+                "prime.b_step".to_string()
+            ],
             "a's own then/else rows must not draw again as plain stations after b_step"
         );
     }
@@ -5434,6 +5426,7 @@ effects:
         assert_eq!(
             lane_stations(&rail, None),
             vec![
+                "prime".to_string(),
                 "prime.b_step".to_string(),
                 "prime.__if".to_string(),
                 "prime.a_then".to_string(),
@@ -5527,6 +5520,7 @@ effects:
         assert_eq!(
             lane_stations(&rail, None),
             vec![
+                "prime".to_string(),
                 "prime.__if".to_string(),
                 "prime.w".to_string(),
                 "prime.u".to_string(),
@@ -5576,7 +5570,8 @@ effects:
     /// collapses the two into the one station the rail actually
     /// draws, the same as a named decision's Station/Fork pair
     /// already does; the host's own path must never show up as a
-    /// bogus station of its own.
+    /// bogus station of its own (`Start`, the run's own first
+    /// station, alone carries the root's path, issue #908).
     #[test]
     fn an_unnamed_ifs_own_fork_shares_its_stations_own_path() {
         let plan = compile_doc(&unnamed_if_yaml("a", "b"));
@@ -5595,8 +5590,14 @@ effects:
             }
         }
         let lanes = lane_stations(&rail, None);
-        assert!(
-            !lanes.contains(&"prime".to_string()),
+        assert_eq!(
+            lanes.iter().position(|p| p == "prime"),
+            Some(0),
+            "only Start carries the root's path: {lanes:?}"
+        );
+        assert_eq!(
+            lanes.iter().filter(|p| *p == "prime").count(),
+            1,
             "the host's own bare path must not be a station of its own: {lanes:?}"
         );
     }

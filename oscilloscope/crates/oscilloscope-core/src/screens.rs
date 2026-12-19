@@ -3779,6 +3779,10 @@ pub fn build_tape(
     previews_on: bool,
     now: &str,
 ) -> TapeScreen {
+    // `■ Run Started` is selected under the root's own path (issue
+    // #908) and has a pane of its own -- the root never becomes a
+    // focused step.
+    let selected_path = selected_path.filter(|p| *p != "prime");
     let find_selected_row = |p: &str| {
         rows.iter()
             .find(|r| r.path == p)
@@ -6662,6 +6666,9 @@ pub fn build_flow(
     // the rail must not make every other station's own pane
     // unreachable).
     let pass_path = match selected_path {
+        // `Start`, selected under the root's own path (issue #908),
+        // has the run's own pane -- no pass stands in for it.
+        Some("prime") => None,
         // Nothing selected: the pass whose own steps the rail shows,
         // when the level is inside one -- after `enter`, `[` or `]`
         // that is not always the pass being run -- and the default
@@ -6701,7 +6708,12 @@ pub fn build_flow(
     let mut selected_decision = None;
     let mut selected_step = None;
     if selected_pass.is_none() {
-        if let Some(row) = selected_path.and_then(|path| rows.iter().find(|r| r.path == path)) {
+        // The root itself (`Start`'s own path) is never a selected
+        // step.
+        if let Some(row) = selected_path
+            .filter(|path| *path != "prime")
+            .and_then(|path| rows.iter().find(|r| r.path == path))
+        {
             if row.kind == RowKind::If {
                 let node = flat.get(&row.path);
                 let branch = node.and_then(|n| n.branch.clone());
