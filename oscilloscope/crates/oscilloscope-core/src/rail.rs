@@ -2149,6 +2149,7 @@ pub fn build_level_rail(
         rows,
         host_idx + 1,
         rows[host_idx].depth + 1,
+        host,
         &ctx,
     ));
     if is_root {
@@ -2161,22 +2162,134 @@ pub fn build_level_rail(
 }
 
 /// `rows[start..]`'s own run at `depth`, stopping at the first row
-/// shallower than it -- quick, finished tool steps merged first
-/// ([`merge_quick_level_steps`]), then dispatched one child at a
-/// time ([`build_one_level_child`]).
-fn build_level_children(rows: &[Row], start: usize, depth: usize, ctx: &Ctx<'_>) -> Vec<LevelItem> {
+/// shallower than it. An unnamed `if` on `host` writes no row of its
+/// own ([`build_level`]'s own doc comment) -- spliced in here from
+/// [`PlanTree::unnamed_if_decisions`] exactly the way `build_level`
+/// already does for the flat rail, before quick, finished tool steps
+/// merge ([`merge_quick_level_steps`], which never merges one of
+/// these decisions' own branch rows into a run with an unrelated
+/// sibling, keeping every path this splicing matches on intact);
+/// everything else dispatches one child at a time
+/// ([`build_one_level_child`]).
+fn build_level_children(
+    rows: &[Row],
+    start: usize,
+    depth: usize,
+    host: &str,
+    ctx: &Ctx<'_>,
+) -> Vec<LevelItem> {
     let mut end = start;
     while end < rows.len() && rows[end].depth >= depth {
         end += 1;
     }
-    let merged = merge_quick_level_steps(&rows[start..end], depth);
+    let normalized_host = crate::plan::normalize_pass_segments(host);
+    let unnamed: Vec<UnnamedIfDecision> = ctx
+        .plan
+        .unnamed_if_decisions()
+        .iter()
+        .filter(|d| d.host_path == normalized_host)
+        .map(|d| concretize_decision(d, &normalized_host, host))
+        .collect();
+    let mut protected: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
+    for d in &unnamed {
+        protected.extend(d.then_paths.iter().map(String::as_str));
+        protected.extend(d.else_paths.iter().map(String::as_str));
+    }
+    let merged = merge_quick_level_steps(&rows[start..end], depth, &protected);
+
+    let mut unnamed_emitted = vec![false; unnamed.len()];
+    let mut hidden: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     let mut items = Vec::new();
     let mut i = 0;
     while i < merged.len() {
+        if merged[i].depth > depth {
+            i += 1;
+            continue;
+        }
+        let row = &merged[i];
+        if hidden.contains(&row.path) {
+            i += 1;
+            while i < merged.len() && merged[i].depth > depth {
+                i += 1;
+            }
+            continue;
+        }
+
+        // Ported from `build_level`'s own identical while-loop: a
+        // decision with no evidence of its own still has a real plan
+        // position, proven by the first later sibling's own row to
+        // appear -- spliced in right here, ahead of that row.
+        while let Some(k) = (0..unnamed.len()).find(|&k| {
+            !unnamed_emitted[k]
+                && unnamed[k].later_siblings.iter().any(|p| p == &row.path)
+                && !any_branch_started(ctx.unfolded_rows, &unnamed[k].then_paths)
+                && !any_branch_started(ctx.unfolded_rows, &unnamed[k].else_paths)
+        }) {
+            unnamed_emitted[k] = true;
+            let (station, fork, _, hide) =
+                build_unnamed_decision(&unnamed[k], &merged, i, depth, k, ctx);
+            items.push(LevelItem::Station(station));
+            items.push(LevelItem::Fork(fork));
+            hidden.extend(hide);
+            hidden.extend(unnamed[k].then_paths.iter().cloned());
+            hidden.extend(unnamed[k].else_paths.iter().cloned());
+            let branch_paths: Vec<&String> = unnamed[k]
+                .then_paths
+                .iter()
+                .chain(unnamed[k].else_paths.iter())
+                .collect();
+            for j in 0..unnamed.len() {
+                if unnamed_emitted[j] {
+                    continue;
+                }
+                let own_paths: Vec<&String> = unnamed[j]
+                    .then_paths
+                    .iter()
+                    .chain(unnamed[j].else_paths.iter())
+                    .collect();
+                if !own_paths.is_empty() && own_paths.iter().all(|p| branch_paths.contains(p)) {
+                    unnamed_emitted[j] = true;
+                }
+            }
+        }
+
+        if let Some(pos) = (0..unnamed.len()).find(|&k| {
+            !unnamed_emitted[k]
+                && unnamed[k]
+                    .then_paths
+                    .iter()
+                    .chain(unnamed[k].else_paths.iter())
+                    .any(|p| p == &row.path)
+        }) {
+            unnamed_emitted[pos] = true;
+            let (station, fork, consumed, hide) =
+                build_unnamed_decision(&unnamed[pos], &merged, i, depth, pos, ctx);
+            items.push(LevelItem::Station(station));
+            items.push(LevelItem::Fork(fork));
+            hidden.extend(hide);
+            i += consumed;
+            continue;
+        }
+
         let (built, next) = build_one_level_child(&merged, i, depth, ctx);
         items.extend(built);
         i = next;
     }
+
+    // A decision no row ever triggered -- neither its own branches
+    // nor any later sibling of its own ever started -- has nothing
+    // left at this level to prove it comes before, so it draws last,
+    // still pending (`build_level`'s own trailing fallback).
+    for (k, decision) in unnamed.iter().enumerate() {
+        if unnamed_emitted[k] {
+            continue;
+        }
+        let (station, fork, _, _) =
+            build_unnamed_decision(decision, &merged, merged.len(), depth, k, ctx);
+        items.push(LevelItem::Station(station));
+        items.push(LevelItem::Fork(fork));
+    }
+
     items.extend(build_level_ahead_children(&rows[start..end], depth, ctx));
     items
 }
@@ -2333,14 +2446,29 @@ fn sibling_pass_ahead_rows(
 /// duration standing in for the whole run -- never a step with
 /// children (a quick step never has any) or any other container, so
 /// this is always safe to run before the main per-child walk below
-/// without disturbing a later container's own subtree.
-fn merge_quick_level_steps(rows: &[Row], depth: usize) -> Vec<Row> {
+/// without disturbing a later container's own subtree. `protected`
+/// (an unnamed `if`'s own branch paths at this same host, issue
+/// #863) never merges, even when quick: `build_level_children`'s
+/// own decision splicing matches these rows by their exact path
+/// afterwards, which a merge would have already erased.
+fn merge_quick_level_steps(
+    rows: &[Row],
+    depth: usize,
+    protected: &std::collections::BTreeSet<&str>,
+) -> Vec<Row> {
     let mut out = Vec::with_capacity(rows.len());
     let mut i = 0;
     while i < rows.len() {
-        if rows[i].depth == depth && crate::fold::is_quick_step(&rows[i]) {
+        if rows[i].depth == depth
+            && crate::fold::is_quick_step(&rows[i])
+            && !protected.contains(rows[i].path.as_str())
+        {
             let mut j = i + 1;
-            while j < rows.len() && rows[j].depth == depth && crate::fold::is_quick_step(&rows[j]) {
+            while j < rows.len()
+                && rows[j].depth == depth
+                && crate::fold::is_quick_step(&rows[j])
+                && !protected.contains(rows[j].path.as_str())
+            {
                 j += 1;
             }
             if j - i >= 2 {
@@ -2621,7 +2749,7 @@ fn build_level_band(
         }),
     ];
     if let Some(start) = trailing_start {
-        items.extend(build_level_children(rows, start, depth + 1, ctx));
+        items.extend(build_level_children(rows, start, depth + 1, &row.path, ctx));
     }
     (items, j)
 }
@@ -4196,6 +4324,68 @@ effects:
             items
                 .iter()
                 .any(|it| matches!(it, LevelItem::Fork(f) if f.path == "prime.gate"))
+        );
+    }
+
+    /// Issue #863: an unnamed `if` writes no row of its own
+    /// ([`build_level`]'s own doc comment) -- the level's own rail
+    /// must splice its decision in the same way the flat rail
+    /// already does, never let its taken branch's step float up as
+    /// a bare top-level station with no decision in front of it.
+    #[test]
+    fn an_unnamed_decision_keeps_its_own_station_and_fork_at_the_chosen_level() {
+        let plan = compile_doc(
+            r#"
+effects:
+  - type: if
+    if: {mode: cel, expr: "false"}
+    then:
+      - name: a_then
+        type: tool
+        provider: shell
+        params: {command: sleep, args: ["0.1"], allowed_commands: ["sleep"]}
+  - type: if
+    if: {mode: cel, expr: "true"}
+    then:
+      - name: b_then
+        type: tool
+        provider: shell
+        params: {command: sleep, args: ["0.1"], allowed_commands: ["sleep"]}
+"#,
+        );
+        let state = serde_json::json!({
+            "prime": {
+                "meta": {"created_at": "2026-01-01T00:00:00Z", "completed_at": "2026-01-01T00:00:00Z"},
+                "b_then": {
+                    "meta": {"created_at": "2026-01-01T00:00:00Z", "completed_at": "2026-01-01T00:00:00Z"},
+                    "value": "ok"
+                }
+            }
+        });
+        let items = build_level_rail_for(&plan, &state, "prime");
+        let decision_paths: Vec<&str> = items
+            .iter()
+            .filter_map(|it| match it {
+                LevelItem::Station(s) if s.row_kind == RowKind::If => Some(s.path.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            decision_paths.len(),
+            2,
+            "expected both unnamed ifs to keep their own decision station: {items:?}"
+        );
+        assert!(
+            !items.iter().any(
+                |it| matches!(it, LevelItem::Station(s) if s.path == "prime.a_then" || s.path == "prime.b_then")
+            ),
+            "a taken branch's own step must only ever draw inside its decision's fork, never as a bare top-level station: {items:?}"
+        );
+        assert!(
+            items
+                .iter()
+                .any(|it| matches!(it, LevelItem::Fork(f) if f.lanes.iter().any(|l| lane_owns(l, "prime.b_then")))),
+            "expected b's own taken lane to hold its real step: {items:?}"
         );
     }
 
