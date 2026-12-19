@@ -2163,7 +2163,7 @@ pub fn build_level_rail(
     // DESIGN.md: a parallel section that is a level of its own (a
     // container's own chain of single-child wrappers bottoms out at
     // one, [`crate::level::choose_level`]/[`crate::level::enter_
-    // level`]'s own newest rule) has no children of its own to draw
+    // level`]'s own rule) has no children of its own to draw
     // as this level's own rail -- its rail is its own station and
     // its own band, exactly as it would draw sitting inside some
     // other level's rail instead ([`build_level_band`]).
@@ -4738,13 +4738,12 @@ effects:
         );
     }
 
-    /// Issue #863 follow-up: once `enter` has opened a merged
-    /// quick-steps station in place (`prime.a` in `expanded_quick_
-    /// steps`), the level's own rail draws its three steps as their
-    /// own stations again instead of the one merged count -- without
-    /// this fix, `merge_quick_level_steps` took no such set at all,
-    /// so this run always drew as a single `a ·3` station regardless
-    /// of what had been opened.
+    /// Issue #863: once `enter` has opened a merged quick-steps
+    /// station in place (`prime.a` in `expanded_quick_steps`), the
+    /// level's own rail draws its three steps as their own stations
+    /// again instead of the one merged count: `merge_quick_level_
+    /// steps` leaves a run whose first step's own path is in that
+    /// set exactly as it is, drawn as its own stations instead.
     #[test]
     fn an_opened_quick_steps_group_draws_as_its_own_stations_again() {
         let plan = compile_doc(

@@ -1863,10 +1863,11 @@ effects:
         // second is the one actually running -- `esc` from there
         // must still climb straight past the loop (never stopping at
         // the loop itself, which is never a level of its own),
-        // selecting it on the loop's own parent rail. Before this,
-        // `entry_descends_to` picked the *running* pass to compare
-        // `cursor` against, which an earlier pass never matches, and
-        // the climb stopped one level short, at the loop.
+        // selecting it on the loop's own parent rail, even though
+        // `entry_descends_to`'s own pick only ever matches the pass
+        // currently running, never an earlier one `cursor` still
+        // names: the loop case in `exit_level` climbs past it
+        // outright instead of asking `entry_descends_to` at all.
         assert_eq!(
             exit_level(&rows, "prime.loop.iter_0", &plan),
             Some(("prime".to_string(), "prime.loop".to_string()))
@@ -2128,9 +2129,11 @@ effects:
 
     #[test]
     fn adjacent_pass_does_nothing_across_a_tree_loops_own_lanes() {
-        // Without the loop-flow check this reads the two lanes as
-        // the sequential passes `[`/`]` step between (same `iter_N`
-        // path shape) and crosses from `iter_0` to `iter_1`.
+        // `adjacent_pass` checks the loop's own flow before crossing
+        // between `iter_N` paths, so a tree loop's two lanes, which
+        // share that same path shape with a sequential loop's own
+        // passes, never cross from `iter_0` to `iter_1` the way
+        // `[`/`]` step between actual passes.
         let plan = tree_each_loop_plan();
         let rows = vec![
             row("prime", 0, RowKind::Root, StatusKind::Running, true),

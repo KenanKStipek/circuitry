@@ -1269,7 +1269,7 @@ impl App {
                     self.expanded_quick_steps.insert(path);
                 }
             }
-            // Issue #863 follow-up: `enter` on the Flow's own merged
+            // Issue #863: `enter` on the Flow's own merged
             // quick-steps station opens it in place, the same
             // "expand in place" the Tape's own quick-steps row does
             // just above -- checked ahead of `flow_enter_target`,

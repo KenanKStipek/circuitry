@@ -2156,7 +2156,7 @@ fn build_flow_screen_if_active(
         oscilloscope_core::level::adjacent_pass(&render_state.unfolded_rows, &level, false, plan);
     app.flow_pass_next =
         oscilloscope_core::level::adjacent_pass(&render_state.unfolded_rows, &level, true, plan);
-    // Issue #863 follow-up: `enter`'s own "open in place" target, on
+    // Issue #863: `enter`'s own "open in place" target, on
     // a merged quick-steps station that isn't already open -- once
     // it is, the group draws as its own stations and `enter` falls
     // through to the plain full-screen toggle instead.
@@ -8809,15 +8809,14 @@ mod tests {
 
     // Issue #828: a terminal lost in the very same tick as a
     // delivered signal also makes `run_tui`'s loop forward a second,
-    // synthetic SIGHUP to the engine (`cancel_for_lost_terminal`) --
-    // on `origin/main`, before this fix, the run's own exit code came
-    // from whichever of the two signals the engine happened to die
-    // from, not from the one osi itself actually received, so this
-    // exact case could (and once did, see the issue) report 129
-    // instead of 130. `exit_code_with_signal_priority` is the
-    // decision both `run_tui`'s `finish_run` call and `watch_exit_
-    // code` make it through, so it's testable with no terminal, no
-    // engine and no real signal at all.
+    // synthetic SIGHUP to the engine (`cancel_for_lost_terminal`).
+    // `exit_code_with_signal_priority` picks the signal osi itself
+    // actually received over whichever of the two signals the engine
+    // happened to die from, so this exact case reports 130, not 129.
+    // Both `run_tui`'s `finish_run` call and `watch_exit_code` make
+    // their own exit code through that same decision, so it's
+    // testable with no terminal, no engine and no real signal at
+    // all.
     #[test]
     fn a_delivered_sigint_wins_over_a_terminal_lost_the_same_tick() {
         // The terminal-lost fallback, standing in for whatever the
@@ -10085,11 +10084,11 @@ mod tests {
         );
     }
 
-    /// Issue #863 follow-up: `enter` on a merged quick-steps station
-    /// on the Flow opens it in place, the same "expand in place" the
-    /// Tape's own quick-steps row already does -- before this fix,
-    /// `enter` had no target to arm for a plain step like this one,
-    /// so it fell straight through to the full-screen toggle instead.
+    /// Issue #863: `enter` on a merged quick-steps station on the
+    /// Flow opens it in place, the same "expand in place" the
+    /// Tape's own quick-steps row already does, rather than falling
+    /// through to the full-screen toggle a plain step's `enter`
+    /// falls through to with no target armed.
     #[test]
     fn enter_on_the_flows_own_merged_quick_steps_station_opens_it_in_place() {
         let plan = PlanTree::empty();
