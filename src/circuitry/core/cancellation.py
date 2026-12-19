@@ -1527,7 +1527,7 @@ def _translate_newlines(data: bytes, encoding: str, errors: str) -> str:
     return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
-#: How long :func:`_wait_after_kill` polls `Popen.poll()` for a process
+#: How long :func:`_wait_after_kill` waits (``Popen.wait`` with a timeout) for a process
 #: `kill_process_group` already sent SIGKILL to before giving up on that
 #: and reaping it directly instead (#838).
 _KILL_WAIT_DEADLINE_SECONDS = 5.0
@@ -1570,10 +1570,7 @@ def _wait_after_kill(
     call that still goes anywhere near it, would only repeat the bug
     this function exists to end. *deadline_seconds*, left at its default
     of ``None``, reads module-level :data:`_KILL_WAIT_DEADLINE_SECONDS`
-    at call time rather than once at import time, so a test can lower it
-    (``monkeypatch.setattr(cancellation, "_KILL_WAIT_DEADLINE_SECONDS", ...)``)
-    without this function's own default argument having already captured
-    the old value.
+    at call time rather than once at import time.
     """
     if deadline_seconds is None:
         deadline_seconds = _KILL_WAIT_DEADLINE_SECONDS
@@ -1617,7 +1614,7 @@ def _reap_with_waitpid(proc: subprocess.Popen[Any], *, deadline_seconds: float =
     """Set *proc*'s own ``returncode`` via a direct ``os.waitpid`` call,
     bypassing ``Popen``'s own ``_waitpid_lock`` entirely (#838) -- called
     only once :func:`_wait_after_kill`'s own deadline has already passed
-    with ``poll()`` never once seeing the process reaped through it.
+    with ``wait()`` never once seeing the process reaped through it.
 
     POSIX only, like the rest of this module's own process-group handling
     -- falls back to a plain, unbounded ``proc.wait()`` on any other

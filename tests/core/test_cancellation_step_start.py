@@ -266,10 +266,10 @@ def test_run_tracked_still_ends_and_reaps_when_popens_own_wait_lock_is_held(
     lock-free fallback.
 
     Lowers the module's own kill-wait deadline first, so the fallback
-    kicks in well under a second rather than after the real one; without
-    the fix, this call would never return at all, so it runs on a thread
-    joined with a timeout instead of directly -- a hang then fails this
-    test instead of the whole suite.
+    kicks in well under a second rather than after the real one. A wait
+    that never returns would hang the whole suite, so the call runs on a
+    thread joined with a timeout instead of directly -- a hang then fails
+    this test alone.
     """
     monkeypatch.setattr(cancellation, "_KILL_WAIT_DEADLINE_SECONDS", 0.2)
     marker = f"cancel893-stucklock-{uuid.uuid4()}"
@@ -303,7 +303,9 @@ def test_run_tracked_still_ends_and_reaps_when_popens_own_wait_lock_is_held(
         f"run_tracked was still stuck after {elapsed:.2f}s with the wait lock held"
     )
     assert isinstance(outcome.get("exc"), KeyboardInterrupt)
-    assert elapsed < 1.0, f"run_tracked took {elapsed:.2f}s to return"
+    # Well under the real deadline (5 s, then a 2 s fallback wait), with
+    # room for a slow machine.
+    assert elapsed < 3.0, f"run_tracked took {elapsed:.2f}s to return"
 
     assert "proc" in captured, "the fake _communicate_promptly was never reached"
     assert captured["proc"].returncode is not None, "returncode was never set"
@@ -315,13 +317,12 @@ def test_run_tracked_cleans_up_when_building_its_own_reader_threads_raises(
 ) -> None:
     """The process is already tracked by the time ``run_tracked`` builds
     its own reader threads for ``on_line``/``on_live_chunk`` -- a
-    ``threading.Thread(...)`` call failing there (``RuntimeError: can't
-    start new thread``) must still end with the child killed and
-    reaped, the deferred-signal region closed, and the original
-    exception propagating, exactly like a failure anywhere else in this
-    stretch. Confirmed by reverting the fix under test: that version
-    leaves the region open, so the ``_defer_depth`` assertion below
-    fails instead."""
+    ``threading.Thread(...)`` call failing there (a ``MemoryError``, say;
+    the test raises a ``RuntimeError``) must still end with the child
+    killed and reaped, the deferred-signal region closed, and the
+    original exception propagating, exactly like a failure anywhere
+    else in this stretch. The exception is held until the region's
+    depth is read, so its frames can't close the region for it."""
     marker = f"cancel893-readerthread-{uuid.uuid4()}"
     captured: dict[str, Any] = {}
 
@@ -337,26 +338,35 @@ def test_run_tracked_cleans_up_when_building_its_own_reader_threads_raises(
 
     def _fake_thread(*args: Any, **kwargs: Any) -> Any:
         if kwargs.get("target") is cancellation._read_lines_promptly:
-            raise RuntimeError("can't start new thread")
+            raise RuntimeError("no reader thread")
         return real_thread(*args, **kwargs)
 
     monkeypatch.setattr(cancellation.threading, "Thread", _fake_thread)
 
     depth_before = cancellation._defer_depth
 
-    with pytest.raises(RuntimeError, match="can't start new thread"):
-        run_tracked(
-            _sleep_forever_cmd(marker),
-            new_session=True,
-            timeout=10.0,
-            on_line=lambda line: None,
+    try:
+        with pytest.raises(RuntimeError, match="no reader thread") as raised:
+            run_tracked(
+                _sleep_forever_cmd(marker),
+                new_session=True,
+                timeout=10.0,
+                on_line=lambda line: None,
+            )
+        depth_after = cancellation._defer_depth
+        del raised
+        assert depth_after == depth_before, (
+            "the deferred-signal region was left open after the exception"
         )
-
-    assert cancellation._defer_depth == depth_before, (
-        "the deferred-signal region was left open after the exception"
-    )
-    assert "pid" in captured, "the fake _isolated_pgid was never reached"
-    assert _wait_until_pid_gone(captured["pid"]), "the child was never reaped"
+        assert "pid" in captured, "the fake _isolated_pgid was never reached"
+        assert _wait_until_pid_gone(captured["pid"]), "the child was never reaped"
+    finally:
+        cancellation._defer_depth = depth_before
+        if "pid" in captured:
+            try:
+                os.killpg(captured["pid"], signal.SIGKILL)
+            except OSError:
+                pass
 
 
 def test_an_uncancelled_run_tracked_call_is_unaffected(
