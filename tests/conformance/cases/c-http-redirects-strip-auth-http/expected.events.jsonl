@@ -1,4 +1,4 @@
-{"v":1,"seq":0,"ts":"2026-11-10T03:30:34.106Z","ev":"run_start","run_id":"381d0769-73bd-4730-a2f8-06756ea856dc","orchestration":"orchestration.yml","config":null,"engine":"cof 0.1.0","pid":12696}
+{"v":1,"seq":0,"ts":"2026-11-10T03:30:34.106Z","ev":"run_start","run_id":"381d0769-73bd-4730-a2f8-06756ea856dc","orchestration":"orchestration.yml","label":"c-http-redirects-strip-auth-http","config":null,"engine":"cof 0.1.0","pid":12696}
 {"v":1,"seq":1,"ts":"2026-11-10T03:30:34.107Z","ev":"start","id":0,"path":"prime"}
 {"v":1,"seq":2,"ts":"2026-11-10T03:30:34.107Z","ev":"start","id":1,"path":"prime.refused"}
 {"v":1,"seq":3,"ts":"2026-11-10T03:30:34.109Z","ev":"end","id":1,"path":"prime.refused","ok":false,"ms":2,"error":"HTTP 301: Moved Permanently: redirect not followed (redirects: strip_auth follows https only)"}

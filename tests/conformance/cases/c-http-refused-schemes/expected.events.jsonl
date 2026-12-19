@@ -1,4 +1,4 @@
-{"v":1,"seq":0,"ts":"2026-11-16T12:03:33.753Z","ev":"run_start","run_id":"560a87ae-fea2-471c-933d-2d8568887b77","orchestration":"orchestration.yml","config":"config.json","engine":"cof 0.1.0","pid":93225}
+{"v":1,"seq":0,"ts":"2026-11-16T12:03:33.753Z","ev":"run_start","run_id":"560a87ae-fea2-471c-933d-2d8568887b77","orchestration":"orchestration.yml","label":"c-http-refused-schemes","config":"config.json","engine":"cof 0.1.0","pid":93225}
 {"v":1,"seq":1,"ts":"2026-11-16T12:03:33.754Z","ev":"start","id":0,"path":"prime"}
 {"v":1,"seq":2,"ts":"2026-11-16T12:03:33.754Z","ev":"start","id":1,"path":"prime.ftp_scheme"}
 {"v":1,"seq":3,"ts":"2026-11-16T12:03:33.755Z","ev":"end","id":1,"path":"prime.ftp_scheme","ok":false,"ms":0,"error":"unsupported URL scheme 'ftp' in 'ftp://example.invalid/x': only http or https is supported"}

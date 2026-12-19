@@ -1,4 +1,4 @@
-{"v":1,"seq":0,"ts":"2026-11-18T21:36:12.711Z","ev":"run_start","run_id":"9c4b0407-38d5-4a2f-a351-868f316d288b","orchestration":"orchestration.yml","config":null,"engine":"cof 0.1.0","pid":8621}
+{"v":1,"seq":0,"ts":"2026-11-18T21:36:12.711Z","ev":"run_start","run_id":"9c4b0407-38d5-4a2f-a351-868f316d288b","orchestration":"orchestration.yml","label":"on-error-if","config":null,"engine":"cof 0.1.0","pid":8621}
 {"v":1,"seq":1,"ts":"2026-11-18T21:36:12.714Z","ev":"start","id":0,"path":"prime"}
 {"v":1,"seq":2,"ts":"2026-11-18T21:36:12.714Z","ev":"start","id":1,"path":"prime.gate_skip"}
 {"v":1,"seq":3,"ts":"2026-11-18T21:36:12.714Z","ev":"decision","path":"prime.gate_skip","kind":"if","mode":"cel","branch":null,"values":{},"unset":["state.input.missing"],"error":"CEL expression 'state.input.missing > 1' reads unset state path 'state.input.missing' and is marked strict."}

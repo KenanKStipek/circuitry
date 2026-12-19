@@ -10,12 +10,13 @@ file_structure:
     - version (string, optional — free-form; see below)
     - interface (object, optional — declared inputs/outputs; see the interface section)
     - finally (array, optional — cleanup effects, run after effects completes whether it succeeded or failed; also legal on a dynamic effect, see its own section)
-    - label (string, optional — a Mustache template for this run's label, rendered once against input.* when the run starts; see below)
+    - name (string, optional — what this orchestration is called: a Mustache template rendered once against input.* when the run starts, into the run's label; see below)
+    - description (string, optional — plain text saying what this orchestration does; changes nothing about a run)
   notes:
     - "adapter and model are only needed when the orchestration contains prompt or reflector effects."
     - "Tool-only orchestrations do not need adapter or model."
     - "version is a free-form version string for this document (e.g. '1.2.0'), for the author's own tracking. It is NOT a schema version and NOT a feature gate — the runtime reads it and ignores it. Omit it unless you are actually versioning the file."
-    - "label lets a run say what it's for, e.g. label: \"ticket {{input.ticket}}\" — rendered once, against input.* only, when the run starts. --label TEXT on the run command is literal text that wins over it. Cleaned before use: whitespace collapsed, control characters dropped, cut at 64 characters; empty after cleaning means no label. A malformed template is a cof check error; a render failure at run time warns once and the run continues with no label. Only the root document's own label counts — a use child's label is ignored."
+    - "name says what the orchestration is called and is the run's label, e.g. name: \"ticket {{input.ticket}}\" — rendered once, against input.* only, when the run starts; plain text works too. --label TEXT on the run command is literal text that wins over it. Cleaned before use: whitespace collapsed, control characters dropped, cut at 64 characters; empty after cleaning means no label. A malformed template is a cof check error; a render failure at run time warns once and the run continues with no label. Only the root document's own name counts — a use child's name is ignored. Never write a top-level label: it is refused, use name instead (an effect's own label is unrelated)."
     - "Declare interface when the orchestration is meant to be composed by a use effect."
     - "Write only the keys the top level and each effect type list, each at most once. A repeated key, or a near miss of a known key (whlie, max_iteration, adapter on a prompt where provider belongs), is a cof check error; any other unknown key is ignored with a warning."
   valid_adapters: [ollama, openai, anthropic, litellm]

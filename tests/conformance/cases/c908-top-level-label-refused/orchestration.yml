@@ -1,0 +1,7 @@
+label: "ticket {{input.ticket}}"
+effects:
+  - type: tool
+    name: marker
+    label: "the marker"
+    provider: json
+    params: {mode: stringify, input: {x: 1}}

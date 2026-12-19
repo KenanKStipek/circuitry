@@ -1190,11 +1190,11 @@ def run_cmd(
         help=(
             "Literal text for this run's label, shown wherever a run's label "
             "appears (e.g. --events' run_start, runtime.last_run.label). "
-            "Beats the document's top-level label: template; never "
+            "Beats the document's top-level name: template; never "
             "rendered. Cleaned the same way either way: whitespace collapsed "
             "to one space, control characters and escape sequences dropped, "
             "trimmed, and cut at 64 characters; empty after cleaning means no "
-            "label. --resume re-renders the document's label from the same "
+            "label. --resume re-renders the document's name from the same "
             "inputs unless this is given."
         ),
     ),

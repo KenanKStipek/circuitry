@@ -1,4 +1,4 @@
-{"v":1,"seq":0,"ts":"2026-11-18T21:35:54.907Z","ev":"run_start","run_id":"1a468bf4-b1cc-4dc1-95f0-447d89753bef","orchestration":"orchestration.yml","config":null,"engine":"cof 0.1.0","pid":8314}
+{"v":1,"seq":0,"ts":"2026-11-18T21:35:54.907Z","ev":"run_start","run_id":"1a468bf4-b1cc-4dc1-95f0-447d89753bef","orchestration":"orchestration.yml","label":"c389-cel-date-attribute-unresolved","config":null,"engine":"cof 0.1.0","pid":8314}
 {"v":1,"seq":1,"ts":"2026-11-18T21:35:54.909Z","ev":"start","id":0,"path":"prime"}
 {"v":1,"seq":2,"ts":"2026-11-18T21:35:54.909Z","ev":"start","id":1,"path":"prime.year_gate"}
 {"v":1,"seq":3,"ts":"2026-11-18T21:35:54.909Z","ev":"decision","path":"prime.year_gate","kind":"if","mode":"cel","branch":"else","values":{},"unset":["state.input.d.year"]}

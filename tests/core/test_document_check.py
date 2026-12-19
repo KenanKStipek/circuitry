@@ -154,14 +154,14 @@ def test_top_level_prompt_singular_is_a_near_miss_of_prompts() -> None:
 
 
 def test_top_level_near_miss_is_an_error_and_other_keys_warn() -> None:
-    orch = {"modle": "llama3", "name": "mine", "effects": [_TOOL]}
+    orch = {"modle": "llama3", "owner": "mine", "effects": [_TOOL]}
     assert len(unknown_key_errors(orch)) == 1
     assert "top level: unknown key 'modle' on the document — did you mean 'model'?" in (
         unknown_key_errors(orch)[0]
     )
     warnings = unknown_key_warnings(orch)
     assert len(warnings) == 1
-    assert "unknown key 'name' on the document is ignored" in warnings[0]
+    assert "unknown key 'owner' on the document is ignored" in warnings[0]
 
 
 def test_keys_the_runtime_reads_outside_the_schema_are_known() -> None:

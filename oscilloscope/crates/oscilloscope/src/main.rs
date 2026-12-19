@@ -121,7 +121,7 @@ struct RunArgs {
     #[arg(long)]
     no_history: bool,
     /// Literal text for this run's label, passed through to the
-    /// engine unchanged -- wins over the document's `label:`
+    /// engine unchanged -- wins over the document's `name:`
     /// template. Shown in place of the run's generated name wherever
     /// one is shown, from the first frame; `osi watch` has no
     /// `--label`, since it never launches anything.

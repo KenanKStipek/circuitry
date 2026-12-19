@@ -1,4 +1,4 @@
-{"v":1,"seq":0,"ts":"2026-11-10T03:30:28.055Z","ev":"run_start","run_id":"75557581-5d88-4a5d-a4a9-271623aeba4c","orchestration":"orchestration.yml","config":null,"engine":"cof 0.1.0","pid":12612}
+{"v":1,"seq":0,"ts":"2026-11-10T03:30:28.055Z","ev":"run_start","run_id":"75557581-5d88-4a5d-a4a9-271623aeba4c","orchestration":"orchestration.yml","label":"c-http-fail-on-error","config":null,"engine":"cof 0.1.0","pid":12612}
 {"v":1,"seq":1,"ts":"2026-11-10T03:30:28.056Z","ev":"start","id":0,"path":"prime"}
 {"v":1,"seq":2,"ts":"2026-11-10T03:30:28.057Z","ev":"start","id":1,"path":"prime.default_fails"}
 {"v":1,"seq":3,"ts":"2026-11-10T03:30:28.058Z","ev":"end","id":1,"path":"prime.default_fails","ok":false,"ms":2,"error":"HTTP 500: Internal Server Error: boom"}

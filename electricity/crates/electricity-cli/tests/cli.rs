@@ -1773,17 +1773,17 @@ fn help_text_names_every_run_subcommand_option() {
     }
 }
 
-/// `label:` in the document, rendered once against this run's inputs
-/// (#752): `--out`'s `runtime.last_run.label` and `--events`' own
+/// `name:` in the document, rendered once against this run's inputs
+/// (#752, #908): `--out`'s `runtime.last_run.label` and `--events`' own
 /// `run_start.label` (right after `orchestration`) both carry it.
 #[test]
-fn run_subcommand_renders_the_document_label_from_an_input() {
+fn run_subcommand_renders_the_document_name_from_an_input() {
     let (mut cmd, home) = command("run-sub-label-from-input");
     let config = home.config("{}");
     let doc = home.path.join("doc.yml");
     fs::write(
         &doc,
-        "label: 'ticket {{input.ticket}}'\n\
+        "name: 'ticket {{input.ticket}}'\n\
          interface:\n  inputs:\n    ticket: {type: string, default: '42'}\n\
          effects:\n  - type: tool\n    name: t\n    provider: json\n    \
          params: {input: '1'}\n",
@@ -1824,7 +1824,7 @@ fn run_subcommand_renders_the_document_label_from_an_input() {
 }
 
 /// `--label` is literal text, never rendered, and wins over the
-/// document's own `label:` (#752).
+/// document's own `name:` (#752, #908).
 #[test]
 fn run_subcommand_label_flag_overrides_the_document_and_is_not_rendered() {
     let (mut cmd, home) = command("run-sub-label-flag-wins");
@@ -1832,7 +1832,7 @@ fn run_subcommand_label_flag_overrides_the_document_and_is_not_rendered() {
     let doc = home.path.join("doc.yml");
     fs::write(
         &doc,
-        "label: 'from the document'\neffects:\n  - type: tool\n    name: t\n    \
+        "name: 'from the document'\neffects:\n  - type: tool\n    name: t\n    \
          provider: json\n    params: {input: '1'}\n",
     )
     .unwrap();
@@ -1864,7 +1864,7 @@ fn run_subcommand_missing_input_is_no_label_no_warning() {
     let doc = home.path.join("doc.yml");
     fs::write(
         &doc,
-        "label: '{{input.ticket}}'\neffects:\n  - type: tool\n    name: t\n    \
+        "name: '{{input.ticket}}'\neffects:\n  - type: tool\n    name: t\n    \
          provider: json\n    params: {input: '1'}\n",
     )
     .unwrap();
@@ -1887,16 +1887,16 @@ fn run_subcommand_missing_input_is_no_label_no_warning() {
     assert!(state["runtime"]["last_run"].get("label").is_none());
 }
 
-/// A malformed `label:` template warns once, on stderr, and the run
+/// A malformed `name:` template warns once, on stderr, and the run
 /// still succeeds -- the same text `cof run` prints (#752).
 #[test]
-fn run_subcommand_malformed_label_template_warns_once_and_succeeds() {
+fn run_subcommand_malformed_name_template_warns_once_and_succeeds() {
     let (mut cmd, home) = command("run-sub-label-malformed");
     let config = home.config("{}");
     let doc = home.path.join("doc.yml");
     fs::write(
         &doc,
-        "label: '{{#open'\neffects:\n  - type: tool\n    name: t\n    \
+        "name: '{{#open'\neffects:\n  - type: tool\n    name: t\n    \
          provider: json\n    params: {input: '1'}\n",
     )
     .unwrap();
@@ -1916,24 +1916,24 @@ fn run_subcommand_malformed_label_template_warns_once_and_succeeds() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(
         stderr.trim(),
-        "Warning: label: malformed Mustache template: unclosed tag at line 1; the run \
-         continues without a label."
+        "Warning: name: malformed Mustache template: unclosed tag at line 1; the run \
+         continues without a name."
     );
     let state: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&out).unwrap()).unwrap();
     assert!(state["runtime"]["last_run"].get("label").is_none());
 }
 
-/// A non-string `label:` is a structural-check error, same as any
-/// other wrong-typed top-level key (#752) -- never a warning.
+/// A non-string `name:` is a structural-check error, same as any
+/// other wrong-typed top-level key (#908) -- never a warning.
 #[test]
-fn run_subcommand_non_string_label_is_a_structural_error() {
+fn run_subcommand_non_string_name_is_a_structural_error() {
     let (mut cmd, home) = command("run-sub-label-non-string");
     let config = home.config("{}");
     let doc = home.path.join("doc.yml");
     fs::write(
         &doc,
-        "label: 123\neffects:\n  - type: tool\n    name: t\n    \
+        "name: 123\neffects:\n  - type: tool\n    name: t\n    \
          provider: json\n    params: {input: '1'}\n",
     )
     .unwrap();
@@ -1950,7 +1950,37 @@ fn run_subcommand_non_string_label_is_a_structural_error() {
     let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(
         payload["error"],
-        "Orchestration validation failed:\n  - label: 123 is not of type 'string'"
+        "Orchestration validation failed:\n  - name: 123 is not of type 'string'"
+    );
+}
+
+/// A top-level `label:` is refused at load, saying to use `name:`
+/// (#908) -- the same text `cof run` prints.
+#[test]
+fn run_subcommand_top_level_label_is_refused_saying_to_use_name() {
+    let (mut cmd, home) = command("run-sub-label-refused");
+    let config = home.config("{}");
+    let doc = home.path.join("doc.yml");
+    fs::write(
+        &doc,
+        "label: 'ticket 42'\neffects:\n  - type: tool\n    name: t\n    \
+         provider: json\n    params: {input: '1'}\n",
+    )
+    .unwrap();
+    let output = cmd
+        .args([
+            "run",
+            doc.to_str().unwrap(),
+            "--config",
+            config.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1), "{:?}", output.stderr);
+    let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        payload["error"],
+        "Orchestration validation failed:\n  - top level: key 'label' is now 'name' — use name: instead."
     );
 }
 
@@ -1963,7 +1993,7 @@ fn run_subcommand_cleans_control_characters_and_overlong_labels() {
     let doc = home.path.join("doc.yml");
     fs::write(
         &doc,
-        "label: \"{{input.raw}}\"\n\
+        "name: \"{{input.raw}}\"\n\
          interface:\n  inputs:\n    raw: {type: string, required: true}\n\
          effects:\n  - type: tool\n    name: t\n    provider: json\n    \
          params: {input: '1'}\n",
@@ -1993,22 +2023,22 @@ fn run_subcommand_cleans_control_characters_and_overlong_labels() {
     assert_eq!(label.chars().count(), 64);
 }
 
-/// Only the root document's `label:` counts -- a `use` child's own is
+/// Only the root document's `name:` counts -- a `use` child's own is
 /// never read, rendered, or surfaced (#752).
 #[test]
-fn run_subcommand_use_childs_label_is_ignored() {
+fn run_subcommand_use_childs_name_is_ignored() {
     let (mut cmd, home) = command("run-sub-label-use-child-ignored");
     let config = home.config("{}");
     fs::write(
         home.path.join("child.yml"),
-        "label: 'child label should never surface'\neffects:\n  - type: tool\n    \
+        "name: 'child label should never surface'\neffects:\n  - type: tool\n    \
          name: ct\n    provider: json\n    params: {input: '1'}\n",
     )
     .unwrap();
     let doc = home.path.join("parent.yml");
     fs::write(
         &doc,
-        "label: 'parent label'\neffects:\n  - type: use\n    name: child_use\n    \
+        "name: 'parent label'\neffects:\n  - type: use\n    name: child_use\n    \
          path: child.yml\n",
     )
     .unwrap();

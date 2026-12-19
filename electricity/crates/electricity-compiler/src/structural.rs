@@ -37,7 +37,12 @@ const EFFECT_DEFS: [(&str, &str); 10] = [
 const LEGACY_CONTAINER_KEYS: [&str; 2] = ["steps", "strategy"];
 
 /// `core/document_check.py::_EXTRA_TOP_LEVEL_KEYS`.
-const EXTRA_TOP_LEVEL_KEYS: [&str; 5] = ["description", "runtime", "plugins", "steps", "strategy"];
+const EXTRA_TOP_LEVEL_KEYS: [&str; 4] = ["runtime", "plugins", "steps", "strategy"];
+
+/// `core/document_check.py::_TOP_LEVEL_LABEL_ERROR`: a top-level
+/// `label:` is refused, since the orchestration's own `name:` is the
+/// run's label (#908). An effect's own `label:` (#861) is unrelated.
+const TOP_LEVEL_LABEL_ERROR: &str = "top level: key 'label' is now 'name' — use name: instead.";
 
 /// `core/document_check.py::_MISTAKEN_FOR`.
 const MISTAKEN_FOR: [(&str, &str); 1] = [("adapter", "provider")];
@@ -231,6 +236,11 @@ fn unknown_keys(document: &Value) -> (Vec<String>, Vec<String>) {
 
     for key in dict.keys() {
         let key_str = key.as_str();
+        // Compared the way a near miss is, so `Label:` or `LABEL:` is refused too.
+        if key_str.is_some_and(|s| s.trim().to_lowercase().replace('-', "_") == "label") {
+            errors.push(TOP_LEVEL_LABEL_ERROR.to_string());
+            continue;
+        }
         let is_known = key_str.is_some_and(|s| TOP_LEVEL_KNOWN_KEYS.contains(s));
         if !is_known {
             report_unknown_key(
@@ -543,7 +553,7 @@ mod tests {
             Value::Str("llama3".to_string()),
         );
         dict.insert(
-            Value::Str("name".to_string()),
+            Value::Str("owner".to_string()),
             Value::Str("mine".to_string()),
         );
         dict.insert(Value::Str("effects".to_string()), Value::List(vec![]));
@@ -556,7 +566,76 @@ mod tests {
         );
         let warnings = unknown_key_warnings(&doc);
         assert_eq!(warnings.len(), 1);
-        assert!(warnings[0].contains("unknown key 'name' on the document is ignored"));
+        assert!(warnings[0].contains("unknown key 'owner' on the document is ignored"));
+    }
+
+    #[test]
+    fn top_level_label_is_an_error_saying_to_use_name() {
+        let mut dict = Dict::new();
+        dict.insert(
+            Value::Str("label".to_string()),
+            Value::Str("ticket {{input.ticket}}".to_string()),
+        );
+        dict.insert(Value::Str("effects".to_string()), Value::List(vec![]));
+        let doc = Value::Dict(dict);
+        assert_eq!(
+            unknown_key_errors(&doc),
+            vec!["top level: key 'label' is now 'name' — use name: instead.".to_string()]
+        );
+        assert!(unknown_key_warnings(&doc).is_empty());
+    }
+
+    #[test]
+    fn top_level_label_in_any_case_is_the_same_error() {
+        for key in ["Label", "LABEL", " label "] {
+            let mut dict = Dict::new();
+            dict.insert(
+                Value::Str(key.to_string()),
+                Value::Str("ticket {{input.ticket}}".to_string()),
+            );
+            dict.insert(Value::Str("effects".to_string()), Value::List(vec![]));
+            let doc = Value::Dict(dict);
+            assert_eq!(
+                unknown_key_errors(&doc),
+                vec!["top level: key 'label' is now 'name' — use name: instead.".to_string()],
+                "key {key:?}"
+            );
+            assert!(unknown_key_warnings(&doc).is_empty(), "key {key:?}");
+        }
+    }
+
+    #[test]
+    fn top_level_name_and_description_are_known_keys() {
+        let mut dict = Dict::new();
+        dict.insert(
+            Value::Str("name".to_string()),
+            Value::Str("ticket {{input.ticket}}".to_string()),
+        );
+        dict.insert(
+            Value::Str("description".to_string()),
+            Value::Str("Says what it does.".to_string()),
+        );
+        dict.insert(Value::Str("effects".to_string()), Value::List(vec![]));
+        let doc = Value::Dict(dict);
+        assert!(structural_errors(&doc).is_empty());
+        assert!(unknown_key_warnings(&doc).is_empty());
+    }
+
+    #[test]
+    fn a_non_string_name_or_description_is_a_schema_error_naming_the_key() {
+        for key in ["name", "description"] {
+            let mut dict = Dict::new();
+            dict.insert(
+                Value::Str(key.to_string()),
+                Value::Int(electricity_value::IntValue::Small(3)),
+            );
+            dict.insert(Value::Str("effects".to_string()), Value::List(vec![]));
+            let doc = Value::Dict(dict);
+            assert_eq!(
+                schema_errors(&doc),
+                vec![format!("{key}: 3 is not of type 'string'")]
+            );
+        }
     }
 
     #[test]

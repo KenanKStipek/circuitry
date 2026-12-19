@@ -1,4 +1,4 @@
-{"v":1,"seq":0,"ts":"2026-11-10T03:33:22.413Z","ev":"run_start","run_id":"25409749-396d-432c-96a7-d1c07830f515","orchestration":"orchestration.yml","config":"config.json","engine":"cof 0.1.0","pid":15523}
+{"v":1,"seq":0,"ts":"2026-11-10T03:33:22.413Z","ev":"run_start","run_id":"25409749-396d-432c-96a7-d1c07830f515","orchestration":"orchestration.yml","label":"schema-invalid-type","config":"config.json","engine":"cof 0.1.0","pid":15523}
 {"v":1,"seq":1,"ts":"2026-11-10T03:33:22.414Z","ev":"start","id":0,"path":"prime"}
 {"v":1,"seq":2,"ts":"2026-11-10T03:33:22.415Z","ev":"start","id":1,"path":"prime.ask"}
 {"v":1,"seq":3,"ts":"2026-11-10T03:33:22.419Z","ev":"end","id":1,"path":"prime.ask","ok":false,"ms":4,"error":"Schema validation failed: 5 is not of type 'string'"}

@@ -1,4 +1,4 @@
-{"v":1,"seq":0,"ts":"2026-11-10T03:33:57.135Z","ev":"run_start","run_id":"8aeb8e41-9911-4def-be1b-dac1c8317193","orchestration":"orchestration.yml","config":null,"engine":"cof 0.1.0","pid":16493}
+{"v":1,"seq":0,"ts":"2026-11-10T03:33:57.135Z","ev":"run_start","run_id":"8aeb8e41-9911-4def-be1b-dac1c8317193","orchestration":"orchestration.yml","label":"use-nested-events","config":null,"engine":"cof 0.1.0","pid":16493}
 {"v":1,"seq":1,"ts":"2026-11-10T03:33:57.136Z","ev":"start","id":0,"path":"prime"}
 {"v":1,"seq":2,"ts":"2026-11-10T03:33:57.136Z","ev":"start","id":1,"path":"prime.outer"}
 {"v":1,"seq":3,"ts":"2026-11-10T03:33:57.137Z","ev":"start","id":2,"path":"prime.outer.inner"}

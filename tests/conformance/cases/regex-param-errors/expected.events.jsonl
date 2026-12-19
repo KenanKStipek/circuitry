@@ -1,4 +1,4 @@
-{"v":1,"seq":0,"ts":"2026-11-10T03:33:15.316Z","ev":"run_start","run_id":"7299c783-95e5-4145-b928-a2f09ce7d224","orchestration":"orchestration.yml","config":null,"engine":"cof 0.1.0","pid":15293}
+{"v":1,"seq":0,"ts":"2026-11-10T03:33:15.316Z","ev":"run_start","run_id":"7299c783-95e5-4145-b928-a2f09ce7d224","orchestration":"orchestration.yml","label":"regex-param-errors","config":null,"engine":"cof 0.1.0","pid":15293}
 {"v":1,"seq":1,"ts":"2026-11-10T03:33:15.318Z","ev":"start","id":0,"path":"prime"}
 {"v":1,"seq":2,"ts":"2026-11-10T03:33:15.318Z","ev":"start","id":1,"path":"prime.missing_pattern"}
 {"v":1,"seq":3,"ts":"2026-11-10T03:33:15.318Z","ev":"end","id":1,"path":"prime.missing_pattern","ok":false,"ms":0,"error":"RegexPlugin requires params['pattern']."}
