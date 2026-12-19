@@ -681,19 +681,24 @@ class ServicePlugin:
                 log_path.parent.mkdir(parents=True, exist_ok=True)
                 with log_path.open("ab") as log_fh:
                     log_offset = log_fh.tell()
-                    # A first signal's own handler must not raise while
-                    # the service's process is being created and before
-                    # it is recorded in `_started` -- otherwise a signal
-                    # landing inside `Popen()` itself (forking the child
-                    # before this call can store its pid) or between
-                    # `Popen()` returning and the dict write below leaves
-                    # a running service this interpreter has no record of
+                    # A first signal's own handler must not raise from
+                    # before this process exists until its record has
+                    # been saved -- otherwise a signal landing inside
+                    # `Popen()` itself (forking the child before this
+                    # call can store its pid), between `Popen()`
+                    # returning and `_started` being written, or while
+                    # the record below is still being built leaves a
+                    # running service this interpreter has no record of
                     # and `service stop`/`status` can never find again
                     # (#893). Unlike `core.cancellation.run_tracked`'s own
                     # process, this one is deliberately never killed by a
-                    # cancelled run -- it is meant to outlive it -- so the
-                    # region here only defers the exception long enough
-                    # for the bookkeeping to finish, never longer.
+                    # cancelled run once its record is saved -- it is
+                    # meant to outlive it -- so the region defers the
+                    # exception only until just before `self._save`,
+                    # checked there so a signal parked anywhere in this
+                    # stretch still lands inside the `except` below,
+                    # which kills the process instead of ever saving a
+                    # record for it.
                     region = deferred_signal_region()
                     region.__enter__()
                     try:
@@ -712,11 +717,10 @@ class ServicePlugin:
                     except BaseException:
                         region.__exit__(*sys.exc_info())
                         raise
+                try:
                     with _started_lock:
                         _started[proc.pid] = proc
-                    region.__exit__(None, None, None)
                     started = True
-                try:
                     start_time = process_start_time(proc.pid)
                     if start_time is None:
                         raise RuntimeError(f"pid {proc.pid} vanished before it could be recorded")
@@ -734,6 +738,7 @@ class ServicePlugin:
                     }
                     if namespace:
                         record["namespace"] = namespace
+                    region.__exit__(None, None, None)
                     self._save(state_dir, key, record)
                 except BaseException:
                     self._terminate_group(proc.pid, grace_seconds=grace)

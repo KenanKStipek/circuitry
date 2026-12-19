@@ -11,6 +11,7 @@ this pytest process itself is killed before that teardown runs.
 
 from __future__ import annotations
 
+import inspect
 import json
 import os
 import shlex
@@ -26,12 +27,15 @@ import time
 import urllib.request
 import uuid
 from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
 import pytest
 from process_ownership_support import owned
 
+from circuitry.cli.interrupts import SigTermInterrupt
+from circuitry.core import cancellation
 from circuitry.core.cancellation import RunCancelledBySignal, get_token
 from circuitry.plugins import service as service_mod
 from circuitry.plugins.capabilities import NETWORK, SHELL, capabilities_of
@@ -1301,3 +1305,163 @@ def test_a_killed_pytest_run_leaves_no_server_running(tmp_path: Path, target: st
                 os.killpg(os.getpgid(pid), signal.SIGKILL)
             except OSError:
                 pass
+
+
+# #893: a first signal's own handler must not raise anywhere between this
+# plugin's own ``subprocess.Popen()`` creating a service's process and its
+# record being saved -- wherever it lands in that stretch, the process must
+# still be gone, with no record left for ``service stop``/``status`` to
+# find, the same way a step's own tool call ends the process it was
+# starting.
+
+_SERVICE_SIGNAL_LIKE = [KeyboardInterrupt, SigTermInterrupt]
+
+
+def _inject_service_signal(exc_type: type[BaseException]) -> None:
+    """Exactly what ``cli.interrupts``'s own handler does for a first
+    signal: park the exception if a `deferred_signal_region` is active,
+    otherwise raise it immediately."""
+    if cancellation.is_deferring_first_signal():
+        cancellation.defer_first_signal_exception(exc_type())
+    else:
+        raise exc_type()
+
+
+@contextmanager
+def _settrace_once_for_service(matches: Any, on_match: Any) -> Iterator[None]:
+    """Arms a self-disarming ``sys.settrace`` tracer: the first frame for
+    which *matches(frame, event)* is true gets *on_match(frame)* called,
+    the real trace function already in place is restored at once, and no
+    later frame is ever looked at again."""
+    previous_trace = sys.gettrace()
+    triggered = False
+
+    def _tracer(frame: Any, event: str, arg: Any) -> Any:
+        nonlocal triggered
+        if not triggered and matches(frame, event):
+            triggered = True
+            sys.settrace(previous_trace)
+            on_match(frame)
+            return None
+        return _tracer
+
+    sys.settrace(_tracer)
+    try:
+        yield
+    finally:
+        sys.settrace(previous_trace)
+
+
+@pytest.mark.parametrize("exc_type", _SERVICE_SIGNAL_LIKE)
+def test_signal_as_the_fork_returns_inside_popen_during_start_still_ends_the_service(
+    monkeypatch: pytest.MonkeyPatch,
+    plugin: ServicePlugin,
+    state_dir: Path,
+    exc_type: type[BaseException],
+) -> None:
+    """The exception lands the instant ``_fork_exec`` -- the C call that
+    does the actual ``fork()``+``exec()`` -- returns, before ``Popen``
+    has stored the pid anywhere this plugin can see it."""
+    real_fork_exec = subprocess._fork_exec  # type: ignore[attr-defined]
+    pids: list[int] = []
+
+    def _fake_fork_exec(*args: Any, **kwargs: Any) -> int:
+        pid = real_fork_exec(*args, **kwargs)
+        if not pids:
+            pids.append(pid)
+            _inject_service_signal(exc_type)
+        return pid
+
+    monkeypatch.setattr(subprocess, "_fork_exec", _fake_fork_exec)
+
+    try:
+        with pytest.raises(exc_type):
+            plugin.execute(
+                params={"action": "start", "name": "forktrip", "command": ["sleep", "60"]}
+            )
+    finally:
+        get_token().reset()
+
+    assert pids, "the fake _fork_exec was never reached"
+    assert _wait_until(lambda: not _pid_alive(pids[0])), "the child was never killed"
+    assert not (state_dir / "forktrip.json").exists(), "a record was left for a cancelled start"
+
+
+@pytest.mark.parametrize("exc_type", _SERVICE_SIGNAL_LIKE)
+def test_signal_while_popen_waits_for_exec_during_start_still_ends_the_service(
+    monkeypatch: pytest.MonkeyPatch,
+    plugin: ServicePlugin,
+    state_dir: Path,
+    exc_type: type[BaseException],
+) -> None:
+    """The exception lands while ``Popen._execute_child`` is still blocked
+    in ``os.read()`` on the exec-failure pipe, waiting to find out whether
+    the child's own ``exec()`` succeeded -- after the fork, before
+    ``Popen()`` returns to this plugin at all."""
+    execute_child_code = subprocess.Popen._execute_child.__code__  # type: ignore[attr-defined]
+    real_read = os.read
+    captured: dict[str, int] = {}
+
+    def _fake_read(fd: int, n: int) -> bytes:
+        data = real_read(fd, n)
+        if "pid" not in captured:
+            caller = sys._getframe(1)
+            if caller.f_code is execute_child_code:
+                captured["pid"] = caller.f_locals["self"].pid
+                _inject_service_signal(exc_type)
+        return data
+
+    monkeypatch.setattr(os, "read", _fake_read)
+
+    try:
+        with pytest.raises(exc_type):
+            plugin.execute(
+                params={"action": "start", "name": "execwait", "command": ["sleep", "60"]}
+            )
+    finally:
+        get_token().reset()
+
+    assert "pid" in captured, "the fake os.read was never reached from _execute_child"
+    assert _wait_until(lambda: not _pid_alive(captured["pid"])), "the child was never killed"
+    assert not (state_dir / "execwait.json").exists(), "a record was left for a cancelled start"
+
+
+@pytest.mark.parametrize("exc_type", _SERVICE_SIGNAL_LIKE)
+def test_signal_after_popen_returns_before_started_is_recorded_still_ends_the_service(
+    plugin: ServicePlugin,
+    state_dir: Path,
+    exc_type: type[BaseException],
+) -> None:
+    """The exception lands right as this plugin is about to add the new
+    process to ``_started`` -- ``Popen()`` has already returned a real
+    process, but nothing here has recorded it anywhere yet."""
+    start_fn = ServicePlugin._start
+    lines, first_line = inspect.getsourcelines(start_fn)
+    target_line = first_line + next(
+        i for i, line in enumerate(lines) if line.strip() == "with _started_lock:"
+    )
+    captured: dict[str, int] = {}
+
+    def _matches(frame: Any, event: str) -> bool:
+        return (
+            event == "line"
+            and frame.f_code is start_fn.__code__
+            and frame.f_lineno == target_line
+        )
+
+    def _on_match(frame: Any) -> None:
+        captured["pid"] = frame.f_locals["proc"].pid
+        _inject_service_signal(exc_type)
+
+    try:
+        with _settrace_once_for_service(_matches, _on_match):
+            with pytest.raises(exc_type):
+                plugin.execute(
+                    params={"action": "start", "name": "untracked", "command": ["sleep", "60"]}
+                )
+    finally:
+        get_token().reset()
+
+    assert "pid" in captured, "the targeted line in ServicePlugin._start was never reached"
+    assert _wait_until(lambda: not _pid_alive(captured["pid"])), "the child was never killed"
+    assert not (state_dir / "untracked.json").exists(), "a record was left for a cancelled start"
