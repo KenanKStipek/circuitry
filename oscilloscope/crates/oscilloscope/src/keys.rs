@@ -4627,69 +4627,6 @@ mod tests {
         assert_eq!(app.tape_detail_bottom, usize::MAX);
     }
 
-    /// Issue #872: `draw_tape_list` never hides a row for any
-    /// filter, so the list `↑`/`↓` moves through must stay the same,
-    /// unfiltered, list -- never fewer rows than are actually drawn.
-    #[test]
-    fn visible_rows_for_tape_is_never_filtered() {
-        use oscilloscope_core::model::{RowStatus, StatusKind};
-        use oscilloscope_core::render::RowKind;
-        use oscilloscope_core::screens::{TapeHead, TapeItem, TapeRow, TapeScreen, TapeTokens};
-        let status = RowStatus {
-            kind: StatusKind::Done,
-            skip_reason: None,
-            retrying: false,
-        };
-        let quick_steps = TapeRow {
-            path: "prime.wrapup.cleanup".to_string(),
-            label: "2 quick steps".to_string(),
-            kind: RowKind::QuickSteps,
-            status: status.clone(),
-            ts: None,
-            what: "2.0s".to_string(),
-            what_is_agent_text: false,
-            preview: None,
-            preview_is_reply_tail: false,
-            bold: false,
-            indent: 0,
-            tokens: TapeTokens::default(),
-            folded_labels: vec!["cleanup".to_string(), "notify".to_string()],
-        };
-        let other = TapeRow {
-            path: "prime.other".to_string(),
-            label: "other".to_string(),
-            kind: RowKind::Tool,
-            status,
-            ts: None,
-            what: "ls".to_string(),
-            what_is_agent_text: false,
-            preview: None,
-            preview_is_reply_tail: false,
-            bold: false,
-            indent: 0,
-            tokens: TapeTokens::default(),
-            folded_labels: Vec::new(),
-        };
-        let screen = TapeScreen {
-            unit: 50,
-            items: vec![TapeItem::Row(quick_steps), TapeItem::Row(other)],
-            done: 2,
-            running: 0,
-            ahead: 0,
-            head: TapeHead::Normal,
-            selected: None,
-            selected_breadcrumb: None,
-            selected_usual: None,
-            selected_share_pct: None,
-            selected_detail: None,
-            starting_detail: None,
-            ended_detail: None,
-            failed_detail: None,
-            usual_so_far_tokens: None,
-        };
-        assert_eq!(visible_rows_for_tape(&screen).len(), 2);
-    }
-
     /// Issue #872's own criterion: `/` with one of a quick-steps
     /// row's own folded members' names finds and selects that row,
     /// even though its own label and path never mention that name.

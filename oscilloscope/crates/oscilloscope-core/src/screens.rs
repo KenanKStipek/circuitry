@@ -8296,15 +8296,22 @@ mod tests {
     /// not a bar claiming it sent and received nothing.
     #[test]
     fn tape_row_content_shows_an_em_dash_for_a_finished_prompt_with_no_reported_counts() {
-        let flat = flat_from(
-            json!({"prime": {"value": null, "meta": {"completed_at": "2026-10-08T11:46:49Z"},
-                "ask": {"value": "ok", "meta": {"created_at": "2026-10-08T11:46:43Z",
-                    "completed_at": "2026-10-08T11:46:49Z",
-                    "adapter": "ollama", "model": "m", "prompt_chars": 40}}
-            }}),
-        );
+        let state = json!({"prime": {"value": null, "meta": {"completed_at": null},
+            "ask": {"value": "ok", "meta": {"created_at": "2026-10-08T11:46:43Z",
+                "completed_at": "2026-10-08T11:46:49Z",
+                "adapter": "ollama", "model": "m", "prompt_chars": 40}}
+        }});
         let plan = PlanTree::empty();
-        let model = RunModel::new();
+        let mut model = RunModel::new();
+        model.observe(&state, &plan, ProcessState::Running);
+
+        // The `ask` node then leaves state entirely (its `use` parent
+        // completing with `outputs:`), the same shape issue #857
+        // covers -- `tape_row_content` then has only `model`'s own
+        // kept figures to fall back on.
+        let flat = flat_from(json!({"prime": {"value": "ok", "meta": {
+            "completed_at": "2026-10-08T11:46:49Z"
+        }}}));
         let mut row = tape_row("prime.ask", 1, "ask", RowKind::Prompt, StatusKind::Done);
         row.duration_s = Some(6.0);
         let (what, _preview, tokens) = tape_row_content(

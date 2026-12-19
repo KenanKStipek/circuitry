@@ -1983,6 +1983,21 @@ fn tape_run_end_default_target(rows: &[oscilloscope_core::render::Row]) -> Optio
 /// `render::build` just for this -- it's the same O(state size) walk
 /// `build` itself already does on every rebuild, and this only adds
 /// a second one while the Tape is the screen being shown.
+/// Issue #872: `/`'s own `Enter` on the Tape jumps the selection to
+/// a match (`tape_filter_submitted` at both call sites) rather than
+/// filtering any list -- the Tape itself is never filtered
+/// (`keys::visible_rows_for_tape`'s own doc comment).
+fn apply_tape_filter_jump(
+    app: &mut App,
+    tape_screen: Option<&oscilloscope_core::screens::TapeScreen>,
+) {
+    if let Some(filter) = app.filter.as_deref() {
+        if let Some(path) = tape_screen.and_then(|s| keys::tape_row_matching_filter(s, filter)) {
+            app.select_tree_path(Some(path));
+        }
+    }
+}
+
 fn build_tape_if_active(
     app: &App,
     render_state: &oscilloscope_core::render::RenderState,
@@ -3094,14 +3109,7 @@ fn run_tui(
                             keys::Action::BackToSelect | keys::Action::None => {}
                         }
                         if tape_filter_submitted {
-                            if let Some(filter) = app.filter.as_deref() {
-                                if let Some(path) = tape_screen
-                                    .as_ref()
-                                    .and_then(|s| keys::tape_row_matching_filter(s, filter))
-                                {
-                                    app.select_tree_path(Some(path));
-                                }
-                            }
+                            apply_tape_filter_jump(&mut app, tape_screen.as_ref());
                         }
                         needs_rebuild = true;
                         needs_draw = true;
@@ -5041,14 +5049,7 @@ fn run_tui_watch(
                             keys::Action::Cancel | keys::Action::None => {}
                         }
                         if tape_filter_submitted {
-                            if let Some(filter) = app.filter.as_deref() {
-                                if let Some(path) = tape_screen
-                                    .as_ref()
-                                    .and_then(|s| keys::tape_row_matching_filter(s, filter))
-                                {
-                                    app.select_tree_path(Some(path));
-                                }
-                            }
+                            apply_tape_filter_jump(&mut app, tape_screen.as_ref());
                         }
                         needs_rebuild = true;
                         needs_draw = true;
@@ -7089,6 +7090,57 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Issue #872: `apply_tape_filter_jump` moves the selection to
+    /// the first Tape row the filter text matches, never touching
+    /// the row list itself.
+    #[test]
+    fn apply_tape_filter_jump_moves_the_selection_to_the_first_match() {
+        use oscilloscope_core::model::{RowStatus, StatusKind};
+        use oscilloscope_core::render::RowKind;
+        use oscilloscope_core::screens::{TapeHead, TapeItem, TapeRow, TapeScreen, TapeTokens};
+        let status = RowStatus {
+            kind: StatusKind::Done,
+            skip_reason: None,
+            retrying: false,
+        };
+        let row = TapeRow {
+            path: "prime.ask".to_string(),
+            label: "ask".to_string(),
+            kind: RowKind::Prompt,
+            status,
+            ts: None,
+            what: "ok".to_string(),
+            what_is_agent_text: false,
+            preview: None,
+            preview_is_reply_tail: false,
+            bold: false,
+            indent: 0,
+            tokens: TapeTokens::default(),
+            folded_labels: Vec::new(),
+        };
+        let screen = TapeScreen {
+            unit: 50,
+            items: vec![TapeItem::Row(row)],
+            done: 1,
+            running: 0,
+            ahead: 0,
+            head: TapeHead::Normal,
+            selected: None,
+            selected_breadcrumb: None,
+            selected_usual: None,
+            selected_share_pct: None,
+            selected_detail: None,
+            starting_detail: None,
+            ended_detail: None,
+            failed_detail: None,
+            usual_so_far_tokens: None,
+        };
+        let mut app = App::new(false);
+        app.filter = Some("ask".to_string());
+        apply_tape_filter_jump(&mut app, Some(&screen));
+        assert_eq!(app.selected_path.as_deref(), Some("prime.ask"));
+    }
 
     /// A run of 58 seconds fits at well under a second per column:
     /// 58s over a 187-wide terminal, about 173 data columns once
