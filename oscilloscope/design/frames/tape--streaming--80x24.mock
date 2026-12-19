@@ -6,13 +6,13 @@
 #! theme: catppuccin-mocha
 #! note: data: design/fixtures/streaming (events.jsonl, state.live.json), a labelled each loop ("roof" then "door") whose body reports, asks a prompt through the pi adapter and runs a tool; cof 0.1.0, the pi adapter staged with a fixture that streams real deltas
 #! note: frozen a few seconds into the first pass's prompt writing its reply, phase and tails read straight from the engine's own meta.live
-#! note: invented: nothing, except the header's own document name (`demo.yml`), which the test harness always writes regardless of fixture, never the real `streaming.yml`
+#! note: invented: nothing; the header reads the run's name (`streaming`, the document's own `name:`, carried by the run_start event's label) where the file name would stand
 #! note: ETA/Usual read — because this document has no run history
 #! region r1 header 0,0,80,1
 #! region r2 list 0,1,80,21 Tape · 0 Done · 1 Running · 2 Ahead · ▰ = 50 t
 #! region r3 keybar 0,23,80,1
 #! focus r2
-{accent.primary on:bg.inset bold} osi  {/}{on:bg.inset}demo.yml {/}{fg.faint on:bg.inset}· {/}{on:bg.inset}sandy-jay {/}{fg.faint on:bg.inset}· {/}{accent.primary on:bg.inset bold}● Running {/}{on:bg.inset}5.7s                  {/}{fg.on-accent on:accent.secondary}  TAPE  {/}{statusbar.fg on:bg.inset}  09:09:23 {/}
+{accent.primary on:bg.inset bold} osi  {/}{on:bg.inset}streaming {/}{fg.faint on:bg.inset}· {/}{on:bg.inset}sandy-jay {/}{fg.faint on:bg.inset}· {/}{accent.primary on:bg.inset bold}● Running {/}{on:bg.inset}5.7s                 {/}{fg.on-accent on:accent.secondary}  TAPE  {/}{statusbar.fg on:bg.inset}  09:09:23 {/}
 {border.focus}╭─ {/}{fg.default bold}Tape · 0 Done · 1 Running · 2 Ahead · ▰ = 50 t {/}{border.focus}─────────────────────────────╮{/}
 {border.focus}│                                                                              │{/}
 {border.focus}│                                                                              │{/}
