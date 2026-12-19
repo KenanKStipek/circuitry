@@ -76,8 +76,8 @@ _LEGACY_CONTAINER_KEYS = frozenset({"steps", "strategy"})
 #: File Structure section).
 _EXTRA_TOP_LEVEL_KEYS = frozenset({"runtime", "plugins"}) | _LEGACY_CONTAINER_KEYS
 
-#: A top-level ``label:`` is refused: the orchestration's own ``name:``
-#: took over its job (#908). An effect's own ``label:`` (#861) is unrelated.
+#: A top-level ``label:`` is refused: the orchestration's own ``name:`` is
+#: the run's label (#908). An effect's own ``label:`` (#861) is unrelated.
 _TOP_LEVEL_LABEL_ERROR = "top level: key 'label' is now 'name' — use name: instead."
 
 #: Keys that are not misspellings but are still a mistake for a known one.

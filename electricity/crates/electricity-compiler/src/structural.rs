@@ -40,8 +40,8 @@ const LEGACY_CONTAINER_KEYS: [&str; 2] = ["steps", "strategy"];
 const EXTRA_TOP_LEVEL_KEYS: [&str; 4] = ["runtime", "plugins", "steps", "strategy"];
 
 /// `core/document_check.py::_TOP_LEVEL_LABEL_ERROR`: a top-level
-/// `label:` is refused, since the orchestration's own `name:` took over
-/// its job (#908). An effect's own `label:` (#861) is unrelated.
+/// `label:` is refused, since the orchestration's own `name:` is the
+/// run's label (#908). An effect's own `label:` (#861) is unrelated.
 const TOP_LEVEL_LABEL_ERROR: &str = "top level: key 'label' is now 'name' — use name: instead.";
 
 /// `core/document_check.py::_MISTAKEN_FOR`.
