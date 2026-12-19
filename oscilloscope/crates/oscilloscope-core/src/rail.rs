@@ -2626,13 +2626,19 @@ fn skip_level_subtree(rows: &[Row], i: usize, depth: usize) -> usize {
 /// recursion here): `Some` of whatever it bottoms out at once that
 /// is a parallel section, `None` once it reaches a plain leaf or
 /// siblings of its own instead -- `row` itself is never checked
-/// (the caller already knows it isn't one, or it would have drawn
-/// its own band directly).
+/// for being a parallel section (the caller already knows it isn't
+/// one, or it would have drawn its own band directly), but a
+/// sequential loop never floors through, at the top of the chain or
+/// partway down it: a loop stays one station on its parent's rail
+/// even when its single pass bottoms out at a parallel section.
 fn single_child_parallel_floor<'a>(
     rows: &'a [Row],
     row: &'a Row,
     ctx: &Ctx<'_>,
 ) -> Option<&'a Row> {
+    if row.kind == RowKind::Loop {
+        return None;
+    }
     let children: Vec<&Row> = rows
         .iter()
         .filter(|r| r.depth == row.depth + 1 && crate::level::is_under(&row.path, &r.path))
@@ -4352,6 +4358,97 @@ effects:
             items.len(),
             2,
             "nothing else -- never the lanes' own content drawn again as further stations"
+        );
+    }
+
+    /// A sequential loop whose one pass bottoms out at a parallel
+    /// section is still one station on its own parent's rail: the
+    /// chain never floors through the loop itself to draw the
+    /// section's band in the loop's own place.
+    #[test]
+    fn build_level_rail_keeps_a_sequential_loops_own_station_with_one_pass_ending_at_a_parallel_section()
+     {
+        let plan = compile_doc(
+            r#"
+effects:
+  - name: rounds
+    type: loop
+    while: {mode: cel, expr: "state.iter.count < 2"}
+    max_iterations: 3
+    body:
+      - name: prep
+        type: dynamic
+        flow: tree
+        effects:
+          - name: a
+            type: tool
+            provider: shell
+            params: {command: sleep, args: ["1"], allowed_commands: ["sleep"]}
+          - name: b
+            type: tool
+            provider: shell
+            params: {command: sleep, args: ["1"], allowed_commands: ["sleep"]}
+"#,
+        );
+        let rows = vec![
+            level_test_row("prime", 0, RowKind::Root, StatusKind::Running, true),
+            level_test_row("prime.rounds", 1, RowKind::Loop, StatusKind::Running, true),
+            level_test_row(
+                "prime.rounds.iter_0",
+                2,
+                RowKind::Unknown,
+                StatusKind::Running,
+                true,
+            ),
+            level_test_row(
+                "prime.rounds.iter_0.prep",
+                3,
+                RowKind::Dynamic,
+                StatusKind::Running,
+                true,
+            ),
+            level_test_row(
+                "prime.rounds.iter_0.prep.a",
+                4,
+                RowKind::Tool,
+                StatusKind::Done,
+                false,
+            ),
+            level_test_row(
+                "prime.rounds.iter_0.prep.b",
+                4,
+                RowKind::Tool,
+                StatusKind::Running,
+                false,
+            ),
+        ];
+        let flat = BTreeMap::new();
+        let header = minimal_header();
+        let model = crate::model::RunModel::new();
+        let zone = chrono::FixedOffset::east_opt(0).unwrap();
+        let items = build_level_rail(
+            &rows,
+            &flat,
+            &plan,
+            &header,
+            None,
+            &zone,
+            &model,
+            "2026-01-01T00:00:00Z",
+            "prime",
+            &Default::default(),
+        );
+        assert!(
+            items
+                .iter()
+                .any(|it| matches!(it, LevelItem::Station(s) if s.path == "prime.rounds")),
+            "the loop's own station must still draw: {items:?}"
+        );
+        assert!(
+            !items
+                .iter()
+                .any(|it| matches!(it, LevelItem::Band(b) if b.path == "prime.rounds.iter_0.prep")),
+            "the pass's own parallel section must not float up into the loop's place: {items:?}"
         );
     }
 
