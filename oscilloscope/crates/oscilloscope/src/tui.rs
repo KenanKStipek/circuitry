@@ -3270,6 +3270,30 @@ fn tape_word_wrap(text: &str, width: usize) -> Vec<String> {
     lines
 }
 
+/// A selected effect's own `description:` (issue #716), the first
+/// thing in every pane that shows one step -- the Tape's detail
+/// pane, the full-screen step and the Flow's Selected pane (#909):
+/// the text word-wrapped at `wrap_width`, each line padded to
+/// `line_width`, then one blank line. No lines at all for a step
+/// with none set, which a container always is.
+fn detail_description_lines(
+    description: Option<&str>,
+    wrap_width: usize,
+    line_width: usize,
+    ctx: &DrawCtx,
+) -> Vec<Line<'static>> {
+    let Some(description) = description else {
+        return Vec::new();
+    };
+    let style = Style::default().fg(ctx.theme.text);
+    let mut lines: Vec<Line<'static>> = tape_word_wrap(description, wrap_width)
+        .into_iter()
+        .map(|line| tape_detail_line(vec![Span::styled(line, style)], line_width))
+        .collect();
+    lines.push(Line::from(""));
+    lines
+}
+
 /// The Status line's own glyph, word and style (issue #678's §2.1
 /// detail pane) -- not [`tape_glyph`]/[`tape_glyph_style`], which
 /// both need a row's own [`oscilloscope_core::render::RowKind`] that
@@ -4540,14 +4564,13 @@ fn tape_normal_detail_lines_and_prompt_end(
     let mut lines = Vec::new();
 
     // Issue #716: the selected effect's own `description:`, wrapped
-    // in full, ahead of every field below -- a step with none set
-    // starts with the fields, as before this issue.
-    if let Some(description) = &detail.description {
-        for line in tape_word_wrap(description, width.saturating_sub(1)) {
-            lines.push(tape_detail_line(vec![Span::styled(line, default)], width));
-        }
-        lines.push(Line::from(""));
-    }
+    // in full, ahead of every field below.
+    lines.extend(detail_description_lines(
+        detail.description.as_deref(),
+        width.saturating_sub(1),
+        width,
+        ctx,
+    ));
 
     let mut fields: DetailFields = Vec::new();
 
@@ -12735,13 +12758,13 @@ fn focused_step_full_lines(
     }
     let mut lines = Vec::new();
     // Issue #716: the step's own `description:` in full, ahead of
-    // the Status field below -- `None` for a step with none set.
-    if let Some(description) = &step.description {
-        for line in tape_word_wrap(description, width) {
-            lines.push(tape_detail_line(vec![Span::styled(line, default)], width));
-        }
-        lines.push(Line::from(""));
-    }
+    // the Status field below.
+    lines.extend(detail_description_lines(
+        step.description.as_deref(),
+        width,
+        width,
+        ctx,
+    ));
     let mut top_fields = vec![(
         "Status",
         if status_value.is_empty() {
@@ -15926,7 +15949,15 @@ fn flow_selected_step_lines(
     use oscilloscope_core::model::StatusKind;
     use oscilloscope_core::screens::FocusDetail;
     let dim = Style::default().fg(ctx.theme.dim);
-    let mut lines = vec![Line::from(step.breadcrumb.clone())];
+    // Issue #909: the step's own `description:`, wrapped to the
+    // pane, ahead of everything else, as the Tape's pane does.
+    let mut lines = detail_description_lines(
+        step.description.as_deref(),
+        content_width,
+        content_width,
+        ctx,
+    );
+    lines.push(Line::from(step.breadcrumb.clone()));
     let mut meta = vec![step.kind_label.to_string()];
     if let Some(provider_or_model) = &step.provider_or_model {
         meta.push(provider_or_model.clone());
@@ -20912,6 +20943,194 @@ mod golden_tests {
         let description_pos = text.find("Builds the release binary.").unwrap();
         let status_pos = text.find("Status").unwrap();
         assert!(description_pos < status_pos, "{text}");
+    }
+
+    const LONG_DESCRIPTION: &str =
+        "Builds the release binary with every optional feature turned on for the nightly channel.";
+
+    /// The Flow's Selected pane, `width` columns by 14 rows, for a
+    /// plain station selected -- each row's own text, borders and
+    /// trailing blanks trimmed.
+    fn flow_selected_pane_rows(
+        step: oscilloscope_core::screens::FocusedStep,
+        width: u16,
+    ) -> Vec<String> {
+        let theme = crate::theme::Theme::for_name(crate::theme::ThemeName::CatppuccinMocha);
+        let zone = test_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let screen = oscilloscope_core::screens::FlowScreen {
+            rail: Default::default(),
+            level: String::new(),
+            level_items: Vec::new(),
+            breadcrumb: Vec::new(),
+            level_neighbours: (None, None),
+            unit: 0,
+            story: Vec::new(),
+            selected_pass: None,
+            selected_decision: None,
+            selected_step: Some(step),
+            last_finished: None,
+            head: Default::default(),
+            usual_so_far_tokens: None,
+        };
+        let mut app = crate::keys::App::new(false);
+        let mut terminal = Terminal::new(TestBackend::new(width, 14)).unwrap();
+        terminal
+            .draw(|f| {
+                draw_flow_selected_pane(
+                    f,
+                    f.area(),
+                    true,
+                    &screen,
+                    &mut app,
+                    None,
+                    &ctx,
+                    "2026-01-01T00:01:54Z",
+                )
+            })
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        (1..buffer.area.height - 1)
+            .map(|y| {
+                let row: String = (1..buffer.area.width - 1)
+                    .map(|x| buffer[(x, y)].symbol().to_string())
+                    .collect();
+                row.trim().to_string()
+            })
+            .collect()
+    }
+
+    /// Issue #909: the Flow's Selected pane shows the selected step's
+    /// own `description:` first, wrapped to the pane, then a blank
+    /// row, then the step's own lines.
+    #[test]
+    fn flow_selected_pane_shows_the_description_first_wrapped_to_the_pane() {
+        let mut step = tool_focused_step(true);
+        step.description = Some(LONG_DESCRIPTION.to_string());
+        let rows = flow_selected_pane_rows(step, 40);
+        // Inner width 38, less the one-cell gutter: 37 cells of text.
+        assert_eq!(
+            rows[..4],
+            [
+                "Builds the release binary with every",
+                "optional feature turned on for the",
+                "nightly channel.",
+                "",
+            ],
+            "{rows:#?}"
+        );
+        assert_eq!(rows[4], "build", "{rows:#?}");
+    }
+
+    /// Issue #909: a step with no `description:` starts the Flow's
+    /// Selected pane with its own breadcrumb, nothing above it.
+    #[test]
+    fn flow_selected_pane_without_a_description_starts_with_the_breadcrumb() {
+        let rows = flow_selected_pane_rows(tool_focused_step(true), 40);
+        assert_eq!(rows[0], "build", "{rows:#?}");
+        assert_eq!(rows[1], "tool · shell", "{rows:#?}");
+    }
+
+    /// The Signal with its full-screen step open (`enter`), at
+    /// `width` x 24 -- each body row's own text, the header band,
+    /// status line and key bar left out, borders and trailing blanks
+    /// trimmed.
+    fn signal_step_pane_rows(
+        step: oscilloscope_core::screens::FocusedStep,
+        width: u16,
+    ) -> Vec<String> {
+        let theme = crate::theme::Theme::for_name(crate::theme::ThemeName::CatppuccinMocha);
+        let zone = test_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let plan = oscilloscope_core::plan::PlanTree::empty();
+        let mut model = oscilloscope_core::model::RunModel::new();
+        let header = oscilloscope_core::render::build(
+            "do.yml",
+            "cof",
+            &plan,
+            &mut model,
+            None,
+            oscilloscope_core::model::ProcessState::Running,
+            5.0,
+            "t1",
+            &[],
+        )
+        .header;
+        let screen = oscilloscope_core::screens::SignalScreen {
+            selected: Some(step),
+            ..Default::default()
+        };
+        let mut app = crate::keys::App::new(false);
+        app.screen = oscilloscope_core::screens::Screen::Signal;
+        app.tape_fullscreen_step = true;
+        let mut terminal = Terminal::new(TestBackend::new(width, 24)).unwrap();
+        terminal
+            .draw(|f| {
+                draw_signal(
+                    f,
+                    f.area(),
+                    &screen,
+                    &header,
+                    &mut app,
+                    None,
+                    &ctx,
+                    0,
+                    "2026-01-01T00:01:54Z",
+                )
+            })
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        // Row 0 is the header band, row 1 the pane's own top border;
+        // the last three rows are its bottom border, the status line
+        // and the key bar.
+        (2..buffer.area.height - 3)
+            .map(|y| {
+                let row: String = (1..buffer.area.width - 1)
+                    .map(|x| buffer[(x, y)].symbol().to_string())
+                    .collect();
+                row.trim().to_string()
+            })
+            .collect()
+    }
+
+    /// Issue #909: the Signal's step pane (its full-screen step)
+    /// shows the selected step's own `description:` first, wrapped
+    /// to the pane, then a blank row, then Status.
+    #[test]
+    fn signal_step_pane_shows_the_description_first_wrapped_to_the_pane() {
+        let mut step = tool_focused_step(true);
+        step.description = Some(format!("{LONG_DESCRIPTION} {LONG_DESCRIPTION}"));
+        let rows = signal_step_pane_rows(step, 80);
+        // Inner width 78, less the one-cell gutter: 77 cells of text.
+        assert_eq!(
+            rows[..4],
+            [
+                "Builds the release binary with every optional feature turned on for the",
+                "nightly channel. Builds the release binary with every optional feature turned",
+                "on for the nightly channel.",
+                "",
+            ],
+            "{rows:#?}"
+        );
+        assert!(rows[4].starts_with("Status"), "{rows:#?}");
+    }
+
+    /// Issue #909: a step with no `description:` starts the Signal's
+    /// step pane with its own Status field, nothing above it.
+    #[test]
+    fn signal_step_pane_without_a_description_starts_with_status() {
+        let rows = signal_step_pane_rows(tool_focused_step(true), 80);
+        assert!(rows[0].starts_with("Status"), "{rows:#?}");
     }
 
     /// Issue #627/#780: a finished step whose node reported cached

@@ -348,7 +348,9 @@ Quiet (time since the last burst).
 once the current step's own window already holds the whole run, `-` does nothing, since `Whole Run`'s own
 column can be finer than even the finest fixed step on a short enough run. `+` from `Whole Run` goes to the
 coarsest fixed step whose own window is still smaller than the run. `Home` moves the cursor to the run's own
-start, `End` and `n` return it to Now; `enter` opens the step under the cursor.
+start, `End` and `n` return it to Now; `enter` opens the step under the cursor full screen, its step pane. The
+pane starts with the step's own `description:`, wrapped to the pane, when the effect has one, as the Tape's
+detail pane does; a container has none.
 
 **At 80×24** the strip is one row plus its own axis row, the Readings pane is dropped and the Now pane
 keeps only the running rows; the title shortens to
@@ -467,9 +469,10 @@ height:
 ```
 *`frames/flow--folded--120x30.mock` · [png](frames/flow--folded--120x30.png)*
 
-**Below the rail.** A selected step keeps its own pane as before; a selected lane gets the pass pane instead
-(`tests · Selected` in `flow--parallel--187x61`: Status, one line per step, Produced), `Pass 1 · cats ·
-Selected` the same pane for an each loop's own lane. The **Story** pane: the run's decisions and failures as a
+**Below the rail.** A selected step keeps its own pane as before, starting with the step's own `description:`,
+wrapped to the pane, when the effect has one, as the Tape's detail pane does; a container has none. A selected
+lane gets the pass pane instead (`tests · Selected` in `flow--parallel--187x61`: Status, one line per step,
+Produced), `Pass 1 · cats · Selected` the same pane for an each loop's own lane. The **Story** pane: the run's decisions and failures as a
 short log (`■ run started · ochre-desert`, `◆ gate → then`, `⟳ drafts · 3 passes · 2 wide`) -- a sequential
 loop's own line says nothing about its width, a parallel section's keeps it.
 
