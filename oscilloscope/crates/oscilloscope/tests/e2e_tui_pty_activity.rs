@@ -222,9 +222,12 @@ fn check_streaming_labelled_pass(engine: Option<&str>) {
     );
 
     // Selected, a finished prompt's pane shows Reply above Prompt
-    // Sent. `g` jumps to the first row, the `parts` loop container
-    // itself; one `Down` from there is the first pass's own `draw`.
+    // Sent. `g` jumps to `■ Run Started`, the list's own first
+    // selectable line (issue #908); one `Down` from there is the
+    // `parts` loop container itself, and a second the first pass's
+    // own `draw`.
     send_bytes(&mut master, b"g");
+    send_bytes(&mut master, b"\x1b[B");
     send_bytes(&mut master, b"\x1b[B");
     let selected = wait_for_screen_texts(
         &captured,
@@ -330,7 +333,10 @@ fn check_kept_row(engine: Option<&str>) {
         kept_row_shows_its_prompt && s.contains('\u{25cf}')
     });
 
+    // `g` jumps to `■ Run Started` (issue #908); one `Down` from
+    // there is the first row, the kept one.
     send_bytes(&mut master, b"g");
+    send_bytes(&mut master, b"\x1b[B");
     let selected = wait_for_screen_texts(
         &captured,
         &[
