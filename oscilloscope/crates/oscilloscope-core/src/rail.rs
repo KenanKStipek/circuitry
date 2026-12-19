@@ -4462,6 +4462,7 @@ effects:
             ts: "2026-01-01T00:00:01Z".to_string(),
             id: None,
             path: "prime.rounds.iter_1.step".to_string(),
+            label: None,
         });
         let zone = chrono::FixedOffset::east_opt(0).unwrap();
         let items = build_level_rail(
