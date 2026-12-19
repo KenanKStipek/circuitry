@@ -1520,8 +1520,8 @@ pub struct RunModel {
 const KEPT_ROW_TEXT_CAP: usize = 1_000;
 
 /// A text kept whole up to 800 code points, split into its own
-/// opening and closing 400 once it's longer than that (issue #864
-/// rule 3's pane bullet) -- never the whole middle of a long reply
+/// opening and closing 400 once it's longer than that (what a kept
+/// row's pane shows) -- never the whole middle of a long reply
 /// or prompt, which [`KeptRowText`] itself never stores at all.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeptHalves {
@@ -2450,8 +2450,8 @@ impl RunModel {
         }
     }
 
-    /// [`Self::kept_row_texts`]'s own reading for `path` (issue #864
-    /// rule 3) -- `None` either because nothing was ever recorded
+    /// [`Self::kept_row_texts`]'s own reading for `path` -- `None`
+    /// either because nothing was ever recorded
     /// for it, or because it fell out of the cap since.
     pub fn kept_row_text(&self, path: &str) -> Option<&KeptRowText> {
         self.kept_row_texts.get(path)

@@ -1353,8 +1353,8 @@ pub struct TapeSelectedDetail {
     /// muted parenthetical right after the sent figure.
     pub tokens_cached_in: Option<u64>,
     pub prompt_sent: Option<String>,
-    /// The closing half of a kept row's own Prompt Sent (issue #864
-    /// rule 3) -- `None` unless the row is kept *and* its own
+    /// The closing half of a kept row's own Prompt Sent -- `None`
+    /// unless the row is kept *and* its own
     /// prompt sent was long enough to split; a caller draws a `⋯`
     /// line of its own between `prompt_sent` and this.
     pub prompt_sent_closing: Option<String>,

@@ -4439,7 +4439,7 @@ fn tape_normal_detail_lines(
     // The pane's own visible row count -- the Agent block's own
     // transcript no longer caps to it (issue #704 rule 4, "nothing
     // is cut"), but `Prompt Sent`'s own heading reads it to say so
-    // when it and `Reply`/`Reply So Far` don't both fit (rule 8).
+    // when it and `Reply`/`Reply So Far` don't both fit.
     // Every line still goes into the pane in full while `focused`
     // (the pane has keyboard focus, so `App::scroll_details` can
     // reach every line by scrolling up past the heading); not
@@ -18981,7 +18981,7 @@ mod golden_tests {
         }
     }
 
-    /// Rule 8: `Reply` and `Prompt Sent` both fit in the pane's own
+    /// `Reply` and `Prompt Sent` both fit in the pane's own
     /// visible height, so `Prompt Sent`'s heading reads its usual
     /// sent-token count, never a "last N of M" notice.
     #[test]
