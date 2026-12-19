@@ -16782,10 +16782,20 @@ fn flow_band_width(band: &Band, app: &App, area_width: u16) -> usize {
     if flow_band_folded(band, app, area_width) {
         return rail::FOLD_BAND_WIDTH;
     }
-    let rows = flow_band_rows(band, app);
-    let progress_w = match rows.first() {
-        Some(BandRow::Lane(l)) => band_lane_progress_width(&l.progress),
-        _ => LEVEL_PROGRESS_TEXT_WIDTH,
+    // The width only needs whether the top-ranked lane is active (an
+    // active lane's progress column is wider than a finished or
+    // waiting one's, [`band_lane_progress_width`]'s own two cases),
+    // never the full sort `flow_band_rows` builds for drawing --
+    // `flow_level_layout` calls this once per item on every one of
+    // its own several callers a frame.
+    let progress_w = if band
+        .lanes
+        .iter()
+        .any(|l| matches!(l.progress, BandProgress::Active { .. }))
+    {
+        2 + LEVEL_PROGRESS_TEXT_WIDTH
+    } else {
+        LEVEL_PROGRESS_TEXT_WIDTH
     };
     4 + LEVEL_NAME_COLUMN + progress_w + 5
 }

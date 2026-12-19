@@ -2784,9 +2784,14 @@ fn build_level_band(
     // read as `pass N` without one.
     if row.kind == RowKind::Loop {
         if let Some(total) = row.loop_progress.and_then(|p| p.total) {
+            // The indices already present, not a fresh scan of `lanes`
+            // per candidate pass: a tree each-loop with thousands of
+            // passes made this loop quadratic in its own total.
+            let present: std::collections::HashSet<String> =
+                lanes.iter().map(|l| l.path.clone()).collect();
             for index in 0..total {
                 let path = format!("{}.iter_{index}", row.path);
-                if !lanes.iter().any(|l| l.path == path) {
+                if !present.contains(&path) {
                     lanes.push(waiting_pass_lane(&row.path, index, ctx));
                 }
             }
@@ -2796,13 +2801,15 @@ fn build_level_band(
         // the plan" -- a branch the plan already names but nothing
         // has dispatched yet gets a waiting lane too, the same way a
         // loop's own undispatched pass now does.
+        let present: std::collections::HashSet<String> =
+            lanes.iter().map(|l| l.path.clone()).collect();
         for path in ctx.plan.all_paths() {
             let is_branch =
                 path.rsplit_once('.').map(|(parent, _)| parent) == Some(row.path.as_str())
                     && ctx.plan.match_path(path).is_some_and(|m| {
                         m.entries.iter().any(|e| e.parent_flow == Some(Flow::Tree))
                     });
-            if is_branch && !lanes.iter().any(|l| l.path == *path) {
+            if is_branch && !present.contains(path) {
                 let name = path.rsplit('.').next().unwrap_or(path).to_string();
                 lanes.push(BandLane {
                     path: path.clone(),
@@ -4233,7 +4240,73 @@ effects:
         );
     }
 
-    /// Issue #863: `cof`'s live state can lag `--events` by up to a
+    /// DESIGN.md §6.3g: a tree each-loop's own waiting passes, one
+    /// lane per undispatched index. The old code rescanned every
+    /// lane already pushed for every further candidate pass --
+    /// quadratic in the loop's own total, the cost that made this
+    /// 5000-pass band slow enough to notice; a set of the paths
+    /// already present keeps it linear.
+    #[test]
+    fn a_tree_each_loops_waiting_band_of_5000_passes_stays_near_linear() {
+        fn band_of(total: u64) -> (Vec<LevelItem>, std::time::Duration) {
+            let mut drafts =
+                level_test_row("prime.drafts", 0, RowKind::Loop, StatusKind::Running, true);
+            drafts.loop_progress = Some(crate::render::LoopProgress {
+                done: 0,
+                total: Some(total),
+                eta_s: None,
+            });
+            let rows = vec![
+                drafts,
+                level_test_row(
+                    "prime.drafts.iter_0",
+                    1,
+                    RowKind::Tool,
+                    StatusKind::Done,
+                    false,
+                ),
+            ];
+            let plan = PlanTree::empty();
+            let flat = BTreeMap::new();
+            let header = minimal_header();
+            let model = crate::model::RunModel::new();
+            let ctx = Ctx {
+                flat: &flat,
+                plan: &plan,
+                unfolded_rows: &rows,
+                header: &header,
+                state: None,
+                model: &model,
+                now: "2026-01-01T00:00:00Z",
+            };
+            let t0 = std::time::Instant::now();
+            let (items, _) = build_level_band(&rows, 0, 0, &ctx);
+            (items, t0.elapsed())
+        }
+        fn lane_count(items: &[LevelItem]) -> usize {
+            match &items[1] {
+                LevelItem::Band(b) => b.lanes.len(),
+                other => panic!("expected a band, got {other:?}"),
+            }
+        }
+
+        let (small_items, small) = band_of(500);
+        assert_eq!(lane_count(&small_items), 500);
+        let (large_items, large) = band_of(5000);
+        assert_eq!(lane_count(&large_items), 5000);
+
+        eprintln!("tree each-loop waiting band: 500 passes = {small:?}, 5000 passes = {large:?}");
+        if small.as_micros() > 0 {
+            let ratio = large.as_secs_f64() / small.as_secs_f64();
+            assert!(
+                ratio < 40.0,
+                "5000 passes took {ratio:.1}x as long as 500 passes ({small:?} -> {large:?}); \
+                 a linear cost gives about 10x for 10x the passes -- this keeps headroom for \
+                 machine noise while still catching a quadratic regression's own ~100x"
+            );
+        }
+    }
+
     /// second -- the loop's own collapsed station reads the pass
     /// `--events` has already started, even while the state snapshot
     /// still reads the previous one's own `done` count.
