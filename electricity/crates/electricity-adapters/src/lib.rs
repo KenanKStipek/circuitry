@@ -56,6 +56,7 @@ pub mod watsonx;
 #[cfg(test)]
 mod test_support;
 
+use electricity_value::Value;
 use electricity_vm::adapter::{AdapterRegistry, GenerateOptions};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -187,6 +188,44 @@ pub fn ignored_options_warning(
         "adapter '{adapter_name}' ignored: {}",
         ignored.join("; ")
     )]
+}
+
+// ---------------------------------------------------------------------
+// A skipped stream line is reported, not dropped in silence (#880)
+// ---------------------------------------------------------------------
+
+/// Cap on the quoted excerpt [`skipped_stream_lines_warning`] takes
+/// from the first skipped line -- `line_split.py::
+/// _SKIPPED_LINE_EXCERPT_MAX_CHARS`.
+const SKIPPED_LINE_EXCERPT_MAX_CHARS: usize = 80;
+
+/// `line_split.py::skipped_stream_lines_warning` -- one warning for a
+/// streamed reply whose stream held *skipped* lines that were not
+/// skipped by design (a blank line, a comment, an `event:` line,
+/// `[DONE]`) and still failed to parse -- naming *adapter_name* and
+/// quoting the start of *first_line* (the first such line), redacted
+/// the same way [`electricity_redaction::redact`] redacts any other
+/// bare string. Returns `""` when *skipped* is `0` -- nothing to
+/// report.
+pub fn skipped_stream_lines_warning(
+    adapter_name: &str,
+    skipped: usize,
+    first_line: &str,
+) -> String {
+    if skipped == 0 {
+        return String::new();
+    }
+    let trimmed = electricity_value::pycompat::py_strip(first_line);
+    let redacted = electricity_redaction::redact(Value::Str(trimmed.to_string())).py_str();
+    let excerpt: String = redacted
+        .chars()
+        .take(SKIPPED_LINE_EXCERPT_MAX_CHARS)
+        .collect();
+    let excerpt_repr = Value::Str(excerpt).py_repr();
+    format!(
+        "adapter '{adapter_name}' skipped {skipped} stream line(s) that failed to parse; \
+         first: {excerpt_repr}"
+    )
 }
 
 // ---------------------------------------------------------------------
@@ -340,7 +379,7 @@ pub fn write_leftover_export() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use electricity_value::{Dict, Value};
+    use electricity_value::Dict;
 
     #[test]
     fn a_fresh_registry_builds_exactly_the_adapters_lanes_f1_and_f2_add() {
@@ -508,6 +547,63 @@ mod tests {
         // with an empty `used` set, the strictest case.
         let options = GenerateOptions::default();
         assert!(ignored_options_warning("scripted", &options, &[]).is_empty());
+    }
+
+    #[test]
+    fn skipped_stream_lines_warning_is_empty_when_nothing_was_skipped() {
+        assert!(skipped_stream_lines_warning("ollama", 0, "").is_empty());
+    }
+
+    #[test]
+    fn skipped_stream_lines_warning_has_the_exact_text() {
+        assert_eq!(
+            skipped_stream_lines_warning("x", 2, "some unparsed garbage"),
+            "adapter 'x' skipped 2 stream line(s) that failed to parse; first: \
+             'some unparsed garbage'"
+        );
+    }
+
+    #[test]
+    fn skipped_stream_lines_warning_redacts_a_token_shaped_first_line() {
+        let token_shaped = format!("sk-{}", "a".repeat(25));
+        let warning = skipped_stream_lines_warning("x", 1, &token_shaped);
+        let expected_repr = Value::Str("***REDACTED***".to_string()).py_repr();
+        assert_eq!(
+            warning,
+            format!(
+                "adapter 'x' skipped 1 stream line(s) that failed to parse; first: {expected_repr}"
+            )
+        );
+    }
+
+    #[test]
+    fn skipped_stream_lines_warning_cuts_the_excerpt_at_eighty_characters() {
+        let first_line = "x".repeat(100);
+        let warning = skipped_stream_lines_warning("x", 1, &first_line);
+        let expected_excerpt_repr = Value::Str("x".repeat(80)).py_repr();
+        assert_eq!(
+            warning,
+            format!(
+                "adapter 'x' skipped 1 stream line(s) that failed to parse; first: {expected_excerpt_repr}"
+            )
+        );
+    }
+
+    #[test]
+    fn skipped_stream_lines_warning_keeps_a_multi_byte_character_whole_at_the_cut() {
+        // A 4-byte-in-UTF-8 character sitting right at the 80-code-point
+        // cut: the excerpt must carry it whole, never a mangled partial
+        // encoding of it.
+        let first_line = format!("{}\u{1F600}{}", "x".repeat(79), "y".repeat(20));
+        let warning = skipped_stream_lines_warning("x", 1, &first_line);
+        let expected_excerpt = format!("{}\u{1F600}", "x".repeat(79));
+        let expected_excerpt_repr = Value::Str(expected_excerpt).py_repr();
+        assert_eq!(
+            warning,
+            format!(
+                "adapter 'x' skipped 1 stream line(s) that failed to parse; first: {expected_excerpt_repr}"
+            )
+        );
     }
 
     #[test]

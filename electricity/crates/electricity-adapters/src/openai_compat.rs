@@ -512,12 +512,16 @@ fn reasoning_delta_text(delta: &Dict) -> String {
 }
 
 /// `_openai_compat.py::parse_sse_stream` -- `(text, finish_reason,
-/// usage, saw_done, saw_data_line, error)` from a completed SSE Chat
-/// Completions stream, parsed in full -- the authoritative result for
-/// a streamed call, built the same way the non-streamed path builds
-/// its one JSON object's. `saw_data_line` tells
-/// [`interpret_streaming_outcome`] whether the server answered with
-/// SSE at all, or one plain JSON body instead.
+/// usage, saw_done, saw_data_line, error, skipped, first_skipped)`
+/// from a completed SSE Chat Completions stream, parsed in full --
+/// the authoritative result for a streamed call, built the same way
+/// the non-streamed path builds its one JSON object's. `saw_data_line`
+/// tells [`interpret_streaming_outcome`] whether the server answered
+/// with SSE at all, or one plain JSON body instead. `skipped` counts a
+/// `data:` line whose payload is neither empty nor `[DONE]` (both
+/// skipped by design) and still fails to parse as a JSON object
+/// (#880); `first_skipped` is the first such payload, or `""` when
+/// `skipped` is `0`.
 pub struct SseStream {
     pub text: String,
     pub finish_reason: Option<String>,
@@ -525,6 +529,8 @@ pub struct SseStream {
     pub saw_done: bool,
     pub saw_data_line: bool,
     pub error: Option<Value>,
+    pub skipped: usize,
+    pub first_skipped: String,
 }
 
 pub fn parse_sse_stream(stdout: &str) -> SseStream {
@@ -534,6 +540,8 @@ pub fn parse_sse_stream(stdout: &str) -> SseStream {
     let mut saw_done = false;
     let mut saw_data_line = false;
     let mut error: Option<Value> = None;
+    let mut skipped = 0usize;
+    let mut first_skipped = String::new();
     for raw_line in electricity_value::pycompat::split_json_lines(stdout) {
         let line = electricity_value::pycompat::py_strip(&raw_line);
         let Some(rest) = line.strip_prefix("data:") else {
@@ -549,9 +557,17 @@ pub fn parse_sse_stream(stdout: &str) -> SseStream {
         }
         saw_data_line = true;
         let Ok(event) = electricity_json::loads(payload) else {
+            skipped += 1;
+            if first_skipped.is_empty() {
+                first_skipped = payload.to_string();
+            }
             continue;
         };
         let Some(dict) = event.as_dict() else {
+            skipped += 1;
+            if first_skipped.is_empty() {
+                first_skipped = payload.to_string();
+            }
             continue;
         };
         let line_error = dict
@@ -598,6 +614,8 @@ pub fn parse_sse_stream(stdout: &str) -> SseStream {
         saw_done,
         saw_data_line,
         error,
+        skipped,
+        first_skipped,
     }
 }
 
@@ -758,6 +776,8 @@ pub fn interpret_streaming_outcome(
         "usage",
         parsed.usage.clone().unwrap_or(Value::None),
     );
+    let warning =
+        crate::skipped_stream_lines_warning(source, parsed.skipped, &parsed.first_skipped);
     Ok(GenerateResult {
         text: electricity_value::pycompat::py_strip(&parsed.text).to_string(),
         raw: Value::Dict(raw),
@@ -766,7 +786,11 @@ pub fn interpret_streaming_outcome(
         tokens_cached_in,
         tokens_cache_write: None,
         finish_reason: parsed.finish_reason,
-        warnings: Vec::new(),
+        warnings: if warning.is_empty() {
+            Vec::new()
+        } else {
+            vec![warning]
+        },
         cost_usd: None,
     })
 }
