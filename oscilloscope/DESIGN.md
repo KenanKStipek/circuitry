@@ -4452,7 +4452,8 @@ The rail no longer flattens the whole plan onto one scrolling track. It draws on
 container's own steps at a time -- while following, the innermost container that holds
 everything running and has more than one step of its own -- with a breadcrumb above it
 naming every loop container between the run's own root and that level, each with its own
-progress.
+progress, and every other container on the way down that is one of several steps of its
+own parent.
 
 `oscilloscope_core::level::choose_level` is the one function this comes down to: starting
 at the run's own root, keep descending into a container's one own child (never stop on a
@@ -4464,7 +4465,11 @@ live children at once (a parallel `dynamic`/tree loop's own branches) never has 
 one to descend into, so the walk always stops at the parallel section's own host, never
 inside one branch -- the host is still drawn as a station, with its branches as a lane
 band right after it, the same place a decision's fork or a sequential loop's join already
-sits in the plain station sequence.
+sits in the plain station sequence. A container whose own chain of single-child wrappers
+bottoms out at a parallel section, rather than at a plain leaf, is a level of its own there
+too: the section's own station and band draw in the wrapper's place, instead of the walk
+stopping one step short with no band at all -- a `use` holding one tree `dynamic` directly,
+or a sequential loop whose own pass holds one, both reach it this way.
 
 `choose_level` takes the caller's own previous level as a second argument and prefers
 descending into whichever child still holds it once nothing under the current container is
@@ -4475,10 +4480,15 @@ ended -- nothing anywhere reads running any more -- the same fallback freezes th
 exactly where the run left off, forever. The breadcrumb (`oscilloscope_core::level::
 breadcrumb`) walks the same ancestor chain and names every `RowKind::Loop` on it (`rounds 2
 of ≤6` for a `while` loop reading its own bound off `loop_progress.total`, `items 5 of 6`
-for an `each` loop); a plain sequential ancestor (`use`, a chain `dynamic`) gets no
-breadcrumb segment of its own -- [`fold_rows`](#) already folds a single-child chain like it
-into the rail's own first station label instead, so naming it twice would be redundant, not
-just noisy.
+for an `each` loop), and every other container on the way down that is one of two or more
+direct children of its own parent (`is_one_of_several_steps`: a `use` among other steps, a
+tree dynamic's own branch), with no count of its own -- a parent's lone step still folds
+away before the breadcrumb ever sees it, the same single-child chain [`fold_rows`](#)
+already folds into the rail's own first station label instead, so naming it twice would be
+redundant, not just noisy. The row itself is cut from the left with a single `⋯` once it
+does not fit `tui.rs`'s own breadcrumb width, keeping as many of its own trailing
+(innermost) segments as still do, the same rule the detail pane's own title already follows
+for a different breadcrumb.
 
 `choose_level`/`breadcrumb` are unit-tested, pure functions operating on the Tape's own
 folded rows; `rail::build_level_rail` is the renderer's own counterpart, one `LevelItem`
@@ -4487,8 +4497,11 @@ list for a given host path. It gives the run's own root the `Start`/`End` marker
 (`build_level_children`), splicing in an unnamed `if`'s own decision
 (`PlanTree::unnamed_if_decisions`) the same way the flat rail does and merging consecutive
 finished quick steps (`merge_quick_level_steps`, over `fold::is_quick_step`) into one
-station with a count. A child that is itself worth entering as a level
-(`enters_its_own_level`) but isn't the chosen one collapses to a single station
+station with a count -- unless `enter` already opened that group in place
+(`flow_level_quick_group`, `App::flow_quick_open_target`, kept in `expanded_quick_steps`),
+the same "expand in place" the Tape's own quick-steps row already does, in which case the
+level's rail draws those steps as their own stations instead. A child that is itself worth
+entering as a level (`enters_its_own_level`) but isn't the chosen one collapses to a single station
 (`build_one_level_child`, `collapsed_loop_station` for a loop); a parallel `dynamic`/tree
 loop becomes its own station plus the band right after it (`build_level_band`): every live
 or finished branch or pass is a `BandLane` (`build_band_lane`), and every pass a tree
@@ -4503,9 +4516,19 @@ to, each read against the rail's current level rather than the plain selection:
 output, refreshed on every rebuild the same way `flow_rows` already is, and `keys.rs`'s own
 `enter`/`esc`/`[`/`]` arms read them ahead of their older, step-level meaning -- a step, a
 decision or a parallel section's own host still falls through to opening the selection
-full-screen, since none of the four ever has a target there. All four turn follow off, the
-same way `←→`/`↑↓` already do; `f` turns it back on and returns the view to the level where
-the work is.
+full-screen, since none of the four ever has a target there. `exit_level`'s own climb
+(`esc`) never stops at a sequential loop's own pass, whichever pass it was left at, or at a
+container whose only step is a parallel section: it always continues past the loop itself,
+and past such a single-step wrapper, selecting whichever of the two it finds, the same way
+`enter_level`'s own descent treats both. `adjacent_pass` (`[`/`]`) acts only on a sequential
+loop's own passes -- a tree loop's own lanes share the same `iter_N` path shape but are a
+parallel section's own band, which `[`/`]` never step between; when the neighbouring pass
+has no row at the level's own path (its wrapper not built yet, or it took another branch),
+it falls back to the level `enter` would reach inside that pass, then to the pass itself.
+All four turn follow off, the same way `←→`/`↑↓` already do; `f` turns it back on and returns
+the view to `flow_followed_level`, updated only from `choose_level`'s own output -- never
+from a level `enter`/`esc` picked by hand, which would otherwise leave `f` frozen on that
+hand pick through a quiet moment with nothing live.
 
 `flow_level_resolve_scroll` (`tui.rs`) is the flat rail's own `flow_resolve_scroll`, read
 against the level's own items instead of the whole plan: with follow on, it keeps the Now

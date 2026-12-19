@@ -378,11 +378,16 @@ keeps only the running rows; the title shortens to
 **The level.** The rail draws one container's own steps at a time, never the whole plan flattened onto one
 track: a container with two or more steps of its own, or the run itself -- a container that is its parent's
 only step is never the level. While following, it is the innermost such container that holds everything
-running. The breadcrumb above the rail names every loop container between the run's own root and the level
-shown, each with its own progress (`run › rounds 2 of ≤3 › items 2 of 3` in `flow--nested--187x61`: a `while`
-loop's own bound, then an `each` loop's own total, a pass's label after its count when it has one); at the
-run's own level it reads `run` (this frame, `flow--parallel--187x61`), and cuts from the left with `⋯` when it
-does not fit, keeping the innermost levels.
+running. The one exception is a container whose only step is itself a parallel section (a tree `dynamic` or
+tree `loop`): the section's own station and band draw in the wrapper's place as the level there, rather than
+the walk stopping one step short with no band at all. The breadcrumb above the rail names every loop container
+between the run's own root and the level shown, each with its own progress (`run › rounds 2 of ≤3 › items 2 of
+3` in `flow--nested--187x61`: a `while` loop's own bound, then an `each` loop's own total, a pass's label after
+its count when it has one), and every other container on the way down that is one of several of its own
+parent's steps (a `use` among other steps, a tree dynamic's own branch), with no count of its own -- a parent's
+lone step still folds away before the breadcrumb ever sees it; at the run's own level it reads `run` (this
+frame, `flow--parallel--187x61`), and cuts from the left with `⋯` when it does not fit, keeping the innermost
+levels.
 
 **The rail.** Stations run left to right in plan order and grow off the right edge. A station is three lines in
 ten cells: glyph and name, the headline figure (`215 t +6%`, `3.0s`, `→ then`, `72 t`), and the bar or
@@ -454,10 +459,13 @@ short log (`■ run started · ochre-desert`, `◆ gate → then`, `⟳ drafts �
 loop's own line says nothing about its width, a parallel section's keeps it.
 
 **Keys.** `←→` scroll the rail (and turn follow off until `f`), `↑↓` select a band lane, `enter` shows a
-container's own level (passing through a single-step container) or, on a step, opens it full screen, `esc`
-goes one level out and selects the station or lane it came from, `[`/`]` show the previous/next pass at the
-same depth (crossing into an enclosing loop's own neighbouring pass at the ends), `+/-` open and close a band,
-`f` returns to the level where the work is.
+container's own level (passing through a single-step container), opens a merged quick-steps station in place,
+or, on any other step, opens it full screen, `esc` goes one level out and selects the station or lane it came
+from -- climbing past a sequential loop's own pass and past a container whose only step is a parallel section,
+never stopping the level at either -- `[`/`]` show the previous/next pass at the same depth within a sequential
+loop's own pass (crossing into an enclosing loop's own neighbouring pass at the ends; a tree loop's own lanes
+are a parallel section, never passes `[`/`]` step between), `+/-` open and close a band, `f` returns to the
+level where the work is, never a level picked by hand in between.
 
 **At 80×24 and below** (`flow--normal--80x24`, `flow--nested--80x24`, `flow--parallel--80x24`), the Story
 pane and `Following` drop; the band folds below 100 columns regardless of height.
