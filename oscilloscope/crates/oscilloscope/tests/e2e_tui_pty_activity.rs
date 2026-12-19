@@ -384,16 +384,67 @@ impl HttpRelease {
     }
 }
 
-/// A plain `GET`/`POST` server for the `http` tool check: a `POST`
-/// answers with a small JSON body once the test has released it
-/// (at most a minute later), so the test reads the call's running
-/// row while the call is still waiting; anything else answers
-/// `404`. Talks to nothing but the engine under test on this
+/// How long the test server waits for the rest of a request before it
+/// answers with what it has.
+const HTTP_TEST_READ_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Reads one HTTP request off *stream*: up to the end of its headers
+/// (`\r\n\r\n`), then its body by `Content-Length`. A read that
+/// returns part of the request, or is interrupted, is followed by
+/// another; the end of the stream or any other read error (a read
+/// timeout among them) stops it with what has arrived so far.
+fn read_http_request(stream: &mut impl Read) -> Vec<u8> {
+    let mut request = Vec::new();
+    let mut buf = [0u8; 4096];
+    let mut wanted: Option<usize> = None;
+    loop {
+        if wanted.is_none() {
+            if let Some(end) = request.windows(4).position(|w| w == b"\r\n\r\n") {
+                let headers_len = end + 4;
+                wanted = Some(headers_len + http_content_length(&request[..end]));
+            }
+        }
+        if let Some(total) = wanted {
+            if request.len() >= total {
+                return request;
+            }
+        }
+        match stream.read(&mut buf) {
+            Ok(0) => return request,
+            Ok(n) => request.extend_from_slice(&buf[..n]),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => return request,
+        }
+    }
+}
+
+/// The `Content-Length` header's value in *headers*, or 0 without one.
+fn http_content_length(headers: &[u8]) -> usize {
+    String::from_utf8_lossy(headers)
+        .lines()
+        .skip(1)
+        .find_map(|line| {
+            let (name, value) = line.split_once(':')?;
+            if name.trim().eq_ignore_ascii_case("content-length") {
+                value.trim().parse().ok()
+            } else {
+                None
+            }
+        })
+        .unwrap_or(0)
+}
+
+/// A plain `GET`/`POST` server for the `http` tool check: it reads
+/// the whole request first (at most [`HTTP_TEST_READ_TIMEOUT`] per
+/// read), then a `POST` answers with a small JSON body once the test
+/// has released it (at most a minute later), so the test reads the
+/// call's running row while the call is still waiting; anything else
+/// answers `404`. Talks to nothing but the engine under test on this
 /// loopback port.
 fn handle_http_test_connection(mut stream: TcpStream, release: &HttpRelease) {
-    let mut buf = [0u8; 4096];
-    let n = stream.read(&mut buf).unwrap_or(0);
-    let request = String::from_utf8_lossy(&buf[..n]);
+    let _ = stream.set_read_timeout(Some(HTTP_TEST_READ_TIMEOUT));
+    let request = read_http_request(&mut stream);
+    let request = String::from_utf8_lossy(&request);
     let method = request
         .lines()
         .next()
@@ -510,6 +561,67 @@ fn check_http_tool(engine: Option<&str>) {
     let status = wait_with_timeout(child, Duration::from_secs(30));
     assert!(status.success(), "osi should exit 0, got {status:?}");
     assert_no_leftover_process(work.path());
+}
+
+/// A request that arrives in two pieces, the first ending inside the
+/// method, reads whole: its method and its body.
+#[test]
+fn the_http_test_server_reads_a_request_sent_in_two_pieces() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind a free loopback port");
+    let addr = listener.local_addr().expect("local_addr");
+    let client = std::thread::spawn(move || {
+        let mut stream = TcpStream::connect(addr).expect("connect");
+        stream.set_nodelay(true).expect("set_nodelay");
+        stream.write_all(b"PO").expect("write the first piece");
+        stream.flush().expect("flush");
+        // Gives the server's first read the first piece on its own.
+        std::thread::sleep(Duration::from_millis(200));
+        stream
+            .write_all(b"ST /widgets HTTP/1.1\r\nHost: x\r\ncontent-length: 5\r\n\r\nhello")
+            .expect("write the second piece");
+        stream.flush().expect("flush");
+        // Holds the connection open: the server must stop at the
+        // body's end, not at the end of the stream.
+        let mut rest = Vec::new();
+        let _ = stream.read_to_end(&mut rest);
+    });
+    let (mut stream, _) = listener.accept().expect("accept");
+    stream
+        .set_read_timeout(Some(HTTP_TEST_READ_TIMEOUT))
+        .expect("set_read_timeout");
+    let request = read_http_request(&mut stream);
+    drop(stream);
+    client.join().expect("client thread");
+    assert_eq!(
+        String::from_utf8_lossy(&request),
+        "POST /widgets HTTP/1.1\r\nHost: x\r\ncontent-length: 5\r\n\r\nhello"
+    );
+}
+
+/// An interrupted read is retried, not taken as the end of the request.
+#[test]
+fn the_http_test_server_retries_an_interrupted_read() {
+    struct InterruptedOnce {
+        interrupted: bool,
+        data: std::io::Cursor<&'static [u8]>,
+    }
+    impl Read for InterruptedOnce {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if !self.interrupted {
+                self.interrupted = true;
+                return Err(std::io::ErrorKind::Interrupted.into());
+            }
+            self.data.read(buf)
+        }
+    }
+    let mut reader = InterruptedOnce {
+        interrupted: false,
+        data: std::io::Cursor::new(b"GET /nope HTTP/1.1\r\nHost: x\r\n\r\n"),
+    };
+    assert_eq!(
+        read_http_request(&mut reader),
+        b"GET /nope HTTP/1.1\r\nHost: x\r\n\r\n"
+    );
 }
 
 #[test]
