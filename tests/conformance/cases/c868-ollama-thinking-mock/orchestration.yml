@@ -1,0 +1,9 @@
+name: c868-ollama-thinking-mock
+model: test-model
+effects:
+  - type: prompt
+    name: with_thinking
+    template: "say hello"
+  - type: prompt
+    name: without_thinking
+    template: "say hello"

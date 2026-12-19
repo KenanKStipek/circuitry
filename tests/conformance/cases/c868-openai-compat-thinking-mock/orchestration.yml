@@ -1,0 +1,16 @@
+name: c868-openai-compat-thinking-mock
+adapter: lmstudio
+model: test-model
+effects:
+  - type: prompt
+    name: reasoning_content_key
+    template: "say hello"
+  - type: prompt
+    name: reasoning_key
+    template: "say hello"
+  - type: prompt
+    name: both_keys_at_once
+    template: "say hello"
+  - type: prompt
+    name: without_thinking
+    template: "say hello"

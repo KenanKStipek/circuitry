@@ -23,6 +23,10 @@ from .base import GenerateOptions, GenerateResult
 @dataclass(frozen=True)
 class OpenRouterAdapter:
     accepts_images: ClassVar[bool] = True
+    #: Every delta from this adapter's own stream (``reasoning_content``/
+    #: ``reasoning``, where the server sends one) tells a thinking delta
+    #: from a text one -- #868.
+    distinguishes_thinking: ClassVar[bool] = True
     name: str = "openrouter"
     base_url: str = "https://openrouter.ai/api/v1"
     default_model: str = "openai/gpt-4o-mini"

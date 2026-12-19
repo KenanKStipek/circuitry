@@ -11,7 +11,7 @@ use async_trait::async_trait;
 use electricity_json::WriteMode;
 use electricity_value::{Dict, Value};
 use electricity_vm::adapter::{
-    Adapter, AdapterError, CallContext, CheckResult, GenerateOptions, GenerateProgress,
+    Adapter, AdapterError, CallContext, CheckResult, DeltaKind, GenerateOptions, GenerateProgress,
     GenerateResult, PyExc,
 };
 use electricity_vm::retry::RetryInfo;
@@ -243,6 +243,25 @@ fn delta_text(dict: &Dict) -> String {
     }
 }
 
+/// `adapters/ollama.py::_thinking_delta_text` -- one stream chunk's
+/// thinking text, if any (`message.thinking` on the chat endpoint,
+/// `thinking` on the generate endpoint, issue #868). Only a non-empty
+/// string counts; a missing key, `null` or any other type gives none.
+fn thinking_delta_text(dict: &Dict) -> String {
+    match dict.get(&Value::Str("message".to_string())) {
+        Some(Value::Dict(message_dict)) => {
+            match message_dict.get(&Value::Str("thinking".to_string())) {
+                Some(Value::Str(s)) => s.clone(),
+                _ => String::new(),
+            }
+        }
+        _ => match dict.get(&Value::Str("thinking".to_string())) {
+            Some(Value::Str(s)) => s.clone(),
+            _ => String::new(),
+        },
+    }
+}
+
 /// `adapters/ollama.py::_result_from_final` -- the one place both the
 /// streamed and non-streamed paths build their result, so they can't
 /// drift. Fails only when *raw* itself isn't a dict (Python's own
@@ -449,6 +468,17 @@ fn stream_on_line(line: &str, on_progress: Option<&dyn Fn(GenerateProgress)>) {
     if has_error {
         return;
     }
+    let thinking = thinking_delta_text(dict);
+    if !thinking.is_empty() {
+        on_progress(GenerateProgress {
+            delta_chars: thinking.chars().count(),
+            delta_count: 1,
+            tokens_sent: None,
+            tokens_received: None,
+            delta_text: thinking,
+            kind: Some(DeltaKind::Thinking),
+        });
+    }
     let delta = delta_text(dict);
     if !delta.is_empty() {
         on_progress(GenerateProgress {
@@ -457,7 +487,7 @@ fn stream_on_line(line: &str, on_progress: Option<&dyn Fn(GenerateProgress)>) {
             tokens_sent: None,
             tokens_received: None,
             delta_text: delta,
-            kind: None,
+            kind: Some(DeltaKind::Text),
         });
     }
 }
@@ -651,6 +681,10 @@ impl Adapter for OllamaAdapter {
 
     fn streams(&self) -> bool {
         self.streams
+    }
+
+    fn distinguishes_thinking(&self) -> bool {
+        true
     }
 
     async fn check(&self) -> CheckResult {
@@ -1346,5 +1380,91 @@ mod tests {
             payload.get(&Value::Str("stream".to_string())),
             Some(&Value::Bool(true))
         );
+    }
+
+    // -- thinking deltas (#868) --
+
+    fn collect_deltas(lines: &[&str]) -> Vec<(Option<DeltaKind>, String)> {
+        let seen = std::cell::RefCell::new(Vec::new());
+        let on_progress = |p: GenerateProgress| seen.borrow_mut().push((p.kind, p.delta_text));
+        for line in lines {
+            stream_on_line(line, Some(&on_progress));
+        }
+        seen.into_inner()
+    }
+
+    #[test]
+    fn stream_on_line_reports_thinking_then_text() {
+        let deltas = collect_deltas(&[
+            r#"{"message": {"thinking": "hmm"}}"#,
+            r#"{"message": {"content": "hi"}}"#,
+        ]);
+        assert_eq!(
+            deltas,
+            vec![
+                (Some(DeltaKind::Thinking), "hmm".to_string()),
+                (Some(DeltaKind::Text), "hi".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn stream_on_line_reports_text_only() {
+        let deltas = collect_deltas(&[r#"{"message": {"content": "hi"}}"#]);
+        assert_eq!(deltas, vec![(Some(DeltaKind::Text), "hi".to_string())]);
+    }
+
+    #[test]
+    fn stream_on_line_reports_interleaved_thinking_and_text() {
+        let deltas = collect_deltas(&[
+            r#"{"message": {"thinking": "a"}}"#,
+            r#"{"message": {"content": "b"}}"#,
+            r#"{"message": {"thinking": "c"}}"#,
+            r#"{"message": {"content": "d"}}"#,
+        ]);
+        assert_eq!(
+            deltas,
+            vec![
+                (Some(DeltaKind::Thinking), "a".to_string()),
+                (Some(DeltaKind::Text), "b".to_string()),
+                (Some(DeltaKind::Thinking), "c".to_string()),
+                (Some(DeltaKind::Text), "d".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn stream_on_line_reports_a_chunk_carrying_both_thinking_and_text_in_order() {
+        // The chat endpoint's own `message.thinking` and `message.content`
+        // can arrive on the very same line -- the thinking delta is always
+        // reported first.
+        let deltas = collect_deltas(&[r#"{"message": {"thinking": "hmm", "content": "hi"}}"#]);
+        assert_eq!(
+            deltas,
+            vec![
+                (Some(DeltaKind::Thinking), "hmm".to_string()),
+                (Some(DeltaKind::Text), "hi".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn stream_on_line_ignores_null_and_non_string_thinking() {
+        let deltas = collect_deltas(&[
+            r#"{"message": {"thinking": null}}"#,
+            r#"{"message": {"thinking": 5}}"#,
+            r#"{"thinking": null}"#,
+        ]);
+        assert_eq!(deltas, Vec::new());
+    }
+
+    #[test]
+    fn ollama_adapter_distinguishes_thinking_is_true() {
+        let adapter = OllamaAdapter {
+            name: "ollama".to_string(),
+            base_url: Value::Str("http://127.0.0.1:1".to_string()),
+            streams: true,
+        };
+        assert!(adapter.distinguishes_thinking());
     }
 }

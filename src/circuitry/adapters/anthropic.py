@@ -54,6 +54,17 @@ def _cache_fields(usage: Any) -> tuple[int | None, int | None]:
     )
 
 
+def _thinking_delta_text(delta: Any) -> str:
+    """The thinking text of one ``content_block_delta``'s ``delta``, if it
+    is a ``thinking_delta`` (#868) -- a ``signature_delta`` or any other
+    delta type gives none.
+    """
+    if not isinstance(delta, dict) or delta.get("type") != "thinking_delta":
+        return ""
+    thinking = delta.get("thinking")
+    return thinking if isinstance(thinking, str) else ""
+
+
 class _AnthropicStream:
     """Drives *on_progress* from each SSE delta as it arrives — never the
     source of the final result, which is parsed from the complete body
@@ -106,16 +117,34 @@ class _AnthropicStream:
                     )
         elif etype == "content_block_delta":
             delta = event.get("delta") or {}
-            text = delta.get("text") if isinstance(delta, dict) else None
-            if isinstance(text, str) and text and self._on_progress is not None:
-                self._on_progress(
-                    GenerateProgress(
-                        delta_chars=len(text),
-                        delta_count=1,
-                        tokens_sent=self._tokens_sent,
-                        delta_text=text,
+            # A malformed `thinking_delta` (a `null`/non-string/empty
+            # `thinking`) must never fall through to the `text` branch
+            # below, even when the delta also carries a `text` key (#868).
+            is_thinking_delta = isinstance(delta, dict) and delta.get("type") == "thinking_delta"
+            if is_thinking_delta:
+                thinking = _thinking_delta_text(delta)
+                if thinking and self._on_progress is not None:
+                    self._on_progress(
+                        GenerateProgress(
+                            delta_chars=len(thinking),
+                            delta_count=1,
+                            tokens_sent=self._tokens_sent,
+                            delta_text=thinking,
+                            kind="thinking",
+                        )
                     )
-                )
+            else:
+                text = delta.get("text") if isinstance(delta, dict) else None
+                if isinstance(text, str) and text and self._on_progress is not None:
+                    self._on_progress(
+                        GenerateProgress(
+                            delta_chars=len(text),
+                            delta_count=1,
+                            tokens_sent=self._tokens_sent,
+                            delta_text=text,
+                            kind="text",
+                        )
+                    )
 
 
 def parse_anthropic_stream(
@@ -299,6 +328,9 @@ class AnthropicAdapter:
     )
 
     accepts_images: ClassVar[bool] = True
+    #: Anthropic's own "content_block_delta" events tell a thinking delta
+    #: ("thinking_delta") from a text one ("text_delta") -- #868.
+    distinguishes_thinking: ClassVar[bool] = True
     name: str = "anthropic"
     base_url: str = "https://api.anthropic.com"
     default_model: str = "claude-sonnet-5"
