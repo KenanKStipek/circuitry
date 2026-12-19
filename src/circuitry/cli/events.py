@@ -35,6 +35,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from ..core.expect import expect_attempts
 from ..core.report import encode_report_data
 from ..core.report import now_iso_ms as _now_iso_ms
 from ..core.saved_state import json_safe_default
@@ -83,6 +84,74 @@ def _int_field_optional(meta: dict[str, Any], *keys: str) -> int | None:
     return None
 
 
+#: The fixed key order ``last_run.totals`` and an ``end`` line's own fields
+#: carry these in -- shared so merging an effect's own call with its
+#: ``expect:`` check's spend (below) can never reorder them.
+_TOTALS_FIELD_ORDER = (
+    "tokens_sent",
+    "tokens_received",
+    "tokens_cached_in",
+    "tokens_cache_write",
+    "cost_usd",
+)
+
+
+def _merge_totals_fields(a: dict[str, Any], b: dict[str, Any]) -> dict[str, Any]:
+    """*a* and *b*, added key by key, in ``_TOTALS_FIELD_ORDER`` -- a key
+    missing from both is omitted, present in either is the sum (0 for the
+    side that lacks it)."""
+    merged: dict[str, Any] = {}
+    for key in _TOTALS_FIELD_ORDER:
+        if key not in a and key not in b:
+            continue
+        merged[key] = a.get(key, 0) + b.get(key, 0)
+    return merged
+
+
+def _expect_totals_fields(meta: dict[str, Any]) -> dict[str, Any]:
+    """A model-mode ``expect:`` check's own tokens/cost, summed over every
+    attempt that ran one, retried ones included (#866) -- in the same key
+    order ``_effect_totals_fields`` returns.
+
+    A ``mode: cel`` check never spends anything and never sets either
+    token key on its own ``meta.expect`` at all -- only a ``mode: model``
+    check always inserts both, even as ``None`` when the adapter reported
+    neither (`core.expect.evaluate_expect`'s own model-mode branch) -- so
+    checking either key's mere presence, not its value, tells the two
+    apart without reading ``mode`` itself.
+    """
+    sent = received = 0
+    cached_in: int | None = None
+    cache_write: int | None = None
+    cost: float | None = None
+    saw_one = False
+    for expect in expect_attempts(meta):
+        if "tokens_sent" not in expect and "tokens_received" not in expect:
+            continue
+        saw_one = True
+        sent += expect.get("tokens_sent") or 0
+        received += expect.get("tokens_received") or 0
+        ci = expect.get("tokens_cached_in")
+        if isinstance(ci, int) and not isinstance(ci, bool):
+            cached_in = (cached_in or 0) + ci
+        cw = expect.get("tokens_cache_write")
+        if isinstance(cw, int) and not isinstance(cw, bool):
+            cache_write = (cache_write or 0) + cw
+        c = expect.get("cost_usd")
+        if isinstance(c, (int, float)) and not isinstance(c, bool):
+            cost = (cost or 0.0) + c
+    if not saw_one:
+        return {}
+    fields: dict[str, Any] = {"tokens_sent": sent, "tokens_received": received}
+    if cached_in is not None:
+        fields["tokens_cached_in"] = cached_in
+    if cache_write is not None:
+        fields["tokens_cache_write"] = cache_write
+    if cost is not None:
+        fields["cost_usd"] = cost
+    return fields
+
+
 def _effect_totals_fields(meta: dict[str, Any] | None) -> dict[str, Any]:
     """What this one effect added to the run's totals (#855): the keys
     present on ``runtime.last_run.totals`` for this effect alone, in the
@@ -96,31 +165,32 @@ def _effect_totals_fields(meta: dict[str, Any] | None) -> dict[str, Any]:
     so the key list, the precedence and the presence rule are written once
     -- so the sum of every effect's own end-line fields equals the run's
     own totals -- a container (``use``, ``dynamic``, a plain ``loop``/
-    ``if``) never sets any of these fields on its own ``meta``, so it
-    naturally gets none here either; a model-mode ``expect:``'s own tokens
-    live nested at ``meta.expect`` rather than at these top-level keys, so
-    they are excluded here the same way they are excluded from the totals
-    (#786).
+    ``if``) never sets any of these fields on its own ``meta`` directly, but
+    a model-mode ``expect:`` check on a ``tool`` or ``use`` alike spends its
+    own tokens on every attempt it ran, retried ones included, and those are
+    summed in here too (#866) -- a ``use``'s own line can carry these keys
+    purely from its ``expect:`` check even though it makes no base call of
+    its own.
     """
     if not isinstance(meta, dict) or not meta.get("completed_at"):
         return {}
-    fields: dict[str, Any] = {}
+    own_fields: dict[str, Any] = {}
     sent = _int_field_optional(meta, "tokens_sent_total", "tokens_sent")
     if sent is not None:
-        fields["tokens_sent"] = sent
+        own_fields["tokens_sent"] = sent
     received = _int_field_optional(meta, "tokens_received_total", "tokens_received")
     if received is not None:
-        fields["tokens_received"] = received
+        own_fields["tokens_received"] = received
     cached_in = _int_field_optional(meta, "tokens_cached_in_total", "tokens_cached_in")
     if cached_in is not None:
-        fields["tokens_cached_in"] = cached_in
+        own_fields["tokens_cached_in"] = cached_in
     cache_write = _int_field_optional(meta, "tokens_cache_write_total", "tokens_cache_write")
     if cache_write is not None:
-        fields["tokens_cache_write"] = cache_write
+        own_fields["tokens_cache_write"] = cache_write
     cost = meta.get("cost_usd")
     if isinstance(cost, (int, float)) and not isinstance(cost, bool):
-        fields["cost_usd"] = cost
-    return fields
+        own_fields["cost_usd"] = cost
+    return _merge_totals_fields(own_fields, _expect_totals_fields(meta))
 
 
 def _engine_label() -> str:

@@ -1,6 +1,6 @@
 {
   "spec_case": "issue #855 (an effect's own end line carries its token counts and cost)",
-  "description": "A tool whose own provider never spends tokens, with an expect: {mode: model} check that does -- the check's own tokens live nested at meta.expect, never reaching the run's own totals (#786), so the tool's end line carries none either, keeping the two in agreement.",
+  "description": "A tool whose own provider never spends tokens, with an expect: {mode: model} check that does -- the check's own tokens, nested at meta.expect, reach the tool's own end line and the run's own totals (#866), so the two stay in agreement.",
   "engines": ["python", "electricity"],
   "config": "config.json",
   "expect": "success"
