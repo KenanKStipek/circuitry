@@ -6197,9 +6197,9 @@ impl AllRunSlot {
     }
 
     /// This run's own [`CombinedSlotData`] (issue #698's `u`): the
-    /// same `Row`/flattened-state pair `build` already builds for a
-    /// tile, independent of whichever screen the grid's own tiles
-    /// are showing -- the Combined Signal always reads every run's
+    /// same rows `build` already builds for a tile, independent of
+    /// whichever screen the grid's own tiles are showing -- the
+    /// Combined Signal always reads every run's
     /// own Signal-shaped data, regardless.
     fn build_combined_slot_data(&mut self, now: &str) -> CombinedSlotData {
         let engine_label = self.run.engine.clone().unwrap_or_else(|| "cof".to_string());
@@ -6216,22 +6216,17 @@ impl AllRunSlot {
             true,
             &Default::default(),
         );
-        let empty = serde_json::Value::Null;
-        let flat =
-            oscilloscope_core::model::flatten_state(self.last_state.as_ref().unwrap_or(&empty));
         CombinedSlotData {
             document_label: self.document_label.clone(),
             config_label: self.config_label.clone(),
             engine_label,
             rendered,
-            flat,
         }
     }
 }
 
-/// One run's own [`oscilloscope_core::render::RenderState`] and
-/// flattened state, held together just long enough to build this
-/// redraw's own
+/// One run's own [`oscilloscope_core::render::RenderState`], held
+/// just long enough to build this redraw's own
 /// [`oscilloscope_core::combined::CombinedRunInput`] slice from --
 /// the input itself only ever borrows into this, never owns a copy.
 struct CombinedSlotData {
@@ -6239,7 +6234,6 @@ struct CombinedSlotData {
     config_label: Option<String>,
     engine_label: String,
     rendered: oscilloscope_core::render::RenderState,
-    flat: std::collections::BTreeMap<String, oscilloscope_core::model::NodeMeta>,
 }
 
 /// The grid geometry and this page's own slice of `run_count` runs
@@ -6781,19 +6775,31 @@ fn run_combined_signal_leg(
                 .iter_mut()
                 .map(|s| s.build_combined_slot_data(&now_str))
                 .collect();
+            let empty_state = serde_json::Value::Null;
+            let slot_flats: Vec<_> = slots
+                .iter()
+                .map(|s| {
+                    oscilloscope_core::model::flatten_state(
+                        s.last_state.as_ref().unwrap_or(&empty_state),
+                    )
+                })
+                .collect();
             let inputs: Vec<oscilloscope_core::combined::CombinedRunInput> = slot_data
                 .iter()
                 .zip(slots.iter())
-                .map(|(d, s)| oscilloscope_core::combined::CombinedRunInput {
-                    document_label: d.document_label.clone(),
-                    config_label: d.config_label.clone(),
-                    engine_label: d.engine_label.clone(),
-                    rows: &d.rendered.unfolded_rows,
-                    flat: &d.flat,
-                    plan: &s.plan,
-                    model: &s.model,
-                    header: &d.rendered.header,
-                })
+                .zip(slot_flats.iter())
+                .map(
+                    |((d, s), flat)| oscilloscope_core::combined::CombinedRunInput {
+                        document_label: d.document_label.clone(),
+                        config_label: d.config_label.clone(),
+                        engine_label: d.engine_label.clone(),
+                        rows: &d.rendered.unfolded_rows,
+                        flat,
+                        plan: &s.plan,
+                        model: &s.model,
+                        header: &d.rendered.header,
+                    },
+                )
                 .collect();
             let anchor = oscilloscope_core::combined::earliest_run_start(
                 inputs

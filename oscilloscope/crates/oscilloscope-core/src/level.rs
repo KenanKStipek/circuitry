@@ -1174,8 +1174,8 @@ effects:
                 live: None,
                 prompt_live: None,
                 tool_live: None,
-                value: serde_json::Value::Null,
-                meta: serde_json::json!({"mode": "each"}),
+                value: &serde_json::Value::Null,
+                meta: crate::model::test_value(serde_json::json!({"mode": "each"})),
             },
         );
         let plan = PlanTree::empty();
@@ -1201,7 +1201,7 @@ effects:
         assert_eq!(breadcrumb(&rows, &flat, &plan, "run.b.inner"), vec!["b"]);
     }
 
-    fn loop_node(meta: serde_json::Value) -> NodeMeta {
+    fn loop_node(meta: serde_json::Value) -> NodeMeta<'static> {
         NodeMeta {
             created_at: None,
             completed_at: None,
@@ -1213,8 +1213,8 @@ effects:
             live: None,
             prompt_live: None,
             tool_live: None,
-            value: serde_json::Value::Null,
-            meta,
+            value: &serde_json::Value::Null,
+            meta: crate::model::test_value(meta),
         }
     }
 

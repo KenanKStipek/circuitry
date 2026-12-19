@@ -86,12 +86,9 @@ pub fn sort_log_lines(lines: &mut [LogLine]) {
 /// used to flow straight into the log otherwise, breaking the
 /// one-line-per-entry shape every other entry keeps.
 fn truncate_chars(s: &str, max: usize) -> String {
-    let first_line = s.split_once('\n').map_or(s, |(line, _)| line);
-    if first_line.chars().count() <= max {
-        first_line.to_string()
-    } else {
-        first_line.chars().take(max).collect()
-    }
+    // Looks at no more than `max` characters of the first line, so a
+    // multi-megabyte single-line value is never scanned to its end.
+    s.chars().take_while(|&c| c != '\n').take(max).collect()
 }
 
 /// Caps a possibly multi-line failure reason to `max` characters,
@@ -191,8 +188,16 @@ fn plan_kind_label(path: &str, plan: &PlanTree) -> &'static str {
     }
 }
 
-fn summary_for(node: &NodeMeta, path: &str, plan: &PlanTree) -> String {
-    let meta = &node.meta;
+fn summary_for(node: &SeenNode, path: &str, plan: &PlanTree) -> String {
+    node.start_summary
+        .clone()
+        .unwrap_or_else(|| plan_kind_label(path, plan).to_string())
+}
+
+/// The part of a `▶` line's summary a node's own `meta` says: its
+/// tool command or its prompt's adapter, model and opening words.
+/// `None` for anything else, which `summary_for` names from the plan.
+fn meta_summary(meta: &Value) -> Option<String> {
     if let Some(provider) = meta.get("provider").and_then(Value::as_str) {
         if let Some(rendered) = meta.get("params_rendered") {
             if let Some(command) = rendered.get("command").and_then(Value::as_str) {
@@ -206,10 +211,10 @@ fn summary_for(node: &NodeMeta, path: &str, plan: &PlanTree) -> String {
                             .collect()
                     })
                     .unwrap_or_default();
-                return format!("{provider} {command} {}", args.join(" "));
+                return Some(format!("{provider} {command} {}", args.join(" ")));
             }
         }
-        return format!("{provider} tool");
+        return Some(format!("{provider} tool"));
     }
     if let Some(adapter) = meta.get("adapter").and_then(Value::as_str) {
         let model = meta.get("model").and_then(Value::as_str).unwrap_or("?");
@@ -217,21 +222,20 @@ fn summary_for(node: &NodeMeta, path: &str, plan: &PlanTree) -> String {
             .get("prompt_sent")
             .and_then(Value::as_str)
             .unwrap_or("");
-        return format!(
+        return Some(format!(
             "prompt {adapter}/{model} \"{}\"",
             truncate_chars(prompt_sent, 60)
-        );
+        ));
     }
-    plan_kind_label(path, plan).to_string()
+    None
 }
 
-fn result_summary(node: &NodeMeta) -> String {
-    if let Some(stdout) = node.meta.get("stdout").and_then(Value::as_str) {
+fn result_summary(meta: &Value) -> String {
+    if let Some(stdout) = meta.get("stdout").and_then(Value::as_str) {
         return truncate_chars(stdout.trim_end(), 60);
     }
-    if let Some(tokens_sent) = node.meta.get("tokens_sent").and_then(Value::as_u64) {
-        let received = node
-            .meta
+    if let Some(tokens_sent) = meta.get("tokens_sent").and_then(Value::as_u64) {
+        let received = meta
             .get("tokens_received")
             .and_then(Value::as_u64)
             .unwrap_or(0);
@@ -254,6 +258,47 @@ fn is_container(meta: &Value) -> bool {
     meta.get("flow").is_some() || meta.get("mode").is_some()
 }
 
+/// What [`Differ`] keeps of a node it has seen, between one poll and
+/// the next: the fields its comparisons and its `▶`/`✓` lines read,
+/// and none of the node's own `value` and `meta`, which can hold
+/// megabytes of tool output and prompts (issue #865).
+#[derive(Debug, Clone)]
+struct SeenNode {
+    created_at: Option<String>,
+    completed_at: Option<String>,
+    error: Option<String>,
+    branch: Option<String>,
+    progress_done: Option<u64>,
+    container: bool,
+    start_summary: Option<String>,
+    result_summary: String,
+}
+
+impl SeenNode {
+    fn new(node: &NodeMeta) -> Self {
+        SeenNode {
+            created_at: node.created_at.clone(),
+            completed_at: node.completed_at.clone(),
+            error: node.error.clone(),
+            branch: node.branch.clone(),
+            progress_done: node.progress_done,
+            container: is_container(node.meta),
+            start_summary: meta_summary(node.meta),
+            result_summary: result_summary(node.meta),
+        }
+    }
+
+    fn is_running(&self) -> bool {
+        self.completed_at.is_none()
+    }
+}
+
+fn seen_nodes(flat: &BTreeMap<String, NodeMeta>) -> BTreeMap<String, SeenNode> {
+    flat.iter()
+        .map(|(path, node)| (path.clone(), SeenNode::new(node)))
+        .collect()
+}
+
 /// Whether `path` is a container, for an `--events` line that has no
 /// `meta` of its own to check (DESIGN.md §1.4: `start`/`end` fire for
 /// the root, every *named* container, and every leaf alike — an
@@ -273,7 +318,7 @@ fn is_container(meta: &Value) -> bool {
 fn container_signal(
     path: &str,
     plan: &PlanTree,
-    last: &BTreeMap<String, NodeMeta>,
+    last: &BTreeMap<String, SeenNode>,
     model: &RunModel,
 ) -> Option<bool> {
     // The document root is always a container (DESIGN.md §1.3: "root:
@@ -293,7 +338,7 @@ fn container_signal(
     if model.dispatch_info(path).is_some() {
         return Some(true);
     }
-    last.get(path).map(|n| is_container(&n.meta))
+    last.get(path).map(|n| n.container)
 }
 
 /// `container_signal`, with "don't know yet" folded into "not a
@@ -306,7 +351,7 @@ fn container_signal(
 fn is_container_path(
     path: &str,
     plan: &PlanTree,
-    last: &BTreeMap<String, NodeMeta>,
+    last: &BTreeMap<String, SeenNode>,
     model: &RunModel,
 ) -> bool {
     container_signal(path, plan, last, model).unwrap_or(false)
@@ -321,7 +366,7 @@ fn is_container_path(
 /// child at all).
 fn any_descendant_failed(
     path: &str,
-    flat: &BTreeMap<String, NodeMeta>,
+    flat: &BTreeMap<String, SeenNode>,
     event_failed: &BTreeSet<(String, i64)>,
     path_failed_without_id: &BTreeSet<String>,
 ) -> bool {
@@ -408,7 +453,7 @@ struct PendingEnd {
 /// clone away.
 #[derive(Clone)]
 pub struct Differ {
-    last: BTreeMap<String, NodeMeta>,
+    last: BTreeMap<String, SeenNode>,
     run_line_emitted: bool,
     /// Counts a reused unnamed-loop path's passes (DESIGN.md §2.3): a
     /// complete node whose `created_at` moves forward is the next pass.
@@ -452,7 +497,7 @@ pub struct Differ {
     /// outruns the next state poll (`osi watch` with no `--plan`,
     /// issue #433) needs the very latest snapshot available, even one
     /// `diff` hasn't been handed yet this tick.
-    preview: BTreeMap<String, NodeMeta>,
+    preview: BTreeMap<String, SeenNode>,
     /// `End{ok: true}` lines still waiting on their node's own state
     /// (#545) — see [`PendingEnd`].
     pending_ends: Vec<PendingEnd>,
@@ -534,7 +579,7 @@ impl Differ {
     /// since `is_container_path` already answers from it before ever
     /// consulting state.
     pub fn note_preview(&mut self, state: &Value) {
-        self.preview = flatten_state(state);
+        self.preview = seen_nodes(&flatten_state(state));
     }
 
     /// The freshest *completed* node known for `path`: `preview`
@@ -551,7 +596,7 @@ impl Differ {
     /// would print `ok` immediately, the exact race this exists to
     /// avoid, so such a node is skipped in favour of the pending hold
     /// below, the same as if neither map had the path yet.
-    fn known_node(&self, path: &str) -> Option<&NodeMeta> {
+    fn known_node(&self, path: &str) -> Option<&SeenNode> {
         self.preview
             .get(path)
             .filter(|n| n.completed_at.is_some())
@@ -582,9 +627,7 @@ impl Differ {
                     ts: Some(pending_end.ts),
                     text: format!(
                         "✓ {}  {}  {}",
-                        pending_end.path,
-                        pending_end.duration,
-                        result_summary(node)
+                        pending_end.path, pending_end.duration, node.result_summary
                     ),
                     kind: LogKind::End,
                     path: Some(pending_end.path.clone()),
@@ -622,9 +665,7 @@ impl Differ {
             let text = match self.known_node(&pending_end.path) {
                 Some(node) => format!(
                     "✓ {}  {}  {}",
-                    pending_end.path,
-                    pending_end.duration,
-                    result_summary(node)
+                    pending_end.path, pending_end.duration, node.result_summary
                 ),
                 None => format!("✓ {}  {}  ok", pending_end.path, pending_end.duration),
             };
@@ -642,7 +683,7 @@ impl Differ {
     /// `last` (what `diff` has already processed) when it has an
     /// entry, `preview` (this tick's own poll, not yet diffed)
     /// otherwise.
-    fn container_lookup(&self, path: &str) -> &BTreeMap<String, NodeMeta> {
+    fn container_lookup(&self, path: &str) -> &BTreeMap<String, SeenNode> {
         if self.last.contains_key(path) {
             &self.last
         } else {
@@ -754,7 +795,7 @@ impl Differ {
                     if let Some(node) = self.known_node(path) {
                         return vec![LogLine {
                             ts: Some(ts.clone()),
-                            text: format!("✓ {path}  {duration}  {}", result_summary(node)),
+                            text: format!("✓ {path}  {duration}  {}", node.result_summary),
                             kind: LogKind::End,
                             path: Some(path.clone()),
                         }];
@@ -933,7 +974,8 @@ impl Differ {
     /// given, returning every new log line, sorted by the underlying
     /// event's own timestamp.
     pub fn diff(&mut self, state: &Value, plan: &PlanTree) -> Vec<LogLine> {
-        let mut flat = flatten_state(state);
+        let flat = flatten_state(state);
+        let mut seen = seen_nodes(&flat);
         let mut lines = Vec::new();
         let mut held_this_poll: Vec<String> = Vec::new();
         // `drain_until_ended` stops polling at the first tick that
@@ -965,7 +1007,7 @@ impl Differ {
             let report_only = plan.is_report_path(path)
                 || (plan.match_path(path).is_none_or(|m| m.entries.is_empty())
                     && self.report_paths.contains(path)
-                    && crate::render::is_report_value(&node.value));
+                    && crate::render::is_report_value(node.value));
             if report_only {
                 self.held_once.remove(path);
                 continue;
@@ -987,13 +1029,14 @@ impl Differ {
             let unconfirmed_reportish = !run_has_ended
                 && plan.match_path(path).is_none_or(|m| m.entries.is_empty())
                 && !self.last.contains_key(path)
-                && crate::render::is_report_value(&node.value);
+                && crate::render::is_report_value(node.value);
             if unconfirmed_reportish && !self.held_once.remove(path) {
                 self.held_once.insert(path.clone());
                 held_this_poll.push(path.clone());
                 continue;
             }
-            let is_container = is_container(&node.meta);
+            let seen_node = &seen[path];
+            let is_container = seen_node.container;
             let event_sourced = self.event_sourced.contains(path);
             match self.last.get(path) {
                 None => {
@@ -1040,24 +1083,24 @@ impl Differ {
                     if node.is_running() {
                         lines.push(LogLine {
                             ts: node.created_at.clone(),
-                            text: format!("▶ {path}  {}", summary_for(node, path, plan)),
+                            text: format!("▶ {path}  {}", summary_for(seen_node, path, plan)),
                             kind: LogKind::Start,
                             path: Some(path.clone()),
                         });
                     } else {
                         lines.push(LogLine {
                             ts: node.created_at.clone(),
-                            text: format!("▶ {path}  {}", summary_for(node, path, plan)),
+                            text: format!("▶ {path}  {}", summary_for(seen_node, path, plan)),
                             kind: LogKind::Start,
                             path: Some(path.clone()),
                         });
-                        lines.push(end_line(path, node, plan));
+                        lines.push(end_line(path, seen_node, plan));
                     }
                 }
                 Some(prev) => {
                     if !is_container && !event_sourced {
                         if prev.is_running() && !node.is_running() {
-                            lines.push(end_line(path, node, plan));
+                            lines.push(end_line(path, seen_node, plan));
                         } else if !prev.is_running() && !node.is_running() {
                             // A complete node whose `created_at` moved: the
                             // unnamed-loop-path reuse case (DESIGN.md §2.3).
@@ -1069,12 +1112,12 @@ impl Differ {
                                     ts: node.created_at.clone(),
                                     text: format!(
                                         "▶ {path} #{pass}  {}",
-                                        summary_for(node, path, plan)
+                                        summary_for(seen_node, path, plan)
                                     ),
                                     kind: LogKind::Start,
                                     path: Some(path.clone()),
                                 });
-                                lines.push(end_line_numbered(path, node, plan, *pass));
+                                lines.push(end_line_numbered(path, seen_node, plan, *pass));
                             } else if prev.completed_at != node.completed_at {
                                 // Same created_at, a different completion: the
                                 // previous sighting was a failed attempt that
@@ -1089,7 +1132,7 @@ impl Differ {
                                     kind: LogKind::Retry,
                                     path: Some(path.clone()),
                                 });
-                                lines.push(end_line(path, node, plan));
+                                lines.push(end_line(path, seen_node, plan));
                             }
                         }
                     }
@@ -1179,7 +1222,7 @@ impl Differ {
                         && node.error.is_some()
                         && !any_descendant_failed(
                             path,
-                            &flat,
+                            &seen,
                             &self.event_failed,
                             &self.path_failed_without_id,
                         )
@@ -1200,9 +1243,9 @@ impl Differ {
         }
 
         for path in &held_this_poll {
-            flat.remove(path);
+            seen.remove(path);
         }
-        self.last = flat;
+        self.last = seen;
         sort_log_lines(&mut lines);
         lines
     }
@@ -1214,15 +1257,15 @@ impl Default for Differ {
     }
 }
 
-fn end_line(path: &str, node: &NodeMeta, plan: &PlanTree) -> LogLine {
+fn end_line(path: &str, node: &SeenNode, plan: &PlanTree) -> LogLine {
     end_line_impl(path, node, plan, None)
 }
 
-fn end_line_numbered(path: &str, node: &NodeMeta, plan: &PlanTree, pass: u32) -> LogLine {
+fn end_line_numbered(path: &str, node: &SeenNode, plan: &PlanTree, pass: u32) -> LogLine {
     end_line_impl(path, node, plan, Some(pass))
 }
 
-fn end_line_impl(path: &str, node: &NodeMeta, plan: &PlanTree, pass: Option<u32>) -> LogLine {
+fn end_line_impl(path: &str, node: &SeenNode, plan: &PlanTree, pass: Option<u32>) -> LogLine {
     let suffix = pass.map(|p| format!(" #{p}")).unwrap_or_default();
     let failed = node.error.is_some();
     let text = if let Some(error) = &node.error {
@@ -1235,7 +1278,7 @@ fn end_line_impl(path: &str, node: &NodeMeta, plan: &PlanTree, pass: Option<u32>
         format!(
             "✓ {path}{suffix}  {}  {}",
             duration_text(&node.created_at, &node.completed_at),
-            result_summary(node)
+            node.result_summary
         )
     };
     LogLine {

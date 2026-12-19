@@ -247,7 +247,7 @@ pub fn combined_run_buckets(
                 continue;
             };
             let col = column_of(offset);
-            let (sent, received) = crate::model::node_tokens(&node.meta);
+            let (sent, received) = crate::model::node_tokens(node.meta);
             add(&mut out.sent, col, sent);
             add(&mut out.received, col, received);
             if sent + received > 0 {
@@ -562,7 +562,7 @@ pub struct CombinedRunInput<'a> {
     /// rows this screen's own finished-prompt and running-step
     /// scans need.
     pub rows: &'a [Row],
-    pub flat: &'a BTreeMap<String, NodeMeta>,
+    pub flat: &'a BTreeMap<String, NodeMeta<'a>>,
     pub plan: &'a PlanTree,
     pub model: &'a RunModel,
     pub header: &'a Header,
@@ -1277,7 +1277,7 @@ mod tests {
         }
     }
 
-    fn combined_tool_node(created_at: &str, completed_at: Option<&str>) -> NodeMeta {
+    fn combined_tool_node(created_at: &str, completed_at: Option<&str>) -> NodeMeta<'static> {
         NodeMeta {
             created_at: Some(created_at.to_string()),
             completed_at: completed_at.map(str::to_string),
@@ -1289,8 +1289,8 @@ mod tests {
             live: None,
             prompt_live: None,
             tool_live: None,
-            value: serde_json::Value::Null,
-            meta: serde_json::json!({}),
+            value: &serde_json::Value::Null,
+            meta: crate::model::test_value(serde_json::json!({})),
         }
     }
 

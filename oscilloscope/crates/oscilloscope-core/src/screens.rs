@@ -678,7 +678,10 @@ pub struct AttemptDetail {
     pub error: Option<String>,
 }
 
-fn node_for<'a>(row: &Row, flat: &'a BTreeMap<String, NodeMeta>) -> Option<&'a NodeMeta> {
+fn node_for<'a, 'b>(
+    row: &Row,
+    flat: &'a BTreeMap<String, NodeMeta<'b>>,
+) -> Option<&'a NodeMeta<'b>> {
     flat.get(&row.path)
 }
 
@@ -780,9 +783,9 @@ pub(crate) fn build_focused_step(
             .then(|| live.as_deref().and_then(|l| l.current_tool.as_ref()))
             .flatten()
             .and_then(|t| duration_seconds(&t.started_at, now));
-        let raw = node.map(|n| agent_raw_summary(&n.meta)).unwrap_or_default();
+        let raw = node.map(|n| agent_raw_summary(n.meta)).unwrap_or_default();
         FocusDetail::Agent {
-            asked: node.and_then(|n| agent_asked_text(&n.meta)),
+            asked: node.and_then(|n| agent_asked_text(n.meta)),
             live,
             stale,
             current_tool_elapsed_s,
@@ -845,7 +848,7 @@ pub(crate) fn build_focused_step(
         .or_else(|| plan.prompt_model_or_provider(&row.path));
     let tokens = match node {
         Some(n) => {
-            let (sent, received) = crate::model::node_tokens(&n.meta);
+            let (sent, received) = crate::model::node_tokens(n.meta);
             let total = sent + received;
             (total > 0).then_some(total)
         }
@@ -860,14 +863,14 @@ pub(crate) fn build_focused_step(
         .and_then(|n| n.meta.get("cost_usd"))
         .and_then(Value::as_f64)
         .or_else(|| kept_interval.and_then(|iv| iv.cost_usd));
-    let tokens_cached_in = node.and_then(|n| crate::model::node_cached_tokens(&n.meta).0);
-    let attempts = node.map(|n| attempts_for(&n.meta)).unwrap_or_default();
+    let tokens_cached_in = node.and_then(|n| crate::model::node_cached_tokens(n.meta).0);
+    let attempts = node.map(|n| attempts_for(n.meta)).unwrap_or_default();
     let retries_used = node
         .and_then(|n| n.meta.get("retries_used"))
         .and_then(Value::as_u64);
-    let meta_extra = node.map(|n| meta_extra_for(&n.meta)).unwrap_or_default();
+    let meta_extra = node.map(|n| meta_extra_for(n.meta)).unwrap_or_default();
     let value_full = node
-        .map(|n| crate::render::display_value(&n.value))
+        .map(|n| crate::render::display_value(n.value))
         .filter(|v| !v.is_empty());
     let prompt_sent_full = (row.kind == RowKind::Prompt || row.kind == RowKind::Reflector)
         .then(|| {
@@ -900,7 +903,7 @@ pub(crate) fn build_focused_step(
     let share_pct = {
         let total = if matches!(row.kind, RowKind::Prompt | RowKind::Reflector) {
             let (sent, received) = node
-                .map(|n| crate::model::node_tokens(&n.meta))
+                .map(|n| crate::model::node_tokens(n.meta))
                 .unwrap_or((0, 0));
             let total = sent + received;
             (total > 0).then_some(total)
@@ -1774,7 +1777,7 @@ fn tape_http_tool_what(
             }
             if let Some(summary) = node
                 .filter(|n| !n.value.is_null())
-                .map(|n| crate::summary::json_value_summary(&n.value, 24))
+                .map(|n| crate::summary::json_value_summary(n.value, 24))
                 .filter(|v| !v.is_empty())
             {
                 what.push_str(&format!(" · {summary}"));
@@ -2214,19 +2217,14 @@ fn tape_loop_each_text(
 const TAPE_PREVIEW_CHARS: usize = 120;
 
 pub(crate) fn tape_preview_line(text: &str) -> String {
-    let collapsed: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
     // A plain character budget, never `first_words`'s own "stop at
     // the first sentence" rule -- a prompt template routinely has
     // an embedded period well before its own end (a value like
     // "kind: Bug." ends mid-phrase), which would cut a preview
     // there instead of near this budget's own, much wider edge.
-    let truncated: String = collapsed.chars().take(TAPE_PREVIEW_CHARS).collect();
-    let body = if truncated.chars().count() < collapsed.chars().count() {
-        format!("{truncated}⋯")
-    } else {
-        truncated
-    };
-    format!("› {body}")
+    let (body, cut) = crate::render::collapse_whitespace_prefix(text, TAPE_PREVIEW_CHARS);
+    let ellipsis = if cut { "⋯" } else { "" };
+    format!("› {body}{ellipsis}")
 }
 
 /// Whether `row`'s own `preview` is the tail of a running reply so
@@ -2384,7 +2382,7 @@ fn tape_row_content(
                     // seen shows —, never a token bar claiming zero.
                     let seen = node
                         .and_then(|n| {
-                            let (sent, received) = crate::model::node_tokens_if_reported(&n.meta);
+                            let (sent, received) = crate::model::node_tokens_if_reported(n.meta);
                             match (sent, received) {
                                 (None, None) => None,
                                 (sent, received) => {
@@ -2398,7 +2396,7 @@ fn tape_row_content(
                     };
                     let reply_words = node
                         .filter(|n| !n.value.is_null())
-                        .map(|n| crate::summary::json_value_summary(&n.value, 24))
+                        .map(|n| crate::summary::json_value_summary(n.value, 24))
                         .filter(|v| !v.is_empty())
                         // A kept row's own reply
                         // first words, read back the same way its
@@ -2522,7 +2520,7 @@ fn tape_row_content(
                     let Some(Ok(idx)) = rest.split('.').next().map(str::parse) else {
                         continue;
                     };
-                    let (sent, received) = crate::model::node_tokens(&node.meta);
+                    let (sent, received) = crate::model::node_tokens(node.meta);
                     let entry = per_pass.entry(idx).or_insert((0, 0));
                     entry.0 += sent;
                     entry.1 += received;
@@ -2633,8 +2631,8 @@ fn tape_row_content(
                         ),
                     }
                 } else {
-                    let raw = node.map(|n| agent_raw_summary(&n.meta)).unwrap_or_default();
-                    let value = node.map(|n| &n.value).unwrap_or(&Value::Null);
+                    let raw = node.map(|n| agent_raw_summary(n.meta)).unwrap_or_default();
+                    let value = node.map(|n| n.value).unwrap_or(&Value::Null);
                     (
                         tape_finished_agent_what(row.duration_s, &raw, value),
                         None,
@@ -2947,8 +2945,8 @@ fn build_tape_selected_detail(
         // Issue #872: a prompt's own adapter can finish without
         // ever writing its token counts at all -- `None` here, same
         // as the kept branch below, rather than a false `0`.
-        let (sent, received) = crate::model::node_tokens_if_reported(&n.meta);
-        let cached_in = crate::model::node_cached_tokens(&n.meta).0;
+        let (sent, received) = crate::model::node_tokens_if_reported(n.meta);
+        let cached_in = crate::model::node_cached_tokens(n.meta).0;
         (sent, received, cached_in)
     } else {
         // A kept row's own tokens come from the same durable record
@@ -2969,7 +2967,7 @@ fn build_tape_selected_detail(
         .and_then(Value::as_str)
         .map(str::to_string);
     let reply = node
-        .map(|n| crate::render::display_value(&n.value))
+        .map(|n| crate::render::display_value(n.value))
         .filter(|v| !v.is_empty());
     // A kept row (its own node already gone from
     // state) has neither a `prompt_sent` nor a `reply` left to read
@@ -3218,7 +3216,7 @@ fn build_tape_ended_detail(
         .rev()
         .find(|r| r.status.kind == StatusKind::Done)
         .and_then(|r| flat.get(&r.path))
-        .map(|n| crate::render::display_value(&n.value))
+        .map(|n| crate::render::display_value(n.value))
         .filter(|v| !v.is_empty());
 
     TapeEndedDetail {
@@ -3272,7 +3270,7 @@ fn build_tape_failed_detail(
     let last_done = rows.iter().rfind(|r| r.status.kind == StatusKind::Done);
     let (tokens_sent, tokens_received) = last_done
         .and_then(|r| flat.get(&r.path))
-        .map(|n| crate::model::node_tokens(&n.meta))
+        .map(|n| crate::model::node_tokens(n.meta))
         .unwrap_or((0, 0));
     let usual_tokens = last_done.and_then(|r| tape_row_usual_tokens(&r.path, plan, header));
     let usual_dev_pct = usual_tokens.filter(|&u| u > 0).map(|u| {
@@ -4313,7 +4311,7 @@ pub fn build_tape(
             // #857) -- a blank Share line otherwise, for as long as
             // its own node stays gone from state.
             let (sent, received) = match node {
-                Some(n) => crate::model::node_tokens(&n.meta),
+                Some(n) => crate::model::node_tokens(n.meta),
                 None => model.last_seen_tokens(p).unwrap_or((0, 0)),
             };
             let total = sent + received;
@@ -4752,7 +4750,7 @@ fn signal_loop_pass_tokens(loop_path: &str, flat: &BTreeMap<String, NodeMeta>) -
         let Some(Ok(idx)) = rest.split('.').next().map(str::parse) else {
             continue;
         };
-        let (sent, received) = crate::model::node_tokens(&node.meta);
+        let (sent, received) = crate::model::node_tokens(node.meta);
         *per_pass.entry(idx).or_insert(0) += sent + received;
     }
     let with_tokens: Vec<u64> = per_pass.values().copied().filter(|&t| t > 0).collect();
@@ -4793,7 +4791,7 @@ pub(crate) fn last_finished_row(
         })
         .map(|(row, _)| {
             let node = flat.get(&row.path);
-            let tokens = node.map(|n| crate::model::node_tokens(&n.meta));
+            let tokens = node.map(|n| crate::model::node_tokens(n.meta));
             SignalLastFinished {
                 label: tape_row_label(row, flat, plan),
                 kind: row.kind,
@@ -4804,7 +4802,7 @@ pub(crate) fn last_finished_row(
         })
 }
 
-type SignalReconstruction = (Vec<Row>, BTreeMap<String, NodeMeta>, RunModel, Value);
+type SignalReconstruction = (Vec<Row>, RunModel, Value);
 
 /// Issue #690: the step rows and the Now pane, while actually
 /// scrubbed away from Now, reconstruct the run as of `cutoff`
@@ -4832,7 +4830,8 @@ fn signal_reconstruct_at(
     let all_paths = crate::render::all_observed_paths(&flat, &statuses, plan, &model);
     let rows = crate::render::build_rows(plan, &flat, &statuses, &all_paths, cutoff, &model, None);
     let rows = crate::fold::fold_rows(rows, fold_enabled, expanded_quick_steps);
-    Some((rows, flat, model, truncated))
+    drop(flat);
+    Some((rows, model, truncated))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -5001,7 +5000,7 @@ pub fn build_signal(
                         Some(node) => node
                             .completed_at
                             .clone()
-                            .map(|end_ts| (end_ts, crate::model::node_tokens(&node.meta))),
+                            .map(|end_ts| (end_ts, crate::model::node_tokens(node.meta))),
                         None => model.last_step_interval(&row.path).map(|iv| {
                             (
                                 iv.end_ts.clone(),
@@ -5157,10 +5156,12 @@ pub fn build_signal(
             .as_ref()
             .map(|(r, ..)| r.as_slice())
             .unwrap_or(rows);
-        let flat: &BTreeMap<String, NodeMeta> =
-            scrub_recon.as_ref().map(|(_, f, ..)| f).unwrap_or(flat);
-        let model: &RunModel = scrub_recon.as_ref().map(|(_, _, m, _)| m).unwrap_or(model);
-        let state: Option<&Value> = scrub_recon.as_ref().map(|(_, _, _, s)| s).or(state);
+        let scrub_flat = scrub_recon
+            .as_ref()
+            .map(|(_, _, s)| crate::model::flatten_state(s));
+        let flat: &BTreeMap<String, NodeMeta> = scrub_flat.as_ref().unwrap_or(flat);
+        let model: &RunModel = scrub_recon.as_ref().map(|(_, m, _)| m).unwrap_or(model);
+        let state: Option<&Value> = scrub_recon.as_ref().map(|(_, _, s)| s).or(state);
         let top_level: Vec<&Row> = rows.iter().filter(|r| r.depth == 1).collect();
         let started: Vec<&&Row> = top_level
             .iter()
@@ -5219,14 +5220,14 @@ pub fn build_signal(
                             rest: tape_running_prompt_phase_text(&live, &elapsed, ""),
                         }
                     } else {
-                        let (sent, received) = crate::model::node_tokens(&node.meta);
+                        let (sent, received) = crate::model::node_tokens(node.meta);
                         let total = sent + received;
                         let usual = tape_row_usual_tokens(&row.path, plan, header);
                         let dev = usual
                             .filter(|&u| u > 0)
                             .map(|u| ((total as f64 - u as f64) / u as f64) * 100.0);
                         let reply_words = (!node.value.is_null())
-                            .then(|| crate::summary::json_value_summary(&node.value, 24))
+                            .then(|| crate::summary::json_value_summary(node.value, 24))
                             .filter(|v| !v.is_empty());
                         let mut parts = vec![crate::format::format_tokens(total)];
                         if let Some(dev) = dev {
@@ -5255,7 +5256,7 @@ pub fn build_signal(
                         .map(|r| {
                             let rn = flat.get(&r.path);
                             let (sent, received) = rn
-                                .map(|n| crate::model::node_tokens(&n.meta))
+                                .map(|n| crate::model::node_tokens(n.meta))
                                 .unwrap_or((0, 0));
                             let total = sent + received;
                             let usual = tape_row_usual_tokens(&r.path, plan, header);
@@ -5604,7 +5605,7 @@ pub fn build_signal(
                     Some(node) => node
                         .completed_at
                         .as_deref()
-                        .map(|end_ts| (end_ts.to_string(), crate::model::node_tokens(&node.meta))),
+                        .map(|end_ts| (end_ts.to_string(), crate::model::node_tokens(node.meta))),
                     None => model.last_step_interval(&row.path).map(|iv| {
                         (
                             iv.end_ts.clone(),
@@ -5988,7 +5989,7 @@ pub fn build_signal(
             Some(node) => node
                 .completed_at
                 .clone()
-                .map(|end_ts| (end_ts, crate::model::node_tokens(&node.meta))),
+                .map(|end_ts| (end_ts, crate::model::node_tokens(node.meta))),
             None => model.last_step_interval(&row.path).map(|iv| {
                 (
                     iv.end_ts.clone(),
@@ -6491,8 +6492,8 @@ fn selected_pass_steps(
             let cached_in = crate::model::subtree_cached_tokens(&r.path, flat);
             let usual = tape_row_usual_tokens(&r.path, plan, header);
             let produced = flat.get(&r.path).and_then(|n| {
-                if crate::summary::is_json_shaped(&n.value) {
-                    let summary = crate::summary::json_value_summary(&n.value, 24);
+                if crate::summary::is_json_shaped(n.value) {
+                    let summary = crate::summary::json_value_summary(n.value, 24);
                     (!summary.is_empty()).then_some(summary)
                 } else {
                     n.value.as_str().map(str::to_string)
@@ -6801,6 +6802,28 @@ pub fn build_flow(
 mod tests {
     use super::*;
 
+    /// Issue #865: a prompt row's preview line keeps 120 characters
+    /// of the prompt with its whitespace collapsed, and marks the cut
+    /// only when there was more.
+    #[test]
+    fn tape_preview_line_keeps_its_budget_and_marks_only_a_real_cut() {
+        assert_eq!(tape_preview_line("  a\n\n b\tc  "), "› a b c");
+        assert_eq!(tape_preview_line(""), "› ");
+        let exact = "x".repeat(TAPE_PREVIEW_CHARS);
+        assert_eq!(tape_preview_line(&exact), format!("› {exact}"));
+        assert_eq!(
+            tape_preview_line(&format!("{exact}y")),
+            format!("› {exact}⋯")
+        );
+        // The space between two words counts toward the budget too.
+        let words = format!("{} {}", "x".repeat(TAPE_PREVIEW_CHARS), "y");
+        assert_eq!(tape_preview_line(&words), format!("› {exact}⋯"));
+        let long = "ä ".repeat(100_000);
+        let line = tape_preview_line(&long);
+        assert_eq!(line.chars().count(), 2 + TAPE_PREVIEW_CHARS + 1);
+        assert!(line.ends_with("ä ⋯"));
+    }
+
     /// Issue #872: `/` must still find a quick-steps summary row by
     /// typing one of its own folded members' names, not only the
     /// summary's own first-member path or "N quick steps" label,
@@ -7001,10 +7024,10 @@ mod tests {
     fn tape_http_tool_what_shows_elapsed_and_call_while_running() {
         let plan = PlanTree::empty();
         let mut node = tape_node("2026-01-01T00:00:00Z", None);
-        node.meta = json!({
+        node.meta = crate::model::test_value(json!({
             "provider": "http",
             "params_rendered": {"url": "http://host/v1/decide", "method": "POST"},
-        });
+        }));
         let mut row = tape_row(
             "prime.decide",
             1,
@@ -7027,13 +7050,13 @@ mod tests {
     fn tape_http_tool_what_shows_duration_call_status_and_json_summary_once_finished() {
         let plan = PlanTree::empty();
         let mut node = tape_node("2026-01-01T00:00:00Z", Some("2026-01-01T00:00:03Z"));
-        node.meta = json!({
+        node.meta = crate::model::test_value(json!({
             "provider": "http",
             "params_rendered": {"url": "http://host/v1/decide", "method": "POST"},
             "raw": {"url": "http://host/v1/decide"},
             "status_code": 200,
-        });
-        node.value = json!({"choice": "roof", "confidence": 0.93});
+        }));
+        node.value = crate::model::test_value(json!({"choice": "roof", "confidence": 0.93}));
         let mut row = tape_row("prime.decide", 1, "decide", RowKind::Tool, StatusKind::Done);
         row.duration_s = Some(3.0);
         assert_eq!(
@@ -7048,13 +7071,14 @@ mod tests {
     fn tape_http_tool_what_shows_the_first_words_of_a_text_reply() {
         let plan = PlanTree::empty();
         let mut node = tape_node("2026-01-01T00:00:00Z", Some("2026-01-01T00:00:01Z"));
-        node.meta = json!({
+        node.meta = crate::model::test_value(json!({
             "provider": "http",
             "params_rendered": {"url": "http://host/items/42", "method": "GET"},
             "raw": {"url": "http://host/items/42"},
             "status_code": 200,
-        });
-        node.value = Value::String("forty-two items in stock".to_string());
+        }));
+        node.value =
+            crate::model::test_value(Value::String("forty-two items in stock".to_string()));
         let mut row = tape_row("prime.fetch", 1, "fetch", RowKind::Tool, StatusKind::Done);
         row.duration_s = Some(0.2);
         assert_eq!(
@@ -7069,13 +7093,13 @@ mod tests {
     fn tape_http_tool_what_shows_no_summary_for_an_empty_reply() {
         let plan = PlanTree::empty();
         let mut node = tape_node("2026-01-01T00:00:00Z", Some("2026-01-01T00:00:01Z"));
-        node.meta = json!({
+        node.meta = crate::model::test_value(json!({
             "provider": "http",
             "params_rendered": {"url": "http://host/ping", "method": "GET"},
             "raw": {"url": "http://host/ping"},
             "status_code": 204,
-        });
-        node.value = Value::String(String::new());
+        }));
+        node.value = crate::model::test_value(Value::String(String::new()));
         let mut row = tape_row("prime.ping", 1, "ping", RowKind::Tool, StatusKind::Done);
         row.duration_s = Some(0.1);
         assert_eq!(
@@ -7091,12 +7115,12 @@ mod tests {
     fn tape_http_call_status_prefix_reads_the_call_and_a_5xx_status() {
         let plan = PlanTree::empty();
         let mut node = tape_node("2026-01-01T00:00:00Z", Some("2026-01-01T00:00:01Z"));
-        node.meta = json!({
+        node.meta = crate::model::test_value(json!({
             "provider": "http",
             "params_rendered": {"url": "http://host/boom", "method": "GET"},
             "raw": {"url": "http://host/boom"},
             "status_code": 500,
-        });
+        }));
         let row = tape_row("prime.boom", 1, "boom", RowKind::Tool, StatusKind::Failed);
         assert_eq!(
             tape_http_call_status_prefix(&row, Some(&node), &plan),
@@ -7386,7 +7410,7 @@ mod tests {
         }
     }
 
-    fn tape_node(created_at: &str, completed_at: Option<&str>) -> NodeMeta {
+    fn tape_node(created_at: &str, completed_at: Option<&str>) -> NodeMeta<'static> {
         NodeMeta {
             created_at: Some(created_at.to_string()),
             completed_at: completed_at.map(str::to_string),
@@ -7398,8 +7422,8 @@ mod tests {
             live: None,
             prompt_live: None,
             tool_live: None,
-            value: Value::Null,
-            meta: json!({}),
+            value: &Value::Null,
+            meta: crate::model::test_value(json!({})),
         }
     }
 
@@ -8220,7 +8244,7 @@ mod tests {
     fn tape_step_label_cleans_control_characters_in_the_meta_fallback() {
         let model = RunModel::new();
         let mut node = tape_node("2026-01-01T00:00:00Z", None);
-        node.meta = json!({"label": "ro\u{0007}of"});
+        node.meta = crate::model::test_value(json!({"label": "ro\u{0007}of"}));
         assert_eq!(
             tape_step_label(&model, "prime.draw", Some(&node)),
             Some("roof".to_string())
@@ -8233,7 +8257,7 @@ mod tests {
     fn tape_step_label_strips_an_escape_sequence_in_the_meta_fallback() {
         let model = RunModel::new();
         let mut node = tape_node("2026-01-01T00:00:00Z", None);
-        node.meta = json!({"label": "\u{1b}[31mroof\u{1b}[0m"});
+        node.meta = crate::model::test_value(json!({"label": "\u{1b}[31mroof\u{1b}[0m"}));
         assert_eq!(
             tape_step_label(&model, "prime.draw", Some(&node)),
             Some("roof".to_string())
@@ -8246,7 +8270,7 @@ mod tests {
     fn tape_step_label_is_none_when_the_meta_fallback_cleans_to_nothing() {
         let model = RunModel::new();
         let mut node = tape_node("2026-01-01T00:00:00Z", None);
-        node.meta = json!({"label": "\u{0007}\u{0008}"});
+        node.meta = crate::model::test_value(json!({"label": "\u{0007}\u{0008}"}));
         assert_eq!(tape_step_label(&model, "prime.draw", Some(&node)), None);
     }
 
@@ -8258,7 +8282,7 @@ mod tests {
         let model = RunModel::new();
         let mut node = tape_node("2026-01-01T00:00:00Z", None);
         let long = "a".repeat(200);
-        node.meta = json!({"pass_labels": [long]});
+        node.meta = crate::model::test_value(json!({"pass_labels": [long]}));
         let label = tape_pass_label(&model, "prime.drafts", 0, Some(&node)).unwrap();
         assert_eq!(label.chars().count(), 64);
         assert_eq!(label, "a".repeat(64));
@@ -8270,7 +8294,7 @@ mod tests {
     fn tape_pass_label_keeps_wide_characters_in_the_meta_fallback() {
         let model = RunModel::new();
         let mut node = tape_node("2026-01-01T00:00:00Z", None);
-        node.meta = json!({"pass_labels": ["\u{5c4b}\u{6839} roof"]});
+        node.meta = crate::model::test_value(json!({"pass_labels": ["\u{5c4b}\u{6839} roof"]}));
         assert_eq!(
             tape_pass_label(&model, "prime.drafts", 0, Some(&node)),
             Some("\u{5c4b}\u{6839} roof".to_string())
@@ -9624,8 +9648,8 @@ mod tests {
         program
     }
 
-    fn flat_from(json: Value) -> BTreeMap<String, NodeMeta> {
-        crate::model::flatten_state(&json)
+    fn flat_from(json: Value) -> BTreeMap<String, NodeMeta<'static>> {
+        crate::model::flatten_state(crate::model::test_value(json))
     }
 
     /// A named tree loop (`fan`, `max_concurrency: 2`) with one
@@ -10400,9 +10424,11 @@ mod tests {
         completed_at: Option<&str>,
         sent: u64,
         received: u64,
-    ) -> NodeMeta {
+    ) -> NodeMeta<'static> {
         let mut n = tape_node(created_at, completed_at);
-        n.meta = json!({"tokens_sent": sent, "tokens_received": received, "adapter": "scripted", "model": "scripted-model"});
+        n.meta = crate::model::test_value(
+            json!({"tokens_sent": sent, "tokens_received": received, "adapter": "scripted", "model": "scripted-model"}),
+        );
         n
     }
 
@@ -10620,7 +10646,7 @@ mod tests {
             100,
             10,
         );
-        node.value = json!({"edits": [1, 2], "files": [1, 2, 3]});
+        node.value = crate::model::test_value(json!({"edits": [1, 2], "files": [1, 2, 3]}));
         flat.insert("prime.a".to_string(), node);
         let mut header = base_header();
         header.run_start_ts = Some("2026-01-01T00:00:00Z".to_string());
@@ -10724,14 +10750,14 @@ mod tests {
         )];
         let mut flat = BTreeMap::new();
         let mut node = tape_node("2026-01-01T00:00:00.000Z", None);
-        node.meta = json!({
+        node.meta = crate::model::test_value(json!({
             "adapter": "scripted", "model": "scripted-model",
             "live": {
                 "adapter": "scripted", "attempt": 0, "streaming": true,
                 "started_at": "2026-01-01T00:00:00.000Z",
                 "tokens_sent": 40, "tokens_received_estimate": 7,
             }
-        });
+        }));
         node.prompt_live = crate::model::PromptLive::from_value(&node.meta["live"]);
         flat.insert("prime.a".to_string(), node);
         let mut header = base_header();
@@ -10777,14 +10803,14 @@ mod tests {
         )];
         let mut flat = BTreeMap::new();
         let mut node = tape_node("2026-01-01T00:00:00.000Z", None);
-        node.meta = json!({
+        node.meta = crate::model::test_value(json!({
             "adapter": "scripted", "model": "scripted-model",
             "live": {
                 "adapter": "scripted", "model": "scripted-model",
                 "started_at": "2026-01-01T00:00:00Z", "first_token_at": "2026-01-01T00:00:00Z",
                 "phase": "writing", "phase_started_at": "2026-01-01T00:00:00Z"
             },
-        });
+        }));
         node.prompt_live = crate::model::PromptLive::from_value(&node.meta["live"]);
         flat.insert("prime.ask".to_string(), node);
         let mut header = base_header();
@@ -10875,11 +10901,11 @@ mod tests {
         )];
         let mut flat = BTreeMap::new();
         let mut node = tape_node("2026-01-01T00:00:00.000Z", Some("2026-01-01T00:00:12.000Z"));
-        node.meta = json!({
+        node.meta = crate::model::test_value(json!({
             "tokens_sent": 10,
             "tokens_received": 5,
             "live": { "phase": "writing" }
-        });
+        }));
         flat.insert("prime.ask".to_string(), node);
         let mut header = base_header();
         header.run_start_ts = Some("2026-01-01T00:00:00Z".to_string());
@@ -11234,7 +11260,7 @@ mod tests {
         let mut flat = BTreeMap::new();
         flat.insert("prime.drafts".to_string(), {
             let mut n = tape_node("2026-01-01T00:00:00.000Z", Some("2026-01-01T00:00:02.500Z"));
-            n.meta = json!({"mode": "each"});
+            n.meta = crate::model::test_value(json!({"mode": "each"}));
             n
         });
         flat.insert(
@@ -11443,7 +11469,7 @@ mod tests {
         let mut flat = BTreeMap::new();
         flat.insert("prime.passes".to_string(), {
             let mut n = tape_node("2026-01-01T00:00:00Z", Some("2026-01-01T00:00:02Z"));
-            n.value = json!({"iterations": 2});
+            n.value = crate::model::test_value(json!({"iterations": 2}));
             n
         });
         let mut header = base_header();
@@ -11498,7 +11524,7 @@ mod tests {
         let mut flat = BTreeMap::new();
         flat.insert("prime.passes".to_string(), {
             let mut n = tape_node("2026-01-01T00:00:00Z", Some("2026-01-01T00:00:01Z"));
-            n.value = json!({"iterations": 1});
+            n.value = crate::model::test_value(json!({"iterations": 1}));
             n
         });
         let mut header = base_header();
@@ -11734,7 +11760,7 @@ mod tests {
         let mut flat = BTreeMap::new();
         flat.insert("prime.drafts".to_string(), {
             let mut n = tape_node("2026-01-01T00:00:00.000Z", None);
-            n.meta = json!({"mode": "each"});
+            n.meta = crate::model::test_value(json!({"mode": "each"}));
             n
         });
         flat.insert(
@@ -11747,14 +11773,14 @@ mod tests {
             ),
         );
         let mut running_node = tape_node("2026-01-01T00:00:01.500Z", None);
-        running_node.meta = json!({
+        running_node.meta = crate::model::test_value(json!({
             "adapter": "scripted", "model": "scripted-model",
             "live": {
                 "adapter": "scripted", "attempt": 0, "streaming": true,
                 "started_at": "2026-01-01T00:00:01.500Z",
                 "tokens_sent": 40, "tokens_received_estimate": 7,
             }
-        });
+        }));
         running_node.prompt_live = crate::model::PromptLive::from_value(&running_node.meta["live"]);
         flat.insert("prime.drafts.iter_1.draft".to_string(), running_node);
         let mut header = base_header();
@@ -11878,7 +11904,7 @@ mod tests {
         let mut flat = BTreeMap::new();
         flat.insert("prime.drafts".to_string(), {
             let mut n = tape_node("2026-01-01T00:00:00.000Z", None);
-            n.meta = json!({"mode": "each"});
+            n.meta = crate::model::test_value(json!({"mode": "each"}));
             n
         });
         flat.insert(
@@ -12020,7 +12046,9 @@ mod tests {
             150,
             50,
         );
-        leaf.meta["label"] = json!("paint");
+        let mut leaf_meta = leaf.meta.clone();
+        leaf_meta["label"] = json!("paint");
+        leaf.meta = crate::model::test_value(leaf_meta);
         flat.insert("prime.drafts.iter_0.draft".to_string(), leaf);
         let header = base_header();
         let plan = PlanTree::empty();
@@ -12084,7 +12112,7 @@ mod tests {
             ),
         );
         let mut loop_node = tape_node("2026-01-01T00:00:00.000Z", None);
-        loop_node.meta = json!({"pass_labels": ["roof"]});
+        loop_node.meta = crate::model::test_value(json!({"pass_labels": ["roof"]}));
         flat.insert("prime.drafts".to_string(), loop_node);
         let header = base_header();
         let plan = PlanTree::empty();
@@ -12149,7 +12177,7 @@ mod tests {
             ),
         );
         let mut loop_node = tape_node("2026-01-01T00:00:00.000Z", None);
-        loop_node.meta = json!({"pass_labels": ["roof"]});
+        loop_node.meta = crate::model::test_value(json!({"pass_labels": ["roof"]}));
         flat.insert("prime.roof".to_string(), loop_node);
         let header = base_header();
         let plan = PlanTree::empty();
@@ -12668,14 +12696,14 @@ mod tests {
         )];
         let mut flat_running = BTreeMap::new();
         let mut node = tape_node("2026-01-01T00:00:00.000Z", None);
-        node.meta = json!({
+        node.meta = crate::model::test_value(json!({
             "adapter": "scripted", "model": "scripted-model",
             "live": {
                 "adapter": "scripted", "attempt": 0, "streaming": true,
                 "started_at": "2026-01-01T00:00:00.000Z",
                 "tokens_sent": 40, "tokens_received_estimate": 7,
             }
-        });
+        }));
         node.prompt_live = crate::model::PromptLive::from_value(&node.meta["live"]);
         flat_running.insert("prime.a".to_string(), node);
         let mut header = base_header();

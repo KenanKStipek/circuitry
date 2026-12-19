@@ -539,11 +539,10 @@ pub struct RenderState {
 const DETAILS_PREVIEW_CHARS: usize = 200;
 
 fn preview(s: &str, max: usize) -> String {
-    let count = s.chars().count();
-    if count <= max {
-        s.to_string()
-    } else {
-        format!("{}…", s.chars().take(max).collect::<String>())
+    // Finds the cut without counting the rest of a long text.
+    match s.char_indices().nth(max) {
+        None => s.to_string(),
+        Some((cut, _)) => format!("{}…", &s[..cut]),
     }
 }
 
@@ -650,7 +649,7 @@ pub fn build_folded(
 /// through it.
 #[derive(Default)]
 struct StateTreeNode<'a> {
-    own: Option<&'a NodeMeta>,
+    own: Option<&'a NodeMeta<'a>>,
     children: BTreeMap<String, StateTreeNode<'a>>,
 }
 
@@ -658,7 +657,9 @@ struct StateTreeNode<'a> {
 /// into a tree by splitting each dotted path on `.` -- including every
 /// intermediate segment with no `{value, meta}` node of its own, so
 /// the tree has no gaps (issue #535).
-fn build_state_tree(flat: &BTreeMap<String, NodeMeta>) -> BTreeMap<String, StateTreeNode<'_>> {
+fn build_state_tree<'a>(
+    flat: &'a BTreeMap<String, NodeMeta<'a>>,
+) -> BTreeMap<String, StateTreeNode<'a>> {
     let mut root: BTreeMap<String, StateTreeNode> = BTreeMap::new();
     for (path, node) in flat {
         let Some(relative) = path.strip_prefix("prime.") else {
@@ -1018,7 +1019,7 @@ fn build_token_bar(
             continue;
         }
         prompts_running += 1;
-        match node.and_then(|n| crate::model::prompt_chars_for_estimate(&n.meta)) {
+        match node.and_then(|n| crate::model::prompt_chars_for_estimate(n.meta)) {
             Some(chars) => estimated_input += estimated_prompt_tokens(chars),
             None => estimated_input_is_lower_bound = true,
         }
@@ -1214,7 +1215,7 @@ pub fn details_for(
             .and_then(Value::as_str)
             .map(|s| preview(s, DETAILS_PREVIEW_CHARS)),
         value: Some(preview(
-            &json_summary_or_display_value(&node.value, DETAILS_PREVIEW_CHARS),
+            &json_summary_or_display_value(node.value, DETAILS_PREVIEW_CHARS),
             DETAILS_PREVIEW_CHARS,
         )),
         sent,
@@ -1310,10 +1311,34 @@ fn report_details(path: &str, node: &NodeMeta, model: &RunModel, title: Option<S
 }
 
 /// Whitespace runs, including newlines, collapsed to one space (issue
-/// #535) -- applied before [`preview`]'s own truncation, so a cut
-/// snippet's `…` lands after real content, not mid-run of spaces.
-fn collapse_whitespace(s: &str) -> String {
-    s.split_whitespace().collect::<Vec<_>>().join(" ")
+/// #535), then [`preview`]'s own truncation, so a cut snippet's `…`
+/// lands after real content, not mid-run of spaces.
+fn collapsed_preview(s: &str, max: usize) -> String {
+    let (mut out, cut) = collapse_whitespace_prefix(s, max);
+    if cut {
+        out.push('…');
+    }
+    out
+}
+
+/// The first `max` characters of `s` with every whitespace run,
+/// including newlines, read as one space, and whether anything was
+/// left past them. Only those characters are ever built: a prompt or
+/// a reply can be megabytes long.
+pub(crate) fn collapse_whitespace_prefix(s: &str, max: usize) -> (String, bool) {
+    let mut out = String::new();
+    let mut taken = 0usize;
+    for (i, word) in s.split_whitespace().enumerate() {
+        let space = (i > 0).then_some(' ');
+        for c in space.into_iter().chain(word.chars()) {
+            if taken == max {
+                return (out, true);
+            }
+            out.push(c);
+            taken += 1;
+        }
+    }
+    (out, false)
 }
 
 /// The `sent` block (issues #535 and #587): always present for a
@@ -1326,7 +1351,7 @@ fn collapse_whitespace(s: &str) -> String {
 /// ([`crate::model::prompt_sent_or_placeholder`]).
 fn build_sent_block(meta: &Value, node: &NodeMeta) -> TokenBlock {
     let text = crate::model::prompt_sent_or_placeholder(meta).unwrap_or_default();
-    let snippet = Some(preview(&collapse_whitespace(&text), DETAILS_PREVIEW_CHARS));
+    let snippet = Some(collapsed_preview(&text, DETAILS_PREVIEW_CHARS));
     if node.is_running() {
         let chars = crate::model::prompt_chars_for_estimate(meta).unwrap_or(0);
         TokenBlock {
@@ -1369,8 +1394,8 @@ fn build_received_block(meta: &Value, node: &NodeMeta) -> TokenBlock {
         .get("answer")
         .and_then(Value::as_str)
         .map(str::to_string)
-        .unwrap_or_else(|| json_summary_or_display_value(&node.value, DETAILS_PREVIEW_CHARS));
-    let snippet = Some(preview(&collapse_whitespace(&text), DETAILS_PREVIEW_CHARS));
+        .unwrap_or_else(|| json_summary_or_display_value(node.value, DETAILS_PREVIEW_CHARS));
+    let snippet = Some(collapsed_preview(&text, DETAILS_PREVIEW_CHARS));
     let (_, received) = crate::model::node_tokens(meta);
     TokenBlock {
         snippet,
@@ -1390,8 +1415,8 @@ pub fn full_value(path: &str, field: FullValueField, state: Option<&Value>) -> O
     let flat = flatten_state(state.unwrap_or(&empty));
     let node = flat.get(path)?;
     match field {
-        FullValueField::PromptSent => crate::model::prompt_sent_or_placeholder(&node.meta),
-        FullValueField::Value => Some(display_value(&node.value)),
+        FullValueField::PromptSent => crate::model::prompt_sent_or_placeholder(node.meta),
+        FullValueField::Value => Some(display_value(node.value)),
     }
 }
 
@@ -1758,7 +1783,7 @@ fn build_header(
                 .iter()
                 .filter(|(path, n)| n.completed_at.is_none() && !model.path_ended_by_events(path))
                 .fold((0, 0), |(sent, recv), (_, node)| {
-                    let (s, r) = crate::model::node_tokens(&node.meta);
+                    let (s, r) = crate::model::node_tokens(node.meta);
                     (sent + s, recv + r)
                 });
             let (done_sent, done_received) = model.seen_token_totals();
@@ -1782,7 +1807,7 @@ fn build_header(
             let mut any = false;
             let mut total = 0u64;
             for node in flat.values() {
-                if let Some(n) = crate::model::node_cached_tokens(&node.meta).0 {
+                if let Some(n) = crate::model::node_cached_tokens(node.meta).0 {
                     any = true;
                     total += n;
                 }
@@ -2191,7 +2216,7 @@ fn row_kind_for_with_has_children(
         return RowKind::from_plan_entry(&entry.kind);
     }
     let node = flat.get(path);
-    if node.is_some_and(|n| is_report_value(&n.value)) {
+    if node.is_some_and(|n| is_report_value(n.value)) {
         return RowKind::Report;
     }
     if let Some(node) = node {
@@ -2469,7 +2494,7 @@ pub(crate) fn all_observed_paths(
         // real entry there and the node's own value has the report shape.
         let fallback_report = flat
             .get(path)
-            .is_some_and(|node| model.is_report_event_path(path, plan, &node.value));
+            .is_some_and(|node| model.is_report_event_path(path, plan, node.value));
         if plan.is_report_path(path) || (path != "prime" && fallback_report) {
             continue;
         }
@@ -2720,6 +2745,45 @@ mod tests {
     use super::*;
     use crate::observe::Event;
     use serde_json::json;
+
+    /// Issue #865: `preview` and `collapsed_preview` build only the
+    /// characters they keep, and read the same as collapsing and
+    /// counting the whole text first.
+    #[test]
+    fn collapsed_preview_matches_collapsing_the_whole_text_first() {
+        fn whole_text_preview(s: &str, max: usize) -> String {
+            let collapsed = s.split_whitespace().collect::<Vec<_>>().join(" ");
+            if collapsed.chars().count() <= max {
+                collapsed
+            } else {
+                format!("{}…", collapsed.chars().take(max).collect::<String>())
+            }
+        }
+        let texts = [
+            "",
+            "   ",
+            "one",
+            "  one  two\n\nthree\tfour  ",
+            "äöü ßé  ñ\n漢字 かな",
+            "abcdefghij",
+            "abcde fghij",
+        ];
+        for text in texts {
+            for max in 0..14 {
+                assert_eq!(
+                    collapsed_preview(text, max),
+                    whole_text_preview(text, max),
+                    "{text:?} at {max}"
+                );
+                let plain = if text.chars().count() <= max {
+                    text.to_string()
+                } else {
+                    format!("{}…", text.chars().take(max).collect::<String>())
+                };
+                assert_eq!(preview(text, max), plain, "{text:?} at {max}");
+            }
+        }
+    }
 
     /// Issue #714: `osi watch <dir> --plan /path/to/ticket.yml`
     /// shows `ticket.yml` in the header, never the whole absolute
