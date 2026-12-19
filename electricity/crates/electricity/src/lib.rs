@@ -945,15 +945,19 @@ fn expect_totals(meta: &electricity_value::Dict) -> ExpectTotals {
         cost: None,
     };
     for expect in expect_attempts(meta) {
+        let sent_key = Value::Str("tokens_sent".to_string());
+        let received_key = Value::Str("tokens_received".to_string());
+        if !expect.contains_key(&sent_key) && !expect.contains_key(&received_key) {
+            // A `mode: cel` check never spends anything and never sets
+            // either key at all -- only `mode: model` always inserts
+            // both, even as `None` when the adapter reported neither.
+            continue;
+        }
         totals.has_any = true;
-        if let Some(Value::Int(electricity_value::IntValue::Small(n))) =
-            expect.get(&Value::Str("tokens_sent".to_string()))
-        {
+        if let Some(Value::Int(electricity_value::IntValue::Small(n))) = expect.get(&sent_key) {
             totals.sent += n;
         }
-        if let Some(Value::Int(electricity_value::IntValue::Small(n))) =
-            expect.get(&Value::Str("tokens_received".to_string()))
-        {
+        if let Some(Value::Int(electricity_value::IntValue::Small(n))) = expect.get(&received_key) {
             totals.received += n;
         }
         if let Some(Value::Int(electricity_value::IntValue::Small(n))) =

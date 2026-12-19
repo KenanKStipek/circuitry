@@ -112,6 +112,13 @@ def _expect_totals_fields(meta: dict[str, Any]) -> dict[str, Any]:
     """A model-mode ``expect:`` check's own tokens/cost, summed over every
     attempt that ran one, retried ones included (#866) -- in the same key
     order ``_effect_totals_fields`` returns.
+
+    A ``mode: cel`` check never spends anything and never sets either
+    token key on its own ``meta.expect`` at all -- only a ``mode: model``
+    check always inserts both, even as ``None`` when the adapter reported
+    neither (`core.expect.evaluate_expect`'s own model-mode branch) -- so
+    checking either key's mere presence, not its value, tells the two
+    apart without reading ``mode`` itself.
     """
     sent = received = 0
     cached_in: int | None = None
@@ -119,6 +126,8 @@ def _expect_totals_fields(meta: dict[str, Any]) -> dict[str, Any]:
     cost: float | None = None
     saw_one = False
     for expect in expect_attempts(meta):
+        if "tokens_sent" not in expect and "tokens_received" not in expect:
+            continue
         saw_one = True
         sent += expect.get("tokens_sent") or 0
         received += expect.get("tokens_received") or 0

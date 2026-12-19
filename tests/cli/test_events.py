@@ -380,6 +380,30 @@ def test_end_includes_a_model_mode_expects_own_tokens(tmp_path: Path) -> None:
     assert end["tokens_received"] == 1
 
 
+def test_end_excludes_a_cel_mode_expects_own_result(tmp_path: Path) -> None:
+    """#866: a `tool`'s `expect: {mode: cel}` check never spends anything
+    and never sets `tokens_sent`/`tokens_received` on its own `meta.expect`
+    at all (unlike `mode: model`, which always inserts both, even as
+    `null`) -- this line carries neither key for it."""
+    log = EventLog(tmp_path / "events.jsonl")
+    log.on_start("prime.gate", {})
+    log.on_complete(
+        "prime.gate",
+        {
+            "meta": {
+                "error": None,
+                "completed_at": "2024-01-01T00:00:00Z",
+                "expect": {"mode": "cel", "expr": "value != 2", "result": True},
+            }
+        },
+    )
+    log.close()
+
+    end = next(e for e in _lines(tmp_path / "events.jsonl") if e["ev"] == "end")
+    assert "tokens_sent" not in end
+    assert "tokens_received" not in end
+
+
 def test_end_sums_a_model_mode_expects_tokens_with_the_effects_own_call(
     tmp_path: Path,
 ) -> None:
