@@ -11262,12 +11262,105 @@ mod signal_step_row_visibility_tests {
             "the oldest row still in the window must still be shown: {row0:?}/{row1:?}"
         );
         assert!(
-            row1.contains("bra"), // the pane's own 13 columns clip the rest, same as any row's text that runs long
+            // "bravo"'s own text would otherwise run past the pane's
+            // right edge (column 13) -- it moves left until it ends
+            // exactly there, so it still reads whole.
+            row1.contains("bravo"),
             "the newest row still in the window must still be shown: {row0:?}/{row1:?}"
         );
         assert!(
             !row0.trim().is_empty() && !row1.trim().is_empty(),
             "a column right of the data window must take no line, never a blank one: {row0:?}/{row1:?}"
+        );
+    }
+
+    #[test]
+    fn draw_signal_step_rows_moves_a_row_left_to_end_at_the_right_edge() {
+        // `bravo`'s own text ("✓ bravo ", 8 columns) starting at
+        // column 8 would run to column 16, past the pane's own right
+        // edge at 13 -- it moves left until it ends exactly there,
+        // drawn whole, never cut.
+        let screen = oscilloscope_core::screens::SignalScreen {
+            step_rows: vec![labeled_step(8, "bravo")],
+            ..Default::default()
+        };
+        let theme = crate::theme::Theme::for_name(crate::theme::ThemeName::CatppuccinMocha);
+        let zone = test_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let area = Rect {
+            x: 0,
+            y: 0,
+            width: 13,
+            height: 1,
+        };
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(13, 1)).unwrap();
+        terminal
+            .draw(|f| {
+                draw_signal_step_rows(f, area, 0, 0, 13, &screen, &ctx);
+            })
+            .unwrap();
+        let buf = terminal.backend().buffer();
+        let row: String = (0..13u16)
+            .map(|x| buf[(x, 0)].symbol().chars().next().unwrap_or(' '))
+            .collect();
+        assert!(
+            row.contains("bravo"),
+            "the row must be drawn whole, moved left to the edge: {row:?}"
+        );
+        assert!(
+            row.trim_end().ends_with("bravo"),
+            "the row must end exactly at the pane's own right edge: {row:?}"
+        );
+    }
+
+    #[test]
+    fn draw_signal_step_rows_cuts_a_row_with_an_ellipsis_when_it_cannot_fit_even_moved_left() {
+        // `bravissimo`'s own text ("✓ bravissimo ", 13 columns) is
+        // still too wide to draw whole even moved all the way to the
+        // window's own left edge (10 columns wide) -- it is cut with
+        // `⋯`, never left clipped with no mark at all.
+        let screen = oscilloscope_core::screens::SignalScreen {
+            step_rows: vec![labeled_step(0, "bravissimo")],
+            ..Default::default()
+        };
+        let theme = crate::theme::Theme::for_name(crate::theme::ThemeName::CatppuccinMocha);
+        let zone = test_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let area = Rect {
+            x: 0,
+            y: 0,
+            width: 10,
+            height: 1,
+        };
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(10, 1)).unwrap();
+        terminal
+            .draw(|f| {
+                draw_signal_step_rows(f, area, 0, 0, 10, &screen, &ctx);
+            })
+            .unwrap();
+        let buf = terminal.backend().buffer();
+        let row: String = (0..10u16)
+            .map(|x| buf[(x, 0)].symbol().chars().next().unwrap_or(' '))
+            .collect();
+        assert!(
+            row.contains('⋯'),
+            "a row too wide to draw whole even at the window's own left edge must be cut with ⋯: {row:?}"
+        );
+        assert!(
+            !row.contains("bravissimo"),
+            "a cut row must not read its own text in full: {row:?}"
         );
     }
 }
@@ -11312,23 +11405,26 @@ impl BurstLabelSpan {
 }
 
 /// The issue's own overlap rule: labels placed left to right, a
-/// later one moved right to clear the one before it when there is
-/// room before the next burst's own column (and the window's own
-/// right edge); otherwise the smaller of the two (by its own
-/// tokens) is dropped, never both left overlapping on screen.
+/// later one moved right to clear the one before it, with at
+/// least two cells kept free between one label's own end and the
+/// next one's own start, when there is room before the next
+/// burst's own column (and the window's own right edge); otherwise
+/// the smaller of the two (by its own tokens) is dropped, never
+/// both left overlapping, or touching, on screen.
 fn signal_place_burst_labels(
     mut items: Vec<BurstLabelSpan>,
     data_width: usize,
 ) -> Vec<BurstLabelSpan> {
+    const LABEL_GAP: usize = 2;
     items.sort_by_key(|i| i.col);
     let mut placed: Vec<BurstLabelSpan> = Vec::new();
     let mut i = 0;
     while i < items.len() {
         let mut cur = items[i].clone();
         if let Some(last) = placed.last() {
-            let last_end = last.col + last.text_len();
-            if cur.col < last_end {
-                let shifted_col = last_end;
+            let min_start = last.col + last.text_len() + LABEL_GAP;
+            if cur.col < min_start {
+                let shifted_col = min_start;
                 let next_start = items.get(i + 1).map(|n| n.col).unwrap_or(data_width);
                 let fits = shifted_col + cur.text_len() <= next_start
                     && shifted_col + cur.text_len() <= data_width;
@@ -11484,7 +11580,8 @@ mod signal_burst_label_tests {
     fn signal_place_burst_labels_moves_a_later_label_right_when_there_is_room() {
         // "a"'s own span ("✓ a " + "10 t", 8 chars) runs to column 8,
         // overlapping "b" at column 3 -- there's room before the next
-        // burst (column 30) to push "b" to column 8 instead.
+        // burst (column 30) to push "b" to column 10 instead, two
+        // cells clear of where "a" ends.
         let items = vec![
             span(0, "✓ a ", "10 t", 10),
             span(3, "✓ b ", "20 t", 20),
@@ -11492,8 +11589,20 @@ mod signal_burst_label_tests {
         ];
         let placed = signal_place_burst_labels(items, 100);
         assert_eq!(placed[0].col, 0);
-        assert_eq!(placed[1].col, 8, "{placed:?}");
+        assert_eq!(placed[1].col, 10, "{placed:?}");
         assert_eq!(placed[2].col, 30);
+    }
+
+    #[test]
+    fn signal_place_burst_labels_keeps_two_cells_between_labels_whose_raw_columns_touch() {
+        // "a"'s own span ("✓ a " + "10 t", 8 chars) runs to column 8
+        // exactly where "b"'s own raw column starts -- the two don't
+        // overlap, but they touch, so "b" still moves to column 10,
+        // two cells clear.
+        let items = vec![span(0, "✓ a ", "10 t", 10), span(8, "✓ b ", "20 t", 20)];
+        let placed = signal_place_burst_labels(items, 100);
+        assert_eq!(placed[0].col, 0);
+        assert_eq!(placed[1].col, 10, "{placed:?}");
     }
 
     #[test]
@@ -11809,6 +11918,47 @@ fn draw_signal_step_rows(
         // row whose own full text simply runs long.
         let spans: Vec<(String, Style)> =
             signal_step_row_spans(v.row, v.visible_col, screen, v.orig_index == last_idx, ctx);
+        let total_len: usize = spans.iter().map(|(text, _)| text.chars().count()).sum();
+        let available = right_edge.saturating_sub(data_x) as usize;
+        // Issue #885: a row whose own text would run past the
+        // pane's right edge moves left until it ends exactly there,
+        // the same rule draw_signal_burst_labels follows for a
+        // label -- a tool bar's own length (its own count of bar
+        // characters standing for its duration) is never changed by
+        // this. One that still can't be drawn whole even moved all
+        // the way to the window's own left edge is cut with the
+        // ellipsis mark instead, the same one store_cut_spans
+        // already uses for the Largest Stores table and a tile's
+        // own lines.
+        if x as usize + total_len > right_edge as usize {
+            if total_len <= available {
+                x = right_edge - total_len as u16;
+            } else {
+                x = data_x;
+                let owned: Vec<Span<'static>> = spans
+                    .into_iter()
+                    .map(|(text, style)| Span::styled(text, style))
+                    .collect();
+                let mut cx = x;
+                let mut last_style = None;
+                for span in store_cut_spans(owned, available) {
+                    frame
+                        .buffer_mut()
+                        .set_string(cx, y, &span.content, span.style);
+                    cx += span.content.chars().count() as u16;
+                    last_style = Some(span.style);
+                }
+                if let Some(style) = last_style {
+                    if cx < right_edge {
+                        let fill = (right_edge - cx) as usize;
+                        frame
+                            .buffer_mut()
+                            .set_string(cx, y, " ".repeat(fill), style);
+                    }
+                }
+                continue;
+            }
+        }
         let mut last_style = None;
         for (text, style) in spans {
             if x >= right_edge {
