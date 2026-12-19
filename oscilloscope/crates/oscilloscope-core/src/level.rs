@@ -299,11 +299,18 @@ pub fn enter_level(rows: &[Row], path: &str, plan: &PlanTree) -> Option<String> 
 /// `esc` (DESIGN.md §6.3g): the level that holds `level`, and the
 /// station or lane to select there -- [`enter_level`]'s own walk,
 /// read backwards. Climbs from `level` one path segment at a time;
-/// a parallel section's own host is never itself a level (skipped
-/// outright, keeping whichever lane was already on the way up as
-/// the selection to land on), and any other ancestor is skipped the
-/// same way only while it is itself nothing but a single-child or
-/// a sequential loop's own pass wrapper around the path already
+/// a parallel section's own host is never itself a level, but when
+/// it is also its own parent's only child, it is the floor its own
+/// ancestors draw in their place (DESIGN.md: "a container whose own
+/// chain of single-child wrappers bottoms out at a parallel
+/// section... is a level of its own"), so the climb stops there
+/// outright, landing on the floor's own path with whichever lane
+/// was already on the way up kept as the selection -- climbing past
+/// it would otherwise overwrite that selection with an ancestor's
+/// path nothing is drawn at. A parallel section with siblings of
+/// its own, or any other ancestor, is skipped the same outright way
+/// only while it is itself nothing but a single-child or a
+/// sequential loop's own pass wrapper around the path already
 /// climbed -- [`entry_descends_to`]'s own choice, asked of exactly
 /// that ancestor's own children, matching the one path already
 /// climbed through it. A sequential loop's own pass is skipped the
@@ -330,15 +337,18 @@ pub fn exit_level(rows: &[Row], level: &str, plan: &PlanTree) -> Option<(String,
         }
         let parent_row = rows.iter().find(|r| r.path == parent)?;
         if is_parallel_section(parent_row, plan) {
+            let grandparent = parent.rsplit_once('.').map_or(root.as_str(), |(gp, _)| gp);
+            let is_only_child = rows
+                .iter()
+                .filter(|r| r.depth == parent_row.depth && is_under(grandparent, &r.path))
+                .count()
+                == 1;
+            if is_only_child {
+                return Some((parent, select));
+            }
             cursor = parent;
             continue;
         }
-        // A sequential loop's own pass is never a level of its own
-        // either (it stays one station on the loop's own parent) --
-        // the climb always continues past the loop itself, selecting
-        // it, whichever pass `cursor` names (an earlier one `[`
-        // left it at, not only the live/last one [`entry_descends_
-        // to`] would pick on its own).
         // A sequential loop's own pass is never a level of its own
         // either (it stays one station on the loop's own parent) --
         // the climb always continues past the loop itself, selecting
@@ -1526,12 +1536,16 @@ effects:
     }
 
     #[test]
-    fn exit_level_from_a_bands_own_lane_skips_the_host_and_selects_the_lane() {
+    fn exit_level_from_a_bands_own_lane_lands_on_the_band_with_the_lane_selected() {
         let rows = parallel_fan_rows();
         let plan = tree_dynamic_plan();
+        // `prep` is `prime`'s only step, so `prime`'s own rail draws
+        // `prep`'s own station and band directly -- the climb stops
+        // at `prep`'s own path rather than `prime`'s, since that is
+        // where the station and band this lane belongs to are drawn.
         assert_eq!(
             exit_level(&rows, "prime.prep.a", &plan),
-            Some(("prime".to_string(), "prime.prep.a".to_string()))
+            Some(("prime.prep".to_string(), "prime.prep.a".to_string()))
         );
     }
 
@@ -1698,7 +1712,7 @@ effects:
     }
 
     #[test]
-    fn exit_level_from_a_lane_also_climbs_past_a_single_step_wrapper_around_the_host() {
+    fn exit_level_from_a_lane_stops_at_the_parallel_sections_own_floor() {
         let plan = compile_doc(
             r#"
 effects:
@@ -1745,17 +1759,19 @@ effects:
                 false,
             ),
         ];
-        // `wrap`'s only step is `prep`, a parallel section -- the
-        // climb from one of its own lanes must pass straight through
-        // both `prep`'s own host and `wrap` itself, landing on
-        // `wrap`'s own parent with `wrap` as the station to select.
-        // Before this, `entry_descends_to` found `wrap`'s one child
-        // (`prep`) unworthy of its own level at all (a parallel
-        // section never is, on its own) and stopped the climb one
-        // level short, at `wrap`.
+        // `wrap`'s only step is `prep`, a parallel section that is
+        // in turn `wrap`'s own only step -- `prep`'s own station and
+        // band are what `prime`'s rail actually draws in `wrap`'s
+        // place (the same floor `choose_level` and `enter_level`
+        // land on), so the climb from one of its own lanes stops at
+        // `prep`'s own path rather than skipping past it onto `wrap`,
+        // whose own path nothing is drawn at.
         assert_eq!(
             exit_level(&rows, "prime.wrap.prep.a", &plan),
-            Some(("prime".to_string(), "prime.wrap".to_string()))
+            Some((
+                "prime.wrap.prep".to_string(),
+                "prime.wrap.prep.a".to_string()
+            ))
         );
     }
 
@@ -1817,12 +1833,14 @@ effects:
     }
 
     #[test]
-    fn exit_level_from_inside_a_lane_skips_both_its_own_wrapper_and_the_host() {
+    fn exit_level_from_inside_a_lane_skips_its_own_wrapper_and_stops_at_the_host() {
         let mut rows = parallel_fan_rows();
         // Gives lane `a` one more single-child wrapper of its own
         // underneath it (`run.a.x` above), so the climb must skip
-        // past both the wrapper and the parallel host in the same
-        // walk, landing on the lane itself, not the wrapper.
+        // past the wrapper, then stop at the parallel host itself
+        // (`prep` is `prime`'s own only step, so that host's own
+        // path is the floor `prime`'s rail draws in its place),
+        // landing on the lane, not the wrapper.
         rows[2] = row("prime.prep.a", 2, RowKind::Use, StatusKind::Running, true);
         rows[3] = row(
             "prime.prep.a.inner",
@@ -1848,7 +1866,7 @@ effects:
         let plan = tree_dynamic_plan();
         assert_eq!(
             exit_level(&rows, "prime.prep.a.inner", &plan),
-            Some(("prime".to_string(), "prime.prep.a".to_string()))
+            Some(("prime.prep".to_string(), "prime.prep.a".to_string()))
         );
     }
 
