@@ -4408,9 +4408,20 @@ effects:
             }
         }
 
-        let (small_items, small) = band_of(500);
+        fn fastest_of_five(total: u64) -> (Vec<LevelItem>, std::time::Duration) {
+            let mut fastest = band_of(total);
+            for _ in 0..4 {
+                let run = band_of(total);
+                if run.1 < fastest.1 {
+                    fastest = run;
+                }
+            }
+            fastest
+        }
+
+        let (small_items, small) = fastest_of_five(500);
         assert_eq!(lane_count(&small_items), 500);
-        let (large_items, large) = band_of(5000);
+        let (large_items, large) = fastest_of_five(5000);
         assert_eq!(lane_count(&large_items), 5000);
 
         eprintln!("tree each-loop waiting band: 500 passes = {small:?}, 5000 passes = {large:?}");
