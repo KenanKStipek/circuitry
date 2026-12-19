@@ -442,7 +442,7 @@ fn simplify_tile_pending_loop_text(items: &mut [TapeItem]) {
             if row.kind == crate::render::RowKind::Loop && row.status.kind == StatusKind::Pending {
                 if let Some((prefix, rest)) = row.what.split_once(" · each ") {
                     if let Some((_, passes)) = rest.rsplit_once(" · ") {
-                        if passes.ends_with("passes") {
+                        if passes.ends_with("passes") || passes.ends_with("pass") {
                             row.what = format!("{prefix} · {passes}");
                         }
                     }
@@ -939,6 +939,7 @@ mod tests {
             bold: false,
             indent: 0,
             tokens: Default::default(),
+            folded_labels: Vec::new(),
         }
     }
 
@@ -960,6 +961,7 @@ mod tests {
             bold: true,
             indent,
             tokens: Default::default(),
+            folded_labels: Vec::new(),
         }
     }
 

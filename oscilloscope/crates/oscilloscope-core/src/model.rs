@@ -546,10 +546,20 @@ pub fn step_tokens_so_far(
 ) -> StepTokensSoFar {
     if let Some(node) = node {
         if node.completed_at.is_some() {
-            let (sent, received) = node_tokens(&node.meta);
+            // Issue #872: a tool's or container's own tokens are
+            // always absent by design (DESIGN.md §1.2), so `0` there
+            // is a real reading, not a missing one -- only a prompt
+            // or reflector can have an adapter that simply never
+            // wrote its counts at all.
+            let (tokens_sent, tokens_received) = if is_prompt_node(&node.meta) {
+                node_tokens_if_reported(&node.meta)
+            } else {
+                let (sent, received) = node_tokens(&node.meta);
+                (Some(sent), Some(received))
+            };
             return StepTokensSoFar {
-                tokens_sent: Some(sent),
-                tokens_received: Some(received),
+                tokens_sent,
+                tokens_received,
                 live: false,
                 tokens_cached_in: node_cached_tokens(&node.meta).0,
             };
@@ -919,6 +929,27 @@ pub fn node_tokens(meta: &Value) -> (u64, u64) {
         .and_then(Value::as_u64)
         .or_else(|| meta.get("tokens_received").and_then(Value::as_u64))
         .unwrap_or(0);
+    (sent, received)
+}
+
+/// A prompt's or reflector's own `tokens_sent`/`tokens_received`
+/// (issue #872), `None` for whichever side the adapter never
+/// actually wrote at all -- unlike [`node_tokens`], which defaults
+/// either to `0` (right for a tool or container, which has no
+/// tokens to report in the first place, DESIGN.md §1.2), a finished
+/// prompt's own missing figure means the adapter simply never wrote
+/// it, not that it sent or received nothing: a front end must tell
+/// the two apart the same way it already does for
+/// [`node_cached_tokens`].
+pub fn node_tokens_if_reported(meta: &Value) -> (Option<u64>, Option<u64>) {
+    let sent = meta
+        .get("tokens_sent_total")
+        .and_then(Value::as_u64)
+        .or_else(|| meta.get("tokens_sent").and_then(Value::as_u64));
+    let received = meta
+        .get("tokens_received_total")
+        .and_then(Value::as_u64)
+        .or_else(|| meta.get("tokens_received").and_then(Value::as_u64));
     (sent, received)
 }
 
@@ -1377,6 +1408,23 @@ pub struct RunModel {
     /// in again -- `recorded_state_intervals` for the state-sourced
     /// half, `id` uniqueness for the events-sourced half.
     step_intervals: Vec<StepInterval>,
+    /// Every token ever folded into [`Self::seen_token_totals`] so
+    /// far (issue #872) -- updated wherever an interval's own
+    /// tokens become known, in [`Self::push_step_interval`] (a
+    /// state-sourced interval, or an events-sourced one whose `end`
+    /// line already carried them) and in [`Self::push_state_interval`]'s
+    /// own backfill branch (an events-sourced interval filled in
+    /// later), counted exactly once per interval either way. Kept
+    /// apart from folding `step_intervals` itself at read time
+    /// because that log is capped at [`MAX_STEP_INTERVALS`] (issue
+    /// #649): without a running sum, a run with more passes than
+    /// the cap would see Totals stop growing once the log fills,
+    /// even though osi has gone on seeing tokens for every pass
+    /// since.
+    seen_tokens_sent_total: u64,
+    /// [`Self::seen_tokens_sent_total`]'s own counterpart for
+    /// received tokens.
+    seen_tokens_received_total: u64,
     /// `step_intervals` indices, by path, still waiting for
     /// `push_state_interval`'s own backfill (issue #780): pushed
     /// alongside an events-sourced interval with no tokens of its
@@ -1387,6 +1435,38 @@ pub struct RunModel {
     /// kind is never backfilled (it already carries its tokens from
     /// the moment it's pushed).
     unfilled_token_intervals: BTreeMap<String, Vec<usize>>,
+    /// A node's own tokens, cost and cached input, captured the
+    /// moment state first shows an id-paired path's own pass
+    /// finished while its matching `end` line hasn't been read yet
+    /// (issue #872) -- keyed by path alone, an unnamed loop's own
+    /// reused path included, and paired first in, first out with
+    /// the matching `end` line, the same way `unfilled_token_
+    /// intervals` pairs a path's unfilled interval with the next
+    /// state observation to finish it. A real run's own `start`
+    /// event timestamp and state's own `created_at` for the same
+    /// pass are never the same string (different precision), so
+    /// neither can key this map. Consulted once that line does
+    /// arrive, for an engine that writes none of #860's own
+    /// token-count fields on it at all: without this, a `use`
+    /// parent with `outputs:` that completes (dropping its child
+    /// from state) before the child's own `end` line is read loses
+    /// the child's figures for good, since `unfilled_token_
+    /// intervals`' usual backfill (above) never gets a chance to
+    /// run -- the child is already gone from `flat` by the time
+    /// that line finally arrives. Bounded the same way `kept_row_
+    /// texts` is ([`KEPT_ROW_TEXT_CAP`]), oldest first.
+    pending_state_tokens: BTreeMap<String, VecDeque<StateTokenSnapshot>>,
+    /// [`Self::pending_state_tokens`]'s own insertion order, oldest
+    /// first -- its own eviction queue, same shape as `kept_row_
+    /// text_order`, one entry per queued snapshot (a path with two
+    /// queued snapshots appears here twice).
+    pending_state_tokens_order: VecDeque<String>,
+    /// A path's own `created_at` the last time its finished-in-
+    /// state tokens were queued into [`Self::pending_state_tokens`]
+    /// (issue #872) -- `observe` re-examines every finished node on
+    /// every redraw, so without this an unread `end` line lets the
+    /// same pass queue a fresh snapshot each time.
+    pending_state_tokens_noted: BTreeMap<String, String>,
     /// `step_intervals`'s own highest index for each path (issue
     /// #857) -- [`Self::last_step_interval`]'s own O(1) lookup,
     /// updated at every push, so it never scans the whole log on
@@ -1563,6 +1643,20 @@ fn cut_row_tail(text: String) -> String {
         return text;
     }
     text.chars().take(400).collect()
+}
+
+/// [`RunModel::pending_state_tokens`]'s own entry (issue #872): one
+/// pass's tokens, cost and cached input, exactly as state reported
+/// them when it was first seen complete -- the same figures `push_
+/// state_interval`'s own `unfilled_token_intervals` backfill writes
+/// onto a `StepInterval` directly, held here instead because there
+/// was no such interval to write onto yet.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct StateTokenSnapshot {
+    tokens_sent: Option<u64>,
+    tokens_received: Option<u64>,
+    tokens_cached_in: Option<u64>,
+    cost_usd: Option<f64>,
 }
 
 /// A finished step's own text, kept once its node leaves the state
@@ -1745,7 +1839,12 @@ impl RunModel {
             start_ts_by_id: BTreeMap::new(),
             paths_with_id_events: BTreeSet::new(),
             step_intervals: Vec::new(),
+            seen_tokens_sent_total: 0,
+            seen_tokens_received_total: 0,
             unfilled_token_intervals: BTreeMap::new(),
+            pending_state_tokens: BTreeMap::new(),
+            pending_state_tokens_order: VecDeque::new(),
+            pending_state_tokens_noted: BTreeMap::new(),
             last_interval_index: BTreeMap::new(),
             last_interval_with_tokens_index: BTreeMap::new(),
             recorded_state_intervals: BTreeSet::new(),
@@ -1863,17 +1962,42 @@ impl RunModel {
                             // totals themselves follow), so a line carrying
                             // only one of the two never backfills a lopsided
                             // figure.
+                            //
+                            // Issue #872: an engine that writes neither at
+                            // all falls back to whatever state already saw
+                            // for this exact pass, if state got there first
+                            // (`pending_state_tokens`, the mirror image of the
+                            // usual case `unfilled_token_intervals` covers,
+                            // where this line arrives first instead).
+                            let pending = if tokens_sent.is_none() {
+                                self.take_pending_state_tokens(path)
+                            } else {
+                                None
+                            };
+                            let (final_sent, final_received, final_cost, final_cached_in) =
+                                match pending {
+                                    Some(p) => (
+                                        p.tokens_sent,
+                                        p.tokens_received,
+                                        cost_usd.or(p.cost_usd),
+                                        tokens_cached_in.or(p.tokens_cached_in),
+                                    ),
+                                    None => (
+                                        *tokens_sent,
+                                        tokens_sent.is_some().then(|| tokens_received.unwrap_or(0)),
+                                        *cost_usd,
+                                        *tokens_cached_in,
+                                    ),
+                                };
                             self.push_step_interval(StepInterval {
                                 path: path.clone(),
                                 start_ts,
                                 end_ts: ts.clone(),
                                 ok: *ok,
-                                tokens_sent: *tokens_sent,
-                                tokens_received: tokens_sent
-                                    .is_some()
-                                    .then(|| tokens_received.unwrap_or(0)),
-                                cost_usd: *cost_usd,
-                                tokens_cached_in: *tokens_cached_in,
+                                tokens_sent: final_sent,
+                                tokens_received: final_received,
+                                cost_usd: final_cost,
+                                tokens_cached_in: final_cached_in,
                             });
                         }
                     }
@@ -2324,6 +2448,15 @@ impl RunModel {
     /// #780) can find it in one lookup, never a scan of the whole
     /// log.
     fn push_step_interval(&mut self, interval: StepInterval) {
+        let has_tokens = interval.tokens_sent.is_some() && interval.tokens_received.is_some();
+        // Issue #872: counted here, before the cap check below, so a
+        // pass dropped once the log is full still grows Totals --
+        // `step_intervals` itself stops growing, but osi has still
+        // actually seen this pass's own tokens.
+        if has_tokens {
+            self.seen_tokens_sent_total += interval.tokens_sent.unwrap_or(0);
+            self.seen_tokens_received_total += interval.tokens_received.unwrap_or(0);
+        }
         if self.step_intervals.len() >= MAX_STEP_INTERVALS {
             self.overflowed_total_passes += 1;
             self.bump_overflowed_minute(&interval.start_ts);
@@ -2331,7 +2464,6 @@ impl RunModel {
             return;
         }
         let unfilled = interval.tokens_sent.is_none();
-        let has_tokens = interval.tokens_sent.is_some() && interval.tokens_received.is_some();
         let path = interval.path.clone();
         let index = self.step_intervals.len();
         self.step_intervals.push(interval);
@@ -2366,6 +2498,69 @@ impl RunModel {
         }
     }
 
+    /// Queues `snapshot` for `path`
+    /// ([`Self::pending_state_tokens`], issue #872), evicting the
+    /// oldest queued snapshot (any path) once [`KEPT_ROW_TEXT_CAP`]
+    /// is exceeded. A no-op if this exact pass (`created_at`) was
+    /// already queued on an earlier redraw -- without that check, a
+    /// long-running pass whose `end` line still hasn't been read
+    /// would queue a fresh, redundant snapshot on every redraw
+    /// until it was evicted.
+    fn note_pending_state_tokens(
+        &mut self,
+        path: &str,
+        created_at: &str,
+        snapshot: StateTokenSnapshot,
+    ) {
+        if self
+            .pending_state_tokens_noted
+            .get(path)
+            .map(String::as_str)
+            == Some(created_at)
+        {
+            return;
+        }
+        self.pending_state_tokens_noted
+            .insert(path.to_string(), created_at.to_string());
+        self.pending_state_tokens
+            .entry(path.to_string())
+            .or_default()
+            .push_back(snapshot);
+        self.pending_state_tokens_order.push_back(path.to_string());
+        while self.pending_state_tokens_order.len() > KEPT_ROW_TEXT_CAP {
+            if let Some(oldest) = self.pending_state_tokens_order.pop_front() {
+                if let Some(queue) = self.pending_state_tokens.get_mut(&oldest) {
+                    queue.pop_front();
+                    if queue.is_empty() {
+                        self.pending_state_tokens.remove(&oldest);
+                    }
+                }
+            }
+        }
+    }
+
+    /// [`Self::pending_state_tokens`]'s own oldest queued snapshot
+    /// for `path`, removed (issue #872) -- consulted once, the
+    /// moment the matching `end` line finally arrives. Keyed by
+    /// path alone, since a real run's own `start` event timestamp
+    /// and state's own `created_at` for the same pass are never
+    /// the same string.
+    fn take_pending_state_tokens(&mut self, path: &str) -> Option<StateTokenSnapshot> {
+        let queue = self.pending_state_tokens.get_mut(path)?;
+        let snapshot = queue.pop_front()?;
+        if queue.is_empty() {
+            self.pending_state_tokens.remove(path);
+        }
+        if let Some(pos) = self
+            .pending_state_tokens_order
+            .iter()
+            .position(|p| p == path)
+        {
+            self.pending_state_tokens_order.remove(pos);
+        }
+        Some(snapshot)
+    }
+
     /// Counts one dropped interval's own start or end event into its
     /// clock minute (`overflowed_minute_counts`'s own key, the first
     /// 16 characters of `ts`).
@@ -2392,7 +2587,18 @@ impl RunModel {
         plan: &PlanTree,
         flat: &BTreeMap<String, NodeMeta>,
     ) {
-        let (tokens_sent, tokens_received) = node_tokens(&node.meta);
+        // Issue #872: a tool's or container's own tokens are always
+        // absent by design (DESIGN.md §1.2), so `0` there is a real
+        // reading, not a missing one -- only a prompt or reflector can
+        // have an adapter that simply never wrote its counts at all,
+        // which must read as unknown (`None`) here too, the same way
+        // `step_tokens_so_far` already tells the two apart.
+        let (tokens_sent, tokens_received) = if is_prompt_node(&node.meta) {
+            node_tokens_if_reported(&node.meta)
+        } else {
+            let (sent, received) = node_tokens(&node.meta);
+            (Some(sent), Some(received))
+        };
         let cost_usd = node.meta.get("cost_usd").and_then(Value::as_f64);
         let tokens_cached_in = node_cached_tokens(&node.meta).0;
         // The kept-text snapshot is taken here,
@@ -2424,11 +2630,55 @@ impl RunModel {
                 .and_then(Vec::pop)
             {
                 let interval = &mut self.step_intervals[index];
-                interval.tokens_sent = Some(tokens_sent);
-                interval.tokens_received = Some(tokens_received);
+                interval.tokens_sent = tokens_sent;
+                interval.tokens_received = tokens_received;
                 interval.cost_usd = cost_usd;
                 interval.tokens_cached_in = tokens_cached_in;
-                self.note_interval_with_tokens(path, index);
+                if tokens_sent.is_some() {
+                    self.note_interval_with_tokens(path, index);
+                }
+                // Issue #872: this interval was pushed unfilled, so
+                // `push_step_interval` never counted it into Totals
+                // -- now that its tokens are finally known, counted
+                // here instead, exactly once. A prompt that reported
+                // nothing adds nothing, same as `push_step_interval`
+                // itself would for the same figures.
+                self.seen_tokens_sent_total += tokens_sent.unwrap_or(0);
+                self.seen_tokens_received_total += tokens_received.unwrap_or(0);
+                // Issue #872: noted here too, so a later redraw of
+                // this exact, already-backfilled pass (its node still
+                // sitting in state, unchanged) finds `open_by_id`
+                // empty for this path below and never queues its
+                // already-settled figures a second time.
+                self.pending_state_tokens_noted
+                    .insert(path.to_string(), created_at.to_string());
+            } else if self.open_by_id.values().any(|p| p == path) {
+                // Issue #872: this pass's own `end` line hasn't been
+                // read yet at all -- there is no unfilled interval to
+                // backfill above, and its own `start` is still open,
+                // so that line really is still coming. Remembered
+                // here instead, so a `use` parent with `outputs:`
+                // that completes (and drops this child from state)
+                // before that line finally arrives doesn't cost it
+                // its own figures. Guarded on `open_by_id` rather
+                // than reached unconditionally: once this pass's own
+                // `end` line has already been read and backfilled
+                // above, `open_by_id` no longer has an entry for this
+                // path, so a further redraw of the same finished node
+                // skips this branch entirely -- without the guard,
+                // the next pass reusing this path (a retry, or an
+                // unnamed loop) would wrongly take its predecessor's
+                // already-settled figures as its own.
+                self.note_pending_state_tokens(
+                    path,
+                    created_at,
+                    StateTokenSnapshot {
+                        tokens_sent,
+                        tokens_received,
+                        tokens_cached_in,
+                        cost_usd,
+                    },
+                );
             }
             return;
         }
@@ -2442,8 +2692,8 @@ impl RunModel {
             start_ts: created_at.to_string(),
             end_ts: completed_at.to_string(),
             ok: node.is_ok(),
-            tokens_sent: Some(tokens_sent),
-            tokens_received: Some(tokens_received),
+            tokens_sent,
+            tokens_received,
             cost_usd,
             tokens_cached_in,
         });
@@ -2488,14 +2738,13 @@ impl RunModel {
     /// because a `use` child's own node later left the state. A
     /// still-running node has no interval here yet (its own live
     /// estimate, counted separately, covers it instead), so this
-    /// never double-counts one still in flight.
+    /// never double-counts one still in flight. Reads
+    /// [`Self::seen_tokens_sent_total`]/[`Self::seen_tokens_received_total`]
+    /// (issue #872) rather than folding `step_intervals` itself,
+    /// which stops growing past [`MAX_STEP_INTERVALS`] while a run
+    /// this long keeps going.
     pub fn seen_token_totals(&self) -> (u64, u64) {
-        self.step_intervals.iter().fold((0, 0), |(sent, recv), iv| {
-            (
-                sent + iv.tokens_sent.unwrap_or(0),
-                recv + iv.tokens_received.unwrap_or(0),
-            )
-        })
+        (self.seen_tokens_sent_total, self.seen_tokens_received_total)
     }
 
     /// Every cached-input token osi has ever seen for a path that
@@ -3483,6 +3732,24 @@ mod tests {
         let model = RunModel::new();
         let figures = step_tokens_so_far(Some(&node), "prime.gate", &model, "2026-10-08T11:46:59Z");
         assert_eq!(figures.tokens_cached_in, Some(24_600_000));
+    }
+
+    /// Issue #872: a finished prompt whose adapter never wrote
+    /// `tokens_sent`/`tokens_received` at all reads unknown, never a
+    /// false `0`/`0` the way a tool's or container's own absent
+    /// tokens (always `0` by design) correctly do.
+    #[test]
+    fn step_tokens_so_far_leaves_a_finished_prompts_never_reported_tokens_as_none() {
+        let meta = json!({
+            "created_at": "2026-10-08T11:46:43Z", "completed_at": "2026-10-08T11:46:58Z",
+            "adapter": "scripted", "model": "m", "prompt_chars": 5
+        });
+        let node = NodeMeta::from_object(&Value::Null, &meta);
+        let model = RunModel::new();
+        let figures = step_tokens_so_far(Some(&node), "prime.ask", &model, "2026-10-08T11:46:59Z");
+        assert_eq!(figures.tokens_sent, None);
+        assert_eq!(figures.tokens_received, None);
+        assert_eq!(figures.total(), None);
     }
 
     /// Issue #627/#780: a running agent's own live `meta.live.
@@ -5637,6 +5904,173 @@ mod tests {
         assert_eq!(intervals[0].cost_usd, Some(0.012));
     }
 
+    /// Issue #872: state can show an id-paired pass already finished
+    /// before the matching `end` line has been read at all -- there
+    /// is no unfilled interval yet for the usual backfill above to
+    /// find. Without `pending_state_tokens`, the figures are simply
+    /// dropped; the parent's own node is also made to vanish from a
+    /// later snapshot (the `use`-with-`outputs:` shape issue #872
+    /// describes) before that `end` line finally arrives, so nothing
+    /// about the child is left in state to re-read them from either.
+    #[test]
+    fn push_state_interval_keeps_a_passes_tokens_until_its_end_line_is_read() {
+        let mut model = RunModel::new();
+        // The `start` event's own `ts` (both engines' millisecond
+        // format, issue #872) and state's own `created_at` for the
+        // same pass (both engines' microsecond format) are never the
+        // same string in a real run -- a lookup keyed on either one
+        // of these against the other would never match.
+        model.observe_event(&Event::Start {
+            ts: "2026-01-01T00:00:00.000Z".to_string(),
+            id: Some(1),
+            path: "prime.gate".to_string(),
+            label: None,
+        });
+        let state = json!({"prime": {"value": null, "meta": {"completed_at": null},
+            "gate": {"value": "ok", "meta": {
+                "created_at": "2026-01-01T00:00:00.123456+00:00",
+                "completed_at": "2026-01-01T00:00:05.654321+00:00",
+                "error": null,
+                "tokens_sent": 348,
+                "tokens_received": 41,
+                "cost_usd": 0.012
+            }}
+        }});
+        model.observe(&state, &PlanTree::empty(), ProcessState::Running);
+        // Events cover this path, and its own `end` line hasn't
+        // arrived yet -- nothing logged so far.
+        assert_eq!(model.step_intervals().len(), 0);
+        assert_eq!(model.seen_token_totals(), (0, 0));
+
+        // The child then vanishes from state entirely (its `use`
+        // parent completing, dropping it), before the `end` line
+        // arrives.
+        let parent_done = json!({"prime": {"value": "done", "meta": {
+            "completed_at": "2026-01-01T00:00:05.654321+00:00"
+        }}});
+        model.observe(&parent_done, &PlanTree::empty(), ProcessState::Running);
+
+        model.observe_event(&Event::End {
+            ts: "2026-01-01T00:00:05.000Z".to_string(),
+            id: Some(1),
+            path: "prime.gate".to_string(),
+            ok: true,
+            ms: Some(5000),
+            error: None,
+            tokens_sent: None,
+            tokens_received: None,
+            tokens_cached_in: None,
+            tokens_cache_write: None,
+            cost_usd: None,
+        });
+
+        let intervals = model.step_intervals();
+        assert_eq!(intervals.len(), 1);
+        assert_eq!(intervals[0].tokens_sent, Some(348));
+        assert_eq!(intervals[0].tokens_received, Some(41));
+        assert_eq!(intervals[0].cost_usd, Some(0.012));
+        // This pending snapshot already carries its own tokens by
+        // the time the `end` line pushes its interval, so Totals
+        // come from `push_step_interval`'s own counting here, not
+        // from `push_state_interval`'s backfill branch (covered by
+        // `push_state_interval_does_not_carry_one_passes_tokens_
+        // into_the_next` below instead).
+        assert_eq!(model.seen_token_totals(), (348, 41));
+    }
+
+    /// Issue #872: a redraw of a pass whose own `end` line has
+    /// already been read and backfilled must not queue its figures
+    /// as pending again -- the next pass reusing the same path (a
+    /// retry, or an unnamed loop's own next instance) would then
+    /// wrongly take its predecessor's already-settled figures as
+    /// its own. Both passes here have their own `end` line read
+    /// first, before the matching state snapshot backfills it; an
+    /// extra redraw after each backfill, on the same still-finished
+    /// state, is exactly the redraw that used to re-queue the first
+    /// pass's figures for the second to pick up.
+    #[test]
+    fn push_state_interval_does_not_carry_one_passes_tokens_into_the_next() {
+        let mut model = RunModel::new();
+
+        model.observe_event(&Event::Start {
+            ts: "2026-01-01T00:00:00.000Z".to_string(),
+            id: Some(1),
+            path: "prime.gate".to_string(),
+            label: None,
+        });
+        model.observe_event(&Event::End {
+            ts: "2026-01-01T00:00:05.000Z".to_string(),
+            id: Some(1),
+            path: "prime.gate".to_string(),
+            ok: true,
+            ms: Some(5000),
+            error: None,
+            tokens_sent: None,
+            tokens_received: None,
+            tokens_cached_in: None,
+            tokens_cache_write: None,
+            cost_usd: None,
+        });
+        let state_pass1 = json!({"prime": {"value": null, "meta": {"completed_at": null},
+            "gate": {"value": "ok", "meta": {
+                "created_at": "2026-01-01T00:00:00.123456+00:00",
+                "completed_at": "2026-01-01T00:00:05.654321+00:00",
+                "error": null,
+                "tokens_sent": 100,
+                "tokens_received": 10,
+                "cost_usd": 0.01
+            }}
+        }});
+        model.observe(&state_pass1, &PlanTree::empty(), ProcessState::Running);
+        // An extra redraw on the same, still-finished state.
+        model.observe(&state_pass1, &PlanTree::empty(), ProcessState::Running);
+
+        // A second pass reuses the same path; its own `end` line is
+        // also read before the matching state snapshot backfills it.
+        model.observe_event(&Event::Start {
+            ts: "2026-01-01T00:00:10.000Z".to_string(),
+            id: Some(2),
+            path: "prime.gate".to_string(),
+            label: None,
+        });
+        model.observe_event(&Event::End {
+            ts: "2026-01-01T00:00:15.000Z".to_string(),
+            id: Some(2),
+            path: "prime.gate".to_string(),
+            ok: true,
+            ms: Some(5000),
+            error: None,
+            tokens_sent: None,
+            tokens_received: None,
+            tokens_cached_in: None,
+            tokens_cache_write: None,
+            cost_usd: None,
+        });
+        let state_pass2 = json!({"prime": {"value": null, "meta": {"completed_at": null},
+            "gate": {"value": "ok", "meta": {
+                "created_at": "2026-01-01T00:00:10.123456+00:00",
+                "completed_at": "2026-01-01T00:00:15.654321+00:00",
+                "error": null,
+                "tokens_sent": 200,
+                "tokens_received": 20,
+                "cost_usd": 0.02
+            }}
+        }});
+        model.observe(&state_pass2, &PlanTree::empty(), ProcessState::Running);
+        model.observe(&state_pass2, &PlanTree::empty(), ProcessState::Running);
+
+        let intervals = model.step_intervals();
+        assert_eq!(intervals.len(), 2);
+        assert_eq!(intervals[0].tokens_sent, Some(100));
+        assert_eq!(intervals[0].tokens_received, Some(10));
+        assert_eq!(intervals[1].tokens_sent, Some(200));
+        assert_eq!(intervals[1].tokens_received, Some(20));
+        // Each pass's own figures counted exactly once -- never the
+        // first pass's figures counted twice while the second pass's
+        // own figures are lost.
+        assert_eq!(model.seen_token_totals(), (300, 30));
+    }
+
     /// Issue #780: two concurrently open passes at the same unnamed
     /// path (`unfilled_token_intervals`'s own doc comment: "an
     /// unnamed path reused by concurrent instances") each keep
@@ -5786,6 +6220,45 @@ mod tests {
         // one bucket per minute, 3 events each (3 dropped passes).
         assert_eq!(minutes.get("2026-01-01T00:00"), Some(&3));
         assert_eq!(minutes.get("2026-01-01T00:01"), Some(&3));
+    }
+
+    /// Issue #872: once more than [`MAX_STEP_INTERVALS`] passes have
+    /// been logged, `step_intervals` itself stops growing (the cap,
+    /// issue #649), but osi has still actually seen every pass's own
+    /// tokens -- `seen_token_totals` must keep growing with them,
+    /// never stall at whatever the capped log's own sum happened to
+    /// be the moment it filled.
+    #[test]
+    fn seen_token_totals_keep_growing_past_the_cap() {
+        let mut model = RunModel::new();
+        let total_passes = MAX_STEP_INTERVALS + 3;
+        for i in 0..total_passes {
+            let id = i as i64 + 1;
+            model.observe_event(&Event::Start {
+                ts: "2026-01-01T00:00:00Z".to_string(),
+                id: Some(id),
+                path: "prime.loop.nap".to_string(),
+                label: None,
+            });
+            model.observe_event(&Event::End {
+                ts: "2026-01-01T00:01:00Z".to_string(),
+                id: Some(id),
+                path: "prime.loop.nap".to_string(),
+                ok: true,
+                ms: Some(60_000),
+                error: None,
+                tokens_sent: Some(1),
+                tokens_received: Some(1),
+                tokens_cached_in: None,
+                tokens_cache_write: None,
+                cost_usd: None,
+            });
+        }
+        assert_eq!(model.step_intervals().len(), MAX_STEP_INTERVALS);
+        assert_eq!(
+            model.seen_token_totals(),
+            (total_passes as u64, total_passes as u64)
+        );
     }
 
     /// Issue #587: `runtime.state.prompt_sent: sha256`/`head:<N>` and

@@ -2101,6 +2101,13 @@ pub async fn execute_use_with_ctx<R: ParamsCtx>(
                     );
                     write_attempts(store, &meta_node, &attempts);
                 }
+                // #866: a `use` makes no base call of its own, so this is the
+                // only `record_totals` call its own spend ever reaches --
+                // only fires when one of its own attempts ran a model-mode
+                // `expect:` check, retried ones included.
+                if super::condition_model::attempts_report_expect_tokens(&attempts) {
+                    observer.record_totals(&store.snapshot(&meta_node));
+                }
                 observer.effect_complete(
                     &effect_path,
                     instance,
@@ -2206,6 +2213,13 @@ pub async fn execute_use_with_ctx<R: ParamsCtx>(
             );
         }
 
+        // #866: a `use` makes no base call of its own, so this is the
+        // only `record_totals` call its own spend ever reaches on a
+        // final failure -- only fires when one of its own attempts ran
+        // a model-mode `expect:` check, retried ones included.
+        if super::condition_model::attempts_report_expect_tokens(&attempts) {
+            observer.record_totals(&store.snapshot(&meta_node));
+        }
         return match op.on_error {
             OnError::Fail => {
                 let wrapped = format!("use '{name}' -> {label}: {message}");
@@ -3089,6 +3103,135 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
             Some(77),
             "a use effect's own model expect must dispatch with run_ctx.adapter_timeout_seconds, \
              never a tool-shaped resolved timeout"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_use_with_no_outputs_still_records_totals_for_its_own_model_expect() {
+        // #866: a `use` effect makes no base call of its own, so this is
+        // the only chance its own `expect:` check's tokens ever get to
+        // `record_totals` -- without it, that spend never reaches
+        // `runtime.last_run.totals` at all.
+        let inline_yaml = "effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode: stringify, input: 1}\n";
+        let use_op = UseOp {
+            resume_mode: electricity_bytecode::ResumeMode::Continue,
+            parent_trusted: false,
+            source: UseSource::Inline(electricity_bytecode::TemplateText::new(
+                inline_yaml.to_string(),
+                true,
+                electricity_bytecode::Escape::Html,
+            )),
+            inputs: None,
+            outputs: None,
+            validate: true,
+            retries: electricity_bytecode::RetryPolicy {
+                max_attempts: 1,
+                backoff_ms: 0,
+            },
+            expect: Some(ExpectCondition::Model {
+                template: electricity_bytecode::TemplateText::new(
+                    "ok?",
+                    false,
+                    electricity_bytecode::Escape::Html,
+                ),
+            }),
+            description: None,
+            allow_tools: std::collections::BTreeSet::new(),
+            force_generated: false,
+            generating_effect_path_override: None,
+        };
+        let op = Op {
+            path: EffectPath::root().push_name("step"),
+            name: Some("step".to_string()),
+            kind: NodeKind::Leaf(Box::new(LeafKind::Use(use_op.clone()))),
+            on_error: OnError::Fail,
+            labels: None,
+            enabled: true,
+            resume_mode: electricity_bytecode::ResumeMode::Continue,
+            label: None,
+        };
+
+        let store = Store::new();
+        let mut registry = electricity_tools::ToolRegistry::new();
+        registry.register(Box::new(electricity_tools::json::JsonTool));
+        let limiter = crate::Limiter::new();
+        let runtime_config = Value::None;
+        let adapters = crate::adapter::AdapterRegistry::new();
+        let complexity = ComplexitySettings::default();
+        let orchestration_dir = std::path::Path::new(".");
+        let declared_prompts = indexmap::IndexMap::new();
+        let effect_names = BTreeSet::new();
+        let adapter = Rc::new(TimeoutCapturingAdapter::default());
+        let run_ctx = RunContext {
+            registry: &registry,
+            limiter: &limiter,
+            model: "m",
+            adapter: "fake",
+            runtime_config: &runtime_config,
+            dry_run: false,
+            armed: false,
+            adapters: &adapters,
+            default_adapter: adapter,
+            model_locked: false,
+            adapter_timeout_seconds: 120,
+            complexity: &complexity,
+            decomposition_depth: 0,
+            orchestration_dir,
+            declared_prompts: &declared_prompts,
+            effect_names: &effect_names,
+            supported: electricity_bytecode::Supported::m0(&[]),
+        };
+        let frame = Frame::root();
+        let token = CancellationToken::new();
+
+        #[derive(Default)]
+        struct CapturingObserver {
+            calls: std::cell::Cell<u32>,
+            last: std::cell::RefCell<Option<Value>>,
+        }
+        impl RunObserver for CapturingObserver {
+            fn record_totals(&self, meta: &Value) {
+                self.calls.set(self.calls.get() + 1);
+                *self.last.borrow_mut() = Some(meta.clone());
+            }
+        }
+        let observer = CapturingObserver::default();
+
+        execute_use_with_ctx(
+            &op,
+            &use_op,
+            &store,
+            &store.root,
+            &Value::None,
+            &frame,
+            &run_ctx,
+            &observer,
+            &token,
+            false,
+        )
+        .await
+        .expect("a model expect answered 'yes' must succeed");
+
+        assert_eq!(
+            observer.calls.get(),
+            1,
+            "a use with no base call of its own must still reach record_totals for its own expect: check"
+        );
+        let last = observer
+            .last
+            .borrow()
+            .clone()
+            .expect("record_totals was called");
+        let expect_meta = last
+            .as_dict()
+            .unwrap()
+            .get(&Value::from("expect"))
+            .unwrap()
+            .as_dict()
+            .unwrap();
+        assert_eq!(
+            expect_meta.get(&Value::from("tokens_sent")),
+            Some(&Value::from(1i64))
         );
     }
 
