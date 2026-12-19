@@ -10308,12 +10308,12 @@ mod tests {
         );
     }
 
-    /// Issue #863 follow-up: `f` turning following back on must never
-    /// anchor the walk on a level `enter`/`esc` picked by hand -- a
-    /// quiet moment with nothing live, right after, lands on the loop
-    /// that holds the pass the hand pick left it on, not that one
-    /// pass itself, and keeps reading correctly once the next step
-    /// actually starts elsewhere.
+    /// `f` turning following back on must never anchor the walk on a
+    /// level `enter`/`esc` picked by hand -- a quiet moment with
+    /// nothing live, right after, lands on the loop's own last pass
+    /// (a sequential loop is never a level of its own), not the
+    /// earlier pass the hand pick left it on, and keeps reading
+    /// correctly once the next step actually starts elsewhere.
     #[test]
     fn f_after_a_hand_picked_level_does_not_anchor_on_it_in_a_quiet_moment() {
         let plan = PlanTree::empty();
@@ -10367,17 +10367,18 @@ mod tests {
             "t4",
         )
         .expect("Flow is the active screen");
-        let passes_level = format!("{root}.passes");
+        let last_pass_level = format!("{root}.passes.iter_1");
         assert_eq!(
             app.flow_level.as_deref(),
-            Some(passes_level.as_str()),
+            Some(last_pass_level.as_str()),
             "nothing is running between the finished loop's own passes and \
-             `wrapup` -- the level must read as the loop that holds them, \
-             never stay on the one pass a hand pick left it on"
+             `wrapup` -- the loop is never a level of its own, so the level \
+             must read as its own last pass, never stay on the earlier pass \
+             a hand pick left it on"
         );
         assert_eq!(
             app.flow_followed_level.as_deref(),
-            Some(passes_level.as_str())
+            Some(last_pass_level.as_str())
         );
 
         let mut model = RunModel::new();

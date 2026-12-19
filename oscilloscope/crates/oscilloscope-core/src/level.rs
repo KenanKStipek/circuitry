@@ -54,6 +54,23 @@ pub fn choose_level(rows: &[Row], previous: Option<&str>, plan: &PlanTree) -> Op
             best = host_path.clone();
         }
         let Some(next) = descend_into(&children, previous, plan, rows) else {
+            // A sequential loop is never a level of its own, live
+            // or finished (`exit_level`'s doc: "its loop is never a
+            // level of its own either"): once nothing picks a pass
+            // to descend into on its own (a quiet moment with
+            // nothing live and no `previous` to lean on), go into
+            // its last pass by hand instead, the same way
+            // `entry_pick` already does for `enter`/`esc`.
+            let host_is_loop = rows
+                .iter()
+                .any(|r| r.path == host_path && r.kind == RowKind::Loop);
+            if host_is_loop {
+                if let Some(pass) = entry_pick(&children) {
+                    host_path = pass.path.clone();
+                    host_depth = pass.depth;
+                    continue;
+                }
+            }
             return Some(best);
         };
         // DESIGN.md: a container whose own chain of single-child
