@@ -742,6 +742,7 @@ class ServicePlugin:
                     self._save(state_dir, key, record)
                 except BaseException:
                     self._terminate_group(proc.pid, grace_seconds=grace)
+                    region.__exit__(*sys.exc_info())
                     raise
 
         try:

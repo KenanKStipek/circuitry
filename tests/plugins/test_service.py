@@ -1476,3 +1476,48 @@ def test_signal_after_popen_returns_before_started_is_recorded_still_ends_the_se
     assert "pid" in captured, "the targeted line in ServicePlugin._start was never reached"
     assert _wait_until(lambda: not _pid_alive(captured["pid"])), "the child was never killed"
     assert not (state_dir / "untracked.json").exists(), "a record was left for a cancelled start"
+
+
+def test_a_start_that_fails_after_popen_still_closes_its_own_region(
+    monkeypatch: pytest.MonkeyPatch,
+    plugin: ServicePlugin,
+    state_dir: Path,
+) -> None:
+    """A start whose own process_start_time lookup raises once Popen() has
+    already returned a process -- the process vanished, or ps could not be
+    read -- must still close its own deferred-signal region on the way
+    out. Left open, every later first signal in this interpreter would be
+    held back for good instead of raising."""
+
+    def _broken_process_start_time(pid: int) -> str | None:
+        raise OSError("ps unavailable")
+
+    monkeypatch.setattr(service_mod, "process_start_time", _broken_process_start_time)
+
+    saved_depth = cancellation._defer_depth
+    # A caller that keeps the exception around (for reporting, or just
+    # logging it) keeps every frame in its traceback alive too -- the
+    # `_start` frame holding the region's own generator among them. Only
+    # closing the region explicitly, not counting on nothing else ever
+    # referencing the traceback, can be relied on to end it right here.
+    caught: BaseException | None = None
+    try:
+        try:
+            plugin.execute(
+                params={"action": "start", "name": "startfail", "command": ["sleep", "60"]}
+            )
+        except OSError as exc:
+            caught = exc
+        assert caught is not None, "the broken process_start_time was never reached"
+        assert cancellation._defer_depth == saved_depth, (
+            "the region stayed open after a start that failed"
+        )
+        assert not (state_dir / "startfail.json").exists()
+
+        with pytest.raises(KeyboardInterrupt):
+            with cancellation.deferred_signal_region():
+                cancellation.defer_first_signal_exception(KeyboardInterrupt())
+    finally:
+        caught = None
+        cancellation._defer_depth = saved_depth
+        get_token().reset()
