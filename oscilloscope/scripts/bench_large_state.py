@@ -716,7 +716,7 @@ def _sample(pid: int) -> tuple[float, int] | None:
 
 
 class OsiOnPty:
-    def __init__(self, osi: Path, target: Path, home: Path) -> None:
+    def __init__(self, osi: Path, target: Path, home: Path, extra_env: dict[str, str] | None = None) -> None:
         self.master, self.slave = os.openpty()
         fcntl.ioctl(self.slave, termios.TIOCSWINSZ, struct.pack("HHHH", ROWS, COLS, 0, 0))
         env = {
@@ -726,6 +726,7 @@ class OsiOnPty:
             "OSI_HISTORY_DIR": str(home / "history"),
             "OSI_RUNS_DIR": str(home / "runs"),
             "OSI_PROCESS_SCAN": "0",
+            **(extra_env or {}),
         }
         self.proc = subprocess.Popen(
             [str(osi), "watch", str(target)],
