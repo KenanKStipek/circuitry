@@ -162,6 +162,33 @@ pub struct ModelExpectOutcome {
     pub meta: Value,
 }
 
+/// Whether *meta* (an effect's own `meta.expect`, or one `meta.attempts`
+/// entry's own) shows a model-mode `expect:` check ran -- #866. `mode:
+/// model` always inserts `tokens_sent`/`tokens_received` into
+/// [`ModelExpectOutcome::meta`] above, even as `Value::None` when the
+/// adapter reported neither; `mode: cel` inserts neither, so checking
+/// either key's mere presence (never its value) tells the two apart
+/// without reading `mode` itself.
+pub(crate) fn expect_meta_reports_tokens(meta: &Value) -> bool {
+    let Some(dict) = meta.as_dict() else {
+        return false;
+    };
+    dict.contains_key(&Value::Str("tokens_sent".to_string()))
+        || dict.contains_key(&Value::Str("tokens_received".to_string()))
+}
+
+/// Whether any entry of *attempts* (a `tool`/`use` effect's own
+/// `meta.attempts` list, retries included) shows a model-mode `expect:`
+/// check that ran -- #866, [`expect_meta_reports_tokens`] applied to each
+/// entry's own `expect` field.
+pub(crate) fn attempts_report_expect_tokens(attempts: &[Value]) -> bool {
+    attempts.iter().any(|a| {
+        a.as_dict()
+            .and_then(|d| d.get(&Value::Str("expect".to_string())))
+            .is_some_and(expect_meta_reports_tokens)
+    })
+}
+
 /// A raised failure out of [`evaluate_model_expect`] -- `core/
 /// expect.py::evaluate_expect`'s own render/adapter call sites are
 /// *not* wrapped in a `try`, unlike the answer-parse step (which comes
@@ -319,6 +346,9 @@ pub async fn evaluate_model_expect<R: ScopeRoot>(
     }
     if let Some(cache_write) = result.tokens_cache_write {
         meta_map.insert(Value::from("tokens_cache_write"), Value::from(cache_write));
+    }
+    if let Some(cost_usd) = result.cost_usd {
+        meta_map.insert(Value::from("cost_usd"), Value::from(cost_usd));
     }
 
     match super::prompt::answers::parse_boolean_answer(&result.text) {
@@ -979,6 +1009,7 @@ mod tests {
                     Value::from("answer"),
                     Value::from("tokens_sent"),
                     Value::from("tokens_received"),
+                    Value::from("cost_usd"),
                     Value::from("error"),
                     Value::from("result"),
                 ]
@@ -1024,6 +1055,7 @@ mod tests {
                     Value::from("tokens_received"),
                     Value::from("tokens_cached_in"),
                     Value::from("tokens_cache_write"),
+                    Value::from("cost_usd"),
                     Value::from("result"),
                 ]
             );
@@ -1117,5 +1149,38 @@ mod tests {
         );
         let exactly_80 = "x".repeat(80);
         assert_eq!(expect_model_summary(&exactly_80), exactly_80);
+    }
+
+    #[test]
+    fn expect_meta_reports_tokens_is_true_for_model_mode_even_with_no_tokens_reported() {
+        let mut model_meta: IndexMap<Value, Value> = IndexMap::new();
+        model_meta.insert(Value::from("mode"), Value::from("model"));
+        model_meta.insert(Value::from("tokens_sent"), Value::None);
+        model_meta.insert(Value::from("tokens_received"), Value::None);
+        assert!(expect_meta_reports_tokens(&Value::Dict(model_meta)));
+    }
+
+    #[test]
+    fn expect_meta_reports_tokens_is_false_for_cel_mode_and_absent_expect() {
+        let mut cel_meta: IndexMap<Value, Value> = IndexMap::new();
+        cel_meta.insert(Value::from("mode"), Value::from("cel"));
+        cel_meta.insert(Value::from("expr"), Value::from("true"));
+        cel_meta.insert(Value::from("result"), Value::Bool(true));
+        assert!(!expect_meta_reports_tokens(&Value::Dict(cel_meta)));
+        assert!(!expect_meta_reports_tokens(&Value::None));
+    }
+
+    #[test]
+    fn attempts_report_expect_tokens_finds_an_earlier_retried_attempts_own_check() {
+        let mut failed_expect: IndexMap<Value, Value> = IndexMap::new();
+        failed_expect.insert(Value::from("mode"), Value::from("model"));
+        failed_expect.insert(Value::from("tokens_sent"), Value::from(5_i64));
+        let mut failed_attempt: IndexMap<Value, Value> = IndexMap::new();
+        failed_attempt.insert(Value::from("expect"), Value::Dict(failed_expect));
+        let mut passing_attempt: IndexMap<Value, Value> = IndexMap::new();
+        passing_attempt.insert(Value::from("expect"), Value::None);
+        let attempts = vec![Value::Dict(failed_attempt), Value::Dict(passing_attempt)];
+        assert!(attempts_report_expect_tokens(&attempts));
+        assert!(!attempts_report_expect_tokens(&[]));
     }
 }

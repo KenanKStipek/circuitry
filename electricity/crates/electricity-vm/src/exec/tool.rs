@@ -2221,9 +2221,6 @@ pub async fn execute_tool<R: ParamsCtx>(
                     Value::from(cache_write),
                 );
             }
-            if total_tokens_sent.is_some() || total_tokens_received.is_some() {
-                observer.record_totals(&store.snapshot(&meta_node));
-            }
             // Set on failure too (#421), same as success below -- absent,
             // not 0, when the first attempt is also the last.
             if attempt_index > 0 {
@@ -2234,6 +2231,19 @@ pub async fn execute_tool<R: ParamsCtx>(
                     Value::from(i64::from(attempt_index)),
                 );
                 write_attempts(store, &meta_node, &retry_attempts);
+            }
+            // #866: also fires when this failed pass's only spend was a
+            // model-mode `expect:` check on one of its attempts, retried ones
+            // included -- such a check never sets `tokens_sent_total`/
+            // `.received_total` above, which only ever carry the tool's own
+            // dispatch call. `write_attempts` above already ran, so this
+            // snapshot's own `meta.attempts` carries every attempt's `expect`,
+            // retried ones included.
+            if total_tokens_sent.is_some()
+                || total_tokens_received.is_some()
+                || super::condition_model::attempts_report_expect_tokens(&retry_attempts)
+            {
+                observer.record_totals(&store.snapshot(&meta_node));
             }
             if matches!(op.on_error, OnError::Skip | OnError::Continue) {
                 set_leaf(store, &effect_node, "value", Value::None);
@@ -2276,15 +2286,18 @@ pub async fn execute_tool<R: ParamsCtx>(
         // unlike `tokens_sent_total`/`tokens_received_total` above, only
         // ever written once the attempt actually succeeds. `record_totals`
         // is only called here when this provider actually reported a
-        // token count (`systemone` is the only one that ever does) --
-        // every other tool's own success stays exactly as it was before,
-        // with no new `Totals` event, matching this crate's own pinned
-        // call counts for a loop/if's own model-mode condition.
+        // token count (`systemone` is the only one that ever does), or
+        // when a model-mode `expect:` check ran on any attempt of this
+        // pass (#866, retried ones included -- the summed value
+        // `effect_totals_fields` reads back off this snapshot already
+        // covers every one of them) -- every other tool's own success
+        // stays exactly as it was before, with no new `Totals` event.
         let reported_tokens = attempt_tokens_sent.is_some()
             || attempt_tokens_received.is_some()
             || attempt_tokens_cached_in.is_some()
             || attempt_tokens_cache_write.is_some()
-            || attempt_cost_usd.is_some();
+            || attempt_cost_usd.is_some()
+            || super::condition_model::attempts_report_expect_tokens(&retry_attempts);
         if let Some(sent) = attempt_tokens_sent {
             set_leaf(store, &meta_node, "tokens_sent", Value::from(sent));
         }
@@ -2310,14 +2323,16 @@ pub async fn execute_tool<R: ParamsCtx>(
         if let Some(cost) = attempt_cost_usd {
             set_leaf(store, &meta_node, "cost_usd", Value::Float(cost));
         }
-        if reported_tokens {
-            observer.record_totals(&store.snapshot(&meta_node));
-        }
         // `meta.attempts` is written last of all (#668), after
         // `tokens_sent`/`tokens_received`/`cost_usd` above -- same order
-        // `core/tool.py`'s own success path keeps.
+        // `core/tool.py`'s own success path keeps, and before
+        // `record_totals` below, so that call's own snapshot already carries
+        // every attempt's `expect`, retried ones included (#866).
         if attempt_index > 0 {
             write_attempts(store, &meta_node, &retry_attempts);
+        }
+        if reported_tokens {
+            observer.record_totals(&store.snapshot(&meta_node));
         }
         observer.effect_complete(
             &effect_path,
@@ -3732,6 +3747,285 @@ mod tests {
             Some(5),
             "a tool's own model expect must dispatch with its own resolved timeout, \
              never run_ctx.adapter_timeout_seconds"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_tools_own_json_dispatch_reports_no_tokens_but_its_model_expect_still_does() {
+        // #866: `json` never reports a token count of its own, so
+        // `attempt_tokens_sent`/`.received` stay `None` -- this tool's only
+        // spend is its own `expect:` check's, and `record_totals` must still
+        // fire for it to reach `runtime.last_run.totals` at all.
+        let mut params = IndexMap::new();
+        params.insert(Value::from("mode"), template("parse"));
+        params.insert(Value::from("input"), template("{\"ok\": true}"));
+        let mut tool = tool_op(params.clone());
+        tool.expect = Some(ExpectCondition::Model {
+            template: electricity_bytecode::TemplateText::new(
+                "ok?",
+                false,
+                electricity_bytecode::Escape::Html,
+            ),
+        });
+        let op = Op {
+            kind: electricity_bytecode::NodeKind::Leaf(Box::new(
+                electricity_bytecode::LeafKind::Tool(tool.clone()),
+            )),
+            ..tool_node(OnError::Fail)
+        };
+        let store = crate::Store::new();
+        let registry = json_registry();
+        let limiter = crate::Limiter::new();
+        let runtime_config = Value::None;
+        let adapters = crate::adapter::AdapterRegistry::new();
+        let complexity = electricity_config::ComplexitySettings::default();
+        let dir = std::path::PathBuf::from(".");
+        let declared_prompts: indexmap::IndexMap<String, String> = indexmap::IndexMap::new();
+        let effect_names: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+        let adapter = std::rc::Rc::new(TimeoutCapturingAdapter::default());
+        let run_ctx = RunContext {
+            registry: &registry,
+            limiter: &limiter,
+            model: "m",
+            adapter: "fake",
+            runtime_config: &runtime_config,
+            dry_run: false,
+            armed: false,
+            adapters: &adapters,
+            default_adapter: adapter,
+            model_locked: false,
+            adapter_timeout_seconds: 120,
+            complexity: &complexity,
+            decomposition_depth: 0,
+            orchestration_dir: dir.as_path(),
+            declared_prompts: &declared_prompts,
+            effect_names: &effect_names,
+            supported: electricity_bytecode::Supported::m0(&[]),
+        };
+        let token = CancellationToken::new();
+
+        #[derive(Default)]
+        struct CapturingObserver {
+            calls: std::cell::Cell<u32>,
+            last: std::cell::RefCell<Option<Value>>,
+        }
+        impl RunObserver for CapturingObserver {
+            fn record_totals(&self, meta: &Value) {
+                self.calls.set(self.calls.get() + 1);
+                *self.last.borrow_mut() = Some(meta.clone());
+            }
+        }
+        let observer = CapturingObserver::default();
+
+        execute_tool(
+            &op,
+            &tool,
+            &store,
+            &store.root,
+            &Value::None,
+            &Frame::root(),
+            &run_ctx,
+            &observer,
+            &token,
+        )
+        .await
+        .expect("a model expect answered 'yes' must succeed");
+
+        assert_eq!(
+            observer.calls.get(),
+            1,
+            "the expect-only spend must still reach record_totals"
+        );
+        let last = observer
+            .last
+            .borrow()
+            .clone()
+            .expect("record_totals was called");
+        let expect_meta = last
+            .as_dict()
+            .unwrap()
+            .get(&Value::from("expect"))
+            .unwrap()
+            .as_dict()
+            .unwrap();
+        assert_eq!(
+            expect_meta.get(&Value::from("tokens_sent")),
+            Some(&Value::from(1i64))
+        );
+        assert_eq!(
+            expect_meta.get(&Value::from("tokens_received")),
+            Some(&Value::from(1i64))
+        );
+        assert!(
+            !last
+                .as_dict()
+                .unwrap()
+                .contains_key(&Value::from("tokens_sent")),
+            "the json tool's own dispatch never sets tokens_sent directly -- only its expect: check did"
+        );
+    }
+
+    /// Answers a tool's own model `expect:` `"no"` on the first call, then
+    /// `"yes"` on every call after -- so a step with `retries.max_attempts:
+    /// 2` retries once and succeeds, the same shape as a `tool` effect
+    /// whose `expect:` check fails on its first attempt.
+    #[derive(Default)]
+    struct SequencedExpectAdapter {
+        calls: std::cell::Cell<u32>,
+    }
+
+    #[async_trait::async_trait(?Send)]
+    impl crate::adapter::Adapter for SequencedExpectAdapter {
+        fn name(&self) -> &str {
+            "fake"
+        }
+
+        async fn generate(
+            &self,
+            _model: &str,
+            _prompt: &str,
+            _options: &crate::adapter::GenerateOptions,
+            _call: &crate::adapter::CallContext<'_>,
+        ) -> Result<crate::adapter::GenerateResult, crate::adapter::AdapterError> {
+            let call_index = self.calls.get();
+            self.calls.set(call_index + 1);
+            let (text, tokens_sent) = if call_index == 0 {
+                ("no", 5)
+            } else {
+                ("yes", 9)
+            };
+            Ok(crate::adapter::GenerateResult {
+                text: text.to_string(),
+                raw: Value::None,
+                tokens_sent: Some(tokens_sent),
+                tokens_received: Some(1),
+                tokens_cached_in: None,
+                tokens_cache_write: None,
+                finish_reason: None,
+                warnings: Vec::new(),
+                cost_usd: None,
+            })
+        }
+
+        async fn check(&self) -> crate::adapter::CheckResult {
+            crate::adapter::CheckResult {
+                ok: true,
+                ..Default::default()
+            }
+        }
+    }
+
+    /// #866: a retried model-mode `expect:` check's tokens must reach
+    /// `record_totals` summed over every attempt, not just the one that
+    /// ran last -- the first attempt's failed `expect:` spent tokens too.
+    #[tokio::test]
+    async fn a_retried_model_expect_sums_every_attempts_tokens_into_record_totals() {
+        let mut params = IndexMap::new();
+        params.insert(Value::from("mode"), template("parse"));
+        params.insert(Value::from("input"), template("{\"ok\": true}"));
+        let mut tool = tool_op(params);
+        tool.retries = electricity_bytecode::RetryPolicy {
+            max_attempts: 2,
+            backoff_ms: 1,
+        };
+        tool.expect = Some(ExpectCondition::Model {
+            template: electricity_bytecode::TemplateText::new(
+                "is this ok?",
+                false,
+                electricity_bytecode::Escape::Html,
+            ),
+        });
+        let op = Op {
+            kind: electricity_bytecode::NodeKind::Leaf(Box::new(
+                electricity_bytecode::LeafKind::Tool(tool.clone()),
+            )),
+            ..tool_node(OnError::Fail)
+        };
+        let store = crate::Store::new();
+        let registry = json_registry();
+        let limiter = crate::Limiter::new();
+        let runtime_config = Value::None;
+        let adapters = crate::adapter::AdapterRegistry::new();
+        let complexity = electricity_config::ComplexitySettings::default();
+        let dir = std::path::PathBuf::from(".");
+        let declared_prompts: indexmap::IndexMap<String, String> = indexmap::IndexMap::new();
+        let effect_names: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+        let adapter = std::rc::Rc::new(SequencedExpectAdapter::default());
+        let run_ctx = RunContext {
+            registry: &registry,
+            limiter: &limiter,
+            model: "m",
+            adapter: "fake",
+            runtime_config: &runtime_config,
+            dry_run: false,
+            armed: false,
+            adapters: &adapters,
+            default_adapter: adapter,
+            model_locked: false,
+            adapter_timeout_seconds: 120,
+            complexity: &complexity,
+            decomposition_depth: 0,
+            orchestration_dir: dir.as_path(),
+            declared_prompts: &declared_prompts,
+            effect_names: &effect_names,
+            supported: electricity_bytecode::Supported::m0(&[]),
+        };
+        let token = CancellationToken::new();
+
+        #[derive(Default)]
+        struct CapturingObserver {
+            last: std::cell::RefCell<Option<Value>>,
+        }
+        impl RunObserver for CapturingObserver {
+            fn record_totals(&self, meta: &Value) {
+                *self.last.borrow_mut() = Some(meta.clone());
+            }
+        }
+        let observer = CapturingObserver::default();
+
+        execute_tool(
+            &op,
+            &tool,
+            &store,
+            &store.root,
+            &Value::None,
+            &Frame::root(),
+            &run_ctx,
+            &observer,
+            &token,
+        )
+        .await
+        .expect("the retried model expect must eventually succeed");
+
+        let last = observer
+            .last
+            .borrow()
+            .clone()
+            .expect("record_totals was called");
+        let last = last.as_dict().unwrap();
+        let attempts = last
+            .get(&Value::from("attempts"))
+            .unwrap()
+            .as_list()
+            .unwrap();
+        assert_eq!(
+            attempts.len(),
+            2,
+            "record_totals's own snapshot must already carry both attempts, the retried \
+             `expect:` check's included, not just the one an earlier attempt wrote: {last:?}"
+        );
+        let second_expect = attempts[1]
+            .as_dict()
+            .unwrap()
+            .get(&Value::from("expect"))
+            .unwrap()
+            .as_dict()
+            .unwrap();
+        assert_eq!(
+            second_expect.get(&Value::from("tokens_sent")),
+            Some(&Value::from(9i64)),
+            "the succeeding attempt's own expect: tokens_sent must already be in the \
+             snapshot record_totals saw: {last:?}"
         );
     }
 

@@ -1,0 +1,7 @@
+prime.fetch:
+  - text: "no"
+    tokens_sent: 5
+    tokens_received: 1
+  - text: "yes"
+    tokens_sent: 9
+    tokens_received: 1

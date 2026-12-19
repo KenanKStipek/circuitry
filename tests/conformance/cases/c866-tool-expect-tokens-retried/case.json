@@ -1,0 +1,7 @@
+{
+  "spec_case": "issue #866 (a model-mode expect: check's tokens reach the run's totals)",
+  "description": "A tool whose own provider (json) never spends tokens, retries: {max_attempts: 2}, and an expect: {mode: model} check that fails its first attempt and passes its second -- the tool's own end line and the run's own totals carry the sum of both attempts' own expect tokens, not just the deciding one.",
+  "engines": ["python", "electricity"],
+  "config": "config.json",
+  "expect": "success"
+}

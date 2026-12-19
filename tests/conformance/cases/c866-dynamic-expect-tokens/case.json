@@ -1,0 +1,7 @@
+{
+  "spec_case": "issue #866 (a model-mode expect: check's tokens reach the run's totals)",
+  "description": "A tool with an expect: {mode: model} check nested inside a dynamic -- the tool's own end line (prime.stage.fetch) and the run's own totals carry the check's tokens the same way they would at the top level.",
+  "engines": ["python", "electricity"],
+  "config": "config.json",
+  "expect": "success"
+}

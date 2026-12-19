@@ -96,6 +96,8 @@ def evaluate_expect(
             result_meta["tokens_cached_in"] = res.tokens_cached_in
         if res.tokens_cache_write is not None:
             result_meta["tokens_cache_write"] = res.tokens_cache_write
+        if res.cost_usd is not None:
+            result_meta["cost_usd"] = res.cost_usd
         try:
             passed = parse_boolean_answer(res.text or "")
         except AnswerParseError as e:
@@ -115,3 +117,26 @@ def evaluate_expect(
         return ExpectResult(passed=False, meta=cel_meta)
     cel_meta["result"] = passed
     return ExpectResult(passed=passed, meta=cel_meta)
+
+
+def expect_attempts(meta: dict[str, Any]) -> list[dict[str, Any]]:
+    """Every ``expect:`` check an effect's ``meta`` shows was run, one dict
+    per attempt that had one (#866): ``meta.attempts``' own ``expect``
+    entries when there were retries -- the deciding attempt's included, as
+    that list's last entry -- else just ``meta.expect`` for a node that
+    only ever ran one attempt, which never gets an ``attempts`` list at all
+    (see ``docs/orchestration-reference.md``'s "Every attempt").
+
+    Shared by the run's totals (``cli.events``) and a parent ``dynamic``'s
+    own token sum (``core.dynamic._sum_tokens``), so both count a retried
+    check's spend the same way.
+    """
+    attempts = meta.get("attempts")
+    if isinstance(attempts, list) and attempts:
+        return [
+            a["expect"]
+            for a in attempts
+            if isinstance(a, dict) and isinstance(a.get("expect"), dict)
+        ]
+    expect = meta.get("expect")
+    return [expect] if isinstance(expect, dict) else []
