@@ -4432,8 +4432,38 @@ mod detail_renderer_tests {
 /// row's own description in full, then its Status, Type, Tokens,
 /// Usual, Share, then the prompt sent and the reply in full, each
 /// headed with its own token count.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 fn tape_normal_detail_lines(
+    screen: &oscilloscope_core::screens::TapeScreen,
+    width: usize,
+    height: usize,
+    transcript_view: Option<&oscilloscope_core::transcript::TranscriptView>,
+    now: &str,
+    meta_unfolded: bool,
+    focused: bool,
+    ctx: &DrawCtx,
+) -> Vec<Line<'static>> {
+    tape_normal_detail_lines_and_prompt_end(
+        screen,
+        width,
+        height,
+        transcript_view,
+        now,
+        meta_unfolded,
+        focused,
+        ctx,
+    )
+    .0
+}
+
+/// [`tape_normal_detail_lines`], plus where `Prompt Sent`'s own last
+/// line ends (an index into the lines, one past it) whenever the
+/// pane's unfocused view cuts `Prompt Sent` to its last rows -- so
+/// focusing the pane can open with that same last line at the
+/// bottom, rather than at the top of the whole text.
+#[allow(clippy::too_many_arguments)]
+fn tape_normal_detail_lines_and_prompt_end(
     screen: &oscilloscope_core::screens::TapeScreen,
     width: usize,
     // The pane's own visible row count -- the Agent block's own
@@ -4452,7 +4482,8 @@ fn tape_normal_detail_lines(
     meta_unfolded: bool,
     focused: bool,
     ctx: &DrawCtx,
-) -> Vec<Line<'static>> {
+) -> (Vec<Line<'static>>, Option<usize>) {
+    let mut prompt_sent_end = None;
     let muted = Style::default().fg(ctx.theme.fg_muted);
     let default = Style::default().fg(ctx.theme.text);
     let dim = Style::default().fg(ctx.theme.dim);
@@ -4460,10 +4491,13 @@ fn tape_normal_detail_lines(
         .fg(ctx.theme.text)
         .add_modifier(Modifier::BOLD);
     let Some(step) = &screen.selected else {
-        return vec![tape_detail_line(
-            vec![Span::styled("nothing selected", default)],
-            width,
-        )];
+        return (
+            vec![tape_detail_line(
+                vec![Span::styled("nothing selected", default)],
+                width,
+            )],
+            None,
+        );
     };
     let detail = screen.selected_detail.clone().unwrap_or_default();
     let mut lines = Vec::new();
@@ -4787,17 +4821,15 @@ fn tape_normal_detail_lines(
             }
         }
         // When `Reply`/`Reply So Far` above and `Prompt Sent`'s own
-        // body here don't both fit in the pane's own visible height:
-        // focused, the heading says so instead of the usual
-        // sent-token count, and the body below still carries every
-        // line regardless, in full, for `App::scroll_details` to
-        // reach by scrolling up past it; not focused, the body is
-        // cut down to only the rows that actually fit -- its own
-        // last ones, since those are what the heading's own count
-        // names -- so the pane's default, unscrolled view already
-        // ends on them, and when not even one of them fits, the
-        // whole section (heading included) is dropped rather than a
-        // heading with nothing under it.
+        // body here don't both fit in the pane's own visible height
+        // and the pane is not focused, the body is cut down to its
+        // own last rows that fit, under a heading that says so
+        // (`last N of M lines`), so the pane's default, unscrolled
+        // view ends on the prompt's own tail; when not even one of
+        // them fits, the whole section (heading included) is left
+        // out. Focused, the whole body follows under its usual
+        // heading, and `prompt_sent_end` says where it ends so the
+        // pane can open with that same last line at its bottom.
         let overhead = lines.len() + 2; // the blank line above this section, and its own heading row
         let fits = overhead + body.len() <= height;
         let shown = height.saturating_sub(overhead).min(body.len());
@@ -4809,27 +4841,27 @@ fn tape_normal_detail_lines(
                 lines.extend(body.split_off(body.len() - shown));
             }
         } else {
-            let title = if fits {
-                // A running prompt's own `tokens_sent` reads `None`
-                // (`build_tape_selected_detail`'s own doc comment) -- the
-                // Live block above already carries the sent figure for one
-                // of those, so this heading drops its own count rather than
-                // print a bogus `0 t`.
-                match detail.prompt_sent_tokens {
-                    Some(tokens) => {
-                        format!(
-                            "Prompt Sent · {}",
-                            oscilloscope_core::format::format_tokens(tokens)
-                        )
-                    }
-                    None => "Prompt Sent".to_string(),
+            // Focused, the whole body follows under its usual heading.
+            // A running prompt's own `tokens_sent` reads `None`
+            // (`build_tape_selected_detail`'s own doc comment) -- the
+            // Live block above already carries the sent figure for one
+            // of those, so this heading drops its own count rather than
+            // print a bogus `0 t`.
+            let title = match detail.prompt_sent_tokens {
+                Some(tokens) => {
+                    format!(
+                        "Prompt Sent · {}",
+                        oscilloscope_core::format::format_tokens(tokens)
+                    )
                 }
-            } else {
-                format!("Prompt Sent · last {shown} of {} lines", body.len())
+                None => "Prompt Sent".to_string(),
             };
             lines.push(Line::from(""));
             lines.push(detail_section_rule(&title, width, title_bold));
             lines.extend(body);
+            if !fits && shown > 0 {
+                prompt_sent_end = Some(lines.len());
+            }
         }
     }
 
@@ -4878,7 +4910,7 @@ fn tape_normal_detail_lines(
     lines.extend(focused_loop_lines(step, width, ctx));
     lines.extend(focused_meta_lines(step, width, ctx, meta_unfolded));
 
-    lines
+    (lines, prompt_sent_end)
 }
 
 /// The Starting state's own detail pane (§2.1): Engine, Plan, Shape,
@@ -5308,6 +5340,7 @@ fn draw_tape_detail(
         height: inner.height,
     };
     let width = content_area.width as usize;
+    let mut prompt_sent_end = None;
     let lines = match &screen.head {
         TapeHead::Starting => screen
             .starting_detail
@@ -5325,7 +5358,7 @@ fn draw_tape_detail(
             .map(|d| tape_failed_detail_lines(d, width, ctx))
             .unwrap_or_default(),
         TapeHead::Ended { .. } | TapeHead::Failed { .. } | TapeHead::Normal => {
-            tape_normal_detail_lines(
+            let (lines, end) = tape_normal_detail_lines_and_prompt_end(
                 screen,
                 width,
                 content_area.height as usize,
@@ -5334,7 +5367,9 @@ fn draw_tape_detail(
                 app.step_meta_unfolded,
                 app.pane == Pane::Details,
                 ctx,
-            )
+            );
+            prompt_sent_end = end;
+            lines
         }
     };
     if let Some(step) = &screen.selected {
@@ -5351,15 +5386,15 @@ fn draw_tape_detail(
     // last single line with the rest of the viewport left blank --
     // the clamp is against a whole page's worth, never `total - 1`.
     // Freshly focusing the pane (`Tab`, caught here by comparing
-    // against what it was the last time this function drew it)
-    // opens on the whole text's own end, the same sentinel `End`/`G`
-    // already use -- never the top, which a fresh selection's own
-    // reset otherwise leaves it at.
+    // against what it was the last time this function drew it) on a
+    // prompt whose unfocused view showed only `Prompt Sent`'s own last
+    // rows opens with that same last line at the pane's bottom, so the
+    // view doesn't jump and `↑` reaches the rest; any other pane
+    // keeps its own scroll.
     let just_focused = app.pane == Pane::Details && !app.tape_detail_pane_was_focused;
-    let scroll_in = if just_focused {
-        usize::MAX
-    } else {
-        app.details_scroll
+    let scroll_in = match prompt_sent_end {
+        Some(end) if just_focused => end.saturating_sub(viewport),
+        _ => app.details_scroll,
     };
     let (scroll, bottom) =
         tape_detail_scroll_follow(scroll_in, app.tape_detail_bottom, total, viewport);
@@ -19104,14 +19139,35 @@ mod golden_tests {
         let text = agent_block_lines_text(&lines);
         assert!(text.contains("Sent number 1 "), "{text}");
         assert!(text.contains("Sent number 20"), "{text}");
+        // The whole body follows under the usual heading, which only
+        // the cut, unfocused view replaces with `last N of M lines`.
+        assert!(!text.contains("Prompt Sent \u{b7} last"), "{text}");
+
+        // Focused, it says where the prompt's own last line ends, so
+        // the pane can open with that line at its bottom; unfocused,
+        // or when the prompt fits, it says nothing.
+        let at = |height: usize, focused: bool| {
+            tape_normal_detail_lines_and_prompt_end(
+                &screen,
+                80,
+                height,
+                None,
+                "2026-01-01T00:00:05Z",
+                false,
+                focused,
+                &ctx,
+            )
+        };
+        let (lines, end) = at(12, true);
+        let end = end.expect("the unfocused view cuts this prompt");
+        let through_end = agent_block_lines_text(&lines[..end]);
+        let after_end = agent_block_lines_text(&lines[end..]);
+        assert!(through_end.contains("Sent number 20"), "{through_end}");
+        assert!(!after_end.contains("Sent number"), "{after_end}");
+        assert_eq!(at(12, false).1, None);
+        assert_eq!(at(200, true).1, None);
     }
 
-    /// Tests on the drawn pane, not the heading string: unfocused, a
-    /// fresh selection shows the prompt's own last line, never its
-    /// first; `Tab` focuses the pane on the whole text, opened at
-    /// its own end, so the drawn pane still ends on that same last
-    /// line; scrolling up far enough from there reaches the
-    /// prompt's own first line.
     /// The pane's own interior text, rows and columns excluding the
     /// border, joined with a single space between rows -- a sentence
     /// `tape_word_wrap` broke across two rows reads back as one
@@ -19140,6 +19196,11 @@ mod golden_tests {
         out.split_whitespace().collect::<Vec<_>>().join(" ")
     }
 
+    /// On the drawn pane, not the heading string: unfocused, a fresh
+    /// selection shows the prompt's own last line, never its first;
+    /// `Tab` focuses the pane on the whole text, opened with that same
+    /// last line at its bottom; scrolling up far enough from there
+    /// reaches the prompt's own first line, under its usual heading.
     #[test]
     fn draw_tape_detail_prompt_sent_preview_ends_on_the_tail_and_tab_opens_there_too() {
         let theme = crate::theme::Theme::for_name(crate::theme::ThemeName::CatppuccinMocha);
@@ -19222,6 +19283,10 @@ mod golden_tests {
         let scrolled_up = pane_text(&terminal);
         assert!(
             scrolled_up.contains("Sent number 1 of the text"),
+            "{scrolled_up}"
+        );
+        assert!(
+            !scrolled_up.contains("Prompt Sent \u{b7} last"),
             "{scrolled_up}"
         );
     }
