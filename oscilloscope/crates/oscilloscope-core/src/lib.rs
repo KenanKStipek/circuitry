@@ -20,6 +20,7 @@ pub mod format;
 pub mod history;
 pub mod icon;
 pub mod layout;
+pub mod level;
 pub mod model;
 pub mod multi;
 pub mod names;

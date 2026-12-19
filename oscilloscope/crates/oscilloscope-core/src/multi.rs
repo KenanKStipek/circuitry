@@ -730,6 +730,13 @@ pub fn build_tile(
                 zone,
                 rendered.header.run_end_ts.as_deref(),
                 now,
+                // The All screen's own tile only ever reads `rail`
+                // (`build_rail`'s own whole-plan flattening) -- the
+                // level-scoped fields are unused here, so the run's
+                // own root stands in, and quick-step merging never
+                // needs an opened group.
+                root_path.unwrap_or_default(),
+                &Default::default(),
             ))
         }
         Screen::Store => {

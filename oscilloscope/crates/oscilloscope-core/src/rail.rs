@@ -108,6 +108,11 @@ pub enum Headline {
     /// whichever of the two it actually has -- `turn 4 · bash`,
     /// `turn 4`, or `bash` alone.
     AgentTurn(String),
+    /// A precomputed line of text this type's own variants don't
+    /// otherwise fit (issue #863): a collapsed sequential loop's own
+    /// pass count (`2 of ≤6`, `3 passes` once it has ended) and a
+    /// running prompt's own phase (`writing 37s`).
+    Text(String),
     Blank,
 }
 
@@ -140,6 +145,9 @@ pub enum Detail {
     /// whichever it actually has (issue #703's rule 4): `ctx 41k`,
     /// `+12 −12`.
     AgentActivity(String),
+    /// A precomputed line of text (issue #863): a parallel section's
+    /// own activity line (`2 running`, `4 done`).
+    Text(String),
     Blank,
 }
 
@@ -310,11 +318,34 @@ fn condense_condition(text: &str) -> String {
 }
 
 fn plain_station(row: &Row, ctx: &Ctx<'_>) -> Station {
-    let (headline, detail) = match row.kind {
+    let (mut headline, detail) = match row.kind {
         RowKind::Prompt => prompt_headline_detail(row, ctx),
         RowKind::Tool => tool_headline_detail(row, ctx),
         _ => (Headline::Blank, Detail::Blank),
     };
+    // Issue #863: a running prompt's own station reads its phase
+    // off `meta.live.phase` when the adapter publishes one (`writing
+    // 37s`), over the received-tokens/duration headline
+    // `prompt_headline_detail` otherwise picks -- unchanged wording
+    // without it.
+    if row.kind == RowKind::Prompt && edge_style(row.status.kind) == EdgeStyle::Live {
+        if let Some(phase) = ctx
+            .flat
+            .get(&row.path)
+            .and_then(|n| n.prompt_live.as_ref())
+            .and_then(|live| live.phase.clone())
+        {
+            let elapsed = crate::model::prompt_live_figures(
+                ctx.flat.get(&row.path),
+                &row.path,
+                ctx.model,
+                ctx.now,
+            )
+            .and_then(|f| f.elapsed_s)
+            .unwrap_or(0.0);
+            headline = Headline::Text(format!("{phase} {}s", elapsed.round() as i64));
+        }
+    }
     Station {
         path: row.path.clone(),
         selectable: true,
@@ -815,6 +846,20 @@ fn build_level(
         items.push(RailItem::Fork(fork));
     }
     (items, i)
+}
+
+/// `host`'s own unnamed `if` decisions, each already concretized to
+/// `host`'s own concrete pass -- the same lookup [`build_level_children`]'s
+/// own decision splicing already did, factored out here so
+/// [`flow_level_quick_group`] can read the same protected paths
+/// without a second copy of the plan filter.
+fn unnamed_if_decisions_at(host: &str, plan: &PlanTree) -> Vec<UnnamedIfDecision> {
+    let normalized_host = crate::plan::normalize_pass_segments(host);
+    plan.unnamed_if_decisions()
+        .iter()
+        .filter(|d| d.host_path == normalized_host)
+        .map(|d| concretize_decision(d, &normalized_host, host))
+        .collect()
 }
 
 /// `decision`, with its own host and every path either branch
@@ -2004,6 +2049,1081 @@ pub fn fork_width(fork: &Fork) -> usize {
     FORK_LEAD + max_lane + FORK_TAIL
 }
 
+// --- The Flow rail's own level (issue #863) -----------------------
+//
+// Everything below draws one container's own steps at a time, at
+// whatever level `oscilloscope_core::level::choose_level` chose --
+// never the whole plan [`build_rail`] above still does, which stays
+// exactly as it is for the All screen's own tiles. A container that
+// isn't the chosen level is one station and nothing follows it,
+// except a parallel section (a tree `dynamic`'s or tree loop's own
+// branches or passes), which draws as a [`Band`] right after its own
+// station, with whatever follows it on the plan's own main row
+// continuing straight after the band closes -- the same place a
+// decision's fork or a sequential loop's join already sits in the
+// plain station sequence.
+
+/// One item of the level's own rail: a plain station, a decision's
+/// fork (built exactly as [`build_rail`]'s own `RowKind::If` case
+/// already does, lanes and all), or a parallel section's own band.
+#[derive(Debug, Clone, PartialEq)]
+pub enum LevelItem {
+    Station(Station),
+    Fork(Fork),
+    Band(Band),
+}
+
+/// A parallel section's own band (DESIGN.md §6.3g): one [`BandLane`]
+/// per branch or pass, in the order a caller draws them (running
+/// lanes first, then finished, then waiting -- [`build_level_rail`]
+/// doesn't itself sort; a caller with limited rows still needs the
+/// plan order within each group to decide which lanes scroll out of
+/// view first, so sorting happens at display time, the same way
+/// folding a fork into its own band already does).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Band {
+    pub path: String,
+    pub source_status: StatusKind,
+    pub lanes: Vec<BandLane>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct BandLane {
+    pub path: String,
+    pub name: String,
+    pub status: StatusKind,
+    pub progress: BandProgress,
+}
+
+/// A lane's own progress, in brief (DESIGN.md §6.3g: `⏳ tests
+/// ⟳ suite 1 of 3`, `● lint ● scan 1.2s`): [`BandProgress::Active`]
+/// is the lane's own deepest currently-live station, read the same
+/// way a collapsed container's headline would be -- a loop reads as
+/// its own breadcrumb segment (`suite 1 of 3`), anything else as its
+/// own name and elapsed time (`scan 1.2s`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum BandProgress {
+    Active {
+        kind: RowKind,
+        status: StatusKind,
+        text: String,
+        /// Whether `text` names a distinct inner station running
+        /// inside the branch (`scan` inside `lint`) rather than the
+        /// branch's own row (a single-step branch has no inner
+        /// station to name -- showing one would repeat the lane's
+        /// own name, already drawn to its left).
+        has_inner_station: bool,
+    },
+    Finished {
+        duration_s: f64,
+        tokens: Option<u64>,
+    },
+    Waiting,
+}
+
+/// The one function this module's own level support comes down to
+/// (DESIGN.md §6.3g): `host`'s own direct children, as one station
+/// per plain step, a decision's own full station and fork, or a
+/// parallel section's own station and band -- the run's own root
+/// additionally gets the `Start`/`End` markers ([`build_rail`]'s own
+/// two), which an inner level never does.
+#[allow(clippy::too_many_arguments)]
+pub fn build_level_rail(
+    rows: &[Row],
+    flat: &BTreeMap<String, NodeMeta>,
+    plan: &PlanTree,
+    header: &Header,
+    state: Option<&Value>,
+    zone: &dyn crate::format::ClockZone,
+    model: &crate::model::RunModel,
+    now: &str,
+    host: &str,
+    expanded_quick_steps: &std::collections::BTreeSet<String>,
+) -> Vec<LevelItem> {
+    let ctx = Ctx {
+        flat,
+        plan,
+        unfolded_rows: rows,
+        header,
+        state,
+        model,
+        now,
+    };
+    let Some(host_idx) = rows.iter().position(|r| r.path == host) else {
+        return Vec::new();
+    };
+    let is_root = host_idx == 0;
+    let mut items = Vec::new();
+    if is_root {
+        // DESIGN.md §6.3g's own frames: the run's own level keeps
+        // `Start`'s own start clock and engine, exactly like
+        // `build_rail`'s own Start/End for the All tiles' rail.
+        items.push(LevelItem::Station(start_station(header, zone)));
+    }
+    // DESIGN.md: a parallel section that is a level of its own (a
+    // container's own chain of single-child wrappers bottoms out at
+    // one, [`crate::level::choose_level`]/[`crate::level::enter_
+    // level`]'s own rule) has no children of its own to draw
+    // as this level's own rail -- its rail is its own station and
+    // its own band, exactly as it would draw sitting inside some
+    // other level's rail instead ([`build_level_band`]).
+    if crate::level::is_parallel_section(&rows[host_idx], plan) {
+        let (band, _) = build_level_band(
+            rows,
+            host_idx,
+            rows[host_idx].depth,
+            &ctx,
+            expanded_quick_steps,
+        );
+        items.extend(band);
+    } else {
+        items.extend(build_level_children(
+            rows,
+            host_idx + 1,
+            rows[host_idx].depth + 1,
+            host,
+            &ctx,
+            expanded_quick_steps,
+        ));
+    }
+    if is_root {
+        let mut end = end_station(header);
+        end.headline = Headline::Blank;
+        end.detail = Detail::Blank;
+        items.push(LevelItem::Station(end));
+    }
+    items
+}
+
+/// `←→` on the Flow screen with follow off or the run ended: `items`'
+/// own stations in plan order -- a decision fork's own taken lane
+/// inlined right after its own station ([`flatten_lane_stations`],
+/// unchanged from the whole-run rail's own rule), a parallel
+/// section's own band skipped outright (`enter` on one of its lanes
+/// reaches a level of its own instead; `↑↓` alone moves between the
+/// band's own lanes, [`flow_level_band_lane_paths`]). Built fresh
+/// from the level actually drawn ([`build_level_rail`]'s own
+/// output), never the whole-run rail [`lane_stations`] still reads,
+/// so `←→` can only ever land on a station the rail shows.
+pub fn flow_level_stations(items: &[LevelItem]) -> Vec<String> {
+    let mut out = Vec::new();
+    for item in items {
+        match item {
+            LevelItem::Station(s) if s.selectable && !s.path.is_empty() => {
+                out.push(s.path.clone());
+            }
+            LevelItem::Station(_) | LevelItem::Band(_) => {}
+            LevelItem::Fork(fork) => {
+                if let Some(taken) = fork.lanes.iter().find(|l| l.ghost.is_none()) {
+                    out.extend(flatten_lane_stations(&taken.items));
+                }
+            }
+        }
+    }
+    out.dedup();
+    out
+}
+
+/// `↑↓`'s own counterpart: every band lane's own path at this same
+/// level, in the order a caller draws them -- running lanes first,
+/// then finished, then waiting, plan order within each group, the
+/// same rank a host's own display-time sort of `band.lanes` uses,
+/// so `↑↓` lands on the row actually above or below the one it
+/// started on. The level can hold at most one parallel section's
+/// own band today, but this reads every one `items` has, in case a
+/// host ever draws more than one band of its own children side by
+/// side.
+pub fn flow_level_band_lane_paths(items: &[LevelItem]) -> Vec<String> {
+    fn rank(lane: &BandLane) -> u8 {
+        match lane.progress {
+            BandProgress::Active { .. } => 0,
+            BandProgress::Finished { .. } => 1,
+            BandProgress::Waiting => 2,
+        }
+    }
+    items
+        .iter()
+        .filter_map(|item| match item {
+            LevelItem::Band(band) => Some(band),
+            _ => None,
+        })
+        .flat_map(|band| {
+            let mut lanes: Vec<&BandLane> = band.lanes.iter().collect();
+            lanes.sort_by_key(|l| rank(l));
+            lanes.into_iter().map(|l| l.path.clone())
+        })
+        .collect()
+}
+
+/// `rows[start..]`'s own run at `depth`, stopping at the first row
+/// shallower than it, the same rule [`build_level`]'s own doc
+/// comment gives for its own single-level walk -- unnamed if-
+/// decisions get spliced in here from
+/// [`PlanTree::unnamed_if_decisions`] exactly the way `build_level`
+/// already does for the flat rail, before quick, finished tool steps
+/// merge ([`merge_quick_level_steps`], which never merges one of
+/// these decisions' own branch rows into a run with an unrelated
+/// sibling, keeping every path this splicing matches on intact);
+/// everything else dispatches one child at a time
+/// ([`build_one_level_child`]).
+fn build_level_children(
+    rows: &[Row],
+    start: usize,
+    depth: usize,
+    host: &str,
+    ctx: &Ctx<'_>,
+    expanded_quick_steps: &std::collections::BTreeSet<String>,
+) -> Vec<LevelItem> {
+    let mut end = start;
+    while end < rows.len() && rows[end].depth >= depth {
+        end += 1;
+    }
+    let unnamed: Vec<UnnamedIfDecision> = unnamed_if_decisions_at(host, ctx.plan);
+    let mut protected: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
+    for d in &unnamed {
+        protected.extend(d.then_paths.iter().map(String::as_str));
+        protected.extend(d.else_paths.iter().map(String::as_str));
+    }
+    let merged =
+        merge_quick_level_steps(&rows[start..end], depth, &protected, expanded_quick_steps);
+
+    let mut unnamed_emitted = vec![false; unnamed.len()];
+    let mut hidden: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    let mut items = Vec::new();
+    let mut i = 0;
+    while i < merged.len() {
+        if merged[i].depth > depth {
+            i += 1;
+            continue;
+        }
+        let row = &merged[i];
+        if hidden.contains(&row.path) {
+            i += 1;
+            while i < merged.len() && merged[i].depth > depth {
+                i += 1;
+            }
+            continue;
+        }
+
+        // A decision with no evidence of its own still has a real
+        // plan position, proven by the first later sibling's own row
+        // to appear -- spliced in right here, ahead of that row.
+        while let Some(k) = (0..unnamed.len()).find(|&k| {
+            !unnamed_emitted[k]
+                && unnamed[k].later_siblings.iter().any(|p| p == &row.path)
+                && !any_branch_started(ctx.unfolded_rows, &unnamed[k].then_paths)
+                && !any_branch_started(ctx.unfolded_rows, &unnamed[k].else_paths)
+        }) {
+            unnamed_emitted[k] = true;
+            let (station, fork, _, hide) =
+                build_unnamed_decision(&unnamed[k], &merged, i, depth, k, ctx);
+            items.push(LevelItem::Station(station));
+            items.push(LevelItem::Fork(fork));
+            hidden.extend(hide);
+            hidden.extend(unnamed[k].then_paths.iter().cloned());
+            hidden.extend(unnamed[k].else_paths.iter().cloned());
+            let branch_paths: Vec<&String> = unnamed[k]
+                .then_paths
+                .iter()
+                .chain(unnamed[k].else_paths.iter())
+                .collect();
+            for j in 0..unnamed.len() {
+                if unnamed_emitted[j] {
+                    continue;
+                }
+                let own_paths: Vec<&String> = unnamed[j]
+                    .then_paths
+                    .iter()
+                    .chain(unnamed[j].else_paths.iter())
+                    .collect();
+                if !own_paths.is_empty() && own_paths.iter().all(|p| branch_paths.contains(p)) {
+                    unnamed_emitted[j] = true;
+                }
+            }
+        }
+
+        if let Some(pos) = (0..unnamed.len()).find(|&k| {
+            !unnamed_emitted[k]
+                && unnamed[k]
+                    .then_paths
+                    .iter()
+                    .chain(unnamed[k].else_paths.iter())
+                    .any(|p| p == &row.path)
+        }) {
+            unnamed_emitted[pos] = true;
+            let (station, fork, consumed, hide) =
+                build_unnamed_decision(&unnamed[pos], &merged, i, depth, pos, ctx);
+            items.push(LevelItem::Station(station));
+            items.push(LevelItem::Fork(fork));
+            hidden.extend(hide);
+            i += consumed;
+            continue;
+        }
+
+        let (built, next) = build_one_level_child(&merged, i, depth, ctx, expanded_quick_steps);
+        items.extend(built);
+        i = next;
+    }
+
+    // A decision no row ever triggered -- neither its own branches
+    // nor any later sibling of its own ever started -- has nothing
+    // left at this level to prove it comes before, so it draws last,
+    // still pending (`build_level`'s own trailing fallback).
+    for (k, decision) in unnamed.iter().enumerate() {
+        if unnamed_emitted[k] {
+            continue;
+        }
+        let (station, fork, _, _) =
+            build_unnamed_decision(decision, &merged, merged.len(), depth, k, ctx);
+        items.push(LevelItem::Station(station));
+        items.push(LevelItem::Fork(fork));
+    }
+
+    items.extend(build_level_ahead_children(&rows[start..end], depth, ctx));
+    items
+}
+
+/// A step of the level that has no row of its own yet (DESIGN.md
+/// §6.3g) -- this level's own children end once `rows` does, but the
+/// plan may still name later ones [`PlanTree::later_siblings`] never
+/// dispatched yet, each drawn the same ahead station an already-
+/// observed `Pending` row already draws (`plain_station`).
+fn build_level_ahead_children(rows: &[Row], depth: usize, ctx: &Ctx<'_>) -> Vec<LevelItem> {
+    let own: Vec<&Row> = rows.iter().filter(|r| r.depth == depth).collect();
+    let Some(last) = own.last() else {
+        return Vec::new();
+    };
+    let Some((host, _)) = last.path.rsplit_once('.') else {
+        return Vec::new();
+    };
+    let template = crate::plan::normalize_pass_segments(last.path.as_str());
+    let names: Vec<String> = ctx
+        .plan
+        .later_siblings(&template)
+        .iter()
+        .map(|templated| {
+            templated
+                .rsplit('.')
+                .next()
+                .unwrap_or(templated)
+                .to_string()
+        })
+        .collect();
+    if !names.is_empty() {
+        return names
+            .into_iter()
+            .map(|name| {
+                let path = format!("{host}.{name}");
+                let kind = crate::render::row_kind_for(&path, ctx.plan, ctx.flat);
+                LevelItem::Station(plain_station(&ahead_row(path, depth, name, kind), ctx))
+            })
+            .collect();
+    }
+    // The plan has no knowledge of this host's own children at all (a
+    // `use: inline:` child's own loop body, DESIGN.md's own
+    // "discovered from observations alone" gap) -- when the host is
+    // itself a loop pass, a *sibling* pass of the same loop that has
+    // already observed more of its own body stands in for the plan
+    // instead, the same way `missing_loop_pass_rows` already borrows a
+    // sibling pass's own shape elsewhere. `plain_station` reads the
+    // sibling's own real path (the only one with a state node at all,
+    // so the only one `command_text` can read a real command off of)
+    // for everything but its own identity, which is `host`'s.
+    sibling_pass_ahead_rows(host, depth, own.len(), ctx)
+        .into_iter()
+        .map(|(real_path, row)| {
+            let mut station = plain_station(&row, ctx);
+            station.path = real_path;
+            LevelItem::Station(station)
+        })
+        .collect()
+}
+
+fn ahead_row(path: String, depth: usize, label: String, kind: RowKind) -> Row {
+    Row {
+        path,
+        depth,
+        label,
+        kind,
+        status: crate::model::RowStatus {
+            kind: StatusKind::Pending,
+            skip_reason: None,
+            retrying: false,
+        },
+        duration_s: None,
+        loop_progress: None,
+        dim: None,
+        has_children: false,
+    }
+}
+
+/// [`build_level_ahead_children`]'s own fallback for a host the plan
+/// has no static shape for at all: `host`'s own later siblings,
+/// borrowed from whichever sibling pass of the same loop
+/// (`host`'s own parent, minus its trailing `iter_N`) has observed
+/// the most children of its own at `depth` -- the run's own earlier
+/// pass stands in for the declared body no `PlanTree` entry exists
+/// for. `already` is how many of that shape `host` has already
+/// contributed itself; nothing when no sibling knows more than that,
+/// including when `host` isn't a loop pass at all.
+fn sibling_pass_ahead_rows(
+    host: &str,
+    depth: usize,
+    already: usize,
+    ctx: &Ctx<'_>,
+) -> Vec<(String, Row)> {
+    let Some((loop_path, pass_seg)) = host.rsplit_once('.') else {
+        return Vec::new();
+    };
+    if crate::render::pass_index(pass_seg).is_none() {
+        return Vec::new();
+    }
+    let prefix = format!("{loop_path}.");
+    let mut best: Vec<&Row> = Vec::new();
+    let mut i = 0;
+    while i < ctx.unfolded_rows.len() {
+        let row = &ctx.unfolded_rows[i];
+        if row.depth == depth
+            && row.path != host
+            && row.path.starts_with(&prefix)
+            && row.path[prefix.len()..]
+                .split_once('.')
+                .is_some_and(|(pass, _)| crate::render::pass_index(pass).is_some())
+        {
+            let pass_prefix = format!(
+                "{loop_path}.{}",
+                row.path[prefix.len()..].split_once('.').unwrap().0
+            );
+            let mut siblings = vec![row];
+            let mut j = i + 1;
+            while j < ctx.unfolded_rows.len()
+                && ctx.unfolded_rows[j].depth == depth
+                && ctx.unfolded_rows[j]
+                    .path
+                    .starts_with(&format!("{pass_prefix}."))
+            {
+                siblings.push(&ctx.unfolded_rows[j]);
+                j += 1;
+            }
+            if siblings.len() > best.len() {
+                best = siblings;
+            }
+            i = j;
+        } else {
+            i += 1;
+        }
+    }
+    if best.len() <= already {
+        return Vec::new();
+    }
+    best[already..]
+        .iter()
+        .map(|row| {
+            let name = row.path.rsplit('.').next().unwrap_or(&row.path);
+            let real_path = format!("{host}.{name}");
+            (
+                real_path,
+                ahead_row(row.path.clone(), depth, name.to_string(), row.kind),
+            )
+        })
+        .collect()
+}
+
+/// Two or more consecutive, finished, quick siblings (issue #613's
+/// own [`crate::fold::is_quick_step`]) merge into one station with a
+/// count (`✓ setup ·3`), the first one's own glyph and a summed
+/// duration standing in for the whole run -- never a step with
+/// children (a quick step never has any) or any other container, so
+/// this is always safe to run before the main per-child walk below
+/// without disturbing a later container's own subtree. `protected`
+/// (an unnamed `if`'s own branch paths at this same host, issue
+/// #863) never merges, even when quick: `build_level_children`'s
+/// own decision splicing matches these rows by their exact path
+/// afterwards, which a merge would have already erased. A run whose
+/// first step's own path is in `expanded_quick_steps` (`enter`'s own
+/// "open in place", the Tape's own [`crate::fold::merge_quick_steps`]
+/// rule) is left exactly as it was, drawn as its own stations
+/// instead.
+fn merge_quick_level_steps(
+    rows: &[Row],
+    depth: usize,
+    protected: &std::collections::BTreeSet<&str>,
+    expanded_quick_steps: &std::collections::BTreeSet<String>,
+) -> Vec<Row> {
+    let mut out = Vec::with_capacity(rows.len());
+    let mut i = 0;
+    while i < rows.len() {
+        if rows[i].depth == depth
+            && crate::fold::is_quick_step(&rows[i])
+            && !protected.contains(rows[i].path.as_str())
+        {
+            let mut j = i + 1;
+            while j < rows.len()
+                && rows[j].depth == depth
+                && crate::fold::is_quick_step(&rows[j])
+                && !protected.contains(rows[j].path.as_str())
+            {
+                j += 1;
+            }
+            if j - i >= 2 {
+                if expanded_quick_steps.contains(&rows[i].path) {
+                    out.extend(rows[i..j].iter().cloned());
+                } else {
+                    let run = &rows[i..j];
+                    let total: f64 = run.iter().filter_map(|r| r.duration_s).sum();
+                    let mut merged = run[0].clone();
+                    merged.label = format!("{} ·{}", run[0].label, run.len());
+                    merged.duration_s = Some(total);
+                    out.push(merged);
+                }
+                i = j;
+                continue;
+            }
+        }
+        out.push(rows[i].clone());
+        i += 1;
+    }
+    out
+}
+
+/// Whether `path` names the first of a run [`merge_quick_level_steps`]
+/// would merge at `level`'s own rail, were it not already in
+/// `expanded_quick_steps` -- `enter`'s own question, asked straight
+/// off `rows` ahead of drawing, the same run of depth-level siblings
+/// `build_level_children` walks, with the same unnamed-`if` paths
+/// left out of it.
+pub fn flow_level_quick_group(rows: &[Row], plan: &PlanTree, level: &str, path: &str) -> bool {
+    let Some(host_idx) = rows.iter().position(|r| r.path == level) else {
+        return false;
+    };
+    let depth = rows[host_idx].depth + 1;
+    let unnamed = unnamed_if_decisions_at(level, plan);
+    let mut protected: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
+    for d in &unnamed {
+        protected.extend(d.then_paths.iter().map(String::as_str));
+        protected.extend(d.else_paths.iter().map(String::as_str));
+    }
+    let siblings: Vec<&Row> = rows[host_idx + 1..]
+        .iter()
+        .take_while(|r| r.depth >= depth)
+        .filter(|r| r.depth == depth)
+        .collect();
+    let mut i = 0;
+    while i < siblings.len() {
+        if crate::fold::is_quick_step(siblings[i]) && !protected.contains(siblings[i].path.as_str())
+        {
+            let mut j = i + 1;
+            while j < siblings.len()
+                && crate::fold::is_quick_step(siblings[j])
+                && !protected.contains(siblings[j].path.as_str())
+            {
+                j += 1;
+            }
+            if j - i >= 2 && siblings[i].path == path {
+                return true;
+            }
+            i = j;
+        } else {
+            i += 1;
+        }
+    }
+    false
+}
+
+fn skip_level_subtree(rows: &[Row], i: usize, depth: usize) -> usize {
+    let mut j = i + 1;
+    while j < rows.len() && rows[j].depth > depth {
+        j += 1;
+    }
+    j
+}
+
+/// `rows[i]`'s own single-child chain, followed all the way down
+/// (`crate::level::enter_level`'s own walk, read as a plain
+/// recursion here): `Some` of whatever it bottoms out at once that
+/// is a parallel section, `None` once it reaches a plain leaf or
+/// siblings of its own instead -- `rows[i]` itself is never checked
+/// for being a parallel section (the caller already knows it isn't
+/// one, or it would have drawn its own band directly), but a
+/// sequential loop never floors through, at the top of the chain or
+/// partway down it: a loop stays one station on its parent's rail
+/// even when its single pass bottoms out at a parallel section.
+///
+/// Walks only `rows[i + 1..]` while still inside `rows[i]`'s own
+/// subtree, never the whole rail, and allocates nothing: a second
+/// row at the child depth ends the scan on the spot, so a wide
+/// level costs no more than its own rows.
+fn single_child_parallel_floor<'a>(rows: &'a [Row], i: usize, ctx: &Ctx<'_>) -> Option<&'a Row> {
+    let row = &rows[i];
+    if row.kind == RowKind::Loop || !row.has_children {
+        return None;
+    }
+    let depth = row.depth;
+    let mut only: Option<usize> = None;
+    let mut j = i + 1;
+    while j < rows.len() && rows[j].depth > depth {
+        if rows[j].depth == depth + 1 {
+            if only.is_some() {
+                return None;
+            }
+            only = Some(j);
+        }
+        j += 1;
+    }
+    let only = only?;
+    if crate::level::is_parallel_section(&rows[only], ctx.plan) {
+        return Some(&rows[only]);
+    }
+    rows[only]
+        .has_children
+        .then(|| single_child_parallel_floor(rows, only, ctx))
+        .flatten()
+}
+
+/// One of `host`'s own direct children, at `depth` -- a decision's
+/// station and fork (unchanged from [`build_rail`]'s own walk), a
+/// parallel section's own station and band ([`build_level_band`]),
+/// or, for anything else, one collapsed station standing in for its
+/// own whole subtree, which this never looks inside of.
+fn build_one_level_child(
+    rows: &[Row],
+    i: usize,
+    depth: usize,
+    ctx: &Ctx<'_>,
+    expanded_quick_steps: &std::collections::BTreeSet<String>,
+) -> (Vec<LevelItem>, usize) {
+    let row = &rows[i];
+    // DESIGN.md: chasing through `row`'s own chain of single-child
+    // wrappers (never a level of its own, `crate::level::enter_
+    // level`'s own doc) can bottom out at a parallel section
+    // instead of a plain leaf -- drawn here, in `row`'s own place,
+    // exactly as it would if it sat directly at this depth itself.
+    // Never for a decision (its own fork is never a chain of single
+    // children to begin with) or for `row` itself already being the
+    // parallel section (the guarded arm below draws that directly).
+    if row.kind != RowKind::If && !crate::level::is_parallel_section(row, ctx.plan) {
+        if let Some(floor) = single_child_parallel_floor(rows, i, ctx) {
+            let next = skip_level_subtree(rows, i, depth);
+            let floor_idx = rows.iter().position(|r| r.path == floor.path).unwrap();
+            let (band, _) =
+                build_level_band(rows, floor_idx, floor.depth, ctx, expanded_quick_steps);
+            return (band, next);
+        }
+    }
+    match row.kind {
+        RowKind::If => {
+            let (fork, next) = build_decision_fork(rows, i, ctx);
+            (
+                vec![
+                    LevelItem::Station(decision_station(row, ctx)),
+                    LevelItem::Fork(fork),
+                ],
+                next,
+            )
+        }
+        RowKind::Loop | RowKind::Dynamic | RowKind::TryFinally
+            if crate::level::is_parallel_section(row, ctx.plan) =>
+        {
+            build_level_band(rows, i, depth, ctx, expanded_quick_steps)
+        }
+        RowKind::Loop => {
+            let next = skip_level_subtree(rows, i, depth);
+            (
+                vec![LevelItem::Station(collapsed_loop_station(row, ctx))],
+                next,
+            )
+        }
+        RowKind::Use | RowKind::TryFinally | RowKind::Dynamic => {
+            let next = skip_level_subtree(rows, i, depth);
+            let station = if row.has_children {
+                plain_station(row, ctx)
+            } else {
+                container_ahead_station(row, ctx)
+            };
+            (vec![LevelItem::Station(station)], next)
+        }
+        _ => {
+            let next = skip_level_subtree(rows, i, depth);
+            (vec![LevelItem::Station(plain_station(row, ctx))], next)
+        }
+    }
+}
+
+/// A sequential loop's own collapsed station (DESIGN.md §6.3g): its
+/// own name, which pass it's on while it runs (`2 of 3`, `2 of ≤6`,
+/// [`loop_level_progress_text`]) or how many it ran once it has
+/// ended (`3 passes`), and its tokens on a third row when it has
+/// any. A loop with no progress at all yet and still pending reads
+/// exactly like any other not-yet-started container
+/// ([`container_ahead_station`]).
+fn collapsed_loop_station(row: &Row, ctx: &Ctx<'_>) -> Station {
+    if row.loop_progress.is_none() && row.status.kind == StatusKind::Pending {
+        return container_ahead_station(row, ctx);
+    }
+    let tokens = row_tokens(&row.path, ctx.flat, ctx.model);
+    // DESIGN.md §6.3g: the loop glyph is the running `⟳` the
+    // breadcrumb above already echoes -- once the loop itself has
+    // ended, its own station reads done/failed like any other
+    // (`✓`/`✗`), the pass count carrying the "this was a loop" news
+    // instead, on the row below.
+    let row_kind = if edge_style(row.status.kind) == EdgeStyle::Live {
+        RowKind::Loop
+    } else {
+        RowKind::Unknown
+    };
+    Station {
+        path: row.path.clone(),
+        selectable: true,
+        is_edge: false,
+        row_kind,
+        status: row.status.kind,
+        name: row.label.clone(),
+        headline: Headline::Text(loop_level_progress_text(row, ctx)),
+        detail: tokens.map(Detail::Tokens).unwrap_or(Detail::Blank),
+    }
+}
+
+/// [`collapsed_loop_station`]'s own count text, and
+/// [`band_lane_progress`]'s for a lane whose own live station is a
+/// loop (there, with the loop's own label ahead of it,
+/// [`crate::level::loop_breadcrumb_segment`]) -- while running, the
+/// same `current of total`/`current of ≤bound` form the breadcrumb
+/// above the rail already reads; once ended, how many passes it ran
+/// in total, never the breadcrumb's own `current of total` (which
+/// would double-count the last one).
+fn loop_level_progress_text(row: &Row, ctx: &Ctx<'_>) -> String {
+    let progress = row.loop_progress.unwrap_or(LoopProgress {
+        done: 0,
+        total: None,
+        eta_s: None,
+    });
+    let node = ctx.flat.get(&row.path);
+    let is_each = ctx.plan.loop_is_each(&row.path) || node.is_some_and(NodeMeta::is_each_loop);
+    if edge_style(row.status.kind) != EdgeStyle::Live {
+        let total = if is_each {
+            progress.total.unwrap_or(progress.done)
+        } else {
+            node.filter(|n| n.completed_at.is_some())
+                .and_then(|n| n.value.get("iterations"))
+                .and_then(Value::as_u64)
+                .unwrap_or(progress.done)
+        };
+        return format!("{total} passes");
+    }
+    // A loop's own pass count reads whichever of state or events
+    // is ahead: `cof`'s live state can lag `--events` by up to a
+    // second (the two are read independently), so a pass whose own
+    // step has already started by events, but whose state snapshot
+    // hasn't caught up yet, still counts as started.
+    let started_by_events = ctx.model.loop_passes_started(&row.path);
+    let current = progress.done.max(started_by_events.saturating_sub(1)) + 1;
+    match (is_each, progress.total) {
+        (true, Some(total)) => format!("{current} of {total}"),
+        (true, None) => format!("{current}"),
+        (false, Some(bound)) => format!("{current} of ≤{bound}"),
+        (false, None) => format!("{current}"),
+    }
+}
+
+/// A parallel section's own station and band (DESIGN.md §6.3g):
+/// `row`'s own direct children split into lanes (a tree loop's own
+/// passes, or a tree `dynamic`'s own named children whose
+/// `parent_flow` is [`Flow::Tree`]) and, for a `dynamic` with its own
+/// `finally:` sharing `row`'s path, whatever comes after the lanes
+/// (not `Tree`-flowed) -- drawn right after the band closes, as this
+/// same level's own next stations, never folded into the band nor
+/// collapsed away.
+fn build_level_band(
+    rows: &[Row],
+    i: usize,
+    depth: usize,
+    ctx: &Ctx<'_>,
+    expanded_quick_steps: &std::collections::BTreeSet<String>,
+) -> (Vec<LevelItem>, usize) {
+    let row = &rows[i];
+    let mut lane_rows: Vec<&Row> = Vec::new();
+    let mut trailing_start: Option<usize> = None;
+    let mut j = i + 1;
+    while j < rows.len() && rows[j].depth > depth {
+        if rows[j].depth == depth + 1 {
+            let is_lane = trailing_start.is_none()
+                && (row.kind == RowKind::Loop
+                    || ctx.plan.match_path(&rows[j].path).is_some_and(|m| {
+                        m.entries.iter().any(|e| e.parent_flow == Some(Flow::Tree))
+                    }));
+            if is_lane {
+                lane_rows.push(&rows[j]);
+            } else {
+                trailing_start.get_or_insert(j);
+            }
+            let mut end = j + 1;
+            while end < rows.len() && rows[end].depth > depth + 1 {
+                end += 1;
+            }
+            j = end;
+        } else {
+            j += 1;
+        }
+    }
+    // A loop with no real pass observed and no known total at all
+    // has no lane to show yet -- never a dangling band with nothing
+    // in it, the typed container station alone stands in for it.
+    if lane_rows.is_empty() && trailing_start.is_none() {
+        return (
+            vec![LevelItem::Station(container_ahead_station(row, ctx))],
+            j,
+        );
+    }
+    let mut lanes: Vec<BandLane> = lane_rows
+        .into_iter()
+        .map(|r| build_band_lane(r, ctx))
+        .collect();
+    // DESIGN.md §6.3g: "waiting ones are lanes too" -- a tree loop's
+    // own total (known once `loop_progress.total` is) names every
+    // pass it will ever dispatch, not merely the ones a concurrency
+    // bound has let run so far; a pass with no row of its own yet
+    // gets the same waiting lane a sibling that already ran would
+    // read as `pass N` without one.
+    if row.kind == RowKind::Loop {
+        if let Some(total) = row.loop_progress.and_then(|p| p.total) {
+            // The indices already present, not a fresh scan of `lanes`
+            // per candidate pass: a tree each-loop with thousands of
+            // passes made this loop quadratic in its own total.
+            let present: std::collections::HashSet<String> =
+                lanes.iter().map(|l| l.path.clone()).collect();
+            for index in 0..total {
+                let path = format!("{}.iter_{index}", row.path);
+                if !present.contains(&path) {
+                    lanes.push(waiting_pass_lane(&row.path, index, ctx));
+                }
+            }
+        }
+    } else {
+        // DESIGN.md §6.3g: "the branches of a tree dynamic come from
+        // the plan" -- a branch the plan already names but nothing
+        // has dispatched yet gets a waiting lane too, the same way a
+        // loop's own undispatched pass now does.
+        let present: std::collections::HashSet<String> =
+            lanes.iter().map(|l| l.path.clone()).collect();
+        for path in ctx.plan.all_paths() {
+            let is_branch =
+                path.rsplit_once('.').map(|(parent, _)| parent) == Some(row.path.as_str())
+                    && ctx.plan.match_path(path).is_some_and(|m| {
+                        m.entries.iter().any(|e| e.parent_flow == Some(Flow::Tree))
+                    });
+            if is_branch && !present.contains(path) {
+                let name = path.rsplit('.').next().unwrap_or(path).to_string();
+                lanes.push(BandLane {
+                    path: path.clone(),
+                    name,
+                    status: StatusKind::Pending,
+                    progress: BandProgress::Waiting,
+                });
+            }
+        }
+    }
+    let total = lanes.len();
+    let running = lanes
+        .iter()
+        .filter(|l| matches!(l.progress, BandProgress::Active { .. }))
+        .count();
+    let done = lanes
+        .iter()
+        .filter(|l| matches!(l.progress, BandProgress::Finished { .. }))
+        .count();
+    let detail = if running > 0 {
+        Detail::Text(format!("{running} running"))
+    } else if done > 0 {
+        Detail::Text(format!("{done} done"))
+    } else {
+        Detail::Blank
+    };
+    let station = Station {
+        path: row.path.clone(),
+        selectable: true,
+        is_edge: false,
+        row_kind: row.kind,
+        status: row.status.kind,
+        name: row.label.clone(),
+        headline: Headline::Text(format!("{total} wide")),
+        detail,
+    };
+    let mut items = vec![
+        LevelItem::Station(station),
+        LevelItem::Band(Band {
+            path: row.path.clone(),
+            source_status: row.status.kind,
+            lanes,
+        }),
+    ];
+    if let Some(start) = trailing_start {
+        items.extend(build_level_children(
+            rows,
+            start,
+            depth + 1,
+            &row.path,
+            ctx,
+            expanded_quick_steps,
+        ));
+    }
+    (items, j)
+}
+
+/// A lane's own name (DESIGN.md §6.3g): the branch's plan name, or
+/// for a tree loop's own pass, the loop's own label for this pass
+/// when it rendered one (#861, [`pass_label`]), else the `each`
+/// value it is for ([`pass_each_value`]), else `pass N` -- never
+/// `pass N` prefixed onto either of the first two, which both
+/// already say which pass they are without it.
+fn band_lane_name(row: &Row, ctx: &Ctx<'_>) -> String {
+    if !is_pass_row_path(&row.path) {
+        return row.label.clone();
+    }
+    let loop_path = row.path.rsplit_once('.').map(|(p, _)| p).unwrap_or("");
+    let index: u64 = row
+        .path
+        .rsplit('.')
+        .next()
+        .and_then(|s| s.strip_prefix("iter_"))
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
+    pass_display_name(loop_path, index, ctx)
+}
+
+/// [`band_lane_name`]'s own resolution, shared with [`waiting_pass_lane`]
+/// for a pass that has no row of its own yet.
+fn pass_display_name(loop_path: &str, index: u64, ctx: &Ctx<'_>) -> String {
+    if let Some(label) = pass_label(loop_path, index, ctx.flat) {
+        return label;
+    }
+    match pass_each_value(loop_path, index, ctx.plan, ctx.state) {
+        Some(item) => item,
+        None => format!("pass {}", index + 1),
+    }
+}
+
+/// A labelled loop's own pass label (`meta.pass_labels`, issue #861):
+/// the loop's own label rendered for this pass, read off the loop's
+/// own node -- `meta.set_pass_label`'s own `index`, never a separate
+/// path per pass. `None` for an unlabelled loop, or a pass the loop
+/// hasn't reached yet.
+pub(crate) fn pass_label(
+    loop_path: &str,
+    index: u64,
+    flat: &BTreeMap<String, NodeMeta>,
+) -> Option<String> {
+    flat.get(loop_path)?
+        .meta
+        .get("pass_labels")?
+        .as_array()?
+        .get(index as usize)?
+        .as_str()
+        .map(str::to_string)
+}
+
+fn build_band_lane(row: &Row, ctx: &Ctx<'_>) -> BandLane {
+    BandLane {
+        path: row.path.clone(),
+        name: band_lane_name(row, ctx),
+        status: row.status.kind,
+        progress: band_lane_progress(row, ctx),
+    }
+}
+
+/// A tree loop's own pass with no row of its own yet (DESIGN.md
+/// §6.3g) -- [`pass_display_name`]'s own naming, for a pass
+/// that has never been dispatched rather than one a real [`Row`]
+/// already describes.
+fn waiting_pass_lane(loop_path: &str, index: u64, ctx: &Ctx<'_>) -> BandLane {
+    let name = pass_display_name(loop_path, index, ctx);
+    BandLane {
+        path: format!("{loop_path}.iter_{index}"),
+        name,
+        status: StatusKind::Pending,
+        progress: BandProgress::Waiting,
+    }
+}
+
+/// A lane's own progress (DESIGN.md §6.3g): a finished lane reads its
+/// duration and tokens, a not-yet-started one has none to show yet,
+/// and a running one reads its own deepest currently-live station
+/// ([`band_lane_current`]) the same way a collapsed container's
+/// headline would.
+fn band_lane_progress(row: &Row, ctx: &Ctx<'_>) -> BandProgress {
+    match edge_style(row.status.kind) {
+        EdgeStyle::Past => BandProgress::Finished {
+            duration_s: row.duration_s.unwrap_or(0.0),
+            tokens: row_tokens(&row.path, ctx.flat, ctx.model),
+        },
+        EdgeStyle::Ahead => BandProgress::Waiting,
+        EdgeStyle::Live => {
+            let current = band_lane_current(row, ctx);
+            // A branch that is itself a single step, with no inner
+            // station of its own to descend into, reads its own
+            // name already, to the left -- naming it again here
+            // would read it twice (DESIGN.md §6.3g).
+            let has_inner_station = current.path != row.path;
+            if current.kind == RowKind::Loop {
+                let text = if has_inner_station {
+                    crate::level::loop_breadcrumb_segment(&current, ctx.flat, ctx.plan)
+                } else {
+                    crate::level::loop_progress_count_text(&current, ctx.flat, ctx.plan)
+                };
+                BandProgress::Active {
+                    kind: RowKind::Loop,
+                    status: current.status.kind,
+                    text,
+                    has_inner_station,
+                }
+            } else {
+                let duration = crate::format::format_duration(current.duration_s.unwrap_or(0.0));
+                let text = if has_inner_station {
+                    format!("{} {duration}", current.label)
+                } else {
+                    duration
+                };
+                BandProgress::Active {
+                    kind: current.kind,
+                    status: current.status.kind,
+                    text,
+                    has_inner_station,
+                }
+            }
+        }
+    }
+}
+
+/// A lane's own deepest currently-relevant station: descends through
+/// a sequential wrapper's own live (or, with none live, last) child
+/// until it reaches a loop (stopped at, never entered -- a lane
+/// reads a nested loop's own breadcrumb segment, never one of its
+/// passes) or a leaf with no children of its own left to descend
+/// into.
+fn band_lane_current(root: &Row, ctx: &Ctx<'_>) -> Row {
+    let mut current = root.clone();
+    loop {
+        if current.kind == RowKind::Loop {
+            break;
+        }
+        let children: Vec<&Row> = ctx
+            .unfolded_rows
+            .iter()
+            .filter(|r| {
+                r.depth == current.depth + 1 && crate::level::is_under(&current.path, &r.path)
+            })
+            .collect();
+        let next = children
+            .iter()
+            .find(|r| edge_style(r.status.kind) == EdgeStyle::Live)
+            .or_else(|| children.last());
+        match next {
+            Some(n) => current = (*n).clone(),
+            None => break,
+        }
+    }
+    current
+}
+
 #[cfg(test)]
 mod tests {
 
@@ -2820,6 +3940,19 @@ mod tests {
         PlanTree::from_program(&program)
     }
 
+    /// [`compile_doc`], for a `use: path:` wrapper whose real child
+    /// document lives in a file of its own -- a genuine single-step
+    /// `use` grafting a real plan onto one path.
+    fn compile_doc_with_child(root_yaml: &str, child_yaml: &str) -> PlanTree {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("child.yml"), child_yaml).unwrap();
+        let doc = dir.path().join("do.yml");
+        std::fs::write(&doc, root_yaml).unwrap();
+        let program = crate::plan::compile(&doc, None, &indexmap::IndexMap::new())
+            .unwrap_or_else(|e| panic!("doesn't compile: {e}"));
+        PlanTree::from_program(&program)
+    }
+
     fn build_rail_for(plan: &PlanTree, state: &Value) -> Rail {
         let mut model = crate::model::RunModel::new();
         let rendered = crate::render::build(
@@ -2845,6 +3978,1113 @@ mod tests {
             &model,
             "2026-01-01T00:00:00Z",
         )
+    }
+
+    fn build_level_rail_for(plan: &PlanTree, state: &Value, host: &str) -> Vec<LevelItem> {
+        let mut model = crate::model::RunModel::new();
+        let rendered = crate::render::build(
+            "do.yml",
+            "test",
+            plan,
+            &mut model,
+            Some(state),
+            crate::model::ProcessState::Running,
+            0.0,
+            "2026-01-01T00:00:00Z",
+            &[],
+        );
+        let flat = crate::model::flatten_state(state);
+        let zone = chrono::FixedOffset::east_opt(0).unwrap();
+        build_level_rail(
+            &rendered.unfolded_rows,
+            &flat,
+            plan,
+            &rendered.header,
+            Some(state),
+            &zone,
+            &model,
+            "2026-01-01T00:00:00Z",
+            host,
+            &Default::default(),
+        )
+    }
+
+    fn build_level_rail_for_expanded(
+        plan: &PlanTree,
+        state: &Value,
+        host: &str,
+        expanded_quick_steps: &std::collections::BTreeSet<String>,
+    ) -> Vec<LevelItem> {
+        let mut model = crate::model::RunModel::new();
+        let rendered = crate::render::build(
+            "do.yml",
+            "test",
+            plan,
+            &mut model,
+            Some(state),
+            crate::model::ProcessState::Running,
+            0.0,
+            "2026-01-01T00:00:00Z",
+            &[],
+        );
+        let flat = crate::model::flatten_state(state);
+        let zone = chrono::FixedOffset::east_opt(0).unwrap();
+        build_level_rail(
+            &rendered.unfolded_rows,
+            &flat,
+            plan,
+            &rendered.header,
+            Some(state),
+            &zone,
+            &model,
+            "2026-01-01T00:00:00Z",
+            host,
+            expanded_quick_steps,
+        )
+    }
+
+    fn level_test_row(
+        path: &str,
+        depth: usize,
+        kind: RowKind,
+        status: StatusKind,
+        has_children: bool,
+    ) -> Row {
+        Row {
+            path: path.to_string(),
+            depth,
+            label: path.rsplit('.').next().unwrap().to_string(),
+            kind,
+            status: crate::model::RowStatus {
+                kind: status,
+                skip_reason: None,
+                retrying: false,
+            },
+            duration_s: None,
+            loop_progress: None,
+            dim: None,
+            has_children,
+        }
+    }
+
+    fn each_tree_loop_doc() -> PlanTree {
+        compile_doc(
+            "interface:\n  inputs:\n    topics: {type: array, default: [\"cats\", \"dogs\"]}\neffects:\n  - name: drafts\n    type: loop\n    flow: tree\n    each: {in: input.topics, as: topic}\n    body:\n      - name: draft\n        type: tool\n        provider: shell\n        params: {command: echo}\n",
+        )
+    }
+
+    #[test]
+    fn band_lane_name_is_a_labelled_passs_own_label_with_no_pass_n_prefix() {
+        let plan = each_tree_loop_doc();
+        let state = serde_json::json!({
+            "input": {"topics": ["cats", "dogs"]},
+            "prime": {"value": null, "meta": {},
+                "drafts": {"value": null, "meta": {"pass_labels": ["roof", null]}}}
+        });
+        let flat = flat_from(state.clone());
+        let header = minimal_header();
+        let model = crate::model::RunModel::new();
+        let ctx = Ctx {
+            flat: &flat,
+            plan: &plan,
+            unfolded_rows: &[],
+            header: &header,
+            state: Some(&state),
+            model: &model,
+            now: "2026-01-01T00:00:00Z",
+        };
+        let row = running_row("prime.drafts.iter_0");
+        assert_eq!(band_lane_name(&row, &ctx), "roof");
+    }
+
+    #[test]
+    fn band_lane_name_is_the_each_item_with_no_pass_n_prefix_once_unlabelled() {
+        let plan = each_tree_loop_doc();
+        let state = serde_json::json!({
+            "input": {"topics": ["cats", "dogs"]},
+            "prime": {"value": null, "meta": {},
+                "drafts": {"value": null, "meta": {}}}
+        });
+        let flat = flat_from(state.clone());
+        let header = minimal_header();
+        let model = crate::model::RunModel::new();
+        let ctx = Ctx {
+            flat: &flat,
+            plan: &plan,
+            unfolded_rows: &[],
+            header: &header,
+            state: Some(&state),
+            model: &model,
+            now: "2026-01-01T00:00:00Z",
+        };
+        let row = running_row("prime.drafts.iter_0");
+        assert_eq!(band_lane_name(&row, &ctx), "cats");
+        let row = running_row("prime.drafts.iter_1");
+        assert_eq!(band_lane_name(&row, &ctx), "dogs");
+    }
+
+    #[test]
+    fn band_lane_name_falls_back_to_pass_n_once_the_each_item_isnt_plain_text() {
+        let plan = compile_doc(
+            "interface:\n  inputs:\n    topics: {type: array, default: [1, 2]}\neffects:\n  - name: drafts\n    type: loop\n    flow: tree\n    each: {in: input.topics, as: topic}\n    body:\n      - name: draft\n        type: tool\n        provider: shell\n        params: {command: echo}\n",
+        );
+        let state = serde_json::json!({
+            "input": {"topics": [1, 2]},
+            "prime": {"value": null, "meta": {},
+                "drafts": {"value": null, "meta": {}}}
+        });
+        let flat = flat_from(state.clone());
+        let header = minimal_header();
+        let model = crate::model::RunModel::new();
+        let ctx = Ctx {
+            flat: &flat,
+            plan: &plan,
+            unfolded_rows: &[],
+            header: &header,
+            state: Some(&state),
+            model: &model,
+            now: "2026-01-01T00:00:00Z",
+        };
+        let row = running_row("prime.drafts.iter_0");
+        assert_eq!(band_lane_name(&row, &ctx), "pass 1");
+    }
+
+    #[test]
+    fn a_collapsed_sequential_loop_shows_its_pass_count_while_running() {
+        let mut rounds =
+            level_test_row("prime.rounds", 1, RowKind::Loop, StatusKind::Running, true);
+        rounds.loop_progress = Some(crate::render::LoopProgress {
+            done: 2,
+            total: Some(6),
+            eta_s: None,
+        });
+        let rows = vec![
+            level_test_row("prime", 0, RowKind::Root, StatusKind::Running, true),
+            rounds,
+            level_test_row("prime.tail", 1, RowKind::Tool, StatusKind::Pending, false),
+        ];
+        let flat = BTreeMap::new();
+        let plan = PlanTree::empty();
+        let plan_for_header = PlanTree::empty();
+        let mut header_model = crate::model::RunModel::new();
+        let header = crate::render::build(
+            "do.yml",
+            "test",
+            &plan_for_header,
+            &mut header_model,
+            None,
+            crate::model::ProcessState::Running,
+            0.0,
+            "2026-01-01T00:00:00Z",
+            &[],
+        )
+        .header;
+        let model = crate::model::RunModel::new();
+        let zone = chrono::FixedOffset::east_opt(0).unwrap();
+        let items = build_level_rail(
+            &rows,
+            &flat,
+            &plan,
+            &header,
+            None,
+            &zone,
+            &model,
+            "2026-01-01T00:00:00Z",
+            "prime",
+            &Default::default(),
+        );
+        let loop_station = items
+            .iter()
+            .find_map(|it| match it {
+                LevelItem::Station(s) if s.path == "prime.rounds" => Some(s),
+                _ => None,
+            })
+            .expect("the loop's own collapsed station");
+        assert_eq!(
+            loop_station.headline,
+            Headline::Text("3 of \u{2264}6".to_string())
+        );
+        // A loop that is not the chosen level never forks: no
+        // `RailItem::Fork`/`Band` of its own anywhere in `items`.
+        assert!(
+            !items
+                .iter()
+                .any(|it| matches!(it, LevelItem::Fork(_) | LevelItem::Band(_)))
+        );
+    }
+
+    /// DESIGN.md: a container whose only step is a parallel section
+    /// draws that section's own station and band in its own place,
+    /// chasing through every single-child wrapper on the way down --
+    /// here `wrap`'s own one step, `prep`, is a tree `dynamic`.
+    #[test]
+    fn build_level_rail_draws_a_parallel_sections_band_behind_a_single_step_wrapper() {
+        let plan = compile_doc_with_child(
+            "effects:\n  - name: wrap\n    type: use\n    path: child.yml\n",
+            r#"
+effects:
+  - name: prep
+    type: dynamic
+    flow: tree
+    effects:
+      - name: a
+        type: tool
+        provider: shell
+        params: {command: sleep, args: ["1"], allowed_commands: ["sleep"]}
+      - name: b
+        type: tool
+        provider: shell
+        params: {command: sleep, args: ["1"], allowed_commands: ["sleep"]}
+"#,
+        );
+        let rows = vec![
+            level_test_row("prime", 0, RowKind::Root, StatusKind::Running, true),
+            level_test_row("prime.wrap", 1, RowKind::Use, StatusKind::Running, true),
+            level_test_row(
+                "prime.wrap.prep",
+                2,
+                RowKind::Dynamic,
+                StatusKind::Running,
+                true,
+            ),
+            level_test_row(
+                "prime.wrap.prep.a",
+                3,
+                RowKind::Tool,
+                StatusKind::Done,
+                false,
+            ),
+            level_test_row(
+                "prime.wrap.prep.b",
+                3,
+                RowKind::Tool,
+                StatusKind::Running,
+                false,
+            ),
+        ];
+        let flat = BTreeMap::new();
+        let header = minimal_header();
+        let model = crate::model::RunModel::new();
+        let zone = chrono::FixedOffset::east_opt(0).unwrap();
+        let items = build_level_rail(
+            &rows,
+            &flat,
+            &plan,
+            &header,
+            None,
+            &zone,
+            &model,
+            "2026-01-01T00:00:00Z",
+            "prime",
+            &Default::default(),
+        );
+        let band = items
+            .iter()
+            .find_map(|it| match it {
+                LevelItem::Band(b) if b.path == "prime.wrap.prep" => Some(b),
+                _ => None,
+            })
+            .expect("prep's own band, drawn in wrap's own place");
+        assert_eq!(band.lanes.len(), 2);
+        assert!(
+            !items
+                .iter()
+                .any(|it| matches!(it, LevelItem::Station(s) if s.path == "prime.wrap")),
+            "wrap's own plain station must not also appear once its band draws instead"
+        );
+    }
+
+    /// DESIGN.md: a parallel section that is a level of its own (a
+    /// sequential loop's own pass here, whose single-op body merges
+    /// the pass's own row into the tree `dynamic` directly) draws
+    /// only its own station and band as this level's whole rail --
+    /// never its own lanes' content as if they were this level's
+    /// own further stations.
+    #[test]
+    fn build_level_rail_at_a_parallel_sections_own_path_draws_only_its_station_and_band() {
+        let plan = compile_doc(
+            r#"
+effects:
+  - name: rounds
+    type: loop
+    while: {mode: cel, expr: "state.iter.count < 2"}
+    max_iterations: 3
+    body:
+      - name: prep
+        type: dynamic
+        flow: tree
+        effects:
+          - name: a
+            type: tool
+            provider: shell
+            params: {command: sleep, args: ["1"], allowed_commands: ["sleep"]}
+          - name: b
+            type: tool
+            provider: shell
+            params: {command: sleep, args: ["1"], allowed_commands: ["sleep"]}
+"#,
+        );
+        let rows = vec![
+            level_test_row("prime", 0, RowKind::Root, StatusKind::Running, true),
+            level_test_row("prime.rounds", 1, RowKind::Loop, StatusKind::Running, true),
+            level_test_row(
+                "prime.rounds.iter_0",
+                2,
+                RowKind::Unknown,
+                StatusKind::Running,
+                true,
+            ),
+            level_test_row(
+                "prime.rounds.iter_0.prep",
+                3,
+                RowKind::Dynamic,
+                StatusKind::Running,
+                true,
+            ),
+            level_test_row(
+                "prime.rounds.iter_0.prep.a",
+                4,
+                RowKind::Tool,
+                StatusKind::Done,
+                false,
+            ),
+            level_test_row(
+                "prime.rounds.iter_0.prep.b",
+                4,
+                RowKind::Tool,
+                StatusKind::Running,
+                false,
+            ),
+        ];
+        let flat = BTreeMap::new();
+        let header = minimal_header();
+        let model = crate::model::RunModel::new();
+        let zone = chrono::FixedOffset::east_opt(0).unwrap();
+        let items = build_level_rail(
+            &rows,
+            &flat,
+            &plan,
+            &header,
+            None,
+            &zone,
+            &model,
+            "2026-01-01T00:00:00Z",
+            "prime.rounds.iter_0.prep",
+            &Default::default(),
+        );
+        assert!(
+            matches!(&items[0], LevelItem::Station(s) if s.path == "prime.rounds.iter_0.prep"),
+            "{items:?}"
+        );
+        assert!(
+            matches!(&items[1], LevelItem::Band(b) if b.path == "prime.rounds.iter_0.prep" && b.lanes.len() == 2),
+            "{items:?}"
+        );
+        assert_eq!(
+            items.len(),
+            2,
+            "nothing else -- never the lanes' own content drawn again as further stations"
+        );
+    }
+
+    /// A sequential loop whose one pass bottoms out at a parallel
+    /// section is still one station on its own parent's rail: the
+    /// chain never floors through the loop itself to draw the
+    /// section's band in the loop's own place.
+    #[test]
+    fn build_level_rail_keeps_a_sequential_loops_own_station_with_one_pass_ending_at_a_parallel_section()
+     {
+        let plan = compile_doc(
+            r#"
+effects:
+  - name: rounds
+    type: loop
+    while: {mode: cel, expr: "state.iter.count < 2"}
+    max_iterations: 3
+    body:
+      - name: prep
+        type: dynamic
+        flow: tree
+        effects:
+          - name: a
+            type: tool
+            provider: shell
+            params: {command: sleep, args: ["1"], allowed_commands: ["sleep"]}
+          - name: b
+            type: tool
+            provider: shell
+            params: {command: sleep, args: ["1"], allowed_commands: ["sleep"]}
+"#,
+        );
+        let rows = vec![
+            level_test_row("prime", 0, RowKind::Root, StatusKind::Running, true),
+            level_test_row("prime.rounds", 1, RowKind::Loop, StatusKind::Running, true),
+            level_test_row(
+                "prime.rounds.iter_0",
+                2,
+                RowKind::Unknown,
+                StatusKind::Running,
+                true,
+            ),
+            level_test_row(
+                "prime.rounds.iter_0.prep",
+                3,
+                RowKind::Dynamic,
+                StatusKind::Running,
+                true,
+            ),
+            level_test_row(
+                "prime.rounds.iter_0.prep.a",
+                4,
+                RowKind::Tool,
+                StatusKind::Done,
+                false,
+            ),
+            level_test_row(
+                "prime.rounds.iter_0.prep.b",
+                4,
+                RowKind::Tool,
+                StatusKind::Running,
+                false,
+            ),
+        ];
+        let flat = BTreeMap::new();
+        let header = minimal_header();
+        let model = crate::model::RunModel::new();
+        let zone = chrono::FixedOffset::east_opt(0).unwrap();
+        let items = build_level_rail(
+            &rows,
+            &flat,
+            &plan,
+            &header,
+            None,
+            &zone,
+            &model,
+            "2026-01-01T00:00:00Z",
+            "prime",
+            &Default::default(),
+        );
+        assert!(
+            items
+                .iter()
+                .any(|it| matches!(it, LevelItem::Station(s) if s.path == "prime.rounds")),
+            "the loop's own station must still draw: {items:?}"
+        );
+        assert!(
+            !items
+                .iter()
+                .any(|it| matches!(it, LevelItem::Band(b) if b.path == "prime.rounds.iter_0.prep")),
+            "the pass's own parallel section must not float up into the loop's place: {items:?}"
+        );
+    }
+
+    /// DESIGN.md §6.3g: a tree each-loop's own waiting passes, one
+    /// lane per undispatched index, built from the set of paths
+    /// already present rather than a fresh scan of `lanes` per
+    /// candidate pass, so the 5000-pass band below stays fast: a
+    /// scan-per-candidate walk measures at about 80ms for the same
+    /// band, well past the bound this asserts.
+    #[test]
+    fn a_tree_each_loops_waiting_band_of_5000_passes_stays_near_linear() {
+        fn band_of(total: u64) -> (Vec<LevelItem>, std::time::Duration) {
+            let mut drafts =
+                level_test_row("prime.drafts", 0, RowKind::Loop, StatusKind::Running, true);
+            drafts.loop_progress = Some(crate::render::LoopProgress {
+                done: 0,
+                total: Some(total),
+                eta_s: None,
+            });
+            let rows = vec![
+                drafts,
+                level_test_row(
+                    "prime.drafts.iter_0",
+                    1,
+                    RowKind::Tool,
+                    StatusKind::Done,
+                    false,
+                ),
+            ];
+            let plan = PlanTree::empty();
+            let flat = BTreeMap::new();
+            let header = minimal_header();
+            let model = crate::model::RunModel::new();
+            let ctx = Ctx {
+                flat: &flat,
+                plan: &plan,
+                unfolded_rows: &rows,
+                header: &header,
+                state: None,
+                model: &model,
+                now: "2026-01-01T00:00:00Z",
+            };
+            let t0 = std::time::Instant::now();
+            let (items, _) = build_level_band(&rows, 0, 0, &ctx, &Default::default());
+            (items, t0.elapsed())
+        }
+        fn lane_count(items: &[LevelItem]) -> usize {
+            match &items[1] {
+                LevelItem::Band(b) => b.lanes.len(),
+                other => panic!("expected a band, got {other:?}"),
+            }
+        }
+
+        fn fastest_of_five(total: u64) -> (Vec<LevelItem>, std::time::Duration) {
+            let mut fastest = band_of(total);
+            for _ in 0..4 {
+                let run = band_of(total);
+                if run.1 < fastest.1 {
+                    fastest = run;
+                }
+            }
+            fastest
+        }
+
+        let (small_items, small) = fastest_of_five(500);
+        assert_eq!(lane_count(&small_items), 500);
+        let (large_items, large) = fastest_of_five(5000);
+        assert_eq!(lane_count(&large_items), 5000);
+
+        eprintln!("tree each-loop waiting band: 500 passes = {small:?}, 5000 passes = {large:?}");
+        assert!(
+            large.as_millis() < 30,
+            "the fastest of five 5000-pass band builds took {large:?}; a scan-per-candidate \
+             walk over the lanes already pushed costs about 80ms on the same band, so this \
+             bound catches that regardless of how fast the machine running it is"
+        );
+    }
+
+    /// `cof`'s live state can lag `--events` by up to a
+    /// second -- the loop's own collapsed station reads the pass
+    /// `--events` has already started, even while the state snapshot
+    /// still reads the previous one's own `done` count.
+    #[test]
+    fn a_collapsed_sequential_loops_pass_count_follows_events_ahead_of_state() {
+        let mut rounds =
+            level_test_row("prime.rounds", 1, RowKind::Loop, StatusKind::Running, true);
+        rounds.loop_progress = Some(crate::render::LoopProgress {
+            done: 0,
+            total: Some(3),
+            eta_s: None,
+        });
+        let rows = vec![
+            level_test_row("prime", 0, RowKind::Root, StatusKind::Running, true),
+            rounds,
+        ];
+        let flat = BTreeMap::new();
+        let plan = PlanTree::empty();
+        let plan_for_header = PlanTree::empty();
+        let mut header_model = crate::model::RunModel::new();
+        let header = crate::render::build(
+            "do.yml",
+            "test",
+            &plan_for_header,
+            &mut header_model,
+            None,
+            crate::model::ProcessState::Running,
+            0.0,
+            "2026-01-01T00:00:00Z",
+            &[],
+        )
+        .header;
+        let mut model = crate::model::RunModel::new();
+        model.observe_event(&crate::observe::Event::Start {
+            ts: "2026-01-01T00:00:01Z".to_string(),
+            id: None,
+            path: "prime.rounds.iter_1.step".to_string(),
+            label: None,
+        });
+        let zone = chrono::FixedOffset::east_opt(0).unwrap();
+        let items = build_level_rail(
+            &rows,
+            &flat,
+            &plan,
+            &header,
+            None,
+            &zone,
+            &model,
+            "2026-01-01T00:00:01Z",
+            "prime",
+            &Default::default(),
+        );
+        let loop_station = items
+            .iter()
+            .find_map(|it| match it {
+                LevelItem::Station(s) if s.path == "prime.rounds" => Some(s),
+                _ => None,
+            })
+            .expect("the loop's own collapsed station");
+        assert_eq!(
+            loop_station.headline,
+            Headline::Text("2 of \u{2264}3".to_string())
+        );
+    }
+
+    #[test]
+    fn a_collapsed_sequential_loop_shows_how_many_passes_it_ran_once_ended() {
+        let mut rounds = level_test_row("prime.rounds", 1, RowKind::Loop, StatusKind::Done, true);
+        rounds.loop_progress = Some(crate::render::LoopProgress {
+            done: 2,
+            total: Some(3),
+            eta_s: None,
+        });
+        let rows = vec![
+            level_test_row("prime", 0, RowKind::Root, StatusKind::Running, true),
+            rounds,
+            level_test_row("prime.tail", 1, RowKind::Tool, StatusKind::Running, false),
+        ];
+        let mut flat = BTreeMap::new();
+        flat.insert(
+            "prime.rounds".to_string(),
+            NodeMeta {
+                created_at: None,
+                completed_at: Some("2026-01-01T00:00:02Z".to_string()),
+                error: None,
+                branch: None,
+                progress_done: None,
+                progress_total: None,
+                progress_eta_s: None,
+                live: None,
+                prompt_live: None,
+                tool_live: None,
+                value: serde_json::json!({"iterations": 2}),
+                meta: serde_json::json!({}),
+            },
+        );
+        let plan = PlanTree::empty();
+        let plan_for_header = PlanTree::empty();
+        let mut header_model = crate::model::RunModel::new();
+        let header = crate::render::build(
+            "do.yml",
+            "test",
+            &plan_for_header,
+            &mut header_model,
+            None,
+            crate::model::ProcessState::Running,
+            0.0,
+            "2026-01-01T00:00:00Z",
+            &[],
+        )
+        .header;
+        let model = crate::model::RunModel::new();
+        let zone = chrono::FixedOffset::east_opt(0).unwrap();
+        let items = build_level_rail(
+            &rows,
+            &flat,
+            &plan,
+            &header,
+            None,
+            &zone,
+            &model,
+            "2026-01-01T00:00:00Z",
+            "prime",
+            &Default::default(),
+        );
+        let loop_station = items
+            .iter()
+            .find_map(|it| match it {
+                LevelItem::Station(s) if s.path == "prime.rounds" => Some(s),
+                _ => None,
+            })
+            .expect("the loop's own collapsed station");
+        assert_eq!(
+            loop_station.headline,
+            Headline::Text("2 passes".to_string())
+        );
+    }
+
+    #[test]
+    fn two_or_more_consecutive_quick_steps_merge_into_one_station_with_a_count() {
+        let plan = compile_doc(
+            r#"
+effects:
+  - name: a
+    type: tool
+    provider: shell
+    params: {command: echo, args: ["a"], allowed_commands: ["echo"]}
+  - name: b
+    type: tool
+    provider: shell
+    params: {command: echo, args: ["b"], allowed_commands: ["echo"]}
+  - name: c
+    type: tool
+    provider: shell
+    params: {command: echo, args: ["c"], allowed_commands: ["echo"]}
+"#,
+        );
+        let quick = |start: &str, end: &str| serde_json::json!({"meta": {"created_at": start, "completed_at": end}, "value": "ok"});
+        let state = serde_json::json!({
+            "prime": {
+                "meta": {"created_at": "2026-01-01T00:00:00Z"},
+                "a": quick("2026-01-01T00:00:00.0Z", "2026-01-01T00:00:00.3Z"),
+                "b": quick("2026-01-01T00:00:00.3Z", "2026-01-01T00:00:00.8Z"),
+                "c": quick("2026-01-01T00:00:00.8Z", "2026-01-01T00:00:01.0Z"),
+            }
+        });
+        let items = build_level_rail_for(&plan, &state, "prime");
+        let stations: Vec<&Station> = items
+            .iter()
+            .filter_map(|it| match it {
+                LevelItem::Station(s) if !s.is_edge => Some(s),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(stations.len(), 1, "{stations:?}");
+        assert_eq!(stations[0].name, "a \u{b7}3");
+        assert_eq!(stations[0].path, "prime.a");
+        assert_eq!(
+            stations[0].headline,
+            Headline::Duration(1.0),
+            "{:?}",
+            stations[0].headline
+        );
+    }
+
+    /// Issue #863: once `enter` has opened a merged quick-steps
+    /// station in place (`prime.a` in `expanded_quick_steps`), the
+    /// level's own rail draws its three steps as their own stations
+    /// again instead of the one merged count: `merge_quick_level_
+    /// steps` leaves a run whose first step's own path is in that
+    /// set exactly as it is, drawn as its own stations instead.
+    #[test]
+    fn an_opened_quick_steps_group_draws_as_its_own_stations_again() {
+        let plan = compile_doc(
+            r#"
+effects:
+  - name: a
+    type: tool
+    provider: shell
+    params: {command: echo, args: ["a"], allowed_commands: ["echo"]}
+  - name: b
+    type: tool
+    provider: shell
+    params: {command: echo, args: ["b"], allowed_commands: ["echo"]}
+  - name: c
+    type: tool
+    provider: shell
+    params: {command: echo, args: ["c"], allowed_commands: ["echo"]}
+"#,
+        );
+        let quick = |start: &str, end: &str| serde_json::json!({"meta": {"created_at": start, "completed_at": end}, "value": "ok"});
+        let state = serde_json::json!({
+            "prime": {
+                "meta": {"created_at": "2026-01-01T00:00:00Z"},
+                "a": quick("2026-01-01T00:00:00.0Z", "2026-01-01T00:00:00.3Z"),
+                "b": quick("2026-01-01T00:00:00.3Z", "2026-01-01T00:00:00.8Z"),
+                "c": quick("2026-01-01T00:00:00.8Z", "2026-01-01T00:00:01.0Z"),
+            }
+        });
+        let mut expanded = std::collections::BTreeSet::new();
+        expanded.insert("prime.a".to_string());
+        let items = build_level_rail_for_expanded(&plan, &state, "prime", &expanded);
+        let stations: Vec<&Station> = items
+            .iter()
+            .filter_map(|it| match it {
+                LevelItem::Station(s) if !s.is_edge => Some(s),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            stations.iter().map(|s| s.path.as_str()).collect::<Vec<_>>(),
+            vec!["prime.a", "prime.b", "prime.c"],
+            "{stations:?}"
+        );
+    }
+
+    #[test]
+    fn a_tree_dynamics_own_trailing_finally_step_continues_on_the_main_row() {
+        let plan = compile_doc(
+            r#"
+effects:
+  - name: prep
+    type: dynamic
+    flow: tree
+    effects:
+      - name: a
+        type: tool
+        provider: shell
+        params: {command: sleep, args: ["1"], allowed_commands: ["sleep"]}
+      - name: b
+        type: tool
+        provider: shell
+        params: {command: sleep, args: ["1"], allowed_commands: ["sleep"]}
+    finally:
+      - name: ready
+        type: tool
+        provider: shell
+        params: {command: sleep, args: ["1"], allowed_commands: ["sleep"]}
+"#,
+        );
+        let state = serde_json::json!({
+            "prime": {
+                "meta": {"created_at": "2026-01-01T00:00:00Z"},
+                "prep": {
+                    "meta": {"created_at": "2026-01-01T00:00:00Z"},
+                    "a": {"meta": {"created_at": "2026-01-01T00:00:00Z", "completed_at": "2026-01-01T00:00:01Z"}, "value": "ok"},
+                    "b": {"meta": {"created_at": "2026-01-01T00:00:00Z"}, "value": "ok"},
+                    "ready": {"meta": {"created_at": null}}
+                }
+            }
+        });
+        let items = build_level_rail_for(&plan, &state, "prime");
+        let kinds: Vec<&str> = items
+            .iter()
+            .map(|it| match it {
+                LevelItem::Station(s) if s.is_edge && s.name == "Start" => "start",
+                LevelItem::Station(s) if s.is_edge && s.name == "End" => "end",
+                LevelItem::Station(s) => {
+                    if s.path == "prime.prep" {
+                        "prep station"
+                    } else if s.path == "prime.prep.ready" {
+                        "ready station"
+                    } else {
+                        "other station"
+                    }
+                }
+                LevelItem::Band(b) if b.path == "prime.prep" => "prep band",
+                LevelItem::Band(_) => "other band",
+                LevelItem::Fork(_) => "fork",
+            })
+            .collect();
+        assert_eq!(
+            kinds,
+            vec!["start", "prep station", "prep band", "ready station", "end"],
+            "{items:?}"
+        );
+        let band = items
+            .iter()
+            .find_map(|it| match it {
+                LevelItem::Band(b) => Some(b),
+                _ => None,
+            })
+            .expect("the dynamic's own band");
+        assert_eq!(band.lanes.len(), 2);
+        assert_eq!(band.lanes[0].path, "prime.prep.a");
+        assert_eq!(band.lanes[1].path, "prime.prep.b");
+        assert!(matches!(
+            band.lanes[0].progress,
+            BandProgress::Finished { .. }
+        ));
+        assert!(matches!(
+            band.lanes[1].progress,
+            BandProgress::Active { .. }
+        ));
+        // Issue #863: `b` is a single-step branch with no inner
+        // station of its own -- its own progress text reads its
+        // elapsed time alone, never its own name a second time.
+        match &band.lanes[1].progress {
+            BandProgress::Active {
+                text,
+                has_inner_station,
+                ..
+            } => {
+                assert!(!has_inner_station);
+                assert_eq!(text, "0.0s");
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn flow_level_band_lane_paths_orders_a_running_lane_before_a_finished_one() {
+        let plan = compile_doc(
+            r#"
+effects:
+  - name: prep
+    type: dynamic
+    flow: tree
+    effects:
+      - name: a
+        type: tool
+        provider: shell
+        params: {command: sleep, args: ["1"], allowed_commands: ["sleep"]}
+      - name: b
+        type: tool
+        provider: shell
+        params: {command: sleep, args: ["1"], allowed_commands: ["sleep"]}
+"#,
+        );
+        let state = serde_json::json!({
+            "prime": {
+                "meta": {"created_at": "2026-01-01T00:00:00Z"},
+                "prep": {
+                    "meta": {"created_at": "2026-01-01T00:00:00Z"},
+                    "a": {"meta": {"created_at": "2026-01-01T00:00:00Z", "completed_at": "2026-01-01T00:00:01Z"}, "value": "ok"},
+                    "b": {"meta": {"created_at": "2026-01-01T00:00:00Z"}, "value": "ok"}
+                }
+            }
+        });
+        let items = build_level_rail_for(&plan, &state, "prime");
+        // `a` is finished and drawn first in `band.lanes` (plan
+        // order); `b` is still running. The band draws running
+        // lanes first, so `↑↓`'s own path list must put `b` ahead
+        // of `a` too.
+        assert_eq!(
+            flow_level_band_lane_paths(&items),
+            vec!["prime.prep.b", "prime.prep.a"]
+        );
+    }
+
+    #[test]
+    fn a_parallel_sections_branch_that_is_a_container_names_its_own_running_step() {
+        let plan = compile_doc(
+            r#"
+effects:
+  - name: prep
+    type: dynamic
+    flow: tree
+    effects:
+      - name: lint
+        type: dynamic
+        effects:
+          - name: scan
+            type: tool
+            provider: shell
+            params: {command: sleep, args: ["1"], allowed_commands: ["sleep"]}
+      - name: fetch
+        type: tool
+        provider: shell
+        params: {command: sleep, args: ["1"], allowed_commands: ["sleep"]}
+"#,
+        );
+        let state = serde_json::json!({
+            "prime": {
+                "meta": {"created_at": "2026-01-01T00:00:00Z"},
+                "prep": {
+                    "meta": {"created_at": "2026-01-01T00:00:00Z"},
+                    "lint": {
+                        "value": null,
+                        "meta": {"created_at": "2026-01-01T00:00:00Z"},
+                        "scan": {"meta": {"created_at": "2026-01-01T00:00:00Z"}, "value": null}
+                    },
+                    "fetch": {"meta": {"created_at": "2026-01-01T00:00:00Z"}, "value": null}
+                }
+            }
+        });
+        let items = build_level_rail_for(&plan, &state, "prime");
+        let band = items
+            .iter()
+            .find_map(|it| match it {
+                LevelItem::Band(b) => Some(b),
+                _ => None,
+            })
+            .expect("the dynamic's own band");
+        let lint = band
+            .lanes
+            .iter()
+            .find(|l| l.name == "lint")
+            .expect("the lint branch's own lane");
+        // Issue #863: `lint` is a container with its own running step
+        // (`scan`) inside it -- unlike a single-step branch, this
+        // lane's own progress text names that inner step.
+        match &lint.progress {
+            BandProgress::Active {
+                text,
+                has_inner_station,
+                ..
+            } => {
+                assert!(has_inner_station);
+                assert!(text.contains("scan"), "{text:?}");
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+    #[test]
+    fn a_decision_keeps_its_own_station_and_fork_at_the_chosen_level() {
+        let plan = compile_doc(
+            r#"
+effects:
+  - name: gate
+    type: if
+    if: {mode: cel, expr: "state.input.x"}
+    then:
+      - name: reply
+        type: tool
+        provider: shell
+        params: {command: sleep, args: ["1"], allowed_commands: ["sleep"]}
+  - name: tail
+    type: tool
+    provider: shell
+    params: {command: sleep, args: ["1"], allowed_commands: ["sleep"]}
+"#,
+        );
+        let state = serde_json::json!({
+            "prime": {
+                "meta": {"created_at": "2026-01-01T00:00:00Z"},
+                "gate": {
+                    "meta": {"created_at": "2026-01-01T00:00:00Z", "completed_at": "2026-01-01T00:00:00Z", "branch": "then"},
+                    "reply": {"meta": {"created_at": "2026-01-01T00:00:00Z"}, "value": "ok"}
+                }
+            }
+        });
+        let items = build_level_rail_for(&plan, &state, "prime");
+        assert!(items.iter().any(|it| matches!(it, LevelItem::Station(s) if s.path == "prime.gate" && s.row_kind == RowKind::If)));
+        assert!(
+            items
+                .iter()
+                .any(|it| matches!(it, LevelItem::Fork(f) if f.path == "prime.gate"))
+        );
+    }
+
+    /// Issue #863: an unnamed `if` writes no row of its own
+    /// ([`build_level`]'s own doc comment) -- the level's own rail
+    /// must splice its decision in the same way the flat rail
+    /// already does, never let its taken branch's step float up as
+    /// a bare top-level station with no decision in front of it.
+    #[test]
+    fn an_unnamed_decision_keeps_its_own_station_and_fork_at_the_chosen_level() {
+        let plan = compile_doc(
+            r#"
+effects:
+  - type: if
+    if: {mode: cel, expr: "false"}
+    then:
+      - name: a_then
+        type: tool
+        provider: shell
+        params: {command: sleep, args: ["0.1"], allowed_commands: ["sleep"]}
+  - type: if
+    if: {mode: cel, expr: "true"}
+    then:
+      - name: b_then
+        type: tool
+        provider: shell
+        params: {command: sleep, args: ["0.1"], allowed_commands: ["sleep"]}
+"#,
+        );
+        let state = serde_json::json!({
+            "prime": {
+                "meta": {"created_at": "2026-01-01T00:00:00Z", "completed_at": "2026-01-01T00:00:00Z"},
+                "b_then": {
+                    "meta": {"created_at": "2026-01-01T00:00:00Z", "completed_at": "2026-01-01T00:00:00Z"},
+                    "value": "ok"
+                }
+            }
+        });
+        let items = build_level_rail_for(&plan, &state, "prime");
+        let decision_paths: Vec<&str> = items
+            .iter()
+            .filter_map(|it| match it {
+                LevelItem::Station(s) if s.row_kind == RowKind::If => Some(s.path.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            decision_paths.len(),
+            2,
+            "expected both unnamed ifs to keep their own decision station: {items:?}"
+        );
+        assert!(
+            !items.iter().any(
+                |it| matches!(it, LevelItem::Station(s) if s.path == "prime.a_then" || s.path == "prime.b_then")
+            ),
+            "a taken branch's own step must only ever draw inside its decision's fork, never as a bare top-level station: {items:?}"
+        );
+        assert!(
+            items
+                .iter()
+                .any(|it| matches!(it, LevelItem::Fork(f) if f.lanes.iter().any(|l| lane_owns(l, "prime.b_then")))),
+            "expected b's own taken lane to hold its real step: {items:?}"
+        );
     }
 
     /// Issue #635's own vacuous-else shape (ported for #779's unit
@@ -3436,6 +5676,8 @@ mod tests {
                 &zone,
                 None,
                 "2026-01-01T00:00:00Z",
+                "prime",
+                &Default::default(),
             );
             let decision = screen
                 .selected_decision

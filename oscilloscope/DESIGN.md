@@ -3920,7 +3920,9 @@ named or inferred decision and a fork's own host (a loop, a parallel
 taken lane's stations right in; a loop's or a `dynamic`'s own lanes
 stay their own separate zones, reached only by ↑↓ first, the same as
 before. Following a live run, ←→ still scrolls the rail exactly as
-it already did.
+it already did. On the Flow's level rail (§6.3g), ←→ and ↑↓ reach
+only what the level draws: its own stations in order, and the lanes
+of the band drawn at that level.
 
 The full-screen step (`enter`, shared by every screen) now has every
 section the run recorded, each only when the node has data for it:
@@ -4445,6 +4447,107 @@ being replaced by the next pass's own, and a pass reading its own label.
 - **A run replaced while it is still running** (the first engine stopped, a second started in the same directory) switches the same way. The replaced run gets no history entry of its own unless it had already ended (DESIGN.md §2.1 rule 7's own `completed_at` test) before being replaced -- a run killed outright, with no final write at all, never gets one.
 - **Once replaced, a run never takes the screen back.** osi keeps every run id this watch has ever switched away from, and never switches to one of them again: a live-state write naming one, however long after the switch -- the replaced run's own process has no way to know it no longer owns the screen, and keeps writing until it notices its own output replaced out from under it or simply exits -- is ignored for the switch, and is not shown. What this doesn't cover: once two engines write into the very same directory, their own `--events` lines land in the very same file, interleaved in whatever order each one appends them, with no run id of their own to tell one engine's lines apart from the other's; only the live state's own `_run_id` carries that separation, which is why a repeated write from an already-replaced run keeps getting ignored by it, but the two engines' own events can't be.
 - Plain `--log` output and `--glance` follow the same switch within one invocation (the TUI's own fallback for when no TUI is available, `--log`'s own non-TTY stream, and `--glance`'s rewritten-in-place line, all driven by the same `observe_tick_watch`): `--log`'s new run's own lines print after its own `■ run started` line, and `--glance`'s line switches to the new run's name, label and clock. Neither keeps running past the point its own run has *ended* cleanly (DESIGN.md's usual "the process exited" rule) -- only a replacement that arrives before that point, while the run it replaces is still going, is ever caught within one invocation. `--glance --once` is unaffected: one read, one line, as before.
+
+### 6.3g The Flow rail's own level (issue #863)
+
+The rail no longer flattens the whole plan onto one scrolling track. It draws one
+container's own steps at a time -- while following, the innermost container that holds
+everything running and has more than one step of its own -- with a breadcrumb above it
+naming every loop container between the run's own root and that level, each with its own
+progress, and every other container on the way down that is one of several steps of its
+own parent.
+
+`oscilloscope_core::level::choose_level` is the one function this comes down to: starting
+at the run's own root, keep descending into a container's one own child (never stop on a
+container with exactly one step of its own -- "a level that is a `use` child with a single
+step shows its parent" is this rule, not a separate one), or into the one child that is
+both live and itself a container; stop once a container's own children are two or more and
+no single one of them is both live and has steps of its own. A container with several
+live children at once (a parallel `dynamic`/tree loop's own branches) never has a single
+one to descend into, so the walk always stops at the parallel section's own host, never
+inside one branch -- the host is still drawn as a station, with its branches as a lane
+band right after it, the same place a decision's fork or a sequential loop's join already
+sits in the plain station sequence. A container whose own chain of single-child wrappers
+bottoms out at a parallel section, rather than at a plain leaf, is a level of its own there
+too: the section's own station and band draw in the wrapper's place, instead of the walk
+stopping one step short with no band at all -- a `use` holding one tree `dynamic` directly,
+or a sequential loop whose own pass holds one, both reach it this way.
+
+`choose_level` takes the caller's own previous level as a second argument and prefers
+descending into whichever child still holds it once nothing under the current container is
+uniquely live any more -- the one mechanism behind two rules the frames don't separately
+pin down: a moment between two steps (the container itself still reads running, but no one
+child does yet) never pulls the rail back up to the run's own root, and once a run has
+ended -- nothing anywhere reads running any more -- the same fallback freezes the level
+exactly where the run left off. The Flow screen does not keep that frozen level: once the
+run has ended and follow is on, `main.rs` shows the run's own level instead. The breadcrumb (`oscilloscope_core::level::
+breadcrumb`) walks the same ancestor chain and names every `RowKind::Loop` on it (`rounds 2
+of ≤6` for a `while` loop reading its own bound off `loop_progress.total`, `items 5 of 6`
+for an `each` loop), and every other container on the way down that is one of two or more
+direct children of its own parent (`is_one_of_several_steps`: a `use` among other steps, a
+tree dynamic's own branch), with no count of its own -- a parent's lone step still folds
+away before the breadcrumb ever sees it, the same single-child chain [`fold_rows`](#)
+already folds into the rail's own first station label instead, so naming it twice would be
+redundant, not just noisy. The row itself is cut from the left with a single `⋯` once it
+does not fit `tui.rs`'s own breadcrumb width, keeping as many of its own trailing
+(innermost) segments as still do, the same rule the detail pane's own title already follows
+for a different breadcrumb.
+
+`choose_level`/`breadcrumb` are unit-tested, pure functions operating on the Tape's own
+folded rows; `rail::build_level_rail` is the renderer's own counterpart, one `LevelItem`
+list for a given host path. It gives the run's own root the `Start`/`End` markers
+`build_rail`'s All tiles already use, then walks the host's direct children one at a time
+(`build_level_children`), splicing in an unnamed `if`'s own decision
+(`PlanTree::unnamed_if_decisions`) the same way the flat rail does and merging consecutive
+finished quick steps (`merge_quick_level_steps`, over `fold::is_quick_step`) into one
+station with a count -- unless `enter` already opened that group in place
+(`flow_level_quick_group`, `App::flow_quick_open_target`, kept in `expanded_quick_steps`),
+the same "expand in place" the Tape's own quick-steps row already does, in which case the
+level's rail draws those steps as their own stations instead. A child that is itself worth
+entering as a level (`enters_its_own_level`) but isn't the chosen one collapses to a single station
+(`build_one_level_child`, `collapsed_loop_station` for a loop); a parallel `dynamic`/tree
+loop becomes its own station plus the band right after it (`build_level_band`): every live
+or finished branch or pass is a `BandLane` (`build_band_lane`), and every pass a tree
+loop's own `loop_progress.total` already names but hasn't dispatched yet, or every branch
+the plan already names but the run hasn't started, gets a waiting lane of its own
+(`waiting_pass_lane`) -- running lanes first, then finished, then waiting, plan order
+within each group.
+
+`enter_level`, `exit_level` and `adjacent_pass` are the three functions the keys come down
+to, each read against the rail's current level rather than the plain selection:
+`App::flow_enter_target`/`flow_exit_target`/`flow_pass_prev`/`flow_pass_next` hold their
+output, refreshed on every rebuild the same way `flow_rows` already is, and `keys.rs`'s own
+`enter`/`esc`/`[`/`]` arms read them ahead of their older, step-level meaning -- a step, a
+decision or a parallel section's own host still falls through to opening the selection
+full-screen, since none of the four ever has a target there. `exit_level`'s own climb
+(`esc`) never stops at a sequential loop's own pass, whichever pass it was left at, or at a
+container whose only step is a parallel section: it always continues past the loop itself,
+and past such a single-step wrapper, selecting whichever of the two it finds, the same way
+`enter_level`'s own descent treats both. `adjacent_pass` (`[`/`]`) acts only on a sequential
+loop's own passes -- a tree loop's own lanes share the same `iter_N` path shape but are a
+parallel section's own band, which `[`/`]` never step between; when the neighbouring pass
+has no row at the level's own path (its wrapper not built yet, or it took another branch),
+it falls back to the level `enter` would reach inside that pass, then to the pass itself.
+All four turn follow off, the same way `←→`/`↑↓` already do; `f` turns it back on and returns
+the view to `flow_followed_level`, updated only from `choose_level`'s own output -- never
+from a level `enter`/`esc` picked by hand, which would otherwise leave `f` frozen on that
+hand pick through a quiet moment with nothing live.
+
+`flow_level_resolve_scroll` (`tui.rs`) is the flat rail's own `flow_resolve_scroll`, read
+against the level's own items instead of the whole plan: with follow on, it keeps the Now
+arrow -- or, once the run has ended, the frontier -- in view with the same 60 %-of-the-width
+rule (`flow_level_scroll_to_boundary`); with follow off, a manual scroll or a selection
+landing back on the followed row turns it back on once Now is already in view, otherwise
+the selected station's own column decides the scroll instead.
+
+The design's two new frames (`flow--nested--187x61`, `flow--parallel--187x61`, and their
+120×30/80×24 variants) are golden tests now (`flow_nested_187x61_matches_the_frame`,
+`flow_parallel_187x61_matches_the_frame`, and their sibling sizes), built from a recorded
+run (`design/fixtures/levels/`): a `while` loop of `use` children, each an `each` loop of
+three items with a prompt and two tools, then a four-wide tree `dynamic` of `use` children,
+then a `finally:` step. The three earlier Flow frames (`flow--normal--120x30`,
+`flow--folded--120x30`, `flow--normal--80x24`) were redrawn the same way, row for row,
+against the shipped renderer's own output.
 
 ### 6.4 Tests
 

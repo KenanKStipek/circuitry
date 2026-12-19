@@ -1124,12 +1124,24 @@ fn pressing_2_during_a_live_run_opens_the_flow_screen() {
         screen.contains("Flow \u{b7}"),
         "expected the Flow screen's own rail pane after pressing 2; screen:\n{screen}"
     );
+    // Issue #863: the level is a container with two or more steps of
+    // its own, or the run -- `gate`'s own `then:` holds one step
+    // (`slow`) alone, so the level stays the run itself, with the
+    // decision drawn alongside the run's own Start/End sentinels,
+    // never just the one leaf station on its own. The breadcrumb row
+    // (`run`, above the Now marker's own row) is only ever drawn by
+    // the level rail -- the earlier, flattened rail had no such row,
+    // so checking for it tells the two apart.
     let screen = wait_for_screen_texts(
         &captured_buf,
-        &["◆", "gate", "Story"],
+        &["■ Start", "◆", "gate", "slow", "■ End", "Story", "run"],
         Duration::from_secs(10),
     );
     {
+        assert!(
+            screen.contains("■ Start"),
+            "expected the run's own Start sentinel after pressing 2; screen:\n{screen}"
+        );
         assert!(
             screen.contains("◆"),
             "expected the named if's own decision row after pressing 2; screen:\n{screen}"
@@ -1139,8 +1151,24 @@ fn pressing_2_during_a_live_run_opens_the_flow_screen() {
             "expected gate's own row after pressing 2; screen:\n{screen}"
         );
         assert!(
+            screen.contains("slow"),
+            "expected the taken branch's own row after pressing 2; screen:\n{screen}"
+        );
+        assert!(
+            screen.contains("■ End"),
+            "expected the run's own End sentinel after pressing 2; screen:\n{screen}"
+        );
+        assert!(
             screen.contains("Story"),
             "expected the Story pane's own border title after pressing 2; screen:\n{screen}"
+        );
+        let breadcrumb_line = screen
+            .lines()
+            .find(|line| line.trim_matches('│').trim() == "run");
+        assert!(
+            breadcrumb_line.is_some(),
+            "expected the level rail's own breadcrumb row (`run`) after pressing 2, a row \
+             only the level rail draws; screen:\n{screen}"
         );
     }
 
@@ -1206,10 +1234,13 @@ fn pressing_2_during_a_live_run_opens_the_flow_screen() {
     assert_no_leftover_process(work.path());
 }
 
-/// Issue #691's own acceptance item: `↓`/`↑` select a lane on the
-/// Flow screen over a live tree loop's own passes, turning follow
-/// off and back on the same way the Tape's own land-back rule
-/// does; `+`/`-` open and fold the selected fork's own lanes.
+/// Issue #863's own band: `↓`/`↑` select a lane on the Flow
+/// screen over a live loop's own passes, turning follow off and
+/// back on the same way the Tape's own land-back rule does; `+`/`-`
+/// fold and open the band. With room for every lane (a tall enough
+/// pane), the band starts open -- one row per lane -- rather than
+/// folded, so `-`/`+` are exercised in that order here, not `+`
+/// first.
 #[test]
 fn flow_up_down_and_plus_minus_select_and_fold_a_live_loops_own_lanes() {
     if !e2e_enabled() {
@@ -1222,7 +1253,129 @@ fn flow_up_down_and_plus_minus_select_and_fold_a_live_loops_own_lanes() {
     let doc = write_doc(
         work.path(),
         "do.yml",
-        "interface:\n  inputs:\n    items: {type: array, default: [\"a\", \"b\", \"c\", \"d\"]}\neffects:\n  - type: loop\n    name: fan\n    each:\n      in: input.items\n    flow: tree\n    max_concurrency: 1\n    body:\n      - name: slow\n        type: tool\n        provider: shell\n        params:\n          command: tail\n          args: [\"-f\", \"/dev/null\"]\n          allowed_commands: [\"tail\"]\n",
+        "interface:\n  inputs:\n    items: {type: array, default: [\"a\", \"b\", \"c\", \"d\"]}\neffects:\n  - type: loop\n    name: fan\n    each:\n      in: input.items\n    flow: tree\n    max_concurrency: 4\n    body:\n      - name: slow\n        type: tool\n        provider: shell\n        params:\n          command: tail\n          args: [\"-f\", \"/dev/null\"]\n          allowed_commands: [\"tail\"]\n",
+    );
+    let config = write_doc(work.path(), "config.json", SCRIPTED_CONFIG);
+
+    let (master, slave_path) = open_pty();
+    let mut master = master;
+    let captured_buf = drain_continuously(master.try_clone().expect("dup the pty master"));
+
+    let doc_arg = doc.as_os_str();
+    let config_arg = config.as_os_str();
+    let out_dir_arg = out_dir.path().as_os_str();
+    let child = spawn_osi_on_pty(
+        &home,
+        &slave_path,
+        &[doc_arg, config_arg, OsStr::new("--out-dir"), out_dir_arg],
+    );
+
+    wait_for_pattern(&captured_buf, b"\x1b[?1049h", Duration::from_secs(20));
+    // Every lane is real and running at once (`max_concurrency: 4`),
+    // so the band never carries an ahead placeholder that `↑`/`↓`
+    // can't actually land on.
+    wait_for_step_start(
+        &out_dir.path().join("events.jsonl"),
+        "prime.fan.iter_3.slow",
+        Duration::from_secs(20),
+    );
+    std::thread::sleep(SIGNAL_DELAY);
+
+    send_bytes(&mut master, b"2");
+    // The band draws open from the very first frame (DESIGN.md
+    // §6.3g: "it starts open when the pane has the rows"): the
+    // host station, the double-lined top join, one row per lane and
+    // the bottom join, all in the one wait.
+    wait_for_screen_texts(
+        &captured_buf,
+        &["fan", "═╦═", "╠═ ● b", "╠═ ● c", "╚═ ● d", "═╩══"],
+        Duration::from_secs(10),
+    );
+
+    // `↑` with nothing selected lands on the last lane, `d` -- a
+    // different lane than the one follow is itself on (`a`, the
+    // first running pass): the Selected pane now names it (the
+    // body is one step, so `d`'s own station reads as that step
+    // directly), and the title loses `Following`.
+    send_bytes(&mut master, b"\x1b[A");
+    wait_for_screen(&captured_buf, Duration::from_secs(10), |screen| {
+        screen.contains("iter_3") && screen.contains("Selected") && !screen.contains("Following")
+    });
+
+    // `-` folds the band back to its own `N lanes +` block.
+    send_bytes(&mut master, b"-");
+    wait_for_screen_text(&captured_buf, "4 lanes +", Duration::from_secs(10));
+
+    // `+` opens it again -- real lane content (a station per lane)
+    // replaces the folded block.
+    send_bytes(&mut master, b"+");
+    wait_for_screen_texts(
+        &captured_buf,
+        &["╠═ ● b", "╠═ ● c", "╚═ ● d"],
+        Duration::from_secs(10),
+    );
+
+    // `f` brings `Following` back.
+    send_bytes(&mut master, b"f");
+    wait_for_screen_text(&captured_buf, "Following", Duration::from_secs(10));
+
+    send_bytes(&mut master, b"q");
+    // Confirming a live-run cancel with `y` only works once the
+    // confirm dialog is actually on screen -- a fixed delay here
+    // raced it on a loaded machine (osi dropped the `y`, never
+    // quit, and this hit its own exit wait's hard cap).
+    wait_for_screen_text(&captured_buf, "cancel the run", Duration::from_secs(10));
+    send_bytes(&mut master, b"y");
+    // A live-run cancel kills the step's own subprocess before
+    // osi can exit -- more headroom than a plain quit needs.
+    let status = wait_with_timeout(child, Duration::from_secs(60));
+    assert_eq!(
+        status.code(),
+        Some(130),
+        "osi should exit 130 (cancelled), got {status:?}"
+    );
+
+    assert_no_leftover_process(work.path());
+}
+
+/// [`flow_levels_walk_a_while_loops_own_passes_and_back_out_to_the_run`]
+/// and its electricity twin share this document: each pass's own
+/// `slow` step holds until the test writes its own release file (at
+/// most 60 s) -- every key and read the test makes while a pass is
+/// current happens while that pass's `slow` step is still running,
+/// instead of racing a fixed sleep.
+fn doc_while_with_held_second_pass(release_1: &Path, release_2: &Path) -> String {
+    format!(
+        "effects:\n  - name: rounds\n    type: loop\n    while:\n      mode: cel\n      expr: \"state.iter.count < 2\"\n    max_iterations: 5\n    body:\n      - name: quick\n        type: tool\n        provider: shell\n        params:\n          command: sleep\n          args: [\"0\"]\n          allowed_commands: [\"sleep\"]\n      - name: slow\n        type: tool\n        provider: shell\n        params:\n          command: sh\n          args: [\"-c\", \"if [ {{{{_loop_index}}}} -eq 0 ]; then f='{}'; else f='{}'; fi; i=0; while [ ! -f $f ] && [ $i -lt 600 ]; do sleep 0.1; i=$((i+1)); done\"]\n          allowed_commands: [\"sh\"]\n  - name: after\n    type: tool\n    provider: shell\n    params:\n      command: sleep\n      args: [\"0.1\"]\n      allowed_commands: [\"sleep\"]\n",
+        release_1.display(),
+        release_2.display()
+    )
+}
+
+/// Issue #863's own levels, on a sequential `while` loop of two
+/// passes (a quick step, then one that holds until the test
+/// releases it), followed by one more step: while pass 1 runs, with
+/// no key pressed, the breadcrumb names it and the rail holds both
+/// of its own steps; `[` and `]` walk to the other pass once the
+/// loop has moved on, turning follow off and `f` back on; `esc`
+/// shows the run's own level, with the loop collapsed to one
+/// station naming its own progress; `enter` on that station goes
+/// back in.
+#[test]
+fn flow_levels_walk_a_while_loops_own_passes_and_back_out_to_the_run() {
+    if !e2e_enabled() {
+        eprintln!("skipping: OSI_E2E_COF not set or cof not on PATH");
+        return;
+    }
+    let home = TestHome::new();
+    let work = tempfile::tempdir().unwrap();
+    let out_dir = tempfile::tempdir().unwrap();
+    let release_1 = work.path().join("release-1");
+    let release_2 = work.path().join("release-2");
+    let doc = write_doc(
+        work.path(),
+        "do.yml",
+        &doc_while_with_held_second_pass(&release_1, &release_2),
     );
     let config = write_doc(work.path(), "config.json", SCRIPTED_CONFIG);
 
@@ -1242,53 +1395,183 @@ fn flow_up_down_and_plus_minus_select_and_fold_a_live_loops_own_lanes() {
     wait_for_pattern(&captured_buf, b"\x1b[?1049h", Duration::from_secs(20));
     wait_for_step_start(
         &out_dir.path().join("events.jsonl"),
-        "prime.fan.iter_0.slow",
+        "prime.rounds.iter_0.slow",
         Duration::from_secs(20),
     );
     std::thread::sleep(SIGNAL_DELAY);
 
-    let before_2 = captured_buf.lock().unwrap().len();
     send_bytes(&mut master, b"2");
-    wait_for_pattern_since(&captured_buf, before_2, b"fan", Duration::from_secs(10));
-    {
-        let whole = captured_buf.lock().unwrap().clone();
-        let screen = support::screen_grid(complete_frames(&whole), 200, 60).join("\n");
-        assert!(
-            screen.contains("fan") && screen.contains("4 lanes"),
-            "expected the loop's own folded lane band after pressing 2; screen:\n{screen}"
-        );
-    }
-
-    // `+` opens three lanes; the fork then draws real lane content
-    // (a station per open lane) instead of the folded band alone.
-    send_bytes(&mut master, b"+");
-    wait_for_screen_text(&captured_buf, "slow", Duration::from_secs(10));
-
-    // `↓` selects the next lane; `↑` selects back.
-    send_bytes(&mut master, b"\x1b[B");
-    std::thread::sleep(Duration::from_millis(400));
-    send_bytes(&mut master, b"\x1b[A");
-    std::thread::sleep(Duration::from_millis(400));
-
-    // `-` folds the lanes back into their own band.
-    send_bytes(&mut master, b"-");
-    wait_for_screen_text(&captured_buf, "lanes +", Duration::from_secs(10));
-
-    send_bytes(&mut master, b"q");
-    // Confirming a live-run cancel with `y` only works once the
-    // confirm dialog is actually on screen -- a fixed delay here
-    // raced it on a loaded machine (osi dropped the `y`, never
-    // quit, and this hit its own exit wait's hard cap).
-    wait_for_screen_text(&captured_buf, "cancel the run", Duration::from_secs(10));
-    send_bytes(&mut master, b"y");
-    // A live-run cancel kills the step's own subprocess before
-    // osi can exit -- more headroom than a plain quit needs.
-    let status = wait_with_timeout(child, Duration::from_secs(60));
-    assert_eq!(
-        status.code(),
-        Some(130),
-        "osi should exit 130 (cancelled), got {status:?}"
+    // Pass 1 is live, no key pressed yet: the breadcrumb and both of
+    // the pass's own steps, all in the one wait.
+    wait_for_screen_texts(
+        &captured_buf,
+        &["rounds 1 of ≤5", "quick", "slow"],
+        Duration::from_secs(10),
     );
+
+    // Only now does pass 1's `slow` step end.
+    std::fs::write(&release_1, b"").expect("release pass 1's slow step");
+
+    // Pass 2 starts on its own, with follow still on and no key
+    // pressed -- the level moves with it.
+    wait_for_step_start(
+        &out_dir.path().join("events.jsonl"),
+        "prime.rounds.iter_1.slow",
+        Duration::from_secs(20),
+    );
+    wait_for_screen_text(&captured_buf, "rounds 2 of ≤5", Duration::from_secs(10));
+
+    // `[` shows pass 1 again: its own breadcrumb, both of its steps
+    // (long since finished), and no `Following` any more.
+    send_bytes(&mut master, b"[");
+    wait_for_screen(&captured_buf, Duration::from_secs(10), |screen| {
+        screen.contains("rounds 1 of ≤5")
+            && screen.contains("quick")
+            && screen.contains("slow")
+            && !screen.contains("Following")
+    });
+
+    // `]` shows pass 2 again, still with follow off.
+    send_bytes(&mut master, b"]");
+    wait_for_screen(&captured_buf, Duration::from_secs(10), |screen| {
+        screen.contains("rounds 2 of ≤5") && !screen.contains("Following")
+    });
+
+    // `f` brings `Following` back.
+    send_bytes(&mut master, b"f");
+    wait_for_screen_text(&captured_buf, "Following", Duration::from_secs(10));
+
+    // `esc` shows the run's own level: the loop collapsed to one
+    // station, naming its own progress, between the run's own
+    // Start and End.
+    send_bytes(&mut master, b"\x1b");
+    wait_for_screen(&captured_buf, Duration::from_secs(10), |screen| {
+        screen.contains("■ Start")
+            && screen.contains("rounds")
+            && screen.contains("2 of ≤5")
+            && screen.contains("■ End")
+    });
+
+    // `enter` on the loop's own station goes back in, to its last
+    // pass's own two steps.
+    send_bytes(&mut master, b"\r");
+    wait_for_screen(&captured_buf, Duration::from_secs(10), |screen| {
+        screen.contains("rounds 2 of ≤5") && screen.contains("quick") && screen.contains("slow")
+    });
+
+    // Every key and read above has happened while pass 2's `slow`
+    // step was still parked on `release_2` -- only now does it end.
+    std::fs::write(&release_2, b"").expect("release pass 2's slow step");
+
+    wait_for_pattern(&captured_buf, b"Ended", Duration::from_secs(30));
+    send_bytes(&mut master, b"q");
+    let status = wait_with_timeout(child, Duration::from_secs(30));
+    assert!(status.success(), "osi should exit 0, got {status:?}");
+
+    assert_no_leftover_process(work.path());
+}
+
+/// [`flow_levels_walk_a_while_loops_own_passes_and_back_out_to_the_run`],
+/// against a real `electricity` build instead of `cof`.
+#[test]
+fn flow_levels_walk_a_while_loops_own_passes_and_back_out_to_the_run_on_electricity() {
+    if !e2e_electricity_enabled() {
+        eprintln!("skipping: OSI_E2E_ELECTRICITY not set or electricity not on PATH");
+        return;
+    }
+    let home = TestHome::new();
+    let work = tempfile::tempdir().unwrap();
+    let out_dir = tempfile::tempdir().unwrap();
+    let release_1 = work.path().join("release-1");
+    let release_2 = work.path().join("release-2");
+    let doc = write_doc(
+        work.path(),
+        "do.yml",
+        &doc_while_with_held_second_pass(&release_1, &release_2),
+    );
+    let config = write_doc(work.path(), "config.json", ELECTRICITY_CONFIG);
+
+    let (master, slave_path) = open_pty();
+    let mut master = master;
+    let captured_buf = drain_continuously(master.try_clone().expect("dup the pty master"));
+
+    let doc_arg = doc.as_os_str();
+    let config_arg = config.as_os_str();
+    let out_dir_arg = out_dir.path().as_os_str();
+    let child = spawn_osi_on_pty(
+        &home,
+        &slave_path,
+        &[
+            doc_arg,
+            config_arg,
+            OsStr::new("--engine"),
+            OsStr::new("electricity"),
+            OsStr::new("--out-dir"),
+            out_dir_arg,
+        ],
+    );
+
+    wait_for_pattern(&captured_buf, b"\x1b[?1049h", Duration::from_secs(20));
+    wait_for_step_start(
+        &out_dir.path().join("events.jsonl"),
+        "prime.rounds.iter_0.slow",
+        Duration::from_secs(20),
+    );
+    std::thread::sleep(SIGNAL_DELAY);
+
+    send_bytes(&mut master, b"2");
+    wait_for_screen_texts(
+        &captured_buf,
+        &["rounds 1 of ≤5", "quick", "slow"],
+        Duration::from_secs(10),
+    );
+
+    std::fs::write(&release_1, b"").expect("release pass 1's slow step");
+
+    wait_for_step_start(
+        &out_dir.path().join("events.jsonl"),
+        "prime.rounds.iter_1.slow",
+        Duration::from_secs(20),
+    );
+    wait_for_screen_text(&captured_buf, "rounds 2 of ≤5", Duration::from_secs(10));
+
+    send_bytes(&mut master, b"[");
+    wait_for_screen(&captured_buf, Duration::from_secs(10), |screen| {
+        screen.contains("rounds 1 of ≤5")
+            && screen.contains("quick")
+            && screen.contains("slow")
+            && !screen.contains("Following")
+    });
+
+    send_bytes(&mut master, b"]");
+    wait_for_screen(&captured_buf, Duration::from_secs(10), |screen| {
+        screen.contains("rounds 2 of ≤5") && !screen.contains("Following")
+    });
+
+    send_bytes(&mut master, b"f");
+    wait_for_screen_text(&captured_buf, "Following", Duration::from_secs(10));
+
+    send_bytes(&mut master, b"\x1b");
+    wait_for_screen(&captured_buf, Duration::from_secs(10), |screen| {
+        screen.contains("■ Start")
+            && screen.contains("rounds")
+            && screen.contains("2 of ≤5")
+            && screen.contains("■ End")
+    });
+
+    send_bytes(&mut master, b"\r");
+    wait_for_screen(&captured_buf, Duration::from_secs(10), |screen| {
+        screen.contains("rounds 2 of ≤5") && screen.contains("quick") && screen.contains("slow")
+    });
+
+    // Every key and read above has happened while pass 2's `slow`
+    // step was still parked on `release_2` -- only now does it end.
+    std::fs::write(&release_2, b"").expect("release pass 2's slow step");
+
+    wait_for_pattern(&captured_buf, b"Ended", Duration::from_secs(30));
+    send_bytes(&mut master, b"q");
+    let status = wait_with_timeout(child, Duration::from_secs(30));
+    assert!(status.success(), "osi should exit 0, got {status:?}");
 
     assert_no_leftover_process(work.path());
 }

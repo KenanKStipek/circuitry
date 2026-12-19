@@ -388,6 +388,13 @@ pub struct PlanTree {
     /// 1's "every earlier plan sibling is complete", which needs each
     /// chain op's own direct siblings, not its whole subtree.
     earlier_siblings: HashMap<String, Vec<String>>,
+    /// [`earlier_siblings`]'s own mirror (issue #863): every op's
+    /// display path to the *later* siblings in the same
+    /// `Region::Block` call -- the Flow rail's own level needs a not-
+    /// yet-started chain sibling's name and kind straight from the
+    /// plan, since it has no row of its own yet for anything observed
+    /// to project it from.
+    later_siblings: HashMap<String, Vec<String>>,
     /// A transparent `if`'s own two branches (#433):
     /// every real path a `then`/`else` branch contributes, mapped to
     /// every real path the *other* side contributes. Only one side
@@ -421,6 +428,7 @@ impl PlanTree {
             leaf_paths: Vec::new(),
             countable_paths: Vec::new(),
             earlier_siblings: HashMap::new(),
+            later_siblings: HashMap::new(),
             branch_alternates: HashMap::new(),
             unnamed_if_decisions: Vec::new(),
             unnamed_loop_body_paths: HashSet::new(),
@@ -525,6 +533,17 @@ impl PlanTree {
             .unwrap_or(&[])
     }
 
+    /// [`earlier_siblings`](Self::earlier_siblings)'s own mirror:
+    /// `path`'s later siblings in declaration order within its own
+    /// enclosing chain (`Region::Block`) -- empty for a path that
+    /// isn't a direct child of one, same as `earlier_siblings`.
+    pub fn later_siblings(&self, path: &str) -> &[String] {
+        self.later_siblings
+            .get(path)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+    }
+
     /// Every real path belonging to the *other* side of `path`'s own
     /// `if`/`else`, when it's inside one — empty for
     /// anything else, including an `if` with no `else` at all.
@@ -598,6 +617,7 @@ impl PlanTree {
             }
         }
         let mut earlier_siblings = HashMap::new();
+        let mut later_siblings = HashMap::new();
         let mut branch_alternates = HashMap::new();
         let mut unnamed_if_decisions = Vec::new();
         let mut unnamed_loop_body_paths = HashSet::new();
@@ -608,6 +628,7 @@ impl PlanTree {
             leaf_paths: &mut leaf_paths,
             countable_paths: &mut countable_paths,
             earlier_siblings: &mut earlier_siblings,
+            later_siblings: &mut later_siblings,
             branch_alternates: &mut branch_alternates,
             unnamed_if_decisions: &mut unnamed_if_decisions,
             unnamed_loop_body_paths: &mut unnamed_loop_body_paths,
@@ -621,6 +642,7 @@ impl PlanTree {
             leaf_paths,
             countable_paths,
             earlier_siblings,
+            later_siblings,
             branch_alternates,
             unnamed_if_decisions,
             unnamed_loop_body_paths,
@@ -734,6 +756,7 @@ struct WalkCtx<'a> {
     leaf_paths: &'a mut Vec<String>,
     countable_paths: &'a mut Vec<String>,
     earlier_siblings: &'a mut HashMap<String, Vec<String>>,
+    later_siblings: &'a mut HashMap<String, Vec<String>>,
     branch_alternates: &'a mut HashMap<String, Vec<String>>,
     unnamed_if_decisions: &'a mut Vec<UnnamedIfDecision>,
     unnamed_loop_body_paths: &'a mut HashSet<String>,
@@ -1434,6 +1457,9 @@ fn walk_block(
             ctx.earlier_siblings
                 .entry(display.clone())
                 .or_insert_with(|| earlier.clone());
+            ctx.later_siblings
+                .entry(display.clone())
+                .or_insert_with(|| collect_block_paths(&ops[i + 1..], graft));
             earlier.push(display);
             walk_op(op, graft, Some(Flow::Chain), trie, ctx);
         }
@@ -1495,6 +1521,7 @@ fn try_graft_use(child_rel: &str, use_path: &EffectPath, trie: &mut TrieNode, ct
             leaf_paths: ctx.leaf_paths,
             countable_paths: ctx.countable_paths,
             earlier_siblings: ctx.earlier_siblings,
+            later_siblings: ctx.later_siblings,
             branch_alternates: ctx.branch_alternates,
             unnamed_if_decisions: ctx.unnamed_if_decisions,
             unnamed_loop_body_paths: ctx.unnamed_loop_body_paths,

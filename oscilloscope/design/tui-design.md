@@ -342,23 +342,23 @@ keeps only the running rows; the title shortens to
 ### 2.3 Flow (`2`)
 
 ```text
- osi  demo.yml · ochre-desert · ● Running 3.6s                                                         FLOW    12:50:50
+ osi  demo.yml · ochre-desert · ● Running 3.6s                                                         FLOW    12:50:50 
 ╭─ Flow · 6/14 · ▰ = 50 t · Following ─────────────────────────────────────────────────────────────────────────────────╮
-│                                                                                               ▾ Now 12:50:50 · 3.6s  │
-│■ Start   ── ✓ kind    ── ✓ tests   ── ◆ gate    ─┬─ ✓ reply   ─┴── ⟳ drafts  ─┬─ ✓ draft   ── ● pause   ─┴── · flaky │
-│12:50:47     215 t +6%    3.0s         → then     │  389 t +47% │   0/3 passes │  cats 130 t   0.6s       │   tool · l│
-│cof 0.1.0    ▰▰▰▰▱▱▱▱     sleep 3      kind!=""   │  ▰▰▰▰▰▰▰▰   │   261 t      │  ▰▰▰▱▱▱▱▱     sleep 1    │   usual — │
-│                                                  └─ · reply   ─┘              ├─ ✓ draft   ── ● pause   ─┤           │
-│                                                     not taken                 │  dogs 131 t   0.6s       │           │
-│                                                                               │  ▰▰▰▱▱▱▱▱     sleep 1    │           │
-│                                                                               └─ · draft   ── · pause   ─┘           │
-│                                                                                  birds        sleep 1                │
-│                                                                                  usual 155    queued                 │
+│ run                                                                                                                  │
+│                                                                                  ▾ Now 12:50:50 · 3.6s               │
+│■ Start   ── ✓ kind    ── ✓ tests   ── ◆ gate    ─┬─ ✓ reply   ─┴── ⟳ drafts  ═╦═ ● cats     ● pause 0.6s      ═╩══ · │
+│12:50:47     215 t +6%    3.0s         → then     │  389 t +47% │   3 wide     ╠═ ● dogs     ● pause 0.6s      ═╣   to│
+│cof 0.1.0    ▰▰▰▰▱▱▱▱     sleep 3      kind!=""   │  ▰▰▰▰▰▰▰▰   │   2 running  ╚═ · birds                      ═╝   us│
+│                                                  └─ · reply   ─┘                                                     │
+│                                                     not taken                                                        │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
 │                                                                                                                      │
 │                                                                                                                      │
 │                                                                                                                      │
 │ ◂ Start   ▸ flaky · summary · End                                                                                    │
-│ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━────────────────────── │
+│ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━────────────────────────── │
 │──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────│
 │ Totals ↑796 ↓69 · 865 t  +12% Usual  6/14 Effects  ETA 12:50:52  Cost —                                              │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
@@ -371,33 +371,63 @@ keeps only the running rows; the title shortens to
 │                                                            ││                                                        │
 ╰────────────────────────────────────────────────────────────╯╰────────────────────────────────────────────────────────╯
  ✓ gate › reply finished · ↑348 ↓41 · 0.6s ago
- ←→ Scroll  ↑↓ Lane  +/- Lanes  f Follow  enter Open  0-3 Screens                                        ? Help  q Quit
+ ←→ Scroll  ↑↓ Lane  enter In  esc Out  [/] Pass  f Follow  +/- Lanes  0-3 Screens                       ? Help  q Quit 
 ```
 *`frames/flow--normal--120x30.mock` · [png](frames/flow--normal--120x30.png)*
 
+**The level.** The rail draws one container's own steps at a time, never the whole plan flattened onto one
+track: a container with two or more steps of its own, or the run itself -- a container that is its parent's
+only step is never the level. While following, it is the innermost such container that holds everything
+running. The one exception is a container whose only step is itself a parallel section (a tree `dynamic` or
+tree `loop`): the section's own station and band draw in the wrapper's place as the level there, rather than
+the walk stopping one step short with no band at all. The breadcrumb above the rail names every loop container
+between the run's own root and the level shown, each with its own progress (`run › rounds 2 of ≤3 › items 2 of
+3` in `flow--nested--187x61`: a `while` loop's own bound, then an `each` loop's own total, a pass's label after
+its count when it has one), and every other container on the way down that is one of several of its own
+parent's steps (a `use` among other steps, a tree dynamic's own branch), with no count of its own -- a parent's
+lone step still folds away before the breadcrumb ever sees it; at the run's own level it reads `run` (this
+frame, `flow--parallel--187x61`), and cuts from the left with `⋯` when it does not fit, keeping the innermost
+levels.
+
 **The rail.** Stations run left to right in plan order and grow off the right edge. A station is three lines in
-ten cells: glyph and name, the headline figure (`215 t +6%`, `3.0s`, `→ then`, `0/3 passes`), and the bar or
+ten cells: glyph and name, the headline figure (`215 t +6%`, `3.0s`, `→ then`, `72 t`), and the bar or
 detail (`▰▰▰▰▱▱▱▱`, `sleep 3`, the condition `kind!=""`). Connectors are `──` for the past, the accent colour
-for the live edge, faint ahead. A decision forks into its taken and untaken lanes (`· reply  not taken`); a
-loop forks into one lane per slot and joins again. `▾ Now 12:50:50 · 3.6s` sits above the running stations.
+for the live edge, faint ahead. The run's own level keeps `■ Start` (the start time and engine under it) and
+`■ End`; an inner level has neither (`flow--nested--187x61`). A decision forks into its taken and untaken
+lanes (`· reply  not taken`). `▾ Now 12:50:50 · 3.6s` sits above the running station, the band's first live
+lane, or a running container drawn as one station.
+
+**The band.** A parallel section -- a tree `dynamic` or tree `loop` -- draws at the level that holds it: its
+own station (`⟳ drafts`, `3 wide`, `2 running`), then a band of one-row lanes opening with `═╦═` and closing
+with `═╩══` on the rail's main row, `╠═`/`═╣` below and `╚═`/`═╝` on the last (this frame, `flow--parallel--
+187x61`). The band lists every branch or pass the section has, started or not -- waiting ones are lanes too
+(`· birds`) -- running first, then finished, then waiting, plan order inside each group. A lane names the
+branch, or for a tree loop the pass's own label, else the item, else `pass N` (`cats`, `dogs`, `birds`); its
+own progress names a running inner step with its own glyph (`● tests    ⟳ suite 1 of 3`), a single step's own
+name and running time, a finished duration and tokens, a waiting glyph and name, or `✗ <step>` once failed.
+Up to eight lanes show at once; past that, `↑↓` scrolls a window of seven lanes with the eighth row reading
+`⋯ N more`.
 
 **Follow rule.** The rail never scrolls while Now is in view; it runs off the right edge instead. When Now would
 leave the view, the rail scrolls to a station boundary that puts Now at about 60 % of the width. The indicator line
-(`◂ Start   ▸ flaky · summary · End`) names what is off each edge, and the track under it shows the viewport.
+(`◂ Start   ▸ flaky · summary · End`) names what is off each edge; with nothing out of view it names the passes
+`[`/`]` go to instead (`◂ pass 1   ▸ pass 3` in `flow--nested--187x61`). The track under it shows the viewport,
+ending one cell before the pane's own border.
 
-**Lanes.** `-` folds the lanes into one double-rail band, `══ 3 lanes + ══`, that reads `● 2 run · 1 wait`;
-`+` opens them again. Below 100 columns the lanes start folded:
+**The band, folded.** `-` folds the band into one double-rail row, `══ 3 lanes + ══`, that reads `● 2 run ·
+1 wait`; `+` opens it again. It starts open when the pane has the rows, folded below 100 columns regardless of
+height:
 
 ```text
- osi  demo.yml · ochre-desert · ● Running 3.6s                                                         FLOW    12:50:50
+ osi  demo.yml · ochre-desert · ● Running 3.6s                                                         FLOW    12:50:50 
 ╭─ Flow · 6/14 · ▰ = 50 t · Following ─────────────────────────────────────────────────────────────────────────────────╮
-│                                                                                 ▾ Now 12:50:50 · 3.6s                │
+│ run                                                                                                                  │
+│                                                                                  ▾ Now 12:50:50 · 3.6s               │
 │■ Start   ── ✓ kind    ── ✓ tests   ── ◆ gate    ─┬─ ✓ reply   ─┴── ⟳ drafts  ══ 3 lanes + ══ · flaky   ── · summary ─│
-│12:50:47     215 t +6%    3.0s         → then     │  389 t +47% │   0/3 passes   ● 2 run      tool · ls    usual 402  │
-│cof 0.1.0    ▰▰▰▰▱▱▱▱     sleep 3      kind!=""   │  ▰▰▰▰▰▰▰▰   │   261 t        · 1 wait     usual —                 │
+│12:50:47     215 t +6%    3.0s         → then     │  389 t +47% │   3 wide       ● 2 run      tool · ls…   usual 402  │
+│cof 0.1.0    ▰▰▰▰▱▱▱▱     sleep 3      kind!=""   │  ▰▰▰▰▰▰▰▰   │   2 running    · 1 wait     usual —                 │
 │                                                  └─ · reply   ─┘                                                     │
 │                                                     not taken                                                        │
-│                                                                                                                      │
 │                                                                                                                      │
 │                                                                                                                      │
 │                                                                                                                      │
@@ -418,18 +448,27 @@ leave the view, the rail scrolls to a station boundary that puts Now at about 60
 │                                                            ││                                                        │
 ╰────────────────────────────────────────────────────────────╯╰────────────────────────────────────────────────────────╯
  ✓ gate › reply finished · ↑348 ↓41 · 0.6s ago
- ←→ Scroll  ↑↓ Lane  +/- Lanes  f Follow  enter Open  0-3 Screens                                        ? Help  q Quit
+ ←→ Scroll  ↑↓ Lane  enter In  esc Out  [/] Pass  f Follow  +/- Lanes  0-3 Screens                       ? Help  q Quit 
 ```
 *`frames/flow--folded--120x30.mock` · [png](frames/flow--folded--120x30.png)*
 
-**Below the rail.** The selected pass, `Pass 1 · cats · Selected`: Status, the pass's draft with its tokens and
-deviation, what it produced. The **Story** pane: the run's decisions and failures as a short log (`■ run
-started · ochre-desert`, `◆ gate → then`, `⟳ drafts · 3 passes · 2 wide`).
+**Below the rail.** A selected step keeps its own pane as before; a selected lane gets the pass pane instead
+(`tests · Selected` in `flow--parallel--187x61`: Status, one line per step, Produced), `Pass 1 · cats ·
+Selected` the same pane for an each loop's own lane. The **Story** pane: the run's decisions and failures as a
+short log (`■ run started · ochre-desert`, `◆ gate → then`, `⟳ drafts · 3 passes · 2 wide`) -- a sequential
+loop's own line says nothing about its width, a parallel section's keeps it.
 
-**Keys.** `←→` scroll the rail (and turn follow off until `f`), `↑↓` select a lane, `+/-` lanes, `f` follow,
-`enter` opens the selected station or pass.
+**Keys.** `←→` scroll the rail (and turn follow off until `f`), `↑↓` select a band lane, `enter` shows a
+container's own level (passing through a single-step container), opens a merged quick-steps station in place,
+or, on any other step, opens it full screen, `esc` goes one level out and selects the station or lane it came
+from -- climbing past a sequential loop's own pass and past a container whose only step is a parallel section,
+never stopping the level at either -- `[`/`]` show the previous/next pass at the same depth within a sequential
+loop's own pass (crossing into an enclosing loop's own neighbouring pass at the ends; a tree loop's own lanes
+are a parallel section, never passes `[`/`]` step between), `+/-` open and close a band, `f` returns to the
+level where the work is, never a level picked by hand in between.
 
-**At 80×24** the Story pane is dropped and the lanes are folded.
+**At 80×24 and below** (`flow--normal--80x24`, `flow--nested--80x24`, `flow--parallel--80x24`), the Story
+pane and `Following` drop; the band folds below 100 columns regardless of height.
 
 ### 2.4 Store (`3`)
 
@@ -735,7 +774,7 @@ Counts in chrome are `6 Done · 2 Running · 4 Ahead` and `6/14 Effects`.
 | Everywhere | `0`–`3` Screens (Tape, Signal, Flow, Store) · `T` Colour theme · `?` Help · `q` Quit, confirms while a run is live · `c` Cancel the run, confirms (listed in Help) · `esc` closes the help, or goes back to where the screen was opened from |
 | Tape | `↑↓` Select · `enter` Open the step · `tab` Focus the detail pane (`↑↓`/`PgUp`/`PgDn`/`Home`/`End` scroll it, `esc` or `tab` again gives focus back; below 100 columns, where the pane never draws, neither does this key) · `p` Previews on or off · `t` Tokens: units or vs usual |
 | Signal | `←→` Scrub · `+/-` Zoom (50 ms to 1 min per column, then fit the whole run) · `Home` Cursor to the run's start · `End`/`n` Now · `enter` Open the step under the cursor |
-| Flow | `←→` Scroll · `↑↓` Lane · `+/-` Lanes · `f` Follow · `enter` Open |
+| Flow | `←→` Scroll · `↑↓` Lane · `enter` In · `esc` Out · `[/]` Pass · `f` Follow · `+/-` Lanes |
 | Store | `↑↓` Select · `enter` Open |
 | Select | `↑↓` Select · `enter` Open the run, or All |
 | All | `0`–`3` Screens on every tile · `←→↑↓` Focus · `enter` Open the focused run · `u` Combined Signal · `esc` Select |
@@ -764,7 +803,7 @@ every other screen has one list with a cursor, nothing of its own to focus.
 | --- | --- |
 | 120×30 and up | The primary layout: main pane with its detail or Readings pane beside or below it. |
 | 100–119 columns | The same layout; long titles and labels shorten. |
-| 80–99 columns | One pane: the Tape without its detail pane (`enter` opens details in place), Signal and Store without Readings, Flow with folded lanes and no Story pane. |
+| 80–99 columns | One pane: the Tape without its detail pane (`enter` opens details in place), Signal and Store without Readings, Flow with its band folded, `Following` dropped and no Story pane. |
 | 60–79 columns | Tape only, without the time and info columns; `0-3` are not offered. |
 | rows 24–29 | Fewer preview rows; the Readings and Story panes are the first to go. |
 | below 60×24 | The too-small screen: the minimum and `osi --log`. |
@@ -920,8 +959,10 @@ plain-text goldens for the new screens at their sizes once the widgets exist.
 | `signal--normal--120x30`, `--80x24` | the trace at 3.6 s |
 | `signal--long--187x61`, `--120x30`, `--80x24` | `design/fixtures/long`: a dozen prompts (50 to 19,500 t) and sleep tools in one loop of four passes, the run strip 232 s in |
 | `signal--ended--187x61` | the same run after it ended |
-| `flow--normal--120x30`, `--80x24` | the rail following the drafts loop |
-| `flow--folded--120x30` | the rail with lanes folded |
+| `flow--normal--120x30`, `--80x24` | the rail following the drafts loop, the drafts band open |
+| `flow--folded--120x30` | the rail with the drafts band folded |
+| `flow--nested--187x61`, `--120x30`, `--80x24` | `design/fixtures/levels`: a `while` loop of `use` children, each an `each` loop of three items, at the level of one item's own pass |
+| `flow--parallel--187x61`, `--120x30`, `--80x24` | the same run at its four-wide tree `dynamic`, the band open (folded at `--80x24`) |
 | `store--normal--120x30`, `--80x24` | tokens by store at 3.6 s |
 | `select--normal--120x30`, `--80x24` | six running orchestrations |
 | `select--empty--80x24` | nothing running; the project's five finished demo runs |

@@ -1,0 +1,14 @@
+prime.rounds.iter_0.round.items.iter_0.ask:
+  - {text: "Alpha opens the sequence.", tokens_sent: 64, tokens_received: 8}
+prime.rounds.iter_0.round.items.iter_1.ask:
+  - {text: "Beta follows close behind.", tokens_sent: 64, tokens_received: 8}
+prime.rounds.iter_0.round.items.iter_2.ask:
+  - {text: "Gamma closes out the round.", tokens_sent: 64, tokens_received: 8}
+prime.rounds.iter_1.round.items.iter_0.ask:
+  - {text: "Alpha opens the second round.", tokens_sent: 64, tokens_received: 8}
+prime.rounds.iter_1.round.items.iter_1.ask:
+  - {text: "Beta follows again.", tokens_sent: 64, tokens_received: 8}
+prime.rounds.iter_1.round.items.iter_2.ask:
+  - {text: "Gamma closes the second round.", tokens_sent: 64, tokens_received: 8}
+prime.prep.lint.decide:
+  - {text: "Yes.", tokens_sent: 48, tokens_received: 2}
