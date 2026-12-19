@@ -44,8 +44,6 @@ use oscilloscope_core::observe::{
     tail_transcript_lines,
 };
 use oscilloscope_core::plan::PlanTree;
-use ratatui::Terminal;
-use ratatui::backend::CrosstermBackend;
 
 use keys::App;
 use oscilloscope_core::supervise::{
@@ -2172,22 +2170,65 @@ fn build_flow_screen_if_active(
     ))
 }
 
+/// Issue #862's own fit-to-run zoom: the column width that fits
+/// the whole run (so far, measured to the run's own end once it
+/// has one) inside a pane `terminal_width` columns wide -- no lower
+/// bound of a minute, so a run of 58 seconds fits at well under a
+/// second per column, same as a run of three hours fits at well
+/// over one.
+fn signal_fit_column_ms(run_elapsed_s: f64, terminal_width: u16) -> u64 {
+    let data_width = keys::signal_data_width(terminal_width);
+    let elapsed_ms = (run_elapsed_s.max(0.0) * 1000.0).ceil() as u64;
+    elapsed_ms.div_ceil(data_width).max(1)
+}
+
+/// The run's own length so far, measured to its own end once it has
+/// one, never the wall clock still ticking past it -- shared by the
+/// fit-to-run column width below and, cached onto `app`, by the
+/// zoom keys' own whole-run rule (issue #862), which needs the same
+/// figure before the next draw has a fresh one ready.
+fn signal_run_elapsed_s(header: &oscilloscope_core::render::Header, now: &str) -> f64 {
+    let fit_now = header.run_end_ts.as_deref().unwrap_or(now);
+    header
+        .run_start_ts
+        .as_deref()
+        .and_then(|start| oscilloscope_core::observe::duration_seconds(start, fit_now))
+        .unwrap_or(0.0)
+}
+
 /// Screen 1's own model (issue #688, design v1 part 2), built only
 /// while it's actually on display -- the same performance rule the
-/// other three screens' own `_if_active` builders follow.
+/// other three screens' own `_if_active` builders follow. Caches the
+/// run's own elapsed length and the terminal's own width onto `app`
+/// regardless of whether the Signal screen is actually on display,
+/// so the zoom keys have a fresh figure to read the moment the user
+/// switches onto it (issue #862).
 fn build_signal_screen_if_active(
-    app: &App,
+    app: &mut App,
     render_state: &oscilloscope_core::render::RenderState,
     plan: &oscilloscope_core::plan::PlanTree,
     model: &oscilloscope_core::model::RunModel,
     state: Option<&serde_json::Value>,
     now: &str,
+    terminal_width: u16,
 ) -> Option<oscilloscope_core::screens::SignalScreen> {
+    let run_elapsed_s = signal_run_elapsed_s(&render_state.header, now);
+    app.signal_run_elapsed_ms = (run_elapsed_s.max(0.0) * 1000.0).ceil() as u64;
+    app.signal_terminal_width = terminal_width;
     if app.screen != oscilloscope_core::screens::Screen::Signal {
         return None;
     }
     let empty = serde_json::Value::Null;
     let flat = oscilloscope_core::model::flatten_state(state.unwrap_or(&empty));
+    // Issue #862: fit-to-run computes its own column width fresh
+    // every draw from the run's own current length -- never a value
+    // read back from `app`, which has nowhere to stash one that
+    // would stay right as the run (and the terminal) keep changing.
+    let column_ms = if app.signal_fit_to_run {
+        signal_fit_column_ms(run_elapsed_s, terminal_width)
+    } else {
+        app.signal_column_ms
+    };
     Some(oscilloscope_core::screens::build_signal(
         &render_state.rows,
         &render_state.unfolded_rows,
@@ -2196,7 +2237,7 @@ fn build_signal_screen_if_active(
         plan,
         model,
         state,
-        app.signal_column_ms,
+        column_ms,
         app.signal_cursor_col,
         app.selected_path.as_deref(),
         now,
@@ -2436,8 +2477,8 @@ fn run_tui(
     )> = None;
     let mut theme_banner_until: Option<Instant> = None;
 
-    let guard_and_terminal = TerminalGuard::enter()
-        .and_then(|g| Terminal::new(CrosstermBackend::new(std::io::stdout())).map(|t| (g, t)));
+    let guard_and_terminal =
+        TerminalGuard::enter().and_then(|g| terminal::FullScreenTerminal::new().map(|t| (g, t)));
     let (_guard, mut terminal) = match guard_and_terminal {
         Ok(pair) => pair,
         Err(err) => {
@@ -2585,12 +2626,13 @@ fn run_tui(
         &now_str,
     );
     let mut signal_screen = build_signal_screen_if_active(
-        &app,
+        &mut app,
         &render_state,
         &plan,
         &model,
         current_state.as_ref(),
         &now_str,
+        terminal.size().unwrap_or_default().width,
     );
     let mut transcript_cache = TranscriptTailCache::default();
     let mut transcript_view = tail_focused_transcript(
@@ -2612,7 +2654,7 @@ fn run_tui(
     }
 
     // Set when the terminal itself went away (see `stdin_hung_up`):
-    // ratatui's own `Terminal::drop` must not run then (below).
+    // dropping `terminal` must not run then (below).
     let mut lost_terminal = false;
     // `OSI_EXIT_TRACE`'s own detail (issue #825): which of
     // `stdin_hung_up`'s poll, the event reader thread's read result,
@@ -2854,12 +2896,13 @@ fn run_tui(
                 &now_str,
             );
             signal_screen = build_signal_screen_if_active(
-                &app,
+                &mut app,
                 &render_state,
                 &plan,
                 &model,
                 current_state.as_ref(),
                 &now_str,
+                terminal.size().unwrap_or_default().width,
             );
             transcript_view = tail_focused_transcript(
                 &app,
@@ -3061,12 +3104,13 @@ fn run_tui(
                             &now_str,
                         );
                         signal_screen = build_signal_screen_if_active(
-                            &app,
+                            &mut app,
                             &render_state,
                             &plan,
                             &model,
                             current_state.as_ref(),
                             &now_str,
+                            terminal.size().unwrap_or_default().width,
                         );
                         transcript_view = tail_focused_transcript(
                             &app,
@@ -3237,10 +3281,10 @@ fn run_tui(
         None => child.wait().expect("waiting for the engine's own exit"),
     };
 
-    // ratatui's own `Terminal::drop` shows the cursor again and reports
-    // a failure with `eprintln!`, which panics (exit 101) when stderr is
-    // the same dead terminal. With the terminal gone there is nothing
-    // left to restore on it, so skip that drop.
+    // Dropping `terminal` shows the cursor again (`FullScreenTerminal`'s
+    // own `Drop`) and hands that write to stdout. With the terminal
+    // gone there is nothing left to show a cursor on or to hand that
+    // write to, so skip the whole drop.
     if lost_terminal {
         std::mem::forget(terminal);
     } else {
@@ -4122,7 +4166,7 @@ fn do_watch(args: WatchArgs) -> ExitCode {
             theme_name,
             &history,
             &mut registry,
-            spawn_event_reader(),
+            None,
             false,
             true,
             oscilloscope_core::screens::Screen::Tape,
@@ -4230,7 +4274,15 @@ fn run_tui_watch(
     mut theme_name: theme::ThemeName,
     history: &history_io::HistoryHandle,
     registry: &mut registry_io::RegistryHandle,
-    event_rx: EventReader,
+    // `None` when `manage_terminal` is also true: this function then
+    // spawns the reader itself, right after `TerminalGuard::enter`
+    // rather than before it, so the reader thread's own blocking
+    // `event::read()` can never read a key still sitting in the
+    // terminal's canonical-mode queue ahead of `enter`'s own
+    // `tcflush` (issue #883). A run attached from the Select screen
+    // instead carries the already-running reader its own, earlier
+    // `enter` started -- `Some`.
+    event_rx: Option<EventReader>,
     opened_from_select: bool,
     manage_terminal: bool,
     starting_screen: oscilloscope_core::screens::Screen,
@@ -4307,16 +4359,13 @@ fn run_tui_watch(
     // real guard also owns tearing it down.
     let (_guard, guard_and_terminal) = if manage_terminal {
         let pair = TerminalGuard::enter()
-            .and_then(|g| Terminal::new(CrosstermBackend::new(std::io::stdout())).map(|t| (g, t)));
+            .and_then(|g| terminal::FullScreenTerminal::new().map(|t| (g, t)));
         match pair {
             Ok((g, t)) => (Some(g), Ok(t)),
             Err(err) => (None, Err(err)),
         }
     } else {
-        (
-            None,
-            Terminal::new(CrosstermBackend::new(std::io::stdout())),
-        )
+        (None, terminal::FullScreenTerminal::new())
     };
     let mut terminal = match guard_and_terminal {
         Ok(t) => t,
@@ -4378,8 +4427,13 @@ fn run_tui_watch(
     }
 
     // Design: crossterm's own blocking `event::read()` runs on its
-    // own thread -- `event_rx` is the caller's own, never a second
-    // one spawned here (issue #698's own `EventReader` doc comment).
+    // own thread -- reused from the caller when one is already
+    // running (`event_rx` was `Some`), never a second one spawned
+    // here in that case (issue #698's own `EventReader` doc comment);
+    // spawned fresh only now, with raw mode and the terminal's own
+    // input queue already flushed above, when this function owns the
+    // whole terminal lifecycle itself (issue #883).
+    let event_rx = event_rx.unwrap_or_else(spawn_event_reader);
     let mut last_draw = Instant::now() - REDRAW_INTERVAL;
     let mut last_rebuild = Instant::now() - RENDER_REBUILD_INTERVAL;
     // See `run_tui`'s own comment above.
@@ -4448,12 +4502,13 @@ fn run_tui_watch(
         &now_str,
     );
     let mut signal_screen = build_signal_screen_if_active(
-        &app,
+        &mut app,
         &render_state,
         &plan,
         &model,
         last_state.as_ref(),
         &now_str,
+        terminal.size().unwrap_or_default().width,
     );
     let mut transcript_cache = TranscriptTailCache::default();
     let mut transcript_view = tail_focused_transcript(
@@ -4474,7 +4529,7 @@ fn run_tui_watch(
     }
 
     // Set when the terminal itself went away (see `stdin_hung_up`):
-    // ratatui's own `Terminal::drop` must not run then (below).
+    // dropping `terminal` must not run then (below).
     let mut lost_terminal = false;
     'tui: loop {
         if let Some(watcher) = signals.as_mut() {
@@ -4806,12 +4861,13 @@ fn run_tui_watch(
                 &now_str,
             );
             signal_screen = build_signal_screen_if_active(
-                &app,
+                &mut app,
                 &render_state,
                 &plan,
                 &model,
                 last_state.as_ref(),
                 &now_str,
+                terminal.size().unwrap_or_default().width,
             );
             transcript_view = tail_focused_transcript(
                 &app,
@@ -4969,12 +5025,13 @@ fn run_tui_watch(
                             &now_str,
                         );
                         signal_screen = build_signal_screen_if_active(
-                            &app,
+                            &mut app,
                             &render_state,
                             &plan,
                             &model,
                             last_state.as_ref(),
                             &now_str,
+                            terminal.size().unwrap_or_default().width,
                         );
                         transcript_view = tail_focused_transcript(
                             &app,
@@ -5054,10 +5111,10 @@ fn run_tui_watch(
         }
     }
 
-    // ratatui's own `Terminal::drop` shows the cursor again and reports
-    // a failure with `eprintln!`, which panics (exit 101) when stderr is
-    // the same dead terminal. With the terminal gone there is nothing
-    // left to restore on it, so skip that drop.
+    // Dropping `terminal` shows the cursor again (`FullScreenTerminal`'s
+    // own `Drop`) and hands that write to stdout. With the terminal
+    // gone there is nothing left to show a cursor on or to hand that
+    // write to, so skip the whole drop.
     if lost_terminal {
         std::mem::forget(terminal);
     } else {
@@ -5149,7 +5206,7 @@ fn run_select(theme_name: theme::ThemeName, no_animation: bool, no_history: bool
             no_animation,
             theme_name,
             no_history,
-            spawn_event_reader(),
+            None,
             oscilloscope_core::screens::Screen::Tape,
         ) {
             WatchOutcome::Exited(code, _) => code,
@@ -5198,7 +5255,7 @@ fn run_select(theme_name: theme::ThemeName, no_animation: bool, no_history: bool
                 no_animation,
                 theme_name,
                 no_history,
-                reader,
+                Some(reader),
                 oscilloscope_core::screens::Screen::Tape,
             ),
             SelectAction::AttachRecent(row) => {
@@ -5342,7 +5399,7 @@ fn run_select_screen(
     // without this, the first draw below would only send the cells
     // that differ from blank, leaving that old content on screen
     // underneath the new one.
-    let mut terminal = match Terminal::new(CrosstermBackend::new(std::io::stdout())) {
+    let mut terminal = match terminal::FullScreenTerminal::new() {
         Ok(t) => t,
         Err(err) => {
             eprintln!("osi: couldn't start the TUI ({err})");
@@ -5541,7 +5598,10 @@ fn attach_discovered_run(
     no_animation: bool,
     theme_name: theme::ThemeName,
     no_history: bool,
-    event_rx: EventReader,
+    // See `run_tui_watch`'s own doc comment on its matching
+    // parameter -- `None` only reaches here from bare `osi`'s own
+    // single-run case, never from a Select-opened attach.
+    event_rx: Option<EventReader>,
     starting_screen: oscilloscope_core::screens::Screen,
 ) -> WatchOutcome {
     let Some(run_dir) = run.run_dir.clone() else {
@@ -5656,7 +5716,7 @@ fn attach_recent_run(
         theme_name,
         &history,
         &mut registry,
-        event_rx,
+        Some(event_rx),
         true,
         // Only reachable from the Select loop, which owns the real
         // `TerminalGuard` for the whole session.
@@ -6190,7 +6250,7 @@ fn run_all_loop(
                     no_animation,
                     theme_name,
                     no_history,
-                    event_rx,
+                    Some(event_rx),
                     all_state.screen,
                 ) {
                     WatchOutcome::Exited(code, output) => {
@@ -6227,7 +6287,7 @@ fn run_all_loop(
                             no_animation,
                             theme_name,
                             no_history,
-                            event_rx,
+                            Some(event_rx),
                             oscilloscope_core::screens::Screen::Signal,
                         ) {
                             WatchOutcome::Exited(code, output) => {
@@ -6296,7 +6356,7 @@ fn run_all_grid_screen(
     event_rx: EventReader,
     all_state: &mut keys::AllState,
 ) -> (AllAction, EventReader, theme::ThemeName) {
-    let mut terminal = match Terminal::new(CrosstermBackend::new(std::io::stdout())) {
+    let mut terminal = match terminal::FullScreenTerminal::new() {
         Ok(t) => t,
         Err(err) => {
             eprintln!("osi: couldn't start the TUI ({err})");
@@ -6531,7 +6591,7 @@ fn run_combined_signal_leg(
     event_rx: EventReader,
     all_state: &mut keys::AllState,
 ) -> (CombinedLegAction, EventReader, theme::ThemeName) {
-    let mut terminal = match Terminal::new(CrosstermBackend::new(std::io::stdout())) {
+    let mut terminal = match terminal::FullScreenTerminal::new() {
         Ok(t) => t,
         Err(err) => {
             eprintln!("osi: couldn't start the TUI ({err})");
@@ -6973,6 +7033,26 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A run of 58 seconds fits at well under a second per column:
+    /// 58s over a 187-wide terminal, about 173 data columns once
+    /// the gutter is subtracted.
+    #[test]
+    fn signal_fit_column_ms_fits_a_58_second_run_finer_than_a_minute() {
+        let ms = signal_fit_column_ms(58.0, 187);
+        assert!(ms < 1_000, "{ms}");
+        assert!(ms > 0, "{ms}");
+    }
+
+    /// A run of over three hours fits at well over a minute per
+    /// column -- fit must keep widening past the old zoom table's
+    /// own coarsest step, never cap there.
+    #[test]
+    fn signal_fit_column_ms_fits_a_run_over_three_hours_coarser_than_a_minute() {
+        let three_hours_and_change = 3.0 * 3_600.0 + 90.0;
+        let ms = signal_fit_column_ms(three_hours_and_change, 187);
+        assert!(ms > 60_000, "{ms}");
+    }
 
     /// Issue #870: the very first run id a watch ever sees, from
     /// either signal, is a baseline -- there is no run being

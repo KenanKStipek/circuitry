@@ -1,0 +1,18 @@
+- request:
+    method: POST
+    path: /v1/chat/completions
+  response:
+    status: 200
+    reason: OK
+    headers:
+      Content-Type: text/event-stream
+    body: "data: {\"choices\": [{\"delta\": {\"content\": \"one\u2028two\"}}]}\n\ndata: {\"choices\": [{\"delta\": {\"content\": \"five\x85six\"}}]}\n\ndata: {\"choices\": [{\"delta\": {\"content\": \"three\u2029four\"}, \"finish_reason\": \"stop\"}]}\n\ndata: {\"choices\": [{\"delta\": {}}], \"usage\": {\"prompt_tokens\": 7, \"completion_tokens\": 5}}\n\ndata: [DONE]\n\n"
+- request:
+    method: POST
+    path: /v1/chat/completions
+  response:
+    status: 200
+    reason: OK
+    headers:
+      Content-Type: application/json
+    body: "{\"choices\": [{\"message\": {\"content\": \"one\u2028twofive\x85sixthree\u2029four\"}, \"finish_reason\": \"stop\"}], \"usage\": {\"prompt_tokens\": 7, \"completion_tokens\": 5}}"

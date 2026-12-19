@@ -1,8 +1,10 @@
 """Both engines publish the same new `meta.live` keys while a streamed
 `prompt` effect through `pi`/`claude_code` is still running (issue
 #856): `phase` moves from `thinking` to `writing`, `thinking_chars`
-grows, and `text_tail` is always a suffix of the text sent so far. Not
-a `tests/conformance/cases/` case (those only ever compare a run's
+grows, and `text_tail` is always a suffix of the text sent so far.
+Also `phase_started_at`/`thinking_ms` (#882), the moment the current
+phase began and the time spent in thinking phases that have ended.
+Not a `tests/conformance/cases/` case (those only ever compare a run's
 *final* state) -- this samples `--live-state` while a bounded fake is
 deliberately held open by a semaphore file, for each engine in turn,
 the same reason `test_agent_live_state.py` isn't one either.
@@ -335,6 +337,11 @@ def test_phase_and_tails_sampled_mid_stream(
     assert thinking["streaming"] is True
     assert thinking["first_token_at"] is not None
     assert thinking["phase"] == "thinking"
+    # #882: in the first phase, `phase_started_at` is `first_token_at`,
+    # and `thinking_ms` is 0 -- this, the first thinking stretch, hasn't
+    # ended yet.
+    assert thinking["phase_started_at"] == thinking["first_token_at"]
+    assert thinking["thinking_ms"] == 0
     assert thinking["thinking_chars"] == len("hmm ")
     assert thinking["thinking_tail"] == "hmm "
     # #856: absent, never "", while the model is still only thinking.
@@ -342,6 +349,12 @@ def test_phase_and_tails_sampled_mid_stream(
     assert thinking["tokens_received_estimate"] >= 1
 
     assert writing["phase"] == "writing"
+    # #882: the phase changed, so `phase_started_at` moved to the text
+    # delta's own arrival, and `thinking_ms` now holds the ended
+    # thinking stretch -- at least the 1.1s `_sample` waited before
+    # releasing it.
+    assert writing["phase_started_at"] != thinking["phase_started_at"]
+    assert writing["thinking_ms"] >= 1000
     assert writing["thinking_chars"] == len("hmm ")
     assert writing["thinking_tail"] == "hmm "
     # A non-empty suffix of the text sent so far, the acceptance

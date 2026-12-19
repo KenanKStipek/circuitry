@@ -609,15 +609,25 @@ async fn generate_with_fallbacks(
         let attempt_number = *live_attempt;
         let tokens_sent_estimate = live::estimate_tokens(prompt_sent);
         let live_state = std::cell::RefCell::new(live::LiveAttemptState::new());
-        let next_meta_due = std::cell::Cell::new(None::<std::time::Instant>);
+        // Tokio's own clock (never `std::time::Instant`): a test that
+        // pauses time (`#[tokio::test(start_paused = true)]`) only fakes
+        // this one, and the wait below (`tokio::time::sleep_until`) has
+        // to read a deadline on the same clock it sleeps against.
+        let next_meta_due = std::cell::Cell::new(None::<tokio::time::Instant>);
         let last_progress_fired_at = std::cell::Cell::new(None::<std::time::Instant>);
         // Set whenever `on_progress` updates `live_state` inside the 1 s
         // throttle window below -- the trailing-publish wait arm around
         // the `generate` call flushes it on its own once that window
         // ends, even if no further delta ever arrives (`agent_live.py`'s
         // own `LivePublisher._loop`, ported: an update inside the window
-        // still goes out within about a second of it).
+        // still goes out when the window ends).
         let pending_meta = std::cell::Cell::new(false);
+        // `on_progress` notifies this whenever an update becomes pending
+        // inside the throttle window, so the wait loop below recomputes
+        // its own deadline from the fresh `next_meta_due` right away
+        // instead of sleeping out a delay it computed before the update
+        // was ever pending (issue #887).
+        let wake_notify = tokio::sync::Notify::new();
         set_leaf(
             store,
             meta_node,
@@ -636,9 +646,34 @@ async fn generate_with_fallbacks(
         struct ClearLiveOnDrop<'a> {
             meta_node: &'a NodeRef,
             observer: &'a dyn RunObserver,
+            store: &'a Store,
+            pending_meta: &'a std::cell::Cell<bool>,
+            live_state: &'a std::cell::RefCell<live::LiveAttemptState>,
+            attempt_number: u32,
+            adapter_name: &'a str,
+            model_name: &'a str,
+            streaming: bool,
+            tokens_sent_estimate: i64,
+            distinguishes_phases: bool,
         }
         impl Drop for ClearLiveOnDrop<'_> {
             fn drop(&mut self) {
+                // `core/prompt.py`'s own `_live_attempt` `finally:` --
+                // `LivePublisher.close()` publishes a still-pending
+                // snapshot before the caller unsets `meta.live`, on
+                // every exit (success, failure or cancellation alike).
+                if self.pending_meta.get() {
+                    let snapshot = self.live_state.borrow().snapshot(
+                        self.attempt_number,
+                        self.adapter_name,
+                        self.model_name,
+                        self.streaming,
+                        self.tokens_sent_estimate,
+                        self.distinguishes_phases,
+                    );
+                    set_leaf(self.store, self.meta_node, "live", snapshot);
+                    self.observer.write();
+                }
                 pop_leaf(self.meta_node, "live");
                 self.observer.write();
             }
@@ -646,13 +681,23 @@ async fn generate_with_fallbacks(
         let _clear_live = ClearLiveOnDrop {
             meta_node,
             observer,
+            store,
+            pending_meta: &pending_meta,
+            live_state: &live_state,
+            attempt_number,
+            adapter_name,
+            model_name,
+            streaming,
+            tokens_sent_estimate,
+            distinguishes_phases,
         };
 
         let on_progress = |progress: GenerateProgress| {
             live_state.borrow_mut().apply(&progress);
             let now = std::time::Instant::now();
+            let tokio_now = tokio::time::Instant::now();
             let meta_due = match next_meta_due.get() {
-                Some(due) => now >= due,
+                Some(due) => tokio_now >= due,
                 None => true,
             };
             if meta_due {
@@ -666,10 +711,14 @@ async fn generate_with_fallbacks(
                 );
                 set_leaf(store, meta_node, "live", snapshot);
                 observer.write();
-                next_meta_due.set(Some(now + std::time::Duration::from_secs(1)));
+                next_meta_due.set(Some(tokio_now + std::time::Duration::from_secs(1)));
                 pending_meta.set(false);
             } else {
-                pending_meta.set(true);
+                // The due time cannot move while an update is pending:
+                // wake the wait only when one becomes pending.
+                if !pending_meta.replace(true) {
+                    wake_notify.notify_one();
+                }
             }
             if progress.delta_chars == 0 {
                 return;
@@ -707,11 +756,12 @@ async fn generate_with_fallbacks(
         // `generate` future (what `select!` does to the losing branch)
         // is what actually aborts an in-flight HTTP connection.
         //
-        // A third arm races a wake timer against it so a `meta.live`
-        // update that landed inside `on_progress`'s own 1 s throttle
-        // window still goes out within about a second of it even if no
-        // further delta ever arrives -- `pending_meta` is this attempt's
-        // own flag for that, set by `on_progress` above.
+        // Two more arms publish a `meta.live` update that landed inside
+        // `on_progress`'s own 1 s throttle window when that window ends,
+        // even if no further delta ever arrives: `wake_notify` re-enters
+        // the loop when an update becomes pending (`pending_meta`, set by
+        // `on_progress` above), and the timer then sleeps until that
+        // update is due.
         let mut generate_fut = std::pin::pin!(adapter_holder.as_ref().generate(
             model_name,
             prompt_sent,
@@ -719,20 +769,23 @@ async fn generate_with_fallbacks(
             &call,
         ));
         let generate_outcome = loop {
-            let wake_delay = if pending_meta.get() {
-                next_meta_due
-                    .get()
-                    .map_or(std::time::Duration::ZERO, |due| {
-                        due.saturating_duration_since(std::time::Instant::now())
-                    })
-            } else {
-                std::time::Duration::from_secs(3600)
+            // When nothing is pending, this just idles far out (replaced
+            // the moment something becomes pending, below, or whenever
+            // `generate_fut`/`token` resolve first) -- never a fixed
+            // tick: `wake_notify` below wakes this loop the instant an
+            // update becomes pending, so it recomputes this deadline
+            // immediately rather than sleeping out whatever it started
+            // with (issue #887).
+            let wake_until = match next_meta_due.get() {
+                Some(due) if pending_meta.get() => due,
+                _ => tokio::time::Instant::now() + std::time::Duration::from_secs(3600),
             };
             tokio::select! {
                 biased;
                 () = token.cancelled() => return Err(HardStop::Refused(VmError::Cancelled)),
                 result = &mut generate_fut => break result,
-                () = tokio::time::sleep(wake_delay) => {
+                () = wake_notify.notified() => {}
+                () = tokio::time::sleep_until(wake_until) => {
                     if pending_meta.get() {
                         pending_meta.set(false);
                         let snapshot = live_state.borrow().snapshot(
@@ -745,7 +798,9 @@ async fn generate_with_fallbacks(
                         );
                         set_leaf(store, meta_node, "live", snapshot);
                         observer.write();
-                        next_meta_due.set(Some(std::time::Instant::now() + std::time::Duration::from_secs(1)));
+                        next_meta_due.set(Some(
+                            tokio::time::Instant::now() + std::time::Duration::from_secs(1),
+                        ));
                     }
                 }
             }
@@ -2545,5 +2600,546 @@ mod tests {
             Some(&Value::Str("bad_request".to_string()))
         );
         assert_eq!(dict.get(&key("http_status")), Some(&Value::from(400i64)));
+    }
+
+    // Issue #887: a pending `meta.live` update must be published when the
+    // one-second interval is up, whether or not another delta arrives --
+    // the wait that publishes it is re-armed whenever one becomes
+    // pending, never a fixed delay computed once when there was nothing
+    // to flush yet.
+
+    fn live_chars(store: &Store, name: &str) -> Option<i64> {
+        let snapshot = store.snapshot(&store.root);
+        let live = snapshot
+            .as_dict()?
+            .get(&key(name))?
+            .as_dict()?
+            .get(&key("meta"))?
+            .as_dict()?
+            .get(&key("live"))?
+            .as_dict()?;
+        match live.get(&key("chars_received")) {
+            Some(Value::Int(electricity_value::IntValue::Small(n))) => Some(*n),
+            _ => None,
+        }
+    }
+
+    fn has_live_key(store: &Store, name: &str) -> bool {
+        let snapshot = store.snapshot(&store.root);
+        snapshot
+            .as_dict()
+            .and_then(|root| root.get(&key(name)))
+            .and_then(Value::as_dict)
+            .and_then(|node| node.get(&key("meta")))
+            .and_then(Value::as_dict)
+            .is_some_and(|meta| meta.contains_key(&key("live")))
+    }
+
+    /// Every state write, as the `chars_received` the live state showed
+    /// at that moment (`None` with no `live` key).
+    struct RecordingObserver {
+        store: Rc<Store>,
+        history: std::cell::RefCell<Vec<Option<i64>>>,
+    }
+    impl RunObserver for RecordingObserver {
+        fn write(&self) {
+            self.history
+                .borrow_mut()
+                .push(live_chars(&self.store, "ask"));
+        }
+    }
+    impl RecordingObserver {
+        fn new(store: &Rc<Store>) -> Self {
+            Self {
+                store: Rc::clone(store),
+                history: std::cell::RefCell::new(Vec::new()),
+            }
+        }
+
+        /// The writes that showed a live state with characters in it.
+        fn published(&self) -> Vec<i64> {
+            self.history
+                .borrow()
+                .iter()
+                .filter_map(|chars| chars.filter(|n| *n > 0))
+                .collect()
+        }
+    }
+
+    fn streaming_prompt_test_op() -> Op {
+        Op {
+            path: EffectPath::root(),
+            name: Some("ask".to_string()),
+            kind: electricity_bytecode::NodeKind::Leaf(Box::new(
+                electricity_bytecode::LeafKind::Prompt(prompt_op()),
+            )),
+            on_error: OnError::Fail,
+            labels: None,
+            enabled: true,
+            resume_mode: electricity_bytecode::ResumeMode::Continue,
+            label: None,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn streaming_run_ctx<'a>(
+        registry: &'a ToolRegistry,
+        limiter: &'a Limiter,
+        runtime_config: &'a Value,
+        complexity: &'a ComplexitySettings,
+        declared_prompts: &'a indexmap::IndexMap<String, String>,
+        effect_names: &'a BTreeSet<String>,
+        adapters: &'a AdapterRegistry,
+        default_adapter: Rc<dyn crate::adapter::Adapter>,
+    ) -> RunContext<'a> {
+        RunContext {
+            default_adapter,
+            ..test_run_ctx(
+                registry,
+                limiter,
+                runtime_config,
+                complexity,
+                declared_prompts,
+                effect_names,
+                adapters,
+            )
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_pending_live_update_still_publishes_at_the_intervals_end_with_no_further_delta() {
+        use crate::adapter::{
+            Adapter, AdapterError, CallContext, CheckResult, GenerateOptions, GenerateProgress,
+            GenerateResult,
+        };
+        use crate::observer::NullObserver;
+
+        struct FakeAdapter {
+            store: Rc<Store>,
+        }
+
+        #[async_trait::async_trait(?Send)]
+        impl Adapter for FakeAdapter {
+            fn name(&self) -> &str {
+                "fake"
+            }
+
+            async fn generate(
+                &self,
+                _model: &str,
+                _prompt: &str,
+                _options: &GenerateOptions,
+                call: &CallContext<'_>,
+            ) -> Result<GenerateResult, AdapterError> {
+                let on_progress = call
+                    .on_progress
+                    .expect("a streaming adapter always gets an on_progress callback");
+                let delta = |text: &str| GenerateProgress {
+                    delta_chars: text.len(),
+                    delta_text: text.to_string(),
+                    ..Default::default()
+                };
+
+                on_progress(delta("abcde"));
+                assert_eq!(live_chars(&self.store, "ask"), Some(5));
+
+                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                on_progress(delta("fghij"));
+                // Throttled: the store still shows the first delta alone.
+                assert_eq!(live_chars(&self.store, "ask"), Some(5));
+
+                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                on_progress(delta("klmno"));
+                assert_eq!(live_chars(&self.store, "ask"), Some(5));
+
+                // Past the one-second interval, with no further delta: the
+                // pending update (all three deltas) is published on its
+                // own.
+                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                assert_eq!(live_chars(&self.store, "ask"), Some(15));
+
+                Ok(GenerateResult {
+                    text: "abcdefghijklmno".to_string(),
+                    raw: Value::None,
+                    tokens_sent: None,
+                    tokens_received: None,
+                    tokens_cached_in: None,
+                    tokens_cache_write: None,
+                    finish_reason: None,
+                    warnings: Vec::new(),
+                    cost_usd: None,
+                })
+            }
+
+            async fn check(&self) -> CheckResult {
+                CheckResult::default()
+            }
+
+            fn streams(&self) -> bool {
+                true
+            }
+        }
+
+        let store = Rc::new(Store::new());
+        let op = streaming_prompt_test_op();
+        let registry = ToolRegistry::new();
+        let limiter = Limiter::new();
+        let runtime_config = Value::None;
+        let complexity = ComplexitySettings::default();
+        let declared_prompts = indexmap::IndexMap::new();
+        let effect_names = BTreeSet::new();
+        let adapters = AdapterRegistry::new();
+        let run_ctx = streaming_run_ctx(
+            &registry,
+            &limiter,
+            &runtime_config,
+            &complexity,
+            &declared_prompts,
+            &effect_names,
+            &adapters,
+            Rc::new(FakeAdapter {
+                store: Rc::clone(&store),
+            }),
+        );
+        let token = CancellationToken::new();
+        let ctx_chain: CtxChain = vec![CtxSource::Live(Rc::clone(&store.root))];
+
+        execute_prompt(
+            &op,
+            &prompt_op(),
+            &store,
+            &store.root,
+            &ctx_chain,
+            &Frame::root(),
+            &run_ctx,
+            &NullObserver,
+            &token,
+        )
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_steady_stream_of_deltas_still_publishes_once_per_interval_on_the_clock() {
+        use crate::adapter::{
+            Adapter, AdapterError, CallContext, CheckResult, GenerateOptions, GenerateProgress,
+            GenerateResult,
+        };
+
+        struct FakeAdapter {
+            store: Rc<Store>,
+        }
+
+        #[async_trait::async_trait(?Send)]
+        impl Adapter for FakeAdapter {
+            fn name(&self) -> &str {
+                "fake"
+            }
+
+            async fn generate(
+                &self,
+                _model: &str,
+                _prompt: &str,
+                _options: &GenerateOptions,
+                call: &CallContext<'_>,
+            ) -> Result<GenerateResult, AdapterError> {
+                let on_progress = call
+                    .on_progress
+                    .expect("a streaming adapter always gets an on_progress callback");
+                let delta = |ch: &str| GenerateProgress {
+                    delta_chars: 1,
+                    delta_text: ch.to_string(),
+                    ..Default::default()
+                };
+
+                on_progress(delta("a"));
+                assert_eq!(live_chars(&self.store, "ask"), Some(1));
+                for ch in ["b", "c", "d", "e"] {
+                    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                    on_progress(delta(ch));
+                }
+                // Four deltas faster than the interval: still showing the
+                // very first one, not the latest.
+                assert_eq!(live_chars(&self.store, "ask"), Some(1));
+
+                // Past the first interval's end, with no delta landing
+                // exactly on it: the clock, not the next delta, published
+                // what had accumulated by then.
+                tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                assert_eq!(live_chars(&self.store, "ask"), Some(5));
+
+                on_progress(delta("f"));
+                for ch in ["g", "h", "i", "j"] {
+                    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                    on_progress(delta(ch));
+                }
+                assert_eq!(live_chars(&self.store, "ask"), Some(5));
+
+                tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                assert_eq!(live_chars(&self.store, "ask"), Some(10));
+
+                Ok(GenerateResult {
+                    text: "abcdefghij".to_string(),
+                    raw: Value::None,
+                    tokens_sent: None,
+                    tokens_received: None,
+                    tokens_cached_in: None,
+                    tokens_cache_write: None,
+                    finish_reason: None,
+                    warnings: Vec::new(),
+                    cost_usd: None,
+                })
+            }
+
+            async fn check(&self) -> CheckResult {
+                CheckResult::default()
+            }
+
+            fn streams(&self) -> bool {
+                true
+            }
+        }
+
+        let store = Rc::new(Store::new());
+        let op = streaming_prompt_test_op();
+        let registry = ToolRegistry::new();
+        let limiter = Limiter::new();
+        let runtime_config = Value::None;
+        let complexity = ComplexitySettings::default();
+        let declared_prompts = indexmap::IndexMap::new();
+        let effect_names = BTreeSet::new();
+        let adapters = AdapterRegistry::new();
+        let run_ctx = streaming_run_ctx(
+            &registry,
+            &limiter,
+            &runtime_config,
+            &complexity,
+            &declared_prompts,
+            &effect_names,
+            &adapters,
+            Rc::new(FakeAdapter {
+                store: Rc::clone(&store),
+            }),
+        );
+        let token = CancellationToken::new();
+        let ctx_chain: CtxChain = vec![CtxSource::Live(Rc::clone(&store.root))];
+        let observer = RecordingObserver::new(&store);
+
+        execute_prompt(
+            &op,
+            &prompt_op(),
+            &store,
+            &store.root,
+            &ctx_chain,
+            &Frame::root(),
+            &run_ctx,
+            &observer,
+            &token,
+        )
+        .await
+        .unwrap();
+
+        // The first delta at once, then one publish per interval: never
+        // one per delta, and never two for one interval.
+        assert_eq!(observer.published(), vec![1, 5, 10]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_pending_live_update_is_flushed_before_meta_live_is_cleared_at_the_calls_end() {
+        use crate::adapter::{
+            Adapter, AdapterError, CallContext, CheckResult, GenerateOptions, GenerateProgress,
+            GenerateResult,
+        };
+
+        struct FakeAdapter;
+
+        #[async_trait::async_trait(?Send)]
+        impl Adapter for FakeAdapter {
+            fn name(&self) -> &str {
+                "fake"
+            }
+
+            async fn generate(
+                &self,
+                _model: &str,
+                _prompt: &str,
+                _options: &GenerateOptions,
+                call: &CallContext<'_>,
+            ) -> Result<GenerateResult, AdapterError> {
+                let on_progress = call
+                    .on_progress
+                    .expect("a streaming adapter always gets an on_progress callback");
+                on_progress(GenerateProgress {
+                    delta_chars: 1,
+                    delta_text: "a".to_string(),
+                    ..Default::default()
+                });
+                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                on_progress(GenerateProgress {
+                    delta_chars: 1,
+                    delta_text: "b".to_string(),
+                    ..Default::default()
+                });
+                // The call ends here, well inside the throttle window,
+                // with the second delta still pending.
+                Ok(GenerateResult {
+                    text: "ab".to_string(),
+                    raw: Value::None,
+                    tokens_sent: None,
+                    tokens_received: None,
+                    tokens_cached_in: None,
+                    tokens_cache_write: None,
+                    finish_reason: None,
+                    warnings: Vec::new(),
+                    cost_usd: None,
+                })
+            }
+
+            async fn check(&self) -> CheckResult {
+                CheckResult::default()
+            }
+
+            fn streams(&self) -> bool {
+                true
+            }
+        }
+
+        let store = Rc::new(Store::new());
+        let op = streaming_prompt_test_op();
+        let registry = ToolRegistry::new();
+        let limiter = Limiter::new();
+        let runtime_config = Value::None;
+        let complexity = ComplexitySettings::default();
+        let declared_prompts = indexmap::IndexMap::new();
+        let effect_names = BTreeSet::new();
+        let adapters = AdapterRegistry::new();
+        let run_ctx = streaming_run_ctx(
+            &registry,
+            &limiter,
+            &runtime_config,
+            &complexity,
+            &declared_prompts,
+            &effect_names,
+            &adapters,
+            Rc::new(FakeAdapter),
+        );
+        let token = CancellationToken::new();
+        let ctx_chain: CtxChain = vec![CtxSource::Live(Rc::clone(&store.root))];
+        let observer = RecordingObserver::new(&store);
+
+        execute_prompt(
+            &op,
+            &prompt_op(),
+            &store,
+            &store.root,
+            &ctx_chain,
+            &Frame::root(),
+            &run_ctx,
+            &observer,
+            &token,
+        )
+        .await
+        .unwrap();
+
+        assert!(observer.history.borrow().contains(&Some(2)));
+        assert!(!has_live_key(&store, "ask"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_cancellation_with_a_live_update_pending_returns_at_once_and_leaves_no_live_key() {
+        use crate::adapter::{
+            Adapter, AdapterError, CallContext, CheckResult, GenerateOptions, GenerateProgress,
+            GenerateResult,
+        };
+
+        struct FakeAdapter;
+
+        #[async_trait::async_trait(?Send)]
+        impl Adapter for FakeAdapter {
+            fn name(&self) -> &str {
+                "fake"
+            }
+
+            async fn generate(
+                &self,
+                _model: &str,
+                _prompt: &str,
+                _options: &GenerateOptions,
+                call: &CallContext<'_>,
+            ) -> Result<GenerateResult, AdapterError> {
+                let on_progress = call
+                    .on_progress
+                    .expect("a streaming adapter always gets an on_progress callback");
+                on_progress(GenerateProgress {
+                    delta_chars: 1,
+                    delta_text: "a".to_string(),
+                    ..Default::default()
+                });
+                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                on_progress(GenerateProgress {
+                    delta_chars: 1,
+                    delta_text: "b".to_string(),
+                    ..Default::default()
+                });
+                // An update is now pending (due a further 700 ms out);
+                // cancel before it is ever published.
+                call.token.request(2);
+                tokio::task::yield_now().await;
+                std::future::pending::<()>().await;
+                unreachable!("the cancellation branch must win first")
+            }
+
+            async fn check(&self) -> CheckResult {
+                CheckResult::default()
+            }
+
+            fn streams(&self) -> bool {
+                true
+            }
+        }
+
+        let store = Rc::new(Store::new());
+        let op = streaming_prompt_test_op();
+        let registry = ToolRegistry::new();
+        let limiter = Limiter::new();
+        let runtime_config = Value::None;
+        let complexity = ComplexitySettings::default();
+        let declared_prompts = indexmap::IndexMap::new();
+        let effect_names = BTreeSet::new();
+        let adapters = AdapterRegistry::new();
+        let run_ctx = streaming_run_ctx(
+            &registry,
+            &limiter,
+            &runtime_config,
+            &complexity,
+            &declared_prompts,
+            &effect_names,
+            &adapters,
+            Rc::new(FakeAdapter),
+        );
+        let token = CancellationToken::new();
+        let ctx_chain: CtxChain = vec![CtxSource::Live(Rc::clone(&store.root))];
+        let observer = RecordingObserver::new(&store);
+        let started = tokio::time::Instant::now();
+
+        let err = execute_prompt(
+            &op,
+            &prompt_op(),
+            &store,
+            &store.root,
+            &ctx_chain,
+            &Frame::root(),
+            &run_ctx,
+            &observer,
+            &token,
+        )
+        .await
+        .unwrap_err();
+
+        assert_eq!(err, VmError::Cancelled);
+        assert_eq!(started.elapsed(), std::time::Duration::from_millis(300));
+        // The update that was pending went out before `live` was removed.
+        assert_eq!(observer.published(), vec![1, 2]);
+        assert!(!has_live_key(&store, "ask"));
     }
 }

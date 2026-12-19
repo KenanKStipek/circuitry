@@ -3814,6 +3814,10 @@ pub struct SignalBucket {
     /// column's own index (which the run's own zone and rounding
     /// could disagree with).
     pub last_ts: Option<String>,
+    /// Issue #862's own run strip: whether a handled failure landed
+    /// in this column -- the strip draws such a column in the error
+    /// colour instead of the usual sent/received tint.
+    pub failed: bool,
 }
 
 /// What a trace column's own axis mark means (§3.7): a decision wins
@@ -3860,8 +3864,17 @@ pub enum SignalStepKind {
         suffix: String,
     },
     /// `2 Running · 1 Queued` (the same counts the Tape's own
-    /// running loop rows already compute).
-    Loop { status_text: String },
+    /// running loop rows already compute) while the loop is still
+    /// running, `end_col: None` then since a running loop's own row
+    /// is always visible regardless of its own span. Once it has
+    /// finished, `end_col` is `Some`, the same column a `Tool`'s own
+    /// `end_col` would be, read the same way too: visible whenever
+    /// its span reaches into the window at all, not only while its
+    /// own start column still does (issue #862).
+    Loop {
+        status_text: String,
+        end_col: Option<usize>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -3872,6 +3885,24 @@ pub struct SignalStepRow {
     pub row_kind: RowKind,
     pub status: StatusKind,
     pub kind: SignalStepKind,
+}
+
+/// §2.2's burst-naming row (issue #862): a burst from a step inside
+/// a loop pass or a `use` child, which no [`SignalStepRow`] above
+/// already names -- `label` is the leaf's own name, never its
+/// breadcrumb, `detail` already reads `23.7 kt` (finished) or
+/// `writing 12.0s` (running, when the engine says what the model is
+/// doing), and `extra` is how many further unnamed bursts this same
+/// column's own largest one stands in for.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SignalBurstLabel {
+    pub col: usize,
+    pub row_kind: RowKind,
+    pub status: StatusKind,
+    pub label: String,
+    pub detail: String,
+    pub tokens: u64,
+    pub extra: u64,
 }
 
 /// A Now pane row for a running leaf (§2.2: `● drafts › iter_0 ›
@@ -3945,11 +3976,17 @@ pub struct SignalScreen {
     /// The run's own largest 100ms-bucketed sent/received column
     /// (finished tokens plus a running prompt's own live estimate,
     /// the same figure `sent_axis_top`/`received_axis_top` are
-    /// already 1.5x of) -- a tile's own contribution to the All
-    /// screen's shared Signal scale across every run.
+    /// already a holding decade of) -- a tile's own contribution to
+    /// the All screen's shared Signal scale across every run.
     pub largest_col_sent: u64,
     pub largest_col_received: u64,
     pub buckets: Vec<SignalBucket>,
+    /// The same run, bucketed at a fixed 100 ms regardless of
+    /// `column_ms` -- the run strip's own basis (issue #862: its
+    /// column never follows the detail's zoom), grouped again at
+    /// its own, usually coarser, resolution by `tui::draw_signal_
+    /// strip` rather than read a column at a time here.
+    pub fine_buckets: Vec<SignalBucket>,
     pub marks: Vec<(usize, SignalMark)>,
     /// The Now sweep's own column, `None` before the run has a start
     /// time at all.
@@ -3972,6 +4009,7 @@ pub struct SignalScreen {
     /// for the `Ahead` label's own `usually ends <clock>`.
     pub ahead_eta_ts: Option<String>,
     pub step_rows: Vec<SignalStepRow>,
+    pub burst_labels: Vec<SignalBurstLabel>,
     /// A tile's own two most recent finished-prompt label groups
     /// (issue #698): empty for a single-run Signal, which draws
     /// `step_rows` under the chart instead.
@@ -4029,38 +4067,36 @@ pub struct SignalLastFinished {
     pub ts: Option<String>,
 }
 
-/// §3.5's own doubling series (`300, 600, 1,200, 2,400, ...` for
-/// sent, `40, 80, 160, 320, ...` for received): the smallest value
-/// in the series starting at `start` that is at least `need`.
-fn signal_axis_series_min(start: u64, need: u64) -> u64 {
-    let mut v = start;
+/// Issue #862's own logarithmic axis (replacing the doubling series
+/// this used to be): the smallest decade of `floor, floor*10,
+/// floor*100, ...` (`20, 200, 2,000, 20,000, ...` at the one floor
+/// both sent and received now share) that is at least `need`.
+pub fn signal_log_decade_min(floor: u64, need: u64) -> u64 {
+    let mut v = floor.max(1);
     while v < need {
-        v *= 2;
+        v = v.saturating_mul(10);
     }
     v
 }
 
-/// §3.5's axis rule: with history, the smallest of the doubling
-/// series that holds 1.5x the usual largest step's own sent (or
-/// received) figure; without history, 600 (or 80), doubled exactly
-/// once if the run's own largest single column has already passed
-/// it, and never again -- the axis never slides back down, and
-/// never doubles a second time.
-fn signal_axis_top(largest_usual: Option<u64>, largest_col: u64, start: u64) -> u64 {
-    match largest_usual.filter(|&v| v > 0) {
-        Some(largest) => {
-            let need = (largest as f64 * 1.5).ceil() as u64;
-            signal_axis_series_min(start, need)
-        }
-        None => {
-            if largest_col > start {
-                start * 2
-            } else {
-                start
-            }
-        }
+/// §3.5's axis rule: the smallest decade that holds the largest
+/// column of the run so far, or of the usual run when history has
+/// one, whichever is bigger -- recomputed from the running maxima
+/// on every call, so it only ever grows during a run (never shrinks,
+/// never drops back a decade) with no state of its own to carry.
+fn signal_axis_top(largest_usual: Option<u64>, largest_col: u64, floor: u64) -> u64 {
+    let need = largest_usual.unwrap_or(0).max(largest_col);
+    if need == 0 {
+        floor
+    } else {
+        signal_log_decade_min(floor, need)
     }
 }
+
+/// §3.5's shared floor for both the sent and received logarithmic
+/// axes, and the run strip's own combined one (`tui::draw_signal_
+/// strip`) -- the lowest decade either axis ever shows.
+pub const SIGNAL_LOG_AXIS_FLOOR: u64 = 20;
 
 /// A leaf's own breadcrumb relative to the run's root (§2.2's Now
 /// pane: `drafts › iter_0 › pause`, never stripped of its own loop
@@ -4285,7 +4321,14 @@ pub fn build_signal(
 
     let mut buckets: Vec<SignalBucket> = Vec::new();
     let mut marks: BTreeMap<usize, SignalMark> = BTreeMap::new();
-    let mut fixed_cols: BTreeMap<usize, (u64, u64)> = BTreeMap::new();
+    // Issue #862's own run strip: a resolution the detail's own
+    // zoom never coarsens -- always 100 ms per bucket, however
+    // the display is zoomed, so a later regroup (`tui::draw_
+    // signal_strip`, at the strip's own, narrower resolution)
+    // never loses a burst the zoomed-out detail buckets already
+    // merged away. Also the basis every failed leaf (not only a
+    // prompt) marks regardless of its own tokens.
+    let mut fine_buckets: Vec<SignalBucket> = Vec::new();
     fn ensure_len(buckets: &mut Vec<SignalBucket>, len: usize) {
         if buckets.len() < len {
             buckets.resize(len, SignalBucket::default());
@@ -4318,9 +4361,11 @@ pub fn build_signal(
                     b.prompt_count += 1;
                     b.last_ts = Some(now.to_string());
                     if let Some(now_offset) = now_offset {
-                        let fixed = fixed_cols.entry(col_of_100(now_offset)).or_default();
-                        fixed.0 += live.tokens_sent_or_estimate().map(|(v, _)| v).unwrap_or(0);
-                        fixed.1 += live
+                        let fcol = col_of_100(now_offset);
+                        ensure_len(&mut fine_buckets, fcol + 1);
+                        let fb = &mut fine_buckets[fcol];
+                        fb.sent += live.tokens_sent_or_estimate().map(|(v, _)| v).unwrap_or(0);
+                        fb.received += live
                             .tokens_received_or_estimate()
                             .map(|(v, _)| v)
                             .unwrap_or(0);
@@ -4358,10 +4403,17 @@ pub fn build_signal(
                     b.received += received;
                     b.prompt_count += 1;
                     b.last_ts = Some(end_ts);
+                    // `|=`, never `=`: a later successful prompt
+                    // sharing this column must never clear a
+                    // failure an earlier one already left here.
+                    b.failed |= row.status.kind == StatusKind::FailedHandled;
                     marks.entry(col).or_insert(SignalMark::Done);
-                    let fixed = fixed_cols.entry(col_of_100(offset)).or_default();
-                    fixed.0 += sent;
-                    fixed.1 += received;
+                    let fcol = col_of_100(offset);
+                    ensure_len(&mut fine_buckets, fcol + 1);
+                    let fb = &mut fine_buckets[fcol];
+                    fb.sent += sent;
+                    fb.received += received;
+                    fb.failed |= row.status.kind == StatusKind::FailedHandled;
                 }
             }
             RowKind::If => {
@@ -4378,6 +4430,28 @@ pub fn build_signal(
                 marks.insert(col_of(offset), SignalMark::Decision);
             }
             _ => {}
+        }
+        // The run strip's own error colour (issue #862): every
+        // leaf kind's own handled failure marks its column, not
+        // only a prompt's -- a failed tool with no tokens of its
+        // own would otherwise sit in a column the strip draws
+        // blank, its failure never shown at all.
+        if row.kind.is_leaf()
+            && !matches!(row.kind, RowKind::Prompt | RowKind::Reflector)
+            && row.status.kind == StatusKind::FailedHandled
+        {
+            if let Some(ts) =
+                node.and_then(|n| n.completed_at.as_deref().or(n.created_at.as_deref()))
+            {
+                if let Some(offset) = elapsed_offset(ts) {
+                    let col = col_of(offset);
+                    ensure_len(&mut buckets, col + 1);
+                    buckets[col].failed = true;
+                    let fcol = col_of_100(offset);
+                    ensure_len(&mut fine_buckets, fcol + 1);
+                    fine_buckets[fcol].failed = true;
+                }
+            }
         }
     }
 
@@ -4405,21 +4479,31 @@ pub fn build_signal(
         if agents.insert(sighting.path.as_str()) {
             b.agent_count = agents.len() as u64;
         }
-        let fixed = fixed_cols.entry(col_of_100(offset)).or_default();
-        fixed.0 += sighting.tokens_sent;
-        fixed.1 += sighting.tokens_received;
+        let fcol = col_of_100(offset);
+        ensure_len(&mut fine_buckets, fcol + 1);
+        let fb = &mut fine_buckets[fcol];
+        fb.sent += sighting.tokens_sent;
+        fb.received += sighting.tokens_received;
     }
 
-    let largest_col_sent = fixed_cols.values().map(|(s, _)| *s).max().unwrap_or(0);
-    let largest_col_received = fixed_cols.values().map(|(_, r)| *r).max().unwrap_or(0);
+    let largest_col_sent = fine_buckets.iter().map(|b| b.sent).max().unwrap_or(0);
+    let largest_col_received = fine_buckets.iter().map(|b| b.received).max().unwrap_or(0);
+    // Issue #862's own run strip and the detail's own coarse-
+    // zoom columns: `signal_axis_top`, just below, folds in the
+    // zoomed detail's own largest column too -- never only the
+    // fine-grained basis above -- so a column several finer
+    // bursts merged into at a coarse zoom never clips at full
+    // height for exceeding a top only the unzoomed figures set.
+    let detail_max_sent = buckets.iter().map(|b| b.sent).max().unwrap_or(0);
+    let detail_max_received = buckets.iter().map(|b| b.received).max().unwrap_or(0);
     let sent_axis_top_val = signal_axis_top(
         header
             .history_step_usual
             .values()
             .filter_map(|s| s.tokens_sent_p50)
             .max(),
-        largest_col_sent,
-        600,
+        largest_col_sent.max(detail_max_sent),
+        SIGNAL_LOG_AXIS_FLOOR,
     );
     let received_axis_top_val = signal_axis_top(
         header
@@ -4427,8 +4511,8 @@ pub fn build_signal(
             .values()
             .filter_map(|s| s.tokens_received_p50)
             .max(),
-        largest_col_received,
-        80,
+        largest_col_received.max(detail_max_received),
+        SIGNAL_LOG_AXIS_FLOOR,
     );
 
     let now_ts = now_col.map(|_| now.to_string());
@@ -4449,7 +4533,7 @@ pub fn build_signal(
     // mid-run, so the live model's figure is exactly the past
     // instant's own.
     let live_model = model;
-    let (step_rows, ahead_suffix, now_pane) = {
+    let (step_rows, burst_labels, ahead_suffix, now_pane) = {
         let rows: &[Row] = scrub_recon
             .as_ref()
             .map(|(r, ..)| r.as_slice())
@@ -4478,24 +4562,61 @@ pub fn build_signal(
             let label = tape_row_label(row, flat, plan);
             let kind = match row.kind {
                 RowKind::Prompt | RowKind::Reflector => {
-                    let (sent, received) = crate::model::node_tokens(&node.meta);
-                    let total = sent + received;
-                    let usual = tape_row_usual_tokens(&row.path, plan, header);
-                    let dev = usual
-                        .filter(|&u| u > 0)
-                        .map(|u| ((total as f64 - u as f64) / u as f64) * 100.0);
-                    let reply_words = (!node.value.is_null())
-                        .then(|| crate::summary::json_value_summary(&node.value, 24))
-                        .filter(|v| !v.is_empty());
-                    let mut parts = vec![crate::format::format_tokens(total)];
-                    if let Some(dev) = dev {
-                        parts.push(format!("{dev:+.0}%"));
-                    }
-                    if let Some(words) = reply_words {
-                        parts.push(words);
-                    }
-                    SignalStepKind::Prompt {
-                        rest: parts.join(" \u{b7} "),
+                    // A running prompt's own step row reads its
+                    // phase (issue #856's `meta.live.phase`,
+                    // "thinking" or "writing") when the engine
+                    // publishes it, read as raw JSON since that key
+                    // may not exist in every `NodeMeta`'s own schema
+                    // version yet -- only while the row is actually
+                    // still running, never off a finished prompt's
+                    // own meta, which can still carry a phase from
+                    // its last running redraw and must never
+                    // override its real tokens/deviation text
+                    // below. Absent, or once finished, a prompt's
+                    // row reads exactly as it always has, from
+                    // whatever tokens/value it has so far.
+                    let is_running = matches!(
+                        row.status.kind,
+                        StatusKind::Running
+                            | StatusKind::LikelyRunning
+                            | StatusKind::RunningOrQueued
+                    );
+                    let live_phase = is_running
+                        .then(|| {
+                            node.meta
+                                .get("live")
+                                .and_then(|l| l.get("phase"))
+                                .and_then(Value::as_str)
+                        })
+                        .flatten();
+                    if let Some(phase) = live_phase {
+                        let elapsed_s = crate::observe::duration_seconds(start_ts, cursor_now);
+                        let elapsed_text = elapsed_s
+                            .map(crate::format::format_duration)
+                            .unwrap_or_default();
+                        SignalStepKind::Prompt {
+                            rest: format!("{phase} {elapsed_text}"),
+                        }
+                    } else {
+                        let (sent, received) = crate::model::node_tokens(&node.meta);
+                        let total = sent + received;
+                        let usual = tape_row_usual_tokens(&row.path, plan, header);
+                        let dev = usual
+                            .filter(|&u| u > 0)
+                            .map(|u| ((total as f64 - u as f64) / u as f64) * 100.0);
+                        let reply_words = (!node.value.is_null())
+                            .then(|| crate::summary::json_value_summary(&node.value, 24))
+                            .filter(|v| !v.is_empty());
+                        let mut parts = vec![crate::format::format_tokens(total)];
+                        if let Some(dev) = dev {
+                            parts.push(format!("{dev:+.0}%"));
+                        }
+                        if let Some(words) = reply_words {
+                            parts.push(words);
+                        }
+                        SignalStepKind::Prompt {
+                            rest: parts.join(" \u{b7} "),
+                        }
                     }
                 }
                 RowKind::If => {
@@ -4626,7 +4747,23 @@ pub fn build_signal(
                             format!("{final_count} passes")
                         }
                     };
-                    SignalStepKind::Loop { status_text }
+                    // Issue #862: a finished loop's own row is
+                    // drawn whenever its span overlaps the window
+                    // at all, the same rule a Tool's own bar
+                    // already gets -- never only while its own
+                    // start column still does, which left a loop
+                    // that finished with its start long since
+                    // scrolled out of view undrawn even though its
+                    // own end was still in the window.
+                    let end_col = (!is_running).then(|| {
+                        row.duration_s
+                            .map(|d| col + ((d / column_s).round() as usize).max(1) - 1)
+                            .unwrap_or(col)
+                    });
+                    SignalStepKind::Loop {
+                        status_text,
+                        end_col,
+                    }
                 }
                 _ => {
                     let what = tape_tool_what(row, Some(node), plan);
@@ -4655,6 +4792,195 @@ pub fn build_signal(
                 kind,
             });
         }
+
+        // Issue #862's own burst-naming row: a burst from a step
+        // inside a loop pass or a `use` child -- anything no row
+        // above already names, a top-level prompt's own row and
+        // the steps a top-level decision's own row already
+        // released both excluded -- gets one here, at its own
+        // column. `tui::draw_signal_chart` places these left to
+        // right under the time axis, moving a later one right when
+        // there is room or dropping the smaller of the two when
+        // there is not.
+        let mut named_paths: std::collections::HashSet<&str> = std::collections::HashSet::new();
+        for row in &started {
+            match row.kind {
+                RowKind::Prompt | RowKind::Reflector => {
+                    named_paths.insert(row.path.as_str());
+                }
+                RowKind::If => {
+                    let prefix = format!("{}.", row.path);
+                    for r in rows.iter().filter(|r| {
+                        r.depth == row.depth + 1
+                            && r.path.starts_with(&prefix)
+                            && matches!(r.status.kind, StatusKind::Done | StatusKind::FailedHandled)
+                    }) {
+                        named_paths.insert(r.path.as_str());
+                    }
+                    // A decision row that carries the next loop's
+                    // own summary as its trailing suffix already
+                    // names that loop's own passes' tokens for the
+                    // one column the decision itself starts in (a
+                    // scripted/instant adapter can land a decision,
+                    // its released reply and a loop's first passes
+                    // all in the same column) -- a pass that finishes
+                    // in a later column is not named by it, and gets
+                    // its own burst label.
+                    if let Some(if_col) = flat
+                        .get(&row.path)
+                        .and_then(|n| n.created_at.as_deref())
+                        .and_then(elapsed_offset)
+                        .map(col_of)
+                    {
+                        let next_loop = top_level
+                            .iter()
+                            .position(|r| r.path == row.path)
+                            .and_then(|idx| top_level.get(idx + 1))
+                            .filter(|r| {
+                                r.kind == RowKind::Loop
+                                    && !matches!(
+                                        r.status.kind,
+                                        StatusKind::Pending | StatusKind::Skipped
+                                    )
+                            });
+                        if let Some(loop_row) = next_loop {
+                            let loop_prefix = format!("{}.", loop_row.path);
+                            for r in rows.iter().filter(|r| {
+                                r.path.starts_with(&loop_prefix)
+                                    && matches!(r.kind, RowKind::Prompt | RowKind::Reflector)
+                            }) {
+                                let Some(node) = flat.get(&r.path) else {
+                                    continue;
+                                };
+                                let Some(end_ts) = node.completed_at.as_deref() else {
+                                    continue;
+                                };
+                                let Some(offset) = elapsed_offset(end_ts) else {
+                                    continue;
+                                };
+                                if col_of(offset) == if_col {
+                                    named_paths.insert(r.path.as_str());
+                                }
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        // Several unnamed bursts sharing one column (rare, but a
+        // loop's own passes can finish close enough together to
+        // round to the same one): the largest wins the label, the
+        // rest become its own trailing ` +N`.
+        struct BurstCandidate {
+            row_kind: RowKind,
+            status: StatusKind,
+            label: String,
+            detail: String,
+            tokens: u64,
+        }
+        let mut by_col: BTreeMap<usize, Vec<BurstCandidate>> = BTreeMap::new();
+        for row in rows {
+            if !matches!(row.kind, RowKind::Prompt | RowKind::Reflector) {
+                continue;
+            }
+            if named_paths.contains(row.path.as_str()) {
+                continue;
+            }
+            let node = flat.get(&row.path);
+            let is_running = matches!(
+                row.status.kind,
+                StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued
+            );
+            let (burst_col, tokens, detail) = if is_running {
+                let Some(node) = node else { continue };
+                let Some(now_col) = now_col else { continue };
+                let Some(live) =
+                    crate::model::prompt_live_figures(Some(node), &row.path, model, now)
+                else {
+                    continue;
+                };
+                let sent = live.tokens_sent_or_estimate().map(|(v, _)| v).unwrap_or(0);
+                let received = live
+                    .tokens_received_or_estimate()
+                    .map(|(v, _)| v)
+                    .unwrap_or(0);
+                let live_phase = node
+                    .meta
+                    .get("live")
+                    .and_then(|l| l.get("phase"))
+                    .and_then(Value::as_str);
+                let detail = match live_phase {
+                    Some(phase) => {
+                        let elapsed_s = node
+                            .created_at
+                            .as_deref()
+                            .and_then(|s| crate::observe::duration_seconds(s, cursor_now));
+                        let elapsed_text = elapsed_s
+                            .map(crate::format::format_duration)
+                            .unwrap_or_default();
+                        format!("{phase} {elapsed_text}")
+                    }
+                    None => crate::format::format_tokens(sent + received),
+                };
+                (now_col, sent + received, detail)
+            } else if matches!(
+                row.status.kind,
+                StatusKind::Done | StatusKind::FailedHandled
+            ) {
+                // A finished burst's own node may already be gone
+                // from state (a `use` child with `outputs:`) --
+                // its last known counts and end time still live in
+                // `RunModel::step_intervals`, the same fallback the
+                // strip's own buckets above already read.
+                let found = match node {
+                    Some(node) => node
+                        .completed_at
+                        .as_deref()
+                        .map(|end_ts| (end_ts.to_string(), crate::model::node_tokens(&node.meta))),
+                    None => model.last_step_interval(&row.path).map(|iv| {
+                        (
+                            iv.end_ts.clone(),
+                            (iv.tokens_sent.unwrap_or(0), iv.tokens_received.unwrap_or(0)),
+                        )
+                    }),
+                };
+                let Some((end_ts, (sent, received))) = found else {
+                    continue;
+                };
+                let Some(offset) = elapsed_offset(&end_ts) else {
+                    continue;
+                };
+                let total = sent + received;
+                (col_of(offset), total, crate::format::format_tokens(total))
+            } else {
+                continue;
+            };
+            by_col.entry(burst_col).or_default().push(BurstCandidate {
+                row_kind: row.kind,
+                status: row.status.kind,
+                label: row.label.clone(),
+                detail,
+                tokens,
+            });
+        }
+        let mut burst_labels: Vec<SignalBurstLabel> = by_col
+            .into_iter()
+            .map(|(col, mut items)| {
+                items.sort_by_key(|c| std::cmp::Reverse(c.tokens));
+                let winner = items.remove(0);
+                SignalBurstLabel {
+                    col,
+                    row_kind: winner.row_kind,
+                    status: winner.status,
+                    label: winner.label,
+                    detail: winner.detail,
+                    tokens: winner.tokens,
+                    extra: items.len() as u64,
+                }
+            })
+            .collect();
+        burst_labels.sort_by_key(|b| b.col);
 
         // The faint plan-ahead list trailing the last step row: the
         // last started top-level row's own loop, if any, names its own
@@ -4937,6 +5263,7 @@ pub fn build_signal(
         });
         (
             step_rows,
+            burst_labels,
             ahead_suffix,
             SignalNowPane {
                 slots_text,
@@ -5082,6 +5409,7 @@ pub fn build_signal(
         largest_col_sent,
         largest_col_received,
         buckets,
+        fine_buckets,
         marks: marks.into_iter().collect(),
         now_col,
         now_ts,
@@ -5089,6 +5417,7 @@ pub fn build_signal(
         cursor_col: cursor,
         ahead_eta_ts,
         step_rows,
+        burst_labels,
         tile_finished_labels: Vec::new(),
         tile_now_slots_text: None,
         tile_now_running: Vec::new(),
@@ -8401,29 +8730,38 @@ mod tests {
     }
 
     #[test]
-    fn signal_axis_top_with_history_holds_1_5x_the_usual_largest_step() {
-        // 1.5 * 390 = 585, the smallest of 300/600/1200/... at or
-        // above it is 600 -- the design's own `run2` fixture.
-        assert_eq!(signal_axis_top(Some(390), 0, 600), 600);
-        // 1.5 * 30 = 45, the smallest of 40/80/160/... at or above
-        // it is 80.
-        assert_eq!(signal_axis_top(Some(30), 0, 40), 80);
-        assert_eq!(signal_axis_top(Some(0), 0, 600), 600);
+    fn signal_axis_top_holds_the_usual_largest_step() {
+        // The usual largest step is 390, the smallest decade at or
+        // above it (floor 20) is 2,000.
+        assert_eq!(signal_axis_top(Some(390), 0, 20), 2_000);
+        assert_eq!(signal_axis_top(Some(15), 0, 20), 20);
+        assert_eq!(signal_axis_top(Some(0), 0, 20), 20);
     }
 
     #[test]
-    fn signal_axis_top_without_history_doubles_once_never_again() {
-        assert_eq!(signal_axis_top(None, 0, 600), 600);
-        assert_eq!(signal_axis_top(None, 600, 600), 600);
-        assert_eq!(signal_axis_top(None, 601, 600), 1200);
-        // Never a second doubling, however far over the run goes.
-        assert_eq!(signal_axis_top(None, 100_000, 600), 1200);
+    fn signal_axis_top_without_history_grows_by_whole_decades() {
+        assert_eq!(signal_axis_top(None, 0, 20), 20);
+        assert_eq!(signal_axis_top(None, 20, 20), 20);
+        assert_eq!(signal_axis_top(None, 21, 20), 200);
+        assert_eq!(signal_axis_top(None, 201, 20), 2_000);
+        assert_eq!(signal_axis_top(None, 24_000, 20), 200_000);
     }
 
-    /// Three prompts summing well past 600 tokens over the whole
-    /// run, no single one past it, never double the axis -- the
-    /// no-history rule measures the largest single column, not the
-    /// run's own running total.
+    #[test]
+    fn signal_axis_top_uses_whichever_of_history_and_the_run_so_far_is_bigger() {
+        // The run's own largest column (24,000) outgrew its usual
+        // (390) -- the axis follows the bigger one, never the
+        // smaller, so a column past the usual is never clipped.
+        assert_eq!(signal_axis_top(Some(390), 24_000, 20), 200_000);
+        // The reverse: history alone already needs a bigger decade
+        // than anything the run has shown yet.
+        assert_eq!(signal_axis_top(Some(24_000), 5, 20), 200_000);
+    }
+
+    /// Three prompts summing well past the floor over the whole
+    /// run, no single one past it, never a wider decade than that
+    /// one column needs -- the no-history rule measures the
+    /// largest single column, not the run's own running total.
     #[test]
     fn build_signal_axis_without_history_measures_the_largest_column_not_the_run_total() {
         let rows = vec![
@@ -8463,7 +8801,10 @@ mod tests {
             true,
             &Default::default(),
         );
-        assert_eq!(signal.sent_axis_top, 600, "no single column passed 600");
+        assert_eq!(
+            signal.sent_axis_top, 2_000,
+            "each column is 300, held by the 2,000 decade -- the run's own total, 900, needs none wider"
+        );
     }
 
     /// Two top-level prompts ending in the same 100 ms column sum
@@ -8523,6 +8864,64 @@ mod tests {
             !signal.buckets[0..30]
                 .iter()
                 .any(|b| b.sent > 0 || b.received > 0)
+        );
+    }
+
+    /// Issue #862's own run strip: a failed tool with no tokens of
+    /// its own still marks its column in the error colour, and a
+    /// later success sharing that column never clears it.
+    #[test]
+    fn build_signal_a_failed_tool_with_no_tokens_still_marks_its_column() {
+        let rows = vec![
+            tape_row(
+                "prime.check",
+                1,
+                "check",
+                RowKind::Tool,
+                StatusKind::FailedHandled,
+            ),
+            tape_row("prime.ask", 1, "ask", RowKind::Prompt, StatusKind::Done),
+        ];
+        let mut flat = BTreeMap::new();
+        flat.insert(
+            "prime.check".to_string(),
+            tape_node("2026-01-01T00:00:00.000Z", Some("2026-01-01T00:00:03.050Z")),
+        );
+        flat.insert(
+            "prime.ask".to_string(),
+            signal_node(
+                "2026-01-01T00:00:00.000Z",
+                Some("2026-01-01T00:00:03.070Z"),
+                100,
+                10,
+            ),
+        );
+        let mut header = base_header();
+        header.run_start_ts = Some("2026-01-01T00:00:00Z".to_string());
+        let plan = PlanTree::empty();
+        let model = RunModel::new();
+        let signal = build_signal(
+            &rows,
+            &rows,
+            &header,
+            &flat,
+            &plan,
+            &model,
+            None,
+            100,
+            None,
+            None,
+            "2026-01-01T00:00:03.100Z",
+            true,
+            &Default::default(),
+        );
+        // Bucket 30 spans [3.0s, 3.1s) -- both the failed tool and
+        // the later successful prompt land there.
+        assert!(signal.buckets[30].failed, "{:?}", signal.buckets[30]);
+        assert!(
+            signal.fine_buckets[30].failed,
+            "{:?}",
+            signal.fine_buckets[30]
         );
     }
 
@@ -8683,6 +9082,151 @@ mod tests {
         assert_eq!(bucket.sent, 40);
         assert_eq!(bucket.received, 7);
         assert!(bucket.received_live);
+    }
+
+    /// A running prompt's own step row reads `meta.live.phase`
+    /// (issue #856) when the engine has it, overriding the tokens/
+    /// deviation text a prompt still running has nothing real to
+    /// show for -- `NodeMeta` has no typed field for it, so it's
+    /// read here as raw JSON, the same shape a real engine would
+    /// publish.
+    #[test]
+    fn build_signal_a_running_prompts_step_row_reads_its_live_phase() {
+        let rows = vec![tape_row(
+            "prime.ask",
+            1,
+            "ask",
+            RowKind::Prompt,
+            StatusKind::Running,
+        )];
+        let mut flat = BTreeMap::new();
+        let mut node = tape_node("2026-01-01T00:00:00.000Z", None);
+        node.meta = json!({
+            "adapter": "scripted", "model": "scripted-model",
+            "live": {"phase": "writing"},
+        });
+        flat.insert("prime.ask".to_string(), node);
+        let mut header = base_header();
+        header.run_start_ts = Some("2026-01-01T00:00:00Z".to_string());
+        let plan = PlanTree::empty();
+        let model = RunModel::new();
+        let now = "2026-01-01T00:00:12.000Z";
+        let signal = build_signal(
+            &rows,
+            &rows,
+            &header,
+            &flat,
+            &plan,
+            &model,
+            None,
+            100,
+            None,
+            None,
+            now,
+            true,
+            &Default::default(),
+        );
+        assert_eq!(signal.step_rows.len(), 1);
+        match &signal.step_rows[0].kind {
+            SignalStepKind::Prompt { rest } => {
+                assert_eq!(rest, "writing 12.0s", "{rest:?}");
+            }
+            other => panic!("expected a Prompt step row, got {other:?}"),
+        }
+    }
+
+    /// The same running prompt, with no `meta.live.phase` at all,
+    /// keeps today's wording -- whatever tokens/value it has so far,
+    /// never a blank or a panic over a key that isn't there yet.
+    #[test]
+    fn build_signal_a_running_prompts_step_row_keeps_todays_wording_without_a_phase() {
+        let rows = vec![tape_row(
+            "prime.ask",
+            1,
+            "ask",
+            RowKind::Prompt,
+            StatusKind::Running,
+        )];
+        let mut flat = BTreeMap::new();
+        let node = tape_node("2026-01-01T00:00:00.000Z", None);
+        flat.insert("prime.ask".to_string(), node);
+        let mut header = base_header();
+        header.run_start_ts = Some("2026-01-01T00:00:00Z".to_string());
+        let plan = PlanTree::empty();
+        let model = RunModel::new();
+        let now = "2026-01-01T00:00:12.000Z";
+        let signal = build_signal(
+            &rows,
+            &rows,
+            &header,
+            &flat,
+            &plan,
+            &model,
+            None,
+            100,
+            None,
+            None,
+            now,
+            true,
+            &Default::default(),
+        );
+        assert_eq!(signal.step_rows.len(), 1);
+        match &signal.step_rows[0].kind {
+            SignalStepKind::Prompt { rest } => {
+                assert_eq!(rest, "0 t", "{rest:?}");
+            }
+            other => panic!("expected a Prompt step row, got {other:?}"),
+        }
+    }
+
+    /// A finished prompt whose meta still carries a `live.phase`
+    /// from its last running redraw reads its real tokens, never
+    /// the stale phase -- the check is the row's own current
+    /// status, not merely whether the key is still there.
+    #[test]
+    fn build_signal_a_finished_prompts_step_row_ignores_a_stale_live_phase() {
+        let rows = vec![tape_row(
+            "prime.ask",
+            1,
+            "ask",
+            RowKind::Prompt,
+            StatusKind::Done,
+        )];
+        let mut flat = BTreeMap::new();
+        let mut node = tape_node("2026-01-01T00:00:00.000Z", Some("2026-01-01T00:00:12.000Z"));
+        node.meta = json!({
+            "tokens_sent": 10,
+            "tokens_received": 5,
+            "live": { "phase": "writing" }
+        });
+        flat.insert("prime.ask".to_string(), node);
+        let mut header = base_header();
+        header.run_start_ts = Some("2026-01-01T00:00:00Z".to_string());
+        let plan = PlanTree::empty();
+        let model = RunModel::new();
+        let now = "2026-01-01T00:00:12.000Z";
+        let signal = build_signal(
+            &rows,
+            &rows,
+            &header,
+            &flat,
+            &plan,
+            &model,
+            None,
+            100,
+            None,
+            None,
+            now,
+            true,
+            &Default::default(),
+        );
+        assert_eq!(signal.step_rows.len(), 1);
+        match &signal.step_rows[0].kind {
+            SignalStepKind::Prompt { rest } => {
+                assert_eq!(rest, "15 t", "{rest:?}");
+            }
+            other => panic!("expected a Prompt step row, got {other:?}"),
+        }
     }
 
     /// Issue #702's rule 4: an agent session's own live totals plot
@@ -9085,7 +9629,7 @@ mod tests {
         assert!(
             matches!(
                 scrubbed.step_rows[0].kind,
-                SignalStepKind::Loop { ref status_text } if status_text == "0 Running · 1 Queued"
+                SignalStepKind::Loop { ref status_text, .. } if status_text == "0 Running · 1 Queued"
             ),
             "no pass was actually busy right at the cutoff: {:?}",
             scrubbed.step_rows[0].kind
@@ -9197,7 +9741,7 @@ mod tests {
             .find(|r| r.path == "prime.passes")
             .expect("the passes loop has a trace row");
         match &loop_row.kind {
-            SignalStepKind::Loop { status_text } => assert_eq!(status_text, "1 Running"),
+            SignalStepKind::Loop { status_text, .. } => assert_eq!(status_text, "1 Running"),
             other => panic!("expected a loop row, got {other:?}"),
         }
     }
@@ -9247,7 +9791,7 @@ mod tests {
             .find(|r| r.path == "prime.passes")
             .expect("the passes loop has a trace row");
         match &loop_row.kind {
-            SignalStepKind::Loop { status_text } => {
+            SignalStepKind::Loop { status_text, .. } => {
                 assert_eq!(status_text, "2 passes");
             }
             other => panic!("expected a loop row, got {other:?}"),
@@ -9644,6 +10188,392 @@ mod tests {
             .expect("an active loop");
         assert_eq!(loop_label, "drafts");
         assert_eq!(loop_status, "1 of 3 passes \u{b7} 1.5 Mt per pass");
+    }
+
+    /// A finished prompt inside a loop pass has no top-level step
+    /// row of its own (only the loop's own heading does) -- issue
+    /// #862's burst-naming row names it instead, by its own leaf
+    /// name, never its breadcrumb.
+    #[test]
+    fn build_signal_a_prompt_inside_a_loop_pass_gets_a_burst_label() {
+        let mut drafts = tape_row(
+            "prime.drafts",
+            1,
+            "drafts",
+            RowKind::Loop,
+            StatusKind::Running,
+        );
+        drafts.loop_progress = Some(crate::render::LoopProgress {
+            done: 1,
+            total: Some(3),
+            eta_s: None,
+        });
+        let rows = vec![
+            drafts,
+            tape_row(
+                "prime.drafts.iter_0.draft",
+                3,
+                "draft",
+                RowKind::Prompt,
+                StatusKind::Done,
+            ),
+        ];
+        let mut flat = BTreeMap::new();
+        flat.insert(
+            "prime.drafts.iter_0.draft".to_string(),
+            signal_node(
+                "2026-01-01T00:00:00.000Z",
+                Some("2026-01-01T00:00:01.000Z"),
+                150,
+                50,
+            ),
+        );
+        let mut header = base_header();
+        header.run_start_ts = Some("2026-01-01T00:00:00Z".to_string());
+        let plan = PlanTree::empty();
+        let model = RunModel::new();
+        let now = "2026-01-01T00:00:02.100Z";
+        let signal = build_signal(
+            &rows,
+            &rows,
+            &header,
+            &flat,
+            &plan,
+            &model,
+            None,
+            100,
+            None,
+            None,
+            now,
+            true,
+            &Default::default(),
+        );
+
+        assert_eq!(signal.burst_labels.len(), 1, "{:?}", signal.burst_labels);
+        let label = &signal.burst_labels[0];
+        assert_eq!(label.label, "draft");
+        assert_eq!(label.tokens, 200);
+        assert_eq!(label.extra, 0);
+        assert_eq!(label.detail, "200 t");
+    }
+
+    /// Issue #862: a `use` child's own prompt (an `outputs:` child's
+    /// node leaves state once it has finished) still gets its own
+    /// burst label -- the buckets already read its tokens from
+    /// `RunModel::step_intervals` once its node is gone; the label
+    /// must read the very same kept figures, never bail out because
+    /// `flat` has nothing left for it.
+    #[test]
+    fn build_signal_names_a_burst_whose_nodes_use_child_has_left_state() {
+        let mut drafts = tape_row(
+            "prime.drafts",
+            1,
+            "drafts",
+            RowKind::Loop,
+            StatusKind::Running,
+        );
+        drafts.loop_progress = Some(crate::render::LoopProgress {
+            done: 1,
+            total: Some(3),
+            eta_s: None,
+        });
+        let rows = vec![
+            drafts,
+            tape_row(
+                "prime.drafts.iter_0.draft",
+                3,
+                "draft",
+                RowKind::Prompt,
+                StatusKind::Done,
+            ),
+        ];
+        // `prime.drafts.iter_0.draft`'s own node has already left
+        // state by the time this frame builds -- only `model`'s own
+        // durable record still knows its tokens and when it
+        // finished.
+        let flat = BTreeMap::new();
+        let plan = PlanTree::empty();
+        let mut model = RunModel::new();
+        model.observe(
+            &json!({"prime": {"value": null, "meta": {"completed_at": null},
+                "drafts": {"iter_0": {"draft": {"value": null, "meta": {"created_at": "2026-01-01T00:00:00.000Z", "completed_at": null, "error": null}}}}
+            }}),
+            &plan,
+            ProcessState::Running,
+        );
+        model.observe(
+            &json!({"prime": {"value": null, "meta": {"completed_at": null},
+                "drafts": {"iter_0": {"draft": {"value": "ok", "meta": {"created_at": "2026-01-01T00:00:00.000Z", "completed_at": "2026-01-01T00:00:01.000Z", "error": null, "tokens_sent": 150, "tokens_received": 50}}}}
+            }}),
+            &plan,
+            ProcessState::Running,
+        );
+        let mut header = base_header();
+        header.run_start_ts = Some("2026-01-01T00:00:00Z".to_string());
+        let now = "2026-01-01T00:00:02.100Z";
+        let signal = build_signal(
+            &rows,
+            &rows,
+            &header,
+            &flat,
+            &plan,
+            &model,
+            None,
+            100,
+            None,
+            None,
+            now,
+            true,
+            &Default::default(),
+        );
+
+        assert_eq!(signal.burst_labels.len(), 1, "{:?}", signal.burst_labels);
+        let label = &signal.burst_labels[0];
+        assert_eq!(label.label, "draft");
+        assert_eq!(label.tokens, 200);
+        assert_eq!(label.detail, "200 t");
+    }
+
+    /// A top-level prompt never gets a burst label of its own -- its
+    /// own step row already names it.
+    #[test]
+    fn build_signal_a_top_level_prompts_burst_is_not_also_labelled() {
+        let rows = vec![tape_row(
+            "prime.ask",
+            1,
+            "ask",
+            RowKind::Prompt,
+            StatusKind::Done,
+        )];
+        let mut flat = BTreeMap::new();
+        flat.insert(
+            "prime.ask".to_string(),
+            signal_node(
+                "2026-01-01T00:00:00.000Z",
+                Some("2026-01-01T00:00:01.000Z"),
+                150,
+                50,
+            ),
+        );
+        let mut header = base_header();
+        header.run_start_ts = Some("2026-01-01T00:00:00Z".to_string());
+        let plan = PlanTree::empty();
+        let model = RunModel::new();
+        let now = "2026-01-01T00:00:02.100Z";
+        let signal = build_signal(
+            &rows,
+            &rows,
+            &header,
+            &flat,
+            &plan,
+            &model,
+            None,
+            100,
+            None,
+            None,
+            now,
+            true,
+            &Default::default(),
+        );
+
+        assert!(signal.burst_labels.is_empty(), "{:?}", signal.burst_labels);
+    }
+
+    /// A decision row that carries the next loop's own summary as
+    /// its trailing suffix already names that loop's passes whose
+    /// tokens land in the decision's own column (a scripted/instant
+    /// adapter can land all of them together) -- but a pass that
+    /// finishes in a later column is not named by it, and still
+    /// gets its own burst label.
+    #[test]
+    fn build_signal_a_loop_pass_finishing_later_than_the_decisions_own_column_still_gets_a_label() {
+        let mut gate = tape_row("prime.gate", 1, "gate", RowKind::If, StatusKind::Done);
+        gate.depth = 1;
+        let mut reply = tape_row(
+            "prime.gate.reply",
+            2,
+            "reply",
+            RowKind::Prompt,
+            StatusKind::Done,
+        );
+        reply.depth = 2;
+        let mut drafts = tape_row(
+            "prime.drafts",
+            1,
+            "drafts",
+            RowKind::Loop,
+            StatusKind::Running,
+        );
+        drafts.loop_progress = Some(crate::render::LoopProgress {
+            done: 0,
+            total: Some(2),
+            eta_s: None,
+        });
+        let mut draft0 = tape_row(
+            "prime.drafts.iter_0.draft",
+            3,
+            "draft",
+            RowKind::Prompt,
+            StatusKind::Done,
+        );
+        draft0.depth = 3;
+        let mut draft1 = tape_row(
+            "prime.drafts.iter_1.draft",
+            3,
+            "draft",
+            RowKind::Prompt,
+            StatusKind::Done,
+        );
+        draft1.depth = 3;
+        let rows = vec![gate, reply, drafts, draft0, draft1];
+        let mut flat = BTreeMap::new();
+        let mut gate_node = signal_node(
+            "2026-01-01T00:00:03.000Z",
+            Some("2026-01-01T00:00:03.010Z"),
+            0,
+            0,
+        );
+        gate_node.branch = Some("then".to_string());
+        flat.insert("prime.gate".to_string(), gate_node);
+        flat.insert(
+            "prime.gate.reply".to_string(),
+            signal_node(
+                "2026-01-01T00:00:03.000Z",
+                Some("2026-01-01T00:00:03.010Z"),
+                100,
+                10,
+            ),
+        );
+        // iter_0's own draft finishes in the gate's own column
+        // (3.0s, column 30) -- already named by the gate's suffix.
+        flat.insert(
+            "prime.drafts.iter_0.draft".to_string(),
+            signal_node(
+                "2026-01-01T00:00:03.000Z",
+                Some("2026-01-01T00:00:03.010Z"),
+                50,
+                5,
+            ),
+        );
+        // iter_1's own draft finishes a full second later (column
+        // 40) -- the gate's suffix never covers it.
+        flat.insert(
+            "prime.drafts.iter_1.draft".to_string(),
+            signal_node(
+                "2026-01-01T00:00:04.000Z",
+                Some("2026-01-01T00:00:04.000Z"),
+                60,
+                6,
+            ),
+        );
+        let mut header = base_header();
+        header.run_start_ts = Some("2026-01-01T00:00:00Z".to_string());
+        let plan = PlanTree::empty();
+        let model = RunModel::new();
+        let signal = build_signal(
+            &rows,
+            &rows,
+            &header,
+            &flat,
+            &plan,
+            &model,
+            None,
+            100,
+            None,
+            None,
+            "2026-01-01T00:00:04.100Z",
+            true,
+            &Default::default(),
+        );
+
+        assert_eq!(signal.burst_labels.len(), 1, "{:?}", signal.burst_labels);
+        assert_eq!(signal.burst_labels[0].label, "draft");
+        assert_eq!(signal.burst_labels[0].tokens, 66);
+    }
+
+    /// A finished loop's own step row says what it did -- its passes
+    /// and their tokens together -- never how many of its steps are
+    /// still running, which it has none left of.
+    #[test]
+    fn build_signal_a_finished_loops_step_row_reads_its_passes_and_tokens() {
+        let mut drafts = tape_row("prime.drafts", 1, "drafts", RowKind::Loop, StatusKind::Done);
+        drafts.loop_progress = Some(crate::render::LoopProgress {
+            done: 2,
+            total: Some(2),
+            eta_s: None,
+        });
+        let rows = vec![
+            drafts,
+            tape_row(
+                "prime.drafts.iter_0.draft",
+                3,
+                "draft",
+                RowKind::Prompt,
+                StatusKind::Done,
+            ),
+            tape_row(
+                "prime.drafts.iter_1.draft",
+                3,
+                "draft",
+                RowKind::Prompt,
+                StatusKind::Done,
+            ),
+        ];
+        let mut flat = BTreeMap::new();
+        flat.insert(
+            "prime.drafts".to_string(),
+            tape_node("2026-01-01T00:00:00.000Z", Some("2026-01-01T00:00:03.000Z")),
+        );
+        flat.insert(
+            "prime.drafts.iter_0.draft".to_string(),
+            signal_node(
+                "2026-01-01T00:00:00.000Z",
+                Some("2026-01-01T00:00:01.000Z"),
+                150,
+                50,
+            ),
+        );
+        flat.insert(
+            "prime.drafts.iter_1.draft".to_string(),
+            signal_node(
+                "2026-01-01T00:00:02.000Z",
+                Some("2026-01-01T00:00:03.000Z"),
+                250,
+                50,
+            ),
+        );
+        let mut header = base_header();
+        header.run_start_ts = Some("2026-01-01T00:00:00Z".to_string());
+        let plan = PlanTree::empty();
+        let model = RunModel::new();
+        let now = "2026-01-01T00:00:04.000Z";
+        let signal = build_signal(
+            &rows,
+            &rows,
+            &header,
+            &flat,
+            &plan,
+            &model,
+            None,
+            100,
+            None,
+            None,
+            now,
+            true,
+            &Default::default(),
+        );
+
+        let loop_row = signal
+            .step_rows
+            .iter()
+            .find(|r| r.path == "prime.drafts")
+            .expect("the loop's own step row");
+        match &loop_row.kind {
+            SignalStepKind::Loop { status_text, .. } => {
+                assert_eq!(status_text, "2 passes \u{b7} 500 t");
+            }
+            other => panic!("expected a Loop step row, got {other:?}"),
+        }
     }
 
     /// Issue #704 rule 2: with no explicit scrub, the cursor sits at

@@ -1113,12 +1113,45 @@ normal ok/failed/aborted summary instead. `finish_run`/`finish_watch`
 still print the usual plain summary once the terminal session is torn
 down, exactly as they already do for `--log`.
 
-**Terminal safety.** A `TerminalGuard` enters raw mode and the alternate
-screen once (undoing raw mode again if the alternate screen fails to
-open); `Drop` restores both on every normal return from the TUI loop
-(osi's own error, the engine exiting, a confirmed quit), and a panic hook
-installed alongside it restores the terminal before the default panic
-handler's own message would otherwise print into it. A forwarded
+**Terminal safety.** A `TerminalGuard` enters raw mode, flushes stdin's
+own input queue (`tcflush`, `TCIFLUSH`, issue #883 -- a key typed before
+osi started would otherwise sit in the line discipline's own canonical-
+mode buffer and be acted on only once a later key arrives; a failed
+flush is not fatal, osi carries on as it always has), and enters the
+alternate screen once (undoing raw mode again if the alternate screen
+fails to open); `Drop` restores both on every normal return from the
+TUI loop (osi's own error, the engine exiting, a confirmed quit), and a
+panic hook installed alongside it restores the terminal before the
+default panic handler's own message would otherwise print into it.
+crossterm's own blocking `event::read()` loop, on its own thread
+(`spawn_event_reader`), only ever starts once `TerminalGuard::enter`
+has returned on a path that owns the whole terminal lifecycle itself
+(a plain `osi watch`, or bare `osi`'s own single-run attach) --
+spawning it any earlier risks that thread's own first read racing
+`enter`'s flush above for the same queued key. A run attached from the
+Select screen instead reuses the reader its own, earlier `enter`
+already started.
+Every full-screen `Terminal` (`terminal::FullScreenTerminal`, issue
+#881) draws through a writer that collects everything ratatui's
+backend writes rather than sending it straight to `Stdout` (a line writer
+with a 1 KiB buffer that would otherwise split a frame larger than that
+into a series of partial writes, with nothing marking where one frame
+ended and the next began): `draw` wraps the collected bytes in the
+synchronized-update sequences (`CSI ? 2026 h`/`l`) and hands the whole
+frame to the terminal in one `write_all` and flush, so a terminal that
+knows the mode never paints half a frame and one that doesn't simply
+ignores the two sequences; `clear` hands its own bytes off the same way,
+at once, rather than waiting for a later frame to carry them along.
+Dropping a `FullScreenTerminal` shows the cursor again and hands that
+write off the same way, before the inner `Terminal`'s own drop (which
+would otherwise do this itself) runs and finds it already visible --
+without this, that write would land in the same collecting buffer and
+be freed with it, never reaching the real terminal; the lost-terminal
+paths below skip it on purpose, by `mem::forget` rather than a real
+drop, since there is no terminal left to show a cursor on. A draw that
+fails because the terminal is gone is reported the same way
+(`lost_terminal_tui`'s own `draw_errno` check, below, is unaffected). A
+forwarded
 SIGINT/SIGTERM/SIGHUP is forwarded to the engine as the *same* signal
 (never turned into a SIGINT regardless of which arrived), with the same
 escalation `do_run`'s plain loop applies, and never leaves the TUI loop
@@ -4212,6 +4245,140 @@ it owns, left after #779 fixed the plan-order splice above:
   it. Once the outer decision resolves instead, the inner one goes
   back to being found on its own, in plan order, same as before.
 
+**The single-run Signal keeps the whole run in view, on a logarithmic axis (issue #862).** A run strip
+(`screens::SignalScreen`'s own `fine_buckets`, a fixed 100 ms per bucket regardless of the detail's own zoom;
+the strip is derived from them at draw time, `tui::draw_signal_strip`) sits above the trace: one row of block
+glyphs for the whole run so far (the whole run, once it has ended), fitted to the pane's own width, plus its
+own axis row -- three glyph rows, on the same logarithmic scale across them, once the chart pane's own inner
+height reaches 40 (`tui::signal_strip_glyph_rows`), one below that. A strip column's own span, in seconds, is
+`max(run elapsed so far / strip width, 0.1)` (`tui::signal_strip_column_s`) -- never the detail's own zoom:
+the strip's own resolution stays independent of it, so a run that still fits one screen keeps a strip several
+times finer than a coarsely zoomed-out detail, rather than following it out to the same few wide columns.
+Each strip column sums the `fine_buckets` that fall inside its own span (sent plus received together) and
+draws at the fraction of a decade top of its own it reaches (never zero for a nonzero column); the top is
+the first decade holding the strip's own largest column, and never below the detail's own two tops
+(`sent_axis_top`/`received_axis_top`) -- not the same value as either, since a strip column holds both
+directions together where the detail keeps each on its own scale, so the strip's own top often reads a
+decade coarser than the detail's, never clipping a column for being too fine. A column holding a handled failure draws in the error colour instead, whether or not it
+has any tokens of its own, and from every leaf kind, not only a prompt's. The strip's own axis row carries
+round ticks (`tui::signal_strip_tick_step_s`/`_tick_label`, a candidate list of nice second/minute/hour steps,
+the smallest that keeps every tick at least eight columns from its neighbour; a tick not landing on an exact
+minute/hour reads its own seconds too, `1m30s`, never rounded to the nearest whole unit) and a bracket
+(`└`/`┘`, `tui::signal_strip_bracket`) marking the strip columns the detail's own visible window spans, moving
+with every scrub and zoom; the bracket's own corner glyph overwrites exactly the one cell it lands on, same as
+a tick landing on the Now column already does to that column's own mark -- a tick whose own label the bracket
+or the pane's own right edge would otherwise land inside is left out whole instead, never drawn and then
+partly overwritten.
+
+The token axis itself is logarithmic now, replacing the old fixed, linear one this section's own Signal
+passage above describes: `screens::signal_axis_top` still names the smallest of the decade series `20, 200,
+2,000, 20,000, ...` that holds the largest sent (or received) column so far, or the usual largest step from
+history, whichever is bigger -- recomputed from the running maxima on every call, so it only ever grows,
+never a doubling series and never a 1.5x headroom rule any more. Unlike the strip's own top above, the
+detail's own `sent_axis_top`/`received_axis_top` read the larger of the run's own finest-grained figure and
+the current zoom's own largest column, so a column several finer bursts merged into at a coarse zoom is never
+cut for exceeding a top only the unzoomed figures set. A column's own height, over `rows` rows, is
+`(log10(value) - log10(2)) / (log10(top) - log10(2)) * rows` (`tui::signal_log_fraction`/`_sent_column`/
+`_received_column`): 2 tokens is the fixed baseline every column's own height is measured from, at both
+scales, never `top`'s own floor (20) or zero (a column of 1 token still draws the lowest eighth-block; the
+baseline just keeps a huge run's own early, tiny columns from each claiming a visually identical sliver as
+every other one would under a 1-token floor). A row is labelled with the exact decade its own span contains,
+upper edge inclusive, lower edge not (`tui::signal_log_row_labels`); where two decades would land on the same
+row, the higher one wins. The label text itself is exact, with no unit and no decimal (`tui::
+signal_decade_label_text`: `20`, `200`, `2k`, `20k`, `200k`, `2M`) -- but the *gutter* it is read, right-
+aligned, from is still sized by `multi::format_shared_axis_label`'s own, longer `k`-scale text (`2.0k`,
+`20.0k`), the same formatter a tile already uses for its own label field: a lower decade can read wider than
+the top itself (`200k` against a top of `2M`), and keeping the gutter's own width pinned to that formatter's
+output (never the shorter text actually drawn there) means every data-aligned row after it -- the strip, the
+seconds row, every step row -- stays at the exact column the gutter already put it at before this issue,
+rather than shifting now that the labels it carries read shorter. A tile and the Combined Signal keep the old
+rule entirely (`title_override.is_some()`); their own frames do not change.
+
+The time axis itself works in seconds per column as a float end to end (`tui::draw_signal_seconds_row`'s own
+`column_s`, never rounded or floored to a whole column first): a tick's own column is `(seconds / column_s)`,
+floored the same way a bucket's own column already is, so every zoom step agrees with where the trace and the
+Now sweep actually land, not only the sub-second ones. `format::signal_mark_step_s` takes a fractional columns-
+per-second for the same reason.
+
+The trace itself grows with the pane now, rather than a fixed eight rows (five sent, the axis, two received)
+at every size: `tui::signal_trace_rows` gives the single-run chart whatever height is left once the strip (one
+or three rows plus its own axis), the burst-naming row below (when it has anything to show in the window),
+the seconds row, Totals and -- unlike a tile, which still draws one -- no separator row at all (a single run's
+own extra row, freed for the strip, comes from there first) are accounted for, down to that same eight-row
+floor, split 5:2 between sent and received past it the same way the two already were. The step rows below the
+burst row take priority over that growth, but only the ones that will actually draw inside the window the
+chart is about to show: `signal_step_row_is_visible`'s own count, never `screen.step_rows.len()` (whose full
+count, on a document with many top-level steps, would hold the trace down to its own minimum for rows that
+have long since scrolled out of view, to its left or its right alike). A row still running (a tool's own
+bar, or a loop whose own status text is still `N Running`) is visible even when it started left of the
+window, clipped at the window's own left edge, the same as a tool bar already was
+(`signal_step_row_visible_col`); every other row is a plain point in time, gone once the window has scrolled
+past its own column, to either side. A run with more step rows than fit still drops the oldest
+first, the same `draw_signal_step_rows` truncation this section's own "trace's own visible window" passage
+above already describes, never the trace's own minimum.
+
+The window itself, following Now on a run that has ended, shows the trace ending at Run End only when the
+run's own last non-empty column is still inside it; otherwise (a cool-down sleep running long past the last
+real burst, say) it is placed with that column three quarters of the way across, the same share a still-
+running window already keeps ahead of its own focus column -- never a flat line for a burst that happened
+long before the run's own end.
+
+**The bursts are named (issue #862).** One row directly under the time axis (`tui::draw_signal_burst_labels`,
+between the seconds row and the ordinary step rows, present only while it has something to draw in the
+window) names every burst in the visible window that no [`screens::SignalStepRow`] above it already names:
+a step inside a loop pass or a `use` child, by its own leaf name (never its breadcrumb), its glyph and its
+tokens, sent and received together (`✓ polish 23.7 kt`); a running one reads what the model is doing instead,
+when the engine says so (issue #856's `meta.live.phase`), in the same `{phase} {elapsed}` form a top-level
+running prompt's own row already uses. The "already named" set (`screens::build_signal`'s own `named_paths`)
+is exact, built from the same three things a step row's own text is built from, nothing else:
+
+1. a step that has its own row under the axis at all -- any top-level prompt or reflector;
+2. a decision row's own `released` steps (the branch it actually took);
+3. for a decision row that carries the very next top-level loop's own summary as its trailing suffix (`§2.2`'s
+   `· drafts ×2 · 261 t`, when that loop is already active): the steps inside that loop's own passes whose
+   tokens land in the *decision row's own column* -- a scripted or otherwise instant adapter can finish a
+   decision, its released reply and a loop's first pass or two all in the same 100 ms bucket, and the
+   suffix's own figure already accounts for exactly those tokens. A pass that finishes in a later column is
+   not named by it, and still gets its own burst label; this is the whole reason the long fixture's own
+   frames show labelled passes at all, the first one or two of which can still land inside `gate`'s own
+   column on a short enough document.
+
+Several unnamed bursts sharing one column (rare, but two of a loop's own passes can round to the same one)
+collapse into the largest's own label, the rest counted in a trailing ` +N`. Labels are placed left to right;
+a later one that would overlap the one before it moves right when there is room before the next burst's own
+column (and the window's own right edge), otherwise the smaller of the two (by its own tokens) is dropped
+rather than drawn on top of the other (`tui::signal_place_burst_labels`). A finished loop's own step row says
+what it did instead of how many of its own steps are still running once it has none left to: every pass it
+made and their tokens together (`⟳ drafts 4 passes · 58.9 kt`), the live `N Running · M Queued` wording kept
+only while it still is.
+
+**Zoom gains a fit-to-run step, and `Home`/`End` (issue #862).** `keys::App::SIGNAL_ZOOM_LEVELS_MS` grows from
+five entries to ten (`50, 100, 200, 500, 1_000, 2_000, 5_000, 10_000, 30_000, 60_000`). `signal_zoom_out`
+reads whether the window as last drawn (`tui::trace_window_start`'s own live 3/4 placement, and any scrub)
+holds the whole run, its own start and its own end together: a no-op exactly then, since there is nothing
+further out to see; otherwise it goes to the next step, or sets `signal_fit_to_run` once that next step's
+own window would already hold more of the run than it needs. `+` from fit returns to the coarsest entry
+whose own window is still smaller than the run. While fit is set, `main.rs`'s own `build_signal_screen_if_active` computes the column
+width actually drawn fresh on every redraw (`signal_fit_column_ms`), from the run's own current elapsed time
+(measured to the run's own end once it has one, never the wall clock still ticking past it) and the
+terminal's own current width, rather than ever reading one back from `app`, so a run of under a minute fits
+at well under a second per column, the same way a run of hours fits at well over one. The title reads
+`Whole Run` in place of `<n> per Column` at that zoom, and writes the zoom steps themselves as `50 ms`, `1 s`,
+`30 s`, `1 min`, never `60 s` for the table's own coarsest step. `Home` (`signal_home`) moves the scrub cursor
+to the run's own very first column; `End` now does what `n` already did on this screen, ahead of the Tape's
+own `Home`/`End` list-jump (and `g`/`G`) below, which never apply here.
+
+**A running prompt's own step row reads its phase (issue #862, #856).** `meta.live.phase` (not yet a typed
+field anywhere in this crate's own model, issue #856's own key) is read as raw JSON straight off the node's
+own `meta`, but only while the row is actually still running -- never off a finished prompt's own meta, which
+can still carry a phase from its last running redraw and must not override its real tokens/deviation text.
+While running and published, the step row reads `{phase} {elapsed}` (`thinking 12s`, `writing 1m02s`) instead
+of the tokens/deviation text below it, which a prompt still running has nothing real to show for yet; absent,
+or once finished, the row reads exactly as it always has, from whatever tokens or value the node has so far.
+The elapsed figure is against the cursor's own instant -- live, or the scrub cutoff while actually scrubbed
+away from it -- never the run's own overall elapsed. The burst-naming row's own running label reads the same
+phase the same way, for a step the loop/`use` rule above names instead of a step row.
+
 ### 6.3f A run that starts while `osi watch` is already open on its own directory (issue #870)
 
 `osi watch <dir>` keeps polling the same `--events`/live-state paths for as long as it stays open, including once the run it first attached to has ended (§6.3's own "stays up for `q`/Ctrl-C to leave"). A new run can start in that same directory before then: one run after another into one directory (a batch, a loop), or a second engine replacing a first one that is still going. Either way, osi switches to the new run rather than staying on the old one:
@@ -4279,6 +4446,7 @@ other way around.
 - **The render model (`oscilloscope-core/src/render.rs`).** Unit tests for the loop-pass multiplier/lower-bound on "effects planned", and the stderr tail's own reading order; `oscilloscope-core/src/model.rs` and `plan.rs` cover an unnamed `if`/`else`'s own two branches (neither pollutes the other's earlier-siblings, and an untaken branch resolves once the taken one is observed, rather than blocking every chain sibling after it forever). The state pane's own order, abbreviation (including a multi-line error showing only its first line), container token sums over a loop, a tree dynamic and a `use` child, are covered on synthetic snapshots; the token rule is pinned against each engine's own real recorded state for a retried `prompt_type: json` prompt whose first reply fails to decode (`model::tests::subtree_tokens_matches_run_totals_for_a_retried_prompt_on_cof`/`_on_electricity`); the token bar's own running-prompt filter (`waiting_for` excludes a queued prompt) and estimate are unit-tested; and the 2,000-node redraw measurement above lives here too. A multi-step tree- and chain-flow loop pass's own status, derived from its leaf descendants rather than defaulting to pending, is covered for the running/failed/done cases, alongside a regression test that a single-step pass still derives the same way (`a_single_step_pass_still_derives_done_from_its_one_leaf`). The token bar's own count is tested against a row confirmed running by events alone, with no state node at all (a tree-loop pass's prompt; a lower bound, since there is no `prompt_sent` to estimate from) and against one that cannot be classified as a prompt at all from path and events alone (a `use: inline:` child's, pinning that known gap rather than silently assuming it). "Effects planned"/"done" are tested against a real compiled `use: inline:` and `use: path:` document each, at every discovery stage (nothing yet, one child, every child, and a declared-outputs style `use` whose children never appear even once it finishes), always with done never exceeding planned.
 - **The Store (`oscilloscope-core/src/store.rs`, issue #695).** Unit tests pin the layout's own rectangles to both frames' geometry (`layout_matches_the_120x30_frame_geometry`/`_80x24`), the largest-remainder apportionment itself (`apportion_uses_largest_remainder_with_earliest_index_tie_break`, including the zero-weight/zero-cells cases), a container too small for its own children collapsing to its own title and `<n>/<m> with tokens`, too-small top-level stores folding into one `… N more` tile, the store tree's own container/fold rules (a loop pass with exactly one token-bearing step folding into a leaf, more than one staying a container, zero-token stores and containers excluded, a running prompt's own live estimate getting a faint tile, a running step with nothing yet getting none, a running container's own marker leaving the moment the run ends even with no `completed_at`), the table's own order/ties/share rounding/breadcrumb, Readings with and without a loop, and `build_store`'s own performance over 2,000 flat leaves (the same bound `render::build`'s own test polices). `oscilloscope-core/tests/store_fixtures.rs` (renamed from `cost_fixtures.rs`) keeps the acceptance item that the store tree's own token sum matches the run's totals on every recorded fixture with a `prompt` effect, on both engines, including a retried prompt. `oscilloscope/src/keys.rs` covers the Store's own keys: `↑↓` and its aliases moving the table's own cursor and clamping at either end, `enter` opening the selected store's own step full-screen only with a row selected, `esc` closing it, switching screens resetting the shared toggle, and `i`/`o`/`$`/`Tab`/`z`/`v`/`e`/`/`/`←→` all doing nothing on the Store. `tui.rs`'s own golden tests cover the Store screen at 120×30 and 80×24 against the design's own frames (`tui::tape_frame_goldens::store_normal_120x30_matches_the_frame`/`_80x24`); further unit-level `tui.rs` tests cover the Help overlay listing exactly the Store's own keys, the full title dropping `Tokens by Store` below 120 columns, Readings dropping below 30 rows or 80 columns, and a leaf's own name and tokens wrapping onto two lines once they don't fit one.
 - **Terminal restore (shipped, issue #434).** Unit tests in `oscilloscope/src/terminal.rs` prove `TerminalGuard`'s own entered/restored bookkeeping, and that the installed panic hook itself (not a direct `restore()` call) clears it through a real `catch_unwind`; `oscilloscope/tests/e2e_tui_pty.rs`'s `a_forwarded_sigint_still_restores_the_terminal` proves the real escape sequences on a real pseudo-terminal, after a forwarded SIGINT.
+- **A frame reaches the terminal in one piece, and type-ahead is dropped (issues #881, #883).** `oscilloscope/src/terminal.rs`'s own unit tests draw through a counting stand-in writer in `FullScreenTerminal`'s own backend's place: `draw_writes_one_synchronized_frame_larger_than_stdouts_own_1kib_buffer` pins a full repaint at 187×61 to exactly one `write` call, beginning with the synchronized-update begin sequence and ending with the end one, and larger than `Stdout`'s own 1 KiB buffer; `clear_and_draw_each_hand_off_their_own_bytes_without_batching` pins `clear` and `draw` each handing off their own bytes on their own, neither ever batched with the other; `dropping_the_terminal_after_a_draw_shows_the_cursor_again` pins the show-cursor sequence landing on the same shared sink once a `FullScreenTerminal` that has drawn at least one frame is itself dropped. On a real pseudo-terminal, `oscilloscope/tests/e2e_tui_pty.rs`'s `every_byte_after_the_alternate_screen_lies_inside_a_synchronized_frame` proves every byte osi writes once the alternate screen is up lies between the two sequences, with exactly the show-cursor sequence trailing the very last one; `a_key_typed_before_osi_starts_has_no_effect_even_after_a_later_key` and `a_key_typed_before_osi_watch_starts_has_no_effect_even_after_a_later_key` each prove a key written into the pty before osi is even spawned is discarded rather than acted on once later keys arrive, on a run osi starts itself and on one it attaches to with `osi watch`; both wait for a screen-specific effect only those later keys can cause (the Help overlay's own per-screen title), never a fixed delay. `oscilloscope/tests/support/mod.rs`'s `complete_frames` (public, so every screen read across the PTY suites goes through it, not only its own `wait_for_screen*` callers) replays only a capture's complete frames (trimmed at a begin sequence with no end one yet -- a frame still arriving -- and left alone otherwise, plain text printed once osi has already left the alternate screen included), so a screen any of them hands back is always a complete frame.
 - **A delivered signal wins the exit code over a lost terminal in the same tick (issue #828).** `oscilloscope/src/main.rs`'s own unit tests exercise `exit_code_with_signal_priority` directly, with no terminal and no engine: a delivered SIGINT, SIGTERM or SIGHUP each give their own 130/143/129 over a terminal-lost fallback of 129, and no signal at all still leaves that fallback standing.
 - **`OSI_EXIT_TRACE`: why osi exited (issue #825, a debugging aid).** With this variable unset, osi's behaviour and output are byte for byte what they are without it -- every write below is skipped entirely. When it names a file, osi appends one JSON line to it for its own exit: `pid`, `code` (the exit code), `phase` and a `detail` object specific to that phase. The phases: `signal_pending_after_probe`/`signal_pending_after_compile` (a signal already arrived before the engine was ever spawned, during `build_engine`'s own probe or the plan compile -- `detail` carries the signal, the sender's pid and signal-hook's own decoding of `si_code`, both read through the `WithOrigin` exfiltrator rather than a bare signal number); `terminal_guard_failed` (`TerminalGuard::enter` itself failed -- raw mode, or writing the alternate-screen sequence -- and osi fell back to the plain stream; `detail.error` is that failure); `lost_terminal_plain_stream` (the same fallback, but a `SIGHUP` was forwarded at some point during it -- not necessarily the last signal this run saw -- so the terminal was lost there too, not merely at entry; `detail` carries that plain stream's own first signal, the same sender pid/`si_code` shape as the two pre-spawn phases); `lost_terminal_tui` (the TUI loop's own terminal was lost -- `detail.check` names which test caught it: `poll_revents`, `read_disconnected`, `read_error` or `draw_errno`, with the underlying `io::Error`'s own message in `detail.check_error` for every check but `read_disconnected`, which has none); `forwarded_signal_tui` (a signal osi itself received decided this run's end, with the same sender pid/`si_code` detail); and `normal_end` for everything else -- `detail.signal` still names the first signal this run ever saw even then, since one can still arrive once the engine has already exited and the finished screen is up, deciding nothing about the exit code but still worth seeing in the trace. The signal handling itself never changes for any of this -- the trace only reads what `SignalWatcher` already saw. `oscilloscope/crates/oscilloscope/tests/support/mod.rs`'s `spawn_osi_on_pty`/`spawn_osi_on_pty_with_env` point this at a per-spawn file in the test's own temp directory, and `diagnose_stalled_wait` prints every one of them it knows about, for whichever `osi` a stalled wait's caller was itself waiting on.
 - **End-to-end with `cof`** (`tests/e2e_cof.rs`, plain mode; `tests/e2e_tui_pty.rs`, the TUI on a real pseudo-terminal via `posix_openpt`/`grantpt`/`unlockpt`/`ptsname` — no pty crate dependency; `tests/e2e_tui_pty_select.rs`, the Select screen's own PTY tests, kept in their own file and serialised among themselves as a defence against one test's own leftover process being visible to a later one in the same file), gated on `OSI_E2E_COF=1` (`cof` on `PATH` required once set):
@@ -4295,6 +4463,7 @@ other way around.
 - **The golden-section layout (issue #535).** `oscilloscope-core/src/layout.rs` pins `golden_section`/`left_column_width` at widths 80, 100, 120, 160, 200 and 300, plus `LEFT_MIN`. **The scope icon.** `oscilloscope-core/src/icon.rs` pins `trace_dots` at frame 0, that a later frame shifts the trace by one dot column, the flat line once ended (frame-independent), and that `--no-animation`'s own still frame (0) renders; `oscilloscope/src/icon.rs` pins the icon's own 3x17 shape, that it differs frame to frame while running, run-state colour (including aborted mapping to the cancelled trace colour), and `NO_COLOR`. **Update highlights.** `oscilloscope-core/src/changes.rs` covers the first-observation-silent rule, a row/state/log/token-bar/header change each, and elapsed time never counting; `oscilloscope/src/highlight.rs` covers a retrigger restarting rather than stacking, `prune`/`has_active`, and `style_for` at `t=0`/mid-fade/after the end for every colour mode including `NO_COLOR`; `tui.rs`'s own `highlight_tests` module pins a highlighted cell's real buffer background at `t=0` and that nothing overrides it once the fade has ended. **Colour themes.** `oscilloscope/src/theme.rs` covers every named theme defining every role, `terminal` painting no background, the xterm-256 mapping at the cube's corners and a mid-grey, the unknown-name error text, `t`'s own cycle order and wrap, `NO_COLOR`/`--theme`-beats-`OSI_THEME` resolution, and a per-theme WCAG contrast check (text/status/error at least 4.5:1, dim text 3:1, text on the highlight tint at `t=0` at least 4.5:1); `tui.rs`'s own `highlight_tests` module additionally pins a named theme painting an otherwise-untouched buffer cell's background. **The state tree and the details pane's sent/received blocks.** `oscilloscope-core/src/render.rs` covers nesting and key labels, a bare container with no node of its own, latest-or-current-first ordering (a running row before a longer-finished sibling), a bare container's own subtree token sum and empty dim, and that no value or error text appears in any row; and the sent/received blocks for a finished text prompt, a finished JSON prompt, a running prompt (the estimate and the waiting state), a `boolean` prompt's `meta.answer`, a prompt that failed before any reply (no `received` block), and a non-prompt node (no blocks at all).
 - **Engine parity** (`oscilloscope-core/tests/engine_parity.rs`): a handful of documents using only `tool`/`json`, `dynamic`, a CEL `if` and `finally:`, recorded against both engines under the same config (`scripts/record_fixtures.py --parity-only`), assert the same `--log` lines apart from each effect's own duration.
 - **The Signal screen (issue #688, replacing the Time screen of issue #650).** `oscilloscope-core/src/screens.rs` unit-tests `build_signal` end to end against synthetic rows and nodes: the axis rule with history (1.5x the usual largest step, the smallest doubling-series value at or above it) and without (600/80, doubled once past the run's own largest single column, never past the run's own running total, and never a second time); two prompts ending in the same 100 ms column summing into it rather than each getting their own; a decision's own `◆` mark winning over a finished prompt's `✓` sharing its column; a running prompt's own live estimate landing in the Now column, never the column its own start time would otherwise place it at; and Readings' own ratio and peak. `oscilloscope/src/keys.rs` unit-tests `←→` scrubbing one column at a time and clamping to Now and zero, `+`/`-` stepping the five zoom levels and clamping at both ends (and resetting a scrubbed cursor back to Now, since a column's own width just changed under it), `n` returning to Now, `⏎` toggling the full-screen step view only while a step is actually under the cursor, and switching screens resetting that shared toggle. `oscilloscope/src/tui.rs` unit-tests the chart directly: a live column's own bar draws faint, never in the Now sweep's bold style; a run many times longer than the pane is wide still keeps the sweep on screen (the trace's own window scrolls to follow the cursor, or Now while following it); a scrubbed cursor is tinted distinctly from the sweep; an axis top of 1,200 or more is never cut, with its own thousands separator; and the Help overlay lists exactly Signal's own keys, not Flow's or Cost's older generic list. `tui.rs`'s own golden tests cover the Signal screen at 120×30 and 80×24 against the design's own frames, replayed from the `run2` fixture frozen 3.62s after its own start with three pooled history runs. `oscilloscope/tests/e2e_tui_pty.rs` presses `1` during a live `cof` run and checks the Now sweep and the running step's own row, scrubs, zooms and returns to Now, opens and closes the full-screen step view, returns to the Tape with `0`, and separately checks that 80 columns drops the Readings pane and that below 80 columns Signal bounces back to the Tape on its own, picked up on the next redraw with no key needed.
+- **The run strip, the bursts-named row and the logarithmic axis (issue #862).** `oscilloscope/src/tui.rs` unit-tests the strip's own column maths directly: a run shorter than the strip's own width still floors at 100 ms per column, a run of hours grows well past it, and the strip's own column never follows the detail's zoom (a 58-second run stays under a second per column regardless); `signal_strip_col_of_seconds` -- the one mapping the strip's own blocks, ticks and bracket all share -- lands bucket 43, 81 and 86 in exactly their own column at the 100 ms floor (where the plain floating-point division misses by one), and lands a 0.14s-per-column and a 0.25s-per-column mapping correctly too; `signal_strip_totals`, fed a 25-second run at 179 columns, puts a burst at the column its own "10s" tick stands over; fed one token in every one of 13 fine buckets over 5 strip columns, its own output (not a second count built the same way it counts) carries all of them, exactly two landing in its own last column; the bracket (worked in seconds, not a shared detail-bucket count) sits at the strip's own left edge at the run's own start and reaches its own right edge once the detail's window covers the whole run, and a resize never narrows it; `draw_signal_strip` itself, rendered, still draws a failed column's own lowest block in the error colour with no tokens of its own at all, in both the one-row and three-row strip; `signal_strip_glyph_rows` is one below 40 inner rows, three at and above. The logarithmic axis: a column's own fraction is never zero above zero tokens and reaches 1.0 exactly at the top; the demo frame's own worked numbers (a top of 2,000 over five rows, 215 and 584 tokens) match by hand; decade labels land exactly where the design's own worked example says, at both the 2,000-top/five-row and the 20,000-top/four-row shapes; a decade's own label text carries no unit and no decimal at every scale up to `2M`. The bursts-named row: `signal_place_burst_labels` unit-tests the overlap rule directly (two labels that don't overlap stay where they are, a later one with room moves right, one with none is dropped in favour of the larger); `draw_signal_burst_labels`, rendered at both 187 and 80 columns, moves a label too wide for the room left before the pane's own right edge left until it ends exactly there, rather than cutting it; `signal_step_row_is_visible` takes no line for a row right of the window's own right edge, counted and drawn against the same data width, proven directly, with an ended run whose last burst is followed by two top-level steps, and through `draw_signal_step_rows` itself, scrubbed left past a later step's own start. `oscilloscope-core/src/screens.rs` unit-tests `signal_axis_top`'s own decade-series rule (whichever of the run's own largest column and the usual largest step is bigger), a running prompt's own step row reading `meta.live.phase` (issue #856, read as raw JSON, not yet a typed field) when present and only while actually running, a finished prompt's own meta carrying a stale phase being ignored, a prompt inside a loop pass getting its own burst label, a top-level prompt's burst never also getting one, a decision row's own suffix naming a loop pass that finishes in its own column but not one finishing later, a finished loop's own step row reading its passes and tokens, a failed tool with no tokens of its own still marking its column (and a later success in it never clearing that), and a `use` child's own prompt still getting a burst label, read from `RunModel::step_intervals`, once its own node has left state. `oscilloscope/src/keys.rs` unit-tests the ten zoom levels and `Home`/`End` moving the cursor to the run's own start and back to Now, and `signal_zoom_out`/`signal_zoom_in` against real run lengths: a 5-second run at 179 columns the window as drawn already holds leaves `-` a no-op, a 15-second one past that goes straight to `Whole Run`, a run scrubbed back far enough to push its own end off the window acts too, a 25-second run reaches `Whole Run` within a couple of presses, and `+` from `Whole Run` on a 10-minute run lands on the coarsest fixed step still smaller than it, never a finer one with room to spare. `oscilloscope/src/main.rs` unit-tests `signal_fit_column_ms` on a 58-second run (well under a minute per column) and one past three hours (well over). `tui.rs`'s own golden tests redraw `signal--normal--120x30`/`--80x24` for the strip and the axis (every burst there is already named by rule 1 or 3 above, so the bursts-named row itself never appears) and add `signal--long--187x61`/`--120x30`/`--80x24` and `signal--ended--187x61`, replayed from a new four-minute fixture (`design/fixtures/long/`) with no history of its own. `oscilloscope/tests/e2e_tui_pty_signal_long.rs` adds a synthetic five-minute run: scrubbing left moves the run strip's own bracket left with it, and zooming out reaches a title reading `Whole Run`, told apart from a fixed step still following Now (whose own bracket can reach the strip's own right edge too) by the bracket's own left corner landing at the strip's own first column; the detail opening on a finished run with its own last burst already in view is `tui.rs`'s own `an_ended_runs_window_holds_a_last_burst_far_from_run_end_three_quarters_across` case, not a PTY one.
 - **The one summary function (issue #739).** `oscilloscope-core/src/summary.rs` unit-tests `json_value_summary`/`first_words`/`first_sentence_end`/`is_json_shaped` directly: a top-level string, a JSON-looking string that never parses (kept to the first-words rule), a string that genuinely does parse as an object or an array (summarised exactly as if it had arrived typed), null, a number and a boolean, an object with and without a summary-like field (tried in order, a blank one skipped), a nested empty object and array reading `0 keys`/`0 items`, a single item or key reading the singular (`1 item`/`1 key`), mixed value kinds in one object, an array of strings and of non-strings, an empty array, and cutting a long result to width with `⋯`. `oscilloscope-core/src/screens.rs` covers a finished prompt's own JSON reply on the Tape row and the Signal's own step row, an agent step whose `meta.raw` has nothing recorded falling through to the same summary on its own value, and the Flow rail's own selected pass pane summarising a prompt's JSON reply rather than dropping it; `oscilloscope-core/src/render.rs` covers a non-prompt step's own JSON value the same way, and that a plain-text, non-JSON reply or value keeps its own full preview rather than the summary's first-words cut at its first sentence. Issue #745's two fixes: the detail pane's own title cut (`tui::tape_detail_title_cut`) is unit-tested directly for a two-segment breadcrumb (dropping the first segment entirely rather than hard-clipping the step's own name), plus a `tui.rs` golden-style test over a real mid-run snapshot of `tests/fixtures/nested_tree_loops` at 120x30 for the deeper breadcrumb case; the same fixture's golden test covers `■ Run Started`/`■ Run End` reading at the exact column (in cells, not bytes) every other row's own widened name field starts at. `oscilloscope/tests/e2e_tui_pty.rs`'s `json_replies_read_as_short_summaries_not_raw_json` scripts an object with a summary field, an object of lists, an array of strings, an array of objects, a string holding JSON and plain text as a live `cof` run's own replies, and checks the replayed screen's finished rows: each reads its own short summary, and none shows `{"`/`["` anywhere.
 - **Flow rail order for a decision without evidence (issue #779).** `oscilloscope-core/src/rail.rs` unit-tests `build_level` directly against two unnamed `if`s on one host, the first (`a`) taking an `else` with no steps and the second (`b`) taking a branch with a real step: the rail's own station order matches the plan both before and after `b` resolves, `a`'s decision always ahead of `b`'s, never behind it. `oscilloscope/tests/e2e_tui_pty.rs`'s `an_unnamed_ifs_decision_without_evidence_draws_before_a_later_resolved_one` runs the same shape against a real `cof`, pressing `2` once the run has ended, and checks the rail's own rendered row left to right: `a`'s own headline (`→ none`) reads at an earlier column than `b`'s (`→ then`).
 - **A pending decision apart from its own branch rows (issue #797).** `oscilloscope-core/src/rail.rs` unit-tests `build_level` directly against all three narrower shapes, each built from hand-made `Row`s rather than a real run: a decision still pending, with a real step on both its own branches, spliced ahead of a plain sibling that already ran -- the decision's own `then`/`else` rows must not draw again, as plain stations, after that sibling; that same shape with the decision's own branch holding nothing but another unnamed `if` -- neither decision may draw after a later sibling that has nothing to do with either of them; and a decision whose own branch already ran but whose row carries no timestamp, sorting it after a later sibling -- the decision must place once the walk reaches that branch's own row, with the branch's real row inside its own taken lane rather than drawn again as a plain station.

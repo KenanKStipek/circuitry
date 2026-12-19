@@ -244,11 +244,15 @@ While a prompt effect's own attempt runs — streaming or not — its node carri
 | `chars_received` | characters received so far — for `pi`/`claude_code`, thinking and reply text counted together |
 | `tokens_per_second` | `tokens_received_estimate` over the time since `first_token_at`, `null` until there have been at least two deltas and 500ms have passed since the first one (otherwise the figure is dividing by noise) |
 | `phase` | `"thinking"` or `"writing"`, the kind of the latest delta — absent until the first delta of either kind; `pi` and `claude_code` publish `phase`, `thinking_chars` and `thinking_tail` today, the other streaming adapters publish `text_tail` only (#868 tracks `phase` for them) |
+| `phase_started_at` | when the current unbroken run of `phase` began — the first delta of either kind, or the first delta after `phase` last changed; present exactly when `phase` is, equal to `first_token_at` in the first phase |
 | `thinking_chars` | characters of thinking text received so far — absent until the first thinking delta |
+| `thinking_ms` | milliseconds spent in thinking phases that have *ended* — present exactly when `thinking_chars` is, `0` until the first thinking phase has ended |
 | `text_tail` | the last 400 characters (Unicode code points, never a split multi-byte character or surrogate pair) of the reply text received so far — present for every streaming adapter once it has sent at least one text delta, absent before then (never `""`) |
 | `thinking_tail` | the same, for thinking text — absent until the first thinking delta |
 
 Both tails are live-only: they leave with the rest of `meta.live` once the attempt ends, never written to `--events`, `--out` or a log, and are otherwise the reply exactly as it arrives.
+
+While `phase` is `"thinking"`, the time thought so far is `thinking_ms` plus the time since `phase_started_at`; while it is `"writing"`, the time thought is `thinking_ms` and the time written in this stretch is the time since `phase_started_at`. `phase_started_at` and `thinking_ms` are live-only the same way the tails are, and present under the same conditions `phase`/`thinking_chars` already are.
 
 Published once when the attempt starts, once on the first delta, then at most once a second, with a last write when the attempt ends that removes the key — the same cadence and signal safety the `agent` tool's own live publisher already has, reused as is. `--live-state`'s own coalescing applies on top. A retried attempt starts a fresh record, `attempt` one higher. A dry run writes nothing. See "Watching a Run" below for the matching `--events` `progress` line, whose own keys are unchanged by any of this.
 
@@ -1754,7 +1758,11 @@ child a value as it is (an array, an object, a number, a boolean) write `{from: 
   A value JSON can't carry fails the `use` naming the input. `json` is the only `as` value;
   `cof check` rejects any other. A bare `as: null` is the same as omitting `as` entirely.
 - Only a mapping with the key `from` (optionally plus `as`) is a reference. Any other mapping is a
-  literal value.
+  literal value — except one with a string `from`, a `default` key, and no key outside `from`,
+  `default` and `as`: that is refused when the document loads, naming the effect and the input,
+  because a `use` input's reference is `{from: <path>}`, optionally with `as`, and takes no
+  `default` — a path that resolves to nothing already passes `null`, and fails the `use` when the
+  child's interface marks the input `required`.
 
 #### Complete record (opt-in)
 

@@ -22,11 +22,12 @@ use std::time::{Duration, Instant};
 
 use support::{
     AutoKill, DrainedPty, ELECTRICITY_CONFIG, SCRIPTED_CONFIG, SIGNAL_DELAY, TestHome,
-    assert_no_leftover_process, diagnose_stalled_wait, drain_continuously, e2e_electricity_enabled,
-    e2e_enabled, engine_pid_for_doc, open_pty, osi_command, registry_json_entries, screen_grid,
-    screen_grid_fg, scripted_config, send_bytes, spawn_osi_on_pty, spawn_osi_on_pty_with_env,
-    wait_for_screen, wait_for_screen_text, wait_for_screen_text_gone, wait_for_screen_texts,
-    wait_for_step_start, wait_with_timeout, write_doc,
+    assert_no_leftover_process, complete_frames, diagnose_stalled_wait, drain_continuously,
+    e2e_electricity_enabled, e2e_enabled, engine_pid_for_doc, open_pty, osi_command,
+    registry_json_entries, screen_grid, screen_grid_fg, scripted_config, send_bytes,
+    spawn_osi_on_pty, spawn_osi_on_pty_with_env, wait_for_screen, wait_for_screen_text,
+    wait_for_screen_text_gone, wait_for_screen_texts, wait_for_step_start, wait_with_timeout,
+    write_doc,
 };
 
 /// The `(row, col)` of the first `glyph` character on whichever grid
@@ -69,7 +70,7 @@ fn wait_for_pattern(buf: &DrainedPty, pattern: &[u8], timeout: Duration) {
             return;
         }
         if Instant::now() >= deadline {
-            let screen = screen_grid(&whole, 200, 60).join("\n");
+            let screen = screen_grid(complete_frames(&whole), 200, 60).join("\n");
             let why = buf
                 .stop_reason()
                 .unwrap_or_else(|| "still reading".to_string());
@@ -104,7 +105,7 @@ fn wait_for_pattern_since(buf: &DrainedPty, since_len: usize, pattern: &[u8], ti
             return;
         }
         if Instant::now() >= deadline {
-            let screen = screen_grid(&whole, 200, 60).join("\n");
+            let screen = screen_grid(complete_frames(&whole), 200, 60).join("\n");
             let why = buf
                 .stop_reason()
                 .unwrap_or_else(|| "still reading".to_string());
@@ -205,7 +206,7 @@ fn wait_for_pattern_on_master(
             }
         }
     }
-    let screen = screen_grid(carry, 200, 60).join("\n");
+    let screen = screen_grid(complete_frames(carry), 200, 60).join("\n");
     let diagnostics = diagnose_stalled_wait(None);
     let elapsed = started.elapsed();
     let why = match stopped_early {
@@ -442,7 +443,8 @@ fn tab_focuses_the_detail_pane_and_down_scrolls_it_while_the_list_stays() {
     std::thread::sleep(SIGNAL_DELAY);
     send_bytes(&mut master, b"\x1b[B");
     std::thread::sleep(SIGNAL_DELAY);
-    let screen = support::screen_grid(&captured_buf.lock().unwrap(), 120, 40).join("\n");
+    let whole = captured_buf.lock().unwrap().clone();
+    let screen = support::screen_grid(complete_frames(&whole), 120, 40).join("\n");
     assert!(
         screen.contains("alpha \u{b7} Selected"),
         "expected the list's own selection to stay on alpha while the pane has focus; screen:\n{screen}"
@@ -533,7 +535,7 @@ fn the_now_band_sits_at_the_lists_own_vertical_centre_during_a_live_run() {
     wait_for_screen_text(&captured_buf, "\u{25cf} alpha", RUNNING_ROW_WAIT);
 
     let whole = captured_buf.lock().unwrap().clone();
-    let screen = support::screen_grid(&whole, 200, 60);
+    let screen = support::screen_grid(complete_frames(&whole), 200, 60);
     let now_row = screen
         .iter()
         .position(|line| line.contains("\u{2501}\u{2501} Now"))
@@ -841,7 +843,7 @@ fn pressing_3_during_a_live_run_opens_the_store_screen() {
     wait_for_pattern_since(&captured_buf, before_3, b"STORE", Duration::from_secs(10));
     {
         let whole = captured_buf.lock().unwrap().clone();
-        let screen = support::screen_grid(&whole, 200, 60).join("\n");
+        let screen = support::screen_grid(complete_frames(&whole), 200, 60).join("\n");
         assert!(
             screen.contains("STORE"),
             "expected the Store screen's own chip after pressing 3; screen:\n{screen}"
@@ -1033,7 +1035,7 @@ fn resizing_below_80_columns_bounces_store_back_to_the_tape() {
     wait_for_pattern_since(&captured_buf, before_60, b"Tape", Duration::from_secs(10));
     {
         let whole = captured_buf.lock().unwrap().clone();
-        let screen = support::screen_grid(&whole, 200, 60).join("\n");
+        let screen = support::screen_grid(complete_frames(&whole), 200, 60).join("\n");
         assert!(
             screen.contains("Tape"),
             "expected the Tape's own panel title once the terminal is too narrow for Store; screen:\n{screen}"
@@ -1697,7 +1699,7 @@ fn an_unnamed_ifs_decision_without_evidence_draws_before_a_later_resolved_one() 
     );
 
     let whole = captured_buf.lock().unwrap().clone();
-    let grid = support::screen_grid(&whole, 200, 60);
+    let grid = support::screen_grid(complete_frames(&whole), 200, 60);
     let screen = grid.join("\n");
     let (none_row, none_col) = find_text(&grid, "\u{2192} none")
         .unwrap_or_else(|| panic!("expected \u{2192} none on the rail; screen:\n{screen}"));
@@ -1756,7 +1758,7 @@ fn resizing_the_flow_screen_drops_the_story_pane_then_bounces_to_the_tape() {
     wait_for_pattern_since(&captured_buf, before_60, b"Tape", Duration::from_secs(10));
     {
         let whole = captured_buf.lock().unwrap().clone();
-        let screen = support::screen_grid(&whole, 200, 60).join("\n");
+        let screen = support::screen_grid(complete_frames(&whole), 200, 60).join("\n");
         assert!(
             screen.contains("Tape"),
             "expected the Tape's own panel title once the terminal is too narrow for Flow; screen:\n{screen}"
@@ -2809,7 +2811,7 @@ fn pressing_3_during_osi_watch_of_a_live_run_opens_the_store_screen() {
     wait_for_pattern_since(&captured_buf, before_3, b"STORE", Duration::from_secs(10));
     {
         let whole = captured_buf.lock().unwrap().clone();
-        let screen = support::screen_grid(&whole, 200, 60).join("\n");
+        let screen = support::screen_grid(complete_frames(&whole), 200, 60).join("\n");
         assert!(
             screen.contains("STORE"),
             "expected the Store screen's own chip after pressing 3 under osi watch; screen:\n{screen}"
@@ -3905,12 +3907,13 @@ fn the_tapes_help_overlay_merges_on_one_page_at_120x30() {
     // same cell's own colour before and after T, at whatever colour
     // depth the test terminal's own `COLORTERM` makes osi pick.
     let before_bytes = captured_buf.lock().unwrap().clone();
-    let before_grid = screen_grid(&before_bytes, 200, 60);
+    let before_grid = screen_grid(complete_frames(&before_bytes), 200, 60);
     let (glyph_row, glyph_col) =
         find_glyph(&before_grid, "done · failed", '✓').unwrap_or_else(|| {
             panic!("expected a ✓ cell on the \"done · failed\" row:\n{before_grid:?}")
         });
-    let before_fg = screen_grid_fg(&before_bytes, 200, 60)[glyph_row][glyph_col].clone();
+    let before_fg =
+        screen_grid_fg(complete_frames(&before_bytes), 200, 60)[glyph_row][glyph_col].clone();
     assert!(
         before_fg.is_some(),
         "expected the ✓ Key symbol to carry a colour of its own before T"
@@ -3932,9 +3935,10 @@ fn the_tapes_help_overlay_merges_on_one_page_at_120x30() {
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     let (after_grid, after_fg) = loop {
         let after_bytes = captured_buf.lock().unwrap().clone();
-        let after_grid = screen_grid(&after_bytes, 200, 60);
-        let fg = find_glyph(&after_grid, "done · failed", '✓')
-            .map(|(row, col)| screen_grid_fg(&after_bytes, 200, 60)[row][col].clone());
+        let after_grid = screen_grid(complete_frames(&after_bytes), 200, 60);
+        let fg = find_glyph(&after_grid, "done · failed", '✓').map(|(row, col)| {
+            screen_grid_fg(complete_frames(&after_bytes), 200, 60)[row][col].clone()
+        });
         if fg.as_ref().is_some_and(|fg| *fg != before_fg) || std::time::Instant::now() >= deadline {
             break (after_grid, fg);
         }
@@ -4376,7 +4380,7 @@ fn the_tapes_list_title_shortens_instead_of_clipping_at_100x30() {
     );
     std::thread::sleep(Duration::from_millis(300));
     let whole = captured_buf.lock().unwrap().clone();
-    let screen = support::screen_grid(&whole, 200, 60).join("\n");
+    let screen = support::screen_grid(complete_frames(&whole), 200, 60).join("\n");
     let title_row = screen
         .lines()
         .find(|l| l.contains("Tape ·"))
@@ -4794,7 +4798,7 @@ fn wait_for_totals_tokens_above(
     let deadline = Instant::now() + timeout;
     loop {
         let whole = captured_buf.lock().unwrap().clone();
-        let screen = support::screen_grid(&whole, 200, 60).join("\n");
+        let screen = support::screen_grid(complete_frames(&whole), 200, 60).join("\n");
         if let Some(tokens) = totals_tokens(&screen) {
             if tokens > above {
                 return (screen, tokens);
@@ -5257,7 +5261,7 @@ effects:
     std::thread::sleep(SIGNAL_DELAY);
 
     let whole = captured_buf.lock().unwrap().clone();
-    let screen = support::screen_grid(&whole, 200, 60).join("\n");
+    let screen = support::screen_grid(complete_frames(&whole), 200, 60).join("\n");
 
     let row_text = |name: &str| -> String {
         screen
@@ -5391,4 +5395,302 @@ fn assert_now_area_has_no_running_row_above_the_band(screen: &str) {
         above.is_empty(),
         "expected no running row above the Now band; got:\n{above:?}\nscreen:\n{screen}"
     );
+}
+
+/// Asserts that, from `bytes[0]` on, every byte lies inside one of the
+/// synchronized-update sequences (`CSI ? 2026 h`/`l`) or strictly
+/// between a matching pair -- nothing osi writes through its backend
+/// after the alternate screen is entered ever lands outside a frame
+/// (issue #881) -- except for exactly one stretch trailing the very
+/// last frame, required to be the show-cursor sequence and nothing
+/// else: dropping `FullScreenTerminal` shows the cursor again and
+/// hands that write to the terminal on its own, never wrapped in a
+/// frame of its own. Panics with the offending stretch of bytes and
+/// where it fell otherwise, or if that trailing sequence is missing
+/// or isn't exactly the show-cursor one.
+#[track_caller]
+fn assert_every_byte_is_part_of_a_complete_synchronized_frame(bytes: &[u8]) {
+    const BEGIN: &[u8] = b"\x1b[?2026h";
+    const END: &[u8] = b"\x1b[?2026l";
+    const SHOW_CURSOR: &[u8] = b"\x1b[?25h";
+    let mut i = 0usize;
+    let mut frames = 0usize;
+    loop {
+        if i >= bytes.len() {
+            panic!(
+                "expected the show-cursor sequence to trail the last frame; found nothing \
+                 after it"
+            );
+        }
+        let begin_at = bytes[i..]
+            .windows(BEGIN.len())
+            .position(|w| w == BEGIN)
+            .map(|p| i + p);
+        let Some(begin_at) = begin_at else {
+            assert_eq!(
+                &bytes[i..],
+                SHOW_CURSOR,
+                "expected nothing but the show-cursor sequence after the last frame; found \
+                 {} byte(s): {:?}",
+                bytes[i..].len(),
+                String::from_utf8_lossy(&bytes[i..])
+            );
+            break;
+        };
+        assert_eq!(
+            begin_at,
+            i,
+            "found {} byte(s) outside any synchronized-update frame, right before the next \
+             one began: {:?}",
+            begin_at - i,
+            String::from_utf8_lossy(&bytes[i..begin_at])
+        );
+        let after_begin = begin_at + BEGIN.len();
+        let end_at = bytes[after_begin..]
+            .windows(END.len())
+            .position(|w| w == END)
+            .map(|p| after_begin + p)
+            .unwrap_or_else(|| {
+                panic!("a synchronized-update begin sequence at byte {begin_at} has no matching end sequence")
+            });
+        i = end_at + END.len();
+        frames += 1;
+    }
+    assert!(
+        frames > 0,
+        "expected at least one synchronized-update frame in the capture"
+    );
+}
+
+/// Issue #881's own PTY acceptance item: on a real pseudo-terminal,
+/// every byte osi writes once the alternate screen is up lies between
+/// a synchronized-update begin and end sequence -- never split across
+/// more than one `write`, and never any cell content drawn outside
+/// either one.
+#[test]
+fn every_byte_after_the_alternate_screen_lies_inside_a_synchronized_frame() {
+    if !e2e_enabled() {
+        eprintln!("skipping: OSI_E2E_COF not set or cof not on PATH");
+        return;
+    }
+    let home = TestHome::new();
+    let work = tempfile::tempdir().unwrap();
+    let out_dir = tempfile::tempdir().unwrap();
+    let doc = write_doc(
+        work.path(),
+        "do.yml",
+        "effects:\n  - name: slow\n    type: tool\n    provider: shell\n    params:\n      command: sleep\n      args: [\"2\"]\n      allowed_commands: [\"sleep\"]\n",
+    );
+    let config = write_doc(work.path(), "config.json", SCRIPTED_CONFIG);
+
+    let (master, slave_path) = open_pty();
+    let mut master = master;
+    let captured_buf = drain_continuously(master.try_clone().expect("dup the pty master"));
+
+    let doc_arg = doc.as_os_str();
+    let config_arg = config.as_os_str();
+    let out_dir_arg = out_dir.path().as_os_str();
+    let child = spawn_osi_on_pty(
+        &home,
+        &slave_path,
+        &[doc_arg, config_arg, OsStr::new("--out-dir"), out_dir_arg],
+    );
+
+    wait_for_pattern(&captured_buf, b"\x1b[?1049h", Duration::from_secs(20));
+    // `REDRAW_INTERVAL` forces a redraw at least once a second even
+    // with nothing else changing, so this alone gives several frames
+    // while the run is still live, on top of whatever the header's
+    // own elapsed time and the run actually finishing draw.
+    std::thread::sleep(Duration::from_millis(1500));
+    wait_for_screen_text(&captured_buf, "Ended", Duration::from_secs(20));
+    send_bytes(&mut master, b"q");
+    let status = wait_with_timeout(child, Duration::from_secs(45));
+    assert!(status.success(), "osi should exit 0, got {status:?}");
+
+    // The exit sequence itself, not a fixed delay, is what bounds
+    // this wait: osi's own process can exit before everything it
+    // wrote has actually drained through the pty into this capture.
+    wait_for_pattern(&captured_buf, b"\x1b[?1049l", Duration::from_secs(10));
+    let captured = captured_buf.lock().unwrap().clone();
+    let alt_screen_enter = captured
+        .windows(8)
+        .position(|w| w == b"\x1b[?1049h")
+        .expect("alternate screen entry sequence");
+    // The alternate-screen *exit* sequence, written straight to
+    // stdout by `TerminalGuard`'s own restore once the TUI loop has
+    // already ended, and the plain exit summary printed right after
+    // it: neither one goes through the backend this checks, and
+    // nothing requires them to -- only what osi draws while the
+    // alternate screen is up is ever wrapped in a synchronized-update
+    // frame at all.
+    let alt_screen_leave = captured[alt_screen_enter + 8..]
+        .windows(8)
+        .position(|w| w == b"\x1b[?1049l")
+        .map(|p| alt_screen_enter + 8 + p)
+        .expect("alternate screen exit sequence");
+    assert_every_byte_is_part_of_a_complete_synchronized_frame(
+        &captured[alt_screen_enter + 8..alt_screen_leave],
+    );
+
+    assert_no_leftover_process(work.path());
+}
+
+/// Issue #883: a key written into the terminal before osi starts
+/// sits in the line discipline's own input queue, still in canonical
+/// mode (nothing has put the tty into raw mode yet). Without a flush
+/// of that queue right after raw mode begins, osi's own first read of
+/// stdin returns it one key late: `2` typed ahead of time only takes
+/// effect once a *later*, real key arrives, acting as whichever
+/// screen `2` opens rather than whatever that later key itself does.
+#[test]
+fn a_key_typed_before_osi_starts_has_no_effect_even_after_a_later_key() {
+    if !e2e_enabled() {
+        eprintln!("skipping: OSI_E2E_COF not set or cof not on PATH");
+        return;
+    }
+    let home = TestHome::new();
+    let work = tempfile::tempdir().unwrap();
+    let out_dir = tempfile::tempdir().unwrap();
+    let doc = write_doc(
+        work.path(),
+        "do.yml",
+        "effects:\n  - name: hello\n    type: tool\n    provider: shell\n    params:\n      command: echo\n      args: [\"hi\"]\n",
+    );
+    let config = write_doc(work.path(), "config.json", SCRIPTED_CONFIG);
+
+    let (master, slave_path) = open_pty();
+    let mut master = master;
+    let captured_buf = drain_continuously(master.try_clone().expect("dup the pty master"));
+
+    // Written to the pty's master side before osi is even spawned --
+    // exactly what a key typed in the instant between launching osi
+    // and its first frame would deliver. `2` would open the Flow
+    // screen if osi ever acted on it.
+    send_bytes(&mut master, b"2");
+
+    let doc_arg = doc.as_os_str();
+    let config_arg = config.as_os_str();
+    let out_dir_arg = out_dir.path().as_os_str();
+    let child = spawn_osi_on_pty(
+        &home,
+        &slave_path,
+        &[doc_arg, config_arg, OsStr::new("--out-dir"), out_dir_arg],
+    );
+
+    wait_for_pattern(&captured_buf, b"\x1b[?1049h", Duration::from_secs(20));
+    wait_for_screen_text(&captured_buf, "Tape \u{b7}", Duration::from_secs(20));
+
+    // A later key that changes nothing lasting on screen: `p` toggles
+    // previews on, a second `p` toggles them back off. If the early
+    // `2` was never discarded, osi's first read of stdin after raw
+    // mode began would return it right here, switching to the Flow
+    // screen instead of toggling anything.
+    send_bytes(&mut master, b"p");
+    send_bytes(&mut master, b"p");
+    // `?` opens the Help overlay, titled with whichever screen is
+    // actually open -- `Help \u{b7} Flow` rather than `Help \u{b7}
+    // Tape` is exactly what the early `2` acted on late would show,
+    // so waiting for the Tape's own title (never a fixed delay) is
+    // what actually proves both `p`s were read, not merely that no
+    // screen change happened to land before an arbitrary sleep ran
+    // out.
+    send_bytes(&mut master, b"?");
+    let screen = wait_for_screen_text(&captured_buf, "Help \u{b7} Tape", Duration::from_secs(10));
+    assert!(
+        !screen.contains("Flow \u{b7}") && !screen.contains("Help \u{b7} Flow"),
+        "a key typed before osi started should never be acted on later; screen:\n{screen}"
+    );
+    send_bytes(&mut master, b"?");
+    wait_for_screen_text(&captured_buf, "Tape \u{b7}", Duration::from_secs(10));
+
+    // Waited for before quitting, the same way the other short-run
+    // tests do: `q` while the run is still going opens a confirm-
+    // cancel dialog this test never answers, hanging all the way to
+    // its own exit wait's hard timeout instead of exiting cleanly.
+    wait_for_screen_text(&captured_buf, "Ended", Duration::from_secs(20));
+    send_bytes(&mut master, b"q");
+    let status = wait_with_timeout(child, Duration::from_secs(45));
+    assert!(status.success(), "osi should exit 0, got {status:?}");
+
+    assert_no_leftover_process(work.path());
+}
+
+/// Issue #883, on the `osi watch` path: the terminal's own input
+/// queue is flushed when osi takes the terminal over there too, so a
+/// key typed before osi started is dropped attaching to a run as it
+/// is starting one.
+#[test]
+fn a_key_typed_before_osi_watch_starts_has_no_effect_even_after_a_later_key() {
+    if !e2e_enabled() {
+        eprintln!("skipping: OSI_E2E_COF not set or cof not on PATH");
+        return;
+    }
+    let home = TestHome::new();
+    let work = tempfile::tempdir().unwrap();
+    let run_dir = tempfile::tempdir().unwrap();
+    let doc = write_doc(
+        work.path(),
+        "do.yml",
+        "effects:\n  - name: hello\n    type: tool\n    provider: shell\n    params:\n      command: echo\n      args: [\"hi\"]\n",
+    );
+    let config = write_doc(work.path(), "config.json", SCRIPTED_CONFIG);
+
+    let mut cof = Command::new("cof");
+    cof.arg("run")
+        .arg(&doc)
+        .arg("--config")
+        .arg(&config)
+        .arg("--quiet")
+        .arg("--live-state")
+        .arg(run_dir.path().join("state.live.json"))
+        .arg("--out")
+        .arg(run_dir.path().join("state.json"))
+        .env("HOME", home.path())
+        .current_dir(work.path())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    for key in [
+        "OPENAI_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "CYBERDINER_TOKEN",
+        "CYBERDINER_EXPO_URL",
+    ] {
+        cof.env_remove(key);
+    }
+    let cof_status = wait_with_timeout(cof.spawn().expect("spawn cof"), Duration::from_secs(30));
+    assert!(cof_status.success());
+
+    let (master, slave_path) = open_pty();
+    let mut master = master;
+    let captured_buf = drain_continuously(master.try_clone().expect("dup the pty master"));
+
+    // Same timing `a_key_typed_before_osi_starts_has_no_effect_even_
+    // after_a_later_key` exercises for a plain run, written before
+    // `osi watch` is even spawned.
+    send_bytes(&mut master, b"2");
+
+    let run_dir_arg = run_dir.path().as_os_str();
+    let child = spawn_osi_on_pty(&home, &slave_path, &[OsStr::new("watch"), run_dir_arg]);
+
+    wait_for_pattern(&captured_buf, b"\x1b[?1049h", Duration::from_secs(20));
+    wait_for_screen_text(&captured_buf, "Tape \u{b7}", Duration::from_secs(20));
+
+    send_bytes(&mut master, b"p");
+    send_bytes(&mut master, b"p");
+    send_bytes(&mut master, b"?");
+    let screen = wait_for_screen_text(&captured_buf, "Help \u{b7} Tape", Duration::from_secs(10));
+    assert!(
+        !screen.contains("Flow \u{b7}") && !screen.contains("Help \u{b7} Flow"),
+        "a key typed before osi watch started should never be acted on later; screen:\n{screen}"
+    );
+
+    // `q` under `osi watch` detaches at once, no confirm needed.
+    send_bytes(&mut master, b"\x1b");
+    wait_for_screen_text(&captured_buf, "Tape \u{b7}", Duration::from_secs(10));
+    send_bytes(&mut master, b"q");
+    let status = wait_with_timeout(child, Duration::from_secs(45));
+    assert!(status.success(), "osi watch should exit 0, got {status:?}");
+
+    assert_no_leftover_process(work.path());
 }

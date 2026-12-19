@@ -34,7 +34,7 @@
 //!   No real CLI-reported cost reaches this.
 
 use crate::process::{self, ProcError, RunOpts};
-use electricity_value::pycompat::{PyIntError, py_int, py_strip};
+use electricity_value::pycompat::{PyIntError, py_int, py_strip, split_json_lines};
 use electricity_value::{CancellationToken, Dict, Value};
 use std::collections::HashMap;
 use std::fmt;
@@ -580,20 +580,6 @@ pub fn timeout_message(binary: &str, timeout_seconds: f64) -> String {
 /// (`NaN.max(y)` returns `y` in Rust, unlike Python's `max`).
 fn timeout_duration(timeout_seconds: f64) -> Duration {
     Duration::try_from_secs_f64(timeout_seconds.max(0.0)).unwrap_or(Duration::MAX)
-}
-
-/// `agent_cli.py::split_json_lines` -- `stdout` split at `\n` only, each
-/// line's own trailing `\r` dropped, never [`electricity_value::pycompat::py_splitlines`]'s
-/// wider rule (which also breaks a line at U+2028, U+2029 and U+0085 --
-/// raw inside a JSON string value a Node CLI's own `JSON.stringify`
-/// leaves them, issue #871). Used everywhere stdout from `pi` or Claude
-/// Code is read as one JSON object per line: both adapters' own parsers
-/// here and the `agent` tool's turn/tool-call count (`agent.rs`).
-pub fn split_json_lines(stdout: &str) -> Vec<String> {
-    stdout
-        .split('\n')
-        .map(|line| line.strip_suffix('\r').unwrap_or(line).to_string())
-        .collect()
 }
 
 /// `agent_cli.py::parse_pi_output`.
@@ -1156,34 +1142,6 @@ mod tests {
     }
 
     // --- child_env / env_removal_names -------------------------------
-
-    // split_json_lines
-
-    #[test]
-    fn split_json_lines_splits_at_newline_only() {
-        // issue #871: U+2028, U+2029 and U+0085 -- all three
-        // `electricity_value::pycompat::py_splitlines` also treats as line
-        // boundaries, and all three a Node CLI's own `JSON.stringify`
-        // leaves raw inside a string value -- must never split a line;
-        // only `\n` does.
-        let text = "a\u{2028}b\u{2029}c\u{85}d\ne";
-        assert_eq!(
-            split_json_lines(text),
-            vec!["a\u{2028}b\u{2029}c\u{85}d", "e"]
-        );
-    }
-
-    #[test]
-    fn split_json_lines_drops_a_trailing_carriage_return() {
-        assert_eq!(split_json_lines("a\r\nb\r\n"), vec!["a", "b", ""]);
-    }
-
-    #[test]
-    fn split_json_lines_keeps_a_lone_carriage_return_in_place() {
-        // A bare `\r` with no following `\n` is not a line boundary
-        // either -- only a `\r` immediately before a `\n` is dropped.
-        assert_eq!(split_json_lines("a\rb\n"), vec!["a\rb", ""]);
-    }
 
     #[test]
     fn env_removal_names_unions_parent_session_env_and_unset_env() {
