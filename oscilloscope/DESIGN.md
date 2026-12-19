@@ -4397,9 +4397,11 @@ container, and `screens::build_tape` draws it as one `TapeItem::Caption` row, a 
 container's own running children, replaced the instant a later report arrives and dropped the instant the
 container itself leaves the Now tree. A pass label (`tape_pass_label`) reads the loop's own `pass` event line
 first, then `meta.pass_labels` for a loop osi attached to mid-run; a step label reads its own `start` line's
-`meta.label` or the live node's own `meta.label`. Both stick once read, kept alongside the existing kept
-figures (`KeptRowText`, below) even after the node they came from has left the state, so a label already
-shown never disappears under it. `tape_prompt_pane_status_phase_text` and `tape_normal_detail_lines`' own
+`meta.label` first, then the live node's own `meta.label`. The event-line reading of each -- `RunModel::
+pass_label`/`start_label`, kept alongside the existing kept figures (`KeptRowText`, below) -- sticks once
+read, so a label already shown never disappears once the node it came from has left the state; the `meta.*`
+fallback has no such memory of its own and reads `None` the moment that happens, same as `flat` losing the
+node does to everything else that reads it. `tape_prompt_pane_status_phase_text` and `tape_normal_detail_lines`' own
 Reply block read `Reply So Far · <n> t` in place of the finished pane's `Reply · <n> t` for exactly as long as
 the node is still running, following the same tail the row's own preview does.
 

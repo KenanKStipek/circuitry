@@ -1372,10 +1372,11 @@ pub struct TapeSelectedDetail {
     /// once it has finished (`tokens_sent`/`tokens_received` above
     /// carry its final figures instead by then) or when it never had
     /// any live record at all (shown as today, never a crash).
-    /// Boxed (issue #864 grew it by two owned strings, the phase and
-    /// reply tail) so `TileScreen`'s own size stays within clippy's
-    /// large-enum-variant budget -- read through exactly like an
-    /// unboxed `Option` would be, `Box<T>` derefs transparently.
+    /// Boxed, carrying the phase and reply tail as two owned strings
+    /// on top of its other fields, so `TileScreen`'s own size stays
+    /// within clippy's large-enum-variant budget -- read through
+    /// exactly like an unboxed `Option` would be, `Box<T>` derefs
+    /// transparently.
     pub live: Option<Box<crate::model::PromptLiveFigures>>,
     /// The step's own `description:` (issue #716) -- `None` for a
     /// container or a step with none set.

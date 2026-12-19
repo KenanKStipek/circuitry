@@ -1416,9 +1416,7 @@ def record_streaming_design_fixture(cof_bin: str) -> int:
         # document's own absolute path into state
         # (`_orchestration_dir`/`orchestration_path`), and only a
         # scratch path is one `scrub()` already knows to erase
-        # wholesale; the real worktree path is not a secret but
-        # CLAUDE.md still bans the worktree's own
-        # path segment in anything committed.
+        # wholesale; a committed fixture carries no local path at all.
         doc_path = work / "streaming.yml"
         doc_path.write_text(
             (DESIGN_FIXTURES_DIR / "streaming.yml").read_text(encoding="utf-8"), encoding="utf-8"
@@ -1504,7 +1502,12 @@ def record_streaming_design_fixture(cof_bin: str) -> int:
         )
 
         cutoff = frozen["prime"]["parts"]["iter_0"]["draw"]["meta"]["live"]["updated_at"]
-        cutoff_dt = datetime.fromisoformat(cutoff)
+        # `fromisoformat` only accepts a trailing "Z" from Python 3.11;
+        # this script's own venv runs that, but a plain "Z" parses
+        # nowhere near as a timezone offset on 3.10, so it is replaced
+        # the same way `event_at_or_before_cutoff` already replaces it
+        # in every events-file timestamp it reads below.
+        cutoff_dt = datetime.fromisoformat(cutoff.replace("Z", "+00:00"))
 
         def event_at_or_before_cutoff(line: str) -> bool:
             try:

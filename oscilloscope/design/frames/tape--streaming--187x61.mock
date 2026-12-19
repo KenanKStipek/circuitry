@@ -6,7 +6,8 @@
 #! theme: catppuccin-mocha
 #! note: data: design/fixtures/streaming (events.jsonl, state.live.json), a labelled each loop ("roof" then "door") whose body reports, asks a prompt through the pi adapter and runs a tool; cof 0.1.0, the pi adapter staged with a fixture that streams real deltas
 #! note: frozen a few seconds into the first pass's prompt writing its reply, phase and tails read straight from the engine's own meta.live
-#! note: invented: nothing. ETA/Usual read — because this document has no run history
+#! note: invented: nothing, except the header's own document name (`demo.yml`), which the test harness always writes regardless of fixture, never the real `streaming.yml`
+#! note: ETA/Usual read — because this document has no run history
 #! region r1 header 0,0,187,1
 #! region r2 list 0,1,118,58 Tape · 0 Done · 1 Running · 2 Ahead · ▰ = 50 t · Previews On
 #! region r3 detail 118,1,69,58 roof › draw · Selected
