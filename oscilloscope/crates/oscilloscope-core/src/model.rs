@@ -1500,18 +1500,20 @@ pub struct RunModel {
     /// cap always drops the step that finished longest ago, not
     /// whichever happens to sort first by path.
     kept_row_text_order: VecDeque<String>,
-    /// `(path, completed_at)` pairs [`RunModel::push_state_interval`]
-    /// has already taken a kept-text snapshot for -- its own dedup
-    /// key, independent of `recorded_state_intervals`/`paths_with_
-    /// id_events` (whether this pass's own *figures* needed state's
-    /// backfill at all is a different question from whether its
-    /// node's own text was ever captured). Pruned by the same
-    /// [`KEPT_ROW_TEXT_CAP`] as `kept_row_texts` itself, in the
-    /// insertion order `kept_row_text_recorded_order` keeps for it
-    /// -- otherwise a long run's own dedup set would grow by one
-    /// entry per finished step forever, never freeing any of it.
-    kept_row_text_recorded: BTreeSet<(String, String)>,
-    kept_row_text_recorded_order: VecDeque<(String, String)>,
+    /// Each path's own `completed_at` the last time
+    /// [`RunModel::push_state_interval`] took a kept-text snapshot
+    /// for it -- its own dedup key, independent of
+    /// `recorded_state_intervals`/`paths_with_id_events` (whether
+    /// this pass's own *figures* needed state's backfill at all is a
+    /// different question from whether its node's own text was ever
+    /// captured). A path finishing again (a retry, or an unnamed
+    /// loop's reused path) overwrites its own entry, so this and
+    /// `kept_row_texts` never fall out of step. Bounded by the
+    /// number of distinct paths the run's state has ever shown
+    /// finished, same as `last_created_at` -- never by an eviction
+    /// of its own, since a path already recorded costs this map
+    /// nothing to skip on every later poll that finds it unchanged.
+    kept_row_text_recorded: BTreeMap<String, String>,
 }
 
 /// [`RunModel::kept_row_texts`]'s own bound (issue #864).
@@ -1759,8 +1761,7 @@ impl RunModel {
             pass_labels: BTreeMap::new(),
             kept_row_texts: BTreeMap::new(),
             kept_row_text_order: VecDeque::new(),
-            kept_row_text_recorded: BTreeSet::new(),
-            kept_row_text_recorded_order: VecDeque::new(),
+            kept_row_text_recorded: BTreeMap::new(),
         }
     }
 
@@ -2386,14 +2387,9 @@ impl RunModel {
         // its node's own text captured the one time state shows it
         // finished, which the branching below has nothing to do
         // with.
-        let kept_key = (path.to_string(), completed_at.to_string());
-        if self.kept_row_text_recorded.insert(kept_key.clone()) {
-            self.kept_row_text_recorded_order.push_back(kept_key);
-            while self.kept_row_text_recorded_order.len() > KEPT_ROW_TEXT_CAP {
-                if let Some(oldest) = self.kept_row_text_recorded_order.pop_front() {
-                    self.kept_row_text_recorded.remove(&oldest);
-                }
-            }
+        if self.kept_row_text_recorded.get(path).map(String::as_str) != Some(completed_at) {
+            self.kept_row_text_recorded
+                .insert(path.to_string(), completed_at.to_string());
             self.note_kept_row_text(path, build_kept_row_text(path, node, plan, flat));
         }
         if self.paths_with_id_events.contains(path) {
@@ -5988,32 +5984,57 @@ mod tests {
         assert_eq!(kept.row_tail, format!("echo {}", "a".repeat(395)));
     }
 
-    /// The dedup set `push_state_interval` consults before ever
-    /// taking a kept-text snapshot is pruned by the same
-    /// [`KEPT_ROW_TEXT_CAP`] as `kept_row_texts` itself -- a long
-    /// run's own finished-step count never grows it without bound.
+    /// A run with more than [`KEPT_ROW_TEXT_CAP`] finished steps
+    /// simultaneously in state, polled three times with nothing
+    /// changed, records each step's own text once rather than
+    /// churning the dedup map's own size back down to the cap on
+    /// every poll -- it is bounded by the number of distinct paths
+    /// the run has shown finished, same as `last_created_at`, never
+    /// by an eviction of its own. On the old dedup set (capped and
+    /// ordered by insertion, same as `kept_row_texts` itself), the
+    /// count below stayed at `KEPT_ROW_TEXT_CAP` however many of the
+    /// 1,500 steps were ever seen.
     #[test]
-    fn kept_row_text_recorded_stays_bounded_by_the_same_cap() {
+    fn kept_row_text_recorded_records_each_step_once_across_repeated_polls() {
         let plan = PlanTree::empty();
         let mut model = RunModel::new();
-        for i in 0..(KEPT_ROW_TEXT_CAP + 1) {
+        let mut prime = serde_json::Map::new();
+        prime.insert("value".to_string(), Value::Null);
+        prime.insert("meta".to_string(), json!({}));
+        let step_count = KEPT_ROW_TEXT_CAP + 500;
+        for i in 0..step_count {
             let completed_at = format!("2026-01-01T00:{:02}:{:02}Z", (i / 60) % 60, i % 60);
-            let present = json!({"prime": {"value": null, "meta": {},
-                "ask": {"value": format!("reply {i}"), "meta": {
+            prime.insert(
+                format!("step_{i:04}"),
+                json!({"value": format!("reply {i}"), "meta": {
+                    "adapter": "test",
                     "created_at": "2026-01-01T00:00:00Z", "completed_at": completed_at,
-                }}
-            }});
+                }}),
+            );
+        }
+        let present = Value::Object(
+            [("prime".to_string(), Value::Object(prime))]
+                .into_iter()
+                .collect(),
+        );
+        for _ in 0..3 {
             model.observe(&present, &plan, ProcessState::Running);
         }
-        assert!(
-            model.kept_row_text_recorded.len() <= KEPT_ROW_TEXT_CAP,
-            "{}",
-            model.kept_row_text_recorded.len()
+        assert_eq!(
+            model.kept_row_text_recorded.len(),
+            step_count,
+            "a step already recorded must not be dropped and re-recorded by an unrelated step's eviction"
+        );
+        assert_eq!(
+            model
+                .kept_row_text(&format!("prime.step_{:04}", step_count - 1))
+                .expect("the most recently finished step keeps its text")
+                .row_tail,
+            format!("reply {}", step_count - 1)
         );
         assert!(
-            model.kept_row_text_recorded_order.len() <= KEPT_ROW_TEXT_CAP,
-            "{}",
-            model.kept_row_text_recorded_order.len()
+            model.kept_row_text("prime.step_0000").is_none(),
+            "the oldest step is still past the real figures cap"
         );
     }
 
