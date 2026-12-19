@@ -1,4 +1,4 @@
-{"v":1,"seq":0,"ts":"2026-12-15T20:09:44.888Z","ev":"run_start","run_id":"d778d0e0-71a5-4259-a904-2dc508d7d479","orchestration":"orchestration.yml","config":"materialized-config.json","engine":"cof 0.1.0","pid":61865}
+{"v":1,"seq":0,"ts":"2026-12-15T20:09:44.888Z","ev":"run_start","run_id":"d778d0e0-71a5-4259-a904-2dc508d7d479","orchestration":"orchestration.yml","label":"azure-openai-deployment-mock","config":"materialized-config.json","engine":"cof 0.1.0","pid":61865}
 {"v":1,"seq":1,"ts":"2026-12-15T20:09:44.889Z","ev":"start","id":0,"path":"prime"}
 {"v":1,"seq":2,"ts":"2026-12-15T20:09:44.889Z","ev":"start","id":1,"path":"prime.greeting"}
 {"v":1,"seq":3,"ts":"2026-12-15T20:09:44.912Z","ev":"end","id":1,"path":"prime.greeting","ok":true,"ms":22,"tokens_sent":6,"tokens_received":4}

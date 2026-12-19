@@ -1,4 +1,4 @@
-{"v":1,"seq":0,"ts":"2026-11-11T23:37:43.690Z","ev":"run_start","run_id":"f9ddf0df-6480-490e-a6e6-6b94a4eb3d30","orchestration":"orchestration.yml","config":null,"engine":"cof 0.1.0","pid":8534}
+{"v":1,"seq":0,"ts":"2026-11-11T23:37:43.690Z","ev":"run_start","run_id":"f9ddf0df-6480-490e-a6e6-6b94a4eb3d30","orchestration":"orchestration.yml","label":"c723-cel-tool-tree-failure-class","config":null,"engine":"cof 0.1.0","pid":8534}
 {"v":1,"seq":1,"ts":"2026-11-11T23:37:43.693Z","ev":"start","id":0,"path":"prime"}
 {"v":1,"seq":2,"ts":"2026-11-11T23:37:43.693Z","ev":"start","id":1,"path":"prime.fan"}
 {"v":1,"seq":3,"ts":"2026-11-11T23:37:43.694Z","ev":"dispatch","path":"prime.fan","branches":2,"concurrency":1}

@@ -1,4 +1,4 @@
-{"v":1,"seq":0,"ts":"2026-11-10T03:34:00.825Z","ev":"run_start","run_id":"25d1dfd6-2d59-4cc2-8457-61bd4a60aa7a","orchestration":"orchestration.yml","config":null,"engine":"cof 0.1.0","pid":16536}
+{"v":1,"seq":0,"ts":"2026-11-10T03:34:00.825Z","ev":"run_start","run_id":"25d1dfd6-2d59-4cc2-8457-61bd4a60aa7a","orchestration":"orchestration.yml","label":"yield-references-failed-continue-yield","config":null,"engine":"cof 0.1.0","pid":16536}
 {"v":1,"seq":1,"ts":"2026-11-10T03:34:00.827Z","ev":"start","id":0,"path":"prime"}
 {"v":1,"seq":2,"ts":"2026-11-10T03:34:00.827Z","ev":"start","id":1,"path":"prime.broken"}
 {"v":1,"seq":3,"ts":"2026-11-10T03:34:00.827Z","ev":"end","id":1,"path":"prime.broken","ok":false,"ms":0,"error":"yield 'broken' template: could not render: 'int' object is not subscriptable"}

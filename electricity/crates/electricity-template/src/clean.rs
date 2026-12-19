@@ -1,5 +1,5 @@
 //! `clean_label` (`core/label.py::clean_label`), shared by a run's own
-//! top-level `label:` (#752, `electricity::label::render_document_label`)
+//! top-level `name:` (#752, #908, `electricity::label::render_document_label`)
 //! and an effect's own `label:` (#861, `electricity_vm`'s effect-label
 //! render) -- one copy, never a second one per caller, the same split
 //! Circuitry's own `core.label` describes.

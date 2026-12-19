@@ -1,10 +1,9 @@
-name: c752-label-use-child-ignored
-label: "parent label"
+name: "parent label"
 effects:
   - type: use
     name: child_use
     inline: |
-      label: "child label should never surface"
+      name: "child label should never surface"
       effects:
         - type: tool
           name: ct

@@ -1,4 +1,4 @@
-{"v":1,"seq":0,"ts":"2026-12-15T20:13:27.565Z","ev":"run_start","run_id":"6e9b8d26-d3e1-47bb-a557-fd1d746e9aef","orchestration":"orchestration.yml","config":null,"engine":"cof 0.1.0","pid":65041}
+{"v":1,"seq":0,"ts":"2026-12-15T20:13:27.565Z","ev":"run_start","run_id":"6e9b8d26-d3e1-47bb-a557-fd1d746e9aef","orchestration":"orchestration.yml","label":"c720-agent-repair-turn-still-invalid","config":null,"engine":"cof 0.1.0","pid":65041}
 {"v":1,"seq":1,"ts":"2026-12-15T20:13:27.567Z","ev":"start","id":0,"path":"prime"}
 {"v":1,"seq":2,"ts":"2026-12-15T20:13:27.567Z","ev":"start","id":1,"path":"prime.implement"}
 {"v":1,"seq":3,"ts":"2026-12-15T20:13:27.729Z","ev":"end","id":1,"path":"prime.implement","ok":false,"ms":162,"error":"agent: result file <CASE_DIR>/scratch/result.json is still invalid (after one repair turn): (root): 'tests_pass' is a required property","tokens_sent":4,"tokens_received":4}

@@ -1,4 +1,4 @@
-{"v":1,"seq":0,"ts":"2026-12-15T20:15:42.622Z","ev":"run_start","run_id":"f3481447-b8e2-4e02-8078-6ee9c0659cbc","orchestration":"orchestration.yml","config":"config.json","engine":"cof 0.1.0","pid":66911}
+{"v":1,"seq":0,"ts":"2026-12-15T20:15:42.622Z","ev":"run_start","run_id":"f3481447-b8e2-4e02-8078-6ee9c0659cbc","orchestration":"orchestration.yml","label":"tree-failure-class-names-3","config":"config.json","engine":"cof 0.1.0","pid":66911}
 {"v":1,"seq":1,"ts":"2026-12-15T20:15:42.623Z","ev":"start","id":0,"path":"prime"}
 {"v":1,"seq":2,"ts":"2026-12-15T20:15:42.623Z","ev":"start","id":1,"path":"prime.fan"}
 {"v":1,"seq":3,"ts":"2026-12-15T20:15:42.623Z","ev":"dispatch","path":"prime.fan","branches":3,"concurrency":1}

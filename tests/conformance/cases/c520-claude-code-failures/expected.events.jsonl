@@ -1,4 +1,4 @@
-{"v":1,"seq":0,"ts":"2026-11-10T03:31:27.219Z","ev":"run_start","run_id":"35c3700a-e384-4858-a86a-56bbe07a429a","orchestration":"orchestration.yml","config":null,"engine":"cof 0.1.0","pid":13571}
+{"v":1,"seq":0,"ts":"2026-11-10T03:31:27.219Z","ev":"run_start","run_id":"35c3700a-e384-4858-a86a-56bbe07a429a","orchestration":"orchestration.yml","label":"c520-claude-code-failures","config":null,"engine":"cof 0.1.0","pid":13571}
 {"v":1,"seq":1,"ts":"2026-11-10T03:31:27.221Z","ev":"start","id":0,"path":"prime"}
 {"v":1,"seq":2,"ts":"2026-11-10T03:31:27.221Z","ev":"start","id":1,"path":"prime.is_error_success_subtype"}
 {"v":1,"seq":3,"ts":"2026-11-10T03:31:27.376Z","ev":"end","id":1,"path":"prime.is_error_success_subtype","ok":false,"ms":155,"error":"All adapter attempts failed: [{'adapter': 'claude_code', 'model': 'is-error-success-subtype', 'status': 'failed', 'error': 'claude failed: oops', 'tokens_sent': None, 'tokens_received': None}]"}

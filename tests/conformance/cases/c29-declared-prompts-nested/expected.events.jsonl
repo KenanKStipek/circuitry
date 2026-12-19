@@ -1,4 +1,4 @@
-{"v":1,"seq":0,"ts":"2026-11-10T03:30:59.153Z","ev":"run_start","run_id":"98f516bf-dc00-42d6-9fbe-5718e3fcb43a","orchestration":"orchestration.yml","config":null,"engine":"cof 0.1.0","pid":13158}
+{"v":1,"seq":0,"ts":"2026-11-10T03:30:59.153Z","ev":"run_start","run_id":"98f516bf-dc00-42d6-9fbe-5718e3fcb43a","orchestration":"orchestration.yml","label":"c29-declared-prompts-nested","config":null,"engine":"cof 0.1.0","pid":13158}
 {"v":1,"seq":1,"ts":"2026-11-10T03:30:59.154Z","ev":"start","id":0,"path":"prime"}
 {"v":1,"seq":2,"ts":"2026-11-10T03:30:59.154Z","ev":"start","id":1,"path":"prime.brief"}
 {"v":1,"seq":3,"ts":"2026-11-10T03:30:59.154Z","ev":"end","id":1,"path":"prime.brief","ok":true,"ms":0}

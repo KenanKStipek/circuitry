@@ -1,4 +1,4 @@
-{"v":1,"seq":0,"ts":"2026-12-15T20:09:42.838Z","ev":"run_start","run_id":"0bf843e2-0ffe-4e1d-aaa9-1a262384760c","orchestration":"orchestration.yml","config":"materialized-config.json","engine":"cof 0.1.0","pid":61845}
+{"v":1,"seq":0,"ts":"2026-12-15T20:09:42.838Z","ev":"run_start","run_id":"0bf843e2-0ffe-4e1d-aaa9-1a262384760c","orchestration":"orchestration.yml","label":"anthropic-messages-mock","config":"materialized-config.json","engine":"cof 0.1.0","pid":61845}
 {"v":1,"seq":1,"ts":"2026-12-15T20:09:42.839Z","ev":"start","id":0,"path":"prime"}
 {"v":1,"seq":2,"ts":"2026-12-15T20:09:42.840Z","ev":"start","id":1,"path":"prime.greeting"}
 {"v":1,"seq":3,"ts":"2026-12-15T20:09:42.862Z","ev":"end","id":1,"path":"prime.greeting","ok":true,"ms":22,"tokens_sent":9,"tokens_received":6}

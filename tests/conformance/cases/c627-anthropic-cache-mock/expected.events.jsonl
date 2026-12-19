@@ -1,4 +1,4 @@
-{"v":1,"seq":0,"ts":"2026-12-15T20:13:03.106Z","ev":"run_start","run_id":"27fa4a95-436e-49cf-885f-eb0b92433557","orchestration":"orchestration.yml","config":"materialized-config.json","engine":"cof 0.1.0","pid":64669}
+{"v":1,"seq":0,"ts":"2026-12-15T20:13:03.106Z","ev":"run_start","run_id":"27fa4a95-436e-49cf-885f-eb0b92433557","orchestration":"orchestration.yml","label":"c627-anthropic-cache-mock","config":"materialized-config.json","engine":"cof 0.1.0","pid":64669}
 {"v":1,"seq":1,"ts":"2026-12-15T20:13:03.107Z","ev":"start","id":0,"path":"prime"}
 {"v":1,"seq":2,"ts":"2026-12-15T20:13:03.108Z","ev":"start","id":1,"path":"prime.greeting"}
 {"v":1,"seq":3,"ts":"2026-12-15T20:13:03.134Z","ev":"end","id":1,"path":"prime.greeting","ok":true,"ms":26,"tokens_sent":123,"tokens_received":5,"tokens_cached_in":100,"tokens_cache_write":20}

@@ -1,4 +1,4 @@
-{"v":1,"seq":0,"ts":"2026-11-18T21:36:06.893Z","ev":"run_start","run_id":"6f77fb0d-d7f9-43f0-aaa2-7dba890011de","orchestration":"orchestration.yml","config":null,"engine":"cof 0.1.0","pid":8536}
+{"v":1,"seq":0,"ts":"2026-11-18T21:36:06.893Z","ev":"run_start","run_id":"6f77fb0d-d7f9-43f0-aaa2-7dba890011de","orchestration":"orchestration.yml","label":"c7-while-heterogeneous-equality","config":null,"engine":"cof 0.1.0","pid":8536}
 {"v":1,"seq":1,"ts":"2026-11-18T21:36:06.895Z","ev":"start","id":0,"path":"prime"}
 {"v":1,"seq":2,"ts":"2026-11-18T21:36:06.895Z","ev":"start","id":1,"path":"prime.int_eq_bool"}
 {"v":1,"seq":3,"ts":"2026-11-18T21:36:06.895Z","ev":"decision","path":"prime.int_eq_bool","kind":"while","mode":"cel","continue":false,"iteration":0,"values":{"state.iter.count":0}}

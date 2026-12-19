@@ -1,4 +1,4 @@
-{"v":1,"seq":0,"ts":"2026-11-10T03:32:11.161Z","ev":"run_start","run_id":"ed52c6c8-6c8c-4d7e-9111-85b8061b5b48","orchestration":"orchestration.yml","config":"config.json","engine":"cof 0.1.0","pid":14284}
+{"v":1,"seq":0,"ts":"2026-11-10T03:32:11.161Z","ev":"run_start","run_id":"ed52c6c8-6c8c-4d7e-9111-85b8061b5b48","orchestration":"orchestration.yml","label":"complexity-scoring-on-routing-off","config":"config.json","engine":"cof 0.1.0","pid":14284}
 {"v":1,"seq":1,"ts":"2026-11-10T03:32:11.162Z","ev":"start","id":0,"path":"prime"}
 {"v":1,"seq":2,"ts":"2026-11-10T03:32:11.163Z","ev":"start","id":1,"path":"prime.ask_template"}
 {"v":1,"seq":3,"ts":"2026-11-10T03:32:11.165Z","ev":"end","id":1,"path":"prime.ask_template","ok":true,"ms":2}

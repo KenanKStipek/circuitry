@@ -29,7 +29,7 @@ osi watch ./run --plan do-thing.yml --config config.json -e key=value
 ```
 
 `--label TEXT` passes literal text through to whichever engine
-runs the document, overriding its own `label:` template; `osi watch` has no
+runs the document, overriding its own `name:` template; `osi watch` has no
 `--label` of its own, since it never launches anything. Wherever osi shows a
 run's own generated name (`amber-falcon`) -- the header, Select,
 Recent Runs, All's tile bands, the Combined Signal's legend and Per Run

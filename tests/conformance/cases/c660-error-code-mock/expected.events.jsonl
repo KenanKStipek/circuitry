@@ -1,4 +1,4 @@
-{"v":1,"seq":0,"ts":"2026-11-18T21:36:04.966Z","ev":"run_start","run_id":"01c68cac-d880-476c-baea-26592f863d68","orchestration":"orchestration.yml","config":"materialized-config.json","engine":"cof 0.1.0","pid":8509}
+{"v":1,"seq":0,"ts":"2026-11-18T21:36:04.966Z","ev":"run_start","run_id":"01c68cac-d880-476c-baea-26592f863d68","orchestration":"orchestration.yml","label":"c660-error-code-mock","config":"materialized-config.json","engine":"cof 0.1.0","pid":8509}
 {"v":1,"seq":1,"ts":"2026-11-18T21:36:04.968Z","ev":"start","id":0,"path":"prime"}
 {"v":1,"seq":2,"ts":"2026-11-18T21:36:04.968Z","ev":"start","id":1,"path":"prime.greeting"}
 {"v":1,"seq":3,"ts":"2026-11-18T21:36:04.992Z","ev":"end","id":1,"path":"prime.greeting","ok":false,"ms":24,"error":"All adapter attempts failed: [{'adapter': 'lmstudio', 'model': 'm', 'status': 'failed', 'error': \"OpenAI-compatible request failed (curl exit 22) model='m' url=http://127.0.0.1:<MOCK_PORT>/v1/chat/completions: content policy violation\", 'tokens_sent': None, 'tokens_received': None, 'error_code': 'guardrail_violation', 'http_status': 400}]"}

@@ -1,4 +1,4 @@
-{"v":1,"seq":0,"ts":"2026-12-15T20:14:52.312Z","ev":"run_start","run_id":"68ba4078-7694-4179-9e6c-cd95b8b7a226","orchestration":"orchestration.yml","config":"config.json","engine":"cof 0.1.0","pid":66263}
+{"v":1,"seq":0,"ts":"2026-12-15T20:14:52.312Z","ev":"run_start","run_id":"68ba4078-7694-4179-9e6c-cd95b8b7a226","orchestration":"orchestration.yml","label":"profile-provider-override","config":"config.json","engine":"cof 0.1.0","pid":66263}
 {"v":1,"seq":1,"ts":"2026-12-15T20:14:52.314Z","ev":"start","id":0,"path":"prime"}
 {"v":1,"seq":2,"ts":"2026-12-15T20:14:52.314Z","ev":"start","id":1,"path":"prime.p"}
 {"v":1,"seq":3,"ts":"2026-12-15T20:14:52.317Z","ev":"end","id":1,"path":"prime.p","ok":true,"ms":2,"tokens_sent":1,"tokens_received":2}

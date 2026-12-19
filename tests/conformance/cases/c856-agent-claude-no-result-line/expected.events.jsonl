@@ -1,4 +1,4 @@
-{"v":1,"seq":0,"ts":"2026-12-15T23:24:34.868Z","ev":"run_start","run_id":"0fcbb3a5-631a-43bf-b51c-5c3de02a34f4","orchestration":"orchestration.yml","config":null,"engine":"cof 0.1.0","pid":50170}
+{"v":1,"seq":0,"ts":"2026-12-15T23:24:34.868Z","ev":"run_start","run_id":"0fcbb3a5-631a-43bf-b51c-5c3de02a34f4","orchestration":"orchestration.yml","label":"c856-agent-claude-no-result-line","config":null,"engine":"cof 0.1.0","pid":50170}
 {"v":1,"seq":1,"ts":"2026-12-15T23:24:34.870Z","ev":"start","id":0,"path":"prime"}
 {"v":1,"seq":2,"ts":"2026-12-15T23:24:34.870Z","ev":"start","id":1,"path":"prime.implement"}
 {"v":1,"seq":3,"ts":"2026-12-15T23:24:35.002Z","ev":"end","id":1,"path":"prime.implement","ok":false,"ms":132,"error":"claude exited with code 0 without an answer"}

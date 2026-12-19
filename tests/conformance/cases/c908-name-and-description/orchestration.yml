@@ -1,0 +1,14 @@
+name: "nightly report for {{input.team}}"
+description: |
+  Collects the team's open tickets and writes one summary line.
+  Nothing here changes how the run runs.
+interface:
+  inputs:
+    team:
+      type: string
+      default: "core"
+effects:
+  - type: tool
+    name: marker
+    provider: json
+    params: {mode: stringify, input: {x: 1}}

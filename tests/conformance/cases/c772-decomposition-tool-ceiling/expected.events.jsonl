@@ -1,4 +1,4 @@
-{"v":1,"seq":0,"ts":"2026-11-18T21:49:46.800Z","ev":"run_start","run_id":"de10b130-cd11-49eb-b727-7a963c32f2e5","orchestration":"orchestration.yml","config":"config.json","engine":"cof 0.1.0","pid":26726}
+{"v":1,"seq":0,"ts":"2026-11-18T21:49:46.800Z","ev":"run_start","run_id":"de10b130-cd11-49eb-b727-7a963c32f2e5","orchestration":"orchestration.yml","label":"c772-decomposition-tool-ceiling","config":"config.json","engine":"cof 0.1.0","pid":26726}
 {"v":1,"seq":1,"ts":"2026-11-18T21:49:46.801Z","ev":"start","id":0,"path":"prime"}
 {"v":1,"seq":2,"ts":"2026-11-18T21:49:46.803Z","ev":"start","id":1,"path":"prime.over_ceiling"}
 {"v":1,"seq":3,"ts":"2026-11-18T21:49:46.825Z","ev":"start","id":2,"path":"prime.over_ceiling.plan"}

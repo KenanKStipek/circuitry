@@ -1,4 +1,4 @@
-{"v":1,"seq":0,"ts":"2026-11-18T21:49:51.080Z","ev":"run_start","run_id":"ddb856f8-bb4f-4a73-b2a1-b4768371330c","orchestration":"orchestration.yml","config":"config.json","engine":"cof 0.1.0","pid":26853}
+{"v":1,"seq":0,"ts":"2026-11-18T21:49:51.080Z","ev":"run_start","run_id":"ddb856f8-bb4f-4a73-b2a1-b4768371330c","orchestration":"orchestration.yml","label":"decompose-record-children-on-failure","config":"config.json","engine":"cof 0.1.0","pid":26853}
 {"v":1,"seq":1,"ts":"2026-11-18T21:49:51.082Z","ev":"start","id":0,"path":"prime"}
 {"v":1,"seq":2,"ts":"2026-11-18T21:49:51.083Z","ev":"start","id":1,"path":"prime.chunk_fails"}
 {"v":1,"seq":3,"ts":"2026-11-18T21:49:51.106Z","ev":"start","id":2,"path":"prime.chunk_fails.plan"}

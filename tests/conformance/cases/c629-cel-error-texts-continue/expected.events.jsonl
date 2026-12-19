@@ -1,4 +1,4 @@
-{"v":1,"seq":0,"ts":"2026-11-18T21:36:02.371Z","ev":"run_start","run_id":"8a140f68-ed3a-4024-92ab-c89e63af95cf","orchestration":"orchestration.yml","config":null,"engine":"cof 0.1.0","pid":8433}
+{"v":1,"seq":0,"ts":"2026-11-18T21:36:02.371Z","ev":"run_start","run_id":"8a140f68-ed3a-4024-92ab-c89e63af95cf","orchestration":"orchestration.yml","label":"c629-cel-error-texts-continue","config":null,"engine":"cof 0.1.0","pid":8433}
 {"v":1,"seq":1,"ts":"2026-11-18T21:36:02.373Z","ev":"start","id":0,"path":"prime"}
 {"v":1,"seq":2,"ts":"2026-11-18T21:36:02.373Z","ev":"start","id":1,"path":"prime.missing_string_key"}
 {"v":1,"seq":3,"ts":"2026-11-18T21:36:02.373Z","ev":"decision","path":"prime.missing_string_key","kind":"if","mode":"cel","branch":"else","values":{},"error":"CEL evaluation failed for \"{'a': 1, 'b': [1, 2]}['zz'] == 1\": no such key: 'zz'"}

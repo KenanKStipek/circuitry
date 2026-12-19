@@ -1,5 +1,4 @@
-name: c752-label-control-chars-overlong
-label: "{{input.raw}}"
+name: "{{input.raw}}"
 interface:
   inputs:
     raw:

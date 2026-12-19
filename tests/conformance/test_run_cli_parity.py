@@ -528,12 +528,12 @@ def test_label_flag_overrides_the_document_and_is_not_rendered_on_either_engine(
 ) -> None:
     """`--label TEXT` (#752) is `cof run`/`electricity run`-only: literal
     text, never rendered, that wins over the document's own top-level
-    `label:` template -- compared through `runtime.last_run.label` in
+    `name:` template (#908) -- compared through `runtime.last_run.label` in
     each engine's own `--out`, since this orchestration has no `--out`
     of its own on either (the state JSON on stdout carries it too)."""
     home_dir = tmp_path / "home"
     home_dir.mkdir()
-    labelled_orchestration = "label: 'from the document'\n" + ORCHESTRATION
+    labelled_orchestration = "name: 'from the document'\n" + ORCHESTRATION
     args = [
         "orchestration.yml", "--config", "config.json",
         "--label", "{{input.ticket}}",

@@ -78,9 +78,9 @@ def test_render_document_label_malformed_template_warns_once_no_label() -> None:
     label, warning = render_document_label("{{#open", {"input": {}})
     assert label is None
     assert warning is not None
-    assert "label" in warning
+    assert warning.startswith("name: ")
     assert "malformed Mustache template" in warning
-    assert warning.endswith("the run continues without a label.")
+    assert warning.endswith("the run continues without a name.")
 
 
 def test_render_document_label_cleans_the_result() -> None:

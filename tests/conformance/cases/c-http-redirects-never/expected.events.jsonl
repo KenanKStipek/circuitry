@@ -1,4 +1,4 @@
-{"v":1,"seq":0,"ts":"2026-11-10T03:30:33.288Z","ev":"run_start","run_id":"d949272d-91ea-44a1-bad6-d3eace0f7f5b","orchestration":"orchestration.yml","config":null,"engine":"cof 0.1.0","pid":12686}
+{"v":1,"seq":0,"ts":"2026-11-10T03:30:33.288Z","ev":"run_start","run_id":"d949272d-91ea-44a1-bad6-d3eace0f7f5b","orchestration":"orchestration.yml","label":"c-http-redirects-never","config":null,"engine":"cof 0.1.0","pid":12686}
 {"v":1,"seq":1,"ts":"2026-11-10T03:30:33.291Z","ev":"start","id":0,"path":"prime"}
 {"v":1,"seq":2,"ts":"2026-11-10T03:30:33.291Z","ev":"start","id":1,"path":"prime.refused"}
 {"v":1,"seq":3,"ts":"2026-11-10T03:30:33.295Z","ev":"end","id":1,"path":"prime.refused","ok":false,"ms":3,"error":"HTTP 302: Found: redirect not followed (redirects: never): moved"}

@@ -1,4 +1,4 @@
-{"v":1,"seq":0,"ts":"2026-11-18T21:49:45.176Z","ev":"run_start","run_id":"fcd9c4b7-86e1-4b66-9d11-6ae41fe08d58","orchestration":"orchestration.yml","config":"config.json","engine":"cof 0.1.0","pid":26678}
+{"v":1,"seq":0,"ts":"2026-11-18T21:49:45.176Z","ev":"run_start","run_id":"fcd9c4b7-86e1-4b66-9d11-6ae41fe08d58","orchestration":"orchestration.yml","label":"811-decomposition-use-child-allow-tools-path","config":"config.json","engine":"cof 0.1.0","pid":26678}
 {"v":1,"seq":1,"ts":"2026-11-18T21:49:45.177Z","ev":"start","id":0,"path":"prime"}
 {"v":1,"seq":2,"ts":"2026-11-18T21:49:45.177Z","ev":"start","id":1,"path":"prime.outer"}
 {"v":1,"seq":3,"ts":"2026-11-18T21:49:45.181Z","ev":"start","id":2,"path":"prime.outer.x"}

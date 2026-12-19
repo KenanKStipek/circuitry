@@ -1,4 +1,4 @@
-{"v":1,"seq":0,"ts":"2026-12-14T22:31:27.422Z","ev":"run_start","run_id":"8ca63d3c-fdfa-451f-83e5-baa5deba995e","orchestration":"orchestration.yml","config":"config.json","engine":"cof 0.1.0","pid":76184}
+{"v":1,"seq":0,"ts":"2026-12-14T22:31:27.422Z","ev":"run_start","run_id":"8ca63d3c-fdfa-451f-83e5-baa5deba995e","orchestration":"orchestration.yml","label":"c511-unknown-tool-nested-dynamic-on-error-continue","config":"config.json","engine":"cof 0.1.0","pid":76184}
 {"v":1,"seq":1,"ts":"2026-12-14T22:31:27.423Z","ev":"start","id":0,"path":"prime"}
 {"v":1,"seq":2,"ts":"2026-12-14T22:31:27.423Z","ev":"start","id":1,"path":"prime.u"}
 {"v":1,"seq":3,"ts":"2026-12-14T22:31:27.426Z","ev":"start","id":2,"path":"prime.u.dyn"}

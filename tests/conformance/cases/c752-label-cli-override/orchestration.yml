@@ -1,5 +1,4 @@
-name: c752-label-cli-override
-label: "from the document"
+name: "from the document"
 effects:
   - type: tool
     name: marker

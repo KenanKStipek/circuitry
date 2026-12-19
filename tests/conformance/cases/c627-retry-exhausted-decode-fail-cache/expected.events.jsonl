@@ -1,4 +1,4 @@
-{"v":1,"seq":0,"ts":"2026-12-15T20:13:05.985Z","ev":"run_start","run_id":"79b00da3-5560-4c5b-b3e0-2693743c1ad3","orchestration":"orchestration.yml","config":"config.json","engine":"cof 0.1.0","pid":64687}
+{"v":1,"seq":0,"ts":"2026-12-15T20:13:05.985Z","ev":"run_start","run_id":"79b00da3-5560-4c5b-b3e0-2693743c1ad3","orchestration":"orchestration.yml","label":"c627-retry-exhausted-decode-fail-cache","config":"config.json","engine":"cof 0.1.0","pid":64687}
 {"v":1,"seq":1,"ts":"2026-12-15T20:13:05.986Z","ev":"start","id":0,"path":"prime"}
 {"v":1,"seq":2,"ts":"2026-12-15T20:13:05.987Z","ev":"start","id":1,"path":"prime.ask"}
 {"v":1,"seq":3,"ts":"2026-12-15T20:13:05.989Z","ev":"end","id":1,"path":"prime.ask","ok":false,"ms":3,"error":"JSON schema validation failed: model returned None (JSON could not be parsed). Check the model's response format.","tokens_sent":17,"tokens_received":5,"tokens_cached_in":11,"tokens_cache_write":4}
