@@ -67,6 +67,19 @@ fn strip_pane_border(line: &str) -> &str {
     line.trim_start_matches(|c: char| c == '│' || c.is_whitespace())
 }
 
+/// *line* cut to the list pane's own width at 187 columns (`118`,
+/// `design/frames/tape--streaming--187x61.mock`'s own `region r2`)
+/// -- the detail pane past that column changes for reasons that
+/// have nothing to do with the list row a caller is actually
+/// comparing, so two screens' otherwise-identical list rows must
+/// never read as different just because the side pane did.
+fn list_column(line: &str) -> &str {
+    match line.char_indices().nth(118) {
+        Some((i, _)) => &line[..i],
+        None => line,
+    }
+}
+
 /// A streamed prompt in a labelled pass, run
 /// against the design's own recorded-run document and its staged
 /// `pi` (`oscilloscope/design/fixtures/streaming/`), first on `PATH`
@@ -143,22 +156,30 @@ fn check_streaming_labelled_pass(engine: Option<&str>) {
     );
     let preview_a_owned = preview_a.to_string();
 
-    // Its text is different on a later screen.
+    // Its text is different on a later screen (compared by the
+    // list column alone: the detail pane beside it changes for
+    // reasons that have nothing to do with this row), the caption
+    // above the running rows is the pass's own report, the pass is
+    // named by its label, and no row says `iter_0` -- all at once,
+    // the one screen this waits for.
     let writing_b = wait_for_screen(&captured, Duration::from_secs(30), |s| {
         let (row, preview) = match std::panic::catch_unwind(|| running_row_and_preview(s, "draw")) {
             Ok(v) => v,
             Err(_) => return false,
         };
-        row.contains("writing") && !preview.is_empty() && preview != preview_a_owned
+        row.contains("writing")
+            && !preview.is_empty()
+            && list_column(preview) != list_column(&preview_a_owned)
+            && s.contains("\u{25b8} drawing the roof")
+            && s.contains("roof \u{203a} draw")
+            && !s.contains("iter_0")
     });
     let (_, preview_b) = running_row_and_preview(&writing_b, "draw");
     assert_ne!(
-        preview_a_owned, preview_b,
+        list_column(&preview_a_owned),
+        list_column(preview_b),
         "the preview line must move on as the reply keeps streaming"
     );
-
-    // The caption above the running rows is the pass's own report;
-    // the pass is named by its label, and no row says `iter_0`.
     assert!(
         writing_b.contains("\u{25b8} drawing the roof"),
         "the caption above the running rows must be the pass's own report:\n{writing_b}"
@@ -190,10 +211,10 @@ fn check_streaming_labelled_pass(engine: Option<&str>) {
     );
 
     wait_for_run_end(&events_path, Duration::from_secs(60));
-    let ended = wait_for_screen_text(&captured, "Ended", Duration::from_secs(30));
-    assert!(
-        ended.contains("roof \u{203a} draw") && ended.contains("door \u{203a} draw"),
-        "both finished passes must still be named by their labels once the run has ended:\n{ended}"
+    let ended = wait_for_screen_texts(
+        &captured,
+        &["Ended", "roof \u{203a} draw", "door \u{203a} draw"],
+        Duration::from_secs(30),
     );
     assert!(
         !ended.contains("iter_0") && !ended.contains("iter_1"),
@@ -207,7 +228,7 @@ fn check_streaming_labelled_pass(engine: Option<&str>) {
     send_bytes(&mut master, b"\x1b[B");
     let selected = wait_for_screen_texts(
         &captured,
-        &["roof \u{203a} draw \u{b7} Selected"],
+        &["roof \u{203a} draw \u{b7} Selected", "Reply", "Prompt Sent"],
         Duration::from_secs(10),
     );
     let reply_at = selected.find("Reply").expect("a Reply section in the pane");
@@ -300,13 +321,9 @@ fn check_kept_row(engine: Option<&str>) {
     // (`\u{25cf}`) -- confirming "while the run is still going" right
     // before acting on it, rather than racing a step-start event
     // whose own screen draw could lag behind it.
-    let running = wait_for_screen(&captured, Duration::from_secs(30), |s| {
-        s.contains("first an") && s.contains('\u{25cf}')
+    wait_for_screen(&captured, Duration::from_secs(30), |s| {
+        s.contains("first an") && s.contains('\u{25cf}') && s.contains("one question for this pass")
     });
-    assert!(
-        running.contains("one question for this pass"),
-        "the finished prompt's own line under it must keep the prompt sent:\n{running}"
-    );
 
     send_bytes(&mut master, b"g");
     let selected = wait_for_screen_texts(
@@ -419,45 +436,36 @@ fn check_http_tool(engine: Option<&str>) {
     let child = spawn_osi_on_pty(&home, &slave, &args);
 
     wait_for_step_start(&events_path, "prime.create", Duration::from_secs(30));
+    let host_port = format!("127.0.0.1:{port}");
     let running = wait_for_screen(&captured, Duration::from_secs(30), |s| {
-        s.lines()
-            .any(|l| l.contains('\u{25cf}') && l.contains("create") && l.contains("POST"))
+        s.lines().any(|l| {
+            l.contains('\u{25cf}')
+                && l.contains("create")
+                && l.contains("POST")
+                && l.contains(host_port.as_str())
+        })
     });
-    let running_row = running
-        .lines()
-        .find(|l| l.contains('\u{25cf}') && l.contains("create"))
-        .unwrap_or_default();
-    assert!(
-        running_row.contains("POST") && running_row.contains(&format!("127.0.0.1:{port}")),
-        "while it runs the row must show the method, host and path: {running_row:?}"
-    );
     assert!(
         !running.contains("alice") && !running.contains("secret123"),
         "no row may show the user name or query string:\n{running}"
     );
 
     wait_for_run_end(&events_path, Duration::from_secs(30));
-    let ended = wait_for_screen_text(&captured, "Ended", Duration::from_secs(10));
-    let create_row = ended
-        .lines()
-        .find(|l| l.contains("create") && l.contains("200"))
-        .unwrap_or_default();
-    assert!(
-        !create_row.is_empty(),
-        "finished, the row must show the status: {ended}"
-    );
-    assert!(
-        create_row.contains("id") || create_row.contains("gizmo"),
-        "finished, the row must show the reply's summary: {create_row:?}"
-    );
-    let missing_row = ended
-        .lines()
-        .find(|l| l.contains("missing"))
-        .unwrap_or_default();
-    assert!(
-        missing_row.contains("GET") && missing_row.contains("404"),
-        "the failed call's row must show its call and 404: {missing_row:?}"
-    );
+    // One wait for everything this reads off the ended screen:
+    // the finished call's own row (its status and the reply's own
+    // summary) and the failed call's own row (its call and 404).
+    let ended = wait_for_screen(&captured, Duration::from_secs(10), |s| {
+        if !s.contains("Ended") {
+            return false;
+        }
+        let create_ok = s.lines().any(|l| {
+            l.contains("create") && l.contains("200") && (l.contains("id") || l.contains("gizmo"))
+        });
+        let missing_ok = s
+            .lines()
+            .any(|l| l.contains("missing") && l.contains("GET") && l.contains("404"));
+        create_ok && missing_ok
+    });
     assert!(
         !ended.contains("alice") && !ended.contains("secret123"),
         "no row may show the user name or query string:\n{ended}"
