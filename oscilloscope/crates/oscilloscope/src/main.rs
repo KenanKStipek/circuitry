@@ -2100,7 +2100,7 @@ fn build_flow_screen_if_active(
         if still_running {
             oscilloscope_core::level::choose_level(
                 &render_state.unfolded_rows,
-                app.flow_level.as_deref(),
+                app.flow_followed_level.as_deref(),
                 plan,
             )
             .unwrap_or_else(|| root_path.to_string())
@@ -2112,6 +2112,9 @@ fn build_flow_screen_if_active(
             .clone()
             .unwrap_or_else(|| root_path.to_string())
     };
+    if app.follow {
+        app.flow_followed_level = Some(level.clone());
+    }
     app.flow_level = Some(level.clone());
     let following_live = app.follow && still_running;
     let flow_selected_path = if following_live || nothing_selected {
@@ -10302,6 +10305,113 @@ mod tests {
             "the pane describes the pass on the rail: {:?} / {:?}",
             screen.selected_pass,
             screen.selected_step
+        );
+    }
+
+    /// Issue #863 follow-up: `f` turning following back on must never
+    /// anchor the walk on a level `enter`/`esc` picked by hand -- a
+    /// quiet moment with nothing live, right after, lands on the loop
+    /// that holds the pass the hand pick left it on, not that one
+    /// pass itself, and keeps reading correctly once the next step
+    /// actually starts elsewhere.
+    #[test]
+    fn f_after_a_hand_picked_level_does_not_anchor_on_it_in_a_quiet_moment() {
+        let plan = PlanTree::empty();
+        let mut model = RunModel::new();
+        let finished_passes = serde_json::json!({"value": null, "meta": {"created_at": "t0", "completed_at": "t4", "progress": {"done": 2, "total": 2}},
+            "iter_0": {
+                "ask": {"value": "a", "meta": {"created_at": "t0", "completed_at": "t1"}},
+                "settle": {"value": "b", "meta": {"created_at": "t1", "completed_at": "t2"}}
+            },
+            "iter_1": {
+                "ask": {"value": "c", "meta": {"created_at": "t2", "completed_at": "t3"}},
+                "settle": {"value": "d", "meta": {"created_at": "t3", "completed_at": "t4"}}
+            }
+        });
+        // `wrapup` has no key at all yet -- the engine has not
+        // started it, the quiet moment between the finished loop and
+        // the next step.
+        let state_before_wrapup = serde_json::json!({"prime": {
+            "value": null, "meta": {"created_at": "t0", "completed_at": null},
+            "passes": finished_passes
+        }});
+        let render_state = oscilloscope_core::render::build(
+            "do.yml",
+            "watch",
+            &plan,
+            &mut model,
+            Some(&state_before_wrapup),
+            ProcessState::Running,
+            0.0,
+            "t4",
+            &[],
+        );
+        let root = render_state.unfolded_rows[0].path.clone();
+        let hand_picked = format!("{root}.passes.iter_1");
+        let mut app = App::new(false);
+        app.screen = oscilloscope_core::screens::Screen::Flow;
+        // The user entered `passes.iter_1` by hand while follow was
+        // off, then pressed `f`: `flow_level` carries the hand pick,
+        // `flow_followed_level` has nothing of its own to freeze on.
+        app.flow_level = Some(hand_picked.clone());
+        app.flow_followed_level = None;
+        app.follow = true;
+        app.selected_path = Some(root.clone());
+        build_flow_screen_if_active(
+            &mut app,
+            &render_state,
+            &plan,
+            &model,
+            Some(&state_before_wrapup),
+            &[],
+            "t4",
+        )
+        .expect("Flow is the active screen");
+        let passes_level = format!("{root}.passes");
+        assert_eq!(
+            app.flow_level.as_deref(),
+            Some(passes_level.as_str()),
+            "nothing is running between the finished loop's own passes and \
+             `wrapup` -- the level must read as the loop that holds them, \
+             never stay on the one pass a hand pick left it on"
+        );
+        assert_eq!(
+            app.flow_followed_level.as_deref(),
+            Some(passes_level.as_str())
+        );
+
+        let mut model = RunModel::new();
+        let state_wrapup_running = serde_json::json!({"prime": {
+            "value": null, "meta": {"created_at": "t0", "completed_at": null},
+            "passes": finished_passes,
+            "wrapup": {"value": null, "meta": {"provider": "shell", "created_at": "t5", "completed_at": null}}
+        }});
+        let render_state = oscilloscope_core::render::build(
+            "do.yml",
+            "watch",
+            &plan,
+            &mut model,
+            Some(&state_wrapup_running),
+            ProcessState::Running,
+            0.0,
+            "t5",
+            &[],
+        );
+        build_flow_screen_if_active(
+            &mut app,
+            &render_state,
+            &plan,
+            &model,
+            Some(&state_wrapup_running),
+            &[],
+            "t5",
+        )
+        .expect("Flow is the active screen");
+        assert_eq!(
+            app.flow_level.as_deref(),
+            Some(root.as_str()),
+            "`wrapup` starting elsewhere still reads at the run's own \
+             level, never back on the hand-picked pass"
         );
     }
 }

@@ -204,13 +204,21 @@ pub struct App {
     /// rebuild -- `←→` steps through this list with follow off or
     /// the run ended; `tui::draw_flow` is the only thing that ever
     /// rebuilds it, the same lifecycle `flow_rows` already has.
-    /// The Flow rail's own level (issue #863): `oscilloscope_core::
-    /// level::choose_level`'s own previous choice, the second
-    /// argument its own freeze-the-level rule needs, and -- with
-    /// follow off -- the level a manual `enter`/`esc` last left it
-    /// at, which nothing redraws away on its own. `None` only before
-    /// the first draw.
+    /// The Flow rail's own level (issue #863): the level actually
+    /// drawn, whether that is `flow_followed_level` while following,
+    /// or -- with follow off -- the level a manual `enter`/`esc` last
+    /// left it at, which nothing redraws away on its own. `None` only
+    /// before the first draw.
     pub flow_level: Option<String>,
+    /// `oscilloscope_core::level::choose_level`'s own previous
+    /// choice, the second argument its own freeze-the-level rule
+    /// needs: only ever set from `choose_level`'s own output while
+    /// following, never from a hand-picked `flow_level` -- a level
+    /// `enter`/`esc` picked by hand must never anchor the walk once
+    /// `f` turns following back on, or a quiet moment with nothing
+    /// live would freeze there instead of wherever following last
+    /// actually was.
+    pub flow_followed_level: Option<String>,
     /// Issue #863: `enter`'s own target, `oscilloscope_core::level::
     /// enter_level`'s output against the currently selected station
     /// or band lane -- `None` on a step, a decision or a parallel
@@ -433,6 +441,7 @@ impl App {
             flow_manual_scroll: false,
             flow_rows: Vec::new(),
             flow_level: None,
+            flow_followed_level: None,
             flow_enter_target: None,
             flow_quick_open_target: None,
             flow_exit_target: None,
