@@ -4379,6 +4379,198 @@ mod detail_renderer_tests {
         }
     }
 
+    /// Each row of `buffer`, trailing blanks trimmed.
+    fn buffer_rows(buffer: &ratatui::buffer::Buffer) -> Vec<String> {
+        (0..buffer.area.height)
+            .map(|y| {
+                (0..buffer.area.width)
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect::<String>()
+                    .trim_end()
+                    .to_string()
+            })
+            .collect()
+    }
+
+    /// The Tape's detail pane, 60x12, with `■ Run Started` selected
+    /// (`prime`) under `header`.
+    fn run_started_tape_pane_rows(header: &oscilloscope_core::render::Header) -> Vec<String> {
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let zone = test_zone();
+        let ctx = ctx(&theme, &zone);
+        let mut screen = long_reply_tape_screen();
+        screen.selected = None;
+        screen.selected_breadcrumb = None;
+        screen.items = vec![oscilloscope_core::screens::TapeItem::RunStarted {
+            ts: Some("2026-01-01T00:00:00Z".to_string()),
+            document: header.document.clone(),
+            engine: "cof 0.1.0".to_string(),
+        }];
+        let mut app = crate::keys::App::new(false);
+        app.selected_path = Some("prime".to_string());
+        let mut terminal = ratatui::Terminal::new(TestBackend::new(60, 12)).unwrap();
+        terminal
+            .draw(|f| {
+                draw_tape_detail(
+                    f,
+                    f.area(),
+                    &screen,
+                    header,
+                    &mut app,
+                    None,
+                    "2026-01-01T00:00:05Z",
+                    &ctx,
+                )
+            })
+            .unwrap();
+        buffer_rows(terminal.backend().buffer())
+    }
+
+    /// The Flow's Selected pane, 60x12, with `■ Start` selected
+    /// (`prime`) under `header`.
+    fn start_flow_pane_rows(header: &oscilloscope_core::render::Header) -> Vec<String> {
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let zone = test_zone();
+        let ctx = ctx(&theme, &zone);
+        let screen = oscilloscope_core::screens::FlowScreen {
+            rail: Default::default(),
+            level: "prime".to_string(),
+            level_items: Vec::new(),
+            breadcrumb: Vec::new(),
+            level_neighbours: (None, None),
+            unit: 0,
+            story: Vec::new(),
+            selected_pass: None,
+            selected_decision: None,
+            selected_step: None,
+            last_finished: None,
+            head: Default::default(),
+            usual_so_far_tokens: None,
+        };
+        let mut app = crate::keys::App::new(false);
+        app.selected_path = Some("prime".to_string());
+        let mut terminal = ratatui::Terminal::new(TestBackend::new(60, 12)).unwrap();
+        terminal
+            .draw(|f| {
+                draw_flow_selected_pane(
+                    f,
+                    f.area(),
+                    true,
+                    &screen,
+                    header,
+                    &mut app,
+                    None,
+                    &ctx,
+                    "2026-01-01T00:00:05Z",
+                )
+            })
+            .unwrap();
+        buffer_rows(terminal.backend().buffer())
+    }
+
+    /// Issue #908: `■ Run Started` selected, the Tape's detail pane
+    /// is the run's own -- its name, file and description, then the
+    /// start clock and engine the row shows (the engine's version
+    /// with it).
+    #[test]
+    fn the_tapes_run_started_pane_shows_the_runs_name_file_and_description() {
+        let header = test_run_header(
+            Some("Nightly triage"),
+            Some("Sorts the night's failures by owner."),
+        );
+        let rows = run_started_tape_pane_rows(&header);
+        assert!(rows[0].contains("Run Started · Selected"), "{rows:#?}");
+        let body: Vec<&str> = rows[1..]
+            .iter()
+            .map(|r| r.trim_matches('│').trim())
+            .collect();
+        assert_eq!(
+            &body[..5],
+            &[
+                "Name  Nightly triage",
+                "File  run.yml",
+                "Description  Sorts the night's failures by owner.",
+                "Started  00:00:00",
+                "Engine  cof 0.1.0",
+            ],
+            "{rows:#?}"
+        );
+    }
+
+    /// Issue #908: a run with no name and a document with no
+    /// description of its own leave both rows out.
+    #[test]
+    fn the_tapes_run_started_pane_leaves_out_a_missing_name_and_description() {
+        let header = test_run_header(None, None);
+        let rows = run_started_tape_pane_rows(&header);
+        assert!(rows[0].contains("Run Started · Selected"), "{rows:#?}");
+        let body: Vec<&str> = rows[1..]
+            .iter()
+            .map(|r| r.trim_matches('│').trim())
+            .collect();
+        assert_eq!(
+            &body[..3],
+            &["File  run.yml", "Started  00:00:00", "Engine  cof 0.1.0"],
+            "{rows:#?}"
+        );
+        assert!(
+            !rows
+                .iter()
+                .any(|r| r.contains("Name") || r.contains("Description"))
+        );
+    }
+
+    /// Issue #908: `■ Start` selected, the Flow's Selected pane is the
+    /// same run's own pane, with the bare engine name `Start` itself
+    /// shows.
+    #[test]
+    fn the_flows_start_pane_shows_the_runs_name_file_and_description() {
+        let header = test_run_header(
+            Some("Nightly triage"),
+            Some("Sorts the night's failures by owner."),
+        );
+        let rows = start_flow_pane_rows(&header);
+        assert!(rows[0].contains("Start · Selected"), "{rows:#?}");
+        let body: Vec<&str> = rows[1..]
+            .iter()
+            .map(|r| r.trim_matches('│').trim())
+            .collect();
+        assert_eq!(
+            &body[..5],
+            &[
+                "Name  Nightly triage",
+                "File  run.yml",
+                "Description  Sorts the night's failures by owner.",
+                "Started  00:00:00",
+                "Engine  cof",
+            ],
+            "{rows:#?}"
+        );
+    }
+
+    /// Issue #908: the Flow's own pane leaves out a missing name and
+    /// description the same way the Tape's does.
+    #[test]
+    fn the_flows_start_pane_leaves_out_a_missing_name_and_description() {
+        let header = test_run_header(None, None);
+        let rows = start_flow_pane_rows(&header);
+        assert!(rows[0].contains("Start · Selected"), "{rows:#?}");
+        let body: Vec<&str> = rows[1..]
+            .iter()
+            .map(|r| r.trim_matches('│').trim())
+            .collect();
+        assert_eq!(
+            &body[..3],
+            &["File  run.yml", "Started  00:00:00", "Engine  cof"],
+            "{rows:#?}"
+        );
+        assert!(
+            !rows
+                .iter()
+                .any(|r| r.contains("Name") || r.contains("Description"))
+        );
+    }
+
     /// Issue #716: the pane's own bottom border reads `↓ n
     /// more` once its content overflows it, `Tab` gives it the
     /// accent border, and scrolling it down (the list selection
@@ -28579,6 +28771,123 @@ mod tape_frame_goldens {
         );
     }
 
+    /// Issue #908: `■ Run Started` is the Tape's own first selectable
+    /// line -- `↑` from the top row and `Home` both land on it, under
+    /// the root's own path, turning follow off as any manual move
+    /// does; drawn, the line reads selected and the detail pane is
+    /// the run's own.
+    #[test]
+    fn tape_up_from_the_top_row_and_home_reach_run_started() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let plan = demo_plan();
+        let (_history_dir, history) = demo_history();
+        let run_dir = fixtures_dir().join("run");
+        let state = load_json(&run_dir.join("state.live.json"));
+        let events = load_events(&run_dir.join("events.jsonl"));
+        let now = state
+            .pointer("/runtime/last_run/completed_at")
+            .and_then(serde_json::Value::as_str)
+            .unwrap()
+            .to_string();
+        let (rendered, tape_screen) = build_tape_screen(
+            &plan,
+            &history,
+            &state,
+            &events,
+            oscilloscope_core::model::ProcessState::exited(false),
+            &now,
+            "cof",
+            None,
+            true,
+        );
+        let rows = crate::keys::visible_rows_for_tape(&tape_screen);
+        let visible: Vec<&oscilloscope_core::render::Row> = rows.iter().collect();
+        let top_row = tape_screen
+            .items
+            .iter()
+            .find_map(|item| match item {
+                oscilloscope_core::screens::TapeItem::Row(row) => Some(row.path.clone()),
+                _ => None,
+            })
+            .expect("the Tape has a row");
+        let press = |app: &mut App, code: KeyCode| {
+            app.handle_key(
+                KeyEvent::new(code, KeyModifiers::NONE),
+                &visible,
+                &[],
+                false,
+                false,
+                &[],
+            );
+        };
+
+        let mut app = App::new(false);
+        app.selected_path = Some(top_row.clone());
+        app.follow = true;
+        press(&mut app, KeyCode::Up);
+        assert_eq!(app.selected_path.as_deref(), Some("prime"));
+        assert!(!app.follow);
+        press(&mut app, KeyCode::Down);
+        assert_eq!(app.selected_path.as_deref(), Some(top_row.as_str()));
+
+        let mut app = App::new(false);
+        app.selected_path = Some(top_row);
+        app.follow = true;
+        press(&mut app, KeyCode::End);
+        press(&mut app, KeyCode::Home);
+        assert_eq!(app.selected_path.as_deref(), Some("prime"));
+        assert!(!app.follow);
+
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let zone = frame_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
+        terminal
+            .draw(|f| {
+                draw(
+                    f,
+                    &rendered,
+                    None,
+                    &[],
+                    &mut app,
+                    Some(&state),
+                    &ctx,
+                    0,
+                    &now,
+                    Some(&tape_screen),
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+            })
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        let row_text = |y: u16| -> String {
+            (0..buffer.area.width)
+                .map(|x| buffer[(x, y)].symbol())
+                .collect()
+        };
+        let run_started_y = (0..buffer.area.height)
+            .find(|&y| row_text(y).contains("■ Run Started"))
+            .expect("the Run Started line is drawn");
+        let name_x = row_text(run_started_y)
+            .chars()
+            .position(|c| c == '■')
+            .unwrap() as u16;
+        assert_eq!(buffer[(name_x, run_started_y)].bg, theme.selection_bg);
+        assert_eq!(buffer[(name_x + 2, run_started_y)].fg, theme.selection_fg);
+        assert!(
+            (0..buffer.area.height).any(|y| row_text(y).contains("Run Started · Selected")),
+            "the detail pane is the run's own"
+        );
+    }
+
     /// Builds a real `TapeScreen` (issue #678's own goldens) the same
     /// way `main.rs`'s own redraw loop does: `events` observed first
     /// (empty for a state with no events at all, the Starting
@@ -30080,6 +30389,61 @@ mod tape_frame_goldens {
             &Default::default(),
         );
         (rendered, flow_screen, now)
+    }
+
+    /// Issue #908: on the run's own level, `←` from the first station
+    /// lands on `■ Start`, under the root's own path, turning follow
+    /// off as any manual move does; `End` is never a station `←→`
+    /// reaches. Selected, `Start` is no step of its own -- the
+    /// Selected pane is the run's own.
+    #[test]
+    fn flow_left_from_the_first_station_reaches_start() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let (_, flow_screen, _) = build_levels_flow_screen("nested", 17.5, "prime", "prime");
+        let stations = oscilloscope_core::rail::flow_level_stations(&flow_screen.level_items);
+        assert_eq!(
+            stations.first().map(String::as_str),
+            Some("prime"),
+            "{stations:?}"
+        );
+        assert_eq!(
+            stations
+                .iter()
+                .filter(|p| p.is_empty() || *p == "prime")
+                .count(),
+            1,
+            "End is never a station: {stations:?}"
+        );
+        assert!(flow_screen.selected_step.is_none());
+        assert!(flow_screen.selected_pass.is_none());
+        assert!(flow_screen.selected_decision.is_none());
+
+        let mut app = App::new(false);
+        app.screen = oscilloscope_core::screens::Screen::Flow;
+        app.follow = true;
+        app.selected_path = Some(stations[1].clone());
+        app.flow_lane_stations = stations.clone();
+        let press = |app: &mut App, code: KeyCode| {
+            app.handle_key(
+                KeyEvent::new(code, KeyModifiers::NONE),
+                &[],
+                &[],
+                false,
+                false,
+                &[],
+            );
+        };
+        press(&mut app, KeyCode::Left);
+        assert_eq!(app.selected_path.as_deref(), Some("prime"));
+        assert!(!app.follow);
+        press(&mut app, KeyCode::Left);
+        assert_eq!(
+            app.selected_path.as_deref(),
+            Some("prime"),
+            "Start is the first station"
+        );
+        press(&mut app, KeyCode::Right);
+        assert_eq!(app.selected_path.as_deref(), Some(stations[1].as_str()));
     }
 
     #[test]
