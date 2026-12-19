@@ -57,7 +57,13 @@ from .state_ns import (
 from .templates import template_syntax_error
 from .timeout_ref import compile_timeout_ms
 from .tool import _SECURITY_SENSITIVE_PARAM_KEYS, ToolDefinition, param_reference
-from .use import UseDefinition, reference_as, reference_path, validate_reference_as
+from .use import (
+    UseDefinition,
+    reference_as,
+    reference_path,
+    reference_with_default_mistake,
+    validate_reference_as,
+)
 from .yield_effect import YieldDefinition
 
 EffectDef = (
@@ -1935,17 +1941,25 @@ def _compile_use(
     # itself; their paths follow the same rooting rules as `each.in`, plus the
     # bindings of enclosing loops, so a bad root fails at `cof check` time.
     for input_name, value in (inputs or {}).items():
+        label = f"Use effect '{name}' input '{input_name}'"
+        if reference_with_default_mistake(value):
+            raise ValueError(
+                f"{label} at '{effect_path}': a use input's reference is "
+                "{from: <path>}, optionally with 'as'; it takes no 'default' -- "
+                "a path that resolves to nothing passes null, and fails the use "
+                "when the child's interface marks the input 'required'."
+            )
         from_path = reference_path(value)
         if from_path is not None:
             validate_reference_path(
                 from_path,
-                label=f"Use effect '{name}' input '{input_name}'",
+                label=label,
                 effect_path=effect_path,
                 loop_names=loop_names,
             )
             validate_reference_as(
                 reference_as(value),
-                label=f"Use effect '{name}' input '{input_name}'",
+                label=label,
                 effect_path=effect_path,
             )
 

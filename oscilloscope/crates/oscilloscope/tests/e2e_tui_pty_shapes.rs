@@ -177,7 +177,7 @@ fn check(engine: Option<&str>) {
 
     let screen = || {
         let whole = captured_buf.lock().unwrap().clone();
-        support::screen_grid(&whole, 187, 61).join("\n")
+        support::screen_grid(support::complete_frames(&whole), 187, 61).join("\n")
     };
 
     // One sample per real milestone the events file itself reports,
