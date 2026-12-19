@@ -1,0 +1,7 @@
+name: c880-openai-compat-skipped-line-mock
+adapter: lmstudio
+model: test-model
+effects:
+  - type: prompt
+    name: greeting
+    template: "say hello"

@@ -293,6 +293,26 @@ class _OpenAISseCachedTokensHandler(http.server.BaseHTTPRequestHandler):
         pass
 
 
+class _OpenAISseSkippedLineHandler(http.server.BaseHTTPRequestHandler):
+    """A real OpenAI SSE stream with one ``data:`` line that fails to
+    parse, surrounded by a successful completion (#880)."""
+
+    def do_POST(self) -> None:
+        length = int(self.headers.get("Content-Length", 0))
+        self.rfile.read(length)
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        self.wfile.write(b"data: not json\n\n")
+        self.wfile.write(
+            b'data: {"choices": [{"delta": {"content": "hi"}, "finish_reason": "stop"}]}\n\n'
+        )
+        self.wfile.write(b"data: [DONE]\n\n")
+
+    def log_message(self, *args: object) -> None:
+        pass
+
+
 def test_streamed_400_error_body_matches_non_streamed_text(monkeypatch: pytest.MonkeyPatch) -> None:
     with local_server(_JsonErrorHandler) as base_url:
         streamed = AnthropicAdapter(base_url=base_url)
@@ -490,3 +510,17 @@ def test_openai_streamed_success_reports_cached_tokens(
         assert result.tokens_cached_in == 96
         assert result.tokens_cache_write is None
         assert result.tokens_received == 2
+
+
+def test_openai_streamed_success_warns_about_a_skipped_line(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with local_server(_OpenAISseSkippedLineHandler) as base_url:
+        monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+        adapter = OpenAIAdapter(base_url=base_url)
+        result = adapter.generate(model="m", prompt="x")
+
+    assert result.text == "hi"
+    assert result.warnings == (
+        "adapter 'openai' skipped 1 stream line(s) that failed to parse; first: 'not json'",
+    )

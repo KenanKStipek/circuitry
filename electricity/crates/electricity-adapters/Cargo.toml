@@ -12,6 +12,10 @@ electricity-value = { path = "../electricity-value" }
 electricity-vm = { path = "../electricity-vm" }
 electricity-yaml = { path = "../electricity-yaml" }
 electricity-json = { path = "../electricity-json" }
+# `skipped_stream_lines_warning`'s own excerpt redaction (#880) --
+# the same `cli/redaction.redact` port `electricity-vm` already
+# depends on.
+electricity-redaction = { path = "../electricity-redaction" }
 # The shared transport (`transport.rs`): every real provider
 # in this crate sends its request through `electricity_tools::
 # http_client`, the same client/proxy-convention/cancellation stack

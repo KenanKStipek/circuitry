@@ -12,7 +12,7 @@ from ..curl_support import (
     run_curl,
     run_curl_streaming,
 )
-from ..line_split import split_json_lines
+from ..line_split import skipped_stream_lines_warning, split_json_lines
 from ..preflight import CheckResult
 from ._retry import AdapterCallError, RetryInfo, classify_curl_exit, status_is_retryable
 from .base import (
@@ -159,18 +159,23 @@ def parse_anthropic_stream(
     bool,
     str | None,
     str | None,
+    int,
+    str,
 ]:
     """``(text, tokens_sent, tokens_received, tokens_cached_in,
     tokens_cache_write, stop_reason, saw_message_stop, error_message,
-    error_type)`` from a completed Anthropic Messages API SSE stream,
-    parsed in full — the authoritative result for a streamed call, built
-    the same way the non-streamed path builds its one JSON object's.
-    ``message_start`` reports the exact input token count, cache reads and
-    writes included (``tokens_sent`` is their sum); ``content_block_delta``
-    carries the text; ``message_delta`` carries the stop reason and the
-    exact output token count; ``error`` carries the same explanation an
-    HTTP error body would; ``saw_message_stop`` is whether the stream's own
-    terminal event was seen.
+    error_type, skipped, first_skipped)`` from a completed Anthropic
+    Messages API SSE stream, parsed in full — the authoritative result for
+    a streamed call, built the same way the non-streamed path builds its
+    one JSON object's. ``message_start`` reports the exact input token
+    count, cache reads and writes included (``tokens_sent`` is their sum);
+    ``content_block_delta`` carries the text; ``message_delta`` carries
+    the stop reason and the exact output token count; ``error`` carries
+    the same explanation an HTTP error body would; ``saw_message_stop`` is
+    whether the stream's own terminal event was seen. ``skipped`` counts a
+    ``data:`` line whose payload is non-empty (skipped by design) and
+    still fails to parse as a JSON object (#880); ``first_skipped`` is the
+    first such payload, or ``""`` when ``skipped`` is 0.
     """
     text_parts: list[str] = []
     tokens_sent: int | None = None
@@ -181,6 +186,8 @@ def parse_anthropic_stream(
     saw_message_stop = False
     error_message: str | None = None
     error_type: str | None = None
+    skipped = 0
+    first_skipped = ""
     for raw_line in split_json_lines(stdout):
         line = raw_line.strip()
         if not line.startswith("data:"):
@@ -191,8 +198,12 @@ def parse_anthropic_stream(
         try:
             event = json.loads(payload)
         except json.JSONDecodeError:
+            skipped += 1
+            first_skipped = first_skipped or payload
             continue
         if not isinstance(event, dict):
+            skipped += 1
+            first_skipped = first_skipped or payload
             continue
         etype = event.get("type")
         if etype == "error":
@@ -235,6 +246,8 @@ def parse_anthropic_stream(
         saw_message_stop,
         error_message,
         error_type,
+        skipped,
+        first_skipped,
     )
 
 
@@ -429,6 +442,8 @@ class AnthropicAdapter:
                 saw_message_stop,
                 error_message,
                 error_type,
+                skipped,
+                first_skipped,
             ) = parse_anthropic_stream(proc.stdout)
 
             if error_message is not None:
@@ -492,6 +507,11 @@ class AnthropicAdapter:
                     },
                     "stop_reason": stop_reason,
                 },
+                warnings=(
+                    (skipped_stream_lines_warning(self.name, skipped, first_skipped, [api_key]),)
+                    if skipped
+                    else ()
+                ),
                 tokens_sent=tokens_sent,
                 tokens_received=tokens_received,
                 tokens_cached_in=tokens_cached_in,

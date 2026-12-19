@@ -1,0 +1,7 @@
+name: c880-anthropic-skipped-line-mock
+adapter: anthropic
+model: test-model
+effects:
+  - type: prompt
+    name: greeting
+    template: "say hello"

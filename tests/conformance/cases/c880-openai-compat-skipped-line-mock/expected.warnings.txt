@@ -1,0 +1,1 @@
+WARNING: prompt 'greeting': adapter 'OpenAI-compatible' skipped 1 stream line(s) that failed to parse; first: 'not valid json at all {'

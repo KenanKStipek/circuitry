@@ -1,0 +1,1 @@
+WARNING: prompt 'greeting': adapter 'ollama' skipped 1 stream line(s) that failed to parse; first: 'not valid ndjson at all {'

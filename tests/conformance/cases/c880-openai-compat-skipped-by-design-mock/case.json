@@ -1,0 +1,8 @@
+{
+  "spec_case": "issue #880: a blank line, a comment, an event: line and [DONE] are skipped by design, with no warning",
+  "description": "an SSE stream carries a blank line, a comment line, an event: line and the [DONE] sentinel between the good data: lines -- all skipped by design, so the assembled reply is whole and the prompt's meta has no warnings key at all.",
+  "engines": ["python", "electricity"],
+  "config": "config.json",
+  "expect": "success",
+  "mock_http_fixture": "mock-http.yaml"
+}
