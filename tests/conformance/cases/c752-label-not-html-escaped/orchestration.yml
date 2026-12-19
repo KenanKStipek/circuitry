@@ -1,5 +1,4 @@
-name: c752-label-not-html-escaped
-label: "{{input.raw}}"
+name: "{{input.raw}}"
 interface:
   inputs:
     raw:

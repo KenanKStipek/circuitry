@@ -1,4 +1,4 @@
-{"v":1,"seq":0,"ts":"2026-12-16T06:37:31.466Z","ev":"run_start","run_id":"b48ee2e8-2d11-4ffe-acfc-1aa5e9e2260d","orchestration":"orchestration.yml","config":"materialized-config.json","engine":"cof 0.1.0","pid":95381}
+{"v":1,"seq":0,"ts":"2026-12-16T06:37:31.466Z","ev":"run_start","run_id":"b48ee2e8-2d11-4ffe-acfc-1aa5e9e2260d","orchestration":"orchestration.yml","label":"c873-ollama-line-separators","config":"materialized-config.json","engine":"cof 0.1.0","pid":95381}
 {"v":1,"seq":1,"ts":"2026-12-16T06:37:31.468Z","ev":"start","id":0,"path":"prime"}
 {"v":1,"seq":2,"ts":"2026-12-16T06:37:31.469Z","ev":"start","id":1,"path":"prime.streamed"}
 {"v":1,"seq":3,"ts":"2026-12-16T06:37:31.480Z","ev":"progress","id":1,"path":"prime.streamed","ms":12,"tokens_received_estimate":1,"chars_received":7,"tokens_sent":null,"tokens_sent_estimate":3,"first_token_ms":12}

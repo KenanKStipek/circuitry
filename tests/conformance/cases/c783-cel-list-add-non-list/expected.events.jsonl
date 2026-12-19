@@ -1,4 +1,4 @@
-{"v":1,"seq":0,"ts":"2026-11-18T21:36:08.326Z","ev":"run_start","run_id":"ee7e80b4-5ecd-4605-9c4d-e4bb01243119","orchestration":"orchestration.yml","config":null,"engine":"cof 0.1.0","pid":8550}
+{"v":1,"seq":0,"ts":"2026-11-18T21:36:08.326Z","ev":"run_start","run_id":"ee7e80b4-5ecd-4605-9c4d-e4bb01243119","orchestration":"orchestration.yml","label":"c783-cel-list-add-non-list","config":null,"engine":"cof 0.1.0","pid":8550}
 {"v":1,"seq":1,"ts":"2026-11-18T21:36:08.327Z","ev":"start","id":0,"path":"prime"}
 {"v":1,"seq":2,"ts":"2026-11-18T21:36:08.327Z","ev":"start","id":1,"path":"prime.list_plus_map"}
 {"v":1,"seq":3,"ts":"2026-11-18T21:36:08.328Z","ev":"decision","path":"prime.list_plus_map","kind":"if","mode":"cel","branch":"else","values":{},"error":"CEL evaluation failed for \"[1] + {'a': 2} == [1]\": cannot apply '+' to a list and a map"}

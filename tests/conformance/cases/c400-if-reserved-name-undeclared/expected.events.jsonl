@@ -1,4 +1,4 @@
-{"v":1,"seq":0,"ts":"2026-11-18T21:35:55.268Z","ev":"run_start","run_id":"ecc0eac2-c98c-41c9-b4fe-afecdd98ae21","orchestration":"orchestration.yml","config":null,"engine":"cof 0.1.0","pid":8320}
+{"v":1,"seq":0,"ts":"2026-11-18T21:35:55.268Z","ev":"run_start","run_id":"ecc0eac2-c98c-41c9-b4fe-afecdd98ae21","orchestration":"orchestration.yml","label":"c400-if-reserved-name-undeclared","config":null,"engine":"cof 0.1.0","pid":8320}
 {"v":1,"seq":1,"ts":"2026-11-18T21:35:55.269Z","ev":"start","id":0,"path":"prime"}
 {"v":1,"seq":2,"ts":"2026-11-18T21:35:55.269Z","ev":"start","id":1,"path":"prime.gate"}
 {"v":1,"seq":3,"ts":"2026-11-18T21:35:55.270Z","ev":"decision","path":"prime.gate","kind":"if","mode":"cel","branch":"else","values":{},"error":"CEL evaluation failed for '__electricity_strict_eq(1)': undeclared reference to '__electricity_strict_eq'"}

@@ -1,4 +1,4 @@
-{"v":1,"seq":0,"ts":"2026-11-18T21:36:06.529Z","ev":"run_start","run_id":"ebf476fe-fc08-4b80-80b4-5148f8792b7f","orchestration":"orchestration.yml","config":null,"engine":"cof 0.1.0","pid":8528}
+{"v":1,"seq":0,"ts":"2026-11-18T21:36:06.529Z","ev":"run_start","run_id":"ebf476fe-fc08-4b80-80b4-5148f8792b7f","orchestration":"orchestration.yml","label":"c7-if-string-eq-int","config":null,"engine":"cof 0.1.0","pid":8528}
 {"v":1,"seq":1,"ts":"2026-11-18T21:36:06.530Z","ev":"start","id":0,"path":"prime"}
 {"v":1,"seq":2,"ts":"2026-11-18T21:36:06.530Z","ev":"start","id":1,"path":"prime.gate"}
 {"v":1,"seq":3,"ts":"2026-11-18T21:36:06.531Z","ev":"decision","path":"prime.gate","kind":"if","mode":"cel","branch":"else","values":{}}

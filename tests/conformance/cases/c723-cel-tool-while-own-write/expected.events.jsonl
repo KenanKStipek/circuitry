@@ -1,4 +1,4 @@
-{"v":1,"seq":0,"ts":"2026-11-18T21:36:07.254Z","ev":"run_start","run_id":"56e66977-282b-4b0f-ad84-57c71ba1926e","orchestration":"orchestration.yml","config":null,"engine":"cof 0.1.0","pid":8540}
+{"v":1,"seq":0,"ts":"2026-11-18T21:36:07.254Z","ev":"run_start","run_id":"56e66977-282b-4b0f-ad84-57c71ba1926e","orchestration":"orchestration.yml","label":"c723-cel-tool-while-own-write","config":null,"engine":"cof 0.1.0","pid":8540}
 {"v":1,"seq":1,"ts":"2026-11-18T21:36:07.255Z","ev":"start","id":0,"path":"prime"}
 {"v":1,"seq":2,"ts":"2026-11-18T21:36:07.255Z","ev":"start","id":1,"path":"prime.counter"}
 {"v":1,"seq":3,"ts":"2026-11-18T21:36:07.255Z","ev":"decision","path":"prime.counter","kind":"while","mode":"cel","continue":true,"iteration":0,"values":{"state.iter.index":-1}}

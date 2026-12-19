@@ -1,4 +1,4 @@
-{"v":1,"seq":0,"ts":"2026-11-10T03:33:21.680Z","ev":"run_start","run_id":"ccd4491b-5f08-4731-a75c-5abccef7984e","orchestration":"orchestration.yml","config":"config.json","engine":"cof 0.1.0","pid":15480}
+{"v":1,"seq":0,"ts":"2026-11-10T03:33:21.680Z","ev":"run_start","run_id":"ccd4491b-5f08-4731-a75c-5abccef7984e","orchestration":"orchestration.yml","label":"schema-invalid-minitems","config":"config.json","engine":"cof 0.1.0","pid":15480}
 {"v":1,"seq":1,"ts":"2026-11-10T03:33:21.681Z","ev":"start","id":0,"path":"prime"}
 {"v":1,"seq":2,"ts":"2026-11-10T03:33:21.682Z","ev":"start","id":1,"path":"prime.ask"}
 {"v":1,"seq":3,"ts":"2026-11-10T03:33:21.684Z","ev":"end","id":1,"path":"prime.ask","ok":false,"ms":2,"error":"Schema validation failed: ['x'] is too short"}

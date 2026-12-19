@@ -1,5 +1,4 @@
-name: c752-label-template-error
-label: "{{#open"
+name: "{{#open"
 effects:
   - type: tool
     name: marker

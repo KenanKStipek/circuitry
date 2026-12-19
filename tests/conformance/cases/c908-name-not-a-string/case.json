@@ -1,0 +1,7 @@
+{
+  "spec_case": "#908",
+  "description": "A top-level `name:` that isn't a string is refused when the document loads, naming the key, like any other wrongly typed top-level key.",
+  "engines": ["python", "electricity"],
+  "expect": "failure",
+  "error_compare": "location"
+}

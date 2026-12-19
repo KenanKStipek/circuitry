@@ -1,4 +1,4 @@
-{"v":1,"seq":0,"ts":"2026-11-18T21:36:09.054Z","ev":"run_start","run_id":"7e4b6434-ffe6-463c-927e-dd98ab85d057","orchestration":"orchestration.yml","config":null,"engine":"cof 0.1.0","pid":8556}
+{"v":1,"seq":0,"ts":"2026-11-18T21:36:09.054Z","ev":"run_start","run_id":"7e4b6434-ffe6-463c-927e-dd98ab85d057","orchestration":"orchestration.yml","label":"cel-nesting-sites-at-limit-are-accepted","config":null,"engine":"cof 0.1.0","pid":8556}
 {"v":1,"seq":1,"ts":"2026-11-18T21:36:09.055Z","ev":"start","id":0,"path":"prime"}
 {"v":1,"seq":2,"ts":"2026-11-18T21:36:09.055Z","ev":"start","id":1,"path":"prime.gate"}
 {"v":1,"seq":3,"ts":"2026-11-18T21:36:09.056Z","ev":"decision","path":"prime.gate","kind":"if","mode":"cel","branch":"then","values":{"state.input.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a":{"a":true}}}

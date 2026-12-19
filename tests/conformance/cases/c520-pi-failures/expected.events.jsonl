@@ -1,4 +1,4 @@
-{"v":1,"seq":0,"ts":"2026-11-10T03:31:34.850Z","ev":"run_start","run_id":"4e25be2b-d56a-4a1e-89de-a2fbe1fca6f0","orchestration":"orchestration.yml","config":null,"engine":"cof 0.1.0","pid":13690}
+{"v":1,"seq":0,"ts":"2026-11-10T03:31:34.850Z","ev":"run_start","run_id":"4e25be2b-d56a-4a1e-89de-a2fbe1fca6f0","orchestration":"orchestration.yml","label":"c520-pi-failures","config":null,"engine":"cof 0.1.0","pid":13690}
 {"v":1,"seq":1,"ts":"2026-11-10T03:31:34.851Z","ev":"start","id":0,"path":"prime"}
 {"v":1,"seq":2,"ts":"2026-11-10T03:31:34.852Z","ev":"start","id":1,"path":"prime.error_with_message"}
 {"v":1,"seq":3,"ts":"2026-11-10T03:31:35.002Z","ev":"end","id":1,"path":"prime.error_with_message","ok":false,"ms":151,"error":"All adapter attempts failed: [{'adapter': 'pi', 'model': 'error-with-message', 'status': 'failed', 'error': 'pi failed (error): boom', 'tokens_sent': None, 'tokens_received': None}]"}

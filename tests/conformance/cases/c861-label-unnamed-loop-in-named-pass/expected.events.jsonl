@@ -1,4 +1,4 @@
-{"v":1,"seq":0,"ts":"2026-12-16T03:34:08.509Z","ev":"run_start","run_id":"8f8732a6-b323-4f86-9b24-df58fbc289aa","orchestration":"orchestration.yml","config":null,"engine":"cof 0.1.0","pid":28723}
+{"v":1,"seq":0,"ts":"2026-12-16T03:34:08.509Z","ev":"run_start","run_id":"8f8732a6-b323-4f86-9b24-df58fbc289aa","orchestration":"orchestration.yml","label":"c861-label-unnamed-loop-in-named-pass","config":null,"engine":"cof 0.1.0","pid":28723}
 {"v":1,"seq":1,"ts":"2026-12-16T03:34:08.510Z","ev":"start","id":0,"path":"prime"}
 {"v":1,"seq":2,"ts":"2026-12-16T03:34:08.510Z","ev":"start","id":1,"path":"prime.groups"}
 {"v":1,"seq":3,"ts":"2026-12-16T03:34:08.510Z","ev":"pass","path":"prime.groups.iter_0","iteration":0,"label":"a"}

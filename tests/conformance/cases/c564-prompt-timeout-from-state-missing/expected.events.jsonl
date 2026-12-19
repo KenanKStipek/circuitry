@@ -1,4 +1,4 @@
-{"v":1,"seq":0,"ts":"2026-11-10T03:31:40.220Z","ev":"run_start","run_id":"4888b001-8480-4a1e-a5ac-7d653cbedb41","orchestration":"orchestration.yml","config":"config.json","engine":"cof 0.1.0","pid":13778}
+{"v":1,"seq":0,"ts":"2026-11-10T03:31:40.220Z","ev":"run_start","run_id":"4888b001-8480-4a1e-a5ac-7d653cbedb41","orchestration":"orchestration.yml","label":"c564-prompt-timeout-from-state-missing","config":"config.json","engine":"cof 0.1.0","pid":13778}
 {"v":1,"seq":1,"ts":"2026-11-10T03:31:40.222Z","ev":"start","id":0,"path":"prime"}
 {"v":1,"seq":2,"ts":"2026-11-10T03:31:40.222Z","ev":"start","id":1,"path":"prime.ask"}
 {"v":1,"seq":3,"ts":"2026-11-10T03:31:40.224Z","ev":"end","id":1,"path":"prime.ask","ok":false,"ms":2,"error":"Prompt effect 'ask': timeout_ms '{from: input.budget_ms}' did not resolve to a value and has no default."}

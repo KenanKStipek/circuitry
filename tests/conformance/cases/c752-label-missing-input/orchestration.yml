@@ -1,5 +1,4 @@
-name: c752-label-missing-input
-label: "{{input.ticket}}"
+name: "{{input.ticket}}"
 effects:
   - type: tool
     name: marker
