@@ -1922,10 +1922,10 @@ fn tape_running_prompt_what(
     // This attempt's own elapsed (`live.elapsed_s`, since its own
     // `started_at`) wins over the row's own `duration_s` (since the
     // first attempt's `created_at`, never reset by a retry) -- the
-    // figure right after it (`waiting for the first token`, or the
-    // received count and rate) is always this attempt's own, so the
-    // elapsed next to it must read the same attempt's clock, not one
-    // that also counts an earlier attempt's own backoff.
+    // figure right after it (`waiting Ns` before the first token, or
+    // the received count and rate) is always this attempt's own, so
+    // the elapsed next to it must read the same attempt's clock, not
+    // one that also counts an earlier attempt's own backoff.
     let elapsed_s = live.elapsed_s.or(duration_s);
     let elapsed = elapsed_s
         .map(crate::format::format_duration)

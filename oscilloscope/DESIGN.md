@@ -2272,7 +2272,7 @@ own `duration_s`, which counts an earlier attempt's backoff too) and,
 on a retry, `attempt N+1`, first: the row's own `what` column is cut
 from the right the moment the pane is too narrow for all of it, so
 whatever reads first is the only part guaranteed to survive. After
-that: `waiting for the first token` before the first delta, else the
+that: `waiting <t>` before the first delta, else the
 received count (exact once the provider has reported one, `≈` while
 it is still the running estimate) and the rate once there has been
 enough of a second delta to measure one; a non-streaming adapter has

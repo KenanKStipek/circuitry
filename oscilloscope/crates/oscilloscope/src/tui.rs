@@ -4488,11 +4488,12 @@ fn tape_normal_detail_lines(
         }
         status_value.push_str(&usual_busy);
     }
-    // While a prompt runs with a phase from
-    // its adapter, the Status field reads the phase instead of the
-    // plain elapsed time ("Waiting 8s", "Thinking 25s", "Writing
-    // 12s · thought 25s") -- unchanged for every other row, and for
-    // a streaming prompt whose adapter never publishes one.
+    // While a prompt runs with a phase its adapter has already
+    // published, the Status field reads the phase instead of the
+    // plain elapsed time ("Thinking 25s", "Writing 12s · thought
+    // 25s") -- unchanged for every other row, for a streaming
+    // prompt whose adapter never publishes one, and before the
+    // first delta, when no adapter has published a phase yet.
     let phase_status_text = detail.live.as_ref().and_then(|live| {
         oscilloscope_core::screens::tape_prompt_pane_status_phase_text(live, step.elapsed_s)
     });
