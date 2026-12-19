@@ -502,7 +502,7 @@ pub fn pass_neighbours(
         return (None, None);
     }
     let name = |target: String| {
-        innermost_pass_loop_and_index(&target).map(|(_, i)| format!("pass {}", i + 1))
+        innermost_pass_loop_and_index(&target).map(|(_, i)| format!("pass {}", i.saturating_add(1)))
     };
     let prev = adjacent_pass(rows, level, false, plan).and_then(name);
     let next = adjacent_pass(rows, level, true, plan)
@@ -516,7 +516,8 @@ pub fn pass_neighbours(
                 .and_then(|r| r.loop_progress)
                 .and_then(|p| p.total)
                 .or_else(|| state.and_then(|s| plan.resolve_each_len(loop_path, s)));
-            (is_each && total.is_some_and(|t| idx + 1 < t)).then(|| format!("pass {}", idx + 2))
+            (is_each && total.is_some_and(|t| idx + 1 < t))
+                .then(|| format!("pass {}", idx.saturating_add(2)))
         });
     (prev, next)
 }
@@ -560,7 +561,7 @@ pub fn breadcrumb(
             }
             match pass_index_under(&r.path, focus) {
                 Some(index) => {
-                    let count = loop_count_text(r, flat, plan, index + 1);
+                    let count = loop_count_text(r, flat, plan, index.saturating_add(1));
                     match crate::rail::pass_label(&r.path, index, flat) {
                         Some(label) => format!("{} {count} · {label}", r.label),
                         None => format!("{} {count}", r.label),
@@ -648,7 +649,7 @@ pub(crate) fn loop_progress_count_text(
     });
     let running = edge_style(row.status.kind) == EdgeStyle::Live;
     let current = if running {
-        progress.done + 1
+        progress.done.saturating_add(1)
     } else {
         progress.done.max(1)
     };

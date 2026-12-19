@@ -2250,7 +2250,7 @@ impl RunModel {
             .filter_map(|p| p.strip_prefix(prefix.as_str()))
             .filter_map(|rest| rest.split('.').next().unwrap_or(rest).parse::<u64>().ok())
             .max()
-            .map_or(0, |max_idx| max_idx + 1)
+            .map_or(0, |max_idx| max_idx.saturating_add(1))
     }
 
     /// Every `end` line `--events` has carried so far, counted once
@@ -4411,6 +4411,22 @@ mod tests {
             model.event_started_at("prime.fan.iter_0.work"),
             Some("2026-01-01T11:00:01Z")
         );
+    }
+
+    /// A pass index at `u64::MAX` (an `--events` stream replayed from
+    /// a run that really reached that iteration) must not panic a
+    /// debug build by overflowing the "highest index started plus
+    /// one" count: it saturates at `u64::MAX` instead.
+    #[test]
+    fn loop_passes_started_saturates_at_the_highest_possible_index() {
+        let mut model = RunModel::new();
+        model.observe_event(&Event::Start {
+            ts: "t0".to_string(),
+            id: Some(1),
+            path: format!("prime.loop.iter_{}.work", u64::MAX),
+            label: None,
+        });
+        assert_eq!(model.loop_passes_started("prime.loop"), u64::MAX);
     }
 
     /// Issue #857: with no plan entry for a loop at all (`osi watch`/
