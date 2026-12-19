@@ -304,6 +304,15 @@ pub struct PlanEntry {
     /// any run at all -- `None` for every other kind, or a tool
     /// whose own `params` needs a run's state to resolve.
     pub tool_command: Option<String>,
+    /// An `http` tool leaf's own method and address, `"POST host/
+    /// path"` (issue #864's Waiting row), when its own `url` is a
+    /// plain literal (no templating) -- `None` for every other
+    /// kind, a non-`http` tool, or an `http` tool whose own `url`
+    /// needs a run's state to resolve. `method` falls back to
+    /// `"GET"` the same way the row itself does once the node has
+    /// one; this is never set at all when `method` is templated
+    /// rather than absent or a plain literal.
+    pub http_call: Option<String>,
     /// The effect's own `description:` (issue #716) -- only a tool,
     /// prompt, `use` or yield leaf carries one in the compiled
     /// bytecode; `None` for a report (no plan row) and for every
@@ -1019,6 +1028,7 @@ fn record_op_entry(
     let mut model = None;
     let mut prompt_template = None;
     let mut tool_command = None;
+    let mut http_call = None;
     let mut description = None;
     let kind = match &op.kind {
         NodeKind::Leaf(leaf) => match leaf.as_ref() {
@@ -1029,6 +1039,9 @@ fn record_op_entry(
             LeafKind::Tool(tool) => {
                 provider = Some(tool.provider.clone());
                 tool_command = static_tool_command(&tool.params);
+                if tool.provider == "http" {
+                    http_call = static_http_call(&tool.params);
+                }
                 description = tool.description.clone();
                 PlanEntryKind::Leaf(LeafEffectKind::Tool)
             }
@@ -1128,6 +1141,7 @@ fn record_op_entry(
             model,
             prompt_template,
             tool_command,
+            http_call,
             description,
         },
     );
@@ -1171,6 +1185,97 @@ fn static_tool_command(params: &electricity_bytecode::ParamNode) -> Option<Strin
     } else {
         Some(format!("{command} {}", args.join(" ")))
     }
+}
+
+/// [`PlanEntry::http_call`]: `url` and `method` read straight off
+/// the compiled `params`, when both are plain literals -- `None`
+/// the moment `url` is missing or needs a run's own state, or
+/// `method` is present but templated (an absent `method` is fine,
+/// the same default [`format_http_call`] itself falls back to).
+fn static_http_call(params: &electricity_bytecode::ParamNode) -> Option<String> {
+    use electricity_bytecode::ParamNode;
+    use electricity_value::Value;
+    let ParamNode::Map(map) = params else {
+        return None;
+    };
+    let literal_str = |node: &ParamNode| match node {
+        ParamNode::Literal(Value::Str(s)) => Some(s.clone()),
+        ParamNode::Template(t) if !t.source.contains("{{") => Some(t.source.clone()),
+        _ => None,
+    };
+    let url = map
+        .iter()
+        .find(|(k, _)| matches!(k, Value::Str(s) if s == "url"))
+        .and_then(|(_, v)| literal_str(v))?;
+    let method = match map
+        .iter()
+        .find(|(k, _)| matches!(k, Value::Str(s) if s == "method"))
+    {
+        Some((_, v)) => Some(literal_str(v)?),
+        None => None,
+    };
+    format_http_call(method.as_deref(), &url)
+}
+
+/// *rest* (the text right after `scheme://`) with any userinfo
+/// dropped, following the engine's own rule for it
+/// (`http_conventions.redact_url`, `require_colon=True`: a password
+/// hidden behind a `/`, `?` or `#` must not survive just because it
+/// cuts the naive authority boundary short). The authority is *rest*
+/// up to its first `/`, `?` or `#`; when it holds an `@`, that is the
+/// userinfo boundary -- unless an `@` appears later still (in the
+/// path, query or fragment) with a `:` anywhere before it, in which
+/// case the whole span up to that later `@` is the userinfo instead
+/// (a password itself containing the very separator that cut the
+/// authority short). No `:` at all before a later `@` leaves it
+/// alone -- it's text, not a credential (`https://host/a@b`).
+fn strip_http_userinfo(rest: &str) -> &str {
+    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    if let Some(last_at) = rest.rfind('@') {
+        if last_at >= authority_end && rest[..last_at].contains(':') {
+            return &rest[last_at + 1..];
+        }
+    }
+    match rest[..authority_end].rfind('@') {
+        Some(at) => &rest[at + 1..],
+        None => rest,
+    }
+}
+
+/// The address an `http` tool's own call shows (issue #864):
+/// *url*'s own host, the port when one is written, and the path --
+/// never its scheme, the user name or password before an `@`
+/// ([`strip_http_userinfo`]), its query string or its fragment.
+/// `None` for anything that isn't `scheme://...` to begin with
+/// (never reached with a real `http`/`https` URL, which the tool
+/// itself already requires).
+fn parse_http_address(url: &str) -> Option<String> {
+    let colon = url.find(':')?;
+    let after_scheme = url[colon + 1..].strip_prefix("//")?;
+    let rest = strip_http_userinfo(after_scheme);
+    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let host_port = &rest[..authority_end];
+    let mut path = &rest[authority_end..];
+    if let Some(end) = path.find(['?', '#']) {
+        path = &path[..end];
+    }
+    if host_port.is_empty() {
+        return None;
+    }
+    Some(format!("{host_port}{path}"))
+}
+
+/// [`PlanEntry::http_call`] and the Tape's own runtime reading of an
+/// `http` tool's call (`screens::tool_http_call`) share this: *method*
+/// upper-cased, `"GET"` when absent (the engine's own default), and
+/// [`parse_http_address`]'s own reading of *url* -- `None` when *url*
+/// doesn't parse as one at all.
+pub(crate) fn format_http_call(method: Option<&str>, url: &str) -> Option<String> {
+    let method = method
+        .map(str::to_uppercase)
+        .unwrap_or_else(|| "GET".to_string());
+    let address = parse_http_address(url)?;
+    Some(format!("{method} {address}"))
 }
 
 fn walk_op(
@@ -3496,5 +3601,163 @@ mod tests {
             }
             other => panic!("expected an If entry, got {other:?}"),
         }
+    }
+
+    /// Issue #864: the address drops the scheme, the
+    /// userinfo before an `@` (a user name, or a user name and a
+    /// password), the query string and the fragment -- only the
+    /// host, the port when one is written, and the path survive.
+    #[test]
+    fn parse_http_address_drops_scheme_userinfo_query_and_fragment() {
+        assert_eq!(
+            parse_http_address(
+                "https://alice:s3cret@api.example.com:8443/v1/decide?topic=roof#top"
+            ),
+            Some("api.example.com:8443/v1/decide".to_string())
+        );
+    }
+
+    /// A password containing a `/` must not survive past it: the
+    /// naive authority boundary (the first `/`, `?` or `#`) lands
+    /// inside the userinfo itself, but the later `@` is still found.
+    #[test]
+    fn parse_http_address_drops_a_password_holding_a_slash() {
+        assert_eq!(
+            parse_http_address("https://bob:pa/ss@host/x"),
+            Some("host/x".to_string())
+        );
+    }
+
+    /// The same, for a password holding a `?`.
+    #[test]
+    fn parse_http_address_drops_a_password_holding_a_question_mark() {
+        assert_eq!(
+            parse_http_address("https://bob:pa?ss@host/x"),
+            Some("host/x".to_string())
+        );
+    }
+
+    /// The same, for a password holding a `#`.
+    #[test]
+    fn parse_http_address_drops_a_password_holding_a_hash() {
+        assert_eq!(
+            parse_http_address("https://bob:pa#ss@host/x"),
+            Some("host/x".to_string())
+        );
+    }
+
+    /// A user name with no password (no `:` at all) is still
+    /// userinfo and is still dropped.
+    #[test]
+    fn parse_http_address_drops_a_user_name_with_no_password() {
+        assert_eq!(
+            parse_http_address("https://bob@host/x"),
+            Some("host/x".to_string())
+        );
+    }
+
+    /// An `@` with no userinfo at all -- no `:` before it anywhere,
+    /// and the authority itself holds none -- is just text in the
+    /// path, not a credential, and survives untouched.
+    #[test]
+    fn parse_http_address_keeps_an_at_sign_with_no_userinfo() {
+        assert_eq!(
+            parse_http_address("https://host/a@b"),
+            Some("host/a@b".to_string())
+        );
+    }
+
+    /// An IPv6 host keeps its brackets, the same way the URL itself
+    /// writes them -- `host:port` would be ambiguous without them.
+    #[test]
+    fn parse_http_address_keeps_an_ipv6_hosts_own_brackets() {
+        assert_eq!(
+            parse_http_address("http://[::1]:8080/health"),
+            Some("[::1]:8080/health".to_string())
+        );
+    }
+
+    /// A URL with no path at all shows the host (and port) alone,
+    /// never a synthesized trailing `/` the URL itself never wrote.
+    #[test]
+    fn parse_http_address_with_no_path_shows_the_host_alone() {
+        assert_eq!(
+            parse_http_address("http://api.example.com:9000"),
+            Some("api.example.com:9000".to_string())
+        );
+    }
+
+    /// `format_http_call`'s own method default, "as the engine
+    /// does": `GET` when `method` is absent, upper-cased when given
+    /// in any case.
+    #[test]
+    fn format_http_call_defaults_to_get_and_upper_cases_the_method() {
+        assert_eq!(
+            format_http_call(None, "http://host/items"),
+            Some("GET host/items".to_string())
+        );
+        assert_eq!(
+            format_http_call(Some("post"), "http://host/items"),
+            Some("POST host/items".to_string())
+        );
+    }
+
+    /// [`PlanEntry::http_call`]: a templated plan `url` is never set
+    /// at all, matching [`PlanEntry::tool_command`]'s own rule for a
+    /// templated shell command -- the Tape's own Waiting row for it
+    /// reads `tool \u{b7} http` alone, the call never following.
+    #[test]
+    fn plan_entry_http_call_is_none_for_a_templated_url() {
+        static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let tmp = std::env::temp_dir().join(format!(
+            "osi-plan-test-http-call-{}-{call}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let path = tmp.join("doc.yml");
+        std::fs::write(
+            &path,
+            "effects:\n  - name: decide\n    type: tool\n    provider: http\n    params:\n      url: \"{{ steps.pick.value }}\"\n",
+        )
+        .unwrap();
+        let program = compile(&path, None, &indexmap::IndexMap::new()).expect("document compiles");
+        std::fs::remove_dir_all(&tmp).ok();
+        let plan = PlanTree::from_program(&program);
+        let entry = plan
+            .match_path("prime.decide")
+            .and_then(|m| m.entries.first().cloned())
+            .expect("the http tool's own plan entry");
+        assert_eq!(entry.http_call, None);
+    }
+
+    /// [`PlanEntry::http_call`]: a plain-literal `url` and no
+    /// `method` at all resolves before any run, `GET` filled in.
+    #[test]
+    fn plan_entry_http_call_is_some_for_a_literal_url_with_no_method() {
+        static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let tmp = std::env::temp_dir().join(format!(
+            "osi-plan-test-http-call-literal-{}-{call}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let path = tmp.join("doc.yml");
+        std::fs::write(
+            &path,
+            "effects:\n  - name: decide\n    type: tool\n    provider: http\n    params:\n      url: \"http://api.example.com/v1/decide\"\n",
+        )
+        .unwrap();
+        let program = compile(&path, None, &indexmap::IndexMap::new()).expect("document compiles");
+        std::fs::remove_dir_all(&tmp).ok();
+        let plan = PlanTree::from_program(&program);
+        let entry = plan
+            .match_path("prime.decide")
+            .and_then(|m| m.entries.first().cloned())
+            .expect("the http tool's own plan entry");
+        assert_eq!(
+            entry.http_call,
+            Some("GET api.example.com/v1/decide".to_string())
+        );
     }
 }

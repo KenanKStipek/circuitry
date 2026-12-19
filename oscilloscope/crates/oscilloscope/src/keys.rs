@@ -391,6 +391,13 @@ pub struct App {
     /// The status line reads this to tell the user Now is off
     /// screen and name the key (`f`) that brings it back.
     pub tape_now_out_of_view: bool,
+    /// Whether `tui::draw_tape_detail`'s last draw found the Tape's
+    /// own detail pane focused (`pane == Pane::Details`) -- compared
+    /// against the pane's current focus on the next draw so that
+    /// pressing `Tab` into focus is told apart from a redraw of a
+    /// pane that was already focused, since only the former opens
+    /// on the whole text's own end.
+    pub tape_detail_pane_was_focused: bool,
 }
 
 impl App {
@@ -454,6 +461,7 @@ impl App {
             tape_detail_bottom: usize::MAX,
             tape_detail_visible: true,
             tape_now_out_of_view: false,
+            tape_detail_pane_was_focused: false,
         }
     }
 

@@ -70,6 +70,7 @@ fn load_fixture(name: &str) -> Fixture {
                 | Event::Dispatch { ts, .. }
                 | Event::Progress { ts, .. }
                 | Event::Report { ts, .. }
+                | Event::Pass { ts, .. }
                 | Event::RunEnd { ts, .. } => ts,
             };
             let parsed = chrono::DateTime::parse_from_rfc3339(ts).expect("a real RFC-3339 ts");
@@ -233,6 +234,31 @@ fn check_rules(engine_fixture_name: &str) {
         model.last_seen_tokens("prime.passes.iter_1.pass.ask"),
         Some((3200, 400)),
         "{engine_fixture_name}: pass 2's prompt"
+    );
+
+    // The same durable record also keeps what
+    // each finished prompt's own row and pane showed -- its reply's
+    // first words, its own last line sent, and both in full for the
+    // pane (short enough here to be kept whole, no `⋯` split).
+    let kept = model
+        .kept_row_text("prime.passes.iter_0.pass.ask")
+        .unwrap_or_else(|| panic!("{engine_fixture_name}: pass 1's prompt has no kept text"));
+    assert_eq!(kept.row_tail, "first answer");
+    assert_eq!(
+        kept.preview_line.as_deref(),
+        Some("› one question for this pass")
+    );
+    assert_eq!(
+        kept.reply
+            .as_ref()
+            .map(|h| (h.opening.as_str(), h.closing.as_deref())),
+        Some(("first answer", None))
+    );
+    assert_eq!(
+        kept.prompt_sent
+            .as_ref()
+            .map(|h| (h.opening.as_str(), h.closing.as_deref())),
+        Some(("one question for this pass", None))
     );
 
     // A while loop lists no step of a pass that never

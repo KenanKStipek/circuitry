@@ -41,10 +41,12 @@ import tempfile
 import threading
 import time
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 FIXTURES_DIR = Path(__file__).resolve().parent.parent / "tests" / "fixtures"
+DESIGN_FIXTURES_DIR = Path(__file__).resolve().parent.parent / "design" / "fixtures" / "streaming"
 POLL_INTERVAL_S = 0.05
 HARD_TIMEOUT_S = 15.0
 
@@ -1379,6 +1381,165 @@ def check_no_leaked_paths() -> int:
     return 0
 
 
+def record_streaming_design_fixture(cof_bin: str) -> int:
+    """Records `design/fixtures/streaming/` (issue #864): a labelled
+    `each` loop whose body reports, asks a prompt that streams over
+    several seconds through the `pi` adapter (the staged `fakes/pi`
+    kept beside this fixture, a real subprocess with real `time.
+    sleep`s), and runs a tool. `streaming.yml`/`config.json`/
+    `fakes/pi` are themselves committed inputs, read from
+    `DESIGN_FIXTURES_DIR` unchanged -- only `events.jsonl`,
+    `state.live.json`, `stdout.txt` and `stderr.txt` are written.
+
+    Polls `--live-state` for the instant the first pass's prompt is a
+    few seconds into writing its reply (`phase` already `"writing"`,
+    `text_tail` neither empty nor the whole reply) into a scratch
+    directory, waits for the real run to actually finish, and only
+    then replaces the committed files: a crashed or killed-early
+    recording never corrupts the last good fixture. The run's own
+    final state never carries `meta.live` at all once a prompt
+    finishes (the adapter clears it), so unlike `record_one`'s own
+    fixtures this one cannot be reconstructed after the fact from a
+    completed run with `oscilloscope_core::model::truncate_state_to`
+    -- it has to be caught while genuinely still streaming.
+    """
+    fakes_dir = DESIGN_FIXTURES_DIR / "fakes"
+
+    with tempfile.TemporaryDirectory(prefix="osi-record-streaming-") as scratch:
+        scratch_path = Path(scratch)
+        home = scratch_path / "home"
+        home.mkdir()
+        work = scratch_path / "work"
+        work.mkdir()
+        # Run against copies in `work/`, never the committed files'
+        # own real repository path directly -- `cof` writes the
+        # document's own absolute path into state
+        # (`_orchestration_dir`/`orchestration_path`), and only a
+        # scratch path is one `scrub()` already knows to erase
+        # wholesale; a committed fixture carries no local path at all.
+        doc_path = work / "streaming.yml"
+        doc_path.write_text(
+            (DESIGN_FIXTURES_DIR / "streaming.yml").read_text(encoding="utf-8"), encoding="utf-8"
+        )
+        config_path = work / "config.json"
+        config_path.write_text(
+            (DESIGN_FIXTURES_DIR / "config.json").read_text(encoding="utf-8"), encoding="utf-8"
+        )
+        live_state = scratch_path / "state.live.json"
+        out_state = scratch_path / "state.json"
+        events_path = scratch_path / "events.jsonl"
+        stdout_path = scratch_path / "stdout.txt"
+        stderr_path = scratch_path / "stderr.txt"
+
+        env = dict(os.environ)
+        for key in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "CYBERDINER_TOKEN", "CYBERDINER_EXPO_URL"):
+            env.pop(key, None)
+        env["HOME"] = str(home)
+        env["PATH"] = f"{fakes_dir}{os.pathsep}{env.get('PATH', '')}"
+
+        cmd = [
+            cof_bin,
+            "run",
+            str(doc_path),
+            "--config",
+            str(config_path),
+            "--quiet",
+            "--live-state",
+            str(live_state),
+            "--out",
+            str(out_state),
+            "--events",
+            str(events_path),
+        ]
+
+        frozen: dict | None = None
+        with open(stdout_path, "wb") as out_f, open(stderr_path, "wb") as err_f:
+            proc = subprocess.Popen(
+                cmd,
+                cwd=work,
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=out_f,
+                stderr=err_f,
+                start_new_session=True,
+            )
+
+            deadline = time.monotonic() + 45.0
+            while True:
+                if proc.poll() is not None:
+                    break
+                if time.monotonic() > deadline:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                    proc.wait(timeout=5)
+                    break
+                if frozen is None and live_state.exists():
+                    try:
+                        data = json.loads(live_state.read_text(encoding="utf-8"))
+                    except (OSError, json.JSONDecodeError):
+                        data = None
+                    if data is not None:
+                        live = (
+                            data.get("prime", {})
+                            .get("parts", {})
+                            .get("iter_0", {})
+                            .get("draw", {})
+                            .get("meta", {})
+                            .get("live")
+                        )
+                        if isinstance(live, dict) and live.get("phase") == "writing":
+                            tail_len = len(live.get("text_tail") or "")
+                            if 60 <= tail_len <= 150:
+                                frozen = data
+                time.sleep(POLL_INTERVAL_S)
+
+        assert frozen is not None, (
+            "record_streaming_design_fixture: never caught the model a few "
+            "seconds into writing its reply -- the fake pi's own pacing or "
+            "the poll window needs a look"
+        )
+        assert proc.returncode == 0, (
+            f"record_streaming_design_fixture: the run itself failed (exit {proc.returncode})"
+        )
+
+        cutoff = frozen["prime"]["parts"]["iter_0"]["draw"]["meta"]["live"]["updated_at"]
+        # `fromisoformat` only accepts a trailing "Z" from Python 3.11;
+        # this script's own venv runs that, but a plain "Z" parses
+        # nowhere near as a timezone offset on 3.10, so it is replaced
+        # the same way `event_at_or_before_cutoff` already replaces it
+        # in every events-file timestamp it reads below.
+        cutoff_dt = datetime.fromisoformat(cutoff.replace("Z", "+00:00"))
+
+        def event_at_or_before_cutoff(line: str) -> bool:
+            try:
+                ts = json.loads(line).get("ts")
+            except json.JSONDecodeError:
+                return True
+            if not isinstance(ts, str):
+                return True
+            return datetime.fromisoformat(ts.replace("Z", "+00:00")) <= cutoff_dt
+
+        events_text = events_path.read_text(encoding="utf-8") if events_path.exists() else ""
+        kept_lines = [
+            line for line in events_text.splitlines() if line.strip() and event_at_or_before_cutoff(line)
+        ]
+
+        def finalize(text: str) -> str:
+            return scrub(text, scratch_path, home, work)
+
+        frozen_text = finalize(json.dumps(frozen, indent=2, sort_keys=True) + "\n")
+        events_out = finalize("\n".join(kept_lines) + ("\n" if kept_lines else ""))
+        stdout_text = finalize(stdout_path.read_text(encoding="utf-8", errors="replace"))
+        stderr_text = finalize(stderr_path.read_text(encoding="utf-8", errors="replace"))
+
+        (DESIGN_FIXTURES_DIR / "state.live.json").write_text(frozen_text, encoding="utf-8")
+        (DESIGN_FIXTURES_DIR / "events.jsonl").write_text(events_out, encoding="utf-8")
+        (DESIGN_FIXTURES_DIR / "stdout.txt").write_text(stdout_text, encoding="utf-8")
+        (DESIGN_FIXTURES_DIR / "stderr.txt").write_text(stderr_text, encoding="utf-8")
+
+    print(f"recorded design/fixtures/streaming (frozen at {cutoff})", file=sys.stderr)
+    return 0
+
+
 def main() -> int:
     if "--check-no-leaked-paths" in sys.argv:
         return check_no_leaked_paths()
@@ -1395,6 +1556,15 @@ def main() -> int:
     if "--design-long" in sys.argv:
         record_design_long_fixture(cof_bin)
         return 0
+
+    # `--streaming-design-fixture`: re-records only `design/fixtures/
+    # streaming/` (issue #864) -- a design artifact, never part of the
+    # default `tests/fixtures/` sweep below, since its own timing is
+    # real wall-clock (the staged `fakes/pi`'s own `time.sleep`s) and
+    # re-recording it changes what the committed `tape--streaming--*`
+    # frames were drawn from.
+    if "--streaming-design-fixture" in sys.argv:
+        return record_streaming_design_fixture(cof_bin)
 
     # `--agent-live-only`: re-record just AGENT_LIVE_CASES (issue
     # #637), leaving every other committed fixture untouched -- the

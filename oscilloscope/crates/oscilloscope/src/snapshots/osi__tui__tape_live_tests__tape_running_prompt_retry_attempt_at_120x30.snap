@@ -15,7 +15,7 @@ expression: "tape_snapshot_at(120, 30, &retry_attempt_state(), \"2026-10-08T11:4
 "│                                                                          ││                                          │"
 "│11:46:43 ■ Run Started        do-thing.yml · cof                          ││                                          │"
 "│━━ Now 11:46:51 · 8.0s ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━││                                          │"
-"│11:46:43 ● ask                1.0s · attempt 2 · waiting⋯ ▰▰▰▰▰▰▰▱   350 t││                                          │"
+"│11:46:43 ● ask                waiting 1.0s · attempt 2    ▰▰▰▰▰▰▰▱   350 t││                                          │"
 "│             › Reply as the maintainer.                                   ││                                          │"
 "│         ■ Run End            ETA — · no history yet                      ││                                          │"
 "│                                                                          ││                                          │"

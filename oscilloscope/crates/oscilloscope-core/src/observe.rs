@@ -371,6 +371,22 @@ pub enum Event {
         ts: String,
         id: Option<i64>,
         path: String,
+        /// Issue #861's own `label:`, rendered once right before
+        /// this `start` -- present only when the effect actually
+        /// has one (never an empty string).
+        label: Option<String>,
+    },
+    /// Issue #861: a labelled loop's own pass, written right before
+    /// that pass's first effect's own `start` -- only when the
+    /// pass's own `label:` rendered to something non-empty. `path`
+    /// is the loop's own path (an unnamed loop's own container
+    /// fallback, the same one a `decision` line's path already uses
+    /// for an unnamed `if`/`while`).
+    Pass {
+        ts: String,
+        path: String,
+        iteration: u64,
+        label: String,
     },
     End {
         ts: String,
@@ -484,6 +500,16 @@ pub fn parse_event(value: &Value) -> Option<Event> {
             ts,
             id: value.get("id").and_then(Value::as_i64),
             path: value.get("path")?.as_str()?.to_string(),
+            label: value
+                .get("label")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+        }),
+        "pass" => Some(Event::Pass {
+            ts,
+            path: value.get("path")?.as_str()?.to_string(),
+            iteration: value.get("iteration")?.as_u64()?,
+            label: value.get("label")?.as_str()?.to_string(),
         }),
         "end" => Some(Event::End {
             ts,
@@ -862,6 +888,23 @@ mod tests {
                 path: "prime.each_tree".to_string(),
                 branches: 3,
                 concurrency: None,
+            })
+        );
+    }
+
+    #[test]
+    fn parse_event_reads_a_pass_line() {
+        let value: Value = serde_json::from_str(
+            r#"{"v":1,"seq":3,"ts":"t","ev":"pass","path":"prime.drafts","iteration":2,"label":"roof"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            parse_event(&value),
+            Some(Event::Pass {
+                ts: "t".to_string(),
+                path: "prime.drafts".to_string(),
+                iteration: 2,
+                label: "roof".to_string(),
             })
         );
     }

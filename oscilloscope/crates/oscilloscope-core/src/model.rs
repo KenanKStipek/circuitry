@@ -2,7 +2,7 @@
 //! loop progress, run totals, and `$ref`/`last` alias handling. O-1
 //! work.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use serde_json::Value;
 
@@ -211,9 +211,29 @@ pub struct PromptLive {
     pub tokens_received_estimate: Option<u64>,
     pub chars_received: Option<u64>,
     pub tokens_per_second: Option<f64>,
-    /// Issue #863: what the adapter says it's doing right now
-    /// (`writing`, `thinking`, ...), when it publishes one at all.
+    /// `"thinking"` or `"writing"`, the kind of the latest delta
+    /// (issue #856) -- absent until the first delta of either kind,
+    /// and absent for good from any adapter but `pi`/`claude_code`
+    /// (the other streaming adapters publish `text_tail` only).
     pub phase: Option<String>,
+    /// When the current unbroken run of `phase` began (issue #884)
+    /// -- present exactly when `phase` is, equal to `first_token_at`
+    /// in the first phase. Absent from an engine that publishes
+    /// `phase` but not this key.
+    pub phase_started_at: Option<String>,
+    /// Characters of thinking text received so far -- absent until
+    /// the first thinking delta, `pi`/`claude_code` only.
+    pub thinking_chars: Option<u64>,
+    /// Milliseconds spent in thinking phases that have *ended*
+    /// (issue #884) -- present exactly when `thinking_chars` is, `0`
+    /// until the first thinking phase has ended.
+    pub thinking_ms: Option<u64>,
+    /// The last 400 characters of the reply text received so far --
+    /// absent before the first text delta, present for every
+    /// streaming adapter from then on.
+    pub text_tail: Option<String>,
+    /// The same, for thinking text -- `pi`/`claude_code` only.
+    pub thinking_tail: Option<String>,
 }
 
 impl PromptLive {
@@ -243,6 +263,11 @@ impl PromptLive {
             chars_received: u64_field("chars_received"),
             tokens_per_second: obj.get("tokens_per_second").and_then(Value::as_f64),
             phase: str_field("phase"),
+            phase_started_at: str_field("phase_started_at"),
+            thinking_chars: u64_field("thinking_chars"),
+            thinking_ms: u64_field("thinking_ms"),
+            text_tail: str_field("text_tail"),
+            thinking_tail: str_field("thinking_tail"),
         })
     }
 }
@@ -310,7 +335,7 @@ impl ToolLive {
 /// running prompt row and reads the same shape regardless of which
 /// source actually backed it. `None` when neither source has
 /// anything for `path` at all.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct PromptLiveFigures {
     /// `false` only for a state-backed, non-streaming adapter --
     /// always `true` from a `progress` line alone, since that line is
@@ -331,6 +356,26 @@ pub struct PromptLiveFigures {
     pub tokens_received: Option<u64>,
     pub tokens_received_estimate: Option<u64>,
     pub tokens_per_second: Option<f64>,
+    /// Issue #864: `"thinking"` or `"writing"`, straight off
+    /// [`PromptLive::phase`] -- `None` from a `progress` line alone,
+    /// which carries no phase of its own, and for any adapter that
+    /// never publishes one.
+    pub phase: Option<String>,
+    /// Time since the current phase began
+    /// ([`PromptLive::phase_started_at`]) -- `None` without a phase
+    /// at all, and from an engine that publishes `phase` but not
+    /// `phase_started_at`. Never negative: a `phase_started_at` the
+    /// local clock reads as still in the future (clock skew) reads
+    /// as `0.0` rather than going backwards.
+    pub phase_elapsed_s: Option<f64>,
+    /// Milliseconds spent in thinking phases that have *ended*,
+    /// straight off [`PromptLive::thinking_ms`] -- `0` or absent
+    /// when there was no thinking phase to measure at all.
+    pub thinking_ms: Option<u64>,
+    /// The last 400 characters of the reply text received so far,
+    /// straight off [`PromptLive::text_tail`] -- `None` from a
+    /// `progress` line alone, and before the first text delta.
+    pub text_tail: Option<String>,
 }
 
 impl PromptLiveFigures {
@@ -382,6 +427,11 @@ pub fn prompt_live_figures(
             (Some(s), Some(ft)) => duration_seconds(s, ft),
             _ => None,
         };
+        let phase_elapsed_s = live
+            .phase_started_at
+            .as_deref()
+            .and_then(|s| duration_seconds(s, now))
+            .map(|secs| secs.max(0.0));
         return Some(PromptLiveFigures {
             streaming: live.streaming,
             attempt: Some(live.attempt),
@@ -393,6 +443,10 @@ pub fn prompt_live_figures(
             tokens_received: live.tokens_received,
             tokens_received_estimate: live.tokens_received_estimate,
             tokens_per_second: live.tokens_per_second,
+            phase: live.phase.clone(),
+            phase_elapsed_s,
+            thinking_ms: live.thinking_ms,
+            text_tail: live.text_tail.clone(),
         });
     }
     let progress = model.progress_at(path)?;
@@ -425,6 +479,10 @@ pub fn prompt_live_figures(
         tokens_received: None,
         tokens_received_estimate: progress.tokens_received_estimate,
         tokens_per_second,
+        phase: None,
+        phase_elapsed_s: None,
+        thinking_ms: None,
+        text_tail: None,
     })
 }
 
@@ -1410,6 +1468,126 @@ pub struct RunModel {
     /// this equals `node_tokens` exactly, so the next redraw's own
     /// remainder reads `0` and pushes nothing further.
     agent_live_plotted_total: BTreeMap<String, (u64, u64)>,
+    /// Issue #861/#864: a step's own `label:` off its `start` line,
+    /// by path -- kept after the node itself leaves the state
+    /// (a `use` child with `outputs:`), the same rule the kept
+    /// figures (#857) already follow. A fresh `start` at the same
+    /// path (a retry, or an unnamed loop's own reused path) always
+    /// overwrites it, label absent and all.
+    start_labels: BTreeMap<String, String>,
+    /// Issue #861/#864: a labelled loop's own passes, by the loop's
+    /// own path, each keyed by its own pass's `iteration` -- one
+    /// entry per pass seen on a `pass` line so far, `None` for a
+    /// pass whose own label rendered empty. Keyed by the untrusted
+    /// `iteration` the events file carries rather than held in a
+    /// `Vec` indexed by it, so a huge or adversarial value costs one
+    /// map entry, never an allocation or index sized to it. Never
+    /// shrinks, so a pass this read once labelled keeps answering
+    /// for it even once the loop (or the whole run) has moved on.
+    pass_labels: BTreeMap<String, BTreeMap<u64, Option<String>>>,
+    /// A finished step's own row and pane text,
+    /// kept alongside its figures (#857) once its node leaves the
+    /// state -- bounded far tighter than `step_intervals`, since a
+    /// kept reply or prompt is a few hundred characters each rather
+    /// than a handful of numbers: only the [`KEPT_ROW_TEXT_CAP`]
+    /// most recently finished steps keep theirs; an older one keeps
+    /// its figures (unbounded, above) and loses its text again,
+    /// same as every step already does once it falls out of here.
+    kept_row_texts: BTreeMap<String, KeptRowText>,
+    /// [`Self::kept_row_texts`]'s own insertion order, oldest
+    /// first -- a path already present moves to the back on a fresh
+    /// insert (a retry, or an unnamed loop's reused path), so the
+    /// cap always drops the step that finished longest ago, not
+    /// whichever happens to sort first by path.
+    kept_row_text_order: VecDeque<String>,
+    /// Each path's own `completed_at` the last time
+    /// [`RunModel::push_state_interval`] took a kept-text snapshot
+    /// for it -- its own dedup key, independent of
+    /// `recorded_state_intervals`/`paths_with_id_events` (whether
+    /// this pass's own *figures* needed state's backfill at all is a
+    /// different question from whether its node's own text was ever
+    /// captured). A path finishing again (a retry, or an unnamed
+    /// loop's reused path) overwrites its own entry, so this and
+    /// `kept_row_texts` never fall out of step. Bounded by the
+    /// number of distinct paths the run's state has ever shown
+    /// finished, same as `last_created_at` -- never by an eviction
+    /// of its own, since a path already recorded costs this map
+    /// nothing to skip on every later poll that finds it unchanged.
+    kept_row_text_recorded: BTreeMap<String, String>,
+}
+
+/// [`RunModel::kept_row_texts`]'s own bound (issue #864).
+const KEPT_ROW_TEXT_CAP: usize = 1_000;
+
+/// A text kept whole up to 800 code points, split into its own
+/// opening and closing 400 once it's longer than that (what a kept
+/// row's pane shows) -- never the whole middle of a long reply
+/// or prompt, which [`KeptRowText`] itself never stores at all.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeptHalves {
+    pub opening: String,
+    /// `None` when the whole text fit in `opening` alone -- shown
+    /// whole, with no `⋯` line between the two.
+    pub closing: Option<String>,
+}
+
+impl KeptHalves {
+    /// Splits `text` the rule above describes -- `None` for an
+    /// empty text, so a caller never has to tell "never recorded"
+    /// apart from "recorded as nothing" itself.
+    fn new(text: &str) -> Option<Self> {
+        if text.is_empty() {
+            return None;
+        }
+        let chars: Vec<char> = text.chars().collect();
+        if chars.len() <= 800 {
+            return Some(KeptHalves {
+                opening: text.to_string(),
+                closing: None,
+            });
+        }
+        Some(KeptHalves {
+            opening: chars[..400].iter().collect(),
+            closing: Some(chars[chars.len() - 400..].iter().collect()),
+        })
+    }
+}
+
+/// Cuts `text` to at most 400 code points from the left -- the same
+/// cap every other kept text already carries (half of `KeptHalves`'s
+/// own 800), so a tool's own rendered command or an http call, with
+/// no length limit of its own otherwise, never grows `row_tail`
+/// past what a kept reply's own opening half already costs.
+fn cut_row_tail(text: String) -> String {
+    if text.chars().count() <= 400 {
+        return text;
+    }
+    text.chars().take(400).collect()
+}
+
+/// A finished step's own text, kept once its node leaves the state
+/// (issue #864) -- recorded at the same "just finished"
+/// moment [`RunModel::push_state_interval`] already records its
+/// figures, from the one node that will ever carry it in full.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct KeptRowText {
+    /// The row's own text after its figures: a prompt or
+    /// reflector's reply first words, or a tool's own rendered
+    /// command (and, for one that has it, a summary of its own
+    /// reply) -- whatever [`crate::screens::tape_row_content`]
+    /// itself would have shown there with the node still present.
+    pub row_tail: String,
+    /// The line under the row: a prompt or reflector's own last
+    /// line sent, already a single collapsed preview line --
+    /// `None` for anything but a prompt/reflector row.
+    pub preview_line: Option<String>,
+    /// The pane's own Reply section -- `None` for anything but a
+    /// prompt/reflector row, or one that never replied.
+    pub reply: Option<KeptHalves>,
+    /// The pane's own Prompt Sent section -- `None` for anything
+    /// but a prompt/reflector row, or one the engine never recorded
+    /// rendered text for.
+    pub prompt_sent: Option<KeptHalves>,
 }
 
 /// One entry of [`RunModel::agent_live_sightings`]: `path`'s own
@@ -1455,6 +1633,59 @@ pub struct StepInterval {
 
 /// [`RunModel::step_intervals`]'s own bound (issue #649).
 pub(crate) const MAX_STEP_INTERVALS: usize = 50_000;
+
+/// [`RunModel::push_state_interval`]'s own kept-text snapshot (issue
+/// #864): `node` is the one moment this will ever see the
+/// node in full, the same instant its figures are recorded, so a
+/// prompt/reflector's own reply and prompt sent, and a tool's own
+/// rendered command, are read straight off it, never off `flat`
+/// (which may already have lost it by the next redraw).
+fn build_kept_row_text(
+    path: &str,
+    node: &NodeMeta,
+    plan: &PlanTree,
+    flat: &BTreeMap<String, NodeMeta>,
+) -> KeptRowText {
+    use crate::render::RowKind;
+    match crate::render::row_kind_for(path, plan, flat) {
+        RowKind::Prompt | RowKind::Reflector => {
+            let reply_words = (!node.value.is_null())
+                .then(|| crate::summary::json_value_summary(&node.value, 24))
+                .filter(|v| !v.is_empty());
+            let prompt_sent_str = node.meta.get("prompt_sent").and_then(Value::as_str);
+            let preview_line = prompt_sent_str.map(|s| {
+                let last_line = s.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or(s);
+                crate::screens::tape_preview_line(last_line)
+            });
+            let reply_full = (!node.value.is_null())
+                .then(|| crate::render::display_value(&node.value))
+                .filter(|v| !v.is_empty());
+            KeptRowText {
+                row_tail: cut_row_tail(reply_words.unwrap_or_default()),
+                preview_line,
+                reply: reply_full.as_deref().and_then(KeptHalves::new),
+                prompt_sent: prompt_sent_str.and_then(KeptHalves::new),
+            }
+        }
+        RowKind::Tool => {
+            // Issue #864: an `http` tool's own kept text is
+            // its call, not the shell-shaped `tool_rendered_command`
+            // (which an `http` tool's own params have nothing for --
+            // no `command` key at all).
+            let is_http = node.meta.get("provider").and_then(Value::as_str) == Some("http");
+            let row_tail = if is_http {
+                crate::screens::tool_http_call(path, Some(node), plan).unwrap_or_default()
+            } else {
+                crate::screens::tool_rendered_command(path, Some(node), plan).unwrap_or_default()
+            };
+            KeptRowText {
+                row_tail: cut_row_tail(row_tail),
+                ..KeptRowText::default()
+            }
+        }
+        _ => KeptRowText::default(),
+    }
+}
 
 /// One `report` event, as last seen (#610). `ts`/`level`/`message`
 /// are the header status line and the details pane's own fields;
@@ -1526,6 +1757,11 @@ impl RunModel {
             agent_live_last_seen_at: BTreeMap::new(),
             agent_live_sightings: Vec::new(),
             agent_live_plotted_total: BTreeMap::new(),
+            start_labels: BTreeMap::new(),
+            pass_labels: BTreeMap::new(),
+            kept_row_texts: BTreeMap::new(),
+            kept_row_text_order: VecDeque::new(),
+            kept_row_text_recorded: BTreeMap::new(),
         }
     }
 
@@ -1561,10 +1797,23 @@ impl RunModel {
                 self.run_start_config = config.clone();
                 self.run_start_label = label.as_deref().and_then(crate::names::clean_label);
             }
-            Event::Start { ts, id, path } => {
+            Event::Start {
+                ts,
+                id,
+                path,
+                label,
+            } => {
                 self.started_at.insert(path.clone(), ts.clone());
                 self.note_event_ts(ts);
                 self.ended_ms.remove(path);
+                match label.as_deref().and_then(crate::names::clean_label) {
+                    Some(cleaned) => {
+                        self.start_labels.insert(path.clone(), cleaned);
+                    }
+                    None => {
+                        self.start_labels.remove(path);
+                    }
+                }
                 // A fresh `start` at a path this instance already saw
                 // `end` for is a retry (or the next tree-flow instance
                 // reusing an unnamed path, DESIGN.md §2.3): either way
@@ -1719,6 +1968,15 @@ impl RunModel {
                 self.reports_by_path.insert(path.clone(), sighting);
                 self.report_event_paths.insert(path.clone());
             }
+            Event::Pass {
+                path,
+                iteration,
+                label,
+                ..
+            } => {
+                let labels = self.pass_labels.entry(path.clone()).or_default();
+                labels.insert(*iteration, crate::names::clean_label(label));
+            }
             Event::Progress {
                 id,
                 path,
@@ -1764,6 +2022,22 @@ impl RunModel {
     /// pane), when `--events` has carried one.
     pub fn report_at(&self, path: &str) -> Option<&ReportSighting> {
         self.reports_by_path.get(path)
+    }
+
+    /// Issue #864's own caption rule: the latest report seen at
+    /// `prefix` itself or at any path nested under it (an unnamed
+    /// report further inside `prefix`'s own container, a named one
+    /// too), by `ts` -- `None` when nothing under `prefix` has
+    /// reported at all. A report count this small (narration is
+    /// deliberate, never per-row) makes the plain scan here cheaper
+    /// than it would be worth indexing.
+    pub fn latest_report_under(&self, prefix: &str) -> Option<&ReportSighting> {
+        let under = format!("{prefix}.");
+        self.reports_by_path
+            .iter()
+            .filter(|(p, _)| p.as_str() == prefix || p.starts_with(&under))
+            .max_by_key(|(_, s)| s.ts.clone())
+            .map(|(_, s)| s)
     }
 
     /// Whether `path` is report-only by the "no plan" fallback:
@@ -2115,10 +2389,26 @@ impl RunModel {
         created_at: &str,
         completed_at: &str,
         node: &NodeMeta,
+        plan: &PlanTree,
+        flat: &BTreeMap<String, NodeMeta>,
     ) {
         let (tokens_sent, tokens_received) = node_tokens(&node.meta);
         let cost_usd = node.meta.get("cost_usd").and_then(Value::as_f64);
         let tokens_cached_in = node_cached_tokens(&node.meta).0;
+        // The kept-text snapshot is taken here,
+        // once per `(path, completed_at)`, regardless of which
+        // branch below actually handles this path's own figures --
+        // an engine that already writes #860's own token-count
+        // fields on its `end` event (so `unfilled_token_intervals`
+        // never even gets an entry for this path to pop) still needs
+        // its node's own text captured the one time state shows it
+        // finished, which the branching below has nothing to do
+        // with.
+        if self.kept_row_text_recorded.get(path).map(String::as_str) != Some(completed_at) {
+            self.kept_row_text_recorded
+                .insert(path.to_string(), completed_at.to_string());
+            self.note_kept_row_text(path, build_kept_row_text(path, node, plan, flat));
+        }
         if self.paths_with_id_events.contains(path) {
             // The matching `end` event already pushed this pass's own
             // `StepInterval` with its timing and no tokens (`None`);
@@ -2157,6 +2447,31 @@ impl RunModel {
             cost_usd,
             tokens_cached_in,
         });
+    }
+
+    /// Records `text` for `path` (issue #864), evicting the
+    /// least recently finished entry once [`KEPT_ROW_TEXT_CAP`] is
+    /// exceeded -- a path already present moves to the back of the
+    /// order queue rather than leaving a stale entry there (a retry,
+    /// or an unnamed loop's own reused path).
+    fn note_kept_row_text(&mut self, path: &str, text: KeptRowText) {
+        if let Some(pos) = self.kept_row_text_order.iter().position(|p| p == path) {
+            self.kept_row_text_order.remove(pos);
+        }
+        self.kept_row_text_order.push_back(path.to_string());
+        self.kept_row_texts.insert(path.to_string(), text);
+        while self.kept_row_text_order.len() > KEPT_ROW_TEXT_CAP {
+            if let Some(oldest) = self.kept_row_text_order.pop_front() {
+                self.kept_row_texts.remove(&oldest);
+            }
+        }
+    }
+
+    /// [`Self::kept_row_texts`]'s own reading for `path` -- `None`
+    /// either because nothing was ever recorded
+    /// for it, or because it fell out of the cap since.
+    pub fn kept_row_text(&self, path: &str) -> Option<&KeptRowText> {
+        self.kept_row_texts.get(path)
     }
 
     /// Every interval logged so far (issue #649's history record) --
@@ -2473,6 +2788,23 @@ impl RunModel {
     /// otherwise write every step with no tokens of its own. Called
     /// right before `HistoryHandle::write`; a no-op with no final
     /// state at all (an abort with nothing to write).
+    /// [`Self::start_labels`]'s own reading for `path` -- `None`
+    /// before any `start` line this path has seen carried one.
+    pub fn start_label(&self, path: &str) -> Option<&str> {
+        self.start_labels.get(path).map(String::as_str)
+    }
+
+    /// [`Self::pass_labels`]'s own reading for `loop_path`'s pass
+    /// `iteration` -- `None` before a `pass` line for that exact
+    /// pass has arrived at all (never seen yet, or seen with an
+    /// empty label).
+    pub fn pass_label(&self, loop_path: &str, iteration: u64) -> Option<&str> {
+        self.pass_labels
+            .get(loop_path)
+            .and_then(|labels| labels.get(&iteration))
+            .and_then(|label| label.as_deref())
+    }
+
     pub fn backfill_from_final_state(&mut self, state: Option<&Value>, plan: &PlanTree) {
         let Some(state) = state else {
             return;
@@ -2488,7 +2820,7 @@ impl RunModel {
                 continue;
             }
             if let (Some(created_at), Some(completed_at)) = (&node.created_at, &node.completed_at) {
-                self.push_state_interval(path, created_at, completed_at, node);
+                self.push_state_interval(path, created_at, completed_at, node, plan, &flat);
             }
         }
     }
@@ -2573,7 +2905,7 @@ impl RunModel {
                 if let (Some(created_at), Some(completed_at)) =
                     (&node.created_at, &node.completed_at)
                 {
-                    self.push_state_interval(path, created_at, completed_at, node);
+                    self.push_state_interval(path, created_at, completed_at, node, plan, &flat);
                 }
             }
 
@@ -2896,6 +3228,33 @@ mod tests {
     use super::*;
     use crate::observe::Event;
     use serde_json::json;
+
+    /// A `pass` line's own `iteration` is read straight off an
+    /// events file -- nothing trusts it to be small. A pass label
+    /// keyed by it must cost one map entry, never an allocation or
+    /// an index sized to the value itself.
+    #[test]
+    fn pass_label_survives_a_huge_iteration_without_allocating_or_panicking() {
+        let mut model = RunModel::new();
+        model.observe_event(&Event::Pass {
+            ts: "2026-01-01T00:00:00Z".to_string(),
+            path: "prime.drafts".to_string(),
+            iteration: u64::MAX,
+            label: "roof".to_string(),
+        });
+        model.observe_event(&Event::Pass {
+            ts: "2026-01-01T00:00:01Z".to_string(),
+            path: "prime.drafts".to_string(),
+            iteration: 1_000_000_000_000,
+            label: "wall".to_string(),
+        });
+        assert_eq!(model.pass_label("prime.drafts", u64::MAX), Some("roof"));
+        assert_eq!(
+            model.pass_label("prime.drafts", 1_000_000_000_000),
+            Some("wall")
+        );
+        assert_eq!(model.pass_label("prime.drafts", 0), None);
+    }
 
     #[test]
     fn agent_live_parses_every_documented_field() {
@@ -3546,6 +3905,235 @@ mod tests {
         assert_eq!(prompt_live_figures(None, "prime.ask", &model, "now"), None);
     }
 
+    fn pi_state(path_segment: &str, live_extra: Value) -> Value {
+        let mut live = json!({
+            "v": 1, "attempt": 0, "adapter": "pi", "model": "staged",
+            "started_at": "2026-10-08T11:46:43Z", "updated_at": "2026-10-08T11:46:43Z",
+            "streaming": true, "first_token_at": null,
+            "tokens_sent": null, "tokens_sent_estimate": 100,
+            "tokens_received": null, "tokens_received_estimate": null,
+            "chars_received": 0, "tokens_per_second": null
+        });
+        for (k, v) in live_extra.as_object().unwrap() {
+            live.as_object_mut().unwrap().insert(k.clone(), v.clone());
+        }
+        json!({"prime": {"value": null, "meta": {"completed_at": null},
+            path_segment: {"value": null, "meta": {
+                "created_at": "2026-10-08T11:46:43Z", "completed_at": null,
+                "adapter": "pi", "model": "staged", "prompt_chars": 20,
+                "live": live
+            }}
+        }})
+    }
+
+    /// Issue #884/#864: while `phase` is `"thinking"`,
+    /// [`PromptLiveFigures::phase_elapsed_s`] is the time since the
+    /// engine's own `phase_started_at`, straight through with no
+    /// tracking of osi's own.
+    #[test]
+    fn prompt_live_figures_reads_the_thinking_phase_from_the_engines_own_keys() {
+        let plan = PlanTree::empty();
+        let mut model = RunModel::new();
+        let state = pi_state(
+            "ask",
+            json!({
+                "first_token_at": "2026-10-08T11:46:44Z", "phase": "thinking",
+                "phase_started_at": "2026-10-08T11:46:44Z", "thinking_chars": 12, "thinking_ms": 0
+            }),
+        );
+        model.observe(&state, &plan, ProcessState::Running);
+        let node = flatten_state(&state).get("prime.ask").cloned().unwrap();
+        let live =
+            prompt_live_figures(Some(&node), "prime.ask", &model, "2026-10-08T11:46:46Z").unwrap();
+        assert_eq!(live.phase.as_deref(), Some("thinking"));
+        assert_eq!(live.phase_elapsed_s, Some(2.0));
+        assert_eq!(live.thinking_ms, Some(0));
+    }
+
+    /// Writing after a finished thinking stretch: `phase_elapsed_s`
+    /// is the time since writing began, and `thinking_ms` still
+    /// carries the stretch that ended before it, straight off the
+    /// engine -- no tracking of osi's own either figure needs.
+    #[test]
+    fn prompt_live_figures_reads_writing_after_thinking() {
+        let plan = PlanTree::empty();
+        let mut model = RunModel::new();
+        model.observe(
+            &pi_state(
+                "ask",
+                json!({"first_token_at": "2026-10-08T11:46:44Z", "phase": "thinking"}),
+            ),
+            &plan,
+            ProcessState::Running,
+        );
+        let writing_state = pi_state(
+            "ask",
+            json!({
+                "first_token_at": "2026-10-08T11:46:44Z", "updated_at": "2026-10-08T11:46:49Z",
+                "phase": "writing", "phase_started_at": "2026-10-08T11:46:49Z",
+                "thinking_chars": 40, "thinking_ms": 5000, "text_tail": "The roof"
+            }),
+        );
+        model.observe(&writing_state, &plan, ProcessState::Running);
+        let node = flatten_state(&writing_state)
+            .get("prime.ask")
+            .cloned()
+            .unwrap();
+        let live =
+            prompt_live_figures(Some(&node), "prime.ask", &model, "2026-10-08T11:46:51Z").unwrap();
+        assert_eq!(live.phase.as_deref(), Some("writing"));
+        assert_eq!(live.text_tail.as_deref(), Some("The roof"));
+        // Writing began at 11:46:49, 2s before "now" (11:46:51).
+        assert_eq!(live.phase_elapsed_s, Some(2.0));
+        // The thinking stretch before it ran 5s, already ended.
+        assert_eq!(live.thinking_ms, Some(5000));
+    }
+
+    /// Writing with no thinking phase ever measured: `thinking_ms`
+    /// is absent (the model never published `thinking_chars` at
+    /// all), and the row has nothing to show for a thought time.
+    #[test]
+    fn prompt_live_figures_reads_writing_with_no_thinking() {
+        let plan = PlanTree::empty();
+        let mut model = RunModel::new();
+        let state = pi_state(
+            "ask",
+            json!({
+                "first_token_at": "2026-10-08T11:46:44Z", "phase": "writing",
+                "phase_started_at": "2026-10-08T11:46:44Z"
+            }),
+        );
+        model.observe(&state, &plan, ProcessState::Running);
+        let node = flatten_state(&state).get("prime.ask").cloned().unwrap();
+        let live =
+            prompt_live_figures(Some(&node), "prime.ask", &model, "2026-10-08T11:46:47Z").unwrap();
+        assert_eq!(live.phase.as_deref(), Some("writing"));
+        assert_eq!(live.phase_elapsed_s, Some(3.0));
+        assert_eq!(live.thinking_ms, None);
+    }
+
+    /// Thinking again after a stretch of writing: `thinking_ms`
+    /// already holds the first stretch, and `phase_elapsed_s` is the
+    /// time in this second thinking stretch alone, not the first one
+    /// over again.
+    #[test]
+    fn prompt_live_figures_reads_thinking_again_after_writing() {
+        let plan = PlanTree::empty();
+        let mut model = RunModel::new();
+        let state = pi_state(
+            "ask",
+            json!({
+                "first_token_at": "2026-10-08T11:46:44Z", "phase": "thinking",
+                "phase_started_at": "2026-10-08T11:46:52Z", "thinking_chars": 52,
+                "thinking_ms": 5000
+            }),
+        );
+        model.observe(&state, &plan, ProcessState::Running);
+        let node = flatten_state(&state).get("prime.ask").cloned().unwrap();
+        let live =
+            prompt_live_figures(Some(&node), "prime.ask", &model, "2026-10-08T11:46:55Z").unwrap();
+        assert_eq!(live.phase.as_deref(), Some("thinking"));
+        assert_eq!(live.phase_elapsed_s, Some(3.0));
+        assert_eq!(live.thinking_ms, Some(5000));
+    }
+
+    /// An engine that publishes `phase` but not `phase_started_at`/
+    /// `thinking_ms` (older than #884) gives neither timing figure --
+    /// a front end reads the phase word alone, never a crash or a
+    /// clock of its own.
+    #[test]
+    fn prompt_live_figures_reads_a_phase_with_no_timing_keys_from_an_older_engine() {
+        let plan = PlanTree::empty();
+        let mut model = RunModel::new();
+        let state = pi_state(
+            "ask",
+            json!({"first_token_at": "2026-10-08T11:46:44Z", "phase": "thinking"}),
+        );
+        model.observe(&state, &plan, ProcessState::Running);
+        let node = flatten_state(&state).get("prime.ask").cloned().unwrap();
+        let live =
+            prompt_live_figures(Some(&node), "prime.ask", &model, "2026-10-08T11:46:46Z").unwrap();
+        assert_eq!(live.phase.as_deref(), Some("thinking"));
+        assert_eq!(live.phase_elapsed_s, None);
+        assert_eq!(live.thinking_ms, None);
+    }
+
+    /// A `phase_started_at` the local clock reads as still in the
+    /// future (a second of clock skew between the engine and osi)
+    /// reads as `0.0`, never a negative duration.
+    #[test]
+    fn prompt_live_figures_clamps_a_phase_started_at_ahead_of_now_to_zero() {
+        let plan = PlanTree::empty();
+        let mut model = RunModel::new();
+        let state = pi_state(
+            "ask",
+            json!({
+                "first_token_at": "2026-10-08T11:46:44Z", "phase": "thinking",
+                "phase_started_at": "2026-10-08T11:46:47Z", "thinking_chars": 12, "thinking_ms": 0
+            }),
+        );
+        model.observe(&state, &plan, ProcessState::Running);
+        let node = flatten_state(&state).get("prime.ask").cloned().unwrap();
+        let live =
+            prompt_live_figures(Some(&node), "prime.ask", &model, "2026-10-08T11:46:46Z").unwrap();
+        assert_eq!(live.phase_elapsed_s, Some(0.0));
+    }
+
+    /// A late attach: the very first state osi ever observes for
+    /// this path is already mid-writing, with no earlier
+    /// `"thinking"` state it watched happen -- the times read right
+    /// at once, straight off the engine's own keys rather than built
+    /// up from osi's own observations over time.
+    #[test]
+    fn prompt_live_figures_reads_a_late_attach_mid_writing_at_once() {
+        let plan = PlanTree::empty();
+        let mut model = RunModel::new();
+        let state = pi_state(
+            "ask",
+            json!({
+                "first_token_at": "2026-10-08T11:46:44Z", "phase": "writing",
+                "phase_started_at": "2026-10-08T11:46:49Z", "thinking_chars": 40,
+                "thinking_ms": 5000, "text_tail": "The roof"
+            }),
+        );
+        model.observe(&state, &plan, ProcessState::Running);
+        let node = flatten_state(&state).get("prime.ask").cloned().unwrap();
+        let live =
+            prompt_live_figures(Some(&node), "prime.ask", &model, "2026-10-08T11:46:51Z").unwrap();
+        assert_eq!(live.phase.as_deref(), Some("writing"));
+        assert_eq!(live.phase_elapsed_s, Some(2.0));
+        assert_eq!(live.thinking_ms, Some(5000));
+    }
+
+    /// An adapter with no `phase` field at all (anything but `pi`/
+    /// `claude_code`) reads `phase: None` and neither timing figure.
+    #[test]
+    fn prompt_live_figures_reads_no_phase_from_an_adapter_that_never_publishes_one() {
+        let plan = PlanTree::empty();
+        let mut model = RunModel::new();
+        let state = json!({"prime": {"value": null, "meta": {"completed_at": null},
+            "ask": {"value": null, "meta": {
+                "created_at": "2026-10-08T11:46:43Z", "completed_at": null,
+                "adapter": "ollama", "model": "m", "prompt_chars": 20,
+                "live": {
+                    "v": 1, "attempt": 0, "adapter": "ollama", "model": "m",
+                    "started_at": "2026-10-08T11:46:43Z", "updated_at": "2026-10-08T11:46:44Z",
+                    "streaming": true, "first_token_at": "2026-10-08T11:46:44Z",
+                    "tokens_sent": null, "tokens_sent_estimate": 10,
+                    "tokens_received": null, "tokens_received_estimate": 2,
+                    "chars_received": 11, "tokens_per_second": null
+                }
+            }}
+        }});
+        model.observe(&state, &plan, ProcessState::Running);
+        let node = flatten_state(&state).get("prime.ask").cloned().unwrap();
+        let live =
+            prompt_live_figures(Some(&node), "prime.ask", &model, "2026-10-08T11:46:46Z").unwrap();
+        assert_eq!(live.phase, None);
+        assert_eq!(live.phase_elapsed_s, None);
+        assert_eq!(live.thinking_ms, None);
+    }
+
     /// A fresh `start` at a path clears any progress line left over
     /// from an earlier attempt -- a stale reading must never outlive
     /// its own attempt.
@@ -3568,6 +4156,7 @@ mod tests {
             ts: "t1".to_string(),
             id: Some(2),
             path: "prime.ask".to_string(),
+            label: None,
         });
         assert!(model.progress_at("prime.ask").is_none());
     }
@@ -3786,6 +4375,7 @@ mod tests {
             ts: "2026-01-01T11:00:00Z".to_string(),
             id: Some(1),
             path: "prime.fan.iter_0.work".to_string(),
+            label: None,
         });
         assert_eq!(
             model.event_started_at("prime.fan.iter_0.work"),
@@ -3814,6 +4404,7 @@ mod tests {
             ts: "2026-01-01T11:00:01Z".to_string(),
             id: Some(2),
             path: "prime.fan.iter_0.work".to_string(),
+            label: None,
         });
         assert_eq!(model.event_duration_s("prime.fan.iter_0.work"), None);
         assert_eq!(
@@ -4508,6 +5099,7 @@ mod tests {
             ts: "t0".to_string(),
             id: Some(1),
             path: "prime.fan.a".to_string(),
+            label: None,
         });
         let state = json!({"prime": {"value": null, "meta": {"completed_at": null}}});
         let rows = model.observe(&state, &PlanTree::empty(), ProcessState::Running);
@@ -4521,6 +5113,7 @@ mod tests {
             ts: "t0".to_string(),
             id: Some(1),
             path: "prime.a".to_string(),
+            label: None,
         });
         model.observe_event(&Event::End {
             ts: "t1".to_string(),
@@ -4539,6 +5132,7 @@ mod tests {
             ts: "t0".to_string(),
             id: Some(2),
             path: "prime.b".to_string(),
+            label: None,
         });
         model.observe_event(&Event::End {
             ts: "t1".to_string(),
@@ -4620,6 +5214,7 @@ mod tests {
             ts: "t0".to_string(),
             id: Some(1),
             path: "prime.flaky".to_string(),
+            label: None,
         });
         model.observe_event(&Event::End {
             ts: "t1".to_string(),
@@ -4646,6 +5241,7 @@ mod tests {
             ts: "t0".to_string(),
             id: Some(1),
             path: "prime.slow".to_string(),
+            label: None,
         });
         model.observe_event(&Event::RunEnd {
             ts: "t1".to_string(),
@@ -4666,6 +5262,7 @@ mod tests {
             ts: "t0".to_string(),
             id: Some(1),
             path: "prime.slow".to_string(),
+            label: None,
         });
         assert!(!model.run_ended_by_events());
         let state = json!({"prime": {"value": null, "meta": {"completed_at": null}}});
@@ -4699,6 +5296,7 @@ mod tests {
             ts: "t0".to_string(),
             id: Some(1),
             path: "prime.flaky".to_string(),
+            label: None,
         });
         model.observe_event(&Event::End {
             ts: "t1".to_string(),
@@ -4717,6 +5315,7 @@ mod tests {
             ts: "t2".to_string(),
             id: Some(2),
             path: "prime.flaky".to_string(),
+            label: None,
         });
         let state = json!({"prime": {"value": null, "meta": {"completed_at": null}}});
         let rows = model.observe(&state, &PlanTree::empty(), ProcessState::Running);
@@ -4735,6 +5334,7 @@ mod tests {
             ts: "t0".to_string(),
             id: Some(7),
             path: "prime.flaky".to_string(),
+            label: None,
         });
         model.observe_event(&Event::End {
             ts: "t1".to_string(),
@@ -4765,11 +5365,13 @@ mod tests {
             ts: "t0".to_string(),
             id: Some(1),
             path: "prime.u_nap".to_string(),
+            label: None,
         });
         model.observe_event(&Event::Start {
             ts: "t1".to_string(),
             id: Some(2),
             path: "prime.u_nap".to_string(),
+            label: None,
         });
         model.observe_event(&Event::End {
             ts: "t2".to_string(),
@@ -4916,6 +5518,7 @@ mod tests {
             ts: "2026-01-01T00:00:00Z".to_string(),
             id: Some(1),
             path: "prime.u_nap".to_string(),
+            label: None,
         });
         model.observe_event(&Event::End {
             ts: "2026-01-01T00:00:05Z".to_string(),
@@ -4934,6 +5537,7 @@ mod tests {
             ts: "2026-01-01T00:00:05Z".to_string(),
             id: Some(2),
             path: "prime.u_nap".to_string(),
+            label: None,
         });
         model.observe_event(&Event::End {
             ts: "2026-01-01T00:00:12Z".to_string(),
@@ -4971,6 +5575,7 @@ mod tests {
             ts: "2026-01-01T00:00:00Z".to_string(),
             id: Some(1),
             path: "prime.gate".to_string(),
+            label: None,
         });
         model.observe_event(&Event::End {
             ts: "2026-01-01T00:00:05Z".to_string(),
@@ -5031,11 +5636,13 @@ mod tests {
             ts: "2026-01-01T00:00:00Z".to_string(),
             id: Some(1),
             path: "prime.u_nap".to_string(),
+            label: None,
         });
         model.observe_event(&Event::Start {
             ts: "2026-01-01T00:00:01Z".to_string(),
             id: Some(2),
             path: "prime.u_nap".to_string(),
+            label: None,
         });
         model.observe_event(&Event::End {
             ts: "2026-01-01T00:00:05Z".to_string(),
@@ -5140,6 +5747,7 @@ mod tests {
                 ts: "2026-01-01T00:00:00Z".to_string(),
                 id: Some(id),
                 path: "prime.loop.nap".to_string(),
+                label: None,
             });
             model.observe_event(&Event::End {
                 ts: "2026-01-01T00:01:00Z".to_string(),
@@ -5316,5 +5924,160 @@ mod tests {
                 "path {path} diverged"
             );
         }
+    }
+
+    /// A prompt's own reply and prompt sent, both
+    /// longer than 800 code points, are kept split into their own
+    /// opening and closing 400 once the node that carried them
+    /// leaves the state -- never the whole middle.
+    #[test]
+    fn kept_row_text_splits_a_long_reply_and_prompt_sent_once_the_node_leaves_state() {
+        let plan = PlanTree::empty();
+        let mut model = RunModel::new();
+        let reply = "r".repeat(900);
+        let prompt_sent = "p".repeat(900);
+        let present = json!({"prime": {"value": null, "meta": {}, "pass": {"value": null, "meta": {},
+            "ask": {"value": reply, "meta": {
+                "created_at": "2026-10-08T11:46:43Z", "completed_at": "2026-10-08T11:46:49Z",
+                "adapter": "pi", "model": "staged", "prompt_sent": prompt_sent,
+                "tokens_sent": 10, "tokens_received": 20
+            }}
+        }}});
+        model.observe(&present, &plan, ProcessState::Running);
+        // The `ask` node leaves the state once its own `use` parent
+        // collapses to just its declared `outputs:` (issue #857) --
+        // `pass` keeps its own node, `ask` does not.
+        let left = json!({"prime": {"value": null, "meta": {},
+            "pass": {"value": "first answer", "meta": {"completed_at": "2026-10-08T11:46:49Z"}}
+        }});
+        model.observe(&left, &plan, ProcessState::Running);
+        let kept = model
+            .kept_row_text("prime.pass.ask")
+            .expect("kept text recorded while the node was still present");
+        assert!(kept.row_tail.starts_with("rrrr"), "{:?}", kept.row_tail);
+        let reply_halves = kept.reply.as_ref().expect("a long reply splits");
+        assert_eq!(reply_halves.opening, "r".repeat(400));
+        assert_eq!(
+            reply_halves.closing.as_deref(),
+            Some("r".repeat(400).as_str())
+        );
+        let prompt_halves = kept
+            .prompt_sent
+            .as_ref()
+            .expect("a long prompt sent splits");
+        assert_eq!(prompt_halves.opening, "p".repeat(400));
+        assert_eq!(
+            prompt_halves.closing.as_deref(),
+            Some("p".repeat(400).as_str())
+        );
+    }
+
+    /// A kept row's own `row_tail` is cut to 400 code points, the
+    /// same cap every other kept text already carries -- a tool's
+    /// own rendered command has no length limit of its own
+    /// otherwise (a prompt's own reply summary is already short,
+    /// `json_value_summary`'s own first-words cap).
+    #[test]
+    fn kept_row_text_cuts_row_tail_to_400_code_points() {
+        let plan = PlanTree::empty();
+        let mut model = RunModel::new();
+        let arg = "a".repeat(900);
+        let present = json!({"prime": {"value": null, "meta": {}, "pass": {"value": null, "meta": {},
+            "build": {"value": null, "meta": {
+                "created_at": "2026-10-08T11:46:43Z", "completed_at": "2026-10-08T11:46:49Z",
+                "provider": "shell",
+                "params_rendered": {"command": "echo", "args": [arg]}
+            }}
+        }}});
+        model.observe(&present, &plan, ProcessState::Running);
+        let left = json!({"prime": {"value": null, "meta": {},
+            "pass": {"value": "first answer", "meta": {"completed_at": "2026-10-08T11:46:49Z"}}
+        }});
+        model.observe(&left, &plan, ProcessState::Running);
+        let kept = model
+            .kept_row_text("prime.pass.build")
+            .expect("kept text recorded while the node was still present");
+        assert_eq!(kept.row_tail.chars().count(), 400);
+        assert_eq!(kept.row_tail, format!("echo {}", "a".repeat(395)));
+    }
+
+    /// A run with more than [`KEPT_ROW_TEXT_CAP`] finished steps
+    /// simultaneously in state, polled three times with nothing
+    /// changed, records each step's own text once rather than
+    /// churning the dedup map's own size back down to the cap on
+    /// every poll -- it is bounded by the number of distinct paths
+    /// the run has shown finished, same as `last_created_at`, never
+    /// by an eviction of its own. On the old dedup set (capped and
+    /// ordered by insertion, same as `kept_row_texts` itself), the
+    /// count below stayed at `KEPT_ROW_TEXT_CAP` however many of the
+    /// 1,500 steps were ever seen.
+    #[test]
+    fn kept_row_text_recorded_records_each_step_once_across_repeated_polls() {
+        let plan = PlanTree::empty();
+        let mut model = RunModel::new();
+        let mut prime = serde_json::Map::new();
+        prime.insert("value".to_string(), Value::Null);
+        prime.insert("meta".to_string(), json!({}));
+        let step_count = KEPT_ROW_TEXT_CAP + 500;
+        for i in 0..step_count {
+            let completed_at = format!("2026-01-01T00:{:02}:{:02}Z", (i / 60) % 60, i % 60);
+            prime.insert(
+                format!("step_{i:04}"),
+                json!({"value": format!("reply {i}"), "meta": {
+                    "adapter": "test",
+                    "created_at": "2026-01-01T00:00:00Z", "completed_at": completed_at,
+                }}),
+            );
+        }
+        let present = Value::Object(
+            [("prime".to_string(), Value::Object(prime))]
+                .into_iter()
+                .collect(),
+        );
+        for _ in 0..3 {
+            model.observe(&present, &plan, ProcessState::Running);
+        }
+        assert_eq!(
+            model.kept_row_text_recorded.len(),
+            step_count,
+            "a step already recorded must not be dropped and re-recorded by an unrelated step's eviction"
+        );
+        assert_eq!(
+            model
+                .kept_row_text(&format!("prime.step_{:04}", step_count - 1))
+                .expect("the most recently finished step keeps its text")
+                .row_tail,
+            format!("reply {}", step_count - 1)
+        );
+        assert!(
+            model.kept_row_text("prime.step_0000").is_none(),
+            "the oldest step is still past the real figures cap"
+        );
+    }
+
+    /// Only the 1,000 most recently finished
+    /// steps keep their own text -- an older one keeps its figures
+    /// (unbounded) and loses its text again once a 1,001st arrives.
+    #[test]
+    fn kept_row_text_drops_the_oldest_past_its_own_thousand_step_cap() {
+        let mut model = RunModel::new();
+        for i in 0..1001 {
+            model.note_kept_row_text(
+                &format!("prime.step_{i}"),
+                KeptRowText {
+                    row_tail: format!("reply {i}"),
+                    ..KeptRowText::default()
+                },
+            );
+        }
+        assert!(model.kept_row_text("prime.step_0").is_none());
+        assert_eq!(
+            model.kept_row_text("prime.step_1").unwrap().row_tail,
+            "reply 1"
+        );
+        assert_eq!(
+            model.kept_row_text("prime.step_1000").unwrap().row_tail,
+            "reply 1000"
+        );
     }
 }
