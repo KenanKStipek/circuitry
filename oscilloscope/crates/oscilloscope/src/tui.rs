@@ -28029,6 +28029,86 @@ mod tape_frame_goldens {
     }
 
     #[test]
+    fn flow_nested_120x30_matches_the_frame() {
+        let (rendered, flow_screen, now) = build_levels_flow_screen(
+            "nested",
+            17.5,
+            "prime.rounds.iter_1.round.items.iter_1.check",
+            "prime.rounds.iter_1.round.items.iter_1",
+        );
+        let mut app = App::new(false);
+        app.follow = true;
+        assert_flow_frame(
+            "flow--nested--120x30",
+            120,
+            30,
+            &rendered,
+            &flow_screen,
+            &now,
+            &mut app,
+            &[],
+        );
+    }
+
+    #[test]
+    fn flow_nested_80x24_matches_the_frame() {
+        let (rendered, flow_screen, now) = build_levels_flow_screen(
+            "nested",
+            17.5,
+            "prime.rounds.iter_1.round.items.iter_1.check",
+            "prime.rounds.iter_1.round.items.iter_1",
+        );
+        let mut app = App::new(false);
+        app.follow = true;
+        assert_flow_frame(
+            "flow--nested--80x24",
+            80,
+            24,
+            &rendered,
+            &flow_screen,
+            &now,
+            &mut app,
+            &[],
+        );
+    }
+
+    #[test]
+    fn flow_parallel_120x30_matches_the_frame() {
+        let (rendered, flow_screen, now) =
+            build_levels_flow_screen("parallel", 25.5, "prime.prep.tests", "prime");
+        let mut app = App::new(false);
+        app.follow = true;
+        assert_flow_frame(
+            "flow--parallel--120x30",
+            120,
+            30,
+            &rendered,
+            &flow_screen,
+            &now,
+            &mut app,
+            &[],
+        );
+    }
+
+    #[test]
+    fn flow_parallel_80x24_matches_the_frame() {
+        let (rendered, flow_screen, now) =
+            build_levels_flow_screen("parallel", 25.5, "prime.prep.tests", "prime");
+        let mut app = App::new(false);
+        app.follow = true;
+        assert_flow_frame(
+            "flow--parallel--80x24",
+            80,
+            24,
+            &rendered,
+            &flow_screen,
+            &now,
+            &mut app,
+            &[],
+        );
+    }
+
+    #[test]
     fn flow_normal_120x30_matches_the_frame() {
         let plan = demo_plan();
         let (_history_dir, history) = demo_history();
