@@ -414,7 +414,7 @@ pub fn signal_tile_finished_labels(
                 .map(|r| {
                     flat.get(&r.path)
                         .map(|n| {
-                            let (sent, received) = crate::model::node_tokens(&n.meta);
+                            let (sent, received) = crate::model::node_tokens(n.meta);
                             sent + received
                         })
                         .unwrap_or(0)

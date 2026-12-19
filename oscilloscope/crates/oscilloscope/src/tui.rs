@@ -3239,13 +3239,10 @@ fn tape_word_wrap(text: &str, width: usize) -> Vec<String> {
         let mut word = word;
         if current.is_empty() && word.chars().count() > width {
             while word.chars().count() > width {
-                let (head, rest) = {
-                    let mut chars = word.chars();
-                    let head: String = chars.by_ref().take(width).collect();
-                    (head, chars.as_str().to_string())
-                };
+                let mut chars = word.chars();
+                let head: String = chars.by_ref().take(width).collect();
                 lines.push(head);
-                word = Box::leak(rest.into_boxed_str());
+                word = chars.as_str();
             }
         }
         let extra = if current.is_empty() { 0 } else { 1 };
@@ -3268,6 +3265,20 @@ fn tape_word_wrap(text: &str, width: usize) -> Vec<String> {
         lines.push(String::new());
     }
     lines
+}
+
+#[cfg(test)]
+mod tape_word_wrap_tests {
+    use super::*;
+
+    #[test]
+    fn tape_word_wrap_hard_cuts_a_word_wider_than_the_width() {
+        assert_eq!(
+            tape_word_wrap("abcdefghij  kl", 4),
+            vec!["abcd", "efgh", "ij", "kl"]
+        );
+        assert_eq!(tape_word_wrap("ääääää", 3), vec!["äää", "äää"]);
+    }
 }
 
 /// The Status line's own glyph, word and style (issue #678's §2.1
@@ -25634,7 +25645,7 @@ mod tape_frame_goldens {
         plan: oscilloscope_core::plan::PlanTree,
         model: oscilloscope_core::model::RunModel,
         rendered: oscilloscope_core::render::RenderState,
-        flat: std::collections::BTreeMap<String, oscilloscope_core::model::NodeMeta>,
+        flat: std::collections::BTreeMap<String, oscilloscope_core::model::NodeMeta<'static>>,
     }
 
     fn snap6_combined_runs(now: &str) -> Vec<Snap6CombinedRun> {
@@ -25662,17 +25673,19 @@ mod tape_frame_goldens {
                 .unwrap_or_else(|e| panic!("{orchestration} doesn't compile: {e}"));
                 let plan = oscilloscope_core::plan::PlanTree::from_program(&program);
                 let snap_dir = fixtures_dir().join("multi/snap6").join(key);
-                let state = load_json(&snap_dir.join("state.live.json"));
+                // Kept for the rest of the test process: `flat` borrows it.
+                let state: &'static serde_json::Value =
+                    Box::leak(Box::new(load_json(&snap_dir.join("state.live.json"))));
                 let events = load_events(&snap_dir.join("events.jsonl"));
                 let mut model = oscilloscope_core::model::RunModel::new();
                 observe_all_events(&mut model, &events);
-                let flat = oscilloscope_core::model::flatten_state(&state);
+                let flat = oscilloscope_core::model::flatten_state(state);
                 let rendered = oscilloscope_core::render::build_folded(
                     &multi_basename(orchestration),
                     engine,
                     &plan,
                     &mut model,
-                    Some(&state),
+                    Some(state),
                     oscilloscope_core::model::ProcessState::Running,
                     0.0,
                     now,

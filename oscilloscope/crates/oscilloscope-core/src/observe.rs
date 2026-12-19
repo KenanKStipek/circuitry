@@ -39,6 +39,10 @@ fn fingerprint(path: &Path) -> Option<FileFingerprint> {
 pub struct LiveStatePoller {
     path: PathBuf,
     last: Option<FileFingerprint>,
+    /// The file's bytes, read into the same buffer on every poll, so
+    /// a state of tens of megabytes isn't allocated afresh each time
+    /// it changes (issue #865).
+    bytes: Vec<u8>,
 }
 
 impl LiveStatePoller {
@@ -46,6 +50,7 @@ impl LiveStatePoller {
         LiveStatePoller {
             path: path.into(),
             last: None,
+            bytes: Vec::new(),
         }
     }
 
@@ -60,10 +65,18 @@ impl LiveStatePoller {
         if Some(fp) == self.last {
             return None;
         }
-        let Ok(bytes) = fs::read(&self.path) else {
+        let Ok(mut file) = File::open(&self.path) else {
             return None;
         };
-        let Ok(value) = serde_json::from_slice(&bytes) else {
+        let size = file.metadata().map_or(0, |meta| meta.len() as usize);
+        self.bytes.clear();
+        // Grows by doubling, so a state that grows by a little on
+        // every write doesn't get a new buffer on every poll.
+        self.bytes.reserve(size);
+        if file.read_to_end(&mut self.bytes).is_err() {
+            return None;
+        }
+        let Ok(value) = serde_json::from_slice(&self.bytes) else {
             return None;
         };
         self.last = Some(fp);
