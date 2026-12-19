@@ -317,12 +317,17 @@ fn check_kept_row(engine: Option<&str>) {
     let child = spawn_osi_on_pty(&home, &slave, &args);
 
     // Wait for a screen that shows both at once: the first pass's
-    // own kept row (its reply's first words) and a still-running row
+    // own kept row (its reply's first words, and on the line under
+    // it the prompt it was asked) and a still-running row
     // (`\u{25cf}`) -- confirming "while the run is still going" right
     // before acting on it, rather than racing a step-start event
     // whose own screen draw could lag behind it.
     wait_for_screen(&captured, Duration::from_secs(30), |s| {
-        s.contains("first an") && s.contains('\u{25cf}') && s.contains("one question for this pass")
+        let lines: Vec<&str> = s.lines().collect();
+        let kept_row_shows_its_prompt = lines.windows(2).any(|pair| {
+            pair[0].contains("first an") && pair[1].contains("one question for this pass")
+        });
+        kept_row_shows_its_prompt && s.contains('\u{25cf}')
     });
 
     send_bytes(&mut master, b"g");
@@ -355,11 +360,37 @@ fn check_kept_row(engine: Option<&str>) {
     assert_no_leftover_process(work.path());
 }
 
-/// A plain `GET`/`POST` server for test 3: a `POST` answers, about
-/// two seconds later, with a small JSON body; anything else answers
+/// Holds the test server's `POST` answers until the test releases them.
+#[derive(Default)]
+struct HttpRelease {
+    released: std::sync::Mutex<bool>,
+    changed: std::sync::Condvar,
+}
+
+impl HttpRelease {
+    /// Lets every held and every later `POST` answer.
+    fn release(&self) {
+        *self.released.lock().unwrap() = true;
+        self.changed.notify_all();
+    }
+
+    /// Waits until [`Self::release`] has been called, at most a minute.
+    fn wait(&self) {
+        let guard = self.released.lock().unwrap();
+        let _ = self
+            .changed
+            .wait_timeout_while(guard, Duration::from_secs(60), |released| !*released)
+            .unwrap();
+    }
+}
+
+/// A plain `GET`/`POST` server for the `http` tool check: a `POST`
+/// answers with a small JSON body once the test has released it
+/// (at most a minute later), so the test reads the call's running
+/// row while the call is still waiting; anything else answers
 /// `404`. Talks to nothing but the engine under test on this
 /// loopback port.
-fn handle_http_test_connection(mut stream: TcpStream) {
+fn handle_http_test_connection(mut stream: TcpStream, release: &HttpRelease) {
     let mut buf = [0u8; 4096];
     let n = stream.read(&mut buf).unwrap_or(0);
     let request = String::from_utf8_lossy(&buf[..n]);
@@ -369,7 +400,7 @@ fn handle_http_test_connection(mut stream: TcpStream) {
         .and_then(|line| line.split_whitespace().next())
         .unwrap_or("");
     let (status, content_type, body): (&str, &str, &[u8]) = if method == "POST" {
-        std::thread::sleep(Duration::from_secs(2));
+        release.wait();
         (
             "200 OK",
             "application/json",
@@ -401,11 +432,14 @@ fn check_http_tool(engine: Option<&str>) {
 
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind a free loopback port");
     let port = listener.local_addr().expect("local_addr").port();
+    let release = std::sync::Arc::new(HttpRelease::default());
+    let server_release = std::sync::Arc::clone(&release);
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             match stream {
                 Ok(stream) => {
-                    std::thread::spawn(move || handle_http_test_connection(stream));
+                    let release = std::sync::Arc::clone(&server_release);
+                    std::thread::spawn(move || handle_http_test_connection(stream, &release));
                 }
                 Err(_) => break,
             }
@@ -449,6 +483,7 @@ fn check_http_tool(engine: Option<&str>) {
         !running.contains("alice") && !running.contains("secret123"),
         "no row may show the user name or query string:\n{running}"
     );
+    release.release();
 
     wait_for_run_end(&events_path, Duration::from_secs(30));
     // One wait for everything this reads off the ended screen:
