@@ -4379,6 +4379,60 @@ The elapsed figure is against the cursor's own instant -- live, or the scrub cut
 away from it -- never the run's own overall elapsed. The burst-naming row's own running label reads the same
 phase the same way, for a step the loop/`use` rule above names instead of a step row.
 
+**The Tape's own running-prompt row, preview, captions and labels (issue #864).** The row's own phase and
+elapsed (`tape_running_prompt_phase_text`, read by both the row and the detail pane's own `tape_prompt_pane_
+status_phase_text`) come from the engine's own `meta.live.phase_started_at`/`thinking_ms`, never a clock osi
+keeps itself: `waiting <t>` from the attempt's own `started_at` before the first token; `thinking <t>` once
+`phase` is `"thinking"`, `thinking_ms` plus the time since `phase_started_at`; `writing <w> · thought <t>`
+once `phase` is `"writing"`, the time since `phase_started_at` for `<w>` and `thinking_ms` for `<t>` (dropped
+when zero or absent); the phase word alone, no times, for an engine that publishes `phase` without the two
+keys. "Now" is always the caller's own `now` -- the run's observed time, a scrub cutoff, or (`osi watch`) the
+wall clock -- never `Instant::now()` inside this crate, so a replayed or ended run never keeps counting. A
+prompt's own preview line (`tape_running_prompt_preview`/`tape_running_reply_preview_line`) is the tail of
+`meta.live.text_tail`, cut from the left to the row's own width, prefixed `⋯ ` the moment the tail is non-
+empty; before that, the prompt sent's own last non-empty line, the same `tape_preview_line` every finished
+row already uses. `RunModel::observe_event`'s own `Report` arm records every `report` line's path and message
+(`ReportSighting`); `RunModel::latest_report_under` finds the newest one whose path sits at or under a given
+container, and `screens::build_tape` draws it as one `TapeItem::Caption` row, a `▸` line right above that
+container's own running children, replaced the instant a later report arrives and dropped the instant the
+container itself leaves the Now tree. A pass label (`tape_pass_label`) reads the loop's own `pass` event line
+first, then `meta.pass_labels` for a loop osi attached to mid-run; a step label reads its own `start` line's
+`meta.label` or the live node's own `meta.label`. Both stick once read, kept alongside the existing kept
+figures (`KeptRowText`, below) even after the node they came from has left the state, so a label already
+shown never disappears under it. `tape_prompt_pane_status_phase_text` and `tape_normal_detail_lines`' own
+Reply block read `Reply So Far · <n> t` in place of the finished pane's `Reply · <n> t` for exactly as long as
+the node is still running, following the same tail the row's own preview does.
+
+**Kept row text (issue #864, on top of #857's kept figures).** `KeptRowText` records, at the same "just
+finished" moment a `use` child's own completion already keeps its figures, the row's own last-drawn text
+(a finished prompt's reply opening, a tool's own rendered command) and, for the full detail pane, the
+prompt sent and the reply each as a `KeptHalves` -- whole up to 800 code points, split into its own opening
+and closing 400 past that -- never the whole middle of a long text. The pane says the full text left the
+state with the `use` child in its place. `KEPT_ROW_TEXT_CAP` (1,000 entries) bounds how many steps' own text
+a long run keeps this way at all. A kept row still sits in the finished list at the position its own finish
+time puts it, exactly where a still-running node would.
+
+**An `http` tool's own row and pane (issue #864).** `is_http_tool_row` and `tape_http_call_status_prefix`,
+on top of `plan::parse_http_address`'s own hand-rolled parse (scheme, userinfo, query string and fragment
+all dropped, an IPv6 host's own brackets kept), read the method, the host and path, the status once there
+is one, and the reply's own summary, the same row and pane shape a `shell` tool's command and output
+already have.
+
+Tests: `oscilloscope-core/src/screens.rs` unit-tests `tape_running_prompt_phase_text`/`tape_prompt_pane_
+status_phase_text` against every state above (thinking, writing after thinking, writing with no thinking,
+thinking again after a prior writing stretch, the two keys absent, `phase_started_at` a second ahead of
+`now` by clock skew clamping to `0s` rather than going negative, and a late attach whose first observed
+state is already mid-writing reading the right times at once), `build_tape_shows_a_reports_own_caption_
+above_its_running_pass`, `tape_tool_what_reads_the_kept_text_for_a_templated_command_once_the_node_is_gone`
+and `build_tape_orders_a_kept_row_by_when_it_actually_finished`. `oscilloscope/src/tui.rs` adds three
+golden tests, `tape_streaming_{187x61,120x30,80x24}_matches_the_frame`, against a new fixture
+(`design/fixtures/streaming/`: a labelled `each` loop whose body reports, asks a prompt through the `pi`
+adapter -- staged with a fixture script that prints real streamed deltas -- and runs a tool), frozen a few
+seconds into the first pass's own reply. `oscilloscope/tests/e2e_tui_pty_activity.rs` drives the same staged
+`pi` on a live PTY on both engines, waiting for what the screen shows at each step rather than for a number
+of seconds: the phase moving from thinking to writing as the tail grows, a report caption appearing and then
+being replaced by the next pass's own, and a pass reading its own label.
+
 ### 6.3f A run that starts while `osi watch` is already open on its own directory (issue #870)
 
 `osi watch <dir>` keeps polling the same `--events`/live-state paths for as long as it stays open, including once the run it first attached to has ended (§6.3's own "stays up for `q`/Ctrl-C to leave"). A new run can start in that same directory before then: one run after another into one directory (a batch, a loop), or a second engine replacing a first one that is still going. Either way, osi switches to the new run rather than staying on the old one:
