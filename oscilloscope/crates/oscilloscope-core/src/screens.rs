@@ -6466,8 +6466,6 @@ fn build_selected_band_lane(
     })
 }
 
-/// `rows` is always `render::RenderState::unfolded_rows`, never
-/// `RenderState::rows` -- the tree screen's own folding plays no
 /// The indicator row's own ends at `level` (DESIGN.md §6.3g): at
 /// the run's own root, `(None, None)` -- the caller falls back to
 /// `Start`/`End` on its own; at a level inside a loop's own pass,
@@ -6486,6 +6484,8 @@ fn level_neighbours(
     crate::level::pass_neighbours(rows, flat, plan, state, level)
 }
 
+/// `rows` is always `render::RenderState::unfolded_rows`, never
+/// `RenderState::rows` -- the tree screen's own folding plays no
 /// part in the rail (`rail::build_rail`'s own doc comment).
 /// `folded_rows` is `RenderState::rows`, the same input the Tape's
 /// and the Signal's own builders take: the status line's "newest
