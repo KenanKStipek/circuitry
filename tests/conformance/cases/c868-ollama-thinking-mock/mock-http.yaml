@@ -1,0 +1,26 @@
+- request:
+    method: POST
+    path: /api/generate
+  response:
+    status: 200
+    reason: OK
+    headers:
+      Content-Type: application/json
+    body: |
+      {"response": "", "thinking": "weighing the question. ", "done": false}
+      {"response": "", "thinking": "a short reply will do.", "done": false}
+      {"response": "hello ", "done": false}
+      {"response": "from ollama", "done": false}
+      {"response": "", "done": true, "prompt_eval_count": 7, "eval_count": 5, "done_reason": "stop"}
+- request:
+    method: POST
+    path: /api/generate
+  response:
+    status: 200
+    reason: OK
+    headers:
+      Content-Type: application/json
+    body: |
+      {"response": "hello ", "done": false}
+      {"response": "from ollama", "done": false}
+      {"response": "", "done": true, "prompt_eval_count": 7, "eval_count": 5, "done_reason": "stop"}

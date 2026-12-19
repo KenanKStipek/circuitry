@@ -137,6 +137,31 @@ effects:
     params: {command: echo, args: [\"done\"], allowed_commands: [echo]}
 ";
 
+/// [`DOC_REPLACEMENT`] with a `step_a` that runs until the test creates
+/// `release` (at most 60 s) instead of for one second: the test, not a
+/// `sleep`, decides when the second run ends, so a watch that has to be
+/// seen showing it running has as long as it needs to draw it.
+fn doc_replacement_held(release: &Path) -> String {
+    format!(
+        "\
+effects:
+  - type: tool
+    name: quick
+    provider: shell
+    params: {{command: echo, args: [\"go\"], allowed_commands: [echo]}}
+  - type: tool
+    name: step_a
+    provider: shell
+    params: {{command: sh, args: [\"-c\", \"i=0; while [ ! -f '{}' ] && [ $i -lt 600 ]; do sleep 0.1; i=$((i+1)); done\"], allowed_commands: [sh]}}
+  - type: tool
+    name: step_b
+    provider: shell
+    params: {{command: echo, args: [\"done\"], allowed_commands: [echo]}}
+",
+        release.display()
+    )
+}
+
 fn engine_command(engine: &str, home: &TestHome, doc: &Path, config: &Path) -> Command {
     let mut cmd = if engine == "cof" {
         let mut cmd = Command::new("cof");
@@ -707,7 +732,8 @@ fn check_glance_follows_a_second_run(engine: &str) {
     let work = tempfile::tempdir().unwrap();
     let run_dir = tempfile::tempdir().unwrap();
     let (doc, config) = write_fixture(engine, work.path(), DOC_REPLACED_WHILE_RUNNING);
-    let doc2 = write_doc(work.path(), "do2.yml", DOC_REPLACEMENT);
+    let release = work.path().join("release");
+    let doc2 = write_doc(work.path(), "do2.yml", &doc_replacement_held(&release));
     let events_path = run_dir.path().join("events.jsonl");
 
     // `--glance`'s own loop exits the moment the run it's watching
@@ -754,8 +780,11 @@ fn check_glance_follows_a_second_run(engine: &str) {
     wait_for_a_different_run_start(&events_path, &run1_id, Duration::from_secs(30));
     wait_for_step_start(&events_path, "prime.step_a", Duration::from_secs(30));
     wait_for_screen(&captured_buf, Duration::from_secs(15), |s| {
-        s.contains("running ") && glance_elapsed_seconds(s, "running").is_some_and(|e| e < 2.0)
+        // The first run's line read at least 3 s above and only grows, so
+        // anything under 3 s is the second run's own.
+        s.contains("running ") && glance_elapsed_seconds(s, "running").is_some_and(|e| e < 3.0)
     });
+    std::fs::write(&release, b"").expect("release the second run's step_a");
 
     // Stopped only now that the switch has already been observed --
     // left running any longer would mean two engines writing the

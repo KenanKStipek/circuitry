@@ -61,11 +61,9 @@ class GenerateProgress:
     It exists only to build ``meta.live``'s ``text_tail``/``thinking_tail``
     (#856) — never put in ``--events``' own ``progress`` line, which keeps
     exactly the counts it always has. ``kind`` tells a text delta from a
-    thinking one; ``pi`` and ``claude_code`` are the only adapters that set
-    it today (ollama, the OpenAI-compatible family, anthropic and scripted
-    leave it ``None`` for every delta, and report no delta at all for
-    thinking, which the protocols of the first three do distinguish —
-    #868 tracks publishing it for them too).
+    thinking one; ``pi``, ``claude_code``, ``ollama``, the OpenAI-
+    compatible family and ``anthropic`` all set it (#856, #868) --
+    ``scripted`` leaves it ``None`` for every delta.
     ``None`` — the default — also covers "not text" (a token-count-only
     delta), and is always treated as text when it carries any
     ``delta_text``.

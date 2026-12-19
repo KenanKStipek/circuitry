@@ -1,0 +1,8 @@
+{
+  "spec_case": "issue #868: the OpenAI-compatible family streams a thinking delta under reasoning_content or reasoning before the reply",
+  "description": "Three effects against the same lmstudio-shaped Chat Completions stream: the first's thinking arrives under `reasoning_content`, the second's under `reasoning`, and the third carries both keys with the same text in one delta, which counts once. All three assemble the identical reply text, with no thinking text in the value, and match the fourth effect's token counts and finish_reason, which gets the identical reply with no thinking field at all.",
+  "engines": ["python", "electricity"],
+  "config": "config.json",
+  "expect": "success",
+  "mock_http_fixture": "mock-http.yaml"
+}

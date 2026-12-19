@@ -442,6 +442,10 @@ impl Adapter for OpenAiAdapter {
         self.streams
     }
 
+    fn distinguishes_thinking(&self) -> bool {
+        true
+    }
+
     async fn check(&self) -> CheckResult {
         let mut missing = Vec::new();
         if std::env::var(&self.api_key_env)
