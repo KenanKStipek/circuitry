@@ -1,4 +1,4 @@
-{"v":1,"seq":0,"ts":"2026-11-10T03:33:21.250Z","ev":"run_start","run_id":"62e3510e-3a9e-47ff-8782-60e13200d8a0","orchestration":"orchestration.yml","config":"config.json","engine":"cof 0.1.0","pid":15470}
+{"v":1,"seq":0,"ts":"2026-11-10T03:33:21.250Z","ev":"run_start","run_id":"62e3510e-3a9e-47ff-8782-60e13200d8a0","orchestration":"orchestration.yml","label":"schema-invalid-enum","config":"config.json","engine":"cof 0.1.0","pid":15470}
 {"v":1,"seq":1,"ts":"2026-11-10T03:33:21.251Z","ev":"start","id":0,"path":"prime"}
 {"v":1,"seq":2,"ts":"2026-11-10T03:33:21.252Z","ev":"start","id":1,"path":"prime.ask"}
 {"v":1,"seq":3,"ts":"2026-11-10T03:33:21.254Z","ev":"end","id":1,"path":"prime.ask","ok":false,"ms":2,"error":"Schema validation failed: 'blue' is not one of ['red', 'green']"}

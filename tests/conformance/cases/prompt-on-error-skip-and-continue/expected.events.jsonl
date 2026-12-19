@@ -1,4 +1,4 @@
-{"v":1,"seq":0,"ts":"2026-11-10T03:33:11.160Z","ev":"run_start","run_id":"218e2999-08c5-4306-a120-0978ce8b251d","orchestration":"orchestration.yml","config":"config.json","engine":"cof 0.1.0","pid":15239}
+{"v":1,"seq":0,"ts":"2026-11-10T03:33:11.160Z","ev":"run_start","run_id":"218e2999-08c5-4306-a120-0978ce8b251d","orchestration":"orchestration.yml","label":"prompt-on-error-skip-and-continue","config":"config.json","engine":"cof 0.1.0","pid":15239}
 {"v":1,"seq":1,"ts":"2026-11-10T03:33:11.161Z","ev":"start","id":0,"path":"prime"}
 {"v":1,"seq":2,"ts":"2026-11-10T03:33:11.162Z","ev":"start","id":1,"path":"prime.skip_me"}
 {"v":1,"seq":3,"ts":"2026-11-10T03:33:11.166Z","ev":"end","id":1,"path":"prime.skip_me","ok":false,"ms":4,"error":"All adapter attempts failed: [{'adapter': 'scripted', 'model': 'm', 'status': 'failed', 'error': \"scripted adapter: no reply configured for path 'prime.skip_me'\", 'tokens_sent': None, 'tokens_received': None}]"}

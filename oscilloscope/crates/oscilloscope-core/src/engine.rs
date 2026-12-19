@@ -31,7 +31,7 @@ pub struct RunSpec {
     pub run_dir: PathBuf,
     /// `osi <doc> --label TEXT` (issue #752), passed through to
     /// whichever engine runs this: literal text that wins over the
-    /// document's own `label:` template. `None` with no `--label`
+    /// document's own `name:` template. `None` with no `--label`
     /// given at all -- `osi watch` never sets this, since it never
     /// launches anything.
     pub label: Option<String>,

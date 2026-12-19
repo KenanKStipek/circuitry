@@ -1,4 +1,4 @@
-{"v":1,"seq":0,"ts":"2026-11-10T03:32:39.287Z","ev":"run_start","run_id":"c4639426-279c-45d2-8162-a91630af51c3","orchestration":"orchestration.yml","config":"materialized-config.json","engine":"cof 0.1.0","pid":14701}
+{"v":1,"seq":0,"ts":"2026-11-10T03:32:39.287Z","ev":"run_start","run_id":"c4639426-279c-45d2-8162-a91630af51c3","orchestration":"orchestration.yml","label":"ollama-chat-roles-images-mock","config":"materialized-config.json","engine":"cof 0.1.0","pid":14701}
 {"v":1,"seq":1,"ts":"2026-11-10T03:32:39.289Z","ev":"start","id":0,"path":"prime"}
 {"v":1,"seq":2,"ts":"2026-11-10T03:32:39.289Z","ev":"start","id":1,"path":"prime.chat"}
 {"v":1,"seq":3,"ts":"2026-11-10T03:32:39.311Z","ev":"end","id":1,"path":"prime.chat","ok":true,"ms":22}

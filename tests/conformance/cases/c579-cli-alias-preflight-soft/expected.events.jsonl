@@ -1,4 +1,4 @@
-{"v":1,"seq":0,"ts":"2026-11-10T03:31:48.251Z","ev":"run_start","run_id":"7e37094f-e3f1-41e7-b566-ad0cae8fca92","orchestration":"orchestration.yml","config":"config.json","engine":"cof 0.1.0","pid":13918}
+{"v":1,"seq":0,"ts":"2026-11-10T03:31:48.251Z","ev":"run_start","run_id":"7e37094f-e3f1-41e7-b566-ad0cae8fca92","orchestration":"orchestration.yml","label":"c579-cli-alias-preflight-soft","config":"config.json","engine":"cof 0.1.0","pid":13918}
 {"v":1,"seq":1,"ts":"2026-11-10T03:31:48.252Z","ev":"start","id":0,"path":"prime"}
 {"v":1,"seq":2,"ts":"2026-11-10T03:31:48.253Z","ev":"start","id":1,"path":"prime.ask"}
 {"v":1,"seq":3,"ts":"2026-11-10T03:31:48.258Z","ev":"end","id":1,"path":"prime.ask","ok":false,"ms":6,"error":"All adapter attempts failed: [{'adapter': 'claude_alt', 'model': 'm', 'status': 'failed', 'error': \"circuitry-test-missing-claude could not be started (circuitry-test-missing-claude): [Errno 2] No such file or directory: 'circuitry-test-missing-claude'\", 'tokens_sent': None, 'tokens_received': None}]"}

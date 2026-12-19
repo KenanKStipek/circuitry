@@ -94,6 +94,7 @@
       "completed_at": "2026-11-09T02:20:22.952476+00:00",
       "document_hash": "43a6174053f8288c80db0097ae8690ff6e4da839bbde13661e8176614c8883e5",
       "dry_run": false,
+      "label": "c23-out-plain-vs-pretty",
       "orchestration_path": "orchestration.yml",
       "run_id": "3b8d5871-79ab-4d56-956e-36257e39de42",
       "started_at": "2026-11-09T02:20:22.950267+00:00",

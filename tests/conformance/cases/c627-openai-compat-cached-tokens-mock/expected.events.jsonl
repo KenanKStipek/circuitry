@@ -1,4 +1,4 @@
-{"v":1,"seq":0,"ts":"2026-12-15T20:13:04.767Z","ev":"run_start","run_id":"b79454a9-a91c-4d2f-aed7-ea54839e40bb","orchestration":"orchestration.yml","config":"materialized-config.json","engine":"cof 0.1.0","pid":64680}
+{"v":1,"seq":0,"ts":"2026-12-15T20:13:04.767Z","ev":"run_start","run_id":"b79454a9-a91c-4d2f-aed7-ea54839e40bb","orchestration":"orchestration.yml","label":"c627-openai-compat-cached-tokens-mock","config":"materialized-config.json","engine":"cof 0.1.0","pid":64680}
 {"v":1,"seq":1,"ts":"2026-12-15T20:13:04.769Z","ev":"start","id":0,"path":"prime"}
 {"v":1,"seq":2,"ts":"2026-12-15T20:13:04.769Z","ev":"start","id":1,"path":"prime.greeting"}
 {"v":1,"seq":3,"ts":"2026-12-15T20:13:04.791Z","ev":"end","id":1,"path":"prime.greeting","ok":true,"ms":22,"tokens_sent":111,"tokens_received":7,"tokens_cached_in":96}

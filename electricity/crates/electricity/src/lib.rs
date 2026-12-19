@@ -2209,7 +2209,7 @@ pub async fn run_orchestration_with_config(
     // for_label` holds its final resolved values (the same namespace
     // step 10 above just wrote into the store). `--label` is literal
     // text and always wins over the document's own; otherwise the
-    // document's top-level `label:` template renders against
+    // document's top-level `name:` template (#908) renders against
     // `{"input": ...}` only -- nothing has run yet. A render failure
     // warns once (`crate::label`) and the run continues with no label;
     // either way the result passes through the same cleaning before it
@@ -2227,7 +2227,7 @@ pub async fn run_orchestration_with_config(
             let label_template = loaded
                 .document
                 .as_dict()
-                .and_then(|d| d.get(&Value::Str("label".to_string())))
+                .and_then(|d| d.get(&Value::Str("name".to_string())))
                 .and_then(|v| v.as_str());
             let (label_value, label_warning) =
                 label::render_document_label(label_template, input_namespace_for_label);
@@ -2306,7 +2306,7 @@ pub async fn run_orchestration_with_config(
     );
     if let Some(label_text) = &run_label {
         // Absent entirely with no label, so an existing --out/state file
-        // with no `label:`/`--label` is byte-for-byte unchanged (#752).
+        // with no `name:`/`--label` is byte-for-byte unchanged (#752).
         store.set_leaf(
             &last_run_node,
             Value::Str("label".to_string()),

@@ -1,4 +1,4 @@
-{"v":1,"seq":0,"ts":"2026-11-18T21:35:55.987Z","ev":"run_start","run_id":"5301aa14-be9e-4ccf-b683-4a216f8346d2","orchestration":"orchestration.yml","config":"config.json","engine":"cof 0.1.0","pid":8333}
+{"v":1,"seq":0,"ts":"2026-11-18T21:35:55.987Z","ev":"run_start","run_id":"5301aa14-be9e-4ccf-b683-4a216f8346d2","orchestration":"orchestration.yml","label":"c513-model-if-adapter-error","config":"config.json","engine":"cof 0.1.0","pid":8333}
 {"v":1,"seq":1,"ts":"2026-11-18T21:35:55.988Z","ev":"start","id":0,"path":"prime"}
 {"v":1,"seq":2,"ts":"2026-11-18T21:35:55.988Z","ev":"start","id":1,"path":"prime.gate"}
 {"v":1,"seq":3,"ts":"2026-11-18T21:35:55.988Z","ev":"decision","path":"prime.gate","kind":"if","mode":"model","branch":"else","answer":null,"error":"scripted adapter: server_error at 'prime.gate'"}

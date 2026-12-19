@@ -1,5 +1,4 @@
-name: c752-label-from-input
-label: "ticket {{input.ticket}}"
+name: "ticket {{input.ticket}}"
 interface:
   inputs:
     ticket:

@@ -625,14 +625,14 @@ def _mask_profile_schema_validation_lines(
 #: `structural_errors` (`core/document_check.py`) joins up to five kinds
 #: of line under this one header: a real `schema_errors` line (`f"
 #: {location}: {e.message}"`, wrapping a genuine `jsonschema.
-#: ValidationError.message` -- third-party), and four of the module's
-#: own hand-written sentences (`unknown_key_errors`'s near-miss text,
-#: `group_field_errors`'s `'group' is only allowed on ...` text,
+#: ValidationError.message` -- third-party), and five of the module's
+#: own hand-written sentences (`unknown_key_errors`'s near-miss text and
+#: its top-level `label` refusal (#908), `group_field_errors`'s `'group' is only allowed on ...` text,
 #: `interface_unknown_type_errors`'s `... is not a recognized type ...`
 #: text, `interface_default_type_errors`'s `declared type ... but ...`
 #: text) that merely happen to contain a colon too and are never
 #: `jsonschema`'s own wording -- `_DOCUMENT_VALIDATION_OWN_LINE_RE` names
-#: all four, plus `core/compiler.py::unknown_concurrency_group_errors`'s
+#: all five, plus `core/compiler.py::unknown_concurrency_group_errors`'s
 #: own `group '<name>' is not defined in runtime.concurrency_groups --
 #: known groups: ...` line (`cli/runtime_shim.py`'s second gate, same
 #: header, no `<location>: ` prefix at all). Reaches only `meta.error`/
@@ -648,6 +648,7 @@ _DOCUMENT_VALIDATION_HEADER_RE = re.compile(
 
 _DOCUMENT_VALIDATION_OWN_LINE_RE = re.compile(
     r"  - .+: unknown key .+ on .+ — did you mean '[^']*'\? As written it is ignored\."
+    r"|  - top level: key 'label' is now 'name' — use name: instead\."
     r"|  - .+: 'group' is only allowed on tool/prompt effects \(it names a "
     r"concurrency-group slot a leaf effect holds at dispatch\) — found on a '[^']*' effect\."
     r"|  - interface\.inputs\.[^\n:]+\.type: .+ is not a recognized type — expected one of .+\."

@@ -1,13 +1,13 @@
-//! A run's label: the document's own top-level `label:` template, or
-//! `--label` (#752). Ports `circuitry.core.label` byte for byte: the same
+//! A run's label: the document's own top-level `name:` template, or
+//! `--label` (#752, #908). Ports `circuitry.core.label` byte for byte: the same
 //! cleaning rules, the same render-failure-warns-and-continues contract.
 //! `clean_label`/`MAX_LABEL_LENGTH` live in `electricity_template` (an
 //! effect's own `label:`, #861, shares the same cleaning rules through
 //! `electricity_vm`'s own effect-label render, which this module's own
 //! run-label render never calls into and vice versa).
 //!
-//! `label:`'s own syntax (does it parse as Mustache) is checked only by
-//! `cof check` (`core/document_check.py::label_syntax_error`); electricity
+//! `name:`'s own syntax (does it parse as Mustache) is checked only by
+//! `cof check` (`core/document_check.py::name_syntax_error`); electricity
 //! has no `check` subcommand of its own. A malformed template that reaches
 //! a run anyway -- an unchecked file, or `electricity run` itself -- is a
 //! [`render_document_label`] warning, never a failure of
@@ -17,7 +17,7 @@ use electricity_template::render_template_with_escape;
 pub use electricity_template::{MAX_LABEL_LENGTH, clean_label};
 use electricity_value::{Dict, Value};
 
-/// Render the document's own top-level `label:` against a context
+/// Render the document's own top-level `name:` against a context
 /// holding only this run's resolved `input.*` -- nothing else has run
 /// yet (#752). Returns `(label, warning)`: *label* is `None` when
 /// *label_template* isn't a non-empty string, or the rendered+cleaned
@@ -37,7 +37,7 @@ pub fn render_document_label(
     // escape: false -- a label is display text in a terminal or a log,
     // not HTML, the same reasoning that turned escaping off for prompt
     // text (#397).
-    match render_template_with_escape(template, &root, "label", false) {
+    match render_template_with_escape(template, &root, "name", false) {
         Ok(rendered) => {
             let cleaned = clean_label(&rendered);
             if cleaned.is_empty() {
@@ -48,7 +48,7 @@ pub fn render_document_label(
         }
         Err(err) => (
             None,
-            Some(format!("{err}; the run continues without a label.")),
+            Some(format!("{err}; the run continues without a name.")),
         ),
     }
 }
@@ -94,9 +94,9 @@ mod tests {
         let (label, warning) = render_document_label(Some("{{#open"), Value::Dict(Dict::new()));
         assert_eq!(label, None);
         let warning = warning.expect("a malformed template warns");
-        assert!(warning.contains("label"));
+        assert!(warning.starts_with("name: "));
         assert!(warning.contains("malformed Mustache template"));
-        assert!(warning.ends_with("the run continues without a label."));
+        assert!(warning.ends_with("the run continues without a name."));
     }
 
     #[test]

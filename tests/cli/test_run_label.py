@@ -1,4 +1,4 @@
-"""`cof run`'s label: the document's own top-level `label:` template, or
+"""`cof run`'s label: the document's own top-level `name:` template (#908), or
 `--label` (#752) — the CLI entry point. `core/test_label.py` covers the
 clean/render functions directly; this covers wiring: precedence, where it
 lands (`--out`'s `runtime.last_run.label`, `--events`' `run_start`), resume,
@@ -37,10 +37,10 @@ def _tool_step(name: str = "t") -> str:
     )
 
 
-def test_label_rendered_from_an_input(tmp_path: Path) -> None:
+def test_label_rendered_from_the_name_and_an_input(tmp_path: Path) -> None:
     orch = _write(
         tmp_path / "doc.yml",
-        "label: 'ticket {{input.ticket}}'\n"
+        "name: 'ticket {{input.ticket}}'\n"
         "interface:\n  inputs:\n    ticket: {type: string, default: '42'}\n"
         "effects:\n" + _tool_step(),
     )
@@ -54,7 +54,7 @@ def test_labels_a_limited_document_run_by_library_name(tmp_path: Path) -> None:
     folder = tmp_path / "lib"
     _write(
         folder / "scoped_doc.yml",
-        "label: 'ticket {{input.ticket}}'\n"
+        "name: 'ticket {{input.ticket}}'\n"
         "interface:\n  inputs:\n    ticket: {type: string, default: '42'}\n"
         "effects:\n" + _tool_step(),
     )
@@ -112,7 +112,7 @@ def test_no_label_key_when_document_has_none(tmp_path: Path) -> None:
 def test_missing_input_renders_empty_no_label_no_warning(tmp_path: Path) -> None:
     orch = _write(
         tmp_path / "doc.yml",
-        "label: '{{input.ticket}}'\neffects:\n" + _tool_step(),
+        "name: '{{input.ticket}}'\neffects:\n" + _tool_step(),
     )
     out = tmp_path / "out.json"
     result = runner.invoke(app, ["run", str(orch), "--out", str(out), "--quiet"])
@@ -121,10 +121,10 @@ def test_missing_input_renders_empty_no_label_no_warning(tmp_path: Path) -> None
     assert "Warning:" not in result.output
 
 
-def test_cli_label_wins_over_document_label(tmp_path: Path) -> None:
+def test_cli_label_wins_over_document_name(tmp_path: Path) -> None:
     orch = _write(
         tmp_path / "doc.yml",
-        "label: 'from the document'\neffects:\n" + _tool_step(),
+        "name: 'from the document'\neffects:\n" + _tool_step(),
     )
     out = tmp_path / "out.json"
     result = runner.invoke(
@@ -145,10 +145,10 @@ def test_cli_label_literal_text_not_rendered(tmp_path: Path) -> None:
     assert _last_run(out)["label"] == "{{input.ticket}}"
 
 
-def test_malformed_label_template_warns_once_and_run_succeeds(tmp_path: Path) -> None:
+def test_malformed_name_template_warns_once_and_run_succeeds(tmp_path: Path) -> None:
     orch = _write(
         tmp_path / "doc.yml",
-        "label: '{{#open'\neffects:\n" + _tool_step(),
+        "name: '{{#open'\neffects:\n" + _tool_step(),
     )
     out = tmp_path / "out.json"
     result = runner.invoke(app, ["run", str(orch), "--out", str(out)])
@@ -156,13 +156,13 @@ def test_malformed_label_template_warns_once_and_run_succeeds(tmp_path: Path) ->
     assert "label" not in _last_run(out)
     assert result.output.count("Warning:") == 1
     assert "malformed Mustache template" in result.output
-    assert "the run continues without a label" in result.output
+    assert "the run continues without a name" in result.output
 
 
 def test_control_characters_and_overlong_label_are_cleaned(tmp_path: Path) -> None:
     orch = _write(
         tmp_path / "doc.yml",
-        "label: \"{{input.raw}}\"\n"
+        "name: \"{{input.raw}}\"\n"
         "interface:\n  inputs:\n    raw: {type: string, required: true}\n"
         "effects:\n" + _tool_step(),
     )
@@ -177,14 +177,14 @@ def test_control_characters_and_overlong_label_are_cleaned(tmp_path: Path) -> No
     assert len(label) == 64
 
 
-def test_use_childs_own_label_is_ignored(tmp_path: Path) -> None:
+def test_use_childs_own_name_is_ignored(tmp_path: Path) -> None:
     _write(
         tmp_path / "child.yml",
-        "label: 'child label should never surface'\neffects:\n" + _tool_step("ct"),
+        "name: 'child label should never surface'\neffects:\n" + _tool_step("ct"),
     )
     orch = _write(
         tmp_path / "parent.yml",
-        "label: 'parent label'\neffects:\n"
+        "name: 'parent label'\neffects:\n"
         "  - type: use\n    name: child_use\n    path: child.yml\n",
     )
     out = tmp_path / "out.json"
@@ -196,7 +196,7 @@ def test_use_childs_own_label_is_ignored(tmp_path: Path) -> None:
 def test_events_run_start_carries_the_label_right_after_orchestration(tmp_path: Path) -> None:
     orch = _write(
         tmp_path / "doc.yml",
-        "label: 'ticket 42'\neffects:\n" + _tool_step(),
+        "name: 'ticket 42'\neffects:\n" + _tool_step(),
     )
     out = tmp_path / "out.json"
     events = tmp_path / "events.jsonl"
@@ -226,7 +226,7 @@ def test_events_run_start_omits_label_when_unlabelled(tmp_path: Path) -> None:
 def test_live_state_carries_the_label(tmp_path: Path) -> None:
     orch = _write(
         tmp_path / "doc.yml",
-        "label: 'ticket 42'\neffects:\n" + _tool_step(),
+        "name: 'ticket 42'\neffects:\n" + _tool_step(),
     )
     out = tmp_path / "out.json"
     live_state = tmp_path / "live.json"
@@ -242,7 +242,7 @@ def test_live_state_carries_the_label(tmp_path: Path) -> None:
 def test_resume_without_label_re_renders_from_the_same_inputs(tmp_path: Path) -> None:
     orch = _write(
         tmp_path / "doc.yml",
-        "label: 'ticket {{input.ticket}}'\n"
+        "name: 'ticket {{input.ticket}}'\n"
         "interface:\n  inputs:\n    ticket: {type: string, default: '1'}\n"
         "effects:\n" + _tool_step(),
     )
@@ -268,7 +268,7 @@ def test_resume_without_label_re_renders_from_the_same_inputs(tmp_path: Path) ->
 def test_resume_with_label_flag_wins(tmp_path: Path) -> None:
     orch = _write(
         tmp_path / "doc.yml",
-        "label: 'ticket {{input.ticket}}'\n"
+        "name: 'ticket {{input.ticket}}'\n"
         "interface:\n  inputs:\n    ticket: {type: string, default: '1'}\n"
         "effects:\n" + _tool_step(),
     )
@@ -309,3 +309,27 @@ def test_last_replays_the_label(tmp_path: Path) -> None:
     result = runner.invoke(app, ["run", "--last", "--quiet"])
     assert result.exit_code == 0, result.output
     assert _last_run(out1)["label"] == "stashed label"
+
+
+def test_a_top_level_label_is_refused_saying_to_use_name(tmp_path: Path) -> None:
+    orch = _write(
+        tmp_path / "doc.yml",
+        "label: 'ticket 42'\neffects:\n" + _tool_step(),
+    )
+    out = tmp_path / "out.json"
+    result = runner.invoke(app, ["run", str(orch), "--out", str(out), "--quiet"])
+    assert result.exit_code == 1, result.output
+    assert "top level: key 'label' is now 'name' — use name: instead." in result.output
+
+
+def test_a_description_changes_nothing_about_the_run(tmp_path: Path) -> None:
+    orch = _write(
+        tmp_path / "doc.yml",
+        "name: 'ticket 42'\ndescription: Says what this does.\neffects:\n" + _tool_step(),
+    )
+    out = tmp_path / "out.json"
+    result = runner.invoke(app, ["run", str(orch), "--out", str(out), "--quiet"])
+    assert result.exit_code == 0, result.output
+    assert "Warning" not in result.output
+    assert _last_run(out)["label"] == "ticket 42"
+    assert "Says what this does." not in out.read_text(encoding="utf-8")

@@ -1,0 +1,6 @@
+description: [one, two]
+effects:
+  - type: tool
+    name: marker
+    provider: json
+    params: {mode: stringify, input: {x: 1}}

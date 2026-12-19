@@ -856,6 +856,21 @@ def test_mask_document_validation_lines_masks_each_jsonschema_message_body() -> 
     )
 
 
+def test_mask_document_validation_lines_keeps_the_top_level_label_refusal_exact() -> None:
+    """The top-level `label` refusal (#908) is Circuitry's own sentence,
+    never jsonschema's, so it stays exact next to a masked schema line."""
+    text = (
+        "Orchestration validation failed:\n"
+        "  - top level: key 'label' is now 'name' — use name: instead.\n"
+        "  - name: 5 is not of type 'string'"
+    )
+    assert mask_known_third_party_text(text) == (
+        "Orchestration validation failed:\n"
+        "  - top level: key 'label' is now 'name' — use name: instead.\n"
+        f"  - name: {THIRD_PARTY_TEXT_PLACEHOLDER}"
+    )
+
+
 def test_mask_document_validation_lines_covers_every_header_variant() -> None:
     for header in (
         "Inline orchestration validation failed:",

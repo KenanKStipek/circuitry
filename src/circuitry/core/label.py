@@ -1,6 +1,6 @@
-"""A run's label: the document's own ``label:`` template, or ``--label`` (#752).
+"""A run's label: the document's own ``name:`` template, or ``--label`` (#752, #908).
 
-``label:`` is a top-level Mustache template, rendered once when the run
+``name:`` is a top-level Mustache template, rendered once when the run
 starts, against a context holding only this run's resolved ``input.*`` —
 nothing has run yet. ``--label TEXT`` is literal text (never rendered) that
 wins over the document's own. Either way the result passes through
@@ -8,8 +8,8 @@ wins over the document's own. Either way the result passes through
 ``runtime.last_run.label`` — both omit the key entirely when there is no
 label, so existing events/state files are unaffected.
 
-A malformed ``label:`` template is still a document error ``cof check``
-reports (:func:`circuitry.core.document_check.label_syntax_error`) — but a
+A malformed ``name:`` template is still a document error ``cof check``
+reports (:func:`circuitry.core.document_check.name_syntax_error`) — but a
 *run* that reaches a template error anyway (an unchecked file, or any other
 render failure) just warns once and continues with no label, the same as
 every other render failure here. This module owns only the clean/render
@@ -21,7 +21,7 @@ An effect's own ``label:`` (#861) is a different template with a different
 job — :func:`render_effect_label` — but shares every rule above: the same
 :func:`clean_label`, the same render-failure-warns-and-continues contract,
 and the same compile-time syntax check (``core.compiler``, not
-``document_check.label_syntax_error``, since it applies inside an effect
+``document_check.name_syntax_error``, since it applies inside an effect
 rather than at the document's top level). It additionally scrubs the
 rendered text the way an event line or the state already is
 (:func:`cli.redaction.redact`) — a run's own label never could (it renders
@@ -93,7 +93,7 @@ def clean_label(text: str) -> str:
 def render_document_label(
     label_template: Any, ctx: dict[str, Any]
 ) -> tuple[str | None, str | None]:
-    """Render a document's top-level ``label:`` against *ctx*.
+    """Render a document's top-level ``name:`` against *ctx*.
 
     Returns ``(label, warning)``: *label* is ``None`` when *label_template*
     isn't a non-empty string, or the rendered+cleaned text was empty;
@@ -109,9 +109,9 @@ def render_document_label(
     if not isinstance(label_template, str) or not label_template:
         return None, None
     try:
-        rendered = render_template(label_template, ctx, label="label", escape=False)
+        rendered = render_template(label_template, ctx, label="name", escape=False)
     except TemplateError as exc:
-        return None, f"{exc}; the run continues without a label."
+        return None, f"{exc}; the run continues without a name."
     cleaned = clean_label(rendered)
     return (cleaned or None), None
 

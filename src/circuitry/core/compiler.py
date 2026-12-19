@@ -248,7 +248,7 @@ def _compile_effect_label(effect: dict[str, Any], *, effect_path: str) -> str | 
     same way every other template field on this effect is
     (:func:`_check_templates`), raised from here since this applies
     inside an effect rather than at the document's own top level
-    (``document_check.label_syntax_error``). A non-string value is
+    (``document_check.name_syntax_error``). A non-string value is
     :func:`schema_errors`' job like any other wrong-typed key.
     """
     label = effect.get("label")

@@ -1,4 +1,4 @@
-{"v":1,"seq":0,"ts":"2026-11-10T03:30:54.404Z","ev":"run_start","run_id":"716c194e-3314-4d1c-bc07-0f4e6bedc41c","orchestration":"orchestration.yml","config":null,"engine":"cof 0.1.0","pid":13027}
+{"v":1,"seq":0,"ts":"2026-11-10T03:30:54.404Z","ev":"run_start","run_id":"716c194e-3314-4d1c-bc07-0f4e6bedc41c","orchestration":"orchestration.yml","label":"c16-use-inline-quirk-q3","config":null,"engine":"cof 0.1.0","pid":13027}
 {"v":1,"seq":1,"ts":"2026-11-10T03:30:54.405Z","ev":"start","id":0,"path":"prime"}
 {"v":1,"seq":2,"ts":"2026-11-10T03:30:54.405Z","ev":"start","id":1,"path":"prime.child"}
 {"v":1,"seq":3,"ts":"2026-11-10T03:30:54.406Z","ev":"start","id":2,"path":"prime.child.step"}

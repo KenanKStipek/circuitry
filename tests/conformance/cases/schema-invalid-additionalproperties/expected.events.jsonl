@@ -1,4 +1,4 @@
-{"v":1,"seq":0,"ts":"2026-11-10T03:33:20.894Z","ev":"run_start","run_id":"11425c6c-1e74-4e11-b5fc-0ead2caebd9b","orchestration":"orchestration.yml","config":"config.json","engine":"cof 0.1.0","pid":15444}
+{"v":1,"seq":0,"ts":"2026-11-10T03:33:20.894Z","ev":"run_start","run_id":"11425c6c-1e74-4e11-b5fc-0ead2caebd9b","orchestration":"orchestration.yml","label":"schema-invalid-additionalproperties","config":"config.json","engine":"cof 0.1.0","pid":15444}
 {"v":1,"seq":1,"ts":"2026-11-10T03:33:20.895Z","ev":"start","id":0,"path":"prime"}
 {"v":1,"seq":2,"ts":"2026-11-10T03:33:20.896Z","ev":"start","id":1,"path":"prime.ask"}
 {"v":1,"seq":3,"ts":"2026-11-10T03:33:20.898Z","ev":"end","id":1,"path":"prime.ask","ok":false,"ms":2,"error":"Schema validation failed: Additional properties are not allowed ('y', 'z' were unexpected)"}

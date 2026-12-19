@@ -1,4 +1,4 @@
-{"v":1,"seq":0,"ts":"2026-11-17T12:13:30.874Z","ev":"run_start","run_id":"b15c1362-7fb6-4e8f-9668-cd5fe4824c76","orchestration":"orchestration.yml","config":null,"engine":"cof 0.1.0","pid":35852}
+{"v":1,"seq":0,"ts":"2026-11-17T12:13:30.874Z","ev":"run_start","run_id":"b15c1362-7fb6-4e8f-9668-cd5fe4824c76","orchestration":"orchestration.yml","label":"c778-bare-restart-and-saved-state","config":null,"engine":"cof 0.1.0","pid":35852}
 {"v":1,"seq":1,"ts":"2026-11-17T12:13:30.876Z","ev":"start","id":0,"path":"prime"}
 {"v":1,"seq":2,"ts":"2026-11-17T12:13:30.876Z","ev":"start","id":1,"path":"prime.d"}
 {"v":1,"seq":3,"ts":"2026-11-17T12:13:30.876Z","ev":"start","id":2,"path":"prime.d.x"}

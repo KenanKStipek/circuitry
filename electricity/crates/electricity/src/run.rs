@@ -56,7 +56,7 @@ pub struct RunRequest {
     /// resolve_effective_settings`).
     pub adapter_override: Option<String>,
     /// `--label TEXT` (#752, `run` only) -- literal text, never
-    /// rendered, that wins over the document's own top-level `label:`
+    /// rendered, that wins over the document's own top-level `name:`
     /// template. Cleaned the same way either way
     /// (`crate::label::clean_label`) before it reaches `--events`'
     /// `run_start` or `runtime.last_run.label`, exactly as `cof run`'s

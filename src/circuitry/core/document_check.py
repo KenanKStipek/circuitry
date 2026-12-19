@@ -36,7 +36,7 @@ __all__ = [
     "group_field_errors",
     "interface_default_type_errors",
     "interface_unknown_type_errors",
-    "label_syntax_error",
+    "name_syntax_error",
     "orchestration_schema",
     "schema_error_sort_key",
     "schema_errors",
@@ -72,9 +72,13 @@ _EFFECT_DEFS = {
 _LEGACY_CONTAINER_KEYS = frozenset({"steps", "strategy"})
 
 #: Top-level keys a document may carry besides the schema's own properties —
-#: ``description`` is free text, ``runtime``/``plugins`` feed the run's
-#: configuration (see the reference's File Structure section).
-_EXTRA_TOP_LEVEL_KEYS = frozenset({"description", "runtime", "plugins"}) | _LEGACY_CONTAINER_KEYS
+#: ``runtime``/``plugins`` feed the run's configuration (see the reference's
+#: File Structure section).
+_EXTRA_TOP_LEVEL_KEYS = frozenset({"runtime", "plugins"}) | _LEGACY_CONTAINER_KEYS
+
+#: A top-level ``label:`` is refused: the orchestration's own ``name:`` is
+#: the run's label (#908). An effect's own ``label:`` (#861) is unrelated.
+_TOP_LEVEL_LABEL_ERROR = "top level: key 'label' is now 'name' — use name: instead."
 
 #: Keys that are not misspellings but are still a mistake for a known one.
 #: ``adapter`` is a real top-level key; on an effect it is ``provider``.
@@ -263,7 +267,10 @@ def _unknown_keys(orch: Any) -> tuple[list[str], list[str]]:
 
     top_known = _known_top_level_keys()
     for key in orch:
-        if key not in top_known:
+        # Compared the way a near miss is, so `Label:` or `LABEL:` is refused too.
+        if isinstance(key, str) and key.strip().lower().replace("-", "_") == "label":
+            errors.append(_TOP_LEVEL_LABEL_ERROR)
+        elif key not in top_known:
             report(key, top_known, "top level", "the document")
 
     def walk(effects: Any, path: str) -> None:
@@ -427,28 +434,28 @@ def interface_default_type_errors(orch: Any) -> list[str]:
     return errors
 
 
-def label_syntax_error(orch: Any) -> str | None:
-    """Why the top-level ``label:`` template does not parse, or ``None``.
+def name_syntax_error(orch: Any) -> str | None:
+    """Why the top-level ``name:`` template does not parse, or ``None``.
 
     Checked only by ``cof check`` (``cli.runtime_shim.validate``) —
     deliberately *not* folded into :func:`structural_errors`, which
     ``cof run`` and a ``use`` effect loading its child also call: a
-    malformed ``label:`` is still worth flagging before a run starts, but a
+    malformed ``name:`` is still worth flagging before a run starts, but a
     run that reaches one anyway (an unchecked file, or a child document,
-    whose own ``label:`` is never read at all) must not abort over cosmetic
+    whose own ``name:`` is never read at all) must not abort over cosmetic
     display text — it warns once and continues with no label instead (see
-    ``core.label``). A non-string ``label:`` stays a :func:`schema_errors`
+    ``core.label``). A non-string ``name:`` stays a :func:`schema_errors`
     violation like any other wrong-typed key, shared everywhere as usual.
     """
     if not isinstance(orch, Mapping):
         return None
-    label = orch.get("label")
-    if not isinstance(label, str):
+    name = orch.get("name")
+    if not isinstance(name, str):
         return None
-    reason = template_syntax_error(label)
+    reason = template_syntax_error(name)
     if reason is None:
         return None
-    return f"label: malformed Mustache template: {reason}"
+    return f"name: malformed Mustache template: {reason}"
 
 
 def structural_errors(orch: Any) -> list[str]:

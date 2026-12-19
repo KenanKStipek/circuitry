@@ -1,4 +1,4 @@
-{"v":1,"seq":0,"ts":"2026-12-16T10:22:02.681Z","ev":"run_start","run_id":"2bebc3f0-b4da-4361-b972-8b02b8b0998f","orchestration":"orchestration.yml","config":"materialized-config.json","engine":"cof 0.1.0","pid":79349}
+{"v":1,"seq":0,"ts":"2026-12-16T10:22:02.681Z","ev":"run_start","run_id":"2bebc3f0-b4da-4361-b972-8b02b8b0998f","orchestration":"orchestration.yml","label":"c868-ollama-thinking-mock","config":"materialized-config.json","engine":"cof 0.1.0","pid":79349}
 {"v":1,"seq":1,"ts":"2026-12-16T10:22:02.683Z","ev":"start","id":0,"path":"prime"}
 {"v":1,"seq":2,"ts":"2026-12-16T10:22:02.684Z","ev":"start","id":1,"path":"prime.with_thinking"}
 {"v":1,"seq":3,"ts":"2026-12-16T10:22:02.707Z","ev":"progress","id":1,"path":"prime.with_thinking","ms":23,"tokens_received_estimate":1,"chars_received":23,"tokens_sent":null,"tokens_sent_estimate":3,"first_token_ms":23}
