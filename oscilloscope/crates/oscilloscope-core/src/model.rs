@@ -1505,8 +1505,13 @@ pub struct RunModel {
     /// key, independent of `recorded_state_intervals`/`paths_with_
     /// id_events` (whether this pass's own *figures* needed state's
     /// backfill at all is a different question from whether its
-    /// node's own text was ever captured).
+    /// node's own text was ever captured). Pruned by the same
+    /// [`KEPT_ROW_TEXT_CAP`] as `kept_row_texts` itself, in the
+    /// insertion order `kept_row_text_recorded_order` keeps for it
+    /// -- otherwise a long run's own dedup set would grow by one
+    /// entry per finished step forever, never freeing any of it.
     kept_row_text_recorded: BTreeSet<(String, String)>,
+    kept_row_text_recorded_order: VecDeque<(String, String)>,
 }
 
 /// [`RunModel::kept_row_texts`]'s own bound (issue #864 rule 3).
@@ -1544,6 +1549,18 @@ impl KeptHalves {
             closing: Some(chars[chars.len() - 400..].iter().collect()),
         })
     }
+}
+
+/// Cuts `text` to at most 400 code points from the left -- the same
+/// cap every other kept text already carries (half of `KeptHalves`'s
+/// own 800), so a tool's own rendered command or an http call, with
+/// no length limit of its own otherwise, never grows `row_tail`
+/// past what a kept reply's own opening half already costs.
+fn cut_row_tail(text: String) -> String {
+    if text.chars().count() <= 400 {
+        return text;
+    }
+    text.chars().take(400).collect()
 }
 
 /// A finished step's own text, kept once its node leaves the state
@@ -1642,7 +1659,7 @@ fn build_kept_row_text(
                 .then(|| crate::render::display_value(&node.value))
                 .filter(|v| !v.is_empty());
             KeptRowText {
-                row_tail: reply_words.unwrap_or_default(),
+                row_tail: cut_row_tail(reply_words.unwrap_or_default()),
                 preview_line,
                 reply: reply_full.as_deref().and_then(KeptHalves::new),
                 prompt_sent: prompt_sent_str.and_then(KeptHalves::new),
@@ -1660,7 +1677,7 @@ fn build_kept_row_text(
                 crate::screens::tool_rendered_command(path, Some(node), plan).unwrap_or_default()
             };
             KeptRowText {
-                row_tail,
+                row_tail: cut_row_tail(row_tail),
                 ..KeptRowText::default()
             }
         }
@@ -1743,6 +1760,7 @@ impl RunModel {
             kept_row_texts: BTreeMap::new(),
             kept_row_text_order: VecDeque::new(),
             kept_row_text_recorded: BTreeSet::new(),
+            kept_row_text_recorded_order: VecDeque::new(),
         }
     }
 
@@ -2369,7 +2387,13 @@ impl RunModel {
         // finished, which the branching below has nothing to do
         // with.
         let kept_key = (path.to_string(), completed_at.to_string());
-        if self.kept_row_text_recorded.insert(kept_key) {
+        if self.kept_row_text_recorded.insert(kept_key.clone()) {
+            self.kept_row_text_recorded_order.push_back(kept_key);
+            while self.kept_row_text_recorded_order.len() > KEPT_ROW_TEXT_CAP {
+                if let Some(oldest) = self.kept_row_text_recorded_order.pop_front() {
+                    self.kept_row_text_recorded.remove(&oldest);
+                }
+            }
             self.note_kept_row_text(path, build_kept_row_text(path, node, plan, flat));
         }
         if self.paths_with_id_events.contains(path) {
@@ -5932,6 +5956,64 @@ mod tests {
         assert_eq!(
             prompt_halves.closing.as_deref(),
             Some("p".repeat(400).as_str())
+        );
+    }
+
+    /// A kept row's own `row_tail` is cut to 400 code points, the
+    /// same cap every other kept text already carries -- a tool's
+    /// own rendered command has no length limit of its own
+    /// otherwise (a prompt's own reply summary is already short,
+    /// `json_value_summary`'s own first-words cap).
+    #[test]
+    fn kept_row_text_cuts_row_tail_to_400_code_points() {
+        let plan = PlanTree::empty();
+        let mut model = RunModel::new();
+        let arg = "a".repeat(900);
+        let present = json!({"prime": {"value": null, "meta": {}, "pass": {"value": null, "meta": {},
+            "build": {"value": null, "meta": {
+                "created_at": "2026-10-08T11:46:43Z", "completed_at": "2026-10-08T11:46:49Z",
+                "provider": "shell",
+                "params_rendered": {"command": "echo", "args": [arg]}
+            }}
+        }}});
+        model.observe(&present, &plan, ProcessState::Running);
+        let left = json!({"prime": {"value": null, "meta": {},
+            "pass": {"value": "first answer", "meta": {"completed_at": "2026-10-08T11:46:49Z"}}
+        }});
+        model.observe(&left, &plan, ProcessState::Running);
+        let kept = model
+            .kept_row_text("prime.pass.build")
+            .expect("kept text recorded while the node was still present");
+        assert_eq!(kept.row_tail.chars().count(), 400);
+        assert_eq!(kept.row_tail, format!("echo {}", "a".repeat(395)));
+    }
+
+    /// The dedup set `push_state_interval` consults before ever
+    /// taking a kept-text snapshot is pruned by the same
+    /// [`KEPT_ROW_TEXT_CAP`] as `kept_row_texts` itself -- a long
+    /// run's own finished-step count never grows it without bound.
+    #[test]
+    fn kept_row_text_recorded_stays_bounded_by_the_same_cap() {
+        let plan = PlanTree::empty();
+        let mut model = RunModel::new();
+        for i in 0..(KEPT_ROW_TEXT_CAP + 1) {
+            let completed_at = format!("2026-01-01T00:{:02}:{:02}Z", (i / 60) % 60, i % 60);
+            let present = json!({"prime": {"value": null, "meta": {},
+                "ask": {"value": format!("reply {i}"), "meta": {
+                    "created_at": "2026-01-01T00:00:00Z", "completed_at": completed_at,
+                }}
+            }});
+            model.observe(&present, &plan, ProcessState::Running);
+        }
+        assert!(
+            model.kept_row_text_recorded.len() <= KEPT_ROW_TEXT_CAP,
+            "{}",
+            model.kept_row_text_recorded.len()
+        );
+        assert!(
+            model.kept_row_text_recorded_order.len() <= KEPT_ROW_TEXT_CAP,
+            "{}",
+            model.kept_row_text_recorded_order.len()
         );
     }
 
