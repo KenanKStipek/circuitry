@@ -1,0 +1,12 @@
+name: use-input-from-default-refused
+effects:
+  - type: use
+    name: with_default
+    inline: |
+      effects:
+        - type: tool
+          name: got
+          provider: json
+          params: {mode: stringify, input: {from: input.items}}
+    inputs:
+      items: {from: prime.seed.value, default: []}

@@ -1,0 +1,15 @@
+name: use-input-from-unrelated-key-literal
+effects:
+  - type: use
+    name: child
+    inline: |
+      effects:
+        - type: tool
+          name: got
+          provider: json
+          params: {mode: stringify, input: {from: input.range}}
+    inputs:
+      range: {from: "2024-01-01", to: "2024-12-31"}
+    outputs:
+      echoed:
+        path: prime.got.value

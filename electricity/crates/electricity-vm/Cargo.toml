@@ -78,7 +78,9 @@ electricity-yaml = { path = "../electricity-yaml" }
 fancy-regex = "0.14"
 
 [dev-dependencies]
-tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "time", "sync"] }
+# `test-util` -- `#[tokio::test(start_paused = true)]`'s own paused,
+# auto-advancing clock (issue #887's own prompt-live tests).
+tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "time", "sync", "test-util"] }
 serde = { version = "1", features = ["derive"] }
 # `raw_value` -- the compose golden corpus's own JSON `ctx`/node objects
 # replay as `electricity_value::Dict`, whose own insertion order is part
