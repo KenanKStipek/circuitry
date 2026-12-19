@@ -17685,7 +17685,12 @@ fn flow_level_resolve_scroll(
         }
     } else {
         let rows: Vec<&oscilloscope_core::render::Row> = app.flow_rows.iter().collect();
-        let land_back = app.lands_back_on_the_followed_row(&rows);
+        // The land-back rule is for `↑↓` alone (`flow_select_lane`'s
+        // own land-back check arms `flow_land_back_armed`): `enter`,
+        // `esc` and `[`/`]` also turn `follow` off deliberately, and
+        // must never have it turn back on just because the row they
+        // landed on happens to be the one `↑↓` would itself pick too.
+        let land_back = app.flow_land_back_armed && app.lands_back_on_the_followed_row(&rows);
         let mut resumed_follow = false;
         if app.flow_manual_scroll || land_back {
             if let Some(arrow) = arrow {
@@ -17998,6 +18003,42 @@ mod flow_layout_tests {
         assert!(
             app.follow,
             "a manual scroll landed Now back in view: follow resumes"
+        );
+    }
+
+    #[test]
+    fn flow_level_resolve_scroll_land_back_resumes_follow_only_when_up_down_armed_it() {
+        let items = vec![level_station("prime.loop.iter_1", StatusKind::Running)];
+        let running_pass = oscilloscope_core::render::Row {
+            kind: RowKind::Pass,
+            ..flow_test_row("prime.loop.iter_1", 1, StatusKind::Running)
+        };
+        let mut app = App::new(false);
+        app.flow_rows = vec![running_pass.clone()];
+        app.selected_path = Some("prime.loop.iter_1".to_string());
+        app.follow = false;
+        app.flow_scroll = 0;
+        // `esc` (or `enter`, `[`, `]`) landed the selection on the
+        // same row `↑↓` would itself follow, but never armed the
+        // land-back flag -- Now being in view here must not resume
+        // follow on its own.
+        app.flow_land_back_armed = false;
+        let scroll = flow_level_resolve_scroll(&items, &mut app, 200, 100, false);
+        assert_eq!(scroll, 0);
+        assert!(
+            !app.follow,
+            "landing on the followed row by a key other than ↑↓ must not resume follow"
+        );
+
+        // `↑↓` (`flow_select_lane`) arms the same flag when it lands
+        // on that row -- the identical Now-in-view redraw now may
+        // resume follow.
+        app.flow_land_back_armed = true;
+        let scroll = flow_level_resolve_scroll(&items, &mut app, 200, 100, false);
+        assert_eq!(scroll, 0);
+        assert!(
+            app.follow,
+            "↑↓ landed back on the followed row: follow resumes"
         );
     }
 
@@ -18851,9 +18892,13 @@ fn flow_resolve_scroll(
         // one-shot check), but on any later redraw too, since a
         // loop's own "the running pass" is a moving target: the
         // exact pass `↑↓` landed on can start running again several
-        // passes later, with no further key pressed at all.
+        // passes later, with no further key pressed at all. The rule
+        // is for `↑↓` alone (`flow_land_back_armed`): `enter`, `esc` and
+        // `[`/`]` also turn `follow` off deliberately, and must never
+        // have it turn back on just because the row they landed on
+        // happens to be the one `↑↓` would itself pick too.
         let rows: Vec<&oscilloscope_core::render::Row> = app.flow_rows.iter().collect();
-        let land_back = app.lands_back_on_the_followed_row(&rows);
+        let land_back = app.flow_land_back_armed && app.lands_back_on_the_followed_row(&rows);
         let mut resumed_follow = false;
         if app.flow_manual_scroll || land_back {
             if let Some(arrow) = arrow {

@@ -191,6 +191,18 @@ pub struct App {
     /// must never flip it back on just because Now already happens to
     /// sit in the current view.
     pub flow_manual_scroll: bool,
+    /// Set by `flow_select_lane` (`↑↓` on the Flow) alongside its own
+    /// land-back check, so `tui::flow_resolve_scroll`/`flow_level_
+    /// resolve_scroll` may keep re-checking the same land-back rule
+    /// on every later redraw, not only the keypress that armed it --
+    /// a loop's own "the running pass" is a moving target, so the
+    /// pass `↑↓` landed on can start running again several passes
+    /// later with no further key pressed at all. Cleared by every
+    /// other way of turning `follow` off on the Flow (`enter`, `esc`,
+    /// `[`/`]`, `←→` selecting a station): the land-back rule is for
+    /// `↑↓` alone, so landing on the same row by one of those never
+    /// turns `follow` back on by itself.
+    pub flow_land_back_armed: bool,
     /// The rail's own unfolded, unfiltered rows (`render::RenderState::
     /// unfolded_rows`), refreshed on every rebuild: the Flow screen's
     /// own ↑↓/`+`/`-` keys read this, never `handle_key`'s own `rows`
@@ -439,6 +451,7 @@ impl App {
             screen: Screen::default(),
             flow_scroll: 0,
             flow_manual_scroll: false,
+            flow_land_back_armed: false,
             flow_rows: Vec::new(),
             flow_level: None,
             flow_followed_level: None,
@@ -513,6 +526,7 @@ impl App {
         self.signal_cursor_col = None;
         self.flow_scroll = 0;
         self.flow_manual_scroll = false;
+        self.flow_land_back_armed = false;
     }
 
     /// §3.5/§4's own zoom levels, 50 ms to 1 min per column -- `+`
@@ -692,6 +706,7 @@ impl App {
         self.select_tree_path(Some(self.flow_band_lanes[next].clone()));
         let rows: Vec<&Row> = self.flow_rows.iter().collect();
         self.follow = self.lands_back_on_the_followed_row(&rows);
+        self.flow_land_back_armed = true;
     }
 
     /// `←→` on the Flow screen with follow off or the run ended:
@@ -718,6 +733,7 @@ impl App {
         };
         self.select_tree_path(Some(self.flow_lane_stations[next].clone()));
         self.follow = false;
+        self.flow_land_back_armed = false;
     }
 
     /// `[`/`]` on the full-screen step (issue #704 rule 4): the
@@ -1275,17 +1291,21 @@ impl App {
                 self.flow_level = self.flow_enter_target.clone();
                 self.select_tree_path(None);
                 self.follow = false;
+                self.flow_land_back_armed = false;
             }
             // Issue #863: `esc` goes one level out, selecting the
             // station or lane the rail was entered from -- the run's
             // own level keeps whatever `esc` already does elsewhere
             // (`flow_exit_target` is `None` there, so this arm never
-            // fires and the generic handling below is unaffected).
+            // fires and the generic handling below is unaffected). The
+            // land-back rule is for `↑↓` alone: landing on a running
+            // lane this way must never turn `follow` back on by itself.
             KeyCode::Esc if self.screen == Screen::Flow && self.flow_exit_target.is_some() => {
                 if let Some((level, select)) = self.flow_exit_target.clone() {
                     self.flow_level = Some(level);
                     self.select_tree_path(Some(select));
                     self.follow = false;
+                    self.flow_land_back_armed = false;
                 }
             }
             // Issue #863: `[`/`]` walk a sequential loop's own
@@ -1296,11 +1316,13 @@ impl App {
                 self.flow_level = self.flow_pass_prev.clone();
                 self.select_tree_path(None);
                 self.follow = false;
+                self.flow_land_back_armed = false;
             }
             KeyCode::Char(']') if self.screen == Screen::Flow && self.flow_pass_next.is_some() => {
                 self.flow_level = self.flow_pass_next.clone();
                 self.select_tree_path(None);
                 self.follow = false;
+                self.flow_land_back_armed = false;
             }
             KeyCode::Enter if self.screen == Screen::Flow && self.flow_has_selection => {
                 self.tape_fullscreen_step = !self.tape_fullscreen_step;
@@ -3051,6 +3073,25 @@ mod tests {
             app.follow,
             "landed back on the running pass: follow resumes"
         );
+        assert!(
+            app.flow_land_back_armed,
+            "↑↓ arms the land-back flag so a later redraw may still apply the rule"
+        );
+    }
+
+    /// `esc` (and `enter`, `[`, `]`) turn `follow` off deliberately,
+    /// unlike `↑↓`'s own land-back rule -- a later redraw that finds
+    /// the row they landed on is also the one `↑↓` would follow must
+    /// not resume follow on its own, so the key that disarms it here
+    /// is `esc`, not the draw.
+    #[test]
+    fn esc_on_the_flow_disarms_the_land_back_flag() {
+        let mut app = App::new(false);
+        app.screen = Screen::Flow;
+        app.flow_land_back_armed = true;
+        app.flow_exit_target = Some(("prime".to_string(), "prime.wrap".to_string()));
+        app.handle_key(key(KeyCode::Esc), &[], &[], true, false, &[]);
+        assert!(!app.flow_land_back_armed);
     }
 
     /// `j`/`k` select a lane on the Flow screen the same way `↑↓`
