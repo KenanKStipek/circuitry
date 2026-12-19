@@ -2721,8 +2721,8 @@ impl RunModel {
     /// because a `use` child's own node later left the state. A
     /// still-running node has no interval here yet (its own live
     /// estimate, counted separately, covers it instead), so this
-    /// never double-counts one still in flight. Reads [`Self::seen_
-    /// tokens_sent_total`]/[`Self::seen_tokens_received_total`]
+    /// never double-counts one still in flight. Reads
+    /// [`Self::seen_tokens_sent_total`]/[`Self::seen_tokens_received_total`]
     /// (issue #872) rather than folding `step_intervals` itself,
     /// which stops growing past [`MAX_STEP_INTERVALS`] while a run
     /// this long keeps going.
