@@ -17029,7 +17029,7 @@ fn flow_band_folded(band: &Band, app: &App, area_width: u16) -> bool {
     }
     // DESIGN.md §6.3g: "it starts open when the pane has the rows" --
     // the band's own default is the rail's own row budget, not a
-    // fixed lane count the way a fork's older band already folds at.
+    // fixed lane count.
     band.lanes.len() as u16 > app.flow_rail_rows || area_width < 100
 }
 
@@ -29045,10 +29045,10 @@ mod tape_frame_goldens {
     /// select only what the rail actually drew for this level
     /// (`screen.level_items`) -- never a station or a pass
     /// belonging to some other level of the whole run, which the
-    /// older whole-run rail (`screen.rail`) still names at a nested
-    /// host. Before this wired `app.flow_lane_stations`/`flow_band_
-    /// lanes` from `screen.level_items`, this failed: `screen.rail`'s
-    /// own flattened stations differ from the level's.
+    /// whole-run rail (`screen.rail`) still names at a nested host:
+    /// `app.flow_lane_stations`/`flow_band_lanes` come from
+    /// `screen.level_items`, whose own flattened stations differ
+    /// from `screen.rail`'s.
     #[test]
     fn flow_lane_and_station_lists_come_from_the_level_the_rail_drew_not_the_whole_run() {
         let (_rendered, flow_screen, _now) = build_levels_flow_screen(

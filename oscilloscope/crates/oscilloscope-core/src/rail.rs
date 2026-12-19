@@ -2288,10 +2288,9 @@ fn build_level_children(
             continue;
         }
 
-        // Ported from `build_level`'s own identical while-loop: a
-        // decision with no evidence of its own still has a real plan
-        // position, proven by the first later sibling's own row to
-        // appear -- spliced in right here, ahead of that row.
+        // A decision with no evidence of its own still has a real
+        // plan position, proven by the first later sibling's own row
+        // to appear -- spliced in right here, ahead of that row.
         while let Some(k) = (0..unnamed.len()).find(|&k| {
             !unnamed_emitted[k]
                 && unnamed[k].later_siblings.iter().any(|p| p == &row.path)
@@ -2836,9 +2835,7 @@ fn build_level_band(
     }
     // A loop with no real pass observed and no known total at all
     // has no lane to show yet -- never a dangling band with nothing
-    // in it, the typed container station alone stands in for it,
-    // same as [`build_loop_fork`]'s own doc comment for the old
-    // single-line fork this replaces.
+    // in it, the typed container station alone stands in for it.
     if lane_rows.is_empty() && trailing_start.is_none() {
         return (
             vec![LevelItem::Station(container_ahead_station(row, ctx))],

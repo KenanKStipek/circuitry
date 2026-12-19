@@ -200,10 +200,10 @@ fn descend_into<'a>(
             // between two steps" with nothing live yet, or several
             // lanes live at once), never a tie-break against it once
             // the run has unambiguously moved on to a sibling of
-            // wherever `previous` was (issue #863's own live run: a
-            // stale `previous` still "under" an already-finished
-            // sibling must never pull the walk back into it just
-            // because a path-containment check happens to match).
+            // wherever `previous` was: a stale `previous` still
+            // "under" an already-finished sibling must never pull
+            // the walk back into it just because a path-containment
+            // check happens to match.
             if let [one] = live[..] {
                 return (one.has_children && enters_its_own_level(one, rows, plan)).then_some(one);
             }
@@ -983,10 +983,10 @@ effects:
             row("prime.prep.b", 2, RowKind::Use, StatusKind::Running, false),
         ];
         // `prep` is the only live child at the run's own level, and it
-        // does have steps of its own -- the old rule would descend
-        // into it. A tree dynamic is never the level by itself: the
-        // walk must stop at the run's own root, with `prep` drawn as
-        // one of its stations and its own band right after it.
+        // does have steps of its own, but a tree dynamic is never the
+        // level by itself: the walk must stop at the run's own root,
+        // with `prep` drawn as one of its stations and its own band
+        // right after it.
         assert_eq!(choose_level(&rows, None, &plan).as_deref(), Some("prime"));
     }
 

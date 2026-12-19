@@ -214,9 +214,9 @@ pub struct App {
     /// Issue #863: `enter`'s own target, `oscilloscope_core::level::
     /// enter_level`'s output against the currently selected station
     /// or band lane -- `None` on a step, a decision or a parallel
-    /// section's own host, where `enter` keeps its older meaning
-    /// (opening the selection full-screen) instead. `tui::draw_flow`'s
-    /// own lifecycle, the same as `flow_lane_stations`.
+    /// section's own host, where `enter` falls through to the plain
+    /// full-screen toggle instead. `tui::draw_flow`'s own lifecycle,
+    /// the same as `flow_lane_stations`.
     pub flow_enter_target: Option<String>,
     /// `enter`'s own "open in place" target on a merged quick-steps
     /// station (`oscilloscope_core::rail::flow_level_quick_group`'s
@@ -231,7 +231,8 @@ pub struct App {
     /// `esc`'s own target, `oscilloscope_core::level::exit_level`'s
     /// output against the rail's current level -- the level that
     /// holds it, and the station or lane to select there; `None` at
-    /// the run's own level, where `esc` keeps its older meaning.
+    /// the run's own level, where `esc` falls through to whatever it
+    /// already does on the Flow screen with nothing to exit.
     pub flow_exit_target: Option<(String, String)>,
     /// `[`'s own target (issue #863): `oscilloscope_core::level::
     /// adjacent_pass`'s output against the rail's current level,
@@ -252,7 +253,8 @@ pub struct App {
     /// body (DESIGN.md §6.3g: "it starts open when the pane has the
     /// rows"), the same `tree_viewport` lifecycle -- a parallel
     /// section's own band reads this to pick its own default fold,
-    /// never the fork's older, lane-count-only rule.
+    /// against the pane's own row budget rather than a fixed lane
+    /// count.
     pub flow_rail_rows: u16,
     /// The Signal screen's own scrub cursor (issue #688, §4: `←→`),
     /// a column index from the trace's own start -- `None` means
