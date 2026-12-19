@@ -67,7 +67,7 @@ fn strip_pane_border(line: &str) -> &str {
     line.trim_start_matches(|c: char| c == '│' || c.is_whitespace())
 }
 
-/// Test 1 (issue #864): a streamed prompt in a labelled pass, run
+/// A streamed prompt in a labelled pass, run
 /// against the design's own recorded-run document and its staged
 /// `pi` (`oscilloscope/design/fixtures/streaming/`), first on `PATH`
 /// for the engine under test only.
@@ -265,7 +265,7 @@ prime.passes.iter_1.pass.ask:
     tokens_received: 400
 ";
 
-/// Test 2 (issue #864): a kept row -- a `use` child that declared
+/// A kept row -- a `use` child that declared
 /// `outputs:`, one scripted prompt and a tool that takes a few
 /// seconds, inside an `each` loop (the existing shapes fixtures under
 /// `oscilloscope/tests/fixtures/` show the form).
@@ -370,7 +370,7 @@ fn handle_http_test_connection(mut stream: TcpStream) {
     let _ = stream.flush();
 }
 
-/// Test 3 (issue #864): an `http` tool's row and pane, against a
+/// An `http` tool's row and pane, against a
 /// server this test starts itself on a free loopback port -- the
 /// first call's own URL carries a user name and a query string (the
 /// engine's own redaction, not this test, keeps them off every row

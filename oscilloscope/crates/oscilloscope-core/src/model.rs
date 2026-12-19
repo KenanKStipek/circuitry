@@ -1485,7 +1485,7 @@ pub struct RunModel {
     /// shrinks, so a pass this read once labelled keeps answering
     /// for it even once the loop (or the whole run) has moved on.
     pass_labels: BTreeMap<String, BTreeMap<u64, Option<String>>>,
-    /// Issue #864 rule 3: a finished step's own row and pane text,
+    /// A finished step's own row and pane text,
     /// kept alongside its figures (#857) once its node leaves the
     /// state -- bounded far tighter than `step_intervals`, since a
     /// kept reply or prompt is a few hundred characters each rather
@@ -1514,7 +1514,7 @@ pub struct RunModel {
     kept_row_text_recorded_order: VecDeque<(String, String)>,
 }
 
-/// [`RunModel::kept_row_texts`]'s own bound (issue #864 rule 3).
+/// [`RunModel::kept_row_texts`]'s own bound (issue #864).
 const KEPT_ROW_TEXT_CAP: usize = 1_000;
 
 /// A text kept whole up to 800 code points, split into its own
@@ -1564,7 +1564,7 @@ fn cut_row_tail(text: String) -> String {
 }
 
 /// A finished step's own text, kept once its node leaves the state
-/// (issue #864 rule 3) -- recorded at the same "just finished"
+/// (issue #864) -- recorded at the same "just finished"
 /// moment [`RunModel::push_state_interval`] already records its
 /// figures, from the one node that will ever carry it in full.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -1633,7 +1633,7 @@ pub struct StepInterval {
 pub(crate) const MAX_STEP_INTERVALS: usize = 50_000;
 
 /// [`RunModel::push_state_interval`]'s own kept-text snapshot (issue
-/// #864 rule 3): `node` is the one moment this will ever see the
+/// #864): `node` is the one moment this will ever see the
 /// node in full, the same instant its figures are recorded, so a
 /// prompt/reflector's own reply and prompt sent, and a tool's own
 /// rendered command, are read straight off it, never off `flat`
@@ -2377,7 +2377,7 @@ impl RunModel {
         let (tokens_sent, tokens_received) = node_tokens(&node.meta);
         let cost_usd = node.meta.get("cost_usd").and_then(Value::as_f64);
         let tokens_cached_in = node_cached_tokens(&node.meta).0;
-        // Issue #864 rule 3: the kept-text snapshot is taken here,
+        // The kept-text snapshot is taken here,
         // once per `(path, completed_at)`, regardless of which
         // branch below actually handles this path's own figures --
         // an engine that already writes #860's own token-count
@@ -2436,7 +2436,7 @@ impl RunModel {
         });
     }
 
-    /// Records `text` for `path` (issue #864 rule 3), evicting the
+    /// Records `text` for `path` (issue #864), evicting the
     /// least recently finished entry once [`KEPT_ROW_TEXT_CAP`] is
     /// exceeded -- a path already present moves to the back of the
     /// order queue rather than leaving a stale entry there (a retry,
@@ -5913,7 +5913,7 @@ mod tests {
         }
     }
 
-    /// Issue #864 rule 3: a prompt's own reply and prompt sent, both
+    /// A prompt's own reply and prompt sent, both
     /// longer than 800 code points, are kept split into their own
     /// opening and closing 400 once the node that carried them
     /// leaves the state -- never the whole middle.
@@ -6017,7 +6017,7 @@ mod tests {
         );
     }
 
-    /// Issue #864 rule 3: only the 1,000 most recently finished
+    /// Only the 1,000 most recently finished
     /// steps keep their own text -- an older one keeps its figures
     /// (unbounded) and loses its text again once a 1,001st arrives.
     #[test]

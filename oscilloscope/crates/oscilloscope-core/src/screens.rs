@@ -1364,7 +1364,7 @@ pub struct TapeSelectedDetail {
     /// section.
     pub reply_closing: Option<String>,
     pub reply_tokens: Option<u64>,
-    /// Issue #864 rule 3: `true` once this row's own node has left
+    /// `true` once this row's own node has left
     /// the state (a `use` child with `outputs:`) -- a caller says so
     /// once, after the Prompt Sent section.
     pub kept: bool,
@@ -1800,7 +1800,7 @@ fn tape_tool_what(
     let command = (row.kind == RowKind::Tool)
         .then(|| tool_rendered_command(&row.path, node, plan))
         .flatten()
-        // Issue #864 rule 3: a kept row's own rendered command, for
+        // A kept row's own rendered command, for
         // the one case the plan's own static fallback above can't
         // cover -- a templated tool whose params only the node
         // itself, now gone from state, ever rendered.
@@ -2013,7 +2013,7 @@ fn tape_running_prompt_phase_text(
 }
 
 /// The detail pane's own `Status` field while a prompt runs (issue
-/// #864 bullet 3): the same phase-aware wording
+/// #864): the same phase-aware wording
 /// [`tape_running_prompt_phase_text`] already gives the row's own
 /// `what` column, with no attempt suffix (the pane already has an
 /// `Attempt` field of its own) and its first letter capitalised,
@@ -2311,7 +2311,7 @@ fn tape_row_content(
                 } else {
                     None
                 }
-                // Issue #864 rule 3: a kept row's own line under it
+                // A kept row's own line under it
                 // (the prompt's last line sent) is part of what it
                 // keeps, not the live-preview feature `previews_on`
                 // (off outside `TapeHead::Normal`, and the `p` key)
@@ -2365,7 +2365,7 @@ fn tape_row_content(
                         .filter(|n| !n.value.is_null())
                         .map(|n| crate::summary::json_value_summary(&n.value, 24))
                         .filter(|v| !v.is_empty())
-                        // Issue #864 rule 3: a kept row's own reply
+                        // A kept row's own reply
                         // first words, read back the same way its
                         // preview line above is.
                         .or_else(|| {
@@ -2701,7 +2701,7 @@ pub(crate) fn tape_row_label(
 /// another's. The final element is always `path`'s own last
 /// segment, with the same if-branch arrow `tape_row_label` draws
 /// when `path` itself is a taken `if`.
-/// Issue #864 rule 7: a step's own label, `start`'s own line
+/// A step's own label, `start`'s own line
 /// ([`RunModel::start_label`], kept after the node itself leaves
 /// the state) winning over `meta.label` on the node still in state
 /// -- the two never disagree in practice (the engine writes both
@@ -2715,7 +2715,7 @@ fn tape_step_label(model: &RunModel, path: &str, node: Option<&NodeMeta>) -> Opt
     })
 }
 
-/// Issue #864 rule 7: a labelled loop's own pass, the loop's `pass`
+/// A labelled loop's own pass, the loop's `pass`
 /// line ([`RunModel::pass_label`], kept after the loop itself
 /// leaves the state) winning over the loop node's own `meta.
 /// pass_labels` list, the late-attach fallback when osi never saw
@@ -2933,7 +2933,7 @@ fn build_tape_selected_detail(
     let reply = node
         .map(|n| crate::render::display_value(&n.value))
         .filter(|v| !v.is_empty());
-    // Issue #864 rule 3: a kept row (its own node already gone from
+    // A kept row (its own node already gone from
     // state) has neither a `prompt_sent` nor a `reply` left to read
     // off `node` above -- its pane instead shows the opening and
     // closing halves recorded at the one moment it was kept.
@@ -2965,7 +2965,7 @@ fn build_tape_selected_detail(
         reply_closing,
         reply_tokens: received,
         description,
-        // Issue #864 rule 3: a row with no node yet (events-only,
+        // A row with no node yet (events-only,
         // before state ever attaches) must never read as kept --
         // only one a kept-text snapshot actually exists for ever
         // finished and then lost its node.
@@ -7197,7 +7197,7 @@ mod tests {
         assert_eq!(tape.ahead, 1);
     }
 
-    /// Issue #864 rule 6: the latest report made under a running
+    /// The latest report made under a running
     /// loop's own pass shows as a `▸` caption right above that
     /// pass's own running rows in the Now area.
     #[test]
@@ -7932,7 +7932,7 @@ mod tests {
         );
     }
 
-    /// Issue #861/#864 rule 7: a labelled step reads its own name
+    /// Issue #861/#864: a labelled step reads its own name
     /// followed by ` · <label>` when its label differs from it.
     #[test]
     fn tape_breadcrumb_appends_a_steps_own_label_when_it_differs_from_its_name() {
@@ -8339,23 +8339,14 @@ mod tests {
         assert_eq!(what, "writing");
     }
 
-    /// Issue #864 rule 4: once `phase` reads `"writing"`, the row
-    /// reads `writing Ns · thought Ms` -- the writing time since osi
-    /// first observed the phase change, the thought time from the
-    /// first delta to that same moment.
+    /// Once `phase` reads `"writing"`, the row reads `writing Ns ·
+    /// thought Ms` -- `Ns` the time since the engine's own
+    /// `phase_started_at`, `Ms` `thinking_ms`, the time already
+    /// spent thinking before this writing stretch began.
     #[test]
     fn tape_row_content_shows_the_writing_phase_with_a_thought_time() {
         let plan = PlanTree::empty();
         let mut model = RunModel::new();
-        let thinking = json!({"prime": {"value": null, "meta": {"completed_at": null},
-            "ask": {"value": null, "meta": {"created_at": "2026-10-08T11:46:43Z", "completed_at": null,
-                "adapter": "pi", "model": "staged", "prompt_chars": 40,
-                "live": pi_live_value(json!({
-                    "first_token_at": "2026-10-08T11:46:44Z", "phase": "thinking"
-                }))
-            }}
-        }});
-        model.observe(&thinking, &plan, ProcessState::Running);
         let writing = json!({"prime": {"value": null, "meta": {"completed_at": null},
             "ask": {"value": null, "meta": {"created_at": "2026-10-08T11:46:43Z", "completed_at": null,
                 "adapter": "pi", "model": "staged", "prompt_chars": 40,
@@ -8379,12 +8370,12 @@ mod tests {
         );
         assert_eq!(what, "writing 2.0s · thought 5.0s");
         // The left cut to the row's real drawn width, and the ⋯ that
-        // marks it, are a front end's own job now (issue #864 bullet
-        // 2) -- this only collapses whitespace.
+        // marks it, are a front end's own job -- this only collapses
+        // whitespace.
         assert_eq!(preview.as_deref(), Some("The roof is red."));
     }
 
-    /// Issue #864 bullet 3: the detail pane's own `Status` field
+    /// The detail pane's own `Status` field
     /// reads the same capitalised phase text while the prompt is
     /// writing, with no attempt suffix -- the pane already has its
     /// own `Attempt` field for that.
@@ -8470,7 +8461,7 @@ mod tests {
         assert_eq!(tape_prompt_pane_status_phase_text(&live, Some(6.0)), None);
     }
 
-    /// Issue #864 bullet 2: a running prompt's own preview is the
+    /// A running prompt's own preview is the
     /// one kind a front end cuts from the left -- true only once
     /// there is reply text to show, never while still waiting for
     /// the first token, and never for a row that isn't a running
@@ -8539,7 +8530,7 @@ mod tests {
         assert!(!tape_row_preview_is_reply_tail(&row, &flat, &model, now));
     }
 
-    /// Issue #864 rule 5: before any reply text at all, the preview
+    /// Before any reply text at all, the preview
     /// line is the prompt's own last line, not its first.
     #[test]
     fn tape_row_content_previews_the_prompts_own_last_line_before_any_reply() {

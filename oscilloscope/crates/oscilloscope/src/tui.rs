@@ -4488,7 +4488,7 @@ fn tape_normal_detail_lines(
         }
         status_value.push_str(&usual_busy);
     }
-    // Issue #864 bullet 3: while a prompt runs with a phase from
+    // While a prompt runs with a phase from
     // its adapter, the Status field reads the phase instead of the
     // plain elapsed time ("Waiting 8s", "Thinking 25s", "Writing
     // 12s · thought 25s") -- unchanged for every other row, and for
@@ -4718,7 +4718,7 @@ fn tape_normal_detail_lines(
         }
     }
 
-    // Issue #864 rule 8: the reply comes before the prompt sent --
+    // The reply comes before the prompt sent --
     // "Reply So Far" while the attempt is still running (the live
     // tail, growing), "Reply" once it has finished.
     if let Some(live) = &detail.live {
@@ -4747,7 +4747,7 @@ fn tape_normal_detail_lines(
         for line in tape_word_wrap(reply, width.saturating_sub(1)) {
             lines.push(tape_detail_line(vec![Span::styled(line, default)], width));
         }
-        // Issue #864 rule 3: a kept row's own Reply, once its full
+        // A kept row's own Reply, once its full
         // text was too long to keep whole, shows its opening (above)
         // and closing halves with a `⋯` line of its own between them
         // -- never word-wrapped into the surrounding text, since that
@@ -4804,7 +4804,7 @@ fn tape_normal_detail_lines(
         lines.extend(body);
     }
 
-    // Issue #864 rule 3: a kept row's own pane says so, once, right
+    // A kept row's own pane says so, once, right
     // after the sections its full text would otherwise have filled.
     if detail.kept {
         lines.push(Line::from(""));

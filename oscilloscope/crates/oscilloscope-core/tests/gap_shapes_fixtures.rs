@@ -236,7 +236,7 @@ fn check_rules(engine_fixture_name: &str) {
         "{engine_fixture_name}: pass 2's prompt"
     );
 
-    // Issue #864 rule 3: the same durable record also keeps what
+    // The same durable record also keeps what
     // each finished prompt's own row and pane showed -- its reply's
     // first words, its own last line sent, and both in full for the
     // pane (short enough here to be kept whole, no `⋯` split).
