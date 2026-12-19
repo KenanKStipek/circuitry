@@ -3184,7 +3184,10 @@ joining its process group and the kill being delivered to it are racing
 each other at the kernel level — the repeated kill catches it within a
 fraction of a second regardless of which kill it survived, and stops
 once the kernel itself confirms there is nothing left in the group to
-kill.
+kill. A signal that arrives while that child is still being started —
+before this process has even learned its pid — ends it exactly the same
+way: a cancelled run never leaves a process of its own behind, nor waits
+for one with no deadline, no matter how early the signal lands.
 This covers every `shell`/binary-wrapping
 tool plugin and every HTTP call that goes through curl (every model
 adapter's own prompt, `web_search`, `weather`, ComfyUI's REST calls). A

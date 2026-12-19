@@ -74,7 +74,9 @@ What `start` does, in order:
 3. **Start.** The process runs in a new session and process group, with
    stdin from `/dev/null` and its output appended to `log`. It is not part
    of the run's own process group, so a Ctrl-C in the terminal does not
-   reach it.
+   reach it. A signal that lands as this process is being started, or
+   after it and before its record is written, still ends it: no process
+   and no record are left behind.
 4. **Record.** The ownership record is written before the readiness wait.
 5. **Ready.** It waits for `ready`. If the process exits first, `start`
    fails with its exit code and the tail of its log; if it is not ready
