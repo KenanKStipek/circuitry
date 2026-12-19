@@ -1162,7 +1162,9 @@ fn pressing_2_during_a_live_run_opens_the_flow_screen() {
             screen.contains("Story"),
             "expected the Story pane's own border title after pressing 2; screen:\n{screen}"
         );
-        let breadcrumb_line = screen.lines().find(|line| line.trim() == "run");
+        let breadcrumb_line = screen
+            .lines()
+            .find(|line| line.trim_matches('│').trim() == "run");
         assert!(
             breadcrumb_line.is_some(),
             "expected the level rail's own breadcrumb row (`run`) after pressing 2, a row \
