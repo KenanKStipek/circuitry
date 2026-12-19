@@ -2252,6 +2252,31 @@ mod tests {
         .header
     }
 
+    /// Issue #872: a finished prompt's adapter can report one side
+    /// of its own tokens without the other -- `build_leaf` must mark
+    /// the unreported half unknown rather than read it as a real
+    /// zero, the same `node_tokens_if_reported` rule the Tape's own
+    /// row already follows.
+    #[test]
+    fn build_leaf_marks_an_unreported_half_of_a_finished_prompt_as_unknown() {
+        let flat: BTreeMap<String, NodeMeta> = crate::model::flatten_state(&serde_json::json!({
+            "prime": {"value": null, "meta": {"completed_at": "t1"},
+                "ask": {"value": "ok", "meta": {
+                    "created_at": "t0", "completed_at": "t1",
+                    "adapter": "ollama", "model": "m", "prompt_chars": 40,
+                    "tokens_sent_total": 120
+                }}
+            }
+        }));
+        let plan = crate::plan::PlanTree::empty();
+        let header = empty_header();
+        let model = RunModel::new();
+        let leaf = build_leaf("prime.ask", &flat, &plan, &header, &model, "t1").unwrap();
+        assert_eq!(leaf.tokens_sent, 120);
+        assert!(!leaf.tokens_sent_unknown);
+        assert!(leaf.tokens_received_unknown);
+    }
+
     #[test]
     fn table_orders_by_tokens_desc_ties_in_plan_order_and_rounds_share() {
         let tree = vec![

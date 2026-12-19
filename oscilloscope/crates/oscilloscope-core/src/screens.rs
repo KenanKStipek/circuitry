@@ -8291,6 +8291,36 @@ mod tests {
         row
     }
 
+    /// Issue #872: a finished prompt whose adapter never reported
+    /// any token counts at all -- never even a zero -- shows `—`,
+    /// not a bar claiming it sent and received nothing.
+    #[test]
+    fn tape_row_content_shows_an_em_dash_for_a_finished_prompt_with_no_reported_counts() {
+        let flat = flat_from(
+            json!({"prime": {"value": null, "meta": {"completed_at": "2026-10-08T11:46:49Z"},
+                "ask": {"value": "ok", "meta": {"created_at": "2026-10-08T11:46:43Z",
+                    "completed_at": "2026-10-08T11:46:49Z",
+                    "adapter": "ollama", "model": "m", "prompt_chars": 40}}
+            }}),
+        );
+        let plan = PlanTree::empty();
+        let model = RunModel::new();
+        let mut row = tape_row("prime.ask", 1, "ask", RowKind::Prompt, StatusKind::Done);
+        row.duration_s = Some(6.0);
+        let (what, _preview, tokens) = tape_row_content(
+            &row,
+            &flat,
+            &plan,
+            &model,
+            None,
+            false,
+            false,
+            "2026-10-08T11:46:51Z",
+        );
+        assert_eq!(what, "—");
+        assert_eq!(tokens, TapeTokens::default());
+    }
+
     /// §2.1's running-prompt anatomy: before the first delta, the
     /// row reads `waiting <elapsed>`, not a bogus `↑0 ↓0`.
     #[test]
