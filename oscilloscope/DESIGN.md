@@ -4424,15 +4424,48 @@ breadcrumb segment of its own -- [`fold_rows`](#) already folds a single-child c
 into the rail's own first station label instead, so naming it twice would be redundant, not
 just noisy.
 
-As of this issue's own first slice, `choose_level`/`breadcrumb` are unit-tested, pure
-functions operating on the Tape's own folded rows -- the rail's own drawing (scoping
-`rail::build_rail`'s station walk to one container's own children, collapsing a sibling
-container that isn't the chosen level to a single station, the new one-row-per-lane style
-for a parallel section, and the `enter`/`esc`/`[`/`]` keys this view needs) has not landed
-yet. The two new design frames (`flow--nested--187x61`, `flow--parallel--187x61`) were
-written by hand against the rules above and the recorded `levels/` fixture, ahead of that
-renderer work, exactly so the renderer has a cell-for-cell target to match rather than the
-other way around.
+`choose_level`/`breadcrumb` are unit-tested, pure functions operating on the Tape's own
+folded rows; `rail::build_level_rail` is the renderer's own counterpart, one `LevelItem`
+list for a given host path. It gives the run's own root the `Start`/`End` markers
+`build_rail`'s All tiles already use, then walks the host's direct children one at a time
+(`build_level_children`), splicing in an unnamed `if`'s own decision
+(`PlanTree::unnamed_if_decisions`) the same way the flat rail does and merging consecutive
+finished quick steps (`merge_quick_level_steps`, over `fold::is_quick_step`) into one
+station with a count. A child that is itself worth entering as a level
+(`enters_its_own_level`) but isn't the chosen one collapses to a single station
+(`build_one_level_child`, `collapsed_loop_station` for a loop); a parallel `dynamic`/tree
+loop becomes its own station plus the band right after it (`build_level_band`): every live
+or finished branch or pass is a `BandLane` (`build_band_lane`), and every pass a tree
+loop's own `loop_progress.total` already names but hasn't dispatched yet, or every branch
+the plan already names but the run hasn't started, gets a waiting lane of its own
+(`waiting_pass_lane`) -- running lanes first, then finished, then waiting, plan order
+within each group.
+
+`enter_level`, `exit_level` and `adjacent_pass` are the three functions the keys come down
+to, each read against the rail's current level rather than the plain selection:
+`App::flow_enter_target`/`flow_exit_target`/`flow_pass_prev`/`flow_pass_next` hold their
+output, refreshed on every rebuild the same way `flow_rows` already is, and `keys.rs`'s own
+`enter`/`esc`/`[`/`]` arms read them ahead of their older, step-level meaning -- a step, a
+decision or a parallel section's own host still falls through to opening the selection
+full-screen, since none of the four ever has a target there. All four turn follow off, the
+same way `←→`/`↑↓` already do; `f` turns it back on and returns the view to the level where
+the work is.
+
+`flow_level_resolve_scroll` (`tui.rs`) is the flat rail's own `flow_resolve_scroll`, read
+against the level's own items instead of the whole plan: with follow on, it keeps the Now
+arrow -- or, once the run has ended, the frontier -- in view with the same 60 %-of-the-width
+rule (`flow_level_scroll_to_boundary`); with follow off, a manual scroll or a selection
+landing back on the followed row turns it back on once Now is already in view, otherwise
+the selected station's own column decides the scroll instead.
+
+The design's two new frames (`flow--nested--187x61`, `flow--parallel--187x61`, and their
+120×30/80×24 variants) are golden tests now (`flow_nested_187x61_matches_the_frame`,
+`flow_parallel_187x61_matches_the_frame`, and their sibling sizes), built from a recorded
+run (`design/fixtures/levels/`): a `while` loop of `use` children, each an `each` loop of
+three items with a prompt and two tools, then a four-wide tree `dynamic` of `use` children,
+then a `finally:` step. The three earlier Flow frames (`flow--normal--120x30`,
+`flow--folded--120x30`, `flow--normal--80x24`) were redrawn the same way, row for row,
+against the shipped renderer's own output.
 
 ### 6.4 Tests
 
