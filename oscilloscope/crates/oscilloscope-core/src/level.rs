@@ -55,6 +55,16 @@ pub fn choose_level(rows: &[Row], previous: Option<&str>, plan: &PlanTree) -> Op
         let Some(next) = descend_into(&children, previous, plan, rows) else {
             return Some(best);
         };
+        // DESIGN.md: a container whose own chain of single-child
+        // wrappers bottoms out at a parallel section, rather than at
+        // a plain leaf, is a level of its own there -- the section's
+        // own station and band stand in for the whole chain. The
+        // walk stops the instant it reaches one, never descending
+        // into its own branches or passes the way it would a plain
+        // container's.
+        if is_parallel_section(next, plan) {
+            return Some(next.path.clone());
+        }
         host_path = next.path.clone();
         host_depth = next.depth;
     }
@@ -158,7 +168,9 @@ fn descend_into<'a>(
         // steps of its own (a plain leaf) has nothing a level could
         // draw underneath it, so the walk stops one short of it,
         // leaving the leaf itself as `host`'s one real station.
-        [only] => (only.has_children && enters_its_own_level(only, rows, plan)).then_some(only),
+        [only] => (only.has_children
+            && (enters_its_own_level(only, rows, plan) || is_parallel_section(only, plan)))
+        .then_some(only),
         several => {
             let live: Vec<&&Row> = several
                 .iter()
@@ -208,11 +220,17 @@ fn entry_pick<'a>(children: &[&'a Row]) -> Option<&'a Row> {
 }
 
 /// [`entry_pick`]'s own choice, kept only once it is itself a
-/// container worth entering ([`enters_its_own_level`]) -- the one
-/// check both [`enter_level`]'s own descent and [`exit_level`]'s own
-/// climb need every step of the way.
+/// container worth entering ([`enters_its_own_level`]), or is the
+/// *only* child there is and is a parallel section (the same
+/// single-child-chain exception [`descend_into`]'s own `[only]` arm
+/// makes) -- the one check both [`enter_level`]'s own descent and
+/// [`exit_level`]'s own climb need every step of the way.
 fn entry_descends_to<'a>(children: &[&'a Row], rows: &[Row], plan: &PlanTree) -> Option<&'a Row> {
-    entry_pick(children).filter(|c| c.has_children && enters_its_own_level(c, rows, plan))
+    let picked = entry_pick(children)?;
+    if picked.has_children && enters_its_own_level(picked, rows, plan) {
+        return Some(picked);
+    }
+    (children.len() == 1 && is_parallel_section(picked, plan)).then_some(picked)
 }
 
 /// `enter` on a container station (DESIGN.md §6.3g): the level
@@ -249,6 +267,7 @@ pub fn enter_level(rows: &[Row], path: &str, plan: &PlanTree) -> Option<String> 
             best = Some(host_path.clone());
         }
         match entry_descends_to(&children, rows, plan) {
+            Some(next) if is_parallel_section(next, plan) => return Some(next.path.clone()),
             Some(next) => {
                 host_path = next.path.clone();
                 host_depth = next.depth;
@@ -268,11 +287,15 @@ pub fn enter_level(rows: &[Row], path: &str, plan: &PlanTree) -> Option<String> 
 /// a sequential loop's own pass wrapper around the path already
 /// climbed -- [`entry_descends_to`]'s own choice, asked of exactly
 /// that ancestor's own children, matching the one path already
-/// climbed through it. The run's own root always stops the climb,
-/// whatever its own children would otherwise resolve to on their
-/// own, since every level below it still has somewhere to go out to.
-/// `None` at the run's own level already (the caller keeps today's
-/// meaning there).
+/// climbed through it. A sequential loop's own pass is skipped the
+/// same outright way (never matched against `entry_descends_to`'s
+/// own pick at all): its loop is never a level of its own either,
+/// whichever pass `cursor` names, not only the one the loop is
+/// actually on. The run's own root always stops the climb, whatever
+/// its own children would otherwise resolve to on their own, since
+/// every level below it still has somewhere to go out to. `None` at
+/// the run's own level already (the caller keeps today's meaning
+/// there).
 pub fn exit_level(rows: &[Row], level: &str, plan: &PlanTree) -> Option<(String, String)> {
     let root = rows.first()?.path.clone();
     if level == root {
@@ -288,6 +311,23 @@ pub fn exit_level(rows: &[Row], level: &str, plan: &PlanTree) -> Option<(String,
         }
         let parent_row = rows.iter().find(|r| r.path == parent)?;
         if is_parallel_section(parent_row, plan) {
+            cursor = parent;
+            continue;
+        }
+        // A sequential loop's own pass is never a level of its own
+        // either (it stays one station on the loop's own parent) --
+        // the climb always continues past the loop itself, selecting
+        // it, whichever pass `cursor` names (an earlier one `[`
+        // left it at, not only the live/last one [`entry_descends_
+        // to`] would pick on its own).
+        // A sequential loop's own pass is never a level of its own
+        // either (it stays one station on the loop's own parent) --
+        // the climb always continues past the loop itself, selecting
+        // it, whichever pass `cursor` names (an earlier one `[`
+        // left it at, not only the live/last one [`entry_descends_
+        // to`] would pick on its own).
+        if parent_row.kind == RowKind::Loop && crate::rail::is_pass_row_path(&cursor) {
+            select = parent.clone();
             cursor = parent;
             continue;
         }
@@ -1372,6 +1412,125 @@ effects:
         assert_eq!(
             exit_level(&rows, "prime.prep.a", &plan),
             Some(("prime".to_string(), "prime.prep.a".to_string()))
+        );
+    }
+
+    #[test]
+    fn exit_level_from_a_lane_also_climbs_past_a_single_step_wrapper_around_the_host() {
+        let plan = compile_doc(
+            r#"
+effects:
+  - name: wrap
+    type: if
+    if: {mode: cel, expr: "true"}
+    then:
+      - name: prep
+        type: dynamic
+        flow: tree
+        effects:
+          - name: a
+            type: tool
+            provider: shell
+            params: {command: sleep, args: ["1"], allowed_commands: ["sleep"]}
+          - name: b
+            type: tool
+            provider: shell
+            params: {command: sleep, args: ["1"], allowed_commands: ["sleep"]}
+"#,
+        );
+        let rows = vec![
+            row("prime", 0, RowKind::Root, StatusKind::Running, true),
+            row("prime.wrap", 1, RowKind::If, StatusKind::Running, true),
+            row(
+                "prime.wrap.prep",
+                2,
+                RowKind::Dynamic,
+                StatusKind::Running,
+                true,
+            ),
+            row(
+                "prime.wrap.prep.a",
+                3,
+                RowKind::Tool,
+                StatusKind::Done,
+                false,
+            ),
+            row(
+                "prime.wrap.prep.b",
+                3,
+                RowKind::Tool,
+                StatusKind::Running,
+                false,
+            ),
+        ];
+        // `wrap`'s only step is `prep`, a parallel section -- the
+        // climb from one of its own lanes must pass straight through
+        // both `prep`'s own host and `wrap` itself, landing on
+        // `wrap`'s own parent with `wrap` as the station to select.
+        // Before this, `entry_descends_to` found `wrap`'s one child
+        // (`prep`) unworthy of its own level at all (a parallel
+        // section never is, on its own) and stopped the climb one
+        // level short, at `wrap`.
+        assert_eq!(
+            exit_level(&rows, "prime.wrap.prep.a", &plan),
+            Some(("prime".to_string(), "prime.wrap".to_string()))
+        );
+    }
+
+    #[test]
+    fn exit_level_from_an_earlier_pass_climbs_past_the_loop_not_onto_it() {
+        let rows = vec![
+            row("prime", 0, RowKind::Root, StatusKind::Running, true),
+            row("prime.loop", 1, RowKind::Loop, StatusKind::Running, true),
+            row("prime.loop.iter_0", 2, RowKind::Use, StatusKind::Done, true),
+            row(
+                "prime.loop.iter_0.p",
+                3,
+                RowKind::Tool,
+                StatusKind::Done,
+                false,
+            ),
+            row(
+                "prime.loop.iter_0.q",
+                3,
+                RowKind::Tool,
+                StatusKind::Done,
+                false,
+            ),
+            row(
+                "prime.loop.iter_1",
+                2,
+                RowKind::Use,
+                StatusKind::Running,
+                true,
+            ),
+            row(
+                "prime.loop.iter_1.p",
+                3,
+                RowKind::Tool,
+                StatusKind::Done,
+                false,
+            ),
+            row(
+                "prime.loop.iter_1.q",
+                3,
+                RowKind::Tool,
+                StatusKind::Running,
+                false,
+            ),
+        ];
+        let plan = PlanTree::empty();
+        // `[` moved the level to the loop's own first pass while its
+        // second is the one actually running -- `esc` from there
+        // must still climb straight past the loop (never stopping at
+        // the loop itself, which is never a level of its own),
+        // selecting it on the loop's own parent rail. Before this,
+        // `entry_descends_to` picked the *running* pass to compare
+        // `cursor` against, which an earlier pass never matches, and
+        // the climb stopped one level short, at the loop.
+        assert_eq!(
+            exit_level(&rows, "prime.loop.iter_0", &plan),
+            Some(("prime".to_string(), "prime.loop".to_string()))
         );
     }
 
