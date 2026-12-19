@@ -64,3 +64,24 @@ def test_skipped_stream_lines_warning_keeps_a_multi_byte_character_whole_at_the_
     assert warning == (
         f"adapter 'x' skipped 1 stream line(s) that failed to parse; first: {expected_excerpt!r}"
     )
+
+
+def test_skipped_stream_lines_warning_masks_the_calls_own_secret_inside_other_text() -> None:
+    secret = "sk-" + "a" * 25
+    first_line = f"upstream error key={secret} while generating"
+    warning = skipped_stream_lines_warning("x", 1, first_line, [secret])
+    assert secret not in warning
+    assert warning == (
+        "adapter 'x' skipped 1 stream line(s) that failed to parse; "
+        "first: 'upstream error key=*** while generating'"
+    )
+
+
+def test_skipped_stream_lines_warning_scrubs_a_url_password_inside_other_text() -> None:
+    first_line = "upstream error https://alice:hunter2@gw.example.com/v1 unreachable"
+    warning = skipped_stream_lines_warning("x", 1, first_line)
+    assert "hunter2" not in warning
+    assert warning == (
+        "adapter 'x' skipped 1 stream line(s) that failed to parse; "
+        "first: 'upstream error https://gw.example.com/v1 unreachable'"
+    )

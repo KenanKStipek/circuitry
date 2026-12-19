@@ -508,7 +508,7 @@ class AnthropicAdapter:
                     "stop_reason": stop_reason,
                 },
                 warnings=(
-                    (skipped_stream_lines_warning(self.name, skipped, first_skipped),)
+                    (skipped_stream_lines_warning(self.name, skipped, first_skipped, [api_key]),)
                     if skipped
                     else ()
                 ),

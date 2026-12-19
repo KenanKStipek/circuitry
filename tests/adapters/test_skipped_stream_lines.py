@@ -44,6 +44,20 @@ def test_ollama_ndjson_stream_keeps_the_first_of_several_skipped_lines() -> None
     assert first_skipped == "first garbage"
 
 
+def test_ollama_ndjson_stream_counts_a_line_that_is_valid_json_but_not_an_object() -> None:
+    # `[1]` parses as JSON, but `event.get("error")` below the parse would
+    # raise `AttributeError` on a list -- the `isinstance(event, dict)`
+    # check this line exercises is what turns that into a counted skip.
+    body = (
+        "[1]\n"
+        '{"response": "hi", "done": true, "prompt_eval_count": 1, "eval_count": 1}\n'
+    )
+    _final_raw, text, _saw_done, _error, skipped, first_skipped = _parse_ndjson_stream(body)
+    assert text == "hi"
+    assert skipped == 1
+    assert first_skipped == "[1]"
+
+
 def test_openai_compat_sse_stream_counts_a_data_payload_that_fails_to_parse() -> None:
     body = (
         "data: not json\n"
@@ -77,6 +91,23 @@ def test_openai_compat_sse_stream_never_counts_a_line_skipped_by_design() -> Non
     assert saw_done
     assert skipped == 0
     assert first_skipped == ""
+
+
+def test_openai_compat_sse_stream_counts_a_data_payload_that_is_valid_json_but_not_an_object() -> (
+    None
+):
+    body = (
+        'data: "x"\n'
+        'data: {"choices": [{"delta": {"content": "hi"}, "finish_reason": "stop"}]}\n'
+        "data: [DONE]\n"
+    )
+    text, _finish_reason, _usage, saw_done, _error, skipped, first_skipped = parse_sse_stream(
+        body
+    )
+    assert text == "hi"
+    assert saw_done
+    assert skipped == 1
+    assert first_skipped == '"x"'
 
 
 def test_anthropic_sse_stream_counts_a_data_payload_that_fails_to_parse() -> None:
@@ -122,3 +153,26 @@ def test_anthropic_sse_stream_never_counts_a_line_skipped_by_design() -> None:
     assert saw_message_stop
     assert skipped == 0
     assert first_skipped == ""
+
+
+def test_anthropic_sse_stream_counts_a_data_payload_that_is_valid_json_but_not_an_object() -> (
+    None
+):
+    body = (
+        "data: [1]\n"
+        'data: {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "hi"}}\n'
+        'data: {"type": "message_stop"}\n'
+    )
+    (
+        text,
+        *_rest,
+        saw_message_stop,
+        _error_message,
+        _error_type,
+        skipped,
+        first_skipped,
+    ) = parse_anthropic_stream(body)
+    assert text == "hi"
+    assert saw_message_stop
+    assert skipped == 1
+    assert first_skipped == "[1]"

@@ -424,7 +424,7 @@ def chat_completion(
             "choices": [{"message": {"content": text}, "finish_reason": finish_reason}],
             "usage": usage,
         }
-        warning = skipped_stream_lines_warning("OpenAI-compatible", skipped, first_skipped)
+        warning = skipped_stream_lines_warning("OpenAI-compatible", skipped, first_skipped, secrets)
         return GenerateResult(
             text=text.strip(),
             raw=raw,

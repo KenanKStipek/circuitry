@@ -165,7 +165,7 @@ class OpenAIAdapter:
                 )
 
             tokens_sent, tokens_received, tokens_cached_in = usage_tokens(usage)
-            warning = skipped_stream_lines_warning(self.name, skipped, first_skipped)
+            warning = skipped_stream_lines_warning(self.name, skipped, first_skipped, [api_key])
             return GenerateResult(
                 text=text.strip(),
                 raw={
