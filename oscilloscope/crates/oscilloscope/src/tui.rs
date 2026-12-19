@@ -28797,8 +28797,12 @@ mod tape_frame_goldens {
             oscilloscope_core::model::ProcessState::exited(false),
             &now,
             "cof",
-            None,
+            Some("prime"),
             true,
+        );
+        assert!(
+            tape_screen.selected.is_none() && tape_screen.selected_breadcrumb.is_none(),
+            "the root is never a focused step of its own"
         );
         let rows = crate::keys::visible_rows_for_tape(&tape_screen);
         let visible: Vec<&oscilloscope_core::render::Row> = rows.iter().collect();
