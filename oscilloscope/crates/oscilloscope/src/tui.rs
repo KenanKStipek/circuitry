@@ -4427,11 +4427,14 @@ mod detail_renderer_tests {
 fn tape_normal_detail_lines(
     screen: &oscilloscope_core::screens::TapeScreen,
     width: usize,
-    // Kept for every caller's own symmetry with the full-screen
-    // step's own viewport-sized call, though nothing here still
-    // reads it: the Agent block's own transcript no longer caps to
-    // it (issue #704 rule 4, "nothing is cut").
-    _height: usize,
+    // The pane's own visible row count -- the Agent block's own
+    // transcript no longer caps to it (issue #704 rule 4, "nothing
+    // is cut"), but `Prompt Sent`'s own heading reads it to say so
+    // when it and `Reply`/`Reply So Far` don't both fit (rule 8).
+    // Every line still goes into the pane in full either way, for
+    // `App::scroll_details` to reach -- this only changes what the
+    // heading says, never what is actually generated.
+    height: usize,
     transcript_view: Option<&oscilloscope_core::transcript::TranscriptView>,
     now: &str,
     meta_unfolded: bool,
@@ -4759,31 +4762,46 @@ fn tape_normal_detail_lines(
     }
 
     if let Some(prompt_sent) = &detail.prompt_sent {
-        lines.push(Line::from(""));
-        // A running prompt's own `tokens_sent` reads `None`
-        // (`build_tape_selected_detail`'s own doc comment) -- the
-        // Live block above already carries the sent figure for one
-        // of those, so this heading drops its own count rather than
-        // print a bogus `0 t`.
-        let title = match detail.prompt_sent_tokens {
-            Some(tokens) => {
-                format!(
-                    "Prompt Sent · {}",
-                    oscilloscope_core::format::format_tokens(tokens)
-                )
-            }
-            None => "Prompt Sent".to_string(),
-        };
-        lines.push(detail_section_rule(&title, width, title_bold));
+        let mut body: Vec<Line> = Vec::new();
         for line in tape_word_wrap(prompt_sent, width.saturating_sub(1)) {
-            lines.push(tape_detail_line(vec![Span::styled(line, default)], width));
+            body.push(tape_detail_line(vec![Span::styled(line, default)], width));
         }
         if let Some(closing) = &detail.prompt_sent_closing {
-            lines.push(tape_detail_line(vec![Span::styled("⋯", muted)], width));
+            body.push(tape_detail_line(vec![Span::styled("⋯", muted)], width));
             for line in tape_word_wrap(closing, width.saturating_sub(1)) {
-                lines.push(tape_detail_line(vec![Span::styled(line, default)], width));
+                body.push(tape_detail_line(vec![Span::styled(line, default)], width));
             }
         }
+        // Rule 8: when `Reply`/`Reply So Far` above and `Prompt
+        // Sent`'s own body here don't both fit in the pane's own
+        // visible height, the heading says so instead of the usual
+        // sent-token count -- the body below still carries every
+        // line regardless, in full, for `App::scroll_details` to
+        // reach by scrolling up past it.
+        let overhead = lines.len() + 2; // the blank line above this section, and its own heading row
+        let fits = overhead + body.len() <= height;
+        let title = if fits {
+            // A running prompt's own `tokens_sent` reads `None`
+            // (`build_tape_selected_detail`'s own doc comment) -- the
+            // Live block above already carries the sent figure for one
+            // of those, so this heading drops its own count rather than
+            // print a bogus `0 t`.
+            match detail.prompt_sent_tokens {
+                Some(tokens) => {
+                    format!(
+                        "Prompt Sent · {}",
+                        oscilloscope_core::format::format_tokens(tokens)
+                    )
+                }
+                None => "Prompt Sent".to_string(),
+            }
+        } else {
+            let shown = height.saturating_sub(overhead).min(body.len());
+            format!("Prompt Sent · last {shown} of {} lines", body.len())
+        };
+        lines.push(Line::from(""));
+        lines.push(detail_section_rule(&title, width, title_bold));
+        lines.extend(body);
     }
 
     // Issue #864 rule 3: a kept row's own pane says so, once, right
@@ -18821,6 +18839,161 @@ mod golden_tests {
         ));
         assert!(!text.contains("agent · agent"), "{text}");
         assert!(text.contains("Type  agent"), "{text}");
+    }
+
+    /// A prompt's own detail pane, `Reply`/`Reply So Far` and
+    /// `Prompt Sent` set to the given number of word-wrapped lines
+    /// each (one short sentence per line, so `tape_word_wrap` never
+    /// folds two together).
+    fn prompt_detail_tape_screen(
+        reply_lines: usize,
+        prompt_sent_lines: usize,
+    ) -> oscilloscope_core::screens::TapeScreen {
+        use oscilloscope_core::model::RowStatus;
+        use oscilloscope_core::screens::{
+            FocusDetail, FocusedStep, TapeHead, TapeScreen, TapeSelectedDetail,
+        };
+        let lines_of = |n: usize, word: &str| {
+            (1..=n)
+                .map(|i| format!("{word} number {i} of the text."))
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let step = FocusedStep {
+            path: "prime.ask".to_string(),
+            breadcrumb: "ask".to_string(),
+            kind_label: "prompt",
+            provider_or_model: None,
+            since_ts: None,
+            finished_ts: Some("2026-01-01T00:00:05Z".to_string()),
+            elapsed_s: Some(5.0),
+            detail: FocusDetail::Plain,
+            status: RowStatus {
+                kind: StatusKind::Done,
+                skip_reason: None,
+                retrying: false,
+            },
+            error: None,
+            value: None,
+            received: None,
+            tokens: None,
+            cost_usd: None,
+            tokens_cached_in: None,
+            value_full: None,
+            prompt_sent_full: None,
+            params_rendered_full: None,
+            usual_tokens: None,
+            share_pct: None,
+            attempts: Vec::new(),
+            retries_used: None,
+            meta_extra: Vec::new(),
+            usual_busy_p50_s: None,
+            usual_busy_p90_s: None,
+            description: None,
+        };
+        TapeScreen {
+            unit: 50,
+            items: Vec::new(),
+            done: 0,
+            running: 0,
+            ahead: 0,
+            head: TapeHead::Normal,
+            selected_breadcrumb: Some(step.breadcrumb.clone()),
+            selected: Some(step),
+            selected_usual: None,
+            selected_share_pct: None,
+            selected_detail: Some(TapeSelectedDetail {
+                reply: Some(lines_of(reply_lines, "Reply")),
+                reply_tokens: Some(200),
+                prompt_sent: Some(lines_of(prompt_sent_lines, "Sent")),
+                prompt_sent_tokens: Some(40),
+                ..Default::default()
+            }),
+            starting_detail: None,
+            ended_detail: None,
+            failed_detail: None,
+            usual_so_far_tokens: None,
+        }
+    }
+
+    /// Rule 8: `Reply` and `Prompt Sent` both fit in the pane's own
+    /// visible height, so `Prompt Sent`'s heading reads its usual
+    /// sent-token count, never a "last N of M" notice.
+    #[test]
+    fn tape_normal_detail_lines_prompt_sent_heading_is_plain_when_it_fits() {
+        let theme = crate::theme::Theme::for_name(crate::theme::ThemeName::CatppuccinMocha);
+        let zone = test_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let screen = prompt_detail_tape_screen(2, 2);
+        let text = agent_block_lines_text(&tape_normal_detail_lines(
+            &screen,
+            80,
+            40,
+            None,
+            "2026-01-01T00:00:05Z",
+            false,
+            &ctx,
+        ));
+        assert!(text.contains("Prompt Sent · 40 t"), "{text}");
+        assert!(!text.contains("last"), "{text}");
+        assert!(
+            text.contains("Sent number 1") && text.contains("Sent number 2"),
+            "{text}"
+        );
+    }
+
+    /// Rule 8: `Reply` and `Prompt Sent` together don't fit in the
+    /// pane's own visible height -- `Prompt Sent`'s own heading says
+    /// so (`last N of M lines`) instead of its usual sent-token
+    /// count, and every one of its own lines is still generated in
+    /// full underneath it, for scrolling up past the heading to
+    /// reach.
+    #[test]
+    fn tape_normal_detail_lines_prompt_sent_heading_says_so_when_it_does_not_fit() {
+        let theme = crate::theme::Theme::for_name(crate::theme::ThemeName::CatppuccinMocha);
+        let zone = test_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let screen = prompt_detail_tape_screen(2, 20);
+        let lines =
+            tape_normal_detail_lines(&screen, 80, 12, None, "2026-01-01T00:00:05Z", false, &ctx);
+        let text = agent_block_lines_text(&lines);
+        assert!(text.contains("Prompt Sent · last"), "{text}");
+        assert!(text.contains("of 8 lines"), "{text}");
+        // Every line of the body is still there to scroll to, even
+        // though the heading says only some of it fits the pane.
+        assert!(text.contains("Sent number 1 "), "{text}");
+        assert!(text.contains("Sent number 20"), "{text}");
+    }
+
+    /// Rule 8's own edge: a `Reply` long enough to fill the pane
+    /// alone leaves `Prompt Sent` no room at all -- its heading
+    /// reads `last 0 of M lines`, never a panic from an underflowed
+    /// subtraction or an out-of-range skip.
+    #[test]
+    fn tape_normal_detail_lines_prompt_sent_heading_handles_a_reply_that_fills_the_pane_alone() {
+        let theme = crate::theme::Theme::for_name(crate::theme::ThemeName::CatppuccinMocha);
+        let zone = test_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let screen = prompt_detail_tape_screen(40, 20);
+        let lines =
+            tape_normal_detail_lines(&screen, 80, 10, None, "2026-01-01T00:00:05Z", false, &ctx);
+        let text = agent_block_lines_text(&lines);
+        assert!(text.contains("Prompt Sent · last 0 of 8 lines"), "{text}");
     }
 
     /// Issue #703's rules 1/2: a running or finished agent row's
