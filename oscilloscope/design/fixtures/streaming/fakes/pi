@@ -1,0 +1,97 @@
+#!/usr/bin/env python3
+"""A staged `pi` for the streaming design fixture (issue #864): prints a real `pi --mode json`
+(1.8.0) sequence -- `thinking_start`/`thinking_delta`/`thinking_end`, `text_start`/`text_delta`
+(several, paced with real pauses)/`text_end`, then `done` and `message_end`, each inside its own
+`message_update` line, the same shapes `tests/conformance/cases/c856-pi-stream/fakes/pi` uses
+without the pauses. The pauses are real (`time.sleep`) so a recorder polling the engine's own
+`--live-state` catches the model mid-reply, a few seconds into `phase: "writing"`, with a real
+elapsed clock behind it -- not a fixture whose timing had to be faked after the fact.
+"""
+from __future__ import annotations
+
+import json
+import sys
+import time
+
+USAGE_THINKING = {
+    "input": 420,
+    "output": 0,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "totalTokens": 420,
+    "cost": {"total": 0.0042},
+}
+USAGE_DONE = {
+    "input": 420,
+    "output": 140,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "totalTokens": 560,
+    "cost": {"total": 0.0063},
+}
+
+THINKING_PIECES = [
+    "Thinking about the shape's own outline, ",
+    "considering where a single pen stroke ",
+    "could start and end without lifting.",
+]
+TEXT_PIECES = [
+    "Start at the left corner. ",
+    "Trace a straight line up to the peak, ",
+    "then down the other side ",
+    "to the right corner. ",
+    "Close the path by drawing ",
+    "the bottom edge back to the start.",
+]
+
+
+def update(event: dict, usage: dict = USAGE_THINKING) -> str:
+    return json.dumps({"type": "message_update", "usage": usage, "assistantMessageEvent": event})
+
+
+def main() -> int:
+    sys.stdin.read()
+    print(json.dumps({"type": "session", "id": "sess-streaming-design-fixture"}))
+    print(json.dumps({"type": "agent_start"}))
+    print(json.dumps({"type": "turn_start"}))
+    sys.stdout.flush()
+
+    print(update({"type": "thinking_start", "contentIndex": 0}))
+    sys.stdout.flush()
+    for piece in THINKING_PIECES:
+        time.sleep(1.1)
+        print(update({"type": "thinking_delta", "contentIndex": 0, "delta": piece}))
+        sys.stdout.flush()
+    full_thinking = "".join(THINKING_PIECES)
+    print(update({"type": "thinking_end", "contentIndex": 0, "content": full_thinking}))
+    sys.stdout.flush()
+
+    print(update({"type": "text_start", "contentIndex": 1}))
+    sys.stdout.flush()
+    for piece in TEXT_PIECES:
+        time.sleep(1.2)
+        print(update({"type": "text_delta", "contentIndex": 1, "delta": piece}, USAGE_DONE))
+        sys.stdout.flush()
+    full_text = "".join(TEXT_PIECES)
+    print(update({"type": "text_end", "contentIndex": 1, "content": full_text}, USAGE_DONE))
+    print(update({"type": "done", "reason": "stop"}, USAGE_DONE))
+    sys.stdout.flush()
+
+    message = {
+        "role": "assistant",
+        "content": [
+            {"type": "thinking", "thinking": full_thinking},
+            {"type": "text", "text": full_text},
+        ],
+        "stopReason": "stop",
+        "usage": USAGE_DONE,
+    }
+    print(json.dumps({"type": "message_end", "message": message}))
+    print(json.dumps({"type": "turn_end", "message": message, "toolResults": []}))
+    print(json.dumps({"type": "agent_end", "messages": [message]}))
+    sys.stdout.flush()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

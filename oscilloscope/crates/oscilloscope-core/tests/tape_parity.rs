@@ -76,6 +76,7 @@ fn normalize(mut tape: TapeScreen) -> TapeScreen {
         match item {
             TapeItem::RunStarted { ts, .. } => *ts = None,
             TapeItem::Row(row) => row.ts = None,
+            TapeItem::Caption { .. } => {}
             TapeItem::NowBand { ts, elapsed_s } => {
                 *ts = None;
                 *elapsed_s = 0.0;

@@ -79,17 +79,29 @@ model and the metadata around each step. Four screens look at one run; two more 
 parents, every one of them dim, down to its own name in the row's own colour), what the step did, and the token
 column. A finished prompt reads `↑212 ↓3 · Bug.` (sent, received, the reply's first words); a finished tool
 `3.0s · sleep 3`; a decision `gate → then` with its condition; a finished loop `3 passes · 2 wide · 0 done`; a
-running loop `2 of 2 Slots Busy · 1 Pass Queued`.
+running loop `2 of 2 Slots Busy · 1 Pass Queued`; a running prompt the model's own phase and elapsed, `writing
+12.0s · thought 25.0s` (`thinking 25.0s` while still thinking; `waiting 8.0s` before the first token; the phase
+word alone, no times, when the engine sends a phase but no `phase_started_at`/`thinking_ms`), followed by its
+reply's own moving tail once there is one to show, cut from the left to the row's own width. A labelled loop
+pass reads its own label in place of `iter_N` (`roof › draw`, not `iter_0 › draw`); a labelled step reads its
+own name followed by ` · <label>` when its label differs from its name. Unlabelled ones read exactly as before.
 
 **Top to bottom.** `■ Run Started` with the document and engine. Finished rows in the order they finished, each
 prompt followed by one faint preview line (`› Is this issue a bug…`) of the text actually sent, when previews are
-on (`p`). The **Now band**, `━━ Now 12:50:50 · 3.6s ━━`, a full-width rule in the accent colour. Below it, the
+on (`p`); a still-running prompt's own preview line instead follows its reply's own tail as it grows, prefixed
+`⋯ ` to mark that more is still coming (`⋯ Start at the left corner. Trace a straight line up to the peak,`).
+The latest `report` line whose path sits under a running loop or `use` child shows as one `▸` caption line
+above that container's own running rows (`▸ drawing the roof`), replaced by the next one and gone once the
+container ends. The **Now band**, `━━ Now 12:50:50 · 3.6s ━━`, a full-width rule in the accent colour. Below it, the
 Now area's own tree: every running step and every running loop, each loop's own counts in its `what` column
 rather than a separate rule, its running children indented two cells per level under it. Then the rows ahead, faint, with their type first (`prompt · queued`, `tool · sleep 1 · queued`) and
 `usually 155 t` in the token column when history knows the step. `■ Run End` closes the list with the usual total
 and duration, and the ETA in the token column. The Now area's own middle row sits on the list's own middle row:
 finished rows fill upward from it, newest closest, the oldest scrolling off the top; rows ahead fill downward, the
-latest scrolling off the bottom; blank above when the past is short, blank below when the plan is short.
+latest scrolling off the bottom; blank above when the past is short, blank below when the plan is short. A row
+whose own node has already left the state (a finished step of a completed `use` child with `outputs:`) keeps
+the text it last showed -- the reply's own first words, its own preview line -- in the list where its finish
+time puts it, the same way a kept figure already does.
 
 **Token column** (16 cells). `▰▰▰▰▱▱▱▱   215 t`: eight bar cells at a fixed 50 tokens each, then the count in
 t, kt, Mt (§3.5). The largest step so far has the only bold number. A loop row shows a
@@ -148,7 +160,15 @@ reaches the session's own start, else `Transcript · last N of M calls`, `M` the
 below 100 columns, where this pane never draws, `Tab` does nothing and isn't on the key bar either. Its own
 top and bottom borders read `↑ n above` and `↓ n more` once the content overflows it; choosing another row
 resets the scroll to the top. `enter` opens the step full-screen (the same content with room for the whole
-prompt and reply, and a tool step's own whole stdout/stderr, nothing cut).
+prompt and reply, and a tool step's own whole stdout/stderr, nothing cut). A labelled pass or step reads its
+own label in the pane's own title (`roof › draw · Selected`) the same way its row does.
+
+**A running prompt's own pane.** Status reads the model's own phase and elapsed the row's own `what` column
+does (`● Writing 1.2s · thought 3.4s`); Type, First Token, Received and Sent follow, in place of the finished
+pane's Tokens/Usual/Share, for as long as the prompt is still running. Then `── Reply So Far · <n> t ──`, the
+reply received so far, following its own tail as it grows, in place of the finished pane's `── Reply · <n> t
+──`; then Prompt Sent, as always. An `http` tool's own row and pane read the method, the host and path --
+never the query string or userinfo -- the status and the reply's own summary, the same as any other tool.
 
 **Totals row**, pinned above the bottom border and identical on every single-run screen:
 `Totals ↑796 ↓69 · 865 t  +12% Usual  6/14 Effects  ETA 12:50:52  Cost —`. Cost shows a figure once an engine
@@ -163,6 +183,7 @@ reports one (`meta.cost_usd`, `runtime.last_run.totals.cost_usd`).
 - *Failed* (`tape--failed`): the head reads `━━ Run Failed · 0.0s · 12:48:49 ━━` in the error colour; the failing row carries the engine's message; every unreached row reads `skipped · not reached · …`; the detail pane shows the error in full and the list of what was not reached.
 - *Help* (`tape--help`): a 72×18 overlay, `Help · Tape`, listing the keys of §4 and the glyph legend; `esc` or `?` closes it.
 - *Usual* (`tape--usual`): the token column after `t`, above.
+- *Streaming* (`tape--streaming`): a running prompt a few seconds into its own reply, inside a labelled loop pass whose body also reports and runs a tool -- the row reads `writing 1.2s · thought 3.4s`, its own preview line follows the reply's own tail, a `▸ drawing the roof` caption sits above it, and the pass itself reads its own label (`roof › draw`) in the row, the breadcrumb and the pane's own title; the second pass, not yet started, still reads `iter_1`, having no `pass` line of its own yet.
 
 **Sizes.** At 80×24 the detail pane is dropped and `enter` opens the details in its place; previews are off by
 default. At 60×24 (a split pane) the time and info columns go too, leaving glyph, name and the token column.
@@ -616,11 +637,32 @@ A row is glyph, name, what it did or will do, token column. Finished prompts: `�
 tools: `3.0s · sleep 3`; running: `0.6s · sleep 1`; ahead: the type first, `prompt`, `tool · sleep 1 ·
 queued`, `if`, `loop · 3 passes`; skipped: `skipped · not reached · prompt`. Loop passes are named `iter_0 ›
 draft`; a nested step `gate › reply`; every parent segment and `›` is dim, the step's own name in the row's
-colour. The Now band is `━━ Now 12:50:50 · 3.6s ━━`; below it, the Now area is a tree of what is running --
+colour. A loop's own `pass` line (or a late attach's own `meta.pass_labels`) names a pass instead: `roof ›
+draft`, not `iter_0 › draft`; a step's own `start` line or `meta.label` names it the same way, appended as
+` · <label>` when the label differs from the step's own name. A label read off an event line is kept once its
+own node has left the state, the same as a kept row's own text (below). The Now band is `━━ Now 12:50:50 · 3.6s ━━`; below it, the Now area is a tree of what is running --
 every running loop's own row reads `2 of 2 Slots Busy · 1 Pass Queued` in its own `what` column instead of a
 separate rule, and its running children sit indented two cells per level under it, never above the band. The
 head rule changes with the run:
 `Run Ended · OK · 5.1s · 12:50:52`, `Run Failed · 0.0s · 12:48:49`, `Starting · cof 0.1.0 launching · no events yet`.
+
+A running prompt's own `what` column reads the model's own phase and elapsed instead, from the engine's own
+`meta.live.phase`/`phase_started_at`/`thinking_ms` (never osi's own clock): `waiting 8.0s` before the first
+token; `thinking 25.0s` while still thinking (`thinking_ms` plus the time since `phase_started_at`); `writing
+12.0s · thought 25.0s` once writing (`phase_started_at` to now, then the thinking stretch that came before it,
+dropped when there was none); the phase word alone, no times, when an older engine sends `phase` without the
+two timing keys. "Now" is the run's own observed clock, never the wall clock still ticking on a replayed or
+ended run. Its own preview line, once previews are on, follows the tail of `meta.live.text_tail` instead of
+the text sent, cut from the left to the row's own width and prefixed `⋯ ` to mark that more is still coming;
+whitespace runs and newlines in the tail collapse to one space each. The latest `report` line under a running
+loop or `use` child shows as one `▸` caption line above that container's own running rows, replaced the moment
+a later one arrives and gone once the container itself ends. An `http` tool's own row and pane read the
+method, the host and path (never the query string or userinfo), the status and the reply's own summary. A row
+whose own node has left the state (a step of a completed `use` child with `outputs:`) keeps the text it last
+showed -- the reply's own first words, its own preview line, and for its own pane, the opening and closing
+lines of the prompt sent and the reply, a few hundred characters each -- never the whole text; the pane says
+the full text left the state with the `use` child. While a run is still going, a kept row sits in the finished
+list where its own finish time puts it, like every other row.
 
 ### 3.5 Tokens
 
@@ -874,6 +916,7 @@ plain-text goldens for the new screens at their sizes once the widgets exist.
 | `tape--failed--120x30` | `demo/run`: `sleep` not in the shell allowlist |
 | `tape--help--120x30` | the help overlay |
 | `tape--toosmall--60x16` | the too-small screen |
+| `tape--streaming--187x61`, `--120x30`, `--80x24` | `design/fixtures/streaming`: a running prompt streaming its reply inside a labelled loop pass, a report caption above it |
 | `signal--normal--120x30`, `--80x24` | the trace at 3.6 s |
 | `signal--long--187x61`, `--120x30`, `--80x24` | `design/fixtures/long`: a dozen prompts (50 to 19,500 t) and sleep tools in one loop of four passes, the run strip 232 s in |
 | `signal--ended--187x61` | the same run after it ended |
