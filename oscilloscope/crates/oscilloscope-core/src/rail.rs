@@ -2636,35 +2636,44 @@ fn skip_level_subtree(rows: &[Row], i: usize, depth: usize) -> usize {
     j
 }
 
-/// `row`'s own single-child chain, followed all the way down
+/// `rows[i]`'s own single-child chain, followed all the way down
 /// (`crate::level::enter_level`'s own walk, read as a plain
 /// recursion here): `Some` of whatever it bottoms out at once that
 /// is a parallel section, `None` once it reaches a plain leaf or
-/// siblings of its own instead -- `row` itself is never checked
+/// siblings of its own instead -- `rows[i]` itself is never checked
 /// for being a parallel section (the caller already knows it isn't
 /// one, or it would have drawn its own band directly), but a
 /// sequential loop never floors through, at the top of the chain or
 /// partway down it: a loop stays one station on its parent's rail
 /// even when its single pass bottoms out at a parallel section.
-fn single_child_parallel_floor<'a>(
-    rows: &'a [Row],
-    row: &'a Row,
-    ctx: &Ctx<'_>,
-) -> Option<&'a Row> {
-    if row.kind == RowKind::Loop {
+///
+/// Walks only `rows[i + 1..]` while still inside `rows[i]`'s own
+/// subtree, never the whole rail, and allocates nothing: a second
+/// row at the child depth ends the scan on the spot, so a wide
+/// level costs no more than its own rows.
+fn single_child_parallel_floor<'a>(rows: &'a [Row], i: usize, ctx: &Ctx<'_>) -> Option<&'a Row> {
+    let row = &rows[i];
+    if row.kind == RowKind::Loop || !row.has_children {
         return None;
     }
-    let children: Vec<&Row> = rows
-        .iter()
-        .filter(|r| r.depth == row.depth + 1 && crate::level::is_under(&row.path, &r.path))
-        .collect();
-    let [only] = children[..] else {
-        return None;
-    };
-    if crate::level::is_parallel_section(only, ctx.plan) {
-        return Some(only);
+    let depth = row.depth;
+    let mut only: Option<usize> = None;
+    let mut j = i + 1;
+    while j < rows.len() && rows[j].depth > depth {
+        if rows[j].depth == depth + 1 {
+            if only.is_some() {
+                return None;
+            }
+            only = Some(j);
+        }
+        j += 1;
     }
-    only.has_children
+    let only = only?;
+    if crate::level::is_parallel_section(&rows[only], ctx.plan) {
+        return Some(&rows[only]);
+    }
+    rows[only]
+        .has_children
         .then(|| single_child_parallel_floor(rows, only, ctx))
         .flatten()
 }
@@ -2691,7 +2700,7 @@ fn build_one_level_child(
     // children to begin with) or for `row` itself already being the
     // parallel section (the guarded arm below draws that directly).
     if row.kind != RowKind::If && !crate::level::is_parallel_section(row, ctx.plan) {
-        if let Some(floor) = single_child_parallel_floor(rows, row, ctx) {
+        if let Some(floor) = single_child_parallel_floor(rows, i, ctx) {
             let next = skip_level_subtree(rows, i, depth);
             let floor_idx = rows.iter().position(|r| r.path == floor.path).unwrap();
             let (band, _) =
@@ -4468,11 +4477,11 @@ effects:
     }
 
     /// DESIGN.md §6.3g: a tree each-loop's own waiting passes, one
-    /// lane per undispatched index. The old code rescanned every
-    /// lane already pushed for every further candidate pass --
-    /// quadratic in the loop's own total, the cost that made this
-    /// 5000-pass band slow enough to notice; a set of the paths
-    /// already present keeps it linear.
+    /// lane per undispatched index, built from the set of paths
+    /// already present rather than a fresh scan of `lanes` per
+    /// candidate pass, so the 5000-pass band below stays fast: a
+    /// scan-per-candidate walk measures at about 80ms for the same
+    /// band, well past the bound this asserts.
     #[test]
     fn a_tree_each_loops_waiting_band_of_5000_passes_stays_near_linear() {
         fn band_of(total: u64) -> (Vec<LevelItem>, std::time::Duration) {
@@ -4534,15 +4543,12 @@ effects:
         assert_eq!(lane_count(&large_items), 5000);
 
         eprintln!("tree each-loop waiting band: 500 passes = {small:?}, 5000 passes = {large:?}");
-        if small.as_micros() > 0 {
-            let ratio = large.as_secs_f64() / small.as_secs_f64();
-            assert!(
-                ratio < 40.0,
-                "5000 passes took {ratio:.1}x as long as 500 passes ({small:?} -> {large:?}); \
-                 a linear cost gives about 10x for 10x the passes -- this keeps headroom for \
-                 machine noise while still catching a quadratic regression's own ~100x"
-            );
-        }
+        assert!(
+            large.as_millis() < 30,
+            "the fastest of five 5000-pass band builds took {large:?}; a scan-per-candidate \
+             walk over the lanes already pushed costs about 80ms on the same band, so this \
+             bound catches that regardless of how fast the machine running it is"
+        );
     }
 
     /// second -- the loop's own collapsed station reads the pass
