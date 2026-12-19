@@ -2163,7 +2163,7 @@ fn build_flow_screen_if_active(
     app.flow_quick_open_target = flow_selected_path
         .as_deref()
         .filter(|p| {
-            !app.expanded_quick_steps.contains(*p)
+            !app.flow_expanded_quick_steps.contains(*p)
                 && oscilloscope_core::rail::flow_level_quick_group(
                     &render_state.unfolded_rows,
                     plan,
@@ -2186,7 +2186,7 @@ fn build_flow_screen_if_active(
         render_state.header.run_end_ts.as_deref(),
         now,
         &level,
-        &app.expanded_quick_steps,
+        &app.flow_expanded_quick_steps,
     ))
 }
 
@@ -2262,7 +2262,7 @@ fn build_signal_screen_if_active(
         app.selected_path.as_deref(),
         now,
         app.fold_enabled,
-        &app.expanded_quick_steps,
+        &app.tape_expanded_quick_steps,
     ))
 }
 
@@ -2611,7 +2611,7 @@ fn run_tui(
         &now_str,
         &[],
         app.fold_enabled,
-        &app.expanded_quick_steps,
+        &app.tape_expanded_quick_steps,
     );
     history_io::apply_history_eta(
         history,
@@ -2829,7 +2829,7 @@ fn run_tui(
                 &now_str,
                 &[],
                 app.fold_enabled,
-                &app.expanded_quick_steps,
+                &app.tape_expanded_quick_steps,
             );
             history_io::apply_history_eta(
                 history,
@@ -4481,7 +4481,7 @@ fn run_tui_watch(
         &now_str,
         &[],
         app.fold_enabled,
-        &app.expanded_quick_steps,
+        &app.tape_expanded_quick_steps,
     );
     // `osi watch` owns no process of its own to read `ProcessState`
     // from (DESIGN.md §4.1): the header's own `♥` (issue #626) reads
@@ -4799,7 +4799,7 @@ fn run_tui_watch(
                 &now_str,
                 &[],
                 app.fold_enabled,
-                &app.expanded_quick_steps,
+                &app.tape_expanded_quick_steps,
             );
             render_state.header.engine_alive = model
                 .run_start_pid()
@@ -10146,7 +10146,7 @@ mod tests {
             false,
             &[],
         );
-        assert!(app.expanded_quick_steps.contains("prime.a"));
+        assert!(app.flow_expanded_quick_steps.contains("prime.a"));
         assert!(
             !app.tape_fullscreen_step,
             "opening in place must never also arm the full-screen toggle"
@@ -10173,6 +10173,60 @@ mod tests {
             })
             .collect();
         assert_eq!(own_stations, vec!["prime.a", "prime.b", "prime.c"]);
+    }
+
+    /// The Tape and the Flow keep separate opened quick-steps
+    /// groups: a group `enter` opened in place on the Tape must
+    /// still read as merged, unopened, on the Flow, even though
+    /// both name the very same first step.
+    #[test]
+    fn the_flow_keeps_its_own_quick_steps_groups_separate_from_the_tapes() {
+        let plan = PlanTree::empty();
+        let mut model = RunModel::new();
+        let quick = |start: &str, end: &str| serde_json::json!({"value": "ok", "meta": {"provider": "shell", "created_at": start, "completed_at": end}});
+        let state = serde_json::json!({"prime": {"value": null, "meta": {"completed_at": null},
+            "a": quick("2026-01-01T00:00:00.0Z", "2026-01-01T00:00:00.3Z"),
+            "b": quick("2026-01-01T00:00:00.3Z", "2026-01-01T00:00:00.8Z"),
+            "c": quick("2026-01-01T00:00:00.8Z", "2026-01-01T00:00:01.0Z")
+        }});
+        let render_state = oscilloscope_core::render::build(
+            "do.yml",
+            "watch",
+            &plan,
+            &mut model,
+            Some(&state),
+            ProcessState::exited(true),
+            0.0,
+            "2026-01-01T00:00:01.0Z",
+            &[],
+        );
+        let mut app = App::new(false);
+        app.screen = oscilloscope_core::screens::Screen::Flow;
+        app.follow = false;
+        app.selected_path = Some("prime.a".to_string());
+        // The user already opened this same group on the Tape --
+        // the Flow must not read that as its own group being open.
+        app.tape_expanded_quick_steps.insert("prime.a".to_string());
+        let flow_screen = build_flow_screen_if_active(
+            &mut app,
+            &render_state,
+            &plan,
+            &model,
+            Some(&state),
+            &[],
+            "2026-01-01T00:00:01.0Z",
+        )
+        .expect("Flow is the active screen");
+        let merged = flow_screen
+            .level_items
+            .iter()
+            .find_map(|it| match it {
+                oscilloscope_core::rail::LevelItem::Station(s) if s.path == "prime.a" => Some(s),
+                _ => None,
+            })
+            .expect("the Tape's own open group must never merge the Flow's matching one");
+        assert_eq!(merged.name, "a \u{b7}3");
+        assert_eq!(app.flow_quick_open_target.as_deref(), Some("prime.a"));
     }
 
     /// Issue #863: with follow off and nothing selected at a level
