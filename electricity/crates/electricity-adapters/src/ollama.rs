@@ -602,7 +602,8 @@ pub fn interpret_streaming_outcome(
         });
     }
 
-    let warning = crate::skipped_stream_lines_warning(name, parsed.skipped, &parsed.first_skipped);
+    let warning =
+        crate::skipped_stream_lines_warning(name, parsed.skipped, &parsed.first_skipped, &[]);
     result_from_final(parsed.final_raw, parsed.text, warning)
 }
 
@@ -1371,6 +1372,18 @@ mod tests {
         let parsed = parse_ndjson_stream(body);
         assert_eq!(parsed.text, "hi\u{2028}there");
         assert!(parsed.saw_done);
+    }
+
+    #[test]
+    fn parse_ndjson_stream_counts_a_line_that_is_valid_json_but_not_an_object() {
+        // `[1]` parses as JSON, but has no `.get("error")` to call -- the
+        // `as_dict()` check this exercises is what turns that into a
+        // counted skip rather than an attempt to read a field off a list.
+        let body = "[1]\n{\"response\": \"hi\", \"done\": true}\n";
+        let parsed = parse_ndjson_stream(body);
+        assert_eq!(parsed.text, "hi");
+        assert_eq!(parsed.skipped, 1);
+        assert_eq!(parsed.first_skipped, "[1]");
     }
 
     #[tokio::test]

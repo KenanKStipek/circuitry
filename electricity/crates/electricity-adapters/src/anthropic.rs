@@ -677,8 +677,7 @@ fn stream_error_status(error_type: Option<&str>) -> Option<u16> {
 }
 
 /// The pure half of [`Adapter::generate`]'s streaming path. *name* is
-/// `self.name` (#880's own warning only -- `curl_failure_message`'s own
-/// `"anthropic"` literal stays as is).
+/// `self.name`, used for the skipped-stream-line warning.
 pub fn interpret_streaming_outcome(
     name: &str,
     outcome: &crate::transport::CurlOutcome,
@@ -812,7 +811,12 @@ pub fn interpret_streaming_outcome(
             .map(Value::Str)
             .unwrap_or(Value::None),
     );
-    let warning = crate::skipped_stream_lines_warning(name, parsed.skipped, &parsed.first_skipped);
+    let warning = crate::skipped_stream_lines_warning(
+        name,
+        parsed.skipped,
+        &parsed.first_skipped,
+        &[api_key],
+    );
     Ok(GenerateResult {
         text: py_strip(&parsed.text).to_string(),
         raw: Value::Dict(raw),
@@ -1376,6 +1380,21 @@ mod tests {
         assert!(parsed.saw_message_stop);
         assert_eq!(parsed.skipped, 1);
         assert_eq!(parsed.first_skipped, "not json");
+    }
+
+    #[test]
+    fn parse_anthropic_stream_counts_a_data_payload_that_is_valid_json_but_not_an_object() {
+        let body = concat!(
+            "data: [1]\n",
+            "data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",",
+            "\"text\":\"hi\"}}\n",
+            "data: {\"type\":\"message_stop\"}\n",
+        );
+        let parsed = parse_anthropic_stream(body);
+        assert_eq!(parsed.text, "hi");
+        assert!(parsed.saw_message_stop);
+        assert_eq!(parsed.skipped, 1);
+        assert_eq!(parsed.first_skipped, "[1]");
     }
 
     #[test]

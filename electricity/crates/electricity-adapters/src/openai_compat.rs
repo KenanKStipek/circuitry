@@ -777,7 +777,7 @@ pub fn interpret_streaming_outcome(
         parsed.usage.clone().unwrap_or(Value::None),
     );
     let warning =
-        crate::skipped_stream_lines_warning(source, parsed.skipped, &parsed.first_skipped);
+        crate::skipped_stream_lines_warning(source, parsed.skipped, &parsed.first_skipped, secrets);
     Ok(GenerateResult {
         text: electricity_value::pycompat::py_strip(&parsed.text).to_string(),
         raw: Value::Dict(raw),
@@ -1877,6 +1877,20 @@ mod tests {
         let retry = stream_error_retry_info(parsed.error.as_ref().unwrap());
         assert!(retry.retryable);
         assert_eq!(retry.status, Some(500));
+    }
+
+    #[test]
+    fn parse_sse_stream_counts_a_data_payload_that_is_valid_json_but_not_an_object() {
+        let body = concat!(
+            "data: \"x\"\n",
+            "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"},\"finish_reason\":\"stop\"}]}\n",
+            "data: [DONE]\n",
+        );
+        let parsed = parse_sse_stream(body);
+        assert_eq!(parsed.text, "hi");
+        assert!(parsed.saw_done);
+        assert_eq!(parsed.skipped, 1);
+        assert_eq!(parsed.first_skipped, "\"x\"");
     }
 
     #[test]

@@ -203,20 +203,28 @@ const SKIPPED_LINE_EXCERPT_MAX_CHARS: usize = 80;
 /// streamed reply whose stream held *skipped* lines that were not
 /// skipped by design (a blank line, a comment, an `event:` line,
 /// `[DONE]`) and still failed to parse -- naming *adapter_name* and
-/// quoting the start of *first_line* (the first such line), redacted
-/// the same way [`electricity_redaction::redact`] redacts any other
-/// bare string. Returns `""` when *skipped* is `0` -- nothing to
-/// report.
+/// quoting the start of *first_line* (the first such line). *secrets*
+/// are the call's own raw credential values, if any: masked out of
+/// *first_line* first, then any URL with embedded userinfo anywhere in
+/// it is scrubbed ([`electricity_tools::http_conventions::
+/// scrub_embedded_urls`]), then the general redaction rule runs
+/// ([`electricity_redaction::redact`]) -- and only then is the result
+/// cut to [`SKIPPED_LINE_EXCERPT_MAX_CHARS`], so a secret split by the
+/// cut can never leave a partial match. Returns `""` when *skipped* is
+/// `0` -- nothing to report.
 pub fn skipped_stream_lines_warning(
     adapter_name: &str,
     skipped: usize,
     first_line: &str,
+    secrets: &[&str],
 ) -> String {
     if skipped == 0 {
         return String::new();
     }
     let trimmed = electricity_value::pycompat::py_strip(first_line);
-    let redacted = electricity_redaction::redact(Value::Str(trimmed.to_string())).py_str();
+    let masked = crate::curl_text::mask_secrets(trimmed, secrets);
+    let scrubbed = electricity_tools::http_conventions::scrub_embedded_urls(&masked);
+    let redacted = electricity_redaction::redact(Value::Str(scrubbed)).py_str();
     let excerpt: String = redacted
         .chars()
         .take(SKIPPED_LINE_EXCERPT_MAX_CHARS)
@@ -551,13 +559,13 @@ mod tests {
 
     #[test]
     fn skipped_stream_lines_warning_is_empty_when_nothing_was_skipped() {
-        assert!(skipped_stream_lines_warning("ollama", 0, "").is_empty());
+        assert!(skipped_stream_lines_warning("ollama", 0, "", &[]).is_empty());
     }
 
     #[test]
     fn skipped_stream_lines_warning_has_the_exact_text() {
         assert_eq!(
-            skipped_stream_lines_warning("x", 2, "some unparsed garbage"),
+            skipped_stream_lines_warning("x", 2, "some unparsed garbage", &[]),
             "adapter 'x' skipped 2 stream line(s) that failed to parse; first: \
              'some unparsed garbage'"
         );
@@ -566,8 +574,40 @@ mod tests {
     #[test]
     fn skipped_stream_lines_warning_redacts_a_token_shaped_first_line() {
         let token_shaped = format!("sk-{}", "a".repeat(25));
-        let warning = skipped_stream_lines_warning("x", 1, &token_shaped);
+        let warning = skipped_stream_lines_warning("x", 1, &token_shaped, &[]);
         let expected_repr = Value::Str("***REDACTED***".to_string()).py_repr();
+        assert_eq!(
+            warning,
+            format!(
+                "adapter 'x' skipped 1 stream line(s) that failed to parse; first: {expected_repr}"
+            )
+        );
+    }
+
+    #[test]
+    fn skipped_stream_lines_warning_masks_the_calls_own_secret_inside_other_text() {
+        let secret = format!("sk-{}", "a".repeat(25));
+        let first_line = format!("upstream error key={secret} while generating");
+        let warning = skipped_stream_lines_warning("x", 1, &first_line, &[&secret]);
+        assert!(!warning.contains(&secret));
+        let expected_repr =
+            Value::Str("upstream error key=*** while generating".to_string()).py_repr();
+        assert_eq!(
+            warning,
+            format!(
+                "adapter 'x' skipped 1 stream line(s) that failed to parse; first: {expected_repr}"
+            )
+        );
+    }
+
+    #[test]
+    fn skipped_stream_lines_warning_scrubs_a_url_password_inside_other_text() {
+        let first_line = "upstream error https://alice:secretpass@gw.example.com/v1 unreachable";
+        let warning = skipped_stream_lines_warning("x", 1, first_line, &[]);
+        assert!(!warning.contains("secretpass"));
+        let expected_repr =
+            Value::Str("upstream error https://gw.example.com/v1 unreachable".to_string())
+                .py_repr();
         assert_eq!(
             warning,
             format!(
@@ -579,7 +619,7 @@ mod tests {
     #[test]
     fn skipped_stream_lines_warning_cuts_the_excerpt_at_eighty_characters() {
         let first_line = "x".repeat(100);
-        let warning = skipped_stream_lines_warning("x", 1, &first_line);
+        let warning = skipped_stream_lines_warning("x", 1, &first_line, &[]);
         let expected_excerpt_repr = Value::Str("x".repeat(80)).py_repr();
         assert_eq!(
             warning,
@@ -595,7 +635,7 @@ mod tests {
         // cut: the excerpt must carry it whole, never a mangled partial
         // encoding of it.
         let first_line = format!("{}\u{1F600}{}", "x".repeat(79), "y".repeat(20));
-        let warning = skipped_stream_lines_warning("x", 1, &first_line);
+        let warning = skipped_stream_lines_warning("x", 1, &first_line, &[]);
         let expected_excerpt = format!("{}\u{1F600}", "x".repeat(79));
         let expected_excerpt_repr = Value::Str(expected_excerpt).py_repr();
         assert_eq!(

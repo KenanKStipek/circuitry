@@ -93,7 +93,7 @@ fn truncate_chars(text: &str, max_chars: usize) -> String {
     }
 }
 
-fn mask_secrets(text: &str, secrets: &[&str]) -> String {
+pub(crate) fn mask_secrets(text: &str, secrets: &[&str]) -> String {
     let mut out = text.to_string();
     for secret in secrets {
         if !secret.is_empty() {

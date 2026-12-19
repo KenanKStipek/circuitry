@@ -226,8 +226,7 @@ pub fn interpret_outcome(
 }
 
 /// The pure half of [`Adapter::generate`]'s streaming path. *name* is
-/// `self.name` (#880's own warning only -- `curl_failure_message`'s own
-/// `"openai"` literal stays as is).
+/// `self.name`, used for the skipped-stream-line warning.
 pub fn interpret_streaming_outcome(
     name: &str,
     outcome: &crate::transport::CurlOutcome,
@@ -348,7 +347,12 @@ pub fn interpret_streaming_outcome(
         Value::Str("usage".to_string()),
         parsed.usage.clone().unwrap_or(Value::None),
     );
-    let warning = crate::skipped_stream_lines_warning(name, parsed.skipped, &parsed.first_skipped);
+    let warning = crate::skipped_stream_lines_warning(
+        name,
+        parsed.skipped,
+        &parsed.first_skipped,
+        &[api_key],
+    );
     Ok(GenerateResult {
         text: electricity_value::pycompat::py_strip(&parsed.text).to_string(),
         raw: Value::Dict(raw),
@@ -775,6 +779,32 @@ mod tests {
         let err = interpret_streaming_outcome("openai", &outcome, "m", "http://x", "sk-test")
             .unwrap_err();
         assert_eq!(err.retry.error_code, Some("BadRequestError".to_string()));
+    }
+
+    #[test]
+    fn interpret_streaming_outcome_adds_the_skipped_stream_lines_warning() {
+        let outcome = crate::transport::CurlOutcome {
+            returncode: 0,
+            stdout: concat!(
+                "data: not json\n",
+                "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"},\"finish_reason\":\"stop\"}]}\n",
+                "data: [DONE]\n",
+            )
+            .to_string(),
+            stderr: String::new(),
+            status: None,
+            retry_after: None,
+        };
+        let result =
+            interpret_streaming_outcome("openai", &outcome, "m", "http://x", "sk-test").unwrap();
+        assert_eq!(
+            result.warnings,
+            vec![
+                "adapter 'openai' skipped 1 stream line(s) that failed to parse; first: \
+                 'not json'"
+                    .to_string()
+            ]
+        );
     }
 
     #[tokio::test]
