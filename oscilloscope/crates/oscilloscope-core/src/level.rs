@@ -554,7 +554,7 @@ pub fn pass_neighbours(
                 .and_then(|r| r.loop_progress)
                 .and_then(|p| p.total)
                 .or_else(|| state.and_then(|s| plan.resolve_each_len(loop_path, s)));
-            (is_each && total.is_some_and(|t| idx + 1 < t))
+            (is_each && total.is_some_and(|t| idx.saturating_add(1) < t))
                 .then(|| format!("pass {}", idx.saturating_add(2)))
         });
     (prev, next)
