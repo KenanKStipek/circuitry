@@ -173,20 +173,14 @@ fn draw_tape_header_band(
     } else {
         crate::icon::trace_color(header.status, ctx.theme)
     };
-    let left_before_name = vec![
-        Span::styled(
-            osi_text,
-            Style::default()
-                .fg(osi_color)
-                .bg(bg)
-                .add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(
-            format!("{} ", header.document),
-            Style::default().fg(ctx.theme.text).bg(bg),
-        ),
-        Span::styled("· ", Style::default().fg(ctx.theme.dim).bg(bg)),
-    ];
+    let osi_span = Span::styled(
+        osi_text,
+        Style::default()
+            .fg(osi_color)
+            .bg(bg)
+            .add_modifier(Modifier::BOLD),
+    );
+    let where_separator = Span::styled("· ", Style::default().fg(ctx.theme.dim).bg(bg));
     let left_after_name = vec![
         Span::styled(
             format!("{glyph} {status_word} "),
@@ -216,26 +210,45 @@ fn draw_tape_header_band(
         + 2
         + clock_text.chars().count()
         + 1;
-    let fixed_width: usize = left_before_name
-        .iter()
-        .chain(left_after_name.iter())
-        .map(|s| s.content.chars().count())
-        .sum();
-    // Issue #717/#752: a run's own display name -- its own label
-    // (at most 64 characters, shown in full here) once its
-    // `run_start` is known, else the generated name -- never a
-    // suffix here, since this header is always exactly one run and
-    // has nothing on screen to collide with. The clock is never
-    // clipped for it: the name gives way first, cut with `⋯` by
-    // display cell (never a byte or char count, so a label holding
-    // wide characters is cut exactly where it stops fitting) once
-    // there isn't room for it whole, and dropped outright (with its
-    // own `· ` separator) once fewer than 4 cells remain.
-    let available_for_name = (area.width as usize).saturating_sub(fixed_width + right_width);
-    let name_block: Vec<Span<'static>> = match oscilloscope_core::names::display_name(
-        header.label.as_deref(),
-        header.run_id.as_deref(),
-    ) {
+    // Issue #908: the run's own name (its label: the document's
+    // rendered `name:`, or `--label`) stands where the document's
+    // file name otherwise does; with no name the file name stays.
+    let where_text = header
+        .label
+        .clone()
+        .unwrap_or_else(|| header.document.clone());
+    let where_width = oscilloscope_core::names::display_width(&where_text);
+    let fixed_width: usize = osi_span.content.chars().count()
+        + where_separator.content.chars().count()
+        + left_after_name
+            .iter()
+            .map(|s| s.content.chars().count())
+            .sum::<usize>();
+    // A long run name is cut with `⋯` by display cell, only once the
+    // generated name below has already been dropped, so the clock on
+    // the right is never clipped for it. A file name is never cut.
+    let where_room = (area.width as usize).saturating_sub(fixed_width + right_width + 1);
+    let where_text = if header.label.is_some() && where_width > where_room {
+        oscilloscope_core::names::truncate_display_width(&where_text, where_room.max(1))
+    } else {
+        where_text
+    };
+    let where_width = oscilloscope_core::names::display_width(&where_text);
+    // Issue #717: a run's own generated name (`amber-falcon`), after
+    // the run's own name or file name, once its `run_start` is known
+    // -- never a suffix here, since this header is always exactly
+    // one run and has nothing on screen to collide with. The clock is
+    // never clipped for it: it gives way first, cut with `⋯` by
+    // display cell once there isn't room for it whole, and dropped
+    // outright (with its own `· ` separator) once fewer than 4 cells
+    // remain.
+    let available_for_name =
+        (area.width as usize).saturating_sub(fixed_width + where_width + 1 + right_width);
+    let name_block: Vec<Span<'static>> = match header
+        .run_id
+        .as_deref()
+        .map(oscilloscope_core::names::run_name)
+    {
         Some(name) if available_for_name >= oscilloscope_core::names::display_width(&name) + 3 => {
             vec![
                 Span::styled(
@@ -260,12 +273,21 @@ fn draw_tape_header_band(
         }
         _ => Vec::new(),
     };
-    let mut left: Vec<Span<'static>> = left_before_name
+    let where_span = Span::styled(
+        format!("{where_text} "),
+        Style::default().fg(ctx.theme.text).bg(bg),
+    );
+    let mut left: Vec<Span<'static>> = vec![osi_span, where_span, where_separator]
         .into_iter()
         .chain(name_block)
         .chain(left_after_name)
         .collect();
-    let left_width: usize = left.iter().map(|s| s.content.chars().count()).sum();
+    let left_width: usize = (left
+        .iter()
+        .map(|s| s.content.chars().count())
+        .sum::<usize>()
+        + where_width)
+        .saturating_sub(where_text.chars().count());
     let pad = (area.width as usize).saturating_sub(left_width + right_width);
     left.push(Span::styled(
         " ".repeat(pad),
@@ -935,11 +957,11 @@ mod shared_run_chrome_status_spans_tests {
     }
 }
 
-/// Issue #752: the header band shows a run's own label in place of
-/// its generated name, cut only once the band itself has no room
-/// for it whole -- never the clock, which this module's own three
-/// widths (80, 120 and 187 columns, issue #752's own required set)
-/// all keep intact regardless.
+/// Issue #908: the header band shows a run's own name (its label)
+/// in place of the document's file name, with the generated name
+/// still after it, cut only once the band itself has no room for it
+/// whole -- never the clock, which every width a design frame exists
+/// for (60, 80, 120 and 187 columns) keeps intact regardless.
 #[cfg(test)]
 mod header_label_tests {
     use super::*;
@@ -990,29 +1012,59 @@ mod header_label_tests {
         terminal.backend().to_string()
     }
 
+    const FRAME_WIDTHS: [u16; 4] = [60, 80, 120, 187];
+
+    /// The band's one row, without `TestBackend`'s own quotes.
+    fn header_band_row(header: &oscilloscope_core::render::Header, width: u16) -> String {
+        header_band_text(header, width)
+            .trim_end()
+            .trim_matches('"')
+            .trim_end()
+            .to_string()
+    }
+
+    /// At 60 columns the generated name is the part that gives way
+    /// (`squar⋯`); the run's own name or file name never is.
     #[test]
-    fn the_label_shows_in_full_at_every_required_width() {
+    fn the_runs_name_takes_the_file_names_place_with_the_generated_name_after_it() {
         let header = header_with_label(Some("ticket 42"));
-        for width in [80, 120, 187] {
-            let text = header_band_text(&header, width);
-            assert!(text.contains("ticket 42"), "{width}: {text:?}");
-            assert!(!text.contains('⋯'), "{width}: {text:?}");
+        for width in FRAME_WIDTHS {
+            let row = header_band_row(&header, width);
+            let expected = if width == 60 {
+                " osi  ticket 42 · squar⋯ · ● Running 5.0s"
+            } else {
+                " osi  ticket 42 · square-jay · ● Running 5.0s"
+            };
+            assert!(row.starts_with(expected), "{width}: {row:?}");
+            assert!(!row.contains("do-thing.yml"), "{width}: {row:?}");
+            assert!(row.ends_with("TAPE    00:00:05"), "{width}: {row:?}");
+        }
+    }
+
+    #[test]
+    fn with_no_name_the_header_reads_the_file_name_then_the_generated_name() {
+        let header = header_with_label(None);
+        for width in FRAME_WIDTHS {
+            let row = header_band_row(&header, width);
+            let expected = if width == 60 {
+                " osi  do-thing.yml · sq⋯ · ● Running 5.0s"
+            } else {
+                " osi  do-thing.yml · square-jay · ● Running 5.0s"
+            };
+            assert!(row.starts_with(expected), "{width}: {row:?}");
+            assert!(row.ends_with("TAPE    00:00:05"), "{width}: {row:?}");
         }
     }
 
     #[test]
     fn a_maximum_length_label_shows_in_full_at_120_and_187() {
-        // Not 80: the fixed chrome around the name (the document,
-        // the status word, the elapsed time, the clock) already
+        // Not 80: the fixed chrome around the name (the status
+        // word, the elapsed time, the chip, the clock) already
         // leaves less than 64 cells free at that width, so a label
         // at its own 64-character cap is genuinely cut there -- the
         // same "cut only once the header itself is too narrow" rule
         // this module's other tests already check with a 60-
-        // character label at 80 columns. A short document here
-        // (rather than `header_with_label`'s own `do-thing.yml`)
-        // keeps that same fixed chrome from also eating into the
-        // one cell 120 columns has to spare for a label at its own
-        // 64-character cap.
+        // character label at 80 columns.
         let label = "x".repeat(64);
         let plan = oscilloscope_core::plan::PlanTree::empty();
         let mut model = oscilloscope_core::model::RunModel::new();
@@ -1045,24 +1097,13 @@ mod header_label_tests {
     }
 
     #[test]
-    fn the_generated_name_still_shows_with_no_label_at_every_required_width() {
-        let header = header_with_label(None);
-        for width in [80, 120, 187] {
-            let text = header_band_text(&header, width);
-            assert!(text.contains("square-jay"), "{width}: {text:?}");
-        }
-    }
-
-    #[test]
-    fn a_too_long_label_is_cut_with_an_ellipsis_never_the_clock() {
+    fn a_too_long_name_drops_the_generated_name_then_is_cut_never_the_clock() {
         let header = header_with_label(Some(&"x".repeat(60)));
-        let text = header_band_text(&header, 80);
-        assert!(text.contains('⋯'), "{text:?}");
-        assert!(
-            oscilloscope_core::format::format_clock_time("2026-01-01T00:00:05Z", &test_zone())
-                .is_some_and(|clock| text.contains(&clock)),
-            "{text:?}"
-        );
+        let row = header_band_row(&header, 80);
+        assert!(row.starts_with(" osi  xxxx"), "{row:?}");
+        assert!(row.contains("x⋯ · ● Running 5.0s"), "{row:?}");
+        assert!(!row.contains("square-jay"), "{row:?}");
+        assert!(row.ends_with("TAPE    00:00:05"), "{row:?}");
     }
 }
 

@@ -699,6 +699,7 @@ dependencies = [
  "async-trait",
  "base64",
  "electricity-json",
+ "electricity-redaction",
  "electricity-tools",
  "electricity-value",
  "electricity-vm",
