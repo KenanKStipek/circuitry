@@ -2145,13 +2145,25 @@ pub fn build_level_rail(
         // `build_rail`'s own Start/End for the All tiles' rail.
         items.push(LevelItem::Station(start_station(header, zone)));
     }
-    items.extend(build_level_children(
-        rows,
-        host_idx + 1,
-        rows[host_idx].depth + 1,
-        host,
-        &ctx,
-    ));
+    // DESIGN.md: a parallel section that is a level of its own (a
+    // container's own chain of single-child wrappers bottoms out at
+    // one, [`crate::level::choose_level`]/[`crate::level::enter_
+    // level`]'s own newest rule) has no children of its own to draw
+    // as this level's own rail -- its rail is its own station and
+    // its own band, exactly as it would draw sitting inside some
+    // other level's rail instead ([`build_level_band`]).
+    if crate::level::is_parallel_section(&rows[host_idx], plan) {
+        let (band, _) = build_level_band(rows, host_idx, rows[host_idx].depth, &ctx);
+        items.extend(band);
+    } else {
+        items.extend(build_level_children(
+            rows,
+            host_idx + 1,
+            rows[host_idx].depth + 1,
+            host,
+            &ctx,
+        ));
+    }
     if is_root {
         let mut end = end_station(header);
         end.headline = Headline::Blank;
@@ -2540,6 +2552,33 @@ fn skip_level_subtree(rows: &[Row], i: usize, depth: usize) -> usize {
     j
 }
 
+/// `row`'s own single-child chain, followed all the way down
+/// (`crate::level::enter_level`'s own walk, read as a plain
+/// recursion here): `Some` of whatever it bottoms out at once that
+/// is a parallel section, `None` once it reaches a plain leaf or
+/// siblings of its own instead -- `row` itself is never checked
+/// (the caller already knows it isn't one, or it would have drawn
+/// its own band directly).
+fn single_child_parallel_floor<'a>(
+    rows: &'a [Row],
+    row: &'a Row,
+    ctx: &Ctx<'_>,
+) -> Option<&'a Row> {
+    let children: Vec<&Row> = rows
+        .iter()
+        .filter(|r| r.depth == row.depth + 1 && crate::level::is_under(&row.path, &r.path))
+        .collect();
+    let [only] = children[..] else {
+        return None;
+    };
+    if crate::level::is_parallel_section(only, ctx.plan) {
+        return Some(only);
+    }
+    only.has_children
+        .then(|| single_child_parallel_floor(rows, only, ctx))
+        .flatten()
+}
+
 /// One of `host`'s own direct children, at `depth` -- a decision's
 /// station and fork (unchanged from [`build_rail`]'s own walk), a
 /// parallel section's own station and band ([`build_level_band`]),
@@ -2552,6 +2591,22 @@ fn build_one_level_child(
     ctx: &Ctx<'_>,
 ) -> (Vec<LevelItem>, usize) {
     let row = &rows[i];
+    // DESIGN.md: chasing through `row`'s own chain of single-child
+    // wrappers (never a level of its own, `crate::level::enter_
+    // level`'s own doc) can bottom out at a parallel section
+    // instead of a plain leaf -- drawn here, in `row`'s own place,
+    // exactly as it would if it sat directly at this depth itself.
+    // Never for a decision (its own fork is never a chain of single
+    // children to begin with) or for `row` itself already being the
+    // parallel section (the guarded arm below draws that directly).
+    if row.kind != RowKind::If && !crate::level::is_parallel_section(row, ctx.plan) {
+        if let Some(floor) = single_child_parallel_floor(rows, row, ctx) {
+            let next = skip_level_subtree(rows, i, depth);
+            let floor_idx = rows.iter().position(|r| r.path == floor.path).unwrap();
+            let (band, _) = build_level_band(rows, floor_idx, floor.depth, ctx);
+            return (band, next);
+        }
+    }
     match row.kind {
         RowKind::If => {
             let (fork, next) = build_decision_fork(rows, i, ctx);
@@ -3769,6 +3824,19 @@ mod tests {
         PlanTree::from_program(&program)
     }
 
+    /// [`compile_doc`], for a `use: path:` wrapper whose real child
+    /// document lives in a file of its own -- a genuine single-step
+    /// `use` grafting a real plan onto one path.
+    fn compile_doc_with_child(root_yaml: &str, child_yaml: &str) -> PlanTree {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("child.yml"), child_yaml).unwrap();
+        let doc = dir.path().join("do.yml");
+        std::fs::write(&doc, root_yaml).unwrap();
+        let program = crate::plan::compile(&doc, None, &indexmap::IndexMap::new())
+            .unwrap_or_else(|e| panic!("doesn't compile: {e}"));
+        PlanTree::from_program(&program)
+    }
+
     fn build_rail_for(plan: &PlanTree, state: &Value) -> Rail {
         let mut model = crate::model::RunModel::new();
         let rendered = crate::render::build(
@@ -3990,6 +4058,178 @@ mod tests {
             !items
                 .iter()
                 .any(|it| matches!(it, LevelItem::Fork(_) | LevelItem::Band(_)))
+        );
+    }
+
+    /// DESIGN.md: a container whose only step is a parallel section
+    /// draws that section's own station and band in its own place,
+    /// chasing through every single-child wrapper on the way down --
+    /// here `wrap`'s own one step, `prep`, is a tree `dynamic`.
+    #[test]
+    fn build_level_rail_draws_a_parallel_sections_band_behind_a_single_step_wrapper() {
+        let plan = compile_doc_with_child(
+            "effects:\n  - name: wrap\n    type: use\n    path: child.yml\n",
+            r#"
+effects:
+  - name: prep
+    type: dynamic
+    flow: tree
+    effects:
+      - name: a
+        type: tool
+        provider: shell
+        params: {command: sleep, args: ["1"], allowed_commands: ["sleep"]}
+      - name: b
+        type: tool
+        provider: shell
+        params: {command: sleep, args: ["1"], allowed_commands: ["sleep"]}
+"#,
+        );
+        let rows = vec![
+            level_test_row("prime", 0, RowKind::Root, StatusKind::Running, true),
+            level_test_row("prime.wrap", 1, RowKind::Use, StatusKind::Running, true),
+            level_test_row(
+                "prime.wrap.prep",
+                2,
+                RowKind::Dynamic,
+                StatusKind::Running,
+                true,
+            ),
+            level_test_row(
+                "prime.wrap.prep.a",
+                3,
+                RowKind::Tool,
+                StatusKind::Done,
+                false,
+            ),
+            level_test_row(
+                "prime.wrap.prep.b",
+                3,
+                RowKind::Tool,
+                StatusKind::Running,
+                false,
+            ),
+        ];
+        let flat = BTreeMap::new();
+        let header = minimal_header();
+        let model = crate::model::RunModel::new();
+        let zone = chrono::FixedOffset::east_opt(0).unwrap();
+        let items = build_level_rail(
+            &rows,
+            &flat,
+            &plan,
+            &header,
+            None,
+            &zone,
+            &model,
+            "2026-01-01T00:00:00Z",
+            "prime",
+        );
+        let band = items
+            .iter()
+            .find_map(|it| match it {
+                LevelItem::Band(b) if b.path == "prime.wrap.prep" => Some(b),
+                _ => None,
+            })
+            .expect("prep's own band, drawn in wrap's own place");
+        assert_eq!(band.lanes.len(), 2);
+        assert!(
+            !items
+                .iter()
+                .any(|it| matches!(it, LevelItem::Station(s) if s.path == "prime.wrap")),
+            "wrap's own plain station must not also appear once its band draws instead"
+        );
+    }
+
+    /// DESIGN.md: a parallel section that is a level of its own (a
+    /// sequential loop's own pass here, whose single-op body merges
+    /// the pass's own row into the tree `dynamic` directly) draws
+    /// only its own station and band as this level's whole rail --
+    /// never its own lanes' content as if they were this level's
+    /// own further stations.
+    #[test]
+    fn build_level_rail_at_a_parallel_sections_own_path_draws_only_its_station_and_band() {
+        let plan = compile_doc(
+            r#"
+effects:
+  - name: rounds
+    type: loop
+    while: {mode: cel, expr: "state.iter.count < 2"}
+    max_iterations: 3
+    body:
+      - name: prep
+        type: dynamic
+        flow: tree
+        effects:
+          - name: a
+            type: tool
+            provider: shell
+            params: {command: sleep, args: ["1"], allowed_commands: ["sleep"]}
+          - name: b
+            type: tool
+            provider: shell
+            params: {command: sleep, args: ["1"], allowed_commands: ["sleep"]}
+"#,
+        );
+        let rows = vec![
+            level_test_row("prime", 0, RowKind::Root, StatusKind::Running, true),
+            level_test_row("prime.rounds", 1, RowKind::Loop, StatusKind::Running, true),
+            level_test_row(
+                "prime.rounds.iter_0",
+                2,
+                RowKind::Unknown,
+                StatusKind::Running,
+                true,
+            ),
+            level_test_row(
+                "prime.rounds.iter_0.prep",
+                3,
+                RowKind::Dynamic,
+                StatusKind::Running,
+                true,
+            ),
+            level_test_row(
+                "prime.rounds.iter_0.prep.a",
+                4,
+                RowKind::Tool,
+                StatusKind::Done,
+                false,
+            ),
+            level_test_row(
+                "prime.rounds.iter_0.prep.b",
+                4,
+                RowKind::Tool,
+                StatusKind::Running,
+                false,
+            ),
+        ];
+        let flat = BTreeMap::new();
+        let header = minimal_header();
+        let model = crate::model::RunModel::new();
+        let zone = chrono::FixedOffset::east_opt(0).unwrap();
+        let items = build_level_rail(
+            &rows,
+            &flat,
+            &plan,
+            &header,
+            None,
+            &zone,
+            &model,
+            "2026-01-01T00:00:00Z",
+            "prime.rounds.iter_0.prep",
+        );
+        assert!(
+            matches!(&items[0], LevelItem::Station(s) if s.path == "prime.rounds.iter_0.prep"),
+            "{items:?}"
+        );
+        assert!(
+            matches!(&items[1], LevelItem::Band(b) if b.path == "prime.rounds.iter_0.prep" && b.lanes.len() == 2),
+            "{items:?}"
+        );
+        assert_eq!(
+            items.len(),
+            2,
+            "nothing else -- never the lanes' own content drawn again as further stations"
         );
     }
 

@@ -120,6 +120,25 @@ fn enters_its_own_level(row: &Row, rows: &[Row], plan: &PlanTree) -> bool {
     !is_parallel_section(row, plan) && !loop_body_collapses(row, rows)
 }
 
+/// A parallel section that is a level of its own in `row`'s own
+/// place (DESIGN.md: "a container whose only step... is a parallel
+/// section is a level of its own") even though [`enters_its_own_
+/// level`] alone always says no to one: only once it is the
+/// container's *only* step there -- the single-child chain
+/// [`descend_into`]'s and [`entry_descends_to`]'s own `[only]` arms
+/// already chase through one hop at a time, including a sequential
+/// loop's own pass wrapper around it (a named parallel section
+/// still keeps its own row, at its own path under the pass, rather
+/// than merging onto the pass's bare path the way an unnamed leaf
+/// op would). Never a parallel section that is merely one of
+/// several *distinct* steps, which always stays collapsed to its
+/// own station and band without ever becoming the level itself
+/// ([`choose_level`]'s own "stops at a parallel section's own host
+/// with several live lanes").
+fn is_a_parallel_floor(row: &Row, plan: &PlanTree) -> bool {
+    is_parallel_section(row, plan)
+}
+
 /// Whether `row` is a parallel `dynamic` or `loop` (`Flow::Tree`):
 /// the walk never descends into one of these by itself, since its
 /// own several branches or passes can each be live at once, and the
@@ -169,7 +188,7 @@ fn descend_into<'a>(
         // draw underneath it, so the walk stops one short of it,
         // leaving the leaf itself as `host`'s one real station.
         [only] => (only.has_children
-            && (enters_its_own_level(only, rows, plan) || is_parallel_section(only, plan)))
+            && (enters_its_own_level(only, rows, plan) || is_a_parallel_floor(only, plan)))
         .then_some(only),
         several => {
             let live: Vec<&&Row> = several
@@ -230,7 +249,7 @@ fn entry_descends_to<'a>(children: &[&'a Row], rows: &[Row], plan: &PlanTree) ->
     if picked.has_children && enters_its_own_level(picked, rows, plan) {
         return Some(picked);
     }
-    (children.len() == 1 && is_parallel_section(picked, plan)).then_some(picked)
+    (children.len() == 1 && is_a_parallel_floor(picked, plan)).then_some(picked)
 }
 
 /// `enter` on a container station (DESIGN.md §6.3g): the level
@@ -845,6 +864,21 @@ mod tests {
         PlanTree::from_program(&program)
     }
 
+    /// [`compile_doc`], for a `use: path:` wrapper whose real child
+    /// document lives in a file of its own -- a genuine single-step
+    /// `use` grafting a real plan onto one path, unlike a plain
+    /// hand-built [`row`], which has nothing underneath the plan can
+    /// check.
+    fn compile_doc_with_child(root_yaml: &str, child_yaml: &str) -> PlanTree {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("child.yml"), child_yaml).unwrap();
+        let doc = dir.path().join("do.yml");
+        std::fs::write(&doc, root_yaml).unwrap();
+        let program = crate::plan::compile(&doc, None, &indexmap::IndexMap::new())
+            .unwrap_or_else(|e| panic!("doesn't compile: {e}"));
+        PlanTree::from_program(&program)
+    }
+
     #[test]
     fn never_descends_into_a_tree_dynamic_even_as_the_one_live_child() {
         let plan = compile_doc(
@@ -1412,6 +1446,168 @@ effects:
         assert_eq!(
             exit_level(&rows, "prime.prep.a", &plan),
             Some(("prime".to_string(), "prime.prep.a".to_string()))
+        );
+    }
+
+    #[test]
+    fn choose_level_and_enter_level_land_on_a_parallel_section_behind_a_single_step_wrapper() {
+        let plan = compile_doc_with_child(
+            "effects:\n  - name: wrap\n    type: use\n    path: child.yml\n",
+            r#"
+effects:
+  - name: prep
+    type: dynamic
+    flow: tree
+    effects:
+      - name: a
+        type: tool
+        provider: shell
+        params: {command: sleep, args: ["1"], allowed_commands: ["sleep"]}
+      - name: b
+        type: tool
+        provider: shell
+        params: {command: sleep, args: ["1"], allowed_commands: ["sleep"]}
+"#,
+        );
+        let rows = vec![
+            row("prime", 0, RowKind::Root, StatusKind::Running, true),
+            row("prime.wrap", 1, RowKind::Use, StatusKind::Running, true),
+            row(
+                "prime.wrap.prep",
+                2,
+                RowKind::Dynamic,
+                StatusKind::Running,
+                true,
+            ),
+            row(
+                "prime.wrap.prep.a",
+                3,
+                RowKind::Tool,
+                StatusKind::Done,
+                false,
+            ),
+            row(
+                "prime.wrap.prep.b",
+                3,
+                RowKind::Tool,
+                StatusKind::Running,
+                false,
+            ),
+        ];
+        // `wrap` is the run's own only step, and its own only step
+        // in turn is `prep`, a parallel section -- following must
+        // land on `prep` itself, with its own station and band
+        // drawn in `wrap`'s place, never stopping at `wrap` with no
+        // band at all, and `enter` on `wrap`'s own station reaches
+        // the same place by hand.
+        assert_eq!(
+            choose_level(&rows, None, &plan).as_deref(),
+            Some("prime.wrap.prep")
+        );
+        assert_eq!(
+            enter_level(&rows, "prime.wrap", &plan).as_deref(),
+            Some("prime.wrap.prep")
+        );
+    }
+
+    #[test]
+    fn choose_level_lands_on_a_sequential_loops_own_pass_when_its_body_is_one_tree_dynamic() {
+        let plan = compile_doc(
+            r#"
+effects:
+  - name: rounds
+    type: loop
+    while: {mode: cel, expr: "state.iter.count < 2"}
+    max_iterations: 3
+    body:
+      - name: prep
+        type: dynamic
+        flow: tree
+        effects:
+          - name: a
+            type: tool
+            provider: shell
+            params: {command: sleep, args: ["1"], allowed_commands: ["sleep"]}
+          - name: b
+            type: tool
+            provider: shell
+            params: {command: sleep, args: ["1"], allowed_commands: ["sleep"]}
+"#,
+        );
+        let rows = vec![
+            row("prime", 0, RowKind::Root, StatusKind::Running, true),
+            row("prime.rounds", 1, RowKind::Loop, StatusKind::Running, true),
+            row(
+                "prime.rounds.iter_0",
+                2,
+                RowKind::Unknown,
+                StatusKind::Done,
+                true,
+            ),
+            row(
+                "prime.rounds.iter_0.prep",
+                3,
+                RowKind::Dynamic,
+                StatusKind::Done,
+                true,
+            ),
+            row(
+                "prime.rounds.iter_0.prep.a",
+                4,
+                RowKind::Tool,
+                StatusKind::Done,
+                false,
+            ),
+            row(
+                "prime.rounds.iter_0.prep.b",
+                4,
+                RowKind::Tool,
+                StatusKind::Done,
+                false,
+            ),
+            row(
+                "prime.rounds.iter_1",
+                2,
+                RowKind::Unknown,
+                StatusKind::Running,
+                true,
+            ),
+            row(
+                "prime.rounds.iter_1.prep",
+                3,
+                RowKind::Dynamic,
+                StatusKind::Running,
+                true,
+            ),
+            row(
+                "prime.rounds.iter_1.prep.a",
+                4,
+                RowKind::Tool,
+                StatusKind::Done,
+                false,
+            ),
+            row(
+                "prime.rounds.iter_1.prep.b",
+                4,
+                RowKind::Tool,
+                StatusKind::Running,
+                false,
+            ),
+        ];
+        // Each pass's own single step is `prep`, a parallel section,
+        // kept at its own path under the pass (a named step is
+        // never merged onto the pass's own bare path) -- the level
+        // must still chase through the pass's own wrapper row down
+        // to `prep` and land there, drawn with its own band, never
+        // stop one level up at the loop (which would draw the
+        // passes as plain stations with no band at all).
+        assert_eq!(
+            choose_level(&rows, None, &plan).as_deref(),
+            Some("prime.rounds.iter_1.prep")
+        );
+        assert_eq!(
+            enter_level(&rows, "prime.rounds", &plan).as_deref(),
+            Some("prime.rounds.iter_1.prep")
         );
     }
 
