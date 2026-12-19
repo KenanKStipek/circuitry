@@ -551,17 +551,17 @@ pub fn step_tokens_so_far(
             // is a real reading, not a missing one -- only a prompt
             // or reflector can have an adapter that simply never
             // wrote its counts at all.
-            let (tokens_sent, tokens_received) = if is_prompt_node(&node.meta) {
-                node_tokens_if_reported(&node.meta)
+            let (tokens_sent, tokens_received) = if is_prompt_node(node.meta) {
+                node_tokens_if_reported(node.meta)
             } else {
-                let (sent, received) = node_tokens(&node.meta);
+                let (sent, received) = node_tokens(node.meta);
                 (Some(sent), Some(received))
             };
             return StepTokensSoFar {
                 tokens_sent,
                 tokens_received,
                 live: false,
-                tokens_cached_in: node_cached_tokens(&node.meta).0,
+                tokens_cached_in: node_cached_tokens(node.meta).0,
             };
         }
         if let Some(agent_live) = &node.live {
@@ -587,9 +587,11 @@ pub fn step_tokens_so_far(
 }
 
 /// One effect node's `{value, meta}` shape, flattened to its dotted
-/// state path (DESIGN.md §1.2-§1.3).
+/// state path (DESIGN.md §1.2-§1.3). `value` and `meta` borrow from
+/// the state it was flattened from rather than copying it: a tool's
+/// `stdout` or a prompt can be megabytes (issue #865).
 #[derive(Debug, Clone)]
-pub struct NodeMeta {
+pub struct NodeMeta<'a> {
     pub created_at: Option<String>,
     pub completed_at: Option<String>,
     pub error: Option<String>,
@@ -618,12 +620,12 @@ pub struct NodeMeta {
     /// both `live` and `prompt_live` above, told apart by its own
     /// `stdout_tail` key.
     pub tool_live: Option<ToolLive>,
-    pub value: Value,
-    pub meta: Value,
+    pub value: &'a Value,
+    pub meta: &'a Value,
 }
 
-impl NodeMeta {
-    fn from_object(value: &Value, meta: &Value) -> Self {
+impl<'a> NodeMeta<'a> {
+    fn from_object(value: &'a Value, meta: &'a Value) -> Self {
         NodeMeta {
             created_at: meta
                 .get("created_at")
@@ -647,8 +649,8 @@ impl NodeMeta {
             live: meta.get("live").and_then(AgentLive::from_value),
             prompt_live: meta.get("live").and_then(PromptLive::from_value),
             tool_live: meta.get("live").and_then(ToolLive::from_value),
-            value: value.clone(),
-            meta: meta.clone(),
+            value,
+            meta,
         }
     }
 
@@ -675,7 +677,7 @@ impl NodeMeta {
 /// returning every `{value, meta}` node keyed by its dotted state path
 /// (DESIGN.md §1.3). `last` (a `$ref` alias to `iter_N`, §2.3) is
 /// skipped — osi always resolves the real `iter_N` node instead.
-pub fn flatten_state(state: &Value) -> BTreeMap<String, NodeMeta> {
+pub fn flatten_state(state: &Value) -> BTreeMap<String, NodeMeta<'_>> {
     let mut out = BTreeMap::new();
     if let Some(prime) = state.get("prime") {
         walk(prime, "prime", &mut out);
@@ -804,7 +806,7 @@ pub fn truncate_state_to(state: &Value, cutoff: &str) -> Value {
     state
 }
 
-fn walk(node: &Value, path: &str, out: &mut BTreeMap<String, NodeMeta>) {
+fn walk<'a>(node: &'a Value, path: &str, out: &mut BTreeMap<String, NodeMeta<'a>>) {
     let Some(obj) = node.as_object() else {
         return;
     };
@@ -1001,7 +1003,7 @@ pub fn subtree_entries<'a, V>(
 /// sum is exactly its children's.
 pub fn subtree_tokens(path: &str, flat: &BTreeMap<String, NodeMeta>) -> (u64, u64) {
     subtree_entries(path, flat).fold((0u64, 0u64), |(sent, received), (_, node)| {
-        let (s, r) = node_tokens(&node.meta);
+        let (s, r) = node_tokens(node.meta);
         (sent + s, received + r)
     })
 }
@@ -1015,7 +1017,7 @@ pub fn subtree_cached_tokens(path: &str, flat: &BTreeMap<String, NodeMeta>) -> O
     let mut any = false;
     let mut total = 0u64;
     for (_, node) in subtree_entries(path, flat) {
-        if let Some(n) = node_cached_tokens(&node.meta).0 {
+        if let Some(n) = node_cached_tokens(node.meta).0 {
             any = true;
             total += n;
         }
@@ -1040,7 +1042,7 @@ pub fn is_running_prompt(node: &NodeMeta) -> bool {
         && node.completed_at.is_none()
         && node.meta.get("adapter").and_then(Value::as_str).is_some()
         && node.meta.get("model").and_then(Value::as_str).is_some()
-        && has_prompt_chars_or_sent_text(&node.meta)
+        && has_prompt_chars_or_sent_text(node.meta)
         && node.meta.get("waiting_for").is_none_or(|v| v.is_null())
 }
 
@@ -1744,7 +1746,7 @@ fn build_kept_row_text(
     match crate::render::row_kind_for(path, plan, flat) {
         RowKind::Prompt | RowKind::Reflector => {
             let reply_words = (!node.value.is_null())
-                .then(|| crate::summary::json_value_summary(&node.value, 24))
+                .then(|| crate::summary::json_value_summary(node.value, 24))
                 .filter(|v| !v.is_empty());
             let prompt_sent_str = node.meta.get("prompt_sent").and_then(Value::as_str);
             let preview_line = prompt_sent_str.map(|s| {
@@ -1752,7 +1754,7 @@ fn build_kept_row_text(
                 crate::screens::tape_preview_line(last_line)
             });
             let reply_full = (!node.value.is_null())
-                .then(|| crate::render::display_value(&node.value))
+                .then(|| crate::render::display_value(node.value))
                 .filter(|v| !v.is_empty());
             KeptRowText {
                 row_tail: cut_row_tail(reply_words.unwrap_or_default()),
@@ -2593,14 +2595,14 @@ impl RunModel {
         // have an adapter that simply never wrote its counts at all,
         // which must read as unknown (`None`) here too, the same way
         // `step_tokens_so_far` already tells the two apart.
-        let (tokens_sent, tokens_received) = if is_prompt_node(&node.meta) {
-            node_tokens_if_reported(&node.meta)
+        let (tokens_sent, tokens_received) = if is_prompt_node(node.meta) {
+            node_tokens_if_reported(node.meta)
         } else {
-            let (sent, received) = node_tokens(&node.meta);
+            let (sent, received) = node_tokens(node.meta);
             (Some(sent), Some(received))
         };
         let cost_usd = node.meta.get("cost_usd").and_then(Value::as_f64);
-        let tokens_cached_in = node_cached_tokens(&node.meta).0;
+        let tokens_cached_in = node_cached_tokens(node.meta).0;
         // The kept-text snapshot is taken here,
         // once per `(path, completed_at)`, regardless of which
         // branch below actually handles this path's own figures --
@@ -3004,7 +3006,7 @@ impl RunModel {
         if !is_agent {
             return;
         }
-        let (final_sent, final_received) = node_tokens(&node.meta);
+        let (final_sent, final_received) = node_tokens(node.meta);
         let plotted = self
             .agent_live_plotted_total
             .get(path)
@@ -3061,7 +3063,7 @@ impl RunModel {
         let flat = flatten_state(state);
         for (path, node) in &flat {
             if plan.is_report_path(path)
-                || (path != "prime" && self.is_report_event_path(path, plan, &node.value))
+                || (path != "prime" && self.is_report_event_path(path, plan, node.value))
             {
                 continue;
             }
@@ -3109,7 +3111,7 @@ impl RunModel {
             // other *named* container with no plan at all is a
             // narrower, accepted gap (#610).
             if plan.is_report_path(path)
-                || (path != "prime" && self.is_report_event_path(path, plan, &node.value))
+                || (path != "prime" && self.is_report_event_path(path, plan, node.value))
             {
                 continue;
             }
@@ -3472,6 +3474,13 @@ pub fn run_status(state: Option<&Value>, process: ProcessState) -> RunStatus {
     }
 }
 
+/// A test fixture's own `Value`, kept alive for the rest of the test
+/// process, for a test to build a [`NodeMeta`] that borrows it.
+#[cfg(test)]
+pub(crate) fn test_value(value: Value) -> &'static Value {
+    Box::leak(Box::new(value))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3638,14 +3647,14 @@ mod tests {
         assert!(!live.is_recent("2026-10-08T11:52:55Z"));
     }
 
-    fn agent_node(meta_extra: Value) -> NodeMeta {
+    fn agent_node(meta_extra: Value) -> NodeMeta<'static> {
         let mut meta = json!({
             "created_at": "2026-10-08T11:46:43Z", "completed_at": null, "provider": "agent"
         });
         for (k, v) in meta_extra.as_object().unwrap() {
             meta.as_object_mut().unwrap().insert(k.clone(), v.clone());
         }
-        NodeMeta::from_object(&Value::Null, &meta)
+        NodeMeta::from_object(&Value::Null, test_value(meta))
     }
 
     /// Issue #702's rule 1: a running agent's own `meta.live.
@@ -4033,7 +4042,7 @@ mod tests {
         assert_eq!(PromptLive::from_value(&value), None);
     }
 
-    fn prompt_node(meta_extra: Value) -> NodeMeta {
+    fn prompt_node(meta_extra: Value) -> NodeMeta<'static> {
         let mut meta = json!({
             "created_at": "2026-10-08T11:46:43Z", "completed_at": null,
             "adapter": "ollama", "model": "m", "prompt_chars": 40
@@ -4041,7 +4050,7 @@ mod tests {
         for (k, v) in meta_extra.as_object().unwrap() {
             meta.as_object_mut().unwrap().insert(k.clone(), v.clone());
         }
-        NodeMeta::from_object(&Value::Null, &meta)
+        NodeMeta::from_object(&Value::Null, test_value(meta))
     }
 
     #[test]
@@ -4457,9 +4466,10 @@ mod tests {
         finished_meta["completed_at"] = json!("2026-10-08T11:46:45Z");
         finished_meta["tokens_sent"] = json!(10);
         finished_meta["tokens_received"] = json!(12);
-        let finished = NodeMeta::from_object(&json!("ok"), &finished_meta);
+        let finished_value = json!("ok");
+        let finished = NodeMeta::from_object(&finished_value, &finished_meta);
         assert!(!is_running_prompt(&finished));
-        assert_eq!(node_tokens(&finished.meta), (10, 12));
+        assert_eq!(node_tokens(finished.meta), (10, 12));
         assert_eq!(
             prompt_live_figures(Some(&finished), "prime.ask", &model, "2026-10-08T11:46:46Z"),
             None
@@ -6305,7 +6315,7 @@ mod tests {
         }});
         let flat = flatten_state(&state);
         assert!(is_running_prompt(flat.get("prime.full").unwrap()));
-        assert!(is_prompt_node(&flat.get("prime.full").unwrap().meta));
+        assert!(is_prompt_node(flat.get("prime.full").unwrap().meta));
     }
 
     #[test]

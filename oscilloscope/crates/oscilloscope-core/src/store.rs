@@ -373,7 +373,7 @@ fn container_own_leaf(
     header: &crate::render::Header,
 ) -> Option<StoreLeaf> {
     let node = flat.get(path)?;
-    let (tokens_sent, tokens_received) = node_tokens(&node.meta);
+    let (tokens_sent, tokens_received) = node_tokens(node.meta);
     if tokens_sent == 0 && tokens_received == 0 {
         return None;
     }
@@ -1761,7 +1761,7 @@ mod tests {
 
     #[test]
     fn zero_token_stores_and_containers_are_excluded() {
-        let flat: BTreeMap<String, NodeMeta> = crate::model::flatten_state(&serde_json::json!({
+        let flat_state = serde_json::json!({
             "prime": {"value": null, "meta": {"completed_at": "t1"},
                 "empty_tool": {"value": "ok", "meta": {"created_at": "t0", "completed_at": "t1"}},
                 "used": {"value": "ok", "meta": {
@@ -1769,7 +1769,8 @@ mod tests {
                     "tokens_sent_total": 10, "tokens_received_total": 5
                 }}
             }
-        }));
+        });
+        let flat: BTreeMap<String, NodeMeta> = crate::model::flatten_state(&flat_state);
         let kinds = BTreeMap::new();
         let plan = crate::plan::PlanTree::empty();
         let header = empty_header();
@@ -1783,7 +1784,7 @@ mod tests {
 
     #[test]
     fn a_pass_with_exactly_one_token_bearing_step_folds_into_a_leaf() {
-        let flat: BTreeMap<String, NodeMeta> = crate::model::flatten_state(&serde_json::json!({
+        let flat_state = serde_json::json!({
             "prime": {"value": null, "meta": {"completed_at": "t1"},
                 "drafts": {"value": null, "meta": {"created_at": "t0", "completed_at": "t1"},
                     "iter_0": {
@@ -1795,7 +1796,8 @@ mod tests {
                     }
                 }
             }
-        }));
+        });
+        let flat: BTreeMap<String, NodeMeta> = crate::model::flatten_state(&flat_state);
         let mut kinds = BTreeMap::new();
         kinds.insert("prime.drafts".to_string(), RowKind::Loop);
         let plan = crate::plan::PlanTree::empty();
@@ -1819,7 +1821,7 @@ mod tests {
 
     #[test]
     fn a_pass_with_more_than_one_token_bearing_step_stays_a_container() {
-        let flat: BTreeMap<String, NodeMeta> = crate::model::flatten_state(&serde_json::json!({
+        let flat_state = serde_json::json!({
             "prime": {"value": null, "meta": {"completed_at": "t1"},
                 "drafts": {"value": null, "meta": {"created_at": "t0", "completed_at": "t1"},
                     "iter_0": {
@@ -1834,7 +1836,8 @@ mod tests {
                     }
                 }
             }
-        }));
+        });
+        let flat: BTreeMap<String, NodeMeta> = crate::model::flatten_state(&flat_state);
         let mut kinds = BTreeMap::new();
         kinds.insert("prime.drafts".to_string(), RowKind::Loop);
         let plan = crate::plan::PlanTree::empty();
@@ -1856,7 +1859,7 @@ mod tests {
 
     #[test]
     fn a_model_mode_decisions_own_tokens_become_a_check_leaf() {
-        let flat: BTreeMap<String, NodeMeta> = crate::model::flatten_state(&serde_json::json!({
+        let flat_state = serde_json::json!({
             "prime": {"value": null, "meta": {"completed_at": "t1"},
                 "gate": {"value": null, "meta": {
                     "created_at": "t0", "completed_at": "t1",
@@ -1868,7 +1871,8 @@ mod tests {
                     }}
                 }
             }
-        }));
+        });
+        let flat: BTreeMap<String, NodeMeta> = crate::model::flatten_state(&flat_state);
         let mut kinds = BTreeMap::new();
         kinds.insert("prime.gate".to_string(), RowKind::If);
         let plan = crate::plan::PlanTree::empty();
@@ -1943,7 +1947,7 @@ mod tests {
         // test only needs `direct_children_of("prime.drafts", ..)` to
         // disagree with `resolve_each_len`'s own count, not a
         // byte-exact replica of the engine's own layout.
-        let flat: BTreeMap<String, NodeMeta> = crate::model::flatten_state(&serde_json::json!({
+        let flat_state = serde_json::json!({
             "prime": {"value": null, "meta": {"completed_at": null},
                 "drafts": {"value": null, "meta": {"created_at": "t0", "completed_at": null},
                     "iter_0": {"draft": {"value": "y", "meta": {
@@ -1956,7 +1960,8 @@ mod tests {
                     }}}
                 }
             }
-        }));
+        });
+        let flat: BTreeMap<String, NodeMeta> = crate::model::flatten_state(&flat_state);
         let mut kinds = BTreeMap::new();
         kinds.insert("prime.drafts".to_string(), RowKind::Loop);
         let header = empty_header();
@@ -1981,7 +1986,7 @@ mod tests {
 
     #[test]
     fn a_nested_loop_builds_a_container_inside_a_container() {
-        let flat: BTreeMap<String, NodeMeta> = crate::model::flatten_state(&serde_json::json!({
+        let flat_state = serde_json::json!({
             "prime": {"value": null, "meta": {"completed_at": "t1"},
                 "outer": {"value": null, "meta": {"created_at": "t0", "completed_at": "t1"},
                     "iter_0": {
@@ -2000,7 +2005,8 @@ mod tests {
                     }
                 }
             }
-        }));
+        });
+        let flat: BTreeMap<String, NodeMeta> = crate::model::flatten_state(&flat_state);
         let mut kinds = BTreeMap::new();
         kinds.insert("prime.outer".to_string(), RowKind::Loop);
         kinds.insert("prime.outer.iter_0.inner".to_string(), RowKind::Loop);
@@ -2040,7 +2046,7 @@ mod tests {
 
     #[test]
     fn a_running_prompt_gets_a_faint_live_tile_from_its_estimate() {
-        let flat: BTreeMap<String, NodeMeta> = crate::model::flatten_state(&serde_json::json!({
+        let flat_state = serde_json::json!({
             "prime": {"value": null, "meta": {"completed_at": null},
                 "ask": {"value": null, "meta": {
                     "created_at": "2026-01-01T00:00:00Z",
@@ -2051,7 +2057,8 @@ mod tests {
                     }
                 }}
             }
-        }));
+        });
+        let flat: BTreeMap<String, NodeMeta> = crate::model::flatten_state(&flat_state);
         let kinds = BTreeMap::new();
         let plan = crate::plan::PlanTree::empty();
         let header = empty_header();
@@ -2082,7 +2089,7 @@ mod tests {
     /// prompt's estimate.
     #[test]
     fn an_agent_sessions_meta_live_gets_a_tile_from_its_own_running_totals() {
-        let flat: BTreeMap<String, NodeMeta> = crate::model::flatten_state(&serde_json::json!({
+        let flat_state = serde_json::json!({
             "prime": {"value": null, "meta": {"completed_at": null},
                 "code": {"value": null, "meta": {
                     "created_at": "2026-01-01T00:00:00Z",
@@ -2095,7 +2102,8 @@ mod tests {
                     }
                 }}
             }
-        }));
+        });
+        let flat: BTreeMap<String, NodeMeta> = crate::model::flatten_state(&flat_state);
         let kinds = BTreeMap::new();
         let plan = crate::plan::PlanTree::empty();
         let header = empty_header();
@@ -2128,7 +2136,7 @@ mod tests {
     /// tile` below is.
     #[test]
     fn a_stale_leftover_agent_live_gets_a_tile_not_flagged_live() {
-        let flat: BTreeMap<String, NodeMeta> = crate::model::flatten_state(&serde_json::json!({
+        let flat_state = serde_json::json!({
             "prime": {"value": null, "meta": {"completed_at": null},
                 "code": {"value": null, "meta": {
                     "created_at": "2026-01-01T00:00:00Z",
@@ -2141,7 +2149,8 @@ mod tests {
                     }
                 }}
             }
-        }));
+        });
+        let flat: BTreeMap<String, NodeMeta> = crate::model::flatten_state(&flat_state);
         let kinds = BTreeMap::new();
         let plan = crate::plan::PlanTree::empty();
         let header = empty_header();
@@ -2168,13 +2177,14 @@ mod tests {
 
     #[test]
     fn a_running_step_with_no_live_figures_gets_no_tile() {
-        let flat: BTreeMap<String, NodeMeta> = crate::model::flatten_state(&serde_json::json!({
+        let flat_state = serde_json::json!({
             "prime": {"value": null, "meta": {"completed_at": null},
                 "ask": {"value": null, "meta": {
                     "created_at": "2026-01-01T00:00:00Z", "adapter": "scripted"
                 }}
             }
-        }));
+        });
+        let flat: BTreeMap<String, NodeMeta> = crate::model::flatten_state(&flat_state);
         let kinds = BTreeMap::new();
         let plan = crate::plan::PlanTree::empty();
         let header = empty_header();
@@ -2195,7 +2205,7 @@ mod tests {
 
     #[test]
     fn a_running_container_carries_the_marker_until_the_run_ends() {
-        let flat: BTreeMap<String, NodeMeta> = crate::model::flatten_state(&serde_json::json!({
+        let flat_state = serde_json::json!({
             "prime": {"value": null, "meta": {"completed_at": null},
                 "drafts": {"value": null, "meta": {"created_at": "t0", "completed_at": null},
                     "iter_0": {
@@ -2206,7 +2216,8 @@ mod tests {
                     }
                 }
             }
-        }));
+        });
+        let flat: BTreeMap<String, NodeMeta> = crate::model::flatten_state(&flat_state);
         let mut kinds = BTreeMap::new();
         kinds.insert("prime.drafts".to_string(), RowKind::Loop);
         let plan = crate::plan::PlanTree::empty();
@@ -2259,7 +2270,7 @@ mod tests {
     /// row already follows.
     #[test]
     fn build_leaf_marks_an_unreported_half_of_a_finished_prompt_as_unknown() {
-        let flat: BTreeMap<String, NodeMeta> = crate::model::flatten_state(&serde_json::json!({
+        let flat_state = serde_json::json!({
             "prime": {"value": null, "meta": {"completed_at": "t1"},
                 "ask": {"value": "ok", "meta": {
                     "created_at": "t0", "completed_at": "t1",
@@ -2267,7 +2278,8 @@ mod tests {
                     "tokens_sent_total": 120
                 }}
             }
-        }));
+        });
+        let flat: BTreeMap<String, NodeMeta> = crate::model::flatten_state(&flat_state);
         let plan = crate::plan::PlanTree::empty();
         let header = empty_header();
         let model = RunModel::new();
@@ -2345,7 +2357,7 @@ mod tests {
             dim: None,
             has_children: true,
         }];
-        let flat: BTreeMap<String, NodeMeta> = crate::model::flatten_state(&serde_json::json!({
+        let flat_state = serde_json::json!({
             "prime": {"value": null, "meta": {"completed_at": null},
                 "drafts": {"value": null, "meta": {"created_at": "t0", "completed_at": null},
                     "iter_0": {"draft": {"value": "y", "meta": {
@@ -2358,7 +2370,8 @@ mod tests {
                     }}}
                 }
             }
-        }));
+        });
+        let flat: BTreeMap<String, NodeMeta> = crate::model::flatten_state(&flat_state);
         let header = empty_header();
         let table = build_store_table(&tree, "prime", 261);
         let plan = crate::plan::PlanTree::empty();
@@ -2374,11 +2387,12 @@ mod tests {
     #[test]
     fn readings_report_zero_of_m_for_a_running_loop_with_no_tokens_yet() {
         let tree: Vec<StoreNode> = Vec::new();
-        let flat: BTreeMap<String, NodeMeta> = crate::model::flatten_state(&serde_json::json!({
+        let flat_state = serde_json::json!({
             "prime": {"value": null, "meta": {"completed_at": null},
                 "drafts": {"value": null, "meta": {"created_at": "t0", "completed_at": null}}
             }
-        }));
+        });
+        let flat: BTreeMap<String, NodeMeta> = crate::model::flatten_state(&flat_state);
         let rows = vec![crate::render::Row {
             path: "prime.drafts".to_string(),
             depth: 1,

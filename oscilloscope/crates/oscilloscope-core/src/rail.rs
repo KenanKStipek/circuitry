@@ -217,7 +217,7 @@ pub struct Rail {
 }
 
 struct Ctx<'a> {
-    flat: &'a BTreeMap<String, NodeMeta>,
+    flat: &'a BTreeMap<String, NodeMeta<'a>>,
     plan: &'a PlanTree,
     // An unnamed `if`'s own branch evidence is read from here --
     // always the same, unfolded rows the rest of this module walks
@@ -3598,8 +3598,8 @@ mod tests {
         );
     }
 
-    fn flat_from(json: serde_json::Value) -> BTreeMap<String, NodeMeta> {
-        crate::model::flatten_state(&json)
+    fn flat_from(json: serde_json::Value) -> BTreeMap<String, NodeMeta<'static>> {
+        crate::model::flatten_state(crate::model::test_value(json))
     }
 
     fn minimal_header() -> crate::render::Header {
@@ -4713,8 +4713,8 @@ effects:
                 live: None,
                 prompt_live: None,
                 tool_live: None,
-                value: serde_json::json!({"iterations": 2}),
-                meta: serde_json::json!({}),
+                value: crate::model::test_value(serde_json::json!({"iterations": 2})),
+                meta: crate::model::test_value(serde_json::json!({})),
             },
         );
         let plan = PlanTree::empty();
