@@ -183,7 +183,7 @@ fn check(engine: &str) {
     });
     let attach_screen = {
         let whole = captured_buf.lock().unwrap().clone();
-        support::screen_grid(&whole, 187, 61).join("\n")
+        support::screen_grid(support::complete_frames(&whole), 187, 61).join("\n")
     };
 
     // Both prompts that finished before osi attached have a row of
@@ -258,7 +258,7 @@ fn check(engine: &str) {
     std::thread::sleep(Duration::from_millis(300));
     let end_screen = {
         let whole = captured_buf.lock().unwrap().clone();
-        support::screen_grid(&whole, 187, 61).join("\n")
+        support::screen_grid(support::complete_frames(&whole), 187, 61).join("\n")
     };
     assert!(
         end_screen.contains("7.1 kt"),

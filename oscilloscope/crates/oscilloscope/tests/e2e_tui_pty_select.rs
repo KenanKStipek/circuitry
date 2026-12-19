@@ -26,8 +26,8 @@ use std::time::Duration;
 
 use support::{
     AutoKill, SCRIPTED_CONFIG, SELECT_SLOW_DOC, SIGNAL_DELAY, TestHome, assert_no_leftover_process,
-    drain_continuously, e2e_enabled, engine_pid_for_doc, launch_osi_log, open_pty, osi_command,
-    registry_json_entries, scripted_config, send_bytes, spawn_osi_on_pty,
+    complete_frames, drain_continuously, e2e_enabled, engine_pid_for_doc, launch_osi_log, open_pty,
+    osi_command, registry_json_entries, scripted_config, send_bytes, spawn_osi_on_pty,
     wait_for_registry_entries, wait_for_screen_text, wait_for_screen_texts, wait_for_step_start,
     wait_with_timeout, wait_with_timeout_capturing_stdout, write_doc,
 };
@@ -384,7 +384,8 @@ fn t_cycles_the_theme_across_select_a_run_and_its_store() {
     // background (`48;5;8`, ANSI colour 8, "bright black"), never the
     // plain `100` a truecolour-capable terminal would use for the same
     // named colour.
-    let before_switch = background_codes(&String::from_utf8_lossy(&captured_buf.lock().unwrap()));
+    let whole = captured_buf.lock().unwrap().clone();
+    let before_switch = background_codes(&String::from_utf8_lossy(complete_frames(&whole)));
     assert!(
         before_switch.iter().any(|c| c.contains("48;5;8")),
         "expected the Store's leaf tile to carry a bright-black (indexed \
@@ -402,7 +403,8 @@ fn t_cycles_the_theme_across_select_a_run_and_its_store() {
         screen.contains("theme: dracula"),
         "expected the theme banner after T on the Store:\n{screen}"
     );
-    let after_switch = background_codes(&String::from_utf8_lossy(&captured_buf.lock().unwrap()));
+    let whole = captured_buf.lock().unwrap().clone();
+    let after_switch = background_codes(&String::from_utf8_lossy(complete_frames(&whole)));
     assert!(
         after_switch.difference(&before_switch).next().is_some(),
         "expected a background colour on screen that wasn't there before \
