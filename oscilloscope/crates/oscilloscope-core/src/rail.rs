@@ -2225,18 +2225,33 @@ pub fn flow_level_stations(items: &[LevelItem]) -> Vec<String> {
 }
 
 /// `↑↓`'s own counterpart: every band lane's own path at this same
-/// level, in the order [`build_level_band`] drew them -- the level
-/// can hold at most one parallel section's own band today, but this
-/// reads every one `items` has, in case a host ever draws more than
-/// one band of its own children side by side.
+/// level, in the order a caller draws them -- running lanes first,
+/// then finished, then waiting, plan order within each group, the
+/// same rank a host's own display-time sort of `band.lanes` uses,
+/// so `↑↓` lands on the row actually above or below the one it
+/// started on. The level can hold at most one parallel section's
+/// own band today, but this reads every one `items` has, in case a
+/// host ever draws more than one band of its own children side by
+/// side.
 pub fn flow_level_band_lane_paths(items: &[LevelItem]) -> Vec<String> {
+    fn rank(lane: &BandLane) -> u8 {
+        match lane.progress {
+            BandProgress::Active { .. } => 0,
+            BandProgress::Finished { .. } => 1,
+            BandProgress::Waiting => 2,
+        }
+    }
     items
         .iter()
         .filter_map(|item| match item {
             LevelItem::Band(band) => Some(band),
             _ => None,
         })
-        .flat_map(|band| band.lanes.iter().map(|l| l.path.clone()))
+        .flat_map(|band| {
+            let mut lanes: Vec<&BandLane> = band.lanes.iter().collect();
+            lanes.sort_by_key(|l| rank(l));
+            lanes.into_iter().map(|l| l.path.clone())
+        })
         .collect()
 }
 
@@ -4859,6 +4874,46 @@ effects:
             }
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn flow_level_band_lane_paths_orders_a_running_lane_before_a_finished_one() {
+        let plan = compile_doc(
+            r#"
+effects:
+  - name: prep
+    type: dynamic
+    flow: tree
+    effects:
+      - name: a
+        type: tool
+        provider: shell
+        params: {command: sleep, args: ["1"], allowed_commands: ["sleep"]}
+      - name: b
+        type: tool
+        provider: shell
+        params: {command: sleep, args: ["1"], allowed_commands: ["sleep"]}
+"#,
+        );
+        let state = serde_json::json!({
+            "prime": {
+                "meta": {"created_at": "2026-01-01T00:00:00Z"},
+                "prep": {
+                    "meta": {"created_at": "2026-01-01T00:00:00Z"},
+                    "a": {"meta": {"created_at": "2026-01-01T00:00:00Z", "completed_at": "2026-01-01T00:00:01Z"}, "value": "ok"},
+                    "b": {"meta": {"created_at": "2026-01-01T00:00:00Z"}, "value": "ok"}
+                }
+            }
+        });
+        let items = build_level_rail_for(&plan, &state, "prime");
+        // `a` is finished and drawn first in `band.lanes` (plan
+        // order); `b` is still running. The band draws running
+        // lanes first, so `↑↓`'s own path list must put `b` ahead
+        // of `a` too.
+        assert_eq!(
+            flow_level_band_lane_paths(&items),
+            vec!["prime.prep.b", "prime.prep.a"]
+        );
     }
 
     #[test]
