@@ -1,0 +1,7 @@
+{
+  "spec_case": "issue #926 (retries: backoff_ms: 0 means no wait between attempts)",
+  "description": "A prompt, a tool and a use effect, each under retries: {max_attempts: 2, backoff_ms: 0}: the prompt's first scripted reply is a server_error, and the tool's and the use's model-mode expect: answers no and then yes, so each passes on its second attempt (meta.retries_used 1, two meta.attempts entries). The run records no wait of its own (meta.attempts carries only timestamps, which the comparison masks); both engines' own unit tests measure the wait, zero.",
+  "engines": ["python", "electricity"],
+  "config": "config.json",
+  "expect": "success"
+}
