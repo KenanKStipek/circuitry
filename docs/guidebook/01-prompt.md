@@ -43,7 +43,7 @@ prime.kind.meta     # adapter, model, model_reason, prompt_type, prompt_sent,
 
 ## Templates and messages
 
-`template` is a [Mustache](https://mustache.github.io/) string. Anything in double braces is looked up in the shadow state: `{{input.issue}}` reads a caller-supplied value, `{{prime.kind.value}}` reads an earlier effect's output. [Shadow state](03-state.md) covers the full addressing rules; the short version is that every reference starts with `input.`, `prime.`, or `runtime.`. Unlike everywhere else a template renders, `{{…}}` in a prompt's `template`/`messages` does not HTML-escape — prompts are not HTML, and escaping only corrupted the quoted text, code and JSON they commonly carry. (Triple-stache `{{{…}}}` still works the same way it always did; it's just no longer the only way to get unescaped text here.)
+`template` is a [Mustache](https://mustache.github.io/) string. Anything in double braces is looked up in the shadow state: `{{input.issue}}` reads a caller-supplied value, `{{prime.kind.value}}` reads an earlier effect's output. [Shadow state](03-state.md) covers the full addressing rules; the short version is that every reference starts with `input.`, `prime.`, or `runtime.`. In a prompt's `template`/`messages`, as in all prompt text, `{{…}}` does not HTML-escape: prompts are not HTML, and escaping would only corrupt the quoted text, code and JSON they carry. Triple-stache `{{{…}}}` gives the same text here. [Shadow state](03-state.md) lists the few places where `{{…}}` does escape.
 
 **Composing prompts.** A top-level `prompts:` map declares named text, reused with `{{> name}}`:
 

@@ -73,10 +73,13 @@ def evaluate_expect(
                 f"{effect_label}: expect mode 'model' requires the run's "
                 "adapter/model, which is not available here."
             )
+        # The rendered text is the model's question, so it is prompt text:
+        # ``{{x}}`` does not HTML-escape (#925).
         rendered = render_template(
             defn.template or "",
             {**ctx, "value": value, "meta": meta},
             label="expect.template",
+            escape=False,
         )
         prompt = (
             "Evaluate the following and respond with ONLY 'yes' or 'no':\n\n"

@@ -22,7 +22,7 @@
                       "Model": {
                         "template": {
                           "composable": false,
-                          "escape": "Html",
+                          "escape": "None",
                           "source": "well?"
                         }
                       }

@@ -8,8 +8,9 @@ use serde::Serialize;
 ///
 /// `None` marks prompt text (#397): a prompt sent to a model is never
 /// HTML — escaping it would corrupt the text the model actually sees.
-/// `Html` is every other templated field (tool `params`, `use` `inputs`,
-/// `yield`'s `inputs`-side composition, ...).
+/// That includes the question a model-mode `if`/`while`/`expect:`
+/// template asks (#925). `Html` is every other templated field (tool
+/// `params`, `use` `inputs`, `yield`'s `inputs`-side composition, ...).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum Escape {
     Html,

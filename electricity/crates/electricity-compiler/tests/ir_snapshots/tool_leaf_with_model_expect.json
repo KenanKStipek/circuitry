@@ -1,0 +1,90 @@
+{
+  "adapter": null,
+  "document": null,
+  "effect_names": [
+    "fetch"
+  ],
+  "interface": null,
+  "model": null,
+  "prompts": {},
+  "root": {
+    "enabled": true,
+    "kind": {
+      "Control": {
+        "Block": {
+          "ops": [
+            {
+              "enabled": true,
+              "kind": {
+                "Leaf": {
+                  "Tool": {
+                    "confine_to": null,
+                    "description": null,
+                    "expect": {
+                      "Model": {
+                        "template": {
+                          "composable": false,
+                          "escape": "None",
+                          "source": "Is {{value}} fine?"
+                        }
+                      }
+                    },
+                    "group": null,
+                    "limited": false,
+                    "model": null,
+                    "params": {
+                      "Map": {
+                        "cmd": {
+                          "Template": {
+                            "composable": true,
+                            "escape": "Html",
+                            "source": "echo {{input.x}}"
+                          }
+                        }
+                      }
+                    },
+                    "params_json": null,
+                    "prompt": null,
+                    "prompt_file": null,
+                    "provider": "shell",
+                    "retries": {
+                      "backoff_ms": 1000,
+                      "max_attempts": 1
+                    },
+                    "secret_headers": {},
+                    "timeout_ms": null
+                  }
+                }
+              },
+              "label": null,
+              "labels": null,
+              "name": "fetch",
+              "on_error": "Fail",
+              "path": [
+                {
+                  "Name": "prime"
+                },
+                {
+                  "Name": "fetch"
+                }
+              ],
+              "resume_mode": "Continue"
+            }
+          ],
+          "overlay": false
+        }
+      }
+    },
+    "label": null,
+    "labels": null,
+    "name": "prime",
+    "on_error": "Fail",
+    "path": [
+      {
+        "Name": "prime"
+      }
+    ],
+    "resume_mode": "Continue"
+  },
+  "runtime_block": null
+}

@@ -1,0 +1,16 @@
+name: c925-model-while-unescaped
+adapter: lmstudio
+model: m
+effects:
+  - type: loop
+    name: lp
+    min_iterations: 1
+    max_iterations: 2
+    while:
+      mode: model
+      template: "Is {{input.request}} still pending?"
+    body:
+      - type: tool
+        name: step
+        provider: json
+        params: {mode: stringify, input: {x: 1}}

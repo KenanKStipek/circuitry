@@ -1,0 +1,15 @@
+name: c925-model-if-unescaped
+adapter: lmstudio
+model: m
+effects:
+  - type: if
+    name: gate
+    if:
+      mode: model
+      template: "Is {{input.request}} a change to data?"
+    then:
+      - type: tool
+        name: echo
+        provider: json
+        params: {mode: stringify, input: {request: "{{input.request}}"}}
+    else: []

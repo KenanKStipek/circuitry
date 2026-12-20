@@ -691,7 +691,9 @@ class ConditionalRuntime:
 
         # Render template against context; a failure raises into the
         # caller's on_error handling rather than asking about raw text.
-        rendered = render_template(template, ctx, label="if.template")
+        # The rendered text is the model's question, so it is prompt text:
+        # ``{{x}}`` does not HTML-escape (#925).
+        rendered = render_template(template, ctx, label="if.template", escape=False)
 
         # Invoke model to get yes/no decision
         prompt = f"""Evaluate the following condition and respond with ONLY 'yes' or 'no':

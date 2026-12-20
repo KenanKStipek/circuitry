@@ -345,10 +345,12 @@ def render_template(
     call site is unaffected. ``escape=False`` makes every ``{{x}}`` in this
     one render insert its value exactly as ``{{{x}}}``/``{{&x}}`` already do
     (#397): prompt text (a ``prompt``/``yield`` effect's own template and
-    messages, a declared prompt, a prompt file) is not HTML, so escaping it
-    only corrupts quoted text, code, JSON and XML-style tags a prompt commonly
-    carries. Every other template — tool params, ``params_json``, ``use``
-    inputs/``inline``, asset refs — keeps the default.
+    messages, a declared prompt, a prompt file, and the question a
+    model-mode ``if``/``while``/``expect:`` template asks (#925)) is not
+    HTML, so escaping it only corrupts quoted text, code, JSON and XML-style
+    tags a prompt commonly carries. Every other template — tool params,
+    ``params_json``, ``use`` inputs/``inline``, asset refs — keeps the
+    default.
 
     *ctx* (and, lazily, every list/dict :func:`_get_key` resolves while
     rendering) is wrapped with :func:`_wrap_container` before chevron ever
