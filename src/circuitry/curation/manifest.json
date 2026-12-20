@@ -15,8 +15,12 @@
       "primitives": ["prompt"],
       "difficulty": "beginner",
       "backends": ["llm"],
+      "when_to_use": "Start here: the smallest orchestration that calls a model, with one declared input and a run label (name:) rendered from it.",
       "inputs": {
         "name": {"type": "string", "required": true, "description": "Who to greet."}
+      },
+      "outputs": {
+        "greeting": {"type": "string", "path": "prime.greet.value", "description": "The model's greeting."}
       },
       "example": "cof run learn/hello -e name=World"
     },
@@ -25,11 +29,19 @@
       "file": "learn/prompt.yml",
       "category": "learn",
       "intent": "prompt primitive — text, json, number, boolean output types",
-      "description": "Template: basic prompt with text, json, number, and boolean outputs.",
+      "description": "Template: four prompts whose replies are parsed as text, JSON checked against a schema, a number and a boolean.",
+      "when_to_use": "Reach for it when a later step needs a model's reply as data, not prose: pick the prompt_type that parses it into the value you need.",
       "primitives": ["prompt"],
       "difficulty": "beginner",
       "backends": ["llm"],
-      "inputs": {}
+      "inputs": {},
+      "outputs": {
+        "greeting": {"type": "string", "path": "prime.greeting.value", "description": "A text reply."},
+        "entities": {"type": "object", "path": "prime.entities.value", "description": "A JSON reply: {words: [...]}."},
+        "word_count": {"type": "number", "path": "prime.word_count.value", "description": "A number reply."},
+        "is_short": {"type": "boolean", "path": "prime.is_short.value", "description": "A yes/no reply, as a boolean."}
+      },
+      "example": "cof run learn/prompt"
     },
     {
       "name": "learn/dynamic",
@@ -44,40 +56,71 @@
       "inputs": {
         "text": {"type": "string", "required": true, "description": "A sentence for the tree's three steps to read."}
       },
+      "outputs": {
+        "question": {"type": "string", "path": "prime.pipeline.question.value", "description": "The chain's last step: a follow-up question built on the two before it."},
+        "summary": {"type": "string", "path": "prime.analysis.summary.value", "description": "One of the tree's three readings of text."},
+        "done": {"type": "object", "path": "prime.analysis.done.value", "description": "The finally block's report: {message, level, data}."}
+      },
       "example": "cof run learn/dynamic -e text='Photosynthesis turns sunlight into chemical energy stored in glucose.'"
     },
     {
       "name": "learn/conditional",
       "file": "learn/conditional.yml",
       "category": "learn",
-      "intent": "if primitive — deterministic CEL branching",
-      "description": "Template: if/then/else branching with CEL expressions.",
-      "primitives": ["if", "prompt"],
+      "intent": "if primitive — branch on an input with mode: cel, or on a model's yes/no with mode: model",
+      "description": "Template: an if that branches on an input with a mode: cel condition, and one that asks a model a yes/no question with mode: model. Branches that only write text are yields.",
+      "when_to_use": "Reach for it when a step should run only in some cases: mode: cel when the state already decides it (an input, an earlier value), mode: model when deciding needs judgement.",
+      "primitives": ["if", "yield", "prompt"],
       "difficulty": "intermediate",
       "backends": ["llm"],
-      "inputs": {}
+      "inputs": {
+        "role": {"type": "string", "required": true, "description": "The user's role: admin or user."},
+        "request": {"type": "string", "required": true, "description": "What the user asks for."}
+      },
+      "outputs": {
+        "greeting": {"type": "string", "path": "prime.access.greeting.value", "description": "The greeting for the role."},
+        "reply": {"type": "string", "path": "prime.approval.reply.value", "description": "An answer to the request, or why it waits for approval."}
+      },
+      "example": "cof run learn/conditional -e role=admin -e request='Delete every account that has not logged in this year.'"
     },
     {
       "name": "learn/loop",
       "file": "learn/loop.yml",
       "category": "learn",
-      "intent": "loop primitive — each iteration over a JSON array",
-      "description": "Template: loop with each/as iteration and tree parallelism.",
+      "intent": "loop primitive — each over a JSON array, while a CEL condition holds, collect and a per-pass label",
+      "description": "Template: an each loop that runs one pass per element of an input array side by side (flow: tree), and a while loop (mode: cel, state.iter.count) whose passes each shorten the one before; both collect a value from every pass and label each pass.",
+      "when_to_use": "Reach for it when the same steps run once per item of a list (each), or again until a condition says stop (while), and you want every pass's result as one list (collect).",
       "primitives": ["loop", "prompt"],
       "difficulty": "intermediate",
       "backends": ["llm"],
-      "inputs": {}
+      "inputs": {
+        "languages": {"type": "array", "required": true, "description": "Names of programming languages, as a JSON array."}
+      },
+      "outputs": {
+        "summaries": {"type": "array", "path": "prime.explain.collected.value", "description": "One sentence per language, in input order."},
+        "drafts": {"type": "array", "path": "prime.tagline.collected.value", "description": "Every draft tagline, one per pass of the while loop."},
+        "tagline": {"type": "string", "path": "prime.tagline.last.draft.value", "description": "The last draft."}
+      },
+      "example": "cof run learn/loop -e languages='[\"Python\", \"Rust\", \"Go\"]'"
     },
     {
       "name": "learn/reflector",
       "file": "learn/reflector.yml",
       "category": "learn",
       "intent": "reflector primitive — runtime effect generation",
-      "description": "Template: reflector — runtime plan generation and execution.",
-      "primitives": ["reflector", "prompt"],
+      "description": "Template: a reflector asks a model for a plan of effects that advances a goal, runs the plan, and plans again, until a plan says it is done or max_iterations passes have run. The goal is a yield named goal, which the built-in planning prompt reads.",
+      "when_to_use": "Reach for it when the steps a task needs aren't known until the run: the model writes them, as effects, from a goal.",
+      "primitives": ["yield", "reflector", "prompt"],
       "difficulty": "advanced",
       "backends": ["llm"],
-      "inputs": {}
+      "inputs": {
+        "goal": {"type": "string", "required": true, "description": "What the plans should achieve."}
+      },
+      "outputs": {
+        "iterations": {"type": "array", "path": "prime.plan.meta.iterations", "description": "One record per pass: the plan text, its done flag, any error."},
+        "generated": {"type": "object", "path": "prime.plan.generated", "description": "What each pass's plan wrote, under iter_<N>, by effect name."}
+      },
+      "example": "cof run learn/reflector -e goal='Write a one-page guide to brewing green tea.'"
     },
     {
       "name": "learn/cyberdiner_hello",
@@ -103,10 +146,10 @@
       "name": "learn/surrealdb_roundtrip",
       "file": "learn/surrealdb_roundtrip.yml",
       "category": "learn",
-      "intent": "surrealdb tool plugin — create a record, select it back, assert equality via json + if/CEL.",
-      "description": "Template: create a record with the surrealdb tool, select it back by the id create() returned, reduce both raw responses to a comparable {name, score} view with the json tool, and assert equality deterministically with if/CEL. No LLM involved.",
+      "intent": "surrealdb tool plugin — create a record, select it back, check they agree with one cel step.",
+      "description": "Template: create a record with the surrealdb tool, passing the inputs with {from: ...}, select it back by the id create() returned, and check with one cel tool step that the two agree. No model call.",
       "when_to_use": "When you want to see how the surrealdb tool plugin's create/select operations round-trip data, or as the starting point for a persistence-backed orchestration. Requires runtime.plugins.surrealdb (url, namespace, database) in config and SURREAL_USER/SURREAL_PASS (or SURREAL_TOKEN) in the environment — see docs/plugins/surrealdb.md.",
-      "primitives": ["tool", "if"],
+      "primitives": ["tool"],
       "difficulty": "intermediate",
       "backends": ["tool"],
       "inputs": {
@@ -117,8 +160,50 @@
         "roundtrip_ok": {"type": "boolean", "path": "prime.result.value", "description": "True when the selected record matches what was created."}
       },
       "state_paths": ["prime.create_record.value", "prime.select_record.value", "prime.result.value"],
-      "tags": ["tool", "surrealdb", "json", "persistence", "roundtrip"],
+      "tags": ["tool", "surrealdb", "cel", "persistence", "roundtrip"],
       "example": "cof run learn/surrealdb_roundtrip -e name=Ada -e score=10"
+    },
+    {
+      "name": "learn/http",
+      "file": "learn/http.yml",
+      "category": "learn",
+      "intent": "http tool plugin — one GET checked with expect: and retried with retries, read with one cel step.",
+      "description": "Template: one http call to a URL given as an input, with expect: \"meta.status_code == 200\" and retries, and a cel tool step that reads the response's status, its Content-Type header and its parsed body. No model call.",
+      "when_to_use": "Reach for it when a run calls a web API: a 5xx, 408 or 429 is retried, any other 4xx fails at once, and expect: fails an attempt whose response is not the one you want so that retries apply to it too.",
+      "primitives": ["tool"],
+      "difficulty": "beginner",
+      "backends": ["tool"],
+      "inputs": {
+        "url": {"type": "string", "required": true, "description": "The URL to GET."}
+      },
+      "outputs": {
+        "response": {"type": "object", "path": "prime.response.value", "description": "{status, content_type, body}: the HTTP status, the Content-Type header and the body, parsed as JSON when the Content-Type says JSON."}
+      },
+      "state_paths": ["prime.fetch.value", "prime.fetch.meta.status_code", "prime.fetch.meta.raw.headers", "prime.response.value"],
+      "tags": ["tool", "http", "expect", "retries", "cel"],
+      "example": "cof run learn/http -e url=https://api.github.com/zen"
+    },
+    {
+      "name": "learn/service",
+      "file": "learn/service.yml",
+      "category": "learn",
+      "intent": "service tool plugin — start a local server in a dynamic, use it, stop it in the dynamic's finally: block.",
+      "description": "Template: a dynamic that starts python3 -m http.server on 127.0.0.1 with the service tool, fetches a page from it with http, and stops it in its finally: block, whether the fetch succeeds or fails. No model call.",
+      "when_to_use": "Reach for it when a run needs a background process of its own (a dev server, a local API) for some steps: start it with service, and stop it in finally: so that a failing step never leaves it running.",
+      "primitives": ["dynamic", "tool"],
+      "difficulty": "intermediate",
+      "backends": ["tool"],
+      "inputs": {
+        "port": {"type": "integer", "required": false, "default": 8765, "description": "The local port the server listens on."},
+        "path": {"type": "string", "required": false, "default": "/", "description": "The page to fetch, from the server's root."}
+      },
+      "outputs": {
+        "page": {"type": "string", "path": "prime.with_server.page.value", "description": "The fetched page's body."},
+        "stopped": {"type": "object", "path": "prime.with_server.stop.value", "description": "The finally block's stop result: {name, stopped, signal, ports_free, ...}."}
+      },
+      "state_paths": ["prime.with_server.start.value", "prime.with_server.page.value", "prime.with_server.stop.value"],
+      "tags": ["tool", "service", "http", "dynamic", "finally"],
+      "example": "cof run learn/service -e port=8800"
     },
     {
       "name": "utilities/summarize",
@@ -260,12 +345,18 @@
       "category": "patterns",
       "intent": "Iterate critique → refine until the model judges the draft good enough.",
       "description": "loop(while, mode: model) wrapping use:utilities/critique and use:utilities/refine.",
-      "primitives": ["loop", "use", "prompt"],
+      "when_to_use": "Improving a draft over several passes, each critiquing the previous pass's text and refining on that critique, with a model deciding when it needs no more revision; also shows use inputs passed with {from: ...} and an expect: with retries on a use.",
+      "primitives": ["loop", "use", "prompt", "yield"],
       "difficulty": "advanced",
       "backends": ["llm"],
       "inputs": {
-        "topic": {"type": "string", "required": true}
-      }
+        "topic": {"type": "string", "required": true, "description": "The topic to write about."}
+      },
+      "outputs": {
+        "passes": {"type": "object", "path": "prime.review", "description": "Each pass under iter_<N>: the text it worked on (current), its critique (critique_step.value.critique: {score, issues, strengths}) and its refinement (refine_step.value.refined)."},
+        "final": {"type": "string", "path": "prime.final.value", "description": "The last pass's refined paragraph."}
+      },
+      "example": "cof run patterns/critique_refine_loop -e topic=\"serverless cold-start tradeoffs\""
     },
     {
       "name": "patterns/parallel_then_judge",
@@ -273,25 +364,38 @@
       "category": "patterns",
       "intent": "Generate N candidate variants in parallel, then judge the best.",
       "description": "loop(each, flow: tree, collect:) → use:utilities/judge.",
+      "when_to_use": "Getting several attempts at the same output side by side and keeping the best one; also shows a collected list passed to a use input as JSON text with {from: ..., as: json}.",
       "primitives": ["loop", "use", "prompt"],
       "difficulty": "advanced",
       "backends": ["llm"],
       "inputs": {
-        "topic": {"type": "string", "required": true}
-      }
+        "topic": {"type": "string", "required": true, "description": "The topic to generate candidate openings for."}
+      },
+      "outputs": {
+        "candidates": {"type": "array", "path": "prime.variants.collected.value", "description": "Every candidate opening, one per angle."},
+        "choice": {"type": "object", "path": "prime.pick.value.choice", "description": "The judge's pick: {index, candidate, reason}."}
+      },
+      "example": "cof run patterns/parallel_then_judge -e topic=\"why we still need REST in 2026\""
     },
     {
       "name": "patterns/classify_then_route",
       "file": "patterns/classify_then_route.yml",
       "category": "patterns",
       "intent": "Classify a query, then dispatch to one of three branches via if.",
-      "description": "use:utilities/classify followed by chained if/else for branch dispatch.",
-      "primitives": ["use", "if", "prompt"],
+      "description": "use:utilities/classify followed by chained if/else for branch dispatch; a low confidence asks the user to rephrase instead.",
+      "when_to_use": "Answering an input differently depending on what kind of input it is, with a fallback when the classifier isn't sure.",
+      "primitives": ["use", "if", "prompt", "yield"],
       "difficulty": "intermediate",
       "backends": ["llm"],
       "inputs": {
-        "query": {"type": "string", "required": true}
-      }
+        "query": {"type": "string", "required": true, "description": "The inbound query to classify and answer."}
+      },
+      "outputs": {
+        "label": {"type": "string", "path": "prime.triage.value.label", "description": "The chosen label: definition, comparison or howto."},
+        "confidence": {"type": "number", "path": "prime.triage.value.confidence", "description": "The classifier's confidence, 0.0–1.0."},
+        "response": {"type": "string", "path": "prime.answer.response.value", "description": "The chosen branch's answer, or the request to rephrase."}
+      },
+      "example": "cof run patterns/classify_then_route -e query=\"What's the difference between dynamic and reflector?\""
     },
     {
       "name": "recipes/comic_strip",
@@ -495,15 +599,19 @@
       "file": "learn/cel_showcase.yml",
       "category": "learn",
       "intent": "CEL expressions \u2014 macros, has(), '!', ternary, typed equality, strict",
-      "description": "Template: every construct the mode: cel evaluator supports, one branch each.",
+      "description": "Template: every construct the mode: cel evaluator supports, each choosing between two yield branches, so the file runs without a model.",
       "when_to_use": "Reach for it when writing a mode: cel condition and you want to watch the construct work before you rely on it.",
-      "primitives": ["if", "prompt"],
+      "primitives": ["if", "yield", "loop"],
       "difficulty": "intermediate",
-      "backends": ["llm"],
+      "backends": [],
       "inputs": {
         "role": {"type": "string", "required": false, "description": "Role to gate on. Try 'admin'."},
         "scores": {"type": "array", "required": false, "description": "Numbers for the comprehension macros to run over."},
         "tier": {"type": "string", "required": false, "description": "Tier for the ternary. Try 'pro'."}
+      },
+      "outputs": {
+        "access": {"type": "string", "path": "prime.not_admin.say.value", "description": "The branch the '!' condition took; every other named if writes its own say the same way."},
+        "verdicts": {"type": "array", "path": "prime.filter_scores.collected.value", "description": "One pass/fail line per score, in order."}
       },
       "example": "cof run learn/cel_showcase -e role=admin -e scores='[10, 0, 95]' -e tier=pro"
     }

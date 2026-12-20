@@ -6,6 +6,11 @@
 #
 # State path: prime.greet.value
 
+# `name:` is the run's label, shown by `cof run --events` and osi: a
+# template rendered once, from the inputs, when the run starts.
+name: "hello {{input.name}}"
+description: One prompt that greets the name it is given, the smallest orchestration that calls a model.
+
 interface:
   inputs:
     name:

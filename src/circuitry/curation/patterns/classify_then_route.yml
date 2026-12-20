@@ -1,20 +1,28 @@
 # Pattern: classify → route
 # Classifies an inbound query, then dispatches to one of three specialised
-# branches via `if`/`else if`. Each branch is a focused prompt; in real recipes
-# you'd swap the prompts for `use: utilities/<task>` calls.
+# branches via `if`/`else`. A classification the model isn't sure of
+# (confidence below 0.5) asks the user to rephrase instead of guessing a
+# branch. Each branch is a focused prompt; in real recipes you'd swap the
+# prompts for `use: utilities/<task>` calls.
 #
 # Demonstrates:
 #   - use: with ref to `utilities/classify`, labels with descriptions
-#   - structured-output gating with prompt_type + schema
+#   - {from: input.query}: the query reaches the child as it is, not through
+#     a `{{…}}` template, which HTML-escapes a `use` input (`&` → `&amp;`)
+#   - reading the outputs `utilities/classify`'s interface declares (label,
+#     confidence) with no `outputs:` of its own
 #   - multi-arm branching using `if` chains (CEL on classify output)
 #
 # State paths:
-#   triage.value.label                                 — chosen label (one of the input labels)
-#   triage.value.confidence                            — confidence in the choice
-#   answer.<branch>.value                              — the branch-specific response
+#   triage.value.label         — chosen label (one of the input labels)
+#   triage.value.confidence    — confidence in the choice, 0.0–1.0
+#   answer.response.value      — the branch's answer, or the request to rephrase
 #
 # Run:
 #   cof run patterns/classify_then_route -e query="What's the difference between dynamic and reflector?"
+
+name: classify_then_route
+description: Classifies a query as a definition, comparison or how-to question and answers it on that branch, or asks the user to rephrase when the classification's confidence is low.
 
 interface:
   inputs:
@@ -28,45 +36,54 @@ effects:
     name: triage
     ref: utilities/classify
     inputs:
-      content: "{{input.query}}"
+      content: {from: input.query}
       # Each label is a plain string or a {label, description} object; the
       # description tells the model which queries belong under that label.
       labels:
         - {label: definition, description: 'asks what something is ("what is X?")'}
         - {label: comparison, description: 'asks how two things differ ("X vs Y?")'}
         - {label: howto, description: 'asks how to do something ("how do I do X?")'}
-    outputs:
-      label: {path: prime.classify.value.label}
-      confidence: {path: prime.classify.value.confidence}
 
+  # Every branch writes `response`, so prime.answer.response.value holds the
+  # reply whichever branch ran.
   - type: if
     name: answer
     if:
       mode: cel
-      expr: "state.prime.triage.value.label == 'definition'"
+      expr: "state.prime.triage.value.confidence < 0.5"
     then:
-      - type: prompt
+      - type: yield
         name: response
         template: |
-          Define the concept the user asked about. One paragraph. No examples unless asked.
-
-          Question: {{input.query}}
+          I'm not sure what kind of answer you want. Are you asking what something is, how two things differ, or how to do something? Please rephrase: {{input.query}}
     else:
       - type: if
         if:
           mode: cel
-          expr: "state.prime.triage.value.label == 'comparison'"
+          expr: "state.prime.triage.value.label == 'definition'"
         then:
           - type: prompt
             name: response
             template: |
-              Compare the two concepts in the user's question. Present as a 3-bullet contrast: same, different, when to choose.
+              Define the concept the user asked about. One paragraph. No examples unless asked.
 
               Question: {{input.query}}
         else:
-          - type: prompt
-            name: response
-            template: |
-              The user is asking how to do something. Give 3–5 numbered steps. Concrete actions only.
+          - type: if
+            if:
+              mode: cel
+              expr: "state.prime.triage.value.label == 'comparison'"
+            then:
+              - type: prompt
+                name: response
+                template: |
+                  Compare the two concepts in the user's question. Present as a 3-bullet contrast: same, different, when to choose.
 
-              Question: {{input.query}}
+                  Question: {{input.query}}
+            else:
+              - type: prompt
+                name: response
+                template: |
+                  The user is asking how to do something. Give 3–5 numbered steps. Concrete actions only.
+
+                  Question: {{input.query}}

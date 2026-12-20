@@ -23,6 +23,9 @@
 #
 # State path: prime.ask.value
 
+name: cyberdiner_hello
+description: One prompt sent through the CyberDiner job queue, at a capability tier rather than a named model.
+
 adapter: cyberdiner
 model: cheap
 

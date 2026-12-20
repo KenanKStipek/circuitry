@@ -5,20 +5,20 @@
   ▊  hello                                                                   ▎  
   ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎  
   ╭──────────────╮╭─────────────────────╮╭───────────────────────────────────╮  
-  │▼ All (26)    ││learn/hello          ││ learn/hello                       │  
-  │├── learn (9) ││learn/cyberdiner_hel…││                                   │  
+  │▼ All (28)    ││learn/hello          ││ learn/hello                       │  
+  │├── learn (11)││learn/cyberdiner_hel…││                                   │  
   │├── utilities ││agents/wizard        ││ Say hello in a creative way —     │  
-  │├── patterns (││learn/dynamic        ││ the simplest orchestration.       │  
-  │├── recipes (4││recipes/research_bri…││                                   │  
-  │└── agents (3)││utilities/judge      ││ Category    learn                 │  
-  │              ││                     ││ File        learn/hello.yml    ▁▁ │  
-  │              ││                     ││ Difficulty  beginner              │  
-  │              ││                     ││ Primitives  prompt                │  
-  │              ││                     ││ Backends    llm                   │  
+  │├── patterns (││learn/conditional    ││ the simplest orchestration.       │  
+  │├── recipes (4││learn/dynamic        ││                                   │  
+  │└── agents (3)││learn/loop           ││ Category    learn              ▇▇ │  
+  │              ││learn/service        ││ File        learn/hello.yml       │  
+  │              ││learn/surrealdb_roun…││ Difficulty  beginner              │  
+  │              ││recipes/research_bri…││ Primitives  prompt                │  
+  │              ││utilities/judge      ││ Backends    llm                   │  
   │              ││                     ││ Tags        —                     │  
   │              ││                     ││                                   │  
-  │           ▋  ││                     ││ Inputs                            │  
+  │           ▋  ││                     ││ When to use                       │  
   ╰──────────────╯╰─────────────────────╯╰───────────────────────────────────╯  
-  6/26 in all · "hello"                                                         
+  10/28 in all · "hello"                                                        
                                                                                 
  ⏎ Run  / Search  ^n Next field                                                 

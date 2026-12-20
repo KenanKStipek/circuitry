@@ -169,6 +169,38 @@ def test_learn_hello_header_names_the_real_invocation_path() -> None:
     assert "cof run learn/hello" in text
 
 
+def test_every_learn_and_pattern_entry_says_when_to_use_it_what_it_writes_and_how_to_run_it(
+    manifest: dict,
+) -> None:
+    """Each `learn/` and `patterns/` file names and describes itself, and its
+    manifest entry carries `when_to_use`, `outputs` and an `example`, with the
+    same inputs as the file's own interface (#917)."""
+    import yaml
+
+    failures = []
+    for entry in manifest["entries"]:
+        if entry["category"] not in ("learn", "patterns"):
+            continue
+        doc = yaml.safe_load((CURATION_DIR / entry["file"]).read_text(encoding="utf-8"))
+        failures.extend(
+            f"{entry['file']}: no top-level {key}:"
+            for key in ("name", "description")
+            if not isinstance(doc.get(key), str) or not doc[key].strip()
+        )
+        failures.extend(
+            f"{entry['name']}: manifest entry has no {key}"
+            for key in ("when_to_use", "outputs", "example")
+            if not entry.get(key)
+        )
+        declared = (doc.get("interface") or {}).get("inputs") or {}
+        if set(entry.get("inputs", {})) != set(declared):
+            failures.append(
+                f"{entry['name']}: manifest inputs {sorted(entry.get('inputs', {}))} "
+                f"!= interface inputs {sorted(declared)}"
+            )
+    assert not failures, "\n".join(failures)
+
+
 # ---------------------------------------------------------------------------
 # Trust (#604): `cof run <name>` by library name is a limited document.
 # ---------------------------------------------------------------------------

@@ -1,0 +1,71 @@
+# Learn: service
+# A `dynamic` that starts a local web server with the `service` tool, fetches
+# a page from it with `http`, and stops the server in its `finally:` block.
+#
+# `service` with `action: start` runs the command in its own process group,
+# waits until `ready` answers, and records that it owns the process; a
+# server it starts keeps running after the run unless something stops it.
+# `finally:` runs once the dynamic's own effects are done, whether they
+# succeeded or failed, so `action: stop` there stops the server either way:
+# a page that does not exist (`-e path=/missing`) fails `page`, and the run,
+# after the server is stopped.
+#
+# The server is `python3 -m http.server`, serving the run's working
+# directory on 127.0.0.1 only. `start` refuses a port another process holds.
+#
+# Run:
+#   cof run learn/service
+#   cof run learn/service -e port=8800 -e path=/README.md
+#
+# State paths:
+#   prime.with_server.start.value  — {name, running, ready, pgid, ports, log, ...}
+#   prime.with_server.page.value   — the page's body
+#   prime.with_server.stop.value   — {name, stopped, signal, ports_free, ...}
+
+name: service
+description: Start a local web server with the service tool inside a dynamic, fetch a page from it with http, and stop it in the dynamic's finally block whether the fetch succeeds or fails.
+
+interface:
+  inputs:
+    port:
+      type: integer
+      required: false
+      default: 8765
+      description: The local port the server listens on.
+    path:
+      type: string
+      required: false
+      default: /
+      description: The page to fetch, from the server's root.
+
+effects:
+  - type: dynamic
+    name: with_server
+    flow: chain
+    effects:
+      - type: tool
+        name: start
+        provider: service
+        params:
+          action: start
+          name: learn-web
+          command: [python3, -m, http.server, "{{input.port}}", --bind, 127.0.0.1]
+          # `{from: ...}` passes the port as a number; `ports` holds numbers.
+          ports: [{from: input.port}]
+          ready: "http://127.0.0.1:{{input.port}}/"
+
+      - type: tool
+        name: page
+        provider: http
+        params:
+          # `{{{...}}}` leaves the path as it is; `{{...}}` in params would
+          # HTML-escape it (`&` → `&amp;`).
+          url: "http://127.0.0.1:{{input.port}}{{{input.path}}}"
+
+    # Runs after `start` and `page`, whether they succeeded or failed. A
+    # `stop` with nothing to stop (a `start` that failed) is not an error.
+    finally:
+      - type: tool
+        name: stop
+        provider: service
+        params: {action: stop, name: learn-web}

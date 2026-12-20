@@ -3,16 +3,23 @@
 #
 # Demonstrates:
 #   - loop(each, flow: tree, collect:) — fan out N variants concurrently
-#   - use: with ref to `utilities/judge` for selection
+#   - use: with ref to `utilities/judge` for selection, reading the `choice`
+#     output its interface declares, with no `outputs:` of its own
+#   - {from: …, as: json}: the collected candidates reach judge as JSON text
+#     (its `candidates` input is a string); a `{{…}}` template would
+#     HTML-escape every `"` in that JSON to `&quot;`
 #
 # State paths:
-#   styles.value                                       — array of stylistic angles
-#   variants.iter_<N>.candidate.value                  — each candidate variant
-#   variants.collected.value                           — array of all candidates
-#   pick.value                                         — judge output {index, candidate, reason}
+#   styles.value                       — array of stylistic angles
+#   variants.iter_<N>.candidate.value  — each candidate variant
+#   variants.collected.value           — array of all candidates
+#   pick.value.choice                  — judge output {index, candidate, reason}
 #
 # Run:
 #   cof run patterns/parallel_then_judge -e topic="why we still need REST in 2026"
+
+name: parallel_then_judge
+description: Writes an opening for an opinion piece on a topic from several angles side by side, then has a judge pick the most engaging one.
 
 interface:
   inputs:
@@ -52,9 +59,5 @@ effects:
     name: pick
     ref: utilities/judge
     inputs:
-      candidates: "{{prime.variants.collected.value}}"
+      candidates: {from: prime.variants.collected.value, as: json}
       objective: "Most engaging opening that earns a reader's continued attention without overpromising."
-    outputs:
-      index: {path: prime.judge.value.index}
-      candidate: {path: prime.judge.value.candidate}
-      reason: {path: prime.judge.value.reason}
