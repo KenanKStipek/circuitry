@@ -13,7 +13,7 @@ interface:
     content:
       type: string
       required: true
-      description: The content under review.
+      description: The content to score.
     criteria:
       type: string
       required: true
