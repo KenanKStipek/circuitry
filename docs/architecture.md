@@ -122,7 +122,7 @@ circuitry/
 │   ├── plugins/              70+ tool providers (fs, http, ffmpeg, github, slack, mcp, …)
 │   ├── runtime_plugins/      31 observers: persistence backends, pub/sub, telemetry exporters
 │   ├── curation/             the bundled library — learn/ utilities/ patterns/ recipes/ agents/
-│   ├── bundled/              the authoring rules and docs injected into cof gen / cof wizard
+│   ├── bundled/              the reference, plugin docs, rule files and example config the wheel ships
 │   ├── cli/                  cof (Typer + Rich): config, profiles, doctor, score, library sources
 │   ├── tui/                  cof tui (Textual)
 │   ├── mcp/                  circuitry-mcp — the MCP server
@@ -144,7 +144,7 @@ circuitry/
 └── pyproject.toml · requirements-dev.txt
 ```
 
-The library under `src/circuitry/curation/` is what `cof list` shows: **`learn/`** is single-primitive demonstrations, one concept per file; **`utilities/`** are composable single-output orchestrations with typed interfaces, called via `use:`; **`patterns/`** are multi-primitive templates (critique → refine, parallel → judge, classify → route); **`recipes/`** are full workflows; **`agents/`** are orchestrations that build or improve orchestrations — the wizard, the meta-orchestrator, the decomposition planner — plus `agent_loop`, a tool-using agent made of a loop, a prompt and tool effects. `cof eject <name>` copies any of them into your project.
+The library under `src/circuitry/curation/` is what `cof list` shows: **`learn/`** is single-primitive demonstrations, one concept per file; **`utilities/`** are composable single-output orchestrations with typed interfaces, called via `use:`; **`patterns/`** are multi-primitive templates (critique → refine, parallel → judge, classify → route); **`recipes/`** are full workflows; **`agents/`** are orchestrations that build or improve orchestrations — the wizard (which `cof gen` also runs) and the decomposition planner — plus `agent_loop`, a tool-using agent made of a loop, a prompt and tool effects. `cof eject <name>` copies any of them into your project.
 
 ## API Reference
 

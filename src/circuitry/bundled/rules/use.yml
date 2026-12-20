@@ -71,6 +71,5 @@ example: |
     inputs:
       text: "{{prime.fetch.value}}"
       max_words: 50
-      sections: {from: prime.outline.value}
     outputs:
       summary: {path: prime.summarize.value, type: string}

@@ -175,34 +175,56 @@ effects:
         - Never invent keys. Every key you write appears somewhere below.
 
         === TOP-LEVEL KEYS ===
-        effects:   REQUIRED. A list of effects, executed in order.
-        flow:      chain (default, sequential — each effect sees prior outputs)
-                   | tree (parallel — all effects see the same input snapshot).
-                   Write `chain` or `tree`. Nothing else.
-        interface: OPTIONAL. Declares typed inputs/outputs (see INTERFACE below).
-        version:   OPTIONAL. A free-form version string for this file, e.g. "1.2.0".
-                   Not a schema version, not a feature gate — the runtime ignores it.
-                   Omit it unless the human is actually versioning the file.
-        adapter:   OPTIONAL. Omit — it comes from the user's config.json.
-        model:     OPTIONAL. Omit — it comes from the user's config.json.
+        name:        OPTIONAL. What the orchestration is called, and the run's name. A
+                     Mustache template rendered once at the start, against {{input.*}}
+                     only: name: "triage {{input.ticket}}".
+        description: OPTIONAL. Plain text saying what the orchestration does.
+        interface:   OPTIONAL. Typed inputs/outputs (see INTERFACE below).
+        prompts:     OPTIONAL. Named text for {{> name}} (see COMPOSING PROMPTS below).
+        effects:     REQUIRED. A list of effects, executed in order.
+        finally:     OPTIONAL. A list of cleanup effects. They run after `effects`
+                     ends — on success, failure or cancellation alike.
+        flow:        chain (default, sequential — each effect sees prior outputs)
+                     | tree (parallel — all effects see the same input snapshot).
+                     Write `chain` or `tree`. Nothing else.
+        version:     OPTIONAL. A free-form version string for this file, e.g. "1.2.0".
+                     The runtime ignores it. Omit it unless the human versions the file.
+        adapter:     OPTIONAL. Omit — it comes from the user's config.json.
+        model:       OPTIONAL. Omit — it comes from the user's config.json. Write one
+                     only when the human names it, e.g. model: claude-sonnet-5-5.
 
         === NAMING RULES ===
         - Pattern: ^[A-Za-z_][A-Za-z0-9_]*$ — snake_case. No dots, spaces, or dashes.
-        - Never `iter_<N>` (iter_0, iter_1, ...) — reserved for loop iteration segments.
+        - Reserved: `iter_<N>` (iter_0, iter_1, ...), value, meta, input, prime, runtime.
         - Names must be unique among siblings in the same list.
         - A name is a path segment, never a path: use `summarize`, NOT `prime.summarize`.
         - Never name an effect after an effect TYPE (`use`, `loop`, `if`, `dynamic`,
           `prompt`, `tool`, `reflector`). Name it after the job: `summarize_article`,
-          `critique_draft`. Type-keyword names are generic, so two of them collide as
-          siblings — and validation warns about them.
+          `critique_draft`. Validation warns about type-keyword names.
 
-        === THE EIGHT PRIMITIVES ===
+        === KEYS SHARED BY EFFECTS ===
+        label:   Any effect except report. A Mustache template rendered as the effect
+                 starts (on a loop: as each pass starts), shown to whoever watches the
+                 run. Display text only — no path depends on it.
+                 label: "draft {{topic}}"
+        retries: prompt, tool and use. {max_attempts: 3, backoff_ms: 500} runs a failed
+                 attempt again (a use runs its whole child again). Unset: one attempt.
+        expect:  tool and use. A check on the output, run after each attempt that
+                 otherwise succeeded. Two modes:
+                   expect: "has(value.id) && meta.status_code == 200"
+                     (CEL; `value` and `meta` are this effect's own output, `state`
+                     is bound as usual)
+                   expect: {mode: model, template: "Is this a recipe? {{value}}"}
+                     (asks the run's model yes or no)
+                 A false expectation fails the attempt; retries, then on_error, apply.
+
+        === THE NINE PRIMITIVES ===
 
         1) prompt — one model call. Writes prime.<name>.value.
            Required: type, name, and exactly one of template | messages.
            prompt_type: text (default) | json | object | array | number | boolean | tool.
            schema: REQUIRED whenever prompt_type is json, object, or array.
-           Optional: description, model, provider, provider_fallbacks, params,
+           Optional: description, label, model, provider, provider_fallbacks, params,
                      timeout_ms, deterministic, inputs, assets, retries, on_error.
              - type: prompt
                name: summarize
@@ -218,18 +240,18 @@ effects:
 
         2) dynamic — a named container. Writes prime.<name>.<child>.value.
            Required: type, name, effects (non-empty list).
-           Optional: flow, max_concurrency (tree flow only; bounds the parallel
-           worker pool), stop_on_error (tree flow only; halt remaining children on
-           the first failure), on_error (fail | skip | continue), labels, description.
+           Optional: flow, max_concurrency and stop_on_error (tree flow only), finally
+           (cleanup effects, as at the top level), on_error (fail | skip | continue),
+           label, description.
              - type: dynamic
                name: pipeline
                flow: chain
                effects: [ ... ]
 
         3) if — evaluates a condition, runs exactly ONE branch. Always `type: if`.
-           Required: type, if, then. Optional: name, else, on_error.
-           The `if` block is a condition: mode: model needs `template`;
-           mode: cel needs `expr`.
+           Required: type, if, then. Optional: name, else, label, on_error.
+           The `if` block is a condition: mode: cel needs `expr`; mode: model needs
+           `template` (a yes/no question for the model). Prefer cel.
            Give `then` and `else` the SAME inner effect names so the downstream state
            path is the same whichever branch runs. An UNNAMED `if` merges its branch
            effects into the parent scope (prime.<inner>.value); a NAMED one nests them
@@ -249,28 +271,21 @@ effects:
 
         4) loop — repeats a body. Required: type, body (non-empty), plus `each` OR
            `while`. Optional: name, collect, flow, max_concurrency, max_iterations
-           (no default — unset runs until the collection/condition ends it),
-           min_iterations (while loops only — has no effect on an each loop),
-           on_error (fail | break | continue).
+           (unset: the collection or condition ends the loop), min_iterations (while
+           loops only), label, on_error (fail | break | continue).
            - each.in is a state path resolving to an ARRAY; each.as names the element
-             (default `item`), available in the body as {{item}}.
-           - each + max_iterations: when max_iterations is set on an each loop, a
-             collection longer than it FAILS the loop at start (before any iteration
-             runs), naming both numbers, instead of silently truncating. Set
-             each.truncate: true to opt back into processing only the first
-             max_iterations elements, recording termination: max_iterations_reached
-             plus unvisited on the loop node.
+             (default `item`), available in the body as {{item}}. An each loop over
+             more than max_iterations elements FAILS at start; each.truncate: true
+             processes only the first max_iterations instead.
            - while is a condition block (mode: cel | model), checked before each pass.
-           - collect: <body effect name> aggregates that effect's .value across
-             iterations into prime.<loop_name>.collected.value. Requires a named loop.
-           - A NAMED loop writes each pass under prime.<loop_name>.iter_<N>.<child>.value,
-             and, once it completes, the final completed pass at
-             prime.<loop_name>.last.<child>.value — use `last` instead of guessing N.
-             An UNNAMED loop writes body effects straight into the parent scope, so each
-             pass OVERWRITES the previous one at a stable path.
-           - INSIDE the body (and inside a while condition), write prime.<step>.value to
-             read a step from the CURRENT pass — see WITHIN A LOOP BODY below. Never
-             write iter_<N> inside the loop: it pins every pass to pass N.
+           - collect: <body effect name> gathers that effect's .value from every pass
+             into prime.<loop_name>.collected.value. Requires a named loop.
+           - A NAMED loop writes each pass under prime.<loop_name>.iter_<N>.<child>.value
+             and the final pass at prime.<loop_name>.last.<child>.value. An UNNAMED
+             loop writes body effects straight into the parent scope, so each pass
+             OVERWRITES the previous one at a stable path.
+           - INSIDE the body, read a step of the CURRENT pass as prime.<step>.value —
+             see WITHIN A LOOP BODY below.
              - type: loop
                name: per_topic
                collect: draft
@@ -285,21 +300,26 @@ effects:
                    name: polish
                    template: "Tighten this: {{prime.draft.value}}"   # THIS pass's draft
 
-        5) tool — a deterministic, non-LLM side effect via a plugin.
-           Required: type, name, provider. Optional: prompt, model, params, timeout_ms,
-           on_error. String values inside params are Mustache-rendered against state.
+        5) tool — a deterministic, non-LLM step via a plugin (see TOOL PROVIDERS
+           below). Writes prime.<name>.value.
+           Required: type, name, provider. Optional: prompt, model, params, params_json,
+           timeout_ms, retries, expect, label, description, on_error. String values
+           inside params are Mustache-rendered against state.
+           The `cel` provider computes a value with one CEL expression, no I/O. Its
+           expr is never Mustache-rendered; params.schema optionally checks the result.
+           Use it instead of an `if` whose branches each set a literal.
              - type: tool
-               name: check
-               provider: validate_yaml
+               name: open_ids
+               provider: cel
                params:
-                 yaml: "{{prime.draft.value}}"
+                 expr: "state.prime.items.value.filter(i, i.open).map(i, i.id)"
 
         6) use — runs another orchestration as an isolated sub-step.
            Required: type, name, and exactly ONE of ref | path | inline.
            ref points into the curation library ('utilities/critique'); path points at a
            file; inline is a Mustache template that renders to YAML at runtime.
-           Optional: inputs (become the child's top-level state), outputs (see OUTPUTS
-           below — same shape as interface.outputs), validate, on_error.
+           Optional: inputs (become the child's input.*), outputs (as in INTERFACE),
+           validate, retries, expect, label, description, on_error.
              - type: use
                name: critique
                ref: utilities/critique
@@ -314,33 +334,66 @@ effects:
            Use it only when the steps genuinely cannot be known up front.
 
         8) yield — renders a template and stores the text. No model call.
-           Required: type, name, template. Optional: inputs, description, on_error.
-           Use it to build a value from a plain template, not from a model — compose
-           it with other effects' text (see COMPOSING PROMPTS below), not to ask for
-           anything.
+           Required: type, name, template. Optional: inputs, label, description,
+           on_error. Use it to build a value from a plain template (see COMPOSING
+           PROMPTS below), not to ask for anything.
              - type: yield
                name: brief
                template: "Topic: {{input.topic}}"
 
         9) report — tells watchers what the run is doing. No model call, never fails.
            Required: type, message. Optional: name, data, level (info|warning,
-           default info), description. message is a Mustache template, rendered like
-           a prompt. A data leaf may be {from: <path>} (no default/as), a Mustache
-           string, or a literal. name is optional: a named report is also recorded
-           at prime.<name>.value; an unnamed one is not.
+           default info), description. message is a Mustache template. A data leaf
+           may be {from: <path>}, a Mustache string, or a literal. A named report is
+           also recorded at prime.<name>.value; an unnamed one is not.
              - type: report
                level: warning
                message: "Found {{prime.review.value.serious}} serious issue(s)"
                data:
                  findings: {from: prime.review.value.findings}
 
+        === TOOL PROVIDERS ===
+        A provider and the params you will usually need (* = required).
+        cel          *expr, schema, strict (see 5 above)
+        json         mode: parse|stringify|extract, *input, path (extract)
+        regex        *pattern, *input, mode: findall|match|search|sub, replacement
+        math         *expression (arithmetic only: "(2 + 3) * 4")
+        clock        format (strftime), timezone, epoch. The current time.
+        fs           mode: read|write|append|list|stat|exists|delete, *path, content
+        csv          mode: parse|write, *input, delimiter
+        http         *url, method, headers, params (query), json, body,
+                     parse: auto|json|text
+        web_fetch    *url, mode: text|markdown|html|json. A page's main content.
+        web_search   *query. DuckDuckGo instant answers.
+        html_extract *input (HTML), *selector (CSS), mode: text|html|attr, attribute
+        rss          *url, limit. A feed's entries.
+        wikipedia    *title, mode: summary|text|sections, language
+        slack        mode: post_message|history|list_channels, channel, text
+        email_smtp   *host, *from_addr, *to, *body, subject, port, username,
+                     password (both from inputs, never as literals)
+        webhook      *url, json, data, method (default POST), headers
+        github       mode: get_repo|list_issues|create_issue|get_pull|list_pulls,
+                     *repo, title, body, labels, number, state
+        shell        *command, args (a list), stdin, cwd, allowed_commands (a literal
+                     list; without it only ls cat head tail wc echo pwd date run)
+        python_eval  *code, inputs, mode: eval|exec (exec returns `result`)
+        mcp          *server, *tool, arguments. A tool on a configured MCP server.
+        Tokens (SLACK_BOT_TOKEN, GITHUB_TOKEN) come from the environment, never the
+        file. Others, only when the human names one: ffmpeg, comfyui, tar, zip,
+        gzip, port_check, env_vars, hash, base64, hex, uuid, validate_yaml, git,
+        ripgrep, pytest, awk, sed, pandoc, mediainfo, imagemagick, exiftool, yt_dlp,
+        7z, ping, traceroute, docker, kubectl, gh, linter, ocr, agent, service, gpg,
+        diff_patch, pdf_render, weather, dns, whois, pdf_extract, xml, system_info,
+        process_list, linear, discord, jira, notion, gcalendar, gdrive, s3,
+        surrealdb, postgres, systemone, playwright, screenshot, embed, rerank,
+        vector_search.
+
         === COMPOSING PROMPTS ===
         A top-level `prompts:` map declares named text. `{{> name}}` splices in a
         declared prompt, or the text of a `yield`/text `prompt` effect, into a prompt
         template or messages, a declared prompt, a tool's params/prompt, or a use
-        effect's inputs/inline — never HTML-escaped, even inside a tool param. It can
-        appear more than once in one string. Do not use `{file: <path>}` here: the
-        validate_yaml tool rejects it for a document that has no file of its own.
+        effect's inputs/inline — never HTML-escaped. Do not use `{file: <path>}` here:
+        the validate_yaml tool rejects it for a document that has no file of its own.
           prompts:
             voice: "Plain, direct sentences."
           effects:
@@ -368,27 +421,37 @@ effects:
         In templates:  {{input.<name>}} for caller input, {{prime.step.value}} for an
                        effect output (double braces; triple to skip HTML escaping:
                        {{{prime.step.value}}})
-        In CEL exprs:  state.input.<name>, state.prime.step.value — state binds to
-                       the state root; state.<key> is an error unless <key> is one of
-                       input, prime, runtime.
-        CEL supports: == != < <= > >= && || ! and size(x). Nothing else.
+
+        === CEL ===
+        CEL appears in if.expr, while.expr, the cel tool's expr and expect. It is the
+        whole CEL language, rooted at `state`: write state.input.<name> and
+        state.prime.<step>.value, never a bare prime.* or input.*. state.<key> is an
+        error unless <key> is input, prime or runtime — or, inside a loop body, iter
+        (state.iter.index) and the loop's `as` name (state.topic).
+          Comparison and logic ... state.prime.score.value > 7 && !state.input.dry_run
+          Ternary ................ state.input.tier == 'pro' ? 10 : 1
+          Field presence ......... has(state.prime.summary.value.title)
+          Macros ................. state.input.items.all(i, i.score > 0), exists,
+                                   exists_one, map, filter
+          Functions .............. size(x), int(x), double(x), string(x), x.matches(re)
+          Strings ................ x.startsWith('https://'), contains, endsWith
+          Membership and literals  state.input.role in ['admin', 'owner']
+        Equality is typed: 1 == true and '1' == 1 are false. Write && || ! — never
+        and / or / not.
 
         === WITHIN A LOOP BODY ===
         Four different questions, four different paths. Do not mix them up.
           Read a step in the CURRENT pass ... prime.<step>.value        (in the body)
           Read one SPECIFIC past pass ...... prime.<loop>.iter_<N>.<step>.value (AFTER
-                                             the loop only — inside it, N is fixed and
-                                             every pass reads pass N's stale output)
+                                             the loop only)
           Read the FINAL pass .............. prime.<loop>.last.<step>.value (AFTER the
-                                             loop only — the last pass that completed;
-                                             works for while loops where N is unknowable)
+                                             loop only)
           Read ALL passes after the loop ... prime.<loop>.collected.value (needs collect:)
 
-        prime.<step>.value inside a body means "the step named <step> in this pass",
-        whether the loop is named or not, chain or tree, and in the while condition
-        too. It shadows an outer effect of the same name for the length of the body.
-        prime.<loop>.<step>.value is NOT a thing — prime.<loop> holds iter_<N>,
-        last, collected and meta, never body step names.
+        prime.<step>.value inside a body, and in the while condition, means "the step
+        named <step> in this pass", whether the loop is named or not. Never write
+        iter_<N> inside the loop: it pins every pass to pass N. prime.<loop>.<step>.value
+        is NOT a thing — prime.<loop> holds iter_<N>, last, collected and meta.
 
         An effect may only read paths written by an effect that runs BEFORE it in
         chain order. In a tree-flow dynamic, siblings CANNOT read each other at all.
@@ -400,29 +463,23 @@ effects:
           interface:
             inputs:
               article: {type: string, required: true, description: Text to summarize.}
+              words: {type: integer, default: 100}
             outputs:
               summary: {type: string, path: prime.summarize.value, description: Result.}
-        Input types: string, number, boolean, array, object.
-        Reference a declared input in a template as {{input.article}} — see STATE PATHS.
-
-        === OUTPUTS ===
-        `interface.outputs` and `use.outputs` take the SAME shape. Write the object
-        form in both — an object per name, `path` required, `type` and `description`
-        optional:
-          outputs:
-            summary: {path: prime.summarize.value, type: string}
-        (A bare string — summary: prime.summarize.value — is also accepted in both
-        places and means the same thing, but write the object form.)
+        Input types: string, number, integer, boolean, array, object. An input with a
+        default: is filled in when the caller omits it.
+        `interface.outputs` and `use.outputs` take the SAME shape: an object per name,
+        `path` required, `type` and `description` optional.
 
         === HOUSE STYLE ===
-        - Open the file with a # comment block: what it does, its inputs, its primary
-          output path. Comment each effect with why it exists.
+        - Open the file with name: and description:, then a # comment block: its
+          inputs and its primary output path. Comment each effect with why it exists.
         - One job per prompt. Split anything that classifies AND writes AND reviews.
         - Prefer deterministic primitives: a CEL condition over a model condition, a
-          tool over a prompt, whenever the task allows it.
+          cel or other tool over a prompt, whenever the task allows it.
         - End templates that feed other effects with "Return ONLY ..." so the output
           stays clean.
-        - Do not set adapter: or model: — the user's config supplies them.
+        - Do not set adapter: or model: unless the human asks — config supplies them.
       decompose_prime: &decompose_prime |
         === YOUR JOB: DECOMPOSE ===
         You are handed ONE prompt that asks a model to do too much at once, and you
@@ -857,23 +914,9 @@ effects:
 
   # ─── The done gate ─────────────────────────────────────────────────────────
   # Never the model's word. True only when the emitted document validated AND
-  # the fan-out is between 2 and max_chunks wide. Unnamed, so both branches
-  # write prime.done.value.
-  - type: if
-    if:
-      mode: cel
+  # the fan-out is between 2 and max_chunks wide. Writes prime.done.value.
+  - type: tool
+    name: done
+    provider: cel
+    params:
       expr: "state.prime.check.value.ok == true && size(state.prime.plan.value.chunks) <= state.input.max_chunks && size(state.prime.plan.value.chunks) >= 2"
-    then:
-      - type: tool
-        name: done
-        provider: json
-        params:
-          mode: parse
-          input: "true"
-    else:
-      - type: tool
-        name: done
-        provider: json
-        params:
-          mode: parse
-          input: "false"

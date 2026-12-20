@@ -406,9 +406,13 @@ PAGE_EXTRAS: dict[str, PageExtra] = {
     "gen": PageExtra(
         description=(
             "Generates a new orchestration from a natural-language prompt, "
-            "single-shot, by driving the bundled agents/meta_orchestrator.yml "
-            "orchestration. For a multi-turn, clarifying-questions build "
-            "instead, see cof wizard."
+            "single-shot, by running one turn of the bundled agents/wizard.yml "
+            "orchestration that drafts without asking a question, validates "
+            "the draft and repairs it. A draft that still fails validation "
+            "prints the validator's errors, exits 1 and writes nothing; a "
+            "valid one is written, and the path is printed with the wizard's "
+            "message, which names the assumptions it drafted on. For "
+            "a multi-turn, clarifying-questions build instead, see cof wizard."
         ),
         examples=(
             (
@@ -424,8 +428,9 @@ PAGE_EXTRAS: dict[str, PageExtra] = {
         description=(
             "Builds an orchestration headlessly by talking to the bundled "
             "wizard orchestration, from a one-line --goal, rather than a "
-            "single prompt -- a multi-turn, clarifying-questions build. Not "
-            "cof gen, which drives a different, single-shot orchestration."
+            "single prompt -- a multi-turn, clarifying-questions build. cof "
+            "gen runs one turn of the same wizard, which drafts without "
+            "asking a question."
         ),
         examples=(
             (

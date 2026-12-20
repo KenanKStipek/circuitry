@@ -122,6 +122,44 @@ def test_comic_strip_eject_example_writes_the_named_file(
     assert (tmp_path / out_name).exists()
 
 
+def test_every_manifest_example_parses_and_passes_its_required_inputs(
+    manifest: dict,
+) -> None:
+    """Each command of an entry's ``example`` is shell-quoted correctly; a
+    ``cof run`` passes every input the document requires (unless it reads a
+    ``--state`` file) and, when the document declares its inputs, only
+    declared ones."""
+    import shlex
+    from itertools import pairwise
+
+    import yaml
+
+    failures = []
+    for entry in manifest["entries"]:
+        example = entry.get("example")
+        if example is None:
+            continue
+        for command in example.split(" && "):
+            try:
+                args = shlex.split(command)
+            except ValueError as exc:
+                failures.append(f"{entry['name']}: {command!r}: {exc}")
+                continue
+            if args[:2] != ["cof", "run"]:
+                continue
+            document = yaml.safe_load((CURATION_DIR / entry["file"]).read_text(encoding="utf-8"))
+            declared = (document.get("interface") or {}).get("inputs") or {}
+            passed = {
+                value.split("=", 1)[0] for flag, value in pairwise(args) if flag == "-e"
+            }
+            required = {name for name, spec in declared.items() if spec.get("required")}
+            if "--state" not in args and not required <= passed:
+                failures.append(f"{entry['name']}: missing {sorted(required - passed)}")
+            if declared and not passed <= set(declared):
+                failures.append(f"{entry['name']}: undeclared {sorted(passed - set(declared))}")
+    assert not failures, "\n".join(failures)
+
+
 def test_learn_hello_header_names_the_real_invocation_path() -> None:
     """learn/hello.yml's own header comment must name a runnable command
     (`cof run learn/hello`), not the nonexistent `orchestrations/hello.yml`

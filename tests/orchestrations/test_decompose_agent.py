@@ -853,24 +853,15 @@ def test_the_revision_condition_covers_validity_and_budget() -> None:
 
 
 def test_done_gate_is_deterministic() -> None:
-    """`done` is decided by CEL over the validation result and the chunk count,
-    never by a prompt."""
-    gate = next(
-        e
-        for e in _decompose()["effects"]
-        if e["type"] == "if" and e["then"][0].get("name") == "done"
-    )
-    assert gate["if"]["mode"] == "cel"
-    expr = gate["if"]["expr"]
+    """`done` is decided by one `cel` step over the validation result and the
+    chunk count, never by a prompt."""
+    (gate,) = [e for e in _decompose()["effects"] if e.get("name") == "done"]
+    assert gate["type"] == "tool"
+    assert gate["provider"] == "cel"
+    expr = gate["params"]["expr"]
     assert "state.prime.check.value.ok == true" in expr
     assert "size(state.prime.plan.value.chunks) <= state.input.max_chunks" in expr
     assert "size(state.prime.plan.value.chunks) >= 2" in expr
-    for branch in ("then", "else"):
-        (effect,) = gate[branch]
-        assert effect["type"] == "tool"
-        assert effect["name"] == "done"
-    assert gate["then"][0]["params"]["input"] == "true"
-    assert gate["else"][0]["params"]["input"] == "false"
 
 
 def test_validation_is_a_tool_not_a_prompt() -> None:
