@@ -30,6 +30,10 @@ pub struct CheckResult {
 pub struct AdapterUsage {
     pub effect_name: Option<String>,
     pub on_error: String,
+    /// The adapters of the effect's attempts after its first attempt on
+    /// this one, in order: what a failure on this adapter moves on to.
+    /// Empty for a model-mode condition, which has no other attempt.
+    pub later_adapters: Vec<String>,
 }
 
 fn get<'a>(dict: &'a electricity_value::Dict, key: &str) -> Option<&'a Value> {
@@ -73,7 +77,14 @@ fn normalized_on_error(effect: &electricity_value::Dict, valid: &[&str]) -> Stri
 /// [`walk_orchestration_refs`]'s own (that one also reads `steps` and
 /// never descends into a model-mode `if`/`while` condition as a usage
 /// of its own).
-pub fn collect_adapter_usages(document: &Value) -> HashMap<String, Vec<AdapterUsage>> {
+///
+/// *run_adapter* is the run's own adapter, a prompt's attempt after its
+/// `provider:` (`electricity_vm`'s `exec::prompt::build_attempts`); it goes
+/// into each usage's `later_adapters` and records no usage of its own.
+pub fn collect_adapter_usages(
+    document: &Value,
+    run_adapter: Option<&str>,
+) -> HashMap<String, Vec<AdapterUsage>> {
     let mut usages = HashMap::new();
     let Some(orch) = document.as_dict() else {
         return usages;
@@ -83,14 +94,17 @@ pub fn collect_adapter_usages(document: &Value) -> HashMap<String, Vec<AdapterUs
         .map(electricity_value::pycompat::py_strip)
         .filter(|s| !s.is_empty())
         .map(str::to_string);
+    let run_adapter = run_adapter.filter(|s| !s.is_empty());
     walk_effects_usages(
         get(orch, "effects"),
         default_adapter.as_deref(),
+        run_adapter,
         &mut usages,
     );
     walk_effects_usages(
         get(orch, "finally"),
         default_adapter.as_deref(),
+        run_adapter,
         &mut usages,
     );
     usages
@@ -105,6 +119,7 @@ fn effect_name_of(effect: &electricity_value::Dict) -> Option<String> {
 fn walk_effects_usages(
     effects: Option<&Value>,
     default_adapter: Option<&str>,
+    run_adapter: Option<&str>,
     usages: &mut HashMap<String, Vec<AdapterUsage>>,
 ) {
     let Some(Value::List(items)) = effects else {
@@ -126,28 +141,42 @@ fn walk_effects_usages(
                 if adapter_name.is_none() {
                     adapter_name = default_adapter.map(str::to_string);
                 }
-                if let Some(name) = adapter_name {
-                    usages.entry(name).or_default().push(AdapterUsage {
-                        effect_name: effect_name.clone(),
-                        on_error: on_error.clone(),
-                    });
-                }
+                let mut fallback_names = Vec::new();
                 if let Some(Value::List(fallbacks)) = get(effect, "provider_fallbacks") {
                     for token in fallbacks {
-                        if let Some(token) = token.as_str() {
-                            if let Some(name) = crate::allowlist::provider_token_to_adapter(token) {
-                                usages.entry(name).or_default().push(AdapterUsage {
-                                    effect_name: effect_name.clone(),
-                                    on_error: on_error.clone(),
-                                });
-                            }
+                        if let Some(name) = token
+                            .as_str()
+                            .and_then(crate::allowlist::provider_token_to_adapter)
+                        {
+                            fallback_names.push(name);
                         }
                     }
                 }
+                // The prompt's attempts in `exec::prompt::build_attempts`'s order:
+                // its own adapter, the run's, then its fallbacks.
+                let attempt_adapters: Vec<String> = adapter_name
+                    .iter()
+                    .map(String::as_str)
+                    .chain(run_adapter)
+                    .chain(fallback_names.iter().map(String::as_str))
+                    .map(str::to_string)
+                    .collect();
+                for name in adapter_name.into_iter().chain(fallback_names) {
+                    let first = attempt_adapters
+                        .iter()
+                        .position(|attempt| *attempt == name)
+                        .unwrap_or(attempt_adapters.len());
+                    let later_adapters = attempt_adapters[first + 1..].to_vec();
+                    usages.entry(name).or_default().push(AdapterUsage {
+                        effect_name: effect_name.clone(),
+                        on_error: on_error.clone(),
+                        later_adapters,
+                    });
+                }
             }
             "dynamic" => {
-                walk_effects_usages(get(effect, "effects"), default_adapter, usages);
-                walk_effects_usages(get(effect, "finally"), default_adapter, usages);
+                walk_effects_usages(get(effect, "effects"), default_adapter, run_adapter, usages);
+                walk_effects_usages(get(effect, "finally"), default_adapter, run_adapter, usages);
             }
             "if" | "conditional" => {
                 if condition_mode(get(effect, "if")) == "model" {
@@ -159,11 +188,12 @@ fn walk_effects_usages(
                             .push(AdapterUsage {
                                 effect_name: effect_name.clone(),
                                 on_error,
+                                later_adapters: Vec::new(),
                             });
                     }
                 }
-                walk_effects_usages(get(effect, "then"), default_adapter, usages);
-                walk_effects_usages(get(effect, "else"), default_adapter, usages);
+                walk_effects_usages(get(effect, "then"), default_adapter, run_adapter, usages);
+                walk_effects_usages(get(effect, "else"), default_adapter, run_adapter, usages);
             }
             "loop" => {
                 let while_def = get(effect, "while");
@@ -176,13 +206,14 @@ fn walk_effects_usages(
                             .push(AdapterUsage {
                                 effect_name: effect_name.clone(),
                                 on_error,
+                                later_adapters: Vec::new(),
                             });
                     }
                 }
-                walk_effects_usages(get(effect, "body"), default_adapter, usages);
+                walk_effects_usages(get(effect, "body"), default_adapter, run_adapter, usages);
             }
             "reflector" => {
-                walk_effects_usages(get(effect, "effects"), default_adapter, usages);
+                walk_effects_usages(get(effect, "effects"), default_adapter, run_adapter, usages);
             }
             _ => {}
         }
@@ -213,6 +244,38 @@ pub fn skippable_effect_names(
         .collect()
 }
 
+/// `allowlist.py::soft_dependency_outcomes`: what each failure-tolerant
+/// effect using *name* does when it is unavailable, `(falls_back, skips)`.
+/// `falls_back` pairs the first later attempt's adapter not in
+/// *unavailable* with the effects that fall back to it, in order of
+/// first appearance; `skips` names the effects with no such attempt left.
+pub fn soft_dependency_outcomes(
+    name: &str,
+    usages: &HashMap<String, Vec<AdapterUsage>>,
+    unavailable: &[String],
+) -> (Vec<(String, Vec<String>)>, Vec<String>) {
+    let mut falls_back: Vec<(String, Vec<String>)> = Vec::new();
+    let mut skips = Vec::new();
+    for usage in usages.get(name).into_iter().flatten() {
+        if usage.on_error == "fail" {
+            continue;
+        }
+        let effect = effect_name_or_unnamed(usage.effect_name.as_deref());
+        let target = usage
+            .later_adapters
+            .iter()
+            .find(|later| later.as_str() != name && !unavailable.contains(later));
+        match target {
+            None => skips.push(effect),
+            Some(target) => match falls_back.iter_mut().find(|(t, _)| t == target) {
+                Some((_, effects)) => effects.push(effect),
+                None => falls_back.push((target.clone(), vec![effect])),
+            },
+        }
+    }
+    (falls_back, skips)
+}
+
 /// `allowlist.py::hard_effect_names`.
 pub fn hard_effect_names(name: &str, usages: &HashMap<String, Vec<AdapterUsage>>) -> Vec<String> {
     usages
@@ -239,7 +302,10 @@ fn effect_name_or_unnamed(effect_name: Option<&str>) -> String {
 /// results into `(hard, soft)`. *known_adapter_names* is Circuitry's
 /// own full registry (`electricity_vm::adapter_names::ADAPTER_NAMES`,
 /// passed in by the caller so this crate never depends on
-/// `electricity-vm`).
+/// `electricity-vm`). *run_adapter* is the run's own adapter: a soft
+/// result's warning says an effect falls back to the first later
+/// attempt's adapter not failing here, or skips when none is left
+/// (#920).
 pub type PreflightResult = (String, CheckResult);
 
 /// [`classify_preflight_results`]'s own `(hard, soft)` return pair.
@@ -249,8 +315,14 @@ pub fn classify_preflight_results(
     document: &Value,
     results: Vec<PreflightResult>,
     known_adapter_names: &[&str],
+    run_adapter: Option<&str>,
 ) -> ClassifiedPreflightResults {
-    let usages = collect_adapter_usages(document);
+    let usages = collect_adapter_usages(document, run_adapter);
+    let unavailable: Vec<String> = results
+        .iter()
+        .filter(|(label, result)| !result.ok && label.starts_with("adapter:"))
+        .map(|(label, _)| label["adapter:".len()..].to_string())
+        .collect();
     let mut hard = Vec::new();
     let mut soft = Vec::new();
     for (label, result) in results {
@@ -285,10 +357,22 @@ pub fn classify_preflight_results(
             }
             continue;
         }
-        let effects = skippable_effect_names(&adapter_name, &usages);
+        let (falls_back, skips) = soft_dependency_outcomes(&adapter_name, &usages, &unavailable);
+        let mut outcomes: Vec<String> = falls_back
+            .iter()
+            .map(|(target, effects)| {
+                format!(
+                    "effects {} will fall back to '{target}'",
+                    format_list(effects)
+                )
+            })
+            .collect();
+        if !skips.is_empty() || outcomes.is_empty() {
+            outcomes.push(format!("effects {} will skip", format_list(&skips)));
+        }
         let mut message = format!(
-            "adapter '{adapter_name}' unavailable; effects {} will skip",
-            format_list(&effects)
+            "adapter '{adapter_name}' unavailable; {}",
+            outcomes.join("; ")
         );
         if let Some(msg) = non_empty_message(&result.message) {
             message.push_str(&format!(" ({msg})"));
@@ -416,6 +500,7 @@ mod tests {
             &document,
             vec![("adapter:scripted".to_string(), ok())],
             &["scripted"],
+            None,
         );
         assert_eq!(hard.len(), 1);
         assert!(soft.is_empty());
@@ -428,6 +513,7 @@ mod tests {
             &document,
             vec![("tool:awk".to_string(), failed("not ready"))],
             &[],
+            None,
         );
         assert_eq!(hard.len(), 1);
         assert!(soft.is_empty());
@@ -440,6 +526,7 @@ mod tests {
             &document,
             vec![("adapter:bogus".to_string(), failed("oops"))],
             &[],
+            None,
         );
         assert_eq!(hard.len(), 1);
         assert!(soft.is_empty());
@@ -453,6 +540,7 @@ mod tests {
             &document,
             vec![("adapter:scripted".to_string(), failed("oops"))],
             &["scripted"],
+            None,
         );
         assert_eq!(hard.len(), 1);
         assert!(soft.is_empty());
@@ -468,6 +556,7 @@ mod tests {
             &document,
             vec![("adapter:scripted".to_string(), failed("down"))],
             &["scripted"],
+            None,
         );
         assert_eq!(hard.len(), 1);
         assert!(soft.is_empty());
@@ -487,6 +576,7 @@ mod tests {
             &document,
             vec![("adapter:scripted".to_string(), failed("down"))],
             &["scripted"],
+            None,
         );
         assert!(hard.is_empty());
         assert_eq!(soft.len(), 1);
@@ -503,6 +593,7 @@ mod tests {
             &document,
             vec![("adapter:scripted".to_string(), failed("down"))],
             &["scripted"],
+            None,
         );
         assert!(hard.is_empty());
         assert_eq!(
@@ -521,11 +612,142 @@ mod tests {
             &document,
             vec![("adapter:scripted".to_string(), failed("down"))],
             &["scripted"],
+            None,
         );
         assert!(soft.is_empty());
         assert_eq!(
             hard[0].1.message.as_deref(),
             Some("adapter 'scripted' unavailable; required by effects ['<unnamed>'] (down)")
+        );
+    }
+
+    fn prompt_with_providers(
+        name: &str,
+        provider: Option<&str>,
+        fallbacks: &[&str],
+        on_error: &str,
+    ) -> Value {
+        let mut dict = Dict::new();
+        dict.insert(Value::Str("type".to_string()), Value::from("prompt"));
+        dict.insert(Value::Str("name".to_string()), Value::from(name));
+        if let Some(provider) = provider {
+            dict.insert(Value::Str("provider".to_string()), Value::from(provider));
+        }
+        if !fallbacks.is_empty() {
+            dict.insert(
+                Value::Str("provider_fallbacks".to_string()),
+                Value::List(fallbacks.iter().map(|f| Value::from(*f)).collect()),
+            );
+        }
+        dict.insert(Value::Str("on_error".to_string()), Value::from(on_error));
+        Value::Dict(dict)
+    }
+
+    fn soft_messages(soft: &[PreflightResult]) -> Vec<&str> {
+        soft.iter()
+            .map(|(_, result)| result.message.as_deref().unwrap_or(""))
+            .collect()
+    }
+
+    /// Issue #920: a prompt's own `provider:` is only its first attempt;
+    /// the run's adapter is the next one.
+    #[test]
+    fn a_provider_with_the_run_adapter_behind_it_falls_back() {
+        let document = doc(vec![prompt_with_providers(
+            "headline",
+            Some("anthropic"),
+            &[],
+            "skip",
+        )]);
+        let (hard, soft) = classify_preflight_results(
+            &document,
+            vec![("adapter:anthropic".to_string(), failed("down"))],
+            &["anthropic"],
+            Some("scripted"),
+        );
+        assert!(hard.is_empty());
+        assert_eq!(
+            soft_messages(&soft),
+            vec![
+                "adapter 'anthropic' unavailable; effects ['headline'] will fall back to 'scripted' (down)"
+            ]
+        );
+    }
+
+    #[test]
+    fn an_effect_whose_only_attempt_is_unavailable_skips() {
+        let document = doc_with_adapter(
+            "groq",
+            vec![prompt_with_providers("greeting", None, &[], "skip")],
+        );
+        let (_, soft) = classify_preflight_results(
+            &document,
+            vec![("adapter:groq".to_string(), failed("down"))],
+            &["groq"],
+            Some("groq"),
+        );
+        assert_eq!(
+            soft_messages(&soft),
+            vec!["adapter 'groq' unavailable; effects ['greeting'] will skip (down)"]
+        );
+    }
+
+    #[test]
+    fn effects_that_fall_back_and_effects_that_skip_share_one_warning() {
+        let document = doc_with_adapter(
+            "groq",
+            vec![
+                prompt_with_providers("greeting", None, &[], "skip"),
+                prompt_with_providers("headline", None, &["scripted"], "continue"),
+            ],
+        );
+        let (hard, soft) = classify_preflight_results(
+            &document,
+            vec![
+                ("adapter:groq".to_string(), failed("down")),
+                ("adapter:scripted".to_string(), ok()),
+            ],
+            &["groq", "scripted"],
+            Some("groq"),
+        );
+        assert_eq!(hard.len(), 1);
+        assert_eq!(
+            soft_messages(&soft),
+            vec![
+                "adapter 'groq' unavailable; effects ['headline'] will fall back to 'scripted'; \
+                 effects ['greeting'] will skip (down)"
+            ]
+        );
+    }
+
+    #[test]
+    fn an_unavailable_fallback_is_passed_over_for_the_next_available_one() {
+        let document = doc_with_adapter(
+            "groq",
+            vec![
+                prompt_with_providers("summary", None, &["openai", "scripted"], "skip"),
+                prompt_with_providers("tagline", None, &["openai"], "skip"),
+            ],
+        );
+        let (hard, soft) = classify_preflight_results(
+            &document,
+            vec![
+                ("adapter:groq".to_string(), failed("down")),
+                ("adapter:openai".to_string(), failed("off")),
+                ("adapter:scripted".to_string(), ok()),
+            ],
+            &["groq", "openai", "scripted"],
+            Some("groq"),
+        );
+        assert_eq!(hard.len(), 1);
+        assert_eq!(
+            soft_messages(&soft),
+            vec![
+                "adapter 'groq' unavailable; effects ['summary'] will fall back to 'scripted'; \
+                 effects ['tagline'] will skip (down)",
+                "adapter 'openai' unavailable; effects ['summary'] will fall back to 'scripted'; \
+                 effects ['tagline'] will skip (off)",
+            ]
         );
     }
 
@@ -554,14 +776,14 @@ mod tests {
     #[test]
     fn a_model_mode_if_condition_is_a_usage_of_the_document_adapter() {
         let document = doc_with_adapter("scripted", vec![model_if("cond", Some("skip"))]);
-        let usages = collect_adapter_usages(&document);
+        let usages = collect_adapter_usages(&document, None);
         assert_eq!(skippable_effect_names("scripted", &usages), vec!["cond"]);
     }
 
     #[test]
     fn a_model_mode_while_condition_is_a_usage_of_the_document_adapter() {
         let document = doc_with_adapter("scripted", vec![model_while("loop1", Some("break"))]);
-        let usages = collect_adapter_usages(&document);
+        let usages = collect_adapter_usages(&document, None);
         assert_eq!(skippable_effect_names("scripted", &usages), vec!["loop1"]);
     }
 
@@ -573,7 +795,7 @@ mod tests {
             Value::List(vec![prompt("a", None)]),
         );
         let document = Value::Dict(dict);
-        let usages = collect_adapter_usages(&document);
+        let usages = collect_adapter_usages(&document, None);
         assert!(usages.is_empty());
     }
 

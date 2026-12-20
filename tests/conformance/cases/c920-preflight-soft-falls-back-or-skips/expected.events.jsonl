@@ -1,0 +1,8 @@
+{"v":1,"seq":0,"ts":"2026-12-20T15:29:24.064Z","ev":"run_start","run_id":"d6a04ed4-a91b-4d84-abdd-27ea047e85b7","orchestration":"orchestration.yml","label":"c920-preflight-soft-falls-back-or-skips","config":"config.json","engine":"cof 0.1.0","pid":92216}
+{"v":1,"seq":1,"ts":"2026-12-20T15:29:24.066Z","ev":"start","id":0,"path":"prime"}
+{"v":1,"seq":2,"ts":"2026-12-20T15:29:24.066Z","ev":"start","id":1,"path":"prime.greeting"}
+{"v":1,"seq":3,"ts":"2026-12-20T15:29:24.068Z","ev":"end","id":1,"path":"prime.greeting","ok":false,"ms":2,"error":"All adapter attempts failed: [{'adapter': 'groq', 'model': 'm', 'status': 'failed', 'error': 'API key not found for GROQ_API_KEY. Export GROQ_API_KEY=... in the environment.', 'tokens_sent': None, 'tokens_received': None}]"}
+{"v":1,"seq":4,"ts":"2026-12-20T15:29:24.068Z","ev":"start","id":2,"path":"prime.headline"}
+{"v":1,"seq":5,"ts":"2026-12-20T15:29:24.069Z","ev":"end","id":2,"path":"prime.headline","ok":true,"ms":1}
+{"v":1,"seq":6,"ts":"2026-12-20T15:29:24.069Z","ev":"end","id":0,"path":"prime","ok":true,"ms":3}
+{"v":1,"seq":7,"ts":"2026-12-20T15:29:24.069Z","ev":"run_end","ok":true}

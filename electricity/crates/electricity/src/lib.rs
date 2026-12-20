@@ -2604,6 +2604,7 @@ pub async fn run_orchestration_with_config(
         &loaded.document,
         preflight_results,
         &known_adapters,
+        Some(resolved_adapter_name.as_str()),
     );
     let preflight_errors = electricity_config::preflight::format_preflight_errors(&hard_results);
     if !preflight_errors.is_empty() {

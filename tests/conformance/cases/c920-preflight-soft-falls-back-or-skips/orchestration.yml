@@ -1,0 +1,13 @@
+name: c920-preflight-soft-falls-back-or-skips
+adapter: groq
+model: m
+effects:
+  - type: prompt
+    name: greeting
+    on_error: skip
+    template: "say hello"
+  - type: prompt
+    name: headline
+    provider_fallbacks: [openai, scripted]
+    on_error: continue
+    template: "suggest a headline"
