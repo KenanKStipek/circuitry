@@ -117,6 +117,22 @@ def test_gen_writes_a_valid_draft_in_each_format(
     assert [p.name for p in tmp_path.iterdir()] == [f"greeting_bot{suffix}"]
 
 
+def test_gen_yaml_writes_the_draft_text_as_the_wizard_returned_it(tmp_path: Path) -> None:
+    """`--format yaml` keeps the draft's comments and layout, as `cof wizard
+    --out` does; only json and toon are converted."""
+    commented = "# Greets whoever runs it.\n" + VALID_DRAFT.replace(
+        "    template: Hi\n", "    template: Hi  # one short line\n"
+    )
+    out_path = tmp_path / "greeting_bot.yml"
+
+    result, _ = _invoke(
+        ["greeting_bot", "make a greeting bot", "--out", str(out_path)], _fake_run(commented)
+    )
+
+    assert result.exit_code == 0, result.output
+    assert out_path.read_text(encoding="utf-8") == commented
+
+
 def test_gen_out_writes_the_orchestration_document(tmp_path: Path) -> None:
     """gen --out writes the generated orchestration itself (#258), not a
     side artifact — matching `wizard --out`."""

@@ -42,11 +42,13 @@ the manifest entry; `--goal` is the only thing you must supply. Run it from a
 the same way: the wizard is resolved from the installed package, the same way
 `cof check` resolves everything else in `curation/`.
 
-`cof wizard` is **not** [`cof gen`](guidebook/12-surfaces.md#cof-gen-and-cof-wizard): `gen` drives
-`agents/meta_orchestrator.yml`, a single-shot generator — one prompt in, one
-document out. `wizard` drives `agents/wizard.yml`, the multi-turn conversation
-this page documents. They produce different artifacts from different
-orchestrations on purpose.
+`cof wizard` is **not** [`cof gen`](guidebook/12-surfaces.md#cof-gen-and-cof-wizard): `gen` runs
+one turn of `agents/wizard.yml` with `always_draft: true`, so it never asks a
+question — it drafts, validates the draft and repairs it, and writes the draft
+only when it validates; a draft that still fails prints the errors, exits 1 and
+writes nothing. `wizard` drives the same orchestration as the multi-turn
+conversation this page documents, asking clarifying questions before it
+drafts.
 
 `cof wizard` repeats the turn contract above until `done`.
 `circuitry.tui.wizard_host.drive_conversation` is that loop pulled out into a

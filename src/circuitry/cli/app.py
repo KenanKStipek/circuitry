@@ -2980,8 +2980,13 @@ def gen_cmd(
             console.print(f"  - {escape(err)}")
         raise typer.Exit(code=1)
 
-    parsed = load_yaml(turn.yaml)
-    output_text = serialize_orchestration(parsed, output_format).rstrip("\n") + "\n"
+    # YAML is the draft text exactly as the wizard returned it, its comments
+    # kept, as `cof wizard --out` writes it; json and toon convert it.
+    if output_format == "yaml":
+        output_text = turn.yaml if turn.yaml.endswith("\n") else turn.yaml + "\n"
+    else:
+        parsed = load_yaml(turn.yaml)
+        output_text = serialize_orchestration(parsed, output_format).rstrip("\n") + "\n"
 
     # Check the generated document exactly as `cof check` would, before
     # writing it anywhere the user's own path might already exist. mkstemp
