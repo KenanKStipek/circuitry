@@ -281,6 +281,40 @@ def test_code_review_counts_the_diffs_lines_without_the_model_and_sends_the_coun
     assert "The diff adds 3 lines and removes 3 lines." in model.prompts[0]
 
 
+@pytest.mark.parametrize(
+    ("diff", "added", "removed"),
+    [
+        # `diff -u` headers carry a timestamp, not an a/ or b/ prefix.
+        (
+            (
+                "--- old.txt\t2026-12-19 10:00:00\n+++ new.txt\t2026-12-19 10:01:00\n"
+                "@@ -1,2 +1,2 @@\n-a\n-b\n+c\n+d\n"
+            ),
+            2,
+            2,
+        ),
+        # An added line `++i;` reads `+++i;`; a removed `-- note` reads `--- note`.
+        (
+            "--- a/f.c\n+++ b/f.c\n@@ -1,3 +1,3 @@\n-int a;\n+int b;\n+++i;\n--- note\n ctx\n",
+            2,
+            2,
+        ),
+        # A new file: its `---` header is /dev/null.
+        ("--- /dev/null\n+++ b/new.c\n@@ -0,0 +1,2 @@\n+one\n+two\n", 2, 0),
+    ],
+    ids=["diff-u-headers", "lines-that-start-like-headers", "new-file"],
+)
+def test_code_review_counts_only_the_changed_lines_not_the_file_headers(
+    diff: str, added: int, removed: int
+) -> None:
+    model = PromptKeyedModel([("senior engineer", "[]")])
+
+    result = _run(CODE_REVIEW, {"diff": diff}, model)
+
+    assert result.ok, result.error
+    assert result.state["prime"]["line_counts"]["value"] == {"added": added, "removed": removed}
+
+
 def test_code_review_is_one_model_call_that_reads_the_diff() -> None:
     diff = "--- a/x.py\n+++ b/x.py\n@@ -1 +1 @@\n-a = 1\n+a = 2\n"
     issue = {

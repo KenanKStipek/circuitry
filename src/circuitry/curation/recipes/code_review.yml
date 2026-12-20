@@ -27,24 +27,25 @@ interface:
       description: Reviewed issues, sorted by severity desc.
 
 effects:
-  # Every added line: a line that starts with `+`, except the `+++` file
-  # header. The diff is passed by reference (`from:`), as written.
+  # Every added line: a line that starts with `+`, except a file's `+++ `
+  # header, which the hunk's `@@` line follows. The diff is passed by
+  # reference (`from:`), as written.
   - type: tool
     name: added_lines
     provider: regex
     params:
       mode: findall
-      pattern: '(?m)^\+(?!\+\+)'
+      pattern: '(?m)^\+(?!\+\+ [^\n]*\n@@)'
       input: {from: input.diff}
 
-  # Every removed line: a line that starts with `-`, except the `---` file
-  # header.
+  # Every removed line: a line that starts with `-`, except a file's `--- `
+  # header, which its `+++ ` header follows.
   - type: tool
     name: removed_lines
     provider: regex
     params:
       mode: findall
-      pattern: '(?m)^-(?!--)'
+      pattern: '(?m)^-(?!-- [^\n]*\n\+\+\+ )'
       input: {from: input.diff}
 
   # How many of each: `size()` of each match list.
