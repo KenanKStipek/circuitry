@@ -1,0 +1,26 @@
+name: c926-backoff-zero-retries
+adapter: scripted
+model: m
+effects:
+  - type: prompt
+    name: ask
+    template: "say hello"
+    retries: {max_attempts: 2, backoff_ms: 0}
+  - type: tool
+    name: check
+    provider: json
+    params: {mode: parse, input: "{\"a\": 1}"}
+    retries: {max_attempts: 2, backoff_ms: 0}
+    expect: {mode: model, template: "is {{value.a}} right?"}
+  - type: use
+    name: child
+    inline: |
+      effects:
+        - type: tool
+          name: t
+          provider: json
+          params: {mode: parse, input: "1"}
+    outputs:
+      t: {path: prime.t.value}
+    retries: {max_attempts: 2, backoff_ms: 0}
+    expect: {mode: model, template: "is {{value.t}} right?"}
