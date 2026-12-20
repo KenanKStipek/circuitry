@@ -1,0 +1,10 @@
+name: c920-preflight-soft-falls-back
+effects:
+  - type: prompt
+    name: draft
+    template: "Write a one-paragraph release note for: {{input.change}}"
+  - type: prompt
+    name: headline
+    provider: anthropic
+    on_error: skip
+    template: "Suggest a headline for: {{prime.draft.value}}"

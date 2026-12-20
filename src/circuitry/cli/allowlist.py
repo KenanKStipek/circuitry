@@ -116,9 +116,15 @@ class AdapterUsage:
 
     effect_name: str | None
     on_error: str  # "fail" | "skip" | "continue"
+    # The adapters of the effect's attempts after its first attempt on this
+    # one, in order: what a failure on this adapter moves on to. Empty for a
+    # model-mode condition, which has no other attempt.
+    later_adapters: tuple[str, ...] = ()
 
 
-def collect_adapter_usages(orch: dict[str, Any]) -> dict[str, list[AdapterUsage]]:
+def collect_adapter_usages(
+    orch: dict[str, Any], run_adapter: str | None = None
+) -> dict[str, list[AdapterUsage]]:
     """Collect, for each adapter referenced in the orchestration, every effect
     that uses it and that effect's ``on_error`` handling.
 
@@ -129,6 +135,10 @@ def collect_adapter_usages(orch: dict[str, Any]) -> dict[str, list[AdapterUsage]
     ``adapter:`` default that no effect ends up using (e.g. a tool-only
     orchestration) has no entry here — callers should treat that as hard,
     since there's no effect to prove it's safe to skip.
+
+    *run_adapter* is the run's own adapter, a prompt's attempt after its
+    ``provider:`` (see ``PromptRuntime._build_attempts``); it goes into each
+    usage's ``later_adapters`` and records no usage of its own.
     """
     usages: dict[str, list[AdapterUsage]] = {}
     if isinstance(orch, dict):
@@ -138,8 +148,8 @@ def collect_adapter_usages(orch: dict[str, Any]) -> dict[str, list[AdapterUsage]
             if isinstance(top_adapter, str) and top_adapter.strip()
             else None
         )
-        _walk_effects_usages(orch.get("effects"), default_adapter, usages)
-        _walk_effects_usages(orch.get("finally"), default_adapter, usages)
+        _walk_effects_usages(orch.get("effects"), default_adapter, usages, run_adapter)
+        _walk_effects_usages(orch.get("finally"), default_adapter, usages, run_adapter)
     return usages
 
 
@@ -147,6 +157,7 @@ def _walk_effects_usages(
     effects: Any,
     default_adapter: str | None,
     usages: dict[str, list[AdapterUsage]],
+    run_adapter: str | None,
 ) -> None:
     if not isinstance(effects, list):
         return
@@ -168,20 +179,27 @@ def _walk_effects_usages(
             )
             if not adapter_name:
                 adapter_name = default_adapter
-            if adapter_name:
-                usages.setdefault(adapter_name, []).append(
-                    AdapterUsage(effect_name, on_error)
+            fallback_names = [
+                fb_name
+                for tok in effect.get("provider_fallbacks") or []
+                if isinstance(tok, str)
+                and (fb_name := _provider_token_to_adapter(tok))
+            ]
+            # The prompt's attempts in `PromptRuntime._build_attempts`'s
+            # order: its own adapter, the run's, then its fallbacks.
+            attempt_adapters = [
+                name
+                for name in (adapter_name, run_adapter, *fallback_names)
+                if name
+            ]
+            for name in ([adapter_name] if adapter_name else []) + fallback_names:
+                later = attempt_adapters[attempt_adapters.index(name) + 1 :]
+                usages.setdefault(name, []).append(
+                    AdapterUsage(effect_name, on_error, tuple(later))
                 )
-            for tok in effect.get("provider_fallbacks") or []:
-                if isinstance(tok, str):
-                    fb_name = _provider_token_to_adapter(tok)
-                    if fb_name:
-                        usages.setdefault(fb_name, []).append(
-                            AdapterUsage(effect_name, on_error)
-                        )
         elif etype == "dynamic":
-            _walk_effects_usages(effect.get("effects"), default_adapter, usages)
-            _walk_effects_usages(effect.get("finally"), default_adapter, usages)
+            _walk_effects_usages(effect.get("effects"), default_adapter, usages, run_adapter)
+            _walk_effects_usages(effect.get("finally"), default_adapter, usages, run_adapter)
         elif etype in ("if", "conditional"):
             # `mode: model` (the compiler's default, see core/compiler.py) calls
             # generate() itself on the document's default adapter — there's no
@@ -194,8 +212,8 @@ def _walk_effects_usages(
                 usages.setdefault(default_adapter, []).append(
                     AdapterUsage(effect_name, on_error)
                 )
-            _walk_effects_usages(effect.get("then"), default_adapter, usages)
-            _walk_effects_usages(effect.get("else"), default_adapter, usages)
+            _walk_effects_usages(effect.get("then"), default_adapter, usages, run_adapter)
+            _walk_effects_usages(effect.get("else"), default_adapter, usages, run_adapter)
         elif etype == "loop":
             while_def = effect.get("while")
             if (
@@ -213,9 +231,9 @@ def _walk_effects_usages(
                 usages.setdefault(default_adapter, []).append(
                     AdapterUsage(effect_name, on_error)
                 )
-            _walk_effects_usages(effect.get("body"), default_adapter, usages)
+            _walk_effects_usages(effect.get("body"), default_adapter, usages, run_adapter)
         elif etype == "reflector":
-            _walk_effects_usages(effect.get("effects"), default_adapter, usages)
+            _walk_effects_usages(effect.get("effects"), default_adapter, usages, run_adapter)
         # `use` effects expand at compile time; not walked here either.
 
 
@@ -251,6 +269,39 @@ def skippable_effect_names(
         for u in usages.get(adapter_name, [])
         if u.on_error != "fail"
     ]
+
+
+def soft_dependency_outcomes(
+    adapter_name: str,
+    usages: dict[str, list[AdapterUsage]],
+    unavailable: set[str],
+) -> tuple[dict[str, list[str]], list[str]]:
+    """What each failure-tolerant effect using ``adapter_name`` does when it is
+    unavailable: ``(falls_back, skips)``.
+
+    ``falls_back`` maps the first later attempt's adapter that is not in
+    *unavailable* to the effects that fall back to it, in order of first
+    appearance; ``skips`` names the effects with no such attempt left.
+    """
+    falls_back: dict[str, list[str]] = {}
+    skips: list[str] = []
+    for u in usages.get(adapter_name, []):
+        if u.on_error == "fail":
+            continue
+        name = u.effect_name or "<unnamed>"
+        target = next(
+            (
+                later
+                for later in u.later_adapters
+                if later != adapter_name and later not in unavailable
+            ),
+            None,
+        )
+        if target is None:
+            skips.append(name)
+        else:
+            falls_back.setdefault(target, []).append(name)
+    return falls_back, skips
 
 
 def hard_effect_names(

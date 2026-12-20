@@ -1,0 +1,2 @@
+Warning: adapter 'groq' unavailable; effects ['headline'] will fall back to 'scripted'; effects ['greeting'] will skip (missing ['env:GROQ_API_KEY'])
+Warning: adapter 'openai' unavailable; effects ['headline'] will fall back to 'scripted' (missing ['env:OPENAI_API_KEY'])

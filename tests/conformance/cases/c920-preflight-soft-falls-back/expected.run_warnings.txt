@@ -1,0 +1,1 @@
+Warning: adapter 'anthropic' unavailable; effects ['headline'] will fall back to 'scripted' (missing ['env:ANTHROPIC_API_KEY'])

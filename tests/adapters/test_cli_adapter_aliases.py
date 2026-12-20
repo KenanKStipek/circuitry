@@ -351,8 +351,15 @@ def test_a_skippable_alias_with_a_missing_binary_is_a_warning_not_an_error(
         encoding="utf-8",
     )
     effect = {**_prompt("a", "claude_alt"), "on_error": "skip"}
+    # The alias is the run's adapter too, so the prompt has no other attempt.
     result = runner.invoke(
-        app, ["check", str(_doc(tmp_path, [effect])), "--config", str(config)]
+        app,
+        [
+            "check",
+            str(_doc(tmp_path, [effect], adapter="claude_alt")),
+            "--config",
+            str(config),
+        ],
     )
     assert result.exit_code == 0, result.output
     assert "claude_alt" in result.output and "will skip" in result.output

@@ -64,7 +64,7 @@ from .allowlist import (
     hard_effect_names,
     is_hard_adapter_dependency,
     profile_provider_denials,
-    skippable_effect_names,
+    soft_dependency_outcomes,
     walk_orchestration_refs,
 )
 from .config import CircuitryConfig, trust_store_path
@@ -1103,6 +1103,7 @@ def run(req: RunRequest) -> RunResult:
                 preflight_results,
                 preflight_runtime,
                 file_cache=file_cache,
+                run_adapter=resolved_adapter,
             )
             preflight_errors = format_preflight_errors(hard_results)
             if preflight_errors:
@@ -1956,13 +1957,14 @@ def validate(
             }
 
         document_adapter = orch.get("adapter")
+        run_adapter = (
+            document_adapter.strip()
+            if isinstance(document_adapter, str) and document_adapter.strip()
+            else (config.default_adapter if config is not None else None)
+        )
         lint_warnings += image_asset_warnings(
             orch,
-            default_adapter=(
-                document_adapter.strip()
-                if isinstance(document_adapter, str) and document_adapter.strip()
-                else (config.default_adapter if config is not None else None)
-            ),
+            default_adapter=run_adapter,
             runtime_cfg=config.runtime if config is not None else None,
         )
 
@@ -2026,6 +2028,7 @@ def validate(
                 preflight_results,
                 preflight_runtime,
                 file_cache=file_cache,
+                run_adapter=run_adapter,
             )
             preflight_errors = format_preflight_errors(hard_results)
             if preflight_errors:
@@ -2280,6 +2283,7 @@ def classify_preflight_results(
     runtime: dict[str, Any] | None = None,
     *,
     file_cache: dict[Path, bytes] | None = None,
+    run_adapter: str | None = None,
 ) -> tuple[list[tuple[str, CheckResult]], list[tuple[str, CheckResult]]]:
     """Split raw ``preflight()`` results into ``(hard, soft)``.
 
@@ -2295,9 +2299,19 @@ def classify_preflight_results(
 
     *file_cache*, when given, is the calling cycle's own cache (#405): the
     same document bytes ``preflight()`` itself just read, not a second read.
+
+    A soft result's warning says what each of its effects does (#920): an
+    effect with a later attempt on an adapter that is not failing here (the
+    run's own *run_adapter*, or one of its ``provider_fallbacks``) falls back
+    to the first such adapter; one with none left skips.
     """
     orch = load_orchestration_file(orchestration_path, file_cache=file_cache)
-    usages = collect_adapter_usages(orch)
+    usages = collect_adapter_usages(orch, run_adapter or None)
+    unavailable = {
+        label.split(":", 1)[1]
+        for label, result in results
+        if not result.ok and label.startswith("adapter:")
+    }
     hard: list[tuple[str, CheckResult]] = []
     soft: list[tuple[str, CheckResult]] = []
     for label, result in results:
@@ -2327,8 +2341,14 @@ def classify_preflight_results(
             else:
                 hard.append((label, result))
             continue
-        effects = skippable_effect_names(adapter_name, usages)
-        message = f"adapter '{adapter_name}' unavailable; effects {effects} will skip"
+        falls_back, skips = soft_dependency_outcomes(adapter_name, usages, unavailable)
+        outcomes = [
+            f"effects {effects} will fall back to '{target}'"
+            for target, effects in falls_back.items()
+        ]
+        if skips or not outcomes:
+            outcomes.append(f"effects {skips} will skip")
+        message = f"adapter '{adapter_name}' unavailable; " + "; ".join(outcomes)
         if result.message:
             message += f" ({result.message})"
         soft.append(

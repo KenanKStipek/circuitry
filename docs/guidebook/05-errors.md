@@ -225,7 +225,7 @@ Without the `has()` guard, a success or a code-less failure would read the secon
 
 Most failures should never reach the runtime. `cof check` validates a document against the schema and the static rules — namespace-rooted paths, unique sibling names, required schemas, well-formed templates, `use` cycles, unfetched library sources — and then runs *preflight*: every adapter and plugin the document references reports whether it can run (`check()`), so a missing API key or an uninstalled binary stops the run before the first model call rather than after the tenth. `cof doctor` runs the same checks against everything compiled in. `--skip-preflight` exists for the moments you know better.
 
-Preflight reads `on_error` too. When every prompt that uses an adapter has its own `on_error: skip` or `continue`, that adapter is a *soft* dependency: a missing credential becomes a warning that names the effects that will skip, `cof check` passes, and the run goes on with those values `null`. One prompt on that adapter without the handling makes it a hard dependency again, and the error names that prompt. Only each prompt's own `on_error` counts, not an enclosing container's. An adapter name that does not exist is always a hard failure.
+Preflight reads `on_error` too. When every prompt that uses an adapter has its own `on_error: skip` or `continue`, that adapter is a *soft* dependency: a missing credential becomes a warning, `cof check` passes, and the run goes on. The warning says what each of those prompts does. One with a later attempt on an adapter preflight did not find unavailable (the run's own adapter behind a `provider:`, or one of its `provider_fallbacks`) falls back to the first such adapter, and the warning names it; one with no attempt left will skip, its value `null`. One warning names both groups when an adapter has prompts of each kind. One prompt on that adapter without the handling makes it a hard dependency again, and the error names that prompt. Only each prompt's own `on_error` counts, not an enclosing container's. An adapter name that does not exist is always a hard failure.
 
 ```yaml
 # Only the headline needs Anthropic, and it is optional: with no ANTHROPIC_API_KEY set, cof check warns that `headline` will skip, and the run ends ok with the headline null
@@ -241,7 +241,7 @@ effects:
     template: "Suggest a headline for: {{prime.draft.value}}"
 ```
 
-The optional step is the one left on the document's `adapter:`. A `provider:` is only tried first: the run's own adapter stays behind it as the next attempt, so a `headline` given `provider: anthropic` would get its answer from the run's adapter instead of skipping.
+The optional step is the one left on the document's `adapter:`. A `provider:` is only tried first: the run's own adapter stays behind it as the next attempt, so in a document whose `adapter:` is another one, a `headline` given `provider: anthropic` would get its answer from that adapter instead of skipping, and preflight's warning would say so: `effects ['headline'] will fall back to '<that adapter>'`.
 
 Without `on_error: skip` on `headline`, the same missing key fails `cof check`, and `cof run` stops before `draft` runs.
 

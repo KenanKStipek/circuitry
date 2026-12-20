@@ -1,0 +1,9 @@
+{
+  "spec_case": "runtime-semantics.md §8.1 (preflight), issue #920",
+  "description": "A prompt with `provider: anthropic` and `on_error: skip`, with no ANTHROPIC_API_KEY and `scripted` as the run's adapter: the run's adapter is the prompt's next attempt, so preflight's soft warning says the effect falls back to 'scripted', and the run fills `prime.headline.value` from it.",
+  "engines": ["python", "electricity"],
+  "config": "config.json",
+  "cli_args": ["-e", "change=preflight wording"],
+  "expect": "success",
+  "compare_run_warnings": true
+}

@@ -1,0 +1,8 @@
+{
+  "spec_case": "runtime-semantics.md §8.1 (preflight), issue #920",
+  "description": "The run's adapter `groq` and the fallback `openai` both have no API key, and every prompt has `on_error: skip`/`continue`: one soft warning per adapter, `greeting` (no other attempt) will skip, `headline` passes over `openai` and falls back to 'scripted', which answers it.",
+  "engines": ["python", "electricity"],
+  "config": "config.json",
+  "expect": "success",
+  "compare_run_warnings": true
+}

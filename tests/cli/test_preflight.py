@@ -373,6 +373,118 @@ def test_validate_passes_with_warning_for_skippable_adapter(tmp_path: Path) -> N
     assert any("cyberdiner" in w and "annotate" in w for w in result["warnings"])
 
 
+# A prompt's attempts are its own adapter, the run's adapter, then its
+# `provider_fallbacks` (#920): the soft warning names where it falls back.
+
+
+def test_validate_says_an_optional_provider_falls_back_to_the_run_adapter(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    p = _write(
+        tmp_path,
+        "orch.yml",
+        "model: m\n"
+        "effects:\n"
+        "  - {type: prompt, name: draft, template: x}\n"
+        "  - {type: prompt, name: headline, provider: anthropic, on_error: skip, template: y}\n",
+    )
+    result = validate(p, config=CircuitryConfig(default_adapter="scripted"))
+    assert result["ok"] is True
+    assert (
+        "adapter 'anthropic' unavailable; effects ['headline'] will fall back to "
+        "'scripted' (missing ['env:ANTHROPIC_API_KEY'])"
+    ) in result["warnings"]
+
+
+def _classify_soft_warnings(
+    tmp_path: Path,
+    effects_yaml: str,
+    results: list[tuple[str, CheckResult]],
+    run_adapter: str | None,
+) -> list[str]:
+    p = _write(
+        tmp_path, "orch.yml", f"adapter: {run_adapter}\nmodel: m\neffects:\n" + effects_yaml
+    )
+    hard, soft = classify_preflight_results(p, results, run_adapter=run_adapter)
+    assert format_preflight_errors(hard) == []
+    return format_preflight_warnings(soft)
+
+
+def test_classify_says_an_effect_with_no_other_attempt_will_skip(tmp_path: Path) -> None:
+    warnings = _classify_soft_warnings(
+        tmp_path,
+        "  - {type: prompt, name: greeting, provider: groq, on_error: skip, template: x}\n",
+        [("adapter:groq", CheckResult(ok=False, missing=["env:GROQ_API_KEY"]))],
+        run_adapter="groq",
+    )
+    assert warnings == [
+        (
+            "adapter 'groq' unavailable; effects ['greeting'] will skip "
+            "(missing ['env:GROQ_API_KEY'])"
+        )
+    ]
+
+
+def test_classify_names_effects_that_fall_back_and_effects_that_skip_in_one_warning(
+    tmp_path: Path,
+) -> None:
+    warnings = _classify_soft_warnings(
+        tmp_path,
+        "  - {type: prompt, name: greeting, on_error: skip, template: x}\n"
+        "  - type: prompt\n"
+        "    name: headline\n"
+        "    provider_fallbacks: [scripted]\n"
+        "    on_error: continue\n"
+        "    template: y\n",
+        [
+            ("adapter:groq", CheckResult(ok=False, missing=["env:GROQ_API_KEY"])),
+            ("adapter:scripted", CheckResult(ok=True)),
+        ],
+        run_adapter="groq",
+    )
+    assert warnings == [
+        (
+            "adapter 'groq' unavailable; effects ['headline'] will fall back to 'scripted'; "
+            "effects ['greeting'] will skip (missing ['env:GROQ_API_KEY'])"
+        )
+    ]
+
+
+def test_classify_passes_over_an_unavailable_fallback(tmp_path: Path) -> None:
+    warnings = _classify_soft_warnings(
+        tmp_path,
+        "  - type: prompt\n"
+        "    name: summary\n"
+        "    provider: groq\n"
+        "    provider_fallbacks: [openai, scripted]\n"
+        "    on_error: skip\n"
+        "    template: x\n"
+        "  - type: prompt\n"
+        "    name: tagline\n"
+        "    provider: groq\n"
+        "    provider_fallbacks: [openai]\n"
+        "    on_error: skip\n"
+        "    template: y\n",
+        [
+            ("adapter:groq", CheckResult(ok=False, message="down")),
+            ("adapter:openai", CheckResult(ok=False, message="off")),
+            ("adapter:scripted", CheckResult(ok=True)),
+        ],
+        run_adapter="groq",
+    )
+    assert warnings == [
+        (
+            "adapter 'groq' unavailable; effects ['summary'] will fall back to 'scripted'; "
+            "effects ['tagline'] will skip (down)"
+        ),
+        (
+            "adapter 'openai' unavailable; effects ['summary'] will fall back to 'scripted'; "
+            "effects ['tagline'] will skip (off)"
+        ),
+    ]
+
+
 def test_validate_fails_without_on_error_same_orchestration(tmp_path: Path) -> None:
     """AC: same orchestration minus on_error: skip → preflight fails as today."""
     p = _write(

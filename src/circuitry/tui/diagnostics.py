@@ -547,8 +547,16 @@ def validate_report(
         except Exception as exc:
             issues.append(ValidationIssue("preflight", str(exc)))
         else:
+            document_adapter = orch.get("adapter")
             hard_results, soft_results = runtime_shim.classify_preflight_results(
-                path, results, config.runtime
+                path,
+                results,
+                config.runtime,
+                run_adapter=(
+                    document_adapter.strip()
+                    if isinstance(document_adapter, str) and document_adapter.strip()
+                    else config.default_adapter
+                ),
             )
             issues += [
                 ValidationIssue(
