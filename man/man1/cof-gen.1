@@ -14,7 +14,9 @@ Generates a new orchestration from a natural-language prompt, single-shot, by
 running one turn of the bundled agents/wizard.yml orchestration that drafts
 without asking a question, validates the draft and repairs it. A draft that
 still fails validation prints the validator's errors, exits 1 and writes
-nothing. For a multi-turn, clarifying-questions build instead, see cof wizard.
+nothing; a valid one is written, and the path is printed with the wizard's
+message, which names the assumptions it drafted on. For a multi-turn,
+clarifying-questions build instead, see cof wizard.
 .SH OPTIONS
 .TP
 .B NAME

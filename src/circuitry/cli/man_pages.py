@@ -409,7 +409,9 @@ PAGE_EXTRAS: dict[str, PageExtra] = {
             "single-shot, by running one turn of the bundled agents/wizard.yml "
             "orchestration that drafts without asking a question, validates "
             "the draft and repairs it. A draft that still fails validation "
-            "prints the validator's errors, exits 1 and writes nothing. For "
+            "prints the validator's errors, exits 1 and writes nothing; a "
+            "valid one is written, and the path is printed with the wizard's "
+            "message, which names the assumptions it drafted on. For "
             "a multi-turn, clarifying-questions build instead, see cof wizard."
         ),
         examples=(

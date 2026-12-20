@@ -48,13 +48,15 @@ effects:
 INVALID_ERRORS = ["effects[0].name: '1_bad_name' does not match the name pattern"]
 
 
-def _wizard_state(yaml_text: str, *, valid: bool, errors: list[str] | None = None) -> dict[str, Any]:
+def _wizard_state(
+    yaml_text: str, *, valid: bool, errors: list[str] | None = None, say: str = "Built it."
+) -> dict[str, Any]:
     """The state a drafting wizard turn leaves, at the turn contract's paths."""
     return {
         "prime": {
             "turn": {
                 "decide": {
-                    "respond": {"value": {"say": "Built it.", "yaml": yaml_text, "done": True}},
+                    "respond": {"value": {"say": say, "yaml": yaml_text, "done": True}},
                     "check": {"value": {"ok": valid, "errors": errors or [], "yaml": yaml_text}},
                     "done": {"value": valid},
                 }
@@ -70,13 +72,14 @@ def _fake_run(
     errors: list[str] | None = None,
     warnings: list[str] | None = None,
     captured: list[RunRequest] | None = None,
+    say: str = "Built it.",
 ):
     def _fake(req: RunRequest) -> RunResult:
         if captured is not None:
             captured.append(req)
         return RunResult(
             ok=True,
-            state=_wizard_state(yaml_text, valid=valid, errors=errors),
+            state=_wizard_state(yaml_text, valid=valid, errors=errors, say=say),
             warnings=warnings or [],
         )
 
@@ -145,6 +148,32 @@ def test_gen_out_writes_the_orchestration_document(tmp_path: Path) -> None:
     assert yaml.safe_load(out_path.read_text(encoding="utf-8")) == yaml.safe_load(VALID_DRAFT)
     # The default <name>.yml path is NOT also written when --out redirects.
     assert not Path(f"{orch_name}.yml").exists()
+
+
+def test_gen_prints_the_wizards_message_with_the_written_path(tmp_path: Path) -> None:
+    """The wizard's `say` text, which names the assumptions it drafted on,
+    is printed with the path the document was written to."""
+    out_path = tmp_path / "greeting_bot.yml"
+    say = "I assumed English and a one-line greeting; change the template to suit."
+
+    result, _ = _invoke(
+        ["greeting_bot", "make a greeting bot", "--out", str(out_path)], _fake_run(say=say)
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "greeting_bot.yml (checked: Valid)\n" in result.output
+    assert result.output.endswith(f"(checked: Valid)\nwizard  {say}\n")
+
+
+def test_gen_prints_no_wizard_line_when_the_wizard_says_nothing(tmp_path: Path) -> None:
+    out_path = tmp_path / "greeting_bot.yml"
+
+    result, _ = _invoke(
+        ["greeting_bot", "make a greeting bot", "--out", str(out_path)], _fake_run(say="")
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "wizard  " not in result.output
 
 
 def test_gen_prints_the_run_warnings(tmp_path: Path) -> None:
