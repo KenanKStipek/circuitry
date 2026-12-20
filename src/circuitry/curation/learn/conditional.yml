@@ -50,14 +50,14 @@ effects:
         template: "Welcome! You have standard access."
 
   # mode: model — the runtime asks the model this question, adds
-  # "Answer (yes/no):", and takes `then` on yes and `else` on no. Unlike a
-  # prompt's template, this one HTML-escapes `{{x}}`, so the request is
-  # written `{{{input.request}}}` to reach the model as typed.
+  # "Answer (yes/no):", and takes `then` on yes and `else` on no. The
+  # question is prompt text, like a prompt's template: `{{input.request}}`
+  # reaches the model as typed, quotes and `&` included.
   - type: if
     name: approval
     if:
       mode: model
-      template: "Does this request change or delete stored data? Request: {{{input.request}}}"
+      template: "Does this request change or delete stored data? Request: {{input.request}}"
     then:
       - type: yield
         name: reply
