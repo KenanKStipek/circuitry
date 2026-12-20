@@ -10,6 +10,7 @@ assertions read the run's final state.
 
 from __future__ import annotations
 
+import json
 import sys
 import types
 from dataclasses import dataclass, field
@@ -435,3 +436,64 @@ def test_classify_then_route_asks_to_rephrase_when_confidence_is_low(
         "I'm not sure what kind of answer you want. Are you asking what something is, "
         "how two things differ, or how to do something? Please rephrase: dynamic reflector\n"
     )
+
+
+def _critique(score: int, issues: list[str]) -> dict[str, Any]:
+    return {"text": json.dumps({"score": score, "issues": issues, "strengths": ["Short"]})}
+
+
+def test_critique_refine_loop_refines_the_previous_pass_and_retries_an_empty_critique(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    draft = 'Cold starts "hurt" & warm pools help.'
+    refined_0 = 'Cold starts add "seconds" & warm pools remove them.'
+    state, prompts = _run(
+        tmp_path,
+        monkeypatch,
+        "critique_refine_loop",
+        folder="patterns",
+        inputs={"topic": "serverless cold starts"},
+        replies={
+            "prime.draft": [{"text": draft}],
+            # Pass 0's first critique scores the draft low and lists no
+            # issue: the expect fails and the critique is asked again.
+            "prime.review.iter_0.critique_step.critique": [
+                _critique(3, []),
+                _critique(3, ["Name a number"]),
+            ],
+            "prime.review.iter_0.refine_step.refine": [{"text": refined_0}],
+            "prime.review": [{"text": "yes"}, {"text": "no"}],
+            "prime.review.iter_1.critique_step.critique": [_critique(9, [])],
+            "prime.review.iter_1.refine_step.refine": [{"text": "FINAL TEXT"}],
+        },
+    )
+    prime = state["prime"]
+    review = prime["review"]
+
+    def content(prompt: str) -> str:
+        return prompt.split("\nContent:\n", 1)[1]
+
+    # Pass 0 works on the draft and pass 1 on pass 0's refinement, each
+    # reaching the child as written: no HTML escaping of quotes or `&`.
+    assert [content(p) for p in prompts["prime.review.iter_0.critique_step.critique"]] == [
+        draft + "\n",
+        draft + "\n",
+    ]
+    assert content(prompts["prime.review.iter_1.critique_step.critique"][0]) == refined_0 + "\n"
+    assert prompts["prime.review"][0].split("Paragraph:\n", 1)[1].startswith(refined_0 + "\n")
+
+    # The expect retried pass 0's critique once; refine got the critique
+    # that passed, as JSON text.
+    critique_0 = review["iter_0"]["critique_step"]
+    assert critique_0["meta"]["retries_used"] == 1
+    assert critique_0["meta"]["expect"]["result"] is True
+    assert critique_0["value"]["critique"]["issues"] == ["Name a number"]
+    assert (
+        '\nFeedback:\n{"score":3,"issues":["Name a number"],"strengths":["Short"]}\n'
+        in prompts["prime.review.iter_0.refine_step.refine"][0]
+    )
+    assert "retries_used" not in review["iter_1"]["critique_step"]["meta"]
+
+    assert review["iter_0"]["refine_step"]["value"] == {"refined": refined_0}
+    assert review["last"]["refine_step"]["value"]["refined"] == "FINAL TEXT"
+    assert prime["final"]["value"] == "FINAL TEXT"

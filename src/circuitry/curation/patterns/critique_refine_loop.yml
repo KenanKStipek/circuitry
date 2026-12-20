@@ -4,21 +4,33 @@
 #
 # Demonstrates:
 #   - loop(while, mode: model) — the LLM judges whether to continue
-#   - use: with ref + outputs (declared-outputs mode → flat dict at .value)
-#   - a chained body: refine_step reads critique_step's output from the same
-#     pass via the within-iteration form {{prime.<step>.value}}
-#   - prime.<loop>.prev.<step>.value — critique_step critiques the PREVIOUS
-#     pass's refinement, not the original draft on every pass. Absent on the
-#     first pass, so the inverted Mustache section falls back to the draft.
+#   - use: reading the outputs each utility's interface declares —
+#     critique_step.value.critique ({score, issues, strengths}) and
+#     refine_step.value.refined — with no `outputs:` of its own
+#   - use inputs passed with {from: …}: a `{{…}}` template HTML-escapes a
+#     `use` input (`"` → `&quot;`), so text and JSON go by reference instead;
+#     `as: json` hands the critique object to refine as JSON text
+#   - expect: + retries: on a use — a critique that scores the text low but
+#     lists no issue gives refine nothing to fix, so it is asked again
+#   - prime.<loop>.prev.<step>.value — each pass works on the PREVIOUS pass's
+#     refinement, not the original draft on every pass. Absent on the first
+#     pass, so the inverted Mustache section falls back to the draft.
+#   - a yield for `final`: it only repeats the last refinement, so it needs
+#     no model call
 #
 # State paths:
-#   draft.value                                                 — initial draft
-#   review.iter_<N>.critique_step.value                         — per-iteration critique
-#   review.iter_<N>.refine_step.value                           — per-iteration refined text
-#   review.last.refine_step.value                               — the final pass's refinement
+#   draft.value                                — initial draft
+#   review.iter_<N>.current.value              — the text pass N works on
+#   review.iter_<N>.critique_step.value.critique — pass N's {score, issues, strengths}
+#   review.iter_<N>.refine_step.value.refined  — pass N's refined text
+#   review.last.refine_step.value.refined      — the final pass's refinement
+#   final.value                                — the same text, the run's answer
 #
 # Run:
 #   cof run patterns/critique_refine_loop -e topic="serverless cold-start tradeoffs"
+
+name: critique_refine_loop
+description: Drafts a paragraph on a topic, then critiques and refines it in a loop until the model judges it needs no more revision, at most three passes.
 
 interface:
   inputs:
@@ -39,48 +51,48 @@ effects:
     min_iterations: 1
     while:
       mode: model
+      # {{{…}}}: a model condition's template HTML-escapes {{…}}.
       template: |
         Does this paragraph still need substantive revision for clarity, accuracy, or brevity?
         Answer yes if at least one significant flaw remains; otherwise answer no.
 
         Paragraph:
-        {{prime.refine_step.value.refined}}
+        {{{prime.refine_step.value.refined}}}
     body:
+      # The text this pass works on: the previous pass's refinement — not
+      # this pass's own (unwritten) refine_step, and not the first pass's
+      # draft forever. Absent on pass 0 (prime.review.prev), so the inverted
+      # section falls back to the initial draft. A yield's template does not
+      # HTML-escape.
+      - type: yield
+        name: current
+        template: >-
+          {{#prime.review.prev}}{{prime.review.prev.refine_step.value.refined}}{{/prime.review.prev}}{{^prime.review.prev}}{{prime.draft.value}}{{/prime.review.prev}}
+
       - type: use
         name: critique_step
         ref: utilities/critique
         inputs:
-          # The previous pass's refinement — not this pass's own (unwritten)
-          # refine_step, and not the first pass's draft forever. Absent on
-          # pass 0 (prime.review.prev), so the inverted section falls back
-          # to the initial draft.
-          content: >-
-            {{#prime.review.prev}}{{prime.review.prev.refine_step.value.refined}}{{/prime.review.prev}}{{^prime.review.prev}}{{prime.draft.value}}{{/prime.review.prev}}
+          # Within-iteration reference: this pass's own `current`.
+          content: {from: prime.current.value}
           criteria: "clarity, accuracy, brevity, voice"
-        outputs:
-          score: {path: prime.critique.value.score}
-          issues: {path: prime.critique.value.issues}
-          strengths: {path: prime.critique.value.strengths}
+        expect: "value.critique.score >= 8 || size(value.critique.issues) > 0"
+        retries: {max_attempts: 2, backoff_ms: 100}
 
       - type: use
         name: refine_step
         ref: utilities/refine
         inputs:
-          content: >-
-            {{#prime.review.prev}}{{prime.review.prev.refine_step.value.refined}}{{/prime.review.prev}}{{^prime.review.prev}}{{prime.draft.value}}{{/prime.review.prev}}
-          # Within-iteration reference: critique_step ran a moment ago in THIS
-          # pass. prime.review.iter_0.critique_step.value would pin every pass
-          # to the first one's critique.
-          feedback: "{{prime.critique_step.value}}"
-        outputs:
-          refined: {path: prime.refine.value}
+          content: {from: prime.current.value}
+          # The whole critique, issues and strengths, as JSON text: refine
+          # applies every issue and keeps every strength. critique_step ran a
+          # moment ago in THIS pass; prime.review.iter_0.critique_step would
+          # pin every pass to the first one's critique.
+          feedback: {from: prime.critique_step.value.critique, as: json}
 
   # After the loop, expose the latest refinement as the orchestration's final
   # answer. `last` is the final completed pass — the loop's iteration count is
   # data-dependent, so no fixed iter_<N> can name it.
-  - type: prompt
+  - type: yield
     name: final
-    template: |
-      Output the refined paragraph unchanged. No commentary, no markdown.
-
-      {{prime.review.last.refine_step.value.refined}}
+    template: "{{prime.review.last.refine_step.value.refined}}"
