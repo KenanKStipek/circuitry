@@ -25,7 +25,7 @@ Top-level fields of an orchestration YAML file:
 |-------|------|----------|---------|-------------|
 | `effects` | array | **yes** | — | Ordered list of top-level effects to execute |
 | `adapter` | string | no | from config.json | Adapter: e.g. `ollama`, `openai`, `anthropic`, `litellm`, `cyberdiner` (job queue; `model:` is a tier), `pi` / `claude_code` (a coding-agent CLI through its own login — see [below](#coding-agent-cli-adapters-pi-and-claude_code)), `host_claude` (MCP-only — see below), `scripted` (deterministic, no-network replies for testing — see below). Full compiled-in list: `cof list --extensions` |
-| `model` | string | no | from config.json | Model identifier (e.g. `llama3`, `gpt-4o`, `claude-haiku-20240307`) |
+| `model` | string | no | from config.json | Model identifier (e.g. `llama3.1:8b`, `gpt-4.1`, `claude-sonnet-5-5`) |
 | `flow` | string | no | `chain` | Top-level flow for the implicit root dynamic. `chain` or `tree` |
 | `version` | string | no | — | Free-form version string for **this document**, e.g. `"1.2.0"` |
 | `interface` | object | no | — | Declared `inputs` / `outputs` — see [Interface](#interface) |
@@ -58,7 +58,7 @@ This is the trust boundary for someone else's orchestration: the document decide
 **Minimal valid file:**
 ```yaml
 adapter: ollama
-model: llama3
+model: llama3.1:8b
 
 effects:
   - type: prompt
