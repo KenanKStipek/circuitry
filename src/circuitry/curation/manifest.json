@@ -82,11 +82,19 @@
       "file": "learn/reflector.yml",
       "category": "learn",
       "intent": "reflector primitive — runtime effect generation",
-      "description": "Template: reflector — runtime plan generation and execution.",
-      "primitives": ["reflector", "prompt"],
+      "description": "Template: a reflector asks a model for a plan of effects that advances a goal, runs the plan, and plans again, until a plan says it is done or max_iterations passes have run. The goal is a yield named goal, which the built-in planning prompt reads.",
+      "when_to_use": "Reach for it when the steps a task needs aren't known until the run: the model writes them, as effects, from a goal.",
+      "primitives": ["yield", "reflector", "prompt"],
       "difficulty": "advanced",
       "backends": ["llm"],
-      "inputs": {}
+      "inputs": {
+        "goal": {"type": "string", "required": true, "description": "What the plans should achieve."}
+      },
+      "outputs": {
+        "iterations": {"type": "array", "path": "prime.plan.meta.iterations", "description": "One record per pass: the plan text, its done flag, any error."},
+        "generated": {"type": "object", "path": "prime.plan.generated", "description": "What each pass's plan wrote, under iter_<N>, by effect name."}
+      },
+      "example": "cof run learn/reflector -e goal='Write a one-page guide to brewing green tea.'"
     },
     {
       "name": "learn/cyberdiner_hello",

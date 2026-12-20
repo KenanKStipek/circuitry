@@ -159,3 +159,40 @@ def test_conditional_model_mode_if_answers_a_read_only_request(
         "Answer this request in two sentences: What is a vector clock?"
     ]
     assert prime["review"]["reply"]["value"] == "AN ANSWER"
+
+
+def _plan(done: bool, name: str) -> dict[str, Any]:
+    return {
+        "text": yaml.safe_dump(
+            {"done": done, "effects": [{"type": "prompt", "name": name, "template": "Write it."}]}
+        )
+    }
+
+
+def test_reflector_plans_from_the_goal_input_and_stops_at_max_iterations(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    goal = 'Write a "short" guide & checklist.'
+    prime, prompts = _run(
+        tmp_path,
+        monkeypatch,
+        "reflector",
+        inputs={"goal": goal},
+        # Neither plan says done, so only max_iterations (2) ends the
+        # reflector; a third planning call would find no reply.
+        replies={
+            "prime.plan.inner.propose_steps": [_plan(False, "outline"), _plan(False, "draft")],
+            "prime.plan.generated.iter_0.outline": [{"text": "OUTLINE"}],
+            "prime.plan.generated.iter_1.draft": [{"text": "DRAFT"}],
+        },
+    )
+    assert prime["goal"]["value"] == goal
+    planning = prompts["prime.plan.inner.propose_steps"]
+    assert len(planning) == 2
+    # The built-in planning prompt carries the yield's goal, then the
+    # file's own template last.
+    assert f"Goal:\n{goal}\n" in planning[0]
+    assert planning[0].endswith("Follow the OUTPUT SHAPE and HARD RULES above.\nWrite the plan now.\n")
+    assert prime["plan"]["generated"]["iter_0"]["outline"]["value"] == "OUTLINE"
+    assert prime["plan"]["generated"]["iter_1"]["draft"]["value"] == "DRAFT"
+    assert [rec["done"] for rec in prime["plan"]["meta"]["iterations"]] == [False, False]
