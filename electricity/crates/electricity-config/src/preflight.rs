@@ -298,19 +298,20 @@ fn effect_name_or_unnamed(effect_name: Option<&str>) -> String {
     }
 }
 
+/// One adapter's raw preflight result: its name and its `check()`.
+pub type PreflightResult = (String, CheckResult);
+
+/// [`classify_preflight_results`]'s own `(hard, soft)` return pair.
+pub type ClassifiedPreflightResults = (Vec<PreflightResult>, Vec<PreflightResult>);
+
 /// `runtime_shim.py::classify_preflight_results`: splits raw preflight
 /// results into `(hard, soft)`. *known_adapter_names* is Circuitry's
 /// own full registry (`electricity_vm::adapter_names::ADAPTER_NAMES`,
 /// passed in by the caller so this crate never depends on
 /// `electricity-vm`). *run_adapter* is the run's own adapter: a soft
 /// result's warning says an effect falls back to the first later
-/// attempt's adapter not failing here, or skips when none is left
-/// (#920).
-pub type PreflightResult = (String, CheckResult);
-
-/// [`classify_preflight_results`]'s own `(hard, soft)` return pair.
-pub type ClassifiedPreflightResults = (Vec<PreflightResult>, Vec<PreflightResult>);
-
+/// attempt's adapter not reported unavailable here, or skips when none
+/// is left (#920).
 pub fn classify_preflight_results(
     document: &Value,
     results: Vec<PreflightResult>,

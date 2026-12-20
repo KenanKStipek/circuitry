@@ -241,7 +241,7 @@ effects:
     template: "Suggest a headline for: {{prime.draft.value}}"
 ```
 
-The optional step is the one left on the document's `adapter:`. A `provider:` is only tried first: the run's own adapter stays behind it as the next attempt, so a `headline` given `provider: anthropic` would get its answer from the run's adapter instead of skipping, and preflight's warning would say so: `effects ['headline'] will fall back to '<the run's adapter>'`.
+The optional step is the one left on the document's `adapter:`. A `provider:` is only tried first: the run's own adapter stays behind it as the next attempt, so in a document whose `adapter:` is another one, a `headline` given `provider: anthropic` would get its answer from that adapter instead of skipping, and preflight's warning would say so: `effects ['headline'] will fall back to '<that adapter>'`.
 
 Without `on_error: skip` on `headline`, the same missing key fails `cof check`, and `cof run` stops before `draft` runs.
 
