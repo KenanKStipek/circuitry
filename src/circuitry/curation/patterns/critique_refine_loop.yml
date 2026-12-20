@@ -51,13 +51,14 @@ effects:
     min_iterations: 1
     while:
       mode: model
-      # {{{…}}}: a model condition's template HTML-escapes {{…}}.
+      # A model condition's question is prompt text: {{…}} does not
+      # HTML-escape.
       template: |
         Does this paragraph still need substantive revision for clarity, accuracy, or brevity?
         Answer yes if at least one significant flaw remains; otherwise answer no.
 
         Paragraph:
-        {{{prime.refine_step.value.refined}}}
+        {{prime.refine_step.value.refined}}
     body:
       # The text this pass works on: the previous pass's refinement — not
       # this pass's own (unwritten) refine_step, and not the first pass's

@@ -467,8 +467,8 @@ pub fn render_template_with_root<R: ScopeRoot>(
 /// [render_template_with_root] itself is this function called with
 /// escape: true, so every existing caller's own output stays byte for
 /// byte unchanged. Prompt text (a prompt/yield effect's own template/
-/// messages[].content, a declared prompt, a prompt file) renders with
-/// escape: false; everything else (tool params/params_json, use
+/// messages[].content, a declared prompt, a prompt file, a model-mode
+/// if/while/expect template) renders with escape: false; everything else (tool params/params_json, use
 /// inputs/inline, asset refs) keeps escape: true (runtime-semantics.md
 /// section 3.4's own table).
 pub fn render_template_with_root_and_escape<R: ScopeRoot>(

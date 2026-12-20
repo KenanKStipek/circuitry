@@ -2,7 +2,7 @@
 //! shared by `tool`/`use` effects.
 
 use crate::CompileError;
-use crate::compile::coerce::{get_truthy, py_int};
+use crate::compile::coerce::{get_present, get_truthy, py_int};
 use crate::compile::templates::template_text;
 use crate::state_ns::{validate_cel_expr, validate_cel_syntax};
 use electricity_bytecode::{Escape, ExpectCondition, RetryPolicy};
@@ -10,7 +10,8 @@ use electricity_value::{Dict, Value};
 use std::collections::BTreeSet;
 
 /// `retries:` on a `tool`/`use` effect -- same shape/defaults as a
-/// prompt's (#273). Ports `core/compiler.py::_compile_retries`.
+/// prompt's (#273). Ports `core/compiler.py::_compile_retries` and
+/// `_retry_backoff_ms`.
 pub(crate) fn compile_retries(effect: &Dict) -> Option<RetryPolicy> {
     let Some(Value::Dict(retries_raw)) = effect.get(&Value::Str("retries".to_string())) else {
         return None;
@@ -19,7 +20,9 @@ pub(crate) fn compile_retries(effect: &Dict) -> Option<RetryPolicy> {
         .map(py_int)
         .unwrap_or(1)
         .clamp(0, i64::from(u32::MAX)) as u32;
-    let backoff_ms = get_truthy(retries_raw, "backoff_ms")
+    // `backoff_ms: 0` means no wait between attempts; only a missing (or
+    // `null`) value gets the default of 1000 (#926).
+    let backoff_ms = get_present(retries_raw, "backoff_ms")
         .map(py_int)
         .unwrap_or(1000)
         .clamp(0, i64::from(u32::MAX)) as u32;
@@ -85,12 +88,14 @@ pub(crate) fn compile_expect(
                          requires a non-empty 'template' field."
                     )));
                 };
+                // The rendered text is the model's question -- prompt
+                // text, so `{{x}}` does not HTML-escape (#925).
                 let text = template_text(
                     template_raw,
                     effect_path,
                     "expect.template",
                     false,
-                    Escape::Html,
+                    Escape::None,
                 )?;
                 return Ok(Some(ExpectCondition::Model { template: text }));
             }
@@ -159,6 +164,39 @@ mod tests {
             Some(RetryPolicy {
                 max_attempts: 3,
                 backoff_ms: 500
+            })
+        );
+    }
+
+    /// `backoff_ms: 0` is no wait between attempts, never the 1000
+    /// default (#926).
+    #[test]
+    fn retries_backoff_ms_zero_is_no_wait() {
+        let retries = dict(vec![
+            ("max_attempts", Value::Int(2.into())),
+            ("backoff_ms", Value::Int(0.into())),
+        ]);
+        let effect = dict(vec![("retries", Value::Dict(retries))]);
+        assert_eq!(
+            compile_retries(&effect),
+            Some(RetryPolicy {
+                max_attempts: 2,
+                backoff_ms: 0
+            })
+        );
+    }
+
+    /// `backoff_ms: null` is the same as leaving it out: the 1000
+    /// default.
+    #[test]
+    fn retries_backoff_ms_null_is_the_default() {
+        let retries = dict(vec![("backoff_ms", Value::None)]);
+        let effect = dict(vec![("retries", Value::Dict(retries))]);
+        assert_eq!(
+            compile_retries(&effect),
+            Some(RetryPolicy {
+                max_attempts: 1,
+                backoff_ms: 1000
             })
         );
     }

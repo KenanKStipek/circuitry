@@ -10,7 +10,7 @@
       ],
       [
         "content-length",
-        "182"
+        "172"
       ],
       [
         "content-type",
@@ -21,7 +21,7 @@
         "127.0.0.1:<MOCK_PORT>"
       ]
     ],
-    "body": "{\"model\": \"m\", \"messages\": [{\"role\": \"user\", \"content\": \"Evaluate the following condition and respond with ONLY 'yes' or 'no':\\n\\nproceed with &lt;&amp;'&gt;?\\n\\nAnswer (yes/no):\"}]}"
+    "body": "{\"model\": \"m\", \"messages\": [{\"role\": \"user\", \"content\": \"Evaluate the following condition and respond with ONLY 'yes' or 'no':\\n\\nproceed with <&'>?\\n\\nAnswer (yes/no):\"}]}"
   },
   {
     "method": "POST",

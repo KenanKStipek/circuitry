@@ -675,12 +675,14 @@ fn compile_condition_labeled(
             )));
         };
         let template = template.py_str();
+        // The rendered text is the model's question -- prompt text, so
+        // `{{x}}` does not HTML-escape (#925).
         let text = template_text(
             &template,
             effect_path,
             &format!("{field}.template"),
             false,
-            Escape::Html,
+            Escape::None,
         )?;
         Ok(Condition::Model { template: text })
     }

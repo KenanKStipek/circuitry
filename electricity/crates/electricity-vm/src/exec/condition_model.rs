@@ -15,7 +15,7 @@
 
 use crate::adapter::{CallContext, GenerateOptions, GenerateResult};
 use crate::{CancellationToken, RunContext, VmError};
-use electricity_bytecode::{EffectPath, TemplateText};
+use electricity_bytecode::{EffectPath, Escape, TemplateText};
 use electricity_template::ScopeRoot;
 use electricity_tools::PyExc;
 use electricity_value::Value;
@@ -97,10 +97,11 @@ pub async fn evaluate_model_condition<R: ScopeRoot>(
         });
     }
 
-    let rendered = match electricity_template::render_template_with_root(
+    let rendered = match electricity_template::render_template_with_root_and_escape(
         &template.source,
         ctx,
         kind.label(),
+        matches!(template.escape, Escape::Html),
     ) {
         Ok(text) => text,
         Err(err) => {
@@ -303,10 +304,11 @@ pub async fn evaluate_model_expect<R: ScopeRoot>(
         inner: ctx,
     };
 
-    let rendered = electricity_template::render_template_with_root(
+    let rendered = electricity_template::render_template_with_root_and_escape(
         &template.source,
         &overlay,
         "expect.template",
+        matches!(template.escape, Escape::Html),
     )
     .map_err(|err| ExpectCallError::Raised {
         message: err.to_string(),
@@ -442,7 +444,6 @@ mod tests {
     use crate::adapter::{Adapter, AdapterError, AdapterRegistry, CheckResult};
     use crate::retry::RetryInfo;
     use async_trait::async_trait;
-    use electricity_bytecode::template::Escape;
     use electricity_config::ComplexitySettings;
     use electricity_tools::ToolRegistry;
     use std::cell::RefCell;
@@ -543,8 +544,10 @@ mod tests {
         }
     }
 
+    /// The compiler's own shape for a model-mode `if`/`while`/`expect:`
+    /// template: non-composable, unescaped prompt text (#925).
     fn plain_template(source: &str) -> TemplateText {
-        TemplateText::new(source, false, Escape::Html)
+        TemplateText::new(source, false, Escape::None)
     }
 
     /// Mirrors `exec::prompt::tests::test_run_ctx` -- built fresh here
@@ -704,6 +707,33 @@ mod tests {
                  more?\n\nShould the loop continue? Answer (yes/no):"
             );
         });
+    }
+
+    /// #925: the question a model-mode `if`/`while` asks is prompt
+    /// text -- `{{x}}` inserts `&`, `<` and `"` as written.
+    #[tokio::test]
+    async fn a_model_if_and_while_render_double_braces_unescaped() {
+        for kind in [ConditionKind::If, ConditionKind::While] {
+            let adapter = Rc::new(FakeAdapter::replying(Ok(reply("no", 1, 2))));
+            with_run_ctx!(adapter.clone(), false, |run_ctx| {
+                let template = plain_template("Is {{x}} a change?");
+                let ctx = Value::Dict(IndexMap::from([(
+                    Value::from("x"),
+                    Value::from("\"drop <users> & logs\""),
+                )]));
+                let token = CancellationToken::new();
+                let path = EffectPath::root();
+                evaluate_model_condition(kind, &template, &ctx, &path, &run_ctx, &token)
+                    .await
+                    .expect("not cancelled");
+                let calls = adapter.calls.borrow();
+                assert!(
+                    calls[0].1.contains("Is \"drop <users> & logs\" a change?"),
+                    "{}",
+                    calls[0].1
+                );
+            });
+        }
     }
 
     #[tokio::test]
@@ -912,6 +942,37 @@ mod tests {
             .expect("not raised");
             let calls = adapter.calls.borrow();
             assert!(calls[0].1.contains("go ahead?"), "{}", calls[0].1);
+        });
+    }
+
+    /// #925: the question a model-mode `expect:` asks is prompt text --
+    /// `{{value}}` inserts `&`, `<` and `"` as written.
+    #[tokio::test]
+    async fn a_model_expect_renders_double_braces_unescaped() {
+        let adapter = Rc::new(FakeAdapter::replying(Ok(reply("yes", 1, 1))));
+        with_run_ctx!(adapter.clone(), false, |run_ctx| {
+            let template = plain_template("Is {{value}} a change?");
+            let ctx = Value::Dict(IndexMap::new());
+            let token = CancellationToken::new();
+            let path = EffectPath::root();
+            evaluate_model_expect(
+                &template,
+                &Value::from("\"drop <users> & logs\""),
+                &Value::None,
+                &ctx,
+                &path,
+                7,
+                &run_ctx,
+                &token,
+            )
+            .await
+            .expect("not raised");
+            let calls = adapter.calls.borrow();
+            assert!(
+                calls[0].1.contains("Is \"drop <users> & logs\" a change?"),
+                "{}",
+                calls[0].1
+            );
         });
     }
 

@@ -162,8 +162,8 @@ def test_conditional_model_mode_if_holds_a_data_changing_request(
         replies={"prime.approval": [{"text": "Yes."}]},
     )
     prime = state["prime"]
-    # The model-mode condition is the only model call, and the request
-    # reaches it unescaped.
+    # The model-mode condition is the only model call, and its
+    # `{{input.request}}` reaches it unescaped: quotes and `&` as typed.
     assert list(prompts) == ["prime.approval"]
     assert request in prompts["prime.approval"][0]
     assert prime["approval"]["meta"]["answer"] == "Yes."
@@ -494,6 +494,8 @@ def test_critique_refine_loop_refines_the_previous_pass_and_retries_an_empty_cri
         draft + "\n",
     ]
     assert content(prompts["prime.review.iter_1.critique_step.critique"][0]) == refined_0 + "\n"
+    # The while condition's `{{prime.refine_step.value.refined}}` is
+    # prompt text too: pass 0's refinement reaches the model as written.
     assert prompts["prime.review"][0].split("Paragraph:\n", 1)[1].startswith(refined_0 + "\n")
 
     # The expect retried pass 0's critique once; refine got the critique

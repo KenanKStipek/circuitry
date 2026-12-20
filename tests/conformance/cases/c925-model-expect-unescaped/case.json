@@ -1,0 +1,15 @@
+{
+  "spec_case": "issue #925: a model-mode `if`/`while`/`expect:` template renders `{{x}}` without HTML-escaping",
+  "description": "A `tool`'s model-mode `expect:` template is prompt text: `{{input.request}}` and `{{value.request}}`, both holding `&`, `<` and `\"`, reach the model's request (`expected.http_requests.json`) as written, not HTML-escaped. The tool's own `params` take the input with `{from: ...}`, so `value.request` holds it as typed.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "config": "config.json",
+  "expect": "success",
+  "mock_http_fixture": "mock-http.yaml",
+  "cli_args": [
+    "-e",
+    "request=drop \"users\" & <logs>"
+  ]
+}

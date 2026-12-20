@@ -570,10 +570,12 @@ unrendered text (confirmed in `core/prompt.py:453` `execute()`: a
 
 Every string-bearing field below is Mustache-rendered against the current
 `ctx` (root state plus whatever the enclosing scope overlay/sibling-merge
-adds, §2.4). Each is marked **prompt text** (`escape=False`, §3.1; `{{>
-name}}` composition, §3.6 — both together) or **escaped** (chevron's
-default; `{{> name}}` composition still applies to the four marked so, but
-anything else in the same template keeps escaping):
+adds, §2.4). Each is marked **prompt text** (`escape=False`, §3.1) or
+**escaped** (chevron's default); the last column says whether `{{> name}}`
+composition (§3.6) applies — in an escaped template it splices its text in
+unescaped, but anything else in the same template keeps escaping. The
+question a model-mode condition or `expect:` asks is prompt text (#925),
+without composition:
 
 | Field | Escaping | `{{> name}}` |
 |---|---|---|
@@ -586,8 +588,8 @@ anything else in the same template keeps escaping):
 | tool `params_json` (one template, `json.loads`-parsed after rendering — not leaf-by-leaf) | escaped | yes |
 | `use.inline` (rendered **once**, against the *parent's* context, before the result is parsed as YAML — §9 Quirk Q3) | escaped | yes |
 | `use.inputs` (every string leaf that is not a `{from:...}` reference) | escaped | yes |
-| `if.template`/`while.template` (model-mode conditions) | escaped | no — unconditional partial error |
-| `expect.template` (model-mode expect) | escaped | no — unconditional partial error |
+| `if.template`/`while.template` (model-mode conditions) | prompt text | no — unconditional partial error |
+| `expect.template` (model-mode expect) | prompt text | no — unconditional partial error |
 | asset `ref` (image paths/URLs) | escaped | no — unconditional partial error |
 
 "No — unconditional partial error": these three never reach §3.6's expansion
