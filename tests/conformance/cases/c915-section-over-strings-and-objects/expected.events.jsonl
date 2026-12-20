@@ -1,0 +1,6 @@
+{"v":1,"seq":0,"ts":"2026-12-20T02:03:02.321Z","ev":"run_start","run_id":"b10c84a8-b505-4346-a068-8515873b8ef1","orchestration":"orchestration.yml","label":"c915-section-over-strings-and-objects","config":null,"engine":"cof 0.1.0","pid":89224}
+{"v":1,"seq":1,"ts":"2026-12-20T02:03:02.322Z","ev":"start","id":0,"path":"prime"}
+{"v":1,"seq":2,"ts":"2026-12-20T02:03:02.322Z","ev":"start","id":1,"path":"prime.allowed_labels"}
+{"v":1,"seq":3,"ts":"2026-12-20T02:03:02.322Z","ev":"end","id":1,"path":"prime.allowed_labels","ok":true,"ms":0}
+{"v":1,"seq":4,"ts":"2026-12-20T02:03:02.322Z","ev":"end","id":0,"path":"prime","ok":true,"ms":0}
+{"v":1,"seq":5,"ts":"2026-12-20T02:03:02.322Z","ev":"run_end","ok":true}

@@ -1,0 +1,18 @@
+name: c915-section-over-strings-and-objects
+effects:
+  - type: yield
+    name: allowed_labels
+    template: |-
+      {{#labels}}
+      {{#label}}
+      - {{label}}{{#description}}: {{description}}{{/description}}
+      {{/label}}
+      {{^label}}
+      - {{.}}
+      {{/label}}
+      {{/labels}}
+    inputs:
+      labels:
+        - {label: bug, description: "something that worked & now doesn't"}
+        - {label: feature}
+        - question

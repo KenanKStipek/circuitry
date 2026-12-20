@@ -1,0 +1,6 @@
+{
+  "spec_case": "issue #915",
+  "description": "A list section whose items are a mix of plain strings and `{label, description}` objects, the shape `utilities/classify` takes its `labels` in: inside the section, `{{#label}}` is truthy for an object item that has a non-empty `label` and renders `{{label}}` plus `{{description}}` when it has one; for a plain-string item `label` is missing (a string has no keys, and no enclosing scope has one), so `{{^label}}` renders the item itself with `{{.}}`.",
+  "engines": ["python", "electricity"],
+  "expect": "success"
+}

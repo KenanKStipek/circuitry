@@ -32,26 +32,19 @@
       "inputs": {}
     },
     {
-      "name": "learn/dynamic_chain",
-      "file": "learn/dynamic_chain.yml",
+      "name": "learn/dynamic",
+      "file": "learn/dynamic.yml",
       "category": "learn",
-      "intent": "dynamic primitive — chain flow (sequential, each step sees prior outputs)",
-      "description": "Template: dynamic chain — sequential multi-step pipeline.",
-      "primitives": ["dynamic", "prompt"],
+      "intent": "dynamic primitive — chain flow, tree flow, and a finally: block",
+      "description": "Template: a dynamic chain whose steps read each other's output, a dynamic tree whose steps read one input side by side, and a finally: block that runs however the tree ends.",
+      "when_to_use": "Reach for it when steps belong together as one step: in order, each building on the last (chain), or independent readings of the same input run in parallel (tree), with cleanup that must run either way (finally:).",
+      "primitives": ["dynamic", "prompt", "report"],
       "difficulty": "beginner",
       "backends": ["llm"],
-      "inputs": {}
-    },
-    {
-      "name": "learn/dynamic_tree",
-      "file": "learn/dynamic_tree.yml",
-      "category": "learn",
-      "intent": "dynamic primitive — tree flow (all steps share the same input snapshot)",
-      "description": "Template: dynamic tree — parallel fan-out execution.",
-      "primitives": ["dynamic", "prompt"],
-      "difficulty": "beginner",
-      "backends": ["llm"],
-      "inputs": {}
+      "inputs": {
+        "text": {"type": "string", "required": true, "description": "A sentence for the tree's three steps to read."}
+      },
+      "example": "cof run learn/dynamic -e text='Photosynthesis turns sunlight into chemical energy stored in glucose.'"
     },
     {
       "name": "learn/conditional",
@@ -209,13 +202,13 @@
       "category": "utilities",
       "intent": "Assign one label from a fixed set to a piece of content.",
       "description": "Returns the chosen label (verbatim from the input set) plus a 0–1 confidence.",
-      "when_to_use": "Routing the orchestration based on content type — intent classification, triage.",
+      "when_to_use": "Routing the orchestration based on content type — intent classification, triage, or picking one of N branches for an `if` to dispatch on.",
       "primitives": ["prompt"],
       "difficulty": "beginner",
       "backends": ["llm"],
       "inputs": {
         "content": {"type": "string", "required": true},
-        "labels": {"type": "array", "required": true, "description": "Allowed labels."}
+        "labels": {"type": "array", "required": true, "description": "Allowed labels, each a plain string or a {label, description} object."}
       },
       "outputs": {
         "label": {"type": "string", "path": "prime.classify.value.label"},
@@ -262,36 +255,6 @@
       "tags": ["composable"]
     },
     {
-      "name": "utilities/route",
-      "file": "utilities/route.yml",
-      "category": "utilities",
-      "intent": "Pick a route key from a {key, description} map for given content.",
-      "description": "Returns the chosen route key (verbatim from the input). Combine with `if` to dispatch.",
-      "when_to_use": "Multi-arm dispatch where each route maps to a specialised follow-up.",
-      "primitives": ["prompt"],
-      "difficulty": "beginner",
-      "backends": ["llm"],
-      "inputs": {
-        "content": {"type": "string", "required": true},
-        "routes": {"type": "array", "required": true, "description": "Array of {key, description}."}
-      },
-      "outputs": {
-        "route": {"type": "string", "path": "prime.route.value"}
-      },
-      "tags": ["composable"]
-    },
-    {
-      "name": "patterns/all_primitives",
-      "file": "patterns/all_primitives.yml",
-      "category": "patterns",
-      "intent": "all primitives composed — dynamic, loop, if, prompt, use",
-      "description": "Template: all primitives composed — dynamic, loop, conditional, prompt, use.",
-      "primitives": ["dynamic", "loop", "if", "prompt", "use"],
-      "difficulty": "advanced",
-      "backends": ["llm"],
-      "inputs": {}
-    },
-    {
       "name": "patterns/critique_refine_loop",
       "file": "patterns/critique_refine_loop.yml",
       "category": "patterns",
@@ -329,21 +292,6 @@
       "inputs": {
         "query": {"type": "string", "required": true}
       }
-    },
-    {
-      "name": "recipes/article_summarizer",
-      "file": "recipes/article_summarizer.yml",
-      "category": "recipes",
-      "intent": "Summarize an article into a concise one-sentence summary.",
-      "description": "Summarize an article into a concise one-sentence summary.",
-      "primitives": ["prompt"],
-      "difficulty": "intermediate",
-      "backends": ["llm"],
-      "inputs": {
-        "article_text": {"type": "string", "required": true, "description": "Full text of the article to summarize."},
-        "max_words": {"type": "number", "required": false, "description": "Maximum words for the final summary (default model decides)."}
-      },
-      "example": "cof run recipes/article_summarizer -e article_text='...'"
     },
     {
       "name": "recipes/comic_strip",
@@ -428,37 +376,6 @@
         "user_request": {"type": "string", "required": true, "description": "Natural language description of the orchestration to build."}
       },
       "example": "cof gen my-orch 'Build an article summarizer'"
-    },
-    {
-      "name": "agents/improver",
-      "file": "agents/improver.yml",
-      "category": "agents",
-      "intent": "Analyze and improve an existing orchestration YAML.",
-      "description": "Analyze and improve an existing orchestration YAML.",
-      "primitives": ["dynamic", "prompt"],
-      "difficulty": "advanced",
-      "backends": ["llm"],
-      "inputs": {
-        "input_yaml": {"type": "string", "required": true, "description": "The orchestration YAML to improve."},
-        "original_prompt": {"type": "string", "required": true, "description": "The original intent the orchestration was built for."},
-        "rules": {"type": "string", "required": false, "description": "LLM authoring rules from src/circuitry/bundled/rules/ (supplied by the caller)."}
-      },
-      "example": "cof run agents/improver --state input.json"
-    },
-    {
-      "name": "agents/improver_judge",
-      "file": "agents/improver_judge.yml",
-      "category": "agents",
-      "intent": "Convergence judge — decides if two orchestration versions have converged.",
-      "description": "Convergence judge — decides if two orchestration versions have converged.",
-      "primitives": ["prompt"],
-      "difficulty": "advanced",
-      "backends": ["llm"],
-      "inputs": {
-        "yaml_a": {"type": "string", "required": true, "description": "Previous iteration YAML."},
-        "yaml_b": {"type": "string", "required": true, "description": "Current iteration YAML."}
-      },
-      "example": "cof run agents/improver_judge --state input.json"
     },
     {
       "name": "agents/wizard",
@@ -601,21 +518,6 @@
         "tier": {"type": "string", "required": false, "description": "Tier for the ternary. Try 'pro'."}
       },
       "example": "cof run learn/cel_showcase -e role=admin -e scores='[10, 0, 95]' -e tier=pro"
-    },
-    {
-      "name": "learn/optional_inference",
-      "file": "learn/optional_inference.yml",
-      "category": "learn",
-      "intent": "on_error: skip — an adapter dependency that preflight treats as optional",
-      "description": "Template: a prompt effect marked on_error: skip so preflight classifies its adapter as a soft dependency — a missing credential warns instead of hard-failing, and the run still completes ok=true with the effect skipped.",
-      "when_to_use": "Reach for it when one effect's inference is genuinely optional (annotation, best-effort enrichment) and the orchestration should still run cleanly without that adapter's credentials — CI, fake-MCP tests, offline dev.",
-      "primitives": ["prompt"],
-      "difficulty": "beginner",
-      "backends": ["llm"],
-      "inputs": {
-        "topic": {"type": "string", "required": true, "description": "Topic to (optionally) annotate with a one-line summary."}
-      },
-      "example": "cof run learn/optional_inference -e topic='graceful degradation'"
     }
   ]
 }

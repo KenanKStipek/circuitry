@@ -34,7 +34,7 @@ def test_list_category_filter() -> None:
     assert result.exit_code == 0
     assert "hello" in result.output
     # Recipes should not appear when filtering by 'learn'.
-    assert "article_summarizer" not in result.output
+    assert "research_brief" not in result.output
 
 
 def test_list_invalid_category() -> None:

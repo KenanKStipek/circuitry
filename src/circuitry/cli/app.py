@@ -1086,7 +1086,7 @@ def _is_remote_library_source(name_or_path: str, registry: LibraryRegistry) -> b
 RUN_EPILOG = """
 [bold]Examples:[/bold]
   cof run hello -e name=World
-  cof run article-summarizer -e article_text='...'
+  cof run research-brief -e topic='...'
   cof run ./my-orch.yml -e topic=cats --tail
   cof run ./my-orch.yml --live-state ./state.json
   cof run learn/hello -e name=World --model gpt-oss:20b

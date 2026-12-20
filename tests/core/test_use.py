@@ -89,8 +89,8 @@ def test_compile_use_with_inputs_outputs() -> None:
             {
                 "type": "use",
                 "name": "sub",
-                "orchestration": "article-summarizer",
-                "inputs": {"article_text": "{{prime.fetch.value}}", "max_words": 50},
+                "orchestration": "summarize",
+                "inputs": {"text": "{{prime.fetch.value}}", "max_words": 50},
                 "outputs": {"summary": "prime.summarize.value"},
             }
         ]
@@ -98,7 +98,7 @@ def test_compile_use_with_inputs_outputs() -> None:
     root = compile_orchestration(orch=orch)
     effect = root.effects[0]
     assert isinstance(effect, UseDefinition)
-    assert effect.inputs == {"article_text": "{{prime.fetch.value}}", "max_words": 50}
+    assert effect.inputs == {"text": "{{prime.fetch.value}}", "max_words": 50}
     assert effect.outputs == {"summary": "prime.summarize.value"}
 
 

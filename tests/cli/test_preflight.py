@@ -598,11 +598,11 @@ def test_run_with_injected_adapter_still_runs_tool_preflight(
     assert "ffmpeg" in (result.error or "")
 
 
-def test_optional_inference_example_passes_preflight_with_warning() -> None:
-    """The curation example this feature ships (learn/optional_inference)
-    actually exercises preflight — smoke-curation.sh always passes
-    ``--skip-preflight``, so nothing else does."""
-    path = Path("src/circuitry/curation/learn/optional_inference.yml")
+def test_optional_inference_passes_preflight_with_warning() -> None:
+    """A document whose only prompt is ``on_error: skip`` passes preflight
+    with a warning naming that prompt's missing adapter, instead of
+    failing on it."""
+    path = Path(__file__).parent / "_fixtures" / "optional_inference.yml"
     result = validate(path, config=CircuitryConfig())
     assert result["ok"] is True
     assert any("cyberdiner" in w and "annotate" in w for w in result["warnings"])

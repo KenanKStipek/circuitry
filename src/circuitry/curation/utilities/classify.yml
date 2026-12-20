@@ -1,9 +1,14 @@
 # Utility: classify
 # Assigns one label from a fixed set to a piece of content.
 #
-# Inputs:  content (string, required), labels (array of strings, required)
+# Inputs:  content (string, required), labels (array, required) — each label
+#          a plain string (`bug`) or a `{label, description}` object
+#          (`{label: bug, description: "something is broken"}`) when the
+#          name alone doesn't say which content belongs there
 # Outputs: label (string), confidence (number)
-# Use when: routing the orchestration based on content type (intent classification, triage).
+# Use when: routing the orchestration based on content type (intent
+#           classification, triage, dispatch to one of N branches with `if`).
+#           See patterns/classify_then_route.
 
 interface:
   inputs:
@@ -14,12 +19,12 @@ interface:
     labels:
       type: array
       required: true
-      description: Allowed labels. The output label MUST be one of these verbatim.
+      description: Allowed labels, each a plain string or a {label, description} object. The output label MUST be one of the label names verbatim.
   outputs:
     label:
       type: string
       path: prime.classify.value.label
-      description: The chosen label (one of the input labels, verbatim).
+      description: The chosen label (one of the input label names, verbatim).
     confidence:
       type: number
       path: prime.classify.value.confidence
@@ -40,6 +45,12 @@ effects:
           type: number
           minimum: 0.0
           maximum: 1.0
+    # A label is a plain string or a {label, description} object. On an
+    # object, {{#label}} is set and the line shows the name and description;
+    # a plain string has no `label` key, so {{^label}} shows the string
+    # itself ({{.}}). Mustache looks a missing key up in the enclosing
+    # scopes too: copy this template only into a document with no effect
+    # named `label` or `description`.
     template: |
       Classify the content into exactly one of the allowed labels.
       Output JSON: {"label": "<chosen-label>", "confidence": <0.0-1.0>}.
@@ -47,7 +58,12 @@ effects:
 
       Allowed labels:
       {{#input.labels}}
+      {{#label}}
+      - {{label}}{{#description}}: {{description}}{{/description}}
+      {{/label}}
+      {{^label}}
       - {{.}}
+      {{/label}}
       {{/input.labels}}
 
       Content:

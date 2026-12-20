@@ -1,0 +1,26 @@
+# A prompt effect marked `on_error: skip` makes its adapter optional.
+#
+# `annotate` is the only prompt effect. Preflight classifies its adapter
+# (cyberdiner) as a *soft* dependency: with no
+# runtime.adapters.cyberdiner.token/expo_url configured, `cof check` passes
+# with a WARNING instead of failing, and `cof run` completes `ok=true` with
+# `annotate.value` left `null`. Without `on_error: skip` the same missing
+# credentials are a hard preflight failure. Read by
+# tests/cli/test_preflight.py; the lesson itself is in
+# docs/guidebook/05-errors.md.
+
+adapter: cyberdiner
+model: cheap
+
+interface:
+  inputs:
+    topic:
+      type: string
+      required: true
+      description: Topic to (optionally) annotate with a one-line summary.
+
+effects:
+  - type: prompt
+    name: annotate
+    on_error: skip
+    template: "Summarize in one plain sentence: {{input.topic}}"

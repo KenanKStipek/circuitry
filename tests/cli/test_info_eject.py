@@ -23,9 +23,9 @@ def test_find_entry_by_name() -> None:
 
 
 def test_find_entry_hyphenated() -> None:
-    entry = find_entry("recipes/article-summarizer")
+    entry = find_entry("recipes/research-brief")
     assert entry is not None
-    assert entry["file"] == "recipes/article_summarizer.yml"
+    assert entry["file"] == "recipes/research_brief.yml"
 
 
 def test_find_entry_not_found() -> None:
