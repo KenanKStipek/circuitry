@@ -68,8 +68,8 @@ orchestration declares is a **hard** dependency — a failing `check()` fails
 `cof check`/`cof run` for the whole file. An orchestration author opts an
 adapter into being a **soft** dependency by setting `on_error: skip` (or
 `continue`) on every `prompt` effect that uses it: preflight then downgrades
-a failing `check()` to a warning naming the effects that will skip, instead
-of hard-failing the run. This is orchestration-file authoring policy, not
+a failing `check()` to a warning naming the effects that will fall back to
+another adapter or skip, instead of hard-failing the run. This is orchestration-file authoring policy, not
 something an adapter implementation controls — see the `prompt` effect's
 `on_error` field in `docs/orchestration-reference.md` for the full rule.
 
