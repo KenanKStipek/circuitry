@@ -38,23 +38,23 @@ def test_resolve_bundled_by_slash_name() -> None:
 
 
 def test_resolve_bundled_by_hyphenated_name() -> None:
-    path = resolve_bundled("recipes/article-summarizer")
+    path = resolve_bundled("recipes/research-brief")
     assert path is not None
-    assert path.name == "article_summarizer.yml"
+    assert path.name == "research_brief.yml"
     assert path.exists()
 
 
 def test_resolve_bundled_by_underscore_name() -> None:
-    path = resolve_bundled("recipes/article_summarizer")
+    path = resolve_bundled("recipes/research_brief")
     assert path is not None
-    assert path.name == "article_summarizer.yml"
+    assert path.name == "research_brief.yml"
 
 
 def test_resolve_bundled_by_last_segment() -> None:
     """Bare names match by last segment of slash-delimited entries."""
-    path = resolve_bundled("article_summarizer")
+    path = resolve_bundled("research_brief")
     assert path is not None
-    assert path.name == "article_summarizer.yml"
+    assert path.name == "research_brief.yml"
 
 
 def test_resolve_bundled_nonexistent_returns_none() -> None:

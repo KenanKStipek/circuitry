@@ -1,0 +1,75 @@
+# Learn: dynamic
+# A `dynamic` effect groups other effects into one step and runs them in one
+# of two flows:
+#
+#   flow: chain — one after another; each step reads what the steps before it
+#                 wrote, by its full path under `prime`.
+#   flow: tree  — side by side, from the state as it was when the dynamic
+#                 started; a step never sees a sibling's output.
+#
+# `finally:` (legal on a dynamic and at the top level, nowhere else) runs once
+# the dynamic's own effects are done, whether they succeeded or failed: the
+# place for cleanup, such as stopping a server the dynamic started.
+#
+# Run:
+#   cof run learn/dynamic -e text="Photosynthesis turns sunlight into chemical energy stored in glucose."
+#
+# State paths:
+#   prime.pipeline.topic.value       — the concept the chain starts from
+#   prime.pipeline.explain.value     — one sentence explaining it
+#   prime.pipeline.question.value    — a follow-up question about that sentence
+#   prime.analysis.summary.value     — the tree's three readings of input.text
+#   prime.analysis.analogy.value
+#   prime.analysis.question.value
+#   prime.analysis.done.value        — the finally block's report: {message, level, data}
+
+name: dynamic
+description: A chain whose steps build on each other, a tree whose steps read the same input side by side, and a finally block that runs however the tree ends.
+
+interface:
+  inputs:
+    text:
+      type: string
+      required: true
+      description: A sentence for the tree's three steps to read.
+
+effects:
+  # flow: chain — `explain` reads `topic`, `question` reads `explain`.
+  - type: dynamic
+    name: pipeline
+    flow: chain
+    effects:
+      - type: prompt
+        name: topic
+        template: "Name one interesting scientific concept in three words or fewer."
+
+      - type: prompt
+        name: explain
+        template: "Explain '{{prime.pipeline.topic.value}}' in one sentence."
+
+      - type: prompt
+        name: question
+        template: "Give one follow-up question a curious person might ask about: {{prime.pipeline.explain.value}}"
+
+  # flow: tree — three independent readings of the same input, run in parallel.
+  - type: dynamic
+    name: analysis
+    flow: tree
+    effects:
+      - type: prompt
+        name: summary
+        template: "Summarize in one sentence: {{input.text}}"
+
+      - type: prompt
+        name: analogy
+        template: "Give a simple everyday analogy for: {{input.text}}"
+
+      - type: prompt
+        name: question
+        template: "What is one question a curious child might ask about: {{input.text}}"
+    # Runs after the three steps above, whether they succeeded or failed. It
+    # sees the state they left behind: a step that failed left no value.
+    finally:
+      - type: report
+        name: done
+        message: "Analysis finished. Summary: {{prime.analysis.summary.value}}"

@@ -161,4 +161,4 @@ prime.<dynamic>.<child>.value         # each child, one segment deeper
 ## See also
 
 - [Orchestration Reference → `dynamic`](../orchestration-reference.md#dynamic).
-- [`learn/dynamic_chain`](../../src/circuitry/curation/learn/dynamic_chain.yml) and [`learn/dynamic_tree`](../../src/circuitry/curation/learn/dynamic_tree.yml).
+- [`learn/dynamic`](../../src/circuitry/curation/learn/dynamic.yml): a chain, a tree and a `finally:` block in one file.

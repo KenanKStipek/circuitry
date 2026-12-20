@@ -101,7 +101,7 @@ def test_rest_trigger_rejects_missing_or_invalid_token() -> None:
         method="POST",
         path="/v1/triggers/run",
         headers={},
-        body=json.dumps({"orchestration_path": "src/circuitry/curation/learn/dynamic_chain.yml"}),
+        body=json.dumps({"orchestration_path": "src/circuitry/curation/learn/dynamic.yml"}),
     )
 
     assert response.status_code == 401

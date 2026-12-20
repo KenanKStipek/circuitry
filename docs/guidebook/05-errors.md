@@ -227,6 +227,20 @@ Most failures should never reach the runtime. `cof check` validates a document a
 
 Preflight reads `on_error` too. When every prompt that uses an adapter has its own `on_error: skip` or `continue`, that adapter is a *soft* dependency: a missing credential becomes a warning that names the effects that will skip, `cof check` passes, and the run goes on with those values `null`. One prompt on that adapter without the handling makes it a hard dependency again, and the error names that prompt. Only each prompt's own `on_error` counts, not an enclosing container's. An adapter name that does not exist is always a hard failure.
 
+```yaml
+# The headline is optional: with no ANTHROPIC_API_KEY set, cof check warns that `headline` will skip, and the run ends ok with the headline null
+- type: prompt
+  name: draft
+  template: "Write a one-paragraph release note for: {{input.change}}"
+- type: prompt
+  name: headline
+  provider: anthropic
+  on_error: skip
+  template: "Suggest a headline for: {{prime.draft.value}}"
+```
+
+Without `on_error: skip` on `headline`, the same missing key fails `cof check`, and `cof run` stops before `draft` runs.
+
 `cof run` applies the same structural check before its first effect, so a document `cof check` rejects never starts — it cannot fail halfway with the earlier effects already done. A `use` child loaded by `path:` or `ref:` is checked the same way when it loads, as an `inline:` child always was; `validate: false` on the `use` turns that off. `cof check` on a root document goes further and compiles every `use: path:` child reachable from it itself, recursively, the same way a run of the root would — a child outside its own project boundary, or with a schema error of its own, fails the root's check too, named by its own path and the run's own error message, even though nothing in the document ever runs. This recursive child walk is `cof check`'s own, though, not something `cof run` repeats before starting: a root rejected only because of such a child still starts and runs every effect before the failing `use`. A child failure is itself a soft dependency when something on the path down to it absorbs it — the failing `use` itself, or an enclosing `use`/`dynamic`/`loop` (`skip`/`continue` for `use`/`dynamic`, `break`/`continue` for `loop`), in the same document or in one reached through a `use` above it — it becomes a warning naming the child instead, the same pattern as the adapter case above, since the run swallows that failure there too rather than stopping on it. An `if`'s own `on_error` never counts: it covers only a failed condition, never the branch it takes, so a broken child in a taken branch still fails `cof check` even under `on_error: continue`.
 
 Three slips that YAML and Mustache would otherwise let through are errors. A key written twice in one mapping is rejected with both line numbers, where YAML alone keeps the last one and drops the first without a word. A key an effect does not know is ignored, so one that is a near miss of a key it does know is an error naming the key you meant:

@@ -9,7 +9,7 @@ fields:
     note: "Required — outputs are exposed under prime.<name>. Never name it 'use'; name it for what the composed step does (e.g. summarize_step)."
   ref:
     type: string
-    note: "Curation-library lookup, slash-delimited (e.g. utilities/critique, recipes/article_summarizer). Optionally source-qualified as <source>:<name> (e.g. \"hub:utilities/critique\"). ONLY valid values are entries advertised in the deployment's library catalog — never a state path, never invented."
+    note: "Curation-library lookup, slash-delimited (e.g. utilities/critique, recipes/research_brief). Optionally source-qualified as <source>:<name> (e.g. \"hub:utilities/critique\"). ONLY valid values are entries advertised in the deployment's library catalog — never a state path, never invented."
   path:
     type: string
     note: "Filesystem path to an orchestration file. Absolute, cwd-relative, or parent-orchestration-relative."

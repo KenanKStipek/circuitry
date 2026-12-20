@@ -4,7 +4,7 @@
 # you'd swap the prompts for `use: utilities/<task>` calls.
 #
 # Demonstrates:
-#   - use: with ref to `utilities/classify`
+#   - use: with ref to `utilities/classify`, labels with descriptions
 #   - structured-output gating with prompt_type + schema
 #   - multi-arm branching using `if` chains (CEL on classify output)
 #
@@ -29,10 +29,12 @@ effects:
     ref: utilities/classify
     inputs:
       content: "{{input.query}}"
+      # Each label is a plain string or a {label, description} object; the
+      # description tells the model which queries belong under that label.
       labels:
-        - definition          # asks "what is X?"
-        - comparison          # asks "X vs Y?"
-        - howto               # asks "how do I do X?"
+        - {label: definition, description: 'asks what something is ("what is X?")'}
+        - {label: comparison, description: 'asks how two things differ ("X vs Y?")'}
+        - {label: howto, description: 'asks how to do something ("how do I do X?")'}
     outputs:
       label: {path: prime.classify.value.label}
       confidence: {path: prime.classify.value.confidence}

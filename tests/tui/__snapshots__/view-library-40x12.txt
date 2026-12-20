@@ -4,9 +4,9 @@
  ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎ 
  learn/hello                            
  learn/prompt                           
- learn/dynamic_chain                    
+ learn/dynamic                          
  learn/hello                            
                                         
  Say hello in a creative way — the      
- 34/34 in all                           
+ 27/27 in all                           
  ⏎ Run  / Search  e Eject  s Source  r R

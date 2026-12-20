@@ -8,11 +8,11 @@ The library is organised by category — what role the file plays in your orches
 
 | Category | Use when… | Files |
 |----------|-----------|-------|
-| **`learn/`** | Teaching the agent ONE primitive (or one adapter) in isolation. Each file demonstrates a single concept. | `prompt`, `dynamic_chain`, `dynamic_tree`, `conditional`, `loop`, `reflector`, `hello`, `cyberdiner_hello`, `surrealdb_roundtrip` |
-| **`utilities/`** | The agent needs a small composable building block to call from a recipe via `use:`. Each utility has a single declared output and is individually runnable. | `summarize`, `critique`, `refine`, `judge`, `classify`, `decompose`, `extract`, `route` |
-| **`patterns/`** | Showing the agent how primitives compose. These are runnable templates that exercise multi-step shapes. | `all_primitives`, `critique_refine_loop`, `parallel_then_judge`, `classify_then_route` |
-| **`recipes/`** | Real end-to-end workflows. These are what you'd ship to a user — full prompts, structured outputs, composed utilities. | `article_summarizer`, `comic_strip`, `research_brief`, `code_review`, `meeting_notes` |
-| **`agents/`** | Orchestrations that build or improve other orchestrations — the meta layer: feed them when the agent's job is to author or refactor YAML, not run domain logic — plus `agent_loop`, an orchestration that is itself a tool-using agent (see `docs/agent-loop.md`). | `meta_orchestrator`, `improver`, `improver_judge`, `agent_loop` |
+| **`learn/`** | Teaching the agent ONE primitive (or one adapter) in isolation. Each file demonstrates a single concept. | `hello`, `prompt`, `dynamic`, `conditional`, `loop`, `reflector`, `cel_showcase`, `cyberdiner_hello`, `surrealdb_roundtrip` |
+| **`utilities/`** | The agent needs a small composable building block to call from a recipe via `use:`. Each utility has a single declared output and is individually runnable. | `summarize`, `critique`, `refine`, `judge`, `classify`, `decompose`, `extract` |
+| **`patterns/`** | Showing the agent how primitives compose. These are runnable templates that exercise multi-step shapes. | `critique_refine_loop`, `parallel_then_judge`, `classify_then_route` |
+| **`recipes/`** | Real end-to-end workflows. These are what you'd ship to a user — full prompts, structured outputs, composed utilities. | `comic_strip`, `research_brief`, `code_review`, `meeting_notes` |
+| **`agents/`** | Orchestrations that build or improve other orchestrations — the meta layer: feed them when the agent's job is to author or refactor YAML, not run domain logic — plus `agent_loop`, an orchestration that is itself a tool-using agent (see `docs/agent-loop.md`). | `wizard`, `meta_orchestrator`, `decompose`, `agent_loop` |
 
 ## Composition contract
 
@@ -31,6 +31,6 @@ cof eject utilities/critique --out my.yml   # copy a curation entry locally for 
 
 ## Manifest
 
-`manifest.json` is the single source of truth for `cof list/run/info/eject` AND per-entry documentation. Every YAML file in this directory must have exactly one manifest entry, and every manifest entry must resolve to an existing file (enforced by `tests/orchestrations/test_curation_metadata.py`).
+`manifest.json` is the single source of truth for `cof list/run/info/eject` AND per-entry documentation. Every YAML file in this directory must have exactly one manifest entry, every manifest entry must resolve to an existing file, and the category table above must list every file (enforced by `tests/orchestrations/test_curation_metadata.py`).
 
 The manifest schema lives at `src/circuitry/schema/curation-manifest.schema.json` (Draft-07). Each entry validates against the schema's `Entry` definition.

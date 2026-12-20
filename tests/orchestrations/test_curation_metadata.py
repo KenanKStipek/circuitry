@@ -75,6 +75,24 @@ def test_manifest_entry_name_matches_file_stem(manifest: dict) -> None:
         )
 
 
+def test_readme_category_table_lists_every_file_on_disk() -> None:
+    """The library README's category table names each category's files
+    (#915): every row lists exactly the files in that subdirectory, so a
+    file added or removed without its row is caught here."""
+    import re
+
+    readme = (CURATION_DIR / "README.md").read_text(encoding="utf-8")
+    row = re.compile(r"^\| \*\*`(?P<category>[a-z_]+)/`\*\* \|.*\| (?P<files>[^|]+) \|$", re.MULTILINE)
+    in_table = {
+        match["category"]: set(re.findall(r"`([a-z_]+)`", match["files"]))
+        for match in row.finditer(readme)
+    }
+    on_disk: dict[str, set[str]] = {}
+    for path in CURATION_DIR.rglob("*.yml"):
+        on_disk.setdefault(path.parent.name, set()).add(path.stem)
+    assert in_table == on_disk
+
+
 def test_comic_strip_eject_example_writes_the_named_file(
     manifest: dict, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

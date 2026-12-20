@@ -59,8 +59,8 @@ EXAMPLES_WITH_INPUTS = [rel for rel in CURATED_EXAMPLES if _declared_inputs(rel)
 #: are always interpolated directly, so a correct reference always leaves a
 #: recognizable trace in the rendered text. array/object inputs are typically
 #: consumed via Mustache section iteration over caller-shaped fields we can't
-#: safely synthesize (e.g. utilities/route.yml's `{{#input.routes}} -
-#: {{key}}: {{description}}{{/input.routes}}`), so asserting on their render
+#: safely synthesize (e.g. utilities/classify.yml's `{{#input.labels}}`, whose
+#: items are strings or `{label, description}` objects), so asserting on their render
 #: would produce false failures unrelated to this bug class.
 _SCALAR_TYPES = {"string", "number", "boolean"}
 

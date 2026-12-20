@@ -167,12 +167,12 @@ The `use` node keeps a record of the call either way. `meta.inputs` is what the 
 | Category | What lives there |
 | --- | --- |
 | `learn/` | single-primitive demonstrations, one concept per file — the first read |
-| `utilities/` | composable, single-output orchestrations with interfaces: `summarize`, `critique`, `refine`, `judge`, `classify`, `decompose`, `extract`, `route` |
-| `patterns/` | multi-primitive templates: `critique_refine_loop`, `parallel_then_judge`, `classify_then_route`, `all_primitives` |
-| `recipes/` | full workflows: `article_summarizer`, `research_brief`, `code_review`, `meeting_notes`, `comic_strip` |
-| `agents/` | orchestrations that build or improve orchestrations: `wizard`, `meta_orchestrator`, `improver`, `improver_judge`, `decompose`; and `agent_loop`, a tool-using agent made of a loop, a prompt and tool effects |
+| `utilities/` | composable, single-output orchestrations with interfaces: `summarize`, `critique`, `refine`, `judge`, `classify`, `decompose`, `extract` |
+| `patterns/` | multi-primitive templates: `critique_refine_loop`, `parallel_then_judge`, `classify_then_route` |
+| `recipes/` | full workflows: `research_brief`, `code_review`, `meeting_notes`, `comic_strip` |
+| `agents/` | orchestrations that build or improve orchestrations: `wizard`, `meta_orchestrator`, `decompose`; and `agent_loop`, a tool-using agent made of a loop, a prompt and tool effects |
 
-`cof list` browses it; `cof info recipes/article_summarizer` shows an entry's interface; `cof eject recipes/article_summarizer` copies it into the working directory for editing; `cof run utilities/critique -e content=… -e criteria=…` runs one directly.
+`cof list` browses it; `cof info recipes/research_brief` shows an entry's interface; `cof eject recipes/research_brief` copies it into the working directory for editing; `cof run utilities/critique -e content=… -e criteria=…` runs one directly.
 
 Two more source types extend the list. A **`folder`** source scans a directory of your own `*.yml` files — entry names are paths relative to the folder root, categories are its subdirectories, and an optional `manifest.json` adds descriptions and inputs. A **`github`** source serves a subtree of a repository from a SHA-pinned local cache; `cof library refresh <name>` is the only command that ever touches the network, so a run can never stall on a fetch or silently pick up a different version than the one you listed. This is the consumption half of a publish-by-PR shared library. A refresh also fetches every prompt file one of those orchestrations names with a `{file: <path>}` — including one whose own extension isn't `.yml`/`.yaml`, such as a `voice.md` a `template` reads — confined to the source's own `path` the same way a local document's `{file: ...}` is; only the orchestration files themselves become library entries.
 

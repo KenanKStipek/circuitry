@@ -1,9 +1,14 @@
 # Utility: classify
 # Assigns one label from a fixed set to a piece of content.
 #
-# Inputs:  content (string, required), labels (array of strings, required)
+# Inputs:  content (string, required), labels (array, required) — each label
+#          a plain string (`bug`) or a `{label, description}` object
+#          (`{label: bug, description: "something is broken"}`) when the
+#          name alone doesn't say which content belongs there
 # Outputs: label (string), confidence (number)
-# Use when: routing the orchestration based on content type (intent classification, triage).
+# Use when: routing the orchestration based on content type (intent
+#           classification, triage, dispatch to one of N branches with `if`).
+#           See patterns/classify_then_route.
 
 interface:
   inputs:
@@ -14,12 +19,12 @@ interface:
     labels:
       type: array
       required: true
-      description: Allowed labels. The output label MUST be one of these verbatim.
+      description: Allowed labels, each a plain string or a {label, description} object. The output label MUST be one of the label names verbatim.
   outputs:
     label:
       type: string
       path: prime.classify.value.label
-      description: The chosen label (one of the input labels, verbatim).
+      description: The chosen label (one of the input label names, verbatim).
     confidence:
       type: number
       path: prime.classify.value.confidence
@@ -47,7 +52,12 @@ effects:
 
       Allowed labels:
       {{#input.labels}}
+      {{#label}}
+      - {{label}}{{#description}}: {{description}}{{/description}}
+      {{/label}}
+      {{^label}}
       - {{.}}
+      {{/label}}
       {{/input.labels}}
 
       Content:
