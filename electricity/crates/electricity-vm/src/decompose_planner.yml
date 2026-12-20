@@ -300,7 +300,8 @@ effects:
                    name: polish
                    template: "Tighten this: {{prime.draft.value}}"   # THIS pass's draft
 
-        5) tool — a deterministic, non-LLM step via a plugin. Writes prime.<name>.value.
+        5) tool — a deterministic, non-LLM step via a plugin (see TOOL PROVIDERS
+           below). Writes prime.<name>.value.
            Required: type, name, provider. Optional: prompt, model, params, params_json,
            timeout_ms, retries, expect, label, description, on_error. String values
            inside params are Mustache-rendered against state.
@@ -350,6 +351,40 @@ effects:
                message: "Found {{prime.review.value.serious}} serious issue(s)"
                data:
                  findings: {from: prime.review.value.findings}
+
+        === TOOL PROVIDERS ===
+        A provider and the params you will usually need (* = required).
+        cel          *expr, schema, strict (see 5 above)
+        json         mode: parse|stringify|extract, *input, path (extract)
+        regex        *pattern, *input, mode: findall|match|search|sub, replacement
+        math         *expression (arithmetic only: "(2 + 3) * 4")
+        clock        format (strftime), timezone, epoch. The current time.
+        fs           mode: read|write|append|list|stat|exists|delete, *path, content
+        csv          mode: parse|write, *input, delimiter
+        http         *url, method, headers, params (query), json, body,
+                     parse: auto|json|text
+        web_fetch    *url, mode: text|markdown|html|json. A page's main content.
+        web_search   *query. DuckDuckGo instant answers.
+        html_extract *input (HTML), *selector (CSS), mode: text|html|attr, attribute
+        rss          *url, limit. A feed's entries.
+        wikipedia    *title, mode: summary|text|sections, language
+        slack        mode: post_message|history|list_channels, channel, text
+        email_smtp   *host, *from_addr, *to, *subject, *body, port, username, password
+        webhook      *url, json, data, method (default POST), headers
+        github       mode: get_repo|list_issues|create_issue|get_pull|list_pulls,
+                     *repo, title, body, labels, number, state
+        shell        *command, args (a list), stdin, cwd. One allowlisted binary.
+        python_eval  *code, inputs, mode: eval|exec (exec returns `result`)
+        mcp          *server, *tool, arguments. A tool on a configured MCP server.
+        Tokens (SLACK_BOT_TOKEN, GITHUB_TOKEN) come from the environment, never the
+        file. Others, only when the human names one: ffmpeg, comfyui, tar, zip,
+        gzip, port_check, env_vars, hash, base64, hex, uuid, validate_yaml, git,
+        ripgrep, pytest, awk, sed, pandoc, mediainfo, imagemagick, exiftool, yt_dlp,
+        7z, ping, traceroute, docker, kubectl, gh, linter, ocr, agent, service, gpg,
+        diff_patch, pdf_render, weather, dns, whois, pdf_extract, xml, system_info,
+        process_list, linear, discord, jira, notion, gcalendar, gdrive, s3,
+        surrealdb, postgres, systemone, playwright, screenshot, embed, rerank,
+        vector_search.
 
         === COMPOSING PROMPTS ===
         A top-level `prompts:` map declares named text. `{{> name}}` splices in a

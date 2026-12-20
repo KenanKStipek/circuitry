@@ -826,6 +826,71 @@ def test_prime_examples_name_current_models() -> None:
         assert stale not in WIZARD_PRIME_V1
 
 
+def _prime_tool_rows() -> dict[str, str]:
+    """TOOL PROVIDERS' rows: provider name -> the text after it, a
+    continuation line (indented) joined onto its row."""
+    rows: dict[str, str] = {}
+    last = ""
+    for line in _prime_section("TOOL PROVIDERS").splitlines()[2:]:
+        if line.startswith("Tokens "):
+            break
+        if line.startswith(" "):
+            rows[last] += ", " + line.strip()
+            continue
+        last, _, rest = line.partition(" ")
+        rows[last] = rest.strip()
+    return rows
+
+
+def _prime_other_providers() -> list[str]:
+    section = _prime_section("TOOL PROVIDERS")
+    names = section.split("only when the human names one:", 1)[1]
+    return [name.strip() for name in names.strip().rstrip(".").split(",")]
+
+
+def test_prime_names_only_registered_tool_providers() -> None:
+    """Every provider TOOL PROVIDERS names, with params or among the
+    others, is a built-in one (#916)."""
+    from circuitry.plugins.factory import PLUGIN_REGISTRY
+
+    rows = _prime_tool_rows()
+    others = _prime_other_providers()
+    assert "http" in rows and "slack" in rows
+    for name in [*rows, *others]:
+        assert name in PLUGIN_REGISTRY, f"the prime names unknown provider {name!r}"
+    assert not set(rows) & set(others)
+
+
+def test_prime_tool_params_are_ones_each_plugin_reads() -> None:
+    """Each param a TOOL PROVIDERS row names, and each `mode:`/`parse:`
+    value it lists, is a string literal in that plugin's own module."""
+    import importlib
+    import inspect
+    import re
+
+    modules = {"mcp": "mcp_client"}
+    for provider, text in _prime_tool_rows().items():
+        module = importlib.import_module(
+            f"circuitry.plugins.{modules.get(provider, provider)}"
+        )
+        source = inspect.getsource(module)
+        params_text = text
+        while "(" in params_text:
+            params_text = re.sub(r"\([^()]*\)", "", params_text)
+        for piece in params_text.split(","):
+            named = piece.split(".")[0].strip()
+            if not named:
+                continue
+            param, _, values = named.lstrip("*").partition(":")
+            assert f'"{param.strip()}"' in source, (
+                f"{provider}: the prime names param {param!r}"
+            )
+            for value in filter(None, values.strip().split("|")):
+                assert f'"{value}"' in source, (
+                    f"{provider}: the prime names {param.strip()} value {value!r}"
+                )
+
+
 def test_prime_forbids_fences_and_multiple_documents() -> None:
     assert "NO markdown fences" in WIZARD_PRIME_V1
     assert "ONE YAML document" in WIZARD_PRIME_V1
