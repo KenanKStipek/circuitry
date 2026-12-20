@@ -45,6 +45,12 @@ effects:
           type: number
           minimum: 0.0
           maximum: 1.0
+    # A label is a plain string or a {label, description} object. On an
+    # object, {{#label}} is set and the line shows the name and description;
+    # a plain string has no `label` key, so {{^label}} shows the string
+    # itself ({{.}}). Mustache looks a missing key up in the enclosing
+    # scopes too: copy this template only into a document with no effect
+    # named `label` or `description`.
     template: |
       Classify the content into exactly one of the allowed labels.
       Output JSON: {"label": "<chosen-label>", "confidence": <0.0-1.0>}.

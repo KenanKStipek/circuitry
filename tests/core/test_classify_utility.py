@@ -37,6 +37,7 @@ class ScriptedAdapter:
         self.prompts.append(prompt)
         return GenerateResult(text=self.replies.pop(0), raw={"model": model})
 
+
 CLASSIFY_THEN_ROUTE_PATH = Path("src/circuitry/curation/patterns/classify_then_route.yml")
 
 

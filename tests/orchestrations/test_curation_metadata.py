@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import jsonschema
@@ -79,7 +80,6 @@ def test_readme_category_table_lists_every_file_on_disk() -> None:
     """The library README's category table names each category's files
     (#915): every row lists exactly the files in that subdirectory, so a
     file added or removed without its row is caught here."""
-    import re
 
     readme = (CURATION_DIR / "README.md").read_text(encoding="utf-8")
     row = re.compile(r"^\| \*\*`(?P<category>[a-z_]+)/`\*\* \|.*\| (?P<files>[^|]+) \|$", re.MULTILINE)

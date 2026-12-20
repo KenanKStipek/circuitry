@@ -228,16 +228,20 @@ Most failures should never reach the runtime. `cof check` validates a document a
 Preflight reads `on_error` too. When every prompt that uses an adapter has its own `on_error: skip` or `continue`, that adapter is a *soft* dependency: a missing credential becomes a warning that names the effects that will skip, `cof check` passes, and the run goes on with those values `null`. One prompt on that adapter without the handling makes it a hard dependency again, and the error names that prompt. Only each prompt's own `on_error` counts, not an enclosing container's. An adapter name that does not exist is always a hard failure.
 
 ```yaml
-# The headline is optional: with no ANTHROPIC_API_KEY set, cof check warns that `headline` will skip, and the run ends ok with the headline null
-- type: prompt
-  name: draft
-  template: "Write a one-paragraph release note for: {{input.change}}"
-- type: prompt
-  name: headline
-  provider: anthropic
-  on_error: skip
-  template: "Suggest a headline for: {{prime.draft.value}}"
+# Only the headline runs on Anthropic, and it is optional: with no ANTHROPIC_API_KEY set, cof check warns that `headline` will skip, and the run ends ok with the headline null
+adapter: anthropic
+effects:
+  - type: prompt
+    name: draft
+    provider: ollama
+    template: "Write a one-paragraph release note for: {{input.change}}"
+  - type: prompt
+    name: headline
+    on_error: skip
+    template: "Suggest a headline for: {{prime.draft.value}}"
 ```
+
+The optional step is the one left on the document's `adapter:`. A `provider:` is only tried first: the run's own adapter stays behind it as the next attempt, so a `headline` given `provider: anthropic` would get its answer from the run's adapter instead of skipping.
 
 Without `on_error: skip` on `headline`, the same missing key fails `cof check`, and `cof run` stops before `draft` runs.
 
