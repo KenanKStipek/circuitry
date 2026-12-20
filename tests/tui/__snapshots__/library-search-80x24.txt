@@ -5,20 +5,20 @@
   ▊  hello                                                                   ▎  
   ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎  
   ╭──────────────╮╭─────────────────────╮╭───────────────────────────────────╮  
-  │▼ All (27)    ││learn/hello          ││ learn/hello                       │  
-  │├── learn (9) ││learn/cyberdiner_hel…││                                   │  
+  │▼ All (29)    ││learn/hello          ││ learn/hello                       │  
+  │├── learn (11)││learn/cyberdiner_hel…││                                   │  
   │├── utilities ││agents/meta_orchestr…││ Say hello in a creative way —     │  
   │├── patterns (││agents/wizard        ││ the simplest orchestration.       │  
   │├── recipes (4││learn/conditional    ││                                   │  
   │└── agents (4)││learn/dynamic        ││ Category    learn              ▇▇ │  
   │              ││learn/loop           ││ File        learn/hello.yml       │  
-  │              ││learn/surrealdb_roun…││ Difficulty  beginner              │  
-  │              ││utilities/judge      ││ Primitives  prompt                │  
-  │              ││                     ││ Backends    llm                   │  
+  │              ││learn/service        ││ Difficulty  beginner              │  
+  │              ││learn/surrealdb_roun…││ Primitives  prompt                │  
+  │              ││utilities/judge      ││ Backends    llm                   │  
   │              ││                     ││ Tags        —                     │  
   │              ││                     ││                                   │  
   │           ▋  ││                     ││ When to use                       │  
   ╰──────────────╯╰─────────────────────╯╰───────────────────────────────────╯  
-  9/27 in all · "hello"                                                         
+  10/29 in all · "hello"                                                        
                                                                                 
  ⏎ Run  / Search  ^n Next field                                                 
