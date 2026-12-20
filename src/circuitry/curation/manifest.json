@@ -365,20 +365,6 @@
       }
     },
     {
-      "name": "agents/meta_orchestrator",
-      "file": "agents/meta_orchestrator.yml",
-      "category": "agents",
-      "intent": "Generate a new orchestration from a natural language prompt.",
-      "description": "Generate a new orchestration from a natural language prompt.",
-      "primitives": ["dynamic", "prompt", "loop"],
-      "difficulty": "advanced",
-      "backends": ["llm"],
-      "inputs": {
-        "user_request": {"type": "string", "required": true, "description": "Natural language description of the orchestration to build."}
-      },
-      "example": "cof gen my-orch 'Build an article summarizer'"
-    },
-    {
       "name": "agents/wizard",
       "file": "agents/wizard.yml",
       "category": "agents",
@@ -391,7 +377,8 @@
       "inputs": {
         "goal": {"type": "string", "required": true, "description": "What the human wants the target orchestration to do."},
         "conversation": {"type": "array", "required": false, "description": "Prior turns, oldest first; each item is a {role, content} object. Empty on the first turn."},
-        "draft": {"type": "string", "required": false, "description": "The current orchestration YAML, or empty if none exists yet."}
+        "draft": {"type": "string", "required": false, "description": "The current orchestration YAML, or empty if none exists yet."},
+        "always_draft": {"type": "boolean", "required": false, "description": "True makes this turn draft without asking the model whether to ask a question instead (cof gen sets it). Default false."}
       },
       "outputs": {
         "say": {"type": "string", "path": "prime.turn.decide.respond.value.say", "description": "The wizard's message to the human for this turn."},

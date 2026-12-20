@@ -178,8 +178,16 @@ def _run_turn(
     goal: str = "Summarize an article.",
     conversation: list[dict[str, str]] | None = None,
     draft: str = "",
+    always_draft: bool | None = None,
 ) -> RunResult:
     """One wizard turn, driven exactly as a host would drive it."""
+    initial_state: dict[str, Any] = {
+        "goal": goal,
+        "conversation": conversation or [],
+        "draft": draft,
+    }
+    if always_draft is not None:
+        initial_state["always_draft"] = always_draft
     return run(
         RunRequest(
             orchestration_path=WIZARD_PATH,
@@ -187,11 +195,7 @@ def _run_turn(
             out_path=None,
             dry_run=False,
             validate_only=False,
-            initial_state={
-                "goal": goal,
-                "conversation": conversation or [],
-                "draft": draft,
-            },
+            initial_state=initial_state,
             adapter=adapter,
             config=CircuitryConfig(default_adapter="scripted", default_model="test"),
             skip_preflight=True,
@@ -413,6 +417,54 @@ def test_done_gate_is_false_when_the_model_is_not_finished() -> None:
     assert out["done"] is False
 
 
+def test_always_draft_turn_drafts_without_asking_the_model() -> None:
+    """`always_draft: true` (what `cof gen` passes) rules the question branch
+    out deterministically: no ask-or-draft prompt is sent, even with a
+    scripted "yes" waiting for one, and the turn writes the same contract."""
+    adapter = _drafting_adapter(
+        drafts=[_json_turn(say="Built it.", yaml_text=SIMPLE_CHAIN, done=True)]
+    )
+    adapter.replies[DECIDE_MARKER] = ["yes"]
+
+    result = _run_turn(adapter, always_draft=True)
+
+    assert result.ok, result.error
+    out = _turn_output(result)
+    assert out["valid"] is True
+    assert out["done"] is True
+    _assert_compiles(out["yaml"])
+    assert adapter.prompts_matching(DECIDE_MARKER) == []
+    assert adapter.prompts_matching(QUESTION_MARKER) == []
+
+
+def test_always_draft_turn_still_repairs_an_invalid_draft() -> None:
+    """The validate-and-repair loop runs on an always_draft turn too."""
+    adapter = _drafting_adapter(
+        drafts=[_json_turn(say="Built it.", yaml_text=INVALID_DRAFT, done=True)],
+        repairs=[_json_turn(say="Built it.", yaml_text=SIMPLE_CHAIN, done=True)],
+    )
+
+    result = _run_turn(adapter, always_draft=True)
+
+    out = _turn_output(result)
+    assert out["valid"] is True
+    assert out["yaml"] == SIMPLE_CHAIN.strip()
+    assert len(adapter.prompts_matching(REPAIR_MARKER)) == 1
+    assert adapter.prompts_matching(DECIDE_MARKER) == []
+
+
+def test_a_turn_without_always_draft_still_asks_the_model() -> None:
+    """Left unset (a conversation's turns), the model still decides."""
+    adapter = _drafting_adapter(
+        drafts=[_json_turn(say="Built it.", yaml_text=SIMPLE_CHAIN, done=True)]
+    )
+
+    result = _run_turn(adapter, always_draft=False)
+
+    assert result.ok, result.error
+    assert len(adapter.prompts_matching(DECIDE_MARKER)) == 1
+
+
 # ── The whole conversation ───────────────────────────────────────────────────
 
 
@@ -504,9 +556,17 @@ def _wizard() -> dict[str, Any]:
     return yaml.safe_load(WIZARD_PATH.read_text(encoding="utf-8"))
 
 
+def _ask_or_draft() -> dict[str, Any]:
+    return _wizard()["effects"][0]["effects"][1]
+
+
+def _model_decide() -> dict[str, Any]:
+    (decide,) = _ask_or_draft()["else"]
+    return decide
+
+
 def _draft_branch() -> list[dict[str, Any]]:
-    decide = _wizard()["effects"][0]["effects"][1]
-    return decide["else"]
+    return _model_decide()["else"]
 
 
 def _max_iterations() -> int:
@@ -563,18 +623,38 @@ def test_revision_loop_is_unnamed_so_its_condition_can_see_itself() -> None:
 
 
 def test_done_gate_is_deterministic() -> None:
-    """`done` is decided by CEL over the validation result, never by a prompt."""
+    """`done` is decided by one `cel` step over the validation result, never
+    by a prompt, and the question branch's `done` is a `cel` literal false."""
     gate = _draft_branch()[-1]
+    assert gate["type"] == "tool"
+    assert gate["name"] == "done"
+    assert gate["provider"] == "cel"
+    assert "check.value.ok == true" in gate["params"]["expr"]
+    assert "respond.value.done == true" in gate["params"]["expr"]
+
+    question_done = _model_decide()["then"][-1]
+    assert question_done["name"] == "done"
+    assert question_done["provider"] == "cel"
+    assert question_done["params"] == {"expr": "false"}
+
+
+def test_always_draft_runs_the_same_steps_as_the_drafting_branch() -> None:
+    """`always_draft` skips the model's ask-or-draft decision, not the draft:
+    the dynamic it runs holds the very steps the model decision's draft branch
+    does, under the same name, so every turn-contract path is the same."""
+    gate = _ask_or_draft()
     assert gate["type"] == "if"
-    assert gate["if"]["mode"] == "cel"
-    assert "check.value.ok == true" in gate["if"]["expr"]
-    assert "respond.value.done == true" in gate["if"]["expr"]
-    for branch in ("then", "else"):
-        (effect,) = gate[branch]
-        assert effect["type"] == "tool"
-        assert effect["name"] == "done"
-    assert gate["then"][0]["params"]["input"] == "true"
-    assert gate["else"][0]["params"]["input"] == "false"
+    assert "name" not in gate, "a named gate would move every path under it"
+    assert gate["if"] == {"mode": "cel", "expr": "state.input.always_draft == true"}
+    (always,) = gate["then"]
+    assert always["type"] == "dynamic"
+    assert always["name"] == "decide"
+    assert always["effects"] == _draft_branch()
+    assert _model_decide()["name"] == "decide"
+    assert _model_decide()["if"]["mode"] == "model"
+    spec = _wizard()["interface"]["inputs"]["always_draft"]
+    assert spec["type"] == "boolean"
+    assert spec["default"] is False
 
 
 def test_interface_outputs_match_the_manifest() -> None:
@@ -674,6 +754,145 @@ def test_prime_documents_the_interface_block() -> None:
     for key in interface:
         assert f"{key}:" in WIZARD_PRIME_V1
     assert "path:" in WIZARD_PRIME_V1
+
+
+def _prime_section(title: str) -> str:
+    start = WIZARD_PRIME_V1.index(f"=== {title} ===")
+    end = WIZARD_PRIME_V1.find("\n=== ", start + 1)
+    return WIZARD_PRIME_V1[start : end if end != -1 else None]
+
+
+def test_prime_lists_every_top_level_key_a_document_writes() -> None:
+    """Every top-level key the schema knows has a row in TOP-LEVEL KEYS —
+    `name:`, `description:` and `finally:` included (#916)."""
+    section = _prime_section("TOP-LEVEL KEYS")
+    for key in _schema()["properties"]:
+        assert f"\n{key}:" in section, f"TOP-LEVEL KEYS has no row for {key!r}"
+
+
+def test_prime_teaches_the_whole_cel_language() -> None:
+    """CEL is the whole language, not a list of operators (#916): the CEL
+    section names the constructs the reference's table does."""
+    section = _prime_section("CEL")
+    assert "whole CEL language" in section
+    for construct in (
+        "? ",
+        "has(",
+        ".all(",
+        "exists",
+        "exists_one",
+        "map",
+        "filter",
+        "size(",
+        "int(",
+        "double(",
+        "string(",
+        "matches(",
+        "startsWith(",
+        "contains",
+        "endsWith",
+        " in [",
+    ):
+        assert construct in section, f"the CEL section never shows {construct!r}"
+    assert "Nothing else" not in section
+
+
+def test_prime_teaches_expect_retries_and_label() -> None:
+    """The keys effects share, with the effects the schema allows them on."""
+    section = _prime_section("KEYS SHARED BY EFFECTS")
+    defs = _schema()["$defs"]
+    for field_name in defs["RetryPolicyDef"]["properties"]:
+        assert field_name in section
+    for mode in defs["ConditionDef"]["properties"]["mode"]["enum"]:
+        assert f"mode: {mode}" in section or mode.upper() in section
+    with_expect = {
+        name for name, spec in defs.items() if "expect" in spec.get("properties", {})
+    }
+    assert with_expect == {"ToolEffect", "UseEffect"}
+    assert "expect:  tool and use." in section
+    without_label = {
+        name
+        for name, spec in defs.items()
+        if name.endswith("Effect") and "label" not in spec.get("properties", {})
+    }
+    assert without_label == {"ReportEffect"}
+    assert "Any effect except report" in section
+
+
+def test_prime_examples_name_current_models() -> None:
+    """A model id the prime shows is one a reader can still use."""
+    assert "claude-sonnet-5-5" in WIZARD_PRIME_V1
+    for stale in ("claude-haiku-20240307", "gpt-4o", "llama3"):
+        assert stale not in WIZARD_PRIME_V1
+
+
+def _prime_tool_rows() -> dict[str, str]:
+    """TOOL PROVIDERS' rows: provider name -> the text after it, a
+    continuation line (indented) joined onto its row."""
+    rows: dict[str, str] = {}
+    last = ""
+    for line in _prime_section("TOOL PROVIDERS").splitlines()[2:]:
+        if line.startswith("Tokens "):
+            break
+        if line.startswith(" "):
+            rows[last] += ", " + line.strip()
+            continue
+        last, _, rest = line.partition(" ")
+        rows[last] = rest.strip()
+    return rows
+
+
+def _prime_other_providers() -> list[str]:
+    section = _prime_section("TOOL PROVIDERS")
+    names = section.split("only when the human names one:", 1)[1]
+    return [name.strip() for name in names.strip().rstrip(".").split(",")]
+
+
+def test_prime_names_only_registered_tool_providers() -> None:
+    """Every provider TOOL PROVIDERS names, with params or among the
+    others, is a built-in one (#916)."""
+    from circuitry.plugins.factory import PLUGIN_REGISTRY
+
+    rows = _prime_tool_rows()
+    others = _prime_other_providers()
+    assert "http" in rows and "slack" in rows
+    for name in [*rows, *others]:
+        assert name in PLUGIN_REGISTRY, f"the prime names unknown provider {name!r}"
+    assert not set(rows) & set(others)
+    assert set(rows) | set(others) == set(PLUGIN_REGISTRY), (
+        "TOOL PROVIDERS leaves out: "
+        f"{sorted(set(PLUGIN_REGISTRY) - set(rows) - set(others))}"
+    )
+
+
+def test_prime_tool_params_are_ones_each_plugin_reads() -> None:
+    """Each param a TOOL PROVIDERS row names, and each `mode:`/`parse:`
+    value it lists, is a string literal in that plugin's own module."""
+    import importlib
+    import inspect
+    import re
+
+    modules = {"mcp": "mcp_client"}
+    for provider, text in _prime_tool_rows().items():
+        module = importlib.import_module(
+            f"circuitry.plugins.{modules.get(provider, provider)}"
+        )
+        source = inspect.getsource(module)
+        params_text = text
+        while "(" in params_text:
+            params_text = re.sub(r"\([^()]*\)", "", params_text)
+        for piece in params_text.split(","):
+            named = piece.split(".")[0].strip()
+            if not named:
+                continue
+            param, _, values = named.lstrip("*").partition(":")
+            assert f'"{param.strip()}"' in source, (
+                f"{provider}: the prime names param {param!r}"
+            )
+            for value in filter(None, values.strip().split("|")):
+                assert f'"{value}"' in source, (
+                    f"{provider}: the prime names {param.strip()} value {value!r}"
+                )
 
 
 def test_prime_forbids_fences_and_multiple_documents() -> None:

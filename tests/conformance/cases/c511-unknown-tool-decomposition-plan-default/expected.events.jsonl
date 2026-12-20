@@ -1,20 +1,19 @@
-{"v":1,"seq":0,"ts":"2026-12-15T20:12:19.140Z","ev":"run_start","run_id":"8bc4c8f6-97b2-4c3f-a695-9071c98393c2","orchestration":"orchestration.yml","label":"c511-unknown-tool-decomposition-plan-default","config":"config.json","engine":"cof 0.1.0","pid":64085}
-{"v":1,"seq":1,"ts":"2026-12-15T20:12:19.141Z","ev":"start","id":0,"path":"prime"}
-{"v":1,"seq":2,"ts":"2026-12-15T20:12:19.142Z","ev":"start","id":1,"path":"prime.big"}
-{"v":1,"seq":3,"ts":"2026-12-15T20:12:19.165Z","ev":"start","id":2,"path":"prime.big.plan"}
-{"v":1,"seq":4,"ts":"2026-12-15T20:12:19.166Z","ev":"end","id":2,"path":"prime.big.plan","ok":true,"ms":1}
-{"v":1,"seq":5,"ts":"2026-12-15T20:12:19.166Z","ev":"start","id":3,"path":"prime.big.check"}
-{"v":1,"seq":6,"ts":"2026-12-15T20:12:19.168Z","ev":"end","id":3,"path":"prime.big.check","ok":true,"ms":1}
-{"v":1,"seq":7,"ts":"2026-12-15T20:12:19.168Z","ev":"decision","path":"prime.big","kind":"while","mode":"cel","continue":false,"iteration":0,"values":{"state.prime.check.value.ok":true,"state.prime.plan.value.chunks":[{"name":"a","job":"handle the first half"},{"name":"b","job":"handle the second half"}],"state.input.max_chunks":5}}
-{"v":1,"seq":8,"ts":"2026-12-15T20:12:19.168Z","ev":"start","id":4,"path":"prime.big.result_path"}
-{"v":1,"seq":9,"ts":"2026-12-15T20:12:19.169Z","ev":"end","id":4,"path":"prime.big.result_path","ok":true,"ms":0}
-{"v":1,"seq":10,"ts":"2026-12-15T20:12:19.169Z","ev":"decision","path":"prime.big","kind":"if","mode":"cel","branch":"then","values":{"state.prime.check.value.ok":true,"state.prime.plan.value.chunks":[{"name":"a","job":"handle the first half"},{"name":"b","job":"handle the second half"}],"state.input.max_chunks":5}}
-{"v":1,"seq":11,"ts":"2026-12-15T20:12:19.169Z","ev":"start","id":5,"path":"prime.big.done"}
-{"v":1,"seq":12,"ts":"2026-12-15T20:12:19.169Z","ev":"end","id":5,"path":"prime.big.done","ok":true,"ms":0}
-{"v":1,"seq":13,"ts":"2026-12-15T20:12:19.172Z","ev":"start","id":6,"path":"prime.big.a"}
-{"v":1,"seq":14,"ts":"2026-12-15T20:12:19.173Z","ev":"end","id":6,"path":"prime.big.a","ok":true,"ms":0,"tokens_sent":11,"tokens_received":13}
-{"v":1,"seq":15,"ts":"2026-12-15T20:12:19.173Z","ev":"start","id":7,"path":"prime.big.b"}
-{"v":1,"seq":16,"ts":"2026-12-15T20:12:19.173Z","ev":"end","id":7,"path":"prime.big.b","ok":false,"ms":0,"error":"Unknown plugin: 'nonexistent_tool'. Supported plugins: 7z, agent, awk, base64, cel, clock, comfyui, csv, diff_patch, discord, dns, docker, email_smtp, embed, env_vars, exiftool, ffmpeg, fs, gcalendar, gdrive, gh, git, github, gpg, gzip, hash, hex, html_extract, http, imagemagick, jira, json, kubectl, linear, linter, math, mcp, mediainfo, notion, ocr, pandoc, pdf_extract, pdf_render, ping, playwright, port_check, postgres, process_list, pytest, python_eval, regex, rerank, ripgrep, rss, s3, screen"}
-{"v":1,"seq":17,"ts":"2026-12-15T20:12:19.175Z","ev":"end","id":1,"path":"prime.big","ok":true,"ms":32,"tokens_sent":21,"tokens_received":5}
-{"v":1,"seq":18,"ts":"2026-12-15T20:12:19.175Z","ev":"end","id":0,"path":"prime","ok":true,"ms":34}
-{"v":1,"seq":19,"ts":"2026-12-15T20:12:19.175Z","ev":"run_end","ok":true}
+{"v":1,"seq":0,"ts":"2026-12-20T03:59:16.298Z","ev":"run_start","run_id":"950b13cd-37b1-4e24-9403-7bf5591d72dc","orchestration":"orchestration.yml","label":"c511-unknown-tool-decomposition-plan-default","config":"config.json","engine":"cof 0.1.0","pid":81848}
+{"v":1,"seq":1,"ts":"2026-12-20T03:59:16.299Z","ev":"start","id":0,"path":"prime"}
+{"v":1,"seq":2,"ts":"2026-12-20T03:59:16.301Z","ev":"start","id":1,"path":"prime.big"}
+{"v":1,"seq":3,"ts":"2026-12-20T03:59:16.324Z","ev":"start","id":2,"path":"prime.big.plan"}
+{"v":1,"seq":4,"ts":"2026-12-20T03:59:16.325Z","ev":"end","id":2,"path":"prime.big.plan","ok":true,"ms":1}
+{"v":1,"seq":5,"ts":"2026-12-20T03:59:16.325Z","ev":"start","id":3,"path":"prime.big.check"}
+{"v":1,"seq":6,"ts":"2026-12-20T03:59:16.327Z","ev":"end","id":3,"path":"prime.big.check","ok":true,"ms":1}
+{"v":1,"seq":7,"ts":"2026-12-20T03:59:16.327Z","ev":"decision","path":"prime.big","kind":"while","mode":"cel","continue":false,"iteration":0,"values":{"state.prime.check.value.ok":true,"state.prime.plan.value.chunks":[{"name":"a","job":"handle the first half"},{"name":"b","job":"handle the second half"}],"state.input.max_chunks":5}}
+{"v":1,"seq":8,"ts":"2026-12-20T03:59:16.327Z","ev":"start","id":4,"path":"prime.big.result_path"}
+{"v":1,"seq":9,"ts":"2026-12-20T03:59:16.327Z","ev":"end","id":4,"path":"prime.big.result_path","ok":true,"ms":0}
+{"v":1,"seq":10,"ts":"2026-12-20T03:59:16.327Z","ev":"start","id":5,"path":"prime.big.done"}
+{"v":1,"seq":11,"ts":"2026-12-20T03:59:16.328Z","ev":"end","id":5,"path":"prime.big.done","ok":true,"ms":0}
+{"v":1,"seq":12,"ts":"2026-12-20T03:59:16.331Z","ev":"start","id":6,"path":"prime.big.a"}
+{"v":1,"seq":13,"ts":"2026-12-20T03:59:16.331Z","ev":"end","id":6,"path":"prime.big.a","ok":true,"ms":0,"tokens_sent":11,"tokens_received":13}
+{"v":1,"seq":14,"ts":"2026-12-20T03:59:16.331Z","ev":"start","id":7,"path":"prime.big.b"}
+{"v":1,"seq":15,"ts":"2026-12-20T03:59:16.331Z","ev":"end","id":7,"path":"prime.big.b","ok":false,"ms":0,"error":"Unknown plugin: 'nonexistent_tool'. Supported plugins: 7z, agent, awk, base64, cel, clock, comfyui, csv, diff_patch, discord, dns, docker, email_smtp, embed, env_vars, exiftool, ffmpeg, fs, gcalendar, gdrive, gh, git, github, gpg, gzip, hash, hex, html_extract, http, imagemagick, jira, json, kubectl, linear, linter, math, mcp, mediainfo, notion, ocr, pandoc, pdf_extract, pdf_render, ping, playwright, port_check, postgres, process_list, pytest, python_eval, regex, rerank, ripgrep, rss, s3, screen"}
+{"v":1,"seq":16,"ts":"2026-12-20T03:59:16.333Z","ev":"end","id":1,"path":"prime.big","ok":true,"ms":32,"tokens_sent":21,"tokens_received":5}
+{"v":1,"seq":17,"ts":"2026-12-20T03:59:16.333Z","ev":"end","id":0,"path":"prime","ok":true,"ms":34}
+{"v":1,"seq":18,"ts":"2026-12-20T03:59:16.333Z","ev":"run_end","ok":true}

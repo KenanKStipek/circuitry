@@ -467,13 +467,12 @@ def _planner_runtime_config(
     left as configured.
 
     The planner itself is a document the project ships, not one the model
-    wrote — decomposing inside an already-generated document previously ran
-    the planner (and the ``validate_yaml``/``json`` tool effects it uses to
-    check its own output) under the *caller's* ceiling, which routinely
-    lacks either provider, so decomposition inside a generated document
-    always failed its own self-check. The planner gets a fresh ceiling
-    computed from its own text instead, the same way any other non-generated
-    document does (``core.use.UseRuntime._check_generated_document``'s
+    wrote, so it does not run under the *caller's* tool ceiling: inside an
+    already-generated document that ceiling routinely lacks the
+    ``validate_yaml``/``json``/``cel`` tool effects the planner uses to check
+    its own output, and the planner would fail its own self-check. The
+    planner gets a fresh ceiling computed from its own text instead, the same
+    way any other non-generated document does (``core.use.UseRuntime._check_generated_document``'s
     ``_fresh_ceiling``); the plan it goes on to emit is unaffected and still
     runs under the caller's inherited ceiling (:func:`_plan_tool_ceiling_overlay`).
     """

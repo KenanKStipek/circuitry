@@ -1,16 +1,22 @@
 .TH COF-GEN 1 "2026-11-13" "cof 0.1.0" "User Commands"
 .SH NAME
 cof-gen \- Generate an orchestration from a natural language prompt,
-single-shot. Drives \fBagents/meta_orchestrator.yml\fR. For a multi-turn,
-clarifying-questions build instead, see \fBcof wizard\fR
+single-shot. Runs one turn of \fBagents/wizard.yml\fR that drafts without
+asking, validates the draft and repairs it; a draft that still fails
+validation exits 1 and writes nothing. For a multi-turn, clarifying-questions
+build instead, see \fBcof wizard\fR
 .SH SYNOPSIS
 .nf
 cof gen [OPTIONS] {name} {prompt}
 .fi
 .SH DESCRIPTION
 Generates a new orchestration from a natural-language prompt, single-shot, by
-driving the bundled agents/meta_orchestrator.yml orchestration. For a
-multi-turn, clarifying-questions build instead, see cof wizard.
+running one turn of the bundled agents/wizard.yml orchestration that drafts
+without asking a question, validates the draft and repairs it. A draft that
+still fails validation prints the validator's errors, exits 1 and writes
+nothing; a valid one is written, and the path is printed with the wizard's
+message, which names the assumptions it drafted on. For a multi-turn,
+clarifying-questions build instead, see cof wizard.
 .SH OPTIONS
 .TP
 .B NAME
