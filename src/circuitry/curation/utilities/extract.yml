@@ -1,9 +1,12 @@
 # Utility: extract
-# Pulls named fields out of unstructured text into a typed object.
+# Pulls named fields out of unstructured text into an object of strings.
 #
 # Inputs:  text (string, required), fields (array of strings, required)
 # Outputs: extracted (object — keys match the input `fields`, values are strings or null)
 # Use when: turning prose (an email, a transcript) into structured data downstream effects can consume.
+
+name: extract
+description: Pulls named fields out of unstructured text into an object keyed by field name, each value a string or null when the text doesn't say; reach for it to turn an email or a transcript into data later steps can read.
 
 interface:
   inputs:

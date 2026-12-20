@@ -2,8 +2,11 @@
 # Returns a structured critique of a piece of content against named criteria.
 #
 # Inputs:  content (string, required), criteria (string, required)
-# Outputs: critique (object: {score: number, issues: array, strengths: array})
+# Outputs: critique (object: {score: integer 0-10, issues: array, strengths: array})
 # Use when: you want a downstream `refine` step to know exactly what to change.
+
+name: critique
+description: Reviews content against named criteria and returns a 0-10 integer score, the issues to fix and the strengths to keep; reach for it before a refine step, or as a quality signal on a finished draft.
 
 interface:
   inputs:
@@ -19,7 +22,7 @@ interface:
     critique:
       type: object
       path: prime.critique.value
-      description: Structured critique with score (0-10), issues, and strengths.
+      description: Structured critique with an integer score (0-10), issues, and strengths.
 
 effects:
   - type: prompt
@@ -30,7 +33,7 @@ effects:
       required: [score, issues, strengths]
       properties:
         score:
-          type: number
+          type: integer
           minimum: 0
           maximum: 10
           description: Overall quality on a 0-10 scale.

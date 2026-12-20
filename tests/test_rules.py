@@ -236,3 +236,40 @@ def test_load_rule_file_missing():
 
     result = load_rule_file(RULES_DIR, "nonexistent")
     assert result == ""
+
+
+# ─── Examples that compose a library entry pass only its declared inputs
+
+
+def _use_effects(node):
+    if isinstance(node, dict):
+        if node.get("type") == "use":
+            yield node
+        for value in node.values():
+            yield from _use_effects(value)
+    elif isinstance(node, list):
+        for item in node:
+            yield from _use_effects(item)
+
+
+@pytest.mark.parametrize("rule_path", sorted(RULES_DIR.glob("*.yml")), ids=lambda p: p.stem)
+def test_rule_example_use_refs_pass_only_declared_inputs(rule_path: Path):
+    """A rule's `example:` that runs a library entry by `ref:` passes only the
+    inputs that entry's `interface:` declares, and names only outputs it
+    declares."""
+    from circuitry.cli.registry import resolve_bundled
+
+    example = yaml.safe_load(rule_path.read_text(encoding="utf-8")).get("example")
+    if not isinstance(example, str):
+        return
+    for effect in _use_effects(yaml.safe_load(example)):
+        ref = effect.get("ref")
+        if not isinstance(ref, str):
+            continue
+        child_path = resolve_bundled(ref)
+        assert child_path is not None, f"{rule_path.name}: unknown ref {ref!r}"
+        interface = yaml.safe_load(child_path.read_text(encoding="utf-8"))["interface"]
+        assert set(effect.get("inputs") or {}) <= set(interface["inputs"]), (
+            f"{rule_path.name}: {ref} declares inputs {sorted(interface['inputs'])}"
+        )
+        assert set(effect.get("outputs") or {}) <= set(interface["outputs"])

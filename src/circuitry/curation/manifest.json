@@ -132,7 +132,7 @@
       "backends": ["llm"],
       "inputs": {
         "text": {"type": "string", "required": true, "description": "The text to compress."},
-        "max_words": {"type": "number", "required": false, "description": "Soft target word cap (default ~20)."}
+        "max_words": {"type": "number", "required": false, "description": "Soft target word cap (default 20)."}
       },
       "outputs": {
         "summary": {"type": "string", "path": "prime.summarize.value", "description": "One-sentence summary."}
@@ -154,7 +154,7 @@
         "criteria": {"type": "string", "required": true, "description": "Comma-separated criteria."}
       },
       "outputs": {
-        "critique": {"type": "object", "path": "prime.critique.value", "description": "{score, issues, strengths}"}
+        "critique": {"type": "object", "path": "prime.critique.value", "description": "{score (integer 0-10), issues, strengths}"}
       },
       "tags": ["composable", "structured-output"]
     },

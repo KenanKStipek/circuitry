@@ -181,6 +181,19 @@ def test_agent_loop_names_no_adapter_or_model() -> None:
     assert "model" not in orch
 
 
+def test_argument_check_is_one_cel_tool_step() -> None:
+    """`args_ok` is computed by one `cel` tool step in the loop body; every
+    dispatch `if` reads its value at prime.args_ok.value."""
+    orch = yaml.safe_load(AGENT_LOOP_PATH.read_text(encoding="utf-8"))
+    body = next(e for e in orch["effects"] if e.get("name") == "agent")["body"]
+
+    (step,) = [e for e in body if e.get("name") == "args_ok"]
+    assert step["type"] == "tool"
+    assert step["provider"] == "cel"
+    assert set(step["params"]) == {"expr"}
+    assert not [e for e in body if e["type"] == "if" and "args_ok" in str(e.get("then"))]
+
+
 def test_search_then_read_then_answer(
     tmp_path: Path, workdir: Path, fake_rg: Path
 ) -> None:
@@ -226,6 +239,7 @@ def test_search_then_read_then_answer(
     ]
     assert "answer: parse_duration always raises" in text
     assert result.state["prime"]["agent"]["value"]["iterations"] == 3
+    assert Store(result.state).get("prime.agent.iter_0.args_ok.value") is True
 
 
 def test_stops_at_max_steps_without_an_answer(tmp_path: Path, workdir: Path) -> None:
@@ -297,6 +311,7 @@ def test_arguments_that_leave_workdir_are_refused(
     result = _run(model, workdir=workdir, transcript=transcript, rg_binary=fake_rg)
 
     assert result.ok, result.error
+    assert Store(result.state).get("prime.agent.iter_0.args_ok.value") is False
     assert "Refused: path must be relative to the working directory" in model.decide_prompts[1]
     assert _rg_calls(tmp_path) == []
     assert "TOP SECRET\n" not in transcript.read_text(encoding="utf-8")

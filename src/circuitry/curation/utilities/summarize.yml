@@ -1,9 +1,12 @@
 # Utility: summarize
 # Compresses a text input into a single concise sentence.
 #
-# Inputs:  text (string, required), max_words (number, optional, default ~20)
+# Inputs:  text (string, required), max_words (number, optional, default 20)
 # Outputs: summary (string)
 # Use when: a downstream effect needs a one-line gist of a longer passage.
+
+name: summarize
+description: Compresses a text into one sentence of about max_words words (20 when omitted); reach for it when a later step needs the one-line gist of a longer passage.
 
 interface:
   inputs:
@@ -13,8 +16,8 @@ interface:
       description: The text to compress into a one-sentence summary.
     max_words:
       type: number
-      required: false
-      description: Soft target word count for the summary (default ~20).
+      default: 20
+      description: Soft target word count for the summary.
   outputs:
     summary:
       type: string

@@ -10,6 +10,9 @@
 #           classification, triage, dispatch to one of N branches with `if`).
 #           See patterns/classify_then_route.
 
+name: classify
+description: Assigns content exactly one label from a fixed set, with a 0-1 confidence; reach for it to triage or route, with an if dispatching on the label.
+
 interface:
   inputs:
     content:
