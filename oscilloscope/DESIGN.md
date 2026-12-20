@@ -593,7 +593,7 @@ story_shows_log`).
 replacing the three-row header above: the scope icon's own trace (one
 animated braille row, about 8 cells, at the start of the line, coloured
 by run state as the old 3-row bezel icon was — a static `◉` with
-`--no-animation`), the document, `♥` while the engine process is alive
+`--no-animation`), the run's own name or else the document, `♥` while the engine process is alive
 (the one osi started, or, for `osi watch`, the pid `--events`' own
 `run_start` carried), run state, elapsed time, the current clock time
 (the same `now` every other time in the frame uses, §6.3's own "one
@@ -630,7 +630,29 @@ when the line is short of room: the tabs shrink to their own numbers
 first (`[0 overview]  2 flow` → `[0]  2`); then the report truncates,
 down to a bare `▸` once fewer than about 8 columns are left for it at
 all; then the document (keeping its own tail); then the ETA is dropped
-entirely. Status, elapsed and the clock never truncate. A new report
+entirely. Status, elapsed and the clock never truncate.
+
+**The run's own name (issue #908).** A run with a name -- its label,
+which is the document's own `name:` rendered at run start, or
+`--label` -- shows that name where the document's file name otherwise
+stands, in the TUI's header band and in `--glance`'s own line alike
+(`render::Header::label`, read from `run_start`'s `label` or the live
+state's `runtime.last_run.label`); a run with none keeps the file
+name. In `header_line`, so in `--glance`, the name takes the
+document's place in the truncation order above, but is cut at its
+end with `…`, keeping its start, where a file name keeps its tail;
+this line never shows the generated name. The TUI's header band
+reads `osi  <name> · <generated name> · <status>`: when the band is
+short of room the generated name gives way first (cut with `⋯`, then
+dropped with its own `· ` under four cells), then the run's own name
+is cut at its end with `⋯` by display cell; a file name is never cut
+there, and the clock on the right is never clipped. The document's
+own `description:` (`PlanTree::document_description`, carried on
+`render::Header::description`) is never on the header line; it
+shows in the run's own pane (the Tape's `■ Run Started`, the Flow's
+`■ Start`, §6.3g).
+
+A new report
 counts as its own header change for update-highlighting (`header:
 report`, never folded into `header:status`) even when it repeats the
 previous one's own level and message word for word -- each sighting
@@ -3922,7 +3944,19 @@ stay their own separate zones, reached only by ↑↓ first, the same as
 before. Following a live run, ←→ still scrolls the rail exactly as
 it already did. On the Flow's level rail (§6.3g), ←→ and ↑↓ reach
 only what the level draws: its own stations in order, and the lanes
-of the band drawn at that level.
+of the band drawn at that level. On the run's own level `■ Start` is
+one of those stations (issue #908): it stands for the run itself,
+under the root's own path `prime` (`rail::start_station`), so `←`
+from the level's first station lands on it, and the Selected pane
+then shows the run's own pane -- its name when it has one, its file,
+the document's own `description:` when it has one, the start clock
+and the engine -- never a step or a pass in its place. `■ End`
+(`rail::end_station`) keeps an empty path, naming nothing for
+`enter` or the Selected pane to show, and is never a station ←→
+lands on. The Tape's `■ Run Started` line is selectable the same
+way, under the same path: `↑` from the list's top row, or `Home`,
+lands on it, and the detail pane, `Run Started · Selected`, shows
+the same run's own pane.
 
 The full-screen step (`enter`, shared by every screen) now has every
 section the run recorded, each only when the node has data for it:

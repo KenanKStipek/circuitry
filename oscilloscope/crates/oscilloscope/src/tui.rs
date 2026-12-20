@@ -44,6 +44,40 @@ fn test_zone() -> chrono::FixedOffset {
     chrono::FixedOffset::east_opt(0).unwrap()
 }
 
+/// A run's header for a pane test: `run.yml` on `cof`, started at
+/// `2026-01-01T00:00:00Z`, with `label` as the run's own name and
+/// `description` as the document's own.
+#[cfg(test)]
+fn test_run_header(
+    label: Option<&str>,
+    description: Option<&str>,
+) -> oscilloscope_core::render::Header {
+    let plan = oscilloscope_core::plan::PlanTree::empty();
+    let mut model = oscilloscope_core::model::RunModel::new();
+    model.observe_event(&oscilloscope_core::observe::Event::RunStart {
+        ts: "2026-01-01T00:00:00Z".to_string(),
+        run_id: "936ff268-5f52-479a-887f-fda1a47dae63".to_string(),
+        pid: None,
+        engine: None,
+        config: None,
+        label: label.map(str::to_string),
+    });
+    let mut header = oscilloscope_core::render::build(
+        "run.yml",
+        "cof",
+        &plan,
+        &mut model,
+        None,
+        oscilloscope_core::model::ProcessState::Running,
+        5.0,
+        "2026-01-01T00:00:05Z",
+        &[],
+    )
+    .header;
+    header.description = description.map(str::to_string);
+    header
+}
+
 // ---------------------------------------------------------------------
 // The Tape (screen 0, issue #678)
 // ---------------------------------------------------------------------
@@ -173,20 +207,14 @@ fn draw_tape_header_band(
     } else {
         crate::icon::trace_color(header.status, ctx.theme)
     };
-    let left_before_name = vec![
-        Span::styled(
-            osi_text,
-            Style::default()
-                .fg(osi_color)
-                .bg(bg)
-                .add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(
-            format!("{} ", header.document),
-            Style::default().fg(ctx.theme.text).bg(bg),
-        ),
-        Span::styled("· ", Style::default().fg(ctx.theme.dim).bg(bg)),
-    ];
+    let osi_span = Span::styled(
+        osi_text,
+        Style::default()
+            .fg(osi_color)
+            .bg(bg)
+            .add_modifier(Modifier::BOLD),
+    );
+    let where_separator = Span::styled("· ", Style::default().fg(ctx.theme.dim).bg(bg));
     let left_after_name = vec![
         Span::styled(
             format!("{glyph} {status_word} "),
@@ -216,26 +244,45 @@ fn draw_tape_header_band(
         + 2
         + clock_text.chars().count()
         + 1;
-    let fixed_width: usize = left_before_name
-        .iter()
-        .chain(left_after_name.iter())
-        .map(|s| s.content.chars().count())
-        .sum();
-    // Issue #717/#752: a run's own display name -- its own label
-    // (at most 64 characters, shown in full here) once its
-    // `run_start` is known, else the generated name -- never a
-    // suffix here, since this header is always exactly one run and
-    // has nothing on screen to collide with. The clock is never
-    // clipped for it: the name gives way first, cut with `⋯` by
-    // display cell (never a byte or char count, so a label holding
-    // wide characters is cut exactly where it stops fitting) once
-    // there isn't room for it whole, and dropped outright (with its
-    // own `· ` separator) once fewer than 4 cells remain.
-    let available_for_name = (area.width as usize).saturating_sub(fixed_width + right_width);
-    let name_block: Vec<Span<'static>> = match oscilloscope_core::names::display_name(
-        header.label.as_deref(),
-        header.run_id.as_deref(),
-    ) {
+    // Issue #908: the run's own name (its label: the document's
+    // rendered `name:`, or `--label`) stands where the document's
+    // file name otherwise does; with no name the file name stays.
+    let where_text = header
+        .label
+        .clone()
+        .unwrap_or_else(|| header.document.clone());
+    let where_width = oscilloscope_core::names::display_width(&where_text);
+    let fixed_width: usize = osi_span.content.chars().count()
+        + where_separator.content.chars().count()
+        + left_after_name
+            .iter()
+            .map(|s| s.content.chars().count())
+            .sum::<usize>();
+    // A long run name is cut with `⋯` by display cell, only once the
+    // generated name below has already been dropped, so the clock on
+    // the right is never clipped for it. A file name is never cut.
+    let where_room = (area.width as usize).saturating_sub(fixed_width + right_width + 1);
+    let where_text = if header.label.is_some() && where_width > where_room {
+        oscilloscope_core::names::truncate_display_width(&where_text, where_room.max(1))
+    } else {
+        where_text
+    };
+    let where_width = oscilloscope_core::names::display_width(&where_text);
+    // Issue #717: a run's own generated name (`amber-falcon`), after
+    // the run's own name or file name, once its `run_start` is known
+    // -- never a suffix here, since this header is always exactly
+    // one run and has nothing on screen to collide with. The clock is
+    // never clipped for it: it gives way first, cut with `⋯` by
+    // display cell once there isn't room for it whole, and dropped
+    // outright (with its own `· ` separator) once fewer than 4 cells
+    // remain.
+    let available_for_name =
+        (area.width as usize).saturating_sub(fixed_width + where_width + 1 + right_width);
+    let name_block: Vec<Span<'static>> = match header
+        .run_id
+        .as_deref()
+        .map(oscilloscope_core::names::run_name)
+    {
         Some(name) if available_for_name >= oscilloscope_core::names::display_width(&name) + 3 => {
             vec![
                 Span::styled(
@@ -260,12 +307,21 @@ fn draw_tape_header_band(
         }
         _ => Vec::new(),
     };
-    let mut left: Vec<Span<'static>> = left_before_name
+    let where_span = Span::styled(
+        format!("{where_text} "),
+        Style::default().fg(ctx.theme.text).bg(bg),
+    );
+    let mut left: Vec<Span<'static>> = vec![osi_span, where_span, where_separator]
         .into_iter()
         .chain(name_block)
         .chain(left_after_name)
         .collect();
-    let left_width: usize = left.iter().map(|s| s.content.chars().count()).sum();
+    let left_width: usize = (left
+        .iter()
+        .map(|s| s.content.chars().count())
+        .sum::<usize>()
+        + where_width)
+        .saturating_sub(where_text.chars().count());
     let pad = (area.width as usize).saturating_sub(left_width + right_width);
     left.push(Span::styled(
         " ".repeat(pad),
@@ -935,11 +991,11 @@ mod shared_run_chrome_status_spans_tests {
     }
 }
 
-/// Issue #752: the header band shows a run's own label in place of
-/// its generated name, cut only once the band itself has no room
-/// for it whole -- never the clock, which this module's own three
-/// widths (80, 120 and 187 columns, issue #752's own required set)
-/// all keep intact regardless.
+/// Issue #908: the header band shows a run's own name (its label)
+/// in place of the document's file name, with the generated name
+/// still after it, cut only once the band itself has no room for it
+/// whole -- never the clock, which every width a design frame exists
+/// for (60, 80, 120 and 187 columns) keeps intact regardless.
 #[cfg(test)]
 mod header_label_tests {
     use super::*;
@@ -990,29 +1046,59 @@ mod header_label_tests {
         terminal.backend().to_string()
     }
 
+    const FRAME_WIDTHS: [u16; 4] = [60, 80, 120, 187];
+
+    /// The band's one row, without `TestBackend`'s own quotes.
+    fn header_band_row(header: &oscilloscope_core::render::Header, width: u16) -> String {
+        header_band_text(header, width)
+            .trim_end()
+            .trim_matches('"')
+            .trim_end()
+            .to_string()
+    }
+
+    /// At 60 columns the generated name is the part that gives way
+    /// (`squar⋯`); the run's own name or file name never is.
     #[test]
-    fn the_label_shows_in_full_at_every_required_width() {
+    fn the_runs_name_takes_the_file_names_place_with_the_generated_name_after_it() {
         let header = header_with_label(Some("ticket 42"));
-        for width in [80, 120, 187] {
-            let text = header_band_text(&header, width);
-            assert!(text.contains("ticket 42"), "{width}: {text:?}");
-            assert!(!text.contains('⋯'), "{width}: {text:?}");
+        for width in FRAME_WIDTHS {
+            let row = header_band_row(&header, width);
+            let expected = if width == 60 {
+                " osi  ticket 42 · squar⋯ · ● Running 5.0s"
+            } else {
+                " osi  ticket 42 · square-jay · ● Running 5.0s"
+            };
+            assert!(row.starts_with(expected), "{width}: {row:?}");
+            assert!(!row.contains("do-thing.yml"), "{width}: {row:?}");
+            assert!(row.ends_with("TAPE    00:00:05"), "{width}: {row:?}");
+        }
+    }
+
+    #[test]
+    fn with_no_name_the_header_reads_the_file_name_then_the_generated_name() {
+        let header = header_with_label(None);
+        for width in FRAME_WIDTHS {
+            let row = header_band_row(&header, width);
+            let expected = if width == 60 {
+                " osi  do-thing.yml · sq⋯ · ● Running 5.0s"
+            } else {
+                " osi  do-thing.yml · square-jay · ● Running 5.0s"
+            };
+            assert!(row.starts_with(expected), "{width}: {row:?}");
+            assert!(row.ends_with("TAPE    00:00:05"), "{width}: {row:?}");
         }
     }
 
     #[test]
     fn a_maximum_length_label_shows_in_full_at_120_and_187() {
-        // Not 80: the fixed chrome around the name (the document,
-        // the status word, the elapsed time, the clock) already
+        // Not 80: the fixed chrome around the name (the status
+        // word, the elapsed time, the chip, the clock) already
         // leaves less than 64 cells free at that width, so a label
         // at its own 64-character cap is genuinely cut there -- the
         // same "cut only once the header itself is too narrow" rule
         // this module's other tests already check with a 60-
-        // character label at 80 columns. A short document here
-        // (rather than `header_with_label`'s own `do-thing.yml`)
-        // keeps that same fixed chrome from also eating into the
-        // one cell 120 columns has to spare for a label at its own
-        // 64-character cap.
+        // character label at 80 columns.
         let label = "x".repeat(64);
         let plan = oscilloscope_core::plan::PlanTree::empty();
         let mut model = oscilloscope_core::model::RunModel::new();
@@ -1045,24 +1131,13 @@ mod header_label_tests {
     }
 
     #[test]
-    fn the_generated_name_still_shows_with_no_label_at_every_required_width() {
-        let header = header_with_label(None);
-        for width in [80, 120, 187] {
-            let text = header_band_text(&header, width);
-            assert!(text.contains("square-jay"), "{width}: {text:?}");
-        }
-    }
-
-    #[test]
-    fn a_too_long_label_is_cut_with_an_ellipsis_never_the_clock() {
+    fn a_too_long_name_drops_the_generated_name_then_is_cut_never_the_clock() {
         let header = header_with_label(Some(&"x".repeat(60)));
-        let text = header_band_text(&header, 80);
-        assert!(text.contains('⋯'), "{text:?}");
-        assert!(
-            oscilloscope_core::format::format_clock_time("2026-01-01T00:00:05Z", &test_zone())
-                .is_some_and(|clock| text.contains(&clock)),
-            "{text:?}"
-        );
+        let row = header_band_row(&header, 80);
+        assert!(row.starts_with(" osi  xxxx"), "{row:?}");
+        assert!(row.contains("x⋯ · ● Running 5.0s"), "{row:?}");
+        assert!(!row.contains("square-jay"), "{row:?}");
+        assert!(row.ends_with("TAPE    00:00:05"), "{row:?}");
     }
 }
 
@@ -2553,6 +2628,25 @@ fn draw_tape_list(
                 document,
                 engine,
             } => {
+                // Selectable under the root's own path (issue #908),
+                // drawn selected the way `tape_row_line` draws a row:
+                // every span on `selection.bg`, the name alone in
+                // `selection.fg`.
+                let selected = app.selected_path.as_deref() == Some("prime");
+                let bg = |s: Style| {
+                    if selected {
+                        s.bg(ctx.theme.selection_bg)
+                    } else {
+                        s
+                    }
+                };
+                let name_style = if selected {
+                    Style::default()
+                        .fg(ctx.theme.selection_fg)
+                        .add_modifier(Modifier::BOLD)
+                } else {
+                    Style::default().fg(ctx.theme.fg_muted)
+                };
                 let mut spans = Vec::new();
                 if !narrow {
                     let ts_text = ts
@@ -2560,29 +2654,32 @@ fn draw_tape_list(
                         .and_then(|t| oscilloscope_core::format::format_clock_time(t, ctx.zone))
                         .map(|t| format!("{t} "))
                         .unwrap_or_else(|| " ".repeat(9));
-                    spans.push(Span::styled(ts_text, Style::default().fg(ctx.theme.dim)));
+                    spans.push(Span::styled(
+                        ts_text,
+                        bg(Style::default().fg(ctx.theme.dim)),
+                    ));
                 }
                 if narrow {
                     let used: usize = spans.iter().map(|s| s.content.chars().count()).sum();
                     let width = (inner.width as usize).saturating_sub(used);
                     spans.push(Span::styled(
                         format!("{:<width$}", "■ Run Started"),
-                        Style::default().fg(ctx.theme.fg_muted),
+                        bg(name_style),
                     ));
                 } else {
                     spans.push(Span::styled(
                         format!("■ {:<name_width$}", "Run Started"),
-                        Style::default().fg(ctx.theme.fg_muted),
+                        bg(name_style),
                     ));
                     let used: usize = spans.iter().map(|s| s.content.chars().count()).sum();
                     let text = format!("{document} · {engine}");
                     let width = (inner.width as usize).saturating_sub(used);
                     spans.push(Span::styled(
                         format!("{text:<width$}"),
-                        Style::default().fg(ctx.theme.dim),
+                        bg(Style::default().fg(ctx.theme.dim)),
                     ));
                 }
-                lines.push((None, Line::from(spans)));
+                lines.push((Some("prime".to_string()), Line::from(spans)));
                 kinds.push(TapeListLineKind::Normal);
             }
             TapeItem::Caption {
@@ -4314,6 +4411,198 @@ mod detail_renderer_tests {
         }
     }
 
+    /// Each row of `buffer`, trailing blanks trimmed.
+    fn buffer_rows(buffer: &ratatui::buffer::Buffer) -> Vec<String> {
+        (0..buffer.area.height)
+            .map(|y| {
+                (0..buffer.area.width)
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect::<String>()
+                    .trim_end()
+                    .to_string()
+            })
+            .collect()
+    }
+
+    /// The Tape's detail pane, 60x12, with `■ Run Started` selected
+    /// (`prime`) under `header`.
+    fn run_started_tape_pane_rows(header: &oscilloscope_core::render::Header) -> Vec<String> {
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let zone = test_zone();
+        let ctx = ctx(&theme, &zone);
+        let mut screen = long_reply_tape_screen();
+        screen.selected = None;
+        screen.selected_breadcrumb = None;
+        screen.items = vec![oscilloscope_core::screens::TapeItem::RunStarted {
+            ts: Some("2026-01-01T00:00:00Z".to_string()),
+            document: header.document.clone(),
+            engine: "cof 0.1.0".to_string(),
+        }];
+        let mut app = crate::keys::App::new(false);
+        app.selected_path = Some("prime".to_string());
+        let mut terminal = ratatui::Terminal::new(TestBackend::new(60, 12)).unwrap();
+        terminal
+            .draw(|f| {
+                draw_tape_detail(
+                    f,
+                    f.area(),
+                    &screen,
+                    header,
+                    &mut app,
+                    None,
+                    "2026-01-01T00:00:05Z",
+                    &ctx,
+                )
+            })
+            .unwrap();
+        buffer_rows(terminal.backend().buffer())
+    }
+
+    /// The Flow's Selected pane, 60x12, with `■ Start` selected
+    /// (`prime`) under `header`.
+    fn start_flow_pane_rows(header: &oscilloscope_core::render::Header) -> Vec<String> {
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let zone = test_zone();
+        let ctx = ctx(&theme, &zone);
+        let screen = oscilloscope_core::screens::FlowScreen {
+            rail: Default::default(),
+            level: "prime".to_string(),
+            level_items: Vec::new(),
+            breadcrumb: Vec::new(),
+            level_neighbours: (None, None),
+            unit: 0,
+            story: Vec::new(),
+            selected_pass: None,
+            selected_decision: None,
+            selected_step: None,
+            last_finished: None,
+            head: Default::default(),
+            usual_so_far_tokens: None,
+        };
+        let mut app = crate::keys::App::new(false);
+        app.selected_path = Some("prime".to_string());
+        let mut terminal = ratatui::Terminal::new(TestBackend::new(60, 12)).unwrap();
+        terminal
+            .draw(|f| {
+                draw_flow_selected_pane(
+                    f,
+                    f.area(),
+                    true,
+                    &screen,
+                    header,
+                    &mut app,
+                    None,
+                    &ctx,
+                    "2026-01-01T00:00:05Z",
+                )
+            })
+            .unwrap();
+        buffer_rows(terminal.backend().buffer())
+    }
+
+    /// Issue #908: `■ Run Started` selected, the Tape's detail pane
+    /// is the run's own -- its name, file and description, then the
+    /// start clock and engine the row shows (the engine's version
+    /// with it).
+    #[test]
+    fn the_tapes_run_started_pane_shows_the_runs_name_file_and_description() {
+        let header = test_run_header(
+            Some("Nightly triage"),
+            Some("Sorts the night's failures by owner."),
+        );
+        let rows = run_started_tape_pane_rows(&header);
+        assert!(rows[0].contains("Run Started · Selected"), "{rows:#?}");
+        let body: Vec<&str> = rows[1..]
+            .iter()
+            .map(|r| r.trim_matches('│').trim())
+            .collect();
+        assert_eq!(
+            &body[..5],
+            &[
+                "Name  Nightly triage",
+                "File  run.yml",
+                "Description  Sorts the night's failures by owner.",
+                "Started  00:00:00",
+                "Engine  cof 0.1.0",
+            ],
+            "{rows:#?}"
+        );
+    }
+
+    /// Issue #908: a run with no name and a document with no
+    /// description of its own leave both rows out.
+    #[test]
+    fn the_tapes_run_started_pane_leaves_out_a_missing_name_and_description() {
+        let header = test_run_header(None, None);
+        let rows = run_started_tape_pane_rows(&header);
+        assert!(rows[0].contains("Run Started · Selected"), "{rows:#?}");
+        let body: Vec<&str> = rows[1..]
+            .iter()
+            .map(|r| r.trim_matches('│').trim())
+            .collect();
+        assert_eq!(
+            &body[..3],
+            &["File  run.yml", "Started  00:00:00", "Engine  cof 0.1.0"],
+            "{rows:#?}"
+        );
+        assert!(
+            !rows
+                .iter()
+                .any(|r| r.contains("Name") || r.contains("Description"))
+        );
+    }
+
+    /// Issue #908: `■ Start` selected, the Flow's Selected pane is the
+    /// same run's own pane, with the bare engine name `Start` itself
+    /// shows.
+    #[test]
+    fn the_flows_start_pane_shows_the_runs_name_file_and_description() {
+        let header = test_run_header(
+            Some("Nightly triage"),
+            Some("Sorts the night's failures by owner."),
+        );
+        let rows = start_flow_pane_rows(&header);
+        assert!(rows[0].contains("Start · Selected"), "{rows:#?}");
+        let body: Vec<&str> = rows[1..]
+            .iter()
+            .map(|r| r.trim_matches('│').trim())
+            .collect();
+        assert_eq!(
+            &body[..5],
+            &[
+                "Name  Nightly triage",
+                "File  run.yml",
+                "Description  Sorts the night's failures by owner.",
+                "Started  00:00:00",
+                "Engine  cof",
+            ],
+            "{rows:#?}"
+        );
+    }
+
+    /// Issue #908: the Flow's own pane leaves out a missing name and
+    /// description the same way the Tape's does.
+    #[test]
+    fn the_flows_start_pane_leaves_out_a_missing_name_and_description() {
+        let header = test_run_header(None, None);
+        let rows = start_flow_pane_rows(&header);
+        assert!(rows[0].contains("Start · Selected"), "{rows:#?}");
+        let body: Vec<&str> = rows[1..]
+            .iter()
+            .map(|r| r.trim_matches('│').trim())
+            .collect();
+        assert_eq!(
+            &body[..3],
+            &["File  run.yml", "Started  00:00:00", "Engine  cof"],
+            "{rows:#?}"
+        );
+        assert!(
+            !rows
+                .iter()
+                .any(|r| r.contains("Name") || r.contains("Description"))
+        );
+    }
+
     /// Issue #716: the pane's own bottom border reads `↓ n
     /// more` once its content overflows it, `Tab` gives it the
     /// accent border, and scrolling it down (the list selection
@@ -4329,6 +4618,7 @@ mod detail_renderer_tests {
             no_animation: true,
         };
         let screen = long_reply_tape_screen();
+        let header = test_run_header(None, None);
         let mut app = crate::keys::App::new(false);
         app.selected_path = Some("prime.ask".to_string());
         let backend = ratatui::backend::TestBackend::new(60, 10);
@@ -4339,6 +4629,7 @@ mod detail_renderer_tests {
                     f,
                     f.area(),
                     &screen,
+                    &header,
                     &mut app,
                     None,
                     "2026-01-01T00:00:05Z",
@@ -4359,6 +4650,7 @@ mod detail_renderer_tests {
                     f,
                     f.area(),
                     &screen,
+                    &header,
                     &mut app,
                     None,
                     "2026-01-01T00:00:05Z",
@@ -4374,6 +4666,7 @@ mod detail_renderer_tests {
     fn totals_row_header(tokens_cached_in: Option<u64>) -> oscilloscope_core::render::Header {
         oscilloscope_core::render::Header {
             document: "demo.yml".to_string(),
+            description: None,
             engine: "cof".to_string(),
             run_id: None,
             label: None,
@@ -5372,11 +5665,47 @@ fn tape_failed_detail_lines(
     lines
 }
 
+/// The run's own pane (issue #908): the Tape's `■ Run Started · Selected`
+/// and the Flow's `Start · Selected` -- the run's name (when it has
+/// one), its file, its description (when it has one, wrapped), and
+/// the start clock and engine the selected row itself already shows
+/// (`ts`/`engine`: the Tape's row carries the engine's version, the
+/// Flow's station the bare engine name).
+fn run_started_pane_lines(
+    header: &oscilloscope_core::render::Header,
+    ts: Option<&str>,
+    engine: &str,
+    width: usize,
+    ctx: &DrawCtx,
+) -> Vec<Line<'static>> {
+    let default = Style::default().fg(ctx.theme.text);
+    let mut fields: DetailFields = Vec::new();
+    if let Some(name) = &header.label {
+        fields.push(("Name", vec![Span::styled(name.clone(), default)]));
+    }
+    fields.push(("File", vec![Span::styled(header.document.clone(), default)]));
+    if let Some(description) = &header.description {
+        fields.push((
+            "Description",
+            vec![Span::styled(description.clone(), default)],
+        ));
+    }
+    let started = ts
+        .and_then(|t| oscilloscope_core::format::format_clock_time(t, ctx.zone))
+        .map(|t| Span::styled(t, default))
+        .unwrap_or_else(|| Span::styled("—", Style::default().fg(ctx.theme.dim)));
+    fields.push(("Started", vec![started]));
+    fields.push(("Engine", vec![Span::styled(engine.to_string(), default)]));
+    let key_width = detail_field_key_width(&fields);
+    detail_field_lines(&fields, key_width, width, ctx)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn draw_tape_detail(
     frame: &mut Frame,
     area: Rect,
     screen: &oscilloscope_core::screens::TapeScreen,
+    header: &oscilloscope_core::render::Header,
     app: &mut App,
     transcript_view: Option<&oscilloscope_core::transcript::TranscriptView>,
     now: &str,
@@ -5395,7 +5724,20 @@ fn draw_tape_detail(
     // details always have.
     let ended_row_selected = app.tape_run_end_target.is_some()
         && app.tape_run_end_target.as_deref() == app.selected_path.as_deref();
+    // `■ Run Started`, selected under the root's own path (issue
+    // #908): its start clock and engine, as the row itself shows them.
+    let run_started = screen
+        .items
+        .iter()
+        .find_map(|item| match item {
+            oscilloscope_core::screens::TapeItem::RunStarted { ts, engine, .. } => {
+                Some((ts.as_deref(), engine.as_str()))
+            }
+            _ => None,
+        })
+        .filter(|_| app.selected_path.as_deref() == Some("prime"));
     let title = match &screen.head {
+        _ if run_started.is_some() => "Run Started · Selected".to_string(),
         TapeHead::Starting => "Run · Starting".to_string(),
         TapeHead::Ended { .. } if ended_row_selected => "Run · Ended".to_string(),
         TapeHead::Failed { .. } if ended_row_selected => "Run · Failed".to_string(),
@@ -5434,6 +5776,10 @@ fn draw_tape_detail(
     let width = content_area.width as usize;
     let mut prompt_sent_end = None;
     let lines = match &screen.head {
+        _ if run_started.is_some() => {
+            let (ts, engine) = run_started.unwrap_or_default();
+            run_started_pane_lines(header, ts, engine, width, ctx)
+        }
         TapeHead::Starting => screen
             .starting_detail
             .as_ref()
@@ -8926,7 +9272,7 @@ fn draw_tape(
         // Issue #684: the list, and so the Now band, isn't on
         // screen at all here -- nothing to say is out of view.
         app.tape_now_out_of_view = false;
-        draw_tape_detail(frame, body, screen, app, transcript_view, now, ctx);
+        draw_tape_detail(frame, body, screen, header, app, transcript_view, now, ctx);
         draw_tape_status_line(
             frame,
             sections[2],
@@ -8967,7 +9313,16 @@ fn draw_tape(
             full_area.height >= 30,
             ctx,
         );
-        draw_tape_detail(frame, cols[1], screen, app, transcript_view, now, ctx);
+        draw_tape_detail(
+            frame,
+            cols[1],
+            screen,
+            header,
+            app,
+            transcript_view,
+            now,
+            ctx,
+        );
     } else {
         draw_tape_list(
             frame,
@@ -15721,12 +16076,18 @@ fn draw_flow_selected_pane(
     area: Rect,
     wide: bool,
     screen: &oscilloscope_core::screens::FlowScreen,
+    header: &oscilloscope_core::render::Header,
     app: &mut App,
     transcript_view: Option<&oscilloscope_core::transcript::TranscriptView>,
     ctx: &DrawCtx,
     now: &str,
 ) {
-    let title = if let Some(pass) = &screen.selected_pass {
+    // `■ Start`, selected under the root's own path (issue #908):
+    // the run's own pane, with the clock and engine the station shows.
+    let start_selected = app.selected_path.as_deref() == Some("prime");
+    let title = if start_selected {
+        "Start · Selected".to_string()
+    } else if let Some(pass) = &screen.selected_pass {
         match &pass.band_lane_title {
             Some(lane_title) => format!("{lane_title} · Selected"),
             None => format!("Pass {} · {} · Selected", pass.index, pass.label),
@@ -15738,7 +16099,15 @@ fn draw_flow_selected_pane(
     };
     let viewport = area.height.saturating_sub(2) as usize;
     let content_width = (area.width as usize).saturating_sub(3);
-    let lines = if let Some(pass) = &screen.selected_pass {
+    let lines = if start_selected {
+        run_started_pane_lines(
+            header,
+            header.run_start_ts.as_deref(),
+            &header.engine,
+            content_width,
+            ctx,
+        )
+    } else if let Some(pass) = &screen.selected_pass {
         selected_pass_lines(pass, wide, content_width, ctx)
     } else if let Some(decision) = &screen.selected_decision {
         decision_detail_lines(decision, ctx)
@@ -20284,7 +20653,17 @@ fn draw_flow(
     if app.tape_fullscreen_step
         && (screen.selected_pass.is_some() || screen.selected_decision.is_some())
     {
-        draw_flow_selected_pane(frame, body, wide, screen, app, transcript_view, ctx, now);
+        draw_flow_selected_pane(
+            frame,
+            body,
+            wide,
+            screen,
+            header,
+            app,
+            transcript_view,
+            ctx,
+            now,
+        );
         return;
     }
     let base_panes_height = if wide { 8 } else { 4 };
@@ -20317,7 +20696,17 @@ fn draw_flow(
             .direction(Direction::Horizontal)
             .constraints([Constraint::Length(pass_width), Constraint::Min(0)])
             .split(rows_split[1]);
-        draw_flow_selected_pane(frame, cols[0], wide, screen, app, transcript_view, ctx, now);
+        draw_flow_selected_pane(
+            frame,
+            cols[0],
+            wide,
+            screen,
+            header,
+            app,
+            transcript_view,
+            ctx,
+            now,
+        );
         draw_flow_story_pane(frame, cols[1], screen, ctx);
     } else {
         draw_flow_selected_pane(
@@ -20325,6 +20714,7 @@ fn draw_flow(
             rows_split[1],
             wide,
             screen,
+            header,
             app,
             transcript_view,
             ctx,
@@ -21010,6 +21400,7 @@ mod golden_tests {
             head: Default::default(),
             usual_so_far_tokens: None,
         };
+        let header = test_run_header(None, None);
         let mut app = crate::keys::App::new(false);
         let mut terminal = Terminal::new(TestBackend::new(width, 14)).unwrap();
         terminal
@@ -21019,6 +21410,7 @@ mod golden_tests {
                     f.area(),
                     true,
                     &screen,
+                    &header,
                     &mut app,
                     None,
                     &ctx,
@@ -21537,6 +21929,7 @@ mod golden_tests {
             no_animation: true,
         };
         let screen = prompt_detail_tape_screen(2, 60);
+        let header = test_run_header(None, None);
         let mut app = crate::keys::App::new(false);
         app.selected_path = Some("prime.ask".to_string());
         let backend = TestBackend::new(50, 14);
@@ -21547,6 +21940,7 @@ mod golden_tests {
                     f,
                     f.area(),
                     &screen,
+                    &header,
                     &mut app,
                     None,
                     "2026-01-01T00:00:05Z",
@@ -21572,6 +21966,7 @@ mod golden_tests {
                     f,
                     f.area(),
                     &screen,
+                    &header,
                     &mut app,
                     None,
                     "2026-01-01T00:00:05Z",
@@ -21597,6 +21992,7 @@ mod golden_tests {
                         f,
                         f.area(),
                         &screen,
+                        &header,
                         &mut app,
                         None,
                         "2026-01-01T00:00:05Z",
@@ -24058,6 +24454,7 @@ mod highlight_tests {
         RenderState {
             header: Header {
                 document: "do-thing.yml".to_string(),
+                description: None,
                 engine: "cof".to_string(),
                 run_id: None,
                 label: None,
@@ -25659,6 +26056,7 @@ mod tape_frame_goldens {
         let rendered = RenderState {
             header: Header {
                 document: "demo.yml".to_string(),
+                description: None,
                 engine: "cof".to_string(),
                 run_id: None,
                 label: None,
@@ -28407,6 +28805,127 @@ mod tape_frame_goldens {
         );
     }
 
+    /// Issue #908: `■ Run Started` is the Tape's own first selectable
+    /// line -- `↑` from the top row and `Home` both land on it, under
+    /// the root's own path, turning follow off as any manual move
+    /// does; drawn, the line reads selected and the detail pane is
+    /// the run's own.
+    #[test]
+    fn tape_up_from_the_top_row_and_home_reach_run_started() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let plan = demo_plan();
+        let (_history_dir, history) = demo_history();
+        let run_dir = fixtures_dir().join("run");
+        let state = load_json(&run_dir.join("state.live.json"));
+        let events = load_events(&run_dir.join("events.jsonl"));
+        let now = state
+            .pointer("/runtime/last_run/completed_at")
+            .and_then(serde_json::Value::as_str)
+            .unwrap()
+            .to_string();
+        let (rendered, tape_screen) = build_tape_screen(
+            &plan,
+            &history,
+            &state,
+            &events,
+            oscilloscope_core::model::ProcessState::exited(false),
+            &now,
+            "cof",
+            Some("prime"),
+            true,
+        );
+        assert!(
+            tape_screen.selected.is_none() && tape_screen.selected_breadcrumb.is_none(),
+            "the root is never a focused step of its own"
+        );
+        let rows = crate::keys::visible_rows_for_tape(&tape_screen);
+        let visible: Vec<&oscilloscope_core::render::Row> = rows.iter().collect();
+        let top_row = tape_screen
+            .items
+            .iter()
+            .find_map(|item| match item {
+                oscilloscope_core::screens::TapeItem::Row(row) => Some(row.path.clone()),
+                _ => None,
+            })
+            .expect("the Tape has a row");
+        let press = |app: &mut App, code: KeyCode| {
+            app.handle_key(
+                KeyEvent::new(code, KeyModifiers::NONE),
+                &visible,
+                &[],
+                false,
+                false,
+                &[],
+            );
+        };
+
+        let mut app = App::new(false);
+        app.selected_path = Some(top_row.clone());
+        app.follow = true;
+        press(&mut app, KeyCode::Up);
+        assert_eq!(app.selected_path.as_deref(), Some("prime"));
+        assert!(!app.follow);
+        press(&mut app, KeyCode::Down);
+        assert_eq!(app.selected_path.as_deref(), Some(top_row.as_str()));
+
+        let mut app = App::new(false);
+        app.selected_path = Some(top_row);
+        app.follow = true;
+        press(&mut app, KeyCode::End);
+        press(&mut app, KeyCode::Home);
+        assert_eq!(app.selected_path.as_deref(), Some("prime"));
+        assert!(!app.follow);
+
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let zone = frame_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
+        terminal
+            .draw(|f| {
+                draw(
+                    f,
+                    &rendered,
+                    None,
+                    &[],
+                    &mut app,
+                    Some(&state),
+                    &ctx,
+                    0,
+                    &now,
+                    Some(&tape_screen),
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+            })
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        let row_text = |y: u16| -> String {
+            (0..buffer.area.width)
+                .map(|x| buffer[(x, y)].symbol())
+                .collect()
+        };
+        let run_started_y = (0..buffer.area.height)
+            .find(|&y| row_text(y).contains("■ Run Started"))
+            .expect("the Run Started line is drawn");
+        let name_x = row_text(run_started_y)
+            .chars()
+            .position(|c| c == '■')
+            .unwrap() as u16;
+        assert_eq!(buffer[(name_x, run_started_y)].bg, theme.selection_bg);
+        assert_eq!(buffer[(name_x + 2, run_started_y)].fg, theme.selection_fg);
+        assert!(
+            (0..buffer.area.height).any(|y| row_text(y).contains("Run Started · Selected")),
+            "the detail pane is the run's own"
+        );
+    }
+
     /// Builds a real `TapeScreen` (issue #678's own goldens) the same
     /// way `main.rs`'s own redraw loop does: `events` observed first
     /// (empty for a state with no events at all, the Starting
@@ -29908,6 +30427,61 @@ mod tape_frame_goldens {
             &Default::default(),
         );
         (rendered, flow_screen, now)
+    }
+
+    /// Issue #908: on the run's own level, `←` from the first station
+    /// lands on `■ Start`, under the root's own path, turning follow
+    /// off as any manual move does; `End` is never a station `←→`
+    /// reaches. Selected, `Start` is no step of its own -- the
+    /// Selected pane is the run's own.
+    #[test]
+    fn flow_left_from_the_first_station_reaches_start() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let (_, flow_screen, _) = build_levels_flow_screen("nested", 17.5, "prime", "prime");
+        let stations = oscilloscope_core::rail::flow_level_stations(&flow_screen.level_items);
+        assert_eq!(
+            stations.first().map(String::as_str),
+            Some("prime"),
+            "{stations:?}"
+        );
+        assert_eq!(
+            stations
+                .iter()
+                .filter(|p| p.is_empty() || *p == "prime")
+                .count(),
+            1,
+            "End is never a station: {stations:?}"
+        );
+        assert!(flow_screen.selected_step.is_none());
+        assert!(flow_screen.selected_pass.is_none());
+        assert!(flow_screen.selected_decision.is_none());
+
+        let mut app = App::new(false);
+        app.screen = oscilloscope_core::screens::Screen::Flow;
+        app.follow = true;
+        app.selected_path = Some(stations[1].clone());
+        app.flow_lane_stations = stations.clone();
+        let press = |app: &mut App, code: KeyCode| {
+            app.handle_key(
+                KeyEvent::new(code, KeyModifiers::NONE),
+                &[],
+                &[],
+                false,
+                false,
+                &[],
+            );
+        };
+        press(&mut app, KeyCode::Left);
+        assert_eq!(app.selected_path.as_deref(), Some("prime"));
+        assert!(!app.follow);
+        press(&mut app, KeyCode::Left);
+        assert_eq!(
+            app.selected_path.as_deref(),
+            Some("prime"),
+            "Start is the first station"
+        );
+        press(&mut app, KeyCode::Right);
+        assert_eq!(app.selected_path.as_deref(), Some(stations[1].as_str()));
     }
 
     #[test]

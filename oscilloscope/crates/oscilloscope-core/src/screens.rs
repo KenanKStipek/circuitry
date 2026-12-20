@@ -143,8 +143,10 @@ fn segments_width(segments: &[HeaderSegment]) -> usize {
 /// Truncation order, when `width` is too narrow for the full line
 /// (issue #626): the tabs shorten to their own numbers first; then
 /// the report truncates, down to a bare `▸`; then the document
-/// truncates, keeping its own tail; then the ETA is dropped
-/// entirely. Status, elapsed and the clock never truncate.
+/// truncates, keeping its own tail (the run's own name, shown in its
+/// place when the run has one, keeps its start instead); then the
+/// ETA is dropped entirely. Status, elapsed and the clock never
+/// truncate.
 #[allow(clippy::too_many_arguments)]
 pub fn header_line(
     header: &crate::render::Header,
@@ -266,7 +268,20 @@ pub fn header_line(
         };
 
     let report_text = report_full.as_ref().map(|(text, _)| text.clone());
-    let original_document = header.document.clone();
+    // Issue #908: the run's own name (its label) in place of the
+    // document's file name when it has one; cut at its end, where a
+    // file name keeps its tail.
+    let original_document = header
+        .label
+        .clone()
+        .unwrap_or_else(|| header.document.clone());
+    let shrink_where = |available: usize| {
+        if header.label.is_some() {
+            truncate_tail(&original_document, available)
+        } else {
+            shrink_document(&original_document, available)
+        }
+    };
     let mut document = original_document.clone();
     let mut report = report_text.clone();
     let mut eta = eta_text.clone();
@@ -319,7 +334,7 @@ pub fn header_line(
         let width_without_document =
             segments_width(&build(&empty, report.as_deref(), eta.as_deref(), &tabs));
         let available = target.saturating_sub(width_without_document);
-        document = shrink_document(&original_document, available);
+        document = shrink_where(available);
         if fits(&document, report.as_deref(), eta.as_deref(), &tabs) {
             return build(&document, report.as_deref(), eta.as_deref(), &tabs);
         }
@@ -336,7 +351,7 @@ pub fn header_line(
     let empty = String::new();
     let width_without_document = segments_width(&build(&empty, report.as_deref(), None, &tabs));
     let available = target.saturating_sub(width_without_document);
-    document = shrink_document(&original_document, available);
+    document = shrink_where(available);
     build(&document, report.as_deref(), eta.as_deref(), &tabs)
 }
 
@@ -3762,6 +3777,10 @@ pub fn build_tape(
     previews_on: bool,
     now: &str,
 ) -> TapeScreen {
+    // `■ Run Started` is selected under the root's own path (issue
+    // #908) and has a pane of its own -- the root never becomes a
+    // focused step.
+    let selected_path = selected_path.filter(|p| *p != "prime");
     let find_selected_row = |p: &str| {
         rows.iter()
             .find(|r| r.path == p)
@@ -6687,7 +6706,12 @@ pub fn build_flow(
     let mut selected_decision = None;
     let mut selected_step = None;
     if selected_pass.is_none() {
-        if let Some(row) = selected_path.and_then(|path| rows.iter().find(|r| r.path == path)) {
+        // The root itself (`Start`'s own path) is never a selected
+        // step.
+        if let Some(row) = selected_path
+            .filter(|path| *path != "prime")
+            .and_then(|path| rows.iter().find(|r| r.path == path))
+        {
             if row.kind == RowKind::If {
                 let node = flat.get(&row.path);
                 let branch = node.and_then(|n| n.branch.clone());
@@ -7319,6 +7343,7 @@ mod tests {
     fn base_header() -> crate::render::Header {
         crate::render::Header {
             document: "feature-0417.yml".to_string(),
+            description: None,
             engine: "cof".to_string(),
             run_id: None,
             label: None,
@@ -9353,6 +9378,62 @@ mod tests {
         assert!(text.contains("[0 tape]"));
         assert!(text.contains("2 flow"));
         assert_eq!(text.chars().count(), segments_width(&segments));
+    }
+
+    /// Issue #908: `--glance`'s own line shows the run's own name in
+    /// place of the file name when the run has one -- and no
+    /// generated name, which this line never shows.
+    #[test]
+    fn header_line_shows_the_runs_name_in_place_of_the_file_name() {
+        let mut header = base_header();
+        header.label = Some("ticket 42".to_string());
+        header.run_id = Some("936ff268-5f52-479a-887f-fda1a47dae63".to_string());
+        let text = header_line_text(&header_line(
+            &header,
+            "2026-10-08T11:52:55Z",
+            &utc(),
+            120,
+            false,
+            0,
+            None,
+        ));
+        assert!(text.starts_with("◉ ticket 42 · ♥ running"), "{text:?}");
+        assert!(!text.contains("feature-0417.yml"), "{text:?}");
+        assert!(!text.contains("square-jay"), "{text:?}");
+
+        header.label = None;
+        let text = header_line_text(&header_line(
+            &header,
+            "2026-10-08T11:52:55Z",
+            &utc(),
+            120,
+            false,
+            0,
+            None,
+        ));
+        assert!(
+            text.starts_with("◉ feature-0417.yml · ♥ running"),
+            "{text:?}"
+        );
+    }
+
+    /// A run's own name too long for the line keeps its start, cut
+    /// with `…`, where a file name keeps its tail.
+    #[test]
+    fn header_line_cuts_a_long_runs_name_at_its_end() {
+        let mut header = base_header();
+        header.label = Some(format!("ticket 42 {}", "x".repeat(80)));
+        let text = header_line_text(&header_line(
+            &header,
+            "2026-10-08T11:52:55Z",
+            &utc(),
+            60,
+            false,
+            0,
+            None,
+        ));
+        assert!(text.starts_with("◉ ticket 42… · ♥ running"), "{text:?}");
+        assert!(text.chars().count() <= 60, "{text:?}");
     }
 
     #[test]

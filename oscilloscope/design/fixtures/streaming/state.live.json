@@ -151,6 +151,7 @@
       "completed_at": null,
       "document_hash": "051e0e80a8a7c6c971bcca831c38709b435882d848682a5e695cd6de7b8465ae",
       "dry_run": false,
+      "label": "streaming",
       "orchestration_path": "<SCRUBBED>/streaming.yml",
       "run_id": "cc6dd19f-d782-49ce-a8a5-a05800e29fa4",
       "started_at": "2026-12-16T17:09:17.443784+00:00",
