@@ -152,10 +152,10 @@ they may move, change signature, or disappear without a deprecation cycle.
   effect runtimes. Use the API in `circuitry` (top-level) instead.
 - `circuitry.cli.*` — CLI wiring, config loaders, runtime shim. The `cof`
   CLI is public; importing the implementing functions in Python is not.
-- `circuitry.bundled.*` — packaged bundled assets. The packaged YAML files
-  are stable shapes; the code that loads them is internal.
-- `circuitry.rules.*` — a loader for the rule files in `bundled/rules/`;
-  no command uses it. Internal.
+- `circuitry/bundled/` — data files the wheel ships, with no Python code: a
+  copy of the orchestration reference, the plugin docs, and the example
+  `config.example.json` and `.env.example` that `cof setup` points to.
+  Internal.
 - `circuitry.schema.*` — schema-loading code. The JSON Schema file at
   `src/circuitry/schema/orchestration.schema.json` is public; the loading
   code is internal.
