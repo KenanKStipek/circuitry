@@ -1,3 +1,17 @@
+# Learn: prompt
+# A `prompt` effect sends its template to the model and stores the reply.
+# `prompt_type` says what kind of value the reply is parsed into; there is
+# one prompt per type below.
+#
+# Run:
+#   cof run learn/prompt
+#
+# State paths: prime.greeting.value, prime.entities.value,
+# prime.word_count.value, prime.is_short.value
+
+name: prompt
+description: Four prompts whose replies are parsed as text, JSON checked against a schema, a number and a boolean.
+
 effects:
   # text (default) — free-form string output
   - type: prompt

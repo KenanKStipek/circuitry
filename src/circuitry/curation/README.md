@@ -8,7 +8,7 @@ The library is organised by category — what role the file plays in your orches
 
 | Category | Use when… | Files |
 |----------|-----------|-------|
-| **`learn/`** | Teaching the agent ONE primitive (or one adapter) in isolation. Each file demonstrates a single concept. | `hello`, `prompt`, `dynamic`, `conditional`, `loop`, `reflector`, `cel_showcase`, `cyberdiner_hello`, `surrealdb_roundtrip` |
+| **`learn/`** | Teaching the agent ONE primitive (or one adapter) in isolation. Each file demonstrates a single concept. | `hello`, `prompt`, `dynamic`, `conditional`, `loop`, `reflector`, `cel_showcase`, `cyberdiner_hello`, `surrealdb_roundtrip`, `http`, `service` |
 | **`utilities/`** | The agent needs a small composable building block to call from a recipe via `use:`. Each utility has a single declared output and is individually runnable. | `summarize`, `critique`, `refine`, `judge`, `classify`, `decompose`, `extract` |
 | **`patterns/`** | Showing the agent how primitives compose. These are runnable templates that exercise multi-step shapes. | `critique_refine_loop`, `parallel_then_judge`, `classify_then_route` |
 | **`recipes/`** | Real end-to-end workflows. These are what you'd ship to a user — full prompts, structured outputs, composed utilities. | `comic_strip`, `research_brief`, `code_review`, `meeting_notes` |

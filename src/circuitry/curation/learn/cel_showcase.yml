@@ -6,7 +6,18 @@
 #
 # Everything below branches on `input.*`, so the whole file is
 # deterministic: run it twice with the same -e flags and you get the same
-# branches. The prompt effects are only there to make each branch visible.
+# branches. Each branch is a `yield`, which writes its text with no model
+# call, so the file runs without a model.
+#
+# Run:
+#   cof run learn/cel_showcase -e role=admin -e scores='[10, 0, 95]' -e tier=pro
+#
+# State paths: prime.<if name>.say.value for each `if` below, and
+# prime.filter_scores.collected.value for the loop at the end.
+
+name: cel_showcase
+description: "Every construct a `mode: cel` condition supports, each choosing between two `yield` branches, so the file runs without a model."
+
 interface:
   inputs:
     role:
@@ -31,13 +42,13 @@ effects:
       mode: cel
       expr: "!(state.input.role == 'admin')"
     then:
-      - type: prompt
+      - type: yield
         name: say
-        template: "Say: standard access."
+        template: "standard access."
     else:
-      - type: prompt
+      - type: yield
         name: say
-        template: "Say: administrator access."
+        template: "administrator access."
 
   # ── has() — field presence, and the guard that makes an absent read
   # safe. Without the has(), an unset `bonus` would make the whole
@@ -48,13 +59,13 @@ effects:
       mode: cel
       expr: "has(state.input.bonus) && state.input.bonus > 0"
     then:
-      - type: prompt
+      - type: yield
         name: say
-        template: "Say: bonus applied."
+        template: "bonus applied."
     else:
-      - type: prompt
+      - type: yield
         name: say
-        template: "Say: no bonus."
+        template: "no bonus."
 
   # ── Comprehension macros: all / exists / exists_one / map / filter ───
   - type: if
@@ -63,13 +74,13 @@ effects:
       mode: cel
       expr: "state.input.scores.all(s, s >= 0)"
     then:
-      - type: prompt
+      - type: yield
         name: say
-        template: "Say: all scores are non-negative."
+        template: "all scores are non-negative."
     else:
-      - type: prompt
+      - type: yield
         name: say
-        template: "Say: at least one score is negative."
+        template: "at least one score is negative."
 
   - type: if
     name: any_high_score
@@ -77,13 +88,13 @@ effects:
       mode: cel
       expr: "state.input.scores.exists(s, s > 90)"
     then:
-      - type: prompt
+      - type: yield
         name: say
-        template: "Say: there is a high score."
+        template: "there is a high score."
     else:
-      - type: prompt
+      - type: yield
         name: say
-        template: "Say: no high score."
+        template: "no high score."
 
   - type: if
     name: exactly_one_zero
@@ -91,13 +102,13 @@ effects:
       mode: cel
       expr: "state.input.scores.exists_one(s, s == 0)"
     then:
-      - type: prompt
+      - type: yield
         name: say
-        template: "Say: exactly one zero."
+        template: "exactly one zero."
     else:
-      - type: prompt
+      - type: yield
         name: say
-        template: "Say: not exactly one zero."
+        template: "not exactly one zero."
 
   - type: if
     name: most_scores_pass
@@ -105,13 +116,13 @@ effects:
       mode: cel
       expr: "size(state.input.scores.filter(s, s >= 50)) * 2 > size(state.input.scores)"
     then:
-      - type: prompt
+      - type: yield
         name: say
-        template: "Say: most scores pass."
+        template: "most scores pass."
     else:
-      - type: prompt
+      - type: yield
         name: say
-        template: "Say: most scores fail."
+        template: "most scores fail."
 
   - type: if
     name: doubling_keeps_the_count
@@ -119,13 +130,13 @@ effects:
       mode: cel
       expr: "size(state.input.scores.map(s, s * 2)) == size(state.input.scores)"
     then:
-      - type: prompt
+      - type: yield
         name: say
-        template: "Say: map preserved the list length."
+        template: "map preserved the list length."
     else:
-      - type: prompt
+      - type: yield
         name: say
-        template: "Say: unreachable."
+        template: "unreachable."
 
   # ── The '?:' ternary, and list-literal membership ────────────────────
   - type: if
@@ -134,13 +145,13 @@ effects:
       mode: cel
       expr: "(state.input.tier == 'pro' ? 100 : 10) > size(state.input.scores)"
     then:
-      - type: prompt
+      - type: yield
         name: say
-        template: "Say: within quota."
+        template: "within quota."
     else:
-      - type: prompt
+      - type: yield
         name: say
-        template: "Say: over quota."
+        template: "over quota."
 
   - type: if
     name: privileged_role
@@ -148,13 +159,13 @@ effects:
       mode: cel
       expr: "state.input.role in ['admin', 'owner']"
     then:
-      - type: prompt
+      - type: yield
         name: say
-        template: "Say: privileged."
+        template: "privileged."
     else:
-      - type: prompt
+      - type: yield
         name: say
-        template: "Say: unprivileged."
+        template: "unprivileged."
 
   # ── CEL equality is typed: 1 == true is FALSE, unlike Python. This
   # branch is the proof — it always takes `else`.
@@ -164,13 +175,13 @@ effects:
       mode: cel
       expr: "1 == true"
     then:
-      - type: prompt
+      - type: yield
         name: say
-        template: "Say: unreachable — CEL never equates an int with a bool."
+        template: "unreachable — CEL never equates an int with a bool."
     else:
-      - type: prompt
+      - type: yield
         name: say
-        template: "Say: 1 == true is false in CEL."
+        template: "1 == true is false in CEL."
 
   # ── String functions from the standard library ───────────────────────
   - type: if
@@ -179,13 +190,13 @@ effects:
       mode: cel
       expr: "size(state.input.role) > 0 && state.input.role.matches('^[a-z]+$')"
     then:
-      - type: prompt
+      - type: yield
         name: say
-        template: "Say: role is lowercase letters."
+        template: "role is lowercase letters."
     else:
-      - type: prompt
+      - type: yield
         name: say
-        template: "Say: role is not lowercase letters."
+        template: "role is not lowercase letters."
 
   # ── strict: true — an unset path must NOT quietly pick a branch.
   # `input.role` is supplied, so this evaluates normally. Drop `-e role=`
@@ -198,13 +209,13 @@ effects:
       strict: true
       expr: "state.input.role != ''"
     then:
-      - type: prompt
+      - type: yield
         name: say
-        template: "Say: role was supplied."
+        template: "role was supplied."
     else:
-      - type: prompt
+      - type: yield
         name: say
-        template: "Say: role was empty."
+        template: "role was empty."
 
   # ── Loop-scoped names: a loop's `each.as` binding and its `iter.index`
   # are legal `state.<name>` reads for CEL inside THAT loop's own body —
@@ -223,12 +234,12 @@ effects:
           mode: cel
           expr: "state.score >= 50"
         then:
-          - type: prompt
+          - type: yield
             name: verdict
-            template: "Say: score {{score}} at index {{_loop_index}} passes."
+            template: "score {{score}} at index {{_loop_index}} passes."
         else:
-          - type: prompt
+          - type: yield
             name: verdict
-            template: "Say: score {{score}} at index {{_loop_index}} fails."
+            template: "score {{score}} at index {{_loop_index}} fails."
 
 # prime.filter_scores.collected.value → one verdict per score, in order.

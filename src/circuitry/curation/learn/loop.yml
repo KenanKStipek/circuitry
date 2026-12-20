@@ -1,35 +1,64 @@
-effects:
-  # Produce the collection to iterate over
-  - type: prompt
-    name: topics
-    prompt_type: json
-    schema:
-      type: array
-      items:
-        type: string
-    template: 'List exactly 3 programming languages as a JSON array. Return ONLY the array. Example: ["Python", "Rust", "Go"]'
+# Learn: loop
+# A loop runs its `body` once per pass, and decides how many passes in one
+# of two ways:
+#
+#   each:  — one pass per element of a JSON array; `as:` names the element.
+#   while: — one more pass as long as a condition holds.
+#
+# `collect:` gathers one body effect's value from every pass into a list,
+# in pass order. `label:` names each pass for anyone watching the run
+# (`cof run --events`, osi); it changes nothing that runs.
+#
+# Run:
+#   cof run learn/loop -e languages='["Python", "Rust", "Go"]'
+#
+# State paths:
+#   prime.explain.collected.value        — one sentence per language, in input order
+#   prime.explain.iter_<N>.summary.value — pass N's own sentence
+#   prime.tagline.collected.value        — every draft tagline, one per pass
+#   prime.tagline.last.draft.value       — the last draft
 
-  # each.in — dot-delimited state path to the array
-  # each.as — name bound to the current element inside the body
+name: loop
+description: An each loop that runs one pass per element of an input array side by side, and a while loop whose passes each shorten the one before, both collecting a value from every pass.
+
+interface:
+  inputs:
+    languages:
+      type: array
+      required: true
+      description: Names of programming languages, as a JSON array.
+
+effects:
+  # each — one pass per language. `flow: tree` runs the passes side by
+  # side; `collect` still lists their values in input order.
   - type: loop
     name: explain
-    each:
-      in: prime.topics.value
-      as: topic
-    body:
-      - type: prompt
-        name: summary
-        template: "Explain {{topic}} in one sentence."
-
-  # each.in — dot-delimited state path to the array
-  # each.as — name bound to the current element inside the body
-  - type: loop
-    name: explain_tree
     flow: tree
     each:
-      in: prime.topics.value
-      as: topic
+      in: input.languages
+      as: language
+    label: "{{language}}"
+    collect: summary
     body:
       - type: prompt
         name: summary
-        template: "Explain {{topic}} in one sentence."
+        template: "Explain the programming language {{language}} in one sentence."
+
+  # while — the condition is checked before each pass. `state.iter.count`
+  # is the number of passes run so far (0 before the first), so this loop
+  # runs three. A while loop's passes run one after another, so a pass can
+  # read the pass before it at prime.<loop>.prev.<effect>.value, which is
+  # absent on the first pass.
+  - type: loop
+    name: tagline
+    while:
+      mode: cel
+      expr: "state.iter.count < 3"
+    label: "draft {{iter.index}}"
+    collect: draft
+    body:
+      - type: prompt
+        name: draft
+        template: |
+          Write a one-line tagline for a course that teaches these languages: {{input.languages}}
+          {{#prime.tagline.prev.draft.value}}Make it shorter than this one: {{.}}{{/prime.tagline.prev.draft.value}}
