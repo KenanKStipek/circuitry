@@ -1,0 +1,11 @@
+name: c925-model-expect-unescaped
+adapter: lmstudio
+model: m
+effects:
+  - type: tool
+    name: fetch
+    provider: json
+    params: {mode: stringify, input: {request: {from: input.request}}}
+    expect:
+      mode: model
+      template: "Is {{input.request}} what {{value}} holds?"
