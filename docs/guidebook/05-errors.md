@@ -228,7 +228,7 @@ Most failures should never reach the runtime. `cof check` validates a document a
 Preflight reads `on_error` too. When every prompt that uses an adapter has its own `on_error: skip` or `continue`, that adapter is a *soft* dependency: a missing credential becomes a warning that names the effects that will skip, `cof check` passes, and the run goes on with those values `null`. One prompt on that adapter without the handling makes it a hard dependency again, and the error names that prompt. Only each prompt's own `on_error` counts, not an enclosing container's. An adapter name that does not exist is always a hard failure.
 
 ```yaml
-# Only the headline runs on Anthropic, and it is optional: with no ANTHROPIC_API_KEY set, cof check warns that `headline` will skip, and the run ends ok with the headline null
+# Only the headline needs Anthropic, and it is optional: with no ANTHROPIC_API_KEY set, cof check warns that `headline` will skip, and the run ends ok with the headline null
 adapter: anthropic
 effects:
   - type: prompt
