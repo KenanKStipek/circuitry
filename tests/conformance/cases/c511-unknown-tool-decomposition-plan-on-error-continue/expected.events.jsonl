@@ -1,20 +1,19 @@
-{"v":1,"seq":0,"ts":"2026-12-15T20:12:19.534Z","ev":"run_start","run_id":"2c8ba1f2-5b6f-4fb6-a153-43ba42e59a33","orchestration":"orchestration.yml","label":"c511-unknown-tool-decomposition-plan-on-error-continue","config":"config.json","engine":"cof 0.1.0","pid":64088}
-{"v":1,"seq":1,"ts":"2026-12-15T20:12:19.536Z","ev":"start","id":0,"path":"prime"}
-{"v":1,"seq":2,"ts":"2026-12-15T20:12:19.537Z","ev":"start","id":1,"path":"prime.big"}
-{"v":1,"seq":3,"ts":"2026-12-15T20:12:19.561Z","ev":"start","id":2,"path":"prime.big.plan"}
-{"v":1,"seq":4,"ts":"2026-12-15T20:12:19.562Z","ev":"end","id":2,"path":"prime.big.plan","ok":true,"ms":1}
-{"v":1,"seq":5,"ts":"2026-12-15T20:12:19.562Z","ev":"start","id":3,"path":"prime.big.check"}
-{"v":1,"seq":6,"ts":"2026-12-15T20:12:19.563Z","ev":"end","id":3,"path":"prime.big.check","ok":true,"ms":1}
-{"v":1,"seq":7,"ts":"2026-12-15T20:12:19.564Z","ev":"decision","path":"prime.big","kind":"while","mode":"cel","continue":false,"iteration":0,"values":{"state.prime.check.value.ok":true,"state.prime.plan.value.chunks":[{"name":"a","job":"handle the first half"},{"name":"b","job":"handle the second half"}],"state.input.max_chunks":5}}
-{"v":1,"seq":8,"ts":"2026-12-15T20:12:19.564Z","ev":"start","id":4,"path":"prime.big.result_path"}
-{"v":1,"seq":9,"ts":"2026-12-15T20:12:19.564Z","ev":"end","id":4,"path":"prime.big.result_path","ok":true,"ms":0}
-{"v":1,"seq":10,"ts":"2026-12-15T20:12:19.564Z","ev":"decision","path":"prime.big","kind":"if","mode":"cel","branch":"then","values":{"state.prime.check.value.ok":true,"state.prime.plan.value.chunks":[{"name":"a","job":"handle the first half"},{"name":"b","job":"handle the second half"}],"state.input.max_chunks":5}}
-{"v":1,"seq":11,"ts":"2026-12-15T20:12:19.564Z","ev":"start","id":5,"path":"prime.big.done"}
-{"v":1,"seq":12,"ts":"2026-12-15T20:12:19.564Z","ev":"end","id":5,"path":"prime.big.done","ok":true,"ms":0}
-{"v":1,"seq":13,"ts":"2026-12-15T20:12:19.567Z","ev":"start","id":6,"path":"prime.big.a"}
-{"v":1,"seq":14,"ts":"2026-12-15T20:12:19.568Z","ev":"end","id":6,"path":"prime.big.a","ok":true,"ms":0,"tokens_sent":11,"tokens_received":13}
-{"v":1,"seq":15,"ts":"2026-12-15T20:12:19.568Z","ev":"start","id":7,"path":"prime.big.b"}
-{"v":1,"seq":16,"ts":"2026-12-15T20:12:19.568Z","ev":"end","id":7,"path":"prime.big.b","ok":false,"ms":0,"error":"Unknown plugin: 'nonexistent_tool'. Supported plugins: 7z, agent, awk, base64, cel, clock, comfyui, csv, diff_patch, discord, dns, docker, email_smtp, embed, env_vars, exiftool, ffmpeg, fs, gcalendar, gdrive, gh, git, github, gpg, gzip, hash, hex, html_extract, http, imagemagick, jira, json, kubectl, linear, linter, math, mcp, mediainfo, notion, ocr, pandoc, pdf_extract, pdf_render, ping, playwright, port_check, postgres, process_list, pytest, python_eval, regex, rerank, ripgrep, rss, s3, screen"}
-{"v":1,"seq":17,"ts":"2026-12-15T20:12:19.570Z","ev":"end","id":1,"path":"prime.big","ok":false,"ms":33,"error":"decomposition of 'big' failed (execution_failed): prime.b: Unknown plugin: 'nonexistent_tool'. Supported plugins: 7z, agent, awk, base64, cel, clock, comfyui, csv, diff_patch, discord, dns, docker, email_smtp, embed, env_vars, exiftool, ffmpeg, fs, gcalendar, gdrive, gh, git, github, gpg, gzip, hash, hex, html_extract, http, imagemagick, jira, json, kubectl, linear, linter, math, mcp, mediainfo, notion, ocr, pandoc, pdf_extract, pdf_render, ping, playwright, port_check, postgres, process_list, p"}
-{"v":1,"seq":18,"ts":"2026-12-15T20:12:19.570Z","ev":"end","id":0,"path":"prime","ok":true,"ms":34}
-{"v":1,"seq":19,"ts":"2026-12-15T20:12:19.570Z","ev":"run_end","ok":true}
+{"v":1,"seq":0,"ts":"2026-12-20T03:59:16.703Z","ev":"run_start","run_id":"d157f7ca-7031-463e-9b7b-595eb8b1d482","orchestration":"orchestration.yml","label":"c511-unknown-tool-decomposition-plan-on-error-continue","config":"config.json","engine":"cof 0.1.0","pid":81851}
+{"v":1,"seq":1,"ts":"2026-12-20T03:59:16.705Z","ev":"start","id":0,"path":"prime"}
+{"v":1,"seq":2,"ts":"2026-12-20T03:59:16.706Z","ev":"start","id":1,"path":"prime.big"}
+{"v":1,"seq":3,"ts":"2026-12-20T03:59:16.730Z","ev":"start","id":2,"path":"prime.big.plan"}
+{"v":1,"seq":4,"ts":"2026-12-20T03:59:16.732Z","ev":"end","id":2,"path":"prime.big.plan","ok":true,"ms":1}
+{"v":1,"seq":5,"ts":"2026-12-20T03:59:16.732Z","ev":"start","id":3,"path":"prime.big.check"}
+{"v":1,"seq":6,"ts":"2026-12-20T03:59:16.733Z","ev":"end","id":3,"path":"prime.big.check","ok":true,"ms":1}
+{"v":1,"seq":7,"ts":"2026-12-20T03:59:16.734Z","ev":"decision","path":"prime.big","kind":"while","mode":"cel","continue":false,"iteration":0,"values":{"state.prime.check.value.ok":true,"state.prime.plan.value.chunks":[{"name":"a","job":"handle the first half"},{"name":"b","job":"handle the second half"}],"state.input.max_chunks":5}}
+{"v":1,"seq":8,"ts":"2026-12-20T03:59:16.734Z","ev":"start","id":4,"path":"prime.big.result_path"}
+{"v":1,"seq":9,"ts":"2026-12-20T03:59:16.734Z","ev":"end","id":4,"path":"prime.big.result_path","ok":true,"ms":0}
+{"v":1,"seq":10,"ts":"2026-12-20T03:59:16.734Z","ev":"start","id":5,"path":"prime.big.done"}
+{"v":1,"seq":11,"ts":"2026-12-20T03:59:16.734Z","ev":"end","id":5,"path":"prime.big.done","ok":true,"ms":0}
+{"v":1,"seq":12,"ts":"2026-12-20T03:59:16.737Z","ev":"start","id":6,"path":"prime.big.a"}
+{"v":1,"seq":13,"ts":"2026-12-20T03:59:16.738Z","ev":"end","id":6,"path":"prime.big.a","ok":true,"ms":0,"tokens_sent":11,"tokens_received":13}
+{"v":1,"seq":14,"ts":"2026-12-20T03:59:16.738Z","ev":"start","id":7,"path":"prime.big.b"}
+{"v":1,"seq":15,"ts":"2026-12-20T03:59:16.738Z","ev":"end","id":7,"path":"prime.big.b","ok":false,"ms":0,"error":"Unknown plugin: 'nonexistent_tool'. Supported plugins: 7z, agent, awk, base64, cel, clock, comfyui, csv, diff_patch, discord, dns, docker, email_smtp, embed, env_vars, exiftool, ffmpeg, fs, gcalendar, gdrive, gh, git, github, gpg, gzip, hash, hex, html_extract, http, imagemagick, jira, json, kubectl, linear, linter, math, mcp, mediainfo, notion, ocr, pandoc, pdf_extract, pdf_render, ping, playwright, port_check, postgres, process_list, pytest, python_eval, regex, rerank, ripgrep, rss, s3, screen"}
+{"v":1,"seq":16,"ts":"2026-12-20T03:59:16.740Z","ev":"end","id":1,"path":"prime.big","ok":false,"ms":33,"error":"decomposition of 'big' failed (execution_failed): prime.b: Unknown plugin: 'nonexistent_tool'. Supported plugins: 7z, agent, awk, base64, cel, clock, comfyui, csv, diff_patch, discord, dns, docker, email_smtp, embed, env_vars, exiftool, ffmpeg, fs, gcalendar, gdrive, gh, git, github, gpg, gzip, hash, hex, html_extract, http, imagemagick, jira, json, kubectl, linear, linter, math, mcp, mediainfo, notion, ocr, pandoc, pdf_extract, pdf_render, ping, playwright, port_check, postgres, process_list, p"}
+{"v":1,"seq":17,"ts":"2026-12-20T03:59:16.740Z","ev":"end","id":0,"path":"prime","ok":true,"ms":35}
+{"v":1,"seq":18,"ts":"2026-12-20T03:59:16.740Z","ev":"run_end","ok":true}

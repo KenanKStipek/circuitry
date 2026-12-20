@@ -8,5 +8,5 @@
  learn/hello                            
                                         
  Say hello in a creative way — the      
- 27/27 in all                           
+ 26/26 in all                           
  ⏎ Run  / Search  e Eject  s Source  r R
