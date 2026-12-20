@@ -1,0 +1,12 @@
+prime.ask:
+  - error:
+      kind: server_error
+  - text: "hello"
+    tokens_sent: 2
+    tokens_received: 1
+prime.check:
+  - text: "no"
+  - text: "yes"
+prime.child:
+  - text: "no"
+  - text: "yes"

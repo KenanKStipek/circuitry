@@ -301,6 +301,13 @@ def _compile_allow_tools(
     return frozenset(normalized)
 
 
+def _retry_backoff_ms(retries_raw: dict[str, Any]) -> int:
+    """``retries.backoff_ms``: ``0`` means no wait between attempts; only a
+    missing (or ``null``) value gets the default of 1000 (#926)."""
+    backoff_ms = retries_raw.get("backoff_ms")
+    return 1000 if backoff_ms is None else int(backoff_ms)
+
+
 def _compile_retries(effect: dict[str, Any]) -> RetryPolicyDef | None:
     """``retries:`` on a ``tool``/``use`` effect — same shape and defaults as
     a prompt's (#273)."""
@@ -309,7 +316,7 @@ def _compile_retries(effect: dict[str, Any]) -> RetryPolicyDef | None:
         return None
     return RetryPolicyDef(
         max_attempts=int(retries_raw.get("max_attempts") or 1),
-        backoff_ms=int(retries_raw.get("backoff_ms") or 1000),
+        backoff_ms=_retry_backoff_ms(retries_raw),
     )
 
 
@@ -2314,7 +2321,7 @@ def _compile_prompt(
     if retries_raw and isinstance(retries_raw, dict):
         retries = RetryPolicyDef(
             max_attempts=int(retries_raw.get("max_attempts") or 1),
-            backoff_ms=int(retries_raw.get("backoff_ms") or 1000),
+            backoff_ms=_retry_backoff_ms(retries_raw),
         )
 
     # Error behavior
