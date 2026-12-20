@@ -10,14 +10,14 @@
   │├── utilities ││learn/dynamic        ││ Say hello in a creative way —     │  
   │├── patterns (││learn/conditional    ││ the simplest orchestration.       │  
   │├── recipes (4││learn/loop           ││                                   │  
-  │└── agents (4)││learn/reflector      ││ Category    learn                 │  
-  │              ││learn/cyberdiner_h…▅▅││ File        learn/hello.yml    ▁▁ │  
+  │└── agents (4)││learn/reflector      ││ Category    learn              ▇▇ │  
+  │              ││learn/cyberdiner_h…▅▅││ File        learn/hello.yml       │  
   │              ││learn/surrealdb_ro…  ││ Difficulty  beginner              │  
   │              ││utilities/summarize  ││ Primitives  prompt                │  
   │              ││utilities/critique   ││ Backends    llm                   │  
   │              ││utilities/refine     ││ Tags        —                     │  
   │              ││utilities/judge      ││                                   │  
-  │           ▋  ││utilities/classify   ││ Inputs                            │  
+  │           ▋  ││utilities/classify   ││ When to use                       │  
   ╰──────────────╯╰─────────────────────╯╰───────────────────────────────────╯  
   27/27 in all                                                                  
                                                                                 
