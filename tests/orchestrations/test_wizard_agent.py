@@ -859,6 +859,10 @@ def test_prime_names_only_registered_tool_providers() -> None:
     for name in [*rows, *others]:
         assert name in PLUGIN_REGISTRY, f"the prime names unknown provider {name!r}"
     assert not set(rows) & set(others)
+    assert set(rows) | set(others) == set(PLUGIN_REGISTRY), (
+        "TOOL PROVIDERS leaves out: "
+        f"{sorted(set(PLUGIN_REGISTRY) - set(rows) - set(others))}"
+    )
 
 
 def test_prime_tool_params_are_ones_each_plugin_reads() -> None:

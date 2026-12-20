@@ -369,11 +369,13 @@ effects:
         rss          *url, limit. A feed's entries.
         wikipedia    *title, mode: summary|text|sections, language
         slack        mode: post_message|history|list_channels, channel, text
-        email_smtp   *host, *from_addr, *to, *subject, *body, port, username, password
+        email_smtp   *host, *from_addr, *to, *body, subject, port, username,
+                     password (both from inputs, never as literals)
         webhook      *url, json, data, method (default POST), headers
         github       mode: get_repo|list_issues|create_issue|get_pull|list_pulls,
                      *repo, title, body, labels, number, state
-        shell        *command, args (a list), stdin, cwd. One allowlisted binary.
+        shell        *command, args (a list), stdin, cwd, allowed_commands (a literal
+                     list; without it only ls cat head tail wc echo pwd date run)
         python_eval  *code, inputs, mode: eval|exec (exec returns `result`)
         mcp          *server, *tool, arguments. A tool on a configured MCP server.
         Tokens (SLACK_BOT_TOKEN, GITHUB_TOKEN) come from the environment, never the
