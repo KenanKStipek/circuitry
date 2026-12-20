@@ -1,7 +1,9 @@
 # Recipe: code_review
 # Reviews a unified-diff hunk and emits a structured list of issues with severity,
 # line, category and suggested fix, in one structured-output prompt that reads
-# the diff itself.
+# the diff itself. The diff's added and removed lines are counted without a
+# model: two `regex` tool steps (`mode: findall`) find them and the `cel` tool
+# counts them with `size()`; the counts go into the review prompt.
 #
 # Inputs:
 #   diff (string, required) — unified-diff text (output of `git diff` or similar)
@@ -10,7 +12,7 @@
 #   prime.review.value — array of {severity, line, category, message, suggestion}
 
 name: code_review
-description: Reviews a unified diff in one structured-output pass and returns its issues, each with a severity, the post-diff line, a category, a message and a suggested fix, sorted most severe first.
+description: Counts a unified diff's added and removed lines with the regex and cel tools, reviews the diff in one structured-output pass, and returns its issues, each with a severity, the post-diff line, a category, a message and a suggested fix, sorted most severe first.
 
 interface:
   inputs:
@@ -25,6 +27,39 @@ interface:
       description: Reviewed issues, sorted by severity desc.
 
 effects:
+  # Every added line: a line that starts with `+`, except the `+++` file
+  # header. The diff is passed by reference (`from:`), as written.
+  - type: tool
+    name: added_lines
+    provider: regex
+    params:
+      mode: findall
+      pattern: '(?m)^\+(?!\+\+)'
+      input: {from: input.diff}
+
+  # Every removed line: a line that starts with `-`, except the `---` file
+  # header.
+  - type: tool
+    name: removed_lines
+    provider: regex
+    params:
+      mode: findall
+      pattern: '(?m)^-(?!--)'
+      input: {from: input.diff}
+
+  # How many of each: `size()` of each match list.
+  - type: tool
+    name: line_counts
+    provider: cel
+    params:
+      expr: '{"added": size(state.prime.added_lines.value), "removed": size(state.prime.removed_lines.value)}'
+      schema:
+        type: object
+        required: [added, removed]
+        properties:
+          added: {type: integer}
+          removed: {type: integer}
+
   # Structured review pass. Single LLM call producing an array of issues.
   - type: prompt
     name: review
@@ -60,6 +95,8 @@ effects:
         - suggestion: one-sentence concrete fix (empty string if the message is already actionable)
 
       Skip stylistic preferences when the diff already follows project conventions. If the diff looks clean, return an empty array.
+
+      The diff adds {{prime.line_counts.value.added}} lines and removes {{prime.line_counts.value.removed}} lines.
 
       Diff:
       {{input.diff}}

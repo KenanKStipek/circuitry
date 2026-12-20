@@ -321,7 +321,7 @@
       "inputs": {
         "topic": {"type": "string", "required": true},
         "audience": {"type": "string", "required": false, "description": "Intended reader (default \"informed general reader\")."},
-        "sources": {"type": "array", "required": false, "description": "URLs to fetch and cite (default none: the brief comes from the model's own knowledge and says so)."}
+        "sources": {"type": "array", "required": false, "description": "URLs to fetch and cite; a source that can't be fetched is skipped (default none: the brief comes from the model's own knowledge and says so)."}
       },
       "outputs": {
         "brief": {"type": "string", "path": "prime.brief.value"},
@@ -334,10 +334,10 @@
       "file": "recipes/code_review.yml",
       "category": "recipes",
       "intent": "Review a unified-diff hunk and emit issues with severity, line, category, suggestion.",
-      "description": "One structured-output prompt reads the diff and returns its issues as an array matching a JSON Schema.",
-      "primitives": ["prompt"],
+      "description": "Two regex tool steps (mode: findall) find the diff's added and removed lines and the cel tool counts them with size(); one structured-output prompt reads the diff and the counts and returns its issues as an array matching a JSON Schema.",
+      "primitives": ["tool", "prompt"],
       "difficulty": "intermediate",
-      "backends": ["llm"],
+      "backends": ["llm", "tool"],
       "inputs": {
         "diff": {"type": "string", "required": true}
       },

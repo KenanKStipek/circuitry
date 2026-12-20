@@ -1,15 +1,16 @@
 # Recipe: research_brief
 # Decomposes a research question into sub-questions, answers them in parallel,
 # synthesises a single brief and critiques it. Given source URLs, it fetches
-# each one first and grounds every answer in them, citing the URL a claim
-# comes from; given none, it answers from the model's own knowledge and the
-# brief says so.
+# each one first and grounds every answer in the pages that arrived, citing
+# the URL a claim comes from; a source that can't be fetched is skipped. With
+# no page to go on, it answers from the model's own knowledge and the brief
+# says so.
 #
 # Composes:
 #   - utilities/decompose — break the topic into sub-questions
-#   - the `cel` tool — whether any sources were given
 #   - loop(tree) of `http` tool steps — fetch every source in parallel; each
 #     fetch expects a 200 (`expect:`) and retries a transient failure
+#   - the `cel` tool — whether any page arrived
 #   - loop(tree, collect:) — answer each sub-question independently
 #   - utilities/critique — assess the synthesis for gaps before returning
 #
@@ -33,14 +34,12 @@ interface:
       description: Research question or topic to brief.
     audience:
       type: string
-      required: false
       default: informed general reader
       description: Intended reader of the brief.
     sources:
       type: array
-      required: false
       default: []
-      description: URLs to ground the brief in (JSON list, e.g. '["https://example.com/a"]'). Each is fetched; the answers draw on them and cite them. Without any, the brief comes from the model's own knowledge and says so.
+      description: URLs to ground the brief in (JSON list, e.g. '["https://example.com/a"]'). Each is fetched; the answers draw on the pages that arrive and cite them, and a source that can't be fetched is skipped. Each page goes whole into every sub-question's prompt, so sources should be short pages. With no page, the brief comes from the model's own knowledge and says so.
   outputs:
     brief:
       type: string
@@ -62,24 +61,20 @@ effects:
     outputs:
       steps: {path: prime.decompose.value}
 
-  # 2. Whether there is anything to ground the answers in: one `cel` step,
-  #    so each prompt below picks its instructions with a Mustache section.
-  - type: tool
-    name: grounded
-    provider: cel
-    params:
-      expr: "size(state.input.sources) > 0"
-      schema: {type: boolean}
-
-  # 3. Fetch every source in parallel. An attempt that answers anything but
+  # 2. Fetch every source in parallel. An attempt that answers anything but
   #    200 fails; a 429, 408, 5xx or another 2xx is tried again, up to three
-  #    times in all, and any other 4xx fails at once. A source that can't be
-  #    fetched stops the run. Each page is kept with the URL it came from, so
-  #    an answer can cite it. With no sources, the loop has nothing to do.
+  #    times in all, and any other 4xx fails at once. A source that still
+  #    fails is skipped: `on_error: continue` leaves its pass out of
+  #    `collected` and lists its index on `prime.fetch.meta.failed_passes`.
+  #    Each page is kept with the URL it came from, so an answer can cite it.
+  #    The URL is passed by reference (`from:`), exactly as given: `{{url}}`
+  #    in a tool param would HTML-escape it (`&` as `&amp;`). With no
+  #    sources, the loop has nothing to do.
   - type: loop
     name: fetch
     flow: tree
     collect: source
+    on_error: continue
     each:
       in: input.sources
       as: url
@@ -88,7 +83,7 @@ effects:
         name: page
         provider: http
         params:
-          url: "{{url}}"
+          url: {from: url}
           parse: text
         expect: "meta.status_code == 200"
         retries:
@@ -98,7 +93,16 @@ effects:
         name: source
         template: |
           Source: {{url}}
-          {{page.value}}
+          {{prime.page.value}}
+
+  # 3. Whether any page arrived to ground the answers in: one `cel` step, so
+  #    each prompt below picks its instructions with a Mustache section.
+  - type: tool
+    name: grounded
+    provider: cel
+    params:
+      expr: "size(state.prime.fetch.collected.value) > 0"
+      schema: {type: boolean}
 
   # 4. Gather: answer each sub-question independently, in parallel.
   - type: loop
@@ -118,7 +122,7 @@ effects:
           If the sources don't answer the sub-question, say "The sources do not cover this." and nothing else.
           {{/prime.grounded.value}}
           {{^prime.grounded.value}}
-          No sources were given: answer from your own knowledge, and prefix any uncertain claim with "Likely:" or "Reportedly:".
+          No source pages are available: answer from your own knowledge, and prefix any uncertain claim with "Likely:" or "Reportedly:".
           {{/prime.grounded.value}}
           No preamble. No markdown.
 
@@ -143,7 +147,7 @@ effects:
       Keep every [URL] citation the answers give, next to the claim it supports, and add no claim the answers don't make.
       {{/prime.grounded.value}}
       {{^prime.grounded.value}}
-      End with the sentence "No sources were given; this brief comes from the model's own knowledge."
+      End with the sentence "No source pages were available; this brief comes from the model's own knowledge."
       {{/prime.grounded.value}}
 
       Topic: {{input.topic}}

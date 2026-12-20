@@ -108,7 +108,8 @@ def _research_model() -> PromptKeyedModel:
 
 
 class _Pages(BaseHTTPRequestHandler):
-    """Serves ``page at <path>``; ``/flaky`` answers 203 the first time."""
+    """Serves ``page at <path>``; ``/flaky`` answers 203 the first time and
+    ``/missing`` always answers 404."""
 
     flaky_seen = False
 
@@ -117,6 +118,8 @@ class _Pages(BaseHTTPRequestHandler):
         if self.path == "/flaky" and not type(self).flaky_seen:
             type(self).flaky_seen = True
             status = 203
+        elif self.path == "/missing":
+            status = 404
         body = f"page at {self.path}".encode()
         self.send_response(status)
         self.send_header("Content-Type", "text/plain")
@@ -154,11 +157,14 @@ def test_research_brief_without_sources_answers_from_the_model_and_says_so() -> 
     answers = [p for p in model.prompts if "Sub-question:" in p]
     assert len(answers) == 2
     for prompt in answers:
-        assert "No sources were given: answer from your own knowledge" in prompt
+        assert "No source pages are available: answer from your own knowledge" in prompt
         assert "Sources:" not in prompt
     brief = prime["brief"]["meta"]["prompt_sent"]
     assert "addressed to: informed general reader." in brief
-    assert "No sources were given; this brief comes from the model's own knowledge." in brief
+    assert (
+        "No source pages were available; this brief comes from the model's own knowledge."
+        in brief
+    )
     assert _interface_outputs(RESEARCH_BRIEF, result.state) == {
         "brief": "The brief.",
         "review": {"score": 8, "issues": [], "strengths": ["Clear"]},
@@ -177,13 +183,13 @@ def test_research_brief_grounds_every_answer_in_the_fetched_sources(pages: str) 
     assert len(answers) == 2
     for prompt in answers:
         assert "Use only the sources below. After each claim, cite the URL" in prompt
-        assert "No sources were given" not in prompt
+        assert "No source pages" not in prompt
         for url in sources:
             path = url.removeprefix(pages)
             assert f"Source: {url}\npage at {path}" in prompt
     brief = result.state["prime"]["brief"]["meta"]["prompt_sent"]
     assert "Keep every [URL] citation the answers give" in brief
-    assert "No sources were given" not in brief
+    assert "No source pages" not in brief
 
 
 def test_research_brief_fetches_a_source_again_when_it_does_not_answer_200(
@@ -200,9 +206,79 @@ def test_research_brief_fetches_a_source_again_when_it_does_not_answer_200(
     assert page["value"] == "page at /flaky"
 
 
+def test_research_brief_fetches_a_url_with_a_query_string_as_written(pages: str) -> None:
+    model = _research_model()
+    url = f"{pages}/search?q=tides&lang=en"
+
+    result = _run(RESEARCH_BRIEF, {"topic": "Tides", "sources": [url]}, model)
+
+    assert result.ok, result.error
+    assert result.state["prime"]["fetch"]["iter_0"]["page"]["value"] == (
+        "page at /search?q=tides&lang=en"
+    )
+    answers = [p for p in model.prompts if "Sub-question:" in p]
+    assert answers
+    for prompt in answers:
+        assert f"Source: {url}\npage at /search?q=tides&lang=en" in prompt
+
+
+def test_research_brief_skips_a_source_that_cannot_be_fetched(pages: str) -> None:
+    model = _research_model()
+    sources = [f"{pages}/missing", f"{pages}/a"]
+
+    result = _run(RESEARCH_BRIEF, {"topic": "Tides", "sources": sources}, model)
+
+    assert result.ok, result.error
+    fetch = result.state["prime"]["fetch"]
+    assert fetch["collected"]["value"] == [f"Source: {pages}/a\npage at /a\n"]
+    assert fetch["meta"]["failed_passes"] == [0]
+    assert result.state["prime"]["grounded"]["value"] is True
+    answers = [p for p in model.prompts if "Sub-question:" in p]
+    assert len(answers) == 2
+    for prompt in answers:
+        assert "Use only the sources below." in prompt
+        assert f"Source: {pages}/a\npage at /a" in prompt
+        assert "/missing" not in prompt
+
+
+def test_research_brief_answers_from_the_model_when_no_source_can_be_fetched(
+    pages: str,
+) -> None:
+    model = _research_model()
+
+    result = _run(
+        RESEARCH_BRIEF, {"topic": "Tides", "sources": [f"{pages}/missing"]}, model
+    )
+
+    assert result.ok, result.error
+    assert result.state["prime"]["fetch"]["collected"]["value"] == []
+    assert result.state["prime"]["grounded"]["value"] is False
+    answers = [p for p in model.prompts if "Sub-question:" in p]
+    assert len(answers) == 2
+    for prompt in answers:
+        assert "No source pages are available: answer from your own knowledge" in prompt
+        assert "Sources:" not in prompt
+
+
 # ── code_review [REDACTED]
 
 CODE_REVIEW = RECIPES_DIR / "code_review.yml"
+
+
+def test_code_review_counts_the_diffs_lines_without_the_model_and_sends_the_counts() -> None:
+    diff = (
+        "--- a/x.py\n+++ b/x.py\n@@ -1,2 +1,3 @@\n"
+        "-a = 1\n+a = 2\n+b = 3\n c = 4\n+d = 5\n"
+        "--- a/y.py\n+++ b/y.py\n@@ -1,2 +1 @@\n-e = 6\n-f = 7\n"
+    )
+    model = PromptKeyedModel([("senior engineer", "[]")])
+
+    result = _run(CODE_REVIEW, {"diff": diff}, model)
+
+    assert result.ok, result.error
+    assert result.state["prime"]["line_counts"]["value"] == {"added": 3, "removed": 3}
+    assert len(model.prompts) == 1
+    assert "The diff adds 3 lines and removes 3 lines." in model.prompts[0]
 
 
 def test_code_review_is_one_model_call_that_reads_the_diff() -> None:
