@@ -468,9 +468,9 @@ def _planner_runtime_config(
 
     The planner itself is a document the project ships, not one the model
     wrote — decomposing inside an already-generated document previously ran
-    the planner (and the ``validate_yaml``/``json`` tool effects it uses to
-    check its own output) under the *caller's* ceiling, which routinely
-    lacks either provider, so decomposition inside a generated document
+    the planner (and the ``validate_yaml``/``json``/``cel`` tool effects it
+    uses to check its own output) under the *caller's* ceiling, which
+    routinely lacks them, so decomposition inside a generated document
     always failed its own self-check. The planner gets a fresh ceiling
     computed from its own text instead, the same way any other non-generated
     document does (``core.use.UseRuntime._check_generated_document``'s
