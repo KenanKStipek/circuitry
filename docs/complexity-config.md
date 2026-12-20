@@ -414,7 +414,12 @@ call with three bounded steps:
    the effect's raw template, a listing of the context keys it could read, its
    output shape, and `max_chunks`. The planner run itself has decomposition
    switched off — its own planning prompt would otherwise trigger the feature
-   it implements.
+   it implements. It runs three tools of its own, `cel`, `json` and
+   `validate_yaml`, so a config with an `enabled_tools` allowlist must list
+   all three. Without them the planner fails: a "Decomposition planner
+   failed" warning is logged, `meta.decomposition.reason` is
+   `planner_failed`, and `on_failure` applies (the default, `route_up`, runs
+   the original prompt instead).
 2. **Validate.** The emitted YAML must parse, pass the orchestration schema,
    keep the fan-out within `[2, max_chunks]`, and contain a top-level effect
    that actually writes the planner-reported `result_path`

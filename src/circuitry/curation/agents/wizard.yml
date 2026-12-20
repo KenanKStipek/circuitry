@@ -158,7 +158,7 @@ effects:
       # worth more than another draft? Both branches land on the same paths,
       # under prime.turn.decide.
       #
-      # `always_draft: true` rules the question out without asking the model:
+      # `always_draft: true` skips the question without asking the model:
       # the draft steps then run in a dynamic named `decide`, so every path is
       # the one a drafting turn writes. `cof gen` sets it; a conversation
       # leaves it unset.
