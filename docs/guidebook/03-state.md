@@ -136,7 +136,7 @@ A node without `.value` is also a legal read and renders the whole node, `meta` 
   template: "Name the one GitHub label for an issue of this kind: {{prime.kind}}"
 ```
 
-**Escaping.** `{{…}}` HTML-escapes what it interpolates: `if a < b and c:` becomes `if a &lt; b and c:`, and every double quote in a traceback becomes `&quot;`. That is correct for HTML and wrong for a prompt, and an agent's prompts are full of code. When the value is prose, code, or anything that may contain `& < > "`, use triple-stache — `{{{prime.draft.value}}}` — and the text passes through untouched.
+**Escaping.** In prompt text — a prompt's `template` and `messages`, a `yield`'s `template`, a declared `prompts:` entry, a prompt file, and the question of a model-mode `if`, `while` or `expect:` — `{{…}}` passes the value through untouched. Everywhere else a template renders — a tool's `params`, a `use` effect's `inputs`, an `inline` orchestration, an asset's `ref` — `{{…}}` HTML-escapes what it interpolates: `if a < b and c:` becomes `if a &lt; b and c:`, and every double quote in a traceback becomes `&quot;`. To hand a value to a tool or a `use` child as it is, pass it with `{from: prime.draft.value}`, or triple-stache it: `{{{prime.draft.value}}}`.
 
 ## Inside a loop
 
@@ -189,7 +189,7 @@ And when a run diverges from what you expected, `inspect_divergence_paths(state)
 
 **Depending on the string form of a structure.** Ask for fields, or iterate.
 
-**Forgetting the escaping.** One `<` in a traceback, and every downstream prompt reads `&lt;`. Triple-stache prose and code.
+**Forgetting the escaping.** One `<` in a traceback handed to a tool's `params` or a `use` input as `{{…}}`, and the step receives `&lt;`. Pass it with `{from: …}`, or triple-stache it.
 
 ## See also
 
