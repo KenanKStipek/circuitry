@@ -184,6 +184,26 @@ fn loop_while() {
     );
 }
 
+/// A model-mode `while` template is prompt text: `"escape": "None"`
+/// (#925).
+#[test]
+fn loop_while_model() {
+    assert_snapshot(
+        "loop_while_model",
+        "effects:\n  - type: loop\n    name: poll\n    while:\n      mode: model\n      template: 'more after {{input.x}}?'\n    body:\n      - type: prompt\n        name: tick\n        template: t\n",
+    );
+}
+
+/// A model-mode `expect:` template is prompt text: `"escape": "None"`,
+/// while the same tool's `params` keep `"escape": "Html"` (#925).
+#[test]
+fn tool_leaf_with_model_expect() {
+    assert_snapshot(
+        "tool_leaf_with_model_expect",
+        "effects:\n  - type: tool\n    name: fetch\n    provider: shell\n    params:\n      cmd: 'echo {{input.x}}'\n    expect:\n      mode: model\n      template: 'Is {{value}} fine?'\n",
+    );
+}
+
 #[test]
 fn loop_each_tree() {
     assert_snapshot(

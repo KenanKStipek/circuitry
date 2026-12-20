@@ -85,12 +85,14 @@ pub(crate) fn compile_expect(
                          requires a non-empty 'template' field."
                     )));
                 };
+                // The rendered text is the model's question -- prompt
+                // text, so `{{x}}` does not HTML-escape (#925).
                 let text = template_text(
                     template_raw,
                     effect_path,
                     "expect.template",
                     false,
-                    Escape::Html,
+                    Escape::None,
                 )?;
                 return Ok(Some(ExpectCondition::Model { template: text }));
             }

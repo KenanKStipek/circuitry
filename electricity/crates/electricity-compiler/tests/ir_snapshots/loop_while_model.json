@@ -1,0 +1,134 @@
+{
+  "adapter": null,
+  "document": null,
+  "effect_names": [
+    "poll",
+    "tick"
+  ],
+  "interface": null,
+  "model": null,
+  "prompts": {},
+  "root": {
+    "enabled": true,
+    "kind": {
+      "Control": {
+        "Block": {
+          "ops": [
+            {
+              "enabled": true,
+              "kind": {
+                "Control": {
+                  "Loop": {
+                    "body": {
+                      "Block": {
+                        "ops": [
+                          {
+                            "enabled": true,
+                            "kind": {
+                              "Leaf": {
+                                "Prompt": {
+                                  "assets": [],
+                                  "content": {
+                                    "Template": {
+                                      "composable": true,
+                                      "escape": "None",
+                                      "source": "t"
+                                    }
+                                  },
+                                  "description": null,
+                                  "deterministic": false,
+                                  "group": null,
+                                  "inputs": null,
+                                  "model": null,
+                                  "model_params": null,
+                                  "prompt_type": "Text",
+                                  "provider": null,
+                                  "provider_fallbacks": [],
+                                  "retries": null,
+                                  "routing_override": null,
+                                  "schema": null,
+                                  "split_budget_tokens": null,
+                                  "split_enabled": null,
+                                  "split_max_parts": null,
+                                  "split_merge_template": null,
+                                  "split_separator": null,
+                                  "timeout_ms": null
+                                }
+                              }
+                            },
+                            "label": null,
+                            "labels": null,
+                            "name": "tick",
+                            "on_error": "Fail",
+                            "path": [
+                              {
+                                "Name": "prime"
+                              },
+                              {
+                                "Name": "poll"
+                              },
+                              {
+                                "Pass": 0
+                              },
+                              {
+                                "Name": "tick"
+                              }
+                            ],
+                            "resume_mode": "Continue"
+                          }
+                        ],
+                        "overlay": true
+                      }
+                    },
+                    "collect": null,
+                    "flow": "Chain",
+                    "max_concurrency": null,
+                    "max_iterations": null,
+                    "min_iterations": 0,
+                    "name": "poll",
+                    "spec": {
+                      "While": {
+                        "Model": {
+                          "template": {
+                            "composable": false,
+                            "escape": "None",
+                            "source": "more after {{input.x}}?"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "label": null,
+              "labels": null,
+              "name": "poll",
+              "on_error": "Fail",
+              "path": [
+                {
+                  "Name": "prime"
+                },
+                {
+                  "Name": "poll"
+                }
+              ],
+              "resume_mode": "Continue"
+            }
+          ],
+          "overlay": false
+        }
+      }
+    },
+    "label": null,
+    "labels": null,
+    "name": "prime",
+    "on_error": "Fail",
+    "path": [
+      {
+        "Name": "prime"
+      }
+    ],
+    "resume_mode": "Continue"
+  },
+  "runtime_block": null
+}
