@@ -136,7 +136,7 @@ A node without `.value` is also a legal read and renders the whole node, `meta` 
   template: "Name the one GitHub label for an issue of this kind: {{prime.kind}}"
 ```
 
-**Escaping.** In prompt text — a prompt's `template` and `messages`, a `yield`'s `template`, a declared `prompts:` entry, a prompt file, and the question of a model-mode `if`, `while` or `expect:` — `{{…}}` passes the value through untouched. Everywhere else a template renders — a tool's `params`, a `use` effect's `inputs`, an `inline` orchestration, an asset's `ref` — `{{…}}` HTML-escapes what it interpolates: `if a < b and c:` becomes `if a &lt; b and c:`, and every double quote in a traceback becomes `&quot;`. To hand a value to a tool or a `use` child as it is, pass it with `{from: prime.draft.value}`, or triple-stache it: `{{{prime.draft.value}}}`.
+**Escaping.** `{{…}}` HTML-escapes in exactly these places: a tool's `params` and `prompt`, `params_json`, a `use` effect's `inputs` and `inline` orchestration, and an asset's `ref`. Everywhere else — a prompt's `template` and `messages`, a `yield`'s `template`, a declared `prompts:` entry, a prompt file, the question of a model-mode `if`, `while` or `expect:`, a `report`'s message — it passes the value through untouched. In the escaping places, `if a < b and c:` becomes `if a &lt; b and c:`, and every double quote in a traceback becomes `&quot;`. To hand a value to a tool or a `use` child as it is, pass it with `{from: prime.draft.value}`, or triple-stache it: `{{{prime.draft.value}}}`.
 
 ## Inside a loop
 
