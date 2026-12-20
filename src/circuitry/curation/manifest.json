@@ -364,20 +364,6 @@
       }
     },
     {
-      "name": "agents/meta_orchestrator",
-      "file": "agents/meta_orchestrator.yml",
-      "category": "agents",
-      "intent": "Generate a new orchestration from a natural language prompt.",
-      "description": "Generate a new orchestration from a natural language prompt.",
-      "primitives": ["dynamic", "prompt", "loop"],
-      "difficulty": "advanced",
-      "backends": ["llm"],
-      "inputs": {
-        "user_request": {"type": "string", "required": true, "description": "Natural language description of the orchestration to build."}
-      },
-      "example": "cof gen my-orch 'Build an article summarizer'"
-    },
-    {
       "name": "agents/wizard",
       "file": "agents/wizard.yml",
       "category": "agents",

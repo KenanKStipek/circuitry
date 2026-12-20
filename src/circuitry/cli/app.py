@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import importlib.resources
 import json
 import logging
 import os
@@ -22,6 +21,7 @@ from ..core.prompt_compose import document_content_digest
 from ..core.resume import _legacy_document_sha256
 from ..core.saved_state import dumps_saved_state
 from ..core.store import build_persistence_backend
+from ..core.yaml_load import load_yaml
 from ..output import ResilientConsole
 
 # The wizard host (chat's transcript, verdict, and save logic) — `cof wizard`
@@ -39,6 +39,7 @@ from ..tui.wizard_host import (
     run_turn,
     save_to_file,
     save_to_library,
+    wizard_path,
 )
 from .complexity_config import ComplexitySettings
 from .config import (
@@ -525,43 +526,6 @@ def _find_deepest_value(node: dict[str, Any]) -> Any:
             if inner is not None:
                 last_val = inner
     return last_val
-
-
-def _extract_generated_orchestration(yaml_text: str) -> dict[str, Any] | None:
-    """Pull the orchestration mapping out of `cof gen`'s raw model output.
-
-    Tries the whole (fence/separator-stripped) text first, which handles a
-    bare document — but only if every top-level key is one the schema
-    recognizes. A model reply with a prose preamble line (e.g. "Here's the
-    YAML:") parses as a *valid* mapping once fences are stripped, with the
-    preamble as a bogus key, so that key is the only signal left that this
-    wasn't a bare document. Models imitating the bundled examples' own house
-    style often open with a `#`-commented header (e.g. `# effects:\\n  - type:
-    ...`) before the real content; either case falls through to: drop
-    comment-only lines and look for the first effects:/adapter:/interface:
-    line to find the real document's start.
-    """
-    import yaml as _yaml  # type: ignore[import-untyped]
-
-    from ..core.document_check import _known_top_level_keys
-
-    try:
-        parsed = _yaml.safe_load(yaml_text)
-    except _yaml.YAMLError:
-        parsed = None
-    if isinstance(parsed, dict) and set(parsed).issubset(_known_top_level_keys()):
-        return parsed
-
-    lines = [line for line in yaml_text.splitlines() if not line.strip().startswith("#")]
-    for i, line in enumerate(lines):
-        if line.startswith(("effects:", "adapter:", "interface:")):
-            candidate = "\n".join(lines[i:]).strip()
-            try:
-                parsed = _yaml.safe_load(candidate)
-            except _yaml.YAMLError:
-                return None
-            return parsed if isinstance(parsed, dict) else None
-    return None
 
 
 def _current_cwd_or_none() -> str | None:
@@ -2914,7 +2878,9 @@ def inspect_cmd(
     "gen",
     help=(
         "Generate an orchestration from a natural language prompt, single-shot. "
-        "Drives `agents/meta_orchestrator.yml`. For a multi-turn, clarifying-"
+        "Runs one turn of `agents/wizard.yml` that drafts without asking, "
+        "validates the draft and repairs it; a draft that still fails "
+        "validation exits 1 and writes nothing. For a multi-turn, clarifying-"
         "questions build instead, see `cof wizard`."
     ),
 )
@@ -2966,52 +2932,17 @@ def gen_cmd(
             runtime={**cfg.runtime, "default_prompt_retries": retries},
         )
 
-    # Locate curation meta_orchestrator
-    try:
-        pkg = importlib.resources.files("circuitry") / "curation" / "agents" / "meta_orchestrator.yml"
-        meta_orch_path = Path(str(pkg))
-    except Exception as e:
-        console.print("[red]Error:[/red] Could not locate curation/agents/meta_orchestrator.yml")
-        raise typer.Exit(code=1) from e
-
-    if not meta_orch_path.exists():
-        console.print("[red]Error:[/red] curation/agents/meta_orchestrator.yml not found.")
-        raise typer.Exit(code=1)
-
-    # Load structured rules from bundled rules/ directory
-    initial_state: dict[str, Any] = {"user_request": prompt}
-    try:
-        from circuitry.rules import EFFECT_TYPES, load_all_rules, load_rules_for
-
-        rules_pkg = importlib.resources.files("circuitry") / "bundled" / "rules"
-        rules_dir = Path(str(rules_pkg))
-        if rules_dir.is_dir():
-            initial_state["rules"] = load_all_rules(rules_dir)
-            for etype in EFFECT_TYPES:
-                initial_state[f"rules_{etype}"] = load_rules_for(etype, rules_dir=rules_dir)
-    except Exception:
-        pass  # Best-effort; gen still works without rules
-
-    # Load plugin descriptions from bundled docs/plugins/
-    try:
-        plugins_pkg = importlib.resources.files("circuitry") / "bundled" / "docs" / "plugins"
-        plugins_dir = Path(str(plugins_pkg))
-        if plugins_dir.is_dir():
-            parts = [
-                md_file.read_text(encoding="utf-8").strip()
-                for md_file in sorted(plugins_dir.glob("*.md"))
-            ]
-            if parts:
-                initial_state["plugins"] = "\n\n---\n\n".join(parts)
-    except Exception:
-        pass  # Best-effort
+    # One turn of the wizard with `always_draft` set: it drafts without
+    # asking a question, validates the draft and repairs it (bounded), so the
+    # document comes back with the validator's verdict on it.
+    initial_state: dict[str, Any] = {"goal": prompt, "always_draft": True}
 
     # Determine orchestration output path from --out, or name + format
     _ext = {"yaml": ".yml", "json": ".json", "toon": ".toon"}
     orch_out = out if out is not None else Path(f"{name}{_ext.get(output_format, '.yml')}")
 
     req = RunRequest(
-        orchestration_path=meta_orch_path,
+        orchestration_path=wizard_path(),
         state_path=None,
         initial_state=initial_state,
         out_path=None,
@@ -3037,32 +2968,19 @@ def gen_cmd(
         console.print(f"[red]Generation failed:[/red] {result.error}")
         raise typer.Exit(code=1)
 
-    # Extract generated YAML from the final effect
-    generated = _find_last_effect_value(result.state)
-    if generated is None:
-        console.print("[red]Error:[/red] No output generated.")
+    turn = Turn.from_state(result.state)
+    if turn.yaml is None:
+        console.print("[red]Error:[/red] The wizard returned no draft. Nothing was written.")
         raise typer.Exit(code=1)
-
-    yaml_text = str(generated)
-
-    # Clean up LLM output: strip fences and document separators
-    _clean = []
-    for _line in yaml_text.splitlines():
-        if _line.strip().startswith("```"):
-            continue
-        if _line.strip() == "---":
-            continue
-        _clean.append(_line)
-    yaml_text = "\n".join(_clean).strip()
-
-    parsed = _extract_generated_orchestration(yaml_text)
-    if parsed is None:
+    if turn.valid is not True:
         console.print(
-            "[red]Error:[/red] The model's response did not contain a "
-            "parseable orchestration document. Nothing was written."
+            "[red]Error:[/red] The wizard's draft did not validate; nothing was written:"
         )
+        for err in turn.errors:
+            console.print(f"  - {escape(err)}")
         raise typer.Exit(code=1)
 
+    parsed = load_yaml(turn.yaml)
     output_text = serialize_orchestration(parsed, output_format).rstrip("\n") + "\n"
 
     # Check the generated document exactly as `cof check` would, before
@@ -3104,13 +3022,12 @@ WIZARD_EPILOG = """
   cof wizard --goal "..." --reply answers.txt      # scripted, no TTY needed
   cof wizard --goal "..." --name my_pipeline --library
 
-[bold]Not `cof gen`:[/bold] `gen` drives `agents/meta_orchestrator.yml`, a
-single-shot generator — one prompt in, one document out. `wizard` drives
-`agents/wizard.yml`, a multi-turn conversation that asks clarifying questions
-before drafting — the same orchestration, and the same host code
-(`circuitry.tui.wizard_host`), that the TUI's Chat view (`cof tui`, then `8`)
-drives. The two commands produce different artifacts from different
-orchestrations on purpose; reach for `wizard` when you want the conversation.
+[bold]Not `cof gen`:[/bold] `gen` runs one turn of `agents/wizard.yml` with
+`always_draft` set — one prompt in, one validated document out, no questions.
+`wizard` drives the same orchestration as a multi-turn conversation that asks
+clarifying questions before drafting — with the same host code
+(`circuitry.tui.wizard_host`) that the TUI's Chat view (`cof tui`, then `8`)
+drives. Reach for `wizard` when you want the conversation.
 """
 
 
