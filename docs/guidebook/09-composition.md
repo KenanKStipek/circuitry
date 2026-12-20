@@ -220,7 +220,7 @@ The utilities are written to chain. A draft reply to the reporter, critiqued aga
   template: "Format this reply as a GitHub comment in plain markdown: {{{prime.refine_step.value.refined}}}"
 ```
 
-`critique` declares one output, `critique` (an object with `score`, `issues`, `strengths`), so `prime.critique_step.value.critique.issues` is the list of things to fix, and `as: json` hands it to `refine`'s string `feedback` input as JSON text; `refine` declares `refined`. Neither caller repeats a path into the child, and either utility can be reworked internally without touching this document. `patterns/critique_refine_loop` wraps the same two calls in a `while` loop with the model judging when to stop.
+`critique` declares one output, `critique` (an object with `score`, `issues`, `strengths`), so `prime.critique_step.value.critique.issues` is the list of things to fix, and `as: json` hands it to `refine`'s string `feedback` input as JSON text; `refine` declares `refined`. Neither caller repeats a path into the child, and either utility can be reworked internally without touching this document. `patterns/critique_refine_loop` wraps the same two utilities in a `while` loop with the model judging when to stop.
 
 ## Composing the prompt text itself
 

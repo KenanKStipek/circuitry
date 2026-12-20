@@ -144,7 +144,7 @@ def test_conditional_greets_by_the_role_input(
         monkeypatch,
         "conditional",
         inputs={"role": role, "request": "What is a vector clock?"},
-        replies={"prime.review": [{"text": "No."}], "prime.review.reply": [{"text": "AN ANSWER"}]},
+        replies={"prime.approval": [{"text": "No."}], "prime.approval.reply": [{"text": "AN ANSWER"}]},
     )
     prime = state["prime"]
     assert prime["access"]["greeting"]["value"] == greeting
@@ -159,15 +159,15 @@ def test_conditional_model_mode_if_holds_a_data_changing_request(
         monkeypatch,
         "conditional",
         inputs={"role": "user", "request": request},
-        replies={"prime.review": [{"text": "Yes."}]},
+        replies={"prime.approval": [{"text": "Yes."}]},
     )
     prime = state["prime"]
     # The model-mode condition is the only model call, and the request
     # reaches it unescaped.
-    assert list(prompts) == ["prime.review"]
-    assert request in prompts["prime.review"][0]
-    assert prime["review"]["meta"]["answer"] == "Yes."
-    assert prime["review"]["reply"]["value"] == (
+    assert list(prompts) == ["prime.approval"]
+    assert request in prompts["prime.approval"][0]
+    assert prime["approval"]["meta"]["answer"] == "Yes."
+    assert prime["approval"]["reply"]["value"] == (
         "This request changes stored data, so it waits for a second person's approval: " + request
     )
 
@@ -180,13 +180,13 @@ def test_conditional_model_mode_if_answers_a_read_only_request(
         monkeypatch,
         "conditional",
         inputs={"role": "user", "request": "What is a vector clock?"},
-        replies={"prime.review": [{"text": "No."}], "prime.review.reply": [{"text": "AN ANSWER"}]},
+        replies={"prime.approval": [{"text": "No."}], "prime.approval.reply": [{"text": "AN ANSWER"}]},
     )
     prime = state["prime"]
-    assert prompts["prime.review.reply"] == [
+    assert prompts["prime.approval.reply"] == [
         "Answer this request in two sentences: What is a vector clock?"
     ]
-    assert prime["review"]["reply"]["value"] == "AN ANSWER"
+    assert prime["approval"]["reply"]["value"] == "AN ANSWER"
 
 
 def _plan(done: bool, name: str) -> dict[str, Any]:
@@ -622,6 +622,20 @@ def test_http_retries_a_503_and_reads_the_200_that_follows(
     assert fetch["meta"]["retries_used"] == 1
     assert [attempt["status_code"] for attempt in fetch["meta"]["attempts"]] == [503, 200]
     assert state["prime"]["response"]["value"]["body"] == {"ok": True}
+
+
+def test_http_reads_a_response_over_64_kib_without_its_headers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A response over 64 KiB leaves only a marker in `meta.raw`, so the
+    header reads as "" while the status and the body still come through."""
+    _no_proxy(monkeypatch)
+    big = {"text": "x" * 70_000}
+    with _scripted_server([(200, big)]) as server:
+        url = f"http://127.0.0.1:{server.server_port}/big"
+        state, _ = _run(tmp_path, monkeypatch, "http", inputs={"url": url})
+    assert state["prime"]["fetch"]["meta"]["raw"].get("_truncated") is True
+    assert state["prime"]["response"]["value"] == {"status": 200, "content_type": "", "body": big}
 
 
 def test_http_fails_a_404_at_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

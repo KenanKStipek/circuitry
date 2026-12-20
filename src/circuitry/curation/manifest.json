@@ -79,7 +79,7 @@
       },
       "outputs": {
         "greeting": {"type": "string", "path": "prime.access.greeting.value", "description": "The greeting for the role."},
-        "reply": {"type": "string", "path": "prime.review.reply.value", "description": "An answer to the request, or why it waits for approval."}
+        "reply": {"type": "string", "path": "prime.approval.reply.value", "description": "An answer to the request, or why it waits for approval."}
       },
       "example": "cof run learn/conditional -e role=admin -e request='Delete every account that has not logged in this year.'"
     },

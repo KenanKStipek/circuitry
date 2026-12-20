@@ -16,7 +16,7 @@
 #   prime.explain.collected.value        — one sentence per language, in input order
 #   prime.explain.iter_<N>.summary.value — pass N's own sentence
 #   prime.tagline.collected.value        — every draft tagline, one per pass
-#   prime.tagline.last.draft.value       — the last, shortest draft
+#   prime.tagline.last.draft.value       — the last draft
 
 name: loop
 description: An each loop that runs one pass per element of an input array side by side, and a while loop whose passes each shorten the one before, both collecting a value from every pass.

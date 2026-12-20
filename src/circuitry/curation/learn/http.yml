@@ -7,18 +7,22 @@
 # any other 4xx: a 404 fails at once. `expect:` is a CEL check of the
 # effect's own `value` and `meta`, run after an attempt that otherwise
 # succeeded; a false check fails that attempt, and `retries` applies to it too.
+# Here it checks the status, to show the form; a check on the body (say
+# `has(value.items)`) is the more usual use.
 #
 # The URL reaches the tool with `{from: input.url}`, which passes it as it
 # is; `{{input.url}}` in params would HTML-escape it (`&` → `&amp;`).
 #
 # Run:
-#   cof run learn/http -e url=https://api.github.com/zen
+#   cof run learn/http -e url=https://example.com
 #
 # State paths:
 #   prime.fetch.value               — the body: parsed JSON when the
 #                                     Content-Type says JSON, text otherwise
 #   prime.fetch.meta.status_code    — the HTTP status
-#   prime.fetch.meta.raw.headers    — the response headers, names lowercased
+#   prime.fetch.meta.raw.headers    — the response headers, names lowercased; a
+#[REDACTED]response over 64 KiB keeps only a short
+#[REDACTED]marker in `meta.raw`, so read it with has()
 #   prime.response.value            — {status, content_type, body}, read from the three above
 
 name: "http {{input.url}}"
@@ -42,7 +46,8 @@ effects:
     retries: {max_attempts: 3, backoff_ms: 200}
 
   # A `cel` step reads `fetch`'s state with no model call: the status from
-  # `meta`, a header from `meta.raw.headers`, the body from `value`.
+  # `meta`, a header from `meta.raw.headers` (guarded with has(): a response
+  # over 64 KiB leaves only a marker there), the body from `value`.
   - type: tool
     name: response
     provider: cel
@@ -50,7 +55,8 @@ effects:
       expr: >-
         {
           "status": state.prime.fetch.meta.status_code,
-          "content_type": "content-type" in state.prime.fetch.meta.raw.headers
+          "content_type": has(state.prime.fetch.meta.raw.headers)
+              && "content-type" in state.prime.fetch.meta.raw.headers
             ? state.prime.fetch.meta.raw.headers["content-type"] : "",
           "body": state.prime.fetch.value
         }

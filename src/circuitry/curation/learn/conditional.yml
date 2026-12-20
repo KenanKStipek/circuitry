@@ -16,8 +16,8 @@
 #
 # State paths:
 #   prime.access.greeting.value — the greeting for input.role
-#   prime.review.reply.value    — an answer to input.request, or why it waits for approval
-#   prime.review.meta.answer    — the model's own yes/no reply
+#   prime.approval.reply.value  — an answer to input.request, or why it waits for approval
+#   prime.approval.meta.answer  — the model's own yes/no reply
 
 name: conditional
 description: "An if that branches on an input with a mode: cel condition, and one that asks a model a yes/no question with mode: model."
@@ -54,7 +54,7 @@ effects:
   # prompt's template, this one HTML-escapes `{{x}}`, so the request is
   # written `{{{input.request}}}` to reach the model as typed.
   - type: if
-    name: review
+    name: approval
     if:
       mode: model
       template: "Does this request change or delete stored data? Request: {{{input.request}}}"
