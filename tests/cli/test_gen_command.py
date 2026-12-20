@@ -90,7 +90,8 @@ def _invoke(args: list[str], fake_run, config: CircuitryConfig | None = None):
     with patch("circuitry.cli.app.run", fake_run):
         with patch("circuitry.cli.app.resolve_config") as mock_cfg:
             mock_cfg.return_value = config or CircuitryConfig()
-            result = runner.invoke(app, ["gen", *args])
+            # A wide console, so a long path is never wrapped mid-line.
+            result = runner.invoke(app, ["gen", *args], env={"COLUMNS": "400"})
     return result, mock_cfg
 
 

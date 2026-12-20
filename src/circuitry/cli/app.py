@@ -3017,7 +3017,10 @@ def gen_cmd(
         tmp_out.replace(orch_out)
     finally:
         tmp_out.unlink(missing_ok=True)
-    console.print(f"[green]Generated:[/green] {orch_out} (checked: Valid)")
+    console.print(
+        f"[green]Generated:[/green] {escape(str(orch_out))} (checked: Valid)",
+        soft_wrap=True,
+    )
     # The wizard's message names the assumptions it drafted on.
     if turn.say:
         console.print(f"[bold]wizard[/bold]  {escape(turn.say)}", soft_wrap=True)
