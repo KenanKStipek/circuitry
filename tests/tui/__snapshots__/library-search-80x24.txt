@@ -9,8 +9,8 @@
   │├── learn (9) ││learn/cyberdiner_hel…││                                   │  
   │├── utilities ││agents/wizard        ││ Say hello in a creative way —     │  
   │├── patterns (││learn/dynamic        ││ the simplest orchestration.       │  
-  │├── recipes (4││utilities/judge      ││                                   │  
-  │└── agents (3)││                     ││ Category    learn                 │  
+  │├── recipes (4││recipes/research_bri…││                                   │  
+  │└── agents (3)││utilities/judge      ││ Category    learn                 │  
   │              ││                     ││ File        learn/hello.yml    ▁▁ │  
   │              ││                     ││ Difficulty  beginner              │  
   │              ││                     ││ Primitives  prompt                │  
@@ -19,6 +19,6 @@
   │              ││                     ││                                   │  
   │           ▋  ││                     ││ Inputs                            │  
   ╰──────────────╯╰─────────────────────╯╰───────────────────────────────────╯  
-  5/26 in all · "hello"                                                         
+  6/26 in all · "hello"                                                         
                                                                                 
  ⏎ Run  / Search  ^n Next field                                                 

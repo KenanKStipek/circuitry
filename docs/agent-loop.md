@@ -2,9 +2,10 @@
 
 Can an orchestration be the agent itself, instead of calling one? Yes. The
 bundled `agents/agent_loop` orchestration is a small tool-using agent built
-from four parts of the language: a `while` loop, a `prompt` with
-`prompt_type: json`, `if` effects that dispatch to `tool` effects, and an `fs`
-file that serves as the transcript. Nothing else drives it, and it has no memory
+from five parts of the language: a `while` loop, a `prompt` with
+`prompt_type: json`, a `cel` tool step that checks the model's arguments, `if`
+effects that dispatch to `tool` effects, and an `fs` file that serves as the
+transcript. Nothing else drives it, and it has no memory
 outside the transcript.
 
 ```bash
@@ -46,7 +47,7 @@ that it has), they work here like any other adapter:
 Before the loop, the run lists `workdir` once, without `on_error`. A `workdir`
 that is not a directory fails the run there, before any model call.
 
-Each pass of the `agent` loop runs four steps in order:
+Each pass of the `agent` loop runs five steps in order:
 
 1. **`read_transcript`**: `fs` reads the transcript file. This is everything the
    agent did so far: the task, and each earlier step's decision and result.
@@ -56,7 +57,10 @@ Each pass of the `agent` loop runs four steps in order:
    (`prompt_type: json` plus `schema:`). A reply that is not valid JSON, or
    that does not match the schema, is retried (`retries: {max_attempts: 3}`).
    If all three attempts fail, the run fails.
-3. **dispatch**: a flat row of unnamed CEL `if` effects. At most one runs a
+3. **`args_ok`**: a `cel` tool step. `prime.args_ok.value` is `false` when a
+   `path` is absolute or has a `..` segment, or a `search` has an empty
+   pattern, and `true` otherwise.
+4. **dispatch**: a flat row of unnamed CEL `if` effects. At most one runs a
    tool, and each of them writes `prime.observation`:
    - `done: true` records that the run is finished and runs no tool;
    - a known tool with acceptable arguments runs that tool;
@@ -66,7 +70,7 @@ Each pass of the `agent` loop runs four steps in order:
 
    Tool failures, such as a missing file or a bad revision, use
    `on_error: continue`, so the error is shown to the model and the run continues.
-4. **`record`**: `fs` appends the step to the transcript: the thought, the
+5. **`record`**: `fs` appends the step to the transcript: the thought, the
    tool, the arguments, and the observation (or `error: ...`). The next pass's
    `read_transcript` reads it back.
 

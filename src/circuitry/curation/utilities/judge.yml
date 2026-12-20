@@ -1,9 +1,13 @@
 # Utility: judge
 # Picks the best candidate from a list against a stated objective and returns the index + reason.
 #
-# Inputs:  candidates (array of strings, required), objective (string, required)
-# Outputs: choice (object: {index: number, candidate: string, reason: string})
+# Inputs:  candidates (string, required) — a JSON-stringified array, or a block
+#          whose lines each begin "[N] " (zero-based); objective (string, required)
+# Outputs: choice (object: {index: integer, candidate: string, reason: string})
 # Use when: collapsing N parallel attempts (e.g. from a tree-loop) into a single chosen output.
+
+name: judge
+description: Picks the best of several candidates against a stated objective and returns its zero-based index, its text and a one-sentence reason; reach for it to collapse parallel attempts into one answer.
 
 interface:
   inputs:

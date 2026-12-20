@@ -1,18 +1,20 @@
 # Agent loop
 # ─────────────────────────────────────────────────────────────────────────────
 # A small tool-using agent built from Circuitry's own primitives: a `while`
-# loop, a `prompt` with `prompt_type: json`, `if` dispatch to `tool` effects,
-# and an `fs` transcript. The orchestration IS the agent — no agent framework,
-# no hidden memory.
+# loop, a `prompt` with `prompt_type: json`, a `cel` argument check, `if`
+# dispatch to `tool` effects, and an `fs` transcript. The orchestration IS
+# the agent — no agent framework, no hidden memory.
 #
 # Each pass:
 #   1. read_transcript — fs reads the transcript file (everything so far).
 #   2. decide         — the model returns strict JSON
 #                       {thought, tool, args, done, answer}.
-#   3. dispatch       — flat CEL `if`s run at most one read-only tool inside
+#   3. args_ok        — a `cel` tool step: false when a path leaves `workdir`
+#                       or a search has no pattern.
+#   4. dispatch       — flat CEL `if`s run at most one read-only tool inside
 #                       `workdir`. An unknown tool name, or a path that leaves
 #                       `workdir`, is answered with a message, never run.
-#   4. record         — fs appends the step and its observation to the
+#   5. record         — fs appends the step and its observation to the
 #                       transcript, which the next pass reads back.
 #
 # The loop ends when the model sets `done: true`, or after `max_steps` passes.
@@ -62,6 +64,9 @@
 #   --adapter / --model). See docs/agent-loop.md for the walkthrough, its
 #   limits, and how to add write tools.
 # ─────────────────────────────────────────────────────────────────────────────
+
+name: "agent_loop: {{input.task}}"
+description: A read-only agent that answers a question about a directory or repository, choosing one file to list, read or search or one git command to run per pass until it can answer or max_steps runs out.
 
 interface:
   inputs:
@@ -203,11 +208,12 @@ effects:
           already in the transcript.
 
       # ─── Argument check ──────────────────────────────────────────────────
-      # True unless `path` is absolute or has a `..` segment, or a search has
-      # no pattern. Unnamed `if`, so both branches write prime.args_ok.value.
-      - type: if
-        if:
-          mode: cel
+      # prime.args_ok.value is true unless `path` is absolute or has a `..`
+      # segment, or a search has no pattern.
+      - type: tool
+        name: args_ok
+        provider: cel
+        params:
           expr: >-
             (!has(state.prime.decide.value.args.path)
               || (!state.prime.decide.value.args.path.startsWith('/')
@@ -215,16 +221,7 @@ effects:
             && (state.prime.decide.value.tool != 'search'
                 || (has(state.prime.decide.value.args.pattern)
                     && state.prime.decide.value.args.pattern != ''))
-        then:
-          - type: tool
-            name: args_ok
-            provider: json
-            params: {mode: parse, input: "true"}
-        else:
-          - type: tool
-            name: args_ok
-            provider: json
-            params: {mode: parse, input: "false"}
+          schema: {type: boolean}
 
       # ─── Dispatch ────────────────────────────────────────────────────────
       # Flat, unnamed `if`s: exactly one of them fires each pass, and every

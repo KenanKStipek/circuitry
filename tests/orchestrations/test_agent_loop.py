@@ -181,6 +181,38 @@ def test_agent_loop_names_no_adapter_or_model() -> None:
     assert "model" not in orch
 
 
+def test_argument_check_is_false_for_a_path_outside_workdir_or_a_search_without_a_pattern(
+    tmp_path: Path, workdir: Path, fake_rg: Path
+) -> None:
+    """Each pass's `args_ok` (prime.args_ok.value inside the loop body) is a
+    boolean: true for arguments that stay inside workdir, false for an
+    absolute path, a `..` segment, or a search with an empty pattern."""
+    decisions = [
+        (_step("read_file", {"path": "README.md"}), True),
+        (_step("read_file", {"path": "src/../../secret"}), False),
+        (_step("list_dir", {"path": "/etc"}), False),
+        (_step("search", {"pattern": "", "path": "src"}), False),
+        (_step("search", {"pattern": "parse", "path": "src"}), True),
+        (_step("git_status"), True),
+        (_finish("Done."), True),
+    ]
+    model = ScriptedModel(replies=[reply for reply, _ in decisions])
+
+    result = _run(
+        model,
+        workdir=workdir,
+        transcript=tmp_path / "transcript.md",
+        max_steps=len(decisions),
+        rg_binary=fake_rg,
+    )
+
+    assert result.ok, result.error
+    agent = result.state["prime"]["agent"]
+    assert [agent[f"iter_{i}"]["args_ok"]["value"] for i in range(len(decisions))] == [
+        expected for _, expected in decisions
+    ]
+
+
 def test_search_then_read_then_answer(
     tmp_path: Path, workdir: Path, fake_rg: Path
 ) -> None:
@@ -226,6 +258,7 @@ def test_search_then_read_then_answer(
     ]
     assert "answer: parse_duration always raises" in text
     assert result.state["prime"]["agent"]["value"]["iterations"] == 3
+    assert Store(result.state).get("prime.agent.iter_0.args_ok.value") is True
 
 
 def test_stops_at_max_steps_without_an_answer(tmp_path: Path, workdir: Path) -> None:
@@ -297,6 +330,7 @@ def test_arguments_that_leave_workdir_are_refused(
     result = _run(model, workdir=workdir, transcript=transcript, rg_binary=fake_rg)
 
     assert result.ok, result.error
+    assert Store(result.state).get("prime.agent.iter_0.args_ok.value") is False
     assert "Refused: path must be relative to the working directory" in model.decide_prompts[1]
     assert _rg_calls(tmp_path) == []
     assert "TOP SECRET\n" not in transcript.read_text(encoding="utf-8")

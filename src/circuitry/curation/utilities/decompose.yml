@@ -5,6 +5,9 @@
 # Outputs: steps (array of strings)
 # Use when: a recipe needs an LLM-planned sequence to feed into a `loop(each)`.
 
+name: decompose
+description: Breaks a task into an ordered JSON array of short imperative subtasks, asking for no more than max_steps (5 when omitted); reach for it to plan the list a later loop(each) runs over.
+
 interface:
   inputs:
     task:
@@ -13,8 +16,8 @@ interface:
       description: The high-level task to decompose.
     max_steps:
       type: number
-      required: false
-      description: Soft cap on the number of subtasks (default 5).
+      default: 5
+      description: Soft cap on the number of subtasks; the prompt asks for no more, nothing enforces it.
   outputs:
     steps:
       type: array

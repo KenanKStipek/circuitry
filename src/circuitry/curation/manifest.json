@@ -132,7 +132,7 @@
       "backends": ["llm"],
       "inputs": {
         "text": {"type": "string", "required": true, "description": "The text to compress."},
-        "max_words": {"type": "number", "required": false, "description": "Soft target word cap (default ~20)."}
+        "max_words": {"type": "number", "required": false, "description": "Soft target word cap (default 20)."}
       },
       "outputs": {
         "summary": {"type": "string", "path": "prime.summarize.value", "description": "One-sentence summary."}
@@ -144,7 +144,7 @@
       "file": "utilities/critique.yml",
       "category": "utilities",
       "intent": "Return a structured critique with score, issues, and strengths.",
-      "description": "Reviews content against named criteria; returns JSON with score, issues, strengths.",
+      "description": "Scores content against named criteria; returns JSON with score, issues, strengths.",
       "when_to_use": "Pair with utilities/refine to drive a critique→refine loop.",
       "primitives": ["prompt"],
       "difficulty": "intermediate",
@@ -154,7 +154,7 @@
         "criteria": {"type": "string", "required": true, "description": "Comma-separated criteria."}
       },
       "outputs": {
-        "critique": {"type": "object", "path": "prime.critique.value", "description": "{score, issues, strengths}"}
+        "critique": {"type": "object", "path": "prime.critique.value", "description": "{score (integer 0-10), issues, strengths}"}
       },
       "tags": ["composable", "structured-output"]
     },
@@ -162,7 +162,7 @@
       "name": "utilities/refine",
       "file": "utilities/refine.yml",
       "category": "utilities",
-      "intent": "Revise content guided by reviewer feedback.",
+      "intent": "Revise content guided by feedback (typically critique's).",
       "description": "Applies feedback (typically from critique.yml) to revise content while preserving voice.",
       "when_to_use": "Pair with utilities/critique inside a feedback loop.",
       "primitives": ["prompt"],
@@ -298,8 +298,8 @@
       "file": "recipes/comic_strip.yml",
       "category": "recipes",
       "intent": "Generate a 2–4 panel comic strip with AI art and text overlays.",
-      "description": "Generate a 2–4 panel comic strip with AI art and text overlays.",
-      "primitives": ["prompt", "loop", "tool"],
+      "description": "Prompts write the strip; the cel tool sizes the panels and picks each panel's character reference sheet; comfyui renders and ffmpeg composites; a finally: removes the intermediate images.",
+      "primitives": ["prompt", "loop", "tool", "if", "use"],
       "difficulty": "advanced",
       "backends": ["llm", "comfyui", "ffmpeg"],
       "inputs": {
@@ -313,30 +313,31 @@
       "name": "recipes/research_brief",
       "file": "recipes/research_brief.yml",
       "category": "recipes",
-      "intent": "Decompose a topic into sub-questions, gather answers in parallel, synthesise a brief, then self-critique.",
-      "description": "Composes utilities/decompose, a parallel loop(tree)+collect, and utilities/critique.",
-      "primitives": ["use", "loop", "prompt"],
+      "intent": "Decompose a topic into sub-questions, gather answers in parallel (grounded in fetched sources when given), synthesise a brief, then self-critique.",
+      "description": "Composes utilities/decompose, http tool fetches in a loop(tree) with expect: and retries, a parallel loop(tree)+collect, and utilities/critique; the cel tool decides whether the answers cite sources.",
+      "primitives": ["use", "loop", "prompt", "tool", "yield"],
       "difficulty": "advanced",
-      "backends": ["llm"],
+      "backends": ["llm", "http"],
       "inputs": {
         "topic": {"type": "string", "required": true},
-        "audience": {"type": "string", "required": false}
+        "audience": {"type": "string", "required": false, "description": "Intended reader (default \"informed general reader\")."},
+        "sources": {"type": "array", "required": false, "description": "URLs to fetch and cite; a source that can't be fetched is skipped (default none: the brief comes from the model's own knowledge and says so)."}
       },
       "outputs": {
         "brief": {"type": "string", "path": "prime.brief.value"},
         "review": {"type": "object", "path": "prime.review.value"}
       },
-      "example": "cof run recipes/research_brief -e topic='..."
+      "example": "cof run recipes/research_brief -e topic='What does RFC 2324 define?' -e sources='[\"https://www.rfc-editor.org/rfc/rfc2324.txt\"]'"
     },
     {
       "name": "recipes/code_review",
       "file": "recipes/code_review.yml",
       "category": "recipes",
       "intent": "Review a unified-diff hunk and emit issues with severity, line, category, suggestion.",
-      "description": "Pulls metadata via utilities/extract, then a single structured-output review pass.",
-      "primitives": ["use", "prompt"],
+      "description": "Two regex tool steps (mode: findall) find the diff's added and removed lines and the cel tool counts them with size(); one structured-output prompt reads the diff and the counts and returns its issues as an array matching a JSON Schema.",
+      "primitives": ["tool", "prompt"],
       "difficulty": "intermediate",
-      "backends": ["llm"],
+      "backends": ["llm", "tool"],
       "inputs": {
         "diff": {"type": "string", "required": true}
       },
@@ -349,7 +350,7 @@
       "file": "recipes/meeting_notes.yml",
       "category": "recipes",
       "intent": "Transcript → structured notes: TL;DR, attendees, decisions, action items.",
-      "description": "Composes utilities/summarize and utilities/extract in a parallel dynamic, then a structured pass for decisions and action items.",
+      "description": "Runs utilities/summarize and one structured pass for attendees, decisions and action items in parallel, in a dynamic.",
       "primitives": ["use", "dynamic", "prompt"],
       "difficulty": "intermediate",
       "backends": ["llm"],
@@ -357,10 +358,10 @@
         "transcript": {"type": "string", "required": true}
       },
       "outputs": {
-        "summary": {"type": "string", "path": "prime.summary.value.summary"},
-        "attendees": {"type": "array", "path": "prime.attendees.value"},
-        "decisions": {"type": "array", "path": "prime.notes.value.decisions"},
-        "action_items": {"type": "array", "path": "prime.notes.value.action_items"}
+        "summary": {"type": "string", "path": "prime.parse.summary.value.summary"},
+        "attendees": {"type": "array", "path": "prime.parse.notes.value.attendees"},
+        "decisions": {"type": "array", "path": "prime.parse.notes.value.decisions"},
+        "action_items": {"type": "array", "path": "prime.parse.notes.value.action_items"}
       }
     },
     {
