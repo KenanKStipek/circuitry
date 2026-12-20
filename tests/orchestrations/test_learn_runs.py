@@ -196,3 +196,44 @@ def test_reflector_plans_from_the_goal_input_and_stops_at_max_iterations(
     assert prime["plan"]["generated"]["iter_0"]["outline"]["value"] == "OUTLINE"
     assert prime["plan"]["generated"]["iter_1"]["draft"]["value"] == "DRAFT"
     assert [rec["done"] for rec in prime["plan"]["meta"]["iterations"]] == [False, False]
+
+
+def test_loop_collects_each_and_while_passes_with_their_labels(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    prime, prompts = _run(
+        tmp_path,
+        monkeypatch,
+        "loop",
+        inputs={"languages": ["Python", "Rust", "Go"]},
+        replies={
+            "prime.explain.iter_0.summary": [{"text": "S-PYTHON"}],
+            "prime.explain.iter_1.summary": [{"text": "S-RUST"}],
+            "prime.explain.iter_2.summary": [{"text": "S-GO"}],
+            "prime.tagline.iter_0.draft": [{"text": "Three languages & one long course"}],
+            "prime.tagline.iter_1.draft": [{"text": "Three languages, one course"}],
+            "prime.tagline.iter_2.draft": [{"text": "Three, one"}],
+        },
+    )
+    explain, tagline = prime["explain"], prime["tagline"]
+    assert prompts["prime.explain.iter_1.summary"] == [
+        "Explain the programming language Rust in one sentence."
+    ]
+    assert explain["collected"]["value"] == ["S-PYTHON", "S-RUST", "S-GO"]
+    assert explain["meta"]["pass_labels"] == ["Python", "Rust", "Go"]
+
+    # state.iter.count < 3 ran exactly three passes (no reply is left over),
+    # and each pass after the first read the one before it.
+    assert tagline["value"]["iterations"] == 3
+    assert tagline["value"]["termination"] == {"reason": "condition_false"}
+    assert tagline["collected"]["value"] == [
+        "Three languages & one long course",
+        "Three languages, one course",
+        "Three, one",
+    ]
+    assert tagline["meta"]["pass_labels"] == ["draft 0", "draft 1", "draft 2"]
+    assert "shorter than" not in prompts["prime.tagline.iter_0.draft"][0]
+    assert prompts["prime.tagline.iter_2.draft"][0].endswith(
+        "Make it shorter than this one: Three languages, one course\n"
+    )
+    assert tagline["last"]["draft"]["value"] == "Three, one"

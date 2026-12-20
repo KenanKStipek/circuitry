@@ -70,12 +70,21 @@
       "name": "learn/loop",
       "file": "learn/loop.yml",
       "category": "learn",
-      "intent": "loop primitive — each iteration over a JSON array",
-      "description": "Template: loop with each/as iteration and tree parallelism.",
+      "intent": "loop primitive — each over a JSON array, while a CEL condition holds, collect and a per-pass label",
+      "description": "Template: an each loop that runs one pass per element of an input array side by side (flow: tree), and a while loop (mode: cel, state.iter.count) whose passes each shorten the one before; both collect a value from every pass and label each pass.",
+      "when_to_use": "Reach for it when the same steps run once per item of a list (each), or again until a condition says stop (while), and you want every pass's result as one list (collect).",
       "primitives": ["loop", "prompt"],
       "difficulty": "intermediate",
       "backends": ["llm"],
-      "inputs": {}
+      "inputs": {
+        "languages": {"type": "array", "required": true, "description": "Names of programming languages, as a JSON array."}
+      },
+      "outputs": {
+        "summaries": {"type": "array", "path": "prime.explain.collected.value", "description": "One sentence per language, in input order."},
+        "drafts": {"type": "array", "path": "prime.tagline.collected.value", "description": "Every draft tagline, one per pass of the while loop."},
+        "tagline": {"type": "string", "path": "prime.tagline.last.draft.value", "description": "The last draft."}
+      },
+      "example": "cof run learn/loop -e languages='[\"Python\", \"Rust\", \"Go\"]'"
     },
     {
       "name": "learn/reflector",
