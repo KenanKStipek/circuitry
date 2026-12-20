@@ -93,6 +93,8 @@ interpret → decide: ask or draft → [draft branch] validate → revise (≤3)
    branch below has something concrete to weigh.
 2. **decide** — a model conditional. One question, or a draft? The prompt is
    biased toward drafting: a draft the human can react to beats an interrogation.
+   With the input `always_draft: true` (what `cof gen` sets) the model is not
+   asked: the turn goes straight to the draft branch.
 3. **Question branch** — emits the question. Its schema pins `yaml` to `null`
    and `done` to `false`, so a question turn cannot end the session.
 4. **Draft branch** — emits `{say, yaml, done}`, then validates the YAML with the
@@ -101,8 +103,13 @@ interpret → decide: ask or draft → [draft branch] validate → revise (≤3)
 5. **Revision loop** — while the draft is invalid, feed the errors and the exact
    rejected document back for repair and re-validate. Bounded at 3 passes. The
    human never sees the rejected drafts.
-6. **Done gate** — a CEL conditional plus a `json` tool. `done` is true only when
-   the model claims completion *and* the final draft validated.
+6. **Done gate** — one `cel` tool step. `done` is true only when the model
+   claims completion *and* the final draft validated; on the question branch it
+   is the constant `false`.
+
+The turn runs two tools, `validate_yaml` and `cel`, so a config whose
+`enabled_tools` allowlist is set must list both for `cof wizard`, `cof gen` and
+the TUI's Chat view to run it.
 
 Two design notes worth keeping in mind if you edit the file:
 
