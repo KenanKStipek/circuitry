@@ -122,7 +122,7 @@ circuitry/
 │   ├── plugins/              70+ tool providers (fs, http, ffmpeg, github, slack, mcp, …)
 │   ├── runtime_plugins/      31 observers: persistence backends, pub/sub, telemetry exporters
 │   ├── curation/             the bundled library — learn/ utilities/ patterns/ recipes/ agents/
-│   ├── bundled/              the authoring rules and docs injected into cof gen / cof wizard
+│   ├── bundled/              the reference, plugin docs, rule files and example config the wheel ships
 │   ├── cli/                  cof (Typer + Rich): config, profiles, doctor, score, library sources
 │   ├── tui/                  cof tui (Textual)
 │   ├── mcp/                  circuitry-mcp — the MCP server

@@ -426,8 +426,9 @@ PAGE_EXTRAS: dict[str, PageExtra] = {
         description=(
             "Builds an orchestration headlessly by talking to the bundled "
             "wizard orchestration, from a one-line --goal, rather than a "
-            "single prompt -- a multi-turn, clarifying-questions build. Not "
-            "cof gen, which drives a different, single-shot orchestration."
+            "single prompt -- a multi-turn, clarifying-questions build. cof "
+            "gen runs one turn of the same wizard, which drafts without "
+            "asking a question."
         ),
         examples=(
             (

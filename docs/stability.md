@@ -154,7 +154,8 @@ they may move, change signature, or disappear without a deprecation cycle.
   CLI is public; importing the implementing functions in Python is not.
 - `circuitry.bundled.*` — packaged bundled assets. The packaged YAML files
   are stable shapes; the code that loads them is internal.
-- `circuitry.rules.*` — author rules used by the gen workflow. Internal.
+- `circuitry.rules.*` — a loader for the rule files in `bundled/rules/`;
+  no command uses it. Internal.
 - `circuitry.schema.*` — schema-loading code. The JSON Schema file at
   `src/circuitry/schema/orchestration.schema.json` is public; the loading
   code is internal.
