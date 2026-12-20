@@ -5,20 +5,30 @@ Each test runs one bundled file end to end through ``run_orchestration``
 with the ``scripted`` adapter, whose replies are keyed by the calling
 effect's state path: a model call the file isn't meant to make fails the
 run, and a reply the file was meant to use but didn't is left over. The
-assertions read the run's final state.
+assertions read the run's final state. ``learn/http`` calls a local server
+the test runs in a thread; ``learn/service`` starts and stops its own.
 """
 
 from __future__ import annotations
 
+import contextlib
+import http.server
 import json
+import os
+import signal
+import socket
 import sys
+import threading
 import types
+import uuid
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, ClassVar
 
 import pytest
 import yaml
+from process_ownership_support import owned
 
 from circuitry.adapters.base import GenerateOptions, GenerateResult
 from circuitry.adapters.cyberdiner import CyberdinerAdapter
@@ -61,9 +71,12 @@ def _run(
     replies: dict[str, list[dict[str, Any]]] | None = None,
     dry_run: bool = False,
     folder: str = "learn",
+    config: CircuitryConfig | None = None,
+    ok: bool = True,
 ) -> tuple[dict[str, Any], dict[str, list[str]]]:
     """Run ``<folder>/<name>.yml``; return its final state and the prompts
-    it sent, keyed by call path."""
+    it sent, keyed by call path. *ok* is whether the run is meant to
+    succeed."""
     monkeypatch.chdir(tmp_path)
     replies_file = tmp_path / "scripted-replies.yaml"
     replies_file.write_text(yaml.safe_dump(replies or {}), encoding="utf-8")
@@ -75,8 +88,9 @@ def _run(
         adapter=adapter,
         raise_on_error=False,
         dry_run=dry_run,
+        config=config,
     )
-    assert result.ok, result.error
+    assert result.ok is ok, result.error
     assert adapter.leftover_replies() == {}
     return result.state, adapter.prompts
 
@@ -529,3 +543,191 @@ def test_parallel_then_judge_hands_the_judge_every_candidate_as_json(
         "Candidates:\n" + json.dumps(candidates, separators=(",", ":")) + "\n"
     )
     assert prime["pick"]["value"] == {"choice": choice}
+
+
+class _ScriptedHandler(http.server.BaseHTTPRequestHandler):
+    """Answers each GET with the next ``(status, body)`` of its server's
+    ``responses``, as JSON, and records the path it was asked for."""
+
+    server: _ScriptedServer
+
+    def do_GET(self) -> None:
+        self.server.paths.append(self.path)
+        status, body = self.server.responses.pop(0)
+        data = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def log_message(self, format: str, *args: Any) -> None:
+        del format, args
+
+
+class _ScriptedServer(http.server.ThreadingHTTPServer):
+    def __init__(self, responses: list[tuple[int, Any]]) -> None:
+        super().__init__(("127.0.0.1", 0), _ScriptedHandler)
+        self.responses = responses
+        self.paths: list[str] = []
+
+
+@contextlib.contextmanager
+def _scripted_server(responses: list[tuple[int, Any]]) -> Iterator[_ScriptedServer]:
+    server = _ScriptedServer(responses)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield server
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=10)
+
+
+def _no_proxy(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("http_proxy", "HTTP_PROXY", "all_proxy", "ALL_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+
+
+def test_http_reads_the_status_a_header_and_the_parsed_body(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _no_proxy(monkeypatch)
+    with _scripted_server([(200, {"zen": "Keep it logically awesome."})]) as server:
+        url = f"http://127.0.0.1:{server.server_port}/zen?lang=en&n=1"
+        state, prompts = _run(tmp_path, monkeypatch, "http", inputs={"url": url})
+    # `{from: input.url}` sends the URL as typed: `&`, not `&amp;`.
+    assert server.paths == ["/zen?lang=en&n=1"]
+    assert prompts == {}
+    assert state["runtime"]["last_run"]["label"] == f"http {url}"
+    assert state["prime"]["fetch"]["meta"]["expect"]["result"] is True
+    assert "retries_used" not in state["prime"]["fetch"]["meta"]
+    assert state["prime"]["response"]["value"] == {
+        "status": 200,
+        "content_type": "application/json",
+        "body": {"zen": "Keep it logically awesome."},
+    }
+
+
+def test_http_retries_a_503_and_reads_the_200_that_follows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _no_proxy(monkeypatch)
+    with _scripted_server([(503, {"error": "warming up"}), (200, {"ok": True})]) as server:
+        url = f"http://127.0.0.1:{server.server_port}/health"
+        state, _ = _run(tmp_path, monkeypatch, "http", inputs={"url": url})
+    assert server.paths == ["/health", "/health"]
+    fetch = state["prime"]["fetch"]
+    assert fetch["meta"]["retries_used"] == 1
+    assert [attempt["status_code"] for attempt in fetch["meta"]["attempts"]] == [503, 200]
+    assert state["prime"]["response"]["value"]["body"] == {"ok": True}
+
+
+def test_http_fails_a_404_at_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _no_proxy(monkeypatch)
+    with _scripted_server([(404, {"error": "no such page"}), (200, {"ok": True})]) as server:
+        url = f"http://127.0.0.1:{server.server_port}/gone"
+        state, _ = _run(tmp_path, monkeypatch, "http", inputs={"url": url}, ok=False)
+    assert server.paths == ["/gone"]
+    fetch = state["prime"]["fetch"]
+    assert fetch["meta"]["status_code"] == 404
+    assert "HTTP 404" in fetch["meta"]["error"]
+    assert "retries_used" not in fetch["meta"]
+    assert "response" not in state["prime"]
+
+
+#: A marker in the argv of every server ``learn/service`` starts in these
+#: tests (through ``_server_guard``), so teardown signals only those.
+_SERVER_MARKER = uuid.uuid4().hex
+_SERVER_GUARD = Path(__file__).resolve().parent.parent / "plugins" / "_server_guard.py"
+
+
+def _free_port() -> int:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+def _port_open(port: int) -> bool:
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=0.5):
+            return True
+    except OSError:
+        return False
+
+
+def _group_alive(pgid: int) -> bool:
+    try:
+        os.killpg(pgid, 0)
+    except (ProcessLookupError, PermissionError):
+        # EPERM on macOS: only unreaped zombies are left in the group.
+        return False
+    return True
+
+
+@pytest.fixture
+def service_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[tuple[CircuitryConfig, Path]]:
+    """A config whose ``service`` state directory is under *tmp_path*, and a
+    ``python3`` first on PATH that runs the real one through
+    ``_server_guard``: a server outlives neither this pytest process nor
+    120 s, even if the file's ``finally:`` never stopped it. Teardown kills
+    any group a record is left naming."""
+    shim_dir = tmp_path / "bin"
+    shim_dir.mkdir()
+    shim = shim_dir / "python3"
+    shim.write_text(
+        "#!/bin/sh\n"
+        f'exec "{sys.executable}" "{_SERVER_GUARD}" --max-lifetime 120 '
+        f'--expected-parent "$PPID" --marker {_SERVER_MARKER} -- "{sys.executable}" "$@"\n',
+        encoding="utf-8",
+    )
+    shim.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{shim_dir}{os.pathsep}{os.environ.get('PATH', '')}")
+    _no_proxy(monkeypatch)
+    state_dir = tmp_path / "services"
+    config = CircuitryConfig(runtime={"plugins": {"service": {"state_dir": str(state_dir)}}})
+    yield config, state_dir
+    for record in state_dir.glob("*.json"):
+        pgid = int(json.loads(record.read_text(encoding="utf-8"))["pgid"])
+        if owned(pgid, (_SERVER_MARKER,), by="pgid"):
+            os.killpg(pgid, signal.SIGKILL)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="service is POSIX only")
+@pytest.mark.parametrize("path, ok", [("/page.txt", True), ("/missing.txt", False)])
+def test_service_stops_the_server_it_started_whether_the_call_succeeds_or_fails(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    service_run: tuple[CircuitryConfig, Path],
+    path: str,
+    ok: bool,
+) -> None:
+    config, state_dir = service_run
+    (tmp_path / "page.txt").write_text("served\n", encoding="utf-8")
+    port = _free_port()
+    state, _ = _run(
+        tmp_path,
+        monkeypatch,
+        "service",
+        inputs={"port": port, "path": path},
+        config=config,
+        ok=ok,
+    )
+    with_server = state["prime"]["with_server"]
+    start = with_server["start"]["value"]
+    assert start["ready"] is True
+    assert start["ports"] == [port]
+    if ok:
+        assert with_server["page"]["value"] == "served\n"
+    else:
+        assert with_server["page"]["meta"]["status_code"] == 404
+    # `finally:` stopped the server either way: its process group is gone,
+    # its port is free and its ownership record removed.
+    assert with_server["stop"]["value"]["stopped"] is True
+    assert with_server["stop"]["value"]["ports_free"] is True
+    assert not _group_alive(start["pgid"])
+    assert not _port_open(port)
+    assert list(state_dir.glob("*.json")) == []

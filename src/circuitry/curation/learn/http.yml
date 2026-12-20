@@ -1,0 +1,56 @@
+# Learn: http
+# One `http` tool call, checked with `expect:` and retried with `retries`, and
+# a `cel` step that reads the response. No model call.
+#
+# `http` fails the effect on a 4xx/5xx response. `retries` tries it again on
+# a 5xx, 408 or 429 (each wait starts at `backoff_ms` and grows), never on
+# any other 4xx: a 404 fails at once. `expect:` is a CEL check of the
+# effect's own `value` and `meta`, run after an attempt that otherwise
+# succeeded; a false check fails that attempt, and `retries` applies to it too.
+#
+# The URL reaches the tool with `{from: input.url}`, which passes it as it
+# is; `{{input.url}}` in params would HTML-escape it (`&` → `&amp;`).
+#
+# Run:
+#   cof run learn/http -e url=https://api.github.com/zen
+#
+# State paths:
+#   prime.fetch.value               — the body: parsed JSON when the
+#                                     Content-Type says JSON, text otherwise
+#   prime.fetch.meta.status_code    — the HTTP status
+#   prime.fetch.meta.raw.headers    — the response headers, names lowercased
+#   prime.response.value            — {status, content_type, body}, read from the three above
+
+name: "http {{input.url}}"
+description: One http call checked with expect and retried with retries, and a cel step that reads its status, a header and the parsed body.
+
+interface:
+  inputs:
+    url:
+      type: string
+      required: true
+      description: The URL to GET.
+
+effects:
+  - type: tool
+    name: fetch
+    provider: http
+    params:
+      url: {from: input.url}
+    expect: "meta.status_code == 200"
+    # Up to three attempts in all, the second 200 ms after the first.
+    retries: {max_attempts: 3, backoff_ms: 200}
+
+  # A `cel` step reads `fetch`'s state with no model call: the status from
+  # `meta`, a header from `meta.raw.headers`, the body from `value`.
+  - type: tool
+    name: response
+    provider: cel
+    params:
+      expr: >-
+        {
+          "status": state.prime.fetch.meta.status_code,
+          "content_type": "content-type" in state.prime.fetch.meta.raw.headers
+            ? state.prime.fetch.meta.raw.headers["content-type"] : "",
+          "body": state.prime.fetch.value
+        }

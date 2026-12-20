@@ -164,6 +164,48 @@
       "example": "cof run learn/surrealdb_roundtrip -e name=Ada -e score=10"
     },
     {
+      "name": "learn/http",
+      "file": "learn/http.yml",
+      "category": "learn",
+      "intent": "http tool plugin — one GET checked with expect: and retried with retries, read with one cel step.",
+      "description": "Template: one http call to a URL given as an input, with expect: \"meta.status_code == 200\" and retries, and a cel tool step that reads the response's status, its Content-Type header and its parsed body. No model call.",
+      "when_to_use": "Reach for it when a run calls a web API: a 5xx, 408 or 429 is retried, any other 4xx fails at once, and expect: fails an attempt whose response is not the one you want so that retries apply to it too.",
+      "primitives": ["tool"],
+      "difficulty": "beginner",
+      "backends": ["tool"],
+      "inputs": {
+        "url": {"type": "string", "required": true, "description": "The URL to GET."}
+      },
+      "outputs": {
+        "response": {"type": "object", "path": "prime.response.value", "description": "{status, content_type, body}: the HTTP status, the Content-Type header and the body, parsed as JSON when the Content-Type says JSON."}
+      },
+      "state_paths": ["prime.fetch.value", "prime.fetch.meta.status_code", "prime.fetch.meta.raw.headers", "prime.response.value"],
+      "tags": ["tool", "http", "expect", "retries", "cel"],
+      "example": "cof run learn/http -e url=https://api.github.com/zen"
+    },
+    {
+      "name": "learn/service",
+      "file": "learn/service.yml",
+      "category": "learn",
+      "intent": "service tool plugin — start a local server in a dynamic, use it, stop it in the dynamic's finally: block.",
+      "description": "Template: a dynamic that starts python3 -m http.server on 127.0.0.1 with the service tool, fetches a page from it with http, and stops it in its finally: block, whether the fetch succeeds or fails. No model call.",
+      "when_to_use": "Reach for it when a run needs a background process of its own (a dev server, a local API) for some steps: start it with service, and stop it in finally: so that a failing step never leaves it running.",
+      "primitives": ["dynamic", "tool"],
+      "difficulty": "intermediate",
+      "backends": ["tool"],
+      "inputs": {
+        "port": {"type": "integer", "required": false, "default": 8765, "description": "The local port the server listens on."},
+        "path": {"type": "string", "required": false, "default": "/", "description": "The page to fetch, from the server's root."}
+      },
+      "outputs": {
+        "page": {"type": "string", "path": "prime.with_server.page.value", "description": "The fetched page's body."},
+        "stopped": {"type": "object", "path": "prime.with_server.stop.value", "description": "The finally block's stop result: {name, stopped, signal, ports_free, ...}."}
+      },
+      "state_paths": ["prime.with_server.start.value", "prime.with_server.page.value", "prime.with_server.stop.value"],
+      "tags": ["tool", "service", "http", "dynamic", "finally"],
+      "example": "cof run learn/service -e port=8800"
+    },
+    {
       "name": "utilities/summarize",
       "file": "utilities/summarize.yml",
       "category": "utilities",
