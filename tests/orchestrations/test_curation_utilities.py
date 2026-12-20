@@ -176,4 +176,5 @@ def test_critique_fails_when_every_reply_has_a_fractional_score() -> None:
     )
 
     assert not result.ok
+    assert "Schema validation failed: 7.5 is not of type 'integer'" in (result.error or "")
     assert result.state["prime"]["critique"]["meta"]["retries_used"] == 2

@@ -22,7 +22,7 @@
 # the run removes when it ends.
 
 name: comic_strip
-description: Writes a 2–4 panel comic strip and renders it with ComfyUI and ffmpeg — a reference sheet per character, each panel's backdrop and lead character keyed together, dialogue overlays and a title bar — into ./output/comics/<timestamp>/strip.png.
+description: Writes a 2–4 panel comic strip with a model and renders it with ComfyUI and ffmpeg into ./output/comics/<timestamp>/strip.png. Each panel has one lead character, so with more characters than panels some characters don't appear.
 
 interface:
   inputs:
@@ -440,7 +440,7 @@ effects:
         params:
           image_output: path
           image_dir: "./output/comics/{{_timestamp}}/work"
-          reference_image: "{{reference.value}}"
+          reference_image: "{{{prime.reference.value}}}"
           denoise: 0.85
           negative_prompt: "background scene, environment, room, outdoor, sky, floor pattern, gradient background, text, words, letters"
           steps: 20

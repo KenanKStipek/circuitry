@@ -181,17 +181,36 @@ def test_agent_loop_names_no_adapter_or_model() -> None:
     assert "model" not in orch
 
 
-def test_argument_check_is_one_cel_tool_step() -> None:
-    """`args_ok` is computed by one `cel` tool step in the loop body; every
-    dispatch `if` reads its value at prime.args_ok.value."""
-    orch = yaml.safe_load(AGENT_LOOP_PATH.read_text(encoding="utf-8"))
-    body = next(e for e in orch["effects"] if e.get("name") == "agent")["body"]
+def test_argument_check_is_false_for_a_path_outside_workdir_or_a_search_without_a_pattern(
+    tmp_path: Path, workdir: Path, fake_rg: Path
+) -> None:
+    """Each pass's `args_ok` (prime.args_ok.value inside the loop body) is a
+    boolean: true for arguments that stay inside workdir, false for an
+    absolute path, a `..` segment, or a search with an empty pattern."""
+    decisions = [
+        (_step("read_file", {"path": "README.md"}), True),
+        (_step("read_file", {"path": "src/../../secret"}), False),
+        (_step("list_dir", {"path": "/etc"}), False),
+        (_step("search", {"pattern": "", "path": "src"}), False),
+        (_step("search", {"pattern": "parse", "path": "src"}), True),
+        (_step("git_status"), True),
+        (_finish("Done."), True),
+    ]
+    model = ScriptedModel(replies=[reply for reply, _ in decisions])
 
-    (step,) = [e for e in body if e.get("name") == "args_ok"]
-    assert step["type"] == "tool"
-    assert step["provider"] == "cel"
-    assert set(step["params"]) == {"expr"}
-    assert not [e for e in body if e["type"] == "if" and "args_ok" in str(e.get("then"))]
+    result = _run(
+        model,
+        workdir=workdir,
+        transcript=tmp_path / "transcript.md",
+        max_steps=len(decisions),
+        rg_binary=fake_rg,
+    )
+
+    assert result.ok, result.error
+    agent = result.state["prime"]["agent"]
+    assert [agent[f"iter_{i}"]["args_ok"]["value"] for i in range(len(decisions))] == [
+        expected for _, expected in decisions
+    ]
 
 
 def test_search_then_read_then_answer(

@@ -445,11 +445,18 @@ def _run_comic(
     return result, comfy_calls, ffmpeg_calls, out_dir
 
 
-def test_comic_strip_names_no_product_and_no_platform_font() -> None:
-    text = COMIC_STRIP.read_text(encoding="utf-8")
+def test_comic_strip_defaults_its_genre_and_draws_text_in_ffmpegs_default_font(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    result, _, ffmpeg_calls, _ = _run_comic(monkeypatch, tmp_path, 2, ["Mia", "Rex"])
 
-    assert "Joking Hazard" not in text
-    assert "fontfile" not in text
+    assert result.ok, result.error
+    concept = result.state["prime"]["write_concept"]["meta"]["prompt_sent"]
+    assert "\nGenre: dark comedy\n" in concept
+    drawtexts = [call["vf_drawtext"] for call in ffmpeg_calls if "vf_drawtext" in call]
+    assert len(drawtexts) >= 2
+    for drawtext in drawtexts:
+        assert "fontfile" not in drawtext
 
 
 @pytest.mark.parametrize(("panel_count", "width"), [(2, 896), (3, 768), (4, 640)])

@@ -66,7 +66,7 @@
 # ─────────────────────────────────────────────────────────────────────────────
 
 name: "agent_loop: {{input.task}}"
-description: A read-only tool-using agent that answers a question about a directory or repository by choosing, one model call per pass, which file to list, read or search or which git command to run, until it can answer or max_steps runs out; reach for it when the model should pick its own next look instead of following a fixed plan.
+description: A read-only agent that answers a question about a directory or repository, choosing one file to list, read or search or one git command to run per pass until it can answer or max_steps runs out.
 
 interface:
   inputs:
@@ -221,6 +221,7 @@ effects:
             && (state.prime.decide.value.tool != 'search'
                 || (has(state.prime.decide.value.args.pattern)
                     && state.prime.decide.value.args.pattern != ''))
+          schema: {type: boolean}
 
       # ─── Dispatch ────────────────────────────────────────────────────────
       # Flat, unnamed `if`s: exactly one of them fires each pass, and every

@@ -7,7 +7,7 @@
 # Use when: pairing with `critique` in a critique→refine loop.
 
 name: refine
-description: Revises content to address reviewer feedback while keeping its voice, tone and length; reach for it after a critique step, alone or inside a critique-refine loop.
+description: Revises content to address feedback (typically critique's) while keeping its voice, tone and length; reach for it after a critique step, alone or inside a critique-refine loop.
 
 interface:
   inputs:

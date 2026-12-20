@@ -6,7 +6,7 @@
 # Use when: you want a downstream `refine` step to know exactly what to change.
 
 name: critique
-description: Reviews content against named criteria and returns a 0-10 integer score, the issues to fix and the strengths to keep; reach for it before a refine step, or as a quality signal on a finished draft.
+description: Scores content against named criteria and returns a 0-10 integer score, the issues to fix and the strengths to keep; reach for it before a refine step, or as a quality signal on a finished draft.
 
 interface:
   inputs:
