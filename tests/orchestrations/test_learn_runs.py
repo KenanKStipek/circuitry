@@ -497,3 +497,35 @@ def test_critique_refine_loop_refines_the_previous_pass_and_retries_an_empty_cri
     assert review["iter_0"]["refine_step"]["value"] == {"refined": refined_0}
     assert review["last"]["refine_step"]["value"]["refined"] == "FINAL TEXT"
     assert prime["final"]["value"] == "FINAL TEXT"
+
+
+def test_parallel_then_judge_hands_the_judge_every_candidate_as_json(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    candidates = ['REST is "boring" & that\'s fine.', "REST won.", "Still REST."]
+    choice = {"index": 1, "candidate": "REST won.", "reason": "Shortest hook."}
+    state, prompts = _run(
+        tmp_path,
+        monkeypatch,
+        "parallel_then_judge",
+        folder="patterns",
+        inputs={"topic": "why we still need REST"},
+        replies={
+            "prime.styles": [{"text": json.dumps(["skeptic", "newcomer", "veteran"])}],
+            "prime.variants.iter_0.candidate": [{"text": candidates[0]}],
+            "prime.variants.iter_1.candidate": [{"text": candidates[1]}],
+            "prime.variants.iter_2.candidate": [{"text": candidates[2]}],
+            "prime.pick.judge": [{"text": json.dumps(choice)}],
+        },
+    )
+    prime = state["prime"]
+    assert prompts["prime.variants.iter_2.candidate"][0].startswith(
+        "Write a 3–4 sentence opening from this angle: veteran."
+    )
+    assert prime["variants"]["collected"]["value"] == candidates
+    # The judge reads the candidates as compact JSON text, unescaped, in
+    # pass order.
+    assert prompts["prime.pick.judge"][0].endswith(
+        "Candidates:\n" + json.dumps(candidates, separators=(",", ":")) + "\n"
+    )
+    assert prime["pick"]["value"] == {"choice": choice}
