@@ -15,8 +15,12 @@
       "primitives": ["prompt"],
       "difficulty": "beginner",
       "backends": ["llm"],
+      "when_to_use": "Start here: the smallest orchestration that calls a model, with one declared input and a run label (name:) rendered from it.",
       "inputs": {
         "name": {"type": "string", "required": true, "description": "Who to greet."}
+      },
+      "outputs": {
+        "greeting": {"type": "string", "path": "prime.greet.value", "description": "The model's greeting."}
       },
       "example": "cof run learn/hello -e name=World"
     },
@@ -25,11 +29,19 @@
       "file": "learn/prompt.yml",
       "category": "learn",
       "intent": "prompt primitive — text, json, number, boolean output types",
-      "description": "Template: basic prompt with text, json, number, and boolean outputs.",
+      "description": "Template: four prompts whose replies are parsed as text, JSON checked against a schema, a number and a boolean.",
+      "when_to_use": "Reach for it when a later step needs a model's reply as data, not prose: pick the prompt_type that parses it into the value you need.",
       "primitives": ["prompt"],
       "difficulty": "beginner",
       "backends": ["llm"],
-      "inputs": {}
+      "inputs": {},
+      "outputs": {
+        "greeting": {"type": "string", "path": "prime.greeting.value", "description": "A text reply."},
+        "entities": {"type": "object", "path": "prime.entities.value", "description": "A JSON reply: {words: [...]}."},
+        "word_count": {"type": "number", "path": "prime.word_count.value", "description": "A number reply."},
+        "is_short": {"type": "boolean", "path": "prime.is_short.value", "description": "A yes/no reply, as a boolean."}
+      },
+      "example": "cof run learn/prompt"
     },
     {
       "name": "learn/dynamic",
@@ -43,6 +55,11 @@
       "backends": ["llm"],
       "inputs": {
         "text": {"type": "string", "required": true, "description": "A sentence for the tree's three steps to read."}
+      },
+      "outputs": {
+        "question": {"type": "string", "path": "prime.pipeline.question.value", "description": "The chain's last step: a follow-up question built on the two before it."},
+        "summary": {"type": "string", "path": "prime.analysis.summary.value", "description": "One of the tree's three readings of text."},
+        "done": {"type": "object", "path": "prime.analysis.done.value", "description": "The finally block's report: {message, level, data}."}
       },
       "example": "cof run learn/dynamic -e text='Photosynthesis turns sunlight into chemical energy stored in glucose.'"
     },

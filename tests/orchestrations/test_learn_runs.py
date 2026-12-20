@@ -20,6 +20,7 @@ import pytest
 import yaml
 
 from circuitry.adapters.base import GenerateOptions, GenerateResult
+from circuitry.adapters.cyberdiner import CyberdinerAdapter
 from circuitry.adapters.scripted import ScriptedAdapter
 from circuitry.api import run_orchestration
 from circuitry.cli.config import CircuitryConfig
@@ -56,9 +57,10 @@ def _run(
     *,
     inputs: dict[str, Any] | None = None,
     replies: dict[str, list[dict[str, Any]]] | None = None,
+    dry_run: bool = False,
 ) -> tuple[dict[str, Any], dict[str, list[str]]]:
-    """Run ``learn/<name>.yml``; return its final ``prime`` state and the
-    prompts it sent, keyed by call path."""
+    """Run ``learn/<name>.yml``; return its final state and the prompts it
+    sent, keyed by call path."""
     monkeypatch.chdir(tmp_path)
     replies_file = tmp_path / "scripted-replies.yaml"
     replies_file.write_text(yaml.safe_dump(replies or {}), encoding="utf-8")
@@ -69,21 +71,23 @@ def _run(
         out_path=tmp_path / "out.json",
         adapter=adapter,
         raise_on_error=False,
+        dry_run=dry_run,
     )
     assert result.ok, result.error
     assert adapter.leftover_replies() == {}
-    return result.state["prime"], adapter.prompts
+    return result.state, adapter.prompts
 
 
 def test_cel_showcase_takes_each_branch_with_no_model_call(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    prime, prompts = _run(
+    state, prompts = _run(
         tmp_path,
         monkeypatch,
         "cel_showcase",
         inputs={"role": "admin", "scores": [10, 0, 95], "tier": "pro"},
     )
+    prime = state["prime"]
     assert prompts == {}
     said = {
         name: node["say"]["value"]
@@ -118,13 +122,14 @@ def test_cel_showcase_takes_each_branch_with_no_model_call(
 def test_conditional_greets_by_the_role_input(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, role: str, greeting: str
 ) -> None:
-    prime, _ = _run(
+    state, _ = _run(
         tmp_path,
         monkeypatch,
         "conditional",
         inputs={"role": role, "request": "What is a vector clock?"},
         replies={"prime.review": [{"text": "No."}], "prime.review.reply": [{"text": "AN ANSWER"}]},
     )
+    prime = state["prime"]
     assert prime["access"]["greeting"]["value"] == greeting
 
 
@@ -132,13 +137,14 @@ def test_conditional_model_mode_if_holds_a_data_changing_request(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     request = 'Delete "stale" accounts & their logs'
-    prime, prompts = _run(
+    state, prompts = _run(
         tmp_path,
         monkeypatch,
         "conditional",
         inputs={"role": "user", "request": request},
         replies={"prime.review": [{"text": "Yes."}]},
     )
+    prime = state["prime"]
     # The model-mode condition is the only model call, and the request
     # reaches it unescaped.
     assert list(prompts) == ["prime.review"]
@@ -152,13 +158,14 @@ def test_conditional_model_mode_if_holds_a_data_changing_request(
 def test_conditional_model_mode_if_answers_a_read_only_request(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    prime, prompts = _run(
+    state, prompts = _run(
         tmp_path,
         monkeypatch,
         "conditional",
         inputs={"role": "user", "request": "What is a vector clock?"},
         replies={"prime.review": [{"text": "No."}], "prime.review.reply": [{"text": "AN ANSWER"}]},
     )
+    prime = state["prime"]
     assert prompts["prime.review.reply"] == [
         "Answer this request in two sentences: What is a vector clock?"
     ]
@@ -177,7 +184,7 @@ def test_reflector_plans_from_the_goal_input_and_stops_at_max_iterations(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     goal = 'Write a "short" guide & checklist.'
-    prime, prompts = _run(
+    state, prompts = _run(
         tmp_path,
         monkeypatch,
         "reflector",
@@ -190,6 +197,7 @@ def test_reflector_plans_from_the_goal_input_and_stops_at_max_iterations(
             "prime.plan.generated.iter_1.draft": [{"text": "DRAFT"}],
         },
     )
+    prime = state["prime"]
     assert prime["goal"]["value"] == goal
     planning = prompts["prime.plan.inner.propose_steps"]
     assert len(planning) == 2
@@ -205,7 +213,7 @@ def test_reflector_plans_from_the_goal_input_and_stops_at_max_iterations(
 def test_loop_collects_each_and_while_passes_with_their_labels(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    prime, prompts = _run(
+    state, prompts = _run(
         tmp_path,
         monkeypatch,
         "loop",
@@ -219,6 +227,7 @@ def test_loop_collects_each_and_while_passes_with_their_labels(
             "prime.tagline.iter_2.draft": [{"text": "Three, one"}],
         },
     )
+    prime = state["prime"]
     explain, tagline = prime["explain"], prime["tagline"]
     assert prompts["prime.explain.iter_1.summary"] == [
         "Explain the programming language Rust in one sentence."
@@ -241,6 +250,63 @@ def test_loop_collects_each_and_while_passes_with_their_labels(
         "Make it shorter than this one: Three languages, one course\n"
     )
     assert tagline["last"]["draft"]["value"] == "Three, one"
+
+
+def test_hello_greets_the_name_and_labels_the_run_with_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    state, prompts = _run(
+        tmp_path,
+        monkeypatch,
+        "hello",
+        inputs={"name": "World"},
+        replies={"prime.greet": [{"text": "HELLO"}]},
+    )
+    assert state["runtime"]["last_run"]["label"] == "hello World"
+    assert prompts == {"prime.greet": ["Say hello to World in a creative way."]}
+    assert state["prime"]["greet"]["value"] == "HELLO"
+
+
+def test_prompt_parses_each_reply_into_its_prompt_type(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    state, prompts = _run(
+        tmp_path,
+        monkeypatch,
+        "prompt",
+        replies={
+            "prime.greeting": [{"text": "Circuitry runs orchestrations."}],
+            "prime.entities": [{"text": '{"words": ["fox", "dog"]}'}],
+            "prime.word_count": [{"text": "3"}],
+            "prime.is_short": [{"text": "yes"}],
+        },
+    )
+    assert state["runtime"]["last_run"]["label"] == "prompt"
+    prime = state["prime"]
+    assert prime["greeting"]["value"] == "Circuitry runs orchestrations."
+    assert prime["entities"]["value"] == {"words": ["fox", "dog"]}
+    assert prime["word_count"]["value"] == 3
+    assert prime["is_short"]["value"] is True
+    assert prompts["prime.word_count"][0].endswith(": Circuitry runs orchestrations.")
+
+
+def test_cyberdiner_hello_labels_its_run_in_a_dry_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def no_network(*args: Any, **kwargs: Any) -> GenerateResult:
+        raise AssertionError("a dry run makes no model call")
+
+    monkeypatch.setattr(CyberdinerAdapter, "generate", no_network)
+    state, prompts = _run(
+        tmp_path,
+        monkeypatch,
+        "cyberdiner_hello",
+        inputs={"question": "What is cybernetics?"},
+        dry_run=True,
+    )
+    assert prompts == {}
+    assert state["runtime"]["last_run"]["label"] == "cyberdiner_hello"
+    assert state["prime"]["ask"]["meta"]["dry_run"] is True
 
 
 class _InMemorySurreal:
