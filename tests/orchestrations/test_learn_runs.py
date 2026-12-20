@@ -1,5 +1,5 @@
-"""The ``learn/`` curation files run and write the values their headers name
-(issue #917).
+"""The ``learn/`` and ``patterns/`` curation files run and write the values
+their headers name (issue #917).
 
 Each test runs one bundled file end to end through ``run_orchestration``
 with the ``scripted`` adapter, whose replies are keyed by the calling
@@ -27,7 +27,8 @@ from circuitry.cli.config import CircuitryConfig
 from circuitry.cli.runtime_shim import RunRequest, run
 from circuitry.core.effect_identity import current_call_path
 
-LEARN_DIR = Path("src/circuitry/curation/learn").resolve()
+CURATION_DIR = Path("src/circuitry/curation").resolve()
+LEARN_DIR = CURATION_DIR / "learn"
 
 
 @dataclass
@@ -58,15 +59,16 @@ def _run(
     inputs: dict[str, Any] | None = None,
     replies: dict[str, list[dict[str, Any]]] | None = None,
     dry_run: bool = False,
+    folder: str = "learn",
 ) -> tuple[dict[str, Any], dict[str, list[str]]]:
-    """Run ``learn/<name>.yml``; return its final state and the prompts it
-    sent, keyed by call path."""
+    """Run ``<folder>/<name>.yml``; return its final state and the prompts
+    it sent, keyed by call path."""
     monkeypatch.chdir(tmp_path)
     replies_file = tmp_path / "scripted-replies.yaml"
     replies_file.write_text(yaml.safe_dump(replies or {}), encoding="utf-8")
     adapter = _RecordingScriptedAdapter(replies_file=str(replies_file))
     result = run_orchestration(
-        orchestration_path=LEARN_DIR / f"{name}.yml",
+        orchestration_path=CURATION_DIR / folder / f"{name}.yml",
         state={"input": inputs or {}},
         out_path=tmp_path / "out.json",
         adapter=adapter,
@@ -385,3 +387,51 @@ def test_surrealdb_roundtrip_checks_the_record_with_one_cel_step(
         }
     }
     assert result.state["prime"]["result"]["value"] is agrees
+
+
+def test_classify_then_route_answers_on_the_chosen_branch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    query = 'What\'s the difference between "dynamic" & reflector?'
+    state, prompts = _run(
+        tmp_path,
+        monkeypatch,
+        "classify_then_route",
+        folder="patterns",
+        inputs={"query": query},
+        replies={
+            "prime.triage.classify": [{"text": '{"label": "comparison", "confidence": 0.9}'}],
+            "prime.answer.response": [{"text": "THE CONTRAST"}],
+        },
+    )
+    prime = state["prime"]
+    # {from: input.query} hands the classifier the query as typed, with no
+    # HTML escaping of its quotes and ampersand.
+    assert prompts["prime.triage.classify"][0].endswith(f"Content:\n{query}\n")
+    assert prime["triage"]["value"] == {"label": "comparison", "confidence": 0.9}
+    assert prompts["prime.answer.response"][0].startswith("Compare the two concepts")
+    assert prime["answer"]["response"]["value"] == "THE CONTRAST"
+
+
+def test_classify_then_route_asks_to_rephrase_when_confidence_is_low(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    state, prompts = _run(
+        tmp_path,
+        monkeypatch,
+        "classify_then_route",
+        folder="patterns",
+        inputs={"query": "dynamic reflector"},
+        replies={
+            "prime.triage.classify": [{"text": '{"label": "definition", "confidence": 0.3}'}],
+        },
+    )
+    prime = state["prime"]
+    # The classification is the only model call: no branch answers a query
+    # the classifier wasn't sure of.
+    assert list(prompts) == ["prime.triage.classify"]
+    assert prime["answer"]["value"]["branch"] == "then"
+    assert prime["answer"]["response"]["value"] == (
+        "I'm not sure what kind of answer you want. Are you asking what something is, "
+        "how two things differ, or how to do something? Please rephrase: dynamic reflector\n"
+    )
