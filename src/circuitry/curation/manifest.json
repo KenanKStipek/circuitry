@@ -303,12 +303,18 @@
       "category": "patterns",
       "intent": "Iterate critique → refine until the model judges the draft good enough.",
       "description": "loop(while, mode: model) wrapping use:utilities/critique and use:utilities/refine.",
-      "primitives": ["loop", "use", "prompt"],
+      "when_to_use": "Improving a draft over several passes, each critiquing the previous pass's text and refining on that critique, with a model deciding when it needs no more revision; also shows use inputs passed with {from: ...} and an expect: with retries on a use.",
+      "primitives": ["loop", "use", "prompt", "yield"],
       "difficulty": "advanced",
       "backends": ["llm"],
       "inputs": {
-        "topic": {"type": "string", "required": true}
-      }
+        "topic": {"type": "string", "required": true, "description": "The topic to write about."}
+      },
+      "outputs": {
+        "passes": {"type": "object", "path": "prime.review", "description": "Each pass under iter_<N>: the text it worked on (current), its critique (critique_step.value.critique: {score, issues, strengths}) and its refinement (refine_step.value.refined)."},
+        "final": {"type": "string", "path": "prime.final.value", "description": "The last pass's refined paragraph."}
+      },
+      "example": "cof run patterns/critique_refine_loop -e topic=\"serverless cold-start tradeoffs\""
     },
     {
       "name": "patterns/parallel_then_judge",
@@ -316,25 +322,38 @@
       "category": "patterns",
       "intent": "Generate N candidate variants in parallel, then judge the best.",
       "description": "loop(each, flow: tree, collect:) → use:utilities/judge.",
+      "when_to_use": "Getting several attempts at the same output side by side and keeping the best one; also shows a collected list passed to a use input as JSON text with {from: ..., as: json}.",
       "primitives": ["loop", "use", "prompt"],
       "difficulty": "advanced",
       "backends": ["llm"],
       "inputs": {
-        "topic": {"type": "string", "required": true}
-      }
+        "topic": {"type": "string", "required": true, "description": "The topic to generate candidate openings for."}
+      },
+      "outputs": {
+        "candidates": {"type": "array", "path": "prime.variants.collected.value", "description": "Every candidate opening, one per angle."},
+        "choice": {"type": "object", "path": "prime.pick.value.choice", "description": "The judge's pick: {index, candidate, reason}."}
+      },
+      "example": "cof run patterns/parallel_then_judge -e topic=\"why we still need REST in 2026\""
     },
     {
       "name": "patterns/classify_then_route",
       "file": "patterns/classify_then_route.yml",
       "category": "patterns",
       "intent": "Classify a query, then dispatch to one of three branches via if.",
-      "description": "use:utilities/classify followed by chained if/else for branch dispatch.",
-      "primitives": ["use", "if", "prompt"],
+      "description": "use:utilities/classify followed by chained if/else for branch dispatch; a low confidence asks the user to rephrase instead.",
+      "when_to_use": "Answering an input differently depending on what kind of input it is, with a fallback when the classifier isn't sure.",
+      "primitives": ["use", "if", "prompt", "yield"],
       "difficulty": "intermediate",
       "backends": ["llm"],
       "inputs": {
-        "query": {"type": "string", "required": true}
-      }
+        "query": {"type": "string", "required": true, "description": "The inbound query to classify and answer."}
+      },
+      "outputs": {
+        "label": {"type": "string", "path": "prime.triage.value.label", "description": "The chosen label: definition, comparison or howto."},
+        "confidence": {"type": "number", "path": "prime.triage.value.confidence", "description": "The classifier's confidence, 0.0–1.0."},
+        "response": {"type": "string", "path": "prime.answer.response.value", "description": "The chosen branch's answer, or the request to rephrase."}
+      },
+      "example": "cof run patterns/classify_then_route -e query=\"What's the difference between dynamic and reflector?\""
     },
     {
       "name": "recipes/comic_strip",

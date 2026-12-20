@@ -131,17 +131,17 @@ def test_learn_hello_header_names_the_real_invocation_path() -> None:
     assert "cof run learn/hello" in text
 
 
-def test_every_learn_entry_says_when_to_use_it_what_it_writes_and_how_to_run_it(
+def test_every_learn_and_pattern_entry_says_when_to_use_it_what_it_writes_and_how_to_run_it(
     manifest: dict,
 ) -> None:
-    """Each `learn/` file names and describes itself, and its manifest entry
-    carries `when_to_use`, `outputs` and an `example`, with the same inputs
-    as the file's own interface (#917)."""
+    """Each `learn/` and `patterns/` file names and describes itself, and its
+    manifest entry carries `when_to_use`, `outputs` and an `example`, with the
+    same inputs as the file's own interface (#917)."""
     import yaml
 
     failures = []
     for entry in manifest["entries"]:
-        if entry["category"] != "learn":
+        if entry["category"] not in ("learn", "patterns"):
             continue
         doc = yaml.safe_load((CURATION_DIR / entry["file"]).read_text(encoding="utf-8"))
         failures.extend(
