@@ -28,6 +28,11 @@ effects:
   - type: prompt
     name: critique
     prompt_type: json
+    # A reply that fails the schema (a score of 7.5, a missing key) is asked
+    # again, up to three times in all, before the step fails.
+    retries:
+      max_attempts: 3
+      backoff_ms: 500
     schema:
       type: object
       required: [score, issues, strengths]

@@ -39,11 +39,27 @@ class CannedModel:
         return GenerateResult(text=self.reply, raw={"model": model})
 
 
+class SequenceModel:
+    """Answers each call with the next reply in turn."""
+
+    name = "canned"
+
+    def __init__(self, replies: list[str]) -> None:
+        self.replies = list(replies)
+
+    def generate(
+        self, *, model: str, prompt: str, timeout_seconds: int = 120
+    ) -> GenerateResult:
+        return GenerateResult(text=self.replies.pop(0), raw={"model": model})
+
+
 def _load(path: Path) -> dict[str, Any]:
     return yaml.safe_load(path.read_text(encoding="utf-8"))
 
 
-def _run(path: Path, inputs: dict[str, Any], reply: str) -> RunResult:
+def _run(path: Path, inputs: dict[str, Any], reply: str | list[str]) -> RunResult:
+    """Run *path* with every call answered by *reply*, or by each of a list
+    of replies in turn."""
     return run(
         RunRequest(
             orchestration_path=path,
@@ -52,7 +68,7 @@ def _run(path: Path, inputs: dict[str, Any], reply: str) -> RunResult:
             dry_run=False,
             validate_only=False,
             initial_state=inputs,
-            adapter=CannedModel(reply),
+            adapter=CannedModel(reply) if isinstance(reply, str) else SequenceModel(reply),
             config=CircuitryConfig(default_adapter="canned", default_model="test"),
             skip_preflight=True,
         )
@@ -135,11 +151,29 @@ def test_critique_prompt_and_schema_both_ask_for_an_integer_score() -> None:
     assert '"score": <0-10 integer>' in effect["template"]
 
 
-def test_critique_rejects_a_fractional_score() -> None:
-    reply = '{"score": 7.5, "issues": ["Cut the intro"], "strengths": ["Clear"]}'
+_FRACTIONAL_CRITIQUE = '{"score": 7.5, "issues": ["Cut the intro"], "strengths": ["Clear"]}'
+_INTEGER_CRITIQUE = '{"score": 7, "issues": ["Cut the intro"], "strengths": ["Clear"]}'
 
+
+def test_critique_asks_again_when_a_reply_has_a_fractional_score() -> None:
     result = _run(
-        UTILITIES_DIR / "critique.yml", {"content": "Draft.", "criteria": "clarity"}, reply
+        UTILITIES_DIR / "critique.yml",
+        {"content": "Draft.", "criteria": "clarity"},
+        [_FRACTIONAL_CRITIQUE, _INTEGER_CRITIQUE],
+    )
+
+    assert result.ok, result.error
+    node = result.state["prime"]["critique"]
+    assert node["value"]["score"] == 7
+    assert node["meta"]["retries_used"] == 1
+
+
+def test_critique_fails_when_every_reply_has_a_fractional_score() -> None:
+    result = _run(
+        UTILITIES_DIR / "critique.yml",
+        {"content": "Draft.", "criteria": "clarity"},
+        _FRACTIONAL_CRITIQUE,
     )
 
     assert not result.ok
+    assert result.state["prime"]["critique"]["meta"]["retries_used"] == 2

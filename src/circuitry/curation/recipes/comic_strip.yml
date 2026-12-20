@@ -1,8 +1,28 @@
+# Recipe: comic_strip
+# Writes a 2–4 panel comic strip with a model, renders each panel with ComfyUI
+# (a backdrop and the panel's lead character on a green screen, keyed together)
+# and lays the panels out with ffmpeg.
+#
+# Composes:
+#   - prompts — concept, characters, scenes, image prompts, text overlays
+#   - the `cel` tool — the panel size for the panel count, and each panel's
+#     character reference sheet
+#   - loop(chain) of `comfyui`/`ffmpeg` tool steps — one pass per panel
+#   - `finally:` with the `fs` tool — removes the intermediate images
+#   - utilities/summarize — a one-line caption
+#
+# Inputs:
+#   prompt      (string, optional) — the premise; the model invents one without it
+#   panel_count (number, optional) — 2-4; 0 or omitted lets the model choose
+#   genre       (string, optional) — defaults to dark comedy
+#
+# Outputs (files): ./output/comics/<timestamp>/ — a reference sheet per
+# character, each finished panel and strip.png. The backdrops, green-screen
+# renders, composites and unlabelled strip go in its work/ directory, which
+# the run removes when it ends.
+
 name: comic_strip
-description: |
-  Generates a 2–4 panel comic strip with separate character/backdrop compositing.
-  Inputs: {{input.prompt}} (optional), {{input.panel_count}} (0=random, 2–4), {{input.genre}} (optional)
-  Outputs: ./output/comics/{{_timestamp}}/ (ref sheets, backdrops, characters, composites, final strip)
+description: Writes a 2–4 panel comic strip and renders it with ComfyUI and ffmpeg — a reference sheet per character, each panel's backdrop and lead character keyed together, dialogue overlays and a title bar — into ./output/comics/<timestamp>/strip.png.
 
 interface:
   inputs:
@@ -29,7 +49,7 @@ effects:
       You are a comedy writer planning a short comic strip.
 
       {{#input.genre}}Genre: {{input.genre}}{{/input.genre}}
-      {{^input.genre}}Genre: Joking Hazard-style dark comedy{{/input.genre}}
+      {{^input.genre}}Genre: dark comedy{{/input.genre}}
 
       {{#input.prompt}}Premise: {{input.prompt}}{{/input.prompt}}
       {{^input.prompt}}No premise was provided. Use the timestamp {{_timestamp}} as a random seed —
@@ -142,6 +162,7 @@ effects:
           {
             "index": 0,
             "role": "setup|escalation|twist|punchline",
+            "character": "name of the character this panel centres on, exactly as listed above",
             "scene": "1–2 sentence scene description — character pose, expression, action. NO text/writing/logos in the image.",
             "dialogue": "max 6 words, first person, no quotes"
           }
@@ -150,6 +171,8 @@ effects:
 
       Rules:
       - Exactly {{prime.write_concept.value.panel_count}} panels.
+      - character: one of the names listed above. Every character leads at
+        least one panel when there are as many panels as characters.
       - dialogue: what the character says/thinks. Keep it punchy.
         GOOD: "This is fine." / "Worth it." / "Technically still alive."
         BAD: "Chaos ensues." / "The situation worsens." (too abstract, too narrate-y)
@@ -164,10 +187,11 @@ effects:
           maxItems: 4
           items:
             type: object
-            required: [index, role, scene, dialogue]
+            required: [index, role, character, scene, dialogue]
             properties:
               index: {type: integer}
               role: {type: string}
+              character: {type: string}
               scene: {type: string}
               dialogue: {type: string}
 
@@ -188,7 +212,7 @@ effects:
 
       Panels:
       {{#prime.write_scenes.value.panels}}
-      Panel {{index}} ({{role}}): {{scene}}
+      Panel {{index}} ({{role}}, lead: {{character}}): {{scene}}
       {{/prime.write_scenes.value.panels}}
 
       For EACH panel, write two image generation prompts:
@@ -209,7 +233,8 @@ effects:
 
       Rules:
       - image_prompt_characters MUST start with the art style, then include the
-        character anchor text verbatim, then describe this panel's specific
+        anchor text of this panel's lead character verbatim (and of any other
+        character in the panel), then describe this panel's specific
         pose/expression/action.
       - image_prompt_backdrop: environment ONLY for this panel. Same art style.
         Different panels may show different angles/areas of the setting.
@@ -243,7 +268,7 @@ effects:
 
       Panels with dialogue:
       {{#prime.write_scenes.value.panels}}
-      Panel {{index}} ({{role}}): "{{dialogue}}"
+      Panel {{index}} ({{role}}, lead: {{character}}): "{{dialogue}}"
       {{/prime.write_scenes.value.panels}}
 
       Image prompts (copy these exactly into your output):
@@ -259,6 +284,7 @@ effects:
         "panels": [
           {
             "index": 0,
+            "character": "the panel's lead, copied from above",
             "image_prompt_characters": "copied from above",
             "image_prompt_backdrop": "copied from above",
             "drawtext": {
@@ -290,8 +316,8 @@ effects:
       - boxborderw: always 10
 
       IMAGE PROMPT RULES:
-      - Copy image_prompt_characters and image_prompt_backdrop EXACTLY from above.
-        Do not modify them.
+      - Copy character, image_prompt_characters and image_prompt_backdrop EXACTLY
+        from above. Do not modify them.
     schema:
       type: object
       required: [panels]
@@ -302,9 +328,10 @@ effects:
           maxItems: 4
           items:
             type: object
-            required: [index, image_prompt_characters, image_prompt_backdrop, drawtext]
+            required: [index, character, image_prompt_characters, image_prompt_backdrop, drawtext]
             properties:
               index: {type: integer}
+              character: {type: string}
               image_prompt_characters: {type: string}
               image_prompt_backdrop: {type: string}
               drawtext:
@@ -321,28 +348,25 @@ effects:
 
   # ── Step 6: Resolve panel dimensions ────────────────────────────────────
   - name: resolve_dimensions
-    type: prompt
-    prompt_type: json
-    deterministic: true
-    template: |
-      Given panel_count = {{prime.write_concept.value.panel_count}}, return the image dimensions.
-      Rules (EXACT — do not deviate):
-      - 2 panels: {"width": 896, "height": 768}
-      - 3 panels: {"width": 768, "height": 768}
-      - 4 panels: {"width": 640, "height": 768}
-      Return ONLY the JSON object with width and height.
-    schema:
-      type: object
-      required: [width, height]
-      properties:
-        width: {type: integer}
-        height: {type: integer}
+    type: tool
+    provider: cel
+    params:
+      expr: >-
+        {"width": state.prime.write_concept.value.panel_count == 2 ? 896
+                : state.prime.write_concept.value.panel_count == 3 ? 768 : 640,
+         "height": 768}
+      schema:
+        type: object
+        required: [width, height]
+        properties:
+          width: {type: integer}
+          height: {type: integer}
 
   # ── Step 7: Generate character reference sheets ─────────────────────────
   - name: gen_characters
     type: loop
     flow: chain
-    collect: ref_image
+    collect: sheet
     each:
       in: prime.design_characters.value.characters
       as: char
@@ -362,6 +386,11 @@ effects:
           scheduler: beta
           width: 512
           height: 768
+      - name: sheet
+        type: tool
+        provider: cel
+        params:
+          expr: '{"name": state.char.name, "image": state.prime.ref_image.value}'
 
   # ── Step 8: Render panels ───────────────────────────────────────────────
   # Iterates over prepare_overlays output — the complete merged panels array.
@@ -373,7 +402,19 @@ effects:
       in: prime.prepare_overlays.value.panels
       as: panel
     body:
-      # 8a: Generate backdrop (environment only)
+      # 8a: The reference sheet of this panel's lead character (the first
+      #     character's when the name matches none of them).
+      - name: reference
+        type: tool
+        provider: cel
+        params:
+          expr: >-
+            state.prime.gen_characters.collected.value.exists(s, s.name == state.panel.character)
+              ? state.prime.gen_characters.collected.value.filter(s, s.name == state.panel.character)[0].image
+              : state.prime.gen_characters.collected.value[0].image
+          schema: {type: string}
+
+      # 8b: Generate backdrop (environment only)
       - name: backdrop
         type: tool
         provider: comfyui
@@ -381,7 +422,7 @@ effects:
         model: flux1-dev-fp8.safetensors
         params:
           image_output: path
-          image_dir: "./output/comics/{{_timestamp}}"
+          image_dir: "./output/comics/{{_timestamp}}/work"
           negative_prompt: "person, character, human, face, body, figure, text, words, letters, speech bubble, dialogue, writing, watermark, logo"
           steps: 20
           cfg: 3.5
@@ -390,7 +431,7 @@ effects:
           width: "{{prime.resolve_dimensions.value.width}}"
           height: "{{prime.resolve_dimensions.value.height}}"
 
-      # 8b: Generate characters on green screen for chromakey
+      # 8c: Generate characters on green screen for chromakey
       - name: characters
         type: tool
         provider: comfyui
@@ -398,8 +439,8 @@ effects:
         model: flux1-dev-fp8.safetensors
         params:
           image_output: path
-          image_dir: "./output/comics/{{_timestamp}}"
-          reference_image: "{{prime.gen_characters.iter_0.ref_image.value}}"
+          image_dir: "./output/comics/{{_timestamp}}/work"
+          reference_image: "{{reference.value}}"
           denoise: 0.85
           negative_prompt: "background scene, environment, room, outdoor, sky, floor pattern, gradient background, text, words, letters"
           steps: 20
@@ -409,7 +450,7 @@ effects:
           width: "{{prime.resolve_dimensions.value.width}}"
           height: "{{prime.resolve_dimensions.value.height}}"
 
-      # 8c: Chromakey composite — overlay characters onto backdrop
+      # 8d: Chromakey composite — overlay characters onto backdrop
       - name: composite
         type: tool
         provider: ffmpeg
@@ -418,9 +459,9 @@ effects:
           extra_inputs:
             - "{{characters.value}}"
           filter_complex: "[1:v]colorkey=color=0x00FF00:similarity=0.3:blend=0.1[char];[0:v][char]overlay=0:0"
-          output: "./output/comics/{{_timestamp}}/panel_{{_loop_index}}_composite.png"
+          output: "./output/comics/{{_timestamp}}/work/panel_{{_loop_index}}_composite.png"
 
-      # 8d: Overlay dialogue text — drawtext params fully LLM-controlled
+      # 8e: Overlay dialogue text — drawtext params fully LLM-controlled
       - name: final
         type: tool
         provider: ffmpeg
@@ -428,7 +469,6 @@ effects:
           input: "{{composite.value}}"
           vf_drawtext:
             text: "{{panel.drawtext.text}}"
-            fontfile: /System/Library/Fonts/Helvetica.ttc
             x: (w-tw)/2
             y: "{{panel.drawtext.y}}"
             fontsize: "{{panel.drawtext.fontsize}}"
@@ -454,7 +494,7 @@ effects:
           extra_inputs:
             - "./output/comics/{{_timestamp}}/panel_1_final.png"
           filter_complex: "[0:v]pad=iw+8:ih+8:4:4:black[p0];[1:v]pad=iw+8:ih+8:4:4:black[p1];[p0][p1]hstack=inputs=2[strip];[strip]pad=iw+16:ih+16:8:8:black"
-          output: "./output/comics/{{_timestamp}}/strip_panels.png"
+          output: "./output/comics/{{_timestamp}}/work/strip_panels.png"
     else:
       - type: if
         name: combine_3
@@ -471,7 +511,7 @@ effects:
                 - "./output/comics/{{_timestamp}}/panel_1_final.png"
                 - "./output/comics/{{_timestamp}}/panel_2_final.png"
               filter_complex: "[0:v]pad=iw+8:ih+8:4:4:black[p0];[1:v]pad=iw+8:ih+8:4:4:black[p1];[2:v]pad=iw+8:ih+8:4:4:black[p2];[p0][p1][p2]hstack=inputs=3[strip];[strip]pad=iw+16:ih+16:8:8:black"
-              output: "./output/comics/{{_timestamp}}/strip_panels.png"
+              output: "./output/comics/{{_timestamp}}/work/strip_panels.png"
         else:
           - name: strip
             type: tool
@@ -483,7 +523,7 @@ effects:
                 - "./output/comics/{{_timestamp}}/panel_2_final.png"
                 - "./output/comics/{{_timestamp}}/panel_3_final.png"
               filter_complex: "[0:v]pad=iw+8:ih+8:4:4:black[p0];[1:v]pad=iw+8:ih+8:4:4:black[p1];[2:v]pad=iw+8:ih+8:4:4:black[p2];[3:v]pad=iw+8:ih+8:4:4:black[p3];[p0][p1][p2][p3]hstack=inputs=4[strip];[strip]pad=iw+16:ih+16:8:8:black"
-              output: "./output/comics/{{_timestamp}}/strip_panels.png"
+              output: "./output/comics/{{_timestamp}}/work/strip_panels.png"
 
   # ── Step 10: Add title bar ──────────────────────────────────────────────
 
@@ -491,9 +531,9 @@ effects:
     type: tool
     provider: ffmpeg
     params:
-      input: "./output/comics/{{_timestamp}}/strip_panels.png"
+      input: "./output/comics/{{_timestamp}}/work/strip_panels.png"
       flags: "-vf pad=iw:ih+60:0:60:black"
-      output: "./output/comics/{{_timestamp}}/strip_padded.png"
+      output: "./output/comics/{{_timestamp}}/work/strip_padded.png"
 
   - name: add_title
     type: tool
@@ -502,7 +542,6 @@ effects:
       input: "{{prime.pad_for_title.value}}"
       vf_drawtext:
         text: "{{prime.write_concept.value.title}}"
-        fontfile: /System/Library/Fonts/Helvetica.ttc
         x: (w-tw)/2
         y: 15
         fontsize: 32
@@ -523,3 +562,14 @@ effects:
       max_words: 15
     outputs:
       summary: {path: prime.summarize.value}
+
+# Whatever happened, remove the intermediate images: the backdrops,
+# green-screen renders, composites and unlabelled strip in work/.
+finally:
+  - name: remove_work
+    type: tool
+    provider: fs
+    params:
+      mode: delete
+      path: "./output/comics/{{_timestamp}}/work"
+      recursive: true

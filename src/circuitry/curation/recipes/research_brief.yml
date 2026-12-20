@@ -1,19 +1,29 @@
 # Recipe: research_brief
-# Decomposes a research question into sub-questions, gathers candidate answers in
-# parallel, and synthesises a single brief. Adds a final critique pass for
-# self-correction.
+# Decomposes a research question into sub-questions, answers them in parallel,
+# synthesises a single brief and critiques it. Given source URLs, it fetches
+# each one first and grounds every answer in them, citing the URL a claim
+# comes from; given none, it answers from the model's own knowledge and the
+# brief says so.
 #
 # Composes:
 #   - utilities/decompose — break the topic into sub-questions
-#   - parallel loop(tree, collect:) — answer each sub-question independently
+#   - the `cel` tool — whether any sources were given
+#   - loop(tree) of `http` tool steps — fetch every source in parallel; each
+#     fetch expects a 200 (`expect:`) and retries a transient failure
+#   - loop(tree, collect:) — answer each sub-question independently
 #   - utilities/critique — assess the synthesis for gaps before returning
 #
 # Inputs:
 #   topic    (string, required)
-#   audience (string, optional, default "informed general reader")
+#   audience (string, default "informed general reader")
+#   sources  (array of URL strings, default [] — no sources, nothing fetched)
 #
 # Outputs:
-#   prime.brief.value — the final research brief
+#   prime.brief.value  — the final research brief
+#   prime.review.value — the critique: score, issues, strengths
+
+name: "research_brief: {{input.topic}}"
+description: Breaks a topic into sub-questions, answers each in parallel, and synthesises a one-paragraph brief for the audience, then critiques it; sources given as URLs are fetched with the http tool and every answer is grounded in them and cites them.
 
 interface:
   inputs:
@@ -24,7 +34,13 @@ interface:
     audience:
       type: string
       required: false
-      description: Intended reader (default "informed general reader").
+      default: informed general reader
+      description: Intended reader of the brief.
+    sources:
+      type: array
+      required: false
+      default: []
+      description: URLs to ground the brief in (JSON list, e.g. '["https://example.com/a"]'). Each is fetched; the answers draw on them and cite them. Without any, the brief comes from the model's own knowledge and says so.
   outputs:
     brief:
       type: string
@@ -36,7 +52,7 @@ interface:
       description: Critique of the brief — score, issues, strengths.
 
 effects:
-  # 1. Plan: break the topic into 3–5 sub-questions using the decompose utility.
+  # 1. Plan: break the topic into sub-questions using the decompose utility.
   - type: use
     name: plan
     ref: utilities/decompose
@@ -46,7 +62,45 @@ effects:
     outputs:
       steps: {path: prime.decompose.value}
 
-  # 2. Gather: answer each sub-question independently, in parallel.
+  # 2. Whether there is anything to ground the answers in: one `cel` step,
+  #    so each prompt below picks its instructions with a Mustache section.
+  - type: tool
+    name: grounded
+    provider: cel
+    params:
+      expr: "size(state.input.sources) > 0"
+      schema: {type: boolean}
+
+  # 3. Fetch every source in parallel. An attempt that answers anything but
+  #    200 fails; a 429, 408, 5xx or another 2xx is tried again, up to three
+  #    times in all, and any other 4xx fails at once. A source that can't be
+  #    fetched stops the run. Each page is kept with the URL it came from, so
+  #    an answer can cite it. With no sources, the loop has nothing to do.
+  - type: loop
+    name: fetch
+    flow: tree
+    collect: source
+    each:
+      in: input.sources
+      as: url
+    body:
+      - type: tool
+        name: page
+        provider: http
+        params:
+          url: "{{url}}"
+          parse: text
+        expect: "meta.status_code == 200"
+        retries:
+          max_attempts: 3
+          backoff_ms: 1000
+      - type: yield
+        name: source
+        template: |
+          Source: {{url}}
+          {{page.value}}
+
+  # 4. Gather: answer each sub-question independently, in parallel.
   - type: loop
     name: gather
     flow: tree
@@ -59,25 +113,45 @@ effects:
         name: answer
         template: |
           Answer the sub-question below in 2–3 sentences. Be specific and concrete.
-          If the answer requires uncertain claims, prefix them with "Likely:" or "Reportedly:".
+          {{#prime.grounded.value}}
+          Use only the sources below. After each claim, cite the URL of the source it comes from in square brackets, e.g. [https://example.com/a].
+          If the sources don't answer the sub-question, say "The sources do not cover this." and nothing else.
+          {{/prime.grounded.value}}
+          {{^prime.grounded.value}}
+          No sources were given: answer from your own knowledge, and prefix any uncertain claim with "Likely:" or "Reportedly:".
+          {{/prime.grounded.value}}
           No preamble. No markdown.
 
           Sub-question: {{subq}}
+          {{#prime.grounded.value}}
 
-  # 3. Synthesise: combine the parallel answers into a single brief.
+          Sources:
+          {{#prime.fetch.collected.value}}
+          ---
+          {{.}}
+          {{/prime.fetch.collected.value}}
+          {{/prime.grounded.value}}
+
+  # 5. Synthesise: combine the parallel answers into a single brief.
   - type: prompt
     name: brief
     template: |
       Synthesise the answers below into a single paragraph (4–6 sentences) addressed to: {{input.audience}}.
       Order ideas logically, not in the order the answers were given. Resolve any contradictions explicitly.
       Do not output headings, lists, or "In summary"-style throat-clearing.
+      {{#prime.grounded.value}}
+      Keep every [URL] citation the answers give, next to the claim it supports, and add no claim the answers don't make.
+      {{/prime.grounded.value}}
+      {{^prime.grounded.value}}
+      End with the sentence "No sources were given; this brief comes from the model's own knowledge."
+      {{/prime.grounded.value}}
 
       Topic: {{input.topic}}
 
       Sub-question answers:
       {{prime.gather.collected.value}}
 
-  # 4. Self-critique pass — gives the caller a quality signal alongside the brief.
+  # 6. Self-critique pass — gives the caller a quality signal alongside the brief.
   - type: use
     name: review
     ref: utilities/critique
