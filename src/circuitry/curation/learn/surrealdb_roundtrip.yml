@@ -1,11 +1,12 @@
-# surrealdb tool plugin — create a record, select it back, assert equality.
+# surrealdb tool plugin — create a record, select it back, check they agree.
 #
-# `create` returns the new record's generated id, so `select` addresses that
-# exact record instead of scanning the whole table. Both raw SDK responses
-# are reduced to the same {name, score} shape and stringified via the `json`
-# tool — comparing two JSON strings sidesteps incidental differences in how
-# the SDK wraps each response (list vs single record, extra metadata) — then
-# `if`/CEL asserts the two agree, deterministically, with no LLM involved.
+# `create` returns the new record, with the id SurrealDB generated, so
+# `select` reads back that exact record instead of scanning the whole
+# table. A `cel` tool step then compares the two, with no model call:
+# `create` returns one record, `select` a list holding it, hence `[0]`.
+#
+# Values reach the tool's params with `{from: <path>}`, which passes them
+# as they are; `{{x}}` in params would HTML-escape them (`&` → `&amp;`).
 #
 # Requires a running SurrealDB with `runtime.plugins.surrealdb` configured
 # (url/namespace/database) and SURREAL_USER + SURREAL_PASS (or
@@ -15,11 +16,21 @@
 #   cof run learn/surrealdb_roundtrip -e name=Ada -e score=10
 #   cof run learn/surrealdb_roundtrip -e name=Ada -e score=10 --tail
 #
-# State path: prime.result.value (true/false, written by whichever branch ran)
-#
-# Note: inputs are read as {{input.name}} / {{input.score}} — the namespaced
-# form — because a bare {{name}} would resolve against the top-level state,
-# not the `input` namespace that `-e KEY=VALUE` populates.
+# State path: prime.result.value (true when the record read back matches)
+
+name: surrealdb_roundtrip
+description: Create a record with the surrealdb tool, select it back by the id create returned, and check with one cel step that the two agree.
+
+interface:
+  inputs:
+    name:
+      type: string
+      required: true
+      description: Value stored in the record's name field.
+    score:
+      type: string
+      required: true
+      description: Value stored in the record's score field.
 
 effects:
   - name: create_record
@@ -29,52 +40,21 @@ effects:
       mode: create
       table: circuitry_roundtrip
       data:
-        name: "{{input.name}}"
-        score: "{{input.score}}"
+        name: {from: input.name}
+        score: {from: input.score}
 
   - name: select_record
     type: tool
     provider: surrealdb
     params:
       mode: select
-      target: "{{prime.create_record.value.id}}"
+      target: {from: prime.create_record.value.id}
 
-  # create() on a table returns the new record as a single object; select()
-  # always returns a list (even for one record) — hence the shape difference
-  # from selected_view below.
-  - name: created_view
+  - name: result
     type: tool
-    provider: json
+    provider: cel
     params:
-      mode: stringify
-      input:
-        name: "{{prime.create_record.value.name}}"
-        score: "{{prime.create_record.value.score}}"
-
-  - name: selected_view
-    type: tool
-    provider: json
-    params:
-      mode: stringify
-      input:
-        name: "{{prime.select_record.value.0.name}}"
-        score: "{{prime.select_record.value.0.score}}"
-
-  - type: if
-    if:
-      mode: cel
-      expr: "state.prime.created_view.value == state.prime.selected_view.value"
-    then:
-      - name: result
-        type: tool
-        provider: json
-        params:
-          mode: parse
-          input: "true"
-    else:
-      - name: result
-        type: tool
-        provider: json
-        params:
-          mode: parse
-          input: "false"
+      expr: >-
+        state.prime.select_record.value[0].name == state.prime.create_record.value.name
+        && state.prime.select_record.value[0].score == state.prime.create_record.value.score
+      schema: {type: boolean}

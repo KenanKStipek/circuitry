@@ -129,10 +129,10 @@
       "name": "learn/surrealdb_roundtrip",
       "file": "learn/surrealdb_roundtrip.yml",
       "category": "learn",
-      "intent": "surrealdb tool plugin — create a record, select it back, assert equality via json + if/CEL.",
-      "description": "Template: create a record with the surrealdb tool, select it back by the id create() returned, reduce both raw responses to a comparable {name, score} view with the json tool, and assert equality deterministically with if/CEL. No LLM involved.",
+      "intent": "surrealdb tool plugin — create a record, select it back, check they agree with one cel step.",
+      "description": "Template: create a record with the surrealdb tool, passing the inputs with {from: ...}, select it back by the id create() returned, and check with one cel tool step that the two agree. No model call.",
       "when_to_use": "When you want to see how the surrealdb tool plugin's create/select operations round-trip data, or as the starting point for a persistence-backed orchestration. Requires runtime.plugins.surrealdb (url, namespace, database) in config and SURREAL_USER/SURREAL_PASS (or SURREAL_TOKEN) in the environment — see docs/plugins/surrealdb.md.",
-      "primitives": ["tool", "if"],
+      "primitives": ["tool"],
       "difficulty": "intermediate",
       "backends": ["tool"],
       "inputs": {
@@ -143,7 +143,7 @@
         "roundtrip_ok": {"type": "boolean", "path": "prime.result.value", "description": "True when the selected record matches what was created."}
       },
       "state_paths": ["prime.create_record.value", "prime.select_record.value", "prime.result.value"],
-      "tags": ["tool", "surrealdb", "json", "persistence", "roundtrip"],
+      "tags": ["tool", "surrealdb", "cel", "persistence", "roundtrip"],
       "example": "cof run learn/surrealdb_roundtrip -e name=Ada -e score=10"
     },
     {

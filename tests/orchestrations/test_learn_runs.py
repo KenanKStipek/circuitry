@@ -10,9 +10,11 @@ assertions read the run's final state.
 
 from __future__ import annotations
 
+import sys
+import types
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 import yaml
@@ -20,6 +22,8 @@ import yaml
 from circuitry.adapters.base import GenerateOptions, GenerateResult
 from circuitry.adapters.scripted import ScriptedAdapter
 from circuitry.api import run_orchestration
+from circuitry.cli.config import CircuitryConfig
+from circuitry.cli.runtime_shim import RunRequest, run
 from circuitry.core.effect_identity import current_call_path
 
 LEARN_DIR = Path("src/circuitry/curation/learn").resolve()
@@ -237,3 +241,81 @@ def test_loop_collects_each_and_while_passes_with_their_labels(
         "Make it shorter than this one: Three languages, one course\n"
     )
     assert tagline["last"]["draft"]["value"] == "Three, one"
+
+
+class _InMemorySurreal:
+    """A ``surrealdb.Surreal`` stand-in keeping records in memory, shared by
+    every connection the run opens."""
+
+    records: ClassVar[dict[str, dict[str, Any]]] = {}
+    #: Applied to the record ``select`` returns, to show a mismatch.
+    on_select: ClassVar[dict[str, Any]] = {}
+
+    def __init__(self, url: str) -> None:
+        del url
+
+    def signin(self, creds: dict[str, str]) -> None:
+        del creds
+
+    def use(self, namespace: str, database: str) -> None:
+        del namespace, database
+
+    def create(self, table: str, data: dict[str, Any]) -> dict[str, Any]:
+        record = {"id": f"{table}:1", **data}
+        type(self).records[record["id"]] = record
+        return dict(record)
+
+    def select(self, target: str) -> list[dict[str, Any]]:
+        return [{**type(self).records[target], **type(self).on_select}]
+
+    def close(self) -> None:
+        pass
+
+
+@pytest.mark.parametrize("on_select, agrees", [({}, True), ({"score": "11"}, False)])
+def test_surrealdb_roundtrip_checks_the_record_with_one_cel_step(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    on_select: dict[str, Any],
+    agrees: bool,
+) -> None:
+    module = types.ModuleType("surrealdb")
+    module.Surreal = _InMemorySurreal  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "surrealdb", module)
+    monkeypatch.setattr(_InMemorySurreal, "records", {})
+    monkeypatch.setattr(_InMemorySurreal, "on_select", on_select)
+    monkeypatch.setenv("SURREAL_USER", "root")
+    monkeypatch.setenv("SURREAL_PASS", "root")
+    monkeypatch.delenv("SURREAL_TOKEN", raising=False)
+    monkeypatch.chdir(tmp_path)
+
+    config = CircuitryConfig(
+        runtime={
+            "plugins": {
+                "surrealdb": {"url": "ws://127.0.0.1:8000", "namespace": "ns", "database": "db"}
+            }
+        }
+    )
+    result = run(
+        RunRequest(
+            orchestration_path=LEARN_DIR / "surrealdb_roundtrip.yml",
+            state_path=None,
+            out_path=tmp_path / "out.json",
+            dry_run=False,
+            validate_only=False,
+            initial_state={"input": {"name": "Ada & Co", "score": "10"}},
+            config=config,
+            skip_preflight=True,
+        )
+    )
+    assert result.ok, result.error
+    # `{from: ...}` stores the input as typed; `{{input.name}}` would store
+    # "Ada &amp; Co".
+    assert _InMemorySurreal.records == {
+        "circuitry_roundtrip:1": {
+            "id": "circuitry_roundtrip:1",
+            "name": "Ada & Co",
+            "score": "10",
+        }
+    }
+    assert result.state["prime"]["result"]["value"] is agrees
