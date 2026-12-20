@@ -10,16 +10,39 @@ assertions read the run's final state.
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
 
+from circuitry.adapters.base import GenerateOptions, GenerateResult
 from circuitry.adapters.scripted import ScriptedAdapter
 from circuitry.api import run_orchestration
+from circuitry.core.effect_identity import current_call_path
 
 LEARN_DIR = Path("src/circuitry/curation/learn").resolve()
+
+
+@dataclass
+class _RecordingScriptedAdapter(ScriptedAdapter):
+    """The ``scripted`` adapter, also recording each prompt by its call path."""
+
+    prompts: dict[str, list[str]] = field(default_factory=dict)
+
+    def generate(
+        self,
+        *,
+        model: str,
+        prompt: str,
+        timeout_seconds: int = 120,
+        options: GenerateOptions | None = None,
+    ) -> GenerateResult:
+        self.prompts.setdefault(str(current_call_path()), []).append(prompt)
+        return super().generate(
+            model=model, prompt=prompt, timeout_seconds=timeout_seconds, options=options
+        )
 
 
 def _run(
@@ -29,12 +52,13 @@ def _run(
     *,
     inputs: dict[str, Any] | None = None,
     replies: dict[str, list[dict[str, Any]]] | None = None,
-) -> dict[str, Any]:
-    """Run ``learn/<name>.yml`` and return its final ``prime`` state."""
+) -> tuple[dict[str, Any], dict[str, list[str]]]:
+    """Run ``learn/<name>.yml``; return its final ``prime`` state and the
+    prompts it sent, keyed by call path."""
     monkeypatch.chdir(tmp_path)
     replies_file = tmp_path / "scripted-replies.yaml"
     replies_file.write_text(yaml.safe_dump(replies or {}), encoding="utf-8")
-    adapter = ScriptedAdapter(replies_file=str(replies_file))
+    adapter = _RecordingScriptedAdapter(replies_file=str(replies_file))
     result = run_orchestration(
         orchestration_path=LEARN_DIR / f"{name}.yml",
         state={"input": inputs or {}},
@@ -44,19 +68,19 @@ def _run(
     )
     assert result.ok, result.error
     assert adapter.leftover_replies() == {}
-    prime: dict[str, Any] = result.state["prime"]
-    return prime
+    return result.state["prime"], adapter.prompts
 
 
 def test_cel_showcase_takes_each_branch_with_no_model_call(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    prime = _run(
+    prime, prompts = _run(
         tmp_path,
         monkeypatch,
         "cel_showcase",
         inputs={"role": "admin", "scores": [10, 0, 95], "tier": "pro"},
     )
+    assert prompts == {}
     said = {
         name: node["say"]["value"]
         for name, node in prime.items()
@@ -81,3 +105,57 @@ def test_cel_showcase_takes_each_branch_with_no_model_call(
         "score 0 at index 1 fails.",
         "score 95 at index 2 passes.",
     ]
+
+
+@pytest.mark.parametrize("role, greeting", [
+    ("admin", "Welcome, administrator! You have full system access."),
+    ("user", "Welcome! You have standard access."),
+])
+def test_conditional_greets_by_the_role_input(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, role: str, greeting: str
+) -> None:
+    prime, _ = _run(
+        tmp_path,
+        monkeypatch,
+        "conditional",
+        inputs={"role": role, "request": "What is a vector clock?"},
+        replies={"prime.review": [{"text": "No."}], "prime.review.reply": [{"text": "AN ANSWER"}]},
+    )
+    assert prime["access"]["greeting"]["value"] == greeting
+
+
+def test_conditional_model_mode_if_holds_a_data_changing_request(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    request = 'Delete "stale" accounts & their logs'
+    prime, prompts = _run(
+        tmp_path,
+        monkeypatch,
+        "conditional",
+        inputs={"role": "user", "request": request},
+        replies={"prime.review": [{"text": "Yes."}]},
+    )
+    # The model-mode condition is the only model call, and the request
+    # reaches it unescaped.
+    assert list(prompts) == ["prime.review"]
+    assert request in prompts["prime.review"][0]
+    assert prime["review"]["meta"]["answer"] == "Yes."
+    assert prime["review"]["reply"]["value"] == (
+        "This request changes stored data, so it waits for a second person's approval: " + request
+    )
+
+
+def test_conditional_model_mode_if_answers_a_read_only_request(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    prime, prompts = _run(
+        tmp_path,
+        monkeypatch,
+        "conditional",
+        inputs={"role": "user", "request": "What is a vector clock?"},
+        replies={"prime.review": [{"text": "No."}], "prime.review.reply": [{"text": "AN ANSWER"}]},
+    )
+    assert prompts["prime.review.reply"] == [
+        "Answer this request in two sentences: What is a vector clock?"
+    ]
+    assert prime["review"]["reply"]["value"] == "AN ANSWER"

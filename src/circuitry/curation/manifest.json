@@ -50,12 +50,21 @@
       "name": "learn/conditional",
       "file": "learn/conditional.yml",
       "category": "learn",
-      "intent": "if primitive — deterministic CEL branching",
-      "description": "Template: if/then/else branching with CEL expressions.",
-      "primitives": ["if", "prompt"],
+      "intent": "if primitive — branch on an input with mode: cel, or on a model's yes/no with mode: model",
+      "description": "Template: an if that branches on an input with a mode: cel condition, and one that asks a model a yes/no question with mode: model. Branches that only write text are yields.",
+      "when_to_use": "Reach for it when a step should run only in some cases: mode: cel when the state already decides it (an input, an earlier value), mode: model when deciding needs judgement.",
+      "primitives": ["if", "yield", "prompt"],
       "difficulty": "intermediate",
       "backends": ["llm"],
-      "inputs": {}
+      "inputs": {
+        "role": {"type": "string", "required": true, "description": "The user's role: admin or user."},
+        "request": {"type": "string", "required": true, "description": "What the user asks for."}
+      },
+      "outputs": {
+        "greeting": {"type": "string", "path": "prime.access.greeting.value", "description": "The greeting for the role."},
+        "reply": {"type": "string", "path": "prime.review.reply.value", "description": "An answer to the request, or why it waits for approval."}
+      },
+      "example": "cof run learn/conditional -e role=admin -e request='Delete every account that has not logged in this year.'"
     },
     {
       "name": "learn/loop",

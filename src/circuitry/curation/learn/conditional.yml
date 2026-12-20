@@ -1,20 +1,68 @@
-effects:
-  - type: prompt
-    name: get_role
-    template: "What is the user's role? Respond with exactly one word: 'admin' or 'user'."
+# Learn: conditional
+# An `if` runs exactly one of its two branches, `then` or `else`. Its
+# condition has one of two modes:
+#
+#   mode: cel   — a CEL expression over the run's state, here an input. No
+#                 model call: the same inputs take the same branch every run.
+#   mode: model — a yes/no question a model answers. For a decision that
+#                 needs judgement, such as what a sentence means.
+#
+# Both branches name their effect the same (`greeting`, `reply`), so the
+# value sits at one path whichever branch ran. A branch that only writes
+# text is a `yield`: it renders its template with no model call.
+#
+# Run:
+#   cof run learn/conditional -e role=admin -e request="Delete every account that has not logged in this year."
+#
+# State paths:
+#   prime.access.greeting.value — the greeting for input.role
+#   prime.review.reply.value    — an answer to input.request, or why it waits for approval
+#   prime.review.meta.answer    — the model's own yes/no reply
 
-  # mode: cel — deterministic CEL expression evaluated against state paths
-  # mode: model — LLM evaluates a rendered template and returns yes/no
+name: conditional
+description: "An if that branches on an input with a mode: cel condition, and one that asks a model a yes/no question with mode: model."
+
+interface:
+  inputs:
+    role:
+      type: string
+      required: true
+      description: "The user's role: admin or user."
+    request:
+      type: string
+      required: true
+      description: What the user asks for.
+
+effects:
+  # mode: cel — branch on an input.
   - type: if
-    name: check_role
+    name: access
     if:
       mode: cel
-      expr: "state.prime.get_role.value == 'admin'"
+      expr: "state.input.role == 'admin'"
     then:
-      - type: prompt
-        name: admin_greeting
+      - type: yield
+        name: greeting
         template: "Welcome, administrator! You have full system access."
     else:
-      - type: prompt
-        name: user_greeting
+      - type: yield
+        name: greeting
         template: "Welcome! You have standard access."
+
+  # mode: model — the runtime asks the model this question, adds
+  # "Answer (yes/no):", and takes `then` on yes and `else` on no. Unlike a
+  # prompt's template, this one HTML-escapes `{{x}}`, so the request is
+  # written `{{{input.request}}}` to reach the model as typed.
+  - type: if
+    name: review
+    if:
+      mode: model
+      template: "Does this request change or delete stored data? Request: {{{input.request}}}"
+    then:
+      - type: yield
+        name: reply
+        template: "This request changes stored data, so it waits for a second person's approval: {{input.request}}"
+    else:
+      - type: prompt
+        name: reply
+        template: "Answer this request in two sentences: {{input.request}}"
