@@ -59,6 +59,39 @@ pub fn compile(
     check_for_run(path, &options)
 }
 
+/// The inputs `osi watch` compiles a watched run's plan with (issue
+/// #933): the run's own `input` namespace, read off a state it wrote,
+/// with `set` (`osi watch`'s own `-e` entries) laid over it. A string
+/// value is passed as its own text, and any other value as its JSON
+/// text, which the compiler reads back the way it reads an `-e` value
+/// (`cli_inline_entries`). A state with no `input` object gives only
+/// `set`. `Err` is a malformed `-e` entry.
+pub fn watched_run_inputs(
+    state: &Value,
+    set: &[String],
+) -> Result<indexmap::IndexMap<String, String>, String> {
+    let mut inputs: indexmap::IndexMap<String, String> = state
+        .get("input")
+        .and_then(Value::as_object)
+        .map(|namespace| {
+            namespace
+                .iter()
+                .map(|(key, value)| {
+                    let text = match value {
+                        Value::String(text) => text.clone(),
+                        other => other.to_string(),
+                    };
+                    (key.clone(), text)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    for (key, value) in parse_inputs(set)? {
+        inputs.insert(key, value);
+    }
+    Ok(inputs)
+}
+
 /// A document's own top-level `description:` (issue #908): a string,
 /// or `None` with none at all (an engine refuses a non-string one
 /// when it loads the document, so osi never shows one), or when the
@@ -2288,6 +2321,36 @@ mod tests {
         let plan = PlanTree::from_program_with_options(&program, None, &inputs);
         assert!(plan.has_plan());
         assert!(plan.match_path("prime.hello").is_some());
+    }
+
+    #[test]
+    fn a_watched_runs_own_inputs_compile_a_document_with_a_required_input() {
+        let dir = tempfile::tempdir().unwrap();
+        let doc = dir.path().join("do.yml");
+        std::fs::write(
+            &doc,
+            "interface:\n  inputs:\n    name:\n      type: string\n      required: true\n    count:\n      type: integer\n      required: true\neffects:\n  - name: hello\n    type: tool\n    provider: shell\n    params:\n      command: echo\n      args: [\"hi\"]\n",
+        )
+        .unwrap();
+        let state = serde_json::json!({"input": {"name": "World", "count": 3}});
+
+        let inputs = watched_run_inputs(&state, &[]).unwrap();
+        assert_eq!(inputs.get("name").map(String::as_str), Some("World"));
+        assert_eq!(inputs.get("count").map(String::as_str), Some("3"));
+        let program = compile(&doc, None, &inputs).expect("the run's own inputs");
+        assert!(PlanTree::from_program(&program).has_plan());
+
+        let no_input = watched_run_inputs(&serde_json::json!({}), &[]).unwrap();
+        assert!(compile(&doc, None, &no_input).is_err());
+    }
+
+    #[test]
+    fn a_dash_e_entry_is_laid_over_the_watched_runs_own_input() {
+        let state = serde_json::json!({"input": {"name": "World", "flag": true}});
+        let inputs = watched_run_inputs(&state, &["name=Moon".to_string()]).unwrap();
+        assert_eq!(inputs.get("name").map(String::as_str), Some("Moon"));
+        assert_eq!(inputs.get("flag").map(String::as_str), Some("true"));
+        assert!(watched_run_inputs(&state, &["no-equals-sign".to_string()]).is_err());
     }
 
     #[test]

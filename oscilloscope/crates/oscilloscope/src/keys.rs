@@ -127,6 +127,10 @@ pub struct App {
     /// instead of doing nothing, the one difference from a plain
     /// `osi watch`'s own key handling.
     pub opened_from_select: bool,
+    /// Why this run has no plan (issue #933), when its document
+    /// couldn't be compiled: the status line says so (DESIGN.md
+    /// §6.3h). `None` with a plan, or with no document at all.
+    pub plan_notice: Option<String>,
     /// Set when `q` was confirmed while the engine was still running
     /// (§6.3): the main loop sends the same cancelling signal `c`
     /// would, same as always, but also remembers to leave on its own
@@ -451,6 +455,7 @@ impl App {
             help_page: HelpPage::default(),
             is_watch,
             opened_from_select: false,
+            plan_notice: None,
             quit_when_finished: false,
             tree_scroll: 0,
             state_scroll: 0,

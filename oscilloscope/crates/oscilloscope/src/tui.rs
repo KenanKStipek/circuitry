@@ -431,6 +431,23 @@ fn shared_run_chrome_status_spans(
     }
 }
 
+/// A run osi couldn't compile a plan for says so on the status line
+/// of every screen (issue #933, DESIGN.md §6.3h), in place of
+/// whatever that line would otherwise read.
+fn draw_plan_notice_status_line(frame: &mut Frame, area: Rect, notice: &str, ctx: &DrawCtx) {
+    let text = oscilloscope_core::names::truncate_display_width(
+        &format!(" ▸ {notice}"),
+        area.width as usize,
+    );
+    frame.render_widget(
+        Paragraph::new(Line::from(Span::styled(
+            text,
+            Style::default().fg(ctx.theme.warning),
+        ))),
+        area,
+    );
+}
+
 /// The status line (§3.2): the newest finished row, with its tokens
 /// and age -- never key instructions, which belong to the key bar.
 /// Unchanged by `follow`: issue #678's own golden frames select a
@@ -446,10 +463,15 @@ fn draw_tape_status_line(
     narrow: bool,
     dialog_open: bool,
     now_out_of_view: bool,
+    plan_notice: Option<&str>,
     ctx: &DrawCtx,
     now: &str,
 ) {
     use oscilloscope_core::screens::TapeItem;
+    if let Some(notice) = plan_notice {
+        draw_plan_notice_status_line(frame, area, notice, ctx);
+        return;
+    }
     if let Some(spans) = shared_run_chrome_status_spans(&screen.head, header, ctx) {
         frame.render_widget(Paragraph::new(Line::from(spans)), area);
         return;
@@ -9281,6 +9303,7 @@ fn draw_tape(
             full_area.width < 80,
             app.dialog != Dialog::None,
             app.tape_now_out_of_view,
+            app.plan_notice.as_deref(),
             ctx,
             now,
         );
@@ -9343,6 +9366,7 @@ fn draw_tape(
         full_area.width < 80,
         app.dialog != Dialog::None,
         app.tape_now_out_of_view,
+        app.plan_notice.as_deref(),
         ctx,
         now,
     );
@@ -9399,7 +9423,15 @@ fn draw_signal(
         ])
         .split(full_area);
     draw_tape_header_band(frame, sections[0], header, "SIGNAL", now, icon_frame, ctx);
-    draw_signal_status_line(frame, sections[2], screen, header, ctx, now);
+    draw_signal_status_line(
+        frame,
+        sections[2],
+        screen,
+        header,
+        app.plan_notice.as_deref(),
+        ctx,
+        now,
+    );
     let key_bar_items = if app.tape_fullscreen_step {
         fullscreen_step_key_bar_items(full_area.width >= 80)
     } else {
@@ -9495,9 +9527,14 @@ fn draw_signal_status_line(
     area: Rect,
     screen: &oscilloscope_core::screens::SignalScreen,
     header: &oscilloscope_core::render::Header,
+    plan_notice: Option<&str>,
     ctx: &DrawCtx,
     now: &str,
 ) {
+    if let Some(notice) = plan_notice {
+        draw_plan_notice_status_line(frame, area, notice, ctx);
+        return;
+    }
     if let Some(spans) = shared_run_chrome_status_spans(&screen.head, header, ctx) {
         frame.render_widget(Paragraph::new(Line::from(spans)), area);
         return;
@@ -14791,9 +14828,14 @@ fn draw_store_status_line(
     area: Rect,
     screen: &oscilloscope_core::store::StoreScreen,
     header: &oscilloscope_core::render::Header,
+    plan_notice: Option<&str>,
     ctx: &DrawCtx,
     now: &str,
 ) {
+    if let Some(notice) = plan_notice {
+        draw_plan_notice_status_line(frame, area, notice, ctx);
+        return;
+    }
     if let Some(spans) = shared_run_chrome_status_spans(&screen.head, header, ctx) {
         frame.render_widget(Paragraph::new(Line::from(spans)), area);
         return;
@@ -15605,7 +15647,15 @@ fn draw_store(
         ])
         .split(full_area);
     draw_tape_header_band(frame, sections[0], header, "STORE", now, icon_frame, ctx);
-    draw_store_status_line(frame, sections[2], screen, header, ctx, now);
+    draw_store_status_line(
+        frame,
+        sections[2],
+        screen,
+        header,
+        app.plan_notice.as_deref(),
+        ctx,
+        now,
+    );
     let key_bar_items = if app.tape_fullscreen_step {
         fullscreen_step_key_bar_items(full_area.width >= 80)
     } else {
@@ -17784,9 +17834,14 @@ fn draw_flow_status_line(
     area: Rect,
     screen: &oscilloscope_core::screens::FlowScreen,
     header: &oscilloscope_core::render::Header,
+    plan_notice: Option<&str>,
     ctx: &DrawCtx,
     now: &str,
 ) {
+    if let Some(notice) = plan_notice {
+        draw_plan_notice_status_line(frame, area, notice, ctx);
+        return;
+    }
     if let Some(spans) = shared_run_chrome_status_spans(&screen.head, header, ctx) {
         frame.render_widget(Paragraph::new(Line::from(spans)), area);
         return;
@@ -20612,7 +20667,15 @@ fn draw_flow(
         ])
         .split(full_area);
     draw_tape_header_band(frame, sections[0], header, "FLOW", now, icon_frame, ctx);
-    draw_flow_status_line(frame, sections[2], screen, header, ctx, now);
+    draw_flow_status_line(
+        frame,
+        sections[2],
+        screen,
+        header,
+        app.plan_notice.as_deref(),
+        ctx,
+        now,
+    );
     let key_bar_items = if app.tape_fullscreen_step {
         fullscreen_step_key_bar_items(full_area.width >= 80)
     } else {

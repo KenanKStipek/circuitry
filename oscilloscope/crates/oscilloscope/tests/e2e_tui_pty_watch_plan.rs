@@ -1,0 +1,257 @@
+//! PTY tests for issue #933: `osi watch --plan` compiles the plan
+//! with the watched run's own inputs, and a plan it can't compile is
+//! said on the status line, never written to the terminal under the
+//! TUI. Gated like the other engine PTY suites:
+//! `OSI_E2E_COF=1`/`OSI_E2E_ELECTRICITY=1`.
+
+mod support;
+
+use std::ffi::OsStr;
+use std::path::Path;
+use std::process::{Child, Command, Stdio};
+use std::time::Duration;
+
+use support::{
+    ELECTRICITY_CONFIG, TestHome, assert_no_leftover_process, e2e_electricity_enabled, e2e_enabled,
+    open_pty, resize_pty, send_bytes, spawn_osi_on_pty, wait_for_screen, wait_with_timeout,
+    write_doc,
+};
+
+/// A document with a required input: `hold` keeps the run going while
+/// osi watches it, so `later` is still to come.
+const DOC: &str = "\
+interface:
+  inputs:
+    name: {type: string, required: true}
+effects:
+  - name: first
+    type: tool
+    provider: shell
+    params: {command: echo, args: [\"hi\"]}
+  - name: hold
+    type: tool
+    provider: shell
+    params: {command: sleep, args: [\"60\"], allowed_commands: [sleep]}
+  - name: later
+    type: tool
+    provider: shell
+    params: {command: echo, args: [\"bye\"]}
+";
+
+/// A quick document with no inputs, for the run a broken plan watches.
+const QUICK_DOC: &str = "\
+effects:
+  - name: only
+    type: tool
+    provider: shell
+    params: {command: echo, args: [\"hi\"]}
+";
+
+/// A document osi can't compile against that run: its required input
+/// is one the run never had.
+const PLAN_NEEDING_AN_INPUT: &str = "\
+interface:
+  inputs:
+    missing_input: {type: string, required: true}
+effects:
+  - name: only
+    type: tool
+    provider: shell
+    params: {command: echo, args: [\"hi\"]}
+";
+
+fn spawn_engine(engine: &str, work: &Path, doc: &Path, run_dir: &Path, home: &TestHome) -> Child {
+    let config = write_doc(work, "config.json", ELECTRICITY_CONFIG);
+    let mut cmd = if engine == "cof" {
+        let mut cmd = Command::new("cof");
+        cmd.arg("run")
+            .arg(doc)
+            .arg("--config")
+            .arg(&config)
+            .arg("--quiet");
+        cmd
+    } else {
+        let mut cmd = Command::new("electricity");
+        cmd.arg(&config).arg(doc);
+        cmd
+    };
+    cmd.arg("-e")
+        .arg("name=World")
+        .arg("--live-state")
+        .arg(run_dir.join("state.live.json"))
+        .arg("--out")
+        .arg(run_dir.join("state.json"))
+        .arg("--events")
+        .arg(run_dir.join("events.jsonl"))
+        .env("HOME", home.path())
+        .current_dir(work)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    for key in [
+        "OPENAI_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "CYBERDINER_TOKEN",
+        "CYBERDINER_EXPO_URL",
+    ] {
+        cmd.env_remove(key);
+    }
+    cmd.spawn().expect("spawn the engine")
+}
+
+/// `osi watch --plan` starts before the run has written anything, so
+/// the run's inputs are only known once its first state lands: the
+/// plan compiles then, and `later`, which hasn't started, is drawn as
+/// waiting on the Tape and on the Flow.
+fn later_step_waits(engine: &str) {
+    let home = TestHome::new();
+    let work = tempfile::tempdir().unwrap();
+    let run_dir = tempfile::tempdir().unwrap();
+    let doc = write_doc(work.path(), "do.yml", DOC);
+
+    let (master, slave_path) = open_pty();
+    resize_pty(&slave_path, 160, 45);
+    let mut master = master;
+    let captured_buf = support::drain_continuously(master.try_clone().expect("dup the pty master"));
+    let osi = spawn_osi_on_pty(
+        &home,
+        &slave_path,
+        &[
+            OsStr::new("watch"),
+            run_dir.path().as_os_str(),
+            OsStr::new("--plan"),
+            doc.as_os_str(),
+        ],
+    );
+    let engine_child = spawn_engine(engine, work.path(), &doc, run_dir.path(), &home);
+
+    wait_for_screen(&captured_buf, Duration::from_secs(30), |s| {
+        s.contains("TAPE")
+            && s.lines().any(|l| l.contains("● hold"))
+            && s.lines().any(|l| l.contains("· later"))
+    });
+    send_bytes(&mut master, b"2");
+    let flow = wait_for_screen(&captured_buf, Duration::from_secs(20), |s| {
+        s.contains("FLOW")
+            && s.lines()
+                .any(|l| l.contains("● hold") && l.contains("· later"))
+    });
+    assert!(
+        !flow.contains("couldn't compile a plan"),
+        "the run's own inputs compile the plan; screen:\n{flow}"
+    );
+
+    send_bytes(&mut master, b"q");
+    let status = wait_with_timeout(osi, Duration::from_secs(20));
+    assert!(status.success(), "osi watch should exit 0, got {status:?}");
+    // A SIGTERM ends the engine's own `sleep` step before it exits.
+    unsafe {
+        libc::kill(engine_child.id() as i32, libc::SIGTERM);
+    }
+    wait_with_timeout(engine_child, Duration::from_secs(20));
+    assert_no_leftover_process(work.path());
+}
+
+#[test]
+fn osi_watch_compiles_the_plan_with_the_runs_own_inputs() {
+    if !e2e_enabled() {
+        eprintln!("skipping: OSI_E2E_COF not set or cof not on PATH");
+        return;
+    }
+    later_step_waits("cof");
+}
+
+#[test]
+fn osi_watch_compiles_the_plan_with_the_runs_own_inputs_on_electricity() {
+    if !e2e_electricity_enabled() {
+        eprintln!("skipping: OSI_E2E_ELECTRICITY not set or electricity not on PATH");
+        return;
+    }
+    later_step_waits("electricity");
+}
+
+/// A plan osi can't compile is said on the status line; nothing of it
+/// reaches the terminal outside the TUI's own frames, and the header
+/// row reads only the header.
+fn plan_failure_is_said_on_the_status_line(engine: &str) {
+    let home = TestHome::new();
+    let work = tempfile::tempdir().unwrap();
+    let run_dir = tempfile::tempdir().unwrap();
+    let doc = write_doc(work.path(), "quick.yml", QUICK_DOC);
+    let plan = write_doc(work.path(), "plan.yml", PLAN_NEEDING_AN_INPUT);
+    let engine_status = wait_with_timeout(
+        spawn_engine(engine, work.path(), &doc, run_dir.path(), &home),
+        Duration::from_secs(30),
+    );
+    assert!(engine_status.success(), "the engine should exit 0");
+
+    let (master, slave_path) = open_pty();
+    resize_pty(&slave_path, 160, 45);
+    let mut master = master;
+    let captured_buf = support::drain_continuously(master.try_clone().expect("dup the pty master"));
+    let osi = spawn_osi_on_pty(
+        &home,
+        &slave_path,
+        &[
+            OsStr::new("watch"),
+            run_dir.path().as_os_str(),
+            OsStr::new("--plan"),
+            plan.as_os_str(),
+        ],
+    );
+
+    let screen = wait_for_screen(&captured_buf, Duration::from_secs(30), |s| {
+        let rows: Vec<&str> = s.lines().collect();
+        rows.first().is_some_and(|r| r.contains("TAPE"))
+            && rows
+                .get(43)
+                .is_some_and(|r| r.contains("couldn't compile a plan"))
+    });
+    let rows: Vec<&str> = screen.lines().collect();
+    assert!(
+        rows[43].contains("missing_input"),
+        "the status line says why: {:?}",
+        rows[43]
+    );
+    let header = rows[0];
+    assert!(
+        !header.contains("couldn't")
+            && !header.contains("observations")
+            && !header.contains("osi:")
+            && header.trim_end().ends_with(|c: char| c.is_ascii_digit()),
+        "the header row reads only the header (ending on its clock): {header:?}"
+    );
+    let whole = captured_buf.lock().unwrap().clone();
+    let first_frame = whole
+        .windows(8)
+        .position(|w| w == b"\x1b[?1049h")
+        .expect("the TUI's own alternate screen");
+    let before_tui = String::from_utf8_lossy(&whole[..first_frame]);
+    assert!(
+        !before_tui.contains("couldn't compile a plan"),
+        "nothing about the plan is written outside the TUI: {before_tui:?}"
+    );
+
+    send_bytes(&mut master, b"q");
+    let status = wait_with_timeout(osi, Duration::from_secs(20));
+    assert!(status.success(), "osi watch should exit 0, got {status:?}");
+    assert_no_leftover_process(work.path());
+}
+
+#[test]
+fn a_plan_osi_watch_cant_compile_is_said_on_the_status_line() {
+    if !e2e_enabled() {
+        eprintln!("skipping: OSI_E2E_COF not set or cof not on PATH");
+        return;
+    }
+    plan_failure_is_said_on_the_status_line("cof");
+}
+
+#[test]
+fn a_plan_osi_watch_cant_compile_is_said_on_the_status_line_on_electricity() {
+    if !e2e_electricity_enabled() {
+        eprintln!("skipping: OSI_E2E_ELECTRICITY not set or electricity not on PATH");
+        return;
+    }
+    plan_failure_is_said_on_the_status_line("electricity");
+}
