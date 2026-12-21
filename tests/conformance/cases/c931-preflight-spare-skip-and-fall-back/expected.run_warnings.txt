@@ -1,0 +1,1 @@
+Warning: adapter 'openai' unavailable; effects ['summary'] will fall back to 'scripted'; effects ['greeting'] will skip; effects ['headline'] lose it as a fallback (missing ['env:OPENAI_API_KEY'])

@@ -1,0 +1,18 @@
+name: c931-preflight-spare-skip-and-fall-back
+adapter: openai
+model: m
+effects:
+  - type: prompt
+    name: greeting
+    on_error: skip
+    template: "say hello"
+  - type: prompt
+    name: headline
+    provider: scripted
+    provider_fallbacks: [openai]
+    template: "suggest a headline"
+  - type: prompt
+    name: summary
+    provider_fallbacks: [scripted]
+    on_error: continue
+    template: "summarize"

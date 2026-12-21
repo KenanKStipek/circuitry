@@ -1,0 +1,8 @@
+{
+  "spec_case": "runtime-semantics.md §8.1 (preflight), issue #931",
+  "description": "`adapter: scripted` with `provider_fallbacks: [openai]`, no `on_error`, and no OPENAI_API_KEY: `scripted` answers before `openai`, so `openai` is a spare for `headline`. Preflight passes with a warning that `headline` loses it as a fallback, and the run fills `prime.headline.value` from `scripted`.",
+  "engines": ["python", "electricity"],
+  "config": "config.json",
+  "expect": "success",
+  "compare_run_warnings": true
+}

@@ -1,0 +1,4 @@
+prime.headline:
+- text: A headline from the first choice
+prime.summary:
+- text: A summary from the fallback

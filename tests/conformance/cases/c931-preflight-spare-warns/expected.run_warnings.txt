@@ -1,0 +1,1 @@
+Warning: adapter 'openai' unavailable; effects ['headline'] lose it as a fallback (missing ['env:OPENAI_API_KEY'])

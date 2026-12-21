@@ -1,0 +1,7 @@
+name: c931-preflight-spare-warns
+adapter: scripted
+effects:
+  - type: prompt
+    name: headline
+    provider_fallbacks: ["openai"]
+    template: "Suggest a headline."
