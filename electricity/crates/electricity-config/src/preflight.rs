@@ -34,6 +34,10 @@ pub struct AdapterUsage {
     /// this one, in order: what a failure on this adapter moves on to.
     /// Empty for a model-mode condition, which has no other attempt.
     pub later_adapters: Vec<String>,
+    /// The adapters of the effect's attempts before its first attempt on
+    /// this one, in order. When one of them is ready, this adapter is a
+    /// spare for the effect (see [`is_spare_usage`]).
+    pub earlier_adapters: Vec<String>,
 }
 
 fn get<'a>(dict: &'a electricity_value::Dict, key: &str) -> Option<&'a Value> {
@@ -167,10 +171,12 @@ fn walk_effects_usages(
                         .position(|attempt| *attempt == name)
                         .unwrap_or(attempt_adapters.len());
                     let later_adapters = attempt_adapters[first + 1..].to_vec();
+                    let earlier_adapters = attempt_adapters[..first].to_vec();
                     usages.entry(name).or_default().push(AdapterUsage {
                         effect_name: effect_name.clone(),
                         on_error: on_error.clone(),
                         later_adapters,
+                        earlier_adapters,
                     });
                 }
             }
@@ -189,6 +195,7 @@ fn walk_effects_usages(
                                 effect_name: effect_name.clone(),
                                 on_error,
                                 later_adapters: Vec::new(),
+                                earlier_adapters: Vec::new(),
                             });
                     }
                 }
@@ -207,6 +214,7 @@ fn walk_effects_usages(
                                 effect_name: effect_name.clone(),
                                 on_error,
                                 later_adapters: Vec::new(),
+                                earlier_adapters: Vec::new(),
                             });
                     }
                 }
@@ -240,6 +248,56 @@ pub fn skippable_effect_names(
         .into_iter()
         .flatten()
         .filter(|u| u.on_error != "fail")
+        .map(|u| effect_name_or_unnamed(u.effect_name.as_deref()))
+        .collect()
+}
+
+/// `allowlist.py::is_spare_usage`: whether the effect reaches this
+/// usage's adapter only as a spare -- an attempt before it is on an
+/// adapter not in *unavailable*, which answers first. A spare never makes
+/// the adapter a dependency of the effect.
+pub fn is_spare_usage(usage: &AdapterUsage, unavailable: &[String]) -> bool {
+    usage
+        .earlier_adapters
+        .iter()
+        .any(|earlier| !unavailable.contains(earlier))
+}
+
+/// `allowlist.py::dependent_usages`: *usages* without the spare ones
+/// ([`is_spare_usage`]); an adapter left with no usage has no entry.
+pub fn dependent_usages(
+    usages: &HashMap<String, Vec<AdapterUsage>>,
+    unavailable: &[String],
+) -> HashMap<String, Vec<AdapterUsage>> {
+    usages
+        .iter()
+        .filter_map(|(name, items)| {
+            let kept: Vec<AdapterUsage> = items
+                .iter()
+                .filter(|u| !is_spare_usage(u, unavailable))
+                .cloned()
+                .collect();
+            if kept.is_empty() {
+                None
+            } else {
+                Some((name.clone(), kept))
+            }
+        })
+        .collect()
+}
+
+/// `allowlist.py::spare_effect_names`: names of effects that reach *name*
+/// only as a spare.
+pub fn spare_effect_names(
+    name: &str,
+    usages: &HashMap<String, Vec<AdapterUsage>>,
+    unavailable: &[String],
+) -> Vec<String> {
+    usages
+        .get(name)
+        .into_iter()
+        .flatten()
+        .filter(|u| is_spare_usage(u, unavailable))
         .map(|u| effect_name_or_unnamed(u.effect_name.as_deref()))
         .collect()
 }
@@ -311,7 +369,10 @@ pub type ClassifiedPreflightResults = (Vec<PreflightResult>, Vec<PreflightResult
 /// `electricity-vm`). *run_adapter* is the run's own adapter: a soft
 /// result's warning says an effect falls back to the first later
 /// attempt's adapter not reported unavailable here, or skips when none
-/// is left (#920).
+/// is left (#920). An effect that reaches a failing adapter only after an
+/// attempt on an adapter not failing here has it as a spare (#931): the
+/// spare never makes the adapter required, and the warning says the effect
+/// loses it as a fallback.
 pub fn classify_preflight_results(
     document: &Value,
     results: Vec<PreflightResult>,
@@ -324,6 +385,7 @@ pub fn classify_preflight_results(
         .filter(|(label, result)| !result.ok && label.starts_with("adapter:"))
         .map(|(label, _)| label["adapter:".len()..].to_string())
         .collect();
+    let dependent = dependent_usages(&usages, &unavailable);
     let mut hard = Vec::new();
     let mut soft = Vec::new();
     for (label, result) in results {
@@ -333,10 +395,13 @@ pub fn classify_preflight_results(
         }
         let adapter_name = label["adapter:".len()..].to_string();
         let normalized = electricity_value::pycompat::py_strip(&adapter_name).to_lowercase();
+        let spares = spare_effect_names(&adapter_name, &usages, &unavailable);
+        // An adapter every effect reaches only as a spare is never required.
         if !known_adapter_names.contains(&normalized.as_str())
-            || is_hard_adapter_dependency(&adapter_name, &usages)
+            || ((dependent.contains_key(&adapter_name) || spares.is_empty())
+                && is_hard_adapter_dependency(&adapter_name, &dependent))
         {
-            let required_by = hard_effect_names(&adapter_name, &usages);
+            let required_by = hard_effect_names(&adapter_name, &dependent);
             if !required_by.is_empty() {
                 let mut message = format!(
                     "adapter '{adapter_name}' unavailable; required by effects {}",
@@ -358,7 +423,7 @@ pub fn classify_preflight_results(
             }
             continue;
         }
-        let (falls_back, skips) = soft_dependency_outcomes(&adapter_name, &usages, &unavailable);
+        let (falls_back, skips) = soft_dependency_outcomes(&adapter_name, &dependent, &unavailable);
         let mut outcomes: Vec<String> = falls_back
             .iter()
             .map(|(target, effects)| {
@@ -368,8 +433,14 @@ pub fn classify_preflight_results(
                 )
             })
             .collect();
-        if !skips.is_empty() || outcomes.is_empty() {
+        if !skips.is_empty() || (outcomes.is_empty() && spares.is_empty()) {
             outcomes.push(format!("effects {} will skip", format_list(&skips)));
+        }
+        if !spares.is_empty() {
+            outcomes.push(format!(
+                "effects {} lose it as a fallback",
+                format_list(&spares)
+            ));
         }
         let mut message = format!(
             "adapter '{adapter_name}' unavailable; {}",
@@ -749,6 +820,226 @@ mod tests {
                 "adapter 'openai' unavailable; effects ['summary'] will fall back to 'scripted'; \
                  effects ['tagline'] will skip (off)",
             ]
+        );
+    }
+
+    fn hard_messages(hard: &[PreflightResult]) -> Vec<&str> {
+        hard.iter()
+            .filter(|(_, result)| !result.ok)
+            .map(|(_, result)| result.message.as_deref().unwrap_or(""))
+            .collect()
+    }
+
+    fn failed_missing(missing: &str) -> CheckResult {
+        CheckResult {
+            ok: false,
+            missing: vec![missing.to_string()],
+            message: None,
+        }
+    }
+
+    const SPARE_ADAPTERS: &[&str] = &["anthropic", "openai", "scripted"];
+
+    /// Issue #931: an adapter a prompt reaches only after an attempt on an
+    /// adapter preflight finds ready is a spare: it warns, it never blocks,
+    /// whatever the prompt's `on_error`.
+    #[test]
+    fn a_prompt_that_reaches_an_unavailable_adapter_only_as_a_spare_warns() {
+        for on_error in ["fail", "skip"] {
+            let document = doc_with_adapter(
+                "scripted",
+                vec![prompt_with_providers(
+                    "headline",
+                    None,
+                    &["openai"],
+                    on_error,
+                )],
+            );
+            let (hard, soft) = classify_preflight_results(
+                &document,
+                vec![
+                    ("adapter:scripted".to_string(), ok()),
+                    (
+                        "adapter:openai".to_string(),
+                        failed_missing("env:OPENAI_API_KEY"),
+                    ),
+                ],
+                SPARE_ADAPTERS,
+                Some("scripted"),
+            );
+            assert!(hard_messages(&hard).is_empty(), "on_error: {on_error}");
+            assert_eq!(
+                format_preflight_warnings(&soft),
+                vec![
+                    "adapter 'openai' unavailable; effects ['headline'] lose it as a fallback \
+                     (missing ['env:OPENAI_API_KEY'])"
+                ],
+                "on_error: {on_error}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_unavailable_first_choice_stays_required() {
+        let document = doc(vec![prompt_with_providers(
+            "headline",
+            Some("openai"),
+            &[],
+            "fail",
+        )]);
+        let (hard, soft) = classify_preflight_results(
+            &document,
+            vec![
+                ("adapter:openai".to_string(), failed("off")),
+                ("adapter:scripted".to_string(), ok()),
+            ],
+            SPARE_ADAPTERS,
+            Some("scripted"),
+        );
+        assert!(soft.is_empty());
+        assert_eq!(
+            hard_messages(&hard),
+            vec!["adapter 'openai' unavailable; required by effects ['headline'] (off)"]
+        );
+    }
+
+    #[test]
+    fn an_optional_unavailable_first_choice_falls_back_or_skips() {
+        let document = doc(vec![prompt_with_providers(
+            "headline",
+            Some("openai"),
+            &[],
+            "skip",
+        )]);
+        let (hard, soft) = classify_preflight_results(
+            &document,
+            vec![
+                ("adapter:openai".to_string(), failed("off")),
+                ("adapter:scripted".to_string(), ok()),
+            ],
+            SPARE_ADAPTERS,
+            Some("scripted"),
+        );
+        assert!(hard_messages(&hard).is_empty());
+        assert_eq!(
+            soft_messages(&soft),
+            vec![
+                "adapter 'openai' unavailable; effects ['headline'] will fall back to 'scripted' (off)"
+            ]
+        );
+        let (hard, soft) = classify_preflight_results(
+            &document,
+            vec![("adapter:openai".to_string(), failed("off"))],
+            SPARE_ADAPTERS,
+            Some("openai"),
+        );
+        assert!(hard_messages(&hard).is_empty());
+        assert_eq!(
+            soft_messages(&soft),
+            vec!["adapter 'openai' unavailable; effects ['headline'] will skip (off)"]
+        );
+    }
+
+    #[test]
+    fn a_fallback_behind_only_unavailable_attempts_stays_required() {
+        let document = doc(vec![prompt_with_providers(
+            "headline",
+            Some("anthropic"),
+            &["openai"],
+            "fail",
+        )]);
+        let (hard, soft) = classify_preflight_results(
+            &document,
+            vec![
+                ("adapter:anthropic".to_string(), failed("down")),
+                ("adapter:openai".to_string(), failed("off")),
+            ],
+            SPARE_ADAPTERS,
+            Some("anthropic"),
+        );
+        assert!(soft.is_empty());
+        assert_eq!(
+            hard_messages(&hard),
+            vec![
+                "adapter 'anthropic' unavailable; required by effects ['headline'] (down)",
+                "adapter 'openai' unavailable; required by effects ['headline'] (off)",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_spare_behind_an_unavailable_first_choice_warns() {
+        let document = doc(vec![prompt_with_providers(
+            "headline",
+            Some("anthropic"),
+            &["openai"],
+            "skip",
+        )]);
+        let (hard, soft) = classify_preflight_results(
+            &document,
+            vec![
+                ("adapter:anthropic".to_string(), failed("down")),
+                ("adapter:openai".to_string(), failed("off")),
+                ("adapter:scripted".to_string(), ok()),
+            ],
+            SPARE_ADAPTERS,
+            Some("scripted"),
+        );
+        assert!(hard_messages(&hard).is_empty());
+        assert_eq!(
+            soft_messages(&soft),
+            vec![
+                "adapter 'anthropic' unavailable; effects ['headline'] will fall back to 'scripted' (down)",
+                "adapter 'openai' unavailable; effects ['headline'] lose it as a fallback (off)",
+            ]
+        );
+    }
+
+    #[test]
+    fn the_spare_group_comes_last_in_one_warning() {
+        let document = doc(vec![
+            prompt_with_providers("greeting", Some("openai"), &[], "skip"),
+            prompt_with_providers("headline", Some("scripted"), &["openai"], "fail"),
+            prompt_with_providers("summary", Some("openai"), &["scripted"], "continue"),
+        ]);
+        let (hard, soft) = classify_preflight_results(
+            &document,
+            vec![
+                ("adapter:openai".to_string(), failed("off")),
+                ("adapter:scripted".to_string(), ok()),
+            ],
+            SPARE_ADAPTERS,
+            Some("openai"),
+        );
+        assert!(hard_messages(&hard).is_empty());
+        assert_eq!(
+            soft_messages(&soft),
+            vec![
+                "adapter 'openai' unavailable; effects ['summary'] will fall back to 'scripted'; \
+                 effects ['greeting'] will skip; effects ['headline'] lose it as a fallback (off)"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_required_adapter_names_only_the_prompts_that_require_it_not_its_spares() {
+        let document = doc(vec![
+            prompt_with_providers("greeting", Some("openai"), &[], "fail"),
+            prompt_with_providers("headline", Some("scripted"), &["openai"], "fail"),
+        ]);
+        let (hard, soft) = classify_preflight_results(
+            &document,
+            vec![
+                ("adapter:openai".to_string(), failed("off")),
+                ("adapter:scripted".to_string(), ok()),
+            ],
+            SPARE_ADAPTERS,
+            Some("openai"),
+        );
+        assert!(soft.is_empty());
+        assert_eq!(
+            hard_messages(&hard),
+            vec!["adapter 'openai' unavailable; required by effects ['greeting'] (off)"]
         );
     }
 

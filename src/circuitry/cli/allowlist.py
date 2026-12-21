@@ -120,6 +120,10 @@ class AdapterUsage:
     # one, in order: what a failure on this adapter moves on to. Empty for a
     # model-mode condition, which has no other attempt.
     later_adapters: tuple[str, ...] = ()
+    # The adapters of the effect's attempts before its first attempt on this
+    # one, in order. When one of them is ready, this adapter is a spare for
+    # the effect (see `is_spare_usage`).
+    earlier_adapters: tuple[str, ...] = ()
 
 
 def collect_adapter_usages(
@@ -193,9 +197,14 @@ def _walk_effects_usages(
                 if name
             ]
             for name in ([adapter_name] if adapter_name else []) + fallback_names:
-                later = attempt_adapters[attempt_adapters.index(name) + 1 :]
+                first = attempt_adapters.index(name)
                 usages.setdefault(name, []).append(
-                    AdapterUsage(effect_name, on_error, tuple(later))
+                    AdapterUsage(
+                        effect_name,
+                        on_error,
+                        tuple(attempt_adapters[first + 1 :]),
+                        tuple(attempt_adapters[:first]),
+                    )
                 )
         elif etype == "dynamic":
             _walk_effects_usages(effect.get("effects"), default_adapter, usages, run_adapter)
@@ -268,6 +277,39 @@ def skippable_effect_names(
         u.effect_name or "<unnamed>"
         for u in usages.get(adapter_name, [])
         if u.on_error != "fail"
+    ]
+
+
+def is_spare_usage(usage: AdapterUsage, unavailable: set[str]) -> bool:
+    """Whether the effect reaches this usage's adapter only as a spare: an
+    attempt before it is on an adapter not in *unavailable*, which answers
+    first. A spare never makes the adapter a dependency of the effect."""
+    return any(earlier not in unavailable for earlier in usage.earlier_adapters)
+
+
+def dependent_usages(
+    usages: dict[str, list[AdapterUsage]], unavailable: set[str]
+) -> dict[str, list[AdapterUsage]]:
+    """*usages* without the spare ones (:func:`is_spare_usage`); an adapter
+    left with no usage has no entry."""
+    dependent: dict[str, list[AdapterUsage]] = {}
+    for adapter_name, effect_usages in usages.items():
+        kept = [u for u in effect_usages if not is_spare_usage(u, unavailable)]
+        if kept:
+            dependent[adapter_name] = kept
+    return dependent
+
+
+def spare_effect_names(
+    adapter_name: str,
+    usages: dict[str, list[AdapterUsage]],
+    unavailable: set[str],
+) -> list[str]:
+    """Names of effects that reach ``adapter_name`` only as a spare."""
+    return [
+        u.effect_name or "<unnamed>"
+        for u in usages.get(adapter_name, [])
+        if is_spare_usage(u, unavailable)
     ]
 
 

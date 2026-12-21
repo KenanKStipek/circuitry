@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import shutil
 from pathlib import Path
 
@@ -483,6 +484,233 @@ def test_classify_passes_over_an_unavailable_fallback(tmp_path: Path) -> None:
             "effects ['tagline'] will skip (off)"
         ),
     ]
+
+
+# An adapter a prompt reaches only after an attempt on an adapter preflight
+# finds ready is a spare for that prompt (#931): it warns, it never blocks.
+
+_SPARE_OPENAI_WARNING = (
+    "adapter 'openai' unavailable; effects ['headline'] lose it as a fallback "
+    "(missing ['env:OPENAI_API_KEY'])"
+)
+
+
+@pytest.mark.parametrize("on_error", [None, "skip"])
+def test_validate_passes_a_prompt_that_reaches_an_unavailable_adapter_only_as_a_spare(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, on_error: str | None
+) -> None:
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    p = _write(
+        tmp_path,
+        "orch.yml",
+        "adapter: scripted\nmodel: m\n"
+        "effects:\n"
+        "  - type: prompt\n"
+        "    name: headline\n"
+        "    provider_fallbacks: [openai]\n"
+        + (f"    on_error: {on_error}\n" if on_error else "")
+        + "    template: Suggest a headline.\n",
+    )
+    replies = _write(tmp_path, "replies.yaml", "prime.headline:\n  - text: A headline\n")
+    config = CircuitryConfig(
+        default_adapter="scripted",
+        runtime={"adapters": {"scripted": {"replies_file": str(replies)}}},
+    )
+    result = validate(p, config=config)
+    assert result["ok"] is True
+    assert result["errors"] == []
+    assert result["warnings"] == [_SPARE_OPENAI_WARNING]
+
+
+def test_run_answers_a_prompt_from_its_first_choice_when_its_spare_is_unavailable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    _write(tmp_path, "replies.yaml", "prime.headline:\n  - text: A headline from scripted\n")
+    p = _write(
+        tmp_path,
+        "orch.yml",
+        "adapter: scripted\nmodel: m\n"
+        "effects:\n"
+        "  - type: prompt\n"
+        "    name: headline\n"
+        "    provider_fallbacks: [openai]\n"
+        "    template: Suggest a headline.\n",
+    )
+    config = _write(
+        tmp_path,
+        "config.json",
+        json.dumps(
+            {
+                "default_adapter": "scripted",
+                "default_model": "m",
+                "runtime": {
+                    "adapters": {
+                        "scripted": {"replies_file": str(tmp_path / "replies.yaml")}
+                    }
+                },
+            }
+        ),
+    )
+    out = tmp_path / "out.json"
+    result = typer.testing.CliRunner().invoke(
+        app, ["run", str(p), "--config", str(config), "--out", str(out)]
+    )
+    assert result.exit_code == 0, result.output
+    assert _SPARE_OPENAI_WARNING in " ".join(result.output.split())
+    state = json.loads(out.read_text())
+    assert state["prime"]["headline"]["value"] == "A headline from scripted"
+    assert state["prime"]["headline"]["meta"]["adapter"] == "scripted"
+
+
+def _classify(
+    tmp_path: Path,
+    effects_yaml: str,
+    results: list[tuple[str, CheckResult]],
+    run_adapter: str,
+) -> tuple[list[str], list[str]]:
+    p = _write(tmp_path, "orch.yml", "model: m\neffects:\n" + effects_yaml)
+    hard, soft = classify_preflight_results(p, results, run_adapter=run_adapter)
+    return format_preflight_errors(hard), format_preflight_warnings(soft)
+
+
+_OPENAI_DOWN = ("adapter:openai", CheckResult(ok=False, message="off"))
+_ANTHROPIC_DOWN = ("adapter:anthropic", CheckResult(ok=False, message="down"))
+_SCRIPTED_READY = ("adapter:scripted", CheckResult(ok=True))
+
+
+def test_classify_keeps_an_unavailable_first_choice_required(tmp_path: Path) -> None:
+    errors, warnings = _classify(
+        tmp_path,
+        "  - {type: prompt, name: headline, provider: openai, template: x}\n",
+        [_OPENAI_DOWN, _SCRIPTED_READY],
+        run_adapter="scripted",
+    )
+    assert errors == [
+        (
+            "adapter:openai: not ready — adapter 'openai' unavailable; "
+            "required by effects ['headline'] (off)"
+        )
+    ]
+    assert warnings == []
+
+
+def test_classify_says_an_optional_unavailable_first_choice_falls_back_or_skips(
+    tmp_path: Path,
+) -> None:
+    errors, warnings = _classify(
+        tmp_path,
+        "  - {type: prompt, name: headline, provider: openai, on_error: skip, template: x}\n",
+        [_OPENAI_DOWN, _SCRIPTED_READY],
+        run_adapter="scripted",
+    )
+    assert errors == []
+    assert warnings == [
+        "adapter 'openai' unavailable; effects ['headline'] will fall back to 'scripted' (off)"
+    ]
+    errors, warnings = _classify(
+        tmp_path,
+        "  - {type: prompt, name: headline, provider: openai, on_error: skip, template: x}\n",
+        [_OPENAI_DOWN],
+        run_adapter="openai",
+    )
+    assert errors == []
+    assert warnings == ["adapter 'openai' unavailable; effects ['headline'] will skip (off)"]
+
+
+def test_classify_keeps_a_fallback_behind_only_unavailable_attempts_required(
+    tmp_path: Path,
+) -> None:
+    errors, warnings = _classify(
+        tmp_path,
+        "  - type: prompt\n"
+        "    name: headline\n"
+        "    provider: anthropic\n"
+        "    provider_fallbacks: [openai]\n"
+        "    template: x\n",
+        [_ANTHROPIC_DOWN, _OPENAI_DOWN],
+        run_adapter="anthropic",
+    )
+    assert errors == [
+        (
+            "adapter:anthropic: not ready — adapter 'anthropic' unavailable; "
+            "required by effects ['headline'] (down)"
+        ),
+        (
+            "adapter:openai: not ready — adapter 'openai' unavailable; "
+            "required by effects ['headline'] (off)"
+        ),
+    ]
+    assert warnings == []
+
+
+def test_classify_finds_a_spare_behind_an_unavailable_first_choice(tmp_path: Path) -> None:
+    errors, warnings = _classify(
+        tmp_path,
+        "  - type: prompt\n"
+        "    name: headline\n"
+        "    provider: anthropic\n"
+        "    provider_fallbacks: [openai]\n"
+        "    on_error: skip\n"
+        "    template: x\n",
+        [_ANTHROPIC_DOWN, _OPENAI_DOWN, _SCRIPTED_READY],
+        run_adapter="scripted",
+    )
+    assert errors == []
+    assert warnings == [
+        "adapter 'anthropic' unavailable; effects ['headline'] will fall back to 'scripted' (down)",
+        "adapter 'openai' unavailable; effects ['headline'] lose it as a fallback (off)",
+    ]
+
+
+def test_classify_puts_the_spare_group_last_in_one_warning(tmp_path: Path) -> None:
+    errors, warnings = _classify(
+        tmp_path,
+        "  - {type: prompt, name: greeting, provider: openai, on_error: skip, template: x}\n"
+        "  - type: prompt\n"
+        "    name: headline\n"
+        "    provider: scripted\n"
+        "    provider_fallbacks: [openai]\n"
+        "    template: y\n"
+        "  - type: prompt\n"
+        "    name: summary\n"
+        "    provider: openai\n"
+        "    provider_fallbacks: [scripted]\n"
+        "    on_error: continue\n"
+        "    template: z\n",
+        [_OPENAI_DOWN, _SCRIPTED_READY],
+        run_adapter="openai",
+    )
+    assert errors == []
+    assert warnings == [
+        (
+            "adapter 'openai' unavailable; effects ['summary'] will fall back to 'scripted'; "
+            "effects ['greeting'] will skip; effects ['headline'] lose it as a fallback (off)"
+        )
+    ]
+
+
+def test_classify_names_only_the_prompts_that_require_an_adapter_with_a_spare_too(
+    tmp_path: Path,
+) -> None:
+    errors, warnings = _classify(
+        tmp_path,
+        "  - {type: prompt, name: greeting, provider: openai, template: x}\n"
+        "  - type: prompt\n"
+        "    name: headline\n"
+        "    provider: scripted\n"
+        "    provider_fallbacks: [openai]\n"
+        "    template: y\n",
+        [_OPENAI_DOWN, _SCRIPTED_READY],
+        run_adapter="openai",
+    )
+    assert errors == [
+        (
+            "adapter:openai: not ready — adapter 'openai' unavailable; "
+            "required by effects ['greeting'] (off)"
+        )
+    ]
+    assert warnings == []
 
 
 def test_validate_fails_without_on_error_same_orchestration(tmp_path: Path) -> None:
