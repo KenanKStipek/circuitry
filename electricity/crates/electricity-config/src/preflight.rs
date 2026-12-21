@@ -83,8 +83,10 @@ fn normalized_on_error(effect: &electricity_value::Dict, valid: &[&str]) -> Stri
 /// of its own).
 ///
 /// *run_adapter* is the run's own adapter, a prompt's attempt after its
-/// `provider:` (`electricity_vm`'s `exec::prompt::build_attempts`); it goes
-/// into each usage's `later_adapters` and records no usage of its own.
+/// `provider:`, and the first attempt of a prompt without one
+/// (`electricity_vm`'s `exec::prompt::build_attempts`); it goes into each
+/// usage's `earlier_adapters` or `later_adapters` and records no usage of
+/// its own.
 pub fn collect_adapter_usages(
     document: &Value,
     run_adapter: Option<&str>,
@@ -140,11 +142,10 @@ fn walk_effects_usages(
             "prompt" => {
                 let on_error = normalized_on_error(effect, &["fail", "skip", "continue"]);
                 let primary = get(effect, "provider").and_then(Value::as_str);
-                let mut adapter_name =
-                    primary.and_then(crate::allowlist::provider_token_to_adapter);
-                if adapter_name.is_none() {
-                    adapter_name = default_adapter.map(str::to_string);
-                }
+                let primary_adapter = primary.and_then(crate::allowlist::provider_token_to_adapter);
+                let adapter_name = primary_adapter
+                    .clone()
+                    .or_else(|| default_adapter.map(str::to_string));
                 let mut fallback_names = Vec::new();
                 if let Some(Value::List(fallbacks)) = get(effect, "provider_fallbacks") {
                     for token in fallbacks {
@@ -157,21 +158,28 @@ fn walk_effects_usages(
                     }
                 }
                 // The prompt's attempts in `exec::prompt::build_attempts`'s order:
-                // its own adapter, the run's, then its fallbacks.
-                let attempt_adapters: Vec<String> = adapter_name
-                    .iter()
-                    .map(String::as_str)
-                    .chain(run_adapter)
-                    .chain(fallback_names.iter().map(String::as_str))
-                    .map(str::to_string)
+                // its `provider:`, the run's adapter, then its fallbacks. Without
+                // `provider:` the first attempt is the run's adapter, or the
+                // document's `adapter:` when the run's is not known.
+                let first_attempt = primary_adapter
+                    .or_else(|| run_adapter.map(str::to_string))
+                    .or_else(|| default_adapter.map(str::to_string));
+                let attempt_adapters: Vec<String> = first_attempt
+                    .into_iter()
+                    .chain(run_adapter.map(str::to_string))
+                    .chain(fallback_names.iter().cloned())
                     .collect();
                 for name in adapter_name.into_iter().chain(fallback_names) {
-                    let first = attempt_adapters
-                        .iter()
-                        .position(|attempt| *attempt == name)
-                        .unwrap_or(attempt_adapters.len());
-                    let later_adapters = attempt_adapters[first + 1..].to_vec();
-                    let earlier_adapters = attempt_adapters[..first].to_vec();
+                    let (earlier_adapters, later_adapters) =
+                        match attempt_adapters.iter().position(|attempt| *attempt == name) {
+                            Some(first) => (
+                                attempt_adapters[..first].to_vec(),
+                                attempt_adapters[first + 1..].to_vec(),
+                            ),
+                            // The document's `adapter:` when the run's adapter is a
+                            // different one: the run never tries it.
+                            None => (Vec::new(), attempt_adapters.clone()),
+                        };
                     usages.entry(name).or_default().push(AdapterUsage {
                         effect_name: effect_name.clone(),
                         on_error: on_error.clone(),
@@ -841,8 +849,8 @@ mod tests {
     const SPARE_ADAPTERS: &[&str] = &["anthropic", "openai", "scripted"];
 
     /// Issue #931: an adapter a prompt reaches only after an attempt on an
-    /// adapter preflight finds ready is a spare: it warns, it never blocks,
-    /// whatever the prompt's `on_error`.
+    /// adapter preflight did not report unavailable is a spare: it warns, it
+    /// never blocks, whatever the prompt's `on_error`.
     #[test]
     fn a_prompt_that_reaches_an_unavailable_adapter_only_as_a_spare_warns() {
         for on_error in ["fail", "skip"] {
@@ -1041,6 +1049,56 @@ mod tests {
             hard_messages(&hard),
             vec!["adapter 'openai' unavailable; required by effects ['greeting'] (off)"]
         );
+    }
+
+    /// A prompt without `provider:` tries the run's adapter first, so with
+    /// a run adapter other than the document's `adapter:`, an attempt the
+    /// run never makes does not make a later one a spare.
+    #[test]
+    fn a_prompt_without_provider_starts_on_the_run_adapter() {
+        for (headline_on_error, errors, anthropic_warnings) in [
+            (
+                "fail",
+                vec!["adapter 'anthropic' unavailable; required by effects ['headline'] (down)"],
+                vec![],
+            ),
+            (
+                "skip",
+                vec![],
+                vec!["adapter 'anthropic' unavailable; effects ['headline'] will skip (down)"],
+            ),
+        ] {
+            let document = doc_with_adapter(
+                "scripted",
+                vec![
+                    prompt_with_providers("greeting", Some("openai"), &[], "skip"),
+                    prompt_with_providers("headline", None, &["anthropic"], headline_on_error),
+                ],
+            );
+            let (hard, soft) = classify_preflight_results(
+                &document,
+                vec![
+                    ("adapter:scripted".to_string(), ok()),
+                    ("adapter:openai".to_string(), failed("off")),
+                    ("adapter:anthropic".to_string(), failed("down")),
+                ],
+                SPARE_ADAPTERS,
+                Some("openai"),
+            );
+            assert_eq!(
+                hard_messages(&hard),
+                errors,
+                "on_error: {headline_on_error}"
+            );
+            let mut warnings =
+                vec!["adapter 'openai' unavailable; effects ['greeting'] will skip (off)"];
+            warnings.extend(anthropic_warnings);
+            assert_eq!(
+                soft_messages(&soft),
+                warnings,
+                "on_error: {headline_on_error}"
+            );
+        }
     }
 
     fn model_if(name: &str, on_error: Option<&str>) -> Value {
