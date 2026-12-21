@@ -17202,8 +17202,9 @@ fn flow_detail_spans(
     }
 }
 
-/// One station's own three lines (DESIGN.md §2.3's ten-cell station)
-/// -- returns the headline's and detail's own trailing style, so a
+/// One station's own three lines, `width` cells wide (DESIGN.md
+/// §2.3's ten-cell station, wider on a level with room for every
+/// whole name, §6.3g) -- returns the headline's and detail's own trailing style, so a
 /// plain connector right after this station can extend it across its
 /// own blank gap on those two rows (name row connectors draw real
 /// dashes instead, never blank).
@@ -17216,6 +17217,7 @@ fn flow_paint_station(
     x: usize,
     y0: u16,
     station: &Station,
+    width: usize,
     unit: u64,
     ctx: &DrawCtx,
 ) -> (Style, Style) {
@@ -17236,7 +17238,7 @@ fn flow_paint_station(
         };
         (tape_glyph(station.row_kind, station.status), style)
     };
-    let name = truncate_label(&station.name, rail::STATION_WIDTH.saturating_sub(2));
+    let name = flow_station_name(&station.name, width.saturating_sub(2));
     flow_paint_row(
         buf,
         area,
@@ -17245,7 +17247,7 @@ fn flow_paint_station(
         x,
         y0,
         &[(format!("{glyph} {name}"), glyph_style)],
-        rail::STATION_WIDTH,
+        width,
     );
     let headline_last = flow_paint_row(
         buf,
@@ -17256,9 +17258,9 @@ fn flow_paint_station(
         y0 + 1,
         &truncate_flow_spans(
             flow_headline_spans(&station.headline, station.status, ctx),
-            rail::STATION_WIDTH,
+            width,
         ),
-        rail::STATION_WIDTH,
+        width,
     );
     let detail_last = flow_paint_row(
         buf,
@@ -17269,11 +17271,21 @@ fn flow_paint_station(
         y0 + 2,
         &truncate_flow_spans(
             flow_detail_spans(&station.detail, station.status, unit, ctx),
-            rail::STATION_WIDTH,
+            width,
         ),
-        rail::STATION_WIDTH,
+        width,
     );
     (headline_last, detail_last)
+}
+
+/// A Flow station's own name, cut to `max` cells with `…` only when
+/// it doesn't fit whole (issue #934).
+fn flow_station_name(name: &str, max: usize) -> String {
+    let cut = oscilloscope_core::names::truncate_display_width(name, max);
+    match cut.strip_suffix('⋯') {
+        Some(kept) if cut != name => format!("{kept}…"),
+        _ => cut,
+    }
 }
 
 /// Cuts `spans`' own combined text to `max_chars`, the same
@@ -17389,6 +17401,7 @@ fn flow_paint_sequence(
                     cursor,
                     y0,
                     station,
+                    rail::STATION_WIDTH,
                     unit,
                     ctx,
                 );
@@ -18550,19 +18563,78 @@ fn flow_paint_band(
     (tail_x + 5, faint, faint)
 }
 
-fn flow_level_item_width(item: &LevelItem, app: &App, area_width: u16) -> usize {
+/// A level station's own width with its whole name showing (issue
+/// #934): the glyph, a space, the name and one blank cell before the
+/// connector, never narrower than `rail::STATION_WIDTH`.
+fn flow_level_station_full_width(station: &Station) -> usize {
+    (oscilloscope_core::names::display_width(&station.name) + 3).max(rail::STATION_WIDTH)
+}
+
+/// The widest any one station on this level may be (issue #934):
+/// every station shows its whole name when the level's whole row
+/// fits the Flow pane that way; otherwise the longest names are cut,
+/// each to the same width, until it does, and never below
+/// `rail::STATION_WIDTH`.
+fn flow_level_station_cap(items: &[LevelItem], app: &App, area_width: u16) -> usize {
+    // The Flow pane spans the whole frame, inside its own border.
+    let room = (area_width as usize).saturating_sub(2);
+    let full_widths: Vec<usize> = items
+        .iter()
+        .filter_map(|item| match item {
+            LevelItem::Station(station) => Some(flow_level_station_full_width(station)),
+            _ => None,
+        })
+        .collect();
+    let widest = full_widths
+        .iter()
+        .copied()
+        .max()
+        .unwrap_or(rail::STATION_WIDTH);
+    let narrowest_total = flow_level_layout_capped(items, app, area_width, rail::STATION_WIDTH)
+        .last()
+        .map(|&(_, e)| e)
+        .unwrap_or(0);
+    let total_at = |cap: usize| {
+        narrowest_total
+            + full_widths
+                .iter()
+                .map(|&full| full.min(cap) - rail::STATION_WIDTH)
+                .sum::<usize>()
+    };
+    (rail::STATION_WIDTH..=widest)
+        .rev()
+        .find(|&cap| total_at(cap) <= room)
+        .unwrap_or(rail::STATION_WIDTH)
+}
+
+fn flow_level_item_width(
+    item: &LevelItem,
+    app: &App,
+    area_width: u16,
+    station_cap: usize,
+) -> usize {
     match item {
-        LevelItem::Station(_) => rail::STATION_WIDTH,
+        LevelItem::Station(station) => flow_level_station_full_width(station).min(station_cap),
         LevelItem::Fork(fork) => flow_fork_width(fork, app, area_width),
         LevelItem::Band(band) => flow_band_width(band, app, area_width),
     }
 }
 
 fn flow_level_layout(items: &[LevelItem], app: &App, area_width: u16) -> Vec<(usize, usize)> {
+    let station_cap = flow_level_station_cap(items, app, area_width);
+    flow_level_layout_capped(items, app, area_width, station_cap)
+}
+
+fn flow_level_layout_capped(
+    items: &[LevelItem],
+    app: &App,
+    area_width: u16,
+    station_cap: usize,
+) -> Vec<(usize, usize)> {
     let mut out = Vec::with_capacity(items.len());
     let mut x = 0usize;
     for (i, item) in items.iter().enumerate() {
-        let w = flow_level_item_width(item, app, area_width);
+        let w = flow_level_item_width(item, app, area_width, station_cap);
         out.push((x, x + w));
         x += w;
         let is_station = matches!(item, LevelItem::Station(_));
@@ -18599,11 +18671,13 @@ fn flow_paint_level_sequence(
     ctx: &DrawCtx,
 ) -> (usize, Style, Style) {
     let mut cursor = x;
+    let layout = flow_level_layout(items, app, area_width);
     let neutral = Style::default().fg(ctx.theme.text);
     let mut last_styles = (neutral, neutral);
     for (i, item) in items.iter().enumerate() {
         match item {
             LevelItem::Station(station) => {
+                let width = layout[i].1 - layout[i].0;
                 let (h_last, d_last) = flow_paint_station(
                     buf,
                     area,
@@ -18612,11 +18686,12 @@ fn flow_paint_level_sequence(
                     cursor,
                     y0,
                     station,
+                    width,
                     unit,
                     ctx,
                 );
                 last_styles = (h_last, d_last);
-                cursor += rail::STATION_WIDTH;
+                cursor += width;
                 if let Some(LevelItem::Station(_)) = items.get(i + 1) {
                     let style = Style::default().fg(ctx.theme.border);
                     flow_put(
@@ -19962,6 +20037,155 @@ mod flow_layout_tests {
         assert_eq!(app.flow_lanes_open.get("prime.par5"), Some(&3));
         let visible = flow_lane_window(&fork, &app);
         assert_eq!(visible.len(), 3, "{visible:?}");
+    }
+
+    /// The run level of issue #934: `Start`, eleven finished steps
+    /// with names of up to 13 characters, and `End`.
+    fn eleven_step_run_level() -> Vec<LevelItem> {
+        let edge = |name: &str| {
+            LevelItem::Station(Station {
+                path: name.to_string(),
+                selectable: false,
+                is_edge: true,
+                row_kind: RowKind::Unknown,
+                status: StatusKind::Done,
+                name: name.to_string(),
+                headline: Headline::Text("12:00:00".to_string()),
+                detail: Detail::Engine("cof 0.1.0".to_string()),
+            })
+        };
+        let names = [
+            "checkout_repo",
+            "install_deps",
+            "build_all",
+            "unit_tests",
+            "lint",
+            "package",
+            "sign_release",
+            "upload",
+            "announce",
+            "tidy_up",
+            "report",
+        ];
+        std::iter::once(edge("Start"))
+            .chain(names.iter().map(|name| {
+                LevelItem::Station(Station {
+                    path: format!("prime.{name}"),
+                    selectable: true,
+                    is_edge: false,
+                    row_kind: RowKind::Use,
+                    status: StatusKind::Done,
+                    name: name.to_string(),
+                    headline: Headline::Duration(95.0),
+                    detail: Detail::Tokens(1200),
+                })
+            }))
+            .chain(std::iter::once(edge("End")))
+            .collect()
+    }
+
+    /// The level's three station rows as drawn at `width` columns,
+    /// with the column each station starts at.
+    fn paint_level(items: &[LevelItem], width: u16) -> (Vec<String>, Vec<usize>) {
+        let theme = Theme::for_name(crate::theme::ThemeName::CatppuccinMocha);
+        let zone = test_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let app = App::new(false);
+        let visible = width as usize - 2;
+        let total = flow_level_total_width(items, &app, width);
+        let area = Rect::new(0, 0, total.max(visible) as u16, 3);
+        let mut buf = ratatui::buffer::Buffer::empty(area);
+        flow_paint_level_sequence(
+            &mut buf,
+            area,
+            0,
+            area.width as usize,
+            items,
+            0,
+            0,
+            &app,
+            width,
+            50,
+            &ctx,
+        );
+        let rows = (0..3)
+            .map(|y| {
+                (0..area.width)
+                    .map(|x| buf[(x, y)].symbol().to_string())
+                    .collect::<String>()
+            })
+            .collect();
+        let starts = flow_level_layout(items, &app, width)
+            .iter()
+            .map(|&(x, _)| x)
+            .collect();
+        (rows, starts)
+    }
+
+    /// Issue #934: with room for every station, each one shows its
+    /// whole name, and its second and third rows start under its glyph.
+    #[test]
+    fn a_level_with_room_for_every_station_shows_each_whole_name() {
+        let items = eleven_step_run_level();
+        let (rows, starts) = paint_level(&items, 220);
+        assert!(
+            *starts.last().unwrap() + rail::STATION_WIDTH <= 218,
+            "the whole row fits: {starts:?}"
+        );
+        for (item, &x) in items.iter().zip(&starts) {
+            let LevelItem::Station(station) = item else {
+                unreachable!()
+            };
+            let name: String = rows[0].chars().skip(x + 2).collect();
+            assert!(
+                name.starts_with(&format!("{} ", station.name)),
+                "{:?} at {x}: {name:?}",
+                station.name
+            );
+            if !station.is_edge {
+                let headline: String = rows[1].chars().skip(x).collect();
+                assert!(headline.starts_with("1m35s"), "{headline:?}");
+                let detail: String = rows[2].chars().skip(x).collect();
+                assert!(detail.starts_with("1.2 kt"), "{detail:?}");
+            }
+        }
+        assert!(
+            !rows[0].contains('…') && !rows[0].contains('⋯'),
+            "{}",
+            rows[0]
+        );
+    }
+
+    /// Issue #934: short of room, the longest names are cut with `…`
+    /// to one shared width, only as far as the row needs, and a name
+    /// that already fits that width stays whole.
+    #[test]
+    fn a_level_short_of_room_cuts_only_its_longest_names() {
+        let items = eleven_step_run_level();
+        let (rows, _) = paint_level(&items, 176);
+        assert!(rows[0].contains("✓ checkout…──"), "{}", rows[0]);
+        assert!(rows[0].contains("✓ unit_tes…──"), "{}", rows[0]);
+        assert!(rows[0].contains("✓ build_all──"), "{}", rows[0]);
+        assert!(rows[0].contains("✓ announce ──"), "{}", rows[0]);
+        assert!(!rows[0].contains('⋯'), "{}", rows[0]);
+
+        // At 160 columns the eleven steps, `Start` and `End` don't fit
+        // even at ten cells each: every station keeps its ten cells.
+        let (rows, starts) = paint_level(&items, 160);
+        let widths: Vec<usize> = starts.windows(2).map(|w| w[1] - w[0]).collect();
+        assert!(
+            widths
+                .iter()
+                .all(|&w| w == rail::STATION_WIDTH + rail::NORMAL_CONNECTOR),
+            "{widths:?}"
+        );
+        assert!(rows[0].contains("✓ checkou…──"), "{}", rows[0]);
+        assert!(rows[0].contains("✓ lint "), "{}", rows[0]);
     }
 }
 
