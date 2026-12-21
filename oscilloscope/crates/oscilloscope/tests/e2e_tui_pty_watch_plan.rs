@@ -100,7 +100,7 @@ fn spawn_engine(engine: &str, work: &Path, doc: &Path, run_dir: &Path, home: &Te
     cmd.spawn().expect("spawn the engine")
 }
 
-/// `osi watch --plan` starts before the run has written anything, so
+/// `osi watch --plan` starts while the run has written nothing yet, so
 /// the run's inputs are only known once its first state lands: the
 /// plan compiles then, and `later`, which hasn't started, is drawn as
 /// waiting on the Tape and on the Flow.
@@ -145,7 +145,7 @@ fn later_step_waits(engine: &str) {
     send_bytes(&mut master, b"q");
     let status = wait_with_timeout(osi, Duration::from_secs(20));
     assert!(status.success(), "osi watch should exit 0, got {status:?}");
-    // A SIGTERM ends the engine's own `sleep` step before it exits.
+    // A SIGTERM: the engine ends its own `sleep` step as it exits.
     unsafe {
         libc::kill(engine_child.id() as i32, libc::SIGTERM);
     }

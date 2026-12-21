@@ -142,7 +142,8 @@ struct WatchArgs {
     /// A run directory, or a `state.live.json` file directly.
     target: String,
     /// Compiles this document into a plan, the same one a live `osi
-    /// <doc>` run of it would have from the start -- without it,
+    /// <doc>` run of it would have from the start, with the watched
+    /// run's own inputs once a state of it is read -- without it,
     /// container detection (an `if`/loop vs. a leaf) can briefly fall
     /// back to a snapshot it hasn't seen yet instead.
     #[arg(long, value_name = "doc.yml")]
@@ -154,8 +155,8 @@ struct WatchArgs {
     /// still compiles, just without that merge.
     #[arg(long, value_name = "config.json")]
     config: Option<PathBuf>,
-    /// `-e key=value` inputs `--plan`'s document needs to compile
-    /// -- the same ones the watched run itself was given, if any.
+    /// `-e key=value` inputs for `--plan`'s document, laid over the
+    /// watched run's own inputs.
     #[arg(short = 'e', value_name = "key=value")]
     set: Vec<String>,
     /// Forces the plain-text stream even on a TTY -- the TUI's

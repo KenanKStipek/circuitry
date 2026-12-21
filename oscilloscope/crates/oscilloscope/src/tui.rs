@@ -18564,8 +18564,8 @@ fn flow_paint_band(
 }
 
 /// A level station's own width with its whole name showing (issue
-/// #934): the glyph, a space, the name and one blank cell before the
-/// connector, never narrower than `rail::STATION_WIDTH`.
+/// #934): the glyph, a space, the name and one blank cell next to
+/// the connector, never narrower than `rail::STATION_WIDTH`.
 fn flow_level_station_full_width(station: &Station) -> usize {
     (oscilloscope_core::names::display_width(&station.name) + 3).max(rail::STATION_WIDTH)
 }
@@ -30831,6 +30831,73 @@ mod tape_frame_goldens {
             &mut app,
             &[],
         );
+    }
+
+    /// Issue #933: a run osi couldn't compile a plan for says so on
+    /// the status line, in place of what it would otherwise read,
+    /// and leaves the header row as it is.
+    #[test]
+    fn the_status_line_says_why_there_is_no_plan() {
+        let (rendered, flow_screen, now) = build_levels_flow_screen(
+            "nested",
+            17.5,
+            "prime.rounds.iter_1.round.items.iter_1.check",
+            "prime.rounds.iter_1.round.items.iter_1",
+        );
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let zone = frame_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let draw_rows = |notice: Option<&str>| {
+            let mut app = App::new(false);
+            app.follow = true;
+            app.screen = oscilloscope_core::screens::Screen::Flow;
+            app.plan_notice = notice.map(str::to_string);
+            let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
+            terminal
+                .draw(|f| {
+                    draw(
+                        f,
+                        &rendered,
+                        None,
+                        &[],
+                        &mut app,
+                        None,
+                        &ctx,
+                        0,
+                        &now,
+                        None,
+                        None,
+                        Some(&flow_screen),
+                        None,
+                        None,
+                    )
+                })
+                .unwrap();
+            let buffer = terminal.backend().buffer().clone();
+            (0..30u16)
+                .map(|y| {
+                    (0..120u16)
+                        .map(|x| buffer[(x, y)].symbol().to_string())
+                        .collect::<String>()
+                })
+                .collect::<Vec<_>>()
+        };
+        let plain = draw_rows(None);
+        let with_notice = draw_rows(Some(
+            "couldn't compile a plan (required input 'name' missing); running from observations only",
+        ));
+        assert!(
+            with_notice[28].starts_with(" ▸ couldn't compile a plan (required input 'name'"),
+            "{:?}",
+            with_notice[28]
+        );
+        assert_eq!(with_notice[0], plain[0]);
+        assert_ne!(with_notice[28], plain[28]);
     }
 
     #[test]
