@@ -1,0 +1,8 @@
+{
+  "spec_case": "runtime-semantics.md §8.1 (preflight), issue #931",
+  "description": "The run's adapter `openai` has no API key. `greeting` has no other attempt and will skip, `summary` falls back to 'scripted', and `headline` reaches `openai` only behind its first choice `scripted`, a spare: one warning lists the three groups in that order (fall back, skip, lose it as a fallback), and the run answers `headline` and `summary` from `scripted`.",
+  "engines": ["python", "electricity"],
+  "config": "config.json",
+  "expect": "success",
+  "compare_run_warnings": true
+}

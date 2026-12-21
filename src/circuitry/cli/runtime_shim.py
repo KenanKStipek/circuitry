@@ -61,10 +61,12 @@ from ..secrets import runtime_env_secret_paths
 from .allowlist import (
     check_allowlist,
     collect_adapter_usages,
+    dependent_usages,
     hard_effect_names,
     is_hard_adapter_dependency,
     profile_provider_denials,
     soft_dependency_outcomes,
+    spare_effect_names,
     walk_orchestration_refs,
 )
 from .config import CircuitryConfig, trust_store_path
@@ -2304,6 +2306,11 @@ def classify_preflight_results(
     effect with a later attempt on an adapter that is not failing here (the
     run's own *run_adapter*, or one of its ``provider_fallbacks``) falls back
     to the first such adapter; one with none left skips.
+
+    An effect that reaches a failing adapter only after an attempt on an
+    adapter not failing here has it as a spare (#931): the earlier attempt
+    answers first, so the spare never makes the adapter required, and the
+    warning says the effect loses it as a fallback.
     """
     orch = load_orchestration_file(orchestration_path, file_cache=file_cache)
     usages = collect_adapter_usages(orch, run_adapter or None)
@@ -2312,6 +2319,7 @@ def classify_preflight_results(
         for label, result in results
         if not result.ok and label.startswith("adapter:")
     }
+    dependent = dependent_usages(usages, unavailable)
     hard: list[tuple[str, CheckResult]] = []
     soft: list[tuple[str, CheckResult]] = []
     for label, result in results:
@@ -2319,14 +2327,16 @@ def classify_preflight_results(
             hard.append((label, result))
             continue
         adapter_name = label.split(":", 1)[1]
-        if (
-            not is_known_adapter(adapter_name, runtime)
-            or is_hard_adapter_dependency(adapter_name, usages)
+        spares = spare_effect_names(adapter_name, usages, unavailable)
+        # An adapter every effect reaches only as a spare is never required.
+        if not is_known_adapter(adapter_name, runtime) or (
+            (adapter_name in dependent or not spares)
+            and is_hard_adapter_dependency(adapter_name, dependent)
         ):
             # Name the non-skippable effect(s) when we have that detail —
             # the mixed case (one skippable, one not) otherwise reads as an
             # unqualified adapter failure with no clue which effect forces it.
-            required_by = hard_effect_names(adapter_name, usages)
+            required_by = hard_effect_names(adapter_name, dependent)
             if required_by:
                 message = (
                     f"adapter '{adapter_name}' unavailable; "
@@ -2341,13 +2351,15 @@ def classify_preflight_results(
             else:
                 hard.append((label, result))
             continue
-        falls_back, skips = soft_dependency_outcomes(adapter_name, usages, unavailable)
+        falls_back, skips = soft_dependency_outcomes(adapter_name, dependent, unavailable)
         outcomes = [
             f"effects {effects} will fall back to '{target}'"
             for target, effects in falls_back.items()
         ]
-        if skips or not outcomes:
+        if skips or not (outcomes or spares):
             outcomes.append(f"effects {skips} will skip")
+        if spares:
+            outcomes.append(f"effects {spares} lose it as a fallback")
         message = f"adapter '{adapter_name}' unavailable; " + "; ".join(outcomes)
         if result.message:
             message += f" ({result.message})"

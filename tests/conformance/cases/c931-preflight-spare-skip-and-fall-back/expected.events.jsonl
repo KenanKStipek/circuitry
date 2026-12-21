@@ -1,0 +1,10 @@
+{"v":1,"seq":0,"ts":"2026-12-21T17:02:05.077Z","ev":"run_start","run_id":"4672de08-b132-450e-95a2-37864409d689","orchestration":"orchestration.yml","label":"c931-preflight-spare-skip-and-fall-back","config":"config.json","engine":"cof 0.1.0","pid":49136}
+{"v":1,"seq":1,"ts":"2026-12-21T17:02:05.078Z","ev":"start","id":0,"path":"prime"}
+{"v":1,"seq":2,"ts":"2026-12-21T17:02:05.078Z","ev":"start","id":1,"path":"prime.greeting"}
+{"v":1,"seq":3,"ts":"2026-12-21T17:02:05.080Z","ev":"end","id":1,"path":"prime.greeting","ok":false,"ms":2,"error":"All adapter attempts failed: [{'adapter': 'openai', 'model': 'm', 'status': 'failed', 'error': 'OpenAI API key not found. Set OPENAI_API_KEY in the environment (recommended: ~/.config/circuitry/.env). Run `cof doctor` to verify.', 'tokens_sent': None, 'tokens_received': None}]"}
+{"v":1,"seq":4,"ts":"2026-12-21T17:02:05.080Z","ev":"start","id":2,"path":"prime.headline"}
+{"v":1,"seq":5,"ts":"2026-12-21T17:02:05.081Z","ev":"end","id":2,"path":"prime.headline","ok":true,"ms":0}
+{"v":1,"seq":6,"ts":"2026-12-21T17:02:05.081Z","ev":"start","id":3,"path":"prime.summary"}
+{"v":1,"seq":7,"ts":"2026-12-21T17:02:05.081Z","ev":"end","id":3,"path":"prime.summary","ok":true,"ms":1}
+{"v":1,"seq":8,"ts":"2026-12-21T17:02:05.081Z","ev":"end","id":0,"path":"prime","ok":true,"ms":3}
+{"v":1,"seq":9,"ts":"2026-12-21T17:02:05.081Z","ev":"run_end","ok":true}

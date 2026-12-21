@@ -69,7 +69,10 @@ orchestration declares is a **hard** dependency — a failing `check()` fails
 adapter into being a **soft** dependency by setting `on_error: skip` (or
 `continue`) on every `prompt` effect that uses it: preflight then downgrades
 a failing `check()` to a warning naming the effects that will fall back to
-another adapter or skip, instead of hard-failing the run. This is orchestration-file authoring policy, not
+another adapter or skip, instead of hard-failing the run. An adapter a prompt
+reaches only behind an attempt on an adapter whose `check()` passes is a spare
+for that prompt: it never makes the adapter a hard dependency, and the warning
+names the prompt as losing it as a fallback. This is orchestration-file authoring policy, not
 something an adapter implementation controls — see the `prompt` effect's
 `on_error` field in `docs/orchestration-reference.md` for the full rule.
 
