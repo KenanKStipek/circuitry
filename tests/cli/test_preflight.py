@@ -487,7 +487,8 @@ def test_classify_passes_over_an_unavailable_fallback(tmp_path: Path) -> None:
 
 
 # An adapter a prompt reaches only after an attempt on an adapter preflight
-# finds ready is a spare for that prompt (#931): it warns, it never blocks.
+# did not report unavailable is a spare for that prompt (#931): it warns, it
+# never blocks.
 
 _SPARE_OPENAI_WARNING = (
     "adapter 'openai' unavailable; effects ['headline'] lose it as a fallback "
@@ -711,6 +712,102 @@ def test_classify_names_only_the_prompts_that_require_an_adapter_with_a_spare_to
         )
     ]
     assert warnings == []
+
+
+# A prompt without `provider:` tries the run's adapter first, so with a run
+# adapter other than the document's `adapter:`, an attempt the run never
+# makes does not make a later one a spare.
+
+_RUN_ADAPTER_FIRST_DOCUMENT = (
+    "adapter: scripted\nmodel: m\n"
+    "effects:\n"
+    "  - {type: prompt, name: greeting, provider: openai, on_error: skip, template: x}\n"
+    "  - type: prompt\n"
+    "    name: headline\n"
+    "    provider_fallbacks: [anthropic]\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("headline_on_error", "expected_errors", "expected_anthropic_warnings"),
+    [
+        (
+            None,
+            [
+                (
+                    "adapter:anthropic: not ready — adapter 'anthropic' unavailable; "
+                    "required by effects ['headline'] (down)"
+                )
+            ],
+            [],
+        ),
+        (
+            "skip",
+            [],
+            ["adapter 'anthropic' unavailable; effects ['headline'] will skip (down)"],
+        ),
+    ],
+)
+def test_classify_starts_a_prompt_without_provider_on_the_run_adapter(
+    tmp_path: Path,
+    headline_on_error: str | None,
+    expected_errors: list[str],
+    expected_anthropic_warnings: list[str],
+) -> None:
+    p = _write(
+        tmp_path,
+        "orch.yml",
+        _RUN_ADAPTER_FIRST_DOCUMENT
+        + (f"    on_error: {headline_on_error}\n" if headline_on_error else "")
+        + "    template: y\n",
+    )
+    hard, soft = classify_preflight_results(
+        p,
+        [_SCRIPTED_READY, _OPENAI_DOWN, _ANTHROPIC_DOWN],
+        run_adapter="openai",
+    )
+    assert format_preflight_errors(hard) == expected_errors
+    assert format_preflight_warnings(soft) == [
+        "adapter 'openai' unavailable; effects ['greeting'] will skip (off)",
+        *expected_anthropic_warnings,
+    ]
+
+
+def test_run_with_adapter_flag_requires_the_fallback_behind_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    _write(tmp_path, "replies.yaml", "prime.headline:\n  - text: A headline from scripted\n")
+    p = _write(
+        tmp_path, "orch.yml", _RUN_ADAPTER_FIRST_DOCUMENT + "    template: y\n"
+    )
+    config = _write(
+        tmp_path,
+        "config.json",
+        json.dumps(
+            {
+                "default_adapter": "scripted",
+                "default_model": "m",
+                "runtime": {
+                    "adapters": {
+                        "scripted": {"replies_file": str(tmp_path / "replies.yaml")}
+                    }
+                },
+            }
+        ),
+    )
+    out = tmp_path / "out.json"
+    result = typer.testing.CliRunner().invoke(
+        app,
+        ["run", str(p), "--config", str(config), "--adapter", "openai", "--out", str(out)],
+    )
+    output = " ".join(result.output.split())
+    assert result.exit_code != 0, result.output
+    assert "Preflight failed" in output, result.output
+    assert (
+        "adapter 'anthropic' unavailable; required by effects ['headline']" in output
+    ), result.output
 
 
 def test_validate_fails_without_on_error_same_orchestration(tmp_path: Path) -> None:

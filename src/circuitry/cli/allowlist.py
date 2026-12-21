@@ -141,8 +141,10 @@ def collect_adapter_usages(
     since there's no effect to prove it's safe to skip.
 
     *run_adapter* is the run's own adapter, a prompt's attempt after its
-    ``provider:`` (see ``PromptRuntime._build_attempts``); it goes into each
-    usage's ``later_adapters`` and records no usage of its own.
+    ``provider:``, and the first attempt of a prompt without one (see
+    ``PromptRuntime._build_attempts``); it goes into each usage's
+    ``earlier_adapters`` or ``later_adapters`` and records no usage of its
+    own.
     """
     usages: dict[str, list[AdapterUsage]] = {}
     if isinstance(orch, dict):
@@ -176,34 +178,44 @@ def _walk_effects_usages(
             if on_error not in ("fail", "skip", "continue"):
                 on_error = "fail"
             primary = effect.get("provider")
-            adapter_name = (
+            primary_adapter = (
                 _provider_token_to_adapter(primary)
                 if isinstance(primary, str)
                 else None
             )
-            if not adapter_name:
-                adapter_name = default_adapter
+            adapter_name = primary_adapter or default_adapter
             fallback_names = [
                 fb_name
                 for tok in effect.get("provider_fallbacks") or []
                 if isinstance(tok, str)
                 and (fb_name := _provider_token_to_adapter(tok))
             ]
-            # The prompt's attempts in `PromptRuntime._build_attempts`'s
-            # order: its own adapter, the run's, then its fallbacks.
+            # The prompt's attempts in `PromptRuntime._build_attempts`'s order:
+            # its `provider:`, the run's adapter, then its fallbacks. Without
+            # `provider:` the first attempt is the run's adapter, or the
+            # document's `adapter:` when the run's is not known.
+            first_attempt = primary_adapter or run_adapter or default_adapter
             attempt_adapters = [
                 name
-                for name in (adapter_name, run_adapter, *fallback_names)
+                for name in (first_attempt, run_adapter, *fallback_names)
                 if name
             ]
             for name in ([adapter_name] if adapter_name else []) + fallback_names:
-                first = attempt_adapters.index(name)
+                if name in attempt_adapters:
+                    first = attempt_adapters.index(name)
+                    later = tuple(attempt_adapters[first + 1 :])
+                    earlier = tuple(attempt_adapters[:first])
+                else:
+                    # The document's `adapter:` when the run's adapter is a
+                    # different one: the run never tries it.
+                    later = tuple(attempt_adapters)
+                    earlier = ()
                 usages.setdefault(name, []).append(
                     AdapterUsage(
                         effect_name,
                         on_error,
-                        tuple(attempt_adapters[first + 1 :]),
-                        tuple(attempt_adapters[:first]),
+                        later_adapters=later,
+                        earlier_adapters=earlier,
                     )
                 )
         elif etype == "dynamic":
