@@ -12,9 +12,10 @@ use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
 use support::{
-    ELECTRICITY_CONFIG, TestHome, assert_no_leftover_process, e2e_electricity_enabled, e2e_enabled,
-    open_pty, resize_pty, send_bytes, spawn_osi_on_pty, wait_for_screen, wait_with_timeout,
-    write_doc,
+    AutoKill, ELECTRICITY_CONFIG, TestHome, assert_no_leftover_process, e2e_electricity_enabled,
+    e2e_enabled, engine_pid_for_doc, open_pty, osi_command, resize_pty, send_bytes,
+    spawn_osi_on_pty, wait_for_registry_entries, wait_for_screen, wait_for_step_start,
+    wait_with_timeout, write_doc,
 };
 
 /// A document with a required input: `hold` keeps the run going while
@@ -254,4 +255,78 @@ fn a_plan_osi_watch_cant_compile_is_said_on_the_status_line_on_electricity() {
         return;
     }
     plan_failure_is_said_on_the_status_line("electricity");
+}
+
+/// Bare `osi` attaches to the one live run it discovers, launched by
+/// `osi <doc> -e name=World --log`: the plan compiles from the
+/// registry's own document and the run's own inputs, so `later` is
+/// drawn as waiting.
+fn attached_run_has_its_plan(engine: &str) {
+    let home = TestHome::new();
+    let work = tempfile::tempdir().unwrap();
+    let out = tempfile::tempdir().unwrap();
+    let doc = write_doc(work.path(), "do.yml", DOC);
+    let config = write_doc(work.path(), "config.json", ELECTRICITY_CONFIG);
+    let mut launch = osi_command(&home);
+    launch
+        .current_dir(work.path())
+        .arg(&doc)
+        .arg(&config)
+        .arg("--engine")
+        .arg(engine)
+        .arg("-e")
+        .arg("name=World")
+        .arg("--out-dir")
+        .arg(out.path())
+        .arg("--log")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let mut launcher = AutoKill::new(launch.spawn().expect("spawn osi --log"));
+    wait_for_step_start(
+        &out.path().join("events.jsonl"),
+        "prime.hold",
+        Duration::from_secs(30),
+    );
+    let runs_dir = home.path().join("runs");
+    wait_for_registry_entries(&runs_dir, 1, Duration::from_secs(10));
+    launcher.set_engine_pid(engine_pid_for_doc(&runs_dir, out.path()));
+
+    let (master, slave_path) = open_pty();
+    resize_pty(&slave_path, 160, 45);
+    let mut master = master;
+    let captured_buf = support::drain_continuously(master.try_clone().expect("dup the pty master"));
+    let attached = AutoKill::new(spawn_osi_on_pty(&home, &slave_path, &[]));
+
+    wait_for_screen(&captured_buf, Duration::from_secs(30), |s| {
+        s.contains("TAPE")
+            && s.lines().any(|l| l.contains("● hold"))
+            && s.lines().any(|l| l.contains("· later"))
+    });
+
+    send_bytes(&mut master, b"q");
+    let status = wait_with_timeout(attached.into_inner(), Duration::from_secs(30));
+    assert!(
+        status.success(),
+        "q on an attached run should exit 0, got {status:?}"
+    );
+    drop(launcher);
+    assert_no_leftover_process(out.path());
+}
+
+#[test]
+fn an_attached_run_compiles_its_plan_with_its_own_inputs() {
+    if !e2e_enabled() {
+        eprintln!("skipping: OSI_E2E_COF not set or cof not on PATH");
+        return;
+    }
+    attached_run_has_its_plan("cof");
+}
+
+#[test]
+fn an_attached_run_compiles_its_plan_with_its_own_inputs_on_electricity() {
+    if !e2e_electricity_enabled() {
+        eprintln!("skipping: OSI_E2E_ELECTRICITY not set or electricity not on PATH");
+        return;
+    }
+    attached_run_has_its_plan("electricity");
 }
