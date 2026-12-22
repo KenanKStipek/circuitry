@@ -499,6 +499,8 @@ pub struct PlanTree {
     root: TrieNode,
     has_plan: bool,
     all_paths: Vec<String>,
+    /// Where each path first comes in `all_paths`.
+    positions: HashMap<String, usize>,
     /// Every leaf's own display path (a subset of `all_paths`,
     /// `iter_*` placeholder included) — the header's own "effects done
     /// out of planned" (DESIGN.md §6.3) needs exactly these, not a
@@ -573,6 +575,7 @@ impl PlanTree {
             root: TrieNode::default(),
             has_plan: false,
             all_paths: Vec::new(),
+            positions: HashMap::new(),
             leaf_paths: Vec::new(),
             countable_paths: Vec::new(),
             earlier_siblings: HashMap::new(),
@@ -596,6 +599,12 @@ impl PlanTree {
     /// per-pass rows come from what's observed.
     pub fn all_paths(&self) -> &[String] {
         &self.all_paths
+    }
+
+    /// Where a step comes in the plan's own order; every pass of a loop
+    /// has the same place. `None` for a path that isn't in the plan.
+    pub fn position(&self, path: &str) -> Option<usize> {
+        self.positions.get(&normalize_pass_segments(path)).copied()
     }
 
     /// Every leaf's own display path (`iter_*` placeholder included) —
@@ -790,9 +799,14 @@ impl PlanTree {
             loader,
         };
         walk_op(&program.root, None, None, &mut trie, &mut ctx);
+        let mut positions = HashMap::new();
+        for (at, path) in all_paths.iter().enumerate() {
+            positions.entry(path.clone()).or_insert(at);
+        }
         PlanTree {
             root: trie,
             has_plan: true,
+            positions,
             all_paths,
             leaf_paths,
             countable_paths,

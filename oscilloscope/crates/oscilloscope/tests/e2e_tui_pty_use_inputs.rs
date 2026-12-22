@@ -49,7 +49,7 @@ fn write_documents(work: &Path) -> PathBuf {
     write_doc(work, "main.yml", MAIN_DOC)
 }
 
-fn test_step_waits_on_the_tape_and_the_flow(captured_buf: &DrainedPty, master: &mut File) {
+fn child_steps_are_on_the_tape_and_the_flow(captured_buf: &DrainedPty, master: &mut File) {
     wait_for_screen(captured_buf, Duration::from_secs(30), |s| {
         s.contains("TAPE")
             && s.contains("1 Ahead")
@@ -58,9 +58,7 @@ fn test_step_waits_on_the_tape_and_the_flow(captured_buf: &DrainedPty, master: &
     });
     send_bytes(master, b"2");
     wait_for_screen(captured_buf, Duration::from_secs(20), |s| {
-        s.contains("FLOW")
-            && s.lines()
-                .any(|l| l.contains("● compile") && l.contains("· test"))
+        s.contains("FLOW") && s.contains("● build") && s.contains("╚═ ● compile")
     });
 }
 
@@ -91,7 +89,7 @@ fn own_run(engine: &str) {
     wait_for_registry_entries(&runs_dir, 1, Duration::from_secs(30));
     osi.set_engine_pid(engine_pid_for_doc(&runs_dir, out.path()));
 
-    test_step_waits_on_the_tape_and_the_flow(&captured_buf, &mut master);
+    child_steps_are_on_the_tape_and_the_flow(&captured_buf, &mut master);
     drop(osi);
     assert_no_leftover_process(out.path());
 }
@@ -138,7 +136,7 @@ fn watched_and_attached_run(engine: &str) {
         let captured_buf =
             support::drain_continuously(master.try_clone().expect("dup the pty master"));
         let osi = AutoKill::new(spawn_osi_on_pty(&home, &slave_path, args));
-        test_step_waits_on_the_tape_and_the_flow(&captured_buf, &mut master);
+        child_steps_are_on_the_tape_and_the_flow(&captured_buf, &mut master);
         send_bytes(&mut master, b"q");
         let status = wait_with_timeout(osi.into_inner(), Duration::from_secs(30));
         assert!(status.success(), "q should exit 0, got {status:?}");

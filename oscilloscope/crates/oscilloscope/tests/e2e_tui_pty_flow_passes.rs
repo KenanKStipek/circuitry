@@ -15,40 +15,38 @@ use support::{
     write_doc,
 };
 
-/// Two passes at once, each with two one-second steps in turn.
+/// Three passes at once, each with two steps in turn: one second each
+/// in the first two, and a minute in the third, which keeps the loop
+/// running until the test cancels it.
 const DOC: &str = "\
 interface:
   inputs:
-    items: {type: array, default: [1, 2]}
+    items: {type: array, default: [1, 1, 60]}
 effects:
   - type: loop
     name: fan
     flow: tree
-    max_concurrency: 2
+    max_concurrency: 3
     each: {in: \"input.items\", as: \"item\"}
     body:
       - type: tool
         name: first
         provider: shell
-        params: {command: sleep, args: [\"1\"], allowed_commands: [sleep]}
+        params: {command: sleep, args: [\"{{item}}\"], allowed_commands: [sleep]}
       - type: tool
         name: second
         provider: shell
-        params: {command: sleep, args: [\"1\"], allowed_commands: [sleep]}
+        params: {command: sleep, args: [\"{{item}}\"], allowed_commands: [sleep]}
 ";
 
-/// The seconds a finished lane of the band reads, for every row of
-/// `screen` with one (`═╦═ ✓ pass 1   2.0s`).
+/// The seconds a finished lane reads, for every row of `screen` with
+/// one (`╠═ ✓ pass 1   2.0s`).
 fn finished_lane_seconds(screen: &str) -> Vec<f64> {
     screen
         .lines()
-        .filter(|l| {
-            ['\u{2566}', '\u{2560}', '\u{255a}']
-                .iter()
-                .any(|j| l.contains(*j))
-        })
+        .filter(|l| ['\u{2560}', '\u{255a}'].iter().any(|j| l.contains(*j)))
         .filter_map(|l| {
-            let lane = &l[l.find("\u{2713} pass ")?..];
+            let lane = &l[l.find("\u{2550} \u{2713} ")?..];
             lane.split_whitespace()
                 .find_map(|word| word.strip_suffix('s')?.parse().ok())
         })
@@ -79,21 +77,22 @@ fn check(engine: &str) {
         ],
     );
     wait_for_screen(&captured_buf, Duration::from_secs(60), |s| {
-        s.contains("Ended")
+        s.contains("Running")
     });
     send_bytes(&mut master, b"2");
-    let flow = wait_for_screen(&captured_buf, Duration::from_secs(20), |s| {
-        s.contains("FLOW") && finished_lane_seconds(s).len() == 2
+    // Each finished pass reads the time of both its steps.
+    wait_for_screen(&captured_buf, Duration::from_secs(20), |s| {
+        let seconds = finished_lane_seconds(s);
+        s.contains("FLOW") && seconds.len() == 2 && seconds.iter().all(|s| *s >= 2.0)
     });
-    let seconds = finished_lane_seconds(&flow);
-    assert!(
-        seconds.iter().all(|s| *s >= 2.0),
-        "each finished pass reads the time of both its steps, got {seconds:?}; screen:\n{flow}"
-    );
 
     send_bytes(&mut master, b"q");
-    let status = wait_with_timeout(child, Duration::from_secs(20));
-    assert!(status.success(), "osi should exit 0, got {status:?}");
+    wait_for_screen(&captured_buf, Duration::from_secs(20), |s| {
+        s.contains("cancel the run")
+    });
+    send_bytes(&mut master, b"y");
+    let status = wait_with_timeout(child, Duration::from_secs(60));
+    assert_eq!(status.code(), Some(130), "osi should exit 130 (cancelled)");
     assert_no_leftover_process(work.path());
 }
 

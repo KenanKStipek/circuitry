@@ -101,16 +101,20 @@ fn is_ahead(status: StatusKind) -> bool {
     edge_style(status) == EdgeStyle::Ahead
 }
 
+/// The steps of `path` in plan order: rows come in the order they
+/// started, which parallel branches needn't share with the plan.
 fn children<'a>(path: &str, ctx: &Ctx<'a>) -> Vec<&'a Row> {
     let Some(at) = ctx.unfolded_rows.iter().position(|r| r.path == path) else {
         return Vec::new();
     };
     let depth = ctx.unfolded_rows[at].depth;
-    ctx.unfolded_rows[at + 1..]
+    let mut steps: Vec<&Row> = ctx.unfolded_rows[at + 1..]
         .iter()
         .take_while(|r| r.depth > depth)
         .filter(|r| r.depth == depth + 1)
-        .collect()
+        .collect();
+    steps.sort_by_cached_key(|r| ctx.plan.position(&r.path).unwrap_or(usize::MAX));
+    steps
 }
 
 /// The plan's steps after `path` in its container.
@@ -923,6 +927,41 @@ mod tests {
             doing(&track),
             parts(&["turn 4", "bash task order", "ctx 30k"])
         );
+    }
+
+    /// A branch that started before the one written above it doesn't
+    /// come before it, on the track or below the rule.
+    #[test]
+    fn phases_and_lanes_are_in_plan_order_whichever_started_first() {
+        let tool = |name: &str| {
+            format!(
+                "{{type: tool, name: {name}, provider: shell, params: {{command: \"true\", allowed_commands: [\"true\"]}}}}"
+            )
+        };
+        let document = format!(
+            "name: main\neffects:\n  - {}\n  - type: dynamic\n    name: fan\n    flow: tree\n    effects:\n      - {}\n      - {}\n",
+            tool("zero"),
+            tool("two"),
+            tool("one"),
+        );
+        let running = |at: &str| json!({"value": null, "meta": {"created_at": at, "completed_at": null, "provider": "shell"}});
+        let state = json!({"prime": {
+            "meta": {"created_at": FIRST},
+            "zero": {"value": "", "meta": {"created_at": FIRST, "completed_at": FIRST, "provider": "shell"}},
+            "fan": {"value": null, "meta": {"created_at": FIRST, "completed_at": null},
+                "one": running("2026-01-01T00:00:01Z"),
+                "two": running("2026-01-01T00:00:02Z"),
+            },
+        }});
+        let track = track_of(&document, &state);
+        let phases: Vec<&str> = track.phases.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(phases, ["zero", "fan"]);
+        let lanes: Vec<&str> = track.opened[0]
+            .rows
+            .iter()
+            .map(|r| r.name.as_str())
+            .collect();
+        assert_eq!(lanes, ["two", "one"]);
     }
 
     /// Between two tool calls the text has no tool, and the transcript

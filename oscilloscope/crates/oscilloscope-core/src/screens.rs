@@ -6224,15 +6224,9 @@ pub struct FlowScreen {
     /// build_rail`] exactly as it always has (issue #863's own level
     /// never applies there).
     pub rail: crate::rail::Rail,
-    /// The level the rail pane itself actually draws (issue #863) --
-    /// `oscilloscope_core::level::choose_level`'s own choice, as the
-    /// caller resolved it (following or not, and the run-ended
-    /// override following alone gets).
+    /// The level the track draws: the run's own while following,
+    /// else the one `enter` or `esc` left it at.
     pub level: String,
-    /// `level`'s own direct children, as [`crate::rail::
-    /// build_level_rail`] drew them -- what the rail pane itself
-    /// paints while on the Flow screen.
-    pub level_items: Vec<crate::rail::LevelItem>,
     /// The level's phases, and the running one opened below them.
     pub track: crate::track::Track,
     /// The breadcrumb above the rail (`oscilloscope_core::level::
@@ -6633,22 +6627,9 @@ pub fn build_flow(
     run_ended_at: Option<&str>,
     now: &str,
     level: &str,
-    expanded_quick_steps: &BTreeSet<String>,
 ) -> FlowScreen {
     let mut rail = crate::rail::build_rail(rows, flat, plan, header, state, zone, model, now);
     crate::rail::cap_running_lanes(&mut rail.items, &|path| model.running_or_queued_bound(path));
-    let level_items = crate::rail::build_level_rail(
-        rows,
-        flat,
-        plan,
-        header,
-        state,
-        zone,
-        model,
-        now,
-        level,
-        expanded_quick_steps,
-    );
     let track =
         crate::rail::build_level_track(rows, flat, plan, header, state, zone, model, now, level);
     let breadcrumb = crate::level::breadcrumb(rows, flat, plan, level);
@@ -6806,7 +6787,6 @@ pub fn build_flow(
     FlowScreen {
         rail,
         level: level.to_string(),
-        level_items,
         track,
         breadcrumb,
         level_neighbours,
@@ -9975,7 +9955,6 @@ mod tests {
                 Some("2026-01-01T11:46:54Z"),
                 now,
                 "prime",
-                &Default::default(),
             );
             screen
                 .selected_step
@@ -10156,7 +10135,6 @@ mod tests {
             None,
             "2026-10-08T11:00:10Z",
             "prime",
-            &Default::default(),
         );
         assert!(screen.selected_step.is_none());
         let decision = screen.selected_decision.expect("a decision selection");
@@ -10220,7 +10198,6 @@ mod tests {
             None,
             "2026-10-08T11:00:10Z",
             "prime",
-            &Default::default(),
         );
         let pass = screen.selected_pass.expect("the pass is selectable");
         let step = pass.steps.last().expect("the ask step");
@@ -10336,7 +10313,6 @@ mod tests {
             None,
             "2026-10-08T11:00:10Z",
             "prime",
-            &Default::default(),
         );
         assert!(screen.selected_step.is_none());
         let decision = screen.selected_decision.expect("a decision selection");
@@ -13042,7 +13018,6 @@ mod tests {
             None,
             "2026-10-08T11:06:02Z",
             "prime",
-            &Default::default(),
         );
         let last_finished = screen.last_finished.expect("a newest finished step");
         assert_eq!(

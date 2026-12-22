@@ -1124,17 +1124,20 @@ fn pressing_2_during_a_live_run_opens_the_flow_screen() {
         screen.contains("Flow \u{b7}"),
         "expected the Flow screen's own rail pane after pressing 2; screen:\n{screen}"
     );
-    // Issue #863: the level is a container with two or more steps of
-    // its own, or the run -- `gate`'s own `then:` holds one step
-    // (`slow`) alone, so the level stays the run itself, with the
-    // decision drawn alongside the run's own Start/End sentinels,
-    // never just the one leaf station on its own. The breadcrumb row
-    // (`run`, above the Now marker's own row) is only ever drawn by
-    // the level rail -- the earlier, flattened rail had no such row,
-    // so checking for it tells the two apart.
+    // The run's own level: `gate` is its one phase, `slow` the call
+    // opened below it, and the Story names the branch it took. The
+    // breadcrumb row (`run`) is drawn by the Flow alone.
     let screen = wait_for_screen_texts(
         &captured_buf,
-        &["■ Start", "◆", "gate", "slow", "■ End", "Story", "run"],
+        &[
+            "■ Start",
+            "◆",
+            "● gate",
+            "╚═ ● slow",
+            "■ End",
+            "Story",
+            "run",
+        ],
         Duration::from_secs(10),
     );
     {
@@ -1172,13 +1175,8 @@ fn pressing_2_during_a_live_run_opens_the_flow_screen() {
         );
     }
 
-    // → scrolls the rail; this fixture's own rail (three stations)
-    // fits well within the replay's own width regardless, so Now
-    // never actually leaves view and follow resumes on the very
-    // next redraw -- the follow-off/land-back cycle itself is a
-    // buffer-level unit test (`keys::tests::flow_up_down_turns_
-    // follow_off_and_back_on_the_same_way_the_tape_does`); this only
-    // checks that neither key breaks the screen.
+    // → turns follow off, and ← then selects a phase; `f` follows
+    // again.
     let before_right = captured_buf.lock().unwrap().len();
     send_bytes(&mut master, b"\x1b[C");
     std::thread::sleep(Duration::from_millis(400));
@@ -1187,6 +1185,10 @@ fn pressing_2_during_a_live_run_opens_the_flow_screen() {
         "pressing → drew nothing at all"
     );
     send_bytes(&mut master, b"\x1b[D");
+    wait_for_screen(&captured_buf, Duration::from_secs(10), |screen| {
+        screen.contains("Flow \u{b7}") && !screen.contains("Following")
+    });
+    send_bytes(&mut master, b"f");
     wait_for_screen_text(&captured_buf, "Following", Duration::from_secs(10));
 
     send_bytes(&mut master, b"\r");
@@ -1209,7 +1211,7 @@ fn pressing_2_during_a_live_run_opens_the_flow_screen() {
     send_bytes(&mut master, b"?");
     wait_for_screen_texts(
         &captured_buf,
-        &["Help", "select a station"],
+        &["Help", "select a phase"],
         Duration::from_secs(10),
     );
     send_bytes(&mut master, b"\x1b");
@@ -1234,15 +1236,11 @@ fn pressing_2_during_a_live_run_opens_the_flow_screen() {
     assert_no_leftover_process(work.path());
 }
 
-/// Issue #863's own band: `↓`/`↑` select a lane on the Flow
-/// screen over a live loop's own passes, turning follow off and
-/// back on the same way the Tape's own land-back rule does; `+`/`-`
-/// fold and open the band. With room for every lane (a tall enough
-/// pane), the band starts open -- one row per lane -- rather than
-/// folded, so `-`/`+` are exercised in that order here, not `+`
-/// first.
+/// `↓`/`↑` select a row of the running phase opened below the
+/// Flow's track, here a live loop's own passes, which turns follow
+/// off; `f` turns it back on.
 #[test]
-fn flow_up_down_and_plus_minus_select_and_fold_a_live_loops_own_lanes() {
+fn flow_up_down_select_a_live_loops_own_lanes() {
     if !e2e_enabled() {
         eprintln!("skipping: OSI_E2E_COF not set or cof not on PATH");
         return;
@@ -1272,8 +1270,7 @@ fn flow_up_down_and_plus_minus_select_and_fold_a_live_loops_own_lanes() {
 
     wait_for_pattern(&captured_buf, b"\x1b[?1049h", Duration::from_secs(20));
     // Every lane is real and running at once (`max_concurrency: 4`),
-    // so the band never carries an ahead placeholder that `↑`/`↓`
-    // can't actually land on.
+    // so no row is a pass that hasn't started.
     wait_for_step_start(
         &out_dir.path().join("events.jsonl"),
         "prime.fan.iter_3.slow",
@@ -1282,38 +1279,19 @@ fn flow_up_down_and_plus_minus_select_and_fold_a_live_loops_own_lanes() {
     std::thread::sleep(SIGNAL_DELAY);
 
     send_bytes(&mut master, b"2");
-    // The band draws open from the very first frame (DESIGN.md
-    // §6.3g: "it starts open when the pane has the rows"): the
-    // host station, the double-lined top join, one row per lane and
-    // the bottom join, all in the one wait.
     wait_for_screen_texts(
         &captured_buf,
-        &["fan", "═╦═", "╠═ ● b", "╠═ ● c", "╚═ ● d", "═╩══"],
+        &["4 at once", "╠═ ● a", "╠═ ● b", "╠═ ● c", "╚═ ● d"],
         Duration::from_secs(10),
     );
 
-    // `↑` with nothing selected lands on the last lane, `d` -- a
-    // different lane than the one follow is itself on (`a`, the
-    // first running pass): the Selected pane now names it (the
-    // body is one step, so `d`'s own station reads as that step
-    // directly), and the title loses `Following`.
-    send_bytes(&mut master, b"\x1b[A");
+    // Following is on the first running lane, `a`: `↓` goes on to `b`,
+    // which the Selected pane then names, and the title loses
+    // `Following`.
+    send_bytes(&mut master, b"\x1b[B");
     wait_for_screen(&captured_buf, Duration::from_secs(10), |screen| {
-        screen.contains("iter_3") && screen.contains("Selected") && !screen.contains("Following")
+        screen.contains("iter_1 \u{203a} slow \u{b7} Selected") && !screen.contains("Following")
     });
-
-    // `-` folds the band back to its own `N lanes +` block.
-    send_bytes(&mut master, b"-");
-    wait_for_screen_text(&captured_buf, "4 lanes +", Duration::from_secs(10));
-
-    // `+` opens it again -- real lane content (a station per lane)
-    // replaces the folded block.
-    send_bytes(&mut master, b"+");
-    wait_for_screen_texts(
-        &captured_buf,
-        &["╠═ ● b", "╠═ ● c", "╚═ ● d"],
-        Duration::from_secs(10),
-    );
 
     // `f` brings `Following` back.
     send_bytes(&mut master, b"f");
@@ -1354,13 +1332,11 @@ fn doc_while_with_held_second_pass(release_1: &Path, release_2: &Path) -> String
 
 /// Issue #863's own levels, on a sequential `while` loop of two
 /// passes (a quick step, then one that holds until the test
-/// releases it), followed by one more step: while pass 1 runs, with
-/// no key pressed, the breadcrumb names it and the rail holds both
-/// of its own steps; `[` and `]` walk to the other pass once the
-/// loop has moved on, turning follow off and `f` back on; `esc`
-/// shows the run's own level, with the loop collapsed to one
-/// station naming its own progress; `enter` on that station goes
-/// back in.
+/// releases it), followed by one more step: while the passes run,
+/// with no key pressed, the Flow stays at the run's own level with
+/// the running pass opened below the track; `enter` on the loop goes
+/// into that pass; `[` and `]` walk to the other pass and back; `esc`
+/// shows the run's own level again; `f` follows there.
 #[test]
 fn flow_levels_walk_a_while_loops_own_passes_and_back_out_to_the_run() {
     if !e2e_enabled() {
@@ -1401,11 +1377,11 @@ fn flow_levels_walk_a_while_loops_own_passes_and_back_out_to_the_run() {
     std::thread::sleep(SIGNAL_DELAY);
 
     send_bytes(&mut master, b"2");
-    // Pass 1 is live, no key pressed yet: the breadcrumb and both of
-    // the pass's own steps, all in the one wait.
+    // Pass 1 is live, no key pressed yet: the run's own level, with
+    // the running pass opened below it.
     wait_for_screen_texts(
         &captured_buf,
-        &["rounds 1 of ≤5", "quick", "slow"],
+        &["■ Start", "● rounds", "■ End", "pass 1 of ≤5", "╚═ ● slow"],
         Duration::from_secs(10),
     );
 
@@ -1413,13 +1389,45 @@ fn flow_levels_walk_a_while_loops_own_passes_and_back_out_to_the_run() {
     std::fs::write(&release_1, b"").expect("release pass 1's slow step");
 
     // Pass 2 starts on its own, with follow still on and no key
-    // pressed -- the level moves with it.
+    // pressed -- the level stays the run's own.
     wait_for_step_start(
         &out_dir.path().join("events.jsonl"),
         "prime.rounds.iter_1.slow",
         Duration::from_secs(20),
     );
-    wait_for_screen_text(&captured_buf, "rounds 2 of ≤5", Duration::from_secs(10));
+    wait_for_screen_texts(
+        &captured_buf,
+        &["■ Start", "pass 2 of ≤5", "╚═ ● slow", "Following"],
+        Duration::from_secs(10),
+    );
+
+    // `→` turns follow off, `←` selects the last phase and then
+    // the loop's own, and
+    // `enter` goes into its running pass: the breadcrumb names it and
+    // the track holds its own two steps.
+    send_bytes(&mut master, b"\x1b[C");
+    wait_for_screen(&captured_buf, Duration::from_secs(10), |screen| {
+        screen.contains("Flow \u{b7}") && !screen.contains("Following")
+    });
+    send_bytes(&mut master, b"\x1b[D");
+    wait_for_screen_text(
+        &captured_buf,
+        "after \u{b7} Selected",
+        Duration::from_secs(10),
+    );
+    send_bytes(&mut master, b"\x1b[D");
+    wait_for_screen_text(
+        &captured_buf,
+        "\u{256d}\u{2500} rounds",
+        Duration::from_secs(10),
+    );
+    send_bytes(&mut master, b"\r");
+    wait_for_screen(&captured_buf, Duration::from_secs(10), |screen| {
+        screen.contains("rounds 2 of ≤5")
+            && screen.contains("✓ quick")
+            && screen.contains("● slow")
+            && !screen.contains("■ Start")
+    });
 
     // `[` shows pass 1 again: its own breadcrumb, both of its steps
     // (long since finished), and no `Following` any more.
@@ -1436,10 +1444,6 @@ fn flow_levels_walk_a_while_loops_own_passes_and_back_out_to_the_run() {
     wait_for_screen(&captured_buf, Duration::from_secs(10), |screen| {
         screen.contains("rounds 2 of ≤5") && !screen.contains("Following")
     });
-
-    // `f` brings `Following` back.
-    send_bytes(&mut master, b"f");
-    wait_for_screen_text(&captured_buf, "Following", Duration::from_secs(10));
 
     // `esc` shows the run's own level: the loop collapsed to one
     // station, naming its own progress, between the run's own
@@ -1458,6 +1462,14 @@ fn flow_levels_walk_a_while_loops_own_passes_and_back_out_to_the_run() {
     wait_for_screen(&captured_buf, Duration::from_secs(10), |screen| {
         screen.contains("rounds 2 of ≤5") && screen.contains("quick") && screen.contains("slow")
     });
+
+    // `f` follows again, at the run's own level.
+    send_bytes(&mut master, b"f");
+    wait_for_screen_texts(
+        &captured_buf,
+        &["Following", "■ Start", "pass 2 of ≤5"],
+        Duration::from_secs(10),
+    );
 
     // Every key and read above has happened while pass 2's `slow`
     // step was still parked on `release_2` -- only now does it end.
@@ -1522,7 +1534,7 @@ fn flow_levels_walk_a_while_loops_own_passes_and_back_out_to_the_run_on_electric
     send_bytes(&mut master, b"2");
     wait_for_screen_texts(
         &captured_buf,
-        &["rounds 1 of ≤5", "quick", "slow"],
+        &["■ Start", "● rounds", "■ End", "pass 1 of ≤5", "╚═ ● slow"],
         Duration::from_secs(10),
     );
 
@@ -1533,7 +1545,39 @@ fn flow_levels_walk_a_while_loops_own_passes_and_back_out_to_the_run_on_electric
         "prime.rounds.iter_1.slow",
         Duration::from_secs(20),
     );
-    wait_for_screen_text(&captured_buf, "rounds 2 of ≤5", Duration::from_secs(10));
+    wait_for_screen_texts(
+        &captured_buf,
+        &["■ Start", "pass 2 of ≤5", "╚═ ● slow", "Following"],
+        Duration::from_secs(10),
+    );
+
+    // `→` turns follow off, `←` selects the last phase and then
+    // the loop's own, and
+    // `enter` goes into its running pass: the breadcrumb names it and
+    // the track holds its own two steps.
+    send_bytes(&mut master, b"\x1b[C");
+    wait_for_screen(&captured_buf, Duration::from_secs(10), |screen| {
+        screen.contains("Flow \u{b7}") && !screen.contains("Following")
+    });
+    send_bytes(&mut master, b"\x1b[D");
+    wait_for_screen_text(
+        &captured_buf,
+        "after \u{b7} Selected",
+        Duration::from_secs(10),
+    );
+    send_bytes(&mut master, b"\x1b[D");
+    wait_for_screen_text(
+        &captured_buf,
+        "\u{256d}\u{2500} rounds",
+        Duration::from_secs(10),
+    );
+    send_bytes(&mut master, b"\r");
+    wait_for_screen(&captured_buf, Duration::from_secs(10), |screen| {
+        screen.contains("rounds 2 of ≤5")
+            && screen.contains("✓ quick")
+            && screen.contains("● slow")
+            && !screen.contains("■ Start")
+    });
 
     send_bytes(&mut master, b"[");
     wait_for_screen(&captured_buf, Duration::from_secs(10), |screen| {
@@ -1548,9 +1592,6 @@ fn flow_levels_walk_a_while_loops_own_passes_and_back_out_to_the_run_on_electric
         screen.contains("rounds 2 of ≤5") && !screen.contains("Following")
     });
 
-    send_bytes(&mut master, b"f");
-    wait_for_screen_text(&captured_buf, "Following", Duration::from_secs(10));
-
     send_bytes(&mut master, b"\x1b");
     wait_for_screen(&captured_buf, Duration::from_secs(10), |screen| {
         screen.contains("■ Start")
@@ -1563,6 +1604,14 @@ fn flow_levels_walk_a_while_loops_own_passes_and_back_out_to_the_run_on_electric
     wait_for_screen(&captured_buf, Duration::from_secs(10), |screen| {
         screen.contains("rounds 2 of ≤5") && screen.contains("quick") && screen.contains("slow")
     });
+
+    // `f` follows again, at the run's own level.
+    send_bytes(&mut master, b"f");
+    wait_for_screen_texts(
+        &captured_buf,
+        &["Following", "■ Start", "pass 2 of ≤5"],
+        Duration::from_secs(10),
+    );
 
     // Every key and read above has happened while pass 2's `slow`
     // step was still parked on `release_2` -- only now does it end.
@@ -1577,17 +1626,10 @@ fn flow_levels_walk_a_while_loops_own_passes_and_back_out_to_the_run_on_electric
 }
 
 /// Issue #693 item 4: two unnamed `if`s sharing the same host, one
-/// resolving `then` and the other `else` -- selecting each decision
-/// in turn (← after the run ends, issue #704 rule 3) must show that
-/// decision's own condition and branch, never the other's. Both
-/// decisions are already settled by the time the run has ended and
-/// this test selects either one (`find_station` looks a station up
-/// by its own path once the run is over), so this alone does not
-/// prove the suffixes never swap mid-run before that -- see
-/// `rail::tests::a_selection_of_prime_if_keeps_as_own_decision_once_
-/// the_other_resolves` (`oscilloscope-core`) for that.
+/// resolving `then` and the other `else`: the Flow's Story reads each
+/// one's own condition and branch, never the other's.
 #[test]
-fn selecting_either_of_two_unnamed_ifs_on_one_host_shows_its_own_decision() {
+fn two_unnamed_ifs_on_one_host_each_read_their_own_decision() {
     if !e2e_enabled() {
         eprintln!("skipping: OSI_E2E_COF not set or cof not on PATH");
         return;
@@ -1630,44 +1672,20 @@ fn selecting_either_of_two_unnamed_ifs_on_one_host_shows_its_own_decision() {
         "expected the Flow screen after pressing 2; screen:\n{screen}"
     );
 
-    // The run just ended with no `selected_path` of its own set yet
-    // (the display alone falls back to "b_else", the last step the
-    // plan ran) -- the first ← only makes that fallback concrete
-    // (`flow_select_station`'s own `None` case lands back on the
-    // same last station), so it takes two to actually step off it
-    // onto b's own decision.
-    std::thread::sleep(SIGNAL_DELAY);
-    send_bytes(&mut master, b"\x1b[D\x1b[D");
+    // Each decision's own branch, in the Story in plan order.
     let screen = wait_for_screen_texts(
         &captured_buf,
-        &["cel  false", "\u{2192} else", "(inferred)"],
+        &[
+            "\u{2713} a_then",
+            "\u{2713} b_else",
+            "if true \u{2192} then",
+            "if false \u{2192} else",
+        ],
         Duration::from_secs(10),
     );
     assert!(
-        screen.contains("cel  false"),
-        "expected b's own condition once its decision is selected; screen:\n{screen}"
-    );
-    assert!(
-        screen.contains("\u{2192} else") && screen.contains("(inferred)"),
-        "expected b's own else branch, inferred, never a's; screen:\n{screen}"
-    );
-
-    // Two more ← steps: over a's own taken step ("a_then"), then
-    // onto a's own decision.
-    std::thread::sleep(SIGNAL_DELAY);
-    send_bytes(&mut master, b"\x1b[D\x1b[D");
-    let screen = wait_for_screen_texts(
-        &captured_buf,
-        &["cel  true", "\u{2192} then", "(inferred)"],
-        Duration::from_secs(10),
-    );
-    assert!(
-        screen.contains("cel  true"),
-        "expected a's own condition once its decision is selected; screen:\n{screen}"
-    );
-    assert!(
-        screen.contains("\u{2192} then") && screen.contains("(inferred)"),
-        "expected a's own then branch, inferred, never b's; screen:\n{screen}"
+        screen.find("if true \u{2192} then") < screen.find("if false \u{2192} else"),
+        "expected a's decision above b's; screen:\n{screen}"
     );
 
     send_bytes(&mut master, b"q");
@@ -1678,12 +1696,10 @@ fn selecting_either_of_two_unnamed_ifs_on_one_host_shows_its_own_decision() {
 }
 
 /// Issue #779: an unnamed `if` (`a`) whose taken branch is an empty
-/// `else` -- so neither of its own branches ever gets a real step --
-/// drawn on the rail *before* a later unnamed `if` (`b`) that takes
-/// a real step, in plan order, never after it. `a`'s own headline
-/// reads `→ none` (settled, but nothing ran either side) and `b`'s
-/// reads `→ then`; the rail draws every station left to right in
-/// plan order, so `→ none`'s own column must come before `→ then`'s.
+/// `else`, so neither of its own branches ever gets a real step: the
+/// Story reads it as settled with nothing run (`→ none`), and its step
+/// keeps its place on the Flow's track before the step of a later
+/// unnamed `if` (`b`), in plan order.
 #[test]
 fn an_unnamed_ifs_decision_without_evidence_draws_before_a_later_resolved_one() {
     if !e2e_enabled() {
@@ -1727,34 +1743,28 @@ fn an_unnamed_ifs_decision_without_evidence_draws_before_a_later_resolved_one() 
         screen.contains("Flow \u{b7}"),
         "expected the Flow screen after pressing 2; screen:\n{screen}"
     );
-    let screen = wait_for_screen_texts(
+    wait_for_screen_texts(
         &captured_buf,
-        &["\u{2192} none", "\u{2192} then"],
+        &[
+            "\u{b7} a_then",
+            "\u{2713} b_then",
+            "if false \u{2192} none",
+            "if true \u{2192} then",
+        ],
         Duration::from_secs(10),
-    );
-    assert!(
-        screen.contains("\u{2192} none"),
-        "expected a's own vacuous decision to read \"\u{2192} none\"; screen:\n{screen}"
-    );
-    assert!(
-        screen.contains("\u{2192} then"),
-        "expected b's own decision to read \"\u{2192} then\"; screen:\n{screen}"
     );
 
     let whole = captured_buf.lock().unwrap().clone();
     let grid = support::screen_grid(complete_frames(&whole), 200, 60);
     let screen = grid.join("\n");
-    let (none_row, none_col) = find_text(&grid, "\u{2192} none")
-        .unwrap_or_else(|| panic!("expected \u{2192} none on the rail; screen:\n{screen}"));
-    let (then_row, then_col) = find_text(&grid, "\u{2192} then")
-        .unwrap_or_else(|| panic!("expected \u{2192} then on the rail; screen:\n{screen}"));
-    assert_eq!(
-        none_row, then_row,
-        "expected both decisions' own headlines on the same rail row; screen:\n{screen}"
-    );
+    let (a_row, a_col) = find_text(&grid, "\u{b7} a_then")
+        .unwrap_or_else(|| panic!("expected a's own step on the track; screen:\n{screen}"));
+    let (b_row, b_col) = find_text(&grid, "\u{2713} b_then")
+        .unwrap_or_else(|| panic!("expected b's own step on the track; screen:\n{screen}"));
+    assert_eq!(a_row, b_row, "expected one track; screen:\n{screen}");
     assert!(
-        none_col < then_col,
-        "expected a's decision (\u{2192} none) to draw before b's (\u{2192} then), in plan order; screen:\n{screen}"
+        a_col < b_col,
+        "expected a's step before b's, in plan order; screen:\n{screen}"
     );
 
     send_bytes(&mut master, b"q");
@@ -4059,11 +4069,11 @@ fn the_help_overlay_lists_each_other_screens_own_key() {
     send_bytes(&mut master, b"?");
     let screen = wait_for_screen_texts(
         &captured_buf,
-        &["Help · Flow", "select a station", "a station: done"],
+        &["Help · Flow", "select a phase", "a phase or step: done"],
         Duration::from_secs(10),
     );
     assert!(
-        screen.contains("select a station") && screen.contains("a station: done"),
+        screen.contains("select a phase") && screen.contains("a phase or step: done"),
         "expected the Flow's own keys and Key; got:\n{screen}"
     );
     send_bytes(&mut master, b"\x1b");

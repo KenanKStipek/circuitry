@@ -166,15 +166,6 @@ pub struct App {
     /// did (`render::build_folded`), so a group open on one reads
     /// open on the other.
     pub tape_expanded_quick_steps: std::collections::BTreeSet<String>,
-    /// The Flow's own counterpart of `tape_expanded_quick_steps` --
-    /// a group `enter` opened in place on the Flow's own rail
-    /// (`oscilloscope_core::rail::flow_level_quick_group`) never
-    /// opens the Tape's matching group, or the reverse: the two
-    /// screens draw the same steps through unrelated folding passes
-    /// (`fold_rows` for the Tape, `build_level_rail` for the Flow),
-    /// each with its own idea of where the selection and the level
-    /// currently are.
-    pub flow_expanded_quick_steps: std::collections::BTreeSet<String>,
     /// Which screen is on display (issue #626, #632, #650): `0`-`3`
     /// all switch here now. Selection, follow, folding, filters and
     /// collapsed rows
@@ -209,8 +200,7 @@ pub struct App {
     /// sit in the current view.
     pub flow_manual_scroll: bool,
     /// Set by `flow_select_lane` (`↑↓` on the Flow) alongside its own
-    /// land-back check, so `tui::flow_resolve_scroll`/`flow_level_
-    /// resolve_scroll` may keep re-checking the same land-back rule
+    /// land-back check, so the same land-back rule is checked again
     /// on every later redraw, not only the keypress that armed it --
     /// a loop's own "the running pass" is a moving target, so the
     /// pass `↑↓` landed on can start running again several passes
@@ -222,47 +212,34 @@ pub struct App {
     pub flow_land_back_armed: bool,
     /// The rail's own unfolded, unfiltered rows (`render::RenderState::
     /// unfolded_rows`), refreshed on every rebuild: the Flow screen's
-    /// own ↑↓/`+`/`-` keys read this, never `handle_key`'s own `rows`
+    /// own ↑↓ keys read this, never `handle_key`'s own `rows`
     /// (the Tree pane's folded, filter-applied list) -- a pass folding
     /// absorbs into a breadcrumb, or whose body is a single nested
     /// container with no `RowKind::Pass` row of its own, is still on
     /// the rail and must still be reachable.
     pub flow_rows: Vec<Row>,
-    /// The Flow rail's own level: the level actually
-    /// drawn, whether that is `flow_followed_level` while following,
+    /// The Flow's level, as drawn: the run's own while following,
     /// or -- with follow off -- the level a manual `enter`/`esc` last
     /// left it at, which nothing redraws away on its own. `None` only
     /// before the first draw.
     pub flow_level: Option<String>,
-    /// `oscilloscope_core::level::choose_level`'s own previous
-    /// choice, the second argument its own freeze-the-level rule
-    /// needs: only ever set from `choose_level`'s own output while
-    /// following, never from a hand-picked `flow_level` -- a level
-    /// `enter`/`esc` picked by hand must never anchor the walk once
-    /// `f` turns following back on, or a quiet moment with nothing
-    /// live would freeze there instead of wherever following last
-    /// actually was.
-    pub flow_followed_level: Option<String>,
     /// Each running agent's open tool target, with its transcript's
     /// length when it was read.
     pub flow_tool_targets: std::collections::HashMap<String, (u64, Option<String>)>,
     /// Issue #863: `enter`'s own target, `oscilloscope_core::level::
     /// enter_level`'s output against the currently selected station
-    /// or band lane -- `None` on a step, a decision or a parallel
+    /// or opened row -- `None` on a step, a decision or a parallel
     /// section's own host, where `enter` falls through to the plain
     /// full-screen toggle instead. `tui::draw_flow`'s own lifecycle,
-    /// the same as `flow_lane_stations`.
+    /// the same as `flow_phase_stations`.
     pub flow_enter_target: Option<String>,
-    /// `enter`'s own "open in place" target on a merged quick-steps
-    /// station (`oscilloscope_core::rail::flow_level_quick_group`'s
-    /// own answer): `Some(path)` only while that group isn't already
-    /// in `flow_expanded_quick_steps` -- checked ahead of `flow_enter_
-    /// target`, which is `None` for a plain step like this one.
-    pub flow_quick_open_target: Option<String>,
-    /// `↑↓`'s own list: every band lane's own path at the level the
-    /// rail just drew (`rail::flow_level_band_lane_paths`'s own
-    /// output), the same lifecycle as `flow_lane_stations`.
-    pub flow_band_lanes: Vec<String>,
+    /// `↑↓`'s own list: the path of every row opened below the track
+    /// (`flow_track::opened_paths`), the same lifecycle as
+    /// `flow_phase_stations`.
+    pub flow_opened_rows: Vec<String>,
+    /// The row following selects (`track::followed_row`), at the run's
+    /// own level of a running run; `None` anywhere else.
+    pub flow_followed_row: Option<String>,
     /// `esc`'s own target, `oscilloscope_core::level::exit_level`'s
     /// output against the rail's current level -- the level that
     /// holds it, and the station or lane to select there; `None` at
@@ -276,26 +253,12 @@ pub struct App {
     pub flow_pass_prev: Option<String>,
     /// `]`'s own counterpart.
     pub flow_pass_next: Option<String>,
-    /// The level's own stations in plan order (`rail::
-    /// flow_level_stations`'s own output), refreshed on every
+    /// The level's own phases in plan order
+    /// (`flow_track::station_paths`), refreshed on every
     /// rebuild -- `←→` steps through this list with follow off or
     /// the run ended; `tui::draw_flow` is the only thing that ever
     /// rebuilds it, the same lifecycle `flow_rows` already has.
-    pub flow_lane_stations: Vec<String>,
-    /// Per-fork lane-open overrides (issue #691's `+`/`-`), keyed by
-    /// the fork's own path: `0` folds it into its own band, the
-    /// fork's own lane count fully opens it, anything in between is
-    /// only reachable on a loop four lanes wide or more (`+` opens
-    /// three at a time). Absent means the default rule applies
-    /// (folded below 100 columns, or with four lanes or more).
-    pub flow_lanes_open: std::collections::BTreeMap<String, usize>,
-    /// `tui.rs`'s own last-rendered height for the rail's own level
-    /// body (DESIGN.md §6.3g: "it starts open when the pane has the
-    /// rows"), the same `tree_viewport` lifecycle -- a parallel
-    /// section's own band reads this to pick its own default fold,
-    /// against the pane's own row budget rather than a fixed lane
-    /// count.
-    pub flow_rail_rows: u16,
+    pub flow_phase_stations: Vec<String>,
     /// The Signal screen's own scrub cursor (issue #688, §4: `←→`),
     /// a column index from the trace's own start -- `None` means
     /// following Now, the default; any scrub turns follow off, `n`
@@ -397,7 +360,7 @@ pub struct App {
     /// index, pass path)` pair per pass (`tui::loop_pass_line_
     /// paths`'s own output) -- empty whenever the open step's own
     /// detail isn't a loop's at all. One frame stale at worst, the
-    /// same lifecycle `flow_lane_stations` already has.
+    /// same lifecycle `flow_phase_stations` already has.
     pub loop_pass_line_paths: Vec<(usize, String)>,
     /// Issue #710's window rule: the list's own top, in the signed
     /// coordinate `tui::tape_list_window_start` returns (negative or
@@ -468,7 +431,6 @@ impl App {
             details_viewport: 0,
             fold_enabled: true,
             tape_expanded_quick_steps: std::collections::BTreeSet::new(),
-            flow_expanded_quick_steps: std::collections::BTreeSet::new(),
             details_source: Pane::Tree,
             screen: Screen::default(),
             flow_scroll: 0,
@@ -476,17 +438,14 @@ impl App {
             flow_land_back_armed: false,
             flow_rows: Vec::new(),
             flow_level: None,
-            flow_followed_level: None,
             flow_tool_targets: Default::default(),
             flow_enter_target: None,
-            flow_quick_open_target: None,
             flow_exit_target: None,
             flow_pass_prev: None,
             flow_pass_next: None,
-            flow_lane_stations: Vec::new(),
-            flow_band_lanes: Vec::new(),
-            flow_lanes_open: std::collections::BTreeMap::new(),
-            flow_rail_rows: 0,
+            flow_phase_stations: Vec::new(),
+            flow_opened_rows: Vec::new(),
+            flow_followed_row: None,
             signal_cursor_col: None,
             signal_drawn_col: None,
             signal_window_start: None,
@@ -700,64 +659,58 @@ impl App {
     /// against the rail's own width, the only place that knows it.
     const FLOW_SCROLL_STEP: usize = 10;
 
-    /// A row's own path is a loop pass's (issue #677's
-    /// `rail::is_pass_path`, not `RowKind::Pass`): a loop whose body
-    /// is a single container op (an `if`, another loop, a `dynamic`)
-    /// places that op's own entry directly at the pass's own path,
-    /// with no separate `Pass`-kind row there at all.
-    fn row_is_pass(path: &str) -> bool {
-        match path.rsplit_once('.') {
-            Some((parent, _)) => oscilloscope_core::rail::is_pass_path(path, parent),
-            None => false,
-        }
-    }
-
-    /// ↑↓ on the Flow screen: moves the selected lane over the band
-    /// drawn at the current level (`self.flow_band_lanes`, refreshed
+    /// ↑↓ on the Flow screen: moves the selection over the rows
+    /// opened below the track (`self.flow_opened_rows`, refreshed
     /// every redraw against the level the rail just drew) -- never a
-    /// pass or branch the rail doesn't show at this level.
+    /// pass or branch the rail doesn't show at this level. While
+    /// following it starts from the followed row, the one the Selected
+    /// pane shows.
     pub fn flow_select_lane(&mut self, delta: i32) {
-        if self.flow_band_lanes.is_empty() {
+        if self.flow_opened_rows.is_empty() {
             return;
         }
-        let idx = self
-            .selected_path
-            .as_deref()
-            .and_then(|p| self.flow_band_lanes.iter().position(|q| q.as_str() == p));
-        let next = match idx {
-            Some(i) => (i as i32 + delta).clamp(0, self.flow_band_lanes.len() as i32 - 1) as usize,
-            None if delta >= 0 => 0,
-            None => self.flow_band_lanes.len() - 1,
+        let from = if self.follow && self.flow_followed_row.is_some() {
+            &self.flow_followed_row
+        } else {
+            &self.selected_path
         };
-        self.select_tree_path(Some(self.flow_band_lanes[next].clone()));
-        let rows: Vec<&Row> = self.flow_rows.iter().collect();
-        self.follow = self.lands_back_on_the_followed_row(&rows);
+        let idx = from
+            .as_deref()
+            .and_then(|p| self.flow_opened_rows.iter().position(|q| q.as_str() == p));
+        let next = match idx {
+            Some(i) => (i as i32 + delta).clamp(0, self.flow_opened_rows.len() as i32 - 1) as usize,
+            None if delta >= 0 => 0,
+            None => self.flow_opened_rows.len() - 1,
+        };
+        self.select_tree_path(Some(self.flow_opened_rows[next].clone()));
+        self.follow = self.lands_back_on_the_followed_row(&[]);
         self.flow_land_back_armed = true;
     }
 
     /// `←→` on the Flow screen with follow off or the run ended:
     /// moves over the level's own stations, in plan order
-    /// (`self.flow_lane_stations`, refreshed every redraw against
+    /// (`self.flow_phase_stations`, refreshed every redraw against
     /// the level the rail just drew) -- a plain station, a decision
     /// (named or inferred) or a parallel section's own host are all
-    /// stations here, never one of a band's own lanes, which `↑↓`
+    /// stations here, never one of the rows opened below, which `↑↓`
     /// alone reaches.
     pub fn flow_select_station(&mut self, delta: i32) {
-        if self.flow_lane_stations.is_empty() {
+        if self.flow_phase_stations.is_empty() {
             return;
         }
-        let idx = self
-            .selected_path
-            .as_deref()
-            .and_then(|p| self.flow_lane_stations.iter().position(|q| q.as_str() == p));
+        let idx = self.selected_path.as_deref().and_then(|p| {
+            self.flow_phase_stations
+                .iter()
+                .position(|q| q.as_str() == p)
+        });
         let next = match idx {
             Some(i) => {
-                (i as i32 + delta).clamp(0, self.flow_lane_stations.len() as i32 - 1) as usize
+                (i as i32 + delta).clamp(0, self.flow_phase_stations.len() as i32 - 1) as usize
             }
             None if delta >= 0 => 0,
-            None => self.flow_lane_stations.len() - 1,
+            None => self.flow_phase_stations.len() - 1,
         };
-        self.select_tree_path(Some(self.flow_lane_stations[next].clone()));
+        self.select_tree_path(Some(self.flow_phase_stations[next].clone()));
         self.follow = false;
         self.flow_land_back_armed = false;
     }
@@ -809,87 +762,6 @@ impl App {
         // followed row and arm `follow` again, even though `[`/`]`
         // just turned it off here.
         self.flow_land_back_armed = false;
-    }
-
-    /// The fork `+`/`-` act on (issue #677 §9.3's "the selected
-    /// fork's own lanes", issue #691's own follow-up): the nearest
-    /// ancestor of the current selection that is itself a fork host
-    /// (a loop, or a parallel `dynamic`) on `self.flow_rows` -- never
-    /// a fallback to the first loop on the rail once the selection
-    /// isn't inside one, which used to let `+`/`-` silently act on
-    /// an unrelated fork.
-    fn selected_fork_path(&self) -> Option<String> {
-        let mut candidate = self.selected_path.as_deref()?;
-        loop {
-            if self.flow_rows.iter().any(|r| {
-                r.path == candidate
-                    && matches!(
-                        r.kind,
-                        oscilloscope_core::render::RowKind::Loop
-                            | oscilloscope_core::render::RowKind::Dynamic
-                    )
-            }) {
-                return Some(candidate.to_string());
-            }
-            candidate = candidate.rsplit_once('.')?.0;
-        }
-    }
-
-    /// The fork at `fork_path`'s own real lane count: a loop's own
-    /// known total (or however many passes are observed so far
-    /// without one), or a parallel `dynamic`'s own named children --
-    /// the plan already knows that one in full, every immediate
-    /// child row directly under the fork's own path.
-    fn fork_lane_count(&self, fork_path: &str) -> u64 {
-        let is_loop = self
-            .flow_rows
-            .iter()
-            .any(|r| r.path == fork_path && r.kind == oscilloscope_core::render::RowKind::Loop);
-        if is_loop {
-            let observed = self
-                .flow_rows
-                .iter()
-                .filter(|r| {
-                    Self::row_is_pass(&r.path) && r.path.starts_with(&format!("{fork_path}.iter_"))
-                })
-                .count() as u64;
-            self.flow_rows
-                .iter()
-                .find(|r| r.path == fork_path)
-                .and_then(|r| r.loop_progress)
-                .and_then(|p| p.total)
-                .unwrap_or(observed)
-                .max(observed)
-        } else {
-            let prefix = format!("{fork_path}.");
-            self.flow_rows
-                .iter()
-                .filter(|r| {
-                    r.path
-                        .strip_prefix(&prefix)
-                        .is_some_and(|rest| !rest.contains('.'))
-                })
-                .count() as u64
-        }
-    }
-
-    /// `+` (issue #691, §2.3): opens the selected fork's own lanes
-    /// three at a time, up to its own real lane count.
-    pub fn flow_open_lanes(&mut self) {
-        let Some(fork_path) = self.selected_fork_path() else {
-            return;
-        };
-        let lane_count = self.fork_lane_count(&fork_path);
-        let entry = self.flow_lanes_open.entry(fork_path).or_insert(0);
-        *entry = ((*entry as u64 + 3).min(lane_count)) as usize;
-    }
-
-    /// `-` (issue #691): folds the selected fork's own lanes back
-    /// into its own band.
-    pub fn flow_fold_lanes(&mut self) {
-        if let Some(loop_path) = self.selected_fork_path() {
-            self.flow_lanes_open.insert(loop_path, 0);
-        }
     }
 
     /// The orchestration pane's own selection, resetting the details
@@ -1270,11 +1142,6 @@ impl App {
             // lane's own stations, in plan order.
             KeyCode::Left if self.screen == Screen::Flow => self.flow_select_station(-1),
             KeyCode::Right if self.screen == Screen::Flow => self.flow_select_station(1),
-            // Issue #691: `+` opens the selected fork's own lanes
-            // (three at a time, DESIGN.md §2.3's folded loop), `-`
-            // folds them back into the band.
-            KeyCode::Char('+') if self.screen == Screen::Flow => self.flow_open_lanes(),
-            KeyCode::Char('-') if self.screen == Screen::Flow => self.flow_fold_lanes(),
             // Issue #691: ⏎ opens the selected station or pass
             // full-screen, the same toggle the Tape and Signal
             // already share -- only while something actually is
@@ -1299,19 +1166,6 @@ impl App {
             {
                 if let Some(path) = self.selected_path.clone() {
                     self.tape_expanded_quick_steps.insert(path);
-                }
-            }
-            // Issue #863: `enter` on the Flow's own merged
-            // quick-steps station opens it in place, the same
-            // "expand in place" the Tape's own quick-steps row does
-            // just above -- checked ahead of `flow_enter_target`,
-            // which is `None` on a plain step like this one, and so
-            // would otherwise fall through to the full-screen toggle.
-            KeyCode::Enter
-                if self.screen == Screen::Flow && self.flow_quick_open_target.is_some() =>
-            {
-                if let Some(path) = self.flow_quick_open_target.clone() {
-                    self.flow_expanded_quick_steps.insert(path);
                 }
             }
             // Issue #863: `enter` on a container station or a band
@@ -1636,25 +1490,8 @@ impl App {
                     .map(|r| r.path.as_str());
                 target.is_some() && target == self.selected_path.as_deref()
             }
-            // The Flow screen's own default pass (the Selected
-            // pane's own fallback, `screens::default_pass_path`'s
-            // own rule) is the row `↑↓` is really "following" there
-            // -- the running pass, or else the first one in plan
-            // order.
             Screen::Flow => {
-                use oscilloscope_core::model::StatusKind;
-                let target = rows
-                    .iter()
-                    .find(|r| {
-                        r.kind == oscilloscope_core::render::RowKind::Pass
-                            && r.status.kind == StatusKind::Running
-                    })
-                    .or_else(|| {
-                        rows.iter()
-                            .find(|r| r.kind == oscilloscope_core::render::RowKind::Pass)
-                    })
-                    .map(|r| r.path.as_str());
-                target.is_some() && target == self.selected_path.as_deref()
+                self.flow_followed_row.is_some() && self.flow_followed_row == self.selected_path
             }
             _ => false,
         }
@@ -3106,7 +2943,7 @@ mod tests {
         let mut app = App::new(false);
         app.screen = Screen::Flow;
         app.flow_rows = rows.to_vec();
-        app.flow_band_lanes = vec![
+        app.flow_opened_rows = vec![
             "prime.drafts.iter_0".to_string(),
             "prime.drafts.iter_1".to_string(),
         ];
@@ -3118,9 +2955,8 @@ mod tests {
         assert_eq!(app.selected_path.as_deref(), Some("prime.drafts.iter_0"));
     }
 
-    /// Issue #691's own follow-up: `↑↓` turns follow off once it
-    /// moves the selection away from the pass the Flow screen's own
-    /// Selected pane would otherwise default to (the running one),
+    /// Issue #691's own follow-up: `↑↓` starts from the row follow is
+    /// on, turns follow off once it moves the selection away from it,
     /// and turns it back on by itself the moment the selection lands
     /// back on that same pass -- the Tape's own land-back rule.
     #[test]
@@ -3136,14 +2972,14 @@ mod tests {
         let mut app = App::new(false);
         app.screen = Screen::Flow;
         app.flow_rows = rows.to_vec();
-        app.flow_band_lanes = vec![
+        app.flow_opened_rows = vec![
             "prime.drafts.iter_0".to_string(),
             "prime.drafts.iter_1".to_string(),
         ];
+        app.flow_followed_row = Some("prime.drafts.iter_0".to_string());
+        // Another screen's selection, which following hides.
+        app.selected_path = Some("prime.drafts".to_string());
         assert!(app.follow);
-        app.handle_key(key(KeyCode::Down), &visible, &[], true, false, &[]);
-        assert_eq!(app.selected_path.as_deref(), Some("prime.drafts.iter_0"));
-        assert!(app.follow, "landed on the running pass: follow stays on");
         app.handle_key(key(KeyCode::Down), &visible, &[], true, false, &[]);
         assert_eq!(app.selected_path.as_deref(), Some("prime.drafts.iter_1"));
         assert!(!app.follow, "moved off the running pass: follow turns off");
@@ -3209,7 +3045,7 @@ mod tests {
         let mut app = App::new(false);
         app.screen = Screen::Flow;
         app.flow_rows = rows.to_vec();
-        app.flow_band_lanes = vec![
+        app.flow_opened_rows = vec![
             "prime.drafts.iter_0".to_string(),
             "prime.drafts.iter_1".to_string(),
         ];
@@ -3257,7 +3093,7 @@ mod tests {
         // Issue #704 rule 3: follow is already off, so the very next
         // ←→ moves the station selection instead of scrolling
         // further -- a no-op here with no station to move to
-        // (`flow_lane_stations` empty), but the rail must not keep
+        // (`flow_phase_stations` empty), but the rail must not keep
         // scrolling either.
         app.handle_key(key(KeyCode::Left), &[], &[], true, false, &[]);
         assert_eq!(app.flow_scroll, 10);
@@ -3272,7 +3108,7 @@ mod tests {
         let mut app = App::new(false);
         app.screen = Screen::Flow;
         app.follow = false;
-        app.flow_lane_stations = vec![
+        app.flow_phase_stations = vec![
             "prime.a".to_string(),
             "prime.b".to_string(),
             "prime.c".to_string(),
@@ -3353,58 +3189,6 @@ mod tests {
         assert!(!app.follow);
     }
 
-    #[test]
-    fn flow_plus_minus_open_and_fold_a_loops_own_lanes() {
-        let mut loop_row = row("prime.drafts", 1, StatusKind::Running);
-        loop_row.kind = RowKind::Loop;
-        loop_row.loop_progress = Some(oscilloscope_core::render::LoopProgress {
-            done: 0,
-            total: Some(5),
-            eta_s: None,
-        });
-        let rows = [loop_row];
-        let visible: Vec<&Row> = rows.iter().collect();
-        let mut app = App::new(false);
-        app.screen = Screen::Flow;
-        app.flow_rows = rows.to_vec();
-        app.selected_path = Some("prime.drafts".to_string());
-        app.handle_key(key(KeyCode::Char('+')), &visible, &[], true, false, &[]);
-        assert_eq!(app.flow_lanes_open.get("prime.drafts"), Some(&3));
-        app.handle_key(key(KeyCode::Char('+')), &visible, &[], true, false, &[]);
-        assert_eq!(app.flow_lanes_open.get("prime.drafts"), Some(&5));
-        app.handle_key(key(KeyCode::Char('-')), &visible, &[], true, false, &[]);
-        assert_eq!(app.flow_lanes_open.get("prime.drafts"), Some(&0));
-    }
-
-    /// Issue #691's own follow-up: `+`/`-` act on the fork that
-    /// contains the current selection -- never a fallback to the
-    /// first loop on the rail, which used to let them silently act
-    /// on an unrelated fork whenever the selection wasn't a pass at
-    /// all (nothing selected, or a selection outside every loop).
-    #[test]
-    fn flow_plus_minus_do_nothing_when_the_selection_is_outside_every_fork() {
-        let mut loop_row = row("prime.drafts", 1, StatusKind::Running);
-        loop_row.kind = RowKind::Loop;
-        loop_row.loop_progress = Some(oscilloscope_core::render::LoopProgress {
-            done: 0,
-            total: Some(5),
-            eta_s: None,
-        });
-        let other = row("prime.other", 1, StatusKind::Done);
-        let rows = [loop_row, other];
-        let visible: Vec<&Row> = rows.iter().collect();
-        let mut app = App::new(false);
-        app.screen = Screen::Flow;
-        app.flow_rows = rows.to_vec();
-        app.selected_path = Some("prime.other".to_string());
-        app.handle_key(key(KeyCode::Char('+')), &visible, &[], true, false, &[]);
-        assert!(
-            app.flow_lanes_open.is_empty(),
-            "a selection outside every fork must not open the first loop's own lanes: {:?}",
-            app.flow_lanes_open
-        );
-    }
-
     /// A loop whose body is a single nested container (an `if`, say)
     /// places that container's own entry directly at the pass's own
     /// path, with no separate `RowKind::Pass` row at all -- `↑↓` must
@@ -3423,7 +3207,7 @@ mod tests {
         let mut app = App::new(false);
         app.screen = Screen::Flow;
         app.flow_rows = rows.to_vec();
-        app.flow_band_lanes = vec![
+        app.flow_opened_rows = vec![
             "prime.fan.iter_0".to_string(),
             "prime.fan.iter_1".to_string(),
         ];

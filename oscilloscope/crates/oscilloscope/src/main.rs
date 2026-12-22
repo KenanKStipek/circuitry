@@ -2349,9 +2349,6 @@ fn build_flow_screen_if_active(
             .clone()
             .unwrap_or_else(|| root_path.to_string())
     };
-    if app.follow {
-        app.flow_followed_level = Some(level.clone());
-    }
     app.flow_level = Some(level.clone());
     let following_live = app.follow && still_running;
     let flow_selected_path = if following_live || nothing_selected {
@@ -2404,22 +2401,6 @@ fn build_flow_screen_if_active(
         oscilloscope_core::level::adjacent_pass(&render_state.unfolded_rows, &level, false, plan);
     app.flow_pass_next =
         oscilloscope_core::level::adjacent_pass(&render_state.unfolded_rows, &level, true, plan);
-    // Issue #863: `enter`'s own "open in place" target, on
-    // a merged quick-steps station that isn't already open -- once
-    // it is, the group draws as its own stations and `enter` falls
-    // through to the plain full-screen toggle instead.
-    app.flow_quick_open_target = flow_selected_path
-        .as_deref()
-        .filter(|p| {
-            !app.flow_expanded_quick_steps.contains(*p)
-                && oscilloscope_core::rail::flow_level_quick_group(
-                    &render_state.unfolded_rows,
-                    plan,
-                    &level,
-                    p,
-                )
-        })
-        .map(str::to_string);
     let mut screen = oscilloscope_core::screens::build_flow(
         &render_state.unfolded_rows,
         &render_state.rows,
@@ -2434,11 +2415,18 @@ fn build_flow_screen_if_active(
         render_state.header.run_end_ts.as_deref(),
         now,
         &level,
-        &app.flow_expanded_quick_steps,
     );
     oscilloscope_core::track::add_tool_targets(&mut screen.track, &mut |transcript| {
         open_tool_target(transcript, &mut app.flow_tool_targets)
     });
+    app.flow_followed_row = if still_running && level == root_path {
+        oscilloscope_core::track::followed_row(&screen.track).map(str::to_string)
+    } else {
+        None
+    };
+    if app.flow_land_back_armed && app.lands_back_on_the_followed_row(&[]) {
+        app.follow = true;
+    }
     Some(screen)
 }
 
@@ -8719,7 +8707,6 @@ mod tests {
                 .first()
                 .map(|r| r.path.as_str())
                 .unwrap_or_default(),
-            &Default::default(),
         );
         let signal_screen = oscilloscope_core::screens::build_signal(
             &rendered.rows,
@@ -10813,151 +10800,6 @@ mod tests {
         );
     }
 
-    /// Issue #863: `enter` on a merged quick-steps station on the
-    /// Flow opens it in place, the same "expand in place" the
-    /// Tape's own quick-steps row already does, rather than falling
-    /// through to the full-screen toggle a plain step's `enter`
-    /// falls through to with no target armed.
-    #[test]
-    fn enter_on_the_flows_own_merged_quick_steps_station_opens_it_in_place() {
-        let plan = PlanTree::empty();
-        let mut model = RunModel::new();
-        let quick = |start: &str, end: &str| serde_json::json!({"value": "ok", "meta": {"provider": "shell", "created_at": start, "completed_at": end}});
-        let state = serde_json::json!({"prime": {"value": null, "meta": {"completed_at": null},
-            "a": quick("2026-01-01T00:00:00.0Z", "2026-01-01T00:00:00.3Z"),
-            "b": quick("2026-01-01T00:00:00.3Z", "2026-01-01T00:00:00.8Z"),
-            "c": quick("2026-01-01T00:00:00.8Z", "2026-01-01T00:00:01.0Z")
-        }});
-        let render_state = oscilloscope_core::render::build(
-            "do.yml",
-            "watch",
-            &plan,
-            &mut model,
-            Some(&state),
-            ProcessState::exited(true),
-            0.0,
-            "2026-01-01T00:00:01.0Z",
-            &[],
-        );
-        let mut app = App::new(false);
-        app.screen = oscilloscope_core::screens::Screen::Flow;
-        app.follow = false;
-        app.selected_path = Some("prime.a".to_string());
-        let flow_screen = build_flow_screen_if_active(
-            &mut app,
-            &render_state,
-            &plan,
-            &model,
-            Some(&state),
-            &[],
-            "2026-01-01T00:00:01.0Z",
-        )
-        .expect("Flow is the active screen");
-        let merged = flow_screen
-            .level_items
-            .iter()
-            .find_map(|it| match it {
-                oscilloscope_core::rail::LevelItem::Station(s) if s.path == "prime.a" => Some(s),
-                _ => None,
-            })
-            .expect("the three quick steps merge into one station");
-        assert_eq!(merged.name, "a \u{b7}3");
-        assert_eq!(app.flow_quick_open_target.as_deref(), Some("prime.a"));
-
-        app.handle_key(
-            crossterm::event::KeyEvent::new(
-                crossterm::event::KeyCode::Enter,
-                crossterm::event::KeyModifiers::NONE,
-            ),
-            &[],
-            &[],
-            true,
-            false,
-            &[],
-        );
-        assert!(app.flow_expanded_quick_steps.contains("prime.a"));
-        assert!(
-            !app.tape_fullscreen_step,
-            "opening in place must never also arm the full-screen toggle"
-        );
-
-        let reopened = build_flow_screen_if_active(
-            &mut app,
-            &render_state,
-            &plan,
-            &model,
-            Some(&state),
-            &[],
-            "2026-01-01T00:00:01.0Z",
-        )
-        .expect("Flow is the active screen");
-        let own_stations: Vec<&str> = reopened
-            .level_items
-            .iter()
-            .filter_map(|it| match it {
-                oscilloscope_core::rail::LevelItem::Station(s) if !s.is_edge => {
-                    Some(s.path.as_str())
-                }
-                _ => None,
-            })
-            .collect();
-        assert_eq!(own_stations, vec!["prime.a", "prime.b", "prime.c"]);
-    }
-
-    /// The Tape and the Flow keep separate opened quick-steps
-    /// groups: a group `enter` opened in place on the Tape must
-    /// still read as merged, unopened, on the Flow, even though
-    /// both name the very same first step.
-    #[test]
-    fn the_flow_keeps_its_own_quick_steps_groups_separate_from_the_tapes() {
-        let plan = PlanTree::empty();
-        let mut model = RunModel::new();
-        let quick = |start: &str, end: &str| serde_json::json!({"value": "ok", "meta": {"provider": "shell", "created_at": start, "completed_at": end}});
-        let state = serde_json::json!({"prime": {"value": null, "meta": {"completed_at": null},
-            "a": quick("2026-01-01T00:00:00.0Z", "2026-01-01T00:00:00.3Z"),
-            "b": quick("2026-01-01T00:00:00.3Z", "2026-01-01T00:00:00.8Z"),
-            "c": quick("2026-01-01T00:00:00.8Z", "2026-01-01T00:00:01.0Z")
-        }});
-        let render_state = oscilloscope_core::render::build(
-            "do.yml",
-            "watch",
-            &plan,
-            &mut model,
-            Some(&state),
-            ProcessState::exited(true),
-            0.0,
-            "2026-01-01T00:00:01.0Z",
-            &[],
-        );
-        let mut app = App::new(false);
-        app.screen = oscilloscope_core::screens::Screen::Flow;
-        app.follow = false;
-        app.selected_path = Some("prime.a".to_string());
-        // The user already opened this same group on the Tape --
-        // the Flow must not read that as its own group being open.
-        app.tape_expanded_quick_steps.insert("prime.a".to_string());
-        let flow_screen = build_flow_screen_if_active(
-            &mut app,
-            &render_state,
-            &plan,
-            &model,
-            Some(&state),
-            &[],
-            "2026-01-01T00:00:01.0Z",
-        )
-        .expect("Flow is the active screen");
-        let merged = flow_screen
-            .level_items
-            .iter()
-            .find_map(|it| match it {
-                oscilloscope_core::rail::LevelItem::Station(s) if s.path == "prime.a" => Some(s),
-                _ => None,
-            })
-            .expect("the Tape's own open group must never merge the Flow's matching one");
-        assert_eq!(merged.name, "a \u{b7}3");
-        assert_eq!(app.flow_quick_open_target.as_deref(), Some("prime.a"));
-    }
-
     /// Issue #863: with follow off and nothing selected at a level
     /// inside a loop's own pass (`[` just went to an earlier pass),
     /// the breadcrumb counts that pass and the Selected pane
@@ -11090,14 +10932,11 @@ mod tests {
         );
     }
 
-    /// `f` turning following back on must never anchor the walk on a
-    /// level `enter`/`esc` picked by hand -- a quiet moment with
-    /// nothing live, right after, lands on the loop's own last pass
-    /// (a sequential loop is never a level of its own), not the
-    /// earlier pass the hand pick left it on, and keeps reading
-    /// correctly once the next step actually starts elsewhere.
+    /// `f` goes back to the run's own level from one `enter` went to,
+    /// with nothing running between two steps as well as once the
+    /// next step has started.
     #[test]
-    fn f_after_a_hand_picked_level_does_not_anchor_on_it_in_a_quiet_moment() {
+    fn f_after_a_hand_picked_level_goes_back_to_the_runs_own_level() {
         let plan = PlanTree::empty();
         let mut model = RunModel::new();
         let finished_passes = serde_json::json!({"value": null, "meta": {"created_at": "t0", "completed_at": "t4", "progress": {"done": 2, "total": 2}},
@@ -11133,10 +10972,8 @@ mod tests {
         let mut app = App::new(false);
         app.screen = oscilloscope_core::screens::Screen::Flow;
         // The user entered `passes.iter_1` by hand while follow was
-        // off, then pressed `f`: `flow_level` carries the hand pick,
-        // `flow_followed_level` has nothing of its own to freeze on.
+        // off, then pressed `f`: `flow_level` carries the hand pick.
         app.flow_level = Some(hand_picked.clone());
-        app.flow_followed_level = None;
         app.follow = true;
         app.selected_path = Some(root.clone());
         build_flow_screen_if_active(
@@ -11149,19 +10986,7 @@ mod tests {
             "t4",
         )
         .expect("Flow is the active screen");
-        let last_pass_level = format!("{root}.passes.iter_1");
-        assert_eq!(
-            app.flow_level.as_deref(),
-            Some(last_pass_level.as_str()),
-            "nothing is running between the finished loop's own passes and \
-             `wrapup` -- the loop is never a level of its own, so the level \
-             must read as its own last pass, never stay on the earlier pass \
-             a hand pick left it on"
-        );
-        assert_eq!(
-            app.flow_followed_level.as_deref(),
-            Some(last_pass_level.as_str())
-        );
+        assert_eq!(app.flow_level.as_deref(), Some(root.as_str()));
 
         let mut model = RunModel::new();
         let state_wrapup_running = serde_json::json!({"prime": {
@@ -11190,22 +11015,13 @@ mod tests {
             "t5",
         )
         .expect("Flow is the active screen");
-        assert_eq!(
-            app.flow_level.as_deref(),
-            Some(root.as_str()),
-            "`wrapup` starting elsewhere still reads at the run's own \
-             level, never back on the hand-picked pass"
-        );
+        assert_eq!(app.flow_level.as_deref(), Some(root.as_str()));
     }
 
-    /// Issue #863: once the run has ended, following must show the
-    /// run's own level, never stay on whichever inner level a loop's
-    /// own pass was last followed at -- `choose_level`'s own freeze
-    /// rule (DESIGN.md §6.3g) would otherwise keep it there forever,
-    /// since `flow_followed_level` still names that pass and nothing
-    /// reads as live any more to pull the walk back out on its own.
+    /// While following, the Flow stays at the run's own level however
+    /// deep the work is, and once the run has ended.
     #[test]
-    fn once_the_run_has_ended_following_shows_the_runs_own_level_not_the_last_followed_pass() {
+    fn following_keeps_the_runs_own_level_while_a_pass_runs_and_once_the_run_has_ended() {
         let plan = PlanTree::empty();
         let mut model = RunModel::new();
         let passes_with_iter_1_running = serde_json::json!({"value": null, "meta": {"created_at": "t0", "completed_at": null},
@@ -11248,17 +11064,7 @@ mod tests {
             "t3",
         )
         .expect("Flow is the active screen");
-        let running_pass_level = format!("{root}.rounds.iter_1");
-        assert_eq!(
-            app.flow_level.as_deref(),
-            Some(running_pass_level.as_str()),
-            "the running pass has two steps of its own, so it is the level \
-             while the run is still going"
-        );
-        assert_eq!(
-            app.flow_followed_level.as_deref(),
-            Some(running_pass_level.as_str())
-        );
+        assert_eq!(app.flow_level.as_deref(), Some(root.as_str()));
 
         let passes_finished = serde_json::json!({"value": null, "meta": {"created_at": "t0", "completed_at": "t4"},
             "iter_0": {
@@ -11296,11 +11102,6 @@ mod tests {
             "t4",
         )
         .expect("Flow is the active screen");
-        assert_eq!(
-            app.flow_level.as_deref(),
-            Some(root.as_str()),
-            "the ended run's own level must be the run itself, never the \
-             pass that was still being followed when it ended"
-        );
+        assert_eq!(app.flow_level.as_deref(), Some(root.as_str()));
     }
 }
