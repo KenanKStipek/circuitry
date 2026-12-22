@@ -693,4 +693,64 @@ mod tests {
         });
         assert_eq!(row, " 注 ");
     }
+
+    /// A prompt has no node until it replies: osi, attached while it is
+    /// in flight, has only the step before it to go by.
+    #[test]
+    fn the_now_rule_names_a_phase_that_is_likely_running() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("main.yml");
+        let document = "name: main\neffects:\n\
+            \x20 - {type: tool, name: fetch, provider: shell, params: {command: ls}}\n\
+            \x20 - {type: prompt, name: draft, template: Write it.}\n";
+        std::fs::write(&file, document).unwrap();
+        let program =
+            oscilloscope_core::plan::compile(&file, None, &indexmap::IndexMap::new()).unwrap();
+        let plan = oscilloscope_core::plan::PlanTree::from_program(&program);
+        let state = serde_json::json!({"prime": {
+            "value": null,
+            "meta": {"created_at": "2026-01-01T00:00:00Z", "completed_at": null},
+            "fetch": {"value": "", "meta": {
+                "created_at": "2026-01-01T00:00:00Z", "completed_at": "2026-01-01T00:00:01Z",
+            }},
+        }});
+        let now = "2026-01-01T00:00:05Z";
+        let mut model = oscilloscope_core::model::RunModel::new();
+        let rendered = oscilloscope_core::render::build(
+            "main.yml",
+            "cof",
+            &plan,
+            &mut model,
+            Some(&state),
+            oscilloscope_core::model::ProcessState::Running,
+            0.0,
+            now,
+            &[],
+        );
+        let screen = oscilloscope_core::screens::build_tape(
+            &rendered.rows,
+            &rendered.unfolded_rows,
+            &rendered.header,
+            &oscilloscope_core::model::flatten_state(&state),
+            &plan,
+            &model,
+            Some(&state),
+            None,
+            false,
+            now,
+        );
+        let draft = (screen.record.phases.iter()).find(|p| p.name == "draft");
+        assert_eq!(draft.unwrap().status, StatusKind::LikelyRunning);
+        let ctx = DrawCtx {
+            theme: &Theme::for_name(crate::theme::ThemeName::Terminal),
+            theme_banner: None,
+            zone: &chrono::FixedOffset::east_opt(0).unwrap(),
+            no_animation: false,
+        };
+        let rule = rule(&screen, &screen.record, &rendered.header, 60, &ctx).to_string();
+        assert_eq!(
+            rule.trim_end_matches("━"),
+            "━━ Now 00:00:05 · 5.0s · draft · 1 running "
+        );
+    }
 }
