@@ -1827,7 +1827,9 @@ a cost above zero.
 
 As the Totals row narrows it drops the rarer phases' counts, then the
 cached input, then those phases from the last, then the effects, then
-the unpriced share; no figure loses a digit. Below 80 columns, and in
+the unpriced share; no figure loses a digit. The Flow's row leaves out the
+cached input, the rarer phases and the effects at 80 to 99 columns even
+where they would fit (`TotalsRowForm::Short`). Below 80 columns, and in
 any narrower pane none of those forms fits, such as a Signal tile, it
 keeps the total, the deviation, the effects and the time, and the effects
 go first when even those don't fit.
@@ -2840,10 +2842,16 @@ band's own width (scaled from §2.3's own 120-column frame's 62/58
 split). On an All tile a loop's lanes fold into a band (`══ 3 lanes
 + ══`) when it is under 100 columns wide or the loop has four or
 more. Under the three-pane threshold the Story pane drops, Selected taking
-the whole lower band; below 80, the Tape's own key bar drops `0-3`
-same as every other screen. `↑↓ Lane` itself drops from the key bar
-below 100 columns too, alongside `Following`, since there is no
-longer room to show either.
+the whole lower band. The switch points, of the whole terminal:
+
+| Columns | 24–29 rows | 30 rows and more |
+| --- | --- | --- |
+| 60–79 | the Tape in the Flow's place | the same |
+| 80–99 | the one-row track (§6.3g), Selected below it; no `Following`, no `↑↓` in the key bar | the same |
+| 100 and more | the stations, Selected below them | Story beside Selected |
+
+Below 24 rows or 60 columns it is the too-small notice. The key bar drops
+`0-3 Screens` only where it has no room for it, as at 80 columns.
 
 **The Store** (`store::build_store`/`layout_store`/`build_store_table`/
 `build_store_readings`; `tui.rs`'s `draw_store`, issue #695, design
@@ -3058,7 +3066,7 @@ allow-listed, the same `gate › reply`-vs-`drafts.iter_1.draft`
 reason as the Tape's own goldens above -- every other cell matches
 exactly, no further allow-list needed.
 
-Four `flow--*` frames (`flow--build` at 187×61 and 120×30,
+Five `flow--*` frames (`flow--build` at 187×61, 120×30 and 80×24,
 `flow--check` and `flow--verify` at 187×61) are goldens over the whole
 screen too, in `tui::tape_frame_goldens::flow_build_187x61_matches_
 the_frame` and its siblings (`assert_lanes_frame`), from the recorded
@@ -4690,7 +4698,25 @@ name and type, whatever its width, the pane shows them and the track leaves them
 shows the run, they stay on the track. A line of an
 agent's pane wider than the pane ends in `⋯`.
 
-**Ahead.** With one call running, whatever its kind, the `ahead` table is below it: each waiting
+**The track on one row.** From 80 to 99 columns, whatever the height, the stations give way to one row
+beside the breadcrumb (`flow_track::one_row_track`): a glyph for each phase, then the running phase's
+place, name, time and usual time (`✓✓✓●······ 4/10 build 13.9s of ~46s`).
+
+- A second running phase follows after ` · ` when it fits; if not, it is only its glyph. With none
+  running, the phase the run failed or stopped in has the words, and without one it is the count of the
+  phases that have ended (`10/10`). A level with no phases yet has only its breadcrumb.
+- A name too long for the row is cut with `⋯`, so the glyphs, the times and the breadcrumb keep their
+  room. It keeps at least `MIN_PHASE_NAME_WIDTH` cells.
+- When the glyphs don't fit even so, those around the running phase stay, with `⋯` for the others. The
+  breadcrumb is cut from the left to make room for the words, down to `MIN_BREADCRUMB_WIDTH` cells.
+- The row below has the waiting phases, `ahead  check ~24s · fix ~17s in 4 of 10 · 2 more`: as many as
+  fit, then how many more. It takes the place of the `ahead` table too, and isn't there when nothing
+  waits. The Tape's `ahead` row is the same text (`tape_record::ahead_spans`).
+- What hangs from the phases and `▾ Now` are left out, a lane shows its running step only, and the
+  Totals row is the short one. The opened phase's rows have the rest of the pane.
+- The timeline keeps its own rows at these sizes; only its Totals row is the short one.
+
+**Ahead.** From 100 columns, with one call running, whatever its kind, the `ahead` table is below it: each waiting
 phase's usual time, its range, `runs N of M` and its `description:` (`Track::ahead`,
 `flow_track::ahead_rows`). A phase with no history has no figures, and one with no `description:` ends
 there. The table gives up its rows from the end, then its rule, before the agent gives up any. The
