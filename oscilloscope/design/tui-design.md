@@ -888,10 +888,11 @@ The status line is one line under the body: the newest finished step with its to
 watches a run (on Runs, across the runs, after the run's name); with nothing running, what the screen is doing. It
 names the step by its phase, its items and itself, never by `iter_N`: `build › repo-a › edit_files ›
 src/orders/mapper.cs › edit finished · ↑28.5k ↓238 · 0.4s ago`. A pass is its label, else its item, else `pass N`;
-loops and parallel sections aren't named, but for a loop inside another loop's pass (`edit_files`). When the line is
-too narrow, the parts between the phase and the item become one `⋯`, `build › ⋯ › src/orders/mapper.cs › edit
-finished`, and then the tokens go (`runs--five--80x24`). It never carries key instructions. The key bar is the last
-line: keys in the accent colour, labels in Title Case, `? Help  q Quit` at the right.
+below the phase, loops and parallel sections aren't named, but for a loop inside another loop's pass (`edit_files`).
+When the line is too narrow, the parts between the phase and the item become one `⋯`, `build › ⋯ ›
+src/orders/mapper.cs › edit finished`, and then the tokens go (`runs--five--80x24`), then the phase, then the age. The
+item and the step's own name are never cut. The line never carries key instructions. The key bar is the last line: keys
+in the accent colour, labels in Title Case, `? Help  q Quit` at the right.
 
 ### 3.3 Totals row
 
