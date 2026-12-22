@@ -10,7 +10,7 @@ use crate::observe::duration_seconds;
 use crate::phase::{PhaseStage, PhaseUsual, phase_owners, phase_stages, planned_phases};
 use crate::plan::PlanTree;
 use crate::render::{Header, Row, RowKind, row_kind_for};
-use crate::track::is_live;
+use crate::track::{OpenRow, is_live};
 
 /// Input used evenly over a stretch of the run, in seconds from its
 /// start.
@@ -171,6 +171,8 @@ pub struct LedgerRow {
     /// `3 of 10`: a running loop's finished passes and its length.
     pub passes: Option<(u64, u64)>,
     pub waiting: u64,
+    /// Its path, when a single call is all it ran.
+    pub only_call: Option<String>,
     pub children: Vec<LedgerRow>,
 }
 
@@ -191,10 +193,12 @@ pub struct LedgerPhase {
     pub span_s: Option<(f64, f64)>,
     pub usual: Option<PhaseUsual>,
     pub row: LedgerRow,
+    /// What its only call is doing, while that runs.
+    pub doing: Option<OpenRow>,
 }
 
 impl LedgerPhase {
-    fn usual_tokens(&self) -> u64 {
+    pub fn usual_tokens(&self) -> u64 {
         self.usual
             .as_ref()
             .and_then(|u| u.usual_tokens)
@@ -247,6 +251,14 @@ pub struct Spending {
 }
 
 impl Spending {
+    /// Puts the target of each running agent's open tool after the
+    /// tool's name, as [`crate::track::add_tool_targets`] does.
+    pub fn add_tool_targets(&mut self, target_of: &mut dyn FnMut(&str) -> Option<String>) {
+        for row in self.phases.iter_mut().filter_map(|p| p.doing.as_mut()) {
+            crate::track::add_tool_target(row, target_of);
+        }
+    }
+
     pub fn columns(&self, width: usize) -> Columns {
         let column_s = self.length_s / width.max(1) as f64;
         let mut columns = Columns {
@@ -428,15 +440,19 @@ pub struct SpendingSource<'a> {
 
 impl SpendingSource<'_> {
     fn finished_call(&self, run_start_ts: &str, interval: &StepInterval) -> Option<Call> {
-        let start_s = duration_seconds(run_start_ts, &interval.start_ts)?;
-        let end_s = duration_seconds(run_start_ts, &interval.end_ts)?;
         let sent = interval.tokens_sent.unwrap_or(0);
         // A step run again keeps its last run's node only.
-        let raw = self
+        let node = self
             .flat
             .get(&interval.path)
-            .filter(|node| node.meta.get("tokens_sent").and_then(Value::as_u64) == Some(sent))
-            .and_then(|node| node.meta.get("raw"));
+            .filter(|node| node.meta.get("tokens_sent").and_then(Value::as_u64) == Some(sent));
+        let raw = node.and_then(|node| node.meta.get("raw"));
+        // The node's times are finer than an event's.
+        let (start_ts, end_ts) = node
+            .and_then(|node| Some((node.created_at.as_deref()?, node.completed_at.as_deref()?)))
+            .unwrap_or((&interval.start_ts, &interval.end_ts));
+        let start_s = duration_seconds(run_start_ts, start_ts)?;
+        let end_s = duration_seconds(run_start_ts, end_ts)?;
         let turns = raw.and_then(|raw| raw.get("turns")).and_then(Value::as_u64);
         let row_kind = row_kind_for(&interval.path, self.plan, self.flat);
         let is_agent = turns.is_some() || (row_kind == RowKind::Tool && sent > 0);
@@ -548,6 +564,11 @@ impl SpendingSource<'_> {
             }
             let is_pass = |step: &str| step.starts_with("iter_");
             let passes = steps.iter().any(|(step, _)| is_pass(step));
+            // A step that used no tokens has no row beside those that did.
+            let uses_tokens = |of_step: &[&Call]| of_step.iter().any(|c| c.kind != CallKind::Tool);
+            if !passes && steps.iter().any(|(_, of_step)| uses_tokens(of_step)) {
+                steps.retain(|(_, of_step)| uses_tokens(of_step));
+            }
             if let ([(step, _)], false) = (steps.as_slice(), passes || inside_a_lane) {
                 at = format!("{at}.{step}");
                 continue;
@@ -565,12 +586,8 @@ impl SpendingSource<'_> {
                     self.plan.position(&path).unwrap_or(usize::MAX)
                 });
             }
-            // A step that used no tokens has no row beside those that did.
-            let uses_tokens = |of_step: &[&Call]| of_step.iter().any(|c| c.kind != CallKind::Tool);
-            let some_do = steps.iter().any(|(_, of_step)| uses_tokens(of_step));
             return steps
                 .into_iter()
-                .filter(|(_, of_step)| passes || !some_do || uses_tokens(of_step))
                 .map(|(step, of_step)| {
                     let path = format!("{at}.{step}");
                     let name = match pass_index(step) {
@@ -592,6 +609,7 @@ impl SpendingSource<'_> {
                         spend,
                         passes,
                         waiting,
+                        only_call: only_call(&of_step),
                         children,
                     }
                 })
@@ -600,7 +618,11 @@ impl SpendingSource<'_> {
     }
 
     fn pass_name(&self, loop_path: &str, index: u64) -> String {
-        let ctx = crate::rail::Ctx {
+        crate::rail::pass_display_name(loop_path, index, &self.rail_ctx())
+    }
+
+    fn rail_ctx(&self) -> crate::rail::Ctx<'_> {
+        crate::rail::Ctx {
             flat: self.flat,
             plan: self.plan,
             unfolded_rows: self.rows,
@@ -608,8 +630,7 @@ impl SpendingSource<'_> {
             state: self.state,
             model: self.model,
             now: self.now,
-        };
-        crate::rail::pass_display_name(loop_path, index, &ctx)
+        }
     }
 
     /// A running loop's `3 of 10` and its passes still waiting, when
@@ -636,11 +657,19 @@ impl SpendingSource<'_> {
     pub fn build(&self) -> Spending {
         let header = self.header;
         let ended = header.run_end_ts.is_some();
-        let run_start_ts = self.model.run_start_ts().or(header.run_start_ts.as_deref());
-        let Some(run_start_ts) = run_start_ts else {
+        let run_start_ts = header.run_start_ts.as_deref();
+        let Some(run_start_ts) = run_start_ts.or(self.model.run_start_ts()) else {
             return Spending::default();
         };
-        let until = header.run_end_ts.as_deref().unwrap_or(self.now);
+        // The state file's own time is finer than the event's.
+        let completed_at = || {
+            let run = self.state?.pointer("/runtime/last_run")?;
+            run.get("completed_at")?.as_str()
+        };
+        let until = match header.run_end_ts.as_deref() {
+            Some(end_ts) => completed_at().unwrap_or(end_ts),
+            None => self.now,
+        };
         let length_s = duration_seconds(run_start_ts, until)
             .unwrap_or(0.0)
             .max(0.0);
@@ -689,7 +718,11 @@ impl SpendingSource<'_> {
                     PhaseStage::Ended => PhaseState::Ended,
                 };
                 let children = self.rows_under(&path, under, false, &statuses);
+                let doing = only_call(under)
+                    .filter(|_| state == PhaseState::Running)
+                    .and_then(|call| crate::track::running_call_row(&call, self.rail_ctx()));
                 LedgerPhase {
+                    doing,
                     state,
                     span_s: self.phase_span(&path, state, run_start_ts, length_s),
                     usual: header
@@ -704,6 +737,7 @@ impl SpendingSource<'_> {
                         spend,
                         passes: None,
                         waiting: 0,
+                        only_call: only_call(under),
                         children,
                     },
                 }
@@ -754,6 +788,13 @@ impl SpendingSource<'_> {
             })
             .and_then(|ts| duration_seconds(run_start_ts, ts));
         Some((start_s, end_s.unwrap_or(length_s)))
+    }
+}
+
+fn only_call(calls: &[&Call]) -> Option<String> {
+    match calls {
+        [call] => Some(call.path.clone()),
+        _ => None,
     }
 }
 

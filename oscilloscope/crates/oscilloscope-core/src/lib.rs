@@ -34,6 +34,7 @@ pub mod render;
 pub mod screens;
 pub mod select;
 pub mod spending;
+pub mod spending_screen;
 pub mod store;
 pub mod summary;
 pub mod supervise;

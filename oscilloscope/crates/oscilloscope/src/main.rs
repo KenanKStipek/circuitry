@@ -29,6 +29,7 @@ mod icon;
 mod keys;
 mod man;
 mod registry_io;
+mod spending_view;
 mod terminal;
 mod theme;
 mod tui;
@@ -2472,39 +2473,8 @@ fn open_tool_target(
     target
 }
 
-/// Issue #862's own fit-to-run zoom: the column width that fits
-/// the whole run (so far, measured to the run's own end once it
-/// has one) inside a pane `terminal_width` columns wide -- no lower
-/// bound of a minute, so a run of 58 seconds fits at well under a
-/// second per column, same as a run of three hours fits at well
-/// over one.
-fn signal_fit_column_ms(run_elapsed_s: f64, terminal_width: u16) -> u64 {
-    let data_width = keys::signal_data_width(terminal_width);
-    let elapsed_ms = (run_elapsed_s.max(0.0) * 1000.0).ceil() as u64;
-    elapsed_ms.div_ceil(data_width).max(1)
-}
-
-/// The run's own length so far, measured to its own end once it has
-/// one, never the wall clock still ticking past it -- shared by the
-/// fit-to-run column width below and, cached onto `app`, by the
-/// zoom keys' own whole-run rule (issue #862), which needs the same
-/// figure before the next draw has a fresh one ready.
-fn signal_run_elapsed_s(header: &oscilloscope_core::render::Header, now: &str) -> f64 {
-    let fit_now = header.run_end_ts.as_deref().unwrap_or(now);
-    header
-        .run_start_ts
-        .as_deref()
-        .and_then(|start| oscilloscope_core::observe::duration_seconds(start, fit_now))
-        .unwrap_or(0.0)
-}
-
-/// Screen 1's own model (issue #688, design v1 part 2), built only
-/// while it's actually on display -- the same performance rule the
-/// other three screens' own `_if_active` builders follow. Caches the
-/// run's own elapsed length and the terminal's own width onto `app`
-/// regardless of whether the Signal screen is actually on display,
-/// so the zoom keys have a fresh figure to read the moment the user
-/// switches onto it (issue #862).
+/// The Signal's model, built only while it is on display. While
+/// following it selects by itself, as it does on the run's own row.
 fn build_signal_screen_if_active(
     app: &mut App,
     render_state: &oscilloscope_core::render::RenderState,
@@ -2512,40 +2482,31 @@ fn build_signal_screen_if_active(
     model: &oscilloscope_core::model::RunModel,
     state: Option<&serde_json::Value>,
     now: &str,
-    terminal_width: u16,
-) -> Option<oscilloscope_core::screens::SignalScreen> {
-    let run_elapsed_s = signal_run_elapsed_s(&render_state.header, now);
-    app.signal_run_elapsed_ms = (run_elapsed_s.max(0.0) * 1000.0).ceil() as u64;
-    app.signal_terminal_width = terminal_width;
+) -> Option<oscilloscope_core::spending_screen::SpendingScreen> {
     if app.screen != oscilloscope_core::screens::Screen::Signal {
         return None;
     }
     let empty = serde_json::Value::Null;
     let flat = model.flatten_run_state(state.unwrap_or(&empty));
-    // Issue #862: fit-to-run computes its own column width fresh
-    // every draw from the run's own current length -- never a value
-    // read back from `app`, which has nowhere to stash one that
-    // would stay right as the run (and the terminal) keep changing.
-    let column_ms = if app.signal_fit_to_run {
-        signal_fit_column_ms(run_elapsed_s, terminal_width)
-    } else {
-        app.signal_column_ms
-    };
-    Some(oscilloscope_core::screens::build_signal(
-        &render_state.rows,
-        &render_state.unfolded_rows,
-        &render_state.header,
-        &flat,
+    let source = oscilloscope_core::spending::SpendingSource {
+        rows: &render_state.unfolded_rows,
+        flat: &flat,
         plan,
-        model,
+        header: &render_state.header,
         state,
-        column_ms,
-        app.signal_cursor_col,
-        app.selected_path.as_deref(),
+        model,
         now,
-        app.fold_enabled,
-        &app.tape_expanded_quick_steps,
-    ))
+    };
+    let selected = details_selection_path(app).filter(|_| !app.follow);
+    let mut screen = oscilloscope_core::spending_screen::SpendingScreen::build(
+        &source,
+        &render_state.rows,
+        selected.as_deref(),
+    );
+    screen.spending.add_tool_targets(&mut |transcript| {
+        open_tool_target(transcript, &mut app.flow_tool_targets)
+    });
+    Some(screen)
 }
 
 /// Issue #637 (extended by #688 to screen 1, #678 to screen 0, #703
@@ -2559,7 +2520,7 @@ fn focused_agent_transcript_path(
     app: &App,
     tape_screen: Option<&oscilloscope_core::screens::TapeScreen>,
     flow_screen: Option<&oscilloscope_core::screens::FlowScreen>,
-    signal_screen: Option<&oscilloscope_core::screens::SignalScreen>,
+    signal_screen: Option<&oscilloscope_core::spending_screen::SpendingScreen>,
     store_screen: Option<&oscilloscope_core::store::StoreScreen>,
 ) -> Option<String> {
     use oscilloscope_core::screens::{FocusDetail, Screen};
@@ -2619,7 +2580,7 @@ fn tail_focused_transcript(
     app: &App,
     tape_screen: Option<&oscilloscope_core::screens::TapeScreen>,
     flow_screen: Option<&oscilloscope_core::screens::FlowScreen>,
-    signal_screen: Option<&oscilloscope_core::screens::SignalScreen>,
+    signal_screen: Option<&oscilloscope_core::spending_screen::SpendingScreen>,
     store_screen: Option<&oscilloscope_core::store::StoreScreen>,
     cache: &mut TranscriptTailCache,
 ) -> Option<oscilloscope_core::transcript::TranscriptView> {
@@ -2940,7 +2901,6 @@ fn run_tui(
         &model,
         current_state.as_ref(),
         &now_str,
-        terminal.size().unwrap_or_default().width,
     );
     let mut transcript_cache = TranscriptTailCache::default();
     let mut transcript_view = tail_focused_transcript(
@@ -3211,7 +3171,6 @@ fn run_tui(
                 &model,
                 current_state.as_ref(),
                 &now_str,
-                terminal.size().unwrap_or_default().width,
             );
             transcript_view = tail_focused_transcript(
                 &app,
@@ -3435,7 +3394,6 @@ fn run_tui(
                             &model,
                             current_state.as_ref(),
                             &now_str,
-                            terminal.size().unwrap_or_default().width,
                         );
                         transcript_view = tail_focused_transcript(
                             &app,
@@ -4869,7 +4827,6 @@ fn run_tui_watch(
         &model,
         last_state.as_ref(),
         &now_str,
-        terminal.size().unwrap_or_default().width,
     );
     let mut transcript_cache = TranscriptTailCache::default();
     let mut transcript_view = tail_focused_transcript(
@@ -5255,7 +5212,6 @@ fn run_tui_watch(
                 &model,
                 last_state.as_ref(),
                 &now_str,
-                terminal.size().unwrap_or_default().width,
             );
             transcript_view = tail_focused_transcript(
                 &app,
@@ -5435,7 +5391,6 @@ fn run_tui_watch(
                             &model,
                             last_state.as_ref(),
                             &now_str,
-                            terminal.size().unwrap_or_default().width,
                         );
                         transcript_view = tail_focused_transcript(
                             &app,
@@ -7570,26 +7525,6 @@ mod tests {
         assert_eq!(app.selected_path.as_deref(), Some("prime.ask"));
     }
 
-    /// A run of 58 seconds fits at well under a second per column:
-    /// 58s over a 187-wide terminal, about 173 data columns once
-    /// the gutter is subtracted.
-    #[test]
-    fn signal_fit_column_ms_fits_a_58_second_run_finer_than_a_minute() {
-        let ms = signal_fit_column_ms(58.0, 187);
-        assert!(ms < 1_000, "{ms}");
-        assert!(ms > 0, "{ms}");
-    }
-
-    /// A run of over three hours fits at well over a minute per
-    /// column -- fit must keep widening past the old zoom table's
-    /// own coarsest step, never cap there.
-    #[test]
-    fn signal_fit_column_ms_fits_a_run_over_three_hours_coarser_than_a_minute() {
-        let three_hours_and_change = 3.0 * 3_600.0 + 90.0;
-        let ms = signal_fit_column_ms(three_hours_and_change, 187);
-        assert!(ms > 60_000, "{ms}");
-    }
-
     /// Issue #870: the very first run id a watch ever sees, from
     /// either signal, is a baseline -- there is no run being
     /// replaced yet for it to be a switch away from.
@@ -8889,20 +8824,19 @@ mod tests {
                 .unwrap_or_default(),
             oscilloscope_core::track::Track::default(),
         );
-        let signal_screen = oscilloscope_core::screens::build_signal(
+        let source = oscilloscope_core::spending::SpendingSource {
+            rows: &rendered.unfolded_rows,
+            flat: &flat,
+            plan: &plan,
+            header: &rendered.header,
+            state: Some(&state),
+            model: &model,
+            now: "2026-01-01T00:00:01Z",
+        };
+        let signal_screen = oscilloscope_core::spending_screen::SpendingScreen::build(
+            &source,
             &rendered.rows,
-            &rendered.unfolded_rows,
-            &rendered.header,
-            &flat,
-            &plan,
-            &model,
-            Some(&state),
-            100,
-            None,
-            None,
-            "2026-01-01T00:00:01Z",
-            true,
-            &Default::default(),
+            Some("prime.fix"),
         );
         let kinds: std::collections::BTreeMap<String, oscilloscope_core::render::RowKind> =
             rendered

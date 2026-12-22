@@ -608,6 +608,14 @@ fn lane_step(row: &Row, ctx: &TrackCtx<'_>) -> Option<LaneStep> {
     })
 }
 
+/// What the running call at `path` is doing, for a row of its own.
+pub(crate) fn running_call_row(path: &str, ctx: Ctx<'_>) -> Option<OpenRow> {
+    let ctx = TrackCtx::new(ctx);
+    let row = &ctx.ctx.unfolded_rows[*ctx.positions.get(path)?];
+    let name = path.rsplit('.').next().unwrap_or(path).to_string();
+    is_live(row.status.kind).then(|| call(row, name, &ctx))
+}
+
 fn call(row: &Row, name: String, ctx: &TrackCtx<'_>) -> OpenRow {
     let node = ctx.flat.get(&row.path);
     let doing = if is_ahead(row.status.kind) {
@@ -633,20 +641,24 @@ fn call(row: &Row, name: String, ctx: &TrackCtx<'_>) -> OpenRow {
 /// Puts the target of each running agent's open tool after the tool's
 /// name. `target_of` reads it off the transcript at a path.
 pub fn add_tool_targets(track: &mut Track, target_of: &mut dyn FnMut(&str) -> Option<String>) {
-    fn walk(rows: &mut [OpenRow], target_of: &mut dyn FnMut(&str) -> Option<String>) {
-        for row in rows {
-            walk(&mut row.children, target_of);
-            let target = row.transcript.as_deref().and_then(&mut *target_of);
-            // The tool is the part before the context, if there is one.
-            if let (Some(target), Doing::Call(_, parts)) = (target, &mut row.doing) {
-                if let Some(tool) = parts.iter_mut().rfind(|p| !p.starts_with("ctx ")) {
-                    *tool = format!("{tool} {target}");
-                }
-            }
-        }
+    for row in track.opened.iter_mut().flat_map(|opened| &mut opened.rows) {
+        add_tool_target(row, target_of);
     }
-    for opened in &mut track.opened {
-        walk(&mut opened.rows, target_of);
+}
+
+pub(crate) fn add_tool_target(
+    row: &mut OpenRow,
+    target_of: &mut dyn FnMut(&str) -> Option<String>,
+) {
+    for child in &mut row.children {
+        add_tool_target(child, target_of);
+    }
+    let target = row.transcript.as_deref().and_then(&mut *target_of);
+    // The tool is the part before the context, if there is one.
+    if let (Some(target), Doing::Call(_, parts)) = (target, &mut row.doing) {
+        if let Some(tool) = parts.iter_mut().rfind(|p| !p.starts_with("ctx ")) {
+            *tool = format!("{tool} {target}");
+        }
     }
 }
 
