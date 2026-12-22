@@ -40,13 +40,20 @@ pub use electricity::parse_inputs;
 /// as electricity's compiler lanes land, and a literal would need an
 /// update, silently defaulting the rest being correct here, every time
 /// one does.
-#[allow(clippy::field_reassign_with_default)]
 pub fn compile(
     path: &Path,
     config: Option<&Path>,
     inputs: &indexmap::IndexMap<String, String>,
 ) -> Result<Program, RunCheckError> {
-    let options = match config {
+    check_for_run(path, &plan_check_options(config, inputs))
+}
+
+#[allow(clippy::field_reassign_with_default)]
+fn plan_check_options(
+    config: Option<&Path>,
+    inputs: &indexmap::IndexMap<String, String>,
+) -> CheckOptions {
+    match config {
         Some(config_path) => electricity::check_options(config_path, inputs),
         None => {
             let mut options = CheckOptions::default();
@@ -55,8 +62,63 @@ pub fn compile(
             options.inputs = inputs.clone();
             options
         }
-    };
+    }
+}
+
+/// [`compile`] for a `use: path:` child (issue #943), whose inputs
+/// come from its parent's `inputs:` as the run renders them, which a
+/// plan can't know: each one it requires and gives no `default:` gets
+/// a [`stand_in_inputs`] value. An input's value is only ever checked
+/// against its declared type here, never compiled into the program,
+/// so the stand-ins can't change the child's steps. The run's own
+/// inputs are not the child's, and are not passed: one that shares a
+/// name but not a type would fail the child.
+///
+/// The stand-ins go in as a whole `input` namespace, not one entry
+/// each, so an input named `prime` or `_token` is met too.
+fn compile_use_child(path: &Path, config: Option<&Path>) -> Result<Program, RunCheckError> {
+    let mut options = plan_check_options(config, &indexmap::IndexMap::new());
+    options.profile_inputs.insert(
+        "input".to_string(),
+        electricity_value::Value::Dict(stand_in_inputs(path)),
+    );
     check_for_run(path, &options)
+}
+
+/// A value of its declared type for every input the document at `path`
+/// requires and gives no `default:`. Empty for a document that can't
+/// be read: compiling it says why.
+fn stand_in_inputs(path: &Path) -> electricity_value::Dict {
+    use electricity_value::{Dict, Value as DocumentValue};
+    fn field<'a>(mapping: &'a DocumentValue, name: &str) -> Option<&'a DocumentValue> {
+        mapping.as_dict()?.get(&DocumentValue::from(name))
+    }
+    let mut stand_ins = Dict::new();
+    let Ok(document) = electricity_compiler::load_document(path) else {
+        return stand_ins;
+    };
+    let declared = field(&document, "interface")
+        .and_then(|interface| field(interface, "inputs"))
+        .and_then(DocumentValue::as_dict);
+    for (name, spec) in declared.into_iter().flatten() {
+        let required = matches!(field(spec, "required"), Some(DocumentValue::Bool(true)));
+        if !required || field(spec, "default").is_some() {
+            continue;
+        }
+        let declared_type = match field(spec, "type") {
+            Some(DocumentValue::Str(declared_type)) => declared_type.as_str(),
+            _ => "string",
+        };
+        let stand_in = match declared_type {
+            "number" | "integer" => DocumentValue::from(0i64),
+            "boolean" => DocumentValue::from(false),
+            "array" => DocumentValue::from(Vec::<DocumentValue>::new()),
+            "object" => DocumentValue::from(Dict::new()),
+            _ => DocumentValue::from(""),
+        };
+        stand_ins.insert(name.clone(), stand_in);
+    }
+    stand_ins
 }
 
 /// The inputs `osi watch` compiles a watched run's plan with (issue
@@ -399,6 +461,16 @@ struct TrieNode {
     report: bool,
 }
 
+/// A `use: path:` step whose child document osi couldn't compile
+/// (issue #943), so the plan holds the step and none of the child's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UncompiledUse {
+    /// The `use` step's own plan path.
+    pub path: String,
+    /// Why, in the compiler's own words.
+    pub reason: String,
+}
+
 /// The compiled plan, joined against concrete state/event paths
 /// (DESIGN.md §5's "Joining plan paths with state and event paths").
 /// `PlanTree::empty()` is the no-plan fallback: every path matches
@@ -470,6 +542,9 @@ pub struct PlanTree {
     /// program, so read off the document file itself; `None` when
     /// the document has none.
     document_description: Option<String>,
+    /// Every `use: path:` child left out of the plan because it
+    /// doesn't compile, in document order.
+    uncompiled_uses: Vec<UncompiledUse>,
 }
 
 impl PlanTree {
@@ -486,6 +561,7 @@ impl PlanTree {
             unnamed_if_decisions: Vec::new(),
             unnamed_loop_body_paths: HashSet::new(),
             document_description: None,
+            uncompiled_uses: Vec::new(),
         }
     }
 
@@ -624,24 +700,17 @@ impl PlanTree {
     }
 
     pub fn from_program(program: &Program) -> Self {
-        Self::from_program_with_options(program, None, &indexmap::IndexMap::new())
+        Self::from_program_with_config(program, None)
     }
 
-    /// `from_program`, compiling any `use: path:` child the same way
-    /// the top-level document itself was: the same config and
-    /// `-e` inputs, so a `use` child with its own required inputs, or
-    /// one that relies on the same config-defined `concurrency_groups`
-    /// its parent does, grafts the same way a real run of it would
-    /// check out.
-    pub fn from_program_with_options(
-        program: &Program,
-        config: Option<&Path>,
-        inputs: &indexmap::IndexMap<String, String>,
-    ) -> Self {
-        let config = config.map(Path::to_path_buf);
-        let inputs = inputs.clone();
-        let loader = move |p: &Path| compile(p, config.as_deref(), &inputs);
-        Self::from_program_with_loader(program, &loader)
+    /// `from_program`, compiling any `use: path:` child with the same
+    /// config the top-level document itself was compiled with, so a
+    /// child that relies on the same config-defined
+    /// `concurrency_groups` its parent does grafts the same way a real
+    /// run of it would check out. Its required inputs get stand-ins
+    /// ([`compile_use_child`]).
+    pub fn from_program_with_config(program: &Program, config: Option<&Path>) -> Self {
+        Self::from_program_with_loader(program, &|child| compile_use_child(child, config))
     }
 
     /// `from_program`, with the `use: path:` child-document loader
@@ -675,6 +744,7 @@ impl PlanTree {
         let mut branch_alternates = HashMap::new();
         let mut unnamed_if_decisions = Vec::new();
         let mut unnamed_loop_body_paths = HashSet::new();
+        let mut uncompiled_uses = Vec::new();
         let mut ctx = WalkCtx {
             base_dir: base_dir.as_deref(),
             cycle_guard: &mut cycle_guard,
@@ -686,6 +756,7 @@ impl PlanTree {
             branch_alternates: &mut branch_alternates,
             unnamed_if_decisions: &mut unnamed_if_decisions,
             unnamed_loop_body_paths: &mut unnamed_loop_body_paths,
+            uncompiled_uses: &mut uncompiled_uses,
             loader,
         };
         walk_op(&program.root, None, None, &mut trie, &mut ctx);
@@ -704,7 +775,14 @@ impl PlanTree {
                 .document
                 .as_ref()
                 .and_then(|doc| read_document_description(Path::new(&doc.path_as_given))),
+            uncompiled_uses,
         }
+    }
+
+    /// Every `use: path:` step whose child document doesn't compile
+    /// (issue #943), in document order.
+    pub fn uncompiled_uses(&self) -> &[UncompiledUse] {
+        &self.uncompiled_uses
     }
 
     /// The document's own top-level `description:` (issue #908).
@@ -823,6 +901,7 @@ struct WalkCtx<'a> {
     branch_alternates: &'a mut HashMap<String, Vec<String>>,
     unnamed_if_decisions: &'a mut Vec<UnnamedIfDecision>,
     unnamed_loop_body_paths: &'a mut HashSet<String>,
+    uncompiled_uses: &'a mut Vec<UncompiledUse>,
     loader: &'a dyn Fn(&Path) -> Result<Program, RunCheckError>,
 }
 
@@ -1557,18 +1636,33 @@ fn walk_transparent_branch(
 /// `prime` the same way the run's own state does. Any failure (missing
 /// file, compile error, cycle) leaves the `use` a plain leaf: its
 /// children are then discovered from observations alone, same as a
-/// `use: inline` child.
+/// `use: inline` child. A missing file or a compile error is kept in
+/// [`PlanTree::uncompiled_uses`] for osi to say.
 fn try_graft_use(child_rel: &str, use_path: &EffectPath, trie: &mut TrieNode, ctx: &mut WalkCtx) {
     let Some(base_dir) = ctx.base_dir else { return };
     let child_file = base_dir.join(child_rel);
-    let Ok(canon) = child_file.canonicalize() else {
-        return;
+    let canon = match child_file.canonicalize() {
+        Ok(canon) => canon,
+        Err(err) => {
+            ctx.uncompiled_uses.push(UncompiledUse {
+                path: display_path(use_path),
+                reason: format!("{child_rel}: {err}"),
+            });
+            return;
+        }
     };
     if ctx.cycle_guard.contains(&canon) {
         return;
     }
-    let Ok(child_program) = (ctx.loader)(&child_file) else {
-        return;
+    let child_program = match (ctx.loader)(&child_file) {
+        Ok(child_program) => child_program,
+        Err(err) => {
+            ctx.uncompiled_uses.push(UncompiledUse {
+                path: display_path(use_path),
+                reason: format!("{child_rel}: {err}"),
+            });
+            return;
+        }
     };
 
     ctx.cycle_guard.push(canon);
@@ -1588,6 +1682,7 @@ fn try_graft_use(child_rel: &str, use_path: &EffectPath, trie: &mut TrieNode, ct
             branch_alternates: ctx.branch_alternates,
             unnamed_if_decisions: ctx.unnamed_if_decisions,
             unnamed_loop_body_paths: ctx.unnamed_loop_body_paths,
+            uncompiled_uses: ctx.uncompiled_uses,
             loader: ctx.loader,
         };
         if let NodeKind::Control(region) = &child_program.root.kind {
@@ -2318,7 +2413,7 @@ mod tests {
 
         let inputs = parse_inputs(&["name=World".to_string()]).unwrap();
         let program = compile(&doc, None, &inputs).expect("the input was provided");
-        let plan = PlanTree::from_program_with_options(&program, None, &inputs);
+        let plan = PlanTree::from_program_with_config(&program, None);
         assert!(plan.has_plan());
         assert!(plan.match_path("prime.hello").is_some());
     }
@@ -2457,7 +2552,7 @@ mod tests {
     }
 
     #[test]
-    fn from_program_with_options_passes_the_discovered_config_on_to_a_use_path_child() {
+    fn from_program_with_config_passes_the_discovered_config_on_to_a_use_path_child() {
         // A `use: path:` child used to
         // compile against the root document's own, original
         // `--config` argument (`None`, in the no-config case) even
@@ -2498,8 +2593,7 @@ mod tests {
         .expect("the root document has no group of its own and should compile either way");
         let effective_config = discovered.as_ref().map(DiscoveredConfig::path);
 
-        let plan_without_discovery =
-            PlanTree::from_program_with_options(&program, None, &indexmap::IndexMap::new());
+        let plan_without_discovery = PlanTree::from_program_with_config(&program, None);
         assert!(
             !plan_without_discovery
                 .all_paths()
@@ -2509,11 +2603,7 @@ mod tests {
             plan_without_discovery.all_paths()
         );
 
-        let plan_with_discovery = PlanTree::from_program_with_options(
-            &program,
-            effective_config,
-            &indexmap::IndexMap::new(),
-        );
+        let plan_with_discovery = PlanTree::from_program_with_config(&program, effective_config);
         assert!(
             plan_with_discovery
                 .all_paths()
@@ -2739,6 +2829,155 @@ mod tests {
             .expect("the use child's own root should be stripped, grafting c_nap directly under prime.first");
         assert_eq!(m.entries[0].name.as_deref(), Some("c_nap"));
         assert!(plan.match_path("prime.first.prime.c_nap").is_none());
+    }
+
+    /// Writes each `(name, text)` document and compiles the first one's
+    /// plan with `inputs`, the way a run of it would.
+    fn plan_of_documents(documents: &[(&str, &str)], inputs: &[&str]) -> PlanTree {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, text) in documents {
+            let file = dir.path().join(name);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        }
+        let inputs: Vec<String> = inputs.iter().map(|entry| entry.to_string()).collect();
+        let program = compile(
+            &dir.path().join(documents[0].0),
+            None,
+            &parse_inputs(&inputs).unwrap(),
+        )
+        .expect("the root document compiles");
+        PlanTree::from_program(&program)
+    }
+
+    const USES_A_PART: &str =
+        "effects:\n  - name: build\n    type: use\n    path: parts/build.yml\n";
+    const TWO_TOOLS: &str = "\
+effects:
+  - name: compile
+    type: tool
+    provider: shell
+    params: {command: echo}
+  - name: test
+    type: tool
+    provider: shell
+    params: {command: echo}
+";
+
+    fn part_requiring(name: &str, spec: &str) -> String {
+        format!("interface:\n  inputs:\n    {name}: {spec}\n{TWO_TOOLS}")
+    }
+
+    #[test]
+    fn a_use_childs_steps_are_planned_whatever_type_of_input_it_requires() {
+        for (name, spec) in [
+            ("target", "{type: string, required: true}"),
+            ("target", "{type: array, required: true}"),
+            ("target", "{type: object, required: true}"),
+            ("target", "{type: number, required: true}"),
+            ("target", "{type: integer, required: true}"),
+            ("target", "{type: boolean, required: true}"),
+            ("target", "{required: true}"),
+            ("input", "{type: string, required: true}"),
+            ("_token", "{type: string, required: true}"),
+        ] {
+            let part = part_requiring(name, spec);
+            let plan = plan_of_documents(
+                &[("main.yml", USES_A_PART), ("parts/build.yml", &part)],
+                &[],
+            );
+            assert_eq!(
+                plan.leaf_paths(),
+                ["prime.build", "prime.build.compile", "prime.build.test"],
+                "{name}: {spec}"
+            );
+            assert_eq!(plan.uncompiled_uses(), []);
+        }
+    }
+
+    #[test]
+    fn a_use_inside_a_use_plans_the_steps_of_both_children() {
+        let outer = "\
+interface:
+  inputs:
+    targets: {type: array, required: true}
+effects:
+  - name: inner
+    type: use
+    path: inner.yml
+    inputs: {options: {}}
+  - name: ship
+    type: tool
+    provider: shell
+    params: {command: echo}
+";
+        let inner = part_requiring("options", "{type: object, required: true}");
+        let plan = plan_of_documents(
+            &[
+                ("main.yml", USES_A_PART),
+                ("parts/build.yml", outer),
+                ("parts/inner.yml", &inner),
+            ],
+            &[],
+        );
+        assert_eq!(
+            plan.leaf_paths(),
+            [
+                "prime.build",
+                "prime.build.inner",
+                "prime.build.inner.compile",
+                "prime.build.inner.test",
+                "prime.build.ship",
+            ]
+        );
+        assert_eq!(plan.uncompiled_uses(), []);
+    }
+
+    #[test]
+    fn a_runs_own_input_is_never_taken_for_a_use_childs_of_the_same_name() {
+        let part = part_requiring("target", "{type: integer, required: true}");
+        let plan = plan_of_documents(
+            &[("main.yml", USES_A_PART), ("parts/build.yml", &part)],
+            &["target=linux"],
+        );
+        assert!(plan.match_path("prime.build.test").is_some());
+        assert_eq!(plan.uncompiled_uses(), []);
+    }
+
+    #[test]
+    fn a_use_child_that_doesnt_compile_is_left_out_with_the_reason() {
+        let root = "\
+effects:
+  - name: broken
+    type: use
+    path: broken.yml
+  - name: outer
+    type: use
+    path: outer.yml
+";
+        let broken = "effects:\n  - name: greet\n    type: tool\n";
+        let outer = "effects:\n  - name: gone\n    type: use\n    path: gone.yml\n";
+        let plan = plan_of_documents(
+            &[
+                ("main.yml", root),
+                ("broken.yml", broken),
+                ("outer.yml", outer),
+            ],
+            &[],
+        );
+        assert_eq!(
+            plan.leaf_paths(),
+            ["prime.broken", "prime.outer", "prime.outer.gone"]
+        );
+        let uses = plan.uncompiled_uses();
+        assert_eq!(uses.len(), 2, "{uses:?}");
+        assert_eq!(uses[0].path, "prime.broken");
+        assert!(
+            uses[0].reason.starts_with("broken.yml: ") && uses[0].reason.contains("provider"),
+            "{uses:?}"
+        );
+        assert_eq!(uses[1].path, "prime.outer.gone");
+        assert!(uses[1].reason.starts_with("gone.yml: "), "{uses:?}");
     }
 
     #[test]

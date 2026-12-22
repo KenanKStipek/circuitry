@@ -484,7 +484,7 @@ fn label_capability_notice(
 /// this macro's own expansion at each call site: `(Program,
 /// Option<DiscoveredConfig>)`, so a caller can hand the *same*
 /// effective config this compile actually used on to
-/// `PlanTree::from_program_with_options` for every `use: path:` child
+/// `PlanTree::from_program_with_config` for every `use: path:` child
 /// instead of the caller's own original, possibly-absent `--config`
 /// argument.
 ///
@@ -532,6 +532,28 @@ fn plan_failure_notice(err: &str) -> String {
     format!("couldn't compile a plan ({err}); running from observations only")
 }
 
+/// [`plan_failure_notice`]'s counterpart for a plan that compiled
+/// without the steps of one or more `use: path:` children (issue
+/// #943): `None` when every child compiled.
+fn uncompiled_uses_notice(plan: &PlanTree) -> Option<String> {
+    let uses: Vec<String> = plan
+        .uncompiled_uses()
+        .iter()
+        .map(|uncompiled| {
+            let path = &uncompiled.path;
+            let step = path.strip_prefix("prime.").unwrap_or(path);
+            format!("{} ({})", step.replace('.', " › "), uncompiled.reason)
+        })
+        .collect();
+    if uses.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "couldn't compile a plan for {}; the steps inside show as they start",
+        uses.join(", ")
+    ))
+}
+
 /// The document a watched run's plan comes from (issue #933),
 /// compiled once per run, when that run's own inputs are known.
 struct WatchPlanSource {
@@ -569,10 +591,9 @@ impl WatchPlanSource {
         let (program, discovered_config) =
             compile_plan!(&document, self.config.as_deref(), &inputs).map_err(|e| e.to_string())?;
         let effective_config = discovered_config.as_ref().map(|d| d.path());
-        Ok(PlanTree::from_program_with_options(
+        Ok(PlanTree::from_program_with_config(
             &program,
             effective_config,
-            &inputs,
         ))
     }
 }
@@ -593,7 +614,8 @@ struct WatchPlan {
     /// The run the plan started over for: a state of another run (one
     /// the replaced run left on disk) is not compiled.
     waiting_for: Option<String>,
-    /// Set when the compile failed: [`plan_failure_notice`]'s text.
+    /// Set when the compile failed ([`plan_failure_notice`]'s text),
+    /// or a `use` child's did ([`uncompiled_uses_notice`]'s).
     notice: Option<String>,
 }
 
@@ -656,7 +678,10 @@ impl WatchPlan {
             }
         }
         match source.compile(state) {
-            Ok(tree) => self.tree = tree,
+            Ok(tree) => {
+                self.notice = uncompiled_uses_notice(&tree);
+                self.tree = tree;
+            }
             Err(err) => self.notice = Some(plan_failure_notice(&err)),
         }
         self.settled = true;
@@ -1429,10 +1454,9 @@ fn do_run(args: RunArgs) -> ExitCode {
         Ok(inputs) => match compile_plan!(&orchestration, spec.config.as_deref(), &inputs) {
             Ok((program, discovered_config)) => {
                 let effective_config = discovered_config.as_ref().map(|d| d.path());
-                (
-                    PlanTree::from_program_with_options(&program, effective_config, &inputs),
-                    None,
-                )
+                let plan = PlanTree::from_program_with_config(&program, effective_config);
+                let notice = uncompiled_uses_notice(&plan);
+                (plan, notice)
             }
             Err(err) => (
                 PlanTree::empty(),
@@ -6194,6 +6218,45 @@ mod all_run_slot_tests {
         );
     }
 
+    /// Issue #943: the tile's plan holds the steps of a `use` child
+    /// that requires an input, compiled with the run's own config.
+    #[test]
+    fn a_tiles_plan_holds_a_use_child_that_requires_an_input_and_a_configs_group() {
+        let dir = tempfile::tempdir().unwrap();
+        let doc = dir.path().join("main.yml");
+        std::fs::write(
+            &doc,
+            "effects:\n  - name: build\n    type: use\n    path: build.yml\n    inputs: {target: x}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join("build.yml"),
+            "interface:\n  inputs:\n    target: {type: string, required: true}\neffects:\n  - name: compile\n    type: tool\n    provider: shell\n    group: gpu\n    params: {command: echo}\n",
+        )
+        .unwrap();
+        let config = dir.path().join("config.json");
+        std::fs::write(
+            &config,
+            r#"{"runtime": {"concurrency_groups": {"gpu": 1}}}"#,
+        )
+        .unwrap();
+        let run = oscilloscope_core::discovery::DiscoveredRun {
+            run_id: None,
+            orchestration: Some(doc.to_str().unwrap().to_string()),
+            config: Some(config.to_str().unwrap().to_string()),
+            engine: None,
+            pid: None,
+            launcher: None,
+            run_dir: Some(dir.path().to_path_buf()),
+            events: None,
+            live_state: None,
+            started_at: None,
+            label: None,
+        };
+        let slot = AllRunSlot::new(run, None);
+        assert!(slot.plan.match_path("prime.build.compile").is_some());
+    }
+
     #[test]
     fn update_run_never_recompiles_the_plan_when_nothing_changed() {
         let dir = tempfile::tempdir().unwrap();
@@ -6304,7 +6367,9 @@ impl AllRunSlot {
                 let inputs = oscilloscope_core::plan::parse_inputs(&[]).unwrap_or_default();
                 oscilloscope_core::plan::compile(&doc_path, config_path.as_deref(), &inputs)
                     .ok()
-                    .map(|program| PlanTree::from_program(&program))
+                    .map(|program| {
+                        PlanTree::from_program_with_config(&program, config_path.as_deref())
+                    })
             })
             .unwrap_or_else(PlanTree::empty);
         (document_label, config_label, plan)
@@ -7670,6 +7735,32 @@ mod tests {
         );
         plan.settle(state.as_ref());
         switched
+    }
+
+    /// Issue #943: the plan keeps every step but the ones of the `use`
+    /// children it couldn't compile, and the notice names each and why.
+    #[test]
+    fn a_use_child_that_doesnt_compile_is_in_the_plans_notice() {
+        let (dir, source) = watched_dir(
+            "effects:\n  - name: build\n    type: use\n    path: build.yml\n  - name: ship\n    type: use\n    path: gone.yml\n  - name: report\n    type: tool\n    provider: shell\n    params: {command: echo}\n",
+        );
+        std::fs::write(
+            dir.path().join("build.yml"),
+            "effects:\n  - name: compile\n    type: tool\n",
+        )
+        .unwrap();
+        let live = dir.path().join("state.live.json");
+        std::fs::write(&live, r#"{"_run_id": "run-a", "input": {}, "prime": {}}"#).unwrap();
+        let plan = WatchPlan::start(Some(source), &live, dir.path());
+        assert!(plan.tree.match_path("prime.report").is_some());
+        let notice = plan.notice.expect("two children don't compile");
+        assert!(
+            notice.starts_with("couldn't compile a plan for build (build.yml: ")
+                && notice.contains("'provider'")
+                && notice.contains(", ship (gone.yml: ")
+                && notice.ends_with("; the steps inside show as they start"),
+            "{notice}"
+        );
     }
 
     #[test]
