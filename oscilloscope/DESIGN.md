@@ -4663,7 +4663,9 @@ place, name, time and usual time (`✓✓✓●······ 4/10 build 13.9s of 
 - A second running phase follows after ` · ` when it fits; if not, it is only its glyph. With none
   running, the phase the run failed or stopped in has the words, and without one it is the count of the
   phases that have ended (`10/10`).
-- When the glyphs don't fit, those around the running phase stay, with `⋯` for the others. The
+- A name too long for the row is cut with `⋯`, so the glyphs, the times and the breadcrumb keep their
+  room. It keeps at least `MIN_PHASE_NAME_WIDTH` cells.
+- When the glyphs don't fit even so, those around the running phase stay, with `⋯` for the others. The
   breadcrumb is cut from the left to make room for the words, down to `MIN_BREADCRUMB_WIDTH` cells.
 - The row below has the waiting phases, `ahead  check ~24s · fix ~17s in 4 of 10 · 2 more`: as many as
   fit, then how many more. It takes the place of the `ahead` table too, and isn't there when nothing

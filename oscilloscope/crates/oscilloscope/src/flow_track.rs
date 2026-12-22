@@ -14,7 +14,7 @@ use oscilloscope_core::model::StatusKind;
 use oscilloscope_core::names::{display_width, pad_display_width, truncate_display_width};
 use oscilloscope_core::phase::PhaseUsual;
 use oscilloscope_core::rail::{Detail, EdgeStyle, Headline, Station, edge_style};
-use oscilloscope_core::record::AheadPhase;
+use oscilloscope_core::record::{AheadPhase, cut_to};
 use oscilloscope_core::render::RowKind;
 use oscilloscope_core::track::{
     Doing, LoneAgent, OpenRow, Opened, Phase, Shown, Track, fit_rows, rows_wanted, running_rows_fit,
@@ -743,11 +743,16 @@ fn glyphs_shown(count: usize, at: usize, room: usize) -> std::ops::Range<usize> 
     first..first + shown
 }
 
+/// The cells a phase's name keeps in [`one_row_track`] while there are
+/// glyphs that can give way to it.
+const MIN_PHASE_NAME_WIDTH: usize = 12;
+
 /// `✓✓✓●······ 4/10 build 13.9s of ~46s` in `room` cells: a glyph for
 /// each phase, then the place, the name and the times of each one that
 /// runs. With none running it is the phase the run failed or stopped in,
 /// and without one the count of the phases that have ended. A second
-/// running phase that doesn't fit is only its glyph.
+/// running phase that doesn't fit is only its glyph. A name too long to
+/// leave the glyphs and the times their room is cut.
 pub(crate) fn one_row_track(track: &Track, room: usize, theme: &Theme) -> Spans {
     let styles = Styles::new(theme, theme.border);
     let phases = &track.phases;
@@ -788,10 +793,18 @@ pub(crate) fn one_row_track(track: &Track, room: usize, theme: &Theme) -> Spans 
         let times: Vec<String> = times.into_iter().filter(|t| !t.is_empty()).collect();
         let gap = if times.is_empty() { "" } else { " " };
         let name_style = glyph_style(phase.status).add_modifier(Modifier::BOLD);
+        let place = format!("{}/{count} ", i + 1);
+        let times = times.join(" ");
+        let mut name = phase.name.clone();
+        if words.is_empty() {
+            let others = count + 1 + display_width(&format!("{place}{gap}{times}"));
+            let left = room.saturating_sub(others);
+            name = cut_to(&name, left.max(MIN_PHASE_NAME_WIDTH));
+        }
         let next = vec![
-            (format!("{}/{count} ", i + 1), bold),
-            (format!("{}{gap}", phase.name), name_style),
-            (times.join(" "), styles.text),
+            (place, bold),
+            (format!("{name}{gap}"), name_style),
+            (times, styles.text),
         ];
         if words.is_empty() {
             words = next;
@@ -1146,6 +1159,31 @@ mod tests {
         // With none running, only how many have ended.
         track.phases[1].status = Done;
         assert_eq!(one_row(&track, 60), "✓✓· 2/3");
+    }
+
+    #[test]
+    fn a_track_of_one_row_cuts_a_long_name_and_keeps_the_glyphs_and_the_times() {
+        let name = "n".repeat(60);
+        let track_of_phases = |count: usize| {
+            let mut phases = vec![("plan", Done, 2.0), (name.as_str(), Running, 13.9)];
+            phases.resize(count, ("check", Pending, 0.0));
+            let mut track = track_with(&phases, false);
+            track.phases[1].usual = Some(usual(&name, Some((40.0, 45.6, 50.0)), 10));
+            track
+        };
+        let track = track_of_phases(10);
+        let whole = format!("✓●········ 2/10 {name} 13.9s of ~46s");
+        let width = display_width(&whole);
+        assert_eq!(one_row(&track, width), whole);
+        let cut = format!("✓●········ 2/10 {}⋯ 13.9s of ~46s", "n".repeat(58));
+        assert_eq!(one_row(&track, width - 1), cut);
+        // The name keeps twelve cells, and then the glyphs give way.
+        let cut = format!("✓●········ 2/10 {}⋯ 13.9s of ~46s", "n".repeat(11));
+        assert_eq!(one_row(&track, display_width(&cut)), cut);
+        let many = one_row(&track_of_phases(40), 60);
+        let words = format!("⋯ 2/40 {}⋯ 13.9s of ~46s", "n".repeat(11));
+        assert!(many.starts_with("✓●·") && many.ends_with(&words), "{many}");
+        assert!(display_width(&many) <= 60, "{many}");
     }
 
     #[test]

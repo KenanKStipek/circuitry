@@ -28585,6 +28585,30 @@ mod tape_frame_goldens {
         assert!(rows[2].starts_with(cut), "{rows:#?}");
     }
 
+    /// A phase's long name gives way to its times and to the breadcrumb.
+    #[test]
+    fn a_track_of_one_row_cuts_a_phases_name_of_60_characters() {
+        let long = "the_phase_".repeat(6);
+        let whole = format!("{long} 13.9s of ~46s │");
+        for (width, end) in [(80, "⋯ 13.9s of ~46s │"), (99, &whole)] {
+            let mut build = build_lanes_flow_screen("build", None);
+            let running = &mut build.1.track.phases[3];
+            assert_eq!(running.name, "build");
+            running.name.clone_from(&long);
+            let row = &drawn_flow_rows(build, (width, 24))[2];
+            let start = "│ run  ✓✓✓●······ 4/10 the_phase_the_phase_";
+            assert!(row.starts_with(start), "{row}");
+            assert!(row.ends_with(end), "{row}");
+        }
+        let host = "prime.rounds.iter_1.round.items.iter_1";
+        let mut nested = build_levels_flow_screen("nested", 17.5, &format!("{host}.check"), host);
+        nested.1.track.phases[1].name = long;
+        let row = &drawn_flow_rows(nested, (80, 24))[2];
+        let start = "│ ⋯ › items 2 of 3  ✓● 2/2 the_phase_";
+        assert!(row.starts_with(start), "{row}");
+        assert!(row.contains("⋯ 1.2s "), "{row}");
+    }
+
     /// The other screens but the Tape need 80 columns.
     #[test]
     fn the_flow_gives_way_to_the_tape_below_80_columns() {
