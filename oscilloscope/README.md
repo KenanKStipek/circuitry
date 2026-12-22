@@ -31,17 +31,15 @@ osi watch ./run --plan do-thing.yml --config config.json -e key=value
 `--label TEXT` passes literal text through to whichever engine
 runs the document, overriding its own `name:` template; `osi watch` has no
 `--label` of its own, since it never launches anything. Wherever osi shows a
-run's own generated name (`amber-falcon`) -- the header, Select,
-Recent Runs, All's tile bands, the Combined Signal's legend and Per Run
-table, `--log` and the exit summary -- a labelled run shows its label
+run's own generated name (`amber-falcon`) -- the header, Runs,
+the Combined Signal's legend and Per Run table, `--log` and the exit summary -- a labelled run shows its label
 instead, cleaned the same way both engines already clean it before writing
 it (whitespace runs collapsed to one space, control characters and escape
 sequences dropped, trimmed and cut to 64 characters), since a file osi reads
 back can be written by anything. Two runs on the same screen sharing a
 label each add their own generated name (`ticket 42 · amber-falcon`), the
 same way two unlabelled runs already add their own run id's first four hex
-digits; in a column (Select's NAME, the Combined Signal's Per Run, a tile's
-own band) a label is cut to 32 display cells, never a byte or character
+digits; in a column (Runs' RUN, the Combined Signal's Per Run) a label is cut to 32 display cells, never a byte or character
 count, so CJK or emoji text is cut exactly where it stops fitting -- the
 header alone shows a label in full, cut only once the header itself is too
 narrow for it. An engine too old to have `--label` at all never gets it
@@ -176,106 +174,63 @@ so another `osi` process -- or a script -- can find it.
   `"osi <version> watch"`), the run directory, the events and live-state
   paths, and when the run started.
 - Written once the run has actually started (its own `run_start`), not at
-  the moment `osi` itself launches it; removed again when the run ends,
-  when `osi` detaches from it, or when `osi` itself exits, including on a
-  signal. An entry whose pid is no longer a live `cof`/`electricity`
-  process is pruned (deleted) the next time anything reads the registry.
+  the moment `osi` itself launches it. When the run ends, its entry gets
+  the end time and the outcome and stays until the run is dismissed on
+  Runs (below). It is removed when `osi` detaches from a run that is still
+  going. An entry without an end whose pid is no longer a live
+  `cof`/`electricity` process gets the end its events file records, or is
+  deleted when there is none, the next time anything reads the registry.
 - **Bare `osi`, no document:** without a TTY, or with `--log`, `osi`
   finds the orchestrations already running on this machine -- the
   registry, a `ps` scan for `cof run`/`electricity` processes, and any
   `state.live.json` in the current directory or one level of
   subdirectories -- and prints one plain line per run (document, name,
   config, engine, pid, run directory), then exits 0. On a TTY with no `--log`, it
-  opens the Select screen instead (below).
+  opens Runs instead (below).
 - **`OSI_PROCESS_SCAN=0`:** list only the registry, skipping the `ps`
   scan and the current-directory source entirely -- for tests and a
   shared machine where the scan would otherwise find orchestrations this
   `osi` never launched or watched.
 
-## Select
+## Runs
 
-Bare `osi`, on a TTY with no `--log` and no document, finds the
-orchestrations already running the same way the plain-text list above
-does, and shows one of three screens:
+Bare `osi`, on a TTY with no `--log` and no document, opens Runs: every run
+osi knows of on one screen, also when only one is going or none is.
 
-- **Exactly one running:** attaches to it straight away, read-only, the
-  same as `osi watch <run_dir>` (`c` is inert; `esc` does nothing, since
-  there is no Select screen behind this one to go back to).
-- **More than one running:** a list, `All` first, then one row per run
-  with the document and config basenames and the engine. The cursor
-  starts on the first run. `enter` on a run row attaches to it, the same
-  way; `esc` on that attached run returns here. `enter` on `All` opens
-  the tiled grid (below).
-- **None running:** where discovery looked, and a Recent Runs table built
-  from run history across every document -- DOC, CONFIG (`—` for an
-  older record with none), STARTED, TOOK, TOKENS and OUTCOME (`ok`, `ok ·
-  N handled failure(s)`, `failed · <step>`, or `gone` once the record's
-  own run directory existed but no longer does). An older record with no
-  run directory recorded at all still shows its real outcome, just with
-  nothing to open (`enter` is inert there, not `gone` -- that word is
-  reserved for a directory that genuinely vanished); `enter` on any other
-  row opens `osi watch <run_dir>` read-only. Either list's own window
-  scrolls to keep the cursor in view once there are more rows than fit.
+- **Three groups:** the running runs, first started first; the finished
+  ones, latest end first, which stay until dismissed, also when `osi` is
+  closed and opened again; and the earlier ones from the run history,
+  latest end first. The earlier runs are listed from 150 columns up, or at
+  any width when there is nothing else to list.
+- **A run's row:** its name, document, time, tokens, difference from usual,
+  cost, effects done of all, and when it ends or how it ended. The name is
+  the run's label; a run without one has its document's file name and its
+  generated name (`change · misty-spruce`), and runs that share a label
+  each add their generated name.
+- **Under a running run:** its phases, then a row per running lane with the
+  call running longest. At 150 columns and up the phases are the Flow's
+  track, and a single running run opens to its calls.
+- **Under a finished run:** a glyph per phase, the step that failed, and
+  the run's last report.
+- **With no runs at all:** where osi looked and three ways to start one.
 
-Keys: `↑↓`/`j k`/`Home End`/`g G` move the cursor (kept across every
-attach and `esc` back, not reset to the first run each time), `enter`
-attaches (or opens, on the empty screen), `T` cycles the colour theme
-(the same one value every other screen shares, surviving
-an attach and `esc` back), `?` shows Select's own Help (which lists `c`
-as inert here), `q` quits at once -- leaving Select, or an attached run,
-only ever stops watching, never cancels anything, so there is nothing to
-confirm. `0`-`3` and a plain `c` do nothing on Select itself (no run is
-attached from here to switch a screen on or cancel); a
-raw Ctrl-C quits with exit 130, same as a forwarded SIGINT would, and a
-forwarded SIGTERM/SIGHUP quits with 143/129. Select needs at least 80
-columns (every screen's own shared 60-column floor is higher here, since
-80×24 is already its own narrowest frame); below that it shows the usual
-too-small notice.
-
-## All
-
-`enter` on Select's own `All` row tiles every running orchestration, one
-full osi per run:
-
-- **Screens:** `0`-`3` set every tile's own screen at once (the same four
-  screens the terminal UI section below describes, one per tile). A Tape
-  tile keeps the Tape's own order without the clock column or a detail
-  pane, folding whatever doesn't fit into `… n earlier`/`… n more`. A
-  Signal tile is a fixed fifteen-row chart on a scale every tile shares
-  (the smallest round top at or above 1.5× the largest single finished
-  effect's own tokens anywhere on the grid, growing only), its own sent
-  trace in its run's own colour, one of six roles repeating past the
-  sixth run; under the chart, its own two most recent finished-prompt
-  label groups, each sitting at its own trace column; below that, a Now
-  pane listing the running leaves then the rows ahead. Flow and Store
-  tiles are the ordinary rail and area diagram, clipped to the tile. `u`
-  opens the Combined Signal (below).
-- **Grid:** as many 56-cell columns as the width fits, as many rows as
-  the runs need, then fewer columns when that leaves fewer empty cells,
-  never paging a run that would otherwise fit on one page (six runs at
-  180 columns make 3×2; five also fit 3×2, with one empty cell; four
-  make 2×2; three make one row). More tiles than a page holds page, the
-  last slot reading `… n more`; `PageUp`/`PageDown` turn the page. A grid
-  too narrow for even one real tile pages every run from the start,
-  rather than showing one as if it were the only run going.
-- **Keys:** `←→↑↓` move the focus (the focused tile gets the accent
-  border); `enter` opens the focused run full-screen on whichever screen
-  every tile was already showing, the same attach a Select row opens --
-  `esc` from it returns to the grid, not to Select; `esc` on the grid
-  itself returns to Select; `T` cycles the colour theme, the same shared
-  value Select and the Combined Signal carry; `q` quits at once
-  everywhere here, the same as Select.
+Keys: `↑↓`/`j k`/`Home End`/`g G` select a run, `enter` opens it on its
+Flow, read-only like `osi watch <run_dir>`, and `esc` comes back. `x`
+dismisses the selected finished run and `X` all of them; a dismissed run is
+an earlier one from then on. `u` opens the Combined Signal, `T` cycles the
+colour theme, `?` shows Runs' Help. `q` quits at once: the runs go on. A
+Ctrl-C quits with exit 130, a forwarded SIGTERM/SIGHUP with 143/129.
 
 ## The Combined Signal
 
-`u` on All folds every running run into one trace: every run's 100 ms
+`u` on Runs folds every running run into one trace: every run's 100 ms
 columns stack on it, sent tokens above a shared axis and received
 below it, in launch order -- a run whose own addition completes a row
 claims it; the one partial top row, when a column's total never fills a
 whole row by itself, goes to whichever run contributes the larger share
 of that one row. The axis is anchored to the earliest of every run's own
 start and shares one round top across every run (growing only,
-persisted for as long as All stays open); the window holds Now wherever
+persisted for as long as Runs stays open); the window holds Now wherever
 it falls until Now would sit past three quarters of the way across it,
 then scrolls to keep it pinned there, so a run of any length still
 shows its own latest activity. Under the chart, one
@@ -291,11 +246,9 @@ what's running now, tokens, share, done) with a cursor, and Readings.
   own scrub cursor does. `n` returns to Now; `↑↓` select a run in the
   Per Run table, which scrolls to keep the cursor in view once the runs
   outgrow it; `enter` opens the selected run full-screen on its Signal
-  screen -- `esc` from it returns to the Combined Signal, not the grid;
-  `esc` on the Combined Signal returns to the grid, with its own focus
-  and page unchanged; `T` cycles the colour theme; `q` quits at once;
-  `?` shows this screen's own Help, which lists `c` as inert, the same
-  as the grid's.
+  screen -- `esc` from it returns to the Combined Signal;
+  `esc` on the Combined Signal returns to Runs; `T` cycles the colour theme; `q` quits at once;
+  `?` shows this screen's own Help, which lists `c` as inert.
 - **Sizes:** below 120 columns, or below the height the chart and its
   own legend row need, the shared too-small notice shows naming 120
   columns.
@@ -326,9 +279,7 @@ that screen's own keys; and a Totals row (tokens sent/received and
 the total, the run's own deviation from its usual tokens once
 history has one, effects done of planned, the ETA and the run's own
 cost). `osi watch` names the document from the run's own
-`runtime.last_run.orchestration_path`, its own file name alone (two
-runs on the same file name are already told apart by the parent
-directory on Select and All).
+`runtime.last_run.orchestration_path`, its own file name alone.
 
 A `report` effect's own events show up in several places: once the
 run's first report arrives, the header shows its message (a warning
@@ -339,7 +290,7 @@ in one of ten named colour themes (`dracula`, `nord`, `solarized-
 dark`/`-light`, `gruvbox-dark`/`-light`, `catppuccin-mocha`/`-latte`,
 `tokyo-night`, `one-dark`) instead of the terminal's own default
 colours; `T` cycles through them live, on every screen osi draws
-(a single run's own four screens, Select, All, the
+(a single run's own four screens, Runs, the
 Combined Signal and the full-screen step), sharing one theme across
 an attach, never persisted past this one session. `--no-animation`
 turns the scope icon's own trace off, on both `osi <doc>` and
