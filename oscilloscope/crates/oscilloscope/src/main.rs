@@ -22,6 +22,7 @@ use std::process::ExitCode;
 use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+mod biggest_calls_view;
 mod exit_trace;
 mod flow_timeline;
 mod flow_track;

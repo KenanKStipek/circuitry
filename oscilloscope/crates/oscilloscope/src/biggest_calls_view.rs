@@ -1,0 +1,316 @@
+//! Draws the Signal's Biggest Calls (`design/tui-design.md` §2.2) from
+//! [`oscilloscope_core::biggest_calls`].
+
+use std::collections::HashSet;
+use std::rc::Rc;
+
+use crate::spending_view::{Canvas, Enter, Styles, cost_text};
+use crate::theme::Theme;
+use crate::tui::{tape_glyph, tape_glyph_style};
+use oscilloscope_core::biggest_calls::{BiggestCall, CallLine, SingleCall, call_lines, call_on};
+use oscilloscope_core::format::{format_share_pct, format_tokens};
+use oscilloscope_core::names::{display_width, truncate_display_width};
+use oscilloscope_core::render::RowKind;
+use oscilloscope_core::spending::{Spend, Spending};
+use ratatui::style::Style;
+
+pub const TITLE: &str = "Biggest Calls · A Loop's Prompts Together";
+
+/// Where the columns are, from the pane's left border: their ends, but
+/// for the bar and the last one.
+struct CallColumns {
+    /// `None` where the calls' names need the room.
+    bar: Option<(u16, u16)>,
+    tokens_end: u16,
+    share_end: u16,
+    turns_end: u16,
+    context_end: u16,
+    cost_end: u16,
+    cached_end: u16,
+    kind_x: Option<u16>,
+}
+
+impl CallColumns {
+    fn new(terminal_width: u16) -> Self {
+        let (bar, tokens_end) = match terminal_width {
+            150.. => (Some((50, 24)), 82),
+            110..=149 => (Some((36, 10)), 54),
+            _ => (None, 38),
+        };
+        let ends = if bar.is_some() {
+            [6, 13, 25, 35, 43]
+        } else {
+            [6, 12, 25, 33, 40]
+        };
+        let [share_end, turns_end, context_end, cost_end, cached_end] =
+            ends.map(|offset| tokens_end + offset);
+        CallColumns {
+            bar,
+            tokens_end,
+            share_end,
+            turns_end,
+            context_end,
+            cost_end,
+            cached_end,
+            kind_x: bar.map(|_| cached_end + 2),
+        }
+    }
+}
+
+/// What the calls tell the keys.
+pub struct DrawnCalls {
+    /// The ids of the rows `↑↓` move over, from the top.
+    pub rows: Rc<[String]>,
+    pub selected: Option<String>,
+    pub enter: Enter,
+}
+
+#[allow(clippy::too_many_arguments)]
+/// The heads at `y`, and the calls in `height` rows below them.
+pub fn draw_calls(
+    canvas: &mut Canvas<'_>,
+    (y, height): (u16, usize),
+    terminal_width: u16,
+    spending: &Spending,
+    in_ledger: &HashSet<&str>,
+    selected: Option<&str>,
+    has_focus: bool,
+    (theme, styles): (&Theme, &Styles),
+) -> DrawnCalls {
+    let calls = &spending.calls;
+    let columns = CallColumns::new(terminal_width);
+    let bold = styles.bold;
+    canvas.put(4, y, "CALL", bold);
+    for (end, head) in [
+        (columns.tokens_end, "TOKENS"),
+        (columns.share_end, "SHARE"),
+        (columns.turns_end, "TURNS"),
+        (columns.context_end, "CONTEXT"),
+        (columns.cost_end, "COST"),
+        (columns.cached_end, "CACHED"),
+    ] {
+        canvas.put_ending_at(end, y, head, bold);
+    }
+    let lines = call_lines(calls, height, in_ledger);
+    let on: Vec<_> = lines.iter().map(|line| call_on(calls, line)).collect();
+    // A prompt that is folded away again leaves the mark on its row.
+    let holds = |id: &str| {
+        let call = calls.iter().find(|call| call.id == id);
+        call.is_some_and(|call| call.calls.iter().any(|c| Some(c.id.as_str()) == selected))
+    };
+    let at = selected.and_then(|selected| {
+        let own = on.iter().position(|on| on.is_some_and(|o| o.0 == selected));
+        own.or_else(|| on.iter().position(|on| on.is_some_and(|o| holds(o.0))))
+    });
+    let at = at.or_else(|| on.iter().position(Option::is_some));
+    let view = CallsView {
+        columns,
+        tokens: spending.tokens().max(1) as f64,
+        largest_bar: spending.largest_bar().max(1) as f64,
+        theme,
+        styles,
+    };
+    for (i, line) in lines.iter().enumerate() {
+        view.draw_line(canvas, y + 1 + i as u16, calls, line);
+        if has_focus && at == Some(i) {
+            canvas.mark_selected(y + 1 + i as u16, styles);
+        }
+    }
+    if calls.is_empty() {
+        canvas.put(4, y + 1, "no calls yet", styles.muted);
+    }
+    DrawnCalls {
+        rows: on.iter().flatten().map(|on| on.0.to_string()).collect(),
+        selected: at.and_then(|at| on[at]).map(|on| on.0.to_string()),
+        enter: match at.and_then(|at| on[at]) {
+            Some((_, path)) => Enter::OpenStep(path.to_string()),
+            None => Enter::Nothing,
+        },
+    }
+}
+
+struct CallsView<'a> {
+    columns: CallColumns,
+    tokens: f64,
+    largest_bar: f64,
+    theme: &'a Theme,
+    styles: &'a Styles,
+}
+
+impl CallsView<'_> {
+    fn draw_line(&self, canvas: &mut Canvas<'_>, y: u16, calls: &[BiggestCall], line: &CallLine) {
+        let styles = self.styles;
+        match *line {
+            CallLine::Call(at) => self.draw_call(canvas, y, &calls[at]),
+            CallLine::Prompt(at, prompt, is_last) => {
+                let single = &calls[at].calls[prompt];
+                let joint = if is_last { "╚═ " } else { "╠═ " };
+                let x = canvas.put(6, y, joint, styles.border);
+                self.put_name(canvas, x, y, &[(single.passes.as_str(), styles.muted)]);
+                self.draw_figures(canvas, y, &single.spend, 0, (styles.muted, styles.muted));
+                self.draw_cached(canvas, y, 0, single.cached, styles.muted);
+            }
+            CallLine::OtherPrompts(at, from) => {
+                let x = canvas.put(6, y, "╚═ ", styles.border);
+                canvas.put(x, y, &other_prompts(&calls[at].calls[from..]), styles.muted);
+            }
+            CallLine::OtherCalls(from) => self.draw_others(canvas, y, &calls[from..]),
+        }
+    }
+
+    /// Cut before the next column starts.
+    fn put_name(&self, canvas: &mut Canvas<'_>, mut x: u16, y: u16, parts: &[(&str, Style)]) {
+        let end = self
+            .columns
+            .bar
+            .map_or(self.columns.tokens_end - 8, |b| b.0);
+        for (text, style) in parts {
+            let room = usize::from(end.saturating_sub(x + 1));
+            x = canvas.put(x, y, &truncate_display_width(text, room), *style);
+        }
+    }
+
+    fn draw_call(&self, canvas: &mut Canvas<'_>, y: u16, call: &BiggestCall) {
+        let styles = self.styles;
+        let glyph = tape_glyph(RowKind::Unknown, call.status);
+        let glyph_style = tape_glyph_style(RowKind::Unknown, call.status, self.theme);
+        let x = canvas.put(4, y, &format!("{glyph} "), glyph_style);
+        let after = if call.is_shared() {
+            format!(" ×{}", call.calls.len())
+        } else {
+            let passes = call.calls.first().map_or("", |only| only.passes.as_str());
+            let space = if passes.is_empty() { "" } else { " " };
+            format!("{space}{passes}")
+        };
+        match &call.step {
+            Some(step) => {
+                let phase = format!("{} ", call.phase);
+                let parts = [
+                    (phase.as_str(), styles.muted),
+                    ("› ", styles.dim),
+                    (step.as_str(), styles.text),
+                    (after.as_str(), styles.muted),
+                ];
+                self.put_name(canvas, x, y, &parts);
+            }
+            None => {
+                let parts = [(call.phase.as_str(), styles.text), (&after, styles.muted)];
+                self.put_name(canvas, x, y, &parts);
+            }
+        }
+        // What `N kt each` is wider than its column moves the rest.
+        let context = context_text(call);
+        let over = display_width(&context).saturating_sub(11) as u16;
+        self.draw_figures(canvas, y, &call.spend, over, (styles.bar, styles.text));
+        let turns = match call.spend.turns {
+            0 => "—".to_string(),
+            turns => turns.to_string(),
+        };
+        canvas.put_ending_at(self.columns.turns_end, y, &turns, styles.text);
+        canvas.put_ending_at(self.columns.context_end + over, y, &context, styles.text);
+        self.draw_cached(canvas, y, over, call.cached, styles.text);
+        if let Some(x) = self.columns.kind_x {
+            canvas.put(x + over, y, &call.kind_text(), styles.muted);
+        }
+    }
+
+    fn cells(&self, tokens: u64) -> usize {
+        let width = self.columns.bar.map_or(0, |bar| bar.1);
+        let share = tokens as f64 / self.largest_bar;
+        (share * f64::from(width)).round() as usize
+    }
+}
+
+/// An agent's `18k → 43k`, a shared row's `28.6 kt each`.
+fn context_text(call: &BiggestCall) -> String {
+    let k = |tokens: u64| format!("{}k", (tokens + 500) / 1000);
+    match (call.context, call.each) {
+        (Some((Some(first), last)), _) if call.spend.turns != 1 => {
+            format!("{} → {}", k(first), k(last))
+        }
+        (Some((_, last)), _) => k(last),
+        (None, Some(each)) => format!("{} each", format_tokens(each)),
+        (None, None) => String::new(),
+    }
+}
+
+/// `+ 21 more done, 21.1 kt to 36.9 kt · 8 running`.
+fn other_prompts(others: &[SingleCall]) -> String {
+    let done: Vec<u64> = others
+        .iter()
+        .filter(|call| call.spend.running == 0)
+        .map(|call| call.spend.tokens)
+        .collect();
+    let mut parts = Vec::new();
+    if let (Some(&largest), Some(&smallest)) = (done.first(), done.last()) {
+        let (largest, smallest) = (format_tokens(largest), format_tokens(smallest));
+        let range = if largest == smallest {
+            largest
+        } else {
+            format!("{smallest} to {largest}")
+        };
+        parts.push(format!("{} more done, {range}", done.len()));
+    }
+    let running = others.len() - done.len();
+    if running > 0 {
+        parts.push(format!("{running} running"));
+    }
+    format!("+ {}", parts.join(" · "))
+}
+
+impl CallsView<'_> {
+    /// The bar, the tokens, their share and the cost, that one `over`
+    /// cells to the right of its column.
+    fn draw_figures(
+        &self,
+        canvas: &mut Canvas<'_>,
+        y: u16,
+        spend: &Spend,
+        over: u16,
+        (bar_style, style): (Style, Style),
+    ) {
+        if let Some((x, _)) = self.columns.bar {
+            canvas.put(x, y, &"▰".repeat(self.cells(spend.tokens)), bar_style);
+        }
+        let share = format_share_pct(spend.tokens as f64 / self.tokens * 100.0);
+        let tokens = format_tokens(spend.tokens);
+        canvas.put_ending_at(self.columns.tokens_end, y, &tokens, style);
+        canvas.put_ending_at(self.columns.share_end, y, &share, self.styles.muted);
+        let (cost, unpriced) = cost_text(spend, self.styles);
+        let style = if spend.cost_usd.is_some() {
+            style
+        } else {
+            unpriced
+        };
+        canvas.put_ending_at(self.columns.cost_end + over, y, &cost, style);
+    }
+
+    fn draw_cached(
+        &self,
+        canvas: &mut Canvas<'_>,
+        y: u16,
+        over: u16,
+        cached: Option<f64>,
+        style: Style,
+    ) {
+        if let Some(share) = cached {
+            let text = format!("{:.0}%", share * 100.0);
+            canvas.put_ending_at(self.columns.cached_end + over, y, &text, style);
+        }
+    }
+
+    fn draw_others(&self, canvas: &mut Canvas<'_>, y: u16, others: &[BiggestCall]) {
+        let muted = self.styles.muted;
+        let largest = others.first().map_or(0, |call| call.spend.tokens) as f64;
+        let under = (largest / self.tokens * 100.0).floor() as u64 + 1;
+        let each = if others.len() == 1 { "" } else { " each" };
+        let text = format!("+ {} more, under {under}%{each}", others.len());
+        canvas.put(4, y, &text, muted);
+        let spend = Spend::sum(others.iter().map(|call| &call.spend));
+        self.draw_figures(canvas, y, &spend, 0, (muted, muted));
+        if let Some(x) = self.columns.kind_x {
+            let names: Vec<String> = others.iter().map(BiggestCall::name).collect();
+            canvas.put(x, y, &names.join(" · "), muted);
+        }
+    }
+}

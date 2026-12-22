@@ -6074,8 +6074,11 @@ fn draw_signal_pane(
     ctx: &DrawCtx,
 ) {
     use crate::spending_view;
+    let calls_rows = spending_view::calls_rows(terminal).min(area.height);
+    let [area, calls_area] =
+        Layout::vertical([Constraint::Min(0), Constraint::Length(calls_rows)]).areas(area);
     let border = ctx.theme.border_focused;
-    let title = spending_view::title(&screen.spending, terminal);
+    let title = spending_view::title(&screen.spending, &app.signal_view.chart, terminal);
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(ratatui::widgets::BorderType::Rounded)
@@ -6083,19 +6086,52 @@ fn draw_signal_pane(
         .title(tape_block_title(&title, border, ctx));
     let inner = block.inner(area);
     frame.render_widget(block, area);
-    let clock = oscilloscope_core::format::format_clock_time(&screen.now_ts, ctx.zone);
+    let length_s = screen.spending.length_s;
+    let clock_at = |at_s: f64| {
+        let now = chrono::DateTime::parse_from_rfc3339(&screen.now_ts).ok();
+        let before = chrono::Duration::milliseconds(((length_s - at_s) * 1e3) as i64);
+        let at = now.and_then(|now| now.checked_sub_signed(before));
+        at.and_then(|at| oscilloscope_core::format::format_clock_time(&at.to_rfc3339(), ctx.zone))
+            .unwrap_or_default()
+    };
     let drawn = spending_view::draw(
         frame.buffer_mut(),
         area,
         terminal,
         screen,
-        &clock.unwrap_or_default(),
-        app.signal_scale_top,
-        &app.signal_opened,
+        &clock_at,
+        &app.signal_view,
         ctx.theme,
         &spending_view::Styles::new(ctx.theme, border),
     );
-    app.signal_scale_top = drawn.scale_top;
+    if calls_rows > 2 {
+        let border = ctx.theme.border;
+        let title = crate::biggest_calls_view::TITLE;
+        let block = Block::default()
+            .borders(Borders::ALL)
+            .border_type(ratatui::widgets::BorderType::Rounded)
+            .border_style(Style::default().fg(border))
+            .title(tape_block_title(title, border, ctx));
+        frame.render_widget(block, calls_area);
+        let mut canvas = spending_view::Canvas {
+            buffer: frame.buffer_mut(),
+            area: calls_area,
+        };
+        crate::biggest_calls_view::draw_calls(
+            &mut canvas,
+            (1, usize::from(calls_rows - 3)),
+            terminal.width,
+            &screen.spending,
+            &drawn.ledger_calls.iter().map(String::as_str).collect(),
+            None,
+            false,
+            (
+                ctx.theme,
+                &spending_view::Styles::new(ctx.theme, ctx.theme.border_focused),
+            ),
+        );
+    }
+    app.signal_view.scale_top = drawn.scale_top;
     app.signal_rows = drawn.rows;
     app.signal_selected = drawn.selected;
     app.signal_enter = drawn.enter;
@@ -18565,11 +18601,9 @@ mod tape_frame_goldens {
         terminal.backend().buffer().clone()
     }
 
-    /// Compares the whole screen with a frame. The frame's Biggest
-    /// Calls pane (`calls_rows` rows) and its keys after `enter` are
-    /// part B of issue #956, so the screen is drawn without that
-    /// pane's rows.
-    fn assert_lanes_signal_frame(which: &str, size: &str, calls_rows: u16) {
+    /// Compares the whole screen with a frame, but for the key bar's
+    /// items after `enter`.
+    fn assert_lanes_signal_frame(which: &str, size: &str) {
         let name = match which {
             "ended" => format!("signal--finished--{size}"),
             _ => format!("signal--{which}--{size}"),
@@ -18577,13 +18611,12 @@ mod tape_frame_goldens {
         let theme = Theme::for_name(ThemeName::CatppuccinMocha);
         let mock = parse_mock(&name, &theme);
         let mut app = App::new(false);
-        let buffer = draw_lanes_signal(which, &mock, calls_rows, &theme, &mut app);
-        let pane_end = mock.height - 2 - calls_rows;
+        let buffer = draw_lanes_signal(which, &mock, 0, &theme, &mut app);
+        let pane_end = mock.height - 2;
         let mut wrong = Vec::new();
         for y in 0..buffer.area.height {
-            let frame_y = if y < pane_end { y } else { y + calls_rows };
             for x in 0..mock.width {
-                let is_key_of_part_b = y == pane_end + 1 && (24..mock.width - 16).contains(&x);
+                let is_key_after_enter = y == pane_end + 1 && (24..mock.width - 16).contains(&x);
                 // The frames leave the bars' last column in the ground's
                 // colour; osi fills both bars on every screen.
                 let is_bar_end = x == mock.width - 1 && (y == 0 || y == pane_end + 1);
@@ -18595,12 +18628,12 @@ mod tape_frame_goldens {
                 let is_half_a_row =
                     matches!((which, x, y), ("build", 128, 14) | ("ended", 183, 14))
                         && size == "187x61";
-                if is_key_of_part_b || is_bar_end || is_half_a_row {
+                if is_key_after_enter || is_bar_end || is_half_a_row {
                     continue;
                 }
-                let want = &mock.cells[frame_y as usize][x as usize];
+                let want = &mock.cells[y as usize][x as usize];
                 if let Some(how) = cell_mismatch(&buffer[(x, y)], want) {
-                    wrong.push(format!("({x},{frame_y}): {how}"));
+                    wrong.push(format!("({x},{y}): {how}"));
                 }
             }
         }
@@ -18618,27 +18651,27 @@ mod tape_frame_goldens {
 
     #[test]
     fn signal_build_187x61_matches_the_frame() {
-        assert_lanes_signal_frame("build", "187x61", 14);
+        assert_lanes_signal_frame("build", "187x61");
     }
 
     #[test]
     fn signal_verify_187x61_matches_the_frame() {
-        assert_lanes_signal_frame("verify", "187x61", 14);
+        assert_lanes_signal_frame("verify", "187x61");
     }
 
     #[test]
     fn signal_finished_187x61_matches_the_frame() {
-        assert_lanes_signal_frame("ended", "187x61", 14);
+        assert_lanes_signal_frame("ended", "187x61");
     }
 
     #[test]
     fn signal_build_120x30_matches_the_frame() {
-        assert_lanes_signal_frame("build", "120x30", 0);
+        assert_lanes_signal_frame("build", "120x30");
     }
 
     #[test]
     fn signal_build_80x24_matches_the_frame() {
-        assert_lanes_signal_frame("build", "80x24", 0);
+        assert_lanes_signal_frame("build", "80x24");
     }
 
     /// The keys against the screen they were pressed on, as in a run:
@@ -18655,7 +18688,7 @@ mod tape_frame_goldens {
                 let key = crossterm::event::KeyEvent::from(code);
                 app.handle_key(key, &[], &[], true, false, None);
             }
-            let buffer = draw_lanes_signal("verify", &mock, 14, &theme, &mut app);
+            let buffer = draw_lanes_signal("verify", &mock, 0, &theme, &mut app);
             let rows: Vec<String> = (0..buffer.area.height)
                 .map(|y| (0..mock.width).map(|x| buffer[(x, y)].symbol()).collect())
                 .collect();
