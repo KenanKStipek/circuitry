@@ -1141,6 +1141,15 @@ pub(crate) mod tests {
         state: &Value,
         model: &mut crate::model::RunModel,
     ) -> Track {
+        track_at("prime", plan, state, model)
+    }
+
+    pub(crate) fn track_at(
+        host: &str,
+        plan: &crate::plan::PlanTree,
+        state: &Value,
+        model: &mut crate::model::RunModel,
+    ) -> Track {
         let rendered = crate::render::build_folded(
             "main.yml",
             "watch",
@@ -1163,7 +1172,7 @@ pub(crate) mod tests {
             &chrono::FixedOffset::east_opt(0).unwrap(),
             model,
             NOW,
-            "prime",
+            host,
         )
     }
 
