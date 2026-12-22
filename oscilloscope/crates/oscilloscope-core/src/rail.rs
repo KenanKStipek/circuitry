@@ -216,28 +216,28 @@ pub struct Rail {
     pub items: Vec<RailItem>,
 }
 
-struct Ctx<'a> {
-    flat: &'a BTreeMap<String, NodeMeta<'a>>,
-    plan: &'a PlanTree,
+pub(crate) struct Ctx<'a> {
+    pub(crate) flat: &'a BTreeMap<String, NodeMeta<'a>>,
+    pub(crate) plan: &'a PlanTree,
     // An unnamed `if`'s own branch evidence is read from here --
     // always the same, unfolded rows the rest of this module walks
     // too (`build_rail`'s own doc: quick-step folding or a
     // breadcrumb would otherwise make a loop pass, or a branch's own
     // first step, vanish from the rail well before either stops
     // being real).
-    unfolded_rows: &'a [Row],
-    header: &'a Header,
-    state: Option<&'a Value>,
+    pub(crate) unfolded_rows: &'a [Row],
+    pub(crate) header: &'a Header,
+    pub(crate) state: Option<&'a Value>,
     /// A running prompt's or agent's own live figures (issue #703's
     /// rule 4) need the same `RunModel::progress_at` fallback the
     /// Tape's own running-prompt row already reads through
     /// `model::prompt_live_figures` -- an events-only attach has no
     /// state node to read `meta.live` off at all.
-    model: &'a crate::model::RunModel,
-    now: &'a str,
+    pub(crate) model: &'a crate::model::RunModel,
+    pub(crate) now: &'a str,
 }
 
-fn row_tokens(
+pub(crate) fn row_tokens(
     path: &str,
     flat: &BTreeMap<String, NodeMeta>,
     model: &crate::model::RunModel,
@@ -1340,7 +1340,7 @@ fn build_parallel_fork(rows: &[Row], i: usize, ctx: &Ctx<'_>) -> (Fork, usize) {
 /// nothing resolved yet either), however many passes are actually
 /// observed so far -- there is no later pass to preview ahead of
 /// time either way.
-fn loop_lane_count(
+pub(crate) fn loop_lane_count(
     path: &str,
     progress: Option<LoopProgress>,
     observed: u64,
@@ -2155,6 +2155,36 @@ pub enum BandProgress {
         tokens: Option<u64>,
     },
     Waiting,
+}
+
+/// The Flow's track at `host` ([`crate::track`]), from the same rows
+/// [`build_level_rail`] reads.
+#[allow(clippy::too_many_arguments)]
+pub fn build_level_track(
+    rows: &[Row],
+    flat: &BTreeMap<String, NodeMeta>,
+    plan: &PlanTree,
+    header: &Header,
+    state: Option<&Value>,
+    zone: &dyn crate::format::ClockZone,
+    model: &crate::model::RunModel,
+    now: &str,
+    host: &str,
+) -> crate::track::Track {
+    let ctx = Ctx {
+        flat,
+        plan,
+        unfolded_rows: rows,
+        header,
+        state,
+        model,
+        now,
+    };
+    let edges = rows
+        .first()
+        .filter(|root| root.path == host)
+        .map(|_| (start_station(header, zone), end_station(header)));
+    crate::track::build_track(host, edges, &ctx)
 }
 
 /// The one function this module's own level support comes down to
@@ -3037,7 +3067,7 @@ fn band_lane_name(row: &Row, ctx: &Ctx<'_>) -> String {
 
 /// [`band_lane_name`]'s own resolution, shared with [`waiting_pass_lane`]
 /// for a pass that has no row of its own yet.
-fn pass_display_name(loop_path: &str, index: u64, ctx: &Ctx<'_>) -> String {
+pub(crate) fn pass_display_name(loop_path: &str, index: u64, ctx: &Ctx<'_>) -> String {
     if let Some(label) = pass_label(loop_path, index, ctx.flat) {
         return label;
     }

@@ -6233,6 +6233,8 @@ pub struct FlowScreen {
     /// build_level_rail`] drew them -- what the rail pane itself
     /// paints while on the Flow screen.
     pub level_items: Vec<crate::rail::LevelItem>,
+    /// The level's phases, and the running one opened below them.
+    pub track: crate::track::Track,
     /// The breadcrumb above the rail (`oscilloscope_core::level::
     /// breadcrumb`): every loop strictly between the run's own root
     /// and `level`.
@@ -6647,6 +6649,8 @@ pub fn build_flow(
         level,
         expanded_quick_steps,
     );
+    let track =
+        crate::rail::build_level_track(rows, flat, plan, header, state, zone, model, now, level);
     let breadcrumb = crate::level::breadcrumb(rows, flat, plan, level);
     let root_path = rows.first().map(|r| r.path.as_str()).unwrap_or_default();
     let level_neighbours = level_neighbours(rows, flat, plan, state, level, root_path);
@@ -6688,16 +6692,9 @@ pub fn build_flow(
     // slot `selected_pass` already has -- checked before the plain
     // `selected_step`/`selected_decision` fallback below, the same
     // way an actual loop pass already does.
-    let selected_band_lane = selected_path.and_then(|p| {
-        level_items.iter().find_map(|item| match item {
-            crate::rail::LevelItem::Band(band) => band
-                .lanes
-                .iter()
-                .find(|l| l.path == p)
-                .map(|l| l.name.clone()),
-            _ => None,
-        })
-    });
+    let selected_band_lane = selected_path
+        .and_then(|p| crate::track::find_lane(&track, p))
+        .map(|lane| lane.name.clone());
     let selected_pass = pass_path
         .and_then(|p| build_selected_pass(&p, rows, flat, plan, header, state))
         .or_else(|| {
@@ -6810,6 +6807,7 @@ pub fn build_flow(
         rail,
         level: level.to_string(),
         level_items,
+        track,
         breadcrumb,
         level_neighbours,
         unit,
