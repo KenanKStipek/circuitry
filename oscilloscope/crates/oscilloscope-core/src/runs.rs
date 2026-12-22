@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use serde_json::Value;
 
+use crate::clock::{RunClock, epoch_s};
 use crate::format::{format_about_usual_time, format_duration};
 use crate::history::{HistoryRecord, Outcome};
 use crate::model::{NodeMeta, RunModel, RunStatus, StatusKind};
@@ -14,6 +15,8 @@ use crate::plan::PlanTree;
 use crate::rail::{Ctx, pass_display_name};
 use crate::render::{Header, RenderState, Row, RowKind, row_kind_for};
 use crate::screens::SignalLastFinished;
+use crate::spending::SpendingSource;
+use crate::timeline::Timeline;
 use crate::track::{Doing, OpenRow, Track, is_live};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,6 +35,7 @@ pub struct FailedStep {
     pub place: String,
     pub error: Option<String>,
     pub handled: bool,
+    pub failed_at: Option<String>,
 }
 
 /// A run of the first two groups.
@@ -52,6 +56,8 @@ pub struct RunBlock {
     /// What its last `report` said, unless the run failed.
     pub said: Option<String>,
     pub last_finished: Option<SignalLastFinished>,
+    /// `None` for a run whose start isn't known.
+    pub clock: Option<RunClock>,
 }
 
 /// Which run a block is for.
@@ -65,10 +71,12 @@ pub struct RunIdentity {
 }
 
 /// One run's block, from what the Flow draws it from.
+#[allow(clippy::too_many_arguments)]
 pub fn build_block(
     identity: RunIdentity,
     rendered: RenderState,
     mut track: Track,
+    timeline: &Timeline,
     plan: &PlanTree,
     model: &RunModel,
     state: Option<&Value>,
@@ -99,13 +107,34 @@ pub fn build_block(
         .flatten()
         .map(|message| message.split_whitespace().collect::<Vec<_>>().join(" "))
         .filter(|text| !text.is_empty());
+    let ended_at = header.run_end_ts.clone().or(end.map(|end| end.ended_at));
+    let input = SpendingSource {
+        rows: &unfolded_rows,
+        flat: &flat,
+        plan,
+        header: &header,
+        state,
+        model,
+        now,
+    }
+    .input();
+    let ended_s = match state_of_run {
+        RunState::Running => None,
+        _ => ended_at.as_deref().and_then(epoch_s),
+    };
+    let start_s = header.run_start_ts.as_deref().and_then(epoch_s);
+    let clock = start_s.map(|start_s| {
+        let usual = &header.history_phases;
+        RunClock::new(start_s, ended_s, &track, timeline, usual, input)
+    });
     RunBlock {
         key: identity.key,
         name: identity.name,
         document: identity.document,
         state: state_of_run,
         started_at: header.run_start_ts.clone(),
-        ended_at: header.run_end_ts.clone().or(end.map(|end| end.ended_at)),
+        ended_at,
+        clock,
         failed: failed_steps(&unfolded_rows, &flat, plan, &header, state, model, now),
         said,
         last_finished: crate::screens::last_finished_row(
@@ -364,6 +393,10 @@ pub fn failed_steps(
                 place,
                 error: flat.get(&row.path).and_then(|node| node.error.clone()),
                 handled: row.status.kind == StatusKind::FailedHandled,
+                failed_at: flat
+                    .get(&row.path)
+                    .and_then(|node| node.completed_at.clone())
+                    .or_else(|| Some(model.last_step_interval(&row.path)?.end_ts.clone())),
             })
         })
         .collect()
@@ -543,6 +576,7 @@ mod tests {
             failed: Vec::new(),
             said: None,
             last_finished: None,
+            clock: None,
         }
     }
 
