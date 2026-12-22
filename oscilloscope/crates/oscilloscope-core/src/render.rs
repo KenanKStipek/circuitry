@@ -569,8 +569,8 @@ pub fn build(
 ) -> RenderState {
     let empty = Value::Null;
     let state_ref = state.unwrap_or(&empty);
-    let flat = model.flatten_run_state(state_ref, plan);
     let statuses = model.observe(state_ref, plan, process.clone());
+    let flat = model.flatten_run_state(state_ref);
     // Every path either side of a run has ever heard of (hoisted here
     // for `use` accounting): the header's own
     // planned/done counts need the identical view `build_rows`/
@@ -594,9 +594,10 @@ pub fn build(
     );
     // The state pane shows what the state holds, a saved node this run
     // has yet to run again included.
+    let raw_flat = model.has_saved_nodes().then(|| flatten_state(state_ref));
     let state_rows = build_state_rows(
         plan,
-        &flatten_state(state_ref),
+        raw_flat.as_ref().unwrap_or(&flat),
         &statuses,
         model,
         header.run_end_ts.as_deref(),
@@ -1073,7 +1074,7 @@ pub fn details_for(
     state: Option<&Value>,
 ) -> Details {
     let empty = Value::Null;
-    let flat = model.flatten_run_state(state.unwrap_or(&empty), plan);
+    let flat = model.flatten_run_state(state.unwrap_or(&empty));
     let kind = row_kind_for(path, plan, &flat);
     let plan_entry = plan.match_path(path).and_then(|m| m.entries.first());
     let plan_summary = plan_entry

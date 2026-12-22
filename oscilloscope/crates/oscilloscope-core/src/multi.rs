@@ -642,7 +642,7 @@ pub fn build_tile(
         crate::history::apply_eta_to_header(&mut rendered.header, eta, stats, state, now);
     }
     let empty = Value::Null;
-    let flat = model.flatten_run_state(state.unwrap_or(&empty), plan);
+    let flat = model.flatten_run_state(state.unwrap_or(&empty));
     // Only a Signal tile ever feeds the shared scale (the other
     // three screens have no chart of their own to size).
     let mut largest_sent = 0u64;

@@ -1342,6 +1342,9 @@ pub struct RunModel {
     effects_ended: u64,
     /// [`Self::has_saved_nodes`]'s own answer, set by `observe`.
     has_saved_nodes: bool,
+    /// The saved nodes the last state holds that this run has yet to
+    /// run again ([`Self::flatten_run_state`]), set by `observe`.
+    waiting_saved_nodes: BTreeSet<String>,
     /// The instant elapsed time froze at, the first time a run was
     /// seen as not running with no other known instant to end at
     /// all -- set once, by [`RunModel::freeze_end_ts`], and never
@@ -1833,6 +1836,7 @@ impl RunModel {
             latest_event_ts: None,
             effects_ended: 0,
             has_saved_nodes: false,
+            waiting_saved_nodes: BTreeSet::new(),
             frozen_end_ts: None,
             latest_report: None,
             reports_by_path: BTreeMap::new(),
@@ -3082,7 +3086,9 @@ impl RunModel {
         let Some(state) = state else {
             return;
         };
-        let flat = self.flatten_run_state(state, plan);
+        let mut flat = flatten_state(state);
+        self.note_saved_nodes(state, &flat, plan);
+        flat.retain(|path, _| !self.waiting_saved_nodes.contains(path));
         for (path, node) in &flat {
             if plan.is_report_path(path)
                 || (path != "prime" && self.is_report_event_path(path, plan, node.value))
@@ -3128,53 +3134,52 @@ impl RunModel {
         self.has_saved_nodes
     }
 
-    fn holds_saved_nodes(&self, state: &Value, flat: &BTreeMap<String, NodeMeta>) -> bool {
-        let Some(run_start) = self.run_start_instant(state) else {
-            return false;
-        };
-        flat.iter()
-            .any(|(path, node)| path != "prime" && is_created_ahead_of(node, run_start))
-    }
-
-    /// [`flatten_state`], without the nodes a resumed run took over
-    /// from its saved state and has yet to run again. The Flow, the
-    /// Tape and the header's counts all read this one map, so such a
-    /// step reads as waiting on each of them.
+    /// Works out, from one state, what [`Self::has_saved_nodes`] and
+    /// [`Self::flatten_run_state`] answer until the next one is
+    /// observed.
     ///
     /// A resumed run reuses the finished steps ahead of the first one
     /// it starts and runs everything after that one again. So a node
-    /// created ahead of the run's own start is left out once an
-    /// earlier step of the same chain, a `finally:` step's `try`
-    /// body included, has started in this run -- its own earlier
-    /// step, or one of a container it is inside. A tree container's
-    /// branches have no earlier step: the run reuses each finished
-    /// one on its own. A tree loop's passes all run again once the
-    /// loop starts. A saved node whose step events say this run has
-    /// started is left out too: the state read here is older than
-    /// that start. With no plan there is no order to go by, and
-    /// every node stays.
-    pub fn flatten_run_state<'a>(
-        &self,
-        state: &'a Value,
+    /// created ahead of the run's own start waits once an earlier
+    /// step of the same chain, a `finally:` step's `try` body
+    /// included, has started in this run -- its own earlier step, or
+    /// one of a container it is inside. A tree container's branches
+    /// have no earlier step: the run reuses each finished one on its
+    /// own. A tree loop's passes all run again once the loop starts.
+    /// A saved node whose step events say this run has started is
+    /// left out too: the state read here is older than that start.
+    /// With no plan there is no order to go by, and every node stays.
+    fn note_saved_nodes(
+        &mut self,
+        state: &Value,
+        flat: &BTreeMap<String, NodeMeta>,
         plan: &PlanTree,
-    ) -> BTreeMap<String, NodeMeta<'a>> {
-        let mut flat = flatten_state(state);
-        if !plan.has_plan() || !self.holds_saved_nodes(state, &flat) {
-            return flat;
-        }
+    ) {
+        self.has_saved_nodes = false;
+        self.waiting_saved_nodes.clear();
         let Some(run_start) = self.run_start_instant(state) else {
-            return flat;
+            return;
         };
-        let mut started: BTreeSet<String> = self.started_at.keys().cloned().collect();
+        let created_ahead = |node: &NodeMeta| {
+            node.created_at
+                .as_deref()
+                .and_then(crate::diff::parse_instant)
+                .map(|created| created < run_start)
+        };
+        let saved: Vec<&String> = flat
+            .iter()
+            .filter(|(path, node)| path.as_str() != "prime" && created_ahead(node) == Some(true))
+            .map(|(path, _)| path)
+            .collect();
+        self.has_saved_nodes = !saved.is_empty();
+        if saved.is_empty() || !plan.has_plan() {
+            return;
+        }
+        let mut started: BTreeSet<&str> = self.started_at.keys().map(String::as_str).collect();
         started.extend(
             flat.iter()
-                .filter(|(_, node)| {
-                    node.created_at
-                        .as_deref()
-                        .and_then(crate::diff::parse_instant)
-                        .is_some_and(|created| created >= run_start)
-                })
-                .map(|(path, _)| path.clone()),
+                .filter(|(_, node)| created_ahead(node) == Some(false))
+                .map(|(path, _)| path.as_str()),
         );
         let first_started_pass = first_started_passes(&started);
         let runs_again = |path: &str| {
@@ -3194,7 +3199,7 @@ impl RunModel {
                         .earlier_siblings(&crate::plan::normalize_pass_segments(step))
                         .iter()
                         .filter_map(|sibling| sibling.rsplit('.').next())
-                        .any(|name| started.contains(&format!("{parent}.{name}"))),
+                        .any(|name| started.contains(format!("{parent}.{name}").as_str())),
                 };
                 if after_a_started_step {
                     return true;
@@ -3203,16 +3208,24 @@ impl RunModel {
             }
             false
         };
-        let waiting: BTreeSet<String> = flat
-            .iter()
-            .filter(|(path, node)| {
-                is_created_ahead_of(node, run_start)
-                    && path.as_str() != "prime"
-                    && (started.contains(path.as_str()) || runs_again(path))
-            })
-            .map(|(path, _)| path.clone())
+        let waiting: BTreeSet<String> = saved
+            .into_iter()
+            .filter(|path| started.contains(path.as_str()) || runs_again(path))
+            .cloned()
             .collect();
-        flat.retain(|path, _| !waiting.contains(path));
+        self.waiting_saved_nodes = waiting;
+    }
+
+    /// [`flatten_state`], without the nodes a resumed run took over
+    /// from its saved state and has yet to run again, as of the last
+    /// state [`Self::observe`] read. The Flow, the Tape and the
+    /// header's counts all read this one map, so such a step reads as
+    /// waiting on each of them.
+    pub fn flatten_run_state<'a>(&self, state: &'a Value) -> BTreeMap<String, NodeMeta<'a>> {
+        let mut flat = flatten_state(state);
+        if !self.waiting_saved_nodes.is_empty() {
+            flat.retain(|path, _| !self.waiting_saved_nodes.contains(path));
+        }
         flat
     }
 
@@ -3227,8 +3240,9 @@ impl RunModel {
         plan: &PlanTree,
         process: ProcessState,
     ) -> BTreeMap<String, RowStatus> {
-        let flat = self.flatten_run_state(state, plan);
-        self.has_saved_nodes = self.holds_saved_nodes(state, &flat);
+        let mut flat = flatten_state(state);
+        self.note_saved_nodes(state, &flat, plan);
+        flat.retain(|path, _| !self.waiting_saved_nodes.contains(path));
         let mut rows = BTreeMap::new();
 
         for (path, node) in &flat {
@@ -3554,18 +3568,11 @@ impl Default for RunModel {
     }
 }
 
-fn is_created_ahead_of(node: &NodeMeta, instant: chrono::DateTime<chrono::FixedOffset>) -> bool {
-    node.created_at
-        .as_deref()
-        .and_then(crate::diff::parse_instant)
-        .is_some_and(|created| created < instant)
-}
-
 /// The lowest pass index of each loop with a step in `started`.
-fn first_started_passes(started: &BTreeSet<String>) -> BTreeMap<String, u64> {
+fn first_started_passes(started: &BTreeSet<&str>) -> BTreeMap<String, u64> {
     let mut first: BTreeMap<String, u64> = BTreeMap::new();
     for path in started {
-        let mut step = path.as_str();
+        let mut step = *path;
         while let Some((parent, segment)) = step.rsplit_once('.') {
             if let Some(index) = crate::render::pass_index(segment) {
                 first
