@@ -4641,6 +4641,11 @@ whose steps give no such time shows none, never `0.0s`.
 **A count of passes (issue #938).** Every screen writes a number of passes with
 `format::format_pass_count`: `1 pass`, `3 passes`, `0 of 1 pass`.
 
+**A condition's text (issue #945).** A decision station's third row, and an unnamed `if`'s name,
+draw a CEL expression with no whitespace (`kind!=""`). A model-mode condition is prose: its whole
+template on one line, one space between words, newlines included (`Does this…`,
+`rail::condense_condition`).
+
 ### 6.3h A watched run's plan (issue #933)
 
 `osi watch --plan doc.yml`, and a run attached from the Select screen, compile the plan with the

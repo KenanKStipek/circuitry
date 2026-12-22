@@ -24,7 +24,7 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 
 use crate::model::{NodeMeta, StatusKind, subtree_span_s, subtree_tokens};
-use crate::plan::{Flow, PlanEntryKind, PlanTree, UnnamedIfDecision};
+use crate::plan::{ConditionInfo, ConditionMode, Flow, PlanEntryKind, PlanTree, UnnamedIfDecision};
 use crate::render::{Header, LoopProgress, Row, RowKind};
 
 /// A connector's or glyph's own place on the run's own timeline
@@ -302,19 +302,23 @@ fn condition_text(path: &str, ctx: &Ctx<'_>) -> Option<String> {
     else {
         return None;
     };
-    Some(condense_condition(&condition.text))
+    Some(condense_condition(condition))
 }
 
 /// The rail's own cramped condition text (DESIGN.md §2.3's ten-cell
 /// station): the same `state.prime.`/`.value` noise the Tape already
-/// strips, with the surrounding whitespace squeezed out too, since a
-/// spaced-out `kind != ""` never fits the station's own width.
-fn condense_condition(text: &str) -> String {
-    text.replace("state.prime.", "")
-        .replace(".value", "")
-        .chars()
-        .filter(|c| !c.is_whitespace())
-        .collect()
+/// strips, with a CEL expression's whitespace squeezed out too, since
+/// a spaced-out `kind != ""` never fits the station's own width. A
+/// model-mode condition is prose and keeps its spaces (issue #945).
+fn condense_condition(condition: &ConditionInfo) -> String {
+    let text = condition
+        .text
+        .replace("state.prime.", "")
+        .replace(".value", "");
+    match condition.mode {
+        ConditionMode::Cel => text.chars().filter(|c| !c.is_whitespace()).collect(),
+        ConditionMode::Model => text,
+    }
 }
 
 fn plain_station(row: &Row, ctx: &Ctx<'_>) -> Station {
@@ -1053,14 +1057,14 @@ fn build_unnamed_decision(
         "if \u{2192} ?".to_string()
     } else {
         match &decision.condition {
-            Some(c) => format!("if {}", condense_condition(&c.text)),
+            Some(c) => format!("if {}", condense_condition(c)),
             None => "if".to_string(),
         }
     };
     let condition = decision
         .condition
         .as_ref()
-        .map(|c| condense_condition(&c.text))
+        .map(condense_condition)
         .unwrap_or_default();
     let station = Station {
         path,
@@ -3595,8 +3599,24 @@ mod tests {
     #[test]
     fn condense_condition_drops_the_state_prefix_and_every_space() {
         assert_eq!(
-            condense_condition(r#"state.prime.kind.value != """#),
+            condense_condition(&ConditionInfo {
+                mode: ConditionMode::Cel,
+                text: r#"state.prime.kind.value != """#.to_string(),
+            }),
             r#"kind!=""#.to_string() + "\""
+        );
+    }
+
+    /// Issue #945: a model-mode condition is prose, so its words stay
+    /// apart.
+    #[test]
+    fn condense_condition_keeps_a_model_mode_conditions_spaces() {
+        assert_eq!(
+            condense_condition(&ConditionInfo {
+                mode: ConditionMode::Model,
+                text: "Is {{state.prime.kind.value}} a bug?".to_string(),
+            }),
+            "Is {{kind}} a bug?"
         );
     }
 

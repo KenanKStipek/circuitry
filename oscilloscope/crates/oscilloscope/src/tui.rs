@@ -31302,6 +31302,47 @@ effects:
         }
     }
 
+    /// Issue #945: a model-mode condition keeps its spaces on its
+    /// station, across a newline too; a CEL one is drawn without any.
+    #[test]
+    fn a_model_mode_conditions_station_keeps_its_spaces() {
+        let station_text = |condition: &str| {
+            let plan = plan_of(&format!(
+                r#"
+interface:
+  inputs:
+    request: {{type: string, default: "x"}}
+effects:
+  - name: gate
+    type: if
+    if: {condition}
+    then:
+      - name: act
+        type: tool
+        provider: shell
+        params: {{command: "true", allowed_commands: ["true"]}}
+"#
+            ));
+            let state = serde_json::json!({"prime": {"value": null, "meta": {
+                "created_at": "2026-01-01T00:00:00Z",
+            }}});
+            let mut app = App::new(false);
+            app.follow = true;
+            flow_screen_rows(&plan, &state, "2026-01-01T00:00:01Z", &mut app, (120, 30)).join("\n")
+        };
+        for template in [
+            "Does this request touch more than one file? {{input.request}}",
+            "Does\\n\\n  this request touch more than one file?",
+        ] {
+            let screen = station_text(&format!("{{mode: model, template: \"{template}\"}}"));
+            assert!(screen.contains("Does this\u{2026}"), "{screen}");
+        }
+        let screen = station_text(r#"{mode: cel, expr: "state.input.request != 'y'"}"#);
+        assert!(screen.contains("state.inp\u{2026}"), "{screen}");
+        let screen = station_text(r#"{mode: cel, expr: "1 != 2"}"#);
+        assert!(screen.contains("1!=2"), "{screen}");
+    }
+
     /// Issue #944: two finished passes of a tree loop, each lane with
     /// the time from its first step's start to its last step's end.
     #[test]
