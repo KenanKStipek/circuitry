@@ -506,7 +506,7 @@ struct FinishedStepLine<'a> {
     /// The step's run, on a screen of several.
     run: Option<&'a str>,
     tokens: bool,
-    /// Drawn after the age.
+    /// Drawn after the age, and never cut.
     trailer: &'a str,
     /// Under a dialog every word is `fg.faint`; the blank after them
     /// keeps its brightness.
@@ -541,17 +541,19 @@ fn draw_finished_step_line(
             )
         })
         .unwrap_or_default();
-    let mut age = last
+    let age = last
         .ts
         .as_deref()
         .and_then(|t| oscilloscope_core::observe::duration_seconds(t, now))
         .map(|a| format!(" · {} ago", format_duration(a)))
         .unwrap_or_default();
-    if !line.trailer.is_empty() {
-        age = format!("{age} · {}", line.trailer);
-    }
+    let trailer = match line.trailer {
+        "" => String::new(),
+        trailer => format!(" · {trailer}"),
+    };
     let glyph = format!(" {} ", tape_glyph(last.kind, last.status));
-    let room = (area.width as usize).saturating_sub(display_width(&glyph));
+    let room =
+        (area.width as usize).saturating_sub(display_width(&glyph) + display_width(&trailer));
     let run_room = room.saturating_sub(last.name.least_width());
     let run = match line.run {
         Some(run) if display_width(run) + 3 <= run_room => format!("{run} · "),
@@ -567,8 +569,7 @@ fn draw_finished_step_line(
         display_width(&age),
     );
     let tokens = if name.with_tokens { &tokens } else { "" };
-    let bare_trailer = format!(" {}", line.trailer);
-    let age = if name.with_age { &age } else { &bare_trailer };
+    let age = if name.with_age { &age } else { "" };
     let dim = Style::default().fg(ctx.theme.dim);
     let (glyph_style, text_style) = if line.dialog_open {
         (dim, dim)
@@ -581,7 +582,7 @@ fn draw_finished_step_line(
     let spans = vec![
         Span::styled(glyph, glyph_style),
         Span::styled(format!("{run}{}", name.text), text_style),
-        Span::styled(format!("{tokens}{age}"), dim),
+        Span::styled(format!("{tokens}{age}{trailer}"), dim),
     ];
     frame.render_widget(Paragraph::new(Line::from(spans)), area);
 }
@@ -29382,6 +29383,24 @@ mod tape_frame_goldens {
             " ✓ Ord⋯ · ⋯ › src/orders/mapper.cs › edit finished"
         );
         assert_eq!(line(46), " ✓ ⋯ › src/orders/mapper.cs › edit finished");
+    }
+
+    #[test]
+    fn the_runs_off_the_page_are_counted_after_a_step_that_lost_its_age() {
+        let line = |width| build_status_line(width, Some("Order status"), 2);
+        let step = "⋯ › src/orders/mapper.cs › edit finished";
+        let more = "… 2 more · PageDown";
+        assert_eq!(
+            line(91),
+            format!(" ✓ Order status · {step} · 0.4s ago · {more}")
+        );
+        assert_eq!(line(90), format!(" ✓ Order status · {step} · {more}"));
+        assert_eq!(line(80), format!(" ✓ Order status · {step} · {more}"));
+        assert_eq!(line(79), format!(" ✓ Order stat⋯ · {step} · {more}"));
+        assert_eq!(
+            line(60),
+            format!(" ✓ ⋯ › ⋯/mapper.cs › edit finished · {more}")
+        );
     }
 
     #[test]
