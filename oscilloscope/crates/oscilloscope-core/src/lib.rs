@@ -8,6 +8,7 @@
 //! diffing, engine commands and process supervision. The terminal UI
 //! (`ratatui`) lands in O-2, in the `oscilloscope` binary crate only.
 
+pub mod biggest_calls;
 pub mod changes;
 pub mod combined;
 pub mod config_discovery;
@@ -38,6 +39,7 @@ pub mod runs;
 pub mod screens;
 pub(crate) mod sightings;
 pub mod spending;
+pub mod spending_chart;
 pub mod spending_screen;
 pub mod step_name;
 pub mod summary;
