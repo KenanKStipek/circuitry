@@ -233,8 +233,8 @@ pub struct App {
     /// full-screen toggle instead. `tui::draw_flow`'s own lifecycle,
     /// the same as `flow_phase_stations`.
     pub flow_enter_target: Option<String>,
-    /// `↑↓`'s own list: the path of every row opened below the track
-    /// (`flow_track::opened_paths`), the same lifecycle as
+    /// `↑↓`'s own list: the path of every lane and call that has a row
+    /// below the track (`flow_track::Drawn::rows`), the same lifecycle as
     /// `flow_phase_stations`.
     pub flow_opened_rows: Vec<String>,
     /// The row following selects (`track::followed_row`), at the run's
@@ -253,8 +253,8 @@ pub struct App {
     pub flow_pass_prev: Option<String>,
     /// `]`'s own counterpart.
     pub flow_pass_next: Option<String>,
-    /// The level's own phases in plan order
-    /// (`flow_track::station_paths`), refreshed on every
+    /// The level's own phases in plan order, as drawn
+    /// (`flow_track::Drawn::stations`), refreshed on every
     /// rebuild -- `←→` steps through this list with follow off or
     /// the run ended; `tui::draw_flow` is the only thing that ever
     /// rebuilds it, the same lifecycle `flow_rows` already has.

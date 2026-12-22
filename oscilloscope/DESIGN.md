@@ -3961,11 +3961,12 @@ moves `selected_path` to follow whichever step the cursor lands on
 The Flow's own phases are reachable from the keyboard
 (closing #693's keyboard-selection item): with follow off or the run
 ended, ←→ (`App::flow_select_station`, over `App::
-flow_phase_stations`, `flow_track::station_paths`) move between the
+flow_phase_stations`, `flow_track::Drawn::stations`) move between the
 phases of the level drawn, in plan order. Following a live run, ←→
 scroll the rows below the track instead. ↑↓ (`App::flow_select_lane`,
 over `App::flow_opened_rows`) move between those rows, lanes and calls
-alike (§6.3g). On the run's own level `■ Start` is
+alike (§6.3g). Both reach only what is on the screen, never a row
+counted in `+ 3 more done` or a `Start` that gave way. On the run's own level `■ Start` is
 one of those stations (issue #908): it stands for the run itself,
 under the root's own path `prime` (`rail::start_station`), so `←`
 from the level's first station lands on it, and the Selected pane

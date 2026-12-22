@@ -19098,6 +19098,9 @@ fn draw_flow_track_pane(
         ctx.theme,
     );
     app.flow_scroll = app.flow_scroll.min(drawn.max_scroll);
+    // What `←→` and `↑↓` select next: only what is on the screen.
+    app.flow_phase_stations = drawn.stations;
+    app.flow_opened_rows = drawn.rows;
     let sep_y = inner.y + inner.height.saturating_sub(2);
     frame.buffer_mut().set_string(
         inner.x,
@@ -19151,11 +19154,6 @@ fn draw_flow(
     app.flow_has_selection = screen.selected_pass.is_some()
         || screen.selected_step.is_some()
         || screen.selected_decision.is_some();
-    // `←→`'s own station list for the next key, and `↑↓`'s own rows,
-    // both from the track drawn this redraw -- one frame stale at
-    // worst, the same lifecycle `flow_rows` already has.
-    app.flow_phase_stations = crate::flow_track::station_paths(&screen.track);
-    app.flow_opened_rows = crate::flow_track::opened_paths(&screen.track);
     let sections = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
@@ -29097,6 +29095,57 @@ mod tape_frame_goldens {
         (rendered, flow_screen, now)
     }
 
+    /// The lists `←→` and `↑↓` move over, once the screen is drawn.
+    fn flow_lists_drawn(
+        rendered: &RenderState,
+        screen: &oscilloscope_core::screens::FlowScreen,
+        now: &str,
+        (width, height): (u16, u16),
+    ) -> App {
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let zone = frame_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let mut app = App::new(false);
+        app.screen = oscilloscope_core::screens::Screen::Flow;
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal
+            .draw(|f| {
+                let area = f.area();
+                draw_flow(
+                    f,
+                    area,
+                    screen,
+                    &rendered.header,
+                    &mut app,
+                    None,
+                    &ctx,
+                    0,
+                    now,
+                );
+            })
+            .unwrap();
+        app
+    }
+
+    /// At 120×30 `Start` gives way and `build`'s two lanes only count
+    /// seven and nine of their calls; the keys pass over them.
+    #[test]
+    fn flow_keys_reach_only_what_is_drawn() {
+        let (rendered, screen, now) = build_lanes_flow_screen("build", None);
+        let app = flow_lists_drawn(&rendered, &screen, &now, (187, 61));
+        let all = (app.flow_phase_stations, app.flow_opened_rows);
+        assert_eq!(all.0.first().map(String::as_str), Some("prime"));
+        let app = flow_lists_drawn(&rendered, &screen, &now, (120, 30));
+        assert_eq!(app.flow_phase_stations, all.0[1..]);
+        assert_eq!(app.flow_opened_rows.len() + 7 + 9, all.1.len());
+        assert!(app.flow_opened_rows.iter().all(|path| all.1.contains(path)));
+    }
+
     /// Issue #908: on the run's own level, `←` from the first station
     /// lands on `■ Start`, under the root's own path, turning follow
     /// off as any manual move does; `End` is never a station `←→`
@@ -29105,8 +29154,10 @@ mod tape_frame_goldens {
     #[test]
     fn flow_left_from_the_first_station_reaches_start() {
         use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-        let (_, flow_screen, _) = build_levels_flow_screen("nested", 17.5, "prime", "prime");
-        let stations = crate::flow_track::station_paths(&flow_screen.track);
+        let (rendered, flow_screen, now) =
+            build_levels_flow_screen("nested", 17.5, "prime", "prime");
+        let stations =
+            flow_lists_drawn(&rendered, &flow_screen, &now, (187, 61)).flow_phase_stations;
         assert_eq!(
             stations.first().map(String::as_str),
             Some("prime"),
@@ -29760,15 +29811,13 @@ effects:
     /// at a nested host.
     #[test]
     fn flow_lane_and_station_lists_come_from_the_level_the_rail_drew_not_the_whole_run() {
-        let (_rendered, flow_screen, _now) = build_levels_flow_screen(
+        let (rendered, flow_screen, now) = build_levels_flow_screen(
             "nested",
             17.5,
             "prime.rounds.iter_1.round.items.iter_1.check",
             "prime.rounds.iter_1.round.items.iter_1",
         );
-        let mut app = App::new(false);
-        app.flow_phase_stations = crate::flow_track::station_paths(&flow_screen.track);
-        app.flow_opened_rows = crate::flow_track::opened_paths(&flow_screen.track);
+        let app = flow_lists_drawn(&rendered, &flow_screen, &now, (187, 61));
         let whole_run_stations = oscilloscope_core::rail::lane_stations(&flow_screen.rail, None);
         assert_ne!(
             app.flow_phase_stations, whole_run_stations,

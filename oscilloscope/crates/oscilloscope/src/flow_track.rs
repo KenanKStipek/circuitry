@@ -43,6 +43,8 @@ impl Styles {
 
 /// One station: its glyph and whole name over two lines of figures.
 struct Stop {
+    /// What `←→` select here; `End` has none.
+    path: Option<String>,
     glyph: char,
     name: String,
     lines: [String; 2],
@@ -59,6 +61,7 @@ fn stop(glyph: char, name: &str, lines: [String; 2]) -> Stop {
         .max(display_width(&lines[0]))
         .max(display_width(&lines[1]));
     Stop {
+        path: None,
         glyph,
         name: name.to_string(),
         lines,
@@ -132,6 +135,9 @@ fn track_rows(track: &Track, width: usize, styles: &Styles, theme: &Theme) -> Ve
             }
         })
         .collect();
+    for (stop, phase) in stops.iter_mut().zip(&track.phases) {
+        stop.path = Some(phase.path.clone());
+    }
     let total = |stops: &[Stop]| {
         stops.iter().map(|s| s.width + 1).sum::<usize>() + 3 * stops.len().saturating_sub(1)
     };
@@ -141,8 +147,9 @@ fn track_rows(track: &Track, width: usize, styles: &Styles, theme: &Theme) -> Ve
             edge_stop(end, styles, track.run_ended),
         ];
         if total(&stops) + total(&edges) + 3 <= width + 1 {
-            let [start, end] = edges;
-            stops.insert(0, start);
+            let [mut start_stop, end] = edges;
+            start_stop.path = Some(start.path.clone());
+            stops.insert(0, start_stop);
             stops.push(end);
         }
     }
@@ -334,10 +341,11 @@ fn row_spans(joint: &str, row: &OpenRow, name_end: usize, styles: &Styles, theme
     out
 }
 
-/// A line below the track. Only a phase's rows scroll sideways.
+/// A line below the track. Only a phase's rows scroll sideways; one
+/// that stands for a lane or a call has its path.
 enum Below {
     Rule(Spans),
-    Row(Spans),
+    Row(Spans, Option<String>),
 }
 
 /// The lines moved `scroll` cells, with how far they can move. Every row
@@ -347,7 +355,7 @@ fn scroll_rows(below: Vec<Below>, scroll: usize, width: usize) -> (Vec<Line<'sta
         .iter()
         .map(|line| match line {
             Below::Rule(_) => 0,
-            Below::Row(spans) => {
+            Below::Row(spans, _) => {
                 let total: usize = spans.iter().map(|(t, _)| display_width(t)).sum();
                 total.saturating_sub(width)
             }
@@ -359,16 +367,21 @@ fn scroll_rows(below: Vec<Below>, scroll: usize, width: usize) -> (Vec<Line<'sta
         .into_iter()
         .map(|line| match line {
             Below::Rule(spans) => window(spans, 0, width),
-            Below::Row(spans) => window(spans, from, width),
+            Below::Row(spans, _) => window(spans, from, width),
         })
         .collect();
     (lines, max_scroll)
 }
 
 /// What the pane tells the keys: how far the rows below the rule can
-/// scroll sideways.
+/// scroll sideways, and what they can select.
 pub struct Drawn {
     pub max_scroll: usize,
+    /// The stations drawn, `Start` among them unless it gave way. `End`
+    /// is never one to select.
+    pub stations: Vec<String>,
+    /// The lanes and calls that have a row, from the top.
+    pub rows: Vec<String>,
 }
 
 /// The breadcrumb, `▾ Now`, the track and the opened phase, in `area`.
@@ -420,15 +433,20 @@ pub fn draw_track(
             " ".repeat((x + 1).saturating_sub(crumb_width)),
             styles.border,
         ));
+        let now = vec![(now_text.to_string(), styles.accent)];
         lines[0]
             .spans
-            .push(Span::styled(now_text.to_string(), styles.accent));
+            .extend(window(now, 0, width.saturating_sub(x)).spans);
     }
+    let mut stations: Vec<String> = Vec::new();
     for (i, row) in rows.iter().enumerate() {
         if let (Some((at, x)), true) = (running, own_now_row) {
             if at == i {
                 lines.push(indent(window(now_at(x), 0, width)));
             }
+        }
+        if lines.len() < height {
+            stations.extend(row.iter().filter_map(|s| s.path.clone()));
         }
         for line in station_lines(row) {
             // The last station's own padding never counts as text.
@@ -452,41 +470,34 @@ pub fn draw_track(
         let shown = fit_rows(&opened.rows, room - 1);
         left = left.saturating_sub(1 + shown.len());
         for row in shown {
-            let spans = match row.what {
-                Shown::Row(r) => row_spans(&row.joint, r, name_end, &styles, theme),
-                Shown::More(text) => vec![(row.joint, styles.border), (text, styles.muted)],
-            };
-            below.push(Below::Row(spans));
+            below.push(match row.what {
+                Shown::Row(r) => Below::Row(
+                    row_spans(&row.joint, r, name_end, &styles, theme),
+                    Some(r.path.clone()),
+                ),
+                Shown::More(text) => {
+                    Below::Row(vec![(row.joint, styles.border), (text, styles.muted)], None)
+                }
+            });
         }
     }
+    let rows = below
+        .iter()
+        .take(height.saturating_sub(lines.len()))
+        .filter_map(|line| match line {
+            Below::Row(_, path) => path.clone(),
+            Below::Rule(_) => None,
+        })
+        .collect();
     let (scrolled, max_scroll) = scroll_rows(below, scroll, width);
     lines.extend(scrolled.into_iter().map(indent));
     lines.truncate(height);
     frame.render_widget(Paragraph::new(lines), area);
-    Drawn { max_scroll }
-}
-
-/// The rows below the rule in the order they are drawn.
-pub fn opened_paths(track: &Track) -> Vec<String> {
-    fn walk(rows: &[OpenRow], out: &mut Vec<String>) {
-        for row in rows {
-            out.push(row.path.clone());
-            walk(&row.children, out);
-        }
+    Drawn {
+        max_scroll,
+        stations,
+        rows,
     }
-    let mut out = Vec::new();
-    for opened in &track.opened {
-        walk(&opened.rows, &mut out);
-    }
-    out
-}
-
-/// The stations `←→` select, `Start` first on the run's own level.
-pub fn station_paths(track: &Track) -> Vec<String> {
-    let start = track.edges.iter().map(|(start, _)| start.path.clone());
-    start
-        .chain(track.phases.iter().map(|p| p.path.clone()))
-        .collect()
 }
 
 #[cfg(test)]
@@ -560,9 +571,9 @@ mod tests {
         assert_eq!(rows_at(&["aaaa", "bbbb"], false, 100), [["aaaa", "bbbb"]]);
     }
 
-    /// A name wider than the pane has a row to itself, whole.
+    /// Drawn, it ends in `⋯`.
     #[test]
-    fn a_long_name_wraps_the_track_and_is_not_cut() {
+    fn a_name_wider_than_the_pane_has_a_row_to_itself() {
         assert_eq!(
             rows_at(&["aaaa", "a_name_wider_than_the_pane", "bbbb"], true, 20),
             [["aaaa"], ["a_name_wider_than_the_pane"], ["bbbb"]]
@@ -601,14 +612,49 @@ mod tests {
         assert_eq!((end.name.as_str(), end.name_style), ("End", styles.text));
     }
 
+    /// Right of a long breadcrumb `▾ Now` has no row of its own when
+    /// the opened phase needs the height.
+    #[test]
+    fn now_beside_the_breadcrumb_ends_in_an_ellipsis_when_it_is_cut() {
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let mut track = track_of(&["aaaaaaaaaa", "bbbb"], false, false);
+        track.phases[1].status = StatusKind::Running;
+        track.opened = vec![Opened {
+            phase: "bbbb".to_string(),
+            name: "bbbb".to_string(),
+            section: None,
+            running_calls: 0,
+            rows: Vec::new(),
+        }];
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(30, 5)).unwrap();
+        terminal
+            .draw(|f| {
+                draw_track(
+                    f,
+                    f.area(),
+                    &track,
+                    vec![Span::raw(" run")],
+                    "▾ Now 17:48:02",
+                    0,
+                    theme.border,
+                    &theme,
+                );
+            })
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        let first: String = (0..30).map(|x| buffer[(x, 0)].symbol()).collect();
+        assert_eq!(first, " run             ▾ Now 17:48⋯ ");
+    }
+
     #[test]
     fn every_row_scrolls_by_the_same_cells() {
         let line = |text: &str| vec![(text.to_string(), Style::default())];
         let below = vec![
             Below::Rule(line("rule")),
-            Below::Row(line("a 0123456789")),
-            Below::Row(line("b 01234567890123456789")),
-            Below::Row(line("c 0")),
+            Below::Row(line("a 0123456789"), None),
+            Below::Row(line("b 01234567890123456789"), None),
+            Below::Row(line("c 0"), None),
         ];
         let (lines, max_scroll) = scroll_rows(below, 11, 10);
         assert_eq!(max_scroll, 12);
