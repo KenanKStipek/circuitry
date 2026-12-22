@@ -5664,9 +5664,9 @@ fn esc_and_q_read_at_once_close_help_and_end_osi_watch() {
     let run_dir_arg = run_dir.path().as_os_str();
     let child = spawn_osi_on_pty(&home, &slave_path, &[OsStr::new("watch"), run_dir_arg]);
 
-    wait_for_screen_text(&captured_buf, "Tape \u{b7}", Duration::from_secs(20));
+    wait_for_screen_text(&captured_buf, "Flow \u{b7}", Duration::from_secs(20));
     send_bytes(&mut master, b"?");
-    wait_for_screen_text(&captured_buf, "Help \u{b7} Tape", Duration::from_secs(10));
+    wait_for_screen_text(&captured_buf, "Help \u{b7} Flow", Duration::from_secs(10));
 
     send_bytes(&mut master, b"\x1bq");
     let status = wait_with_timeout(child, Duration::from_secs(45));
