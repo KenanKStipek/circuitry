@@ -2110,10 +2110,12 @@ pub(crate) fn pass_display_name(loop_path: &str, index: u64, ctx: &Ctx<'_>) -> S
         ctx.model
             .waiting_pass_name(loop_path, index, ctx.plan, state)
     });
-    match waiting {
-        Some(name) => name,
-        None => format!("pass {}", index + 1),
-    }
+    waiting.unwrap_or_else(|| pass_number(index))
+}
+
+/// What a pass without a name is called.
+pub(crate) fn pass_number(index: u64) -> String {
+    format!("pass {}", index + 1)
 }
 
 /// A labelled loop's own pass label (`meta.pass_labels`, issue #861):

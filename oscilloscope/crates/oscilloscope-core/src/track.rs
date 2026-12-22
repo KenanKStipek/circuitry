@@ -427,6 +427,12 @@ fn lane_row(
     }
 }
 
+/// More rows than any terminal has. Of the passes that haven't
+/// started, the earliest are drawn first ([`in_call_order`],
+/// [`lanes_to_fold`]), so one after this many never gets a row and its
+/// name isn't rendered.
+const MOST_PANE_ROWS: usize = 500;
+
 /// A parallel section's lanes, or its passes' calls.
 fn lanes(section: &Row, ctx: &TrackCtx<'_>) -> Vec<OpenRow> {
     let present = children(&section.path, ctx);
@@ -468,15 +474,21 @@ fn lanes(section: &Row, ctx: &TrackCtx<'_>) -> Vec<OpenRow> {
     });
     let seen: std::collections::HashSet<u64> =
         present.iter().filter_map(|r| pass_index(&r.path)).collect();
-    for index in (0..total).filter(|i| !seen.contains(i)) {
+    let not_started = (0..total).filter(|i| !seen.contains(i));
+    for (nth, index) in not_started.enumerate() {
         let pass = format!("{}.iter_{index}", section.path);
         let (path, kind, doing) = match &waiting {
             Some((step, kind, doing)) => (format!("{pass}.{step}"), *kind, doing.clone()),
             None => (pass, RowKind::Pass, Doing::Steps(Vec::new())),
         };
+        let name = if nth < MOST_PANE_ROWS {
+            crate::rail::pass_display_name(&section.path, index, ctx)
+        } else {
+            crate::rail::pass_number(index)
+        };
         out.push(OpenRow {
             path,
-            name: crate::rail::pass_display_name(&section.path, index, ctx),
+            name,
             kind,
             status: StatusKind::Pending,
             time_s: None,
@@ -1228,13 +1240,10 @@ mod tests {
             .collect()
     }
 
-    /// Drawing a loop of thousands of passes again takes time in
-    /// proportion to them, whether they have started or not: looking
-    /// each one up by scanning every row, or rendering each one's name
-    /// again, takes far longer than this.
-    #[test]
-    fn a_tree_loop_of_5000_passes_is_built_in_near_linear_time() {
-        const PASSES: u64 = 5000;
+    /// The fastest of five builds of a tree loop with `passes` passes,
+    /// the first `started` of them running: right after a new state,
+    /// and again with that state unchanged.
+    fn tree_loop_build_times(passes: u64, started: u64) -> [std::time::Duration; 2] {
         let plan = plan_of(
             "name: main\ninterface:\n  inputs:\n    topics: {type: array}\neffects:\n  - type: loop\n    name: drafts\n    flow: tree\n    max_concurrency: 4\n    each: {in: input.topics, as: topic}\n    label: \"{{topic.name}}\"\n    body:\n      - {type: tool, name: write, provider: shell, params: {command: \"true\", allowed_commands: [\"true\"]}}\n",
         );
@@ -1251,16 +1260,21 @@ mod tests {
             duration_s: None,
             loop_progress: (kind == RowKind::Loop).then_some(crate::render::LoopProgress {
                 done: 0,
-                total: Some(PASSES),
+                total: Some(passes),
                 eta_s: None,
             }),
             dim: None,
             has_children: kind != RowKind::Tool,
         };
-        let topics: Vec<Value> = (0..PASSES)
-            .map(|i| json!({"name": format!("t{i}")}))
-            .collect();
-        let state = json!({"input": {"topics": topics}, "prime": {}});
+        let names: Vec<String> = (0..passes).map(|i| format!("t{i}")).collect();
+        let topics: Vec<Value> = names.iter().map(|name| json!({"name": name})).collect();
+        let state = json!({
+            "input": {"topics": topics},
+            "prime": {"drafts": {"value": null, "meta": {
+                "created_at": FIRST,
+                "pass_labels": names[..started as usize],
+            }}},
+        });
         let flat = crate::model::flatten_state(&state);
         let mut model = crate::model::RunModel::new();
         let process = crate::model::ProcessState::Running;
@@ -1276,40 +1290,64 @@ mod tests {
             &[],
         )
         .header;
-        for (started, bound_ms) in [(1, 30), (PASSES, 300)] {
-            let mut rows = vec![
-                row("prime".to_string(), 0, RowKind::Root),
-                row("prime.drafts".to_string(), 1, RowKind::Loop),
-            ];
-            for index in 0..started {
-                let pass = format!("prime.drafts.iter_{index}");
-                rows.push(row(pass.clone(), 2, RowKind::Pass));
-                rows.push(row(format!("{pass}.write"), 3, RowKind::Tool));
-            }
-            let build = || {
-                let ctx = Ctx {
-                    flat: &flat,
-                    plan: &plan,
-                    unfolded_rows: &rows,
-                    header: &header,
-                    state: Some(&state),
-                    model: &model,
-                    now: NOW,
-                };
-                let from = std::time::Instant::now();
-                (build_track("prime", None, ctx), from.elapsed())
-            };
-            let (first, _) = build();
-            let calls = &first.opened[0].rows;
-            assert_eq!(calls.len(), 5000);
-            assert_eq!(calls[4999].name, "t4999");
-            let fastest = (0..5).map(|_| build().1).min().unwrap();
-            eprintln!("{PASSES} passes, {started} started: {fastest:?}");
-            assert!(
-                fastest.as_millis() < bound_ms,
-                "the fastest of five builds with {started} passes started took {fastest:?}"
-            );
+        let mut rows = vec![
+            row("prime".to_string(), 0, RowKind::Root),
+            row("prime.drafts".to_string(), 1, RowKind::Loop),
+        ];
+        for index in 0..started {
+            let pass = format!("prime.drafts.iter_{index}");
+            rows.push(row(pass.clone(), 2, RowKind::Pass));
+            rows.push(row(format!("{pass}.write"), 3, RowKind::Tool));
         }
+        let build = |model: &crate::model::RunModel| {
+            let ctx = Ctx {
+                flat: &flat,
+                plan: &plan,
+                unfolded_rows: &rows,
+                header: &header,
+                state: Some(&state),
+                model,
+                now: NOW,
+            };
+            let from = std::time::Instant::now();
+            let track = build_track("prime", None, ctx);
+            let took = from.elapsed();
+            let calls = &track.opened[0].rows;
+            assert_eq!(calls.len() as u64, passes);
+            for at in [0, passes.min(MOST_PANE_ROWS as u64) - 1] {
+                assert_eq!(calls[at as usize].name, format!("t{at}"));
+            }
+            took
+        };
+        let mut fastest = [std::time::Duration::MAX; 2];
+        for _ in 0..5 {
+            model.note_new_state();
+            for best in &mut fastest {
+                *best = build(&model).min(*best);
+            }
+        }
+        fastest
+    }
+
+    /// Ten times the passes take about ten times as long to build,
+    /// whether they have started or not; looking each one up by
+    /// scanning every row takes far longer. A new state's first build
+    /// grows less: it renders a name only for the waiting passes that
+    /// can get a row.
+    #[test]
+    fn a_tree_loop_of_5000_passes_is_built_in_near_linear_time() {
+        let growth = |started: fn(u64) -> u64| {
+            let few = tree_loop_build_times(500, started(500));
+            let many = tree_loop_build_times(5000, started(5000));
+            eprintln!("500 passes: {few:?}, 5000 passes: {many:?}");
+            [0, 1].map(|i| many[i].as_secs_f64() / few[i].as_secs_f64())
+        };
+        let [first, again] = growth(|_| 1);
+        assert!(first < 5.0, "waiting passes, new state: {first:.1} times");
+        assert!(again < 20.0, "waiting passes, same state: {again:.1} times");
+        let [first, again] = growth(|passes| passes);
+        assert!(first < 20.0, "started passes, new state: {first:.1} times");
+        assert!(again < 20.0, "started passes, same state: {again:.1} times");
     }
 
     /// The pass or call that runs is followed, not the branch it is in.

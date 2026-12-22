@@ -4576,8 +4576,9 @@ Among lanes they keep the plan's order. A pass that hasn't started is
 named by the loop's `label:`, else by its item (`pass_name::waiting_pass_name`), and reads
 `pass N` when neither can be told before it starts. A step an earlier run saved, and this one has
 yet to run again, names nothing. The names are rendered once for each state
-(`RunModel::waiting_pass_name`, `note_new_state`), and the track is built once for each redraw, in
-time proportional to its rows.
+(`RunModel::waiting_pass_name`, `note_new_state`), and only for the earliest 500 passes waiting
+(`track::MOST_PANE_ROWS`, more rows than any terminal has): the later ones never get a row. The
+track is built once for each redraw, in time proportional to its rows.
 
 **Too little room.** `track::fit_rows` gives every lane its row first, then the running calls,
 taking from the lane with the most when they don't all fit, and shares what is left among the
