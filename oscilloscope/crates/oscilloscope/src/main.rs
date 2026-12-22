@@ -45,9 +45,10 @@ use oscilloscope_core::engine::{
 use oscilloscope_core::model::{ProcessState, RunModel, RunStatus, run_status};
 use oscilloscope_core::observe::{
     EventsTailer, LiveStatePoller, POLL_INTERVAL, TRANSCRIPT_TAIL_BYTES, now_rfc3339, parse_event,
-    tail_transcript_lines,
+    read_step_transcript,
 };
 use oscilloscope_core::plan::PlanTree;
+use oscilloscope_core::transcript::StepTranscript;
 
 use keys::App;
 use oscilloscope_core::supervise::{
@@ -2286,11 +2287,11 @@ fn build_tape_if_active(
     );
     let mut running = HashSet::new();
     oscilloscope_core::record::add_transcript(&mut screen.record, now, &mut |transcript| {
-        running.insert(transcript.to_string());
+        running.insert(transcript.clone());
         running_agent_transcript(transcript, &mut app.running_transcripts)
     });
     app.running_transcripts
-        .retain(|path, _| running.contains(path));
+        .retain(|transcript, _| running.contains(transcript));
     Some(screen)
 }
 
@@ -2398,11 +2399,11 @@ fn build_flow_screen_if_active(
     );
     let mut running = HashSet::new();
     oscilloscope_core::track::add_transcripts(&mut track, now, &mut |transcript| {
-        running.insert(transcript.to_string());
+        running.insert(transcript.clone());
         running_agent_transcript(transcript, &mut app.running_transcripts)
     });
     app.running_transcripts
-        .retain(|path, _| running.contains(path));
+        .retain(|transcript, _| running.contains(transcript));
     let flow_selected_path = if following_live || nothing_selected {
         if !following_live
             && oscilloscope_core::level::innermost_pass(&render_state.unfolded_rows, &level)
@@ -2474,23 +2475,17 @@ fn build_flow_screen_if_active(
 /// What the end of a running agent's transcript says, read again only
 /// once the file has grown.
 fn running_agent_transcript(
-    transcript: &str,
+    transcript: &StepTranscript,
     read: &mut keys::RunningTranscripts,
 ) -> Option<Rc<oscilloscope_core::transcript::TranscriptView>> {
-    let path = Path::new(transcript);
-    let len = std::fs::metadata(path).ok()?.len();
+    let len = std::fs::metadata(&transcript.path).ok()?.len();
     if let Some((read_len, view)) = read.get(transcript) {
         if *read_len == len {
             return Some(Rc::clone(view));
         }
     }
-    let lines = tail_transcript_lines(path, TRANSCRIPT_TAIL_BYTES);
-    let truncated =
-        oscilloscope_core::observe::transcript_tail_truncated(path, TRANSCRIPT_TAIL_BYTES);
-    let view = Rc::new(oscilloscope_core::transcript::build_transcript_view(
-        &lines, truncated,
-    ));
-    read.insert(transcript.to_string(), (len, Rc::clone(&view)));
+    let view = Rc::new(read_step_transcript(transcript, TRANSCRIPT_TAIL_BYTES));
+    read.insert(transcript.clone(), (len, Rc::clone(&view)));
     Some(view)
 }
 
@@ -2571,19 +2566,19 @@ fn build_signal_screen_if_active(
 }
 
 /// Issue #637 (extended by #688 to screen 1, #678 to screen 0, #703
-/// to screen 3): the transcript path for whichever step is actually
+/// to screen 3): the transcript of whichever step is actually
 /// on screen right now -- the Tape's own selected step on screen 0,
 /// Flow's and Signal's own selected step on screens 2 and 1, the
 /// Store's own selected step on screen 3 -- `None` on every other
 /// screen. Tails a finished agent's own `meta.raw.transcript` too,
 /// not just a running one's `meta.live.transcript`.
-fn focused_agent_transcript_path(
+fn focused_agent_transcript(
     app: &App,
     tape_screen: Option<&oscilloscope_core::screens::TapeScreen>,
     flow_screen: Option<&oscilloscope_core::screens::FlowScreen>,
     signal_screen: Option<&oscilloscope_core::screens::SignalScreen>,
     store_screen: Option<&oscilloscope_core::store::StoreScreen>,
-) -> Option<String> {
+) -> Option<StepTranscript> {
     use oscilloscope_core::screens::{FocusDetail, Screen};
     let step = match app.screen {
         Screen::Tape => tape_screen.and_then(|t| t.selected.as_ref()),
@@ -2591,7 +2586,7 @@ fn focused_agent_transcript_path(
         Screen::Signal => signal_screen.and_then(|t| t.selected.as_ref()),
         Screen::Store => store_screen.and_then(|t| t.selected.as_ref()),
     }?;
-    match &step.detail {
+    let path = match &step.detail {
         FocusDetail::Agent {
             live: Some(live), ..
         } => live.transcript.clone(),
@@ -2606,7 +2601,11 @@ fn focused_agent_transcript_path(
             ..
         } => Some(path.clone()),
         _ => None,
-    }
+    }?;
+    Some(StepTranscript {
+        path,
+        started: step.since_ts.clone(),
+    })
 }
 
 /// A tail's own result, kept across calls so two tail calls in the
@@ -2620,14 +2619,14 @@ fn focused_agent_transcript_path(
 /// other observation here.
 #[derive(Default)]
 struct TranscriptTailCache {
-    path: Option<String>,
+    transcript: Option<StepTranscript>,
     len: Option<u64>,
     bound: Option<u64>,
     view: Option<oscilloscope_core::transcript::TranscriptView>,
 }
 
 /// Tails the one step's transcript this frame actually needs
-/// (`focused_agent_transcript_path`), bounded to the last 64 KiB
+/// (`focused_agent_transcript`), bounded to the last 64 KiB
 /// (DESIGN.md, issue #637), or the whole file while the full-screen
 /// step is open (issue #704 rule 4, "nothing is cut": a transcript
 /// longer than 64 KiB has lines the compact pane never showed
@@ -2645,24 +2644,22 @@ fn tail_focused_transcript(
     store_screen: Option<&oscilloscope_core::store::StoreScreen>,
     cache: &mut TranscriptTailCache,
 ) -> Option<oscilloscope_core::transcript::TranscriptView> {
-    let path =
-        focused_agent_transcript_path(app, tape_screen, flow_screen, signal_screen, store_screen)?;
+    let transcript =
+        focused_agent_transcript(app, tape_screen, flow_screen, signal_screen, store_screen)?;
     let bound = if app.tape_fullscreen_step {
         u64::MAX
     } else {
         TRANSCRIPT_TAIL_BYTES
     };
-    let len = std::fs::metadata(&path).ok().map(|m| m.len());
-    if cache.path.as_deref() == Some(path.as_str())
+    let len = std::fs::metadata(&transcript.path).ok().map(|m| m.len());
+    if cache.transcript.as_ref() == Some(&transcript)
         && cache.len == len
         && cache.bound == Some(bound)
     {
         return cache.view.clone();
     }
-    let lines = tail_transcript_lines(Path::new(&path), bound);
-    let truncated = oscilloscope_core::observe::transcript_tail_truncated(Path::new(&path), bound);
-    let view = oscilloscope_core::transcript::build_transcript_view(&lines, truncated);
-    cache.path = Some(path);
+    let view = read_step_transcript(&transcript, bound);
+    cache.transcript = Some(transcript);
     cache.len = len;
     cache.bound = Some(bound);
     cache.view = Some(view.clone());
@@ -8869,7 +8866,7 @@ mod tests {
     /// screen 0, Flow's selected step on screen 2, Signal's selected
     /// step on screen 1, the Store's own selected step on screen 3.
     #[test]
-    fn focused_agent_transcript_path_is_none_off_the_overview_flow_and_signal_screens() {
+    fn focused_agent_transcript_is_none_off_the_overview_flow_and_signal_screens() {
         let plan = PlanTree::empty();
         let mut model = RunModel::new();
         let state = agent_running_state_for_transcript_path_test();
@@ -8955,51 +8952,55 @@ mod tests {
 
         let mut app = App::new(false);
         app.screen = oscilloscope_core::screens::Screen::Tape;
+        let expected = Some(StepTranscript {
+            path: "/tmp/agent-live-path-test.jsonl".to_string(),
+            started: Some("2026-01-01T00:00:00Z".to_string()),
+        });
         assert_eq!(
-            focused_agent_transcript_path(
+            focused_agent_transcript(
                 &app,
                 Some(&tape_screen),
                 Some(&flow_screen),
                 Some(&signal_screen),
                 Some(&store_screen),
             ),
-            Some("/tmp/agent-live-path-test.jsonl".to_string())
+            expected
         );
 
         app.screen = oscilloscope_core::screens::Screen::Flow;
         assert_eq!(
-            focused_agent_transcript_path(
+            focused_agent_transcript(
                 &app,
                 Some(&tape_screen),
                 Some(&flow_screen),
                 Some(&signal_screen),
                 Some(&store_screen),
             ),
-            Some("/tmp/agent-live-path-test.jsonl".to_string())
+            expected
         );
 
         app.screen = oscilloscope_core::screens::Screen::Signal;
         assert_eq!(
-            focused_agent_transcript_path(
+            focused_agent_transcript(
                 &app,
                 Some(&tape_screen),
                 Some(&flow_screen),
                 Some(&signal_screen),
                 Some(&store_screen),
             ),
-            Some("/tmp/agent-live-path-test.jsonl".to_string())
+            expected
         );
 
         app.screen = oscilloscope_core::screens::Screen::Store;
         assert_eq!(
-            focused_agent_transcript_path(
+            focused_agent_transcript(
                 &app,
                 Some(&tape_screen),
                 Some(&flow_screen),
                 Some(&signal_screen),
                 Some(&store_screen),
             ),
-            Some("/tmp/agent-live-path-test.jsonl".to_string()),
+            expected,
             "the Store's own full-screen step gets the same transcript tail"
         );
     }
@@ -9009,7 +9010,7 @@ mod tests {
     /// -level test): a step whose own `meta.live` has no `transcript`
     /// at all, or isn't an agent, never names a path to tail either.
     #[test]
-    fn focused_agent_transcript_path_is_none_for_a_finished_step_with_no_live_left() {
+    fn focused_agent_transcript_is_none_for_a_finished_step_with_no_live_left() {
         let plan = PlanTree::empty();
         let mut model = RunModel::new();
         let state = serde_json::json!({"prime": {"value": null, "meta": {"completed_at": "t"},
@@ -9044,7 +9045,7 @@ mod tests {
         let mut app = App::new(false);
         app.screen = oscilloscope_core::screens::Screen::Tape;
         assert_eq!(
-            focused_agent_transcript_path(&app, Some(&tape_screen), None, None, None),
+            focused_agent_transcript(&app, Some(&tape_screen), None, None, None),
             None
         );
     }

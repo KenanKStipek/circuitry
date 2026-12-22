@@ -27908,12 +27908,13 @@ mod tape_frame_goldens {
             true,
         );
         oscilloscope_core::track::add_transcripts(&mut track, &now, &mut |transcript| {
-            let file = std::path::Path::new(transcript).file_name()?;
+            let file = std::path::Path::new(&transcript.path).file_name()?;
             let lines = oscilloscope_core::observe::tail_transcript_lines(
                 &moment.join("transcripts").join(file),
                 oscilloscope_core::observe::TRANSCRIPT_TAIL_BYTES,
             );
-            let view = oscilloscope_core::transcript::build_transcript_view(&lines, false);
+            let started = transcript.started.as_deref();
+            let view = oscilloscope_core::transcript::step_transcript_view(&lines, false, started);
             Some(std::rc::Rc::new(view))
         });
         let selected = selected
@@ -27994,25 +27995,25 @@ mod tape_frame_goldens {
             zone: &zone,
             no_animation: true,
         };
-        let read = |path: &str| {
+        let read = |path: &str, started: Option<&str>| {
             let file = std::path::Path::new(path).file_name()?;
             let mut read = lines.to_vec();
             read.extend(oscilloscope_core::observe::tail_transcript_lines(
                 &dir.join("transcripts").join(file),
                 oscilloscope_core::observe::TRANSCRIPT_TAIL_BYTES,
             ));
-            Some(oscilloscope_core::transcript::build_transcript_view(
-                &read, false,
+            Some(oscilloscope_core::transcript::step_transcript_view(
+                &read, false, started,
             ))
         };
         let transcript = screen.selected.as_ref().and_then(|step| {
             let meta = &flat.get(&step.path)?.meta;
             let path = (meta["live"]["transcript"].as_str())
                 .or_else(|| meta["raw"]["transcript"].as_str())?;
-            read(path)
+            read(path, step.since_ts.as_deref())
         });
-        oscilloscope_core::record::add_transcript(&mut screen.record, &now, &mut |path| {
-            read(path).map(std::rc::Rc::new)
+        oscilloscope_core::record::add_transcript(&mut screen.record, &now, &mut |of| {
+            read(&of.path, of.started.as_deref()).map(std::rc::Rc::new)
         });
         let mut app = App::new(false);
         app.selected_path = selected.map(str::to_string);
@@ -28250,6 +28251,16 @@ mod tape_frame_goldens {
             ]
         };
         (1..=count).flat_map(line).collect()
+    }
+
+    /// Every earlier run of the document wrote to the same file.
+    #[test]
+    fn the_verify_tape_leaves_out_the_calls_of_earlier_runs() {
+        let earlier = old_task_calls(21, 2);
+        let drawn = |lines: &[serde_json::Value]| {
+            draw_lanes_tape_after(lines, "verify", None, (187, 61), |_| {})
+        };
+        assert_eq!(drawn(&earlier), drawn(&[]));
     }
 
     #[test]

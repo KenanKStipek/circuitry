@@ -1020,10 +1020,11 @@ mod tests {
             false,
             now,
         );
-        let view = oscilloscope_core::transcript::build_transcript_view(transcript, false);
-        record::add_transcript(&mut screen.record, now, &mut |path| {
-            assert_eq!(path, "walk.jsonl");
-            (!transcript.is_empty()).then(|| std::rc::Rc::new(view.clone()))
+        record::add_transcript(&mut screen.record, now, &mut |of| {
+            assert_eq!(of.path, "walk.jsonl");
+            let view = oscilloscope_core::transcript::step_transcript_view;
+            let view = || view(transcript, false, of.started.as_deref());
+            (!transcript.is_empty()).then(|| std::rc::Rc::new(view()))
         });
         let ctx = DrawCtx {
             theme: &Theme::for_name(crate::theme::ThemeName::Terminal),

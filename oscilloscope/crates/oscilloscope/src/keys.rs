@@ -99,7 +99,7 @@ const WARNING_SHOWN: std::time::Duration = std::time::Duration::from_secs(10);
 /// What each running agent's transcript said, with the file's length
 /// when it was read.
 pub type RunningTranscripts = HashMap<
-    String,
+    oscilloscope_core::transcript::StepTranscript,
     (
         u64,
         std::rc::Rc<oscilloscope_core::transcript::TranscriptView>,

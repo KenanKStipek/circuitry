@@ -9,7 +9,7 @@ use crate::observe::ReportLevel;
 use crate::rail::Ctx;
 use crate::render::{Row, RowKind};
 use crate::track::{AgentCall, Doing, LONE_AGENT_CALLS, OpenRow, TrackCtx};
-use crate::transcript::{ToolKind, TranscriptView};
+use crate::transcript::{StepTranscript, ToolKind, TranscriptView};
 use chrono::{DateTime, FixedOffset};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -122,7 +122,7 @@ pub struct RecordAgent {
     pub calls_made: Option<u64>,
     /// How many its live record counts.
     counted: Option<u64>,
-    transcript: Option<String>,
+    transcript: Option<StepTranscript>,
 }
 
 /// A row under an agent running alone.
@@ -163,31 +163,23 @@ impl RecordAgent {
     }
 }
 
-/// Adds the tool calls of an agent that runs alone. `view_of` reads the
-/// transcript at a path.
+/// Adds the tool calls of an agent that runs alone. `view_of` reads a
+/// transcript.
 pub fn add_transcript(
     record: &mut Record,
     now: &str,
-    view_of: &mut dyn FnMut(&str) -> Option<Rc<TranscriptView>>,
+    view_of: &mut dyn FnMut(&StepTranscript) -> Option<Rc<TranscriptView>>,
 ) {
     let Some(agent) = &mut record.lone_agent else {
         return;
     };
-    let Some(view) = agent.transcript.as_deref().and_then(view_of) else {
+    let Some(view) = agent.transcript.as_ref().and_then(view_of) else {
         return;
     };
-    // An earlier run's session can have written to the same file.
-    let started = instant(&agent.step.started);
-    let is_its_own = |start: &Option<String>| match (instant(start), started) {
-        (Some(start), Some(started)) => start >= started,
-        _ => true,
-    };
-    let own = view.calls.iter().filter(|call| is_its_own(&call.start_t));
-    let own: Vec<AgentCall> = own.map(|call| AgentCall::new(call, now)).collect();
-    let is_cut = view.truncated && own.len() == view.calls.len();
-    agent.calls_made = crate::transcript::session_call_count(own.len(), is_cut, agent.counted);
-    let (open, finished): (Vec<_>, Vec<_>) = own
-        .into_iter()
+    let read = view.calls.len();
+    agent.calls_made = crate::transcript::session_call_count(read, view.truncated, agent.counted);
+    let (open, finished): (Vec<_>, Vec<_>) = (view.calls.iter())
+        .map(|call| AgentCall::new(call, now))
         .partition(|c| c.status == StatusKind::Running);
     agent.open_calls = open;
     agent.calls = fold_reads(finished);
