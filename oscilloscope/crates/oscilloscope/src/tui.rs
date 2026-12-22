@@ -27857,9 +27857,8 @@ mod tape_frame_goldens {
 
     #[test]
     fn tape_build_187x61_matches_the_frame() {
-        // The pane is the detail pane's own part (#956 part B). A list
-        // reads `10 items`; the frame has `10 files`.
-        let allowed = [(1..59, 118..187), (15..17, 86..91)];
+        // The pane is the detail pane's own part (#956 part B).
+        let allowed = [(1..59, 118..187)];
         assert_lanes_tape_frame("187x61", ("build", None), 0..0, &allowed);
     }
 
