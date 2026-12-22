@@ -526,8 +526,11 @@ impl<'a> Builder<'a> {
         };
         if row.kind == RowKind::Loop {
             self.loop_entries(&mut group, step, node);
-        } else if step.steps.iter().all(|s| self.node(&s.row.path).is_none()) {
-            // A `use` that declares `outputs:` keeps those alone.
+        } else if (row.kind == RowKind::Use && !running)
+            || step.steps.iter().all(|s| self.node(&s.row.path).is_none())
+        {
+            // A `use` that declares `outputs:` keeps those alone: its
+            // steps, where the state has them, are only a record.
             if let Value::Object(outputs) = node.value {
                 group.children = outputs
                     .iter()
@@ -1515,7 +1518,11 @@ mod tests {
     fn a_use_child_with_outputs_holds_only_those_once_it_has_ended() {
         let plan = use_with_outputs();
         let outputs = json!({"kind": "small", "total": [1, 2]});
-        for count in [json!({"value": outputs, "meta": done()})] {
+        // With `runtime.state.record_children` its steps stay in the state.
+        for count in [
+            json!({"value": outputs, "meta": done()}),
+            json!({"value": outputs, "meta": done(), "sum": {"value": "3", "meta": done()}}),
+        ] {
             let state = json!({"prime": {
                 "value": null,
                 "meta": {"created_at": TIME, "completed_at": null},
