@@ -3972,6 +3972,99 @@ mod tests {
         }
     }
 
+    fn search_the_store(app: &mut App, text: &str) {
+        let screen = store_of(&[(Some("prime.a"), None)], 0);
+        press_store(app, KeyCode::Char('/'), &screen);
+        for ch in text.chars() {
+            press_store(app, KeyCode::Char(ch), &screen);
+        }
+        press_store(app, KeyCode::Enter, &screen);
+    }
+
+    #[test]
+    fn a_store_search_starts_on_enter_and_ends_on_esc() {
+        let screen = store_of(&[(Some("prime.a"), None)], 0);
+        let mut app = store_app();
+        press_store(&mut app, KeyCode::Char('/'), &screen);
+        press_store(&mut app, KeyCode::Char('q'), &screen);
+        assert_eq!(app.dialog, Dialog::FilterInput("q".to_string()));
+        assert_eq!(app.store_view().search, None, "nothing is searched yet");
+        press_store(&mut app, KeyCode::Enter, &screen);
+        assert_eq!(app.dialog, Dialog::None);
+        assert_eq!(app.store_view().search, Some("q"));
+        assert_eq!(app.filter, None, "the other screens' filter is its own");
+
+        // The box opens again with the text in it, and `esc` there keeps
+        // the search.
+        press_store(&mut app, KeyCode::Char('/'), &screen);
+        assert_eq!(app.dialog, Dialog::FilterInput("q".to_string()));
+        press_store(&mut app, KeyCode::Esc, &screen);
+        assert_eq!(app.store_view().search, Some("q"));
+
+        press_store(&mut app, KeyCode::Esc, &screen);
+        assert_eq!(app.store_view().search, None);
+
+        // An emptied box ends it too.
+        search_the_store(&mut app, "x");
+        press_store(&mut app, KeyCode::Char('/'), &screen);
+        press_store(&mut app, KeyCode::Backspace, &screen);
+        press_store(&mut app, KeyCode::Enter, &screen);
+        assert_eq!(app.store_search, None);
+    }
+
+    #[test]
+    fn esc_leaves_the_value_before_it_ends_the_search() {
+        let screen = store_of(&[(Some("prime.a"), None)], 0);
+        let mut app = store_app();
+        search_the_store(&mut app, "a");
+        app.store_value_scroll = Some(2);
+        press_store(&mut app, KeyCode::Esc, &screen);
+        assert_eq!(app.store_value_scroll, None);
+        assert_eq!(app.store_view().search, Some("a"));
+        press_store(&mut app, KeyCode::Esc, &screen);
+        assert_eq!(app.store_view().search, None);
+    }
+
+    #[test]
+    fn a_group_opened_during_a_search_is_as_it_was_when_the_search_ends() {
+        let mut app = store_app();
+        let group = |open| store_of(&[(Some("prime.a"), Some(open))], 0);
+        press_store(&mut app, KeyCode::Enter, &group(false));
+        search_the_store(&mut app, "x");
+        assert!(app.store_view().by_hand.unwrap().is_empty());
+        press_store(&mut app, KeyCode::Enter, &group(true));
+        let folded = app.store_view().by_hand.unwrap().get("prime.a");
+        assert_eq!(folded, Some(&false));
+        press_store(&mut app, KeyCode::Esc, &group(false));
+        let opened = app.store_view().by_hand.unwrap().get("prime.a");
+        assert_eq!(opened, Some(&true));
+    }
+
+    /// The row that stands for several entries is in a folded list only,
+    /// and has no one value to refer to or step to open.
+    #[test]
+    fn enter_opens_a_merged_row_and_y_copies_nothing_from_it() {
+        use oscilloscope_core::data_store::SelectedEntry;
+        let mut screen = store_of(&[(Some("input"), Some(false)), (Some("prime.b"), None)], 0);
+        let folded = store_of(&[(Some("input+"), Some(false)), (Some("prime.b"), None)], 0);
+        screen.merged_entry = folded.selected.map(|entry| SelectedEntry {
+            reference: None,
+            ..entry
+        });
+        screen.lists.extend(folded.lists);
+        let mut app = store_app();
+        let copied = |app: &mut App| press_store(app, KeyCode::Char('y'), &screen);
+        assert_eq!(
+            copied(&mut app),
+            Action::Copy("{{input.value}}".to_string())
+        );
+        app.store_drawn.fold = 1;
+        assert_eq!(copied(&mut app), Action::None);
+        press_store(&mut app, KeyCode::Enter, &screen);
+        assert_eq!(app.store_groups.get("input+"), Some(&true));
+        assert!(!app.tape_fullscreen_step);
+    }
+
     #[test]
     fn y_copies_the_reference_from_the_list_and_from_the_value() {
         let screen = store_of(&[(Some("prime.a"), None)], 0);
