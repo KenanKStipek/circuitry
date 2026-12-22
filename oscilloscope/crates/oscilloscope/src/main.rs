@@ -8784,7 +8784,6 @@ mod tests {
             let mut app = App::new(false);
             app.screen = oscilloscope_core::screens::Screen::Signal;
             let state = serde_json::json!({
-                "runtime": {"last_run": {"started_at": "2026-01-01T00:00:00Z"}},
                 "prime": {"value": null, "meta": {"created_at": "2026-01-01T00:00:00Z"},
                     "build": {"value": null, "meta": {"created_at": "2026-01-01T00:00:01Z",
                         "progress": {"done": 0, "total": 3}}}}
