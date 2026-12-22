@@ -4998,10 +4998,7 @@ fn tape_ended_detail_lines(
             width,
             title_bold,
         ));
-        lines.push(tape_detail_line(
-            vec![Span::styled(handled.what.clone(), default)],
-            width,
-        ));
+        lines.extend(detail_text_lines(&handled.what, width, default));
         lines.push(tape_detail_line(
             vec![Span::styled(
                 truncate_text(&handled.exit_on_error, width),
@@ -28393,6 +28390,53 @@ mod tape_frame_goldens {
         for part in ["── Handled Failure · flaky", "exit 7 ·", "No such file or"] {
             assert!(text.contains(part), "{part:?} is missing:\n{text}");
         }
+    }
+
+    /// A handled failure's command is whole, however long it is.
+    #[test]
+    fn an_ended_runs_pane_wraps_a_handled_failures_command() {
+        use oscilloscope_core::screens::{TapeEndedDetail, TapeHandledFailureDetail};
+        let what = "tool · shell · ./scripts/check --only orders --only carts --verbose";
+        let detail = TapeEndedDetail {
+            ok: true,
+            duration_s: 1.0,
+            start_ts: None,
+            end_ts: None,
+            tokens_sent: 0,
+            tokens_received: 0,
+            usual_total_tokens: None,
+            usual_dev_pct: None,
+            usual_total_s: None,
+            effects_done: 0,
+            effects_planned: None,
+            decision_text: None,
+            largest_label: None,
+            largest_tokens: None,
+            handled_failures: vec![TapeHandledFailureDetail {
+                label: "check".to_string(),
+                what: what.to_string(),
+                exit_on_error: "exit 1".to_string(),
+                error: "failed".to_string(),
+            }],
+            summary: None,
+        };
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let zone = test_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let lines = tape_ended_detail_lines(&detail, 44, &ctx);
+        let lines: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
+        let from = lines.iter().position(|l| l.contains("── Handled")).unwrap() + 1;
+        let to = lines.iter().position(|l| l.starts_with("exit 1")).unwrap();
+        let command: Vec<&str> = lines[from..to].iter().map(|l| l.trim_end()).collect();
+        assert_eq!(command.len(), 2, "{lines:#?}");
+        let is_cut = |l: &&str| l.chars().count() >= 44;
+        assert!(!command.iter().any(is_cut), "{lines:#?}");
+        assert_eq!(command.join(" "), what);
     }
 
     /// At 80 columns there is no pane: `enter` opens a step in place of
