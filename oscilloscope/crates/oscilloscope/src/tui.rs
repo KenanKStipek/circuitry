@@ -3219,7 +3219,8 @@ fn compact_totals_row_spans(
         oscilloscope_core::format::format_tokens(sent + received)
     );
     if let Some(pct) = header.usual_dev_pct {
-        headline.push_str(&format!(" {pct:+.0}%"));
+        headline.push(' ');
+        headline.push_str(&oscilloscope_core::format::format_usual_deviation(pct));
     }
     headline.push(' ');
     let bold = Style::default()
@@ -3297,7 +3298,7 @@ fn totals_row_spans(
         // §3.6: the 0-25% band is bold here even though a row's own
         // deviation isn't -- every other band is already bold.
         spans.push(Span::styled(
-            format!("  {pct:+.0}% "),
+            format!("  {} ", format::format_usual_deviation(pct)),
             tape_deviation_style(pct, ctx.theme).add_modifier(Modifier::BOLD),
         ));
         spans.push(Span::styled("Usual  ", muted));
@@ -5612,7 +5613,10 @@ fn tape_ended_detail_lines(
                 default,
             ));
             usual_spans.push(Span::styled(
-                format!("{dev:+.0}% "),
+                format!(
+                    "{} ",
+                    oscilloscope_core::format::format_usual_deviation(dev)
+                ),
                 tape_deviation_style(dev, ctx.theme).add_modifier(Modifier::BOLD),
             ));
             let wall = detail

@@ -1039,6 +1039,19 @@ fn percentile_with_threshold(values: &[f64], p: f64, min_count: usize) -> Option
     Some(nearest_rank(&sorted, p))
 }
 
+/// The median of `values`, `None` when there are none: with an even
+/// number of them, halfway between the middle two, where
+/// [`nearest_rank`] takes the lower one.
+fn median(values: &[f64]) -> Option<f64> {
+    let mut sorted = values.to_vec();
+    sorted.sort_by(f64::total_cmp);
+    let upper = *sorted.get(sorted.len() / 2)?;
+    if sorted.len() % 2 == 1 {
+        return Some(upper);
+    }
+    Some((sorted[sorted.len() / 2 - 1] + upper) / 2.0)
+}
+
 /// The whole-run statistics (issue #649: "once there are enough runs
 /// of the same version of a document"): `None` with fewer than 3 ok
 /// runs of the *same* `document_hash`.
@@ -1252,8 +1265,7 @@ pub fn compute_stats(
             p50_s: percentile_with_threshold(&wall, 50.0, P50_MIN_RUNS).unwrap_or(0.0),
             p10_s: percentile_with_threshold(&wall, 10.0, P10_P90_MIN_RUNS),
             p90_s: percentile_with_threshold(&wall, 90.0, P10_P90_MIN_RUNS),
-            tokens_p50: percentile_with_threshold(&tokens, 50.0, P50_MIN_RUNS)
-                .map(|v| v.round() as u64),
+            tokens_p50: median(&tokens).map(|v| v.round() as u64),
         })
     } else {
         None
@@ -1749,6 +1761,45 @@ mod tests {
         let stats = compute_stats(&records, Some("h1"), &PlanTree::empty());
         let whole_run = stats.whole_run.unwrap();
         assert_eq!(whole_run.tokens_p50, Some(1324));
+    }
+
+    /// With an even number of runs the usual run is halfway between the
+    /// middle two, and a run that succeeded is compared with that.
+    #[test]
+    fn a_successful_run_is_compared_with_the_median_of_an_even_number_of_runs() {
+        let totals = [
+            1_766_887, 1_768_520, 1_776_433, 1_777_987, 1_781_031, 1_828_424, 1_877_761, 1_923_788,
+            1_933_219, 1_975_458,
+        ];
+        let records: Vec<HistoryRecord> = totals
+            .iter()
+            .enumerate()
+            .map(|(minute, total)| HistoryRecord {
+                tokens_sent: total - 11_000,
+                tokens_received: 11_000,
+                ..record(
+                    &format!("r{minute}"),
+                    &format!("2026-01-01T00:{minute:02}:00Z"),
+                    100.0,
+                    Outcome::Ok,
+                    "h1",
+                )
+            })
+            .collect();
+        let plan = PlanTree::empty();
+        let stats = compute_stats(&records, Some("h1"), &plan);
+        assert_eq!(stats.whole_run.unwrap().tokens_p50, Some(1_804_728));
+
+        let ended = "2026-01-01T01:00:00Z";
+        let state = json!({
+            "runtime": {"last_run": {"completed_at": ended, "totals": {
+                "tokens_sent": 1_897_858, "tokens_received": 11_800,
+            }}},
+            "prime": {"value": true, "meta": {"completed_at": ended, "error": null}},
+        });
+        let header = draw_tile(&plan, &mut RunModel::new(), Some(&state), ended, &stats);
+        let pct = header.usual_dev_pct.unwrap();
+        assert_eq!(crate::format::format_usual_deviation(pct), "+6%");
     }
 
     #[test]

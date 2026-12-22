@@ -77,6 +77,16 @@ pub fn format_cost(usd: f64, is_lower_bound: bool) -> String {
     format!("{bound}${usd:.2}")
 }
 
+/// The run's deviation from its usual tokens, `+12%`. One that rounds to
+/// zero reads `+0%` from either side.
+pub fn format_usual_deviation(pct: f64) -> String {
+    let text = format!("{pct:+.0}%");
+    if text == "-0%" {
+        return "+0%".to_string();
+    }
+    text
+}
+
 /// The share of the run's tokens its cost leaves out, `90% unpriced`:
 /// shown from 1%, and never as the whole of a run that has a cost.
 pub fn format_unpriced_share(share: f64) -> Option<String> {
@@ -332,6 +342,15 @@ pub fn format_clock_time(ts: &str, zone: &dyn ClockZone) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_usual_deviation_that_rounds_to_zero_has_a_plus() {
+        let text: Vec<String> = [-0.6, -0.5, -0.2, -0.0, 0.0, 0.4, 5.8]
+            .into_iter()
+            .map(format_usual_deviation)
+            .collect();
+        assert_eq!(text, ["-1%", "+0%", "+0%", "+0%", "+0%", "+0%", "+6%"]);
+    }
 
     #[test]
     fn usual_time_has_no_fraction() {

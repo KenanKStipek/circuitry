@@ -1771,7 +1771,8 @@ written without any. A record written before `phases` existed is read
 from its `steps`.
 
 **Statistics** (`history::compute_stats`): nearest-rank percentiles over
-the newest 20 ok runs -- p50 needs 3, p10/p90 need 5. Whole-run figures
+the newest 20 ok runs -- p50 needs 3, p10/p90 need 5. The whole run's
+tokens are a true median instead (`history::median`). Whole-run figures
 (`DocumentStats::whole_run`) use only runs sharing the *current*
 `document_hash`; per-step figures (`DocumentStats::per_step`) and the
 phases' (`DocumentStats::phases`) pool every ok run of the document's
@@ -1805,10 +1806,12 @@ time.
 what the finished steps that have a usual figure used, against the sum
 of those figures. A step without one is on neither side, and neither is
 a step history only knows as part of `(other)`. Once the run has
-succeeded it is the whole run against the usual run. A run that failed or
-was cancelled got only part of the way, and one whose version of the
-document has fewer than three runs has no usual run to compare with: both
-keep the finished steps' figure.
+succeeded it is the whole run against the usual run, whose tokens are the
+median of the whole runs' in history: halfway between the middle two for
+an even number of runs. A run that failed or was cancelled got only part
+of the way, and one whose version of the document has fewer than three
+runs has no usual run to compare with: both keep the finished steps'
+figure. One that rounds to zero reads `+0%`, never `-0%`.
 
 **The run's cost** (`Header::cost`) is `runtime.last_run.totals.cost_usd`
 once the engine has written it, else the sum over the calls osi has seen
