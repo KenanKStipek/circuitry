@@ -7,7 +7,8 @@
 //! must be its own, never the first's. A second check reruns the
 //! same shape with the first engine stopped (never ending) before
 //! the second starts. Gated like `e2e_tui_pty_shapes.rs`:
-//! `OSI_E2E_COF=1`/`OSI_E2E_ELECTRICITY=1`.
+//! `OSI_E2E_COF=1`/`OSI_E2E_ELECTRICITY=1`, except the check that
+//! writes its run directory by hand, which needs no engine.
 
 mod support;
 
@@ -857,4 +858,92 @@ fn osi_watch_glance_follows_a_second_run_in_the_same_directory_on_electricity() 
         return;
     }
     check_glance_follows_a_second_run("electricity");
+}
+
+/// A run's final state as both engines write it, for a run named
+/// *run_id* that ended with *error*.
+fn final_state_of(run_id: &str, error: Option<&str>) -> String {
+    let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
+    let error = error.map(|message| serde_json::json!({"type": "ToolError", "message": message}));
+    serde_json::json!({
+        "_run_id": run_id,
+        "prime": {"meta": {"created_at": now, "completed_at": now, "error": error}},
+        "runtime": {"last_run": {
+            "run_id": run_id,
+            "started_at": now,
+            "completed_at": now,
+            "document_hash": "h1",
+        }},
+    })
+    .to_string()
+}
+
+/// Issue #970: an engine writes `--out` last, so a run can end with an
+/// earlier run's `state.json` still in the directory. The finished
+/// screen and the run-end line are the followed run's all the same.
+/// The files are written by hand, with this process as the engine, so
+/// that moment lasts for as long as the test needs it.
+#[test]
+fn osi_watch_shows_the_run_it_followed_over_an_earlier_runs_state_json() {
+    let home = TestHome::new();
+    let work = tempfile::tempdir().unwrap();
+    let run_dir = tempfile::tempdir().unwrap();
+    let doc = write_doc(work.path(), "do.yml", DOC);
+    let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
+    let run_start = serde_json::json!({
+        "v": 1, "seq": 0, "ts": now, "ev": "run_start", "run_id": "run-2",
+        "orchestration": "do.yml", "pid": std::process::id(), "engine": "electricity 0.1.0",
+    });
+    let run_end = serde_json::json!({
+        "v": 1, "seq": 1, "ts": now, "ev": "run_end", "ok": true, "error": null, "signal": null,
+    });
+    std::fs::write(
+        run_dir.path().join("state.json"),
+        final_state_of("run-1", Some("boom")),
+    )
+    .unwrap();
+    std::fs::write(
+        run_dir.path().join("state.live.json"),
+        final_state_of("run-2", None),
+    )
+    .unwrap();
+    std::fs::write(
+        run_dir.path().join("events.jsonl"),
+        format!("{run_start}\n{run_end}\n"),
+    )
+    .unwrap();
+
+    let (mut master, slave_path) = open_pty();
+    resize_pty(&slave_path, 187, 61);
+    let captured_buf = support::drain_continuously(master.try_clone().expect("dup the pty master"));
+    let osi_child = spawn_osi_on_pty(
+        &home,
+        &slave_path,
+        &[
+            std::ffi::OsStr::new("watch"),
+            run_dir.path().as_os_str(),
+            std::ffi::OsStr::new("--plan"),
+            doc.as_os_str(),
+        ],
+    );
+    wait_for_screen(&captured_buf, Duration::from_secs(15), |s| {
+        s.contains("Ended")
+    });
+    send_bytes(&mut master, b"2");
+    let story = wait_for_screen(&captured_buf, Duration::from_secs(15), |s| {
+        s.contains("run started")
+    });
+    assert!(
+        story
+            .lines()
+            .any(|l| l.contains("\u{25a0} run ") && l.contains("  ok")),
+        "the story's run-end line must be the followed run's: {story}"
+    );
+
+    send_bytes(&mut master, b"q");
+    let status = wait_with_timeout(osi_child, Duration::from_secs(20));
+    assert!(status.success(), "osi should exit 0, got {status:?}");
+    let records = history::read_all_records(&home.path().join("history"));
+    let run_ids: Vec<&str> = records.iter().map(|r| r.run_id.as_str()).collect();
+    assert_eq!(run_ids, ["run-2"]);
 }

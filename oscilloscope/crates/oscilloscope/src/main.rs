@@ -5139,7 +5139,9 @@ fn run_tui_watch(
                         &model,
                         &watch_plan.tree,
                     );
-                    if let Some(state) = out_state.or(last_live) {
+                    // The finished screen and the run-end line are
+                    // this run's too, for the same reason.
+                    if let Some(state) = ended_state.cloned().or(last_live) {
                         last_state = Some(state);
                     }
                     push_run_end_story_line(
