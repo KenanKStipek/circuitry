@@ -3554,6 +3554,10 @@ fn run_tui(
                     );
                     push_story_line(&mut story, line.clone());
                 }
+                // Issue #953: recorded now, not once osi quits. The
+                // run's end is the same one `finish_run` reads.
+                model.backfill_from_final_state(out_state.as_ref(), &plan);
+                history.write(Some(&engine_name), out_state.as_ref(), &model, &plan);
                 if let Some(state) = out_state.or(last_live) {
                     current_state = Some(state);
                 }
@@ -4002,6 +4006,7 @@ fn observe_tick_watch(
         // `--glance` paths, which never redraw at all.
         model.backfill_from_final_state(backfill_source, &plan.tree);
         history.write(model.run_start_engine(), backfill_source, model, &plan.tree);
+        history.start_new_run();
         *model = RunModel::new();
         *differ = Differ::new();
     }
@@ -5055,6 +5060,24 @@ fn run_tui_watch(
                         );
                         push_story_line(&mut story, line.clone());
                     }
+                    // Issue #953: recorded now, not once osi quits
+                    // -- never from a `state.json` an earlier run
+                    // left in this directory.
+                    let ended_state = [&out_state, &last_live, &last_state]
+                        .into_iter()
+                        .flatten()
+                        .find(|state| {
+                            oscilloscope_core::model::run_ended(state)
+                                && live_state_run_id(state)
+                                    .is_none_or(|id| current_run_id.as_ref() == Some(&id))
+                        });
+                    model.backfill_from_final_state(ended_state, &watch_plan.tree);
+                    history.write(
+                        model.run_start_engine(),
+                        ended_state,
+                        &model,
+                        &watch_plan.tree,
+                    );
                     if let Some(state) = out_state.or(last_live) {
                         last_state = Some(state);
                     }

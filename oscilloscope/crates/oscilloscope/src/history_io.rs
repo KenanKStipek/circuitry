@@ -147,6 +147,10 @@ pub struct HistoryHandle {
     /// line while the TUI is up, else on stderr (issue #940).
     warnings: RefCell<Vec<String>>,
     warned_insecure_dir: std::cell::Cell<bool>,
+    /// The `run_id` and `started_at` of the run already recorded: its
+    /// end is written once, when it's first seen (issue #953), and
+    /// again asked for when osi quits.
+    recorded: RefCell<Option<(String, String)>>,
 }
 
 impl HistoryHandle {
@@ -173,6 +177,7 @@ impl HistoryHandle {
             pending_notices: RefCell::new(Vec::new()),
             warnings: RefCell::new(Vec::new()),
             warned_insecure_dir: std::cell::Cell::new(false),
+            recorded: RefCell::new(None),
         }
     }
 
@@ -199,6 +204,7 @@ impl HistoryHandle {
             pending_notices: RefCell::new(Vec::new()),
             warnings: RefCell::new(Vec::new()),
             warned_insecure_dir: std::cell::Cell::new(false),
+            recorded: RefCell::new(None),
         }
     }
 
@@ -336,6 +342,14 @@ impl HistoryHandle {
         ) else {
             return;
         };
+        let written = (record.run_id.clone(), record.started_at.clone());
+        if self.recorded.borrow().as_ref() == Some(&written) {
+            return;
+        }
+        // The ended run stays on screen after this (issue #953), with
+        // the usual times of the runs before it: read them now, while
+        // its own record isn't among them.
+        self.stats_for(record.document_hash.as_deref());
         if !self.warned_insecure_dir.replace(true) {
             self.warnings
                 .borrow_mut()
@@ -347,13 +361,17 @@ impl HistoryHandle {
                 .push(format!("osi: couldn't write run history: {err}"));
             return;
         }
-        // The cached `records`/`stats` were read before this run's
-        // own record existed -- a switch to a new run must compute
-        // its own ETA from statistics that include the run just
-        // recorded, not from a cache one record short of it.
+        *self.recorded.borrow_mut() = Some(written);
+        let _ = history::evict_if_needed(dir);
+    }
+
+    /// Another run starts in the directory being watched: its usual
+    /// times include the run just recorded, so nothing read before
+    /// that is kept.
+    pub fn start_new_run(&self) {
+        *self.recorded.borrow_mut() = None;
         *self.records.borrow_mut() = None;
         *self.stats.borrow_mut() = None;
-        let _ = history::evict_if_needed(dir);
     }
 }
 
@@ -382,6 +400,47 @@ pub fn apply_history_eta(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Issue #953: a run's end is recorded once, and the ended run
+    /// keeps reading the usual times of the runs before it until
+    /// another one starts.
+    #[test]
+    fn a_run_is_recorded_once_and_counts_for_the_next_run_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let document = "/tmp/does-not-need-to-exist.yml".to_string();
+        let handle =
+            HistoryHandle::for_run(Some(dir.path().to_path_buf()), document.clone(), None, None);
+        let state = serde_json::json!({
+            "prime": {"meta": {"created_at": "2026-01-01T01:00:00Z", "error": null}},
+            "runtime": {"last_run": {
+                "run_id": "run-1",
+                "started_at": "2026-01-01T01:00:00Z",
+                "completed_at": "2026-01-01T01:01:00Z",
+                "document_hash": "h1",
+            }},
+        });
+        let write = || {
+            handle.write(
+                Some("cof"),
+                Some(&state),
+                &RunModel::new(),
+                &PlanTree::empty(),
+            )
+        };
+        write();
+        assert_eq!(history::read_records(dir.path(), &document).len(), 1);
+        assert_eq!(handle.stats_for(Some("h1")).unwrap().same_hash_ok_count, 0);
+
+        let file = history::history_file_path(dir.path(), &document);
+        std::fs::remove_file(&file).unwrap();
+        write();
+        assert!(!file.exists(), "quitting afterwards writes nothing");
+
+        handle.start_new_run();
+        write();
+        handle.start_new_run();
+        assert_eq!(handle.stats_for(Some("h1")).unwrap().same_hash_ok_count, 1);
+    }
 
     /// Issue #940: `write` never prints; a history directory open to
     /// others, and a record that can't be written, are left for the

@@ -536,19 +536,22 @@ fn bare_osi_attaches_at_once_with_exactly_one_live_run() {
     assert_no_leftover_process(out.path());
 }
 
-/// Issue #940: a run registry directory open to others is named on the
-/// status line of a run attached from Select, and nothing is written
-/// to stderr, which would land on the drawn frame.
+/// Issue #940: a run registry or history directory open to others is
+/// named on the status line of a run attached from Select, the second
+/// when the run's end is recorded, and nothing is written to stderr,
+/// which would land on the drawn frame.
 fn an_open_state_directory_warns_on_the_status_line(engine: &str, config: &str) {
     let _guard = SELECT_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let home = TestHome::new();
     let runs_dir = home.path().join("runs");
-    std::fs::create_dir(&runs_dir).unwrap();
-    std::fs::set_permissions(&runs_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    for dir in [&runs_dir, &home.path().join("history")] {
+        std::fs::create_dir(dir).unwrap();
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
     let work = tempfile::tempdir().unwrap();
-    let doc = write_doc(work.path(), "a.yml", SELECT_SLOW_DOC);
+    let doc = write_doc(work.path(), "a.yml", &SELECT_SLOW_DOC.replace("60", "8"));
     let config = write_doc(work.path(), "config.json", config);
     let out = tempfile::tempdir().unwrap();
     let mut launcher = AutoKill::new(
@@ -584,15 +587,26 @@ fn an_open_state_directory_warns_on_the_status_line(engine: &str, config: &str) 
         line_with(&screen, "TAPE").contains("a.yml"),
         "expected a clean header row:\n{screen}"
     );
+    let screen = wait_for_screen_texts(
+        &captured_buf,
+        &["TAPE", "▸ history directory"],
+        Duration::from_secs(40),
+    );
+    assert!(
+        line_with(&screen, "TAPE").contains("a.yml"),
+        "expected a clean header row:\n{screen}"
+    );
     send_bytes(&mut master, b"q");
     let status = wait_with_timeout(select_child.into_inner(), Duration::from_secs(30));
     assert!(status.success(), "got {status:?}");
 
     let written = String::from_utf8_lossy(&captured_buf.lock().unwrap()).into_owned();
-    assert!(
-        !written.contains("osi: run registry directory"),
-        "nothing goes to stderr while the TUI is up"
-    );
+    for warning in ["osi: run registry directory", "osi: history directory"] {
+        assert!(
+            !written.contains(warning),
+            "nothing goes to stderr while the TUI is up"
+        );
+    }
     drop(launcher);
     assert_no_leftover_process(out.path());
 }

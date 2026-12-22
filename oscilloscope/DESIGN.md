@@ -1769,9 +1769,14 @@ completed_at` rather than the live clock -- a run held open in the
 TUI after it finishes would otherwise watch its own ETA keep sliding
 forward, eventually past its own usual end.
 
-`HistoryHandle::write` is the one write path, called from all four
-endings (`finish_run`/`finish_watch`, and both `--glance` loops, which
-don't go through either finish function): a no-op unless `state`
+`HistoryHandle::write` is the one write path. Both TUI loops call it as
+soon as the run has ended and its final state is read (issue #953), so a
+run is in the history while osi stays open on its ended screen; every
+ending calls it too (`finish_run`/`finish_watch`, and both `--glance`
+loops, which don't go through either finish function), which adds
+nothing for a run already recorded. The ended run keeps the usual times
+of the runs before it: its own record counts from the next run on
+(`HistoryHandle::start_new_run`). `write` is a no-op unless `state`
 satisfies `model::run_ended` (so an abort with no final write, and
 `osi watch` detaching from a run still going, write nothing), and
 `build_record` itself returns `None` for a dry run, a validate-only
