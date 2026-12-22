@@ -353,8 +353,9 @@ pub struct Header {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RunCost {
     pub usd: f64,
-    /// Set while calls are still running: what they cost isn't known
-    /// until they end.
+    /// Set while the run goes on, and once it has ended when calls
+    /// without a price used [`crate::format::MIN_UNPRICED_SHARE`] of its
+    /// tokens or more.
     pub is_lower_bound: bool,
     /// The share, 0 to 1, of the finished calls' tokens used by calls
     /// that reported no cost, or zero: a CLI agent or a local model has
@@ -1927,7 +1928,7 @@ fn build_header(
             )
         });
 
-    let cost = run_cost(state, flat, plan, model, statuses, run_has_ended);
+    let cost = run_cost(state, flat, model, run_has_ended);
 
     // The innermost running loop's own ETA (§6.3: "There is no
     // run-level ETA") — the running loop with the deepest path, since
@@ -2004,55 +2005,38 @@ fn build_header(
 }
 
 /// The run's cost (issue #950): the run's own total once the engine has
-/// written one, else the sum over the calls seen to finish.
+/// written one, else the sum over the calls seen to finish and what the
+/// agent sessions still running report they have cost so far.
 fn run_cost(
     state: Option<&Value>,
     flat: &BTreeMap<String, NodeMeta>,
-    plan: &PlanTree,
     model: &RunModel,
-    statuses: &BTreeMap<String, RowStatus>,
     run_has_ended: bool,
 ) -> Option<RunCost> {
     let seen = model.seen_cost();
     let usd = state
         .and_then(|s| s.pointer("/runtime/last_run/totals/cost_usd"))
         .and_then(Value::as_f64)
-        .unwrap_or(seen.usd);
+        .unwrap_or_else(|| {
+            let running: f64 = flat
+                .iter()
+                .filter(|(path, node)| {
+                    node.completed_at.is_none() && !model.path_ended_by_events(path)
+                })
+                .filter_map(|(_, node)| node.live.as_ref()?.cost_usd)
+                .sum();
+            seen.usd + running
+        });
     if usd <= 0.0 {
         return None;
     }
     let tokens = seen.priced_tokens + seen.unpriced_tokens;
-    let is_lower_bound = !run_has_ended
-        && statuses.iter().any(|(path, status)| {
-            status.kind == StatusKind::Running && is_priced_call(path, plan, flat)
-        });
+    let unpriced_share = seen.unpriced_tokens as f64 / tokens.max(1) as f64;
     Some(RunCost {
         usd,
-        is_lower_bound,
-        unpriced_share: seen.unpriced_tokens as f64 / tokens.max(1) as f64,
+        is_lower_bound: !run_has_ended || unpriced_share >= crate::format::MIN_UNPRICED_SHARE,
+        unpriced_share,
     })
-}
-
-/// Whether `path` is a call to a model, the only steps an engine
-/// reports a cost for: a prompt, a reflector or an agent session.
-fn is_priced_call(path: &str, plan: &PlanTree, flat: &BTreeMap<String, NodeMeta>) -> bool {
-    if matches!(
-        row_kind_for(path, plan, flat),
-        RowKind::Prompt | RowKind::Reflector
-    ) {
-        return true;
-    }
-    let from_state = flat
-        .get(path)
-        .and_then(|node| node.meta.get("provider"))
-        .and_then(Value::as_str);
-    let from_plan = plan
-        .match_path(path)
-        .and_then(|m| m.entries.first())
-        .and_then(|entry| entry.provider.as_deref());
-    from_state
-        .or(from_plan)
-        .is_some_and(|provider| provider.trim().eq_ignore_ascii_case("agent"))
 }
 
 /// A loop-body leaf's own display path (DESIGN.md
@@ -2847,6 +2831,16 @@ mod tests {
     /// A finished call of `path` that used 100 tokens and cost
     /// `cost_usd`, as the events report it.
     fn finish_call(model: &mut RunModel, id: i64, path: &str, cost_usd: Option<f64>) {
+        finish_call_of(model, id, path, cost_usd, 100);
+    }
+
+    fn finish_call_of(
+        model: &mut RunModel,
+        id: i64,
+        path: &str,
+        cost_usd: Option<f64>,
+        tokens: u64,
+    ) {
         model.observe_event(&Event::Start {
             ts: "2026-01-01T00:00:00Z".to_string(),
             id: Some(id),
@@ -2860,7 +2854,7 @@ mod tests {
             ok: true,
             ms: None,
             error: None,
-            tokens_sent: Some(90),
+            tokens_sent: Some(tokens - 10),
             tokens_received: Some(10),
             tokens_cached_in: None,
             tokens_cache_write: None,
@@ -2869,13 +2863,23 @@ mod tests {
     }
 
     fn cost_of(model: &mut RunModel, state: &Value) -> Option<RunCost> {
+        let process = if crate::model::run_ended(state) {
+            ProcessState::Exited {
+                exited_at: None,
+                interrupted: false,
+                likely_failed: false,
+                has_failure_reason: false,
+            }
+        } else {
+            ProcessState::Running
+        };
         build(
             "do.yml",
             "",
             &PlanTree::empty(),
             model,
             Some(state),
-            ProcessState::Running,
+            process,
             1.0,
             "2026-01-01T00:00:02Z",
             &[],
@@ -2900,37 +2904,50 @@ mod tests {
         let cost = cost_of(&mut model, &state).unwrap();
         assert!((cost.usd - 0.40).abs() < 1e-9, "{cost:?}");
         assert_eq!(cost.unpriced_share, 0.5);
-        assert!(!cost.is_lower_bound);
     }
 
-    /// A running prompt's cost isn't known until it ends, so what the
-    /// others cost is a lower bound; a running tool never has one.
+    /// The run's cost is a lower bound until the run has ended, whatever
+    /// runs at the moment.
     #[test]
-    fn the_runs_cost_is_a_lower_bound_while_a_call_runs() {
-        let running = |meta: Value| {
-            json!({"prime": {"value": null, "meta": {"completed_at": null},
-                "now": {"value": null, "meta": meta}}})
-        };
+    fn a_running_runs_cost_is_a_lower_bound() {
         let mut model = RunModel::new();
         finish_call(&mut model, 1, "prime.done", Some(0.40));
-        let prompt = running(json!({
-            "created_at": "2026-01-01T00:00:01Z", "completed_at": null,
-            "adapter": "scripted", "model": "m", "prompt_chars": 5
-        }));
-        assert!(cost_of(&mut model, &prompt).unwrap().is_lower_bound);
-        let agent = running(json!({
-            "created_at": "2026-01-01T00:00:01Z", "completed_at": null, "provider": "agent"
-        }));
-        assert!(cost_of(&mut model, &agent).unwrap().is_lower_bound);
-        let shell = running(json!({
+        let between_steps = json!({"prime": {"value": null, "meta": {"completed_at": null}}});
+        let shell = json!({"prime": {"value": null, "meta": {"completed_at": null},
+        "now": {"value": null, "meta": {
             "created_at": "2026-01-01T00:00:01Z", "completed_at": null, "provider": "shell"
-        }));
-        assert!(!cost_of(&mut model, &shell).unwrap().is_lower_bound);
+        }}}});
+        for state in [between_steps, shell] {
+            let cost = cost_of(&mut model, &state).unwrap();
+            assert_eq!((cost.usd, cost.is_lower_bound), (0.40, true));
+        }
     }
 
+    /// A running agent session's cost so far counts, and its final cost
+    /// takes its place once it has ended.
     #[test]
-    fn an_ended_runs_cost_is_the_engines_own_total() {
-        let state = json!({
+    fn a_running_agents_cost_so_far_counts() {
+        let agent = |meta: Value| {
+            json!({"prime": {"value": null, "meta": {"completed_at": null},
+                "fix": {"value": null, "meta": meta}}})
+        };
+        let running = agent(json!({
+            "created_at": "2026-01-01T00:00:01Z", "completed_at": null, "provider": "agent",
+            "live": {"updated_at": "2026-01-01T00:00:01Z", "tokens_sent": 5, "cost_usd": 0.25}
+        }));
+        let mut model = RunModel::new();
+        assert_eq!(cost_of(&mut model, &running).unwrap().usd, 0.25);
+        finish_call(&mut model, 1, "prime.done", Some(0.5));
+        assert_eq!(cost_of(&mut model, &running).unwrap().usd, 0.75);
+        finish_call(&mut model, 2, "prime.fix", Some(0.375));
+        assert_eq!(cost_of(&mut model, &running).unwrap().usd, 0.875);
+    }
+
+    /// Once the run has ended its cost is exact, unless calls without a
+    /// price used 1% or more of its tokens.
+    #[test]
+    fn an_ended_runs_cost_is_a_lower_bound_only_with_unpriced_calls() {
+        let ended = json!({
             "prime": {"value": null, "meta": {
                 "created_at": "2026-01-01T00:00:00Z", "completed_at": "2026-01-01T00:00:02Z"
             }},
@@ -2939,8 +2956,17 @@ mod tests {
                 "totals": {"cost_usd": 1.91}
             }}
         });
-        let cost = cost_of(&mut RunModel::new(), &state).unwrap();
+        let cost = cost_of(&mut RunModel::new(), &ended).unwrap();
         assert_eq!((cost.usd, cost.is_lower_bound), (1.91, false));
+
+        let with_unpriced = |tokens| {
+            let mut model = RunModel::new();
+            finish_call_of(&mut model, 1, "prime.priced", Some(1.0), 10_000 - tokens);
+            finish_call_of(&mut model, 2, "prime.local", None, tokens);
+            cost_of(&mut model, &ended).unwrap()
+        };
+        assert!(!with_unpriced(99).is_lower_bound);
+        assert!(with_unpriced(100).is_lower_bound);
     }
 
     /// Issue #865: `preview` and `collapsed_preview` build only the

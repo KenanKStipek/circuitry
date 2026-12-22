@@ -1811,12 +1811,15 @@ keep the finished steps' figure.
 **The run's cost** (`Header::cost`) is `runtime.last_run.totals.cost_usd`
 once the engine has written it, else the sum over the calls osi has seen
 finish (`RunModel::seen_cost`), which still counts a call whose node has
-left the state. It reads `Cost ≥$0.40` while a prompt, a reflector or an
-agent session is running, `Cost $1.91` otherwise, and `Cost —` while no
-call has reported a cost above zero. Below a cent it reads `Cost <$0.01`,
-or `Cost ≥<$0.01` while a prompt, a reflector or an agent session is
-running. `· 90% unpriced` follows when calls that reported none, or zero,
-used 1% or more of the finished calls' tokens.
+left the state, plus what each running agent session reports it has cost
+so far (`meta.live.cost_usd`). While the run goes on it reads
+`Cost ≥$0.40`, whatever runs at the moment. Once the run has ended it
+reads `Cost $1.91`, or `Cost ≥$1.79 · 4% unpriced` when calls that
+reported no cost, or zero, used 1% or more of the finished calls' tokens;
+the share follows a running run's cost by the same rule. A run whose
+engine died before its last write keeps the `≥`. Below a cent it reads
+`Cost <$0.01`, or `Cost ≥<$0.01`, and `Cost —` while no call has reported
+a cost above zero.
 
 As the Totals row narrows it drops the rarer phases' counts, then the
 cached input, then those phases from the last, then the effects, then

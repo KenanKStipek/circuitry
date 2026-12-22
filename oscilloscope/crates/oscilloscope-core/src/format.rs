@@ -63,6 +63,10 @@ pub fn format_usual_time(secs: f64) -> String {
     format!("{}h{:02}m", minutes / 60, minutes % 60)
 }
 
+/// The share of a run's tokens from which calls without a price are
+/// named beside its cost.
+pub const MIN_UNPRICED_SHARE: f64 = 0.01;
+
 /// A run's cost, `$1.91`, or `<$0.01` below a cent. `≥$0.40` while it
 /// is only a lower bound, `≥<$0.01` below a cent.
 pub fn format_cost(usd: f64, is_lower_bound: bool) -> String {
@@ -76,7 +80,7 @@ pub fn format_cost(usd: f64, is_lower_bound: bool) -> String {
 /// The share of the run's tokens its cost leaves out, `90% unpriced`:
 /// shown from 1%, and never as the whole of a run that has a cost.
 pub fn format_unpriced_share(share: f64) -> Option<String> {
-    (share >= 0.01).then(|| format!("{:.0}% unpriced", (share * 100.0).min(99.0)))
+    (share >= MIN_UNPRICED_SHARE).then(|| format!("{:.0}% unpriced", (share * 100.0).min(99.0)))
 }
 
 /// A Signal chart's own second mark (issue #734): every second
