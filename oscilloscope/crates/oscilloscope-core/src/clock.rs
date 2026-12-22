@@ -595,7 +595,7 @@ mod tests {
     };
 
     /// Each piece's phase, first and last cell.
-    fn cells<'a>(clock: &'a RunClock, now_s: Option<f64>) -> Vec<(&'a str, i64, i64)> {
+    fn cells(clock: &RunClock, now_s: Option<f64>) -> Vec<(&str, i64, i64)> {
         let pieces = clock.pieces(&GRID, now_s.map(|now_s| GRID.cell(now_s)));
         let cells = pieces.into_iter().map(|piece| {
             let name = clock.phases[piece.phase].name.as_str();
