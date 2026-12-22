@@ -4196,6 +4196,29 @@ enum DetailView {
     FullScreen,
 }
 
+/// What the lines of the Tape's detail pane depend on.
+#[derive(Debug, Clone, PartialEq)]
+struct TapeDetailKey {
+    /// `App::tape_build`.
+    build: u64,
+    path: Option<String>,
+    size: (usize, usize),
+    view: DetailView,
+    meta_unfolded: bool,
+    now: String,
+    theme: crate::theme::ThemeName,
+}
+
+/// The lines of the Tape's detail pane, kept until something they
+/// depend on changes: a reply can be megabytes long, and a live run
+/// draws ten times a second.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TapeDetailLines {
+    key: TapeDetailKey,
+    lines: Vec<Line<'static>>,
+    follows: Option<usize>,
+}
+
 /// A phase's usual time, its range and `runs N of M`.
 fn phase_usual_spans(
     usual: &oscilloscope_core::phase::PhaseUsual,
@@ -5206,7 +5229,6 @@ fn draw_tape_detail(
         height: inner.height,
     };
     let width = content_area.width as usize;
-    let mut follows = None;
     let view = match app.pane {
         _ if app.tape_fullscreen_step => DetailView::FullScreen,
         Pane::Details => DetailView::Focused,
@@ -5216,46 +5238,67 @@ fn draw_tape_detail(
     let selected_phase = (screen.record.phases.iter())
         .find(|p| p.own_call.is_none() && Some(p.path.as_str()) == selected)
         .filter(|_| view != DetailView::FullScreen);
-    let lines = match &screen.head {
-        _ if run_started.is_some() => {
-            let (ts, engine) = run_started.unwrap_or_default();
-            run_started_pane_lines(header, ts, engine, width, ctx)
-        }
-        TapeHead::Starting => screen
-            .starting_detail
-            .as_ref()
-            .map(|d| tape_starting_detail_lines(d, width, ctx))
-            .unwrap_or_default(),
-        TapeHead::Ended { .. } if ended_row_selected => screen
-            .ended_detail
-            .as_ref()
-            .map(|d| tape_ended_detail_lines(d, width, ctx))
-            .unwrap_or_default(),
-        TapeHead::Failed { .. } if ended_row_selected => screen
-            .failed_detail
-            .as_ref()
-            .map(|d| tape_failed_detail_lines(d, width, ctx))
-            .unwrap_or_default(),
-        _ if selected_phase.is_some() => selected_phase
-            .map(|phase| tape_phase_detail_lines(phase, width, ctx))
-            .unwrap_or_default(),
-        TapeHead::Ended { .. } | TapeHead::Failed { .. } | TapeHead::Normal => {
-            let (lines, end) = tape_normal_detail_lines_and_end(
-                screen,
-                width,
-                content_area.height as usize,
-                transcript_view,
-                now,
-                app.step_meta_unfolded,
-                view,
-                ctx,
-            );
-            follows = end;
-            lines
+    let key = TapeDetailKey {
+        build: app.tape_build,
+        path: app.selected_path.clone(),
+        size: (width, content_area.height as usize),
+        view,
+        meta_unfolded: app.step_meta_unfolded,
+        now: now.to_string(),
+        theme: ctx.theme.name,
+    };
+    let kept = (app.tape_detail_lines.take()).filter(|kept| key.build != 0 && kept.key == key);
+    let is_kept = kept.is_some();
+    let build_pane = || {
+        let mut follows = None;
+        let lines = match &screen.head {
+            _ if run_started.is_some() => {
+                let (ts, engine) = run_started.unwrap_or_default();
+                run_started_pane_lines(header, ts, engine, width, ctx)
+            }
+            TapeHead::Starting => screen
+                .starting_detail
+                .as_ref()
+                .map(|d| tape_starting_detail_lines(d, width, ctx))
+                .unwrap_or_default(),
+            TapeHead::Ended { .. } if ended_row_selected => screen
+                .ended_detail
+                .as_ref()
+                .map(|d| tape_ended_detail_lines(d, width, ctx))
+                .unwrap_or_default(),
+            TapeHead::Failed { .. } if ended_row_selected => screen
+                .failed_detail
+                .as_ref()
+                .map(|d| tape_failed_detail_lines(d, width, ctx))
+                .unwrap_or_default(),
+            _ if selected_phase.is_some() => selected_phase
+                .map(|phase| tape_phase_detail_lines(phase, width, ctx))
+                .unwrap_or_default(),
+            TapeHead::Ended { .. } | TapeHead::Failed { .. } | TapeHead::Normal => {
+                let (lines, end) = tape_normal_detail_lines_and_end(
+                    screen,
+                    width,
+                    content_area.height as usize,
+                    transcript_view,
+                    now,
+                    app.step_meta_unfolded,
+                    view,
+                    ctx,
+                );
+                follows = end;
+                lines
+            }
+        };
+        TapeDetailLines {
+            key,
+            lines,
+            follows,
         }
     };
-    if let Some(step) = &screen.selected {
-        app.loop_pass_line_paths = loop_pass_line_paths(&lines, step);
+    let pane = kept.unwrap_or_else(build_pane);
+    let (lines, follows) = (&pane.lines, pane.follows);
+    if let Some(step) = screen.selected.as_ref().filter(|_| !is_kept) {
+        app.loop_pass_line_paths = loop_pass_line_paths(lines, step);
     }
     // Issue #704 rule 4: the full-screen step scrolls with ↑↓/PgUp/
     // PgDn/Home/End (`App::scroll_details`, the same shared scroll
@@ -5310,9 +5353,11 @@ fn draw_tape_detail(
     // pane's own border and title, never its content -- the modal
     // itself is the only thing actually readable right now.
     if app.dialog != Dialog::None {
+        app.tape_detail_lines = Some(pane);
         return;
     }
-    let visible: Vec<Line> = lines.into_iter().skip(start).collect();
+    let visible: Vec<Line> = (lines.iter().skip(start).take(viewport)).cloned().collect();
+    app.tape_detail_lines = Some(pane);
     frame.render_widget(Paragraph::new(visible), content_area);
 }
 
@@ -19797,6 +19842,33 @@ mod golden_tests {
         assert_eq!(app.pane, Pane::Tree);
         prompt_pane_after(&screen, &mut app, &[Tab, Tab]);
         assert_eq!(app.pane, Pane::Tree);
+    }
+
+    #[test]
+    fn a_pane_is_wrapped_again_only_when_what_it_shows_changes() {
+        use crossterm::event::KeyCode::{End, Tab};
+        let mut screen = prompt_detail_tape_screen(30, 3);
+        let mut app = app_on_the_prompt();
+        app.tape_build = 1;
+        let lines_at = |app: &App| app.tape_detail_lines.as_ref().unwrap().lines.as_ptr();
+        let text = prompt_pane_after(&screen, &mut app, &[]);
+        let at = lines_at(&app);
+        assert_eq!(prompt_pane_after(&screen, &mut app, &[]), text);
+        assert_eq!(lines_at(&app), at);
+        let text = prompt_pane_after(&screen, &mut app, &[Tab, End]);
+        assert!(text.contains("Reply number 30 of the text"), "{text}");
+        let at = lines_at(&app);
+        prompt_pane_after(&screen, &mut app, &[]);
+        assert_eq!(lines_at(&app), at);
+        let detail = screen.selected_detail.as_mut().unwrap();
+        detail.reply = Some("Another reply".to_string());
+        app.tape_build = 2;
+        let text = prompt_pane_after(&screen, &mut app, &[]);
+        assert!(text.contains("Another reply"), "{text}");
+        screen.selected_detail.as_mut().unwrap().reply = None;
+        app.selected_path = Some("prime.other".to_string());
+        let text = prompt_pane_after(&screen, &mut app, &[]);
+        assert!(!text.contains("Another reply"), "{text}");
     }
 
     /// A list, code or JSON reads as it was written.

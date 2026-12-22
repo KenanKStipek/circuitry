@@ -418,6 +418,10 @@ pub struct App {
     /// whether its keys scrolled it then: a change of either opens it
     /// afresh.
     pub tape_detail_drawn: Option<(Option<String>, bool)>,
+    pub tape_detail_lines: Option<crate::tui::TapeDetailLines>,
+    /// How many times the event loop has built the Tape, so what a draw
+    /// keeps lasts until the next one. At 0 no draw keeps anything.
+    pub tape_build: u64,
 }
 
 impl App {
@@ -490,6 +494,8 @@ impl App {
             tape_detail_bottom: usize::MAX,
             tape_detail_visible: true,
             tape_detail_drawn: None,
+            tape_detail_lines: None,
+            tape_build: 0,
         }
     }
 

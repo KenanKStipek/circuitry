@@ -2259,13 +2259,14 @@ fn apply_tape_filter_jump(
 }
 
 fn build_tape_if_active(
-    app: &App,
+    app: &mut App,
     render_state: &oscilloscope_core::render::RenderState,
     plan: &oscilloscope_core::plan::PlanTree,
     model: &oscilloscope_core::model::RunModel,
     state: Option<&serde_json::Value>,
     now: &str,
 ) -> Option<oscilloscope_core::screens::TapeScreen> {
+    app.tape_build += 1;
     if app.screen != oscilloscope_core::screens::Screen::Tape {
         return None;
     }
@@ -2920,7 +2921,7 @@ fn run_tui(
         &now_str,
     );
     let mut tape_screen = build_tape_if_active(
-        &app,
+        &mut app,
         &render_state,
         &plan,
         &model,
@@ -3190,7 +3191,7 @@ fn run_tui(
             // earlier left it a tick stale on the very frame follow
             // first lands on a target.
             tape_screen = build_tape_if_active(
-                &app,
+                &mut app,
                 &render_state,
                 &plan,
                 &model,
@@ -3411,7 +3412,7 @@ fn run_tui(
                         // refresh here: nothing a key does changes
                         // what it holds.
                         tape_screen = build_tape_if_active(
-                            &app,
+                            &mut app,
                             &render_state,
                             &plan,
                             &model,
@@ -4845,7 +4846,7 @@ fn run_tui_watch(
         &now_str,
     );
     let mut tape_screen = build_tape_if_active(
-        &app,
+        &mut app,
         &render_state,
         &watch_plan.tree,
         &model,
@@ -5230,7 +5231,7 @@ fn run_tui_watch(
             // See `run_tui`'s own comment above -- built after
             // follow updated the selection, not before.
             tape_screen = build_tape_if_active(
-                &app,
+                &mut app,
                 &render_state,
                 &watch_plan.tree,
                 &model,
@@ -5407,7 +5408,7 @@ fn run_tui_watch(
                         // refreshes the overview for this same
                         // frame's draw, not next iteration's.
                         tape_screen = build_tape_if_active(
-                            &app,
+                            &mut app,
                             &render_state,
                             &watch_plan.tree,
                             &model,
