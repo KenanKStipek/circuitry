@@ -67,8 +67,8 @@ fn plan_check_options(
 
 /// [`compile`] for a `use: path:` child (issue #943), whose inputs
 /// come from its parent's `inputs:` as the run renders them, which a
-/// plan can't know: each one it requires and gives no `default:` gets
-/// a [`stand_in_inputs`] value. An input's value is only ever checked
+/// plan can't know: each one it declares without a `default:` gets a
+/// [`stand_in_inputs`] value. An input's value is only ever checked
 /// against its declared type here, never compiled into the program,
 /// so the stand-ins can't change the child's steps. The run's own
 /// inputs are not the child's, and are not passed: one that shares a
@@ -86,7 +86,11 @@ fn compile_use_child(path: &Path, config: Option<&Path>) -> Result<Program, RunC
 }
 
 /// A value of its declared type for every input the document at `path`
-/// requires and gives no `default:`. Empty for a document that can't
+/// declares without a `default:`, whatever its `required:` says: a
+/// value of the declared type passes for an optional input too, and
+/// the input check takes any truthy `required:` as required, so a
+/// `required: 1` with no value would be called a missing input
+/// instead of the schema error it is. Empty for a document that can't
 /// be read: compiling it says why.
 fn stand_in_inputs(path: &Path) -> electricity_value::Dict {
     use electricity_value::{Dict, Value as DocumentValue};
@@ -101,8 +105,7 @@ fn stand_in_inputs(path: &Path) -> electricity_value::Dict {
         .and_then(|interface| field(interface, "inputs"))
         .and_then(DocumentValue::as_dict);
     for (name, spec) in declared.into_iter().flatten() {
-        let required = matches!(field(spec, "required"), Some(DocumentValue::Bool(true)));
-        if !required || field(spec, "default").is_some() {
+        if field(spec, "default").is_some() {
             continue;
         }
         let declared_type = match field(spec, "type") {
@@ -707,7 +710,7 @@ impl PlanTree {
     /// config the top-level document itself was compiled with, so a
     /// child that relies on the same config-defined
     /// `concurrency_groups` its parent does grafts the same way a real
-    /// run of it would check out. Its required inputs get stand-ins
+    /// run of it would check out. Its inputs get stand-ins
     /// ([`compile_use_child`]).
     pub fn from_program_with_config(program: &Program, config: Option<&Path>) -> Self {
         Self::from_program_with_loader(program, &|child| compile_use_child(child, config))
@@ -2864,12 +2867,12 @@ effects:
     params: {command: echo}
 ";
 
-    fn part_requiring(name: &str, spec: &str) -> String {
+    fn part_declaring(name: &str, spec: &str) -> String {
         format!("interface:\n  inputs:\n    {name}: {spec}\n{TWO_TOOLS}")
     }
 
     #[test]
-    fn a_use_childs_steps_are_planned_whatever_type_of_input_it_requires() {
+    fn a_use_childs_steps_are_planned_whatever_input_it_declares() {
         for (name, spec) in [
             ("target", "{type: string, required: true}"),
             ("target", "{type: array, required: true}"),
@@ -2878,10 +2881,12 @@ effects:
             ("target", "{type: integer, required: true}"),
             ("target", "{type: boolean, required: true}"),
             ("target", "{required: true}"),
+            ("target", "{type: array}"),
+            ("target", "{type: object, required: false}"),
             ("input", "{type: string, required: true}"),
             ("_token", "{type: string, required: true}"),
         ] {
-            let part = part_requiring(name, spec);
+            let part = part_declaring(name, spec);
             let plan = plan_of_documents(
                 &[("main.yml", USES_A_PART), ("parts/build.yml", &part)],
                 &[],
@@ -2893,6 +2898,22 @@ effects:
             );
             assert_eq!(plan.uncompiled_uses(), []);
         }
+    }
+
+    /// The engine refuses such a child for the same reason.
+    #[test]
+    fn a_use_childs_non_boolean_required_is_the_reason_it_doesnt_compile() {
+        let part = part_declaring("target", "{type: integer, required: 1}");
+        let plan = plan_of_documents(
+            &[("main.yml", USES_A_PART), ("parts/build.yml", &part)],
+            &[],
+        );
+        let uses = plan.uncompiled_uses();
+        assert_eq!(uses.len(), 1, "{uses:?}");
+        assert!(
+            uses[0].reason.contains("1 is not of type 'boolean'"),
+            "{uses:?}"
+        );
     }
 
     #[test]
@@ -2911,7 +2932,7 @@ effects:
     provider: shell
     params: {command: echo}
 ";
-        let inner = part_requiring("options", "{type: object, required: true}");
+        let inner = part_declaring("options", "{type: object, required: true}");
         let plan = plan_of_documents(
             &[
                 ("main.yml", USES_A_PART),
@@ -2935,7 +2956,7 @@ effects:
 
     #[test]
     fn a_runs_own_input_is_never_taken_for_a_use_childs_of_the_same_name() {
-        let part = part_requiring("target", "{type: integer, required: true}");
+        let part = part_declaring("target", "{type: integer, required: true}");
         let plan = plan_of_documents(
             &[("main.yml", USES_A_PART), ("parts/build.yml", &part)],
             &["target=linux"],
