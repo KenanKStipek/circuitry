@@ -2750,7 +2750,9 @@ price.
 share of the run, turns, context, cost, and the part of their input
 that was read again from cache. An agent has a row of its own, with its
 context from the first turn to the last. The prompts at one step of a
-loop share a row, with their count and their average.
+loop share a row, with their count and their average. The passes of an
+unnamed loop write one path, so their calls are `pass 1` and up, in the
+order they started.
 
 - **What opens** (`biggest_calls::call_lines`): rows to spare open the
   shared rows to their largest prompt and a count of the others, the
@@ -2759,7 +2761,8 @@ loop share a row, with their count and their average.
 - **What folds**: calls under 1% of the run share the last row, with
   the smallest of the others when those don't fit.
 - **The selection** is the call's id (`SpendingView::call`), so the
-  mark stays on a call while the order changes. A prompt that is folded
+  mark stays on a call while the order changes. Calls at one path are
+  numbered by their start for it, not by their tokens. A prompt that is folded
   away leaves it on its shared row, which opens its largest prompt. The
   two rows that only count can't be selected.
 
