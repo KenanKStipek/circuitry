@@ -119,6 +119,24 @@ const COPIED_SHOWN: std::time::Duration = std::time::Duration::from_secs(3);
 /// How long one warning holds the status line.
 const WARNING_SHOWN: std::time::Duration = std::time::Duration::from_secs(10);
 
+/// What `/` on the Store has asked for.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StoreSearch {
+    pub text: String,
+    /// The groups opened or folded while it lasts, whose own state
+    /// comes back when it ends.
+    pub groups: oscilloscope_core::data_store::GroupsByHand,
+}
+
+impl StoreSearch {
+    fn new(text: String) -> Self {
+        StoreSearch {
+            text,
+            groups: Default::default(),
+        }
+    }
+}
+
 /// The TUI's whole navigation/dialog state (DESIGN.md §6.3). `running`
 /// is the caller's own signal of whether the engine osi started (or,
 /// for `osi watch`, the watched run) is still going — it decides
@@ -168,6 +186,10 @@ pub struct App {
     copied: Option<(String, std::time::Instant)>,
     /// The groups of the Store opened or folded by hand.
     pub store_groups: oscilloscope_core::data_store::GroupsByHand,
+    pub store_search: Option<StoreSearch>,
+    /// The files the agents wrote, off their transcripts.
+    pub store_file_calls: oscilloscope_core::data_store::FileCalls,
+    pub store_transcripts: crate::transcript_files::TranscriptFiles,
     /// The first row of the Store's list on the screen.
     pub store_list_top: usize,
     /// The first line of the Store's value on the screen while the
@@ -471,6 +493,9 @@ impl App {
             warning_since: None,
             copied: None,
             store_groups: Default::default(),
+            store_search: None,
+            store_file_calls: Default::default(),
+            store_transcripts: Default::default(),
             store_list_top: 0,
             store_value_scroll: None,
             store_value_lines: Default::default(),
@@ -608,6 +633,7 @@ impl App {
     pub fn reset_for_new_run(&mut self) {
         self.plan_notice = None;
         self.store_groups.clear();
+        self.store_search = None;
         self.store_list_top = 0;
         self.store_value_scroll = None;
         self.follow = true;
@@ -1022,7 +1048,12 @@ impl App {
                 match key.code {
                     KeyCode::Enter => {
                         let text = buf.clone();
-                        self.filter = if text.is_empty() { None } else { Some(text) };
+                        let text = Some(text).filter(|t| !t.is_empty());
+                        if self.screen == Screen::Store {
+                            self.store_search = text.map(StoreSearch::new);
+                        } else {
+                            self.filter = text;
+                        }
                         self.dialog = Dialog::None;
                     }
                     KeyCode::Esc => {
@@ -1395,7 +1426,7 @@ impl App {
             KeyCode::Char('e') if self.screen != Screen::Store => {
                 self.errors_only = !self.errors_only;
             }
-            KeyCode::Char('/') if self.screen != Screen::Store => {
+            KeyCode::Char('/') => {
                 self.dialog = Dialog::FilterInput(self.filter.clone().unwrap_or_default());
             }
             // Gone from the Tape the same way `z` is above -- its own
@@ -1445,6 +1476,17 @@ impl App {
         }
     }
 
+    /// What the Store lists, and where its cursor is.
+    pub fn store_view(&self) -> oscilloscope_core::data_store::StoreView<'_> {
+        let search = self.store_search.as_ref();
+        oscilloscope_core::data_store::StoreView {
+            selected: self.selected_path.as_deref(),
+            follow: self.follow,
+            by_hand: Some(search.map_or(&self.store_groups, |s| &s.groups)),
+            search: search.map(|s| s.text.as_str()),
+        }
+    }
+
     /// Turns following off with the cursor left on what the Store
     /// shows, which is the newest value and not `selected_path`.
     fn stop_following_on_the_store(
@@ -1482,7 +1524,8 @@ impl App {
         }
         let page = |height: usize| height.saturating_sub(1).max(1) as isize;
         if key.code == KeyCode::Char('y') {
-            let reference = screen.selected.as_ref()?.reference.clone()?;
+            let list = screen.list(self.store_drawn.fold)?;
+            let reference = screen.entry(list)?.reference.clone()?;
             return Some(Action::Copy(reference));
         }
         if let Some(scroll) = self.store_value_scroll {
@@ -1499,11 +1542,20 @@ impl App {
             return Some(Action::None);
         }
         match key.code {
+            KeyCode::Char('/') => {
+                let text = self.store_search.as_ref().map(|s| s.text.clone());
+                self.dialog = Dialog::FilterInput(text.unwrap_or_default());
+            }
+            KeyCode::Esc if self.store_search.is_some() => self.store_search = None,
             KeyCode::Enter => {
-                let row = screen.cursor.and_then(|at| screen.rows.get(at));
+                let list = screen.list(self.store_drawn.fold)?;
+                let row = list.cursor.and_then(|at| list.rows.get(at));
                 match row.map(|row| (&row.path, row.open)) {
                     Some((Some(path), Some(open))) => {
-                        self.store_groups.insert(path.clone(), !open);
+                        match &mut self.store_search {
+                            Some(search) => search.groups.insert(path.clone(), !open),
+                            None => self.store_groups.insert(path.clone(), !open),
+                        };
                     }
                     // The step, and below the value, stays the one
                     // being read, whatever is stored meanwhile.
@@ -1522,7 +1574,8 @@ impl App {
             }
             code => {
                 let to = vertical_move(code, page(self.store_drawn.list_height))?;
-                let rows: Vec<(usize, &String)> = screen
+                let list = screen.list(self.store_drawn.fold)?;
+                let rows: Vec<(usize, &String)> = list
                     .rows
                     .iter()
                     .enumerate()
@@ -1531,7 +1584,7 @@ impl App {
                 let last = rows.len().checked_sub(1)?;
                 let cursor = rows
                     .iter()
-                    .position(|(at, _)| Some(*at) == screen.cursor)
+                    .position(|(at, _)| Some(*at) == list.cursor)
                     .unwrap_or(0);
                 let next = match to {
                     Move::By(by) => cursor.saturating_add_signed(by).min(last),
@@ -3608,9 +3661,14 @@ mod tests {
         rows: &[(Option<&str>, Option<bool>)],
         cursor: usize,
     ) -> oscilloscope_core::data_store::DataStoreScreen {
-        use oscilloscope_core::data_store::{Body, DataStoreScreen, Mark, SelectedEntry, StoreRow};
+        use oscilloscope_core::data_store::{
+            Body, DataStoreScreen, Mark, Sections, SelectedEntry, StoreList, StoreRow,
+        };
         let path = rows[cursor].0.unwrap().to_string();
-        DataStoreScreen {
+        let list = StoreList {
+            state_rows: rows.len(),
+            file_rows: 0,
+            sections: Sections::Apart,
             rows: rows
                 .iter()
                 .map(|(path, open)| StoreRow {
@@ -3625,6 +3683,13 @@ mod tests {
                 })
                 .collect(),
             cursor: Some(cursor),
+        };
+        DataStoreScreen {
+            lists: vec![list],
+            files: Vec::new(),
+            files_in_all: 0,
+            search: None,
+            merged_entry: None,
             values: 0,
             size: 0,
             calls_out: 0,
@@ -3742,9 +3807,11 @@ mod tests {
             &model,
             Some(&state),
             now,
-            None,
-            true,
             &Default::default(),
+            oscilloscope_core::data_store::StoreView {
+                follow: true,
+                ..Default::default()
+            },
         )
     }
 
