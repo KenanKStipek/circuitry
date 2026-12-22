@@ -27869,8 +27869,8 @@ mod tape_frame_goldens {
 
     #[test]
     fn tape_build_80x24_matches_the_frame() {
-        // §3.2's shorter status line.
-        assert_lanes_tape_frame("80x24", ("build", None), 0..0, &[(22..23, 0..80)]);
+        // The status line's text: PR #965 draws §3.2's shorter form.
+        assert_lanes_tape_frame("80x24", ("build", None), 0..0, &[(22..23, 3..78)]);
     }
 
     #[test]
