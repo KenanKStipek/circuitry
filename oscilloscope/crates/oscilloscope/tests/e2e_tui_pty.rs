@@ -4290,10 +4290,10 @@ fn arrow_keys_enter_and_esc_move_and_open_a_step_on_the_tape() {
 
     {
         let captured = captured_buf.lock().unwrap().clone();
-        let rendered = String::from_utf8_lossy(&captured);
+        let rendered = screen_grid(complete_frames(&captured), 200, 60).join("\n");
         assert!(
             rendered.contains("Tape \u{b7}"),
-            "expected the list's own bordered title before any key; got:\n{rendered:?}"
+            "expected the list's own bordered title before any key on it; got:\n{rendered}"
         );
     }
 
