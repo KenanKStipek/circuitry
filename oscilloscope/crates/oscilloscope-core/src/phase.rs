@@ -27,6 +27,15 @@ pub struct PhaseRecord {
     /// Whether any step under it ran. A container, an `if` and a
     /// report don't count: they also run when there is nothing to do.
     pub did_work: bool,
+    /// Sent and received, summed over its calls, each pass once, with
+    /// the decisions that hang from it ([`phase_owners`]). `None` in a
+    /// record written before records kept it: its steps are capped, so
+    /// their sum could fall short.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tokens: Option<u64>,
+    /// `None` also when none of its calls reported a cost.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost_usd: Option<f64>,
 }
 
 /// A phase's figures over the document's past runs.
@@ -35,6 +44,10 @@ pub struct PhaseUsual {
     pub name: String,
     /// The median wall time over the runs in which it did work.
     pub usual_s: Option<f64>,
+    /// The median tokens and cost over the runs in which it did work,
+    /// the lower of the two middle ones for an even count.
+    pub usual_tokens: Option<u64>,
+    pub usual_cost_usd: Option<f64>,
     /// `runs N of M`: the runs in which it did work, of those read.
     pub worked_runs: usize,
     pub runs: usize,
@@ -119,6 +132,61 @@ pub fn planned_phases(plan: &PlanTree) -> Vec<String> {
         .collect()
 }
 
+/// The phase each step of the run's own level counts under: itself, or
+/// for a decision the phase before it, the first phase when none comes
+/// before.
+pub fn phase_owners(plan: &PlanTree) -> BTreeMap<String, String> {
+    let phases = planned_phases(plan);
+    let is_phase: HashSet<&str> = phases.iter().map(String::as_str).collect();
+    let mut owners = BTreeMap::new();
+    let Some(mut owner) = phases.first() else {
+        return owners;
+    };
+    for path in plan.all_paths() {
+        let relative = path.strip_prefix("prime.").unwrap_or(path);
+        let name = phase_of(relative);
+        if relative == "prime" || owners.contains_key(name) {
+            continue;
+        }
+        if is_phase.contains(name) {
+            owner = phases.iter().find(|phase| *phase == name).unwrap_or(owner);
+        }
+        owners.insert(name.to_string(), owner.clone());
+    }
+    owners
+}
+
+/// What each phase's finished calls used in this run, a decision's under
+/// the phase it hangs from. `None` once the model has dropped intervals
+/// ([`crate::model::MAX_STEP_INTERVALS`]): the sums would fall short.
+fn phase_sums(
+    model: &RunModel,
+    plan: &PlanTree,
+    run_start_ts: &str,
+) -> Option<BTreeMap<String, (u64, Option<f64>)>> {
+    if model.overflowed_total_passes() > 0 {
+        return None;
+    }
+    let owners = phase_owners(plan);
+    let mut sums: BTreeMap<String, (u64, Option<f64>)> = BTreeMap::new();
+    for interval in model.step_intervals() {
+        let Some(relative) = interval.path.strip_prefix("prime.") else {
+            continue;
+        };
+        if starts_ahead_of_run(run_start_ts, &interval.start_ts) {
+            continue;
+        }
+        let name = phase_of(relative);
+        let owner = owners.get(name).map_or(name, String::as_str);
+        let sum = sums.entry(owner.to_string()).or_default();
+        sum.0 += interval.tokens_sent.unwrap_or(0) + interval.tokens_received.unwrap_or(0);
+        if let Some(usd) = interval.cost_usd.filter(|usd| *usd > 0.0) {
+            sum.1 = Some(sum.1.unwrap_or(0.0) + usd);
+        }
+    }
+    Some(sums)
+}
+
 /// Whether a step that is work ran among `ran`, the concrete
 /// `prime.`-prefixed paths of one phase that ran.
 fn did_work(ran: &BTreeSet<String>, plan: &PlanTree, flat: &BTreeMap<String, NodeMeta>) -> bool {
@@ -192,16 +260,22 @@ pub(crate) fn record_phases(
             .or_default()
             .insert(path.to_string());
     }
+    let sums = phase_sums(model, plan, run_start_ts);
     spans
         .into_iter()
         .map(|(name, (start_s, end_s))| {
             let did_work = did_work(&ran[&name], plan, &flat);
+            let sum = sums
+                .as_ref()
+                .map(|sums| sums.get(&name).copied().unwrap_or_default());
             (
                 name,
                 PhaseRecord {
                     start_s,
                     end_s,
                     did_work,
+                    tokens: sum.map(|(tokens, _)| tokens),
+                    cost_usd: sum.and_then(|(_, cost)| cost),
                 },
             )
         })
@@ -232,6 +306,8 @@ fn phases_from_steps(record: &HistoryRecord, plan: &PlanTree) -> BTreeMap<String
                 start_s,
                 end_s,
                 did_work: did_work(&ran[name], plan, &no_state),
+                tokens: None,
+                cost_usd: None,
             };
             (name.to_string(), phase)
         })
@@ -256,6 +332,12 @@ pub fn phase_usuals(records: &[HistoryRecord], plan: &PlanTree) -> Vec<PhaseUsua
     if pool.len() < P50_MIN_RUNS {
         return Vec::new();
     }
+    // Fewer runs with sums than that say nothing about the usual ones.
+    let runs_with_sums = pool
+        .iter()
+        .filter(|phases| phases.values().any(|phase| phase.tokens.is_some()))
+        .count();
+    let has_sums = runs_with_sums >= P50_MIN_RUNS;
     let names = if plan.has_plan() {
         planned_phases(plan)
     } else {
@@ -266,21 +348,32 @@ pub fn phase_usuals(records: &[HistoryRecord], plan: &PlanTree) -> Vec<PhaseUsua
     names
         .into_iter()
         .map(|name| {
-            let mut times: Vec<f64> = pool
+            let worked: Vec<&PhaseRecord> = pool
                 .iter()
                 .filter_map(|phases| phases.get(&name))
                 .filter(|phase| phase.did_work)
-                .map(|phase| phase.end_s - phase.start_s)
                 .collect();
+            let mut times: Vec<f64> = worked.iter().map(|p| p.end_s - p.start_s).collect();
             times.sort_by(f64::total_cmp);
+            let with_sums = || worked.iter().filter(|_| has_sums);
+            let mut tokens: Vec<u64> = with_sums().filter_map(|p| p.tokens).collect();
+            tokens.sort_unstable();
+            let mut costs: Vec<f64> = with_sums().filter_map(|p| p.cost_usd).collect();
+            costs.sort_by(f64::total_cmp);
             PhaseUsual {
                 usual_s: median(&times),
+                usual_tokens: lower_median(&tokens),
+                usual_cost_usd: lower_median(&costs),
                 worked_runs: times.len(),
                 runs: pool.len(),
                 name,
             }
         })
         .collect()
+}
+
+fn lower_median<T: Copy>(sorted: &[T]) -> Option<T> {
+    sorted.get(sorted.len().checked_sub(1)? / 2).copied()
 }
 
 fn median(sorted: &[f64]) -> Option<f64> {
@@ -426,6 +519,8 @@ mod tests {
                         start_s: 0.0,
                         end_s: *wall_s,
                         did_work: *did_work,
+                        tokens: None,
+                        cost_usd: None,
                     };
                     (name.to_string(), phase)
                 })
@@ -439,6 +534,8 @@ mod tests {
             usual_s: (worked_runs > 0).then_some(usual_s),
             worked_runs,
             runs,
+            usual_tokens: None,
+            usual_cost_usd: None,
         }
     }
 
@@ -748,5 +845,62 @@ mod tests {
             signal: None,
         });
         assert_eq!(run_eta(&known, &model, &plan), RunEta::default());
+    }
+
+    fn record_with_sums(index: usize, sums: &[(&str, Option<u64>, Option<f64>)]) -> HistoryRecord {
+        let phases: Vec<(&str, f64, bool)> =
+            sums.iter().map(|(name, _, _)| (*name, 1.0, true)).collect();
+        let mut record = record(index, &phases);
+        for (name, tokens, cost_usd) in sums {
+            let phase = record.phases.get_mut(*name).unwrap();
+            (phase.tokens, phase.cost_usd) = (*tokens, *cost_usd);
+        }
+        record
+    }
+
+    fn usual_sums(records: &[HistoryRecord], name: &str) -> (Option<u64>, Option<f64>) {
+        let phases = phase_usuals(records, &plan_of(&["a", "b"]));
+        let phase = phases.iter().find(|phase| phase.name == name).unwrap();
+        (phase.usual_tokens, phase.usual_cost_usd)
+    }
+
+    #[test]
+    fn usual_tokens_are_the_lower_median_of_the_runs_with_sums() {
+        let mut records: Vec<HistoryRecord> = [40, 10, 30, 20]
+            .iter()
+            .enumerate()
+            .map(|(i, n)| record_with_sums(i, &[("a", Some(*n), Some(*n as f64))]))
+            .collect();
+        assert_eq!(usual_sums(&records, "a"), (Some(20), Some(20.0)));
+        assert_eq!(usual_sums(&records, "b"), (None, None));
+
+        // A record written before the sums counts for the times alone.
+        records.push(record_with_sums(4, &[("a", None, None)]));
+        assert_eq!(usual_sums(&records, "a"), (Some(20), Some(20.0)));
+        records.drain(..2);
+        assert_eq!(usual_sums(&records, "a"), (None, None));
+        let phases = phase_usuals(&records, &plan_of(&["a", "b"]));
+        assert_eq!(phases[0].usual_s, Some(1.0));
+    }
+
+    #[test]
+    fn a_decision_counts_under_the_phase_before_it() {
+        let plan = compile_doc(&format!(
+            "effects:\n  - {{type: if, name: early, if: {{mode: cel, expr: \"true\"}}, then: [{{type: report, message: x}}]}}\n  - {{type: tool, name: a, {TOOL}}}\n  - {{type: tool, name: b, {TOOL}}}\n  - {{type: if, name: late, if: {{mode: cel, expr: \"true\"}}, then: [{{type: report, message: x}}]}}\n"
+        ));
+        let owners = phase_owners(&plan);
+        let owner = |name: &str| owners.get(name).map(String::as_str);
+        assert_eq!(
+            [owner("early"), owner("a"), owner("b"), owner("late")],
+            [Some("a"), Some("a"), Some("b"), Some("b")]
+        );
+    }
+
+    #[test]
+    fn a_record_without_sums_reads_and_writes_as_before() {
+        let old = json!({"start_s": 0.0, "end_s": 1.0, "did_work": true});
+        let phase: PhaseRecord = serde_json::from_value(old.clone()).unwrap();
+        assert_eq!((phase.tokens, phase.cost_usd), (None, None));
+        assert_eq!(serde_json::to_value(phase).unwrap(), old);
     }
 }

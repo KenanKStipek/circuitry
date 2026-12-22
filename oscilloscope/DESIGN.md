@@ -1770,6 +1770,13 @@ reader skips a longer line; when it doesn't fit with a single step, it is
 written without any. A record written before `phases` existed is read
 from its `steps`.
 
+Each phase also has `tokens` (sent and received) and `cost_usd`, summed
+over its calls with each pass counted once; the capped `steps` can't give
+those sums. A decision between two phases counts under the one before it
+(`phase::phase_owners`). `cost_usd` is absent when no call of the phase
+reported a cost. Both are absent from a record written before they
+existed, and from a run whose intervals passed the model's own cap.
+
 **Statistics** (`history::compute_stats`): nearest-rank percentiles over
 the newest 20 ok runs -- p50 needs 3, p10/p90 need 5. The whole run's
 tokens are a true median instead (`history::median`). Whole-run figures
@@ -1780,7 +1787,10 @@ own path, any hash, so an edit that changes the hash still has history
 to show (just no whole-run one, until 3 runs of the new version exist).
 `phase::phase_usuals` gives each phase, in plan order, its usual time
 (the median wall time, start to end, over the pool's runs in which it
-did work) and `worked_runs` of `runs`. An `if` that holds nothing but
+did work) and `worked_runs` of `runs`, and its usual tokens and cost: the
+medians of the sums over the same runs, the lower of the two middle ones
+for an even count. A run without the sums counts for the time alone, and
+with fewer than three runs that have them there are none. An `if` that holds nothing but
 reports is a decision, not a phase.
 
 **The ETA** (`phase::run_eta`) is one clock time on every screen, to the
