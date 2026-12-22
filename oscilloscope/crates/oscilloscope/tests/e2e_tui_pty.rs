@@ -1917,10 +1917,13 @@ fn cancel_and_quit(
     assert_no_leftover_process(work);
 }
 
-/// The screen's only row with `text`, without the spaces that line its
-/// columns up.
+/// The Signal's only row with `text` above Biggest Calls, which names
+/// the same steps, without the spaces that line its columns up.
 fn row_with(screen: &str, text: &str) -> Option<String> {
-    let mut rows = screen.lines().filter(|row| row.contains(text));
+    let above = screen
+        .lines()
+        .take_while(|row| !row.contains("Biggest Calls"));
+    let mut rows = above.filter(|row| row.contains(text));
     let row = rows.next()?;
     let words: Vec<&str> = row.split_whitespace().collect();
     rows.next().is_none().then(|| words.join(" "))

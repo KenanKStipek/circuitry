@@ -4772,7 +4772,7 @@ fn draw_signal(
         return;
     }
     draw_signal_pane(frame, sections[1], full_area, screen, header, app, ctx);
-    let keys = signal_key_bar_items(full_area.width, &app.signal_enter);
+    let keys = signal_key_bar_items(&app.signal_enter, app.signal_view.on_calls);
     draw_key_bar(frame, sections[3], &keys, ctx);
 }
 
@@ -4787,8 +4787,17 @@ fn draw_signal_pane(
     ctx: &DrawCtx,
 ) {
     use crate::spending_view;
-    let border = ctx.theme.border_focused;
-    let title = spending_view::title(&screen.spending, terminal);
+    let calls_rows = spending_view::calls_rows(terminal).min(area.height);
+    let [area, calls_area] =
+        Layout::vertical([Constraint::Min(0), Constraint::Length(calls_rows)]).areas(area);
+    let has_calls_pane = calls_rows > 2;
+    let are_keys_below = has_calls_pane && app.signal_view.on_calls;
+    let border_of = |has_keys| match has_keys {
+        true => ctx.theme.border_focused,
+        false => ctx.theme.border,
+    };
+    let border = border_of(!are_keys_below);
+    let title = spending_view::title(&screen.spending, &app.signal_view, terminal);
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(ratatui::widgets::BorderType::Rounded)
@@ -4796,19 +4805,56 @@ fn draw_signal_pane(
         .title(tape_block_title(&title, border, ctx));
     let inner = block.inner(area);
     frame.render_widget(block, area);
-    let clock = oscilloscope_core::format::format_clock_time(&screen.now_ts, ctx.zone);
-    let drawn = spending_view::draw(
+    let length_s = screen.spending.length_s;
+    let clock_at = |at_s: f64| {
+        let now = chrono::DateTime::parse_from_rfc3339(&screen.now_ts).ok();
+        let before = chrono::Duration::milliseconds(((length_s - at_s) * 1e3) as i64);
+        let at = now.and_then(|now| now.checked_sub_signed(before));
+        at.and_then(|at| oscilloscope_core::format::format_clock_time(&at.to_rfc3339(), ctx.zone))
+            .unwrap_or_default()
+    };
+    let styles = spending_view::Styles::new(ctx.theme, ctx.theme.border_focused);
+    let mut drawn = spending_view::draw(
         frame.buffer_mut(),
         area,
         terminal,
         screen,
-        &clock.unwrap_or_default(),
-        app.signal_scale_top,
-        &app.signal_opened,
+        &clock_at,
+        &app.signal_view,
         ctx.theme,
-        &spending_view::Styles::new(ctx.theme, border),
+        &styles,
     );
-    app.signal_scale_top = drawn.scale_top;
+    if has_calls_pane {
+        let border = border_of(are_keys_below);
+        let title = crate::biggest_calls_view::TITLE;
+        let block = Block::default()
+            .borders(Borders::ALL)
+            .border_type(ratatui::widgets::BorderType::Rounded)
+            .border_style(Style::default().fg(border))
+            .title(tape_block_title(title, border, ctx));
+        frame.render_widget(block, calls_area);
+        let mut canvas = spending_view::Canvas {
+            buffer: frame.buffer_mut(),
+            area: calls_area,
+        };
+        let calls = crate::biggest_calls_view::draw_calls(
+            &mut canvas,
+            (1, usize::from(calls_rows - 3)),
+            terminal.width,
+            &screen.spending,
+            &drawn.ledger_calls.iter().map(String::as_str).collect(),
+            app.signal_view.call.as_deref(),
+            are_keys_below,
+            (ctx.theme, &styles),
+        );
+        if are_keys_below {
+            drawn.rows = calls.rows;
+            drawn.selected = calls.selected;
+            drawn.enter = calls.enter;
+        }
+    }
+    app.signal_chart = spending_view::chart_size(&screen.spending, terminal);
+    app.signal_view.scale_top = drawn.scale_top;
     app.signal_rows = drawn.rows;
     app.signal_selected = drawn.selected;
     app.signal_enter = drawn.enter;
@@ -4829,8 +4875,8 @@ fn draw_signal_pane(
 }
 
 fn signal_key_bar_items(
-    width: u16,
     enter: &crate::spending_view::Enter,
+    on_calls: bool,
 ) -> Vec<(&'static str, &'static str)> {
     use crate::spending_view::Enter;
     let mut items = vec![("↑↓", "Select")];
@@ -4839,11 +4885,15 @@ fn signal_key_bar_items(
         Enter::OpenStep(_) => items.push(("enter", "Open")),
         Enter::Fold(..) => items.push(("enter", "Fold")),
     }
-    if width >= 100 {
-        items.push(("0-3", "Screens"));
-    }
-    items.push(("?", "Help"));
-    items.push(("q", "Quit"));
+    items.extend([
+        ("tab", if on_calls { "Phases" } else { "Calls" }),
+        ("←→", "Scrub"),
+        ("+/-", "Zoom"),
+        ("n", "Now"),
+        ("0-3", "Screens"),
+        ("?", "Help"),
+        ("q", "Quit"),
+    ]);
     items
 }
 
@@ -6244,13 +6294,15 @@ fn signal_help_keys_rows(ctx: &DrawCtx, is_watch: bool, width: u16) -> Vec<Vec<L
             "enter",
             "fold a phase · open a step",
         ),
+        ("tab", "Biggest Calls · back", "← →", "cursor on the chart"),
+        ("+ -", "zoom the chart", "Home", "cursor to the run's start"),
         (
+            "n End",
+            "back to now, and follow",
             "f",
             "follow the running phase",
-            "0 1 2 3",
-            "Tape Signal Flow Store",
         ),
-        ("?", "this help", "", ""),
+        ("0 1 2 3", "Tape Signal Flow Store", "?", "this help"),
     ];
     const QUIT_ROWS: &[(&str, &str, &str, &str)] = &[
         ("esc", "close · back", "q", "quit · confirms if running"),
@@ -6298,7 +6350,7 @@ fn signal_help_key_rows(ctx: &DrawCtx, width: u16) -> Vec<Vec<Line<'static>>> {
             help_cell("┬", dim),
             help_cell("a tick of the time axis", default),
             help_cell("┃", bold),
-            help_cell("now", default),
+            help_cell("now, or the cursor", default),
             width,
         ),
         help_row(
@@ -15852,16 +15904,19 @@ mod tape_frame_goldens {
         assert_lanes_frame("flow--build--120x30", ("build", None));
     }
 
-    /// The lanes fixture's moment `which` as the Signal draws it, at
-    /// the frame's size less `rows_less` rows.
+    /// The lanes fixture's moment `which` as the Signal draws it.
     fn draw_lanes_signal(
         which: &str,
-        mock: &MockFrame,
-        rows_less: u16,
+        (width, height): (u16, u16),
         theme: &Theme,
         app: &mut App,
     ) -> ratatui::buffer::Buffer {
         let moment = lanes_moment(which);
+        // An ended run is the same however much later it is opened.
+        let now = match which {
+            "ended" => "2026-12-23T00:00:00.000Z",
+            _ => &moment.now,
+        };
         let flat = oscilloscope_core::model::flatten_state(&moment.state);
         let source = oscilloscope_core::spending::SpendingSource {
             rows: &moment.rendered.unfolded_rows,
@@ -15870,7 +15925,7 @@ mod tape_frame_goldens {
             header: &moment.rendered.header,
             state: Some(&moment.state),
             model: &moment.model,
-            now: &moment.now,
+            now,
         };
         let mut screen = oscilloscope_core::spending_screen::SpendingScreen::build(
             &source,
@@ -15894,7 +15949,7 @@ mod tape_frame_goldens {
             no_animation: true,
         };
         app.screen = oscilloscope_core::screens::Screen::Signal;
-        let backend = TestBackend::new(mock.width, mock.height - rows_less);
+        let backend = TestBackend::new(width, height);
         let mut terminal = Terminal::new(backend).unwrap();
         terminal
             .draw(|f| {
@@ -15919,11 +15974,8 @@ mod tape_frame_goldens {
         terminal.backend().buffer().clone()
     }
 
-    /// Compares the whole screen with a frame. The frame's Biggest
-    /// Calls pane (`calls_rows` rows) and its keys after `enter` are
-    /// part B of issue #956, so the screen is drawn without that
-    /// pane's rows.
-    fn assert_lanes_signal_frame(which: &str, size: &str, calls_rows: u16) {
+    /// Compares the whole screen with a frame.
+    fn assert_lanes_signal_frame(which: &str, size: &str) {
         let name = match which {
             "ended" => format!("signal--finished--{size}"),
             _ => format!("signal--{which}--{size}"),
@@ -15931,13 +15983,11 @@ mod tape_frame_goldens {
         let theme = Theme::for_name(ThemeName::CatppuccinMocha);
         let mock = parse_mock(&name, &theme);
         let mut app = App::new(false);
-        let buffer = draw_lanes_signal(which, &mock, calls_rows, &theme, &mut app);
-        let pane_end = mock.height - 2 - calls_rows;
+        let buffer = draw_lanes_signal(which, (mock.width, mock.height), &theme, &mut app);
+        let pane_end = mock.height - 2;
         let mut wrong = Vec::new();
         for y in 0..buffer.area.height {
-            let frame_y = if y < pane_end { y } else { y + calls_rows };
             for x in 0..mock.width {
-                let is_key_of_part_b = y == pane_end + 1 && (24..mock.width - 16).contains(&x);
                 // The frames leave the bars' last column in the ground's
                 // colour; osi fills both bars on every screen.
                 let is_bar_end = x == mock.width - 1 && (y == 0 || y == pane_end + 1);
@@ -15949,12 +15999,12 @@ mod tape_frame_goldens {
                 let is_half_a_row =
                     matches!((which, x, y), ("build", 128, 14) | ("ended", 183, 14))
                         && size == "187x61";
-                if is_key_of_part_b || is_bar_end || is_half_a_row {
+                if is_bar_end || is_half_a_row {
                     continue;
                 }
-                let want = &mock.cells[frame_y as usize][x as usize];
+                let want = &mock.cells[y as usize][x as usize];
                 if let Some(how) = cell_mismatch(&buffer[(x, y)], want) {
-                    wrong.push(format!("({x},{frame_y}): {how}"));
+                    wrong.push(format!("({x},{y}): {how}"));
                 }
             }
         }
@@ -15972,27 +16022,197 @@ mod tape_frame_goldens {
 
     #[test]
     fn signal_build_187x61_matches_the_frame() {
-        assert_lanes_signal_frame("build", "187x61", 14);
+        assert_lanes_signal_frame("build", "187x61");
     }
 
     #[test]
     fn signal_verify_187x61_matches_the_frame() {
-        assert_lanes_signal_frame("verify", "187x61", 14);
+        assert_lanes_signal_frame("verify", "187x61");
     }
 
     #[test]
     fn signal_finished_187x61_matches_the_frame() {
-        assert_lanes_signal_frame("ended", "187x61", 14);
+        assert_lanes_signal_frame("ended", "187x61");
     }
 
     #[test]
     fn signal_build_120x30_matches_the_frame() {
-        assert_lanes_signal_frame("build", "120x30", 0);
+        assert_lanes_signal_frame("build", "120x30");
     }
 
     #[test]
     fn signal_build_80x24_matches_the_frame() {
-        assert_lanes_signal_frame("build", "80x24", 0);
+        assert_lanes_signal_frame("build", "80x24");
+    }
+
+    /// The rows of the Signal after `keys`, each pressed on the screen
+    /// the one before it left, as in a run.
+    fn signal_after(
+        which: &str,
+        size: (u16, u16),
+        app: &mut App,
+        keys: &[crossterm::event::KeyCode],
+    ) -> Vec<String> {
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        app.screen = oscilloscope_core::screens::Screen::Signal;
+        let mut buffer = draw_lanes_signal(which, size, &theme, app);
+        for code in keys {
+            let key = crossterm::event::KeyEvent::from(*code);
+            app.handle_key(key, &[], &[], which != "ended", false, None);
+            buffer = draw_lanes_signal(which, size, &theme, app);
+        }
+        (0..size.1)
+            .map(|y| (0..size.0).map(|x| buffer[(x, y)].symbol()).collect())
+            .collect()
+    }
+
+    /// The words of the row with the mark.
+    fn marked(rows: &[String]) -> String {
+        let mut marked = rows.iter().filter(|row| row.contains("❯"));
+        let row = marked.next().expect("a selected row");
+        assert_eq!(marked.next(), None, "one mark");
+        row.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+
+    #[test]
+    fn signal_tab_goes_to_biggest_calls_below_the_ledger() {
+        use crossterm::event::KeyCode::*;
+        let mut app = App::new(false);
+        let size = (187, 61);
+        let ledger = signal_after("build", size, &mut app, &[]);
+        assert!(marked(&ledger).starts_with("│ ❯ ● build"));
+        let calls = signal_after("build", size, &mut app, &[Tab]);
+        assert!(marked(&calls).starts_with("│ ❯ ✓ plan › write_plan"));
+        assert!(calls[60].contains("enter Open  tab Phases  ←→ Scrub"));
+        // Only the mark and the key bar differ.
+        let differ = (0..61).filter(|&y| ledger[y] != calls[y]).count();
+        assert_eq!(differ, 3);
+        let calls = signal_after("build", size, &mut app, &[Down, Down]);
+        assert!(marked(&calls).starts_with("│ ❯ ╠═ repo-b ui/cart/window_picker.ts"));
+        assert_eq!(signal_after("build", size, &mut app, &[Tab]), ledger);
+        signal_after("build", size, &mut app, &[Tab, Enter]);
+        assert!(app.tape_fullscreen_step);
+        let opened = app.selected_path.as_deref().unwrap();
+        assert!(opened.contains(".edit_files.iter_"), "{opened}");
+    }
+
+    #[test]
+    fn signal_calls_take_the_ledgers_place_below_40_rows() {
+        use crossterm::event::KeyCode::*;
+        for size in [(120, 39), (120, 30), (80, 24)] {
+            let mut app = App::new(false);
+            let ledger = signal_after("ended", size, &mut app, &[]);
+            let has = |rows: &[String], text: &str| rows.iter().any(|row| row.contains(text));
+            assert!(has(&ledger, "PHASE") && !has(&ledger, "CONTEXT"));
+            assert!(has(&ledger, "▰ Used"));
+            let calls = signal_after("ended", size, &mut app, &[Tab]);
+            assert!(has(&calls, "CONTEXT") && !has(&calls, "PHASE"));
+            assert!(!has(&calls, "▰ Used"), "the ledger's key");
+            assert!(marked(&calls).starts_with("│ ❯ ✓ build › edit_files ×22"));
+            let calls = signal_after("ended", size, &mut app, &[Down]);
+            assert!(!marked(&calls).contains("×22"));
+            assert_eq!(signal_after("ended", size, &mut app, &[Tab]), ledger);
+        }
+    }
+
+    #[test]
+    fn signal_cursor_gives_its_columns_time_and_rate_in_place_of_now() {
+        use crossterm::event::KeyCode::*;
+        let mut app = App::new(false);
+        let size = (187, 61);
+        let label = |rows: &[String]| rows[19].trim_matches(['│', ' ']).to_string();
+        let now = signal_after("build", size, &mut app, &[]);
+        assert!(
+            label(&now).ends_with(" Now 17:48:02 · 36.1s"),
+            "{}",
+            label(&now)
+        );
+        let moved = signal_after("build", size, &mut app, &[Left]);
+        assert!(!label(&moved).contains("Now"), "{}", label(&moved));
+        assert!(
+            label(&moved).ends_with("17:48:01 · 35.7s · 220 kt/min"),
+            "{}",
+            label(&moved)
+        );
+        assert_eq!(signal_after("build", size, &mut app, &[Right]), now);
+        // At the start the label is under the chart's first column.
+        let start = signal_after("build", size, &mut app, &[Home]);
+        assert!(
+            label(&start).starts_with("17:47:26 · 0.1s · 0 t/min"),
+            "{}",
+            label(&start)
+        );
+        assert_eq!(start[18].chars().nth(52), Some('┃'));
+        assert_eq!(signal_after("build", size, &mut app, &[Left]), start);
+        assert_eq!(signal_after("build", size, &mut app, &[Char('n')]), now);
+        // Once the run has ended its last column has the cursor too.
+        let mut app = App::new(false);
+        let end = signal_after("ended", size, &mut app, &[Left]);
+        assert_eq!(end[18].chars().nth(184), Some('┃'));
+        assert!(
+            label(&end).contains("17:49:45 · 2m20s · "),
+            "{}",
+            label(&end)
+        );
+    }
+
+    #[test]
+    fn signal_zoom_shows_the_runs_last_columns_until_the_cursor_leaves_them() {
+        use crossterm::event::KeyCode::*;
+        let mut app = App::new(false);
+        let size = (187, 61);
+        let whole = signal_after("build", size, &mut app, &[]);
+        let zoomed = signal_after("build", size, &mut app, &[Char('+')]);
+        assert!(zoomed[1].contains("· 200 ms per Column ─"), "{}", zoomed[1]);
+        assert!(zoomed[19].contains("Now 17:48:02"));
+        // `plan` began left of the chart, and `intake` ended there.
+        assert!(zoomed[20].contains("phases                                           ─ plan ─"));
+        let start = signal_after("build", size, &mut app, &[Home]);
+        assert!(start[20].contains("├ plan ─"), "{}", start[20]);
+        // The run goes on past the right end.
+        assert_eq!(start[20].chars().nth(184), Some('─'));
+        assert_eq!(start[18].chars().nth(184), Some('─'));
+        let back = signal_after("build", size, &mut app, &[Char('n'), Char('-')]);
+        assert_eq!(back, whole);
+    }
+
+    /// §2.2's "What folds first", from the frame's height down.
+    #[test]
+    fn signal_rows_fold_in_the_designs_order() {
+        let drawn = |which, height| {
+            let rows = signal_after(which, (187, height), &mut App::new(false), &[]);
+            move |text: &str| rows.iter().filter(|row| row.contains(text)).count()
+        };
+        // An ended run: the prompts opened in Biggest Calls, then the
+        // steps and lanes of the finished phases.
+        let opened = |height| {
+            let count = drawn("ended", height);
+            (
+                count("more done, ") > 0,
+                count("═ ✓ edit_files"),
+                count("═ ✓ repo-"),
+            )
+        };
+        assert_eq!(opened(61), (true, 2, 4));
+        assert_eq!(opened(57), (false, 2, 4));
+        assert_eq!(opened(47), (false, 2, 4));
+        assert_eq!(opened(43), (false, 0, 2));
+        // A running phase keeps its lanes. Its steps go with the calls'
+        // pane and the rule, and the phases ahead come back in the room.
+        let running = |height| {
+            let count = drawn("build", height);
+            (
+                (count("═ ● repo-"), count("═ ● edit_files")),
+                (count("Biggest Calls"), count("spending by phase")),
+                (count("phases without tokens"), count("phases ahead")),
+            )
+        };
+        assert_eq!(running(61), ((2, 2), (1, 1), (0, 0)));
+        assert_eq!(running(46), ((2, 2), (1, 1), (0, 0)));
+        assert_eq!(running(45), ((2, 2), (1, 1), (1, 0)));
+        assert_eq!(running(40), ((2, 2), (1, 1), (1, 1)));
+        assert_eq!(running(39), ((2, 0), (0, 0), (0, 0)));
+        assert_eq!(running(24), ((2, 0), (0, 0), (1, 0)));
     }
 
     /// The keys against the screen they were pressed on, as in a run:
@@ -16009,7 +16229,7 @@ mod tape_frame_goldens {
                 let key = crossterm::event::KeyEvent::from(code);
                 app.handle_key(key, &[], &[], true, false, None);
             }
-            let buffer = draw_lanes_signal("verify", &mock, 14, &theme, &mut app);
+            let buffer = draw_lanes_signal("verify", (mock.width, mock.height), &theme, &mut app);
             let rows: Vec<String> = (0..buffer.area.height)
                 .map(|y| (0..mock.width).map(|x| buffer[(x, y)].symbol()).collect())
                 .collect();
