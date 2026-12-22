@@ -576,10 +576,10 @@ pub fn resolve_history_dir(
 }
 
 /// Creates `dir` with mode `0700` when it doesn't exist yet; an
-/// existing directory that is already group- or world-accessible is
-/// left alone, with one warning on stderr -- the same rule
-/// `create_run_dir` (`oscilloscope`'s own `main.rs`) already follows
-/// for `--out-dir`.
+/// existing directory is left alone, whatever its mode, and nothing is
+/// printed: [`insecure_history_dir_warning`] says when one is group- or
+/// world-accessible, and `HistoryHandle::write` (`oscilloscope`'s own
+/// `history_io.rs`) queues that for its caller to show.
 pub fn ensure_history_dir(dir: &Path) -> std::io::Result<()> {
     use std::os::unix::fs::DirBuilderExt;
     if dir.exists() {
