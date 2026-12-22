@@ -15527,6 +15527,15 @@ fn draw_store_table(
     );
 }
 
+/// The Store's loop line (`drafts · 1 of 3 passes have tokens`).
+fn store_loop_tokens_text(label: &str, with_tokens: usize, total: u64) -> String {
+    let verb = if total == 1 { "has" } else { "have" };
+    format!(
+        "{label} \u{b7} {with_tokens} of {} {verb} tokens",
+        oscilloscope_core::format::format_pass_count(total)
+    )
+}
+
 /// Readings (issue #695's rule 9): Largest, Stores with tokens,
 /// Ratio sent to received, and the loop's own progress -- absent
 /// without a loop in the document at all.
@@ -15605,10 +15614,7 @@ fn draw_store_readings(
         lines.push(pad_line(
             vec![
                 Span::styled("Loop    ", muted),
-                Span::styled(
-                    format!("{label} \u{b7} {with_tokens} of {total} passes have tokens"),
-                    default,
-                ),
+                Span::styled(store_loop_tokens_text(label, *with_tokens, *total), default),
             ],
             content_width,
         ));
@@ -17106,8 +17112,11 @@ fn flow_headline_spans(
         }
         Headline::LoopProgress { done, total } => {
             let text = match total {
-                Some(t) => format!("{done}/{t} passes"),
-                None => format!("{done} passes"),
+                Some(t) => format!(
+                    "{done}/{}",
+                    oscilloscope_core::format::format_pass_count(*t)
+                ),
+                None => oscilloscope_core::format::format_pass_count(*done),
             };
             vec![(text, default_text.add_modifier(Modifier::BOLD))]
         }
@@ -18112,8 +18121,8 @@ mod flow_paint_band_wide_name_tests {
                 progress: BandProgress::Active {
                     kind: RowKind::Tool,
                     status: StatusKind::Running,
-                    text: String::new(),
-                    has_inner_station: false,
+                    inner_station: None,
+                    figure: String::new(),
                 },
             },
             BandLane {
@@ -18121,7 +18130,7 @@ mod flow_paint_band_wide_name_tests {
                 name: "b".to_string(),
                 status: StatusKind::Done,
                 progress: BandProgress::Finished {
-                    duration_s: 1.0,
+                    duration_s: Some(1.0),
                     tokens: None,
                 },
             },
@@ -18186,6 +18195,187 @@ mod flow_paint_band_wide_name_tests {
     }
 }
 
+/// Issue #938: a count of one reads `1 pass`.
+#[cfg(test)]
+mod loop_pass_count_text_tests {
+    use super::*;
+    use oscilloscope_core::rail::Headline;
+
+    #[test]
+    fn a_loop_stations_headline_reads_1_pass() {
+        let theme = Theme::for_name(crate::theme::ThemeName::Dracula);
+        let zone = test_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let text = |done, total| {
+            let headline = Headline::LoopProgress { done, total };
+            flow_headline_spans(&headline, StatusKind::Running, &ctx)[0]
+                .0
+                .clone()
+        };
+        assert_eq!(text(1, None), "1 pass");
+        assert_eq!(text(2, None), "2 passes");
+        assert_eq!(text(0, Some(1)), "0/1 pass");
+        assert_eq!(text(1, Some(3)), "1/3 passes");
+    }
+
+    #[test]
+    fn the_stores_loop_line_reads_1_pass() {
+        assert_eq!(
+            store_loop_tokens_text("cleanup", 1, 1),
+            "cleanup \u{b7} 1 of 1 pass has tokens"
+        );
+        assert_eq!(
+            store_loop_tokens_text("drafts", 1, 3),
+            "drafts \u{b7} 1 of 3 passes have tokens"
+        );
+    }
+}
+
+/// Issue #937: a lane's text never runs past the band's edge.
+#[cfg(test)]
+mod flow_band_lane_text_tests {
+    use super::*;
+    use oscilloscope_core::rail::{Band, BandLane, BandProgress};
+    use oscilloscope_core::render::RowKind;
+
+    fn active(kind: RowKind, inner_station: Option<&str>, figure: &str) -> BandProgress {
+        BandProgress::Active {
+            kind,
+            status: StatusKind::Running,
+            inner_station: inner_station.map(str::to_string),
+            figure: figure.to_string(),
+        }
+    }
+
+    /// The band's rows as drawn, one lane named `pass` per `progress`,
+    /// with twenty blank cells to the right of its closing column.
+    fn paint_lanes(progress: Vec<BandProgress>) -> Vec<String> {
+        let band = Band {
+            path: "prime.fan".to_string(),
+            source_status: StatusKind::Running,
+            lanes: progress
+                .into_iter()
+                .enumerate()
+                .map(|(i, progress)| BandLane {
+                    path: format!("prime.fan.iter_{i}"),
+                    name: "pass".to_string(),
+                    status: match progress {
+                        BandProgress::Finished { .. } => StatusKind::Done,
+                        BandProgress::Active { .. } => StatusKind::Running,
+                        BandProgress::Waiting => StatusKind::Pending,
+                    },
+                    progress,
+                })
+                .collect(),
+        };
+        let mut app = App::new(false);
+        app.flow_lanes_open.insert(band.path.clone(), 1);
+        let theme = Theme::for_name(crate::theme::ThemeName::Dracula);
+        let zone = test_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let width = flow_band_width(&band, &app, 120) + 20;
+        let area = Rect::new(0, 0, width as u16, band.lanes.len() as u16);
+        let mut buf = ratatui::buffer::Buffer::empty(area);
+        flow_paint_band(&mut buf, area, 0, width, 0, 0, &band, &app, 120, &ctx);
+        (0..area.height)
+            .map(|y| {
+                (0..area.width)
+                    .map(|x| buf[(x, y)].symbol().to_string())
+                    .collect::<String>()
+                    .trim_end()
+                    .to_string()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_long_station_name_is_cut_and_its_count_or_elapsed_time_stays_whole() {
+        let long = "edit_every_file_in_the_repo";
+        assert_eq!(
+            paint_lanes(vec![
+                active(RowKind::Loop, Some(long), "17 of 30"),
+                active(RowKind::Loop, Some(long), "3 of \u{2264}1200"),
+                active(RowKind::Tool, Some(long), "12m05s"),
+                active(RowKind::Loop, Some("suite"), "1 of 3"),
+            ]),
+            vec![
+                "\u{2550}\u{2566}\u{2550} \u{25cf} pass     \u{27f3} edit_e\u{22ef} 17 of 30\u{2550}\u{2569}\u{2550}\u{2550}",
+                " \u{2560}\u{2550} \u{25cf} pass     \u{27f3} edit\u{22ef} 3 of \u{2264}1200\u{2550}\u{2563}",
+                " \u{2560}\u{2550} \u{25cf} pass     \u{25cf} edit_eve\u{22ef} 12m05s\u{2550}\u{2563}",
+                " \u{255a}\u{2550} \u{25cf} pass     \u{27f3} suite 1 of 3    \u{2550}\u{255d}",
+            ]
+        );
+    }
+
+    /// Issue #944: a finished lane with nothing timed under it shows
+    /// its tokens alone, or nothing, never `0.0s`.
+    #[test]
+    fn a_finished_lane_shows_its_time_only_when_it_has_one() {
+        let finished = |duration_s, tokens| BandProgress::Finished { duration_s, tokens };
+        assert_eq!(
+            paint_lanes(vec![
+                finished(Some(45.0), Some(311_000)),
+                finished(None, Some(311_000)),
+                finished(None, None),
+            ]),
+            vec![
+                "\u{2550}\u{2566}\u{2550} \u{2713} pass     45.0s 311 kt    \u{2550}\u{2569}\u{2550}\u{2550}",
+                " \u{2560}\u{2550} \u{2713} pass     311 kt          \u{2550}\u{2563}",
+                " \u{255a}\u{2550} \u{2713} pass                     \u{2550}\u{255d}",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_figure_as_wide_as_the_column_takes_the_names_place() {
+        assert_eq!(flow_band_station_text("items", "17 of 30", 9), "17 of 30");
+        assert_eq!(
+            flow_band_station_text("items", "17 of 30", 10),
+            "\u{22ef} 17 of 30"
+        );
+        assert_eq!(
+            flow_band_station_text("items", "123456 of 1234567", 16),
+            "123456 of 12345\u{22ef}"
+        );
+    }
+
+    #[test]
+    fn a_finished_lanes_text_and_a_lone_steps_figure_stop_at_the_bands_edge() {
+        let finished = || BandProgress::Finished {
+            duration_s: Some(1e15),
+            tokens: Some(311_000),
+        };
+        for (row, column) in paint_lanes(vec![finished(), finished()])
+            .iter()
+            .zip([16, 16])
+            .chain(
+                paint_lanes(vec![
+                    active(RowKind::Loop, None, "1234567890 of 1234567890"),
+                    finished(),
+                ])
+                .iter()
+                .zip([18, 18]),
+            )
+        {
+            let text: String = row.chars().skip(4 + LEVEL_NAME_COLUMN).collect();
+            let cells: Vec<char> = text.chars().collect();
+            assert_eq!(cells[column - 1], '\u{22ef}', "{row}");
+            assert_eq!(cells[column], '\u{2550}', "{row}");
+            assert!(cells.len() <= column + 4, "{row}");
+        }
+    }
+}
+
 #[cfg(test)]
 mod flow_band_width_tests {
     use super::*;
@@ -18209,8 +18399,8 @@ mod flow_band_width_tests {
             progress: BandProgress::Active {
                 kind: RowKind::Tool,
                 status: StatusKind::Running,
-                text: "running".to_string(),
-                has_inner_station: false,
+                inner_station: None,
+                figure: "1.2s".to_string(),
             },
         }
     }
@@ -18285,21 +18475,25 @@ fn flow_band_lane_glyph(status: StatusKind, ctx: &DrawCtx) -> (char, Style) {
 
 /// A lane's own progress column (DESIGN.md §6.3g): an active lane
 /// reads its own glyph and brief text (`\u{27f3} suite 1 of 3`,
-/// `\u{25cf} scan 1.2s`), a finished one its duration and tokens
-/// when it has any, a waiting one nothing at all yet.
+/// `\u{25cf} scan 1.2s`), a finished one its duration and tokens,
+/// each when it has any, a waiting one nothing at all yet. Never wider
+/// than `width` cells (issue #937): an active lane's station name is
+/// cut first, so its count or elapsed time stays whole.
 fn flow_band_progress_text(
     progress: &BandProgress,
     lane_status: StatusKind,
+    width: usize,
     ctx: &DrawCtx,
 ) -> Vec<(String, Style)> {
+    use oscilloscope_core::names::truncate_display_width;
     match progress {
         BandProgress::Active {
             kind,
             status,
-            text,
-            has_inner_station,
+            inner_station,
+            figure,
         } => {
-            if !has_inner_station {
+            let Some(inner_station) = inner_station else {
                 // DESIGN.md §6.3g: a branch with no inner station of
                 // its own reads its elapsed time alone, in its own
                 // status colour, exactly as a finished lane's duration
@@ -18309,9 +18503,14 @@ fn flow_band_progress_text(
                     lane_status,
                     ctx.theme,
                 );
-                return vec![(text.clone(), style)];
-            }
+                return vec![(truncate_display_width(figure, width), style)];
+            };
             let glyph = format!("{} ", tape_glyph(*kind, *status));
+            let text = flow_band_station_text(
+                inner_station,
+                figure,
+                width.saturating_sub(oscilloscope_core::names::display_width(&glyph)),
+            );
             if *kind == oscilloscope_core::render::RowKind::Loop {
                 // DESIGN.md §6.3g: a running loop's own lane reads its
                 // glyph in the loop's own colour (`accent.secondary`),
@@ -18323,18 +18522,20 @@ fn flow_band_progress_text(
                 let text_style = Style::default()
                     .fg(ctx.theme.accent_primary)
                     .add_modifier(Modifier::BOLD);
-                vec![(glyph, glyph_style), (text.clone(), text_style)]
+                vec![(glyph, glyph_style), (text, text_style)]
             } else {
                 let glyph_style = tape_glyph_style(*kind, *status, ctx.theme);
                 vec![(format!("{glyph}{text}"), glyph_style)]
             }
         }
         BandProgress::Finished { duration_s, tokens } => {
-            let mut text = oscilloscope_core::format::format_duration(*duration_s);
-            if let Some(tokens) = tokens {
-                text.push(' ');
-                text.push_str(&oscilloscope_core::format::format_tokens(*tokens));
-            }
+            let duration = duration_s.map(oscilloscope_core::format::format_duration);
+            let tokens = tokens.map(oscilloscope_core::format::format_tokens);
+            let text = [duration, tokens]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(" ");
             // DESIGN.md §6.3g: a finished lane reads its own duration
             // and tokens in its own status colour, the same colour its
             // glyph and name already read in, never a flat muted grey.
@@ -18343,10 +18544,23 @@ fn flow_band_progress_text(
                 lane_status,
                 ctx.theme,
             );
-            vec![(text, style)]
+            vec![(truncate_display_width(&text, width), style)]
         }
         BandProgress::Waiting => vec![(String::new(), Style::default().fg(ctx.theme.dim))],
     }
+}
+
+/// `edit_every_file 17 of 30` in at most `width` cells: the station's
+/// name gives way first (`edit_e\u{22ef} 17 of 30`), then goes
+/// altogether, and only a figure wider than `width` on its own is
+/// ever cut.
+fn flow_band_station_text(name: &str, figure: &str, width: usize) -> String {
+    use oscilloscope_core::names::{display_width, truncate_display_width};
+    let name_width = width.saturating_sub(display_width(figure) + 1);
+    if name_width == 0 {
+        return truncate_display_width(figure, width);
+    }
+    format!("{} {figure}", truncate_display_width(name, name_width))
 }
 
 /// A parallel section's own band (DESIGN.md §6.3g): the station
@@ -18478,7 +18692,8 @@ fn flow_paint_band(
                     &[(format!("{glyph} {name}"), glyph_style)],
                     LEVEL_NAME_COLUMN,
                 );
-                let progress_spans = flow_band_progress_text(&lane.progress, lane.status, ctx);
+                let progress_spans =
+                    flow_band_progress_text(&lane.progress, lane.status, top_progress_w, ctx);
                 flow_paint_row(
                     buf,
                     area,
@@ -30939,6 +31154,254 @@ mod tape_frame_goldens {
         );
         assert_eq!(with_notice[0], plain[0]);
         assert_ne!(with_notice[28], plain[28]);
+    }
+
+    /// `yaml` compiled the way osi compiles the document it runs.
+    fn plan_of(yaml: &str) -> oscilloscope_core::plan::PlanTree {
+        let dir = tempfile::tempdir().unwrap();
+        let doc = dir.path().join("demo.yml");
+        std::fs::write(&doc, yaml).unwrap();
+        let program = oscilloscope_core::plan::compile(&doc, None, &indexmap::IndexMap::new())
+            .unwrap_or_else(|e| panic!("doesn't compile: {e}"));
+        oscilloscope_core::plan::PlanTree::from_program(&program)
+    }
+
+    /// The whole Flow screen of a running run, as rows of text.
+    fn flow_screen_rows(
+        plan: &oscilloscope_core::plan::PlanTree,
+        state: &serde_json::Value,
+        now: &str,
+        app: &mut App,
+        (width, height): (u16, u16),
+    ) -> Vec<String> {
+        let history =
+            crate::history_io::HistoryHandle::for_run(None, "demo.yml".to_string(), None, None);
+        let (rendered, flow_screen) = build_flow_screen(
+            plan,
+            &history,
+            state,
+            &[],
+            oscilloscope_core::model::ProcessState::Running,
+            now,
+            "cof 0.1.0",
+        );
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let zone = frame_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        app.screen = oscilloscope_core::screens::Screen::Flow;
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal
+            .draw(|f| {
+                draw(
+                    f,
+                    &rendered,
+                    None,
+                    &[],
+                    app,
+                    None,
+                    &ctx,
+                    0,
+                    now,
+                    None,
+                    None,
+                    Some(&flow_screen),
+                    None,
+                    None,
+                )
+            })
+            .unwrap();
+        let buffer = terminal.backend().buffer().clone();
+        (0..height)
+            .map(|y| {
+                (0..width)
+                    .map(|x| buffer[(x, y)].symbol().to_string())
+                    .collect::<String>()
+            })
+            .collect()
+    }
+
+    /// Issue #937: two passes inside a loop with a long name keep the
+    /// band's closing column whole, each with its own `N of M`, at
+    /// every terminal width.
+    #[test]
+    fn a_band_of_passes_inside_a_long_named_loop_stays_inside_its_edge() {
+        let plan = plan_of(
+            r#"
+effects:
+  - name: items
+    type: tool
+    provider: json
+    params: {mode: parse, input: "[1, 2]"}
+  - name: fan
+    type: loop
+    flow: tree
+    max_concurrency: 2
+    each: {in: "prime.items.value", as: item}
+    body:
+      - name: edit_every_file_in_the_repo
+        type: loop
+        each: {in: "prime.items.value", as: n}
+        body:
+          - name: edit
+            type: tool
+            provider: shell
+            params: {command: sleep, args: ["1"], allowed_commands: [sleep]}
+"#,
+        );
+        let start = "2026-01-01T00:00:00Z";
+        let pass = |done: u64| {
+            let step = serde_json::json!({"value": null, "meta": {"created_at": start, "provider": "shell"}});
+            serde_json::json!({"edit_every_file_in_the_repo": {
+                "value": null,
+                "meta": {"created_at": start, "mode": "each", "progress": {"done": done, "total": 30}},
+                format!("iter_{done}"): {"edit": step},
+            }})
+        };
+        let state = serde_json::json!({"prime": {
+            "value": null,
+            "meta": {"created_at": start},
+            "items": {"value": [1, 2], "meta": {"created_at": start, "completed_at": start}},
+            "fan": {
+                "value": null,
+                "meta": {"created_at": start, "mode": "each", "progress": {"done": 0, "total": 2}},
+                "iter_0": pass(16),
+                "iter_1": pass(8),
+            },
+        }});
+        for size in [(80, 30), (120, 30), (187, 61)] {
+            let mut app = App::new(false);
+            app.follow = true;
+            // Below 100 columns a band starts folded.
+            app.flow_lanes_open.insert("prime.fan".to_string(), 2);
+            let rows = flow_screen_rows(&plan, &state, "2026-01-01T00:00:05Z", &mut app, size);
+            let lane = |count: &str| {
+                rows.iter()
+                    .find(|r| r.contains('\u{27f3}') && r.contains(count))
+                    .unwrap_or_else(|| panic!("no lane reads {count}: {rows:#?}"))
+            };
+            let (first, last) = (lane("17 of 30"), lane("9 of 30"));
+            assert!(
+                first.contains("\u{27f3} edit_e\u{22ef} 17 of 30\u{2550}\u{2569}\u{2550}\u{2550} "),
+                "{size:?}: {rows:#?}"
+            );
+            assert!(
+                last.contains("\u{27f3} edit_ev\u{22ef} 9 of 30\u{2550}\u{255d} "),
+                "{size:?}: {rows:#?}"
+            );
+            let column = |row: &str, joint: char| row.chars().position(|c| c == joint);
+            assert_eq!(
+                column(first, '\u{2569}'),
+                column(last, '\u{255d}'),
+                "{size:?}: {rows:#?}"
+            );
+        }
+    }
+
+    /// Issue #945: a model-mode condition keeps its spaces on its
+    /// station, across a newline too; a CEL one is drawn without any.
+    #[test]
+    fn a_model_mode_conditions_station_keeps_its_spaces() {
+        let station_text = |condition: &str| {
+            let plan = plan_of(&format!(
+                r#"
+interface:
+  inputs:
+    request: {{type: string, default: "x"}}
+effects:
+  - name: gate
+    type: if
+    if: {condition}
+    then:
+      - name: act
+        type: tool
+        provider: shell
+        params: {{command: "true", allowed_commands: ["true"]}}
+"#
+            ));
+            let state = serde_json::json!({"prime": {"value": null, "meta": {
+                "created_at": "2026-01-01T00:00:00Z",
+            }}});
+            let mut app = App::new(false);
+            app.follow = true;
+            flow_screen_rows(&plan, &state, "2026-01-01T00:00:01Z", &mut app, (120, 30)).join("\n")
+        };
+        for template in [
+            "Does this request touch more than one file? {{input.request}}",
+            "Does\\n\\n  this request touch more than one file?",
+        ] {
+            let screen = station_text(&format!("{{mode: model, template: \"{template}\"}}"));
+            assert!(screen.contains("Does this\u{2026}"), "{screen}");
+        }
+        let screen = station_text(r#"{mode: cel, expr: "state.input.request != 'y'"}"#);
+        assert!(screen.contains("state.inp\u{2026}"), "{screen}");
+        let screen = station_text(r#"{mode: cel, expr: "1 != 2"}"#);
+        assert!(screen.contains("1!=2"), "{screen}");
+    }
+
+    /// Issue #944: two finished passes of a tree loop, each lane with
+    /// the time from its first step's start to its last step's end.
+    #[test]
+    fn a_finished_passs_lane_reads_how_long_its_steps_took() {
+        let plan = plan_of(
+            r#"
+effects:
+  - name: names
+    type: tool
+    provider: json
+    params: {mode: parse, input: "[1, 2]"}
+  - name: repos
+    type: loop
+    flow: tree
+    max_concurrency: 2
+    each: {in: "prime.names.value", as: repo}
+    body:
+      - name: edit
+        type: tool
+        provider: shell
+        params: {command: sleep, args: ["1"], allowed_commands: [sleep]}
+      - name: check
+        type: tool
+        provider: shell
+        params: {command: sleep, args: ["1"], allowed_commands: [sleep]}
+"#,
+        );
+        let at = |s: u64| format!("2026-01-01T00:{:02}:{:02}Z", s / 60, s % 60);
+        let step = |from: u64, to: u64| {
+            serde_json::json!({"value": "", "meta": {
+                "created_at": at(from), "completed_at": at(to), "provider": "shell",
+            }})
+        };
+        let state = serde_json::json!({"prime": {
+            "value": null,
+            "meta": {"created_at": at(0)},
+            "names": {"value": [1, 2], "meta": {
+                "created_at": at(0), "completed_at": at(0), "provider": "json",
+            }},
+            "repos": {
+                "value": null,
+                "meta": {
+                    "created_at": at(0), "completed_at": at(50), "mode": "each",
+                    "progress": {"done": 2, "total": 2},
+                },
+                "iter_0": {"edit": step(0, 20), "check": step(20, 45)},
+                "iter_1": {"edit": step(3, 30), "check": step(31, 50)},
+            },
+        }});
+        let mut app = App::new(false);
+        app.follow = true;
+        let rows = flow_screen_rows(&plan, &state, &at(51), &mut app, (120, 30));
+        for (joint, time) in [('\u{2566}', "45.0s "), ('\u{255a}', "47.0s ")] {
+            let lane = rows
+                .iter()
+                .find(|r| r.contains(joint))
+                .unwrap_or_else(|| panic!("no {joint} lane: {rows:#?}"));
+            assert!(lane.contains(time), "{lane}");
+        }
     }
 
     #[test]

@@ -4628,6 +4628,24 @@ tokens are the ones osi kept for those steps (`RunModel::kept_tokens_under`), ad
 no step under it in the state has any, and never for a step still there.
 A sequential loop's station keeps its pass count (§6.3g).
 
+**A lane's text (issue #937).** A band lane's text never reaches past the band's closing column.
+An active lane keeps the running station's name and its figure -- a loop's `17 of 30`, any other
+step's elapsed time -- apart (`rail::BandProgress::Active`), and the name is cut with `⋯` to the
+cells the figure leaves (`⟳ edit_e⋯ 17 of 30`, `tui::flow_band_station_text`). Every other lane
+text is cut to the same column.
+
+**A finished pass's time (issue #944).** A loop pass has no times of its own, so its lane reads the
+time from the first start to the last end of the steps under it (`model::subtree_span_s`). A pass
+whose steps give no such time shows none, never `0.0s`.
+
+**A count of passes (issue #938).** Every screen writes a number of passes with
+`format::format_pass_count`: `1 pass`, `3 passes`, `0 of 1 pass`.
+
+**A condition's text (issue #945).** A decision station's third row, and an unnamed `if`'s name,
+draw a CEL expression with no whitespace (`kind!=""`). A model-mode condition is prose: its whole
+template on one line, one space between words, newlines included (`Does this…`,
+`rail::condense_condition`).
+
 ### 6.3h A watched run's plan (issue #933)
 
 `osi watch --plan doc.yml`, and a run attached from the Select screen, compile the plan with the

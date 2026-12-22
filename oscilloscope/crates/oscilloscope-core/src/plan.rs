@@ -342,8 +342,8 @@ pub enum PlanEntryKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConditionInfo {
     pub mode: ConditionMode,
-    /// The CEL expression verbatim, or a model-mode template's own
-    /// first source line — never cut short here; a caller with a
+    /// The CEL expression verbatim, or a model-mode template on one
+    /// line, one space between words — never cut short here; a caller with a
     /// column budget cuts it with `…` at display time.
     pub text: String,
 }
@@ -1044,9 +1044,9 @@ fn region_kind(region: &Region, graft: Option<&EffectPath>) -> PlanEntryKind {
 
 /// [`PlanEntryKind::If`]'s own `condition` field, from the compiled
 /// `Condition` itself (issue #635) — a model-mode condition's text is
-/// its template's first source line only (the issue's own "the first
-/// line of a model-mode template, cut with …" — the cutting-short
-/// itself is a display-width concern, left to the caller).
+/// its whole template on one line, each run of whitespace (newlines
+/// included) one space (issue #945) — cutting it short is a
+/// display-width concern, left to the caller.
 fn condition_info(cond: &electricity_bytecode::Condition) -> ConditionInfo {
     match cond {
         electricity_bytecode::Condition::Cel { expr, .. } => ConditionInfo {
@@ -1055,7 +1055,11 @@ fn condition_info(cond: &electricity_bytecode::Condition) -> ConditionInfo {
         },
         electricity_bytecode::Condition::Model { template } => ConditionInfo {
             mode: ConditionMode::Model,
-            text: template.source.lines().next().unwrap_or("").to_string(),
+            text: template
+                .source
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" "),
         },
     }
 }
@@ -3973,10 +3977,10 @@ effects:
         assert!(!plan.is_unnamed_loop_body_path("prime.fan.iter_0.other"));
     }
 
-    /// Issue #635: a model-mode condition's own display text is its
-    /// template's first source line only.
+    /// Issue #945: a model-mode condition's own display text is its
+    /// whole template on one line, one space between words.
     #[test]
-    fn model_mode_condition_text_is_the_templates_first_source_line() {
+    fn model_mode_condition_text_is_the_template_on_one_line() {
         let root_path = EffectPath::root();
         let if_path = root_path.clone().push_name("gate");
         let chosen = if_path.clone().push_name("chosen");
@@ -3989,7 +3993,7 @@ effects:
                 kind: NodeKind::Control(if_region(
                     electricity_bytecode::Condition::Model {
                         template: electricity_bytecode::TemplateText::new(
-                            "is this blocked?\nsecond line",
+                            "is this  blocked?\n\n  second line\n",
                             false,
                             electricity_bytecode::Escape::None,
                         ),
@@ -4022,7 +4026,7 @@ effects:
                     condition,
                     &Some(ConditionInfo {
                         mode: ConditionMode::Model,
-                        text: "is this blocked?".to_string()
+                        text: "is this blocked? second line".to_string()
                     })
                 );
             }
