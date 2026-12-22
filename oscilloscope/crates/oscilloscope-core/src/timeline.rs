@@ -114,26 +114,26 @@ pub(crate) fn build_timeline(ctx: &TrackCtx<'_>) -> Timeline {
         .into_iter()
         .zip(hangers)
         .map(|(row, hangers)| {
-            let mut calls: Vec<TimelineCall> = subtree(&row.path, ctx)
+            let mut ran: Vec<(&Row, Span)> = subtree(&row.path, ctx)
                 .iter()
                 .filter(|r| is_leaf(r))
-                .filter_map(|call| {
-                    let span = span_of(call, length_s, &since_start, ctx)?;
-                    let name = call_name(&call.path, &call.label, ctx);
-                    Some(TimelineCall {
-                        path: call.path.clone(),
-                        name,
-                        lane: call_lane(&call.path, ctx),
-                        status: status_with_containers(call, ctx),
-                        span,
-                    })
-                })
+                .filter_map(|call| Some((call, span_of(call, length_s, &since_start, ctx)?)))
                 .collect();
-            calls.sort_by(|a, b| a.span.start_s.total_cmp(&b.span.start_s));
-            let at_once = most_at_once(&calls);
+            ran.sort_by(|(_, a), (_, b)| a.start_s.total_cmp(&b.start_s));
+            let at_once = most_at_once(ran.iter().map(|&(_, span)| span));
+            // A loop can have thousands of passes: only a call that is
+            // drawn is named.
             if at_once < 2 {
-                calls.clear();
+                ran.clear();
             }
+            let calls = ran.into_iter().map(|(call, span)| TimelineCall {
+                path: call.path.clone(),
+                name: call_name(&call.path, &call.label, ctx),
+                lane: call_lane(&call.path, ctx),
+                status: status_with_containers(call, ctx),
+                span,
+            });
+            let calls = calls.collect();
             TimelinePhase {
                 path: row.path.clone(),
                 name: row.label.clone(),
@@ -204,15 +204,15 @@ fn span_of(
     })
 }
 
-/// `calls` in order of their start. One that starts as another ends
-/// doesn't overlap it.
-fn most_at_once(calls: &[TimelineCall]) -> usize {
-    let mut ends: Vec<f64> = calls.iter().map(|c| c.span.end_s).collect();
+/// The most of `spans`, in order of their start, at one time. One that
+/// starts as another ends doesn't overlap it.
+fn most_at_once(spans: impl Iterator<Item = Span> + Clone) -> usize {
+    let mut ends: Vec<f64> = spans.clone().map(|s| s.end_s).collect();
     ends.sort_by(f64::total_cmp);
     let mut ended = 0;
     let mut most = 0;
-    for (started, call) in calls.iter().enumerate() {
-        while ended < started && ends[ended] <= call.span.start_s {
+    for (started, span) in spans.enumerate() {
+        while ended < started && ends[ended] <= span.start_s {
             ended += 1;
         }
         most = most.max(started + 1 - ended);
@@ -436,7 +436,7 @@ mod tests {
     #[test]
     fn there_can_be_more_rows_than_calls_at_once() {
         let calls = [call(0.0, 30.0), call(5.0, 6.1), call(6.1, 9.0)];
-        assert_eq!(most_at_once(&calls), 2);
+        assert_eq!(most_at_once(calls.iter().map(|c| c.span)), 2);
         assert_eq!(packed(&calls), ["0-28", "5-5", "6-7"]);
     }
 
