@@ -1814,7 +1814,6 @@ pub fn build_rail(
 
 pub const STATION_WIDTH: usize = 10;
 pub const NORMAL_CONNECTOR: usize = 3;
-pub const FOLD_BAND_WIDTH: usize = 16;
 /// The fork's own left lead-in, `"─┬─ "` (DESIGN.md §2.3's rail).
 pub const FORK_LEAD: usize = 4;
 /// The fork's own right lead-out on the top lane, `"─┴── "`.

@@ -228,29 +228,20 @@ impl Theme {
     /// member of the 16-colour set that reads as a plausible
     /// "filled area" fill under either common terminal convention,
     /// rather than `Color::Reset` (unchanged, invisible against the
-    /// pane): the Store's own leaf tiles paint it under their text
-    /// (issue #714), as do every overlay's own backdrop (`bg.
-    /// surface` names both roles, `design/tui-design.md` §6). Under
+    /// pane): every overlay's own backdrop paints it under its text
+    /// (`bg.surface`, `design/tui-design.md` §6). Under
     /// xterm's own default 16-colour values (`rgb(0x7f, 0x7f,
     /// 0x7f)`), this reads a plain white-on-black default
     /// foreground at 4.0:1 and a plain black-on-white one at
     /// 5.2:1 -- short of this crate's own
     /// 4.5:1 floor on the dark assumption alone, since no ANSI
     /// colour clears 4.5 against both a white and a black default
-    /// foreground at once (`theme::tests::terminal_store_leaf_fill_
+    /// foreground at once (`theme::tests::terminal_surface_fill_
     /// reads_under_both_palette_assumptions` checks the actual
     /// numbers), but still clear of the 3.0 floor this crate
     /// already accepts for a background role like `dim`/`pending`/
-    /// `skipped`. `bg_inset` (container tiles) stays `Color::Reset`:
-    /// no second ANSI colour is this same safe middle ground, so
-    /// `tui.rs`'s own `mark_inset_frame` draws a container's bounds
-    /// as a guide line instead of a fill.
-    ///
-    /// `tui.rs`'s own `store_leaf_lines` additionally dims a running
-    /// leaf's own text (`Modifier::DIM`) over this same fill --
-    /// weaker than either contrast check above measures, since a
-    /// terminal's own dim rendering isn't a fixed colour this crate
-    /// can compute a ratio for.
+    /// `skipped`. `bg_inset` stays `Color::Reset`: no second ANSI colour
+    /// is this same safe middle ground.
     fn terminal() -> Theme {
         Theme {
             name: ThemeName::Terminal,
@@ -1398,8 +1389,8 @@ mod tests {
         assert_eq!(t.status_skipped, t.dim);
     }
 
-    /// Issue #714: `terminal`'s own `bg_surface` (the Store's leaf
-    /// tiles, every overlay's own backdrop) is bright black --
+    /// Issue #714: `terminal`'s own `bg_surface` (every
+    /// overlay's own backdrop) is bright black --
     /// checked here against the two directions a real terminal's
     /// own default foreground usually goes, since `Color::Reset`
     /// has no fixed RGB of its own for [`contrast_ratio`] to read.
@@ -1412,7 +1403,7 @@ mod tests {
     /// genuinely safe fill, at every assumption, does not exist in
     /// this set at all.
     #[test]
-    fn terminal_store_leaf_fill_reads_under_both_palette_assumptions() {
+    fn terminal_surface_fill_reads_under_both_palette_assumptions() {
         assert_eq!(Theme::terminal().bg_surface, Color::DarkGray);
         let bright_black = rgb(0x7f, 0x7f, 0x7f);
         let white = rgb(0xff, 0xff, 0xff);
@@ -1430,23 +1421,20 @@ mod tests {
         );
     }
 
-    /// Issue #714: every theme's Store leaf (`bg_surface`) and
-    /// container (`bg_inset`) fills must read as distinct areas --
-    /// from each other, and from the pane itself wherever a theme
-    /// paints one. `terminal` paints no pane background at all
-    /// (`background: None`) and leaves `bg_inset` at `Color::
-    /// Reset`, same as the pane: its own container tiles differ by
-    /// a guide line instead of a fill (`tui::mark_inset_frame`),
-    /// never checked here since `Color::Reset` carries no RGB of
-    /// its own to compare.
+    /// Issue #714: every theme's `bg_surface` and `bg_inset` fills
+    /// must read as distinct areas -- from each other, and from the
+    /// pane itself wherever a theme paints one. `terminal` paints no
+    /// pane background at all (`background: None`) and leaves
+    /// `bg_inset` at `Color::Reset`, which carries no RGB of its own
+    /// to compare.
     #[test]
-    fn every_theme_store_fills_differ_from_pane_and_each_other() {
+    fn every_themes_fills_differ_from_pane_and_each_other() {
         for name in ThemeName::ALL {
             let theme = Theme::for_name(name);
             assert_ne!(
                 theme.bg_surface,
                 theme.bg_inset,
-                "{}: the leaf and container fills must differ",
+                "{}: the surface and inset fills must differ",
                 name.as_str()
             );
             let Some(bg) = theme.background else {
@@ -1455,25 +1443,25 @@ mod tests {
             assert_ne!(
                 theme.bg_surface,
                 bg,
-                "{}: the leaf fill must differ from the pane",
+                "{}: the surface fill must differ from the pane",
                 name.as_str()
             );
             assert_ne!(
                 theme.bg_inset,
                 bg,
-                "{}: the container fill must differ from the pane",
+                "{}: the inset fill must differ from the pane",
                 name.as_str()
             );
-            let leaf_ratio = contrast_ratio(theme.text, theme.bg_surface);
+            let surface_ratio = contrast_ratio(theme.text, theme.bg_surface);
             assert!(
-                leaf_ratio >= 4.5,
-                "{}: text on the leaf fill is {leaf_ratio:.2}, need 4.5",
+                surface_ratio >= 4.5,
+                "{}: text on the surface fill is {surface_ratio:.2}, need 4.5",
                 name.as_str()
             );
-            let container_ratio = contrast_ratio(theme.text, theme.bg_inset);
+            let inset_ratio = contrast_ratio(theme.text, theme.bg_inset);
             assert!(
-                container_ratio >= 4.5,
-                "{}: text on the container fill is {container_ratio:.2}, need 4.5",
+                inset_ratio >= 4.5,
+                "{}: text on the inset fill is {inset_ratio:.2}, need 4.5",
                 name.as_str()
             );
         }
