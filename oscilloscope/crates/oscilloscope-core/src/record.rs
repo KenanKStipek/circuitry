@@ -35,7 +35,10 @@ pub struct RecordPhase {
     pub status: StatusKind,
     pub started: Option<String>,
     pub time_s: Option<f64>,
-    pub usual_s: Option<f64>,
+    /// Its figures over the past runs.
+    pub usual: Option<crate::phase::PhaseUsual>,
+    /// Its own `description:`.
+    pub description: Option<String>,
     pub tokens: Option<u64>,
     pub cost: StepCost,
     /// `22 prompts · 9 tools`.
@@ -147,6 +150,10 @@ impl RecordStep {
 }
 
 impl RecordPhase {
+    pub fn usual_s(&self) -> Option<f64> {
+        self.usual.as_ref()?.usual_s
+    }
+
     /// `+ 17 more · longest 5.2s`, for the steps not in `shown`.
     pub fn fold_text(&self, shown: &HashSet<usize>) -> Option<String> {
         let folded = || {
@@ -351,7 +358,8 @@ pub(crate) fn build_record(ctx: Ctx<'_>, previews_on: bool) -> Record {
             status: phase.status,
             started,
             time_s: phase.time_s,
-            usual_s: usual_of(&phase.name, ctx).and_then(|u| u.usual_s),
+            usual: usual_of(&phase.name, ctx).cloned(),
+            description: ctx.plan.description(&phase.path),
             tokens,
             cost,
             made_of,
@@ -617,7 +625,7 @@ fn first_line(text: &str) -> String {
 }
 
 /// A failed call's exit code and what it said.
-fn failure(node: Option<&NodeMeta>) -> (Option<String>, String) {
+pub(crate) fn failure(node: Option<&NodeMeta>) -> (Option<String>, String) {
     let Some(node) = node else {
         return (None, String::new());
     };
@@ -780,7 +788,8 @@ mod tests {
             status: StatusKind::Done,
             started: None,
             time_s: None,
-            usual_s: None,
+            usual: None,
+            description: None,
             tokens: None,
             cost: StepCost::default(),
             made_of: String::new(),

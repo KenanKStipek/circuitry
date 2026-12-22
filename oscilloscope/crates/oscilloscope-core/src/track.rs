@@ -188,7 +188,7 @@ impl<'a> TrackCtx<'a> {
     }
 }
 
-pub(crate) fn is_live(status: StatusKind) -> bool {
+pub fn is_live(status: StatusKind) -> bool {
     edge_style(status) == EdgeStyle::Live
 }
 

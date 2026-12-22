@@ -912,7 +912,7 @@ mod tape_token_bar_tests {
             None,
             "2026-10-08T11:46:51Z",
             false,
-            false,
+            DetailView::Beside,
             &ctx,
         );
         let text: String = lines
@@ -2548,7 +2548,9 @@ fn totals_row_spans(
 /// nothing draws at all -- `draw_tape_detail`'s own gutter column
 /// and every wholly blank row).
 fn tape_detail_line(mut spans: Vec<Span<'static>>, width: usize) -> Line<'static> {
-    let used: usize = spans.iter().map(|s| s.content.chars().count()).sum();
+    let used: usize = (spans.iter())
+        .map(|s| oscilloscope_core::names::display_width(&s.content))
+        .sum();
     if used < width {
         let fill_style = spans.last().map(|s| s.style).unwrap_or_default();
         spans.push(Span::styled(" ".repeat(width - used), fill_style));
@@ -2556,54 +2558,59 @@ fn tape_detail_line(mut spans: Vec<Span<'static>>, width: usize) -> Line<'static
     Line::from(spans)
 }
 
-/// Greedy word-wrap at `width` columns (issue #678's §2.1 detail
+/// `word` cut after the characters that fit in `width` cells: at least
+/// one, so that cutting on ends.
+fn cut_at_cells(word: &str, width: usize) -> (&str, &str) {
+    let mut cells = 0;
+    for (at, c) in word.char_indices() {
+        cells += oscilloscope_core::names::display_width(c.encode_utf8(&mut [0; 4]));
+        if at > 0 && cells > width {
+            return word.split_at(at);
+        }
+    }
+    (word, "")
+}
+
+/// Greedy word-wrap at `width` cells (issue #678's §2.1 detail
 /// pane: a prompt sent or a reply, shown in full, never truncated
 /// with `⋯`) -- whitespace collapsed first, same as a preview
 /// line's own text; a single word wider than `width` is hard-cut
 /// rather than left overflowing.
 fn tape_word_wrap(text: &str, width: usize) -> Vec<String> {
+    use oscilloscope_core::names::display_width;
     if width == 0 {
         return Vec::new();
     }
-    // Every run of whitespace reads as one space; each word's
-    // characters are counted once, however many lines it is cut into.
+    // Every run of whitespace reads as one space; each word is
+    // measured once, however many lines it is cut into.
     let mut lines = Vec::new();
     let mut current = String::new();
-    let mut current_chars = 0usize;
-    for word in text.split_whitespace() {
-        let mut word = word;
-        let mut word_chars = word.chars().count();
-        if current.is_empty() {
-            while word_chars > width {
-                let (cut, _) = word
-                    .char_indices()
-                    .nth(width)
-                    .expect("a word longer than `width` has a character at `width`");
-                lines.push(word[..cut].to_string());
-                word = &word[cut..];
-                word_chars -= width;
-            }
-        }
-        let extra = if current.is_empty() { 0 } else { 1 };
-        if current_chars + extra + word_chars > width {
-            if !current.is_empty() {
-                lines.push(std::mem::take(&mut current));
-            }
-            current.push_str(word);
-            current_chars = word_chars;
-        } else {
-            if !current.is_empty() {
+    let mut current_cells = 0usize;
+    for mut word in text.split_whitespace() {
+        let mut word_cells = display_width(word);
+        if !current.is_empty() {
+            if current_cells + 1 + word_cells <= width {
                 current.push(' ');
+                current.push_str(word);
+                current_cells += 1 + word_cells;
+                continue;
             }
-            current.push_str(word);
-            current_chars += extra + word_chars;
+            lines.push(std::mem::take(&mut current));
         }
+        while word_cells > width {
+            let (head, rest) = cut_at_cells(word, width);
+            if rest.is_empty() {
+                break;
+            }
+            lines.push(head.to_string());
+            word_cells -= display_width(head);
+            word = rest;
+        }
+        current.push_str(word);
+        current_cells = word_cells;
     }
-    if !current.is_empty() {
+    if !current.is_empty() || lines.is_empty() {
         lines.push(current);
-    }
-    if lines.is_empty() {
-        lines.push(String::new());
     }
     lines
 }
@@ -2622,16 +2629,25 @@ mod tape_word_wrap_tests {
     }
 
     #[test]
-    fn tape_word_wrap_collapses_whitespace_and_keeps_a_long_word_after_a_line_whole() {
+    fn tape_word_wrap_collapses_whitespace_and_cuts_a_long_word_after_a_line() {
         assert_eq!(tape_word_wrap("", 4), vec![""]);
         assert_eq!(tape_word_wrap(" \n\t ", 4), vec![""]);
         assert_eq!(tape_word_wrap("ab\n\ncd  ef", 5), vec!["ab cd", "ef"]);
         assert_eq!(
             tape_word_wrap("ab abcdefgh i", 4),
-            vec!["ab", "abcdefgh", "i"]
+            vec!["ab", "abcd", "efgh", "i"]
         );
         assert_eq!(tape_word_wrap("abcdefgh", 4), vec!["abcd", "efgh"]);
         assert!(tape_word_wrap("abc", 0).is_empty());
+    }
+
+    #[test]
+    fn tape_word_wrap_counts_cells() {
+        assert_eq!(tape_word_wrap("注文の状態", 5), vec!["注文", "の状", "態"]);
+        assert_eq!(tape_word_wrap("ab 注文 c", 5), vec!["ab", "注文", "c"]);
+        assert_eq!(tape_word_wrap("ab 注文の", 4), vec!["ab", "注文", "の"]);
+        // A pane narrower than a character still gets every one.
+        assert_eq!(tape_word_wrap("注文", 1), vec!["注", "文"]);
     }
 }
 
@@ -2681,6 +2697,27 @@ fn tape_status_glyph_word_style(kind: StatusKind, theme: &Theme) -> (char, &'sta
         StatusKind::Cancelled => ('✗', "Cancelled", Style::default().fg(theme.status_failed)),
         StatusKind::Aborted => ('✗', "Aborted", Style::default().fg(theme.status_failed)),
     }
+}
+
+/// A prompt or a reply in a detail pane, whole, in its own lines.
+fn detail_text_lines(text: &str, width: usize, style: Style) -> Vec<Line<'static>> {
+    wrap_each_line(text.trim_end(), width.saturating_sub(1))
+        .into_iter()
+        .map(|line| tape_detail_line(vec![Span::styled(line, style)], width))
+        .collect()
+}
+
+/// `text` line by line: only a line wider than `width` is wrapped, and
+/// it loses its indent.
+fn wrap_each_line(text: &str, width: usize) -> Vec<String> {
+    let fits = |line: &str| oscilloscope_core::names::display_width(line) <= width;
+    text.lines()
+        .map(|line| line.trim_end().replace('\t', "    "))
+        .flat_map(|line| match fits(&line) {
+            true => vec![line],
+            false => tape_word_wrap(&line, width),
+        })
+        .collect()
 }
 
 /// Issue #704 rule 4's own Attempts section, shared by every screen:
@@ -2896,7 +2933,7 @@ fn tool_output_sections(
                 width,
             ));
         }
-        for line in tape_word_wrap(text, width.saturating_sub(1)) {
+        for line in wrap_each_line(text, width.saturating_sub(1)) {
             lines.push(tape_detail_line(vec![Span::styled(line, default)], width));
         }
     };
@@ -3154,9 +3191,10 @@ fn detail_section_rule(title: &str, width: usize, title_style: Style) -> Line<'s
 /// span it came from, so a value built from more than one style
 /// (a glyph, a bold total) still carries each piece's own look onto
 /// whichever wrapped line it lands on. A single word wider than
-/// `width` is hard-cut, the same rule `tape_word_wrap` already uses
+/// `width` cells is hard-cut, the same rule `tape_word_wrap` already uses
 /// for one plain string.
 fn wrap_detail_value(spans: Vec<Span<'static>>, width: usize) -> Vec<Vec<Span<'static>>> {
+    use oscilloscope_core::names::display_width;
     let mut words: Vec<(String, Style)> = Vec::new();
     for span in spans {
         for word in span.content.split_whitespace() {
@@ -3177,30 +3215,28 @@ fn wrap_detail_value(spans: Vec<Span<'static>>, width: usize) -> Vec<Vec<Span<'s
     let mut lines: Vec<Vec<Span<'static>>> = Vec::new();
     let mut current: Vec<Span<'static>> = Vec::new();
     let mut current_len = 0usize;
-    for (mut word, style) in words {
-        let mut word_len = word.chars().count();
+    for (word, style) in words {
+        let mut word = word.as_str();
+        let mut word_len = display_width(word);
         let extra = if current_len == 0 { 0 } else { 1 };
         if current_len + extra + word_len > width && current_len > 0 {
             lines.push(std::mem::take(&mut current));
             current_len = 0;
         }
-        if current_len == 0 && word_len > width {
-            while word_len > width {
-                let (head, rest) = {
-                    let mut chars = word.chars();
-                    let head: String = chars.by_ref().take(width).collect();
-                    (head, chars.as_str().to_string())
-                };
-                lines.push(vec![Span::styled(head, style)]);
-                word = rest;
-                word_len = word.chars().count();
+        while current_len == 0 && word_len > width {
+            let (head, rest) = cut_at_cells(word, width);
+            if rest.is_empty() {
+                break;
             }
+            lines.push(vec![Span::styled(head.to_string(), style)]);
+            word_len -= display_width(head);
+            word = rest;
         }
         if current_len > 0 {
             current.push(Span::raw(" "));
             current_len += 1;
         }
-        current.push(Span::styled(word, style));
+        current.push(Span::styled(word.to_string(), style));
         current_len += word_len;
     }
     if !current.is_empty() {
@@ -3406,6 +3442,14 @@ mod detail_renderer_tests {
         assert_eq!(first, "cd");
     }
 
+    #[test]
+    fn wrap_detail_value_counts_cells() {
+        let wrapped = wrap_detail_value(vec![Span::raw("ab 注文の状態 c")], 5);
+        let text = |line: &Vec<Span>| line.iter().map(|s| s.content.as_ref()).collect::<String>();
+        let lines: Vec<String> = wrapped.iter().map(text).collect();
+        assert_eq!(lines, ["ab", "注文", "の状", "態 c"]);
+    }
+
     /// A newline or a tab inside a value is whitespace too, same as
     /// `tape_word_wrap` already treats it -- ratatui drops `\n` when
     /// it draws, so splitting on `' '` alone glues the words either
@@ -3549,7 +3593,7 @@ mod detail_renderer_tests {
         let not_truncated = build_transcript_view(&calls, false);
         assert_eq!(
             transcript_section_title(Some(&not_truncated), &None, Some(99)),
-            "Transcript · 1 calls"
+            "Transcript · 1 call"
         );
         let truncated = TranscriptView {
             truncated: true,
@@ -3557,11 +3601,11 @@ mod detail_renderer_tests {
         };
         assert_eq!(
             transcript_section_title(Some(&truncated), &None, Some(42)),
-            "Transcript · last 1 of 42 calls"
+            "Transcript · 42 calls"
         );
         assert_eq!(
             transcript_section_title(Some(&truncated), &None, None),
-            "Transcript · 1 calls"
+            "Transcript · last 1 call"
         );
     }
 
@@ -4141,6 +4185,101 @@ mod detail_renderer_tests {
     }
 }
 
+/// How a step's details are shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DetailView {
+    /// Beside the list, which has the keys.
+    Beside,
+    /// Beside the list, with the keys: they scroll it.
+    Focused,
+    /// In place of the list.
+    FullScreen,
+}
+
+/// What the lines of the Tape's detail pane depend on.
+#[derive(Debug, Clone, PartialEq)]
+struct TapeDetailKey {
+    /// `App::tape_build`.
+    build: u64,
+    path: Option<String>,
+    size: (usize, usize),
+    view: DetailView,
+    meta_unfolded: bool,
+    now: String,
+    theme: crate::theme::ThemeName,
+}
+
+/// The lines of the Tape's detail pane, kept until something they
+/// depend on changes: a reply can be megabytes long, and a live run
+/// draws ten times a second.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TapeDetailLines {
+    key: TapeDetailKey,
+    lines: Vec<Line<'static>>,
+    follows: Option<usize>,
+}
+
+/// A phase's usual time, its range and `runs N of M`.
+fn phase_usual_spans(
+    usual: &oscilloscope_core::phase::PhaseUsual,
+    ctx: &DrawCtx,
+) -> Vec<Span<'static>> {
+    use oscilloscope_core::format::{format_about_usual_time, format_usual_range};
+    let default = Style::default().fg(ctx.theme.text);
+    let muted = Style::default().fg(ctx.theme.fg_muted);
+    let about = usual.usual_s.map(format_about_usual_time);
+    let mut spans: Vec<_> = about
+        .map(|t| Span::styled(t, default))
+        .into_iter()
+        .collect();
+    let range = usual.range_s.map(format_usual_range);
+    for part in range.into_iter().chain([usual.runs_text()]) {
+        if !spans.is_empty() {
+            spans.push(Span::styled(" · ", muted));
+        }
+        spans.push(Span::styled(part, muted));
+    }
+    spans
+}
+
+/// A phase's `Cost`; `None` when it has no tokens to pay for.
+fn phase_cost_text(phase: &oscilloscope_core::record::RecordPhase) -> Option<String> {
+    phase.tokens?;
+    let cost = phase.cost;
+    let text =
+        (cost.usd).map(|usd| oscilloscope_core::format::format_cost(usd, cost.is_lower_bound));
+    Some(text.unwrap_or_else(|| "—".to_string()))
+}
+
+/// The pane of a selected phase that isn't one single call.
+fn tape_phase_detail_lines(
+    phase: &oscilloscope_core::record::RecordPhase,
+    width: usize,
+    ctx: &DrawCtx,
+) -> Vec<Line<'static>> {
+    use oscilloscope_core::format::{format_duration, format_tokens};
+    let default = Style::default().fg(ctx.theme.text);
+    let text = |text: String| vec![Span::styled(text, default)];
+    let (glyph, word, style) = tape_status_glyph_word_style(phase.status, ctx.theme);
+    let status = Span::styled(format!("{glyph} {word}"), style);
+    let mut fields: DetailFields = vec![("Status", vec![status])];
+    if let Some(s) = phase.time_s {
+        fields.push(("Time", text(format_duration(s))));
+    }
+    if let Some(usual) = &phase.usual {
+        fields.push(("Usual", phase_usual_spans(usual, ctx)));
+    }
+    if let Some(tokens) = phase.tokens {
+        fields.push(("Tokens", text(format_tokens(tokens))));
+    }
+    fields.extend(phase_cost_text(phase).map(|cost| ("Cost", text(cost))));
+    let description = phase.description.as_deref();
+    let mut lines = detail_description_lines(description, width.saturating_sub(1), width, ctx);
+    let key_width = detail_field_key_width(&fields);
+    lines.extend(detail_field_lines(&fields, key_width, width, ctx));
+    lines
+}
+
 /// The Normal/Usual states' own detail pane (§2.1): the selected
 /// row's own description in full, then its Status, Type, Tokens,
 /// Usual, Share, then the prompt sent and the reply in full, each
@@ -4154,49 +4293,54 @@ fn tape_normal_detail_lines(
     transcript_view: Option<&oscilloscope_core::transcript::TranscriptView>,
     now: &str,
     meta_unfolded: bool,
-    focused: bool,
+    view: DetailView,
     ctx: &DrawCtx,
 ) -> Vec<Line<'static>> {
-    tape_normal_detail_lines_and_prompt_end(
+    tape_normal_detail_lines_and_end(
         screen,
         width,
         height,
         transcript_view,
         now,
         meta_unfolded,
-        focused,
+        view,
         ctx,
     )
     .0
 }
 
-/// [`tape_normal_detail_lines`], plus where `Prompt Sent`'s own last
-/// line ends (an index into the lines, one past it) whenever the
-/// pane's unfocused view cuts `Prompt Sent` to its last rows -- so
-/// focusing the pane can open with that same last line at the
-/// bottom, rather than at the top of the whole text.
+/// A step's value for its Produced section. A prompt's is its Reply,
+/// and a tool's is often what it printed, which Output has.
+fn produced_value(step: &oscilloscope_core::screens::FocusedStep) -> Option<&str> {
+    use oscilloscope_core::screens::FocusDetail;
+    let value = step.value_full.as_deref()?;
+    let is_shown = match &step.detail {
+        FocusDetail::Prompt { .. } => true,
+        FocusDetail::Tool { stdout, .. } => {
+            (stdout.as_deref()).is_some_and(|printed| printed.trim_end() == value.trim_end())
+        }
+        _ => false,
+    };
+    (!is_shown).then_some(value)
+}
+
+/// [`tape_normal_detail_lines`], plus the end of what the pane follows
+/// (an index one past its last line): the reply of a running prompt,
+/// or an agent's transcript. The pane opens with it at the bottom.
 #[allow(clippy::too_many_arguments)]
-fn tape_normal_detail_lines_and_prompt_end(
+fn tape_normal_detail_lines_and_end(
     screen: &oscilloscope_core::screens::TapeScreen,
     width: usize,
-    // The pane's own visible row count -- the Agent block's own
-    // transcript no longer caps to it (issue #704 rule 4, "nothing
-    // is cut"), but `Prompt Sent`'s own heading reads it to say so
-    // when it and `Reply`/`Reply So Far` don't both fit.
-    // Every line still goes into the pane in full while `focused`
-    // (the pane has keyboard focus, so `App::scroll_details` can
-    // reach every line by scrolling up past the heading); not
-    // focused, only the body's own last rows that actually fit are
-    // generated at all, so the pane's default (unscrolled) view
-    // already ends on them.
+    // The rows the pane has.
     height: usize,
     transcript_view: Option<&oscilloscope_core::transcript::TranscriptView>,
     now: &str,
     meta_unfolded: bool,
-    focused: bool,
+    view: DetailView,
     ctx: &DrawCtx,
 ) -> (Vec<Line<'static>>, Option<usize>) {
-    let mut prompt_sent_end = None;
+    let mut follows = None;
+    let scrolls = view != DetailView::Beside;
     let muted = Style::default().fg(ctx.theme.fg_muted);
     let default = Style::default().fg(ctx.theme.text);
     let dim = Style::default().fg(ctx.theme.dim);
@@ -4213,6 +4357,10 @@ fn tape_normal_detail_lines_and_prompt_end(
         );
     };
     let detail = screen.selected_detail.clone().unwrap_or_default();
+    // A phase that is one call: the call's pane has the phase's own
+    // figures too.
+    let one_call_phase = (screen.record.phases.iter())
+        .find(|phase| phase.own_call.is_some() && phase.path == step.path);
     let mut lines = Vec::new();
 
     // Issue #716: the selected effect's own `description:`, wrapped
@@ -4270,17 +4418,18 @@ fn tape_normal_detail_lines_and_prompt_end(
             ],
         },
     ));
+    // The live words of a running prompt leave its whole time out.
+    let phase_time = one_call_phase.and_then(|phase| phase.time_s);
+    if let Some(s) = phase_time.filter(|_| phase_status_text.is_some()) {
+        let time = oscilloscope_core::format::format_duration(s);
+        fields.push(("Time", vec![Span::styled(time, default)]));
+    }
 
     let type_text = match step.provider_or_model.as_deref() {
         Some(m) if m != step.kind_label => format!("{} · {m}", step.kind_label),
         _ => step.kind_label.to_string(),
     };
     fields.push(("Type", vec![Span::styled(type_text, default)]));
-    // Issue #716: a tool step's own Command and (once finished) Exit
-    // fields, right after Type -- a shell step shows what it does,
-    // not only that it ran.
-    fields.extend(tool_detail_fields(step, ctx));
-
     // Issue #675's Live block: a running prompt shows its own live
     // figures here, in place of the Tokens line below (never both --
     // `detail.tokens_sent`/`_received` are `None` for exactly as long
@@ -4372,23 +4521,35 @@ fn tape_normal_detail_lines_and_prompt_end(
         }
     }
 
+    let phase_usual = one_call_phase.and_then(|phase| phase.usual.as_ref());
+    let mut usual_spans = phase_usual
+        .map(|usual| phase_usual_spans(usual, ctx))
+        .unwrap_or_default();
     if let Some((usual, count)) = screen.selected_usual {
         let dev = step
             .tokens
             .filter(|_| usual > 0)
             .map(|t| ((t as f64 - usual as f64) / usual as f64) * 100.0);
-        let mut spans = vec![Span::styled(
+        if !usual_spans.is_empty() {
+            usual_spans.push(Span::styled(" · ", muted));
+        }
+        usual_spans.push(Span::styled(
             format!("{} ", oscilloscope_core::format::format_tokens(usual)),
             default,
-        )];
+        ));
         if let Some(d) = dev {
-            spans.push(Span::styled(
+            usual_spans.push(Span::styled(
                 format!("{d:+.0}% "),
                 tape_deviation_style(d, ctx.theme).add_modifier(Modifier::BOLD),
             ));
         }
-        spans.push(Span::styled(format!("· median of {count} runs"), muted));
-        fields.push(("Usual", spans));
+        // The phase's part has said how many runs already.
+        if phase_usual.is_none() {
+            usual_spans.push(Span::styled(format!("· median of {count} runs"), muted));
+        }
+    }
+    if !usual_spans.is_empty() {
+        fields.push(("Usual", usual_spans));
     }
 
     if let Some(pct) = screen.selected_share_pct {
@@ -4397,6 +4558,8 @@ fn tape_normal_detail_lines_and_prompt_end(
             vec![Span::styled(format!("{pct}% of this run so far"), default)],
         ));
     }
+
+    fields.extend(tool_detail_fields(step, ctx));
 
     // Issue #703's rule 3: an agent step's own detail pane adds the
     // one shared Agent block's own fields right after Status/Type/
@@ -4409,9 +4572,15 @@ fn tape_normal_detail_lines_and_prompt_end(
         step.detail,
         oscilloscope_core::screens::FocusDetail::Agent { .. }
     ) {
-        let (agent_fields, bar) = agent_detail_fields(step, transcript_view, ctx);
+        let (mut agent_fields, bar) = agent_detail_fields(step, transcript_view, ctx);
+        // Beside the list the calls below say what it is doing.
+        agent_fields.retain(|(key, _)| *key != "Said" || view == DetailView::FullScreen);
         fields.extend(agent_fields);
         context_bar = bar;
+    }
+    if !fields.iter().any(|(key, _)| *key == "Cost") {
+        let cost = one_call_phase.and_then(phase_cost_text);
+        fields.extend(cost.map(|cost| ("Cost", vec![Span::styled(cost, default)])));
     }
 
     let key_width = detail_key_width_for_step(step);
@@ -4459,12 +4628,16 @@ fn tape_normal_detail_lines_and_prompt_end(
         if live.is_none() && running {
             lines.push(tape_detail_line(vec![Span::styled(*note, muted)], width));
         }
-        // Issue #704 rule 4: the detail pane (the small one and the
-        // full-screen step alike, both scrollable) reads the whole
-        // transcript, never cut to this pane's own current height --
-        // nothing the run recorded is cut.
+        // The latest calls that fit under the fields; all of them once
+        // the pane scrolls, or when hardly any would fit.
+        let room = height.saturating_sub(lines.len() + 1);
+        let budget = if scrolls || room < 4 {
+            usize::MAX
+        } else {
+            room
+        };
         let tail =
-            agent_transcript_tail_lines(step, transcript_view, ctx, now, usize::MAX, Some(width));
+            agent_transcript_tail_lines(step, transcript_view, ctx, now, budget, Some(width));
         if !tail.is_empty() {
             lines.push(Line::from(""));
             lines.push(detail_section_rule(
@@ -4473,12 +4646,28 @@ fn tape_normal_detail_lines_and_prompt_end(
                 title_bold,
             ));
             lines.extend(tail.into_iter().skip(1));
+            follows = Some(lines.len());
         }
     }
 
-    // The reply comes before the prompt sent --
-    // "Reply So Far" while the attempt is still running (the live
-    // tail, growing), "Reply" once it has finished.
+    if let Some(prompt_sent) = &detail.prompt_sent {
+        // A running prompt's own count is above, as Sent.
+        let title = match detail.prompt_sent_tokens {
+            Some(tokens) => format!(
+                "Prompt Sent · {}",
+                oscilloscope_core::format::format_tokens(tokens)
+            ),
+            None => "Prompt Sent".to_string(),
+        };
+        lines.push(Line::from(""));
+        lines.push(detail_section_rule(&title, width, title_bold));
+        lines.extend(detail_text_lines(prompt_sent, width, default));
+        if let Some(closing) = &detail.prompt_sent_closing {
+            lines.push(tape_detail_line(vec![Span::styled("⋯", muted)], width));
+            lines.extend(detail_text_lines(closing, width, default));
+        }
+    }
+
     if let Some(live) = &detail.live {
         if let Some(tail) = live.text_tail.as_deref().filter(|t| !t.is_empty()) {
             lines.push(Line::from(""));
@@ -4491,9 +4680,8 @@ fn tape_normal_detail_lines_and_prompt_end(
                 None => "Reply So Far".to_string(),
             };
             lines.push(detail_section_rule(&title, width, title_bold));
-            for line in tape_word_wrap(tail, width.saturating_sub(1)) {
-                lines.push(tape_detail_line(vec![Span::styled(line, default)], width));
-            }
+            lines.extend(detail_text_lines(tail, width, default));
+            follows = Some(lines.len());
         }
     } else if let Some(reply) = &detail.reply {
         lines.push(Line::from(""));
@@ -4502,9 +4690,7 @@ fn tape_normal_detail_lines_and_prompt_end(
             oscilloscope_core::format::format_tokens(detail.reply_tokens.unwrap_or(0))
         );
         lines.push(detail_section_rule(&title, width, title_bold));
-        for line in tape_word_wrap(reply, width.saturating_sub(1)) {
-            lines.push(tape_detail_line(vec![Span::styled(line, default)], width));
-        }
+        lines.extend(detail_text_lines(reply, width, default));
         // A kept row's own Reply, once its full
         // text was too long to keep whole, shows its opening (above)
         // and closing halves with a `⋯` line of its own between them
@@ -4513,65 +4699,7 @@ fn tape_normal_detail_lines_and_prompt_end(
         // gap rather than more reply.
         if let Some(closing) = &detail.reply_closing {
             lines.push(tape_detail_line(vec![Span::styled("⋯", muted)], width));
-            for line in tape_word_wrap(closing, width.saturating_sub(1)) {
-                lines.push(tape_detail_line(vec![Span::styled(line, default)], width));
-            }
-        }
-    }
-
-    if let Some(prompt_sent) = &detail.prompt_sent {
-        let mut body: Vec<Line> = Vec::new();
-        for line in tape_word_wrap(prompt_sent, width.saturating_sub(1)) {
-            body.push(tape_detail_line(vec![Span::styled(line, default)], width));
-        }
-        if let Some(closing) = &detail.prompt_sent_closing {
-            body.push(tape_detail_line(vec![Span::styled("⋯", muted)], width));
-            for line in tape_word_wrap(closing, width.saturating_sub(1)) {
-                body.push(tape_detail_line(vec![Span::styled(line, default)], width));
-            }
-        }
-        // When `Reply`/`Reply So Far` above and `Prompt Sent`'s own
-        // body here don't both fit in the pane's own visible height
-        // and the pane is not focused, the body is cut down to its
-        // own last rows that fit, under a heading that says so
-        // (`last N of M lines`), so the pane's default, unscrolled
-        // view ends on the prompt's own tail; when not even one of
-        // them fits, the whole section (heading included) is left
-        // out. Focused, the whole body follows under its usual
-        // heading, and `prompt_sent_end` says where it ends so the
-        // pane can open with that same last line at its bottom.
-        let overhead = lines.len() + 2; // the blank line above this section, and its own heading row
-        let fits = overhead + body.len() <= height;
-        let shown = height.saturating_sub(overhead).min(body.len());
-        if !focused && !fits {
-            if shown > 0 {
-                let title = format!("Prompt Sent · last {shown} of {} lines", body.len());
-                lines.push(Line::from(""));
-                lines.push(detail_section_rule(&title, width, title_bold));
-                lines.extend(body.split_off(body.len() - shown));
-            }
-        } else {
-            // Focused, the whole body follows under its usual heading.
-            // A running prompt's own `tokens_sent` reads `None`
-            // (`build_tape_selected_detail`'s own doc comment) -- the
-            // Live block above already carries the sent figure for one
-            // of those, so this heading drops its own count rather than
-            // print a bogus `0 t`.
-            let title = match detail.prompt_sent_tokens {
-                Some(tokens) => {
-                    format!(
-                        "Prompt Sent · {}",
-                        oscilloscope_core::format::format_tokens(tokens)
-                    )
-                }
-                None => "Prompt Sent".to_string(),
-            };
-            lines.push(Line::from(""));
-            lines.push(detail_section_rule(&title, width, title_bold));
-            lines.extend(body);
-            if !fits && shown > 0 {
-                prompt_sent_end = Some(lines.len());
-            }
+            lines.extend(detail_text_lines(closing, width, default));
         }
     }
 
@@ -4589,19 +4717,12 @@ fn tape_normal_detail_lines_and_prompt_end(
     }
 
     // Issue #704 rule 4: the sections every screen's own selection
-    // now shares, each only when the node has data for it -- a
-    // prompt's own Produced is already the Reply block above, never
-    // repeated here.
-    if !matches!(
-        step.detail,
-        oscilloscope_core::screens::FocusDetail::Prompt { .. }
-    ) {
-        if let Some(value) = &step.value_full {
-            lines.push(Line::from(""));
-            lines.push(detail_section_rule("Produced", width, title_bold));
-            for line in tape_word_wrap(value, width.saturating_sub(1)) {
-                lines.push(tape_detail_line(vec![Span::styled(line, default)], width));
-            }
+    // now shares, each only when the node has data for it.
+    if let Some(value) = produced_value(step) {
+        lines.push(Line::from(""));
+        lines.push(detail_section_rule("Produced", width, title_bold));
+        for line in tape_word_wrap(value, width.saturating_sub(1)) {
+            lines.push(tape_detail_line(vec![Span::styled(line, default)], width));
         }
     }
     if let Some(error) = &step.error {
@@ -4615,12 +4736,18 @@ fn tape_normal_detail_lines_and_prompt_end(
         }
     }
     lines.extend(focused_attempts_lines(step, width, ctx));
-    lines.extend(tool_output_sections(step, width, ctx, false, now));
+    lines.extend(tool_output_sections(
+        step,
+        width,
+        ctx,
+        view == DetailView::FullScreen,
+        now,
+    ));
     lines.extend(focused_decision_lines(step, width, ctx));
     lines.extend(focused_loop_lines(step, width, ctx));
     lines.extend(focused_meta_lines(step, width, ctx, meta_unfolded));
 
-    (lines, prompt_sent_end)
+    (lines, follows)
 }
 
 /// The Starting state's own detail pane (§2.1): Engine, Plan, Shape,
@@ -4830,11 +4957,12 @@ fn tape_ended_detail_lines(
         .effects_planned
         .map(|p| format!("{} of {p}", detail.effects_done))
         .unwrap_or_else(|| detail.effects_done.to_string());
-    let handled_text = if detail.handled_count > 0 {
+    let handled_count = detail.handled_failures.len();
+    let handled_text = if handled_count > 0 {
         format!(
             " · {} handled failure{}",
-            detail.handled_count,
-            if detail.handled_count == 1 { "" } else { "s" }
+            handled_count,
+            if handled_count == 1 { "" } else { "s" }
         )
     } else {
         String::new()
@@ -4863,17 +4991,14 @@ fn tape_ended_detail_lines(
     }
     let key_width = detail_field_key_width(&fields);
     let mut lines = detail_field_lines(&fields, key_width, width, ctx);
-    if let Some(handled) = &detail.handled_failure {
+    for handled in &detail.handled_failures {
         lines.push(Line::from(""));
         lines.push(detail_section_rule(
             &format!("Handled Failure · {}", handled.label),
             width,
             title_bold,
         ));
-        lines.push(tape_detail_line(
-            vec![Span::styled(handled.what.clone(), default)],
-            width,
-        ));
+        lines.extend(detail_text_lines(&handled.what, width, default));
         lines.push(tape_detail_line(
             vec![Span::styled(
                 truncate_text(&handled.exit_on_error, width),
@@ -5049,8 +5174,8 @@ fn draw_tape_detail(
     // only the Tape's own ↑↓) ends summary mode, and moving back onto
     // that exact row re-enters it, the same as any other row's own
     // details always have.
-    let ended_row_selected = app.tape_run_end_target.is_some()
-        && app.tape_run_end_target.as_deref() == app.selected_path.as_deref();
+    let ended_row_selected = app.selected_path.is_none()
+        || app.tape_run_end_target.as_deref() == app.selected_path.as_deref();
     // The run itself, selected under the root's own path (issue
     // #908): its start clock and engine.
     let run_started = screen
@@ -5101,71 +5226,101 @@ fn draw_tape_detail(
         height: inner.height,
     };
     let width = content_area.width as usize;
-    let mut prompt_sent_end = None;
-    let lines = match &screen.head {
-        _ if run_started.is_some() => {
-            let (ts, engine) = run_started.unwrap_or_default();
-            run_started_pane_lines(header, ts, engine, width, ctx)
-        }
-        TapeHead::Starting => screen
-            .starting_detail
-            .as_ref()
-            .map(|d| tape_starting_detail_lines(d, width, ctx))
-            .unwrap_or_default(),
-        TapeHead::Ended { .. } if ended_row_selected => screen
-            .ended_detail
-            .as_ref()
-            .map(|d| tape_ended_detail_lines(d, width, ctx))
-            .unwrap_or_default(),
-        TapeHead::Failed { .. } if ended_row_selected => screen
-            .failed_detail
-            .as_ref()
-            .map(|d| tape_failed_detail_lines(d, width, ctx))
-            .unwrap_or_default(),
-        TapeHead::Ended { .. } | TapeHead::Failed { .. } | TapeHead::Normal => {
-            let (lines, end) = tape_normal_detail_lines_and_prompt_end(
-                screen,
-                width,
-                content_area.height as usize,
-                transcript_view,
-                now,
-                app.step_meta_unfolded,
-                app.pane == Pane::Details,
-                ctx,
-            );
-            prompt_sent_end = end;
-            lines
+    let view = match app.pane {
+        _ if app.tape_fullscreen_step => DetailView::FullScreen,
+        Pane::Details => DetailView::Focused,
+        _ => DetailView::Beside,
+    };
+    let selected = app.selected_path.as_deref();
+    let selected_phase = (screen.record.phases.iter())
+        .find(|p| p.own_call.is_none() && Some(p.path.as_str()) == selected)
+        .filter(|_| view != DetailView::FullScreen);
+    let key = TapeDetailKey {
+        build: app.tape_build,
+        path: app.selected_path.clone(),
+        size: (width, content_area.height as usize),
+        view,
+        meta_unfolded: app.step_meta_unfolded,
+        now: now.to_string(),
+        theme: ctx.theme.name,
+    };
+    let kept = (app.tape_detail_lines.take()).filter(|kept| key.build != 0 && kept.key == key);
+    let is_kept = kept.is_some();
+    let build_pane = || {
+        let mut follows = None;
+        let lines = match &screen.head {
+            _ if run_started.is_some() => {
+                let (ts, engine) = run_started.unwrap_or_default();
+                run_started_pane_lines(header, ts, engine, width, ctx)
+            }
+            TapeHead::Starting => screen
+                .starting_detail
+                .as_ref()
+                .map(|d| tape_starting_detail_lines(d, width, ctx))
+                .unwrap_or_default(),
+            TapeHead::Ended { .. } if ended_row_selected => screen
+                .ended_detail
+                .as_ref()
+                .map(|d| tape_ended_detail_lines(d, width, ctx))
+                .unwrap_or_default(),
+            TapeHead::Failed { .. } if ended_row_selected => screen
+                .failed_detail
+                .as_ref()
+                .map(|d| tape_failed_detail_lines(d, width, ctx))
+                .unwrap_or_default(),
+            _ if selected_phase.is_some() => selected_phase
+                .map(|phase| tape_phase_detail_lines(phase, width, ctx))
+                .unwrap_or_default(),
+            TapeHead::Ended { .. } | TapeHead::Failed { .. } | TapeHead::Normal => {
+                let (lines, end) = tape_normal_detail_lines_and_end(
+                    screen,
+                    width,
+                    content_area.height as usize,
+                    transcript_view,
+                    now,
+                    app.step_meta_unfolded,
+                    view,
+                    ctx,
+                );
+                follows = end;
+                lines
+            }
+        };
+        TapeDetailLines {
+            key,
+            lines,
+            follows,
         }
     };
-    if let Some(step) = &screen.selected {
-        app.loop_pass_line_paths = loop_pass_line_paths(&lines, step);
+    let pane = kept.unwrap_or_else(build_pane);
+    let (lines, follows) = (&pane.lines, pane.follows);
+    if let Some(step) = screen.selected.as_ref().filter(|_| !is_kept) {
+        app.loop_pass_line_paths = loop_pass_line_paths(lines, step);
     }
     // Issue #704 rule 4: the full-screen step scrolls with ↑↓/PgUp/
     // PgDn/Home/End (`App::scroll_details`, the same shared scroll
-    // position the Flow's own Selected pane already uses) -- a no-op
-    // in the ordinary detail pane, whose content already fits.
+    // position the Flow's own Selected pane already uses), and so does
+    // the pane beside the list while it has the focus.
     let viewport = content_area.height as usize;
     app.details_viewport = viewport;
     let total = lines.len();
     // Issue #704 rule 4: `End` lands on the last full page, not the
     // last single line with the rest of the viewport left blank --
     // the clamp is against a whole page's worth, never `total - 1`.
-    // Freshly focusing the pane (`Tab`, caught here by comparing
-    // against what it was the last time this function drew it) on a
-    // prompt whose unfocused view showed only `Prompt Sent`'s own last
-    // rows opens with that same last line at the pane's bottom, so the
-    // view doesn't jump and `↑` reaches the rest; any other pane
-    // keeps its own scroll.
-    let just_focused = app.pane == Pane::Details && !app.tape_detail_pane_was_focused;
-    let scroll_in = match prompt_sent_end {
-        Some(end) if just_focused => end.saturating_sub(viewport),
+    // What the pane follows is at its bottom until its keys scroll it.
+    let drawn = (app.selected_path.clone(), view != DetailView::Beside);
+    let is_afresh = app.tape_detail_drawn.as_ref() != Some(&drawn);
+    let is_another = (app.tape_detail_drawn.as_ref()).is_some_and(|(path, _)| *path != drawn.0);
+    let scroll_in = match follows {
+        Some(end) if is_afresh || !drawn.1 => end.saturating_sub(viewport),
+        _ if is_another => 0,
         _ => app.details_scroll,
     };
+    app.tape_detail_drawn = Some(drawn);
     let (scroll, bottom) =
         tape_detail_scroll_follow(scroll_in, app.tape_detail_bottom, total, viewport);
     app.details_scroll = scroll;
     app.tape_detail_bottom = bottom;
-    app.tape_detail_pane_was_focused = app.pane == Pane::Details;
     let start = app.details_scroll.min(total);
     let above = start;
     let more_below = total.saturating_sub(start + viewport);
@@ -5195,9 +5350,11 @@ fn draw_tape_detail(
     // pane's own border and title, never its content -- the modal
     // itself is the only thing actually readable right now.
     if app.dialog != Dialog::None {
+        app.tape_detail_lines = Some(pane);
         return;
     }
-    let visible: Vec<Line> = lines.into_iter().skip(start).collect();
+    let visible: Vec<Line> = (lines.iter().skip(start).take(viewport)).cloned().collect();
+    app.tape_detail_lines = Some(pane);
     frame.render_widget(Paragraph::new(visible), content_area);
 }
 
@@ -12929,41 +13086,50 @@ fn agent_detail_fields(
         None => step.cost_usd,
     };
     if let Some(cost) = cost {
-        fields.push(("Cost", vec![Span::styled(format!("${cost:.2}"), default)]));
+        let running = oscilloscope_core::track::is_live(step.status.kind);
+        let cost = oscilloscope_core::format::format_cost(cost, running);
+        fields.push(("Cost", vec![Span::styled(cost, default)]));
     }
 
     (fields, context_bar)
 }
 
-/// The Transcript section's own title: `Transcript · N calls` for a
-/// read that reaches the session's own start, else `Transcript ·
-/// last N of M calls` once the live or finished total (`M`) is
-/// known -- `live.tool_calls` while running, `raw_tool_calls` once
-/// finished, both counting the whole session, unlike `view.calls`'s
-/// own read window.
+/// The calls a session made: those read, unless its transcript was
+/// read only from the middle on. `None` when nothing counted them then.
+fn session_calls(
+    view: Option<&oscilloscope_core::transcript::TranscriptView>,
+    live: Option<&oscilloscope_core::model::AgentLive>,
+    raw_tool_calls: Option<u64>,
+) -> Option<u64> {
+    let read = view.map_or(0, |v| v.calls.len() as u64);
+    if !view.is_some_and(|v| v.truncated) {
+        return Some(read);
+    }
+    let counted = live.and_then(|l| l.tool_calls).or(raw_tool_calls);
+    counted.map(|calls| calls.max(read))
+}
+
+/// The Transcript section's own title.
 fn transcript_section_title(
     view: Option<&oscilloscope_core::transcript::TranscriptView>,
     live: &Option<Box<oscilloscope_core::model::AgentLive>>,
     raw_tool_calls: Option<u64>,
 ) -> String {
-    let calls = view.map(|v| v.calls.len()).unwrap_or(0);
-    if view.is_some_and(|v| v.truncated) {
-        if let Some(total) = live
-            .as_deref()
-            .and_then(|l| l.tool_calls)
-            .or(raw_tool_calls)
-        {
-            return format!("Transcript · last {calls} of {total} calls");
-        }
+    let read = view.map_or(0, |v| v.calls.len());
+    match session_calls(view, live.as_deref(), raw_tool_calls) {
+        Some(1) => "Transcript · 1 call".to_string(),
+        Some(calls) => format!("Transcript · {calls} calls"),
+        None if read == 1 => "Transcript · last 1 call".to_string(),
+        None => format!("Transcript · last {read} calls"),
     }
-    format!("Transcript · {calls} calls")
 }
 
 /// [`agent_block_lines`]'s own transcript tail (issue #703's rule 3),
 /// extracted so issue #716's merged detail-pane renderer can append
 /// it after its own aligned fields, unchanged -- newest calls kept,
-/// oldest dropped first within `tail_budget`, with a leading `…`
-/// whenever either the read window or the budget cut the list short.
+/// oldest dropped first within `tail_budget`, under a row counting the
+/// earlier ones (`… 77 earlier calls`, or `…` when their number isn't
+/// known) whenever the read window or the budget cut the list short.
 fn agent_transcript_tail_lines(
     step: &oscilloscope_core::screens::FocusedStep,
     transcript_view: Option<&oscilloscope_core::transcript::TranscriptView>,
@@ -12997,18 +13163,9 @@ fn agent_transcript_tail_lines(
         return lines;
     }
     lines.push(Line::from(""));
-    let budget_for_calls = tail_budget - 1;
-    let ellipsis = view.truncated || view.calls.len() > budget_for_calls;
-    let take = if ellipsis {
-        budget_for_calls.saturating_sub(1)
-    } else {
-        budget_for_calls
-    };
-    if ellipsis && budget_for_calls > 0 {
-        push_line(&mut lines, "…".to_string(), dim);
-    }
-    let calls = &view.calls[view.calls.len().saturating_sub(take)..];
-    for call in calls {
+    let mut calls: Vec<Vec<Line<'static>>> = Vec::new();
+    for call in &view.calls {
+        let mut lines = Vec::new();
         let clock = call
             .start_t
             .as_deref()
@@ -13065,7 +13222,33 @@ fn agent_transcript_tail_lines(
             ));
         }
         push_line(&mut lines, text, default);
+        calls.push(lines);
     }
+    let budget = tail_budget - 1;
+    let mut rows: usize = calls.iter().map(Vec::len).sum();
+    let mut first = 0;
+    while first < calls.len() && rows + usize::from(view.truncated || first > 0) > budget {
+        rows -= calls[first].len();
+        first += 1;
+    }
+    if (view.truncated || first > 0) && budget > 0 {
+        let (live, made) = match &step.detail {
+            oscilloscope_core::screens::FocusDetail::Agent {
+                live,
+                raw_tool_calls,
+                ..
+            } => (live.as_deref(), *raw_tool_calls),
+            _ => (None, None),
+        };
+        let shown = (calls.len() - first) as u64;
+        let earlier = match session_calls(Some(view), live, made).map(|calls| calls - shown) {
+            Some(1) => "… 1 earlier call".to_string(),
+            Some(n) if n > 0 => format!("… {n} earlier calls"),
+            _ => "…".to_string(),
+        };
+        push_line(&mut lines, earlier, dim);
+    }
+    lines.extend(calls.into_iter().skip(first).flatten());
     lines
 }
 
@@ -18971,7 +19154,7 @@ mod golden_tests {
             None,
             "2026-01-01T00:01:54Z",
             false,
-            false,
+            DetailView::Beside,
             &ctx,
         ));
         assert!(text.contains("Command"), "{text}");
@@ -19003,7 +19186,7 @@ mod golden_tests {
             None,
             "2026-01-01T00:02:30Z",
             false,
-            false,
+            DetailView::Beside,
             &ctx,
         ));
         assert!(text.contains("Command"), "{text}");
@@ -19052,7 +19235,7 @@ mod golden_tests {
             None,
             "2026-01-01T00:01:54Z",
             false,
-            false,
+            DetailView::Beside,
             &ctx,
         ));
         assert!(text.contains("── Output (live) "), "{text}");
@@ -19102,7 +19285,7 @@ mod golden_tests {
             None,
             "2026-01-01T00:01:54Z",
             false,
-            false,
+            DetailView::Beside,
             &ctx,
         ));
         assert!(text.contains("── Output (live) ─"), "{text}");
@@ -19133,7 +19316,7 @@ mod golden_tests {
             None,
             "2026-01-01T00:00:01Z",
             false,
-            false,
+            DetailView::Beside,
             &ctx,
         );
         let value_col = |label: &str| {
@@ -19186,7 +19369,7 @@ mod golden_tests {
             None,
             "2026-01-01T00:01:54Z",
             false,
-            false,
+            DetailView::Beside,
             &ctx,
         );
         let first_text = lines[0].to_string();
@@ -19421,7 +19604,7 @@ mod golden_tests {
             None,
             "2026-01-01T00:01:54Z",
             false,
-            false,
+            DetailView::Beside,
             &ctx,
         ));
         assert!(text.contains("↑24.9M ↓125k"), "{text}");
@@ -19457,7 +19640,7 @@ mod golden_tests {
             None,
             "2026-01-01T00:01:54Z",
             false,
-            false,
+            DetailView::Beside,
             &ctx,
         ));
         assert!(!text.contains("Cached"), "{text}");
@@ -19486,7 +19669,7 @@ mod golden_tests {
             None,
             "2026-01-01T00:01:54Z",
             false,
-            false,
+            DetailView::Beside,
             &ctx,
         ));
         assert!(!text.contains("agent · agent"), "{text}");
@@ -19569,158 +19752,6 @@ mod golden_tests {
         }
     }
 
-    /// `Reply` and `Prompt Sent` both fit in the pane's own
-    /// visible height, so `Prompt Sent`'s heading reads its usual
-    /// sent-token count, never a "last N of M" notice.
-    #[test]
-    fn tape_normal_detail_lines_prompt_sent_heading_is_plain_when_it_fits() {
-        let theme = crate::theme::Theme::for_name(crate::theme::ThemeName::CatppuccinMocha);
-        let zone = test_zone();
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &zone,
-            no_animation: true,
-        };
-        let screen = prompt_detail_tape_screen(2, 2);
-        let text = agent_block_lines_text(&tape_normal_detail_lines(
-            &screen,
-            80,
-            40,
-            None,
-            "2026-01-01T00:00:05Z",
-            false,
-            false,
-            &ctx,
-        ));
-        assert!(text.contains("Prompt Sent · 40 t"), "{text}");
-        assert!(!text.contains("last"), "{text}");
-        assert!(
-            text.contains("Sent number 1") && text.contains("Sent number 2"),
-            "{text}"
-        );
-    }
-
-    /// Not focused, `Reply` and `Prompt Sent` together don't fit in
-    /// the pane's own visible height: `Prompt Sent`'s own heading
-    /// says so (`last N of M lines`), and its body is cut down to
-    /// only its own last `N` lines, the ones the heading names --
-    /// the pane's default, unscrolled view ends on the prompt's own
-    /// tail, never its start.
-    #[test]
-    fn tape_normal_detail_lines_prompt_sent_heading_says_so_when_it_does_not_fit() {
-        let theme = crate::theme::Theme::for_name(crate::theme::ThemeName::CatppuccinMocha);
-        let zone = test_zone();
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &zone,
-            no_animation: true,
-        };
-        let screen = prompt_detail_tape_screen(2, 20);
-        let lines = tape_normal_detail_lines(
-            &screen,
-            80,
-            12,
-            None,
-            "2026-01-01T00:00:05Z",
-            false,
-            false,
-            &ctx,
-        );
-        let text = agent_block_lines_text(&lines);
-        assert!(text.contains("Prompt Sent · last"), "{text}");
-        assert!(text.contains("of 8 lines"), "{text}");
-        // Only the prompt's own tail is there, not its start.
-        assert!(!text.contains("Sent number 1 "), "{text}");
-        assert!(text.contains("Sent number 20"), "{text}");
-    }
-
-    /// Not focused, a `Reply` long enough to fill the pane alone
-    /// leaves `Prompt Sent` no room at all -- the whole section is
-    /// dropped, heading included, rather than a heading with
-    /// nothing under it.
-    #[test]
-    fn tape_normal_detail_lines_prompt_sent_heading_handles_a_reply_that_fills_the_pane_alone() {
-        let theme = crate::theme::Theme::for_name(crate::theme::ThemeName::CatppuccinMocha);
-        let zone = test_zone();
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &zone,
-            no_animation: true,
-        };
-        let screen = prompt_detail_tape_screen(40, 20);
-        let lines = tape_normal_detail_lines(
-            &screen,
-            80,
-            10,
-            None,
-            "2026-01-01T00:00:05Z",
-            false,
-            false,
-            &ctx,
-        );
-        let text = agent_block_lines_text(&lines);
-        assert!(!text.contains("Prompt Sent"), "{text}");
-    }
-
-    /// Focused (`Tab`), the pane carries the whole prompt regardless
-    /// of the pane's own height, for `App::scroll_details` to reach
-    /// by scrolling up past the heading.
-    #[test]
-    fn tape_normal_detail_lines_prompt_sent_carries_the_whole_body_once_focused() {
-        let theme = crate::theme::Theme::for_name(crate::theme::ThemeName::CatppuccinMocha);
-        let zone = test_zone();
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &zone,
-            no_animation: true,
-        };
-        let screen = prompt_detail_tape_screen(2, 20);
-        let lines = tape_normal_detail_lines(
-            &screen,
-            80,
-            12,
-            None,
-            "2026-01-01T00:00:05Z",
-            false,
-            true,
-            &ctx,
-        );
-        let text = agent_block_lines_text(&lines);
-        assert!(text.contains("Sent number 1 "), "{text}");
-        assert!(text.contains("Sent number 20"), "{text}");
-        // The whole body follows under the usual heading, which only
-        // the cut, unfocused view replaces with `last N of M lines`.
-        assert!(!text.contains("Prompt Sent \u{b7} last"), "{text}");
-
-        // Focused, it says where the prompt's own last line ends, so
-        // the pane can open with that line at its bottom; unfocused,
-        // or when the prompt fits, it says nothing.
-        let at = |height: usize, focused: bool| {
-            tape_normal_detail_lines_and_prompt_end(
-                &screen,
-                80,
-                height,
-                None,
-                "2026-01-01T00:00:05Z",
-                false,
-                focused,
-                &ctx,
-            )
-        };
-        let (lines, end) = at(12, true);
-        let end = end.expect("the unfocused view cuts this prompt");
-        let through_end = agent_block_lines_text(&lines[..end]);
-        let after_end = agent_block_lines_text(&lines[end..]);
-        assert!(through_end.contains("Sent number 20"), "{through_end}");
-        assert!(!after_end.contains("Sent number"), "{after_end}");
-        assert_eq!(at(12, false).1, None);
-        assert_eq!(at(200, true).1, None);
-    }
-
     /// The pane's own interior text, rows and columns excluding the
     /// border, joined with a single space between rows -- a sentence
     /// `tape_word_wrap` broke across two rows reads back as one
@@ -19749,13 +19780,12 @@ mod golden_tests {
         out.split_whitespace().collect::<Vec<_>>().join(" ")
     }
 
-    /// On the drawn pane, not the heading string: unfocused, a fresh
-    /// selection shows the prompt's own last line, never its first;
-    /// `Tab` focuses the pane on the whole text, opened with that same
-    /// last line at its bottom; scrolling up far enough from there
-    /// reaches the prompt's own first line, under its usual heading.
-    #[test]
-    fn draw_tape_detail_prompt_sent_preview_ends_on_the_tail_and_tab_opens_there_too() {
+    /// The detail pane of `screen` with 12 rows, after each of `keys`.
+    fn prompt_pane_after(
+        screen: &oscilloscope_core::screens::TapeScreen,
+        app: &mut App,
+        keys: &[crossterm::event::KeyCode],
+    ) -> String {
         let theme = crate::theme::Theme::for_name(crate::theme::ThemeName::CatppuccinMocha);
         let zone = test_zone();
         let ctx = DrawCtx {
@@ -19764,88 +19794,254 @@ mod golden_tests {
             zone: &zone,
             no_animation: true,
         };
-        let screen = prompt_detail_tape_screen(2, 60);
         let header = test_run_header(None, None);
-        let mut app = crate::keys::App::new(false);
-        app.selected_path = Some("prime.ask".to_string());
-        let backend = TestBackend::new(50, 14);
-        let mut terminal = Terminal::new(backend).unwrap();
-        terminal
-            .draw(|f| {
-                draw_tape_detail(
-                    f,
-                    f.area(),
-                    &screen,
-                    &header,
-                    &mut app,
-                    None,
-                    "2026-01-01T00:00:05Z",
-                    &ctx,
-                )
-            })
-            .unwrap();
-        let unfocused = pane_text(&terminal);
-        assert!(unfocused.contains("Prompt Sent \u{b7} last"), "{unfocused}");
-        assert!(
-            unfocused.contains("Sent number 60 of the text"),
-            "{unfocused}"
-        );
-        assert!(
-            !unfocused.contains("Sent number 1 of the text"),
-            "{unfocused}"
-        );
-
-        app.pane = Pane::Details;
-        terminal
-            .draw(|f| {
-                draw_tape_detail(
-                    f,
-                    f.area(),
-                    &screen,
-                    &header,
-                    &mut app,
-                    None,
-                    "2026-01-01T00:00:05Z",
-                    &ctx,
-                )
-            })
-            .unwrap();
-        let just_focused = pane_text(&terminal);
-        assert!(
-            just_focused.contains("Sent number 60 of the text"),
-            "{just_focused}"
-        );
-        assert!(
-            !just_focused.contains("Sent number 1 of the text"),
-            "{just_focused}"
-        );
-
-        for _ in 0..30 {
-            app.details_scroll = app.details_scroll.saturating_sub(1);
+        let now = "2026-01-01T00:00:05Z";
+        app.tape_detail_visible = true;
+        let mut terminal = Terminal::new(TestBackend::new(50, 14)).unwrap();
+        let mut keys = keys.iter();
+        loop {
             terminal
-                .draw(|f| {
-                    draw_tape_detail(
-                        f,
-                        f.area(),
-                        &screen,
-                        &header,
-                        &mut app,
-                        None,
-                        "2026-01-01T00:00:05Z",
-                        &ctx,
-                    )
-                })
+                .draw(|f| draw_tape_detail(f, f.area(), screen, &header, app, None, now, &ctx))
                 .unwrap();
+            let Some(&code) = keys.next() else { break };
+            let key = crossterm::event::KeyEvent::from(code);
+            app.handle_key(key, &[], &[], true, false, &[]);
         }
-        let scrolled_up = pane_text(&terminal);
-        assert!(
-            scrolled_up.contains("Sent number 1 of the text"),
-            "{scrolled_up}"
+        let borders = terminal.backend().to_string();
+        format!("{}\n{borders}", pane_text(&terminal))
+    }
+
+    fn app_on_the_prompt() -> App {
+        let mut app = App::new(false);
+        app.selected_path = Some("prime.ask".to_string());
+        app
+    }
+
+    #[test]
+    fn a_finished_prompts_pane_has_the_prompt_then_the_reply_whole() {
+        use crossterm::event::KeyCode::{End, Esc, Home, Tab, Up};
+        let screen = prompt_detail_tape_screen(30, 3);
+        let mut app = app_on_the_prompt();
+        let text = prompt_pane_after(&screen, &mut app, &[]);
+        assert!(text.contains("Prompt Sent \u{b7} 40 t"), "{text}");
+        assert!(text.contains("Sent number 1 of the text"), "{text}");
+        assert!(text.contains(" more "), "{text}");
+        assert!(!text.contains(" above "), "{text}");
+        // The list has the keys until the pane has the focus.
+        let text = prompt_pane_after(&screen, &mut app, &[Tab, End]);
+        assert!(text.contains("Reply number 30 of the text"), "{text}");
+        assert!(text.contains(" above "), "{text}");
+        assert!(!text.contains(" more "), "{text}");
+        let text = prompt_pane_after(&screen, &mut app, &[Up]);
+        assert!(text.contains("\u{2193} 1 more"), "{text}");
+        let text = prompt_pane_after(&screen, &mut app, &[Home]);
+        assert!(text.contains("Status"), "{text}");
+        assert!(!text.contains(" above "), "{text}");
+        prompt_pane_after(&screen, &mut app, &[Esc]);
+        assert_eq!(app.pane, Pane::Tree);
+        prompt_pane_after(&screen, &mut app, &[Tab, Tab]);
+        assert_eq!(app.pane, Pane::Tree);
+    }
+
+    #[test]
+    fn a_pane_is_wrapped_again_only_when_what_it_shows_changes() {
+        use crossterm::event::KeyCode::{End, Tab};
+        let mut screen = prompt_detail_tape_screen(30, 3);
+        let mut app = app_on_the_prompt();
+        app.tape_build = 1;
+        let lines_at = |app: &App| app.tape_detail_lines.as_ref().unwrap().lines.as_ptr();
+        let text = prompt_pane_after(&screen, &mut app, &[]);
+        let at = lines_at(&app);
+        assert_eq!(prompt_pane_after(&screen, &mut app, &[]), text);
+        assert_eq!(lines_at(&app), at);
+        let text = prompt_pane_after(&screen, &mut app, &[Tab, End]);
+        assert!(text.contains("Reply number 30 of the text"), "{text}");
+        let at = lines_at(&app);
+        prompt_pane_after(&screen, &mut app, &[]);
+        assert_eq!(lines_at(&app), at);
+        let detail = screen.selected_detail.as_mut().unwrap();
+        detail.reply = Some("Another reply".to_string());
+        app.tape_build = 2;
+        let text = prompt_pane_after(&screen, &mut app, &[]);
+        assert!(text.contains("Another reply"), "{text}");
+        screen.selected_detail.as_mut().unwrap().reply = None;
+        app.selected_path = Some("prime.other".to_string());
+        let text = prompt_pane_after(&screen, &mut app, &[]);
+        assert!(!text.contains("Another reply"), "{text}");
+    }
+
+    /// A list, code or JSON reads as it was written.
+    #[test]
+    fn a_prompt_and_its_reply_keep_their_own_lines() {
+        let theme = crate::theme::Theme::for_name(crate::theme::ThemeName::CatppuccinMocha);
+        let zone = test_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let mut screen = prompt_detail_tape_screen(1, 1);
+        let lines = |screen: &oscilloscope_core::screens::TapeScreen, title: &str| {
+            let (now, view) = ("2026-01-01T00:00:05Z", DetailView::Beside);
+            let lines = tape_normal_detail_lines(screen, 24, 20, None, now, false, view, &ctx);
+            let lines = lines.iter().map(|l| l.to_string().trim_end().to_string());
+            let section = lines.skip_while(|l| !l.starts_with(title)).skip(1);
+            section.collect::<Vec<_>>()
+        };
+        let detail = screen.selected_detail.as_mut().unwrap();
+        detail.prompt_sent = Some("Two things:\n\n- the plan\n- the risks\n".to_string());
+        detail.reply =
+            Some("{\n  \"plan\": [\"one\"]\n}\nA line that is wider than the pane.".into());
+        let reply = [
+            "{",
+            "  \"plan\": [\"one\"]",
+            "}",
+            "A line that is wider",
+            "than the pane.",
+        ];
+        let sent = lines(&screen, "── Prompt Sent");
+        assert_eq!(
+            sent[..5],
+            ["Two things:", "", "- the plan", "- the risks", ""]
         );
-        assert!(
-            !scrolled_up.contains("Prompt Sent \u{b7} last"),
-            "{scrolled_up}"
-        );
+        assert!(sent[5].starts_with("── Reply"), "{sent:#?}");
+        assert_eq!(lines(&screen, "── Reply"), reply);
+        let detail = screen.selected_detail.as_mut().unwrap();
+        let live = oscilloscope_core::model::PromptLiveFigures {
+            streaming: true,
+            text_tail: detail.reply.take(),
+            ..Default::default()
+        };
+        detail.live = Some(Box::new(live));
+        assert_eq!(lines(&screen, "── Reply So Far"), reply);
+    }
+
+    #[test]
+    fn a_wide_reply_and_prompt_are_shown_whole() {
+        let wide = |from: u32| -> String {
+            let chars = (0..60).map(|n| char::from_u32(from + n).unwrap());
+            chars.collect()
+        };
+        let (reply, sent) = (wide(0x4e00), wide(0x5200));
+        let mut screen = prompt_detail_tape_screen(1, 1);
+        let detail = screen.selected_detail.as_mut().unwrap();
+        detail.reply = Some(format!("ok {reply}"));
+        detail.prompt_sent = Some(sent.clone());
+        // 50 columns: 47 cells of text, so 23 of these characters.
+        let mut app = app_on_the_prompt();
+        app.tape_fullscreen_step = true;
+        let text = prompt_pane_after(&screen, &mut app, &[]);
+        let end = prompt_pane_after(&screen, &mut app, &[crossterm::event::KeyCode::End]);
+        for c in sent.chars() {
+            assert!(text.contains(c) || end.contains(c), "{c}: {text}");
+        }
+        for c in reply.chars() {
+            assert!(text.contains(c) || end.contains(c), "{c}: {end}");
+        }
+    }
+
+    #[test]
+    fn another_selection_starts_the_pane_afresh() {
+        use crossterm::event::KeyCode::{End, Tab};
+        let screen = prompt_detail_tape_screen(30, 3);
+        let mut app = app_on_the_prompt();
+        let text = prompt_pane_after(&screen, &mut app, &[Tab, End]);
+        assert!(text.contains(" above "), "{text}");
+        app.selected_path = Some("prime.other".to_string());
+        let text = prompt_pane_after(&screen, &mut app, &[]);
+        assert!(!text.contains(" above "), "{text}");
+    }
+
+    #[test]
+    fn a_running_prompts_pane_follows_the_end_of_its_reply() {
+        use crossterm::event::KeyCode::{Tab, Up};
+        let running = |words: usize| {
+            let mut screen = prompt_detail_tape_screen(words, 3);
+            let detail = screen.selected_detail.as_mut().unwrap();
+            let live = oscilloscope_core::model::PromptLiveFigures {
+                streaming: true,
+                first_token_elapsed_s: Some(0.2),
+                tokens_sent_estimate: Some(20),
+                tokens_received_estimate: Some(200),
+                text_tail: detail.reply.take(),
+                ..Default::default()
+            };
+            (detail.live, detail.prompt_sent_tokens) = (Some(Box::new(live)), None);
+            screen
+        };
+        let mut app = app_on_the_prompt();
+        let text = prompt_pane_after(&running(1), &mut app, &[]);
+        for part in ["First token", "Received", "Sent"] {
+            assert!(text.contains(part), "{part}: {text}");
+        }
+        for words in [20, 30] {
+            let text = prompt_pane_after(&running(words), &mut app, &[]);
+            let last = format!("Reply number {words} of the text");
+            assert!(text.contains(&last), "{text}");
+        }
+        // Taking the focus doesn't move it; scrolled up, it stays.
+        let text = prompt_pane_after(&running(30), &mut app, &[Tab]);
+        assert!(text.contains("Reply number 30 of the text"), "{text}");
+        prompt_pane_after(&running(30), &mut app, &[Up, Up, Up]);
+        let text = prompt_pane_after(&running(40), &mut app, &[]);
+        assert!(!text.contains("Reply number 40 of the text"), "{text}");
+        assert!(text.contains(" more "), "{text}");
+    }
+
+    #[test]
+    fn a_tools_output_keeps_its_last_20_lines_as_they_were_printed() {
+        let theme = crate::theme::Theme::for_name(crate::theme::ThemeName::CatppuccinMocha);
+        let zone = test_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let mut screen = prompt_detail_tape_screen(1, 1);
+        let printed: Vec<String> = (1..=26).map(|n| format!("  line  {n}")).collect();
+        screen.selected.as_mut().unwrap().detail = oscilloscope_core::screens::FocusDetail::Tool {
+            command: Some("task check".to_string()),
+            exit_code: Some(1),
+            stdout: Some(printed.join("\n")),
+            stderr: None,
+            live: None,
+            http_request: None,
+            http_response: None,
+        };
+        screen.selected.as_mut().unwrap().value_full = Some(printed.join("\n") + "\n");
+        screen.selected_detail = Some(Default::default());
+        let lines_of = |screen: &oscilloscope_core::screens::TapeScreen, view| {
+            let now = "2026-01-01T00:00:05Z";
+            let lines = tape_normal_detail_lines(screen, 60, 20, None, now, false, view, &ctx);
+            let lines = lines.iter().map(|l| l.to_string().trim_end().to_string());
+            lines.collect::<Vec<_>>()
+        };
+        let lines = |view| lines_of(&screen, view);
+        let beside = lines(DetailView::Beside);
+        for lines in [&beside, &lines(DetailView::FullScreen)] {
+            assert!(!lines.iter().any(|l| l.contains("Produced")), "{lines:#?}");
+        }
+        let earlier = beside
+            .iter()
+            .position(|l| l == "… 6 earlier lines")
+            .unwrap();
+        assert_eq!(beside[earlier + 1..], printed[6..]);
+        let whole = lines(DetailView::FullScreen);
+        assert_eq!(whole[whole.len() - 26..], printed);
+        let key = |key: &str| whole.iter().position(|l| l.contains(key)).unwrap();
+        assert!(key("Type") < key("Command") && key("Command") < key("Exit"));
+        // A value of its own, such as the output parsed, is shown too.
+        let mut parsed = screen.clone();
+        parsed.selected.as_mut().unwrap().value_full = Some("{\"lines\": 26}".to_string());
+        let lines = lines_of(&parsed, DetailView::Beside);
+        for part in ["── Produced", "{\"lines\": 26}", "── Output"] {
+            assert!(
+                lines.iter().any(|l| l.starts_with(part)),
+                "{part}: {lines:#?}"
+            );
+        }
     }
 
     /// Issue #703's rules 1/2: a running or finished agent row's
@@ -20373,7 +20569,7 @@ mod golden_tests {
             None,
             now,
             false,
-            false,
+            DetailView::Beside,
             &ctx,
         ));
         assert!(
@@ -20669,7 +20865,7 @@ mod golden_tests {
             None,
             now,
             false,
-            false,
+            DetailView::Beside,
             &ctx,
         ));
         assert!(text.contains("Error"), "{text}");
@@ -20706,7 +20902,7 @@ mod golden_tests {
             None,
             now,
             false,
-            false,
+            DetailView::Beside,
             &ctx,
         ));
         assert!(text.contains("Command"), "{text}");
@@ -20885,7 +21081,7 @@ mod golden_tests {
             None,
             now,
             false,
-            false,
+            DetailView::Beside,
             &ctx,
         ));
         assert!(text.contains("Loop"), "{text}");
@@ -27758,6 +27954,7 @@ mod tape_frame_goldens {
             model,
             state,
             now,
+            dir,
             ..
         } = lanes_moment(which);
         let flat = model.flatten_run_state(&state);
@@ -27786,6 +27983,19 @@ mod tape_frame_goldens {
             zone: &zone,
             no_animation: true,
         };
+        let transcript = screen.selected.as_ref().and_then(|step| {
+            let meta = &flat.get(&step.path)?.meta;
+            let path = (meta["live"]["transcript"].as_str())
+                .or_else(|| meta["raw"]["transcript"].as_str())?;
+            let file = std::path::Path::new(path).file_name()?;
+            let lines = oscilloscope_core::observe::tail_transcript_lines(
+                &dir.join("transcripts").join(file),
+                oscilloscope_core::observe::TRANSCRIPT_TAIL_BYTES,
+            );
+            Some(oscilloscope_core::transcript::build_transcript_view(
+                &lines, false,
+            ))
+        });
         let mut app = App::new(false);
         app.selected_path = selected.map(str::to_string);
         change(&mut app);
@@ -27806,7 +28016,7 @@ mod tape_frame_goldens {
                     None,
                     None,
                     None,
-                    None,
+                    transcript.as_ref(),
                 )
             })
             .unwrap();
@@ -27820,11 +28030,21 @@ mod tape_frame_goldens {
         selected: &str,
         keys: &[crossterm::event::KeyCode],
     ) -> (App, String) {
-        let plan = demo_plan();
-        let (_history_dir, history) = demo_history();
         let run_dir = fixtures_dir().join(run);
         let state = load_json(&run_dir.join("state.live.json"));
         let events = load_events(&run_dir.join("events.jsonl"));
+        ended_tape_of((120, 30), &state, &events, selected, keys)
+    }
+
+    fn ended_tape_of(
+        (width, height): (u16, u16),
+        state: &serde_json::Value,
+        events: &[serde_json::Value],
+        selected: &str,
+        keys: &[crossterm::event::KeyCode],
+    ) -> (App, String) {
+        let plan = demo_plan();
+        let (_history_dir, history) = demo_history();
         let now = state["runtime"]["last_run"]["completed_at"]
             .as_str()
             .unwrap();
@@ -27839,14 +28059,14 @@ mod tape_frame_goldens {
         let mut app = App::new(false);
         app.selected_path = Some(selected.to_string());
         app.tape_run_end_target = Some(selected.to_string());
-        let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         let mut keys = keys.iter();
         loop {
             let (rendered, screen) = build_tape_screen(
                 &plan,
                 &history,
-                &state,
-                &events,
+                state,
+                events,
                 oscilloscope_core::model::ProcessState::exited(false),
                 now,
                 "cof",
@@ -27861,7 +28081,7 @@ mod tape_frame_goldens {
                         None,
                         &[],
                         &mut app,
-                        Some(&state),
+                        Some(state),
                         &ctx,
                         0,
                         now,
@@ -27881,10 +28101,10 @@ mod tape_frame_goldens {
         }
         let buffer = terminal.backend().buffer();
         let line = |y| {
-            let cells = (0..120).map(|x| buffer[(x, y)].symbol());
+            let cells = (0..width).map(|x| buffer[(x, y)].symbol());
             cells.collect::<String>()
         };
-        let text = (0..30).map(line).collect::<Vec<_>>().join("\n");
+        let text = (0..height).map(line).collect::<Vec<_>>().join("\n");
         (app, text)
     }
 
@@ -27952,7 +28172,10 @@ mod tape_frame_goldens {
             let (y, row) = (y as u16, &mock.cells[frame_y as usize]);
             let want: String = row.iter().map(|c| c.0).collect();
             let got: String = (0..mock.width).map(|x| buffer[(x, y)].symbol()).collect();
-            let differs = (0..mock.width - 1).zip(row).find_map(|(x, want)| {
+            // The frame files leave these rows' last blank unstyled.
+            let is_unstyled = frame_y == 0 || frame_y == mock.height - 1;
+            let columns = mock.width - u16::from(is_unstyled);
+            let differs = (0..columns).zip(row).find_map(|(x, want)| {
                 let is_allowed = allowed
                     .iter()
                     .any(|(rows, columns)| rows.contains(&frame_y) && columns.contains(&x));
@@ -27992,14 +28215,12 @@ mod tape_frame_goldens {
 
     #[test]
     fn tape_build_187x61_matches_the_frame() {
-        // The pane is the detail pane's own part (#956 part B).
-        let allowed = [(1..59, 118..187)];
-        assert_lanes_tape_frame("187x61", ("build", None), 0..0, &allowed);
+        assert_lanes_tape_frame("187x61", ("build", None), 0..0, &[]);
     }
 
     #[test]
     fn tape_build_120x30_matches_the_frame() {
-        assert_lanes_tape_frame("120x30", ("build", None), 0..0, &[(1..28, 76..120)]);
+        assert_lanes_tape_frame("120x30", ("build", None), 0..0, &[]);
     }
 
     #[test]
@@ -28009,15 +28230,261 @@ mod tape_frame_goldens {
 
     #[test]
     fn tape_verify_187x61_matches_the_frame() {
-        // An agent running alone and its tool calls in the record are
-        // #956's part C: here the agent is the Now row.
-        let allowed = [(1..59, 118..187), (54..55, 0..118)];
-        assert_lanes_tape_frame("187x61", ("verify", None), 49..53, &allowed);
+        // The lone agent's block (§2.1, "One agent running alone") isn't
+        // drawn: its row and calls are left out, and it is the Now row.
+        assert_lanes_tape_frame("187x61", ("verify", None), 49..53, &[(54..55, 0..118)]);
+    }
+
+    /// What the detail pane of [`draw_lanes_tape`] shows, one line per
+    /// row, with single spaces.
+    fn lanes_pane(which: &str, selected: &str, size: (u16, u16), focused: bool) -> Vec<String> {
+        let buffer = draw_lanes_tape(which, Some(selected), size, |app| {
+            if focused {
+                app.pane = Pane::Details;
+            }
+        });
+        let row = |y| {
+            let cells = (0..size.0).map(|x| buffer[(x, y)].symbol());
+            cells.collect::<String>()
+        };
+        let left = row(1).chars().position(|c| c == '╮').unwrap() + 1;
+        let words = |line: String| {
+            let line: String = line.chars().skip(left).collect();
+            let line = line.trim_matches(['│', ' ']);
+            line.split_whitespace().collect::<Vec<_>>().join(" ")
+        };
+        (1..size.1 - 2).map(|y| words(row(y))).collect()
+    }
+
+    #[test]
+    fn a_selected_phases_pane_has_its_own_figures() {
+        let pane = lanes_pane("build", "prime.build", (187, 61), false);
+        assert!(pane[0].contains("build · Selected"), "{pane:#?}");
+        let shown = [
+            "Edits the planned files in each repository, then compiles and",
+            "tests it.",
+            "",
+            "Status ● Running",
+            "Time 13.9s",
+            "Usual ~46s · 40s–53s · runs 10 of 10",
+            "Tokens 193 kt",
+            "Cost ≥$0.20",
+            "",
+        ];
+        assert_eq!(pane[1..=shown.len()], shown);
+        let pane = lanes_pane("verify", "prime.fix", (120, 30), false);
+        let shown = [
+            "Status ✓ Done",
+            "Time 16.1s",
+            "Usual ~17s · 14s–20s · runs 4 of 10",
+            "Tokens 129 kt",
+            "Cost $0.13",
+        ];
+        assert_eq!(pane[4..4 + shown.len()], shown);
+    }
+
+    #[test]
+    fn a_low_agents_pane_has_the_latest_calls_and_with_the_focus_all_of_them() {
+        let agent = "prime.verify.walk_through";
+        let pane = lanes_pane("verify", agent, (120, 26), false);
+        let rule = pane
+            .iter()
+            .position(|l| l.starts_with("── Transcript · 4 calls"));
+        let rule = rule.unwrap_or_else(|| panic!("{pane:#?}"));
+        let shown = [
+            "… 2 earlier calls",
+            "17:49:24 › bash task order --window",
+            "09:00-11:00 ✓ 2.8s",
+            "17:49:29 › bash task order --change",
+            "14:00-16:00 running 1.0s",
+        ];
+        assert_eq!(pane[rule + 1..rule + 1 + shown.len()], shown);
+        assert!(!pane.iter().any(|l| l.contains(" above")), "{pane:#?}");
+        // It opens on the latest, with the rest above.
+        let pane = lanes_pane("verify", agent, (120, 26), true);
+        assert!(pane[0].contains(" above"), "{pane:#?}");
+        assert!(!pane.iter().any(|l| l.contains("earlier")), "{pane:#?}");
+        for call in ["bash task serve", "read plan.md", "running 1.0s"] {
+            assert!(pane.iter().any(|l| l.contains(call)), "{call}: {pane:#?}");
+        }
+    }
+
+    #[test]
+    fn a_finished_agents_pane_has_what_it_cost_and_every_call() {
+        let pane = lanes_pane("ended", "prime.plan.write_plan", (187, 61), false);
+        assert!(
+            pane[0].contains("plan › write_plan · Selected"),
+            "{pane:#?}"
+        );
+        let at = |start: &str| {
+            let at = pane.iter().position(|l| l.starts_with(start));
+            at.unwrap_or_else(|| panic!("{start:?} is missing: {pane:#?}"))
+        };
+        let fields = [
+            "Status ✓ Done · 20.3s",
+            "Type agent",
+            "Tokens ↑217k ↓1.1k · 218 kt",
+            "Cached 174 kt",
+            "Usual 224 kt -3%",
+            "Share 11%",
+            "Asked Plan this change",
+            "Turn 7",
+            "Tools bash ×1 · grep ×1 · read ×3 · write ×1",
+            "Context 43k",
+            "Files 1 changed · +2 −0",
+            "Cost $0.20",
+            "── Transcript · 6 calls",
+        ];
+        assert!(fields.iter().map(|f| at(f)).is_sorted(), "{pane:#?}");
+        let calls = &pane[at("── Transcript") + 1..][..6];
+        assert!(calls.iter().all(|l| l.contains(" › ") && l.contains(" ✓ ")));
+    }
+
+    /// The pane has the call's own fields and sections, and the figures
+    /// of the phase it makes up.
+    #[test]
+    fn a_phase_that_is_one_call_has_its_usual_time_and_its_cost() {
+        use crossterm::event::KeyCode::{Down, Up};
+        let (app, text) = ended_tape_after("run2", "prime.gate", &[Up]);
+        assert_eq!(app.selected_path.as_deref(), Some("prime.tests"));
+        assert!(text.contains("Usual  ~3s · 3s · runs 3 of 3"), "{text}");
+        assert!(text.contains("Command  sleep 3"), "{text}");
+        assert!(!text.contains("Cost  —"), "{text}");
+        let (app, text) = ended_tape_after("run2", "prime.flaky", &[Down]);
+        assert_eq!(app.selected_path.as_deref(), Some("prime.summary"));
+        for part in ["· runs 3 of 3", "Cost  —", "── Prompt Sent", "── Reply"] {
+            assert!(text.contains(part), "{part:?} is missing:\n{text}");
+        }
+    }
+
+    #[test]
+    fn a_finished_tools_pane_has_its_output_once() {
+        let pane = lanes_pane("ended", "prime.setup.checkout", (187, 61), false);
+        let has = |text: &str| pane.iter().filter(|row| row.contains(text)).count();
+        assert_eq!((has("── Output"), has("── Produced")), (1, 0), "{pane:#?}");
+        let first = pane.iter().position(|row| row == "repo-a at main");
+        let first = first.unwrap_or_else(|| panic!("{pane:#?}"));
+        assert_eq!(pane[first + 1], "repo-b at main");
+        assert_eq!(has("repo-a at main"), 1, "{pane:#?}");
+    }
+
+    #[test]
+    fn the_run_started_pane_has_the_runs_name_file_start_and_engine() {
+        let pane = lanes_pane("ended", "prime", (187, 61), false);
+        assert!(pane[0].contains("Run Started · Selected"), "{pane:#?}");
+        let shown = [
+            "Name change",
+            "File change.yml",
+            "Description Plans a change across two repositories, makes it file",
+            "by file, checks it, and ships it.",
+            "Started 17:47:25",
+            "Engine cof 0.1.0",
+            "",
+        ];
+        assert_eq!(pane[1..=shown.len()], shown);
+    }
+
+    /// The state's own exit code comes before the one in the error's text.
+    #[test]
+    fn an_ended_runs_pane_has_a_handled_failures_exit_code_from_the_state() {
+        let run_dir = fixtures_dir().join("run2");
+        let mut state = load_json(&run_dir.join("state.live.json"));
+        let events = load_events(&run_dir.join("events.jsonl"));
+        state["prime"]["flaky"]["meta"]["exit_code"] = 7.into();
+        let (_, text) = ended_tape_of((120, 40), &state, &events, "prime.flaky", &[]);
+        for part in ["── Handled Failure · flaky", "exit 7 ·", "No such file or"] {
+            assert!(text.contains(part), "{part:?} is missing:\n{text}");
+        }
+    }
+
+    /// A handled failure's command is whole, however long it is.
+    #[test]
+    fn an_ended_runs_pane_wraps_a_handled_failures_command() {
+        use oscilloscope_core::screens::{TapeEndedDetail, TapeHandledFailureDetail};
+        let what = "tool · shell · ./scripts/check --only orders --only carts --verbose";
+        let detail = TapeEndedDetail {
+            ok: true,
+            duration_s: 1.0,
+            start_ts: None,
+            end_ts: None,
+            tokens_sent: 0,
+            tokens_received: 0,
+            usual_total_tokens: None,
+            usual_dev_pct: None,
+            usual_total_s: None,
+            effects_done: 0,
+            effects_planned: None,
+            decision_text: None,
+            largest_label: None,
+            largest_tokens: None,
+            handled_failures: vec![TapeHandledFailureDetail {
+                label: "check".to_string(),
+                what: what.to_string(),
+                exit_on_error: "exit 1".to_string(),
+                error: "failed".to_string(),
+            }],
+            summary: None,
+        };
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let zone = test_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let lines = tape_ended_detail_lines(&detail, 44, &ctx);
+        let lines: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
+        let from = lines.iter().position(|l| l.contains("── Handled")).unwrap() + 1;
+        let to = lines.iter().position(|l| l.starts_with("exit 1")).unwrap();
+        let command: Vec<&str> = lines[from..to].iter().map(|l| l.trim_end()).collect();
+        assert_eq!(command.len(), 2, "{lines:#?}");
+        let is_cut = |l: &&str| l.chars().count() >= 44;
+        assert!(!command.iter().any(is_cut), "{lines:#?}");
+        assert_eq!(command.join(" "), what);
+    }
+
+    /// At 80 columns there is no pane: `enter` opens a step in place of
+    /// the list, and a phase with steps opens and folds as ever.
+    #[test]
+    fn enter_at_80_columns_opens_a_step_in_place_of_the_list() {
+        use crossterm::event::KeyCode::{Down, Enter, Esc, Up};
+        let run_dir = fixtures_dir().join("run2");
+        let state = load_json(&run_dir.join("state.live.json"));
+        let events = load_events(&run_dir.join("events.jsonl"));
+        // Off the row the run's end selected, which has the run's pane.
+        let after = |keys: &[_]| {
+            let keys = [&[Down][..], keys].concat();
+            ended_tape_of((80, 24), &state, &events, "prime.flaky", &keys)
+        };
+        let (_, text) = after(&[]);
+        assert!(text.contains("╭─ Tape"), "{text}");
+        assert!(!text.contains("Prompt Sent"), "{text}");
+        let (_, text) = after(&[Enter]);
+        assert!(text.contains("╭─ summary · Selected"), "{text}");
+        assert!(!text.contains("╭─ Tape"), "{text}");
+        for part in ["Status", "── Prompt Sent", "── Reply"] {
+            assert!(text.contains(part), "{part:?} is missing:\n{text}");
+        }
+        for back in [Enter, Esc] {
+            let (app, text) = after(&[Enter, back]);
+            assert!(text.contains("╭─ Tape"), "{text}");
+            assert_eq!(app.selected_path.as_deref(), Some("prime.summary"));
+        }
+        let mut keys = vec![Up];
+        while after(&keys).0.selected_path.as_deref() != Some("prime.drafts") {
+            keys.push(Up);
+            assert!(keys.len() < 20, "prime.drafts has no row");
+        }
+        keys.push(Enter);
+        let (app, text) = after(&keys);
+        assert!(text.contains("╭─ Tape"), "{text}");
+        assert!(app.tape_opened.contains("prime.drafts"));
     }
 
     #[test]
     fn tape_ended_187x61_matches_the_frame() {
-        assert_lanes_tape_frame("187x61", ("ended", None), 0..0, &[(1..59, 118..187)]);
+        assert_lanes_tape_frame("187x61", ("ended", None), 0..0, &[]);
     }
 
     /// The blanks between the key bar's two halves, which the frame

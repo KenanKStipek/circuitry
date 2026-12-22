@@ -89,5 +89,8 @@ that fails.
 Record it, with `cof` and `electricity` on `PATH`, with
 `python oscilloscope/scripts/record_fixtures.py --lanes-design-fixture`: the ten history runs side by side, then one run
 on each engine, about seven and a half minutes in all. The committed runs are replaced only once every run has finished.
-Absolute paths were replaced with `<SCRUBBED>`; nothing else was edited.
+Absolute paths were replaced with `<SCRUBBED>`. The runs were recorded before the engines kept a failed step's exit code,
+so `meta.exit_code` of the failed `coverage` check was set by hand to the `1` its `error` names, in `verify/` and
+`ended/` on both engines and in the four history runs where it failed; a new recording has it by itself. Nothing else
+was edited.
 `python oscilloscope/scripts/record_fixtures.py --check-no-leaked-paths` checks the committed files for one.
