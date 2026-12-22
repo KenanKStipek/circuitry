@@ -660,9 +660,10 @@ fn fullscreen_step_key_bar_items(wide: bool) -> Vec<(&'static str, &'static str)
 /// Issue #704 rule 5: the full-screen step's own Help, the same
 /// fixed overlay every screen's own uses, listing exactly its own
 /// keys (never whichever screen opened it, whose own keys don't
-/// work while it's open).
-fn fullscreen_help_lines(ctx: &DrawCtx, width: u16) -> Vec<Line<'static>> {
-    const ROWS: &[(&str, &str, &str, &str)] = &[
+/// work while it's open). `0`-`3` are among them only where
+/// `offers_screens`, as on its key bar.
+fn fullscreen_help_lines(ctx: &DrawCtx, offers_screens: bool, width: u16) -> Vec<Line<'static>> {
+    let mut rows = vec![
         ("[ ]", "previous / next effect", "↑ ↓", "scroll"),
         (
             "PgUp PgDn",
@@ -671,15 +672,21 @@ fn fullscreen_help_lines(ctx: &DrawCtx, width: u16) -> Vec<Line<'static>> {
             "scroll to the ends",
         ),
         ("enter", "open a pass (Loop section)", "m", "unfold Meta"),
-        ("0 1 2 3", "Tape Signal Flow Store", "?", "this help"),
-        ("esc", "close · back", "q", "quit · confirms if running"),
     ];
-    let mut lines: Vec<Line<'static>> = ROWS
+    // Issue #714: `T` cycles the theme here too.
+    let quit = ("esc", "close · back", "q", "quit · confirms if running");
+    if offers_screens {
+        rows.push(("0 1 2 3", "Tape Signal Flow Store", "?", "this help"));
+        rows.push(quit);
+        rows.push(("T", "colour theme", "", ""));
+    } else {
+        rows.push(("T", "colour theme", "?", "this help"));
+        rows.push(quit);
+    }
+    let mut lines: Vec<Line<'static>> = rows
         .iter()
         .flat_map(|(k1, d1, k2, d2)| tape_help_row(k1, d1, k2, d2, ctx, width))
         .collect();
-    // Issue #714: `T` cycles the theme here too.
-    lines.extend(tape_help_row("T", "colour theme", "", "", ctx, width));
     for _ in lines.len()..13 {
         lines.push(Line::from(""));
     }
@@ -6097,22 +6104,28 @@ fn draw_paged_help(
 /// (`f`/`m`, folded into the `T` row since the overlay's own close
 /// row already covers `esc`) -- never the close row itself, added
 /// by whichever caller below actually lays out the page(s).
-fn tape_help_keys_rows(ctx: &DrawCtx, is_watch: bool, width: u16) -> Vec<Vec<Line<'static>>> {
-    const ROWS: &[(&str, &str, &str, &str)] = &[
+/// `0`-`3` are listed only where `offers_screens`, as on its key bar.
+fn tape_help_keys_rows(
+    ctx: &DrawCtx,
+    is_watch: bool,
+    offers_screens: bool,
+    width: u16,
+) -> Vec<Vec<Line<'static>>> {
+    let (screens_keys, screens) = if offers_screens {
+        ("0 1 2 3", "Tape Signal Flow Store")
+    } else {
+        ("", "")
+    };
+    let rows = [
         ("↑ ↓", "select a row", "j k", "same as ↑ ↓"),
         ("PgUp PgDn", "move a page", "Home End", "first · last row"),
-        (
-            "g G",
-            "same as Home · End",
-            "0 1 2 3",
-            "Tape Signal Flow Store",
-        ),
+        ("g G", "same as Home · End", screens_keys, screens),
         ("enter", "open the step", "tab", "focus the detail pane"),
         ("p", "previews on or off", "t", "tokens: units or vs usual"),
         ("/", "filter rows", "e", "errors only"),
         ("T", "colour theme", "f m", "follow Now · unfold meta"),
     ];
-    let mut blocks: Vec<Vec<Line<'static>>> = ROWS
+    let mut blocks: Vec<Vec<Line<'static>>> = rows
         .iter()
         .map(|(k1, d1, k2, d2)| tape_help_row(k1, d1, k2, d2, ctx, width))
         .collect();
@@ -7099,8 +7112,12 @@ fn draw_dialog_overlay(
                 width: inner.width.saturating_sub(1),
                 height: inner.height,
             };
-            let paragraph = Paragraph::new(fullscreen_help_lines(ctx, content_area.width))
-                .style(Style::default().bg(ctx.theme.bg_surface));
+            let paragraph = Paragraph::new(fullscreen_help_lines(
+                ctx,
+                area.width >= crate::keys::SCREENS_MIN_WIDTH,
+                content_area.width,
+            ))
+            .style(Style::default().bg(ctx.theme.bg_surface));
             frame.render_widget(paragraph, content_area);
         }
         Dialog::Help if app.screen == oscilloscope_core::screens::Screen::Tape => {
@@ -7116,7 +7133,12 @@ fn draw_dialog_overlay(
             let content_width = popup_width.saturating_sub(3);
             let capacity = help_available_rows(area.height, 5);
             let pages = help_pages(
-                tape_help_keys_rows(ctx, app.is_watch, content_width),
+                tape_help_keys_rows(
+                    ctx,
+                    app.is_watch,
+                    area.width >= crate::keys::SCREENS_MIN_WIDTH,
+                    content_width,
+                ),
                 help_key_header(ctx),
                 tape_help_key_rows(ctx, tape_history_runs, content_width),
                 capacity,
@@ -18052,7 +18074,7 @@ effects:
         for width in [60u16, 72, 73, 74, 80, 120, 187] {
             let content_width = content_width_at(width);
             assert_help_rows_fit(
-                &tape_help_keys_rows(&ctx, false, content_width),
+                &tape_help_keys_rows(&ctx, false, width >= 80, content_width),
                 content_width,
                 "Tape Keys",
                 width,
@@ -18199,6 +18221,10 @@ effects:
             );
             let all_pages = pages.join("\n");
             for phrase in TAPE_PHRASES {
+                // Below 80 columns a run has its Tape only.
+                if width < 80 && *phrase == "Tape Signal Flow Store" {
+                    continue;
+                }
                 assert!(
                     all_pages.contains(phrase),
                     "Tape at {width} cols: {phrase:?} is missing from every page ({} pages):\n{all_pages}",
@@ -18560,6 +18586,76 @@ effects:
             !text.contains("open a group or step"),
             "not the Store's own ordinary Help:\n{text}"
         );
+    }
+
+    /// Below 80 columns `0`-`3` do nothing and the key bars leave them
+    /// out, and so does the Help of the Tape and of the full-screen step.
+    #[test]
+    fn help_lists_the_screens_keys_only_from_80_columns_up() {
+        let plan = demo_plan();
+        let (_history_dir, history) = demo_history();
+        let now = RUN2_FROZEN_NOW;
+        let (state, events) = run2_frozen_at_3_62s();
+        let (rendered, tape_screen) = build_tape_screen(
+            &plan,
+            &history,
+            &state,
+            &events,
+            oscilloscope_core::model::ProcessState::Running,
+            now,
+            "cof 0.1.0",
+            Some("prime.gate.reply"),
+            true,
+        );
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let zone = frame_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        for (fullscreen, title) in [(false, "Help · Tape"), (true, "Help · Step")] {
+            for (width, listed) in [(79, false), (80, true)] {
+                let pages = render_help_pages(
+                    |app, terminal| {
+                        app.screen = oscilloscope_core::screens::Screen::Tape;
+                        app.tape_fullscreen_step = fullscreen;
+                        terminal
+                            .draw(|f| {
+                                draw(
+                                    f,
+                                    &rendered,
+                                    None,
+                                    &[],
+                                    app,
+                                    None,
+                                    &ctx,
+                                    0,
+                                    now,
+                                    Some(&tape_screen),
+                                    None,
+                                    None,
+                                    None,
+                                    None,
+                                )
+                            })
+                            .unwrap();
+                    },
+                    width,
+                );
+                let text = pages.join("\n");
+                assert!(text.contains(title), "{width} columns:\n{text}");
+                assert!(text.contains("colour theme"), "{width} columns:\n{text}");
+                for entry in ["0 1 2 3", "Tape Signal Flow Store"] {
+                    assert_eq!(
+                        text.contains(entry),
+                        listed,
+                        "{title} at {width} columns, {entry:?}:\n{text}"
+                    );
+                }
+            }
+        }
     }
 
     /// Issue #704's own key-sequence test: the same effect selected
