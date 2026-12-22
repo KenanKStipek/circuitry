@@ -5,9 +5,8 @@
 document is the intent and §6.3 describes what ships today. §8 lists the differences.*
 
 Figures: `frames/<screen>--<state>--<cols>x<rows>.mock` (plain text, every state) and `.png` (the same frames).
-`gallery.html` shows the pages in three colour themes with keyboard navigation; `gallery-states.html`
-every state and size. Neither gallery has the Flow or the Signal: their frames are in `frames/` alone.
-Regenerating them is Appendix B.
+`gallery.html` shows every screen and state at 187×61 in three colour themes with keyboard navigation;
+`gallery-states.html` every frame at every size, the too-small screen included. Regenerating them is Appendix B.
 
 ---
 
@@ -1239,6 +1238,10 @@ document and builds both galleries. Builders draw with the tui-design skill's mo
 
 - `demo/run2`: one good run of `demo.yml` on cof, frozen at 3.62 s for the single-run frames; `demo/run`: the
   failed run; `demo/hist/run-h1..3`: three history runs whose per-step medians are "usual".
+
+The two galleries are built from `frames/` alone by `python oscilloscope/scripts/build_galleries.py`, which puts the
+187×61 frames in `gallery.html` and every frame in `gallery-states.html`, each once and under its own name. Run it
+after a frame changes; `--check` says whether either gallery is stale.
 
 The Tape won a five-judge bracket of ten concepts (`design/bracket/REPORT.md`): three Claude models and two
 local models judged plain-text frames under neutral labels; the tape beat the instruments concept 4–1 in the
