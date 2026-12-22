@@ -289,10 +289,8 @@ pub fn largest_stacked_column(buckets: &[&BTreeMap<usize, u64>]) -> u64 {
         .unwrap_or(0)
 }
 
-/// `frac` in `(0, 1]`, the same rounding
-/// [`crate::screens`]'s single-run Signal chart already uses for a
-/// sent bar's own partial top cell -- kept here too since a stacked
-/// column's own partial cap uses the identical eighths scale.
+/// `frac` in `(0, 1]`: the glyph of a stacked column's partial top
+/// cell, to the nearest eighth as on a Signal tile.
 pub fn sent_partial_glyph(frac: f64) -> char {
     const GLYPHS: [char; 8] = [
         '\u{2581}', '\u{2582}', '\u{2583}', '\u{2584}', '\u{2585}', '\u{2586}', '\u{2587}',
@@ -303,7 +301,7 @@ pub fn sent_partial_glyph(frac: f64) -> char {
 }
 
 /// A received bar's own partial cell, upper-anchored the same way
-/// the single-run chart's own received column already rounds one.
+/// a Signal tile rounds one.
 pub fn received_partial_glyph(frac: f64) -> char {
     if frac >= 0.75 {
         '\u{2588}'
@@ -495,8 +493,7 @@ pub fn finished_prompt_first_and_extra(
     };
     // A run with no finished prompt or reflector at all -- every
     // one of its own effects a tool step -- falls back to its
-    // finished tool steps instead, the same widening issue #702
-    // already gave the single-run Signal's own Largest reading, so
+    // finished tool steps instead (issue #702), so
     // such a run still shows something finished here. A run with
     // any finished prompt or reflector keeps reading only those, so
     // a tool step that finishes earlier never pre-empts the frame's
@@ -630,8 +627,7 @@ pub fn build_combined_signal(
     let now_offset = duration_seconds(anchor_ts, now).unwrap_or(0.0);
     let now_col = column_of(now_offset);
     // Peak and Quiet read only up to the cursor's own column (Now's,
-    // when not scrubbed), the same moment a single run's own Signal
-    // stops reading its own Readings at once scrubbed away from Now.
+    // when not scrubbed).
     let view_col = cursor_col.unwrap_or(now_col);
 
     let labelled_ids: Vec<(Option<&str>, Option<&str>)> = inputs

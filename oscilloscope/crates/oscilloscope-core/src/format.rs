@@ -343,10 +343,7 @@ pub fn format_share_pct(share_pct: f64) -> String {
 
 /// A real dotted path, relative to `ancestor_path`, as a " › "-joined
 /// breadcrumb (`reviews › iter_1 › review`) -- the Store screen's own
-/// table row label (relative to the whole run, issue #695) and the
-/// Signal's own step breadcrumb (`screens::signal_breadcrumb`), both
-/// built by calling this with a different `ancestor_path` rather than
-/// a second, possibly-diverging copy of the stripping rule. `path`
+/// table row label (relative to the whole run, issue #695). `path`
 /// unchanged if it doesn't actually start with `ancestor_path` (never
 /// expected, since every path this is called with always descends
 /// from the tree it was read out of).

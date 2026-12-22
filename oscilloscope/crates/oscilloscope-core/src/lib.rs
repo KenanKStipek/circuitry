@@ -37,6 +37,8 @@ pub mod render;
 pub mod screens;
 pub mod select;
 pub(crate) mod sightings;
+pub mod spending;
+pub mod spending_screen;
 pub mod step_name;
 pub mod store;
 pub mod summary;

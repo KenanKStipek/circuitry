@@ -31,6 +31,7 @@ mod icon;
 mod keys;
 mod man;
 mod registry_io;
+mod spending_view;
 mod store_view;
 mod tape_record;
 mod terminal;
@@ -2486,39 +2487,10 @@ fn running_agent_transcript(
     Some(view)
 }
 
-/// Issue #862's own fit-to-run zoom: the column width that fits
-/// the whole run (so far, measured to the run's own end once it
-/// has one) inside a pane `terminal_width` columns wide -- no lower
-/// bound of a minute, so a run of 58 seconds fits at well under a
-/// second per column, same as a run of three hours fits at well
-/// over one.
-fn signal_fit_column_ms(run_elapsed_s: f64, terminal_width: u16) -> u64 {
-    let data_width = keys::signal_data_width(terminal_width);
-    let elapsed_ms = (run_elapsed_s.max(0.0) * 1000.0).ceil() as u64;
-    elapsed_ms.div_ceil(data_width).max(1)
-}
-
-/// The run's own length so far, measured to its own end once it has
-/// one, never the wall clock still ticking past it -- shared by the
-/// fit-to-run column width below and, cached onto `app`, by the
-/// zoom keys' own whole-run rule (issue #862), which needs the same
-/// figure before the next draw has a fresh one ready.
-fn signal_run_elapsed_s(header: &oscilloscope_core::render::Header, now: &str) -> f64 {
-    let fit_now = header.run_end_ts.as_deref().unwrap_or(now);
-    header
-        .run_start_ts
-        .as_deref()
-        .and_then(|start| oscilloscope_core::observe::duration_seconds(start, fit_now))
-        .unwrap_or(0.0)
-}
-
-/// Screen 1's own model (issue #688, design v1 part 2), built only
-/// while it's actually on display -- the same performance rule the
-/// other three screens' own `_if_active` builders follow. Caches the
-/// run's own elapsed length and the terminal's own width onto `app`
-/// regardless of whether the Signal screen is actually on display,
-/// so the zoom keys have a fresh figure to read the moment the user
-/// switches onto it (issue #862).
+/// The Signal's model, built only while it is on display. While
+/// following it selects by itself, as it does on the run's own row. An
+/// open step is the shared selection; without one to show, the step
+/// closes, so that the keys act on the ledger that is drawn instead.
 fn build_signal_screen_if_active(
     app: &mut App,
     render_state: &oscilloscope_core::render::RenderState,
@@ -2526,40 +2498,41 @@ fn build_signal_screen_if_active(
     model: &oscilloscope_core::model::RunModel,
     state: Option<&serde_json::Value>,
     now: &str,
-    terminal_width: u16,
-) -> Option<oscilloscope_core::screens::SignalScreen> {
-    let run_elapsed_s = signal_run_elapsed_s(&render_state.header, now);
-    app.signal_run_elapsed_ms = (run_elapsed_s.max(0.0) * 1000.0).ceil() as u64;
-    app.signal_terminal_width = terminal_width;
+) -> Option<oscilloscope_core::spending_screen::SpendingScreen> {
     if app.screen != oscilloscope_core::screens::Screen::Signal {
         return None;
     }
     let empty = serde_json::Value::Null;
     let flat = model.flatten_run_state(state.unwrap_or(&empty));
-    // Issue #862: fit-to-run computes its own column width fresh
-    // every draw from the run's own current length -- never a value
-    // read back from `app`, which has nowhere to stash one that
-    // would stay right as the run (and the terminal) keep changing.
-    let column_ms = if app.signal_fit_to_run {
-        signal_fit_column_ms(run_elapsed_s, terminal_width)
-    } else {
-        app.signal_column_ms
-    };
-    Some(oscilloscope_core::screens::build_signal(
-        &render_state.rows,
-        &render_state.unfolded_rows,
-        &render_state.header,
-        &flat,
+    let source = oscilloscope_core::spending::SpendingSource {
+        rows: &render_state.unfolded_rows,
+        flat: &flat,
         plan,
-        model,
+        header: &render_state.header,
         state,
-        column_ms,
-        app.signal_cursor_col,
-        app.selected_path.as_deref(),
+        model,
         now,
-        app.fold_enabled,
-        &app.tape_expanded_quick_steps,
-    ))
+    };
+    let selected = details_selection_path(app);
+    let mut screen = oscilloscope_core::spending_screen::SpendingScreen::build(
+        &source,
+        &render_state.rows,
+        selected.as_deref().filter(|_| !app.follow),
+    );
+    if app.tape_fullscreen_step {
+        if let Some(path) = &selected {
+            screen.show_step(&source, path);
+        }
+        app.tape_fullscreen_step = screen.open_step.is_some();
+    }
+    let mut running = HashSet::new();
+    screen.spending.add_open_targets(&mut |transcript| {
+        running.insert(transcript.to_string());
+        running_agent_transcript(transcript, &mut app.flow_transcripts)
+    });
+    app.flow_transcripts
+        .retain(|path, _| running.contains(path));
+    Some(screen)
 }
 
 /// Issue #637 (extended by #688 to screen 1, #678 to screen 0, #703
@@ -2573,14 +2546,14 @@ fn focused_agent_transcript_path(
     app: &App,
     tape_screen: Option<&oscilloscope_core::screens::TapeScreen>,
     flow_screen: Option<&oscilloscope_core::screens::FlowScreen>,
-    signal_screen: Option<&oscilloscope_core::screens::SignalScreen>,
+    signal_screen: Option<&oscilloscope_core::spending_screen::SpendingScreen>,
     store_screen: Option<&oscilloscope_core::data_store::DataStoreScreen>,
 ) -> Option<String> {
     use oscilloscope_core::screens::{FocusDetail, Screen};
     let step = match app.screen {
         Screen::Tape => tape_screen.and_then(|t| t.selected.as_ref()),
         Screen::Flow => flow_screen.and_then(|f| f.selected_step.as_ref()),
-        Screen::Signal => signal_screen.and_then(|t| t.selected.as_ref()),
+        Screen::Signal => signal_screen.and_then(|t| t.open_step.as_ref()),
         Screen::Store => store_screen.and_then(|t| t.step.as_ref()),
     }?;
     match &step.detail {
@@ -2633,7 +2606,7 @@ fn tail_focused_transcript(
     app: &App,
     tape_screen: Option<&oscilloscope_core::screens::TapeScreen>,
     flow_screen: Option<&oscilloscope_core::screens::FlowScreen>,
-    signal_screen: Option<&oscilloscope_core::screens::SignalScreen>,
+    signal_screen: Option<&oscilloscope_core::spending_screen::SpendingScreen>,
     store_screen: Option<&oscilloscope_core::data_store::DataStoreScreen>,
     cache: &mut TranscriptTailCache,
 ) -> Option<oscilloscope_core::transcript::TranscriptView> {
@@ -2954,7 +2927,6 @@ fn run_tui(
         &model,
         current_state.as_ref(),
         &now_str,
-        terminal.size().unwrap_or_default().width,
     );
     let mut transcript_cache = TranscriptTailCache::default();
     let mut transcript_view = tail_focused_transcript(
@@ -3224,7 +3196,6 @@ fn run_tui(
                 &model,
                 current_state.as_ref(),
                 &now_str,
-                terminal.size().unwrap_or_default().width,
             );
             transcript_view = tail_focused_transcript(
                 &app,
@@ -3446,7 +3417,6 @@ fn run_tui(
                             &model,
                             current_state.as_ref(),
                             &now_str,
-                            terminal.size().unwrap_or_default().width,
                         );
                         transcript_view = tail_focused_transcript(
                             &app,
@@ -4880,7 +4850,6 @@ fn run_tui_watch(
         &model,
         last_state.as_ref(),
         &now_str,
-        terminal.size().unwrap_or_default().width,
     );
     let mut transcript_cache = TranscriptTailCache::default();
     let mut transcript_view = tail_focused_transcript(
@@ -5265,7 +5234,6 @@ fn run_tui_watch(
                 &model,
                 last_state.as_ref(),
                 &now_str,
-                terminal.size().unwrap_or_default().width,
             );
             transcript_view = tail_focused_transcript(
                 &app,
@@ -5443,7 +5411,6 @@ fn run_tui_watch(
                             &model,
                             last_state.as_ref(),
                             &now_str,
-                            terminal.size().unwrap_or_default().width,
                         );
                         transcript_view = tail_focused_transcript(
                             &app,
@@ -7594,26 +7561,6 @@ mod tests {
         assert_eq!(app.selected_path.as_deref(), Some("prime.wrapup.notify"));
     }
 
-    /// A run of 58 seconds fits at well under a second per column:
-    /// 58s over a 187-wide terminal, about 173 data columns once
-    /// the gutter is subtracted.
-    #[test]
-    fn signal_fit_column_ms_fits_a_58_second_run_finer_than_a_minute() {
-        let ms = signal_fit_column_ms(58.0, 187);
-        assert!(ms < 1_000, "{ms}");
-        assert!(ms > 0, "{ms}");
-    }
-
-    /// A run of over three hours fits at well over a minute per
-    /// column -- fit must keep widening past the old zoom table's
-    /// own coarsest step, never cap there.
-    #[test]
-    fn signal_fit_column_ms_fits_a_run_over_three_hours_coarser_than_a_minute() {
-        let three_hours_and_change = 3.0 * 3_600.0 + 90.0;
-        let ms = signal_fit_column_ms(three_hours_and_change, 187);
-        assert!(ms > 60_000, "{ms}");
-    }
-
     /// Issue #870: the very first run id a watch ever sees, from
     /// either signal, is a baseline -- there is no run being
     /// replaced yet for it to be a switch away from.
@@ -8841,6 +8788,172 @@ mod tests {
         );
     }
 
+    /// A run on the Signal: each state osi reads, each key and what is
+    /// then drawn, as in `run_tui`'s loop.
+    struct SignalRun {
+        app: App,
+        model: RunModel,
+        state: serde_json::Value,
+    }
+
+    impl SignalRun {
+        const NOW: &'static str = "2026-01-01T00:00:09Z";
+
+        /// The prompt `build` runs in its pass `index`.
+        fn start_pass(&mut self, index: u64) {
+            self.state["prime"]["build"][format!("iter_{index}")] = serde_json::json!({
+                "value": null, "meta": {"created_at": "2026-01-01T00:00:02Z"},
+                "ask": {"value": null, "meta": {"created_at": "2026-01-01T00:00:02Z",
+                    "adapter": "openai", "prompt_sent": "Which files?"}},
+            });
+        }
+
+        fn new() -> Self {
+            let mut app = App::new(false);
+            app.screen = oscilloscope_core::screens::Screen::Signal;
+            let state = serde_json::json!({
+                "prime": {"value": null, "meta": {"created_at": "2026-01-01T00:00:00Z"},
+                    "build": {"value": null, "meta": {"created_at": "2026-01-01T00:00:01Z",
+                        "progress": {"done": 0, "total": 3}}}}
+            });
+            let model = RunModel::new();
+            let mut run = SignalRun { app, model, state };
+            run.start_pass(0);
+            run
+        }
+
+        fn screen(&mut self) -> String {
+            let plan = PlanTree::empty();
+            let rendered = oscilloscope_core::render::build_folded(
+                "do-thing.yml",
+                "cof",
+                &plan,
+                &mut self.model,
+                Some(&self.state),
+                ProcessState::Running,
+                9.0,
+                Self::NOW,
+                &[],
+                true,
+                &Default::default(),
+            );
+            self.app.reconcile_folding(&rendered.rows);
+            self.app.flow_rows = rendered.unfolded_rows.clone();
+            let screen = build_signal_screen_if_active(
+                &mut self.app,
+                &rendered,
+                &plan,
+                &self.model,
+                Some(&self.state),
+                Self::NOW,
+            );
+            let ctx = tui::DrawCtx {
+                theme: &theme::Theme::for_name(theme::ThemeName::CatppuccinMocha),
+                theme_banner: None,
+                zone: &LocalZone,
+                no_animation: true,
+            };
+            let backend = ratatui::backend::TestBackend::new(120, 30);
+            let mut terminal = ratatui::Terminal::new(backend).unwrap();
+            let (app, state) = (&mut self.app, Some(&self.state));
+            let screen = screen.as_ref();
+            terminal
+                .draw(|f| {
+                    tui::draw(
+                        f,
+                        &rendered,
+                        None,
+                        &[],
+                        app,
+                        state,
+                        &ctx,
+                        0,
+                        Self::NOW,
+                        None,
+                        None,
+                        None,
+                        screen,
+                        None,
+                    )
+                })
+                .unwrap();
+            let cells = terminal.backend().buffer().content().iter();
+            cells.map(|cell| cell.symbol()).collect()
+        }
+
+        fn press(&mut self, code: event::KeyCode) -> String {
+            let key = event::KeyEvent::from(code);
+            self.app.handle_key(key, &[], &[], true, false, None);
+            self.screen()
+        }
+    }
+
+    const LEDGER_HEAD: &str = "CALLS";
+
+    #[test]
+    fn the_signals_open_step_stays_when_another_call_starts_under_its_row() {
+        let mut run = SignalRun::new();
+        assert!(run.screen().contains(LEDGER_HEAD));
+        let opened = run.press(event::KeyCode::Enter);
+        assert!(opened.contains("ask · Selected"), "{opened}");
+        assert!(!opened.contains(LEDGER_HEAD));
+        run.start_pass(1);
+        let later = run.screen();
+        assert!(later.contains("ask · Selected"), "{later}");
+        assert_eq!(
+            run.app.selected_path.as_deref(),
+            Some("prime.build.iter_0.ask")
+        );
+    }
+
+    #[test]
+    fn enter_opens_the_signals_step_and_closes_it() {
+        let mut run = SignalRun::new();
+        run.screen();
+        assert!(!run.press(event::KeyCode::Enter).contains(LEDGER_HEAD));
+        assert!(run.press(event::KeyCode::Enter).contains(LEDGER_HEAD));
+        assert!(!run.press(event::KeyCode::Enter).contains(LEDGER_HEAD));
+        assert!(run.press(event::KeyCode::Esc).contains(LEDGER_HEAD));
+    }
+
+    /// `[` and `]` go to every step that has started, whether or not it
+    /// is a row's only call.
+    #[test]
+    fn the_signals_open_step_moves_to_a_loop_and_to_a_loops_call() {
+        let mut run = SignalRun::new();
+        run.screen();
+        run.press(event::KeyCode::Enter);
+        run.start_pass(1);
+        run.screen();
+        for (code, path, title) in [
+            (']', "prime.build.iter_1.ask", "ask · Selected"),
+            ('[', "prime.build", "build · Selected"),
+        ] {
+            let mut at_path = false;
+            for _ in 0..5 {
+                let screen = run.press(event::KeyCode::Char(code));
+                assert!(!screen.contains(LEDGER_HEAD), "{screen}");
+                at_path = run.app.selected_path.as_deref() == Some(path);
+                if at_path {
+                    assert!(screen.contains(title), "{screen}");
+                    break;
+                }
+            }
+            assert!(at_path, "`{code}` gets to {path}");
+        }
+    }
+
+    /// The keys must not stay with a step that isn't drawn.
+    #[test]
+    fn the_signals_open_step_closes_when_its_step_is_gone() {
+        let mut run = SignalRun::new();
+        run.screen();
+        run.press(event::KeyCode::Enter);
+        run.app.selected_path = Some("prime.elsewhere".to_string());
+        assert!(run.screen().contains(LEDGER_HEAD));
+        assert!(!run.app.tape_fullscreen_step);
+    }
+
     fn agent_running_state_for_transcript_path_test() -> serde_json::Value {
         serde_json::json!({"prime": {"value": null, "meta": {"completed_at": null},
             "fix": {"value": null, "meta": {"created_at": "2026-01-01T00:00:00Z", "completed_at": null,
@@ -8907,22 +9020,21 @@ mod tests {
                 .unwrap_or_default(),
             oscilloscope_core::track::Track::default(),
         );
-        let signal_screen = oscilloscope_core::screens::build_signal(
+        let source = oscilloscope_core::spending::SpendingSource {
+            rows: &rendered.unfolded_rows,
+            flat: &flat,
+            plan: &plan,
+            header: &rendered.header,
+            state: Some(&state),
+            model: &model,
+            now: "2026-01-01T00:00:01Z",
+        };
+        let mut signal_screen = oscilloscope_core::spending_screen::SpendingScreen::build(
+            &source,
             &rendered.rows,
-            &rendered.unfolded_rows,
-            &rendered.header,
-            &flat,
-            &plan,
-            &model,
-            Some(&state),
-            100,
-            None,
-            None,
-            "2026-01-01T00:00:01Z",
-            true,
-            &Default::default(),
+            Some("prime.fix"),
         );
-
+        signal_screen.show_step(&source, "prime.fix");
         let store_screen = oscilloscope_core::data_store::build_data_store(
             &rendered.unfolded_rows,
             &rendered.header,
