@@ -551,6 +551,12 @@ When the phases don't fit in one row, `Start` and `End` go first and the
 track then wraps onto a second row. `▾ Now` stands over the running
 phase.
 
+A finished phase shows what happened in it below its station (`└`): the
+steps that failed (`✗`, in the warning colour when the run carried on),
+its warnings (`▲`), the `if`s that took `else` (`◆ clean_first → else`),
+and how many took `then` (`+1 routine`). When the running calls need the
+rows, all of these fold away; the Story keeps every one.
+
 Below the track the running phase is opened under a rule with its name
 and how many calls run in it (`build  ⟳ repos · 2 at once · 8 running`):
 

@@ -3106,9 +3106,9 @@ screen too, in `tui::tape_frame_goldens::flow_build_187x61_matches_
 the_frame` and its siblings (`assert_lanes_frame`), from the recorded
 run in `design/fixtures/lanes/` with its ten earlier runs as history.
 Each names the cells it leaves out, which osi doesn't draw (issue
-#941): usual times and the ETA they give, decisions under their
-phase, a lone agent's rows and `ahead`, and `t Timeline` in the key
-bar; and (issue #956) a running run's cost and the items that name a
+#941): usual times and the ETA they give, a lone agent's rows and
+`ahead`, and `t Timeline` in the key bar; and (issue #956) a running
+run's cost and the items that name a
 step on the status line.
 
 Engine parity for the rail follows the same pattern issue #635's
@@ -4622,6 +4622,41 @@ level only. `▾ Now` stands above the running phase, on the breadcrumb's row wh
 would leave a running call without one. Once the run has ended (`Track::run_ended`, from the
 header's own status), a phase that never ran, such as one in a branch not taken, is faint and reads
 `not run` where its time would be, and `End` is lit whichever phases ran.
+
+**What hangs from a phase.** A finished phase carries what happened in it (`Phase::hangers`, made
+by `hangers::phase_hangers`), in this order: its failed steps (`✗ coverage failed`), its warnings
+(`▲` and the message of a `report` with `level: warning`), its `if`s that took `else`
+(`◆ clean_first → else`), and how many took `then` (`+1 routine`). The same step saying the same
+thing again, in another pass, is one text with `×2`; nothing but an `if` that took `then` is ever
+only counted. Each keeps when it happened, every time it did (`Hanger::times`). `phase_hangers` gives
+a running phase what it has had so far; the track draws none for it, nor for one that never ran.
+
+- A *failed step* is the innermost one: a container that failed with a step in it isn't one more. It
+  was handled when its own `on_error`, or that of a container it is in, let the run carry on, and its
+  `✗` is then in the warning colour. It is named as a call's row is.
+- An `if` that is no phase of its own, a `report`, and an event without a path of its own belong to the
+  phase before them, or to the first. An unnamed `if` or `report` at the level itself has only the
+  level's path in its event: it belongs to the phase of this level that had started last by then,
+  not to what a branch running beside it had started.
+- *Where a decision comes from:* the `decision` lines of `--events`, for every `if` they name. A
+  named `if` they say nothing of is read from its node, `meta.branch`: a run watched from its state
+  alone has only those. An unnamed `if` leaves no node, so without events it isn't there. It reads
+  its condition, or plain `if` when several share a container and the lines can't be told apart. A
+  `while` loop's own `decision` lines are not read.
+- *Where a warning comes from:* the `report` lines, and for a named `report` without one its node.
+- *How they are kept:* `RunModel` keeps each decision and warning as its event or state arrives
+  (`sightings.rs`), by the step's path without pass numbers and what it said, at most 50,000 of
+  either. An event takes the place of what the step's node said. After another `run_start`, what a
+  resumed run says again takes the place of what it said before, in order at each path, so it
+  counts once. What hangs from the phases is worked out once for each new event or state
+  (`RunModel::hangers`), and a redraw reads that.
+
+`flow_track::hanger_rows` draws them below the row of stations they belong to, from the last station
+to the first, each as high as it goes with a blank cell between it and what is right of it, and a
+`│` above it up to its station. A phase with more than fits up to the pane's edge goes on in the row
+below; a single text wider than that ends in `⋯`. They are drawn all or none: when they would leave a
+running lane or call without a row (`track::running_rows_fit`), or don't fit in the pane, they all
+fold away, and `▾ Now` stands on the breadcrumb's row.
 
 **The opened phase.** A rule names each running phase, how many calls run in it and, when the
 phase comes down to one loop or `dynamic` (`track::open_phase` passes through containers with one

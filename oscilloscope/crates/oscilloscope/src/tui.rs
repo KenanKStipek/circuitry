@@ -29016,7 +29016,7 @@ mod tape_frame_goldens {
     #[test]
     fn flow_keys_reach_only_what_is_drawn() {
         let (rendered, screen, now) = build_lanes_flow_screen("build", None);
-        let app = flow_lists_drawn(&rendered, &screen, &now, (187, 61));
+        let app = flow_lists_drawn(&rendered, &screen, &now, (187, 70));
         let all = (app.flow_phase_stations, app.flow_opened_rows);
         assert_eq!(all.0.first().map(String::as_str), Some("prime"));
         let app = flow_lists_drawn(&rendered, &screen, &now, (120, 30));
@@ -29200,17 +29200,14 @@ mod tape_frame_goldens {
     }
 
     /// Compares the whole screen with a frame. Inside the Flow pane
-    /// `decision_rows` are the frame's rows of decisions under their
-    /// phase and `blank_rows` those of a lone agent and `ahead`; the
-    /// pane is drawn again without the first kind's height, so every
-    /// other row keeps its place; osi's track draws no usual times
-    /// (issue #941): right of a waiting phase it is compared without
-    /// its padding, and `of ~`/`~`/`runs` figures not at all. The key
-    /// bar is compared without `t Timeline`.
+    /// `blank_rows` are the frame's rows of a lone agent and `ahead`,
+    /// which osi doesn't draw, nor usual times (issue #941): right of
+    /// a waiting phase the track is compared without its padding, and
+    /// `of ~`/`~`/`runs` figures not at all. The key bar is compared
+    /// without `t Timeline`.
     fn assert_lanes_frame(
         name: &str,
         (which, selected): (&str, Option<&str>),
-        decision_rows: std::ops::Range<u16>,
         blank_rows: std::ops::Range<u16>,
     ) {
         let (rendered, screen, now) = build_lanes_flow_screen(which, selected);
@@ -29229,8 +29226,7 @@ mod tape_frame_goldens {
         while mock.cells[pane as usize][0].0 != '╰' {
             pane += 1;
         }
-        let height = pane - decision_rows.len() as u16;
-        let mut terminal = Terminal::new(TestBackend::new(mock.width, height)).unwrap();
+        let mut terminal = Terminal::new(TestBackend::new(mock.width, pane)).unwrap();
         terminal
             .draw(|f| {
                 let area = f.area();
@@ -29253,8 +29249,7 @@ mod tape_frame_goldens {
                 .collect()
         };
         let mut wrong = Vec::new();
-        let frame_rows = (1..=pane).filter(|y| !decision_rows.contains(y));
-        for (y, frame_y) in frame_rows.enumerate() {
+        for (y, frame_y) in (1..=pane).enumerate() {
             let y = y as u16;
             if blank_rows.contains(&frame_y) {
                 continue;
@@ -29370,6 +29365,80 @@ mod tape_frame_goldens {
             .flat_map(|(y, columns)| columns.map(move |x| (x, y)))
             .collect();
         assert_matches_mock(buffer, &mock, name, &cells);
+    }
+
+    /// What hangs from the phases takes rows only while every running
+    /// lane and call keeps its own. It folds away all at once, and
+    /// `▾ Now` moves up beside the breadcrumb.
+    #[test]
+    fn flow_decisions_fold_away_before_a_running_call_loses_its_row() {
+        for which in ["build", "check"] {
+            let (rendered, screen, now) = build_lanes_flow_screen(which, None);
+            let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+            let zone = frame_zone();
+            let ctx = DrawCtx {
+                theme: &theme,
+                theme_banner: None,
+                zone: &zone,
+                no_animation: true,
+            };
+            // The rows of the Flow pane alone, `height` rows high.
+            let pane = |height: u16| -> Vec<String> {
+                let mut app = App::new(false);
+                let mut terminal = Terminal::new(TestBackend::new(187, height)).unwrap();
+                terminal
+                    .draw(|f| {
+                        let area = f.area();
+                        draw_flow_track_pane(
+                            f,
+                            area,
+                            &screen,
+                            &rendered.header,
+                            &mut app,
+                            theme.border_focused,
+                            &ctx,
+                            &now,
+                        )
+                    })
+                    .unwrap();
+                let buffer = terminal.backend().buffer();
+                (0..height)
+                    .map(|y| (0..187).map(|x| buffer[(x, y)].symbol()).collect())
+                    .collect()
+            };
+            let running = |rows: &[String]| rows.iter().filter(|row| row.contains("═ ● ")).count();
+            let hangs = |rows: &[String]| rows.iter().filter(|row| row.contains("└ ")).count();
+            let whole = pane(80);
+            let (all_running, all_hangers) = (running(&whole), hangs(&whole));
+            assert!(all_running > 0 && all_hangers > 0);
+            let idle = |rows: &[String]| {
+                rows.iter()
+                    .filter(|row| row.contains("═ ✓ ") || row.contains("═ · "))
+                    .count()
+            };
+            let (mut folded, mut idle_while_hanging) = (0, 0);
+            for height in (14..80).rev() {
+                let rows = pane(height);
+                let now_row = rows.iter().position(|row| row.contains("▾ Now"));
+                if hangs(&rows) > 0 {
+                    idle_while_hanging = idle(&rows);
+                    assert_eq!(folded, 0, "{which}: back at {height} rows");
+                    assert_eq!(hangs(&rows), all_hangers, "{which} at {height}");
+                    assert_eq!(running(&rows), all_running, "{which} at {height}");
+                    assert_eq!(now_row, Some(2), "{which} at {height}");
+                } else {
+                    folded += 1;
+                    assert_eq!(now_row, Some(1), "{which} at {height}");
+                    // With one row more they hung, and no call was cut.
+                    if folded == 1 {
+                        assert_eq!(running(&rows), all_running, "{which} at {height}");
+                    }
+                }
+            }
+            assert!(folded > 0, "{which}: never folded");
+            // At the last height they hung, no other row was left to give.
+            assert_eq!(idle_while_hanging, 0, "{which}");
+        }
     }
 
     /// The status line of every frame of the `lanes/` run while it
@@ -29533,12 +29602,12 @@ mod tape_frame_goldens {
 
     #[test]
     fn flow_build_187x61_matches_the_frame() {
-        assert_lanes_frame("flow--build--187x61", ("build", None), 7..9, 0..0);
+        assert_lanes_frame("flow--build--187x61", ("build", None), 0..0);
     }
 
     #[test]
     fn flow_check_187x61_matches_the_frame() {
-        assert_lanes_frame("flow--check--187x61", ("check", None), 7..10, 0..0);
+        assert_lanes_frame("flow--check--187x61", ("check", None), 0..0);
     }
 
     /// The agent's own row and the rows under it, and `ahead`, are
@@ -29548,14 +29617,13 @@ mod tape_frame_goldens {
         assert_lanes_frame(
             "flow--verify--187x61",
             ("verify", Some("prime.report")),
-            7..12,
             13..34,
         );
     }
 
     #[test]
     fn flow_build_120x30_matches_the_frame() {
-        assert_lanes_frame("flow--build--120x30", ("build", None), 0..0, 0..0);
+        assert_lanes_frame("flow--build--120x30", ("build", None), 0..0);
     }
 
     /// Where the running phase's own figures start on the frame's
