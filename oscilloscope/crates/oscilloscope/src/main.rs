@@ -7218,6 +7218,7 @@ fn run_combined_signal_leg(
                         flat,
                         plan: &s.plan,
                         model: &s.model,
+                        state: s.last_state.as_ref(),
                         header: &d.rendered.header,
                     },
                 )
@@ -7547,6 +7548,7 @@ mod tests {
             folded_labels: Vec::new(),
         };
         let screen = TapeScreen {
+            last_finished: None,
             unit: 50,
             items: vec![TapeItem::Row(row)],
             done: 1,

@@ -32,6 +32,7 @@ pub mod registry;
 pub mod render;
 pub mod screens;
 pub mod select;
+pub mod step_name;
 pub mod store;
 pub mod summary;
 pub mod supervise;

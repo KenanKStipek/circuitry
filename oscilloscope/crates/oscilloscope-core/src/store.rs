@@ -1285,7 +1285,7 @@ pub fn build_store(
         table,
         readings,
         unit,
-        last_finished: crate::screens::last_finished_row(rows, flat, plan, run_start),
+        last_finished: crate::screens::last_finished_row(rows, flat, plan, model, state, run_start),
         head: crate::screens::build_run_head(run_start, header, rows, flat),
         cursor_path,
         selected,

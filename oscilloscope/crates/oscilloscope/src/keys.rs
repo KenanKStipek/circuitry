@@ -4557,6 +4557,7 @@ mod tests {
             folded_labels: Vec::new(),
         };
         let screen = TapeScreen {
+            last_finished: None,
             unit: 50,
             items: vec![TapeItem::Row(other), TapeItem::Row(quick_steps)],
             done: 2,
