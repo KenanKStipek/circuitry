@@ -287,7 +287,7 @@ What the format leaves out, and why:
   - A container's `start` comes before any child's `start`.
   - Every child's `end` comes before the container's `end` (measured: true for the hooks today).
   - Tree branches may interleave.
-  - `run_start` is the first line. When `run_end` is written, it is the last line, written after the final live-state write. So when osi sees `run_end`, the final snapshot is already on disk.
+  - `run_start` is the first line. When `run_end` is written, it is the last line, written after the final live-state write. So when osi sees `run_end`, the final snapshot is already on disk. `--out` is written after both, so a watch reads its `state.json` only when it holds this run's own ended state, and otherwise takes the final live state, which is equal to it; for a run with no live state it waits for `--out` while the engine is alive, at most two seconds (issue #970).
 - **Flushing.** The file is opened and truncated before the first effect. Each event is written with **one `write()` of one whole line, under one lock, and flushed at once**. There is no buffering across events, so a reader tailing the file never sees a torn line, except at EOF while a write is in progress. Readers keep any trailing partial line until its `\n` arrives.
 - **Failures.** A failure to write is logged once and then ignored. It never fails the run, the same as the live mirror.
 - **Abort.** No `run_end` is written after `os._exit` (second signal). osi treats EOF with no `run_end` plus a dead process as aborted.
@@ -1154,6 +1154,11 @@ has returned on a path that owns the whole terminal lifecycle itself
 spawning it any earlier risks that thread's own first read racing
 `enter`'s flush above for the same queued key. A run opened from Runs'
 list reuses the reader Runs already started.
+The reader also undoes crossterm's Alt+key (`keys::take_esc_read_with`,
+issue #984): a terminal sends the same bytes for `esc` and then `q` as
+for Alt+q, so the two read at once would reach the screen as one key,
+which closes an overlay and ends there. osi binds no Alt key, so the
+screen gets `esc` and then the key.
 Every full-screen `Terminal` (`terminal::FullScreenTerminal`, issue
 #881) draws through a writer that collects everything ratatui's
 backend writes rather than sending it straight to `Stdout` (a line writer
@@ -2729,7 +2734,11 @@ that was read again from cache. An agent has a row of its own, with its
 context from the first turn to the last. The prompts at one step of a
 loop share a row, with their count and their average. The passes of an
 unnamed loop write one path, so their calls are `pass 1` and up, in the
-order they started.
+order they started. Passes that run at once share one running row, which
+is the first of them to have started: it keeps its number until that
+pass finishes, and is then the next one still running. The state keeps
+one node per path, so that row's figures are those of the pass that
+wrote last. A pass that an interrupt cut off has no row, but counts.
 
 - **What opens** (`biggest_calls::call_lines`): rows to spare open the
   shared rows to their largest prompt and a count of the others, the

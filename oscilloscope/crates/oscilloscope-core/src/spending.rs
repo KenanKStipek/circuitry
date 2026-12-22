@@ -402,6 +402,9 @@ pub(crate) struct Call {
     pub(crate) path: String,
     pub(crate) kind: CallKind,
     pub(crate) running: bool,
+    /// Its own start, by which the calls at one path are numbered.
+    /// `start_s` is the node's, which can be a later pass's.
+    pub(crate) own_start_s: f64,
     pub(crate) start_s: f64,
     pub(crate) end_s: f64,
     pub(crate) sent: u64,
@@ -550,6 +553,7 @@ impl SpendingSource<'_> {
             kind: kind_of(&interval.path, sent, is_agent, row_kind)?,
             path: interval.path.clone(),
             running: false,
+            own_start_s: duration_seconds(run_start_ts, &interval.start_ts).unwrap_or(start_s),
             start_s,
             end_s,
             sent,
@@ -572,6 +576,13 @@ impl SpendingSource<'_> {
             .and_then(|node| node.created_at.as_deref())
             .or_else(|| self.model.event_started_at(&row.path))?;
         let start_s = duration_seconds(run_start_ts, start_ts)?;
+        // The passes of an unnamed loop that run at once are one row. It
+        // stands for the first of them, whichever others start or finish.
+        let open = self.open_starts_s(&row.path).into_iter();
+        let own_start_s = open.min_by(f64::total_cmp).or_else(|| {
+            let started_at = self.model.event_started_at(&row.path)?;
+            duration_seconds(run_start_ts, started_at)
+        });
         let sent = figures.tokens_sent.unwrap_or(0);
         // The last turn's input was used by the time it called a tool.
         let used_by = live.and_then(|live| {
@@ -583,6 +594,7 @@ impl SpendingSource<'_> {
             kind: kind_of(&row.path, sent, live.is_some(), row.kind)?,
             path: row.path.clone(),
             running: true,
+            own_start_s: own_start_s.unwrap_or(start_s),
             start_s,
             end_s: duration_seconds(run_start_ts, end_ts)?,
             sent,
@@ -596,6 +608,24 @@ impl SpendingSource<'_> {
                 .map(|live| TurnLists::read(live, run_start_ts))
                 .unwrap_or_default(),
         })
+    }
+
+    fn run_start_ts(&self) -> Option<&str> {
+        let of_header = self.header.run_start_ts.as_deref();
+        of_header.or(self.model.run_start_ts())
+    }
+
+    /// The starts of the passes at `path` that have no end: those still
+    /// running, and those an interrupt cut off.
+    pub(crate) fn open_starts_s(&self, path: &str) -> Vec<f64> {
+        let Some(run_start_ts) = self.run_start_ts() else {
+            return Vec::new();
+        };
+        let cut_off = self.model.cancelled_pass_starts_at(path).iter();
+        let open = self.model.open_starts_at(path).into_iter();
+        open.chain(cut_off.map(String::as_str))
+            .filter_map(|start_ts| duration_seconds(run_start_ts, start_ts))
+            .collect()
     }
 
     fn calls(&self, run_start_ts: &str) -> Vec<Call> {
@@ -826,8 +856,7 @@ impl SpendingSource<'_> {
     pub fn build(&self) -> Spending {
         let header = self.header;
         let ended = header.run_end_ts.is_some();
-        let run_start_ts = header.run_start_ts.as_deref();
-        let Some(run_start_ts) = run_start_ts.or(self.model.run_start_ts()) else {
+        let Some(run_start_ts) = self.run_start_ts() else {
             return Spending::default();
         };
         // The state file's own time is finer than the event's.
@@ -1015,6 +1044,7 @@ mod tests {
             path: "prime.a".to_string(),
             kind,
             running,
+            own_start_s: 0.0,
             start_s: 0.0,
             end_s: 10.0,
             sent,

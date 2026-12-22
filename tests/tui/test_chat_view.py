@@ -262,7 +262,7 @@ def test_an_incomplete_seed_form_does_not_start(run_app: Any, capture_frame: Any
     async def scenario(pilot: Pilot[Any]) -> tuple[bool, str, int]:
         screen_of(pilot).submit_seed()
         await pilot.pause()
-        return (screen_of(pilot).started, capture_frame(pilot.app), len(adapter.prompts))
+        return (screen_of(pilot).started, await capture_frame(pilot), len(adapter.prompts))
 
     started, frame, prompts = run_app(scenario, app=chat_app(runner, seed=None), size=(120, 40))
     assert started is False
@@ -278,7 +278,7 @@ def test_a_valid_draft_turns_the_pane_green(run_app: Any, capture_frame: Any) ->
 
     async def scenario(pilot: Pilot[Any]) -> tuple[str, Any]:
         screen = await idle(pilot)
-        return capture_frame(pilot.app), screen.conversation.status
+        return await capture_frame(pilot), screen.conversation.status
 
     frame, status = run_app(scenario, app=chat_app(runner), size=(140, 50))
     assert status is not None and status.ok
@@ -294,7 +294,7 @@ def test_an_invalid_draft_turns_the_pane_red_and_lists_the_errors(
 
     async def scenario(pilot: Pilot[Any]) -> tuple[str, Any]:
         screen = await idle(pilot)
-        return capture_frame(pilot.app), screen.conversation
+        return await capture_frame(pilot), screen.conversation
 
     frame, convo = run_app(scenario, app=chat_app(runner), size=(140, 50))
     assert convo.status is not None and not convo.status.ok
@@ -308,7 +308,7 @@ def test_a_question_turn_leaves_the_pane_empty(run_app: Any, capture_frame: Any)
 
     async def scenario(pilot: Pilot[Any]) -> tuple[str, Any]:
         screen = await idle(pilot)
-        return capture_frame(pilot.app), screen.conversation.status
+        return await capture_frame(pilot), screen.conversation.status
 
     frame, status = run_app(scenario, app=chat_app(runner), size=(140, 50))
     assert status is None
@@ -525,7 +525,7 @@ def test_a_failing_turn_is_reported_not_swallowed(run_app: Any, capture_frame: A
 
     async def scenario(pilot: Pilot[Any]) -> str:
         await idle(pilot)
-        return capture_frame(pilot.app)
+        return await capture_frame(pilot)
 
     frame = run_app(scenario, app=chat_app(explode), size=(120, 40))
     assert "the adapter is unreachable" in frame
