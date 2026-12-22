@@ -496,6 +496,7 @@ pub struct UncompiledUse {
 /// `PlanTree::empty()` is the no-plan fallback: every path matches
 /// nothing, and `osi` builds its tree purely from what it observes.
 pub struct PlanTree {
+    id: u64,
     root: TrieNode,
     has_plan: bool,
     all_paths: Vec<String>,
@@ -572,6 +573,7 @@ pub struct PlanTree {
 impl PlanTree {
     pub fn empty() -> Self {
         PlanTree {
+            id: crate::model::next_id(),
             root: TrieNode::default(),
             has_plan: false,
             all_paths: Vec::new(),
@@ -586,6 +588,12 @@ impl PlanTree {
             document_description: None,
             uncompiled_uses: Vec::new(),
         }
+    }
+
+    /// No two trees share one, so what was worked out from a tree can be
+    /// kept until another replaces it, without comparing their paths.
+    pub fn id(&self) -> u64 {
+        self.id
     }
 
     pub fn has_plan(&self) -> bool {
@@ -804,6 +812,7 @@ impl PlanTree {
             positions.entry(path.clone()).or_insert(at);
         }
         PlanTree {
+            id: crate::model::next_id(),
             root: trie,
             has_plan: true,
             positions,

@@ -4557,6 +4557,7 @@ mod tests {
             folded_labels: Vec::new(),
         };
         let screen = TapeScreen {
+            last_finished: None,
             unit: 50,
             items: vec![TapeItem::Row(other), TapeItem::Row(quick_steps)],
             done: 2,
@@ -4571,7 +4572,6 @@ mod tests {
             starting_detail: None,
             ended_detail: None,
             failed_detail: None,
-            usual_so_far_tokens: None,
         };
         assert_eq!(
             tape_row_matching_filter(&screen, "notify").as_deref(),

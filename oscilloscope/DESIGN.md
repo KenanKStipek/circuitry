@@ -606,19 +606,14 @@ by run state as the old 3-row bezel icon was — a static `◉` with
 (the one osi started, or, for `osi watch`, the pid `--events`' own
 `run_start` carried), run state, elapsed time, the current clock time
 (the same `now` every other time in the frame uses, §6.3's own "one
-clock"), and the ETA. Issue #649: once there are 3 or more ok runs of
-the document's own content hash in its run history, the ETA is the
-whole-run figure history gives (`ETA ~`); below that threshold it
-falls back to the innermost running loop's own ETA instead (labelled
-`loop ETA ~`, since plans have data-dependent loops and that figure is
-never a whole-run one). Once the run is past its own usual (p90) end,
-the header reads `ETA ?` rather than a time that keeps sliding.
-`oscilloscope_core::history::compute_eta` works this out;
-`oscilloscope_core::render::Header`'s `history_eta_ts`/`history_eta_
-past_usual` fields carry the result into `header_line` -- set by
-`oscilloscope`'s own history wiring (`history_io.rs`) directly on the
-`Header` `render::build`/`build_folded` already returned, since
-neither of those, nor `oscilloscope-core` generally, reads history
+clock"), and the ETA: the run's own once history knows a phase's usual
+time (`ETA ~`, below), else the innermost running loop's (labelled
+`loop ETA ~`, since that figure is never a whole-run one).
+`oscilloscope_core::history::apply_history_to_header` writes it to
+`Header::history_eta_ts`, called by `oscilloscope`'s own history wiring
+(`history_io.rs`) on the `Header` `render::build`/`build_folded`
+already returned, since neither of those, nor `oscilloscope-core`
+generally, reads history
 files itself. `oscilloscope_core::screens::
 header_line` builds this from a `Header` and a `now`, with no terminal
 code — the one source for both the TUI header and `--glance`'s own
@@ -1699,16 +1694,21 @@ less than one ahead still counts as the run's.) When the final state
 still holds a node created ahead of the run, the record also carries
 `resumed: true` (format `v` 1, left out when `false`), and
 `compute_stats` keeps that record out of `whole_run`,
-`same_hash_ok_count`, `anchor_remaining_after_p50_s` and every step's
-usual start and end: it ran part of the document, so its wall time and
-offsets say nothing about a whole run. The busy times, tokens and cost
-of the steps it ran whole still count toward `per_step`. A step it ran
-only part of isn't in the record: a container (a `dynamic`, a chain
-loop, a `use`) under which the final state holds a saved node, and the
-total of a loop body's step when one of its passes is a saved one (the
-passes this run ran keep their own entries).
-`eta_input_from_state` skips saved nodes the same way, so a resumed
-run's own ETA never anchors on a step it didn't run.
+`same_hash_ok_count`, the phases' figures and every step's usual start
+and end: it ran part of the document, so its wall time and offsets say
+nothing about a whole run. The busy times, tokens and cost of the steps
+it ran whole still count toward `per_step`. A step it ran only part of
+isn't in the record: a container (a `dynamic`, a chain loop, a `use`)
+under which the final state holds a saved node, and the total of a loop
+body's step when one of its passes is a saved one (the passes this run
+ran keep their own entries). Its `phases` follow the same rule: none
+that started ahead of the run, and none with a saved node in it. A
+resumed run's own ETA takes a reused phase as finished, and counts one
+that waits to run again. Until the run's first step starts, every saved
+step reads as reused, so the ETA leaves out the saved steps after it;
+without a plan it leaves each out until that one starts. A reused phase
+says nothing of how far the run has come: one after it in the plan's
+order can be reused while a phase has yet to run.
 
 **Where `busy_s`/`passes` come from** (`RunModel::step_intervals`, a
 bounded log, issue #649's own "keyed by event id"): an id-paired
@@ -1758,28 +1758,82 @@ KiB per line, 50 runs per document (compacted to the newest 50 once a
 file reaches 100 lines), 500 documents and 64 MiB in total (oldest-
 written evicted first).
 
-**Statistics and the ETA** (`history::compute_stats`/`compute_eta`):
-nearest-rank percentiles over the newest 20 ok runs -- p50 needs 3,
-p10/p90 need 5. Whole-run figures (`DocumentStats::whole_run`) use
-only runs sharing the *current* `document_hash`; per-step figures
-shown generically for a step (`DocumentStats::per_step`) pool every ok
-run of the document's own path, any hash, so an edit that changes the
-hash still has per-step history to show (just no whole-run one, until
-3 runs of the new version exist). The ETA's own "what usually follows
-this step" is a *different* map, `DocumentStats::anchor_remaining_
-after_p50_s`, restricted to the same same-hash pool `whole_run` itself
-comes from -- pooling every hash here, the way `per_step` does for
-display, would let an edit that adds work after an anchor step make
-the ETA too early. The anchor is the most recently finished step with
-an entry in that map (`EtaInput::finished_steps`, built by
-`history::eta_input_from_state` from whichever state the caller
-already has) -- before any has finished, the run's own start plus the
-whole run's p50; a currently running step is a floor under that (its
-own usual time left, plus the p50 of what usually follows it), never
-earlier than now; past the usual (p90) end, `None`, read by the header
-as `ETA ?`. `EtaOutput::vs_usual_s` is the gap, at the anchor, between
-this run's own elapsed time and the usual elapsed time to reach the
-same point -- `None` before any anchor exists.
+**What a record holds of the run's phases.** A phase is a step of the
+run's own level. Beside `steps`, a record's `phases` holds every phase
+that ran: its start, its end and whether it did work (`did_work`: a
+tool, prompt, yield or reflector ran under it; a container, an `if` and
+a report don't count, since they also run when there is nothing to do).
+`phases` has no cap, so a quick phase of a long run is there even when
+its step was folded into `(other)`. When the line would still be over
+64 KiB, more of the shortest steps join `(other)` until it fits, since a
+reader skips a longer line; when it doesn't fit with a single step, it is
+written without any. A record written before `phases` existed is read
+from its `steps`.
+
+**Statistics** (`history::compute_stats`): nearest-rank percentiles over
+the newest 20 ok runs -- p50 needs 3, p10/p90 need 5. The whole run's
+tokens are a true median instead (`history::median`). Whole-run figures
+(`DocumentStats::whole_run`) use only runs sharing the *current*
+`document_hash`; per-step figures (`DocumentStats::per_step`) and the
+phases' (`DocumentStats::phases`) pool every ok run of the document's
+own path, any hash, so an edit that changes the hash still has history
+to show (just no whole-run one, until 3 runs of the new version exist).
+`phase::phase_usuals` gives each phase, in plan order, its usual time
+(the median wall time, start to end, over the pool's runs in which it
+did work) and `worked_runs` of `runs`. An `if` that holds nothing but
+reports is a decision, not a phase.
+
+**The ETA** (`phase::run_eta`) is one clock time on every screen, to the
+nearest second: now, plus what is left of the running phase's usual time
+(nothing once it is over it; with several running, the largest
+remainder), plus the usual time of every waiting phase that did work in
+at least half of the pool's runs. A waiting phase that did work in
+fewer, but in at least one, is named after the time on the Totals row
+instead: `ETA 17:49:29, +17s if fix runs (4 of 10)`. A phase the run
+went past, or on the branch it didn't take, isn't waiting. An ended run
+shows its end time, so the `tape--ended--120x30` and
+`tape--failed--120x30` frames, which were drawn with `ETA —`, now show
+`12:50:52` and `12:48:49`, their runs' end times. With no usual time for
+any phase there is no ETA: the row reads `ETA —`, for an ended run too.
+What is left is worked out again only when a phase or the run has started
+or ended (`RunModel::revision`), and the phases are read from a state
+once, when it is new (`RunModel::state_changed`). A finished step is
+added to the finished steps' part of `% Usual` below once. A frame that
+draws the same run again, each tile of the All screen too, only adds the
+time.
+
+**`% Usual`** (`Header::usual_dev_pct`) is one figure on every screen:
+what the finished steps that have a usual figure used, against the sum
+of those figures. A step without one is on neither side, and neither is
+a step history only knows as part of `(other)`. Once the run has
+succeeded it is the whole run against the usual run, whose tokens are the
+median of the whole runs' in history: halfway between the middle two for
+an even number of runs. A run that failed or was cancelled got only part
+of the way, and one whose version of the document has fewer than three
+runs has no usual run to compare with: both keep the finished steps'
+figure. One that rounds to zero reads `+0%`, never `-0%`.
+
+**The run's cost** (`Header::cost`) is `runtime.last_run.totals.cost_usd`
+once the engine has written it, else the sum over the calls osi has seen
+finish (`RunModel::seen_cost`), which still counts a call whose node has
+left the state, plus in both cases what each agent session that hasn't
+finished reports it has cost so far (`meta.live.cost_usd`): the engine's
+total counts finished calls alone. While the run goes on it reads
+`Cost ≥$0.40`, whatever runs at the moment. Once the run has ended it
+reads `Cost $1.91`, or `Cost ≥$1.79 · 4% unpriced` when calls that
+reported no cost, or zero, used 1% or more of the finished calls' tokens;
+the share follows a running run's cost by the same rule. A run whose
+engine died before its last write keeps the `≥`, and so does one that
+ended while an agent session ran, a cancelled one for instance. Below a cent it reads
+`Cost <$0.01`, or `Cost ≥<$0.01`, and `Cost —` while no call has reported
+a cost above zero.
+
+As the Totals row narrows it drops the rarer phases' counts, then the
+cached input, then those phases from the last, then the effects, then
+the unpriced share; no figure loses a digit. Below 80 columns, and in
+any narrower pane none of those forms fits, such as a Signal tile, it
+keeps the total, the deviation, the effects and the time, and the effects
+go first when even those don't fit.
 
 **When it's read and written:** `history_io::HistoryHandle` resolves
 the document lazily for `osi watch` (the first live-state write that
@@ -1787,16 +1841,12 @@ names one, absolute `orchestration_path` else `--plan` else history
 off for that watch, one stderr line) and eagerly for `osi <doc>` (the
 CLI argument itself, canonicalized); reads a document's own file at
 most once and recomputes statistics only when `document_hash`
-changes. `apply_history_eta` is the one place `Header::history_eta_ts`/
-`history_eta_past_usual` (and the time card's own extra figures) are
-ever set to anything but their own "no history" defaults -- directly
-on the `Header` `render::build`/`build_folded` already returned,
-right after every real call to either, in `run_tui`/`run_tui_watch`/
-`write_glance_line`. Once the run has truly ended (`model::run_ended`),
-the ETA's own elapsed-time anchor freezes at `runtime.last_run.
-completed_at` rather than the live clock -- a run held open in the
-TUI after it finishes would otherwise watch its own ETA keep sliding
-forward, eventually past its own usual end.
+or the plan changes. `history_io::apply_history` is the one place the
+`Header`'s history figures are ever set to anything but their own "no
+history" defaults -- directly on the `Header`
+`render::build`/`build_folded` already returned, right after every real
+call to either, in `run_tui`/`run_tui_watch`/`write_glance_line`. A tile
+of the All grid gets the same figures from `multi::build_tile`.
 
 `HistoryHandle::write` is the one write path. Both TUI loops call it as
 soon as the run has ended and its final state is read (issue #953), so a
@@ -2634,9 +2684,8 @@ Cost get a bespoke one of their own); a key bar in `keyhint.key`/
 Quit` always sits flush against the bar's own right edge and a left
 item that would not fit is dropped whole (never cut mid-word) with a
 trailing `⋯`; a Totals row (tokens sent/received and the total, its
-own deviation from the whole run's usual tokens once history has
-one, effects done of planned, the ETA and --- not yet wired to a
-real figure on any screen --- the run's own cost). Flow/Time/Cost
+own deviation from its usual tokens once history has one, effects done
+of planned, the ETA and the run's own cost, "Run history" below). Flow/Time/Cost
 keep their own inner panels and their own keys exactly as shipped;
 `tui::draw`'s own outer `Layout` just gives them 4 fewer rows of
 body than before to draw them in, and their own small-terminal
@@ -3669,12 +3718,8 @@ content (`all_flow_tiles_draw_real_content_for_every_run`/
 `all_store_tiles_draw_real_content_for_every_run`), since neither has
 a frame of its own.
 
-**Not yet shipped:** a tile's own "usual"/ETA figures aren't wired
-to history yet, unlike a single-run attach's own `apply_history_
-eta` -- every tile reads `ETA — · no history yet` regardless of how
-many real history runs exist (`run_all_grid_screen`'s own doc
-comment). `no_history`/`--no-history` is accepted on this screen but
-not read for that reason: there is nothing yet for it to turn off.
+A tile's own usual figures and ETA come from its document's history,
+exactly as a single-run attach's do.
 
 **Run colours:** a Signal tile's own sent
 trace draws in its run's own role, one of six (`Theme::run_colors`,
@@ -4640,6 +4685,10 @@ yet to run again, names nothing. The names are rendered once for each state
 (`RunModel::waiting_pass_name`, `note_new_state`), and only for the earliest 500 passes waiting
 (`track::MOST_PANE_ROWS`, more rows than any terminal has): the later ones never get a row. The
 track is built once for each redraw, in time proportional to its rows.
+
+Every screen's status line names the newest finished step by the same rule (`step_name::step_name`):
+its phase, its passes' names and itself. The step is worked out once for each new state or event,
+not on each redraw (`RunModel::last_finished`). `StepName::fit` makes every cut a narrow line needs.
 
 **Too little room.** `track::fit_rows` gives every lane its row first, then the running calls,
 taking from the lane with the most when they don't all fit, and shares what is left among the

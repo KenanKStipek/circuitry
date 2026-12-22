@@ -868,7 +868,7 @@ fn write_glance_line(
         &now,
         &[],
     );
-    history_io::apply_history_eta(history, &mut rendered.header, state, plan, &now);
+    history_io::apply_history(history, &mut rendered.header, state, model, plan, &now);
     // `osi watch` owns no process of its own for `render::build`'s
     // own `engine_alive` (derived from `process`, which `watch_
     // glance` always passes as `Running` while it's still watching)
@@ -2900,10 +2900,11 @@ fn run_tui(
         app.fold_enabled,
         &app.tape_expanded_quick_steps,
     );
-    history_io::apply_history_eta(
+    history_io::apply_history(
         history,
         &mut render_state.header,
         current_state.as_ref(),
+        &model,
         &plan,
         &now_str,
     );
@@ -3118,10 +3119,11 @@ fn run_tui(
                 app.fold_enabled,
                 &app.tape_expanded_quick_steps,
             );
-            history_io::apply_history_eta(
+            history_io::apply_history(
                 history,
                 &mut render_state.header,
                 current_state.as_ref(),
+                &model,
                 &plan,
                 &now_str,
             );
@@ -3798,6 +3800,7 @@ fn observe_tick(
     let state = live_poller.poll();
     if let Some(state) = &state {
         differ.note_preview(state);
+        model.state_changed();
     }
     let mut lines = Vec::new();
     for raw_event in events_tailer.poll() {
@@ -4037,6 +4040,7 @@ fn observe_tick_watch(
     }
     if let Some(state) = &state {
         differ.note_preview(state);
+        model.state_changed();
     }
     let mut lines = Vec::new();
     for raw_event in events_to_process {
@@ -4118,6 +4122,7 @@ fn drain_until_ended(
     if let Some(state) = &final_state {
         model.note_new_state();
         lines.extend(differ.diff(state, plan));
+        model.state_changed();
     }
     // A held `End` line (#545) still waiting on its node's state must
     // not be abandoned here: there is no further tick coming once
@@ -4204,6 +4209,7 @@ fn drain_until_ended_watch(
     if let Some(state) = &final_state {
         model.note_new_state();
         lines.extend(differ.diff(state, &plan.tree));
+        model.state_changed();
     }
     lines.extend(differ.flush_pending_ends());
     (lines, final_state, last_live, false)
@@ -4823,10 +4829,11 @@ fn run_tui_watch(
     render_state.header.engine_alive = model
         .run_start_pid()
         .is_some_and(oscilloscope_core::supervise::process_alive);
-    history_io::apply_history_eta(
+    history_io::apply_history(
         history,
         &mut render_state.header,
         last_state.as_ref(),
+        &model,
         &watch_plan.tree,
         &now_str,
     );
@@ -5164,10 +5171,11 @@ fn run_tui_watch(
             render_state.header.engine_alive = model
                 .run_start_pid()
                 .is_some_and(oscilloscope_core::supervise::process_alive);
-            history_io::apply_history_eta(
+            history_io::apply_history(
                 history,
                 &mut render_state.header,
                 last_state.as_ref(),
+                &model,
                 &watch_plan.tree,
                 &now_str,
             );
@@ -6422,6 +6430,56 @@ mod all_run_slot_tests {
     }
 
     #[test]
+    fn update_run_names_the_newest_finished_step_by_the_plan_it_puts_in_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let document = |file: &str, label: &str| {
+            let doc = dir.path().join(file);
+            let text = format!(
+                "effects:\n  - type: loop\n    name: topics\n    each: {{in: input.topics, as: topic}}\n    label: \"{label}\"\n    body:\n      - {{type: prompt, name: draft, template: hi}}\n"
+            );
+            std::fs::write(&doc, text).unwrap();
+            Some(doc.to_str().unwrap().to_string())
+        };
+        let run = oscilloscope_core::discovery::DiscoveredRun {
+            run_id: None,
+            orchestration: document("first.yml", "a {{topic}}"),
+            config: None,
+            engine: None,
+            pid: None,
+            launcher: None,
+            run_dir: Some(dir.path().to_path_buf()),
+            events: None,
+            live_state: None,
+            started_at: None,
+            label: None,
+        };
+        let changed = oscilloscope_core::discovery::DiscoveredRun {
+            orchestration: document("second.yml", "the {{topic}}"),
+            ..run.clone()
+        };
+        let mut slot = AllRunSlot::new(run, None);
+        slot.last_state = Some(serde_json::json!({
+            "input": {"topics": ["roof"]},
+            "prime": {"value": null, "meta": {"created_at": "2026-01-01T00:00:00Z"}, "topics": {
+                "value": null, "meta": {"created_at": "2026-01-01T00:00:00Z"},
+                "iter_0": {"draft": {"value": "x", "meta": {
+                    "created_at": "2026-01-01T00:00:00Z",
+                    "completed_at": "2026-01-01T00:00:01Z",
+                }}},
+            }},
+        }));
+        let newest = |slot: &mut AllRunSlot| {
+            let screen = oscilloscope_core::screens::Screen::Tape;
+            let tile = slot.build(screen, "2026-01-01T00:00:02Z", 0);
+            let last = tile.render.last_finished.expect("a finished step");
+            last.name.fit(80, 0, 0).text
+        };
+        assert_eq!(newest(&mut slot), "topics › a roof › draft finished");
+        slot.update_run(changed, None);
+        assert_eq!(newest(&mut slot), "topics › the roof › draft finished");
+    }
+
+    #[test]
     fn disambiguate_tile_document_labels_adds_the_parent_directory_only_on_a_real_collision() {
         let run = |orchestration: &str| oscilloscope_core::discovery::DiscoveredRun {
             run_id: None,
@@ -6559,6 +6617,9 @@ impl AllRunSlot {
             self.document_label = document_label;
             self.config_label = config_label;
             self.plan = plan;
+            // The names kept from the last state were read with the
+            // plan this one replaces.
+            self.model.note_new_state();
             self.history = Self::build_history_handle(&run, history_dir);
         }
         self.run = run;
@@ -6584,20 +6645,14 @@ impl AllRunSlot {
         run_index: usize,
     ) -> tui::AllTile {
         let engine_label = self.run.engine.clone().unwrap_or_else(|| "cof".to_string());
-        // Issue #712: resolved fresh every redraw, the same way a
-        // single-run attach's own `apply_history_eta` already is,
-        // right after this run's own `build_folded` -- `None` with
-        // no history handle at all (the document isn't known yet),
-        // or whenever `eta_with_stats` itself has nothing (history
-        // off, or not enough runs).
-        let history_stats = self.history.as_ref().and_then(|history| {
-            history.eta_with_stats(
-                self.last_state.as_ref(),
-                &self.plan,
-                self.model.run_start_ts(),
-                now,
-            )
-        });
+        // Issue #712: the handle's own statistics, shared, the same way
+        // a single-run attach's own `apply_history` reads them -- `None`
+        // with no history handle at all (the document isn't known
+        // yet), or with history off.
+        let history_stats = self
+            .history
+            .as_ref()
+            .and_then(|history| history.stats(self.last_state.as_ref(), &self.plan));
         let render = oscilloscope_core::multi::build_tile(
             &self.document_label,
             &engine_label,
@@ -6607,7 +6662,7 @@ impl AllRunSlot {
             screen,
             &LocalZone,
             now,
-            history_stats.as_ref().map(|(eta, stats)| (eta, stats)),
+            history_stats.as_deref(),
         );
         tui::AllTile {
             document_label: self.document_label.clone(),
@@ -7218,6 +7273,7 @@ fn run_combined_signal_leg(
                         flat,
                         plan: &s.plan,
                         model: &s.model,
+                        state: s.last_state.as_ref(),
                         header: &d.rendered.header,
                     },
                 )
@@ -7547,6 +7603,7 @@ mod tests {
             folded_labels: Vec::new(),
         };
         let screen = TapeScreen {
+            last_finished: None,
             unit: 50,
             items: vec![TapeItem::Row(row)],
             done: 1,
@@ -7561,7 +7618,6 @@ mod tests {
             starting_detail: None,
             ended_detail: None,
             failed_detail: None,
-            usual_so_far_tokens: None,
         };
         let mut app = App::new(false);
         app.filter = Some("ask".to_string());
@@ -8421,6 +8477,98 @@ mod tests {
             "the entry must carry state.json's own totals, not the running state this watch last read"
         );
         assert_eq!(records[0].outcome, oscilloscope_core::history::Outcome::Ok);
+    }
+
+    /// Every way a new state reaches a run's screens tells the model of
+    /// it, so a phase whose start only the state shows moves the ETA.
+    #[test]
+    fn each_new_state_has_the_model_read_its_phases_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let live = dir.path().join("state.live.json");
+        let out = dir.path().join("state.json");
+        let phase_started = |second: u32| {
+            serde_json::json!({"prime": {"value": null, "tries": {"value": null, "meta": {
+                "created_at": format!("2026-01-01T00:00:{second:02}Z"), "completed_at": null
+            }}}})
+        };
+        let mut live_poller = LiveStatePoller::new(&live);
+        let mut events_tailer = EventsTailer::new(dir.path().join("events.jsonl"));
+        let mut differ = Differ::new();
+        let mut model = RunModel::new();
+        let mut plan = WatchPlan::new(None);
+        let history = history_io::HistoryHandle::for_watch(None, None, None, None);
+        let moved = |model: &mut RunModel, state: Option<serde_json::Value>| {
+            let before = model.revision();
+            let state = state.expect("a new state");
+            model.observe(&state, &PlanTree::empty(), ProcessState::Running);
+            model.revision() != before
+        };
+
+        std::fs::write(&live, phase_started(1).to_string()).unwrap();
+        let (_, state) = observe_tick(
+            &mut live_poller,
+            &mut events_tailer,
+            &mut differ,
+            &mut model,
+            &plan.tree,
+        );
+        assert!(moved(&mut model, state));
+
+        // A state one byte longer is a new file to the poller, whatever
+        // the resolution of its modification time.
+        std::fs::write(&live, format!("{} ", phase_started(2))).unwrap();
+        let (_, state) = observe_tick(
+            &mut live_poller,
+            &mut events_tailer,
+            &mut differ,
+            &mut model,
+            &plan.tree,
+        );
+        assert!(moved(&mut model, state));
+
+        std::fs::write(&live, format!("{}  ", phase_started(3))).unwrap();
+        let (_, state, _) = observe_tick_watch(
+            &mut live_poller,
+            &mut events_tailer,
+            &mut differ,
+            &mut model,
+            &mut plan,
+            dir.path(),
+            &mut None,
+            &mut None,
+            &mut HashSet::new(),
+            &None,
+            &history,
+        );
+        assert!(moved(&mut model, state));
+
+        std::fs::write(&out, phase_started(4).to_string()).unwrap();
+        let (_, final_state, _) = drain_until_ended(
+            &out,
+            &mut live_poller,
+            &mut events_tailer,
+            &mut differ,
+            &mut model,
+            &plan.tree,
+        );
+        assert!(moved(&mut model, final_state));
+
+        std::fs::write(&out, phase_started(5).to_string()).unwrap();
+        let (_, final_state, _, _) = drain_until_ended_watch(
+            &out,
+            &mut live_poller,
+            &mut events_tailer,
+            &mut differ,
+            &mut model,
+            &mut plan,
+            dir.path(),
+            &mut None,
+            &mut None,
+            &mut HashSet::new(),
+            &None,
+            &history,
+        );
+        assert!(moved(&mut model, final_state));
     }
 
     /// [`observe_tick_watch_backfills_the_switch_from_state_json_when_it_names_the_outgoing_run`],
