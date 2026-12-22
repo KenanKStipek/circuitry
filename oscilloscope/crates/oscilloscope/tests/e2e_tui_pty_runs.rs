@@ -15,8 +15,8 @@ use support::{
     AutoKill, DrainedPty, ELECTRICITY_CONFIG, SCRIPTED_CONFIG, SIGNAL_DELAY, SLOW_DOC, TestHome,
     assert_no_leftover_process, complete_frames, drain_continuously, e2e_electricity_enabled,
     e2e_enabled, engine_pid_for_doc, open_pty, osi_command, registry_json_entries, resize_pty,
-    scripted_config, send_bytes, spawn_osi_on_pty, wait_for_registry_entries, wait_for_screen,
-    wait_for_screen_texts, wait_for_step_start, wait_with_timeout, write_doc,
+    screen_grid, scripted_config, send_bytes, spawn_osi_on_pty, wait_for_registry_entries,
+    wait_for_screen, wait_for_screen_texts, wait_for_step_start, wait_with_timeout, write_doc,
 };
 
 /// One test at a time: each starts several engines, and a loaded machine
@@ -286,6 +286,60 @@ fn a_finished_run_outlives_osi_and_then_is_an_earlier_one_on_electricity() {
     if electricity_enabled() {
         a_finished_run_outlives_osi_and_then_is_an_earlier_one(&ELECTRICITY);
     }
+}
+
+/// With many finished runs in the registry the list is drawn before all
+/// of them are read, and `q` doesn't wait for the rest.
+#[test]
+fn q_is_answered_while_finished_runs_are_still_being_read() {
+    const RUNS: usize = 600;
+    let _guard = lock();
+    let bench = Bench::new();
+    let work = bench.work.path();
+    bench.write("quick.yml", SLOW_DOC);
+    let runs_dir = bench.runs_dir();
+    oscilloscope_core::registry::ensure_runs_dir(&runs_dir).unwrap();
+    for n in 0..RUNS {
+        let run_id = format!("run-{n}");
+        let event = |ev: &str, rest: &str| {
+            format!(
+                "{{\"ev\":\"{ev}\",\"ts\":\"2026-01-01T00:00:00Z\",\"run_id\":\"{run_id}\"{rest}}}\n"
+            )
+        };
+        let events = work.join(format!("{run_id}.jsonl"));
+        let text = event("run_start", "") + &event("run_end", ",\"ok\":false");
+        std::fs::write(&events, text).unwrap();
+        let entry = serde_json::json!({
+            "run_id": run_id,
+            "orchestration": work.join("quick.yml"),
+            "config": null,
+            "engine": "cof",
+            "pid": 1,
+            "launcher": "osi",
+            "run_dir": work.join("gone"),
+            "events": events,
+            "live_state": work.join("gone").join(format!("{run_id}.live.json")),
+            "started_at": "2026-01-01T00:00:00Z",
+            "ended_at": "2026-01-01T00:00:00Z",
+            "ok": false,
+        });
+        let path = oscilloscope_core::registry::registry_file_path(&runs_dir, &run_id);
+        std::fs::write(path, entry.to_string()).unwrap();
+    }
+
+    let osi = bench.open_osi();
+    osi.wait_for(&["✗ ", " Failed"]);
+    let captured = osi.quit();
+    let raw = captured.lock().unwrap().clone();
+    // The last frame before osi left the alternate screen.
+    let leave = b"\x1b[?1049l";
+    let left = raw.windows(leave.len()).rposition(|bytes| bytes == leave);
+    let drawn = complete_frames(&raw[..left.unwrap()]);
+    let screen = screen_grid(drawn, 200, 60).join("\n");
+    let header = line_with(&screen, " Failed");
+    let failed = header.split("✗ ").nth(1).and_then(|s| s.split(' ').next());
+    let failed: usize = failed.unwrap().parse().unwrap();
+    assert!((1..RUNS).contains(&failed), "{screen}");
 }
 
 /// Runs opens with one run going too, that run selected.

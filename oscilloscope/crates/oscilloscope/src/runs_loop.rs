@@ -16,6 +16,10 @@ pub const REFRESH_INTERVAL: Duration = Duration::from_secs(2);
 const BUILD_INTERVAL: Duration = Duration::from_secs(1);
 /// How long an ended run's `state.json` is waited for.
 const FINAL_STATE_WAIT: Duration = Duration::from_secs(5);
+/// How many finished runs one pass of the loop reads for the first
+/// time. Nothing limits how many the registry keeps, and each one's plan
+/// and files are read on the thread that draws and answers keys.
+const FINISHED_PER_PASS: usize = 3;
 
 /// One run's files, as they are read while Runs or the Combined Signal
 /// is open.
@@ -357,6 +361,10 @@ pub fn update_slots(
             None => slots.push(RunSlot::new(run, end, history_dir)),
         }
     }
+    label_documents(slots);
+}
+
+fn label_documents(slots: &mut [RunSlot]) {
     let documents: Vec<Option<&str>> = slots
         .iter()
         .map(|slot| slot.run.orchestration.as_deref())
@@ -393,6 +401,8 @@ struct Runs {
     runs_dir: Option<PathBuf>,
     history_dir: Option<PathBuf>,
     slots: Vec<RunSlot>,
+    /// Finished runs that have no slot yet, latest end first.
+    unread: std::collections::VecDeque<(DiscoveredRun, Option<RunEnd>)>,
     records: Vec<HistoryRecord>,
     records_read_at: Option<std::time::SystemTime>,
     screen: RunsScreen,
@@ -405,6 +415,7 @@ impl Runs {
             runs_dir: registry_io::resolve_runs_dir(),
             history_dir: history_io::resolve_history_dir(no_history),
             slots: Vec::new(),
+            unread: Default::default(),
             records: Vec::new(),
             records_read_at: None,
             screen: RunsScreen::default(),
@@ -423,17 +434,26 @@ impl Runs {
     /// is no longer found running, so its end is read, and registered,
     /// before the finished ones are listed.
     fn refresh(&mut self, now: &str) {
-        let running = discover_running();
+        self.list(discover_running(), now);
+    }
+
+    fn list(&mut self, running: Vec<DiscoveredRun>, now: &str) {
         self.tick();
         let finished = self
             .runs_dir
             .as_deref()
             .map(registry::read_finished_entries);
         let mut found: Vec<_> = running.into_iter().map(|run| (run, None)).collect();
+        self.unread.clear();
         for entry in finished.unwrap_or_default() {
             let end = entry.end.clone();
             found.retain(|(run, _)| run.run_id.as_deref() != Some(&entry.run_id));
-            found.push((DiscoveredRun::from(entry), end));
+            let run = DiscoveredRun::from(entry);
+            if self.slots.iter().any(|slot| slot.is_for(&run)) {
+                found.push((run, end));
+            } else {
+                self.unread.push_back((run, end));
+            }
         }
         update_slots(&mut self.slots, found, self.history_dir.as_deref());
         self.tick();
@@ -445,6 +465,19 @@ impl Runs {
             self.records = records.unwrap_or_default();
         }
         self.build(now, true);
+    }
+
+    /// Gives the next few unread finished runs their slots.
+    fn read_finished(&mut self) {
+        let next = self.unread.len().min(FINISHED_PER_PASS);
+        if next == 0 {
+            return;
+        }
+        for (run, end) in self.unread.drain(..next) {
+            let history_dir = self.history_dir.clone();
+            self.slots.push(RunSlot::new(run, end, history_dir));
+        }
+        label_documents(&mut self.slots);
     }
 
     fn is_due(&self) -> bool {
@@ -482,7 +515,9 @@ impl Runs {
             })
             .collect();
         let earlier = if all {
-            let shown = blocks.iter().map(|block| block.key.clone()).collect();
+            let unread = self.unread.iter().filter_map(|(run, _)| run.run_id.clone());
+            let shown = blocks.iter().map(|block| block.key.clone());
+            let shown = shown.chain(unread).collect();
             let is_dir = |dir: &str| Path::new(dir).is_dir();
             runs::earlier_runs(&self.records, &shown, &is_dir)
         } else {
@@ -491,21 +526,28 @@ impl Runs {
         self.screen = RunsScreen::new(blocks, earlier);
     }
 
-    /// Takes finished runs off the list: the one at `cursor`, or with
-    /// `None` all of them.
-    fn dismiss(&mut self, cursor: Option<usize>, now: &str) {
+    /// The finished run at `cursor`, or with `None` all of them, the
+    /// unread ones too.
+    fn finished_ids(&self, cursor: Option<usize>) -> Vec<String> {
         let running = self.screen.running.len();
-        let dismissed: Vec<String> = match cursor {
+        match cursor {
             Some(cursor) => {
                 let run = cursor.checked_sub(running);
                 let run = run.and_then(|i| self.screen.finished.get(i));
                 run.map(|run| run.key.clone()).into_iter().collect()
             }
             None => {
+                let unread = self.unread.iter().filter_map(|(run, _)| run.run_id.clone());
                 let finished = self.screen.finished.iter();
-                finished.map(|run| run.key.clone()).collect()
+                finished.map(|run| run.key.clone()).chain(unread).collect()
             }
-        };
+        }
+    }
+
+    /// Takes finished runs off the list: the one at `cursor`, or with
+    /// `None` all of them.
+    fn dismiss(&mut self, cursor: Option<usize>, now: &str) {
+        let dismissed = self.finished_ids(cursor);
         let Some(dir) = self.runs_dir.clone() else {
             return;
         };
@@ -670,6 +712,7 @@ fn run_runs_leg(
             last_refresh = Some(Instant::now());
             needs_draw = true;
         }
+        runs.read_finished();
         runs.tick();
         needs_draw |= runs.is_due();
         if needs_draw && last_draw.is_none_or(|t| t.elapsed() >= REDRAW_INTERVAL) {
@@ -706,7 +749,13 @@ fn run_runs_leg(
         let event = if stdin_hung_up() {
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
         } else {
-            event_rx.recv_timeout(KEY_POLL_INTERVAL)
+            // With runs still to read, only a key that is already there.
+            let wait = if runs.unread.is_empty() {
+                KEY_POLL_INTERVAL
+            } else {
+                Duration::ZERO
+            };
+            event_rx.recv_timeout(wait)
         };
         match event {
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
@@ -913,9 +962,64 @@ mod tests {
                 keys.len(),
             );
             state.follow(&keys);
+            // The next draw's.
+            state.follow(&keys);
             visited.push(state.key.clone().unwrap());
         }
         visited.sort();
         assert_eq!(visited, ["r1", "r2", "r3"]);
+    }
+
+    fn write_finished_entry(runs_dir: &Path, run_id: &str, ended_at: &str) {
+        let entry = RegistryEntry {
+            run_id: run_id.to_string(),
+            orchestration: "/none/demo.yml".to_string(),
+            config: None,
+            engine: "cof".to_string(),
+            pid: 1,
+            launcher: "osi".to_string(),
+            run_dir: format!("/none/{run_id}"),
+            events: format!("/none/{run_id}/events.jsonl"),
+            live_state: format!("/none/{run_id}/state.live.json"),
+            started_at: "2026-01-01T00:00:00Z".to_string(),
+            end: Some(RunEnd {
+                ended_at: ended_at.to_string(),
+                ok: true,
+            }),
+        };
+        registry::write_entry(runs_dir, &entry).unwrap();
+    }
+
+    #[test]
+    fn a_pass_reads_a_few_finished_runs_latest_end_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut runs = runs_in(dir.path());
+        let count = 2 * FINISHED_PER_PASS + 1;
+        let id = |n: usize| format!("r{n}");
+        for n in 0..count {
+            let ended_at = format!("2026-01-01T00:{:02}:00Z", 59 - n);
+            write_finished_entry(&dir.path().join("runs"), &id(n), &ended_at);
+        }
+        runs.list(Vec::new(), NOW);
+        assert!(runs.slots.is_empty());
+        for read in [FINISHED_PER_PASS, 2 * FINISHED_PER_PASS, count, count] {
+            runs.read_finished();
+            runs.tick();
+            // Looking for the runs again reads none of them.
+            runs.list(Vec::new(), NOW);
+            let shown: Vec<_> = runs.screen.finished.iter().map(|run| &run.key).collect();
+            assert_eq!(
+                shown,
+                (0..read)
+                    .map(id)
+                    .collect::<Vec<_>>()
+                    .iter()
+                    .collect::<Vec<_>>()
+            );
+            // `X` is for the ones not read yet too, and for `x` there is
+            // only the one at the cursor.
+            assert_eq!(runs.finished_ids(None).len(), count);
+            assert_eq!(runs.finished_ids(Some(0)), [id(0)]);
+        }
     }
 }
