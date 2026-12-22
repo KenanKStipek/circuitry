@@ -343,8 +343,7 @@ fn draw_tape_header_band(
     frame.render_widget(Paragraph::new(Line::from(left)).style(base), area);
 }
 
-/// The status line's own run-end chrome (DESIGN.md §2.1's
-/// `tape--starting`/`tape--ended`/`tape--failed` forms), shared by
+/// The status line's own run-end chrome (DESIGN.md §2.1), shared by
 /// every screen that watches a run -- `Some` for Starting/Ended/
 /// Failed, `None` for Normal, where a caller falls back to its own
 /// "newest finished step" line instead (the Tape's own row-based
@@ -462,7 +461,6 @@ fn draw_tape_status_line(
     header: &oscilloscope_core::render::Header,
     narrow: bool,
     dialog_open: bool,
-    now_out_of_view: bool,
     plan_notice: Option<&str>,
     ctx: &DrawCtx,
     now: &str,
@@ -472,19 +470,6 @@ fn draw_tape_status_line(
         return;
     }
     if let Some(spans) = shared_run_chrome_status_spans(&screen.head, header, ctx) {
-        frame.render_widget(Paragraph::new(Line::from(spans)), area);
-        return;
-    }
-    // Issue #684: follow off with the Now band scrolled out of the
-    // list's own window -- said plainly, since nothing else on
-    // screen below 100 columns (no key bar room, no Now band of its
-    // own visible to look at) otherwise tells the user `f` is the
-    // way back.
-    if !dialog_open && now_out_of_view {
-        let spans = vec![Span::styled(
-            " follow is off · Now is out of view · f follows it again",
-            Style::default().fg(ctx.theme.text),
-        )];
         frame.render_widget(Paragraph::new(Line::from(spans)), area);
         return;
     }
@@ -719,15 +704,20 @@ fn fullscreen_help_lines(ctx: &DrawCtx, width: u16) -> Vec<Line<'static>> {
     lines
 }
 
-fn tape_key_bar_items(wide: bool, detail_pane: bool) -> Vec<(&'static str, &'static str)> {
+fn tape_key_bar_items(
+    wide: bool,
+    detail_pane: bool,
+    usual_view: bool,
+    run_goes_on: bool,
+) -> Vec<(&'static str, &'static str)> {
     let mut items = vec![("↑↓", "Select"), ("enter", "Open")];
     if detail_pane {
-        items.push(("tab", "Focus"));
+        items.extend([("tab", "Focus"), ("p", "Previews")]);
     }
-    if wide {
-        items.push(("p", "Previews"));
+    items.push(("t", if usual_view { "Tokens" } else { "Usual" }));
+    if run_goes_on {
+        items.push(("f", "Follow"));
     }
-    items.push(("t", "Tokens"));
     if wide {
         items.push(("0-3", "Screens"));
     }
@@ -1253,7 +1243,7 @@ mod truncate_flow_spans_tests {
 /// whether the outer `━━`/fill and the inner label share one colour
 /// (Now, the slots rule) or not (Starting's `border.default` rule
 /// around a `fg.muted` label).
-fn tape_rule_line(
+pub(crate) fn tape_rule_line(
     label: &str,
     outer: Color,
     inner: Color,
@@ -1366,7 +1356,7 @@ fn fill_border_rows(frame: &mut Frame, area: Rect, border: Color) {
 }
 
 /// §3.6's deviation colour band.
-fn tape_deviation_style(pct: f64, theme: &Theme) -> Style {
+pub(crate) fn tape_deviation_style(pct: f64, theme: &Theme) -> Style {
     if pct >= 50.0 {
         Style::default()
             .fg(theme.status_failed)
@@ -2032,29 +2022,6 @@ fn flow_breadcrumb_spans(
     spans
 }
 
-/// The Tape's own bordered list title, shortened to `budget` chars
-/// before the border ever has to clip it (issue #684): `base`
-/// (`Tape · N Done · M Running · K Ahead · ▰ = unit t`) is never cut
-/// itself -- `previews` (` · Previews On`/`Off`, the one clause this
-/// width range actually overflows on) is dropped whole first, with a
-/// trailing ellipsis marking the cut, the same rule the key bar
-/// already follows for a left item that would not fit; only once
-/// even `base` alone overflows does the remainder get
-/// `truncate_text`'s own plain cut.
-fn tape_list_title_fit(base: &str, previews: &str, budget: usize) -> String {
-    let full = format!("{base}{previews}");
-    if full.chars().count() <= budget {
-        return full;
-    }
-    if !previews.is_empty() {
-        let dropped = format!("{base} ⋯");
-        if dropped.chars().count() <= budget {
-            return dropped;
-        }
-    }
-    truncate_text(base, budget)
-}
-
 /// A row's own `what` text, cut to its own column's width -- one
 /// char narrower than [`truncate_text`]'s own plain budget
 /// (`what_width - 1`, not `what_width`): text that happens to fill
@@ -2175,262 +2142,9 @@ fn tape_agent_what_text(what: &str, what_width: usize) -> String {
     format!("{truncated}⋯")
 }
 
-/// A list line's own role in issue #710's window rule: every line
-/// is `Normal` except a prompt's own preview line, which never
-/// draws on its own once the window's own top lands exactly on it
-/// with its row scrolled out above -- `tape_list_window_start`'s own
-/// caller reads this back after slicing the window, to blank that
-/// one line rather than let it float with nothing above it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum TapeListLineKind {
-    Normal,
-    Preview,
-}
-
-/// Issue #710's window rule, kept pure of everything the list itself
-/// draws: which lines are a preview continuation (`kinds`), where the
-/// Now area sits (`now_area`, `None` outside `TapeHead::Starting`/
-/// `Normal` -- Ended/Failed keep the list's own original tail-biased
-/// rule, scrolling up only as far as it must to keep the anchor in
-/// view), how tall the list itself is (`content_rows`), whether the
-/// Tape is following Now, the current selection, and the window's
-/// own previous top (threaded through `App::tape_list_start` across
-/// draws, since a manual scroll with follow off moves no further
-/// than the selection needs).
-///
-/// The result is a signed top into `kinds`: a negative value, or one
-/// that leaves `kinds.len()` short of `start + content_rows`, is
-/// exactly the window's own blank padding above or below the real
-/// lines -- the caller clamps it to `0..kinds.len()` to find the
-/// real lines to draw, and draws blank for whatever of the window's
-/// own `content_rows` that clamp leaves uncovered.
-fn tape_list_window_start(
-    kinds: &[TapeListLineKind],
-    now_area: Option<std::ops::Range<usize>>,
-    content_rows: usize,
-    follow: bool,
-    selected: Option<usize>,
-    previous_start: Option<isize>,
-) -> isize {
-    let total = kinds.len();
-    let content_rows_i = content_rows as isize;
-    let Some(now_area) = now_area else {
-        // Ended/Failed: the list's own original rule, unchanged --
-        // biased toward the tail, scrolling up only as far as it
-        // must so the anchor (the selection, or the last line while
-        // following) never scrolls out of view above the top.
-        let anchor = if follow {
-            total.saturating_sub(1)
-        } else {
-            selected.unwrap_or(0)
-        };
-        return if total <= content_rows {
-            0
-        } else {
-            anchor.min(total - content_rows) as isize
-        };
-    };
-    let h = (now_area.end - now_area.start) as isize;
-    if follow || previous_start.is_none() {
-        if h >= content_rows_i {
-            // Taller than the list itself (many running rows) -- shown
-            // from its own first row, nothing above it at all.
-            return now_area.start as isize;
-        }
-        // Centred: the Now area's own middle row sits on the list's
-        // middle row, rounding down when the split is uneven. This
-        // same arithmetic is also where a window with follow off
-        // starts from the very first time it has nothing of its own
-        // to resume from yet (`previous_start` is `None` only before
-        // the Tape has ever drawn its list).
-        let above = (content_rows_i - h) / 2;
-        now_area.start as isize - above
-    } else {
-        // Follow off: keep the selected row in view, scrolling no
-        // further than the previous window already needs to, even
-        // when the Now area is itself taller than the list.
-        let mut start = previous_start.unwrap_or(0);
-        if let Some(selected) = selected {
-            let selected = selected as isize;
-            if selected < start {
-                start = selected;
-            } else if selected >= start + content_rows_i {
-                start = selected - content_rows_i + 1;
-            }
-        }
-        start
-    }
-}
-
-/// `tape_list_window_start`'s own output, resolved against the real
-/// content: the real line indices to draw (clamped to `0..kinds.
-/// len()`) and whether the first of them is a preview line whose own
-/// row scrolled off above the window, which must draw blank instead
-/// of floating on its own (issue #710) -- the only place this can
-/// happen is right at the window's own top edge, since a row and its
-/// own preview are always adjacent.
-fn tape_list_window_range(
-    kinds: &[TapeListLineKind],
-    start: isize,
-    content_rows: usize,
-) -> (std::ops::Range<usize>, bool) {
-    let total = kinds.len() as isize;
-    let content_rows_i = content_rows as isize;
-    let real_start = start.max(0) as usize;
-    let real_end = (start + content_rows_i).clamp(0, total).max(start.max(0)) as usize;
-    let blank_first = start >= 0 && kinds.get(real_start) == Some(&TapeListLineKind::Preview);
-    (real_start..real_end, blank_first)
-}
-
-#[cfg(test)]
-mod tape_list_window_tests {
-    use super::*;
-
-    /// `n` plain rows, the kind every ordinary row and blank padding
-    /// slot has.
-    fn normal(n: usize) -> Vec<TapeListLineKind> {
-        vec![TapeListLineKind::Normal; n]
-    }
-
-    #[test]
-    fn centres_the_now_area_with_a_long_past_and_a_long_plan() {
-        // 8 past + 4-row band + 8 ahead = 20 lines, an 11-row list:
-        // both sides have more than enough, so the window just picks
-        // the arithmetic middle with no padding either side.
-        let kinds = normal(20);
-        let start = tape_list_window_start(&kinds, Some(8..12), 11, true, None, None);
-        // (11 - 4) / 2 = 3 rows above the band.
-        assert_eq!(start, 5);
-        let (range, blank_first) = tape_list_window_range(&kinds, start, 11);
-        assert_eq!(range, 5..16);
-        assert!(!blank_first);
-    }
-
-    #[test]
-    fn pads_above_when_the_past_is_short() {
-        // No past at all (the Starting rule is the list's own first
-        // line) -- the desired 5 rows above the band exist nowhere,
-        // so the window starts negative (blank padding) instead of
-        // clamping to the real content's own start.
-        let kinds = normal(9);
-        let start = tape_list_window_start(&kinds, Some(0..1), 11, true, None, None);
-        assert_eq!(start, -5);
-        let (range, blank_first) = tape_list_window_range(&kinds, start, 11);
-        assert_eq!(range, 0..6);
-        assert!(!blank_first);
-    }
-
-    #[test]
-    fn pads_below_when_the_plan_is_short() {
-        // A band near the very end: plenty of past, nothing ahead.
-        let kinds = normal(10);
-        let start = tape_list_window_start(&kinds, Some(6..10), 11, true, None, None);
-        // (11 - 4) / 2 = 3 rows above; the window runs to 3 + 11 = 14,
-        // four past the real content's own end (10).
-        assert_eq!(start, 3);
-        let (range, _) = tape_list_window_range(&kinds, start, 11);
-        assert_eq!(range, 3..10);
-    }
-
-    #[test]
-    fn a_now_area_taller_than_the_list_shows_from_its_own_first_row() {
-        let kinds = normal(20);
-        let start = tape_list_window_start(&kinds, Some(5..17), 10, true, None, None);
-        assert_eq!(start, 5);
-        let (range, _) = tape_list_window_range(&kinds, start, 10);
-        assert_eq!(range, 5..15);
-    }
-
-    #[test]
-    fn an_orphaned_preview_line_draws_blank_not_floating() {
-        // The window's own arithmetic start (8 - 3 = 5) lands
-        // exactly on a preview line (index 5) with its own row
-        // (index 4) scrolled off above -- it must draw blank, not
-        // show the preview on its own.
-        let mut kinds = normal(20);
-        kinds[4] = TapeListLineKind::Normal;
-        kinds[5] = TapeListLineKind::Preview;
-        let start = tape_list_window_start(&kinds, Some(8..12), 11, true, None, None);
-        assert_eq!(start, 5);
-        let (range, blank_first) = tape_list_window_range(&kinds, start, 11);
-        assert_eq!(range, 5..16);
-        assert!(blank_first);
-    }
-
-    #[test]
-    fn follow_off_scrolls_no_further_than_the_selection_above_needs() {
-        let kinds = normal(30);
-        // Previously centred on a band at 14..18 inside a 11-row
-        // list: starts at 14 - 3 = 11.
-        let previous = tape_list_window_start(&kinds, Some(14..18), 11, true, None, None);
-        assert_eq!(previous, 11);
-        // The selection moves to row 2, above the current window --
-        // the window follows it up exactly as far as it must, not
-        // all the way back to a freshly centred position.
-        let start =
-            tape_list_window_start(&kinds, Some(14..18), 11, false, Some(2), Some(previous));
-        assert_eq!(start, 2);
-    }
-
-    #[test]
-    fn follow_off_scrolls_no_further_than_the_selection_below_needs() {
-        let kinds = normal(30);
-        let previous = tape_list_window_start(&kinds, Some(14..18), 11, true, None, None);
-        assert_eq!(previous, 11);
-        // The selection moves to row 25, below the current window
-        // (11..22) -- the window follows it down just enough to put
-        // it on the window's own last row.
-        let start =
-            tape_list_window_start(&kinds, Some(14..18), 11, false, Some(25), Some(previous));
-        assert_eq!(start, 15);
-    }
-
-    #[test]
-    fn follow_off_with_the_selection_already_in_view_does_not_move() {
-        let kinds = normal(30);
-        let previous = tape_list_window_start(&kinds, Some(14..18), 11, true, None, None);
-        let start =
-            tape_list_window_start(&kinds, Some(14..18), 11, false, Some(15), Some(previous));
-        assert_eq!(start, previous);
-    }
-
-    #[test]
-    fn follow_off_with_no_previous_window_centres_like_follow_on() {
-        // Follow off from the very first draw (no previous window
-        // recorded yet) centres exactly as follow on would.
-        let kinds = normal(20);
-        let on = tape_list_window_start(&kinds, Some(8..12), 11, true, None, None);
-        let off = tape_list_window_start(&kinds, Some(8..12), 11, false, Some(0), None);
-        assert_eq!(off, on);
-    }
-
-    #[test]
-    fn follow_off_keeps_the_selection_in_view_even_when_the_now_area_is_taller_than_the_list() {
-        // A band of 12 rows (5..17) inside a 10-row list -- on its
-        // own this would always show from the band's first row, but
-        // follow is off and the selection sits above the previous
-        // window, so it must scroll up to meet it instead.
-        let kinds = normal(30);
-        let start = tape_list_window_start(&kinds, Some(5..17), 10, false, Some(2), Some(5));
-        assert_eq!(start, 2);
-    }
-
-    #[test]
-    fn ended_keeps_the_tail_biased_rule_unaffected_by_the_window() {
-        // `now_area: None` (Ended/Failed): the original rule, biased
-        // toward the tail, is untouched by any of this.
-        let kinds = normal(30);
-        let start = tape_list_window_start(&kinds, None, 11, true, None, None);
-        assert_eq!(start, 19);
-        let start = tape_list_window_start(&kinds, None, 11, false, Some(5), None);
-        assert_eq!(start, 5);
-    }
-}
-
-/// The Tape's own list pane (§2.1): Run Started, finished rows in
-/// finish order with their own preview lines, the Now band, the
-/// running rows, the slots rule while a loop runs, the rows ahead,
-/// Run End, and the Totals row pinned above the bottom border.
+/// The Tape's own list pane (§2.1): the record, the Now rule, the
+/// running calls and the phases ahead ([`crate::tape_record`]), and the
+/// Totals row pinned above the bottom border.
 #[allow(clippy::too_many_arguments)]
 fn draw_tape_list(
     frame: &mut Frame,
@@ -2439,56 +2153,20 @@ fn draw_tape_list(
     header: &oscilloscope_core::render::Header,
     app: &mut App,
     narrow: bool,
-    wide_detail: bool,
+    with_result: bool,
     ctx: &DrawCtx,
 ) {
-    use oscilloscope_core::screens::TapeItem;
-    // §2.1/§5: 60-79 columns shortens the title to the done/planned
-    // count the Totals row's own Effects field already uses; every
-    // other width spells out Done/Running/Ahead, `t`'s own deviation
-    // view in place of the unit when it's on, and `p`'s own state
-    // once the detail pane has room to show previews at all.
-    let title = if narrow {
-        let planned = header.effects_planned.unwrap_or(header.effects_done);
-        format!(
-            "Tape · {}/{planned} · ▰ = {} t",
-            header.effects_done, screen.unit
-        )
-    } else {
-        let suffix = if app.tape_tokens_view {
-            match header.history_same_hash_count {
-                Some(n) if n >= oscilloscope_core::history::P50_MIN_RUNS => {
-                    format!("vs Usual · {n} Runs")
-                }
-                _ => "vs Usual".to_string(),
-            }
-        } else {
-            format!("▰ = {} t", screen.unit)
-        };
-        let previews = if wide_detail
-            && app.dialog == Dialog::None
-            && matches!(screen.head, oscilloscope_core::screens::TapeHead::Normal)
+    let mut title = crate::tape_record::title(&screen.record, &screen.head);
+    if app.tape_tokens_view {
+        title.push_str(" · vs Usual");
+        if let Some(n) = header
+            .history_same_hash_count
+            .filter(|&n| n >= oscilloscope_core::history::P50_MIN_RUNS)
         {
-            if app.tape_previews_on {
-                " · Previews On"
-            } else {
-                " · Previews Off"
-            }
-        } else {
-            ""
-        };
-        let base = format!(
-            "Tape · {} Done · {} Running · {} Ahead · {suffix}",
-            screen.done, screen.running, screen.ahead
-        );
-        // Issue #684: at 100-119 columns the list pane's own share of
-        // the terminal can fall short of the full title -- the block
-        // title has no truncation rule of its own, so without this
-        // the border just clips the text (`Previews O`), separately
-        // from the 60-79 switch above, which swaps in a shorter
-        // title outright rather than shortening this one.
-        tape_list_title_fit(&base, previews, (area.width as usize).saturating_sub(5))
-    };
+            title.push_str(&format!(" · {n} Runs"));
+        }
+    }
+    let title = truncate_text(&title, (area.width as usize).saturating_sub(5));
     let border_color = if app.pane == Pane::Tree {
         ctx.theme.border_focused
     } else {
@@ -2504,612 +2182,97 @@ fn draw_tape_list(
     if inner.height == 0 {
         return;
     }
-    // A row neither the list nor the rule/totals row below ever
-    // draws into (the design's own frames: a blank row inside the
-    // Tape's own border reads as a plain border-coloured blank, not
-    // the frame's own base fill) -- filled first, so every real
-    // widget below draws over it undisturbed.
     fill_border_rows(frame, inner, border_color);
-
-    // The token field's own width never flexes (the bar's own
-    // natural width: 8 cells, a 3-cell gap, up to 5 digits) -- it's
-    // the name/what text that gives way to however much room the
-    // terminal actually has. §5: 60-79 columns drops the clock and
-    // the what column entirely and gives the name whatever's left;
-    // 80 and up keeps the clock and gives the what column whatever
-    // the name and the token field don't already need.
-    let token_width = 16;
-    let longest = screen
-        .items
-        .iter()
-        .filter_map(|it| match it {
-            TapeItem::Row(r) => Some(r.indent * 2 + r.label.chars().count()),
-            _ => None,
-        })
-        .max()
-        .unwrap_or(0);
-    // Issue #737: the name column widens to fit the longest
-    // breadcrumb actually on screen (a running row's own indent
-    // counted in), up to a third of the list's own width, and never
-    // narrower than the design's own 19-cell floor -- so a document
-    // with nothing longer than that still lays out exactly as
-    // before. The 19-cell floor always wins over the cap itself: at
-    // an overall width narrow enough that a third of it is less
-    // than 19 (every tile; a single-run attach below ~57), the
-    // floor is the one real bound, not a cap the `.min` below would
-    // otherwise collapse under it.
-    let name_width_at = |cap_numerator: usize, cap_denominator: usize| -> usize {
-        let cap = ((inner.width as usize * cap_numerator) / cap_denominator).max(19);
-        (longest + 2).max(19).min(cap)
+    let row = |y: u16| Rect {
+        y: inner.y + y,
+        height: 1,
+        ..inner
     };
-    let lead_rows_at = |name_width: usize| -> Vec<(&str, &str, usize, usize)> {
-        screen
-            .items
-            .iter()
-            .filter_map(|it| match it {
-                TapeItem::Row(r) => Some((
-                    r.path.as_str(),
-                    r.label.as_str(),
-                    name_width.saturating_sub(r.indent * 2),
-                    r.indent,
-                )),
-                _ => None,
-            })
-            .collect()
-    };
-    fn for_lead_segments<'a>(
-        lead_rows: &[(&'a str, &'a str, usize, usize)],
-    ) -> Vec<(&'a str, &'a str, usize)> {
-        lead_rows.iter().map(|(p, l, w, _)| (*p, *l, *w)).collect()
-    }
-    // "Two different steps never read the same, so keep more
-    // segments when the short form would collide": whether every
-    // *finished or ahead* row's own already-cut-to-its-own-width
-    // preview (indent 0 -- a full, absolute breadcrumb, which must
-    // be globally unique) is still unique at its own grown
-    // `lead_segments`. A tree row's own *relative* label -- indent
-    // past 0 -- is deliberately never checked here: two different
-    // loops' own same-numbered pass may read identically relative
-    // to their own loop (the design's own allowed case, resolved by
-    // the tree's own indentation, never by text), and no amount of
-    // width ever changes that text, so counting it as a collision
-    // would escalate forever for no real gain.
-    let still_collides = |lead_rows: &[(&str, &str, usize, usize)],
-                          lead_segments: &std::collections::HashMap<String, usize>|
-     -> bool {
-        let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
-        let mut collides = false;
-        for (path, label, width, indent) in lead_rows {
-            if *indent > 0 {
-                continue;
-            }
-            let text = tape_breadcrumb_preview(
-                label,
-                *width,
-                lead_segments.get(*path).copied().unwrap_or(1),
-            );
-            if !seen.insert(text) {
-                collides = true;
-            }
-        }
-        collides
-    };
-    // A tree row's own relative label can't lose its own first
-    // (distinguishing) segment to a column too narrow to keep it
-    // alongside the step's own name (`tape_breadcrumb_spans`' own
-    // last resort, dropping it entirely, once
-    // `"{first} › ⋯ › {last}"` itself doesn't fit) -- this is never a
-    // true collision (`still_collides` rightly never checks a tree
-    // row at all), but it still needs more room, the same way one
-    // does, up to the same 40% ceiling.
-    let loses_its_distinguishing_segment = |lead_rows: &[(&str, &str, usize, usize)]| -> bool {
-        lead_rows.iter().any(|(_, label, width, indent)| {
-            if *indent == 0 {
-                return false;
-            }
-            let segments: Vec<&str> = label.split(" › ").collect();
-            let Some((last, parents)) = segments.split_last() else {
-                return false;
-            };
-            if parents.is_empty() {
-                return false;
-            }
-            // Whichever of `tape_breadcrumb_spans`' own two whole-
-            // name forms it would actually draw -- the full label
-            // when that itself fits, else the cut keeping only the
-            // first segment -- already reserves its own two-cell
-            // gap (`tape_breadcrumb_spans`' own `budget`); the real
-            // fallback with no kept segment at all drops the row's
-            // own distinguishing pass, so it always needs more room.
-            let full_len = format!("{} › {last}", parents.join(" › ")).chars().count();
-            let cut_len = format!("{} › ⋯ › {last}", parents[0]).chars().count();
-            let real_budget = width.saturating_sub(2);
-            full_len > real_budget && cut_len > real_budget
-        })
-    };
-    let (name_width, lead_segments) = if narrow {
-        (
-            (inner.width as usize).saturating_sub(2 + token_width),
-            std::collections::HashMap::new(),
-        )
-    } else {
-        let base_name_width = name_width_at(1, 3);
-        let base_lead_rows = lead_rows_at(base_name_width);
-        let base_lead_segments = tape_breadcrumb_lead_segments(&for_lead_segments(&base_lead_rows));
-        if !still_collides(&base_lead_rows, &base_lead_segments)
-            && !loses_its_distinguishing_segment(&base_lead_rows)
-        {
-            (base_name_width, base_lead_segments)
-        } else {
-            // Issue #737: "the name column may widen up to 40% of
-            // the list width, but no further" -- a ceiling, not a
-            // target: the smallest width at or past the usual third
-            // that actually resolves every collision (and keeps
-            // every tree row's own first segment) wins, so a wider
-            // column never takes more from the `what` column's own
-            // share than it needs.
-            let ceiling_name_width = name_width_at(2, 5).max(base_name_width);
-            let mut resolved = None;
-            for width in (base_name_width + 1)..=ceiling_name_width {
-                let rows = lead_rows_at(width);
-                let segments = tape_breadcrumb_lead_segments(&for_lead_segments(&rows));
-                if !still_collides(&rows, &segments) && !loses_its_distinguishing_segment(&rows) {
-                    resolved = Some((width, segments));
-                    break;
-                }
-            }
-            resolved.unwrap_or_else(|| {
-                let rows = lead_rows_at(ceiling_name_width);
-                (
-                    ceiling_name_width,
-                    tape_breadcrumb_lead_segments(&for_lead_segments(&rows)),
-                )
-            })
-        }
-    };
-    let what_width = if narrow {
-        0
-    } else {
-        // 9 for the clock, 2 for the glyph and its own trailing
-        // space.
-        (inner.width as usize).saturating_sub(9 + 2 + name_width + token_width)
-    };
-
-    let mut lines: Vec<(Option<String>, Line<'static>)> = Vec::new();
-    let mut kinds: Vec<TapeListLineKind> = Vec::new();
-    // Issue #710's window rule: the Now area's own extent in
-    // `lines` -- `None` outside `TapeHead::Starting`/`Normal`, set
-    // once `now_area_start` is known and again once the band itself
-    // ends (the first ahead row after it, or `Run End` with no ahead
-    // rows at all).
-    let mut now_area_start: Option<usize> = None;
-    let mut now_area_end: Option<usize> = None;
-    let mut in_now_area = false;
-    for item in &screen.items {
-        match item {
-            TapeItem::RunStarted {
-                ts,
-                document,
-                engine,
-            } => {
-                // Selectable under the root's own path (issue #908),
-                // drawn selected the way `tape_row_line` draws a row:
-                // every span on `selection.bg`, the name alone in
-                // `selection.fg`.
-                let selected = app.selected_path.as_deref() == Some("prime");
-                let bg = |s: Style| {
-                    if selected {
-                        s.bg(ctx.theme.selection_bg)
-                    } else {
-                        s
-                    }
-                };
-                let name_style = if selected {
-                    Style::default()
-                        .fg(ctx.theme.selection_fg)
-                        .add_modifier(Modifier::BOLD)
-                } else {
-                    Style::default().fg(ctx.theme.fg_muted)
-                };
-                let mut spans = Vec::new();
-                if !narrow {
-                    let ts_text = ts
-                        .as_deref()
-                        .and_then(|t| oscilloscope_core::format::format_clock_time(t, ctx.zone))
-                        .map(|t| format!("{t} "))
-                        .unwrap_or_else(|| " ".repeat(9));
-                    spans.push(Span::styled(
-                        ts_text,
-                        bg(Style::default().fg(ctx.theme.dim)),
-                    ));
-                }
-                if narrow {
-                    let used: usize = spans.iter().map(|s| s.content.chars().count()).sum();
-                    let width = (inner.width as usize).saturating_sub(used);
-                    spans.push(Span::styled(
-                        format!("{:<width$}", "■ Run Started"),
-                        bg(name_style),
-                    ));
-                } else {
-                    spans.push(Span::styled(
-                        format!("■ {:<name_width$}", "Run Started"),
-                        bg(name_style),
-                    ));
-                    let used: usize = spans.iter().map(|s| s.content.chars().count()).sum();
-                    let text = format!("{document} · {engine}");
-                    let width = (inner.width as usize).saturating_sub(used);
-                    spans.push(Span::styled(
-                        format!("{text:<width$}"),
-                        bg(Style::default().fg(ctx.theme.dim)),
-                    ));
-                }
-                lines.push((Some("prime".to_string()), Line::from(spans)));
-                kinds.push(TapeListLineKind::Normal);
-            }
-            TapeItem::Caption {
-                message,
-                level,
-                indent,
-            } => {
-                let style = match level {
-                    oscilloscope_core::observe::ReportLevel::Warning => {
-                        Style::default().fg(ctx.theme.warning)
-                    }
-                    oscilloscope_core::observe::ReportLevel::Info => {
-                        Style::default().fg(ctx.theme.fg_muted)
-                    }
-                };
-                let gutter = 9 + 2 + indent * 2;
-                let content_width = (inner.width as usize).saturating_sub(gutter + 2);
-                let text = truncate_text(message, content_width);
-                let spans = vec![
-                    Span::styled(" ".repeat(gutter), Style::default().fg(border_color)),
-                    Span::styled(format!("▸ {text}"), style),
-                ];
-                lines.push((None, Line::from(spans)));
-                kinds.push(TapeListLineKind::Preview);
-            }
-            TapeItem::Row(row) => {
-                // The first ahead row after the band (`in_now_area`
-                // set by `NowBand`, below): a running row's own
-                // `bold` is the only thing that tells bucket2 (still
-                // part of the band) apart from bucket3 (ahead, which
-                // ends it) -- both read `bold: false` otherwise, the
-                // same as every finished row above the band.
-                if in_now_area && !row.bold {
-                    now_area_end = Some(lines.len());
-                    in_now_area = false;
-                }
-                let selected = app.selected_path.as_deref() == Some(row.path.as_str());
-                lines.push((
-                    Some(row.path.clone()),
-                    tape_row_line(
-                        row,
-                        selected,
-                        screen.unit,
-                        app.tape_tokens_view,
-                        narrow,
-                        wide_detail,
-                        name_width,
-                        what_width,
-                        token_width,
-                        lead_segments.get(row.path.as_str()).copied().unwrap_or(1),
-                        border_color,
-                        ctx,
-                    ),
-                ));
-                kinds.push(TapeListLineKind::Normal);
-                // Previews are on at
-                // 120 columns and up, off below -- `narrow` (60-79)
-                // already has no room for a second line at all, but
-                // 80-119 doesn't either, below the detail pane's own
-                // threshold that `wide_detail` names. A modal dialog
-                // open (issue #678's own Help) drops them too, the
-                // same as the detail pane's own content -- nothing
-                // behind the modal reads as more than one line deep
-                // any more.
-                if let Some(preview) = &row.preview {
-                    if wide_detail && app.dialog == Dialog::None {
-                        let preview_style = if selected {
-                            Style::default()
-                                .fg(ctx.theme.dim)
-                                .bg(ctx.theme.selection_bg)
-                        } else {
-                            Style::default().fg(ctx.theme.dim)
-                        };
-                        // The preview's own text stays clear of
-                        // where a real row's token column would
-                        // sit (plus one more gap cell), so it never
-                        // reads as if it were trying to line up
-                        // under the bar/count instead of the name/
-                        // what text above it.
-                        let content_zone = (inner.width as usize).saturating_sub(13);
-                        let text_width = content_zone.saturating_sub(token_width).saturating_sub(1);
-                        let preview_text = if row.preview_is_reply_tail {
-                            oscilloscope_core::names::truncate_display_width_left_marked(
-                                preview, text_width,
-                            )
-                        } else {
-                            truncate_text(preview, text_width)
-                        };
-                        let gutter_style = if selected {
-                            preview_style
-                        } else {
-                            Style::default().fg(border_color)
-                        };
-                        let mut spans = vec![
-                            Span::styled("             ", gutter_style),
-                            Span::styled(preview_text.clone(), preview_style),
-                        ];
-                        {
-                            let used = preview_text.chars().count();
-                            if used < content_zone {
-                                spans.push(Span::styled(
-                                    " ".repeat(content_zone - used),
-                                    preview_style,
-                                ));
-                            }
-                        }
-                        lines.push((Some(row.path.clone()), Line::from(spans)));
-                        kinds.push(TapeListLineKind::Preview);
-                    }
-                }
-            }
-            TapeItem::NowBand { ts, elapsed_s } => {
-                now_area_start = Some(lines.len());
-                in_now_area = true;
-                let ts_text = ts
-                    .as_deref()
-                    .and_then(|t| oscilloscope_core::format::format_clock_time(t, ctx.zone))
-                    .unwrap_or_default();
-                let label = format!(
-                    "Now {ts_text} · {}",
-                    oscilloscope_core::format::format_duration(*elapsed_s)
-                );
-                lines.push((
-                    None,
-                    tape_rule_line(
-                        &label,
-                        ctx.theme.accent_primary,
-                        ctx.theme.accent_primary,
-                        true,
-                        inner.width as usize,
-                    ),
-                ));
-                kinds.push(TapeListLineKind::Normal);
-            }
-            TapeItem::HeadRule => {
-                // The Starting state's own Now area is this rule
-                // alone (issue #710) -- it is always `lines[0]`
-                // (core's own `build_tape` pushes it first, with no
-                // `Run Started` row before it yet).
-                if matches!(screen.head, oscilloscope_core::screens::TapeHead::Starting) {
-                    now_area_start = Some(lines.len());
-                }
-                let (outer, inner_color, bold, label) = match &screen.head {
-                    oscilloscope_core::screens::TapeHead::Starting => (
-                        ctx.theme.border,
-                        ctx.theme.fg_muted,
-                        true,
-                        format!("Starting · {} launching · no events yet", header.engine),
-                    ),
-                    oscilloscope_core::screens::TapeHead::Ended { ok, duration_s, .. } => {
-                        let end = header
-                            .run_end_ts
-                            .as_deref()
-                            .and_then(|t| oscilloscope_core::format::format_clock_time(t, ctx.zone))
-                            .unwrap_or_default();
-                        let outcome_word = if *ok {
-                            "OK"
-                        } else {
-                            tape_status_text(header.status)
-                        };
-                        (
-                            ctx.theme.status_done,
-                            ctx.theme.status_done,
-                            true,
-                            format!(
-                                "Run Ended · {outcome_word} · {} · {end}",
-                                oscilloscope_core::format::format_duration(*duration_s)
-                            ),
-                        )
-                    }
-                    oscilloscope_core::screens::TapeHead::Failed { .. } => {
-                        let end = header
-                            .run_end_ts
-                            .as_deref()
-                            .and_then(|t| oscilloscope_core::format::format_clock_time(t, ctx.zone))
-                            .unwrap_or_default();
-                        (
-                            ctx.theme.status_failed,
-                            ctx.theme.status_failed,
-                            true,
-                            format!(
-                                "Run Failed · {} · {end}",
-                                oscilloscope_core::format::format_duration(header.elapsed_s)
-                            ),
-                        )
-                    }
-                    oscilloscope_core::screens::TapeHead::Normal => continue,
-                };
-                lines.push((
-                    None,
-                    tape_rule_line(&label, outer, inner_color, bold, inner.width as usize),
-                ));
-                kinds.push(TapeListLineKind::Normal);
-                if matches!(screen.head, oscilloscope_core::screens::TapeHead::Starting) {
-                    now_area_end = Some(lines.len());
-                }
-            }
-            TapeItem::RunEnd {
-                usual_total_tokens,
-                usual_wall_s,
-                eta_ts,
-            } => {
-                // No ahead rows at all between the band and `Run
-                // End` -- the band runs right up to it.
-                if in_now_area {
-                    now_area_end = Some(lines.len());
-                    in_now_area = false;
-                }
-                let mut text = format!("{:<name_width$}", "Run End");
-                // §5: 60-79 columns drops the usual total, the
-                // duration and the ETA here -- the Totals row below
-                // already carries the ETA; the leading gap matches
-                // every other ahead row's own clock-column gap
-                // (§3.4: this row has no clock of its own either).
-                let gap = if narrow { String::new() } else { " ".repeat(9) };
-                if !narrow {
-                    match usual_total_tokens {
-                        Some(usual) => {
-                            text.push_str(&format!(
-                                "usually {}",
-                                oscilloscope_core::format::format_tokens(*usual)
-                            ));
-                            // 80-119 columns drops just the duration
-                            // (the row still carries its own usual
-                            // total and ETA) -- the Totals row
-                            // below already has less room there
-                            // too, and this row's own gap before
-                            // the ETA is tuned for 120's own layout.
-                            if wide_detail {
-                                if let Some(d) = usual_wall_s {
-                                    text.push_str(&format!(
-                                        " · {}",
-                                        oscilloscope_core::format::format_duration(*d)
-                                    ));
-                                }
-                            }
-                            if let Some(eta) = eta_ts.as_deref().and_then(|t| {
-                                oscilloscope_core::format::format_clock_time(t, ctx.zone)
-                            }) {
-                                // The wide gap only makes sense
-                                // lined up against the duration it
-                                // shares a row with; without one
-                                // (80-119 columns), ETA reads right
-                                // after the usual total instead.
-                                if wide_detail {
-                                    text.push_str(&format!("      ETA {eta}"));
-                                } else {
-                                    text.push_str(&format!(" · ETA {eta}"));
-                                }
-                            }
-                        }
-                        // §3.5: below three finished runs, `usually`
-                        // and the deviation are absent and the ETA
-                        // itself reads `—`, said plainly here since
-                        // this row is the one place `ETA` and no
-                        // history both show up together.
-                        None => text.push_str("ETA — · no history yet"),
-                    }
-                }
-                let width = (inner.width as usize).saturating_sub(gap.chars().count() + 2);
-                if text.chars().count() < width {
-                    text = format!("{text:<width$}");
-                }
-                lines.push((
-                    None,
-                    Line::from(vec![
-                        Span::styled(gap, Style::default().fg(border_color)),
-                        Span::styled("■ ", Style::default().fg(ctx.theme.fg_muted)),
-                        Span::styled(text, Style::default().fg(ctx.theme.dim)),
-                    ]),
-                ));
-                kinds.push(TapeListLineKind::Normal);
-            }
-        }
-    }
-
-    // -1 rule, -1 totals row.
-    let viewport = inner.height.saturating_sub(2) as usize;
-    let now_area = now_area_start.zip(now_area_end).map(|(s, e)| s..e);
-    // Issue #710: while a run is live, the list's own `L` for the
-    // centred window is the whole of this area, at every width --
-    // the 80-119 column floor's own one extra row of slack (issue
-    // #678's own 80x24 vs 60x24) is now exactly the centred
-    // window's own blank padding, not a separate fixed gap. Ended
-    // and Failed keep that floor's slack exactly as before.
-    let content_rows = if now_area.is_some() || narrow || wide_detail {
-        viewport
-    } else {
-        viewport.saturating_sub(1)
-    };
-    let selected_idx = app.selected_path.as_deref().and_then(|p| {
-        lines
-            .iter()
-            .position(|(path, _)| path.as_deref() == Some(p))
-    });
-    let now_band_row = now_area.as_ref().map(|r| r.start);
-    let start = tape_list_window_start(
-        &kinds,
-        now_area,
-        content_rows,
-        app.follow,
-        selected_idx,
-        app.tape_list_start,
+    let list_height = inner.height.saturating_sub(2);
+    let lines = crate::tape_record::lines(
+        screen,
+        header,
+        app,
+        (inner.width as usize, list_height as usize),
+        (narrow, with_result),
+        ctx,
     );
-    app.tape_list_start = Some(start);
-    let (real_range, blank_first) = tape_list_window_range(&kinds, start, content_rows);
-    // Issue #684: with follow off, the centred/kept-in-view window
-    // can still leave the Now band's own row outside what actually
-    // draws -- the status line names `f` when it does.
-    app.tape_now_out_of_view = !app.follow
-        && now_band_row.is_some_and(|row| row < real_range.start || row >= real_range.end);
-    let mut visible: Vec<Line> = lines
-        .into_iter()
-        .skip(real_range.start)
-        .take(real_range.len())
-        .map(|(_, l)| l)
-        .collect();
-    if blank_first {
-        if let Some(first) = visible.first_mut() {
-            *first = Line::styled(
-                " ".repeat(inner.width as usize),
-                Style::default().fg(border_color),
-            );
-        }
+    for (y, line) in lines.into_iter().enumerate() {
+        frame.render_widget(Paragraph::new(line), row(y as u16));
     }
-    let pad_before = real_range.start as isize - start;
-    let list_area = Rect {
-        x: inner.x,
-        y: inner.y + pad_before as u16,
-        width: inner.width,
-        height: visible.len() as u16,
-    };
-    frame.render_widget(Paragraph::new(visible), list_area);
+    if inner.height < 2 {
+        return;
+    }
+    frame.render_widget(
+        Paragraph::new("─".repeat(inner.width as usize))
+            .style(Style::default().fg(ctx.theme.border)),
+        row(list_height),
+    );
+    draw_totals_row(
+        frame,
+        row(list_height + 1),
+        header,
+        narrow,
+        header.effects_planned_full,
+        Some(border_color),
+        ctx,
+    );
+}
 
-    let rule_y = inner.y + viewport as u16;
-    if rule_y < inner.y + inner.height {
-        let rule_area = Rect {
-            x: inner.x,
-            y: rule_y,
-            width: inner.width,
-            height: 1,
-        };
-        frame.render_widget(
-            Paragraph::new(Line::from("─".repeat(inner.width as usize)))
-                .style(Style::default().fg(ctx.theme.border)),
-            rule_area,
-        );
-    }
-    let totals_y = rule_y + 1;
-    if totals_y < inner.y + inner.height {
-        let totals_area = Rect {
-            x: inner.x,
-            y: totals_y,
-            width: inner.width,
-            height: 1,
-        };
-        draw_totals_row(
-            frame,
-            totals_area,
-            header,
-            narrow,
-            header.effects_planned_full,
-            Some(border_color),
-            ctx,
-        );
-    }
+/// The rule of a run that is starting, has ended or has failed.
+pub(crate) fn tape_head_rule_line(
+    screen: &oscilloscope_core::screens::TapeScreen,
+    header: &oscilloscope_core::render::Header,
+    width: usize,
+    ctx: &DrawCtx,
+) -> Line<'static> {
+    let (outer, inner_color, bold, label) = match &screen.head {
+        oscilloscope_core::screens::TapeHead::Starting => (
+            ctx.theme.border,
+            ctx.theme.fg_muted,
+            true,
+            format!("Starting · {} launching · no events yet", header.engine),
+        ),
+        oscilloscope_core::screens::TapeHead::Ended { ok, duration_s, .. } => {
+            let end = header
+                .run_end_ts
+                .as_deref()
+                .and_then(|t| oscilloscope_core::format::format_clock_time(t, ctx.zone))
+                .unwrap_or_default();
+            let outcome_word = if *ok {
+                "OK"
+            } else {
+                tape_status_text(header.status)
+            };
+            (
+                ctx.theme.status_done,
+                ctx.theme.status_done,
+                true,
+                format!(
+                    "Run Ended · {outcome_word} · {} · {end}",
+                    oscilloscope_core::format::format_duration(*duration_s)
+                ),
+            )
+        }
+        oscilloscope_core::screens::TapeHead::Failed { .. } => {
+            let end = header
+                .run_end_ts
+                .as_deref()
+                .and_then(|t| oscilloscope_core::format::format_clock_time(t, ctx.zone))
+                .unwrap_or_default();
+            (
+                ctx.theme.status_failed,
+                ctx.theme.status_failed,
+                true,
+                format!(
+                    "Run Failed · {} · {end}",
+                    oscilloscope_core::format::format_duration(header.elapsed_s)
+                ),
+            )
+        }
+        oscilloscope_core::screens::TapeHead::Normal => return Line::default(),
+    };
+    tape_rule_line(&label, outer, inner_color, bold, width)
 }
 
 /// The Totals row (§3.3): tokens sent/received and the run's own
@@ -4457,6 +3620,7 @@ mod detail_renderer_tests {
             description: None,
         };
         TapeScreen {
+            record: Default::default(),
             last_finished: None,
             unit: 50,
             items: Vec::new(),
@@ -4497,7 +3661,7 @@ mod detail_renderer_tests {
             .collect()
     }
 
-    /// The Tape's detail pane, 60x12, with `■ Run Started` selected
+    /// The Tape's detail pane, 60x12, with the run selected
     /// (`prime`) under `header`.
     fn run_started_tape_pane_rows(header: &oscilloscope_core::render::Header) -> Vec<String> {
         let theme = Theme::for_name(ThemeName::CatppuccinMocha);
@@ -4573,10 +3737,9 @@ mod detail_renderer_tests {
         buffer_rows(terminal.backend().buffer())
     }
 
-    /// Issue #908: `■ Run Started` selected, the Tape's detail pane
+    /// Issue #908: with the run selected, the Tape's detail pane
     /// is the run's own -- its name, file and description, then the
-    /// start clock and engine the row shows (the engine's version
-    /// with it).
+    /// start clock and engine (the engine's version with it).
     #[test]
     fn the_tapes_run_started_pane_shows_the_runs_name_file_and_description() {
         let header = test_run_header(
@@ -5830,12 +4993,11 @@ fn tape_failed_detail_lines(
     lines
 }
 
-/// The run's own pane (issue #908): the Tape's `■ Run Started · Selected`
+/// The run's own pane (issue #908): the Tape's `Run Started · Selected`
 /// and the Flow's `Start · Selected` -- the run's name (when it has
 /// one), its file, its description (when it has one, wrapped), and
-/// the start clock and engine the selected row itself already shows
-/// (`ts`/`engine`: the Tape's row carries the engine's version, the
-/// Flow's station the bare engine name).
+/// the start clock and engine (`ts`/`engine`: the Tape has the engine's
+/// version, the Flow the bare engine name).
 fn run_started_pane_lines(
     header: &oscilloscope_core::render::Header,
     ts: Option<&str>,
@@ -5889,8 +5051,8 @@ fn draw_tape_detail(
     // details always have.
     let ended_row_selected = app.tape_run_end_target.is_some()
         && app.tape_run_end_target.as_deref() == app.selected_path.as_deref();
-    // `■ Run Started`, selected under the root's own path (issue
-    // #908): its start clock and engine, as the row itself shows them.
+    // The run itself, selected under the root's own path (issue
+    // #908): its start clock and engine.
     let run_started = screen
         .items
         .iter()
@@ -7426,6 +6588,22 @@ fn draw_all_tile_panel(
     }
 }
 
+fn all_tape_tile_title(screen: &oscilloscope_core::screens::TapeScreen) -> String {
+    use oscilloscope_core::screens::TapeHead;
+    // Nothing is ahead of a run that has ended.
+    let counts = match (&screen.head, screen.ahead) {
+        (TapeHead::Starting | TapeHead::Normal, ahead) => {
+            format!("{} Running · {ahead} Ahead · ", screen.running)
+        }
+        (_, 0) => String::new(),
+        (_, not_reached) => format!("{not_reached} not reached · "),
+    };
+    format!(
+        "Tape · {} Done · {counts}▰ = {} t",
+        screen.done, screen.unit
+    )
+}
+
 /// A Tape tile's own content: Run Started (time and engine, not the
 /// document -- already in the band above), the finished rows (the
 /// oldest folding into `… n earlier`), the Now band, the running
@@ -7449,10 +6627,7 @@ fn draw_all_tape_tile(
     } else {
         ctx.theme.border
     };
-    let title = format!(
-        "Tape · {} Done · {} Running · {} Ahead · ▰ = {} t",
-        screen.done, screen.running, screen.ahead, screen.unit
-    );
+    let title = all_tape_tile_title(screen);
     let block = Block::default()
         .borders(Borders::ALL)
         .border_set(ratatui::symbols::border::ROUNDED)
@@ -9377,15 +8552,21 @@ fn draw_tape(
     let key_bar_items = if app.tape_fullscreen_step {
         fullscreen_step_key_bar_items(full_area.width >= 80)
     } else {
-        tape_key_bar_items(full_area.width >= 80, full_area.width >= 100)
+        tape_key_bar_items(
+            full_area.width >= 80,
+            full_area.width >= 100,
+            app.tape_tokens_view,
+            matches!(
+                screen.head,
+                oscilloscope_core::screens::TapeHead::Starting
+                    | oscilloscope_core::screens::TapeHead::Normal
+            ),
+        )
     };
     draw_key_bar(frame, sections[3], &key_bar_items, ctx);
 
     let body = sections[1];
     if app.tape_fullscreen_step && screen.selected.is_some() {
-        // Issue #684: the list, and so the Now band, isn't on
-        // screen at all here -- nothing to say is out of view.
-        app.tape_now_out_of_view = false;
         draw_tape_detail(frame, body, screen, header, app, transcript_view, now, ctx);
         draw_tape_status_line(
             frame,
@@ -9394,7 +8575,6 @@ fn draw_tape(
             header,
             full_area.width < 80,
             app.dialog != Dialog::None,
-            app.tape_now_out_of_view,
             app.status_notice(),
             ctx,
             now,
@@ -9415,9 +8595,6 @@ fn draw_tape(
             .direction(Direction::Horizontal)
             .constraints([Constraint::Percentage(63), Constraint::Percentage(37)])
             .split(body);
-        // §5: rows 24-29 drop preview rows first, before anything
-        // else gives way, to leave more of a short terminal's own
-        // height for the Now band and what's ahead of it.
         draw_tape_list(
             frame,
             cols[0],
@@ -9425,7 +8602,7 @@ fn draw_tape(
             header,
             app,
             false,
-            full_area.height >= 30,
+            full_area.width >= 150,
             ctx,
         );
         draw_tape_detail(
@@ -9457,7 +8634,6 @@ fn draw_tape(
         header,
         full_area.width < 80,
         app.dialog != Dialog::None,
-        app.tape_now_out_of_view,
         app.status_notice(),
         ctx,
         now,
@@ -13977,7 +13153,7 @@ fn draw_overlay_at(
 // screen's own height, which used to cut "press any key to close"
 // off the bottom there).
 
-/// §4/§5's own 72-wide overlay (the design's `tape--help` frame):
+/// §4/§5's own 72-wide overlay (`the_tapes_help_overlay_*` below):
 /// fixed width, but tall enough -- when the terminal has the room --
 /// to carry every key and the Key together on one page; otherwise it
 /// falls back to its own fixed 18-row height, paged between Keys and
@@ -14345,14 +13521,12 @@ fn tape_usual_runs_text(history_runs: Option<usize>) -> String {
 /// §3.7's shared glyphs the Tape actually draws, each styled the way
 /// [`tape_glyph_style`]/[`tape_deviation_style`] really paint it
 /// (issue #738), plus the Tape's own additions (the Now band, a
-/// loop line's slots/queue, breadcrumbs and preview lines, the
-/// token bar, the Totals row's own sent/received arrows and the `t`
-/// view's own deviation ticks) -- never `❯` (the Select/All
+/// loop line's slots/queue, breadcrumbs and preview lines, folded
+/// steps, the Totals row's own sent/received arrows and `≥`) -- never `❯` (the Select/All
 /// screens' own row cursor; the Tape highlights a row's own
 /// background instead) or `┃` (the Signal's own Now sweep).
 fn tape_help_key_rows(
     ctx: &DrawCtx,
-    unit: u64,
     history_runs: Option<usize>,
     width: u16,
 ) -> Vec<Vec<Line<'static>>> {
@@ -14373,13 +13547,10 @@ fn tape_help_key_rows(
     let now_style = Style::default()
         .fg(theme.accent_primary)
         .add_modifier(Modifier::BOLD);
-    let bar_filled = Style::default().fg(theme.accent_primary);
-    let bar_empty = Style::default().fg(theme.dim);
     // The same colour [`tape_deviation_style`] gives a figure above
     // usual, without its own bold -- the `t` view's own tick
     // (`tape_usual_deviation_bar`) draws this fill with colour alone
     // (issue #738).
-    let tick_fill = Style::default().fg(above_usual.fg.unwrap_or(theme.text));
     vec![
         help_row(
             vec![
@@ -14404,11 +13575,11 @@ fn tape_help_key_rows(
             ],
             help_cell("decision · loop", default),
             vec![
-                ("■".into(), muted),
+                ("▸".into(), muted),
                 (" ".into(), default),
                 ("◌".into(), muted),
             ],
-            help_cell("run start/end · starting", default),
+            help_cell("report · starting", default),
             width,
         ),
         help_row(
@@ -14428,8 +13599,8 @@ fn tape_help_key_rows(
         help_row(
             help_cell("━━ Now", now_style),
             help_cell("now band: clock · elapsed", default),
-            vec![("▰".into(), bar_filled), ("▱".into(), bar_empty)],
-            help_cell(&format!("= {unit} t token bar, fixed"), default),
+            help_cell("+ 3 more", muted),
+            help_cell("steps folded: enter opens", default),
             width,
         ),
         help_row(
@@ -14453,19 +13624,8 @@ fn tape_help_key_rows(
         help_row(
             help_cell("↑ ↓", default),
             help_cell("Totals: sent · received", default),
-            vec![
-                ("┼".into(), muted),
-                (" ".into(), default),
-                ("▓".into(), tick_fill),
-            ],
-            help_cell("the t view's tick", default),
-            width,
-        ),
-        help_row(
-            help_cell("▁▂▃▄▅▆▇█", bar_filled),
-            help_cell("a loop's pass sparkline", default),
-            help_cell("", default),
-            help_cell("", default),
+            help_cell("≈ ≥", default),
+            help_cell("estimated · at least", default),
             width,
         ),
     ]
@@ -16045,7 +15205,7 @@ fn draw_dialog_overlay(
             let pages = help_pages(
                 tape_help_keys_rows(ctx, app.is_watch, content_width),
                 help_key_header(ctx),
-                tape_help_key_rows(ctx, tape_unit, tape_history_runs, content_width),
+                tape_help_key_rows(ctx, tape_history_runs, content_width),
                 capacity,
             );
             draw_paged_help(frame, area, ctx, "Help · Tape", pages, app.help_page);
@@ -18782,8 +17942,7 @@ fn flow_resolve_scroll(
         // `[`/`]` also turn `follow` off deliberately, and must never
         // have it turn back on just because the row they landed on
         // happens to be the one `↑↓` would itself pick too.
-        let rows: Vec<&oscilloscope_core::render::Row> = app.flow_rows.iter().collect();
-        let land_back = app.flow_land_back_armed && app.lands_back_on_the_followed_row(&rows);
+        let land_back = app.flow_land_back_armed && app.lands_back_on_the_followed_row();
         let mut resumed_follow = false;
         if app.flow_manual_scroll || land_back {
             if let Some(arrow) = arrow {
@@ -19770,6 +18929,7 @@ mod golden_tests {
     ) -> oscilloscope_core::screens::TapeScreen {
         use oscilloscope_core::screens::{TapeHead, TapeScreen, TapeSelectedDetail};
         TapeScreen {
+            record: Default::default(),
             last_finished: None,
             unit: 50,
             items: Vec::new(),
@@ -20384,6 +19544,7 @@ mod golden_tests {
             description: None,
         };
         TapeScreen {
+            record: Default::default(),
             last_finished: None,
             unit: 50,
             items: Vec::new(),
@@ -21398,48 +20559,6 @@ mod golden_tests {
             40,
         );
         assert_eq!(cut, "⋯ › build · Selected");
-    }
-
-    /// Issue #745 rule 2: `■ Run Started` and `■ Run End` follow the
-    /// same widened name column every other row does, never the old
-    /// 19-cell floor -- here widened by the deep nested loop's own
-    /// long breadcrumbs.
-    #[test]
-    fn run_started_and_run_end_follow_the_same_widened_name_column_as_other_rows() {
-        let rows = nested_tree_loops_tape_rows(5, None);
-        let run_started = rows
-            .iter()
-            .find(|r| r.contains("Run Started"))
-            .expect("a Run Started row");
-        let run_end = rows
-            .iter()
-            .find(|r| r.contains("Run End"))
-            .expect("a Run End row");
-        let other_row = rows
-            .iter()
-            .find(|r| r.contains("setup"))
-            .expect("the finished setup row");
-        let name_width_col = other_row.find("1.0s").expect("setup's own what text");
-        assert_eq!(
-            run_started.find("do.yml"),
-            Some(name_width_col),
-            "Run Started's own column must match the widened one every row uses;\nRun Started: {run_started:?}\nother: {other_row:?}"
-        );
-        assert_eq!(
-            run_end.find("ETA"),
-            Some(name_width_col),
-            "Run End's own column must match the widened one every row uses;\nRun End: {run_end:?}\nother: {other_row:?}"
-        );
-        // The default 19-cell floor (glyph + 19) would have put
-        // these two columns well before the widened one -- in cells,
-        // not `name_width_col`'s own byte offset, which the glyph
-        // and clock's own multi-byte characters already inflate well
-        // past the floor on their own.
-        let name_width_cells = other_row[..name_width_col].chars().count();
-        assert!(
-            name_width_cells > 1 + 9 + 2 + 19,
-            "expected the name column to have widened past the 19-cell floor; got {name_width_cells} cells"
-        );
     }
 
     /// Issue #704 rule 4's own Tokens section, "totals across
@@ -24204,22 +23323,11 @@ mod tape_frame_goldens {
 
     use crate::theme::{Theme, ThemeName};
 
-    /// The Run End row's usual time at 120x30: the design's own
-    /// rounding of it is one tenth lower (issue #710).
-    const RUN_END_USUAL_ROUNDING: [(u16, u16); 1] = [(50, 21)];
-
     /// These frames' status lines still name a pass `iter_N` (§3.2),
     /// and some a step that finished just before the newest. osi's
     /// own, by frame, drawn in the frame's styles
     /// ([`status_row_reading`]).
-    const STATUS_LINES: [(&str, &str); 14] = [
-        ("tape--normal--120x30", RUN2),
-        ("tape--usual--120x30", RUN2),
-        ("tape--normal--80x24", RUN2),
-        (
-            "tape--normal--60x24",
-            "✓ drafts › dogs › draft finished · 0.6s ago",
-        ),
+    const STATUS_LINES: [(&str, &str); 10] = [
         ("signal--normal--120x30", RUN2),
         ("signal--normal--80x24", RUN2),
         ("signal--long--187x61", LONG),
@@ -24341,42 +23449,6 @@ mod tape_frame_goldens {
         let state = load_json(&run_dir.join("state.live.json"));
         let events = load_events(&run_dir.join("events.jsonl"));
         (state, events)
-    }
-
-    /// Issue #864's own streaming fixture (`design/fixtures/streaming/`):
-    /// a labelled `each` loop (`roof` then `door`) whose body reports,
-    /// asks a prompt through the `pi` adapter and runs a `sleep` tool --
-    /// the `tape--streaming--*` frames' own source.
-    fn streaming_plan() -> oscilloscope_core::plan::PlanTree {
-        let doc = fixtures_dir().join("streaming/streaming.yml");
-        let config = fixtures_dir().join("streaming/config.json");
-        let program =
-            oscilloscope_core::plan::compile(&doc, Some(&config), &indexmap::IndexMap::new())
-                .unwrap_or_else(|e| panic!("streaming.yml doesn't compile: {e}"));
-        oscilloscope_core::plan::PlanTree::from_program(&program)
-    }
-
-    /// The streaming fixture's own recorded state and events --
-    /// already frozen, by `record_fixtures.py --streaming-design-
-    /// fixture`, at the instant the first pass's prompt is a few
-    /// seconds into writing its reply, so no truncation is needed
-    /// here the way [`run2_frozen_at_3_62s`]/[`long_frozen_at_232s`]
-    /// need it.
-    fn streaming_fixture() -> (serde_json::Value, Vec<serde_json::Value>) {
-        let run_dir = fixtures_dir().join("streaming");
-        let state = load_json(&run_dir.join("state.live.json"));
-        let events = load_events(&run_dir.join("events.jsonl"));
-        (state, events)
-    }
-
-    /// The streaming fixture's own "now": `updated_at` on the running
-    /// prompt's own live block, the instant the fixture was frozen at.
-    fn streaming_now(state: &serde_json::Value) -> String {
-        state
-            .pointer("/prime/parts/iter_0/draw/meta/live/updated_at")
-            .and_then(serde_json::Value::as_str)
-            .unwrap()
-            .to_string()
     }
 
     /// A real, disk-backed [`crate::history_io::HistoryHandle`] over
@@ -25387,6 +24459,21 @@ mod tape_frame_goldens {
             "expected gate › reply's own +47% deviation next to its finished row, the same \
              figure the single-run Tape's `t` view reads for it:\n{text}"
         );
+
+        assert!(all_tape_tile_title(tape).contains(" Ahead · "));
+        let mut ended = tape.clone();
+        ended.head = oscilloscope_core::screens::TapeHead::Ended {
+            ok: true,
+            duration_s: 5.1,
+            handled_failure: None,
+        };
+        (ended.done, ended.ahead, ended.unit) = (13, 2, 50);
+        assert_eq!(
+            all_tape_tile_title(&ended),
+            "Tape · 13 Done · 2 not reached · ▰ = 50 t"
+        );
+        ended.ahead = 0;
+        assert_eq!(all_tape_tile_title(&ended), "Tape · 13 Done · ▰ = 50 t");
     }
 
     /// `N/M Effects`, the same frame-counts-one-more-than-real cause
@@ -27357,390 +26444,6 @@ mod tape_frame_goldens {
         }
     }
 
-    /// Issue #864: a running streamed prompt inside a labelled loop
-    /// pass, with a report caption above it -- the phase and tails
-    /// read straight off `meta.live`, the row and the pane's own
-    /// title read the pass's own label (`roof`), and the ahead
-    /// row for the loop's own second pass still reads `iter_1`,
-    /// having no `pass` line of its own yet.
-    #[test]
-    fn tape_streaming_187x61_matches_the_frame() {
-        let plan = streaming_plan();
-        let history = crate::history_io::HistoryHandle::for_run(
-            None,
-            "streaming.yml".to_string(),
-            None,
-            None,
-        );
-        let (state, events) = streaming_fixture();
-        let now = streaming_now(&state);
-        let (rendered, tape_screen) = build_tape_screen(
-            &plan,
-            &history,
-            &state,
-            &events,
-            oscilloscope_core::model::ProcessState::Running,
-            &now,
-            "cof 0.1.0",
-            Some("prime.parts.iter_0.draw"),
-            true,
-        );
-        assert_tape_frame(
-            "tape--streaming--187x61",
-            187,
-            61,
-            &rendered,
-            &tape_screen,
-            Some("prime.parts.iter_0.draw"),
-            |app| app.follow = false,
-            &now,
-            &[],
-        );
-    }
-
-    #[test]
-    fn tape_streaming_120x30_matches_the_frame() {
-        let plan = streaming_plan();
-        let history = crate::history_io::HistoryHandle::for_run(
-            None,
-            "streaming.yml".to_string(),
-            None,
-            None,
-        );
-        let (state, events) = streaming_fixture();
-        let now = streaming_now(&state);
-        let (rendered, tape_screen) = build_tape_screen(
-            &plan,
-            &history,
-            &state,
-            &events,
-            oscilloscope_core::model::ProcessState::Running,
-            &now,
-            "cof 0.1.0",
-            Some("prime.parts.iter_0.draw"),
-            true,
-        );
-        assert_tape_frame(
-            "tape--streaming--120x30",
-            120,
-            30,
-            &rendered,
-            &tape_screen,
-            Some("prime.parts.iter_0.draw"),
-            |app| app.follow = false,
-            &now,
-            &[],
-        );
-    }
-
-    /// Previews are off at this size (same as `tape--normal--80x24`'s
-    /// own), so the running prompt's own preview line is absent here
-    /// too; the report caption still draws, since that is not gated
-    /// by the previews toggle.
-    #[test]
-    fn tape_streaming_80x24_matches_the_frame() {
-        let plan = streaming_plan();
-        let history = crate::history_io::HistoryHandle::for_run(
-            None,
-            "streaming.yml".to_string(),
-            None,
-            None,
-        );
-        let (state, events) = streaming_fixture();
-        let now = streaming_now(&state);
-        let (rendered, tape_screen) = build_tape_screen(
-            &plan,
-            &history,
-            &state,
-            &events,
-            oscilloscope_core::model::ProcessState::Running,
-            &now,
-            "cof 0.1.0",
-            Some("prime.parts.iter_0.draw"),
-            true,
-        );
-        assert_tape_frame(
-            "tape--streaming--80x24",
-            80,
-            24,
-            &rendered,
-            &tape_screen,
-            Some("prime.parts.iter_0.draw"),
-            |app| app.follow = false,
-            &now,
-            &[],
-        );
-    }
-
-    #[test]
-    fn tape_failed_120x30_matches_the_frame() {
-        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
-        let mock = parse_mock("tape--failed--120x30", &theme);
-        let zone = frame_zone();
-        let plan = demo_plan();
-        let (_history_dir, history) = demo_history();
-
-        let run_dir = fixtures_dir().join("run");
-        let state = load_json(&run_dir.join("state.live.json"));
-        let events = load_events(&run_dir.join("events.jsonl"));
-        let mut model = oscilloscope_core::model::RunModel::new();
-        observe_all_events(&mut model, &events);
-        let process = oscilloscope_core::model::ProcessState::exited(false);
-        let now = state
-            .pointer("/runtime/last_run/completed_at")
-            .and_then(serde_json::Value::as_str)
-            .unwrap()
-            .to_string();
-        let mut rendered = oscilloscope_core::render::build_folded(
-            "demo.yml",
-            "cof",
-            &plan,
-            &mut model,
-            Some(&state),
-            process,
-            0.0,
-            &now,
-            &[],
-            true,
-            &Default::default(),
-        );
-        crate::history_io::apply_history(
-            &history,
-            &mut rendered.header,
-            Some(&state),
-            &model,
-            &plan,
-            &now,
-        );
-        let flat = oscilloscope_core::model::flatten_state(&state);
-        let tape_screen = oscilloscope_core::screens::build_tape(
-            &rendered.rows,
-            &rendered.unfolded_rows,
-            &rendered.header,
-            &flat,
-            &plan,
-            &model,
-            Some(&state),
-            Some("prime.tests"),
-            true,
-            &now,
-        );
-        let mut app = crate::keys::App::new(false);
-        app.selected_path = Some("prime.tests".to_string());
-        // Issue #704 rule 1: the frame depicts the Tape right as the
-        // run fails -- the list highlights the failure's own row
-        // (its own default selection), but the detail pane still
-        // reads the run summary until the user actually moves away
-        // from it.
-        app.tape_run_end_target = Some("prime.tests".to_string());
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &zone,
-            no_animation: true,
-        };
-        let backend = TestBackend::new(120, 30);
-        let mut terminal = Terminal::new(backend).unwrap();
-        terminal
-            .draw(|f| {
-                draw(
-                    f,
-                    &rendered,
-                    None,
-                    &[],
-                    &mut app,
-                    Some(&state),
-                    &ctx,
-                    0,
-                    &now,
-                    Some(&tape_screen),
-                    None,
-                    None,
-                    None,
-                    None,
-                )
-            })
-            .unwrap();
-        assert_matches_mock(
-            terminal.backend().buffer(),
-            &mock,
-            "tape--failed--120x30",
-            &[],
-        );
-    }
-
-    /// Issue #704 rule 1: a failed run can be browsed exactly the
-    /// same way an ended one can -- moving the selection away from
-    /// the failure's own default row shows that row's own details
-    /// instead of the run summary, and moving back onto it shows the
-    /// summary again.
-    #[test]
-    fn tape_failed_moving_the_selection_shows_that_rows_own_details() {
-        let plan = demo_plan();
-        let (_history_dir, history) = demo_history();
-        let run_dir = fixtures_dir().join("run");
-        let state = load_json(&run_dir.join("state.live.json"));
-        let events = load_events(&run_dir.join("events.jsonl"));
-        let now = state
-            .pointer("/runtime/last_run/completed_at")
-            .and_then(serde_json::Value::as_str)
-            .unwrap()
-            .to_string();
-        let (_rendered, tape_screen) = build_tape_screen(
-            &plan,
-            &history,
-            &state,
-            &events,
-            oscilloscope_core::model::ProcessState::exited(false),
-            &now,
-            "cof",
-            Some("prime.tests"),
-            true,
-        );
-        let mut app = crate::keys::App::new(false);
-        app.selected_path = Some("prime.tests".to_string());
-        app.tape_run_end_target = Some("prime.tests".to_string());
-        let rows = crate::keys::visible_rows_for_tape(&tape_screen);
-        let visible: Vec<&oscilloscope_core::render::Row> = rows.iter().collect();
-        app.handle_key(
-            crossterm::event::KeyEvent::new(
-                crossterm::event::KeyCode::Up,
-                crossterm::event::KeyModifiers::NONE,
-            ),
-            &visible,
-            &[],
-            false,
-            false,
-            &[],
-        );
-        assert_ne!(app.selected_path.as_deref(), Some("prime.tests"));
-        assert_ne!(
-            app.tape_run_end_target.as_deref(),
-            app.selected_path.as_deref()
-        );
-    }
-
-    /// Issue #908: `■ Run Started` is the Tape's own first selectable
-    /// line -- `↑` from the top row and `Home` both land on it, under
-    /// the root's own path, turning follow off as any manual move
-    /// does; drawn, the line reads selected and the detail pane is
-    /// the run's own.
-    #[test]
-    fn tape_up_from_the_top_row_and_home_reach_run_started() {
-        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-        let plan = demo_plan();
-        let (_history_dir, history) = demo_history();
-        let run_dir = fixtures_dir().join("run");
-        let state = load_json(&run_dir.join("state.live.json"));
-        let events = load_events(&run_dir.join("events.jsonl"));
-        let now = state
-            .pointer("/runtime/last_run/completed_at")
-            .and_then(serde_json::Value::as_str)
-            .unwrap()
-            .to_string();
-        let (rendered, tape_screen) = build_tape_screen(
-            &plan,
-            &history,
-            &state,
-            &events,
-            oscilloscope_core::model::ProcessState::exited(false),
-            &now,
-            "cof",
-            Some("prime"),
-            true,
-        );
-        assert!(
-            tape_screen.selected.is_none() && tape_screen.selected_breadcrumb.is_none(),
-            "the root is never a focused step of its own"
-        );
-        let rows = crate::keys::visible_rows_for_tape(&tape_screen);
-        let visible: Vec<&oscilloscope_core::render::Row> = rows.iter().collect();
-        let top_row = tape_screen
-            .items
-            .iter()
-            .find_map(|item| match item {
-                oscilloscope_core::screens::TapeItem::Row(row) => Some(row.path.clone()),
-                _ => None,
-            })
-            .expect("the Tape has a row");
-        let press = |app: &mut App, code: KeyCode| {
-            app.handle_key(
-                KeyEvent::new(code, KeyModifiers::NONE),
-                &visible,
-                &[],
-                false,
-                false,
-                &[],
-            );
-        };
-
-        let mut app = App::new(false);
-        app.selected_path = Some(top_row.clone());
-        app.follow = true;
-        press(&mut app, KeyCode::Up);
-        assert_eq!(app.selected_path.as_deref(), Some("prime"));
-        assert!(!app.follow);
-        press(&mut app, KeyCode::Down);
-        assert_eq!(app.selected_path.as_deref(), Some(top_row.as_str()));
-
-        let mut app = App::new(false);
-        app.selected_path = Some(top_row);
-        app.follow = true;
-        press(&mut app, KeyCode::End);
-        press(&mut app, KeyCode::Home);
-        assert_eq!(app.selected_path.as_deref(), Some("prime"));
-        assert!(!app.follow);
-
-        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
-        let zone = frame_zone();
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &zone,
-            no_animation: true,
-        };
-        let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
-        terminal
-            .draw(|f| {
-                draw(
-                    f,
-                    &rendered,
-                    None,
-                    &[],
-                    &mut app,
-                    Some(&state),
-                    &ctx,
-                    0,
-                    &now,
-                    Some(&tape_screen),
-                    None,
-                    None,
-                    None,
-                    None,
-                )
-            })
-            .unwrap();
-        let buffer = terminal.backend().buffer();
-        let row_text = |y: u16| -> String {
-            (0..buffer.area.width)
-                .map(|x| buffer[(x, y)].symbol())
-                .collect()
-        };
-        let run_started_y = (0..buffer.area.height)
-            .find(|&y| row_text(y).contains("■ Run Started"))
-            .expect("the Run Started line is drawn");
-        let name_x = row_text(run_started_y)
-            .chars()
-            .position(|c| c == '■')
-            .unwrap() as u16;
-        assert_eq!(buffer[(name_x, run_started_y)].bg, theme.selection_bg);
-        assert_eq!(buffer[(name_x + 2, run_started_y)].fg, theme.selection_fg);
-        assert!(
-            (0..buffer.area.height).any(|y| row_text(y).contains("Run Started · Selected")),
-            "the detail pane is the run's own"
-        );
-    }
-
     /// Builds a real `TapeScreen` (issue #678's own goldens) the same
     /// way `main.rs`'s own redraw loop does: `events` observed first
     /// (empty for a state with no events at all, the Starting
@@ -27797,292 +26500,6 @@ mod tape_frame_goldens {
         (rendered, tape_screen)
     }
 
-    /// Draws `tape_screen` at `width`x`height` and compares the
-    /// result against `name`'s own `.mock` frame, cell for cell.
-    #[allow(clippy::too_many_arguments)]
-    fn assert_tape_frame(
-        name: &str,
-        width: u16,
-        height: u16,
-        rendered: &RenderState,
-        tape_screen: &oscilloscope_core::screens::TapeScreen,
-        selected_path: Option<&str>,
-        app_setup: impl FnOnce(&mut crate::keys::App),
-        now: &str,
-        allowed_cells: &[(u16, u16)],
-    ) {
-        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
-        let mock = parse_mock(name, &theme);
-        let zone = frame_zone();
-        let mut app = crate::keys::App::new(false);
-        app.selected_path = selected_path.map(str::to_string);
-        app_setup(&mut app);
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &zone,
-            no_animation: true,
-        };
-        let backend = TestBackend::new(width, height);
-        let mut terminal = Terminal::new(backend).unwrap();
-        terminal
-            .draw(|f| {
-                draw(
-                    f,
-                    rendered,
-                    None,
-                    &[],
-                    &mut app,
-                    None,
-                    &ctx,
-                    0,
-                    now,
-                    Some(tape_screen),
-                    None,
-                    None,
-                    None,
-                    None,
-                )
-            })
-            .unwrap();
-        assert_matches_mock(terminal.backend().buffer(), &mock, name, allowed_cells);
-    }
-
-    #[test]
-    fn tape_starting_120x30_matches_the_frame() {
-        let plan = demo_plan();
-        let (_history_dir, history) = demo_history();
-        let state = serde_json::json!({
-            "input": {
-                "issue": "parse_duration fails on 1h30m with ValueError: invalid duration. 90m works.",
-                "topics": ["cats", "dogs", "birds"]
-            },
-            "runtime": {
-                "last_run": {
-                    "document_hash": "aafd13c897942266511c4d3a2318e1da69026d296b6b69a22b0ab4459906f4cf"
-                },
-                "effective_settings": {
-                    "model": "scripted-model",
-                    "adapter": "scripted"
-                }
-            }
-        });
-        let now = "2026-11-08T20:50:47.303Z";
-        let (rendered, tape_screen) = build_tape_screen(
-            &plan,
-            &history,
-            &state,
-            &[],
-            oscilloscope_core::model::ProcessState::Running,
-            now,
-            "cof 0.1.0",
-            None,
-            true,
-        );
-        // Two cells allow-listed (issue #678's own "explicit,
-        // documented allow-list, never a weakened comparison"):
-        // osi's own history measures a run's wall time from
-        // `last_run.started_at` to `completed_at` (`build_record`'s
-        // own `duration_seconds`), and `hist/run-h1..3`'s own three
-        // runs give 5.056502s, 5.079809s, 5.044445s by that measure
-        // -- a median of 5.056502s, which rounds to `5.1s` under
-        // this renderer's own round-half-up `format_duration`. The
-        // design's own `hist/history.json` instead pools each run's
-        // `run_start`→`run_end` *event* timestamps (5.037s, 5.049s,
-        // 5.073s), a median of 5.049s, which rounds to `5.0s` --
-        // the frame reads `5.0s` in both places this figure appears
-        // (the detail pane's own Usual line, the list's own Run End
-        // row). The two measures of the same three runs disagree by
-        // design, not by a rounding choice this renderer could still
-        // make differently; matching the frame here would mean
-        // switching osi's own history to the event clock instead of
-        // `last_run`'s own fields, which is a data-source decision
-        // the design never asked for, not a bug this golden found.
-        let allowed_cells = [(96, 5), (51, 16)];
-        assert_tape_frame(
-            "tape--starting--120x30",
-            120,
-            30,
-            &rendered,
-            &tape_screen,
-            None,
-            |_| {},
-            now,
-            &allowed_cells,
-        );
-    }
-
-    #[test]
-    fn tape_ended_120x30_matches_the_frame() {
-        let plan = demo_plan();
-        let (_history_dir, history) = demo_history();
-        let run_dir = fixtures_dir().join("run2");
-        let state = load_json(&run_dir.join("state.live.json"));
-        let events = load_events(&run_dir.join("events.jsonl"));
-        let now = state
-            .pointer("/runtime/last_run/completed_at")
-            .and_then(serde_json::Value::as_str)
-            .unwrap()
-            .to_string();
-        let (rendered, tape_screen) = build_tape_screen(
-            &plan,
-            &history,
-            &state,
-            &events,
-            oscilloscope_core::model::ProcessState::exited(false),
-            &now,
-            "cof",
-            Some("prime.flaky"),
-            true,
-        );
-        // One cell allow-listed, the same rounding discrepancy as
-        // the Starting golden's own: the design's `hist/run-h1..3`
-        // give a real median wall time of ~5.0565s, which rounds to
-        // `5.1s` under this renderer's own round-half-up
-        // `format_duration`; the frame itself reads `5.0s` in the
-        // detail pane's own Usual line.
-        assert_tape_frame(
-            "tape--ended--120x30",
-            120,
-            30,
-            &rendered,
-            &tape_screen,
-            Some("prime.flaky"),
-            // Issue #704 rule 1: the frame depicts the Tape right as
-            // the run ends -- the list highlights the handled
-            // failure (its own default selection), but the detail
-            // pane still reads the run summary until the user
-            // actually moves away from it.
-            |app| app.tape_run_end_target = Some("prime.flaky".to_string()),
-            &now,
-            &[(102, 4)],
-        );
-    }
-
-    /// Issue #704 rule 1: moving the selection away from the Ended
-    /// Tape's own default row shows that row's own details instead
-    /// of the run summary, and `enter` opens it -- the same Tape the
-    /// `tape--ended--120x30` golden freezes right at the run's own
-    /// end, one `↓` later.
-    #[test]
-    fn tape_ended_moving_the_selection_shows_that_rows_own_details() {
-        let plan = demo_plan();
-        let (_history_dir, history) = demo_history();
-        let run_dir = fixtures_dir().join("run2");
-        let state = load_json(&run_dir.join("state.live.json"));
-        let events = load_events(&run_dir.join("events.jsonl"));
-        let now = state
-            .pointer("/runtime/last_run/completed_at")
-            .and_then(serde_json::Value::as_str)
-            .unwrap()
-            .to_string();
-        let (rendered, tape_screen) = build_tape_screen(
-            &plan,
-            &history,
-            &state,
-            &events,
-            oscilloscope_core::model::ProcessState::exited(false),
-            &now,
-            "cof",
-            Some("prime.flaky"),
-            true,
-        );
-        let mut app = crate::keys::App::new(false);
-        app.selected_path = Some("prime.flaky".to_string());
-        app.tape_run_end_target = Some("prime.flaky".to_string());
-        let rows = crate::keys::visible_rows_for_tape(&tape_screen);
-        let visible: Vec<&oscilloscope_core::render::Row> = rows.iter().collect();
-        app.handle_key(
-            crossterm::event::KeyEvent::new(
-                crossterm::event::KeyCode::Down,
-                crossterm::event::KeyModifiers::NONE,
-            ),
-            &visible,
-            &[],
-            false,
-            false,
-            &[],
-        );
-        // The handled failure (`prime.flaky`) is immediately
-        // followed by `prime.summary` in the Tape's own finish
-        // order (the `tape--ended--120x30` frame itself draws them
-        // in exactly that sequence), and moving away from the
-        // default row no longer matches `tape_run_end_target`, so
-        // summary mode ends.
-        assert_eq!(app.selected_path.as_deref(), Some("prime.summary"));
-        assert_ne!(
-            app.tape_run_end_target.as_deref(),
-            app.selected_path.as_deref()
-        );
-        let tape_screen = oscilloscope_core::screens::build_tape(
-            &rendered.rows,
-            &rendered.unfolded_rows,
-            &rendered.header,
-            &oscilloscope_core::model::flatten_state(&state),
-            &plan,
-            &oscilloscope_core::model::RunModel::new(),
-            Some(&state),
-            app.selected_path.as_deref(),
-            true,
-            &now,
-        );
-        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
-        let zone = frame_zone();
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &zone,
-            no_animation: true,
-        };
-        let backend = TestBackend::new(120, 30);
-        let mut terminal = Terminal::new(backend).unwrap();
-        terminal
-            .draw(|f| {
-                draw(
-                    f,
-                    &rendered,
-                    None,
-                    &[],
-                    &mut app,
-                    Some(&state),
-                    &ctx,
-                    0,
-                    &now,
-                    Some(&tape_screen),
-                    None,
-                    None,
-                    None,
-                    None,
-                )
-            })
-            .unwrap();
-        let buffer = terminal.backend().buffer().clone();
-        let screen: String = (0..buffer.area.height)
-            .map(|y| {
-                (0..buffer.area.width)
-                    .map(|x| buffer[(x, y)].symbol().to_string())
-                    .collect::<String>()
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-        assert!(screen.contains("summary · Selected"), "{screen}");
-        assert!(!screen.contains("Run · Ended"), "{screen}");
-        // `enter` opens the now-selected row full screen (§4, shared
-        // with every other screen's own toggle).
-        app.handle_key(
-            crossterm::event::KeyEvent::new(
-                crossterm::event::KeyCode::Enter,
-                crossterm::event::KeyModifiers::NONE,
-            ),
-            &visible,
-            &[],
-            false,
-            false,
-            &[],
-        );
-        assert!(app.tape_fullscreen_step);
-    }
-
     fn run2_frozen_at_3_62s() -> (serde_json::Value, Vec<serde_json::Value>) {
         let run_dir = fixtures_dir().join("run2");
         let state = load_json(&run_dir.join("state.live.json"));
@@ -28122,252 +26539,185 @@ mod tape_frame_goldens {
 
     const RUN2_FROZEN_NOW: &str = "2026-11-08T20:50:50.923Z";
 
-    #[test]
-    fn tape_normal_120x30_matches_the_frame() {
-        let plan = demo_plan();
+    /// The list of a `demo.yml` moment's Tape, a line per row, runs of
+    /// spaces as one and no borders.
+    fn demo_tape_list(
+        (state, events): &(serde_json::Value, Vec<serde_json::Value>),
+        process: oscilloscope_core::model::ProcessState,
+        now: &str,
+        size: (u16, u16),
+        change: impl FnOnce(&mut App),
+    ) -> Vec<String> {
         let (_history_dir, history) = demo_history();
-        let now = RUN2_FROZEN_NOW;
-        let (state, events) = run2_frozen_at_3_62s();
+        let mut app = App::new(false);
+        app.screen = oscilloscope_core::screens::Screen::Tape;
+        change(&mut app);
         let (rendered, tape_screen) = build_tape_screen(
-            &plan,
+            &demo_plan(),
             &history,
-            &state,
-            &events,
-            oscilloscope_core::model::ProcessState::Running,
+            state,
+            events,
+            process,
             now,
             "cof 0.1.0",
-            Some("prime.gate.reply"),
-            true,
+            app.selected_path.as_deref(),
+            app.tape_previews_on,
         );
-        // One cell allow-listed, the same rounding discrepancy as
-        // the Starting/Ended goldens' own: the design's
-        // `hist/run-h1..3` give a real median wall time of
-        // ~5.0565s, which rounds to `5.1s` under this renderer's own
-        // round-half-up `format_duration`; the frame itself reads
-        // `5.0s` in the Run End row's own usual figure.
-        // A row explicitly selected (issue #678's own scenario)
-        // always means a user moved there by hand, not `follow`
-        // auto-advancing -- real key handling already turns it off
-        // the moment a selection moves (`move_or_scroll`); matters
-        // once the list is too short for every row and the Now
-        // band both to stay on screen at the same time.
-        assert_tape_frame(
-            "tape--normal--120x30",
-            120,
-            30,
-            &rendered,
-            &tape_screen,
-            Some("prime.gate.reply"),
-            |app| app.follow = false,
-            now,
-            &RUN_END_USUAL_ROUNDING,
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let zone = frame_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let mut terminal = Terminal::new(TestBackend::new(size.0, size.1)).unwrap();
+        terminal
+            .draw(|f| {
+                draw(
+                    f,
+                    &rendered,
+                    None,
+                    &[],
+                    &mut app,
+                    Some(state),
+                    &ctx,
+                    0,
+                    now,
+                    Some(&tape_screen),
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+            })
+            .unwrap();
+        let screen = terminal.backend().to_string();
+        let list = screen.lines().map(|line| {
+            let line = line.trim_start_matches('"');
+            let end = line
+                .char_indices()
+                .skip(1)
+                .find(|(_, c)| "│┃╮╯".contains(*c));
+            let line = &line[..end.map_or(line.len(), |(at, _)| at)];
+            let line = line.trim_start_matches(['│', '┃']);
+            line.split_whitespace().collect::<Vec<_>>().join(" ")
+        });
+        list.filter(|line| !line.is_empty()).collect()
+    }
+
+    /// The rows from the column heads down to the Totals row's rule.
+    fn record_rows(list: &[String]) -> Vec<&str> {
+        let rows = list
+            .iter()
+            .skip(2)
+            .map(|l| l.trim_end_matches(['━', '─', ' ']));
+        rows.take_while(|row| !row.is_empty()).collect()
+    }
+
+    #[test]
+    fn before_the_first_event_the_tape_has_the_starting_rule_over_what_is_ahead() {
+        let running = oscilloscope_core::model::ProcessState::Running;
+        let nothing = (serde_json::json!({}), Vec::new());
+        let list = demo_tape_list(
+            &nothing,
+            running,
+            "2026-11-08T20:50:47.303Z",
+            (120, 30),
+            |_| {},
+        );
+        assert_eq!(
+            record_rows(&list),
+            [
+                "started step time tokens cost",
+                "━━ Starting · cof 0.1.0 launching · no events yet",
+                "ahead kind <1s · tests ~3s · gate <1s · drafts ~2s · 2 more",
+            ]
         );
     }
 
     #[test]
-    fn tape_usual_120x30_matches_the_frame() {
-        let plan = demo_plan();
-        let (_history_dir, history) = demo_history();
-        let now = RUN2_FROZEN_NOW;
-        let (state, events) = run2_frozen_at_3_62s();
-        let (rendered, tape_screen) = build_tape_screen(
-            &plan,
-            &history,
-            &state,
-            &events,
-            oscilloscope_core::model::ProcessState::Running,
-            now,
-            "cof 0.1.0",
-            Some("prime.gate.reply"),
-            true,
+    fn a_failed_run_ends_its_record_with_the_failed_rule_and_nothing_ahead() {
+        let run = fixtures_dir().join("run");
+        let moment = (
+            load_json(&run.join("state.live.json")),
+            load_events(&run.join("events.jsonl")),
         );
-        // Same cells allow-listed as the Normal golden's own.
-        assert_tape_frame(
-            "tape--usual--120x30",
-            120,
-            30,
-            &rendered,
-            &tape_screen,
-            Some("prime.gate.reply"),
-            |app| {
-                app.follow = false;
-                app.tape_tokens_view = true;
-            },
-            now,
-            &RUN_END_USUAL_ROUNDING,
-        );
-    }
-
-    /// `flaky`'s own ahead row: its plan text, `tool · ls
-    /// /nonexistent-osi-demo`, is exactly 31 characters in this
-    /// row's 31-character budget (`tape_what_text`'s `what_width -
-    /// 1`) -- an exact fit, the same shape as `all--tape--180x48`'s
-    /// own column-160 wildcard (`classify.yml`'s `question`, which
-    /// that frame draws whole, uncut). The two frames disagree at
-    /// this exact boundary: that one draws the exact fit whole, this
-    /// one still cuts it (`tool · ls /nonexistent-osi-dem⋯`). Kept
-    /// on the fix that drops the column-160 wildcard (`<=`, not
-    /// `<`); this one cell is allow-listed instead.
-    const FLAKY_AHEAD_ROW_EXACT_FIT: [(u16, u16); 1] = [(61, 14)];
-
-    #[test]
-    fn tape_normal_80x24_matches_the_frame() {
-        let plan = demo_plan();
-        let (_history_dir, history) = demo_history();
-        let now = RUN2_FROZEN_NOW;
-        let (state, events) = run2_frozen_at_3_62s();
-        let (rendered, tape_screen) = build_tape_screen(
-            &plan,
-            &history,
-            &state,
-            &events,
-            oscilloscope_core::model::ProcessState::Running,
-            now,
-            "cof 0.1.0",
-            Some("prime.gate.reply"),
-            true,
-        );
-        assert_tape_frame(
-            "tape--normal--80x24",
-            80,
-            24,
-            &rendered,
-            &tape_screen,
-            Some("prime.gate.reply"),
-            |app| app.follow = false,
-            now,
-            &FLAKY_AHEAD_ROW_EXACT_FIT,
+        let over = oscilloscope_core::model::ProcessState::exited(false);
+        let list = demo_tape_list(&moment, over, "2026-11-08T20:48:49.000Z", (120, 30), |_| {});
+        assert_eq!(
+            record_rows(&list),
+            [
+                "started step time tokens cost",
+                "12:48:49 ✓ kind 0.0s 215 t —",
+                "12:48:49 ✗ tests 0.0s",
+                "━━ Run Failed · 0.0s · 12:48:49",
+            ]
         );
     }
 
     #[test]
-    fn tape_normal_60x24_matches_the_frame() {
-        let plan = demo_plan();
-        let (_history_dir, history) = demo_history();
-        let now = RUN2_FROZEN_NOW;
-        let (state, events) = run2_frozen_at_3_62s();
-        let (rendered, tape_screen) = build_tape_screen(
-            &plan,
-            &history,
-            &state,
-            &events,
-            oscilloscope_core::model::ProcessState::Running,
-            now,
-            "cof 0.1.0",
-            Some("prime.gate.reply"),
-            true,
+    fn t_puts_the_difference_from_usual_in_the_place_of_the_tokens() {
+        let running = oscilloscope_core::model::ProcessState::Running;
+        let list = demo_tape_list(
+            &run2_frozen_at_3_62s(),
+            running,
+            RUN2_FROZEN_NOW,
+            (120, 30),
+            |app| app.tape_tokens_view = true,
         );
-        assert_tape_frame(
-            "tape--normal--60x24",
-            60,
-            24,
-            &rendered,
-            &tape_screen,
-            Some("prime.gate.reply"),
-            |app| app.follow = false,
-            now,
-            &[],
+        let rows = record_rows(&list);
+        assert!(
+            list[1].contains("2 Running · vs Usual · 3 Runs"),
+            "{list:#?}"
         );
+        assert_eq!(rows[0], "started step time usual cost");
+        assert_eq!(rows[5], "12:50:50 ✓ reply 0.0s +47% —");
     }
 
     #[test]
-    fn tape_help_120x30_matches_the_frame() {
-        let plan = demo_plan();
-        let (_history_dir, history) = demo_history();
-        let now = RUN2_FROZEN_NOW;
-        let (state, events) = run2_frozen_at_3_62s();
-        let (rendered, tape_screen) = build_tape_screen(
-            &plan,
-            &history,
-            &state,
-            &events,
-            oscilloscope_core::model::ProcessState::Running,
-            now,
-            "cof 0.1.0",
-            Some("prime.gate.reply"),
-            true,
+    fn previews_are_a_line_under_a_prompt_and_off_until_p() {
+        let running = oscilloscope_core::model::ProcessState::Running;
+        let previews = |on: bool| {
+            let list = demo_tape_list(
+                &run2_frozen_at_3_62s(),
+                running.clone(),
+                RUN2_FROZEN_NOW,
+                (120, 30),
+                |app| app.tape_previews_on |= on,
+            );
+            let rows = record_rows(&list)
+                .into_iter()
+                .filter(|r| r.starts_with('›'));
+            rows.map(str::to_string).collect::<Vec<_>>()
+        };
+        assert!(previews(false).is_empty());
+        let on = previews(true);
+        assert!(
+            on.contains(&"› Write one sentence about cats.".to_string()),
+            "{on:#?}"
         );
-        assert_tape_frame(
-            "tape--help--120x30",
-            120,
-            30,
-            &rendered,
-            &tape_screen,
-            Some("prime.gate.reply"),
-            |app| {
-                app.follow = false;
-                app.dialog = Dialog::Help;
-            },
-            now,
-            // Cells allow-listed, documented here, issue #678's
-            // own "explicit, documented allow-list, never a
-            // weakened comparison":
-            // - (119,0) and (119,29): the trailing blank past the
-            //   header and key bar's own content -- the `.mock`
-            //   parser pads every trimmed line out to the frame's
-            //   own width with a bare `fg.default` span of its own
-            //   (`parse_mock`'s own padding, not a style the mockup
-            //   itself ever wrote), where this renderer's base fill
-            //   is `fg.dim`/`fg.faint` instead. Every other cell on
-            //   both rows, including their own trailing blanks
-            //   elsewhere, matches exactly.
-            // - the status line's own row (y=28), below the modal:
-            //   the frame has its glyph alone there.
-            //   The help overlay's own `0 1 2 3` row names every
-            //   screen `Tape Signal Flow Store` exactly, now that
-            //   the Store (issue #695) has replaced Cost -- no
-            //   longer allow-listed.
-            &[
-                (119, 0),
-                (119, 29),
-                (3, 28),
-                (4, 28),
-                (5, 28),
-                (6, 28),
-                (7, 28),
-                (8, 28),
-                (10, 28),
-                (11, 28),
-                (12, 28),
-                (13, 28),
-                (14, 28),
-                (15, 28),
-                (16, 28),
-                (17, 28),
-                (18, 28),
-                (20, 28),
-                (21, 28),
-                (22, 28),
-                (23, 28),
-                (24, 28),
-                (25, 28),
-                (27, 28),
-                (28, 28),
-                (29, 28),
-                (30, 28),
-                (31, 28),
-                (32, 28),
-                (33, 28),
-                (34, 28),
-                (35, 28),
-                (36, 28),
-                (38, 28),
-                (39, 28),
-                (40, 28),
-                (41, 28),
-                (42, 28),
-                (43, 28),
-                (44, 28),
-                (45, 28),
-                (46, 28),
-                (47, 28),
-            ],
-        );
+        assert_eq!(on.len(), 4, "{on:#?}");
     }
 
-    /// §3.5: below three finished runs of the document, the Run
-    /// End row's own ETA reads `—` with a plain `no history yet`,
-    /// never blank -- no shipped frame exercises this (every one
+    #[test]
+    fn under_80_columns_the_tape_has_no_started_column() {
+        let running = oscilloscope_core::model::ProcessState::Running;
+        let list = demo_tape_list(
+            &run2_frozen_at_3_62s(),
+            running,
+            RUN2_FROZEN_NOW,
+            (60, 24),
+            |_| {},
+        );
+        let rows = record_rows(&list);
+        assert_eq!(rows[0], "step time tokens cost");
+        assert_eq!(rows[2], "✓ tests 3.0s");
+        assert_eq!(rows[10], "● cats › pause 0.6s sleep 1");
+    }
+
+    /// §3.5: below three finished runs of the document, the run's
+    /// end has no usual total -- no shipped frame exercises this (every one
     /// has `demo.yml`'s own three `hist/run-h*` runs to go on), so
     /// this builds the same run with a brand new, empty history
     /// directory instead of `demo_history`'s populated one.
@@ -28407,46 +26757,6 @@ mod tape_frame_goldens {
         assert_eq!(
             run_end, None,
             "an empty history directory gives no usual total"
-        );
-
-        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
-        let zone = frame_zone();
-        let mut app = crate::keys::App::new(false);
-        app.selected_path = Some("prime.gate.reply".to_string());
-        app.follow = false;
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &zone,
-            no_animation: true,
-        };
-        let backend = TestBackend::new(120, 30);
-        let mut terminal = Terminal::new(backend).unwrap();
-        terminal
-            .draw(|f| {
-                draw_tape(
-                    f,
-                    f.area(),
-                    &tape_screen,
-                    &_rendered.header,
-                    &mut app,
-                    None,
-                    &ctx,
-                    0,
-                    now,
-                )
-            })
-            .unwrap();
-        let text: String = terminal
-            .backend()
-            .buffer()
-            .content()
-            .iter()
-            .map(|cell| cell.symbol())
-            .collect();
-        assert!(
-            text.contains("ETA — · no history yet"),
-            "Run End's own row must read the §3.5 fallback text without history"
         );
     }
 
@@ -29274,10 +27584,18 @@ mod tape_frame_goldens {
     /// The lanes fixture's own moment `which`, its clock held at
     /// `taken-at`, after the ten earlier runs in its history; the
     /// followed row is selected unless `selected` names another.
-    fn build_lanes_flow_screen(
-        which: &str,
-        selected: Option<&str>,
-    ) -> (RenderState, oscilloscope_core::screens::FlowScreen, String) {
+    /// A recorded moment of the `lanes` fixture, its clock held.
+    struct LanesMoment {
+        rendered: RenderState,
+        plan: oscilloscope_core::plan::PlanTree,
+        model: oscilloscope_core::model::RunModel,
+        state: serde_json::Value,
+        story: Vec<oscilloscope_core::diff::LogLine>,
+        now: String,
+        dir: std::path::PathBuf,
+    }
+
+    fn lanes_moment(which: &str) -> LanesMoment {
         use oscilloscope_core::model::{ProcessState, RunModel};
         let dir = lanes_fixture_dir();
         let program = oscilloscope_core::plan::compile(
@@ -29312,11 +27630,13 @@ mod tape_frame_goldens {
             None,
         );
         let moment = dir.join("cof").join(which);
-        let state = load_json(&moment.join(if which == "ended" {
-            "state.json"
+        let live = moment.join("state.live.json");
+        let (state, process) = if live.exists() {
+            (live, ProcessState::Running)
         } else {
-            "state.live.json"
-        }));
+            (moment.join("state.json"), ProcessState::exited(false))
+        };
+        let state = load_json(&state);
         let taken: f64 = std::fs::read_to_string(moment.join("taken-at"))
             .unwrap()
             .trim()
@@ -29340,11 +27660,7 @@ mod tape_frame_goldens {
             &plan,
             &mut model,
             Some(&state),
-            if ended {
-                ProcessState::exited(false)
-            } else {
-                ProcessState::Running
-            },
+            process,
             0.0,
             &now,
             &[],
@@ -29359,6 +27675,30 @@ mod tape_frame_goldens {
             &plan,
             &now,
         );
+        LanesMoment {
+            rendered,
+            plan,
+            model,
+            state,
+            story,
+            now,
+            dir: moment,
+        }
+    }
+
+    fn build_lanes_flow_screen(
+        which: &str,
+        selected: Option<&str>,
+    ) -> (RenderState, oscilloscope_core::screens::FlowScreen, String) {
+        let LanesMoment {
+            rendered,
+            plan,
+            model,
+            state,
+            story,
+            now,
+            dir: moment,
+        } = lanes_moment(which);
         let flat = oscilloscope_core::model::flatten_state(&state);
         let (mut track, timeline) = oscilloscope_core::rail::build_level_views(
             &rendered.unfolded_rows,
@@ -29402,6 +27742,282 @@ mod tape_frame_goldens {
         );
         flow_screen.timeline = timeline;
         (rendered, flow_screen, now)
+    }
+
+    /// The Tape of a moment of the `lanes/` run, with `selected` or, on
+    /// a run that goes on, the call it follows.
+    fn draw_lanes_tape(
+        which: &str,
+        selected: Option<&str>,
+        size: (u16, u16),
+        change: impl FnOnce(&mut App),
+    ) -> ratatui::buffer::Buffer {
+        let LanesMoment {
+            rendered,
+            plan,
+            model,
+            state,
+            now,
+            ..
+        } = lanes_moment(which);
+        let flat = model.flatten_run_state(&state);
+        let ended = rendered.header.run_end_ts.is_some();
+        let selected = selected
+            .or_else(|| App::follow_target(&rendered.rows).filter(|_| !ended))
+            .map(str::to_string);
+        let selected = selected.as_deref();
+        let screen = oscilloscope_core::screens::build_tape(
+            &rendered.rows,
+            &rendered.unfolded_rows,
+            &rendered.header,
+            &flat,
+            &plan,
+            &model,
+            Some(&state),
+            selected,
+            false,
+            &now,
+        );
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let zone = frame_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let mut app = App::new(false);
+        app.selected_path = selected.map(str::to_string);
+        change(&mut app);
+        let mut terminal = Terminal::new(TestBackend::new(size.0, size.1)).unwrap();
+        terminal
+            .draw(|f| {
+                draw(
+                    f,
+                    &rendered,
+                    None,
+                    &[],
+                    &mut app,
+                    None,
+                    &ctx,
+                    0,
+                    &now,
+                    Some(&screen),
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+            })
+            .unwrap();
+        terminal.backend().buffer().clone()
+    }
+
+    /// The Tape of a run of `design/fixtures` that has ended, with
+    /// `selected` the row its end selected, after each of `keys`.
+    fn ended_tape_after(
+        run: &str,
+        selected: &str,
+        keys: &[crossterm::event::KeyCode],
+    ) -> (App, String) {
+        let plan = demo_plan();
+        let (_history_dir, history) = demo_history();
+        let run_dir = fixtures_dir().join(run);
+        let state = load_json(&run_dir.join("state.live.json"));
+        let events = load_events(&run_dir.join("events.jsonl"));
+        let now = state["runtime"]["last_run"]["completed_at"]
+            .as_str()
+            .unwrap();
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let zone = frame_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let mut app = App::new(false);
+        app.selected_path = Some(selected.to_string());
+        app.tape_run_end_target = Some(selected.to_string());
+        let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
+        let mut keys = keys.iter();
+        loop {
+            let (rendered, screen) = build_tape_screen(
+                &plan,
+                &history,
+                &state,
+                &events,
+                oscilloscope_core::model::ProcessState::exited(false),
+                now,
+                "cof",
+                app.selected_path.as_deref(),
+                false,
+            );
+            terminal
+                .draw(|f| {
+                    draw(
+                        f,
+                        &rendered,
+                        None,
+                        &[],
+                        &mut app,
+                        Some(&state),
+                        &ctx,
+                        0,
+                        now,
+                        Some(&screen),
+                        None,
+                        None,
+                        None,
+                        None,
+                    )
+                })
+                .unwrap();
+            let Some(&code) = keys.next() else { break };
+            let rows = crate::keys::visible_rows_for_tape(&app);
+            let rows: Vec<&oscilloscope_core::render::Row> = rows.iter().collect();
+            let key = crossterm::event::KeyEvent::new(code, crossterm::event::KeyModifiers::NONE);
+            app.handle_key(key, &rows, &[], false, false, &[]);
+        }
+        let buffer = terminal.backend().buffer();
+        let line = |y| {
+            let cells = (0..120).map(|x| buffer[(x, y)].symbol());
+            cells.collect::<String>()
+        };
+        let text = (0..30).map(line).collect::<Vec<_>>().join("\n");
+        (app, text)
+    }
+
+    /// Issue #704: a run that has ended can be browsed. The row its end
+    /// selected has the run's pane, and any other its own.
+    #[test]
+    fn moving_the_selection_on_an_ended_tape_shows_that_rows_details() {
+        use crossterm::event::KeyCode::{Down, Up};
+        let (_, text) = ended_tape_after("run2", "prime.flaky", &[]);
+        assert!(text.contains("Run · Ended"), "{text}");
+        let (app, text) = ended_tape_after("run2", "prime.flaky", &[Down]);
+        assert_eq!(app.selected_path.as_deref(), Some("prime.summary"));
+        assert!(text.contains("summary · Selected"), "{text}");
+        assert!(!text.contains("Run · Ended"), "{text}");
+        let (_, text) = ended_tape_after("run2", "prime.flaky", &[Down, Up]);
+        assert!(text.contains("Run · Ended"), "{text}");
+    }
+
+    #[test]
+    fn moving_the_selection_on_a_failed_tape_shows_that_rows_details() {
+        use crossterm::event::KeyCode::{Down, Up};
+        let (_, text) = ended_tape_after("run", "prime.tests", &[]);
+        assert!(text.contains("Run · Failed"), "{text}");
+        let (app, text) = ended_tape_after("run", "prime.tests", &[Up]);
+        assert_eq!(app.selected_path.as_deref(), Some("prime.kind"));
+        assert!(text.contains("kind · Selected"), "{text}");
+        assert!(!text.contains("Run · Failed"), "{text}");
+        let (_, text) = ended_tape_after("run", "prime.tests", &[Up, Down]);
+        assert!(text.contains("Run · Failed"), "{text}");
+    }
+
+    /// Issue #908: `↑` from the top row and `Home` reach the run's own
+    /// pane, under the root's path, which has no row in the list.
+    #[test]
+    fn up_from_the_tapes_top_row_and_home_reach_the_runs_own_pane() {
+        use crossterm::event::KeyCode::{Down, End, Home, Up};
+        let (app, _) = ended_tape_after("run", "prime.tests", &[Home, Down]);
+        let top_row = app.selected_path.unwrap();
+        assert_ne!(top_row, "prime");
+        for keys in [&[Up][..], &[End, Home]] {
+            let (app, text) = ended_tape_after("run", &top_row, keys);
+            assert_eq!(app.selected_path.as_deref(), Some("prime"));
+            assert!(!app.follow);
+            assert!(text.contains("Run Started · Selected"), "{text}");
+        }
+    }
+
+    /// Compares the whole Tape with a frame, but for `allowed`: rows
+    /// and columns another part of the design draws. The rows `undrawn`
+    /// osi doesn't draw yet: the screen is drawn without their height,
+    /// so the others keep theirs.
+    fn assert_lanes_tape_frame(
+        size: &str,
+        (which, selected): (&str, Option<&str>),
+        undrawn: std::ops::Range<u16>,
+        allowed: &[(std::ops::Range<u16>, std::ops::Range<u16>)],
+    ) {
+        let name = format!("tape--{which}--{size}");
+        let mock = parse_mock(&name, &Theme::for_name(ThemeName::CatppuccinMocha));
+        let drawn_height = mock.height - undrawn.len() as u16;
+        let buffer = draw_lanes_tape(which, selected, (mock.width, drawn_height), |_| {});
+        let mut wrong = Vec::new();
+        let frame_rows = (0..mock.height).filter(|y| !undrawn.contains(y));
+        for (y, frame_y) in frame_rows.enumerate() {
+            let (y, row) = (y as u16, &mock.cells[frame_y as usize]);
+            let want: String = row.iter().map(|c| c.0).collect();
+            let got: String = (0..mock.width).map(|x| buffer[(x, y)].symbol()).collect();
+            let differs = (0..mock.width - 1).zip(row).find_map(|(x, want)| {
+                let is_allowed = allowed
+                    .iter()
+                    .any(|(rows, columns)| rows.contains(&frame_y) && columns.contains(&x));
+                let how = cell_mismatch(&buffer[(x, y)], want).filter(|_| !is_allowed)?;
+                Some(format!("({x},{y}): {how}"))
+            });
+            if let Some(how) = differs {
+                wrong.push(format!("{how}\n want {want}\n got  {got}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{name}:\n{}", wrong.join("\n"));
+    }
+
+    #[test]
+    fn an_opened_phase_keeps_every_step_and_the_others_give_up_theirs() {
+        let shown = |opened: Option<&str>| {
+            let buffer = draw_lanes_tape("verify", None, (100, 40), |app| {
+                app.tape_opened.extend(opened.map(str::to_string));
+            });
+            let row = |y| {
+                (0..100)
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect::<String>()
+            };
+            (0..40).map(row).collect::<Vec<_>>().join("\n")
+        };
+        let folded = shown(None);
+        for fold in ["intake  + 3 steps", "setup  + 3 steps", "check  + "] {
+            assert!(folded.contains(fold), "{fold:?} is missing:\n{folded}");
+        }
+        assert!(!folded.contains("needs_plan → then"), "{folded}");
+        let opened = shown(Some("prime.intake"));
+        assert!(!opened.contains("intake  + "), "{opened}");
+        assert!(opened.contains("◆ needs_plan → then"), "{opened}");
+        assert!(opened.contains("setup  + 3 steps"), "{opened}");
+    }
+
+    #[test]
+    fn tape_build_187x61_matches_the_frame() {
+        // The pane is the detail pane's own part (#956 part B).
+        let allowed = [(1..59, 118..187)];
+        assert_lanes_tape_frame("187x61", ("build", None), 0..0, &allowed);
+    }
+
+    #[test]
+    fn tape_build_120x30_matches_the_frame() {
+        assert_lanes_tape_frame("120x30", ("build", None), 0..0, &[(1..28, 76..120)]);
+    }
+
+    #[test]
+    fn tape_build_80x24_matches_the_frame() {
+        assert_lanes_tape_frame("80x24", ("build", None), 0..0, &[]);
+    }
+
+    #[test]
+    fn tape_verify_187x61_matches_the_frame() {
+        // An agent running alone and its tool calls in the record are
+        // #956's part C: here the agent is the Now row.
+        let allowed = [(1..59, 118..187), (54..55, 0..118)];
+        assert_lanes_tape_frame("187x61", ("verify", None), 49..53, &allowed);
+    }
+
+    #[test]
+    fn tape_ended_187x61_matches_the_frame() {
+        assert_lanes_tape_frame("187x61", ("ended", None), 0..0, &[(1..59, 118..187)]);
     }
 
     /// The blanks between the key bar's two halves, which the frame
@@ -31545,12 +30161,7 @@ effects:
             zone: &zone,
             no_animation: true,
         };
-        let key_text = lines_text(&flatten_help_blocks(&tape_help_key_rows(
-            &ctx,
-            50,
-            Some(3),
-            72,
-        )));
+        let key_text = lines_text(&flatten_help_blocks(&tape_help_key_rows(&ctx, Some(3), 72)));
         for ch in derived_tape_glyphs() {
             assert!(
                 key_text.contains(ch),
@@ -31607,7 +30218,7 @@ effects:
     /// never, on its own, a symbol issue #738's Key owes a line to.
     const PROSE_PUNCTUATION: &[char] = &[
         '.', ',', ':', ';', '\'', '"', '`', '-', '+', '=', '(', ')', '[', ']', '{', '}', '/', '\\',
-        '*', '#', '&', '$', '@', '!', '?', '<', '>', '|', '~', '_', '%', '—', '×', '←', '→',
+        '*', '#', '&', '$', '@', '!', '?', '<', '>', '|', '~', '_', '%', '—', '×', '←', '→', '−',
     ];
 
     /// Every non-alphanumeric glyph an already-committed `.mock`
@@ -31645,20 +30256,15 @@ effects:
         };
         let mut symbols = std::collections::HashSet::new();
         for name in [
-            "tape--normal--120x30",
-            "tape--usual--120x30",
-            "tape--failed--120x30",
-            "tape--starting--120x30",
-            "tape--ended--120x30",
+            "tape--build--187x61",
+            "tape--build--120x30",
+            "tape--build--80x24",
+            "tape--verify--187x61",
+            "tape--ended--187x61",
         ] {
             symbols.extend(symbols_in_mock(name, &theme));
         }
-        let key_text = lines_text(&flatten_help_blocks(&tape_help_key_rows(
-            &ctx,
-            50,
-            Some(3),
-            72,
-        )));
+        let key_text = lines_text(&flatten_help_blocks(&tape_help_key_rows(&ctx, Some(3), 72)));
         for ch in symbols {
             assert!(
                 key_text.contains(ch),
@@ -31784,7 +30390,6 @@ effects:
         let mut key_text = terminal.backend().to_string();
         key_text.push_str(&lines_text(&flatten_help_blocks(&tape_help_key_rows(
             &ctx,
-            50,
             Some(3),
             72,
         ))));
@@ -32096,7 +30701,7 @@ effects:
         }
         let all_pages = pages.join("\n");
         assert!(
-            all_pages.contains("a loop's pass sparkline"),
+            all_pages.contains("estimated · at least"),
             "the Key page's own last line is missing from every page:\n{all_pages}"
         );
         assert!(
@@ -32528,7 +31133,7 @@ effects:
                 width,
             );
             assert_help_rows_fit(
-                &tape_help_key_rows(&ctx, 50, Some(3), content_width),
+                &tape_help_key_rows(&ctx, Some(3), content_width),
                 content_width,
                 "Tape Key",
                 width,
@@ -32626,20 +31231,19 @@ effects:
             "done · failed",
             "running · ahead, queued",
             "decision · loop",
-            "run start/end · starting",
+            "report · starting",
             "a handled failure",
             "below usual",
             "path separator, dim parents",
             "shown under a finished step, toggled with p",
             "now band: clock · elapsed",
-            "token bar, fixed",
+            "steps folded: enter opens",
             "N of N Slots Busy at once",
             "passes waiting to run",
             "past runs",
             "above usual: amber · red",
             "Totals: sent · received",
-            "the t view's tick",
-            "a loop's pass sparkline",
+            "estimated · at least",
         ];
         for width in [60u16, 72, 73, 74, 80, 120, 187] {
             let pages = render_help_pages(

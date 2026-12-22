@@ -535,19 +535,19 @@ fn agent_asked_text(meta: &Value) -> Option<String> {
 /// `raw_turns`, all read from `meta.raw` -- present only once the
 /// session has actually finished and reported one.
 #[derive(Default)]
-struct AgentRawSummary {
-    transcript: Option<String>,
-    files_changed: Option<u64>,
-    lines_added: Option<u64>,
-    lines_removed: Option<u64>,
-    turns: Option<u64>,
-    tool_calls: Option<u64>,
-    tool_counts: BTreeMap<String, crate::model::AgentLiveToolUsage>,
-    context_tokens: Option<u64>,
-    context_window: Option<u64>,
+pub(crate) struct AgentRawSummary {
+    pub(crate) transcript: Option<String>,
+    pub(crate) files_changed: Option<u64>,
+    pub(crate) lines_added: Option<u64>,
+    pub(crate) lines_removed: Option<u64>,
+    pub(crate) turns: Option<u64>,
+    pub(crate) tool_calls: Option<u64>,
+    pub(crate) tool_counts: BTreeMap<String, crate::model::AgentLiveToolUsage>,
+    pub(crate) context_tokens: Option<u64>,
+    pub(crate) context_window: Option<u64>,
 }
 
-fn agent_raw_summary(meta: &Value) -> AgentRawSummary {
+pub(crate) fn agent_raw_summary(meta: &Value) -> AgentRawSummary {
     AgentRawSummary {
         transcript: meta
             .pointer("/raw/transcript")
@@ -1340,6 +1340,8 @@ pub enum TapeItem {
 /// theirs from).
 #[derive(Debug, Clone, PartialEq)]
 pub struct TapeScreen {
+    /// The list of §2.1: phases, their steps, Now and ahead.
+    pub record: crate::record::Record,
     /// Tokens per bar cell, derived from history (§3.5) -- `50`
     /// without enough of it.
     pub unit: u64,
@@ -1731,7 +1733,7 @@ pub(crate) fn tool_http_call(
 /// once there is one, else the plan's own static `provider`, the
 /// same cascade [`is_agent_row`] already reads a tool's provider
 /// through.
-fn is_http_tool_row(row: &Row, node: Option<&NodeMeta>, plan: &PlanTree) -> bool {
+pub(crate) fn is_http_tool_row(row: &Row, node: Option<&NodeMeta>, plan: &PlanTree) -> bool {
     if row.kind != RowKind::Tool {
         return false;
     }
@@ -1817,7 +1819,11 @@ fn tape_http_tool_what(
 /// `http` tool's row already has today (issue #864), `"GET
 /// host/path · 404 · "` -- empty for every other provider, or an
 /// `http` call this can't read at all.
-fn tape_http_call_status_prefix(row: &Row, node: Option<&NodeMeta>, plan: &PlanTree) -> String {
+pub(crate) fn tape_http_call_status_prefix(
+    row: &Row,
+    node: Option<&NodeMeta>,
+    plan: &PlanTree,
+) -> String {
     if !is_http_tool_row(row, node, plan) {
         return String::new();
     }
@@ -1879,7 +1885,7 @@ fn tape_tool_what(
 /// carry one in the message instead (issue #678's Ended/Failed
 /// states: a handled failure's own row, `exit 1 · handled ·
 /// on_error: continue`). `None` when the text has no such substring.
-fn tape_exit_code(error: &str) -> Option<&str> {
+pub(crate) fn tape_exit_code(error: &str) -> Option<&str> {
     let after = error.split_once("(exit ")?.1;
     after.split(')').next()
 }
@@ -2247,6 +2253,20 @@ pub(crate) fn tape_preview_line(text: &str) -> String {
     let (body, cut) = crate::render::collapse_whitespace_prefix(text, TAPE_PREVIEW_CHARS);
     let ellipsis = if cut { "⋯" } else { "" };
     format!("› {body}{ellipsis}")
+}
+
+/// The line under a prompt's row in the Tape's record.
+pub(crate) fn tape_step_preview(
+    row: &Row,
+    ctx: &crate::rail::Ctx<'_>,
+) -> Option<crate::record::Preview> {
+    let (_, text, _) = tape_row_content(
+        row, ctx.flat, ctx.plan, ctx.model, ctx.state, true, false, ctx.now,
+    );
+    Some(crate::record::Preview {
+        text: text?,
+        is_reply_tail: tape_row_preview_is_reply_tail(row, ctx.flat, ctx.model, ctx.now),
+    })
 }
 
 /// Whether `row`'s own `preview` is the tail of a running reply so
@@ -3761,6 +3781,47 @@ fn quick_steps_what(row: &Row, members: &[Row]) -> String {
 #[allow(clippy::too_many_arguments)]
 pub fn build_tape(
     rows: &[Row],
+    unfolded_rows: &[Row],
+    header: &crate::render::Header,
+    flat: &BTreeMap<String, NodeMeta>,
+    plan: &PlanTree,
+    model: &RunModel,
+    state: Option<&Value>,
+    selected_path: Option<&str>,
+    previews_on: bool,
+    now: &str,
+) -> TapeScreen {
+    let ctx = crate::rail::Ctx {
+        flat,
+        plan,
+        unfolded_rows,
+        header,
+        state,
+        model,
+        now,
+    };
+    let mut screen = build_tape_items(
+        rows,
+        unfolded_rows,
+        header,
+        flat,
+        plan,
+        model,
+        state,
+        selected_path,
+        previews_on,
+        now,
+    );
+    let previews_on = previews_on && matches!(screen.head, TapeHead::Normal);
+    screen.record = crate::record::build_record(ctx, previews_on);
+    screen
+}
+
+/// [`build_tape`] with an empty [`TapeScreen::record`], for a tile,
+/// which draws only the rest.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_tape_items(
+    rows: &[Row],
     // Issue #704 rule 4: `[`/`]` steps to any effect in plan order,
     // folded or not (`App::fullscreen_step`'s own candidates are
     // `App::flow_rows`, always unfolded) -- a row folding away (a
@@ -3779,7 +3840,7 @@ pub fn build_tape(
     previews_on: bool,
     now: &str,
 ) -> TapeScreen {
-    // `■ Run Started` is selected under the root's own path (issue
+    // The run itself is selected under the root's own path (issue
     // #908) and has a pane of its own -- the root never becomes a
     // focused step.
     let selected_path = selected_path.filter(|p| *p != "prime");
@@ -4380,6 +4441,7 @@ pub fn build_tape(
     };
 
     TapeScreen {
+        record: Default::default(),
         unit,
         items,
         done,
@@ -7422,8 +7484,7 @@ mod tests {
 
     /// A demo.yml-shaped moment (§2.1): two finished leaves, a
     /// two-slot tree loop with one finished pass and one still
-    /// running, and one pass ahead -- the same shape the
-    /// `tape--normal--120x30` frame freezes. Checks the ordering
+    /// running, and one pass ahead. Checks the ordering
     /// rule (finished rows above the Now band, in finish order;
     /// running leaves below it; a dispatched loop stays above even
     /// though it hasn't finished) and the slots rule's own figures.

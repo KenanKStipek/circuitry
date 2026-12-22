@@ -216,6 +216,7 @@ pub struct Rail {
     pub items: Vec<RailItem>,
 }
 
+#[derive(Clone, Copy)]
 pub(crate) struct Ctx<'a> {
     pub(crate) flat: &'a BTreeMap<String, NodeMeta<'a>>,
     pub(crate) plan: &'a PlanTree,

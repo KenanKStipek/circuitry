@@ -68,7 +68,7 @@ fn strip_pane_border(line: &str) -> &str {
 }
 
 /// *line* cut to the list pane's own width at 187 columns (`118`,
-/// `design/frames/tape--streaming--187x61.mock`'s own `region r2`)
+/// `design/frames/tape--build--187x61.mock`'s own `region r2`)
 /// -- the detail pane past that column changes for reasons that
 /// have nothing to do with the list row a caller is actually
 /// comparing, so two screens' otherwise-identical list rows must
@@ -122,6 +122,8 @@ fn check_streaming_labelled_pass(engine: Option<&str>) {
         Duration::from_secs(30),
     );
 
+    // Previews are off until `p`.
+    send_bytes(&mut master, b"p");
     // The running row says `thinking` followed by a time.
     let thinking = wait_for_screen(&captured, Duration::from_secs(30), |s| {
         let (row, _) = match std::panic::catch_unwind(|| running_row_and_preview(s, "draw")) {
@@ -158,9 +160,8 @@ fn check_streaming_labelled_pass(engine: Option<&str>) {
 
     // Its text is different on a later screen (compared by the
     // list column alone: the detail pane beside it changes for
-    // reasons that have nothing to do with this row), the caption
-    // above the running rows is the pass's own report, the pass is
-    // named by its label, and no row says `iter_0` -- all at once,
+    // reasons that have nothing to do with this row), the
+    // pass's own report has its row, the pass is named by its label, and no row says `iter_0` -- all at once,
     // the one screen this waits for.
     let writing_b = wait_for_screen(&captured, Duration::from_secs(30), |s| {
         let (row, preview) = match std::panic::catch_unwind(|| running_row_and_preview(s, "draw")) {
@@ -170,7 +171,7 @@ fn check_streaming_labelled_pass(engine: Option<&str>) {
         row.contains("writing")
             && !preview.is_empty()
             && list_column(preview) != list_column(&preview_a_owned)
-            && s.contains("\u{25b8} drawing the roof")
+            && s.contains("\u{25b8} roof \u{203a} drawing the roof")
             && s.contains("roof \u{203a} draw")
             && !s.contains("iter_0")
     });
@@ -181,8 +182,8 @@ fn check_streaming_labelled_pass(engine: Option<&str>) {
         "the preview line must move on as the reply keeps streaming"
     );
     assert!(
-        writing_b.contains("\u{25b8} drawing the roof"),
-        "the caption above the running rows must be the pass's own report:\n{writing_b}"
+        writing_b.contains("\u{25b8} roof \u{203a} drawing the roof"),
+        "the pass's own report must have its row:\n{writing_b}"
     );
     assert!(
         writing_b.contains("roof \u{203a} draw"),
@@ -193,21 +194,19 @@ fn check_streaming_labelled_pass(engine: Option<&str>) {
         "no row may say iter_0 once its pass has a label: {writing_b:?}"
     );
 
-    // The second pass: its own caption and label, with the first
-    // pass's own report gone.
+    // The second pass: its own report and label.
     wait_for_step_start(
         &events_path,
         "prime.parts.iter_1.draw",
         Duration::from_secs(30),
     );
-    let pass2 = wait_for_screen_texts(
+    wait_for_screen_texts(
         &captured,
-        &["\u{25b8} drawing the door", "door \u{203a} draw"],
+        &[
+            "\u{25b8} door \u{203a} drawing the door",
+            "door \u{203a} draw",
+        ],
         Duration::from_secs(30),
-    );
-    assert!(
-        !pass2.contains("\u{25b8} drawing the roof"),
-        "the first pass's own report caption must be gone once the second pass has its own:\n{pass2}"
     );
 
     wait_for_run_end(&events_path, Duration::from_secs(60));
@@ -222,16 +221,23 @@ fn check_streaming_labelled_pass(engine: Option<&str>) {
     );
 
     // Selected, a finished prompt's pane shows Reply above Prompt
-    // Sent. `g` jumps to `■ Run Started`, the list's own first
-    // selectable line (issue #908); one `Down` from there is the
-    // `parts` loop container itself, and a second the first pass's
-    // own `draw`.
+    // Sent. `g` goes to the run itself, above the list's first row
+    // (issue #908); one `Down` from there is the `parts` loop, and the
+    // next the first pass's own `draw`, or its report, when that came
+    // first within the same moment.
     send_bytes(&mut master, b"g");
     send_bytes(&mut master, b"\x1b[B");
     send_bytes(&mut master, b"\x1b[B");
+    let draw_selected = "roof \u{203a} draw \u{b7} Selected";
+    let second_row = wait_for_screen(&captured, Duration::from_secs(10), |s| {
+        s.contains(draw_selected) || s.contains("iter_0 \u{b7} Selected")
+    });
+    if !second_row.contains(draw_selected) {
+        send_bytes(&mut master, b"\x1b[B");
+    }
     let selected = wait_for_screen_texts(
         &captured,
-        &["roof \u{203a} draw \u{b7} Selected", "Reply", "Prompt Sent"],
+        &[draw_selected, "Reply", "Prompt Sent"],
         Duration::from_secs(10),
     );
     let reply_at = selected.find("Reply").expect("a Reply section in the pane");
@@ -319,6 +325,9 @@ fn check_kept_row(engine: Option<&str>) {
     args.push(out_dir_arg);
     let child = spawn_osi_on_pty(&home, &slave, &args);
 
+    // Previews are off until `p`.
+    wait_for_screen_text(&captured, "Tape \u{b7}", Duration::from_secs(20));
+    send_bytes(&mut master, b"p");
     // Wait for a screen that shows both at once: the first pass's
     // own kept row (its reply's first words, and on the line under
     // it the prompt it was asked) and a still-running row
@@ -333,10 +342,10 @@ fn check_kept_row(engine: Option<&str>) {
         kept_row_shows_its_prompt && s.contains('\u{25cf}')
     });
 
-    // `g` jumps to `■ Run Started` (issue #908); one `Down` from
-    // there is the first row, the kept one.
+    // `g` goes to the run itself; below it are the phase's row and then
+    // its first step, the kept one.
     send_bytes(&mut master, b"g");
-    send_bytes(&mut master, b"\x1b[B");
+    send_bytes(&mut master, b"\x1b[B\x1b[B");
     let selected = wait_for_screen_texts(
         &captured,
         &[
@@ -550,9 +559,9 @@ fn check_http_tool(engine: Option<&str>) {
         if !s.contains("Ended") {
             return false;
         }
-        let create_ok = s.lines().any(|l| {
-            l.contains("create") && l.contains("200") && (l.contains("id") || l.contains("gizmo"))
-        });
+        let create_ok = s
+            .lines()
+            .any(|l| l.contains("create") && l.contains("200") && l.contains("POST"));
         let missing_ok = s
             .lines()
             .any(|l| l.contains("missing") && l.contains("GET") && l.contains("404"));

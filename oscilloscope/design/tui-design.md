@@ -79,9 +79,7 @@ model and the metadata around each step. Four screens look at one run; a fifth, 
 
 The Tape is the record of the whole run: every phase that has started, the steps in it that took the time, and
 everything that failed. Where the run is and what comes next is the Flow's job; the Tape keeps a few rows for them.
-`tape--build`, `tape--verify` and `tape--ended--187x61` are this section's frames. The older ones (`tape--normal`,
-`tape--usual`, `tape--starting`, `tape--ended--120x30`, `tape--failed`, `tape--help`, `tape--streaming`) show the Tape
-osi draws today.
+`tape--build`, `tape--verify` and `tape--ended--187x61` are this section's frames.
 
 **Top to bottom:** the column heads, the record, the `━━ Now` rule, one row per running call, one `ahead` line, the
 Totals row (§3.3). The panel title says where the run is, `Tape · Phase 4 of 10 · 8 Running`, and at the end
@@ -1221,16 +1219,7 @@ plain-text goldens for the new screens at their sizes once the widgets exist.
 
 | Frame | Shows |
 | --- | --- |
-| `tape--normal--120x30` | the home screen, `demo/run2` frozen at 3.6 s, `gate › reply` selected, previews on |
-| `tape--usual--120x30` | the same moment after `t`: the deviation column |
-| `tape--normal--80x24` | one pane, previews off |
-| `tape--normal--60x24` | the split-pane tape: glyph, name, tokens |
-| `tape--starting--120x30` | before the first event |
-| `tape--ended--120x30` | `demo/run2` at run end: 14 of 14, one handled failure |
-| `tape--failed--120x30` | `demo/run`: `sleep` not in the shell allowlist |
-| `tape--help--120x30` | the help overlay |
 | `tape--toosmall--60x16` | the too-small screen |
-| `tape--streaming--187x61`, `--120x30`, `--80x24` | `design/fixtures/streaming`: a running prompt streaming its reply inside a labelled loop pass, a report caption above it |
 | `tape--build--187x61`, `--120x30`, `--80x24` | `design/fixtures/lanes`: the record so far in `build`, eight prompts running |
 | `tape--verify--187x61` | the same run in `verify`: one agent running alone, its tool calls under its row |
 | `tape--ended--187x61` | the same run after it ended: ten phases, one handled failure |

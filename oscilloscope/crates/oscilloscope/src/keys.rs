@@ -348,9 +348,17 @@ pub struct App {
     /// only toggles the fullscreen pane while this is true, for the
     /// same reason.
     pub flow_has_selection: bool,
-    /// The Tape's own previews toggle (issue #678, §4's `p`): on by
-    /// default at 120 columns and up (§9.4).
+    /// The Tape's own previews toggle (issue #678, §4's `p`): off
+    /// until pressed.
     pub tape_previews_on: bool,
+    /// The phases whose steps `enter` opened on the Tape.
+    pub tape_opened: std::collections::HashSet<String>,
+    /// The phases on the Tape with steps to open.
+    pub tape_phases: std::collections::HashSet<String>,
+    /// The rows the Tape's list last drew, top to bottom.
+    pub tape_row_paths: Vec<String>,
+    /// The row following selects on the Tape.
+    pub tape_followed_row: Option<String>,
     /// The Tape's own token column toggle (§4's `t`): fixed-scale
     /// bars by default, the deviation-from-usual view once set.
     pub tape_tokens_view: bool,
@@ -385,15 +393,9 @@ pub struct App {
     /// detail isn't a loop's at all. One frame stale at worst, the
     /// same lifecycle `flow_phase_stations` already has.
     pub loop_pass_line_paths: Vec<(usize, String)>,
-    /// Issue #710's window rule: the list's own top, in the signed
-    /// coordinate `tui::tape_list_window_start` returns (negative or
-    /// past the content's own end is exactly the window's own blank
-    /// padding). `None` until the Tape has drawn its list at least
-    /// once -- with follow off and nothing to resume from yet, the
-    /// window still centres the Now area, the same as follow on.
-    /// `tui::draw_tape_list` is the only thing that ever sets this,
-    /// right after computing it, the same lifecycle `flow_scroll`
-    /// already has.
+    /// The first row the record drew when its phase rows alone don't
+    /// fit: with follow off the list stays there, moving only as far as
+    /// the selected row needs. Set by the draw.
     pub tape_list_start: Option<isize>,
     /// Issue #716: the detail pane's own bottom scroll offset as of
     /// the last draw -- compared against `details_scroll` at the
@@ -412,13 +414,6 @@ pub struct App {
     /// no-op while this is false, since a pane the screen never
     /// draws has nothing to focus or scroll.
     pub tape_detail_visible: bool,
-    /// Issue #684: whether `tui::draw_tape_list`'s last draw found
-    /// the Now band's own row outside the window it actually drew --
-    /// only ever set while `follow` is false, since the centred
-    /// window always keeps the Now band in view while following.
-    /// The status line reads this to tell the user Now is off
-    /// screen and name the key (`f`) that brings it back.
-    pub tape_now_out_of_view: bool,
     /// Whether `tui::draw_tape_detail`'s last draw found the Tape's
     /// own detail pane focused (`pane == Pane::Details`) -- compared
     /// against the pane's current focus on the next draw so that
@@ -483,7 +478,11 @@ impl App {
             signal_now_col: None,
             signal_has_step: false,
             flow_has_selection: false,
-            tape_previews_on: true,
+            tape_previews_on: false,
+            tape_opened: Default::default(),
+            tape_phases: Default::default(),
+            tape_row_paths: Vec::new(),
+            tape_followed_row: None,
             tape_tokens_view: false,
             tape_fullscreen_step: false,
             tape_run_end_fired: false,
@@ -493,7 +492,6 @@ impl App {
             tape_list_start: None,
             tape_detail_bottom: usize::MAX,
             tape_detail_visible: true,
-            tape_now_out_of_view: false,
             tape_detail_pane_was_focused: false,
         }
     }
@@ -747,7 +745,7 @@ impl App {
             None => self.flow_opened_rows.len() - 1,
         };
         self.select_tree_path(Some(self.flow_opened_rows[next].clone()));
-        self.follow = self.lands_back_on_the_followed_row(&[]);
+        self.follow = self.lands_back_on_the_followed_row();
         self.flow_land_back_armed = true;
     }
 
@@ -1286,7 +1284,15 @@ impl App {
             // with nothing to open yet, and spring the full-screen
             // view open later, unasked, the moment a step appears.
             KeyCode::Enter if self.screen == Screen::Tape => {
-                self.tape_fullscreen_step = !self.tape_fullscreen_step;
+                let phase = (self.selected_path.clone())
+                    .filter(|p| !self.tape_fullscreen_step && self.tape_phases.contains(p));
+                match phase {
+                    Some(phase) if self.tape_opened.remove(&phase) => {}
+                    Some(phase) => {
+                        self.tape_opened.insert(phase);
+                    }
+                    None => self.tape_fullscreen_step = !self.tape_fullscreen_step,
+                }
             }
             KeyCode::Enter if self.screen == Screen::Signal && self.signal_has_step => {
                 self.tape_fullscreen_step = !self.tape_fullscreen_step;
@@ -1539,26 +1545,10 @@ impl App {
     /// on the row follow would itself have picked -- `↑↓` past the
     /// Now band and back, say, restores it on its own rather than
     /// needing `f`.
-    pub(crate) fn lands_back_on_the_followed_row(&self, rows: &[&Row]) -> bool {
+    pub(crate) fn lands_back_on_the_followed_row(&self) -> bool {
         match self.screen {
             Screen::Tape => {
-                use oscilloscope_core::model::StatusKind;
-                let target = rows
-                    .iter()
-                    .filter(|r| matches!(r.status.kind, StatusKind::Running))
-                    .max_by_key(|r| r.depth)
-                    .or_else(|| {
-                        rows.iter()
-                            .filter(|r| {
-                                matches!(
-                                    r.status.kind,
-                                    StatusKind::LikelyRunning | StatusKind::RunningOrQueued
-                                )
-                            })
-                            .max_by_key(|r| r.depth)
-                    })
-                    .map(|r| r.path.as_str());
-                target.is_some() && target == self.selected_path.as_deref()
+                self.tape_followed_row.is_some() && self.tape_followed_row == self.selected_path
             }
             Screen::Flow => {
                 let followed = self.followed_on_the_flow();
@@ -1572,7 +1562,7 @@ impl App {
         match self.pane {
             Pane::Tree => {
                 self.move_tree_selection(rows, delta);
-                self.follow = self.lands_back_on_the_followed_row(rows);
+                self.follow = self.lands_back_on_the_followed_row();
             }
             Pane::State => self.move_state_selection(state_rows, delta),
             Pane::Details => self.scroll_details(delta),
@@ -1701,6 +1691,14 @@ impl App {
     /// `follow_target` itself is (nothing running), same as before.
     pub fn follow_target_or_nearest_visible(rows: &[Row], app: &App) -> Option<String> {
         let target = Self::follow_target(rows)?;
+        // A container has no row on the Tape: the phase it is in does.
+        let is_leaf = |path: &str| rows.iter().any(|r| r.path == path && r.kind.is_leaf());
+        if app.screen == oscilloscope_core::screens::Screen::Tape && !is_leaf(target) {
+            let mut phases = app.tape_row_paths.iter().filter(|p| *p != "prime");
+            return phases
+                .find(|p| *p == target || oscilloscope_core::level::is_under(p, target))
+                .cloned();
+        }
         let visible: std::collections::BTreeSet<&str> = visible_rows(rows, app)
             .into_iter()
             .map(|r| r.path.as_str())
@@ -1735,7 +1733,9 @@ impl App {
         // row's own `RowKind::QuickSteps` is excluded from `App::
         // fullscreen_step`'s own candidates), undoing the step
         // before it is ever seen.
-        if !self.tape_fullscreen_step {
+        // The Tape has rows for the steps of a folded loop.
+        let on_tape = self.screen == oscilloscope_core::screens::Screen::Tape;
+        if !self.tape_fullscreen_step && !on_tape {
             if let Some(selected) = self.selected_path.clone() {
                 if !rows.iter().any(|r| r.path == selected) {
                     if let Some(absorbed) = Self::absorbing_row_path(rows, &selected) {
@@ -1821,84 +1821,47 @@ pub fn visible_rows<'a>(rows: &'a [Row], app: &App) -> Vec<&'a Row> {
     out
 }
 
-/// The Tape's own movement list (issue #678): one [`Row`] per
-/// [`oscilloscope_core::screens::TapeItem::Row`], in the screen's own
-/// draw order (finish order, then running, then rows ahead) -- never
-/// `rows`' own plan/depth-first order, which puts a loop's later
-/// passes and the plan's own root in places the Tape never draws
-/// them at all. `depth`/`duration_s`/`loop_progress`/`dim`/
-/// `has_children` carry no weight for movement (`move_tree_selection`/
-/// `jump` read only `path`), so each synthetic `Row` here is a
-/// placeholder beyond `path`/`label`/`kind`/`status`. Never filtered
-/// (issue #872): this is also the order `draw_tape_list` draws, which
-/// never hides a row for any filter either, so filtering only this
-/// list would desync the Tape's own selection from what's on screen
-/// -- `/` on the Tape instead jumps the selection to a match
-/// ([`tape_row_matching_filter`]), rather than restricting either
-/// list. `■ Run Started` is the list's own first line and is
-/// selectable too (issue #908), under the root's own path `prime`,
-/// so `↑` from the top row and `Home` reach the run's own pane.
-pub fn visible_rows_for_tape(
-    screen: &oscilloscope_core::screens::TapeScreen,
-) -> Vec<oscilloscope_core::render::Row> {
-    screen
-        .items
-        .iter()
-        .filter_map(|item| match item {
-            oscilloscope_core::screens::TapeItem::RunStarted { .. } => {
-                Some(oscilloscope_core::render::Row {
-                    path: "prime".to_string(),
-                    depth: 0,
-                    label: "Run Started".to_string(),
-                    kind: oscilloscope_core::render::RowKind::Root,
-                    status: oscilloscope_core::model::RowStatus {
-                        kind: oscilloscope_core::model::StatusKind::Done,
-                        skip_reason: None,
-                        retrying: false,
-                    },
-                    duration_s: None,
-                    loop_progress: None,
-                    dim: None,
-                    has_children: false,
-                })
-            }
-            oscilloscope_core::screens::TapeItem::Row(row) => {
-                Some(oscilloscope_core::render::Row {
-                    path: row.path.clone(),
-                    depth: 0,
-                    label: row.label.clone(),
-                    kind: row.kind,
-                    status: row.status.clone(),
-                    duration_s: None,
-                    loop_progress: None,
-                    dim: None,
-                    has_children: false,
-                })
-            }
-            _ => None,
-        })
-        .collect()
+/// The rows `↑↓` move over on the Tape: those its list last drew.
+pub fn visible_rows_for_tape(app: &App) -> Vec<Row> {
+    let row = |path: &String| Row {
+        path: path.clone(),
+        depth: 0,
+        label: String::new(),
+        kind: oscilloscope_core::render::RowKind::Unknown,
+        status: oscilloscope_core::model::RowStatus {
+            kind: oscilloscope_core::model::StatusKind::Done,
+            skip_reason: None,
+            retrying: false,
+        },
+        duration_s: None,
+        loop_progress: None,
+        dim: None,
+        has_children: false,
+    };
+    app.tape_row_paths.iter().map(row).collect()
 }
 
-/// The first row on the Tape that `/`'s own filter text matches
-/// (issue #872), in the screen's own draw order -- by its own
-/// `path`/`label`, or, for a quick-steps summary row, by one of the
-/// real steps it folds together (`screens::tape_row_matches_filter`).
-/// `main`'s own key loop calls this once, on the `Enter` that closes
-/// the filter dialog while the Tape is open, and jumps the selection
-/// there instead of hiding any row.
+/// The first step or phase of the record, in the order they started,
+/// that the text of `/` is in (issue #872). A step without a row gets
+/// one when it is selected.
 pub fn tape_row_matching_filter(
     screen: &oscilloscope_core::screens::TapeScreen,
     filter: &str,
 ) -> Option<String> {
-    screen.items.iter().find_map(|item| match item {
-        oscilloscope_core::screens::TapeItem::Row(row)
-            if oscilloscope_core::screens::tape_row_matches_filter(row, filter) =>
-        {
-            Some(row.path.clone())
-        }
-        _ => None,
-    })
+    let filter = filter.to_lowercase();
+    let holds = |path: &str, name: &str| {
+        path.to_lowercase().contains(&filter) || name.to_lowercase().contains(&filter)
+    };
+    let step = |s: &oscilloscope_core::record::RecordStep| {
+        holds(&s.path, &format!("{} › {}", s.lanes.join(" › "), s.name)).then(|| s.path.clone())
+    };
+    let in_phase = |p: &oscilloscope_core::record::RecordPhase| {
+        let of_steps = p.steps.iter().find_map(step);
+        of_steps.or_else(|| holds(&p.path, &p.name).then(|| p.path.clone()))
+    };
+    let record = &screen.record;
+    let started = record.phases.iter().find_map(in_phase);
+    started.or_else(|| record.now.iter().find_map(step))
 }
 
 fn matches_or_has_match(rows: &[Row], row: &Row, pred: &dyn Fn(&Row) -> bool) -> bool {
@@ -2368,6 +2331,64 @@ pub fn visible_state_rows<'a>(rows: &'a [StateRow], app: &App) -> Vec<&'a StateR
     out
 }
 
+/// A Tape of one phase, `wrapup`, with two finished steps, `cleanup`
+/// and `notify`.
+#[cfg(test)]
+pub(crate) fn tape_screen_of_wrapup() -> oscilloscope_core::screens::TapeScreen {
+    use oscilloscope_core::model::StatusKind;
+    use oscilloscope_core::record::{Record, RecordPhase, RecordStep, StepCost, StepKind};
+    let step = |name: &str| RecordStep {
+        path: format!("prime.wrapup.{name}"),
+        kind: StepKind::Tool,
+        status: StatusKind::Done,
+        lanes: Vec::new(),
+        name: name.to_string(),
+        started: None,
+        time_s: Some(1.0),
+        tokens: None,
+        usual_tokens: None,
+        cost: StepCost::default(),
+        exit: None,
+        result: String::new(),
+        preview: None,
+    };
+    let wrapup = RecordPhase {
+        path: "prime.wrapup".to_string(),
+        name: "wrapup".to_string(),
+        status: StatusKind::Done,
+        started: None,
+        time_s: Some(2.0),
+        usual_s: None,
+        tokens: None,
+        cost: StepCost::default(),
+        made_of: "2 tools".to_string(),
+        failed: 0,
+        own_call: None,
+        steps: vec![step("cleanup"), step("notify")],
+    };
+    oscilloscope_core::screens::TapeScreen {
+        record: Record {
+            phases: vec![wrapup],
+            ..Default::default()
+        },
+        last_finished: None,
+        unit: 50,
+        items: Vec::new(),
+        done: 2,
+        running: 0,
+        ahead: 0,
+        head: oscilloscope_core::screens::TapeHead::Normal,
+        selected: None,
+        selected_breadcrumb: None,
+        selected_usual: None,
+        selected_share_pct: None,
+        selected_detail: None,
+        starting_detail: None,
+        ended_detail: None,
+        failed_detail: None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2634,6 +2655,7 @@ mod tests {
     #[test]
     fn selection_follows_its_container_folding_into_a_breadcrumb() {
         let mut app = App::new(false);
+        app.screen = Screen::Flow;
         app.selected_path = Some("prime.a".to_string());
         app.collapsed.insert("prime.a".to_string());
         let folded_rows = [row("prime.a.b", 1, StatusKind::Done)];
@@ -3532,9 +3554,9 @@ mod tests {
     fn p_on_the_tape_toggles_previews() {
         let mut app = App::new(false);
         app.screen = Screen::Tape;
-        assert!(app.tape_previews_on);
-        app.handle_key(key(KeyCode::Char('p')), &[], &[], true, false, &[]);
         assert!(!app.tape_previews_on);
+        app.handle_key(key(KeyCode::Char('p')), &[], &[], true, false, &[]);
+        assert!(app.tape_previews_on);
     }
 
     #[test]
@@ -4577,70 +4599,33 @@ mod tests {
         assert_eq!(app.tape_detail_bottom, usize::MAX);
     }
 
-    /// Issue #872's own criterion: `/` with one of a quick-steps
-    /// row's own folded members' names finds and selects that row,
-    /// even though its own label and path never mention that name.
+    /// Issue #872's own criterion: `/` finds a step its phase folds,
+    /// by its own name.
     #[test]
-    fn tape_row_matching_filter_finds_a_quick_steps_row_by_a_folded_members_name() {
-        use oscilloscope_core::model::{RowStatus, StatusKind};
-        use oscilloscope_core::render::RowKind;
-        use oscilloscope_core::screens::{TapeHead, TapeItem, TapeRow, TapeScreen, TapeTokens};
-        let status = RowStatus {
-            kind: StatusKind::Done,
-            skip_reason: None,
-            retrying: false,
-        };
-        let quick_steps = TapeRow {
-            path: "prime.wrapup.cleanup".to_string(),
-            label: "2 quick steps".to_string(),
-            kind: RowKind::QuickSteps,
-            status: status.clone(),
-            ts: None,
-            what: "2.0s".to_string(),
-            what_is_agent_text: false,
-            preview: None,
-            preview_is_reply_tail: false,
-            bold: false,
-            indent: 0,
-            tokens: TapeTokens::default(),
-            folded_labels: vec!["cleanup".to_string(), "notify".to_string()],
-        };
-        let other = TapeRow {
-            path: "prime.other".to_string(),
-            label: "other".to_string(),
-            kind: RowKind::Tool,
-            status,
-            ts: None,
-            what: "ls".to_string(),
-            what_is_agent_text: false,
-            preview: None,
-            preview_is_reply_tail: false,
-            bold: false,
-            indent: 0,
-            tokens: TapeTokens::default(),
-            folded_labels: Vec::new(),
-        };
-        let screen = TapeScreen {
-            last_finished: None,
-            unit: 50,
-            items: vec![TapeItem::Row(other), TapeItem::Row(quick_steps)],
-            done: 2,
-            running: 0,
-            ahead: 0,
-            head: TapeHead::Normal,
-            selected: None,
-            selected_breadcrumb: None,
-            selected_usual: None,
-            selected_share_pct: None,
-            selected_detail: None,
-            starting_detail: None,
-            ended_detail: None,
-            failed_detail: None,
-        };
+    fn tape_row_matching_filter_finds_a_folded_step_by_its_name() {
+        let mut screen = tape_screen_of_wrapup();
         assert_eq!(
             tape_row_matching_filter(&screen, "notify").as_deref(),
+            Some("prime.wrapup.notify")
+        );
+        assert_eq!(
+            tape_row_matching_filter(&screen, "WRAP").as_deref(),
             Some("prime.wrapup.cleanup")
         );
         assert_eq!(tape_row_matching_filter(&screen, "nonexistent"), None);
+        screen.record.phases.clear();
+        assert_eq!(tape_row_matching_filter(&screen, "notify"), None);
+    }
+    #[test]
+    fn enter_on_a_tape_phase_opens_and_closes_its_steps() {
+        let mut app = App::new(false);
+        app.screen = Screen::Tape;
+        app.tape_phases.insert("prime.wrapup".to_string());
+        app.selected_path = Some("prime.wrapup".to_string());
+        app.handle_key(key(KeyCode::Enter), &[], &[], true, false, &[]);
+        assert!(app.tape_opened.contains("prime.wrapup"));
+        assert!(!app.tape_fullscreen_step);
+        app.handle_key(key(KeyCode::Enter), &[], &[], true, false, &[]);
+        assert!(app.tape_opened.is_empty());
     }
 }

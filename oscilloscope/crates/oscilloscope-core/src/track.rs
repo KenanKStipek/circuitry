@@ -161,7 +161,7 @@ pub enum Shown<'a> {
 /// with where each path's row is: a loop can have thousands of passes,
 /// each looked up on its own.
 pub(crate) struct TrackCtx<'a> {
-    ctx: Ctx<'a>,
+    pub(crate) ctx: Ctx<'a>,
     pub(crate) host: &'a str,
     pub(crate) positions: HashMap<&'a str, usize>,
 }
@@ -883,7 +883,7 @@ fn lane_step(row: &Row, ctx: &TrackCtx<'_>) -> Option<LaneStep> {
     })
 }
 
-fn call(row: &Row, name: String, ctx: &TrackCtx<'_>) -> OpenRow {
+pub(crate) fn call(row: &Row, name: String, ctx: &TrackCtx<'_>) -> OpenRow {
     let node = ctx.flat.get(&row.path);
     let doing = if is_ahead(row.status.kind) {
         waiting_call(&row.path, row.kind, ctx)
@@ -2216,6 +2216,9 @@ pub(crate) mod tests {
                 model: &model,
                 now: NOW,
             };
+            let record = crate::record::build_record(ctx, false);
+            let on_the_tape = record.phases[0].own_call.as_ref().unwrap();
+            assert_eq!(on_the_tape.result, "stopped · turn 4");
             let ctx = TrackCtx::new(ctx, "prime");
             let walk = ctx.unfolded_rows.iter().find(|r| r.path == "prime.walk");
             let walk = call(walk.unwrap(), "walk".to_string(), &ctx);

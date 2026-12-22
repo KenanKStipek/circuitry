@@ -2440,6 +2440,11 @@ impl RunModel {
         self.reports_by_path.get(path)
     }
 
+    /// Every path a report has been seen at.
+    pub fn report_paths(&self) -> impl Iterator<Item = &str> {
+        self.reports_by_path.keys().map(String::as_str)
+    }
+
     /// Issue #864's own caption rule: the latest report seen at
     /// `prefix` itself or at any path nested under it (an unnamed
     /// report further inside `prefix`'s own container, a named one

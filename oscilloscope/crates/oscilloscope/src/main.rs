@@ -31,6 +31,7 @@ mod icon;
 mod keys;
 mod man;
 mod registry_io;
+mod tape_record;
 mod terminal;
 mod theme;
 mod tui;
@@ -2455,7 +2456,7 @@ fn build_flow_screen_if_active(
     } else {
         None
     };
-    if app.flow_land_back_armed && app.lands_back_on_the_followed_row(&[]) {
+    if app.flow_land_back_armed && app.lands_back_on_the_followed_row() {
         app.follow = true;
     }
     Some(screen)
@@ -3162,10 +3163,9 @@ fn run_tui(
             );
             last_rebuild = Instant::now();
             needs_rebuild = false;
+            app.tape_followed_row = App::follow_target_or_nearest_visible(&render_state.rows, &app);
             if app.follow {
-                if let Some(target) =
-                    App::follow_target_or_nearest_visible(&render_state.rows, &app)
-                {
+                if let Some(target) = app.tape_followed_row.clone() {
                     app.select_tree_path_keeping_details(Some(target));
                 }
             }
@@ -3243,10 +3243,7 @@ fn run_tui(
         // from (issue #695), not this one.
         let tape_owned: Vec<oscilloscope_core::render::Row> =
             if app.screen == oscilloscope_core::screens::Screen::Tape {
-                tape_screen
-                    .as_ref()
-                    .map(keys::visible_rows_for_tape)
-                    .unwrap_or_default()
+                keys::visible_rows_for_tape(&app)
             } else {
                 Vec::new()
             };
@@ -5214,10 +5211,9 @@ fn run_tui_watch(
             );
             last_rebuild = Instant::now();
             needs_rebuild = false;
+            app.tape_followed_row = App::follow_target_or_nearest_visible(&render_state.rows, &app);
             if app.follow {
-                if let Some(target) =
-                    App::follow_target_or_nearest_visible(&render_state.rows, &app)
-                {
+                if let Some(target) = app.tape_followed_row.clone() {
                     app.select_tree_path_keeping_details(Some(target));
                 }
             }
@@ -5280,10 +5276,7 @@ fn run_tui_watch(
         // comment there.
         let tape_owned: Vec<oscilloscope_core::render::Row> =
             if app.screen == oscilloscope_core::screens::Screen::Tape {
-                tape_screen
-                    .as_ref()
-                    .map(keys::visible_rows_for_tape)
-                    .unwrap_or_default()
+                keys::visible_rows_for_tape(&app)
             } else {
                 Vec::new()
             };
@@ -7589,50 +7582,11 @@ mod tests {
     /// the row list itself.
     #[test]
     fn apply_tape_filter_jump_moves_the_selection_to_the_first_match() {
-        use oscilloscope_core::model::{RowStatus, StatusKind};
-        use oscilloscope_core::render::RowKind;
-        use oscilloscope_core::screens::{TapeHead, TapeItem, TapeRow, TapeScreen, TapeTokens};
-        let status = RowStatus {
-            kind: StatusKind::Done,
-            skip_reason: None,
-            retrying: false,
-        };
-        let row = TapeRow {
-            path: "prime.ask".to_string(),
-            label: "ask".to_string(),
-            kind: RowKind::Prompt,
-            status,
-            ts: None,
-            what: "ok".to_string(),
-            what_is_agent_text: false,
-            preview: None,
-            preview_is_reply_tail: false,
-            bold: false,
-            indent: 0,
-            tokens: TapeTokens::default(),
-            folded_labels: Vec::new(),
-        };
-        let screen = TapeScreen {
-            last_finished: None,
-            unit: 50,
-            items: vec![TapeItem::Row(row)],
-            done: 1,
-            running: 0,
-            ahead: 0,
-            head: TapeHead::Normal,
-            selected: None,
-            selected_breadcrumb: None,
-            selected_usual: None,
-            selected_share_pct: None,
-            selected_detail: None,
-            starting_detail: None,
-            ended_detail: None,
-            failed_detail: None,
-        };
+        let screen = keys::tape_screen_of_wrapup();
         let mut app = App::new(false);
-        app.filter = Some("ask".to_string());
+        app.filter = Some("notify".to_string());
         apply_tape_filter_jump(&mut app, Some(&screen));
-        assert_eq!(app.selected_path.as_deref(), Some("prime.ask"));
+        assert_eq!(app.selected_path.as_deref(), Some("prime.wrapup.notify"));
     }
 
     /// A run of 58 seconds fits at well under a second per column:
