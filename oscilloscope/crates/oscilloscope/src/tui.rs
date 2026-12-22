@@ -19432,13 +19432,17 @@ fn draw_flow(
     } else {
         (rows_split[1], None)
     };
+    // `■ Start` selected shows the run's own pane, so a lone agent's
+    // rows stay on the track then.
+    let agent_in_pane = app.selected_path.as_deref() != Some("prime")
+        && lone_agent_in_pane(screen, selected_area, ctx).is_some();
     draw_flow_track_pane(
         frame,
         rows_split[0],
         screen,
         header,
         app,
-        lone_agent_in_pane(screen, selected_area, ctx).is_some(),
+        agent_in_pane,
         ctx.theme.border_focused,
         ctx,
         now,
@@ -29874,9 +29878,12 @@ mod tape_frame_goldens {
             zone: &zone,
             no_animation: true,
         };
-        let rows_at = |width: u16, height: u16| -> Vec<String> {
+        let rows_with = |width: u16, height: u16, start: bool| -> Vec<String> {
             let mut app = App::new(false);
-            app.follow = true;
+            app.follow = !start;
+            if start {
+                app.selected_path = Some("prime".to_string());
+            }
             let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
             terminal
                 .draw(|f| {
@@ -29899,6 +29906,7 @@ mod tape_frame_goldens {
                 .map(|y| (0..width).map(|x| buffer[(x, y)].symbol()).collect())
                 .collect()
         };
+        let rows_at = |width: u16, height: u16| rows_with(width, height, false);
         for (width, height) in [(187, 61), (187, 34), (90, 61)] {
             let rows = rows_at(width, height);
             let find = |what: &str| {
@@ -29920,6 +29928,21 @@ mod tape_frame_goldens {
         }
         for (width, height) in [(187, 33), (120, 30), (80, 24)] {
             let rows = rows_at(width, height);
+            let agent = rows.iter().position(|r| r.contains("╚═ ● walk_through"));
+            let below = &rows[agent.unwrap() + 1];
+            assert!(
+                below.starts_with("│    doing    turn 4 · bash"),
+                "{rows:#?}"
+            );
+        }
+        // With `■ Start` selected the pane shows the run, so the agent's
+        // rows stay under it on the track, however tall the pane.
+        for (width, height) in [(187, 61), (90, 61)] {
+            let rows = rows_with(width, height, true);
+            assert!(
+                rows.iter().any(|r| r.contains("Start · Selected")),
+                "{rows:#?}"
+            );
             let agent = rows.iter().position(|r| r.contains("╚═ ● walk_through"));
             let below = &rows[agent.unwrap() + 1];
             assert!(

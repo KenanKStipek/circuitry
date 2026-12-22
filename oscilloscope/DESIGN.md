@@ -4644,7 +4644,8 @@ rule points up at the phase when the phase is on the track's last row. Below the
   finished call shows its tokens, or a tool's last line of output, or `exit N`.
   An agent whose session has published nothing for more than five seconds while its step may be
   running reads `turn 12 · quiet 41s`, with how long in place of the tool (`track::agent_doing`, issue
-  #952). One an interrupted run left behind reads `stopped · turn 4`.
+  #952). One an interrupted run left behind reads `stopped · turn 4` where its row is drawn: on the
+Tape, and on the Flow while a phase is open (once the whole run has stopped, no phase is).
 
 The passes of a loop whose body is one call are calls themselves, one row each. Calls come in one
 order: the running ones in plan order, then the finished ones, latest first, then the waiting ones.
@@ -4663,14 +4664,17 @@ rows below it are `doing`, `said` and `calls`, its last eight tool calls, latest
 transcript is parsed again only once the file has grown (`running_agent_transcript`). When the agent
 is selected and the Selected pane is high enough for all of those rows below the step's description,
 name and type, whatever its width, the pane shows them and the track leaves them out
-(`tui::lone_agent_in_pane`). In a lower pane, as at 80×24, they stay on the track. A line of an
+(`tui::lone_agent_in_pane`). In a lower pane, as at 80×24, or while `■ Start` is selected and the pane
+shows the run, they stay on the track. A line of an
 agent's pane wider than the pane ends in `⋯`.
 
 **Ahead.** With one call running, whatever its kind, the `ahead` table is below it: each waiting
 phase's usual time, its range, `runs N of M` and its `description:` (`Track::ahead`,
 `flow_track::ahead_rows`). A phase with no history has no figures, and one with no `description:` ends
 there. The table gives up its rows from the end, then its rule, before the agent gives up any. The
-opened phase's finished and waiting calls only get the rows it leaves.
+opened phase's finished and waiting calls only get the rows it leaves, and when they get some they
+are drawn in the phase's own `╠═`/`╚═` rows, between the running call and the table, so the
+phase's joints stay whole.
 
 **Too little room.** `track::fit_rows` gives every lane its row first, then the running calls,
 taking from the lane with the most when they don't all fit, and shares what is left among the
