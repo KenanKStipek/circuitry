@@ -1785,6 +1785,27 @@ mod tests {
         })
     }
 
+    /// The usual times of the document [`resumed_state`] is a run of.
+    fn resumed_document_stats() -> DocumentStats {
+        let usual = |name: &str, usual_s: f64| PhaseUsual {
+            name: name.to_string(),
+            usual_s: Some(usual_s),
+            worked_runs: 3,
+            runs: 3,
+        };
+        DocumentStats {
+            phases: Arc::new(vec![usual("a", 10.0), usual("b", 80.0), usual("d", 10.0)]),
+            ..Default::default()
+        }
+    }
+
+    /// [`resumed_state`] before `b` starts.
+    fn resumed_state_before_b() -> Value {
+        let mut state = resumed_state(None);
+        state["prime"].as_object_mut().unwrap().remove("b");
+        state
+    }
+
     /// A resumed run's ETA takes the steps it reuses as done, and
     /// counts the ones it has yet to run again, saved or not. Which
     /// those are can change with an event alone.
@@ -1793,16 +1814,7 @@ mod tests {
         let plan = compile_doc(
             "effects:\n  - {type: tool, name: a, provider: shell, params: {command: \"true\"}}\n  - {type: tool, name: b, provider: shell, params: {command: \"true\"}}\n  - {type: tool, name: d, provider: shell, params: {command: \"true\"}}\n",
         );
-        let usual = |name: &str, usual_s: f64| PhaseUsual {
-            name: name.to_string(),
-            usual_s: Some(usual_s),
-            worked_runs: 3,
-            runs: 3,
-        };
-        let stats = DocumentStats {
-            phases: Arc::new(vec![usual("a", 10.0), usual("b", 80.0), usual("d", 10.0)]),
-            ..Default::default()
-        };
+        let stats = resumed_document_stats();
         let mut model = RunModel::new();
         let mut eta = |event: Option<crate::observe::Event>, state: Option<&Value>, now: &str| {
             if let Some(event) = event {
@@ -1811,8 +1823,7 @@ mod tests {
             if state.is_some() {
                 model.state_changed();
             }
-            let mut before_b = resumed_state(None);
-            before_b["prime"].as_object_mut().unwrap().remove("b");
+            let before_b = resumed_state_before_b();
             let state = state.unwrap_or(&before_b);
             let header = draw_tile(&plan, &mut model, Some(state), now, &stats);
             header.history_eta_ts.unwrap()
@@ -1831,6 +1842,36 @@ mod tests {
         let b_finished = resumed_state(Some("2026-01-01T00:02:21Z"));
         assert_eq!(
             eta(None, Some(&b_finished), "2026-01-01T00:02:21Z"),
+            "2026-01-01T00:02:31+00:00"
+        );
+    }
+
+    /// Without a plan nothing says which saved steps run again, so each
+    /// counts once it has started. One of them never makes the ETA leave
+    /// out a step ahead of it that has yet to run.
+    #[test]
+    fn a_resumed_runs_eta_without_a_plan_counts_a_saved_step_once_it_starts() {
+        let stats = resumed_document_stats();
+        let mut model = RunModel::new();
+        let mut eta = |state: &Value, now: &str| {
+            model.state_changed();
+            let plan = PlanTree::empty();
+            let header = draw_tile(&plan, &mut model, Some(state), now, &stats);
+            header.history_eta_ts.unwrap()
+        };
+        assert_eq!(
+            eta(&resumed_state_before_b(), "2026-01-01T00:01:01Z"),
+            "2026-01-01T00:02:21+00:00"
+        );
+        assert_eq!(
+            eta(&resumed_state(None), "2026-01-01T00:01:05Z"),
+            "2026-01-01T00:02:21+00:00"
+        );
+        let mut d_running = resumed_state(Some("2026-01-01T00:02:21Z"));
+        d_running["prime"]["d"]["meta"] =
+            json!({"created_at": "2026-01-01T00:02:21Z", "completed_at": null});
+        assert_eq!(
+            eta(&d_running, "2026-01-01T00:02:22Z"),
             "2026-01-01T00:02:31+00:00"
         );
     }

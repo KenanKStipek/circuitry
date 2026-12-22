@@ -1704,9 +1704,11 @@ body's step when one of its passes is a saved one (the passes this run
 ran keep their own entries). Its `phases` follow the same rule: none
 that started ahead of the run, and none with a saved node in it. A
 resumed run's own ETA takes a reused phase as finished, and counts one
-that waits to run again. A reused phase says nothing of how far the run
-has come: one after it in the plan's order can be reused while a phase
-has yet to run.
+that waits to run again. Until the run's first step starts, every saved
+step reads as reused, so the ETA leaves out the saved steps after it;
+without a plan it leaves each out until that one starts. A reused phase
+says nothing of how far the run has come: one after it in the plan's
+order can be reused while a phase has yet to run.
 
 **Where `busy_s`/`passes` come from** (`RunModel::step_intervals`, a
 bounded log, issue #649's own "keyed by event id"): an id-paired
