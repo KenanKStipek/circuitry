@@ -170,12 +170,8 @@ pub fn header_line(
     let elapsed_text = crate::format::format_duration(header.elapsed_s);
     let clock_text = format_clock_time(now, zone).unwrap_or_default();
     // Issue #649: the whole-run ETA from history, once there are
-    // enough runs, in place of the innermost loop's own -- `ETA ?`
-    // once the run is past its own usual end, rather than a time
-    // that keeps sliding.
-    let eta_text = if header.history_eta_past_usual {
-        Some("ETA ?".to_string())
-    } else if let Some(hhmmss) = header
+    // enough runs, in place of the innermost loop's own.
+    let eta_text = if let Some(hhmmss) = header
         .history_eta_ts
         .as_deref()
         .and_then(|ts| format_clock_time(ts, zone))
@@ -1351,6 +1347,8 @@ pub struct TapeScreen {
     pub done: u64,
     pub running: u64,
     pub ahead: u64,
+    /// §3.2's status line, as [`SignalScreen::last_finished`].
+    pub last_finished: Option<SignalLastFinished>,
     pub head: TapeHead,
     pub selected: Option<FocusedStep>,
     /// The selected row's own tape-style breadcrumb (`gate › reply`,
@@ -1381,10 +1379,6 @@ pub struct TapeScreen {
     /// The Failed state's own detail pane (§2.1): `None` outside
     /// [`TapeHead::Failed`].
     pub failed_detail: Option<TapeFailedDetail>,
-    /// The Totals row's own "usual" deviation (§3.3): the sum of
-    /// every row that has run or is running so far, its own usual
-    /// tokens -- `None` when none of them has one.
-    pub usual_so_far_tokens: Option<u64>,
 }
 
 /// The selected row's own prompt content (issue #678's §2.1 detail
@@ -2781,7 +2775,7 @@ fn tape_step_label(model: &RunModel, path: &str, node: Option<&NodeMeta>) -> Opt
 /// leaves the state) winning over the loop node's own `meta.
 /// pass_labels` list, the late-attach fallback when osi never saw
 /// that pass's own `pass` line at all.
-fn tape_pass_label(
+pub(crate) fn tape_pass_label(
     model: &RunModel,
     loop_path: &str,
     iteration: u64,
@@ -3188,10 +3182,7 @@ fn build_tape_ended_detail(
     header: &crate::render::Header,
 ) -> TapeEndedDetail {
     let usual_total_tokens = header.history_usual_total_tokens;
-    let total_tokens = header.tokens_sent + header.tokens_received;
-    let usual_dev_pct = usual_total_tokens
-        .filter(|&u| u > 0)
-        .map(|u| ((total_tokens as f64 - u as f64) / u as f64) * 100.0);
+    let usual_dev_pct = header.usual_dev_pct;
     let decision_text = rows
         .iter()
         .find(|r| r.kind == RowKind::If)
@@ -3531,7 +3522,7 @@ fn build_tape_now_tree(
     header: &Header,
     now: &str,
     elapsed_offset: &dyn Fn(&str) -> Option<f64>,
-) -> (Vec<TapeItem>, u64) {
+) -> Vec<TapeItem> {
     let mut nodes: Vec<&Row> = Vec::with_capacity(bucket2.len() + running_loops.len());
     nodes.extend(bucket2.iter().copied());
     nodes.extend(running_loops.iter().copied());
@@ -3596,7 +3587,6 @@ fn build_tape_now_tree(
     };
 
     let mut items = Vec::with_capacity(ordered.len());
-    let mut usual_so_far = 0u64;
     let mut last_report_container: Option<String> = None;
     for (depth, row) in ordered {
         let ancestor = tree_parent(&row.path);
@@ -3674,7 +3664,6 @@ fn build_tape_now_tree(
             what
         };
         tokens.usual = tape_row_usual_tokens(&row.path, plan, header);
-        usual_so_far += tokens.usual.unwrap_or(0);
         items.push(TapeItem::Row(TapeRow {
             path: row.path.clone(),
             label,
@@ -3691,7 +3680,7 @@ fn build_tape_now_tree(
             folded_labels: Vec::new(),
         }));
     }
-    (items, usual_so_far)
+    items
 }
 
 /// How many real leaf steps a [`RowKind::QuickSteps`] row's own
@@ -4003,13 +3992,6 @@ pub fn build_tape(
         });
     }
 
-    // The Totals row's own "usual" deviation (§3.3): not the whole
-    // run's eventual usual total (comparing tokens so far against
-    // the *full* document's own usual would always read wildly low
-    // mid-run, or on a run cut short by a failure), but the sum of
-    // every already-run-or-running row's own usual tokens -- `0` only
-    // ever shown as "no history", never divided into.
-    let mut usual_so_far: u64 = 0;
     for row in &bucket1 {
         if row.kind == RowKind::QuickSteps {
             let members = quick_steps_members(row, unfolded_rows);
@@ -4079,7 +4061,6 @@ pub fn build_tape(
             now,
         );
         tokens.usual = tape_row_usual_tokens(&row.path, plan, header);
-        usual_so_far += tokens.usual.unwrap_or(0);
         items.push(TapeItem::Row(TapeRow {
             path: row.path.clone(),
             label: tape_breadcrumb(&row.path, flat, plan, model),
@@ -4116,7 +4097,7 @@ pub fn build_tape(
         TapeHead::Starting => {}
     }
 
-    let (tree_items, tree_usual) = build_tape_now_tree(
+    items.extend(build_tape_now_tree(
         &bucket2,
         &running_loops,
         &running_use_children,
@@ -4129,10 +4110,7 @@ pub fn build_tape(
         header,
         now,
         &elapsed_offset,
-    );
-    items.extend(tree_items);
-    usual_so_far += tree_usual;
-    let usual_so_far_tokens = (usual_so_far > 0).then_some(usual_so_far);
+    ));
 
     for row in &bucket3 {
         let queued = tape_row_is_under_a_queued_pass(&row.path)
@@ -4407,6 +4385,14 @@ pub fn build_tape(
         done,
         running,
         ahead,
+        last_finished: last_finished_row(
+            rows,
+            flat,
+            plan,
+            model,
+            state,
+            header.run_start_ts.as_deref(),
+        ),
         head,
         selected,
         selected_breadcrumb,
@@ -4416,7 +4402,6 @@ pub fn build_tape(
         starting_detail,
         ended_detail,
         failed_detail,
-        usual_so_far_tokens,
     }
 }
 
@@ -4690,10 +4675,6 @@ pub struct SignalScreen {
     /// under the cursor") -- the same [`FocusedStep`] the Tape's own
     /// detail pane builds theirs from.
     pub selected: Option<FocusedStep>,
-    /// The Totals row's own "usual" deviation (§3.3), the same sum
-    /// over every already-run-or-running row's own usual tokens the
-    /// Tape's own `usual_so_far_tokens` is.
-    pub usual_so_far_tokens: Option<u64>,
     /// §3.2's status line: the most recently finished row, any
     /// depth -- a front end reads its own glyph/colour straight off
     /// `kind`/`status`, the same way the Tape's own status line
@@ -4709,7 +4690,7 @@ pub struct SignalScreen {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct SignalLastFinished {
-    pub label: String,
+    pub name: crate::step_name::StepName,
     pub kind: RowKind,
     pub status: StatusKind,
     pub tokens: Option<(u64, u64)>,
@@ -4789,14 +4770,29 @@ fn signal_loop_pass_tokens(loop_path: &str, flat: &BTreeMap<String, NodeMeta>) -
     (with_tokens.iter().sum(), with_tokens.len() as u64)
 }
 
-#[allow(clippy::too_many_arguments)]
 /// The newest finished (or handled-failed) row, by its own finish
 /// time (DESIGN.md §3.2: "the newest finished step") -- shared by
-/// the Signal's and the Flow's own status lines.
+/// every screen's status line, and worked out once for each new state
+/// ([`RunModel::last_finished`]).
 pub(crate) fn last_finished_row(
     rows: &[Row],
     flat: &BTreeMap<String, NodeMeta>,
     plan: &PlanTree,
+    model: &RunModel,
+    state: Option<&Value>,
+    run_start: Option<&str>,
+) -> Option<SignalLastFinished> {
+    model.last_finished(rows.len(), plan, || {
+        find_last_finished_row(rows, flat, plan, model, state, run_start)
+    })
+}
+
+fn find_last_finished_row(
+    rows: &[Row],
+    flat: &BTreeMap<String, NodeMeta>,
+    plan: &PlanTree,
+    model: &RunModel,
+    state: Option<&Value>,
     run_start: Option<&str>,
 ) -> Option<SignalLastFinished> {
     let elapsed_offset = |ts: &str| run_start.and_then(|s| duration_seconds(s, ts));
@@ -4814,7 +4810,9 @@ pub(crate) fn last_finished_row(
     // keeps the *last* of equally-maximum elements, so this folds
     // by hand instead, replacing the running best only on a strict
     // improvement.
+    // The run's own root ends last of all and is no step.
     rows.iter()
+        .filter(|r| r.kind != RowKind::Root)
         .filter(|r| matches!(r.status.kind, StatusKind::Done | StatusKind::FailedHandled))
         .filter_map(|r| Some((r, elapsed_offset(finish_ts(&r)?)?)))
         .fold(None, |best: Option<(&Row, f64)>, (row, t)| match best {
@@ -4825,7 +4823,7 @@ pub(crate) fn last_finished_row(
             let node = flat.get(&row.path);
             let tokens = node.map(|n| crate::model::node_tokens(n.meta));
             SignalLastFinished {
-                label: tape_row_label(row, flat, plan),
+                name: crate::step_name::step_name(row, flat, plan, model, state),
                 kind: row.kind,
                 status: row.status.kind,
                 tokens: tokens.filter(|(s, r)| s + r > 0),
@@ -6137,15 +6135,7 @@ pub fn build_signal(
         },
         unit,
         selected,
-        usual_so_far_tokens: {
-            let sum: u64 = rows
-                .iter()
-                .filter(|r| !matches!(r.status.kind, StatusKind::Pending | StatusKind::Skipped))
-                .filter_map(|r| tape_row_usual_tokens(&r.path, plan, header))
-                .sum();
-            (sum > 0).then_some(sum)
-        },
-        last_finished: last_finished_row(rows, flat, plan, run_start),
+        last_finished: last_finished_row(rows, flat, plan, model, state, run_start),
         head: build_run_head(run_start, header, rows, flat),
     }
 }
@@ -6265,11 +6255,6 @@ pub struct FlowScreen {
     /// The Starting/Normal/Ended/Failed head rule (`build_run_head`),
     /// shared chrome with the Tape's own status line.
     pub head: TapeHead,
-    /// The Totals row's own deviation (§3.3): the sum of every
-    /// row's usual tokens that has actually run so far, same as the
-    /// Tape's own -- comparing against the whole run's eventual
-    /// usual instead would read wildly off on any partial run.
-    pub usual_so_far_tokens: Option<u64>,
 }
 
 /// The first pass of the first loop that is either running or, with
@@ -6780,22 +6765,14 @@ pub fn build_flow(
             }
         }
     }
-    let last_finished = last_finished_row(folded_rows, flat, plan, header.run_start_ts.as_deref());
-    let usual_so_far: u64 = folded_rows
-        .iter()
-        .filter(|row| {
-            !matches!(
-                row.kind,
-                RowKind::Root
-                    | RowKind::Pass
-                    | RowKind::QuickSteps
-                    | RowKind::Report
-                    | RowKind::Unknown
-            ) && !matches!(row.status.kind, StatusKind::Pending | StatusKind::Skipped)
-        })
-        .filter_map(|row| tape_row_usual_tokens(&row.path, plan, header))
-        .sum();
-    let usual_so_far_tokens = (usual_so_far > 0).then_some(usual_so_far);
+    let last_finished = last_finished_row(
+        folded_rows,
+        flat,
+        plan,
+        model,
+        state,
+        header.run_start_ts.as_deref(),
+    );
     let head = build_run_head(header.run_start_ts.as_deref(), header, folded_rows, flat);
     FlowScreen {
         rail,
@@ -6811,7 +6788,6 @@ pub fn build_flow(
         selected_step,
         last_finished,
         head,
-        usual_so_far_tokens,
     }
 }
 
@@ -7353,14 +7329,13 @@ mod tests {
             tokens_sent_live_estimate: 0,
             tokens_received_live_estimate: 0,
             tokens_cached_in: None,
+            cost: None,
             innermost_loop_eta_s: Some(360.0),
             innermost_loop_eta_ts: Some("2026-10-08T11:58:00Z".to_string()),
             history_eta_ts: None,
-            history_eta_past_usual: false,
-            history_eta_remaining_s: None,
-            history_eta_low_ts: None,
-            history_eta_high_ts: None,
-            history_vs_usual_s: None,
+            history_eta_rarer: Vec::new(),
+            history_phases: Default::default(),
+            usual_dev_pct: None,
             history_usual_total_s: None,
             history_usual_total_tokens: None,
             history_same_hash_count: None,
@@ -9534,24 +9509,6 @@ mod tests {
         );
         let text = header_line_text(&segments);
         assert!(text.contains("ETA ~12:05"), "{text}");
-        assert!(!text.contains("loop ETA"), "{text}");
-    }
-
-    #[test]
-    fn header_line_shows_eta_question_mark_once_past_the_usual_end() {
-        let mut header = base_header();
-        header.history_eta_past_usual = true;
-        let segments = header_line(
-            &header,
-            "2026-10-08T11:52:55Z",
-            &utc(),
-            120,
-            true,
-            0,
-            Some(Screen::Tape),
-        );
-        let text = header_line_text(&segments);
-        assert!(text.contains("ETA ?"), "{text}");
         assert!(!text.contains("loop ETA"), "{text}");
     }
 
@@ -13060,9 +13017,83 @@ mod tests {
         );
         let last_finished = screen.last_finished.expect("a newest finished step");
         assert_eq!(
-            last_finished.label, "a",
+            last_finished.name.fit(80, 0, 0).text,
+            "a finished",
             "must read folded_rows' own newest step, not the unfolded list's later 'z': {last_finished:?}"
         );
+    }
+
+    #[test]
+    fn last_finished_row_is_never_the_runs_own_root() {
+        let rows = vec![
+            tape_row("prime", 0, "prime", RowKind::Root, StatusKind::Done),
+            tape_row("prime.store", 1, "store", RowKind::Tool, StatusKind::Done),
+        ];
+        let started = "2026-10-08T11:05:00Z";
+        let flat = BTreeMap::from([
+            (
+                "prime".to_string(),
+                tape_node(started, Some("2026-10-08T11:05:02Z")),
+            ),
+            (
+                "prime.store".to_string(),
+                tape_node(started, Some("2026-10-08T11:05:01Z")),
+            ),
+        ]);
+        let last_finished = last_finished_row(
+            &rows,
+            &flat,
+            &PlanTree::empty(),
+            &RunModel::new(),
+            None,
+            Some(started),
+        )
+        .expect("a newest step");
+        assert_eq!(last_finished.name.fit(80, 0, 0).text, "store finished");
+    }
+
+    #[test]
+    fn last_finished_row_is_worked_out_once_for_each_state_event_and_folding() {
+        let plan = PlanTree::empty();
+        let started = "2026-10-08T11:05:00Z";
+        let flat = BTreeMap::from([(
+            "prime.store".to_string(),
+            tape_node(started, Some("2026-10-08T11:05:01Z")),
+        )]);
+        let row = |status| tape_row("prime.store", 1, "store", RowKind::Tool, status);
+        let is_found = |model: &RunModel, status| {
+            last_finished_row(&[row(status)], &flat, &plan, model, None, Some(started)).is_some()
+        };
+        let observe = |model: &mut RunModel| {
+            model.observe(&json!({}), &plan, crate::model::ProcessState::Running);
+        };
+        let mut model = RunModel::new();
+        assert!(!is_found(&model, StatusKind::Running));
+        // A redraw, with or without the rows built again.
+        assert!(!is_found(&model, StatusKind::Done));
+        observe(&mut model);
+        assert!(!is_found(&model, StatusKind::Done));
+
+        // The rows on the screen are the last state's until they are
+        // built again.
+        model.note_new_state();
+        assert!(!is_found(&model, StatusKind::Done));
+        observe(&mut model);
+        assert!(is_found(&model, StatusKind::Done));
+
+        model.observe_event(&crate::observe::Event::Start {
+            ts: started.to_string(),
+            id: None,
+            path: "prime.store".to_string(),
+            label: None,
+        });
+        observe(&mut model);
+        assert!(!is_found(&model, StatusKind::Running));
+
+        model.note_folding(true, &BTreeSet::new());
+        assert!(is_found(&model, StatusKind::Done));
+        model.note_folding(true, &BTreeSet::new());
+        assert!(is_found(&model, StatusKind::Running));
     }
 
     /// Issue #698's own status line across runs breaks a tied finish
@@ -13085,10 +13116,18 @@ mod tests {
             "prime.label".to_string(),
             tape_node("2026-10-08T11:05:00Z", Some("2026-10-08T11:05:01Z")),
         );
-        let last_finished = last_finished_row(&rows, &flat, &plan, Some("2026-10-08T11:04:00Z"))
-            .expect("a newest step");
+        let last_finished = last_finished_row(
+            &rows,
+            &flat,
+            &plan,
+            &RunModel::new(),
+            None,
+            Some("2026-10-08T11:04:00Z"),
+        )
+        .expect("a newest step");
         assert_eq!(
-            last_finished.label, "store",
+            last_finished.name.fit(80, 0, 0).text,
+            "store finished",
             "the earlier row in plan order wins an exact tie"
         );
     }

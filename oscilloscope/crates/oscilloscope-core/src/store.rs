@@ -1148,10 +1148,6 @@ pub struct StoreScreen {
     /// with no tokens of its own would show its nearest ancestor's
     /// content instead of the very effect just stepped to.
     pub raw_selected: Option<crate::screens::FocusedStep>,
-    /// The Totals row's own deviation (§3.3), the same sum over every
-    /// already-run-or-running row's own usual tokens the Tape's and
-    /// Signal's own `usual_so_far_tokens` is.
-    pub usual_so_far_tokens: Option<u64>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1271,26 +1267,16 @@ pub fn build_store(
                 header,
             )
         });
-    let usual_so_far_tokens = {
-        use crate::model::StatusKind;
-        let sum: u64 = rows
-            .iter()
-            .filter(|r| !matches!(r.status.kind, StatusKind::Pending | StatusKind::Skipped))
-            .filter_map(|r| crate::screens::tape_row_usual_tokens(&r.path, plan, header))
-            .sum();
-        (sum > 0).then_some(sum)
-    };
     StoreScreen {
         tree,
         table,
         readings,
         unit,
-        last_finished: crate::screens::last_finished_row(rows, flat, plan, run_start),
+        last_finished: crate::screens::last_finished_row(rows, flat, plan, model, state, run_start),
         head: crate::screens::build_run_head(run_start, header, rows, flat),
         cursor_path,
         selected,
         raw_selected,
-        usual_so_far_tokens,
     }
 }
 

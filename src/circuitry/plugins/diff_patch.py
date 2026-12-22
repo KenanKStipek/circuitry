@@ -27,7 +27,7 @@ from typing import Any
 
 from ..core.cancellation import run_tracked
 from ..preflight import CheckResult
-from ._subprocess import resolve_binary
+from ._subprocess import ProcessExitError, resolve_binary
 from .base import ToolResult, _as_bool
 
 _PATCH_CANDIDATES = ("patch",)
@@ -108,9 +108,10 @@ class DiffPatchPlugin:
             Path(patch_file).unlink(missing_ok=True)
 
         if proc.returncode != 0:
-            raise RuntimeError(
+            raise ProcessExitError(
                 f"diff_patch: patch failed (exit {proc.returncode}): "
-                f"{(proc.stderr or proc.stdout).strip()}"
+                f"{(proc.stderr or proc.stdout).strip()}",
+                exit_code=proc.returncode,
             )
         return ToolResult(
             value=str(target),

@@ -122,8 +122,10 @@ own `run_start`/state, which such an engine never writes it into.
 `osi` keeps a short record of each finished run, per document: how long
 each step took, its tokens and cost, and how the run ended. From these
 records it works out what is usual for each step (p50/p90) and, once
-there are enough runs of the same version of a document, an ETA for the
-whole run -- shown in the header, `--glance`, and the Tape.
+there are three successful runs of a document, an ETA: now, plus the
+usual time of what is left. It is the same on every screen and in
+`--glance`. A step that seldom has anything to do is named after it, with
+the runs in which it did: `ETA 17:49:29, +17s if fix runs (4 of 10)`.
 
 - **Where:** `$XDG_STATE_HOME/circuitry/osi/history/` --
   `~/.local/state/circuitry/osi/history/` by default, on macOS as well as
@@ -319,7 +321,8 @@ word itself animating in place of a separate icon while the run is
 live (a static word with `--no-animation`), the screen's own chip
 (`TAPE`/`SIGNAL`/`FLOW`/`STORE`) and the clock on the right; below the
 screen's own panel, a status line (the run's own latest report once
-one has arrived, else the newest finished step); a key bar naming
+one has arrived, else the newest finished step, named by its phase,
+the items its loops are at and itself); a key bar naming
 that screen's own keys; and a Totals row (tokens sent/received and
 the total, the run's own deviation from its usual tokens once
 history has one, effects done of planned, the ETA and the run's own
@@ -710,7 +713,7 @@ time:
 │                                                            ││ 17:47:51 ◆ clean_first → then                          │
 │                                                            ││ 17:47:52 ⟳ iter_0 › edit_files · 10 passes · 4 wide    │
 ╰────────────────────────────────────────────────────────────╯╰────────────────────────────────────────────────────────╯
- ✓ iter_3 › edit finished · ↑28.5k ↓238 · 0.4s ago                                                                      
+ ✓ build › repo-a › edit_files › src/orders/mapper.cs › edit finished · ↑28.5k ↓238 · 0.4s ago                          
  ←→ Scroll  ↑↓ Lane  enter In  esc Out  [/] Pass  f Follow  t Timeline  0-3 Screens                      ? Help  q Quit 
 ```
 
@@ -814,7 +817,7 @@ fixtures/run2`, replayed to 3.62 s after its own start, the cursor on
 │   drafts › iter_1 › draft    ▰▰▰▱▱▱▱▱  131 t   15%     -14%            ││ Loop    drafts · 2 of 3 passes have tokens │
 │   drafts › iter_0 › draft    ▰▰▰▱▱▱▱▱  130 t   15%     -16%            ││                                            │
 ╰────────────────────────────────────────────────────────────────────────╯╰────────────────────────────────────────────╯
- ✓ iter_1 › draft finished · ↑118 ↓13 · 0.6s ago                                                                        
+ ✓ drafts › dogs › draft finished · ↑118 ↓13 · 0.6s ago                                                                 
  ↑↓ Select  enter Open  0-3 Screens                                                                      ? Help  q Quit 
 ```
 

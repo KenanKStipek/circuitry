@@ -23,7 +23,7 @@ from ..cli.redaction import redact
 from ..generated_doc import dispatch_errors
 from ..output import console as _console
 from ..output import live_region as _live_region
-from ..plugins._subprocess import GenericSubprocessTool, ParseFailure
+from ..plugins._subprocess import GenericSubprocessTool, ParseFailure, ProcessExitError
 from ..plugins.agent import AgentPlugin
 from ..plugins.base import ToolResult
 from ..plugins.cel import CelPlugin
@@ -550,6 +550,9 @@ class ToolRuntime:
 
       ``meta.exit_code`` means a process exit code only (binary/shell/other
       process-backed plugins) — it is ``None`` for every other plugin. A
+      process that exits non-zero without ``allow_nonzero`` fails the step
+      and still records its code here (``stdout``/``stderr`` stay ``None``);
+      a timeout, a missing binary or a cancelled step leaves it ``None``. A
       tool fails — ``meta.error`` is set and ``on_error`` applies — whenever
       the plugin raises, or returns a ``ToolResult`` with ``ok=False``. HTTP-
       family plugins (``http``, ``web_fetch``, ``webhook``, ``linear``,
@@ -929,6 +932,9 @@ class ToolRuntime:
             # before a secret-scrub below can replace it with a plain
             # `RuntimeError` that carries no such attributes.
             parse_raw_output: tuple[str, str, int] | None = None
+            # The exit code of a process that failed this attempt by exiting
+            # non-zero (#963), read off the exception for the same reason.
+            failed_exit_code: int | None = None
             retryable = False
             timeout_unresolved = False
             prompt_file_unread = False
@@ -1229,6 +1235,8 @@ class ToolRuntime:
                 failure = e
                 if isinstance(e, ParseFailure):
                     parse_raw_output = (e.stdout, e.stderr, e.exit_code)
+                elif isinstance(e, ProcessExitError):
+                    failed_exit_code = e.exit_code
                 retryable = (
                     not timeout_unresolved
                     and not prompt_file_unread
@@ -1258,11 +1266,13 @@ class ToolRuntime:
 
             if failure is not None:
                 meta["error"] = str(failure)
-                # A raised failure that carries its own raw output (#576)
-                # -- a non-zero exit without `allow_nonzero` loses it the
-                # same way raising always has; `parse: json` no longer does.
+                # A `parse: json` failure carries its own raw output (#576);
+                # a non-zero exit without `allow_nonzero` carries its exit
+                # code alone (#963).
                 if parse_raw_output is not None:
                     meta["stdout"], meta["stderr"], meta["exit_code"] = parse_raw_output
+                elif failed_exit_code is not None:
+                    meta["exit_code"] = failed_exit_code
                 meta["completed_at"] = _now_iso()
                 # This attempt is no longer running (#636).
                 meta.pop("live", None)

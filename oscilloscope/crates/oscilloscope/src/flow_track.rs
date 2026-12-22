@@ -4,14 +4,18 @@
 
 use crate::theme::Theme;
 use crate::tui::{tape_glyph, tape_glyph_style};
-use oscilloscope_core::format::{format_duration, format_tokens};
+use oscilloscope_core::format::{
+    ClockZone, format_about_usual_time, format_clock_time, format_duration, format_tokens,
+    format_usual_range,
+};
 use oscilloscope_core::hangers::Hanger;
 use oscilloscope_core::model::StatusKind;
 use oscilloscope_core::names::{display_width, pad_display_width, truncate_display_width};
+use oscilloscope_core::phase::PhaseUsual;
 use oscilloscope_core::rail::{Detail, EdgeStyle, Headline, Station, edge_style};
 use oscilloscope_core::render::RowKind;
 use oscilloscope_core::track::{
-    Doing, OpenRow, Opened, Shown, Track, fit_rows, rows_wanted, running_rows_fit,
+    Doing, LoneAgent, OpenRow, Opened, Phase, Shown, Track, fit_rows, rows_wanted, running_rows_fit,
 };
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
@@ -21,6 +25,8 @@ use ratatui::widgets::Paragraph;
 /// The cells a row's time takes, right-aligned after its name.
 pub(crate) const TIME_WIDTH: usize = 8;
 const JOIN: &str = "── ";
+/// The cells the names of a lone agent's fields take.
+const FIELD_WIDTH: usize = 9;
 
 pub(crate) struct Styles {
     pub(crate) text: Style,
@@ -99,16 +105,48 @@ fn edge_stop(station: &Station, styles: &Styles, reached: bool) -> Stop {
     }
 }
 
+/// The two lines under a phase that runs or waits.
+fn usual_lines(phase: &Phase, run_ended: bool) -> [String; 2] {
+    let usual = phase.usual.as_ref().filter(|_| !run_ended);
+    let time = usual
+        .and_then(|u| u.usual_s)
+        .map(format_about_usual_time)
+        .unwrap_or_default();
+    if edge_style(phase.status) == EdgeStyle::Live {
+        let of = if time.is_empty() {
+            time
+        } else {
+            format!("of {time}")
+        };
+        return [phase.time_s.map(format_duration).unwrap_or_default(), of];
+    }
+    // A skipped phase isn't waiting for anything.
+    if phase.status != StatusKind::Pending {
+        return Default::default();
+    }
+    let runs = usual
+        .filter(|u| u.worked_runs < u.runs)
+        .map(PhaseUsual::runs_text)
+        .unwrap_or_default();
+    [time, runs]
+}
+
 /// The track's rows of stations, each no wider than `width`.
 fn track_rows(track: &Track, width: usize, styles: &Styles, theme: &Theme) -> Vec<Vec<Stop>> {
     let mut stops: Vec<Stop> = track
         .phases
         .iter()
         .map(|phase| {
-            let time = phase.time_s.map(format_duration).unwrap_or_default();
-            let tokens = phase.tokens.map(format_tokens).unwrap_or_default();
+            let lines = if edge_style(phase.status) == EdgeStyle::Past {
+                [
+                    phase.time_s.map(format_duration).unwrap_or_default(),
+                    phase.tokens.map(format_tokens).unwrap_or_default(),
+                ]
+            } else {
+                usual_lines(phase, track.run_ended)
+            };
             let glyph = tape_glyph(RowKind::Unknown, phase.status);
-            let base = stop(glyph, &phase.name, [time, tokens]);
+            let base = stop(glyph, &phase.name, lines);
             match edge_style(phase.status) {
                 EdgeStyle::Past => Stop {
                     join: styles.muted,
@@ -191,7 +229,7 @@ fn starts(row: &[Stop]) -> Vec<usize> {
 
 pub(crate) type Spans = Vec<(String, Style)>;
 
-fn station_lines(row: &[Stop]) -> [Spans; 3] {
+fn station_lines(row: &[Stop], styles: &Styles) -> [Spans; 3] {
     let mut out: [Spans; 3] = Default::default();
     for (i, s) in row.iter().enumerate() {
         if i > 0 {
@@ -202,7 +240,12 @@ fn station_lines(row: &[Stop]) -> [Spans; 3] {
         out[0].push((format!("{} ", s.glyph), s.glyph_style));
         out[0].push((pad_display_width(&s.name, s.width - 1), s.name_style));
         for (line, text) in s.lines.iter().enumerate() {
-            out[line + 1].push((pad_display_width(text, s.width + 1), s.line_style));
+            let style = if line == 0 {
+                s.line_style
+            } else {
+                styles.muted
+            };
+            out[line + 1].push((pad_display_width(text, s.width + 1), style));
         }
     }
     out
@@ -330,11 +373,15 @@ pub(crate) fn window(spans: Spans, from: usize, width: usize) -> Line<'static> {
     Line::from(out)
 }
 
-fn rule(opened: &Opened, notch: Option<usize>, width: usize, styles: &Styles) -> Spans {
-    let mut out: Spans = vec![
-        ("╶─ ".to_string(), styles.border),
-        (format!("{}  ", opened.name), styles.accent),
-    ];
+/// `line` in at most `width` cells, its last one `⋯` when it is cut.
+pub fn cut_line(line: Line<'static>, width: usize) -> Line<'static> {
+    let style = line.style;
+    let spans = line.spans.into_iter();
+    let spans = spans.map(|s| (s.content.into_owned(), s.style)).collect();
+    window(spans, 0, width).style(style)
+}
+
+fn opened_rule(opened: &Opened, notch: Option<usize>, width: usize, styles: &Styles) -> Spans {
     let mut text = String::new();
     if let Some((kind, section)) = &opened.section {
         if *kind == RowKind::Loop {
@@ -344,7 +391,21 @@ fn rule(opened: &Opened, notch: Option<usize>, width: usize, styles: &Styles) ->
         text.push_str(" · ");
     }
     text.push_str(&format!("{} running ", opened.running_calls));
-    out.push((text, styles.muted));
+    rule((&opened.name, styles.accent), text, notch, width, styles)
+}
+
+fn rule(
+    (name, name_style): (&str, Style),
+    text: String,
+    notch: Option<usize>,
+    width: usize,
+    styles: &Styles,
+) -> Spans {
+    let mut out: Spans = vec![
+        ("╶─ ".to_string(), styles.border),
+        (format!("{name}  "), name_style),
+        (text, styles.muted),
+    ];
     let used: usize = out.iter().map(|(t, _)| display_width(t)).sum();
     let end = width.saturating_sub(1);
     match notch.filter(|&x| x >= used && x < end) {
@@ -410,7 +471,155 @@ fn doing_spans(row: &OpenRow, styles: &Styles, theme: &Theme) -> Spans {
     out
 }
 
-fn row_spans(joint: &str, row: &OpenRow, name_end: usize, styles: &Styles, theme: &Theme) -> Spans {
+/// The rows below an agent that runs alone: what it is doing, its last
+/// words and its last tool calls.
+fn lone_agent_rows(
+    agent: &LoneAgent,
+    zone: &dyn ClockZone,
+    styles: &Styles,
+    theme: &Theme,
+) -> Vec<Spans> {
+    let field = |name: &str| (format!("{name:<FIELD_WIDTH$}"), styles.muted);
+    let mut out = Vec::new();
+    let doing: Vec<&String> = agent.doing.iter().chain(&agent.tool_calls).collect();
+    if !doing.is_empty() {
+        let mut row = vec![field("doing")];
+        for (i, part) in doing.into_iter().enumerate() {
+            if i > 0 {
+                row.push((" · ".to_string(), styles.dim));
+            }
+            let style = if i == 0 { styles.accent } else { styles.text };
+            row.push((part.clone(), style));
+        }
+        out.push(row);
+    }
+    if let Some(said) = &agent.said {
+        out.push(vec![field("said"), (said.clone(), styles.text)]);
+    }
+    let tools = agent.calls.iter().map(|call| display_width(&call.tool));
+    let tool_width = tools.max().unwrap_or(0);
+    for (i, call) in agent.calls.iter().enumerate() {
+        let live = edge_style(call.status) == EdgeStyle::Live;
+        let clock = call.start_ts.as_deref();
+        let clock = clock
+            .and_then(|ts| format_clock_time(ts, zone))
+            .unwrap_or_default();
+        let time = call.time_s.map(format_duration).unwrap_or_default();
+        let (time_style, target_style) = if live {
+            (styles.text, styles.text)
+        } else {
+            (styles.muted, styles.muted)
+        };
+        out.push(vec![
+            field(if i == 0 { "calls" } else { "" }),
+            (
+                format!("{} ", tape_glyph(RowKind::Unknown, call.status)),
+                tape_glyph_style(RowKind::Unknown, call.status, theme),
+            ),
+            (format!("{clock:<8}"), styles.muted),
+            (format!("{time:>TIME_WIDTH$}  "), time_style),
+            (
+                format!("{}  ", pad_display_width(&call.tool, tool_width)),
+                styles.text,
+            ),
+            (call.target.clone().unwrap_or_default(), target_style),
+        ]);
+    }
+    out
+}
+
+/// The same rows for the Selected pane.
+pub fn lone_agent_lines(
+    agent: &LoneAgent,
+    zone: &dyn ClockZone,
+    theme: &Theme,
+) -> Vec<Line<'static>> {
+    let styles = Styles::new(theme, theme.border);
+    lone_agent_rows(agent, zone, &styles, theme)
+        .into_iter()
+        .map(|spans| {
+            let spans = spans
+                .into_iter()
+                .map(|(text, style)| Span::styled(text, style));
+            Line::from(spans.collect::<Vec<_>>())
+        })
+        .collect()
+}
+
+/// The `ahead` table in at most `height` rows, the blank one above its
+/// rule among them.
+fn ahead_rows(phases: &[&Phase], height: usize, width: usize, styles: &Styles) -> Vec<Spans> {
+    if phases.is_empty() || height < 3 {
+        return Vec::new();
+    }
+    let runs = phases.iter().find_map(|p| p.usual.as_ref()).map(|u| u.runs);
+    let text = runs
+        .map(|runs| format!("usual time and range over the last {runs} successful runs "))
+        .unwrap_or_default();
+    let name_style = styles.text.add_modifier(Modifier::BOLD);
+    let mut out = vec![
+        Vec::new(),
+        rule(("ahead", name_style), text, None, width, styles),
+    ];
+    let cells: Vec<[String; 4]> = phases
+        .iter()
+        .map(|phase| {
+            let usual = phase.usual.as_ref();
+            let time = usual.and_then(|u| u.usual_s).map(format_about_usual_time);
+            let range = usual.and_then(|u| u.range_s).map(format_usual_range);
+            [
+                phase.name.clone(),
+                time.unwrap_or_default(),
+                range.unwrap_or_default(),
+                usual.map(PhaseUsual::runs_text).unwrap_or_default(),
+            ]
+        })
+        .collect();
+    // The columns are as wide as all the phases need, drawn or not.
+    let widest = |column: usize, least: usize| {
+        let widths = cells.iter().map(|row| display_width(&row[column]));
+        widths.max().unwrap_or(0).max(least)
+    };
+    let (name_width, runs_width) = (widest(0, 0), widest(3, 0));
+    let (time_width, range_width) = (widest(1, 5), widest(2, 7));
+    for (phase, [name, time, range, runs_text]) in phases.iter().zip(&cells).take(height - 2) {
+        let mut row = vec![
+            ("   ".to_string(), styles.dim),
+            ("· ".to_string(), styles.dim),
+            (
+                format!("{}  ", pad_display_width(name, name_width)),
+                styles.text,
+            ),
+        ];
+        if runs.is_some() {
+            let range = pad_display_width(range, range_width);
+            let runs_text = pad_display_width(runs_text, runs_width);
+            row.push((format!("{time:>time_width$}  "), styles.text));
+            row.push((format!("{range}  {runs_text}  "), styles.muted));
+        }
+        row.push((phase.description.clone().unwrap_or_default(), styles.muted));
+        out.push(row);
+    }
+    out
+}
+
+/// How wide a row's name and time are.
+#[derive(Clone, Copy)]
+enum Columns {
+    /// The same on every row: the names end in this cell.
+    Aligned(usize),
+    /// As wide as the text, for the one row of a lone agent; its name
+    /// still ends before this cell.
+    Own(usize),
+}
+
+fn row_spans(
+    joint: &str,
+    row: &OpenRow,
+    columns: Columns,
+    styles: &Styles,
+    theme: &Theme,
+) -> Spans {
     let edge = edge_style(row.status);
     let call = matches!(row.doing, Doing::Call(..));
     let glyph_kind = match &row.doing {
@@ -418,7 +627,9 @@ fn row_spans(joint: &str, row: &OpenRow, name_end: usize, styles: &Styles, theme
         _ => RowKind::Unknown,
     };
     let (glyph_style, name_style, time_style) = match edge {
-        EdgeStyle::Live if call => (styles.accent, styles.text, styles.text),
+        EdgeStyle::Live if call && !matches!(columns, Columns::Own(_)) => {
+            (styles.accent, styles.text, styles.text)
+        }
         EdgeStyle::Live => (styles.accent, styles.accent, styles.text),
         EdgeStyle::Past => (
             tape_glyph_style(glyph_kind, row.status, theme),
@@ -427,6 +638,7 @@ fn row_spans(joint: &str, row: &OpenRow, name_end: usize, styles: &Styles, theme
         ),
         EdgeStyle::Ahead => (styles.dim, styles.muted, styles.muted),
     };
+    let (Columns::Aligned(name_end) | Columns::Own(name_end)) = columns;
     let room = name_end.saturating_sub(display_width(joint) + 2);
     let name = if display_width(&row.name) > room {
         let kept = truncate_display_width(&row.name, room.saturating_sub(1));
@@ -435,23 +647,31 @@ fn row_spans(joint: &str, row: &OpenRow, name_end: usize, styles: &Styles, theme
         row.name.clone()
     };
     let time = row.time_s.map(format_duration).unwrap_or_default();
+    let (name, time) = match columns {
+        Columns::Aligned(_) => (
+            pad_display_width(&name, room),
+            format!("{time:>TIME_WIDTH$}  "),
+        ),
+        Columns::Own(_) => (name, format!("  {time}  ")),
+    };
     let mut out = vec![
         (joint.to_string(), styles.border),
         (
             format!("{} ", tape_glyph(glyph_kind, row.status)),
             glyph_style,
         ),
-        (pad_display_width(&name, room), name_style),
-        (format!("{time:>TIME_WIDTH$}  "), time_style),
+        (name, name_style),
+        (time, time_style),
     ];
     out.extend(doing_spans(row, styles, theme));
     out
 }
 
-/// A line below the track. Only a phase's rows scroll sideways; one
-/// that stands for a lane or a call has its path.
+/// A line below the track. Only a phase's rows scroll sideways, not a
+/// rule or the `ahead` table; one that stands for a lane or a call has
+/// its path.
 enum Below {
-    Rule(Spans),
+    Fixed(Spans),
     Row(Spans, Option<String>),
 }
 
@@ -461,7 +681,7 @@ fn scroll_rows(below: Vec<Below>, scroll: usize, width: usize) -> (Vec<Line<'sta
     let max_scroll = below
         .iter()
         .map(|line| match line {
-            Below::Rule(_) => 0,
+            Below::Fixed(_) => 0,
             Below::Row(spans, _) => {
                 let total: usize = spans.iter().map(|(t, _)| display_width(t)).sum();
                 total.saturating_sub(width)
@@ -473,7 +693,7 @@ fn scroll_rows(below: Vec<Below>, scroll: usize, width: usize) -> (Vec<Line<'sta
     let lines = below
         .into_iter()
         .map(|line| match line {
-            Below::Rule(spans) => window(spans, 0, width),
+            Below::Fixed(spans) => window(spans, 0, width),
             Below::Row(spans, _) => window(spans, from, width),
         })
         .collect();
@@ -512,6 +732,8 @@ pub struct Drawn {
 }
 
 /// The breadcrumb, `▾ Now`, the track and the opened phase, in `area`.
+/// With `agent_in_pane` the Selected pane has the rows of the agent that
+/// runs alone.
 #[allow(clippy::too_many_arguments)]
 pub fn draw_track(
     frame: &mut ratatui::Frame,
@@ -520,8 +742,10 @@ pub fn draw_track(
     breadcrumb: Vec<Span<'static>>,
     now_text: &str,
     scroll: usize,
+    agent_in_pane: bool,
     border: ratatui::style::Color,
     theme: &Theme,
+    zone: &dyn ClockZone,
 ) -> Drawn {
     let styles = Styles::new(theme, border);
     let width = (area.width as usize).saturating_sub(2);
@@ -589,7 +813,7 @@ pub fn draw_track(
         if lines.len() < height {
             stations.extend(row.iter().filter_map(|s| s.path.clone()));
         }
-        for line in station_lines(row) {
+        for line in station_lines(row, &styles) {
             // The last station's own padding never counts as text.
             lines.push(indent(window(line, 0, width + 1)));
         }
@@ -601,6 +825,17 @@ pub fn draw_track(
     let mut below: Vec<Below> = Vec::new();
     let mut left = height.saturating_sub(lines.len());
     let phases = track.opened.len();
+    let lone_agent = track.lone_agent.as_ref();
+    let agent_rows = lone_agent
+        .filter(|_| !agent_in_pane)
+        .map(|agent| lone_agent_rows(agent, zone, &styles, theme))
+        .unwrap_or_default();
+    // The agent's rows and then the table come before the rows of calls
+    // that don't run.
+    let spare = left.saturating_sub(wanted);
+    let agent_height = agent_rows.len().min(spare);
+    let ahead = ahead_rows(&track.ahead(), spare - agent_height, width, &styles);
+    left -= agent_height + ahead.len();
     for (i, opened) in track.opened.iter().enumerate() {
         let room = opened_room(left, phases - i);
         let notch = running
@@ -609,27 +844,49 @@ pub fn draw_track(
         if left == 0 {
             break;
         }
-        below.push(Below::Rule(rule(opened, notch, width, &styles)));
+        below.push(Below::Fixed(opened_rule(opened, notch, width, &styles)));
         let shown = fit_rows(&opened.rows, room - 1);
         left = left.saturating_sub(1 + shown.len());
+        let columns = if shown.len() == 1 && phases == 1 && lone_agent.is_some() {
+            Columns::Own(name_end)
+        } else {
+            Columns::Aligned(name_end)
+        };
         for row in shown {
+            let agent = match row.what {
+                Shown::Row(r) => lone_agent.filter(|agent| agent.path == r.path),
+                Shown::More(_) => None,
+            };
+            let under_agent = agent.map(|_| {
+                let last = row.joint.ends_with("╚═ ");
+                let above: String = row.joint.chars().rev().skip(3).collect();
+                let above: String = above.chars().rev().collect();
+                format!("{above}{}", if last { "   " } else { "║  " })
+            });
             below.push(match row.what {
                 Shown::Row(r) => Below::Row(
-                    row_spans(&row.joint, r, name_end, &styles, theme),
+                    row_spans(&row.joint, r, columns, &styles, theme),
                     Some(r.path.clone()),
                 ),
                 Shown::More(text) => {
                     Below::Row(vec![(row.joint, styles.border), (text, styles.muted)], None)
                 }
             });
+            if let Some(lead) = under_agent {
+                for mut spans in agent_rows.iter().take(agent_height).cloned() {
+                    spans.insert(0, (lead.clone(), styles.border));
+                    below.push(Below::Row(spans, None));
+                }
+            }
         }
     }
+    below.extend(ahead.into_iter().map(Below::Fixed));
     let rows = below
         .iter()
         .take(height.saturating_sub(lines.len()))
         .filter_map(|line| match line {
             Below::Row(_, path) => path.clone(),
-            Below::Rule(_) => None,
+            Below::Fixed(_) => None,
         })
         .collect();
     let (scrolled, max_scroll) = scroll_rows(below, scroll, width);
@@ -685,11 +942,394 @@ mod tests {
                     status: StatusKind::Pending,
                     time_s: None,
                     tokens: None,
+                    usual: None,
+                    description: None,
                     hangers: [].into(),
                 })
                 .collect(),
             opened: Vec::new(),
+            lone_agent: None,
         }
+    }
+
+    fn opened(phase: &str, running_calls: usize, rows: Vec<OpenRow>) -> Opened {
+        Opened {
+            phase: phase.to_string(),
+            name: phase.to_string(),
+            section: None,
+            running_calls,
+            rows,
+        }
+    }
+
+    /// The rows of the screen, each without the blanks at its end.
+    fn drawn(
+        track: &Track,
+        (width, height): (u16, u16),
+        now: &str,
+        agent_in_pane: bool,
+    ) -> Vec<String> {
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let zone = chrono::FixedOffset::east_opt(0).unwrap();
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
+        terminal
+            .draw(|f| {
+                let breadcrumb = vec![Span::raw(" run")];
+                let border = theme.border;
+                let area = f.area();
+                draw_track(
+                    f,
+                    area,
+                    track,
+                    breadcrumb,
+                    now,
+                    0,
+                    agent_in_pane,
+                    border,
+                    &theme,
+                    &zone,
+                );
+            })
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        (0..height)
+            .map(|y| {
+                let row: String = (0..width).map(|x| buffer[(x, y)].symbol()).collect();
+                row.trim_end().to_string()
+            })
+            .collect()
+    }
+
+    fn usual(name: &str, times: Option<(f64, f64, f64)>, worked_runs: usize) -> PhaseUsual {
+        PhaseUsual {
+            name: name.to_string(),
+            usual_s: times.map(|(_, usual_s, _)| usual_s),
+            range_s: times.map(|(shortest_s, _, longest_s)| (shortest_s, longest_s)),
+            worked_runs,
+            runs: 10,
+        }
+    }
+
+    /// The track of `document` at the run's own level, as `state` has it.
+    fn track_at(document: &str, state: &serde_json::Value, now: &str) -> Track {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("main.yml");
+        std::fs::write(&file, document).unwrap();
+        let program =
+            oscilloscope_core::plan::compile(&file, None, &indexmap::IndexMap::new()).unwrap();
+        let plan = oscilloscope_core::plan::PlanTree::from_program(&program);
+        let mut model = oscilloscope_core::model::RunModel::new();
+        let rendered = oscilloscope_core::render::build_folded(
+            "main.yml",
+            "watch",
+            &plan,
+            &mut model,
+            Some(state),
+            oscilloscope_core::model::ProcessState::Running,
+            0.0,
+            now,
+            &[],
+            true,
+            &Default::default(),
+        );
+        oscilloscope_core::rail::build_level_track(
+            &rendered.unfolded_rows,
+            &oscilloscope_core::model::flatten_state(state),
+            &plan,
+            &rendered.header,
+            Some(state),
+            &chrono::FixedOffset::east_opt(0).unwrap(),
+            &model,
+            now,
+            "prime",
+        )
+    }
+
+    /// `walk` runs in `verify`, and `ship`, `fix` and `report` wait.
+    fn lone_agent_track(transcript: &[serde_json::Value]) -> Track {
+        use serde_json::json;
+        let document = "name: main
+effects:
+  - name: verify
+    type: dynamic
+    flow: chain
+    effects:
+      - {name: walk, type: tool, provider: agent, params: {engine: pi, prompt: hi}}
+  - {name: ship, type: tool, provider: shell, description: Writes the release note., params: {command: ls}}
+  - {name: fix, type: tool, provider: shell, params: {command: ls}}
+  - {name: report, type: tool, provider: shell, params: {command: ls}}
+";
+        let (start, now) = ("2026-01-01T17:49:14.6Z", "2026-01-01T17:49:30Z");
+        let live = json!({
+            "engine": "pi", "model": "large", "updated_at": now, "transcript": "walk.jsonl",
+            "turns": 4, "tool_calls": 2, "tools": {"bash": {"calls": 2, "ms": 1000}},
+            "current_tool": {"name": "bash", "started_at": now},
+        });
+        let state = json!({"prime": {"meta": {"created_at": start}, "verify": {
+            "value": null, "meta": {"created_at": start, "completed_at": null},
+            "walk": {"value": null, "meta": {
+                "created_at": start, "completed_at": null, "provider": "agent", "live": live,
+            }},
+        }}});
+        let mut track = track_at(document, &state, now);
+        let view = oscilloscope_core::transcript::build_transcript_view(transcript, false);
+        let view = std::rc::Rc::new(view);
+        oscilloscope_core::track::add_transcripts(&mut track, now, &mut |_| {
+            (!transcript.is_empty()).then(|| view.clone())
+        });
+        track.phases[0].usual = Some(usual("verify", Some((20.0, 30.0, 40.0)), 10));
+        track.phases[1].usual = Some(usual("ship", Some((0.2, 0.4, 1.0)), 10));
+        track.phases[2].usual = Some(usual("fix", Some((14.0, 17.0, 20.0)), 4));
+        track.phases[3].usual = Some(usual("report", None, 0));
+        track
+    }
+
+    fn walk_transcript() -> Vec<serde_json::Value> {
+        use serde_json::json;
+        vec![
+            json!({"t": "2026-01-01T17:49:24Z", "type": "tool_start", "id": 1, "tool": "bash", "target": "task serve"}),
+            json!({"t": "2026-01-01T17:49:25Z", "type": "tool_end", "id": 1, "ok": true, "ms": 1000}),
+            json!({"t": "2026-01-01T17:49:28Z", "type": "reply", "text": "Looking.\n"}),
+            json!({"t": "2026-01-01T17:49:29Z", "type": "tool_start", "id": 2, "tool": "bash", "target": "task order"}),
+        ]
+    }
+
+    const AGENT_ROWS: [&str; 5] = [
+        " ╚═ ● walk  15.4s  agent · pi · large",
+        "    doing    turn 4 · bash task order · 2 tool calls: 2 bash",
+        "    said     Looking.",
+        "    calls    ● 17:49:29    1.0s  bash  task order",
+        "             ✓ 17:49:24    1.0s  bash  task serve",
+    ];
+
+    fn below_the_rule<'a>(rows: &'a [String], phase: &str) -> Vec<&'a str> {
+        let rule = rows.iter().position(|r| r.contains(&format!("╶─ {phase}")));
+        let rule = rule.unwrap_or_else(|| panic!("no opened phase: {rows:#?}"));
+        let mut below: Vec<&str> = rows[rule + 1..].iter().map(String::as_str).collect();
+        while below.last() == Some(&"") {
+            below.pop();
+        }
+        below
+    }
+
+    #[test]
+    fn a_phase_shows_its_usual_time_and_how_often_it_did_work() {
+        let lines = |usual: Option<PhaseUsual>, status, run_ended| {
+            let mut track = track_of(&["fix"], false, run_ended);
+            track.phases[0].status = status;
+            track.phases[0].time_s = (status == StatusKind::Running).then_some(13.9);
+            track.phases[0].usual = usual;
+            usual_lines(&track.phases[0], run_ended)
+        };
+        let seldom = || Some(usual("fix", Some((14.0, 17.0, 20.0)), 4));
+        let always = || Some(usual("fix", Some((0.1, 0.2, 0.3)), 10));
+        let never = || Some(usual("fix", None, 0));
+        let (waits, runs) = (StatusKind::Pending, StatusKind::Running);
+        assert_eq!(lines(seldom(), waits, false), ["~17s", "runs 4 of 10"]);
+        assert_eq!(lines(always(), waits, false), ["<1s", ""]);
+        assert_eq!(lines(never(), waits, false), ["", "runs 0 of 10"]);
+        assert_eq!(lines(None, waits, false), ["", ""]);
+        assert_eq!(lines(seldom(), StatusKind::Skipped, false), ["", ""]);
+        assert_eq!(lines(seldom(), runs, false), ["13.9s", "of ~17s"]);
+        assert_eq!(lines(never(), runs, false), ["13.9s", ""]);
+        assert_eq!(lines(None, runs, false), ["13.9s", ""]);
+    }
+
+    #[test]
+    fn an_agent_that_runs_alone_has_its_rows_and_ahead_below_it() {
+        let rows = drawn(
+            &lone_agent_track(&walk_transcript()),
+            (90, 24),
+            "▾ Now",
+            false,
+        );
+        let column = |row: usize, text: &str| {
+            let at = rows[row].find(text).unwrap();
+            rows[row][..at].chars().count()
+        };
+        assert_eq!(column(2, "· fix"), column(3, "~17s"));
+        assert_eq!(column(2, "· fix"), column(4, "runs 4 of 10"));
+        assert_eq!(column(2, "● verify"), column(4, "of ~30s"));
+        let below = below_the_rule(&rows, "verify");
+        assert_eq!(below[..5], AGENT_ROWS);
+        assert_eq!(below[5], "");
+        assert!(
+            below[6]
+                .starts_with(" ╶─ ahead  usual time and range over the last 10 successful runs ──"),
+            "{}",
+            below[6]
+        );
+        assert_eq!(
+            below[7..],
+            [
+                "    · ship      <1s  <1s–1s   runs 10 of 10  Writes the release note.",
+                "    · fix      ~17s  14s–20s  runs 4 of 10",
+                "    · report                  runs 0 of 10",
+            ]
+        );
+    }
+
+    /// The agent's row then says what it is at, and there is room for
+    /// the rows it would have alone.
+    #[test]
+    fn an_agent_beside_another_running_call_has_only_its_own_row() {
+        use serde_json::json;
+        let document = "name: main
+effects:
+  - name: verify
+    type: dynamic
+    flow: tree
+    effects:
+      - {name: walk, type: tool, provider: agent, params: {engine: pi, prompt: hi}}
+      - {name: serve, type: tool, provider: shell, params: {command: ls}}
+  - {name: ship, type: tool, provider: shell, description: Writes the release note., params: {command: ls}}
+";
+        let (start, now) = ("2026-01-01T17:49:14.6Z", "2026-01-01T17:49:30Z");
+        let live = json!({
+            "engine": "pi", "model": "large", "updated_at": now, "transcript": "walk.jsonl",
+            "turns": 4, "tool_calls": 2, "tools": {"bash": {"calls": 2, "ms": 1000}},
+            "current_tool": {"name": "bash", "started_at": now},
+        });
+        let state = json!({"prime": {"meta": {"created_at": start}, "verify": {
+            "value": null, "meta": {"created_at": start, "completed_at": null},
+            "walk": {"value": null, "meta": {
+                "created_at": start, "completed_at": null, "provider": "agent", "live": live,
+            }},
+            "serve": {"value": null, "meta": {
+                "created_at": start, "completed_at": null, "provider": "shell",
+            }},
+        }}});
+        let mut track = track_at(document, &state, now);
+        let transcript = walk_transcript();
+        let view = oscilloscope_core::transcript::build_transcript_view(&transcript, false);
+        let view = std::rc::Rc::new(view);
+        oscilloscope_core::track::add_transcripts(&mut track, now, &mut |_| Some(view.clone()));
+        let rows = drawn(&track, (90, 24), "▾ Now", false);
+        let below = below_the_rule(&rows, "verify");
+        assert_eq!(below.len(), 2, "{below:#?}");
+        assert!(below[0].starts_with(" ╠═ ● walk "), "{below:#?}");
+        assert!(
+            below[0].ends_with("  agent · turn 4 · bash task order"),
+            "{below:#?}"
+        );
+        assert!(below[1].starts_with(" ╚═ ● serve "), "{below:#?}");
+    }
+
+    #[test]
+    fn without_a_transcript_a_lone_agent_only_says_what_it_is_doing() {
+        let rows = drawn(&lone_agent_track(&[]), (90, 24), "▾ Now", false);
+        let doing = "    doing    turn 4 · bash · 2 tool calls: 2 bash";
+        assert_eq!(
+            below_the_rule(&rows, "verify")[..3],
+            [AGENT_ROWS[0], doing, ""]
+        );
+    }
+
+    #[test]
+    fn a_waiting_phase_without_a_history_or_a_description_has_its_name_ahead() {
+        let mut track = lone_agent_track(&[]);
+        for phase in &mut track.phases {
+            phase.usual = None;
+        }
+        let rows = drawn(&track, (90, 24), "▾ Now", false);
+        let below = below_the_rule(&rows, "verify");
+        assert!(below[3].starts_with(" ╶─ ahead  ──"), "{}", below[3]);
+        assert_eq!(
+            below[4..],
+            [
+                "    · ship    Writes the release note.",
+                "    · fix",
+                "    · report",
+            ]
+        );
+    }
+
+    /// The calls that don't run get what the table leaves.
+    #[test]
+    fn ahead_comes_before_the_rows_of_calls_that_do_not_run() {
+        use serde_json::json;
+        let document = "name: main
+effects:
+  - name: build
+    type: dynamic
+    flow: chain
+    effects:
+      - {name: fetch, type: tool, provider: shell, params: {command: ls}}
+      - {name: lint, type: tool, provider: shell, params: {command: ls}}
+      - {name: make, type: tool, provider: shell, params: {command: ls}}
+      - {name: test, type: tool, provider: shell, params: {command: ls}}
+  - {name: ship, type: tool, provider: shell, params: {command: ls}}
+  - {name: fix, type: tool, provider: shell, params: {command: ls}}
+";
+        let step = |start: &str, end: Option<&str>| {
+            json!({"value": null, "meta": {
+                "created_at": start, "completed_at": end, "provider": "shell",
+            }})
+        };
+        let [first, second, third] = [1, 2, 3].map(|s| format!("2026-01-01T17:49:0{s}Z"));
+        let state = json!({"prime": {"meta": {"created_at": first}, "build": {
+            "value": null, "meta": {"created_at": first, "completed_at": null},
+            "fetch": step(&first, Some(&second)),
+            "lint": step(&second, Some(&third)),
+            "make": step(&third, None),
+        }}});
+        let track = track_at(document, &state, "2026-01-01T17:49:05Z");
+        // The rule of the opened phase and what is above it.
+        let above = 6;
+        let table = ["", "ahead", "ship", "fix"];
+        let counted = ["make", "+ 2 more done · 1 waiting"];
+        let all = ["make", "lint", "fetch", "test"];
+        for (rows_below, calls, ahead) in [
+            (2, &counted[..], &table[..0]),
+            // Too low for the table's rule and a row.
+            (4, &all, &table[..0]),
+            (5, &counted, &table[..3]),
+            (6, &counted, &table),
+            (7, &["make", "lint", "+ 1 more done · 1 waiting"], &table),
+            (8, &all, &table),
+        ] {
+            let rows = drawn(&track, (60, above + rows_below), "▾ Now", false);
+            let below = below_the_rule(&rows, "build");
+            let wanted: Vec<&str> = calls.iter().chain(ahead).copied().collect();
+            assert_eq!(below.len(), wanted.len(), "{rows_below} rows: {rows:#?}");
+            for (row, wanted) in below.iter().zip(wanted) {
+                assert!(row.contains(wanted), "{rows_below} rows: {rows:#?}");
+            }
+        }
+    }
+
+    /// The table gives up its rows from the end, then its rule, and only
+    /// then does the agent.
+    #[test]
+    fn ahead_gives_up_its_rows_before_the_agent_does() {
+        let track = lone_agent_track(&walk_transcript());
+        let full = drawn(&track, (90, 24), "▾ Now", false);
+        let full = below_the_rule(&full, "verify");
+        // The rows above the agent's own.
+        let above = 6;
+        for (rows_below, shown) in [(10, 10), (9, 9), (8, 8), (7, 5), (5, 5), (4, 4), (1, 1)] {
+            let rows = drawn(&track, (90, above + rows_below), "▾ Now", false);
+            assert_eq!(
+                below_the_rule(&rows, "verify"),
+                full[..shown],
+                "{rows_below} rows"
+            );
+        }
+    }
+
+    #[test]
+    fn an_agent_whose_rows_are_in_the_pane_has_none_below_it() {
+        let track = lone_agent_track(&walk_transcript());
+        let rows = drawn(&track, (90, 24), "▾ Now", true);
+        let below = below_the_rule(&rows, "verify");
+        assert_eq!(below[..2], [AGENT_ROWS[0], ""]);
+        assert!(below[2].contains("╶─ ahead"), "{below:?}");
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let zone = chrono::FixedOffset::east_opt(0).unwrap();
+        let pane = lone_agent_lines(track.lone_agent.as_ref().unwrap(), &zone, &theme);
+        let pane: Vec<String> = pane.iter().map(|line| format!("    {line}")).collect();
+        assert_eq!(pane, AGENT_ROWS[1..]);
     }
 
     /// `■ Start  ── · aaaa  ── · bbbb  ── · cccc  ── ■ End` is 46 cells,
@@ -760,35 +1400,11 @@ mod tests {
     /// the opened phase needs the height.
     #[test]
     fn now_beside_the_breadcrumb_ends_in_an_ellipsis_when_it_is_cut() {
-        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
         let mut track = track_of(&["aaaaaaaaaa", "bbbb"], false, false);
         track.phases[1].status = StatusKind::Running;
-        track.opened = vec![Opened {
-            phase: "bbbb".to_string(),
-            name: "bbbb".to_string(),
-            section: None,
-            running_calls: 0,
-            rows: Vec::new(),
-        }];
-        let mut terminal =
-            ratatui::Terminal::new(ratatui::backend::TestBackend::new(30, 5)).unwrap();
-        terminal
-            .draw(|f| {
-                draw_track(
-                    f,
-                    f.area(),
-                    &track,
-                    vec![Span::raw(" run")],
-                    "▾ Now 17:48:02",
-                    0,
-                    theme.border,
-                    &theme,
-                );
-            })
-            .unwrap();
-        let buffer = terminal.backend().buffer();
-        let first: String = (0..30).map(|x| buffer[(x, 0)].symbol()).collect();
-        assert_eq!(first, " run             ▾ Now 17:48⋯ ");
+        track.opened = vec![opened("bbbb", 0, Vec::new())];
+        let first = drawn(&track, (30, 5), "▾ Now 17:48:02", false).remove(0);
+        assert_eq!(first, " run             ▾ Now 17:48⋯");
     }
 
     fn took_else(name: &str) -> Hanger {
@@ -899,7 +1515,7 @@ mod tests {
         track.phases[0].hangers = [took_else("x")].into();
         track.phases[1].hangers = [routine(1)].into();
         assert_eq!(
-            drawn(&track, 18, 20, &theme),
+            drawn_rows(&track, 18, 20, &theme),
             [
                 " run",
                 " · aaaa",
@@ -915,13 +1531,17 @@ mod tests {
     }
 
     /// The rows drawn of `track`, without the blank ones at the end.
-    fn drawn(track: &Track, width: u16, height: u16, theme: &Theme) -> Vec<String> {
+    fn drawn_rows(track: &Track, width: u16, height: u16, theme: &Theme) -> Vec<String> {
         let backend = ratatui::backend::TestBackend::new(width, height);
         let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        let zone = chrono::FixedOffset::east_opt(0).unwrap();
         terminal
             .draw(|f| {
                 let crumb = vec![Span::raw(" run")];
-                draw_track(f, f.area(), track, crumb, "▾ Now", 0, theme.border, theme);
+                let (border, area) = (theme.border, f.area());
+                draw_track(
+                    f, area, track, crumb, "▾ Now", 0, false, border, theme, &zone,
+                );
             })
             .unwrap();
         let buffer = terminal.backend().buffer();
@@ -964,7 +1584,7 @@ mod tests {
     fn every_row_scrolls_by_the_same_cells() {
         let line = |text: &str| vec![(text.to_string(), Style::default())];
         let below = vec![
-            Below::Rule(line("rule")),
+            Below::Fixed(line("rule")),
             Below::Row(line("a 0123456789"), None),
             Below::Row(line("b 01234567890123456789"), None),
             Below::Row(line("c 0"), None),

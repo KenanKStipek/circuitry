@@ -5,7 +5,7 @@
 #! state: normal
 #! note: data: oscilloscope/design/fixtures/lanes/cof/build (events.jsonl, state, transcripts) and lanes/hist (ten earlier runs)
 #! note: cost: ≥ while calls of the run or the phase are still running; a finished run has it only when 1% of its tokens or more have no price
-#! note: header, detail pane, status line: osi's own screen of that moment, cell for cell; Totals row: osi's own but for the ETA (the Flow's, on the phases' usual times), the cost, and the cached share, which gives way to the ETA's `if` part (§3.3)
+#! note: header, detail pane, status line: osi's own screen of that moment, cell for cell; Totals row: osi's own but for the ETA (the Flow's, on the phases' usual times) and the cost
 #! note: invented: nothing
 #! region r1 header 0,0,187,1
 #! region r2 table 0,1,118,58 Tape · Phase 4 of 10 · 8 Running
@@ -69,7 +69,7 @@
 {border.focus}│                                                                                                                    │{/}{border.default}│                                                                   │{/}
 {border.focus}│                                                                                                                    │{/}{border.default}│                                                                   │{/}
 {border.focus}│{/}{border.default}────────────────────────────────────────────────────────────────────────────────────────────────────────────────────{/}{border.focus}│{/}{border.default}│                                                                   │{/}
-{border.focus}│ {/}{fg.default bold}Totals {/}{fg.faint}≈↑408k ↓3.4k · 411 kt  {/}{accent.primary bold}-35% {/}{fg.muted}Usual  {/}{fg.default}20/50 {/}{fg.muted}Effects  ETA {/}{fg.default}17:49:29, +17s if fix runs  {/}{fg.muted}Cost {/}{fg.default}≥$0.40               {/}{border.focus}│{/}{border.default}│                                                                   │{/}
+{border.focus}│ {/}{fg.default bold}Totals {/}{fg.faint}≈↑408k {/}{fg.muted}(318 kt cached) {/}{fg.faint}↓3.4k · 411 kt  {/}{accent.primary bold}-2% {/}{fg.muted}Usual  {/}{fg.default}20/50 {/}{fg.muted}Effects  ETA {/}{fg.default}17:49:29, +17s if fix runs  {/}{fg.muted}Cost {/}{fg.default}≥$0.40{/}{border.focus}│{/}{border.default}│                                                                   │{/}
 {border.focus}╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯{/}{border.default}╰───────────────────────────────────────────────────────────────────╯{/}
 {status.success} ✓ {/}{fg.default}build › repo-a › edit_files › src/orders/mapper.cs › edit finished {/}{fg.faint}· ↑28.5k ↓238 · 0.4s ago{/}
 {accent.primary bold on:statusbar.bg} ↑↓ {/}{fg.default on:statusbar.bg}Select  {/}{accent.primary bold on:statusbar.bg}enter {/}{fg.default on:statusbar.bg}Open  {/}{accent.primary bold on:statusbar.bg}tab {/}{fg.default on:statusbar.bg}Focus  {/}{accent.primary bold on:statusbar.bg}p {/}{fg.default on:statusbar.bg}Previews  {/}{accent.primary bold on:statusbar.bg}t {/}{fg.default on:statusbar.bg}Usual  {/}{accent.primary bold on:statusbar.bg}f {/}{fg.default on:statusbar.bg}Follow  {/}{accent.primary bold on:statusbar.bg}0-3 {/}{fg.default on:statusbar.bg}Screens                                                                                               {/}{accent.primary bold on:statusbar.bg}? {/}{fg.default on:statusbar.bg}Help  {/}{accent.primary bold on:statusbar.bg}q {/}{fg.default on:statusbar.bg}Quit{/}

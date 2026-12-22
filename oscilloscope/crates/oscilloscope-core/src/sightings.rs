@@ -93,6 +93,9 @@ impl Kept {
 
     fn hear(&mut self, slot: Slot, run: u32, said: Said, sighting: Sighting) {
         self.forget_state(&slot.0);
+        if self.is_full() && !self.places.contains_key(&slot) {
+            return;
+        }
         let places = self.places.entry(slot.clone()).or_default();
         if places.run != run {
             places.run = run;
@@ -260,6 +263,21 @@ mod tests {
         assert_eq!(count(sightings.decisions()), MAX_STEP_INTERVALS);
         let gate = "prime.each.iter_*.gate".to_string();
         assert_eq!(sightings.decisions()[&(gate, Said::Else)].len(), 1);
+    }
+
+    #[test]
+    fn a_sighting_dropped_at_a_new_path_leaves_no_entry() {
+        let mut sightings = Sightings::default();
+        sightings.note_run_start();
+        for pass in 0..MAX_STEP_INTERVALS + 3 {
+            let path = format!("prime.each.iter_{pass}.gate");
+            sightings.hear_decision(&path, false, AT, None);
+            sightings.hear_warning(&path, "slow", AT, None);
+        }
+        for kept in [&sightings.decisions, &sightings.warnings] {
+            assert_eq!(kept.count, MAX_STEP_INTERVALS);
+            assert_eq!(kept.places.len(), MAX_STEP_INTERVALS);
+        }
     }
 
     #[test]

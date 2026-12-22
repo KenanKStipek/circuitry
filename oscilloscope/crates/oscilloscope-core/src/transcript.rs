@@ -70,9 +70,14 @@ impl TranscriptView {
     /// one line.
     pub fn open_target(&self) -> Option<String> {
         let open = self.calls.iter().rfind(|call| call.is_running())?;
-        let words: Vec<&str> = open.target.as_deref()?.split_whitespace().collect();
-        (!words.is_empty()).then(|| words.join(" "))
+        on_one_line(open.target.as_deref()?)
     }
+}
+
+/// `text` with one space between its words; `None` when it has none.
+pub(crate) fn on_one_line(text: &str) -> Option<String> {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    (!words.is_empty()).then(|| words.join(" "))
 }
 
 /// The exact test-runner commands issue #637 names: a `tool_start`

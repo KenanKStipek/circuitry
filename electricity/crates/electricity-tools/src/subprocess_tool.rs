@@ -427,7 +427,9 @@ pub(crate) async fn run_binary(
         return Err(ToolError {
             py_class: PyExc::RuntimeError,
             message: format!("{binary} failed (exit {}): {err_text}", completed.exit_code),
-            cause: ErrorCause::None,
+            cause: ErrorCause::ProcessExit {
+                exit_code: completed.exit_code,
+            },
         });
     }
 
@@ -1070,6 +1072,7 @@ mod tests {
         .await
         .unwrap_err();
         assert_eq!(err.message, "sh failed (exit 1): oops");
+        assert_eq!(err.cause, ErrorCause::ProcessExit { exit_code: 1 });
     }
 
     #[test]
@@ -1152,6 +1155,50 @@ mod tests {
         .await
         .unwrap_err();
         assert_eq!(err.message, "sh failed (exit 1): oops");
+        assert_eq!(err.cause, ErrorCause::ProcessExit { exit_code: 1 });
+    }
+
+    #[tokio::test]
+    async fn run_binary_failures_other_than_a_nonzero_exit_carry_no_exit_code() {
+        // Issue #963: a timeout, a missing binary and a cancelled call
+        // leave `meta.exit_code` null.
+        let never_cancelled = CancellationToken::new();
+        let cancelled = CancellationToken::new();
+        cancelled.request(2);
+        for (binary, timeout_seconds, token, message) in [
+            (
+                "sleep",
+                1,
+                &never_cancelled,
+                "'sleep' exceeded timeout of 1s",
+            ),
+            (
+                "electricity-no-such-binary",
+                30,
+                &never_cancelled,
+                "binary not found: 'electricity-no-such-binary' \
+                 (install it or set runtime.plugins.awk.binary).",
+            ),
+            ("sleep", 30, &cancelled, "cancelled"),
+        ] {
+            let err = run_binary(
+                binary,
+                &[Value::from("30")],
+                None,
+                None,
+                None,
+                timeout_seconds,
+                false,
+                "set runtime.plugins.awk.binary",
+                false,
+                token,
+                None,
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(err.message, message);
+            assert_eq!(err.cause, ErrorCause::None);
+        }
     }
 
     #[tokio::test]

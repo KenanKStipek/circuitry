@@ -13,6 +13,7 @@ use std::os::unix::io::AsRawFd;
 use std::time::{Duration, Instant};
 
 use oscilloscope_core::history;
+use oscilloscope_core::plan::PlanTree;
 use support::{
     AutoKill, ELECTRICITY_CONFIG, SCRIPTED_CONFIG, SELECT_SLOW_DOC, TestHome, drain_continuously,
     e2e_electricity_enabled, e2e_enabled, open_pty, osi_command, osi_electricity_command,
@@ -141,7 +142,11 @@ fn a_failed_run_is_recorded_as_failed_and_never_feeds_the_statistics() {
     assert_eq!(records.len(), 1, "expected one record, got {records:?}");
     assert_eq!(records[0].outcome, history::Outcome::Failed);
 
-    let stats = history::compute_stats(&records, records[0].document_hash.as_deref());
+    let stats = history::compute_stats(
+        &records,
+        records[0].document_hash.as_deref(),
+        &PlanTree::empty(),
+    );
     assert_eq!(
         stats.same_hash_ok_count, 0,
         "a failed run must not count as ok"
@@ -498,7 +503,11 @@ fn history_pools_a_cof_run_and_an_electricity_run_of_the_same_document() {
         std::collections::BTreeSet::from([Some("cof"), Some("electricity")])
     );
 
-    let stats = history::compute_stats(&records, records[0].document_hash.as_deref());
+    let stats = history::compute_stats(
+        &records,
+        records[0].document_hash.as_deref(),
+        &PlanTree::empty(),
+    );
     let whole_run = stats.whole_run;
     assert!(
         whole_run.is_none(),
@@ -678,4 +687,72 @@ fn a_run_is_recorded_while_osi_stays_open_on_electricity() {
     }
     a_run_is_recorded_while_osi_stays_open("electricity", ELECTRICITY_CONFIG, false);
     a_run_is_recorded_while_osi_stays_open("electricity", ELECTRICITY_CONFIG, true);
+}
+
+/// A record's phases on a real engine: each says whether it did work,
+/// which an `if` whose branch didn't run did not.
+fn phases_say_whether_they_did_work(engine: &str) {
+    let home = TestHome::new();
+    let history_dir = tempfile::tempdir().unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let phase = |name: &str, condition: &str| {
+        format!(
+            "  - name: {name}\n    type: if\n    if: {{mode: cel, expr: \"{condition}\"}}\n    then:\n      - name: work\n        type: tool\n        provider: json\n        params: {{mode: parse, input: \"1\"}}\n"
+        )
+    };
+    let doc = write_doc(
+        work.path(),
+        "do.yml",
+        &format!(
+            "effects:\n  - name: check\n    type: tool\n    provider: json\n    params: {{mode: parse, input: \"1\"}}\n{}{}",
+            phase("fix", "1 > 2"),
+            phase("ship", "2 > 1"),
+        ),
+    );
+    let config = write_doc(work.path(), "config.json", ELECTRICITY_CONFIG);
+    let child = osi_command(&home)
+        .arg("--engine")
+        .arg(engine)
+        .arg(&doc)
+        .arg(&config)
+        .arg("--out-dir")
+        .arg(work.path().join("run"))
+        .arg("--log")
+        .env("OSI_HISTORY_DIR", history_dir.path())
+        .current_dir(work.path())
+        .spawn()
+        .expect("spawn osi");
+    let (status, stdout) = wait_with_timeout_capturing_stdout(child, Duration::from_secs(30));
+    assert!(status.success(), "stdout:\n{stdout}");
+
+    let document = std::fs::canonicalize(&doc)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let records = history::read_records(history_dir.path(), &document);
+    assert_eq!(records.len(), 1, "expected one record, got {records:?}");
+    let did_work: Vec<(&str, bool)> = records[0]
+        .phases
+        .iter()
+        .map(|(name, phase)| (name.as_str(), phase.did_work))
+        .collect();
+    assert_eq!(did_work, [("check", true), ("fix", false), ("ship", true)]);
+}
+
+#[test]
+fn a_records_phases_say_whether_they_did_work() {
+    if !e2e_enabled() {
+        eprintln!("skipping: OSI_E2E_COF not set or cof not on PATH");
+        return;
+    }
+    phases_say_whether_they_did_work("cof");
+}
+
+#[test]
+fn a_records_phases_say_whether_they_did_work_on_electricity() {
+    if !e2e_electricity_enabled() {
+        eprintln!("skipping: OSI_E2E_ELECTRICITY not set or electricity not on PATH");
+        return;
+    }
+    phases_say_whether_they_did_work("electricity");
 }

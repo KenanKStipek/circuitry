@@ -1,0 +1,22 @@
+name: c963-tree-process-exit-class-name
+effects:
+  - type: dynamic
+    name: fan
+    flow: tree
+    max_concurrency: 1
+    on_error: continue
+    effects:
+      - type: tool
+        name: first
+        provider: shell
+        params:
+          command: fake
+          allowed_commands: [fake]
+          args: ["--stderr", "one", "--exit", "1"]
+      - type: tool
+        name: second
+        provider: shell
+        params:
+          command: fake
+          allowed_commands: [fake]
+          args: ["--stderr", "two", "--exit", "2"]

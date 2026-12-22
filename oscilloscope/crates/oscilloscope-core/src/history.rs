@@ -29,11 +29,13 @@
 //! binary, the same convention `config_discovery` and
 //! `create_run_dir` already follow.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -42,6 +44,7 @@ use sha2::{Digest, Sha256};
 use crate::diff::parse_instant;
 use crate::model::{RunModel, StepInterval, ended_outcome, run_totals};
 use crate::observe::duration_seconds;
+use crate::phase::{PhaseRecord, PhaseUsual, RunEta, phase_usuals, record_phases, run_eta};
 use crate::plan::PlanTree;
 
 /// The history record's own `v` (format version) -- a line with any
@@ -72,7 +75,7 @@ const MAX_TOTAL_BYTES: u64 = 64 * 1024 * 1024;
 /// "osi uses the newest 20" (issue #649) -- every statistic (whole-run
 /// and per-step alike) is worked out from at most this many of a
 /// document's own most recent runs.
-const NEWEST_RUNS_FOR_STATS: usize = 20;
+pub(crate) const NEWEST_RUNS_FOR_STATS: usize = 20;
 /// A whole-run ETA's own threshold — also the overview's own
 /// `history: N of 3 runs`.
 pub const P50_MIN_RUNS: usize = 3;
@@ -155,6 +158,12 @@ pub struct HistoryRecord {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cost_usd: Option<f64>,
     pub steps: BTreeMap<String, StepRecord>,
+    /// Every step of the run's own level that ran, whatever
+    /// [`MAX_STEPS_PER_RECORD`] left out of `steps`. Empty in a record
+    /// written before this field existed (`#[serde(default)]`, format
+    /// `v` 1): `steps` stands in for it there.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub phases: BTreeMap<String, PhaseRecord>,
 }
 
 /// A concrete, `prime.`-prefixed path's own display key (issue #649:
@@ -271,6 +280,12 @@ fn resolve_interval_with_key(
 /// it had ended before this one was launched.
 const EVENT_TS_PRECISION_S: f64 = 0.001;
 
+/// Whether an interval that started at `start_ts` came with a resumed
+/// run's saved state, rather than from the run itself.
+pub(crate) fn starts_ahead_of_run(run_start_ts: &str, start_ts: &str) -> bool {
+    duration_seconds(run_start_ts, start_ts).is_some_and(|start_s| start_s <= -EVENT_TS_PRECISION_S)
+}
+
 /// The paths of the nodes `state` still holds from the run whose
 /// saved state this one started from (issue #936). Empty for a run
 /// that reused nothing.
@@ -316,14 +331,13 @@ fn build_steps(
     plan: &PlanTree,
     run_start_ts: &str,
     saved_paths: &[String],
+    max_steps: usize,
 ) -> BTreeMap<String, StepRecord> {
     let reused = reused_step_keys(saved_paths, plan);
     let mut by_key: BTreeMap<String, Vec<ResolvedInterval>> = BTreeMap::new();
     let mut literal_keys_seen: HashMap<String, BTreeSet<String>> = HashMap::new();
     for interval in model.step_intervals() {
-        if duration_seconds(run_start_ts, &interval.start_ts)
-            .is_some_and(|start_s| start_s <= -EVENT_TS_PRECISION_S)
-        {
+        if starts_ahead_of_run(run_start_ts, &interval.start_ts) {
             continue;
         }
         let stripped_key = display_key(&interval.path, plan);
@@ -418,7 +432,7 @@ fn build_steps(
     }
 
     let literal_keys: BTreeSet<String> = literal_keys_seen.into_values().flatten().collect();
-    cap_steps(steps, &literal_keys)
+    cap_steps(steps, &literal_keys, max_steps)
 }
 
 fn sum_optional<I: Iterator<Item = Option<u64>>>(values: I) -> Option<u64> {
@@ -451,13 +465,14 @@ fn sum_optional_f64<I: Iterator<Item = Option<f64>>>(values: I) -> Option<f64> {
 fn cap_steps(
     steps: BTreeMap<String, StepRecord>,
     literal_keys: &BTreeSet<String>,
+    max_steps: usize,
 ) -> BTreeMap<String, StepRecord> {
-    if steps.len() <= MAX_STEPS_PER_RECORD {
+    if steps.len() <= max_steps {
         return steps;
     }
     let mut by_busy: Vec<(String, StepRecord)> = steps.into_iter().collect();
     by_busy.sort_by(|a, b| b.1.busy_s.total_cmp(&a.1.busy_s));
-    let keep = MAX_STEPS_PER_RECORD.saturating_sub(1);
+    let keep = max_steps.saturating_sub(1);
     let mut kept: BTreeMap<String, StepRecord> = by_busy.drain(..keep).collect();
     let mut other = kept.remove(OTHER_STEP).unwrap_or(StepRecord {
         start_s: 0.0,
@@ -588,10 +603,11 @@ pub fn build_record(
         .and_then(Value::as_f64);
 
     let saved_paths = saved_node_paths(state, &started_at);
-    let steps = build_steps(model, plan, &started_at, &saved_paths);
+    let steps = build_steps(model, plan, &started_at, &saved_paths, MAX_STEPS_PER_RECORD);
+    let phases = record_phases(model, plan, state, &started_at, &saved_paths);
     let resumed = !saved_paths.is_empty();
 
-    Some(HistoryRecord {
+    let mut record = HistoryRecord {
         v: FORMAT_VERSION,
         run_id,
         document: document_path.to_string(),
@@ -610,7 +626,20 @@ pub fn build_record(
         tokens_received,
         cost_usd,
         steps,
-    })
+        phases,
+    };
+    // A reader skips a line past `MAX_LINE_BYTES`, the whole run with
+    // it: the shortest steps join `(other)` until the record fits, and
+    // when one step alone is too long none is kept.
+    let mut max_steps = record.steps.len();
+    while max_steps > 0 && serde_json::to_string(&record).ok()?.len() > MAX_LINE_BYTES {
+        max_steps = max_steps * 3 / 4;
+        record.steps = match max_steps {
+            0 => BTreeMap::new(),
+            _ => build_steps(model, plan, &record.started_at, &saved_paths, max_steps),
+        };
+    }
+    Some(record)
 }
 
 // ---------------------------------------------------------------------
@@ -1001,6 +1030,19 @@ fn percentile_with_threshold(values: &[f64], p: f64, min_count: usize) -> Option
     Some(nearest_rank(&sorted, p))
 }
 
+/// The median of `values`, `None` when there are none: with an even
+/// number of them, halfway between the middle two, where
+/// [`nearest_rank`] takes the lower one.
+fn median(values: &[f64]) -> Option<f64> {
+    let mut sorted = values.to_vec();
+    sorted.sort_by(f64::total_cmp);
+    let upper = *sorted.get(sorted.len() / 2)?;
+    if sorted.len() % 2 == 1 {
+        return Some(upper);
+    }
+    Some((sorted[sorted.len() / 2 - 1] + upper) / 2.0)
+}
+
 /// The whole-run statistics (issue #649: "once there are enough runs
 /// of the same version of a document"): `None` with fewer than 3 ok
 /// runs of the *same* `document_hash`.
@@ -1031,11 +1073,6 @@ pub struct StepStats {
     /// other p50 here.
     pub start_p50_s: Option<f64>,
     pub end_p50_s: Option<f64>,
-    /// p50 of `run.wall_s - step.end_s`, pooled across every ok run
-    /// of this path, any hash -- shown generically for a step, but
-    /// never read by [`compute_eta`] itself; see
-    /// [`DocumentStats::anchor_remaining_after_p50_s`].
-    pub remaining_after_p50_s: Option<f64>,
     /// The median of this step's own tokens (sent + received),
     /// pooled the same "earlier versions" way `busy_p50_s` is
     /// (issue #678's "usual" tokens: `usually 155 t` on a row ahead,
@@ -1066,21 +1103,116 @@ pub struct DocumentStats {
     /// Keyed the same way [`HistoryRecord::steps`] is -- pooled
     /// across *every* ok run of this document path, any hash
     /// (DESIGN.md's "earlier versions" pooling).
-    pub per_step: BTreeMap<String, StepStats>,
-    /// p50 of `run.wall_s - step.end_s`, restricted to the exact same
-    /// pool [`Self::whole_run`] itself comes from (the current run's
-    /// own `document_hash`, newest 20, ok only) -- issue #649's ETA
-    /// rule, "the p50 of (the run's `wall_s` − S's `end_s`) over the
-    /// same runs": pooling every hash here, like [`Self::per_step`]
-    /// does for display, would let an edit that adds work after an
-    /// anchor step make the ETA too early.
-    pub anchor_remaining_after_p50_s: BTreeMap<String, f64>,
+    /// Shared with the header of every frame, never copied into it.
+    pub per_step: Arc<BTreeMap<String, StepStats>>,
+    /// Each phase's usual time and how often it did work, in plan
+    /// order, over the newest runs of any version that ran the whole
+    /// document.
+    pub phases: Arc<Vec<PhaseUsual>>,
+    run_figures: RefCell<Option<RunFigures>>,
 }
 
-/// The newest `limit` of `records`, newest first -- ties (an absent
-/// or unparseable `started_at`) sort last, never crash the sort.
-fn newest_first(records: &[HistoryRecord], limit: usize) -> Vec<&HistoryRecord> {
-    let mut sorted: Vec<&HistoryRecord> = records.iter().collect();
+/// What a run's figures against its document's history come from. They
+/// change with what osi observes of the run, not with the time, so
+/// however often it is drawn the ETA is worked out once per
+/// [`RunModel::revision`], and each finished step is added once.
+#[derive(Debug, Clone)]
+struct RunFigures {
+    /// [`RunModel::id`] and [`PlanTree::id`].
+    of: (u64, u64),
+    /// The [`RunModel::revision`] `eta` was worked out at.
+    revision: u64,
+    eta: RunEta,
+    finished_steps: FinishedSteps,
+}
+
+/// Tokens used, against the usual tokens of the same steps.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct StepsUsage {
+    used: u64,
+    usual: u64,
+}
+
+/// The sum over the finished steps that have a usual figure, and how
+/// much of the model's logs is in it. Both logs only grow.
+#[derive(Debug, Clone, Default)]
+struct FinishedSteps {
+    usage: StepsUsage,
+    /// What each of [`RunModel::step_intervals`] added so far is in
+    /// `usage` with: nothing for one without tokens or a usual figure.
+    counted: Vec<StepsUsage>,
+    /// How many of [`RunModel::backfilled_intervals`].
+    backfills_added: usize,
+    /// How many intervals were read to get here.
+    #[cfg(test)]
+    intervals_read: usize,
+}
+
+impl FinishedSteps {
+    /// Adds what has finished, or got its tokens, since the last call.
+    fn add_new(&mut self, header: &crate::render::Header, model: &RunModel, plan: &PlanTree) {
+        let intervals = model.step_intervals();
+        let backfilled = model.backfilled_intervals();
+        // One not counted yet has its tokens when it is added below.
+        for &index in &backfilled[self.backfills_added..] {
+            if let Some(&before) = self.counted.get(index) {
+                let now = self.read(&intervals[index], header, plan);
+                self.usage.used = self.usage.used - before.used + now.used;
+                self.usage.usual = self.usage.usual - before.usual + now.usual;
+                self.counted[index] = now;
+            }
+        }
+        for interval in &intervals[self.counted.len()..] {
+            let now = self.read(interval, header, plan);
+            self.usage.used += now.used;
+            self.usage.usual += now.usual;
+            self.counted.push(now);
+        }
+        self.backfills_added = backfilled.len();
+    }
+
+    /// What `interval` counts for as its tokens stand.
+    fn read(
+        &mut self,
+        interval: &crate::model::StepInterval,
+        header: &crate::render::Header,
+        plan: &PlanTree,
+    ) -> StepsUsage {
+        #[cfg(test)]
+        {
+            self.intervals_read += 1;
+        }
+        if interval.tokens_sent.is_none() && interval.tokens_received.is_none() {
+            return StepsUsage::default();
+        }
+        step_usual_tokens(&interval.path, plan, header).map_or_else(StepsUsage::default, |usual| {
+            StepsUsage {
+                used: interval.tokens_sent.unwrap_or(0) + interval.tokens_received.unwrap_or(0),
+                usual,
+            }
+        })
+    }
+}
+
+/// The newest `limit` successful runs of `records`, newest first --
+/// ties (an absent or unparseable `started_at`) sort last, never crash
+/// the sort.
+fn newest_ok(records: &[HistoryRecord], limit: usize) -> Vec<&HistoryRecord> {
+    newest(records.iter().filter(|r| r.outcome == Outcome::Ok), limit)
+}
+
+/// [`newest_ok`], of the runs that ran the whole document: never a
+/// resumed one that reused steps (issue #936).
+pub(crate) fn newest_whole_ok(records: &[HistoryRecord], limit: usize) -> Vec<&HistoryRecord> {
+    let whole_ok = |r: &&HistoryRecord| r.outcome == Outcome::Ok && !r.resumed;
+    newest(records.iter().filter(whole_ok), limit)
+}
+
+fn newest<'a>(
+    records: impl Iterator<Item = &'a HistoryRecord>,
+    limit: usize,
+) -> Vec<&'a HistoryRecord> {
+    let mut sorted: Vec<&HistoryRecord> = records.collect();
     sorted.sort_by(|a, b| {
         let ta = parse_instant(&a.started_at);
         let tb = parse_instant(&b.started_at);
@@ -1095,27 +1227,21 @@ fn newest_first(records: &[HistoryRecord], limit: usize) -> Vec<&HistoryRecord> 
 /// `document_hash`, `None` for a watch with no hash at all (no
 /// whole-run figures either way). Only `Outcome::Ok` runs ever feed a
 /// statistic; `records` need not be pre-filtered or pre-sorted.
-pub fn compute_stats(records: &[HistoryRecord], current_hash: Option<&str>) -> DocumentStats {
-    let newest = |records: Vec<HistoryRecord>| -> Vec<HistoryRecord> {
-        newest_first(&records, NEWEST_RUNS_FOR_STATS)
-            .into_iter()
-            .cloned()
-            .collect()
-    };
-    let ok_records: Vec<HistoryRecord> = records
-        .iter()
-        .filter(|r| r.outcome == Outcome::Ok)
-        .cloned()
-        .collect();
+/// `plan` names the phases and their order.
+pub fn compute_stats(
+    records: &[HistoryRecord],
+    current_hash: Option<&str>,
+    plan: &PlanTree,
+) -> DocumentStats {
     // A resumed run (issue #936) says how long and how large each step
     // it ran was, never how long the whole run is or where in it a
     // step comes.
-    let whole_ok: Vec<HistoryRecord> =
-        newest(ok_records.iter().filter(|r| !r.resumed).cloned().collect());
-    let newest_ok = newest(ok_records);
+    let whole_ok = newest_whole_ok(records, NEWEST_RUNS_FOR_STATS);
+    let newest_ok = newest_ok(records, NEWEST_RUNS_FOR_STATS);
 
     let same_hash: Vec<&HistoryRecord> = whole_ok
         .iter()
+        .copied()
         .filter(|r| current_hash.is_some() && r.document_hash.as_deref() == current_hash)
         .collect();
     let same_hash_ok_count = same_hash.len();
@@ -1130,8 +1256,7 @@ pub fn compute_stats(records: &[HistoryRecord], current_hash: Option<&str>) -> D
             p50_s: percentile_with_threshold(&wall, 50.0, P50_MIN_RUNS).unwrap_or(0.0),
             p10_s: percentile_with_threshold(&wall, 10.0, P10_P90_MIN_RUNS),
             p90_s: percentile_with_threshold(&wall, 90.0, P10_P90_MIN_RUNS),
-            tokens_p50: percentile_with_threshold(&tokens, 50.0, P50_MIN_RUNS)
-                .map(|v| v.round() as u64),
+            tokens_p50: median(&tokens).map(|v| v.round() as u64),
         })
     } else {
         None
@@ -1149,12 +1274,7 @@ pub fn compute_stats(records: &[HistoryRecord], current_hash: Option<&str>) -> D
             .collect();
         // Pooled across every ok run of this path, any hash
         // (DESIGN.md's "earlier versions" pooling) -- shown
-        // generically for a step, but never used by the ETA itself,
-        // which needs the same runs its own whole-run figures do.
-        let remaining: Vec<f64> = whole_ok
-            .iter()
-            .filter_map(|r| r.steps.get(key).map(|s| r.wall_s - s.end_s))
-            .collect();
+        // generically for a step.
         let start_s: Vec<f64> = whole_ok
             .iter()
             .filter_map(|r| r.steps.get(key).map(|s| s.start_s))
@@ -1214,7 +1334,6 @@ pub fn compute_stats(records: &[HistoryRecord], current_hash: Option<&str>) -> D
                 busy_p90_s: percentile_with_threshold(&busy, 90.0, P10_P90_MIN_RUNS),
                 start_p50_s: percentile_with_threshold(&start_s, 50.0, P50_MIN_RUNS),
                 end_p50_s: percentile_with_threshold(&end_s, 50.0, P50_MIN_RUNS),
-                remaining_after_p50_s: percentile_with_threshold(&remaining, 50.0, P50_MIN_RUNS),
                 tokens_p50: percentile_with_threshold(&tokens, 50.0, P50_MIN_RUNS)
                     .map(|v| v.round() as u64),
                 tokens_sent_p50: percentile_with_threshold(&tokens_sent, 50.0, P50_MIN_RUNS)
@@ -1229,252 +1348,104 @@ pub fn compute_stats(records: &[HistoryRecord], current_hash: Option<&str>) -> D
         );
     }
 
-    // The ETA's own "over the same runs" (issue #649): restricted to
-    // the same pool `whole_run` itself comes from, unlike `per_step`
-    // above -- pooling every hash here would let an edit that adds
-    // work after an anchor step make the ETA too early, since the
-    // anchor's "what usually follows" would include runs of a
-    // document that no longer matches what's actually running.
-    let mut anchor_remaining_after_p50_s = BTreeMap::new();
-    for key in &keys {
-        let remaining: Vec<f64> = same_hash
-            .iter()
-            .filter_map(|r| r.steps.get(key).map(|s| r.wall_s - s.end_s))
-            .collect();
-        if let Some(p50) = percentile_with_threshold(&remaining, 50.0, P50_MIN_RUNS) {
-            anchor_remaining_after_p50_s.insert(key.clone(), p50);
-        }
-    }
-
     DocumentStats {
         same_hash_ok_count,
         whole_run,
-        anchor_remaining_after_p50_s,
-        per_step,
+        per_step: Arc::new(per_step),
+        phases: Arc::new(phase_usuals(records, plan)),
+        run_figures: RefCell::default(),
     }
 }
 
 // ---------------------------------------------------------------------
-// The whole-run ETA
+// History on the header
 // ---------------------------------------------------------------------
 
-/// [`compute_eta`]'s own input: everything about the *current* run it
-/// needs beyond [`DocumentStats`] -- all in seconds, offset from the
-/// run's own start, same as [`StepRecord::start_s`]/`end_s`.
-pub struct EtaInput {
-    pub now_offset_s: f64,
-    /// Every step that has finished so far, by its own display key
-    /// and its own `end_s` -- the most recent one with per-step
-    /// stats of its own is the anchor (issue #649).
-    pub finished_steps: Vec<(String, f64)>,
-    /// The currently running step, by display key, and its own busy
-    /// time elapsed so far -- `None` when nothing is running (between
-    /// steps, or the run has ended).
-    pub running_step: Option<(String, f64)>,
-}
-
-/// Builds [`EtaInput`] straight from a live (or just-finished) state
-/// snapshot -- the one call site a redraw loop needs, so it never has
-/// to walk `flatten_state` itself just for this. `run_start_ts` is the
-/// same anchor [`Header::run_start_ts`](crate::render::Header::run_start_ts)
-/// already resolves; `now_offset_s` is the header's own `elapsed_s`.
-/// The running step picked is whichever running leaf started most
-/// recently -- the same "innermost" tie-break the overview's now pane
-/// uses for which running step to focus. A node created ahead of the
-/// run's start came with a resumed run's saved state (issue #936): its
-/// times say nothing about this run's pace, so it is neither.
-pub fn eta_input_from_state(
-    state: &Value,
-    plan: &PlanTree,
-    run_start_ts: &str,
-    now_offset_s: f64,
-) -> EtaInput {
-    let flat = crate::model::flatten_state(state);
-    let mut finished_steps = Vec::new();
-    let mut running: Option<(String, f64)> = None;
-    for (path, node) in &flat {
-        let Some(key) = display_key(path, plan) else {
-            continue;
-        };
-        let start_s = node
-            .created_at
-            .as_deref()
-            .and_then(|ca| duration_seconds(run_start_ts, ca));
-        if start_s.is_some_and(|s| s < 0.0) {
-            continue;
-        }
-        if node.is_running() {
-            let Some(start_s) = start_s else {
-                continue;
-            };
-            let elapsed = (now_offset_s - start_s).max(0.0);
-            if running.as_ref().is_none_or(|(_, e)| elapsed < *e) {
-                running = Some((key, elapsed));
-            }
-        } else if let Some(end_s) = node
-            .completed_at
-            .as_deref()
-            .and_then(|ca| duration_seconds(run_start_ts, ca))
-        {
-            finished_steps.push((key, end_s));
-        }
-    }
-    EtaInput {
-        now_offset_s,
-        finished_steps,
-        running_step: running,
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct EtaOutput {
-    /// Seconds from now to the ETA -- `None` either because there
-    /// isn't enough history yet ([`DocumentStats::whole_run`] is
-    /// `None`) or because the run is already past its usual end
-    /// (`past_usual`).
-    pub remaining_s: Option<f64>,
-    pub past_usual: bool,
-    pub low_s: Option<f64>,
-    pub high_s: Option<f64>,
-    /// The usual (p50) time the whole run takes, over the same pool
-    /// `remaining_s` itself comes from -- the overview's own "`(p50
-    /// 45m)`".
-    pub usual_total_s: Option<f64>,
-    /// How far ahead of (negative) or behind (positive) usual pace
-    /// the run is at its own anchor point -- actual elapsed time to
-    /// reach the anchor minus the usual elapsed time to reach the
-    /// same point. `None` before any recorded step has finished (no
-    /// anchor to compare against yet).
-    pub vs_usual_s: Option<f64>,
-}
-
-impl EtaOutput {
-    /// `remaining_s`, as an absolute clock time (`now` plus the
-    /// remaining seconds) -- the same shape `Header::innermost_loop_
-    /// eta_ts` already uses, so a front end formats either one
-    /// identically. `None` exactly when `remaining_s` is.
-    pub fn eta_ts(&self, now: &str) -> Option<String> {
-        self.remaining_s.and_then(|s| {
-            parse_instant(now).map(|now_dt| {
-                (now_dt + chrono::Duration::milliseconds((s * 1000.0).round() as i64)).to_rfc3339()
-            })
-        })
-    }
-}
-
-/// Applies a resolved whole-run ETA and its own statistics onto
-/// `header`'s own `history_*` fields (issue #649) -- the one place
-/// every reader of history (a live run's own `Header`, issue #712's
-/// own per-slot tile) turns an already-computed `(EtaOutput,
-/// DocumentStats)` pair into what a screen actually shows. Pure:
-/// the caller already did whatever file I/O resolved `eta`/`stats`
-/// in the first place -- `read_records`/`compute_stats`/
-/// `compute_eta`, never anything this function touches itself.
-pub fn apply_eta_to_header(
+/// Everything history has to say about the current run, written onto
+/// `header`: the one place a screen's ETA, its rarer phases and its
+/// deviation from the usual are worked out, so every screen shows the
+/// same. Pure: the caller read `stats` in the first place.
+pub fn apply_history_to_header(
     header: &mut crate::render::Header,
-    eta: &EtaOutput,
     stats: &DocumentStats,
     state: Option<&Value>,
+    model: &RunModel,
+    plan: &PlanTree,
     now: &str,
 ) {
-    header.history_eta_past_usual = eta.past_usual;
-    let anchor_now = state.map(|s| eta_anchor_now(s, now)).unwrap_or(now);
-    header.history_eta_ts = eta.eta_ts(anchor_now);
-    header.history_eta_remaining_s = eta.remaining_s;
-    header.history_eta_low_ts = eta_ts_for(eta.low_s, anchor_now);
-    header.history_eta_high_ts = eta_ts_for(eta.high_s, anchor_now);
-    header.history_vs_usual_s = eta.vs_usual_s;
-    header.history_usual_total_s = eta.usual_total_s;
+    header.history_usual_total_s = stats.whole_run.map(|r| r.p50_s);
     header.history_usual_total_tokens = stats.whole_run.and_then(|r| r.tokens_p50);
     header.history_same_hash_count = Some(stats.same_hash_ok_count);
-    header.history_step_usual = stats.per_step.clone();
-}
+    header.history_step_usual = Arc::clone(&stats.per_step);
+    header.history_phases = Arc::clone(&stats.phases);
 
-/// Once a run has truly ended (issue #649), the ETA freezes at its
-/// own end rather than the wall clock: the TUI can stay open on a
-/// finished run's own state for as long as the user likes, and
-/// measuring elapsed time against a live `now` would show an ETA
-/// that kept sliding forward, eventually past its own usual end.
-/// `pub`: the binary crate's own `history_io::HistoryHandle::eta_
-/// with_stats` anchors a live run's own `elapsed_s` the same way,
-/// ahead of calling [`apply_eta_to_header`] with the result.
-pub fn eta_anchor_now<'a>(state: &'a Value, now: &'a str) -> &'a str {
-    if crate::model::run_ended(state) {
-        if let Some(ts) = state
-            .pointer("/runtime/last_run/completed_at")
-            .and_then(Value::as_str)
-        {
-            return ts;
-        }
+    let mut run_figures = stats.run_figures.borrow_mut();
+    let of = (model.id(), plan.id());
+    if run_figures.as_ref().is_some_and(|figures| figures.of != of) {
+        *run_figures = None;
     }
-    now
-}
-
-fn eta_ts_for(seconds: Option<f64>, now: &str) -> Option<String> {
-    seconds.and_then(|s| {
-        parse_instant(now).map(|now_dt| {
-            (now_dt + chrono::Duration::milliseconds((s * 1000.0).round() as i64)).to_rfc3339()
-        })
-    })
-}
-
-/// The whole-run ETA (issue #649's own rules): the anchor is the most
-/// recently finished step with known per-step statistics (or the
-/// run's own start, before any has); a running step's own usual time
-/// left plus what usually follows it is a floor under that; past the
-/// usual (p90) end, there is no ETA at all.
-pub fn compute_eta(stats: &DocumentStats, input: &EtaInput) -> EtaOutput {
-    let Some(whole_run) = stats.whole_run else {
-        return EtaOutput::default();
-    };
-    let anchor = input
-        .finished_steps
-        .iter()
-        .filter(|(key, _)| stats.anchor_remaining_after_p50_s.contains_key(key))
-        .max_by(|a, b| a.1.total_cmp(&b.1));
-    let mut remaining_s = match anchor {
-        Some((key, end_s)) => {
-            let after = stats.anchor_remaining_after_p50_s[key];
-            (end_s + after) - input.now_offset_s
-        }
-        None => whole_run.p50_s - input.now_offset_s,
-    };
-    let vs_usual_s = anchor.map(|(key, end_s)| {
-        let after = stats.anchor_remaining_after_p50_s[key];
-        end_s - (whole_run.p50_s - after)
+    let figures = run_figures.get_or_insert_with(|| RunFigures {
+        of,
+        revision: model.revision(),
+        eta: run_eta(&stats.phases, model, plan),
+        finished_steps: FinishedSteps::default(),
     });
-    if let Some((key, elapsed_busy)) = &input.running_step {
-        if let Some(step_stats) = stats.per_step.get(key) {
-            if let Some(busy_p50) = step_stats.busy_p50_s {
-                let left = (busy_p50 - elapsed_busy).max(0.0);
-                let after = stats
-                    .anchor_remaining_after_p50_s
-                    .get(key)
-                    .copied()
-                    .unwrap_or(0.0);
-                remaining_s = remaining_s.max(left + after);
-            }
-        }
+    if figures.revision != model.revision() {
+        figures.revision = model.revision();
+        figures.eta = run_eta(&stats.phases, model, plan);
     }
-    remaining_s = remaining_s.max(0.0);
-    let past_usual = whole_run.p90_s.is_some_and(|p90| input.now_offset_s > p90);
-    EtaOutput {
-        remaining_s: if past_usual { None } else { Some(remaining_s) },
-        past_usual,
-        low_s: whole_run
-            .p10_s
-            .map(|p10| (p10 - input.now_offset_s).max(0.0)),
-        high_s: whole_run
-            .p90_s
-            .map(|p90| (p90 - input.now_offset_s).max(0.0)),
-        usual_total_s: Some(whole_run.p50_s),
-        vs_usual_s,
+    figures.finished_steps.add_new(header, model, plan);
+
+    let ended = state.is_some_and(crate::model::run_ended) || model.run_ended_by_events();
+    let knows_a_phase = stats.phases.iter().any(|phase| phase.usual_s.is_some());
+    if ended {
+        // An ended run shows when it ended.
+        header.history_eta_ts = header.run_end_ts.clone().filter(|_| knows_a_phase);
+        header.history_eta_rarer = Vec::new();
+    } else {
+        header.history_eta_ts = figures.eta.eta_ts(now);
+        header.history_eta_rarer = figures.eta.rarer.clone();
     }
+    let succeeded = match state.filter(|state| crate::model::run_ended(state)) {
+        Some(state) => matches!(ended_outcome(state), crate::model::EndedOutcome::Ok),
+        None => model.run_end_ok() == Some(true),
+    };
+    header.usual_dev_pct = usual_dev_pct(header, figures.finished_steps.usage, succeeded);
+}
+
+/// The run's deviation from its usual tokens, in percent. While it
+/// runs: what the finished steps that have a usual figure used,
+/// against the sum of those figures, a step without one being on
+/// neither side. Once it has succeeded: the whole run against the
+/// usual run. A run that failed or was cancelled stopped part of the
+/// way through one, so its steps' figure stands, as it does when this
+/// version of the document has run too few times to have a usual run.
+fn usual_dev_pct(
+    header: &crate::render::Header,
+    finished_steps: StepsUsage,
+    succeeded: bool,
+) -> Option<f64> {
+    let usual_run = header.history_usual_total_tokens.filter(|_| succeeded);
+    let StepsUsage { used, usual } = usual_run.map_or(finished_steps, |usual| StepsUsage {
+        used: header.tokens_sent + header.tokens_received,
+        usual,
+    });
+    (usual > 0).then(|| (used as f64 - usual as f64) / usual as f64 * 100.0)
+}
+
+/// A step's usual tokens, unless all history has for it is what it
+/// folded into [`OTHER_STEP`], which is no step's own figure.
+fn step_usual_tokens(path: &str, plan: &PlanTree, header: &crate::render::Header) -> Option<u64> {
+    if display_key(path, plan).as_deref() == Some(OTHER_STEP) {
+        return None;
+    }
+    crate::screens::tape_row_usual_tokens(path, plan, header)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     fn step(start_s: f64, end_s: f64, busy_s: f64, passes: u64, ok: bool) -> StepRecord {
         StepRecord {
@@ -1515,6 +1486,7 @@ mod tests {
             tokens_received: 0,
             cost_usd: None,
             steps: BTreeMap::new(),
+            phases: BTreeMap::new(),
         }
     }
 
@@ -1565,7 +1537,7 @@ mod tests {
             record("r4", "2026-01-01T00:03:00Z", 500.0, Outcome::Failed, "h1"),
             record("r5", "2026-01-01T00:04:00Z", 1000.0, Outcome::Ok, "h2"),
         ];
-        let stats = compute_stats(&records, Some("h1"));
+        let stats = compute_stats(&records, Some("h1"), &PlanTree::empty());
         assert_eq!(stats.same_hash_ok_count, 3);
         let whole_run = stats.whole_run.expect("3 ok runs meets the p50 threshold");
         assert_eq!(whole_run.count, 3);
@@ -1579,7 +1551,7 @@ mod tests {
             record("r2", "2026-01-01T00:01:00Z", 110.0, Outcome::Ok, "old-hash"),
             record("r3", "2026-01-01T00:02:00Z", 90.0, Outcome::Ok, "old-hash"),
         ];
-        let stats = compute_stats(&records, Some("new-hash"));
+        let stats = compute_stats(&records, Some("new-hash"), &PlanTree::empty());
         assert_eq!(stats.same_hash_ok_count, 0);
         assert!(stats.whole_run.is_none());
     }
@@ -1595,7 +1567,7 @@ mod tests {
         let mut r3 = record("r3", "2026-01-01T00:02:00Z", 100.0, Outcome::Ok, "h2");
         r3.steps
             .insert("plan".to_string(), step(0.0, 11.0, 11.0, 1, true));
-        let stats = compute_stats(&[r1, r2, r3], Some("h2"));
+        let stats = compute_stats(&[r1, r2, r3], Some("h2"), &PlanTree::empty());
         let plan_stats = stats.per_step.get("plan").expect("pooled across hashes");
         assert_eq!(plan_stats.count, 3);
         assert!(plan_stats.busy_p50_s.is_some());
@@ -1615,7 +1587,7 @@ mod tests {
         let mut r3 = record("r3", "2026-01-01T00:02:00Z", 100.0, Outcome::Ok, "h1");
         r3.steps
             .insert("plan".to_string(), step(14.0, 24.0, 10.0, 1, true));
-        let stats = compute_stats(&[r1, r2, r3], Some("h1"));
+        let stats = compute_stats(&[r1, r2, r3], Some("h1"), &PlanTree::empty());
         let plan_stats = stats.per_step.get("plan").unwrap();
         assert_eq!(plan_stats.start_p50_s, Some(12.0));
         assert_eq!(plan_stats.end_p50_s, Some(22.0));
@@ -1628,7 +1600,7 @@ mod tests {
         let mut r1 = record("r1", "2026-01-01T00:00:00Z", 100.0, Outcome::Ok, "h1");
         r1.steps
             .insert("plan".to_string(), step(10.0, 20.0, 10.0, 1, true));
-        let stats = compute_stats(&[r1], Some("h1"));
+        let stats = compute_stats(&[r1], Some("h1"), &PlanTree::empty());
         let plan_stats = stats.per_step.get("plan").unwrap();
         assert_eq!(plan_stats.start_p50_s, None);
         assert_eq!(plan_stats.end_p50_s, None);
@@ -1656,7 +1628,7 @@ mod tests {
         let mut r3 = record("r3", "2026-01-01T00:02:00Z", 100.0, Outcome::Ok, "h1");
         r3.steps
             .insert("plan".to_string(), step_with_tokens(146, 6));
-        let stats = compute_stats(&[r1, r2, r3], Some("h1"));
+        let stats = compute_stats(&[r1, r2, r3], Some("h1"), &PlanTree::empty());
         let plan_stats = stats.per_step.get("plan").unwrap();
         // sorted totals: 152, 154, 164 -> median 154
         assert_eq!(plan_stats.tokens_p50, Some(154));
@@ -1677,7 +1649,7 @@ mod tests {
         let mut r3 = record("r3", "2026-01-01T00:02:00Z", 100.0, Outcome::Ok, "h1");
         r3.steps
             .insert("plan".to_string(), step_with_tokens(146, 6));
-        let stats = compute_stats(&[r1, r2, r3], Some("h1"));
+        let stats = compute_stats(&[r1, r2, r3], Some("h1"), &PlanTree::empty());
         let plan_stats = stats.per_step.get("plan").unwrap();
         // sent: 146, 150, 158 -> median 150; received: 4, 6, 6 -> median 6.
         assert_eq!(plan_stats.tokens_sent_p50, Some(150));
@@ -1718,7 +1690,7 @@ mod tests {
                 ..step(0.0, 1.0, 1.0, 3, true)
             },
         );
-        let stats = compute_stats(&[r1, r2, r3], Some("h1"));
+        let stats = compute_stats(&[r1, r2, r3], Some("h1"), &PlanTree::empty());
         let loop_stats = stats.per_step.get("drafts.iter_*.draft").unwrap();
         // Per-run averages 150, 152, 154 -> median 152, never the
         // raw per-run sums' own median of 456.
@@ -1730,7 +1702,7 @@ mod tests {
         let mut r1 = record("r1", "2026-01-01T00:00:00Z", 100.0, Outcome::Ok, "h1");
         r1.steps
             .insert("plan".to_string(), step_with_tokens(150, 4));
-        let stats = compute_stats(&[r1], Some("h1"));
+        let stats = compute_stats(&[r1], Some("h1"), &PlanTree::empty());
         let plan_stats = stats.per_step.get("plan").unwrap();
         assert_eq!(plan_stats.tokens_p50, None);
     }
@@ -1750,7 +1722,7 @@ mod tests {
         let mut r3 = record("r3", "2026-01-01T00:02:00Z", 100.0, Outcome::Ok, "h1");
         r3.steps
             .insert("tool".to_string(), step(0.0, 1.0, 1.0, 1, true));
-        let stats = compute_stats(&[r1, r2, r3], Some("h1"));
+        let stats = compute_stats(&[r1, r2, r3], Some("h1"), &PlanTree::empty());
         let tool_stats = stats.per_step.get("tool").unwrap();
         assert_eq!(tool_stats.tokens_p50, None);
     }
@@ -1777,9 +1749,48 @@ mod tests {
             record_with_tokens("r2", "2026-01-01T00:01:00Z", 1386, 0),
             record_with_tokens("r3", "2026-01-01T00:02:00Z", 1324, 0),
         ];
-        let stats = compute_stats(&records, Some("h1"));
+        let stats = compute_stats(&records, Some("h1"), &PlanTree::empty());
         let whole_run = stats.whole_run.unwrap();
         assert_eq!(whole_run.tokens_p50, Some(1324));
+    }
+
+    /// With an even number of runs the usual run is halfway between the
+    /// middle two, and a run that succeeded is compared with that.
+    #[test]
+    fn a_successful_run_is_compared_with_the_median_of_an_even_number_of_runs() {
+        let totals = [
+            1_766_887, 1_768_520, 1_776_433, 1_777_987, 1_781_031, 1_828_424, 1_877_761, 1_923_788,
+            1_933_219, 1_975_458,
+        ];
+        let records: Vec<HistoryRecord> = totals
+            .iter()
+            .enumerate()
+            .map(|(minute, total)| HistoryRecord {
+                tokens_sent: total - 11_000,
+                tokens_received: 11_000,
+                ..record(
+                    &format!("r{minute}"),
+                    &format!("2026-01-01T00:{minute:02}:00Z"),
+                    100.0,
+                    Outcome::Ok,
+                    "h1",
+                )
+            })
+            .collect();
+        let plan = PlanTree::empty();
+        let stats = compute_stats(&records, Some("h1"), &plan);
+        assert_eq!(stats.whole_run.unwrap().tokens_p50, Some(1_804_728));
+
+        let ended = "2026-01-01T01:00:00Z";
+        let state = json!({
+            "runtime": {"last_run": {"completed_at": ended, "totals": {
+                "tokens_sent": 1_897_858, "tokens_received": 11_800,
+            }}},
+            "prime": {"value": true, "meta": {"completed_at": ended, "error": null}},
+        });
+        let header = draw_tile(&plan, &mut RunModel::new(), Some(&state), ended, &stats);
+        let pct = header.usual_dev_pct.unwrap();
+        assert_eq!(crate::format::format_usual_deviation(pct), "+6%");
     }
 
     #[test]
@@ -1795,30 +1806,10 @@ mod tests {
                 "h1",
             ));
         }
-        let stats = compute_stats(&records, Some("h1"));
+        let stats = compute_stats(&records, Some("h1"), &PlanTree::empty());
         assert_eq!(stats.same_hash_ok_count, 20);
         let whole_run = stats.whole_run.unwrap();
         assert_eq!(whole_run.p50_s, 100.0);
-    }
-
-    #[test]
-    fn eta_falls_back_to_whole_run_p50_before_any_step_has_finished() {
-        let records = vec![
-            record("r1", "2026-01-01T00:00:00Z", 100.0, Outcome::Ok, "h1"),
-            record("r2", "2026-01-01T00:01:00Z", 100.0, Outcome::Ok, "h1"),
-            record("r3", "2026-01-01T00:02:00Z", 100.0, Outcome::Ok, "h1"),
-        ];
-        let stats = compute_stats(&records, Some("h1"));
-        let eta = compute_eta(
-            &stats,
-            &EtaInput {
-                now_offset_s: 10.0,
-                finished_steps: vec![],
-                running_step: None,
-            },
-        );
-        assert_eq!(eta.remaining_s, Some(90.0));
-        assert!(!eta.past_usual);
     }
 
     /// The state of a resumed run (issue #936), a minute after the
@@ -1836,40 +1827,96 @@ mod tests {
         })
     }
 
-    #[test]
-    fn a_resumed_runs_eta_never_anchors_on_a_saved_node() {
-        let records: Vec<HistoryRecord> = (0..3)
-            .map(|i| {
-                let started_at = format!("2025-01-0{}T00:00:00Z", i + 1);
-                let mut r = record(&format!("r{i}"), &started_at, 100.0, Outcome::Ok, "h1");
-                r.steps
-                    .insert("a".to_string(), step(0.0, 10.0, 10.0, 1, true));
-                r.steps
-                    .insert("b".to_string(), step(10.0, 90.0, 80.0, 1, true));
-                r.steps
-                    .insert("d".to_string(), step(90.0, 100.0, 10.0, 1, true));
-                r
-            })
-            .collect();
-        let stats = compute_stats(&records, Some("h1"));
-        let eta = |state: &Value, now_offset_s: f64| {
-            let input = eta_input_from_state(
-                state,
-                &PlanTree::empty(),
-                "2026-01-01T00:01:00Z",
-                now_offset_s,
-            );
-            compute_eta(&stats, &input)
+    /// The usual times of the document [`resumed_state`] is a run of.
+    fn resumed_document_stats() -> DocumentStats {
+        let usual = |name: &str, usual_s: f64| PhaseUsual {
+            name: name.to_string(),
+            usual_s: Some(usual_s),
+            range_s: Some((usual_s, usual_s)),
+            worked_runs: 3,
+            runs: 3,
         };
-        // Nothing of this run's own has finished: the whole run's
-        // usual time, less what has passed.
-        let running = eta(&resumed_state(None), 5.0);
-        assert_eq!(running.remaining_s, Some(95.0));
-        assert_eq!(running.vs_usual_s, None);
-        // `b` finished 81 seconds in, and 10 usually follow it.
-        let finished = eta(&resumed_state(Some("2026-01-01T00:02:21Z")), 81.0);
-        assert_eq!(finished.remaining_s, Some(10.0));
-        assert_eq!(finished.vs_usual_s, Some(-9.0));
+        DocumentStats {
+            phases: Arc::new(vec![usual("a", 10.0), usual("b", 80.0), usual("d", 10.0)]),
+            ..Default::default()
+        }
+    }
+
+    /// [`resumed_state`] before `b` starts.
+    fn resumed_state_before_b() -> Value {
+        let mut state = resumed_state(None);
+        state["prime"].as_object_mut().unwrap().remove("b");
+        state
+    }
+
+    /// A resumed run's ETA takes the steps it reuses as done, and
+    /// counts the ones it has yet to run again, saved or not. Which
+    /// those are can change with an event alone.
+    #[test]
+    fn a_resumed_runs_eta_counts_the_saved_steps_it_runs_again() {
+        let plan = compile_doc(
+            "effects:\n  - {type: tool, name: a, provider: shell, params: {command: \"true\"}}\n  - {type: tool, name: b, provider: shell, params: {command: \"true\"}}\n  - {type: tool, name: d, provider: shell, params: {command: \"true\"}}\n",
+        );
+        let stats = resumed_document_stats();
+        let mut model = RunModel::new();
+        let mut eta = |event: Option<crate::observe::Event>, state: Option<&Value>, now: &str| {
+            if let Some(event) = event {
+                model.observe_event(&event);
+            }
+            if state.is_some() {
+                model.state_changed();
+            }
+            let before_b = resumed_state_before_b();
+            let state = state.unwrap_or(&before_b);
+            let header = draw_tile(&plan, &mut model, Some(state), now, &stats);
+            header.history_eta_ts.unwrap()
+        };
+        // Every saved step reads as it was saved until the run's first
+        // step starts.
+        assert_eq!(
+            eta(None, None, "2026-01-01T00:01:00.5Z"),
+            "2026-01-01T00:02:21+00:00"
+        );
+        let start_b = event_start(1, "prime.b", "2026-01-01T00:01:01Z");
+        assert_eq!(
+            eta(Some(start_b), None, "2026-01-01T00:01:05Z"),
+            "2026-01-01T00:02:31+00:00"
+        );
+        let b_finished = resumed_state(Some("2026-01-01T00:02:21Z"));
+        assert_eq!(
+            eta(None, Some(&b_finished), "2026-01-01T00:02:21Z"),
+            "2026-01-01T00:02:31+00:00"
+        );
+    }
+
+    /// Without a plan nothing says which saved steps run again, so each
+    /// counts once it has started. One of them never makes the ETA leave
+    /// out a step ahead of it that has yet to run.
+    #[test]
+    fn a_resumed_runs_eta_without_a_plan_counts_a_saved_step_once_it_starts() {
+        let stats = resumed_document_stats();
+        let mut model = RunModel::new();
+        let mut eta = |state: &Value, now: &str| {
+            model.state_changed();
+            let plan = PlanTree::empty();
+            let header = draw_tile(&plan, &mut model, Some(state), now, &stats);
+            header.history_eta_ts.unwrap()
+        };
+        assert_eq!(
+            eta(&resumed_state_before_b(), "2026-01-01T00:01:01Z"),
+            "2026-01-01T00:02:21+00:00"
+        );
+        assert_eq!(
+            eta(&resumed_state(None), "2026-01-01T00:01:05Z"),
+            "2026-01-01T00:02:21+00:00"
+        );
+        let mut d_running = resumed_state(Some("2026-01-01T00:02:21Z"));
+        d_running["prime"]["d"]["meta"] =
+            json!({"created_at": "2026-01-01T00:02:21Z", "completed_at": null});
+        assert_eq!(
+            eta(&d_running, "2026-01-01T00:02:22Z"),
+            "2026-01-01T00:02:31+00:00"
+        );
     }
 
     fn event_start(id: i64, path: &str, ts: &str) -> crate::observe::Event {
@@ -1935,6 +1982,12 @@ mod tests {
             .map(|(key, s)| (key.as_str(), s.start_s, s.passes))
             .collect();
         assert_eq!(steps, [("b", 1.0, 1), ("d", 5.5, 1)]);
+        let phases: Vec<(&str, f64, f64)> = record
+            .phases
+            .iter()
+            .map(|(name, phase)| (name.as_str(), phase.start_s, phase.end_s))
+            .collect();
+        assert_eq!(phases, [("b", 1.0, 5.0), ("d", 5.5, 7.0)]);
     }
 
     /// A step this run ran only the rest of is no measure of the whole
@@ -2015,6 +2068,7 @@ mod tests {
                 ("whole.z", 8.0),
             ]
         );
+        assert_eq!(record.phases.keys().collect::<Vec<_>>(), ["whole"]);
     }
 
     /// The events are ahead of the state read with them: `d` has
@@ -2054,16 +2108,22 @@ mod tests {
             let record = resumed_record(&model, &state, &plan);
             vec![record; 3]
         };
-        let stats = compute_stats(&records(false), Some("h1"));
+        let stats = compute_stats(&records(false), Some("h1"), &plan);
         assert_eq!(stats.same_hash_ok_count, 0);
         assert_eq!(stats.whole_run, None);
-        assert!(stats.anchor_remaining_after_p50_s.is_empty());
+        assert!(stats.phases.is_empty());
         let b = stats.per_step["b"];
         assert_eq!((b.count, b.busy_p50_s), (3, Some(4.0)));
         assert_eq!((b.start_p50_s, b.end_p50_s), (None, None));
 
-        let stats = compute_stats(&records(true), Some("h1"));
+        let stats = compute_stats(&records(true), Some("h1"), &plan);
         assert_eq!(stats.whole_run.map(|r| r.p50_s), Some(7.0));
+        let phases: Vec<(&str, usize)> = stats
+            .phases
+            .iter()
+            .map(|phase| (phase.name.as_str(), phase.runs))
+            .collect();
+        assert_eq!(phases, [("a", 3), ("b", 3), ("d", 3)]);
     }
 
     /// An event's `ts` is cut to the millisecond, so a run's first
@@ -2085,101 +2145,6 @@ mod tests {
         assert!(record.steps.contains_key("a"));
         let line = serde_json::to_string(&record).unwrap();
         assert!(!line.contains("resumed"), "{line}");
-    }
-
-    #[test]
-    fn eta_anchors_on_the_most_recently_finished_step() {
-        let mut r1 = record("r1", "2026-01-01T00:00:00Z", 100.0, Outcome::Ok, "h1");
-        r1.steps
-            .insert("plan".to_string(), step(0.0, 20.0, 20.0, 1, true));
-        let mut r2 = record("r2", "2026-01-01T00:01:00Z", 110.0, Outcome::Ok, "h1");
-        r2.steps
-            .insert("plan".to_string(), step(0.0, 25.0, 25.0, 1, true));
-        let mut r3 = record("r3", "2026-01-01T00:02:00Z", 90.0, Outcome::Ok, "h1");
-        r3.steps
-            .insert("plan".to_string(), step(0.0, 15.0, 15.0, 1, true));
-        let stats = compute_stats(&[r1, r2, r3], Some("h1"));
-        let eta = compute_eta(
-            &stats,
-            &EtaInput {
-                now_offset_s: 30.0,
-                finished_steps: vec![("plan".to_string(), 25.0)],
-                running_step: None,
-            },
-        );
-        // plan's own p50 end is 20s; remaining-after p50 is p50(100-20,
-        // 110-25, 90-15) = p50(80, 85, 75) = 80. Anchor end_s (this
-        // run's own, 25.0) + 80 - now(30) = 75.
-        assert_eq!(eta.remaining_s, Some(75.0));
-    }
-
-    #[test]
-    fn eta_never_earlier_than_a_running_steps_own_usual_time_left() {
-        let mut r1 = record("r1", "2026-01-01T00:00:00Z", 100.0, Outcome::Ok, "h1");
-        r1.steps
-            .insert("slow".to_string(), step(0.0, 90.0, 90.0, 1, true));
-        let mut r2 = record("r2", "2026-01-01T00:01:00Z", 100.0, Outcome::Ok, "h1");
-        r2.steps
-            .insert("slow".to_string(), step(0.0, 90.0, 90.0, 1, true));
-        let mut r3 = record("r3", "2026-01-01T00:02:00Z", 100.0, Outcome::Ok, "h1");
-        r3.steps
-            .insert("slow".to_string(), step(0.0, 90.0, 90.0, 1, true));
-        let stats = compute_stats(&[r1, r2, r3], Some("h1"));
-        let eta = compute_eta(
-            &stats,
-            &EtaInput {
-                now_offset_s: 95.0,
-                finished_steps: vec![],
-                running_step: Some(("slow".to_string(), 10.0)),
-            },
-        );
-        // Anchor-less estimate would be p50(100) - 95 = 5s, but
-        // "slow" has been running 10s of its own usual 90s busy time,
-        // so the floor is (90-10) + 10 (p50 of what follows "slow":
-        // 100-90) = 90.
-        assert_eq!(eta.remaining_s, Some(90.0));
-    }
-
-    #[test]
-    fn eta_reads_as_past_usual_once_now_is_past_the_p90_end() {
-        let records = vec![
-            record("r1", "2026-01-01T00:00:00Z", 60.0, Outcome::Ok, "h1"),
-            record("r2", "2026-01-01T00:01:00Z", 61.0, Outcome::Ok, "h1"),
-            record("r3", "2026-01-01T00:02:00Z", 62.0, Outcome::Ok, "h1"),
-            record("r4", "2026-01-01T00:03:00Z", 63.0, Outcome::Ok, "h1"),
-            record("r5", "2026-01-01T00:04:00Z", 100.0, Outcome::Ok, "h1"),
-        ];
-        let stats = compute_stats(&records, Some("h1"));
-        let p90 = stats.whole_run.unwrap().p90_s.unwrap();
-        let eta = compute_eta(
-            &stats,
-            &EtaInput {
-                now_offset_s: p90 + 1.0,
-                finished_steps: vec![],
-                running_step: None,
-            },
-        );
-        assert!(eta.past_usual);
-        assert_eq!(eta.remaining_s, None);
-    }
-
-    #[test]
-    fn eta_is_none_with_fewer_than_3_ok_runs_of_the_same_hash() {
-        let records = vec![
-            record("r1", "2026-01-01T00:00:00Z", 100.0, Outcome::Ok, "h1"),
-            record("r2", "2026-01-01T00:01:00Z", 100.0, Outcome::Ok, "h1"),
-        ];
-        let stats = compute_stats(&records, Some("h1"));
-        let eta = compute_eta(
-            &stats,
-            &EtaInput {
-                now_offset_s: 10.0,
-                finished_steps: vec![],
-                running_step: None,
-            },
-        );
-        assert_eq!(eta.remaining_s, None);
-        assert!(!eta.past_usual);
     }
 
     #[test]
@@ -2496,7 +2461,7 @@ mod tests {
             );
             literal_keys.insert(key);
         }
-        let kept = cap_steps(steps, &literal_keys);
+        let kept = cap_steps(steps, &literal_keys, MAX_STEPS_PER_RECORD);
         assert!(kept.len() <= MAX_STEPS_PER_RECORD);
         let other = kept
             .get(OTHER_STEP)
@@ -2509,6 +2474,524 @@ mod tests {
             .get("drafts.iter_*.draft")
             .expect("the stripped key's own high busy_s keeps it");
         assert_eq!(stripped.tokens_sent, Some(1_000));
+    }
+
+    /// Issue #941: a quick phase of a long run is still in its record,
+    /// beside the 500 longest steps, and the record is short enough to
+    /// be read back.
+    #[test]
+    fn a_long_runs_record_keeps_every_phase_and_is_read_back() {
+        let tool = |ts: &str, end: &str, path: String, ms: i64| {
+            [
+                crate::observe::Event::Start {
+                    ts: ts.to_string(),
+                    id: Some(ms),
+                    path: path.clone(),
+                    label: None,
+                },
+                crate::observe::Event::End {
+                    ts: end.to_string(),
+                    id: Some(ms),
+                    path,
+                    ok: true,
+                    ms: None,
+                    error: None,
+                    tokens_sent: Some(1_000),
+                    tokens_received: Some(100),
+                    tokens_cached_in: None,
+                    tokens_cache_write: None,
+                    cost_usd: None,
+                },
+            ]
+        };
+        let steps: String = (0..600)
+            .map(|i| format!("          - {{type: tool, name: check_the_answer_against_its_source_{i}, provider: shell, params: {{command: \"true\"}}}}\n"))
+            .collect();
+        let plan = compile_doc(&format!(
+            "effects:\n  - {{type: tool, name: quick, provider: shell, params: {{command: \"true\"}}}}\n  - type: loop\n    name: long\n    each: {{in: input.items, as: item}}\n    body:\n{steps}"
+        ));
+        let mut model = RunModel::new();
+        let (start, soon, late) = (
+            "2026-01-01T00:00:00Z",
+            "2026-01-01T00:00:01.000Z",
+            "2026-01-01T00:01:01.123457Z",
+        );
+        let mut events = tool(start, soon, "prime.quick".to_string(), 1).to_vec();
+        for i in 0..600 {
+            events.extend(tool(
+                soon,
+                late,
+                format!("prime.long.iter_0.check_the_answer_against_its_source_{i}"),
+                i + 2,
+            ));
+        }
+        for event in &events {
+            model.observe_event(event);
+        }
+        let state = serde_json::json!({
+            "prime": {},
+            "runtime": {"last_run": {
+                "run_id": "r1", "document_hash": "h1", "started_at": start, "completed_at": late
+            }}
+        });
+        let record = build_record("/doc.yml", None, None, None, &state, &model, &plan).unwrap();
+        assert!(
+            !record.steps.contains_key("quick"),
+            "the shortest step folds into (other)"
+        );
+        assert!(
+            record.steps.len() < MAX_STEPS_PER_RECORD,
+            "500 steps of this size are longer than a line may be"
+        );
+        let quick = record.phases["quick"];
+        assert_eq!((quick.start_s, quick.end_s), (0.0, 1.0));
+        assert!(quick.did_work);
+        assert!(record.phases["long"].did_work);
+
+        let dir = tempfile::tempdir().unwrap();
+        append_record(dir.path(), "/doc.yml", &record).unwrap();
+        assert_eq!(read_records(dir.path(), "/doc.yml"), vec![record]);
+    }
+
+    fn compile_doc(yaml: &str) -> PlanTree {
+        let dir = tempfile::tempdir().unwrap();
+        let doc = dir.path().join("do.yml");
+        std::fs::write(&doc, yaml).unwrap();
+        let program = crate::plan::compile(&doc, None, &indexmap::IndexMap::new())
+            .unwrap_or_else(|e| panic!("doesn't compile: {e}"));
+        PlanTree::from_program(&program)
+    }
+
+    /// A step whose name alone fills most of a line: the run is still
+    /// recorded, with its phases and without its steps.
+    #[test]
+    fn a_record_too_long_with_one_step_is_written_without_steps() {
+        let name = "a".repeat(MAX_LINE_BYTES * 2 / 3);
+        let ended = "2026-01-01T00:00:01Z";
+        let meta = json!({"created_at": "2026-01-01T00:00:00Z", "completed_at": ended});
+        let state = json!({
+            "runtime": {"last_run": {
+                "run_id": "r1", "document_hash": "h1",
+                "started_at": "2026-01-01T00:00:00Z", "completed_at": ended,
+            }},
+            "prime": {"value": true, "meta": meta, name.as_str(): {"value": "x", "meta": meta}},
+        });
+        let plan = PlanTree::empty();
+        let mut model = RunModel::new();
+        model.observe(&state, &plan, crate::model::ProcessState::exited(false));
+        let record = build_record("/doc.yml", None, None, None, &state, &model, &plan).unwrap();
+        let history_dir = tempfile::tempdir().unwrap();
+        append_record(history_dir.path(), "/doc.yml", &record).unwrap();
+
+        let read_back = read_records(history_dir.path(), "/doc.yml");
+        assert_eq!(read_back.len(), 1, "the run must not be lost");
+        assert!(read_back[0].steps.is_empty());
+        assert!(read_back[0].phases.contains_key(&name));
+    }
+
+    /// `usual_dev_pct`'s own inputs: a header whose history knows
+    /// `a` (usually 100 tokens) and a run that has finished `a` with
+    /// 150 and `b`, which history knows nothing of, with 9,000.
+    fn header_and_model_with_one_known_step() -> (crate::render::Header, RunModel, PlanTree) {
+        let plan = compile_doc(
+            "effects:\n  - {type: tool, name: a, provider: shell, params: {command: \"true\"}}\n  - {type: tool, name: b, provider: shell, params: {command: \"true\"}}\n",
+        );
+        let mut model = RunModel::new();
+        for (id, path, tokens) in [(1, "prime.a", 150), (2, "prime.b", 9_000)] {
+            model.observe_event(&crate::observe::Event::Start {
+                ts: "2026-01-01T00:00:00Z".to_string(),
+                id: Some(id),
+                path: path.to_string(),
+                label: None,
+            });
+            model.observe_event(&crate::observe::Event::End {
+                ts: "2026-01-01T00:00:01.000Z".to_string(),
+                id: Some(id),
+                path: path.to_string(),
+                ok: true,
+                ms: None,
+                error: None,
+                tokens_sent: Some(tokens),
+                tokens_received: Some(0),
+                tokens_cached_in: None,
+                tokens_cache_write: None,
+                cost_usd: None,
+            });
+        }
+        let mut header = crate::render::build(
+            "do.yml",
+            "",
+            &plan,
+            &mut model,
+            None,
+            crate::model::ProcessState::Running,
+            1.0,
+            "2026-01-01T00:00:01.000Z",
+            &[],
+        )
+        .header;
+        Arc::make_mut(&mut header.history_step_usual).insert(
+            "a".to_string(),
+            StepStats {
+                tokens_p50: Some(100),
+                ..Default::default()
+            },
+        );
+        (header, model, plan)
+    }
+
+    /// The sum of a run drawn for the first time.
+    fn added_at_once(
+        header: &crate::render::Header,
+        model: &RunModel,
+        plan: &PlanTree,
+    ) -> FinishedSteps {
+        let mut steps = FinishedSteps::default();
+        steps.add_new(header, model, plan);
+        steps
+    }
+
+    fn steps_dev_pct(
+        header: &crate::render::Header,
+        model: &RunModel,
+        plan: &PlanTree,
+    ) -> Option<f64> {
+        usual_dev_pct(header, added_at_once(header, model, plan).usage, false)
+    }
+
+    /// The Tape's tile of a run of `plan`, drawn at `now`.
+    fn draw_tile(
+        plan: &PlanTree,
+        model: &mut RunModel,
+        state: Option<&Value>,
+        now: &str,
+        stats: &DocumentStats,
+    ) -> crate::render::Header {
+        let utc = chrono::FixedOffset::east_opt(0).unwrap();
+        let tape = crate::screens::Screen::Tape;
+        crate::multi::build_tile(
+            "do.yml",
+            "",
+            plan,
+            model,
+            state,
+            tape,
+            &utc,
+            now,
+            Some(stats),
+        )
+        .header
+    }
+
+    /// A stream of `progress` lines and reports leaves the figures as
+    /// they are, and the ETA still moves with the time; a phase that
+    /// starts has it worked out again.
+    #[test]
+    fn progress_and_reports_leave_the_history_figures_alone() {
+        let (header, mut model, plan) = header_and_model_with_one_known_step();
+        let usual = PhaseUsual {
+            name: "b".to_string(),
+            usual_s: Some(60.0),
+            range_s: Some((60.0, 60.0)),
+            worked_runs: 3,
+            runs: 3,
+        };
+        let stats = DocumentStats {
+            per_step: Arc::clone(&header.history_step_usual),
+            phases: Arc::new(vec![usual]),
+            ..Default::default()
+        };
+        model.observe_event(&event_start(3, "prime.b", "2026-01-01T00:00:02Z"));
+        let first = draw_tile(&plan, &mut model, None, "2026-01-01T00:00:10Z", &stats);
+        assert_eq!(first.usual_dev_pct, Some(50.0));
+        assert!(Arc::ptr_eq(&first.history_step_usual, &stats.per_step));
+        let later = draw_tile(&plan, &mut model, None, "2026-01-01T00:02:00Z", &stats);
+        assert_ne!(later.history_eta_ts, first.history_eta_ts);
+
+        // No ETA, which this run has, to tell a kept one from a new one.
+        let keep = |stats: &DocumentStats| {
+            stats.run_figures.borrow_mut().as_mut().unwrap().eta = RunEta::default();
+        };
+        keep(&stats);
+        for ms in 0..50 {
+            model.observe_event(&crate::observe::Event::Progress {
+                ts: "2026-01-01T00:00:03Z".to_string(),
+                id: Some(3),
+                path: "prime.b".to_string(),
+                ms: Some(ms),
+                tokens_received_estimate: Some(10 * ms),
+                chars_received: Some(40 * ms),
+                tokens_sent: None,
+                tokens_sent_estimate: None,
+                first_token_ms: None,
+            });
+            model.observe_event(&crate::observe::Event::Report {
+                ts: "2026-01-01T00:00:03Z".to_string(),
+                path: "prime.note".to_string(),
+                level: crate::observe::ReportLevel::Info,
+                message: "still going".to_string(),
+                data: None,
+                data_truncated: false,
+            });
+            let header = draw_tile(&plan, &mut model, None, "2026-01-01T00:00:10Z", &stats);
+            assert_eq!(header.history_eta_ts, None, "worked out again");
+            assert_eq!(header.usual_dev_pct, Some(50.0));
+        }
+        let read = |stats: &DocumentStats| {
+            let figures = stats.run_figures.borrow();
+            figures.as_ref().unwrap().finished_steps.intervals_read
+        };
+        assert_eq!(read(&stats), 2);
+
+        model.observe_event(&event_start(4, "prime.b", "2026-01-01T00:00:04Z"));
+        let next = draw_tile(&plan, &mut model, None, "2026-01-01T00:00:10Z", &stats);
+        assert_eq!(
+            next.history_eta_ts.as_deref(),
+            Some("2026-01-01T00:01:04+00:00")
+        );
+    }
+
+    /// A loop or an `if` that starts changes the state alone: nothing has
+    /// finished, and without `--events` no line says so. The ETA then
+    /// counts from its start, once the model is told of the new state.
+    #[test]
+    fn the_eta_moves_when_only_a_container_phase_starts() {
+        let plan = compile_doc(
+            "effects:\n  - {type: tool, name: a, provider: shell, params: {command: \"true\"}}\n  - type: loop\n    name: tries\n    each: {in: input.items, as: item}\n    body:\n      - {type: tool, name: b, provider: shell, params: {command: \"true\"}}\n",
+        );
+        let usual = PhaseUsual {
+            name: "tries".to_string(),
+            usual_s: Some(60.0),
+            range_s: Some((60.0, 60.0)),
+            worked_runs: 3,
+            runs: 3,
+        };
+        let stats = DocumentStats {
+            phases: Arc::new(vec![usual]),
+            ..Default::default()
+        };
+        let waiting = json!({"prime": {"value": null, "meta": {
+            "created_at": "2026-01-01T00:00:00Z", "completed_at": null
+        }}});
+        let mut started = waiting.clone();
+        started["prime"]["tries"] = json!({"value": null, "meta": {
+            "created_at": "2026-01-01T00:00:10Z", "completed_at": null
+        }});
+        let mut model = RunModel::new();
+        let mut eta_at_30s = |state: &Value, is_new: bool| {
+            if is_new {
+                model.state_changed();
+            }
+            let now = "2026-01-01T00:00:30Z";
+            let header = draw_tile(&plan, &mut model, Some(state), now, &stats);
+            assert!(model.step_intervals().is_empty());
+            header.history_eta_ts.unwrap()
+        };
+        assert_eq!(eta_at_30s(&waiting, true), "2026-01-01T00:01:30+00:00");
+        // A redraw doesn't read the phases again.
+        assert_eq!(eta_at_30s(&started, false), "2026-01-01T00:01:30+00:00");
+        assert_eq!(eta_at_30s(&started, true), "2026-01-01T00:01:10+00:00");
+    }
+
+    /// A container the saved run stopped in the middle of started, for a
+    /// resumed run (issue #936), with the first step this run runs in it.
+    #[test]
+    fn a_container_a_resumed_run_goes_on_with_started_in_this_run() {
+        let plan = compile_doc(
+            "effects:\n  - type: loop\n    name: tries\n    each: {in: input.items, as: item}\n    body:\n      - {type: tool, name: b, provider: shell, params: {command: \"true\"}}\n",
+        );
+        let usual = PhaseUsual {
+            name: "tries".to_string(),
+            usual_s: Some(60.0),
+            range_s: Some((60.0, 60.0)),
+            worked_runs: 3,
+            runs: 3,
+        };
+        let stats = DocumentStats {
+            phases: Arc::new(vec![usual]),
+            ..Default::default()
+        };
+        let node = |created_at: &str, completed_at: Option<&str>| json!({"value": null, "meta": {"created_at": created_at, "completed_at": completed_at}});
+        let mut state = json!({
+            "prime": node("2026-01-01T00:10:00.1Z", None),
+            "runtime": {"last_run": {"run_id": "r1", "started_at": "2026-01-01T00:10:00Z"}},
+        });
+        let mut tries = node("2026-01-01T00:00:00Z", None);
+        tries["iter_0"] = json!({
+            "b": node("2026-01-01T00:00:01Z", Some("2026-01-01T00:00:30Z"))
+        });
+        tries["iter_1"] = json!({"b": node("2026-01-01T00:10:05Z", None)});
+        state["prime"]["tries"] = tries;
+        let mut model = RunModel::new();
+        let now = "2026-01-01T00:10:25Z";
+        let header = draw_tile(&plan, &mut model, Some(&state), now, &stats);
+        assert_eq!(
+            header.history_eta_ts.as_deref(),
+            Some("2026-01-01T00:11:05+00:00")
+        );
+    }
+
+    /// A run drawn after each of its steps reads each once when it
+    /// finishes and once when the state brings its tokens, however many
+    /// have finished before it, and comes to the sum of a run drawn
+    /// once at its end.
+    #[test]
+    fn a_long_run_adds_each_finished_step_once() {
+        const STEPS: u64 = 200;
+        let (header, _, plan) = header_and_model_with_one_known_step();
+        let stats = DocumentStats {
+            per_step: Arc::clone(&header.history_step_usual),
+            ..Default::default()
+        };
+        let mut model = RunModel::new();
+        let now = "2026-01-01T01:00:00Z";
+        for step in 0..STEPS {
+            let start_ts = format!("2026-01-01T00:{:02}:{:02}Z", step / 60, step % 60);
+            let id = step as i64;
+            model.observe_event(&event_start(id, "prime.a", &start_ts));
+            // Every fourth step's `end` line has its tokens; the others
+            // get them from the state, a draw later.
+            let on_the_end_line = (step % 4 == 0).then_some(100 + step);
+            model.observe_event(&crate::observe::Event::End {
+                ts: start_ts.clone(),
+                id: Some(id),
+                path: "prime.a".to_string(),
+                ok: true,
+                ms: None,
+                error: None,
+                tokens_sent: on_the_end_line,
+                tokens_received: on_the_end_line.map(|_| 0),
+                tokens_cached_in: None,
+                tokens_cache_write: None,
+                cost_usd: None,
+            });
+            draw_tile(&plan, &mut model, None, now, &stats);
+            let state = json!({"prime": {"a": {"value": "x", "meta": {
+                "created_at": start_ts, "completed_at": start_ts,
+                "tokens_sent": 100 + step, "tokens_received": 0,
+            }}}});
+            draw_tile(&plan, &mut model, Some(&state), now, &stats);
+        }
+        let figures = stats.run_figures.borrow();
+        let steps = &figures.as_ref().unwrap().finished_steps;
+        let used = (0..STEPS).map(|step| 100 + step).sum();
+        let usual = 100 * STEPS;
+        assert_eq!(steps.usage, StepsUsage { used, usual });
+        assert_eq!(steps.usage, added_at_once(&header, &model, &plan).usage);
+        assert_eq!(steps.intervals_read as u64, STEPS + STEPS * 3 / 4);
+    }
+
+    /// The state can hold one of a step's two counts when its `end` line
+    /// arrives, and both later. The step's part of the sum then changes
+    /// with them.
+    #[test]
+    fn a_step_counted_with_one_count_is_counted_again_with_both() {
+        let (header, mut model, plan) = header_and_model_with_one_known_step();
+        let mut steps = added_at_once(&header, &model, &plan);
+        let ts = "2026-01-01T00:00:02Z";
+        let see = |model: &mut RunModel, tokens_sent: Option<u64>, tokens_received: u64| {
+            let state = json!({"prime": {"a": {"value": "x", "meta": {
+                "created_at": ts, "completed_at": ts, "prompt_sent": "p",
+                "tokens_sent": tokens_sent, "tokens_received": tokens_received,
+            }}}});
+            draw_tile(&plan, model, Some(&state), ts, &DocumentStats::default());
+        };
+        model.observe_event(&event_start(3, "prime.a", ts));
+        see(&mut model, None, 20);
+        model.observe_event(&event_end(3, "prime.a", ts));
+        steps.add_new(&header, &model, &plan);
+        let usage = |used| StepsUsage { used, usual: 200 };
+        assert_eq!(steps.usage, usage(150 + 20));
+
+        see(&mut model, Some(90), 25);
+        steps.add_new(&header, &model, &plan);
+        assert_eq!(steps.usage, usage(150 + 90 + 25));
+        assert_eq!(steps.usage, added_at_once(&header, &model, &plan).usage);
+    }
+
+    /// Two runs watched one after the other never share a sum.
+    #[test]
+    fn another_runs_model_starts_its_own_sum() {
+        let (header, mut model, plan) = header_and_model_with_one_known_step();
+        let stats = DocumentStats {
+            per_step: Arc::clone(&header.history_step_usual),
+            ..Default::default()
+        };
+        let now = "2026-01-01T00:00:10Z";
+        let first = draw_tile(&plan, &mut model, None, now, &stats);
+        assert_eq!(first.usual_dev_pct, Some(50.0));
+        let next = draw_tile(&plan, &mut RunModel::new(), None, now, &stats);
+        assert_eq!(next.usual_dev_pct, None);
+    }
+
+    /// Issue #951: a finished step with no usual figure is on neither
+    /// side of the comparison.
+    #[test]
+    fn usual_dev_pct_leaves_out_a_step_history_doesnt_know() {
+        let (mut header, model, plan) = header_and_model_with_one_known_step();
+        assert_eq!(steps_dev_pct(&header, &model, &plan), Some(50.0));
+        // Nor does the whole usual run stand in for the steps so far.
+        header.history_usual_total_tokens = Some(18_300);
+        assert_eq!(steps_dev_pct(&header, &model, &plan), Some(50.0));
+        Arc::make_mut(&mut header.history_step_usual).clear();
+        assert_eq!(steps_dev_pct(&header, &model, &plan), None);
+        // A step history only knows folded into `(other)`: the total
+        // of many steps is no step's own usual figure.
+        Arc::make_mut(&mut header.history_step_usual).insert(
+            OTHER_STEP.to_string(),
+            StepStats {
+                tokens_p50: Some(5),
+                ..Default::default()
+            },
+        );
+        assert_eq!(steps_dev_pct(&header, &model, &plan), None);
+    }
+
+    /// Issue #951: only a run that succeeded compares as a whole with
+    /// the usual run; one that failed or was cancelled got only part of
+    /// the way, and compares its finished steps.
+    #[test]
+    fn a_failed_run_compares_its_finished_steps_and_a_successful_one_the_whole_run() {
+        let (header, model, plan) = header_and_model_with_one_known_step();
+        let stats = DocumentStats {
+            whole_run: Some(RunStats {
+                count: 3,
+                p50_s: 1.0,
+                p10_s: None,
+                p90_s: None,
+                tokens_p50: Some(18_300),
+            }),
+            per_step: header.history_step_usual.clone(),
+            ..Default::default()
+        };
+        let dev_pct = |value: Value, error: Value| {
+            let ended = "2026-01-01T00:00:01.000Z";
+            let state = json!({
+                "runtime": {"last_run": {"completed_at": ended}},
+                "prime": {"value": value, "meta": {"completed_at": ended, "error": error}},
+            });
+            let mut header = header.clone();
+            apply_history_to_header(&mut header, &stats, Some(&state), &model, &plan, ended);
+            header.usual_dev_pct
+        };
+        assert_eq!(dev_pct(json!(true), Value::Null), Some(-50.0));
+        assert_eq!(dev_pct(Value::Null, json!("step b failed")), Some(50.0));
+        assert_eq!(dev_pct(Value::Null, json!("Interrupted")), Some(50.0));
+    }
+
+    #[test]
+    fn usual_dev_pct_falls_back_to_the_steps_without_a_usual_run() {
+        let (mut header, model, plan) = header_and_model_with_one_known_step();
+        header.history_usual_total_tokens = Some(18_300);
+        assert_eq!(
+            usual_dev_pct(&header, added_at_once(&header, &model, &plan).usage, true),
+            Some(-50.0)
+        );
+        header.history_usual_total_tokens = None;
+        assert_eq!(
+            usual_dev_pct(&header, added_at_once(&header, &model, &plan).usage, true),
+            Some(50.0)
+        );
     }
 
     /// Past the interval log's own cap (issue #649), a dropped
@@ -3267,7 +3750,7 @@ mod tests {
             records.push(record);
         }
         let hash = records[0].document_hash.clone();
-        let stats = compute_stats(&records, hash.as_deref());
+        let stats = compute_stats(&records, hash.as_deref(), &PlanTree::empty());
 
         assert_eq!(
             stats.per_step.get("kind").and_then(|s| s.tokens_p50),
