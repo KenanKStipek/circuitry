@@ -36,9 +36,9 @@ fixture. `streaming.yml`, `config.json` and `fakes/pi` are themselves committed 
 reads unchanged. Absolute paths inside the recorded state were replaced with `<SCRUBBED>`; nothing else was
 edited.
 
-## `multi/` — six orchestrations at once (the Select and All frames)
+## `multi/` — six orchestrations at once (the Combined Signal's frame)
 
-`multi/snap6/` is the moment the `select--*` and `all--*` frames show: six orchestrations (`triage.yml` twice with two
+`multi/snap6/` is the moment `all--combined-signal--180x48` shows: six orchestrations (`triage.yml` twice with two
 configs, `digest.yml`, `review.yml`, `summarize.yml`, `classify.yml`) launched together by `multi/launch6.sh`, four on
 cof and two on electricity, snapshotted 2.8 s after launch. `snap6/manifest.json` is what the launcher knew at launch
 (document, config, engine, run directory, pid) and stands in for the run registry; `snap6/taken-at` is the snapshot

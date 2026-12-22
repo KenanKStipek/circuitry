@@ -9,14 +9,12 @@
 //! watched run) has actually announced itself with a `run_start`
 //! event -- so [`RegistryHandle::ensure_written`] is a no-op, every
 //! time it's called, until that happens, and writes the entry
-//! exactly once after it does. [`RegistryHandle`]'s own [`Drop`]
-//! removes it again -- covering a detach and osi's own exit
-//! (including every signal path, since every one of them already
-//! unwinds back to the scope that owns this handle) without this
-//! module needing to know which of those actually happened; callers
-//! that can see the run's own end before they return call
-//! [`RegistryHandle::remove`] explicitly right there instead of
-//! waiting for the TUI's own finished screen to close first.
+//! exactly once after it does. [`RegistryHandle::remove`] lets go of
+//! it: the entry of a run whose events record its end stays, with that
+//! end, until Runs dismisses it, and the entry of a run still going is
+//! removed. The handle's own [`Drop`] does the same, covering a detach
+//! and every way osi exits by unwinding, signals included; a caller
+//! that sees the run end calls it right there.
 //!
 //! A watch of a run another `osi` already launched shares that run's
 //! own `run_id`, and so would share its registry file too --
@@ -77,7 +75,7 @@ pub struct RegistryHandle {
     live_state: String,
     /// This handle's own launch (or attach) time, recorded once, at
     /// construction -- the registry entry's own `started_at`, so
-    /// Select's own launch-order rows can trust it rather than the
+    /// Runs' own launch-order rows can trust it rather than the
     /// engine's own `run_start` time, which can trail a `cof` run's
     /// actual launch by however long its own cold start takes.
     started_at: String,
@@ -282,7 +280,7 @@ impl RegistryHandle {
     /// a decision made for a run that's already gone. Also refreshes
     /// `started_at` to now, rather than this handle's own original
     /// construction time -- the new run's own entry must sort into
-    /// Select's launch order by when *it* started, not by when this
+    /// Runs' launch order by when *it* started, not by when this
     /// watch first attached to the directory, however much earlier
     /// that was.
     pub fn reset_for_new_run(&mut self) {

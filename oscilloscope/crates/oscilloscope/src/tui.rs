@@ -5967,9 +5967,9 @@ pub(crate) fn draw_too_small(frame: &mut Frame, area: Rect, ctx: &DrawCtx) {
 }
 
 /// [`draw_too_small`], with its own width floor rather than the
-/// shared [`MIN_WIDTH`] -- Select's own body needs 80 columns, wider
-/// than every other screen's shared 60 (§5), so it alone draws this
-/// notice that much sooner.
+/// shared [`MIN_WIDTH`] -- the Combined Signal needs
+/// [`COMBINED_MIN_WIDTH`], wider than every other screen's shared 60
+/// (§5), so it alone draws this notice that much sooner.
 fn draw_too_small_with_min_width(frame: &mut Frame, area: Rect, ctx: &DrawCtx, min_width: u16) {
     let ok_style = Style::default().fg(ctx.theme.status_done);
     let err_style = Style::default().fg(ctx.theme.status_failed);
@@ -6154,7 +6154,7 @@ fn draw_combined_header_band(
 }
 
 /// The status line (§3.2): the newest finished step across every
-/// run, same as the grid's own.
+/// run, as on Runs.
 fn draw_combined_status_line(
     frame: &mut Frame,
     area: Rect,
