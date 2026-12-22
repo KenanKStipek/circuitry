@@ -862,9 +862,9 @@ fn the_store_puts_the_value_below_the_list_once_narrowed() {
     );
 
     // The selected value's `Refer` line, above the list's `Files` or
-    // below it.
+    // below it. The pane's title counts files too.
     let refer_is_below_files = |screen: &str| {
-        let line = |what: &str| screen.lines().position(|l| l.contains(what));
+        let line = |what: &str| screen.lines().skip(2).position(|l| l.contains(what));
         Some(line("{{prime.again.value}}")? > line("Files")?)
     };
     resize_pty(&slave_path, 120, 30);
