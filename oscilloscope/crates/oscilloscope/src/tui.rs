@@ -3605,7 +3605,7 @@ mod detail_renderer_tests {
         );
         assert_eq!(
             transcript_section_title(Some(&truncated), &None, None),
-            "Transcript · last 1 calls"
+            "Transcript · last 1 call"
         );
     }
 
@@ -13119,6 +13119,7 @@ fn transcript_section_title(
     match session_calls(view, live.as_deref(), raw_tool_calls) {
         Some(1) => "Transcript · 1 call".to_string(),
         Some(calls) => format!("Transcript · {calls} calls"),
+        None if read == 1 => "Transcript · last 1 call".to_string(),
         None => format!("Transcript · last {read} calls"),
     }
 }
