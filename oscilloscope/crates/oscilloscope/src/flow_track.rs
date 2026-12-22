@@ -334,6 +334,37 @@ fn row_spans(joint: &str, row: &OpenRow, name_end: usize, styles: &Styles, theme
     out
 }
 
+/// A line below the track. Only a phase's rows scroll sideways.
+enum Below {
+    Rule(Spans),
+    Row(Spans),
+}
+
+/// The lines moved `scroll` cells, with how far they can move. Every row
+/// moves the same, however long its own text, so the columns stay in line.
+fn scroll_rows(below: Vec<Below>, scroll: usize, width: usize) -> (Vec<Line<'static>>, usize) {
+    let max_scroll = below
+        .iter()
+        .map(|line| match line {
+            Below::Rule(_) => 0,
+            Below::Row(spans) => {
+                let total: usize = spans.iter().map(|(t, _)| display_width(t)).sum();
+                total.saturating_sub(width)
+            }
+        })
+        .max()
+        .unwrap_or(0);
+    let from = scroll.min(max_scroll);
+    let lines = below
+        .into_iter()
+        .map(|line| match line {
+            Below::Rule(spans) => window(spans, 0, width),
+            Below::Row(spans) => window(spans, from, width),
+        })
+        .collect();
+    (lines, max_scroll)
+}
+
 /// What the pane tells the keys: how far the rows below the rule can
 /// scroll sideways.
 pub struct Drawn {
@@ -405,7 +436,7 @@ pub fn draw_track(
         }
     }
     let name_end = if area.width >= 185 { 46 } else { 40 };
-    let mut max_scroll = 0;
+    let mut below: Vec<Below> = Vec::new();
     let mut left = height.saturating_sub(lines.len());
     let phases = track.opened.len();
     for (i, opened) in track.opened.iter().enumerate() {
@@ -417,11 +448,7 @@ pub fn draw_track(
         if left == 0 {
             break;
         }
-        lines.push(indent(window(
-            rule(opened, notch, width, &styles),
-            0,
-            width,
-        )));
+        below.push(Below::Rule(rule(opened, notch, width, &styles)));
         let shown = fit_rows(&opened.rows, room - 1);
         left = left.saturating_sub(1 + shown.len());
         for row in shown {
@@ -429,11 +456,11 @@ pub fn draw_track(
                 Shown::Row(r) => row_spans(&row.joint, r, name_end, &styles, theme),
                 Shown::More(text) => vec![(row.joint, styles.border), (text, styles.muted)],
             };
-            let total: usize = spans.iter().map(|(t, _)| display_width(t)).sum();
-            max_scroll = max_scroll.max(total.saturating_sub(width));
-            lines.push(indent(window(spans, scroll.min(max_scroll), width)));
+            below.push(Below::Row(spans));
         }
     }
+    let (scrolled, max_scroll) = scroll_rows(below, scroll, width);
+    lines.extend(scrolled.into_iter().map(indent));
     lines.truncate(height);
     frame.render_widget(Paragraph::new(lines), area);
     Drawn { max_scroll }
@@ -572,5 +599,20 @@ mod tests {
             (styles.dim, styles.dim)
         );
         assert_eq!((end.name.as_str(), end.name_style), ("End", styles.text));
+    }
+
+    #[test]
+    fn every_row_scrolls_by_the_same_cells() {
+        let line = |text: &str| vec![(text.to_string(), Style::default())];
+        let below = vec![
+            Below::Rule(line("rule")),
+            Below::Row(line("a 0123456789")),
+            Below::Row(line("b 01234567890123456789")),
+            Below::Row(line("c 0")),
+        ];
+        let (lines, max_scroll) = scroll_rows(below, 11, 10);
+        assert_eq!(max_scroll, 12);
+        let texts: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
+        assert_eq!(texts, ["rule", "9", "901234567⋯", ""]);
     }
 }
