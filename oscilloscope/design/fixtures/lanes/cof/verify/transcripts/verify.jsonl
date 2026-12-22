@@ -1,0 +1,12 @@
+{"t": "2026-12-22T01:49:14.667713+00:00", "type": "turn", "label": "turn", "session_id": null}
+{"t": "2026-12-22T01:49:16.689878+00:00", "type": "reply", "text": "Starting the shop so I can place an order."}
+{"t": "2026-12-22T01:49:16.690820+00:00", "type": "tool_start", "id": 1, "tool": "bash", "target": "task serve"}
+{"t": "2026-12-22T01:49:18.897608+00:00", "type": "tool_end", "id": 1, "ok": true, "ms": 2207}
+{"t": "2026-12-22T01:49:21.301647+00:00", "type": "reply", "text": "It's up. Reading the steps the plan asks for."}
+{"t": "2026-12-22T01:49:21.301882+00:00", "type": "tool_start", "id": 2, "tool": "read", "target": "plan.md"}
+{"t": "2026-12-22T01:49:22.311704+00:00", "type": "tool_end", "id": 2, "ok": true, "ms": 1010}
+{"t": "2026-12-22T01:49:24.080109+00:00", "type": "reply", "text": "Placing an order with a window for tomorrow morning."}
+{"t": "2026-12-22T01:49:24.080411+00:00", "type": "tool_start", "id": 3, "tool": "bash", "target": "task order --window 09:00-11:00"}
+{"t": "2026-12-22T01:49:26.883449+00:00", "type": "tool_end", "id": 3, "ok": true, "ms": 2803}
+{"t": "2026-12-22T01:49:29.074999+00:00", "type": "reply", "text": "The order shows its window. Changing it to the afternoon."}
+{"t": "2026-12-22T01:49:29.075629+00:00", "type": "tool_start", "id": 4, "tool": "bash", "target": "task order --change 14:00-16:00"}

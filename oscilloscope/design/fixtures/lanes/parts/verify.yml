@@ -1,0 +1,14 @@
+name: verify
+description: One agent walks through the change the way a user would.
+effects:
+  - type: tool
+    name: walk_through
+    provider: agent
+    params:
+      engine: pi
+      model: staged/verifier
+      tools: [read, bash, grep]
+      transcript: transcripts/verify.jsonl
+      prompt: |
+        Verify the change: place an order with a delivery window, change it, and cancel it.
+        Say what you saw at each step.

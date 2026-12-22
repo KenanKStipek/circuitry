@@ -1,0 +1,15 @@
+name: setup
+description: Checks both repositories out and restores their packages.
+effects:
+  - type: tool
+    name: checkout
+    provider: shell
+    params: {command: task, args: [checkout], allowed_commands: [task]}
+  - type: tool
+    name: restore
+    provider: shell
+    params: {command: task, args: [restore], allowed_commands: [task]}
+  - type: tool
+    name: baseline
+    provider: shell
+    params: {command: task, args: [baseline], allowed_commands: [task]}
