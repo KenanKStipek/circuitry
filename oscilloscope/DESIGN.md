@@ -2893,7 +2893,8 @@ between them. A phase not reached has no row.
   value aren't; the loop's record is what the right side shows when the
   loop's row is selected.
 - A `use` child that declared `outputs:` holds only those once it has
-  ended, under the names a later step refers to them by.
+  ended, under the names a later step refers to them by, also when
+  `runtime.state.record_children` keeps its steps in the state.
 - A pass is named by `meta.pass_labels`, else by the item it was given,
   else by its number. A container other than a loop shares a row with
   what it holds when that is one thing and no more is to come.
@@ -2902,7 +2903,9 @@ between them. A phase not reached has no row.
   names. `App::store_groups` keeps the groups opened or folded by hand,
   over both rules.
 - A failure opens nothing: its row has the error under `VALUE`, and
-  every group above it `✗ 1 failed`.
+  every group above it `✗ 1 failed`. A container that failed itself (a
+  `use` whose `expect` is false, a loop whose condition can't be
+  evaluated) has the error on its own row, over what it holds.
 - A running loop whose passes store one value each lists them newest
   first, any other loop in plan order. A running loop's passes with no
   value yet are one row (`+ 4 running · 3 waiting`).
