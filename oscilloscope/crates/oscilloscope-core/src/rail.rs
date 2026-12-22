@@ -2133,13 +2133,16 @@ pub enum BandProgress {
     Active {
         kind: RowKind,
         status: StatusKind,
-        text: String,
-        /// Whether `text` names a distinct inner station running
-        /// inside the branch (`scan` inside `lint`) rather than the
-        /// branch's own row (a single-step branch has no inner
-        /// station to name -- showing one would repeat the lane's
-        /// own name, already drawn to its left).
-        has_inner_station: bool,
+        /// The distinct inner station running inside the branch
+        /// (`scan` inside `lint`). `None` when the branch's own row is
+        /// the one running: a single-step branch has no inner station
+        /// to name, and showing one would repeat the lane's own name,
+        /// already drawn to its left.
+        inner_station: Option<String>,
+        /// The running station's own count (`1 of 3`) or elapsed time
+        /// (`1.2s`), kept apart from `inner_station` so a narrow lane
+        /// cuts the name and never the figure (issue #937).
+        figure: String,
     },
     Finished {
         duration_s: f64,
@@ -2821,8 +2824,8 @@ fn collapsed_loop_station(row: &Row, ctx: &Ctx<'_>) -> Station {
 
 /// [`collapsed_loop_station`]'s own count text, and
 /// [`band_lane_progress`]'s for a lane whose own live station is a
-/// loop (there, with the loop's own label ahead of it,
-/// [`crate::level::loop_breadcrumb_segment`]) -- while running, the
+/// loop (there read by [`crate::level::loop_progress_count_text`],
+/// apart from the loop's own label) -- while running, the
 /// same `current of total`/`current of ≤bound` form the breadcrumb
 /// above the rail already reads; once ended, how many passes it ran
 /// in total, never the breadcrumb's own `current of total` (which
@@ -3098,32 +3101,17 @@ fn band_lane_progress(row: &Row, ctx: &Ctx<'_>) -> BandProgress {
             // station of its own to descend into, reads its own
             // name already, to the left -- naming it again here
             // would read it twice (DESIGN.md §6.3g).
-            let has_inner_station = current.path != row.path;
-            if current.kind == RowKind::Loop {
-                let text = if has_inner_station {
-                    crate::level::loop_breadcrumb_segment(&current, ctx.flat, ctx.plan)
-                } else {
-                    crate::level::loop_progress_count_text(&current, ctx.flat, ctx.plan)
-                };
-                BandProgress::Active {
-                    kind: RowKind::Loop,
-                    status: current.status.kind,
-                    text,
-                    has_inner_station,
-                }
+            let inner_station = (current.path != row.path).then(|| current.label.clone());
+            let figure = if current.kind == RowKind::Loop {
+                crate::level::loop_progress_count_text(&current, ctx.flat, ctx.plan)
             } else {
-                let duration = crate::format::format_duration(current.duration_s.unwrap_or(0.0));
-                let text = if has_inner_station {
-                    format!("{} {duration}", current.label)
-                } else {
-                    duration
-                };
-                BandProgress::Active {
-                    kind: current.kind,
-                    status: current.status.kind,
-                    text,
-                    has_inner_station,
-                }
+                crate::format::format_duration(current.duration_s.unwrap_or(0.0))
+            };
+            BandProgress::Active {
+                kind: current.kind,
+                status: current.status.kind,
+                inner_station,
+                figure,
             }
         }
     }
@@ -5050,12 +5038,12 @@ effects:
         // elapsed time alone, never its own name a second time.
         match &band.lanes[1].progress {
             BandProgress::Active {
-                text,
-                has_inner_station,
+                inner_station,
+                figure,
                 ..
             } => {
-                assert!(!has_inner_station);
-                assert_eq!(text, "0.0s");
+                assert_eq!(inner_station, &None);
+                assert_eq!(figure, "0.0s");
             }
             other => panic!("{other:?}"),
         }
@@ -5155,12 +5143,12 @@ effects:
         // lane's own progress text names that inner step.
         match &lint.progress {
             BandProgress::Active {
-                text,
-                has_inner_station,
+                inner_station,
+                figure,
                 ..
             } => {
-                assert!(has_inner_station);
-                assert!(text.contains("scan"), "{text:?}");
+                assert_eq!(inner_station.as_deref(), Some("scan"));
+                assert!(figure.ends_with('s'), "{figure:?}");
             }
             other => panic!("{other:?}"),
         }

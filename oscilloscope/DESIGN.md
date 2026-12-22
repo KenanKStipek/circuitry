@@ -4628,6 +4628,12 @@ tokens are the ones osi kept for those steps (`RunModel::kept_tokens_under`), ad
 no step under it in the state has any, and never for a step still there.
 A sequential loop's station keeps its pass count (§6.3g).
 
+**A lane's text (issue #937).** A band lane's text never reaches past the band's closing column.
+An active lane keeps the running station's name and its figure -- a loop's `17 of 30`, any other
+step's elapsed time -- apart (`rail::BandProgress::Active`), and the name is cut with `⋯` to the
+cells the figure leaves (`⟳ edit_e⋯ 17 of 30`, `tui::flow_band_station_text`). Every other lane
+text is cut to the same column.
+
 ### 6.3h A watched run's plan (issue #933)
 
 `osi watch --plan doc.yml`, and a run attached from the Select screen, compile the plan with the
