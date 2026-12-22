@@ -362,137 +362,178 @@ keeps only the running rows; the title shortens to
 ### 2.3 Flow (`2`)
 
 ```text
- osi  demo.yml · ochre-desert · ● Running 3.6s                                                         FLOW    12:50:50 
-╭─ Flow · 6/14 · ▰ = 50 t · Following ─────────────────────────────────────────────────────────────────────────────────╮
-│ run                                                                                                                  │
-│                                                                                  ▾ Now 12:50:50 · 3.6s               │
-│■ Start   ── ✓ kind    ── ✓ tests   ── ◆ gate    ─┬─ ✓ reply   ─┴── ⟳ drafts  ═╦═ ● cats     ● pause 0.6s      ═╩══ · │
-│12:50:47     215 t +6%    3.0s         → then     │  389 t +47% │   3 wide     ╠═ ● dogs     ● pause 0.6s      ═╣   to│
-│cof 0.1.0    ▰▰▰▰▱▱▱▱     sleep 3      kind!=""   │  ▰▰▰▰▰▰▰▰   │   2 running  ╚═ · birds                      ═╝   us│
-│                                                  └─ · reply   ─┘                                                     │
-│                                                     not taken                                                        │
-│                                                                                                                      │
-│                                                                                                                      │
-│                                                                                                                      │
-│                                                                                                                      │
-│                                                                                                                      │
-│                                                                                                                      │
-│ ◂ Start   ▸ flaky · summary · End                                                                                    │
-│ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━────────────────────────── │
+ osi  change · verdant-warbler · ● Running 36.1s                                                       FLOW    17:48:02
+╭─ Flow · 20/50 · ▰ = 500 t · Following ───────────────────────────────────────────────────────────────────────────────╮
+│ run                              ▾ Now 17:48:02 · 36.1s                                                              │
+│ ✓ intake ── ✓ plan ── ✓ setup ── ● build ── · check ── · fix        ── · verify ── · ship ── · release ── · report   │
+│ 0.4s        20.4s     1.5s       13.9s      ~24s       ~17s            ~30s        <1s       <1s          <1s        │
+│             218 kt               of ~46s               runs 4 of 10                                                  │
+│ ╶─ build  ⟳ repos · 2 at once · 8 running ─────────────────────────────────────────────────────────────────────────╴ │
+│ ╠═ ● repo-a                                13.9s  ✓ plan_files ─ ● edit_files 3 of 10 ─ · compile ─ · test           │
+│ ║  ╠═ ● src/orders/guard.cs                 9.7s  prompt · writing · 210 t                                           │
+│ ║  ╠═ ● src/api/orders_controller.cs        2.2s  prompt · thinking 2.0s                                             │
+│ ║  ╠═ ● src/api/contracts/order.cs          2.0s  prompt · thinking 1.8s                                             │
+│ ║  ╚═ + 1 more running · 3 more done · 3 waiting                                                                     │
+│ ╚═ ● repo-b                                13.9s  ✓ plan_files ─ ◆ clean_first → else ─ ● edit_files 2 of 12 ─ · co⋯ │
+│    ╠═ ● ui/cart/controller.ts              10.1s  prompt · writing · 246 t                                           │
+│    ╠═ ● ui/orders/list.ts                  10.1s  prompt · writing · 228 t                                           │
+│    ╠═ ● ui/orders/detail.ts                 1.6s  prompt · thinking 1.4s                                             │
+│    ╚═ + 1 more running · 2 more done · 6 waiting                                                                     │
 │──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────│
-│ Totals ↑796 ↓69 · 865 t  +12% Usual  6/14 Effects  ETA 12:50:52  Cost —                                              │
+│ Totals ≈↑408k (318 kt cached) ↓3.4k · 411 kt  -35% Usual  20/50 Effects  ETA ~1m27s, +17s if fix runs  Cost —        │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-╭─ Pass 1 · cats · Selected ─────────────────────────────────╮╭─ Story · Decisions and Failures ───────────────────────╮
-│ Status   ● Running  pause · 0.6s · slot 1                  ││ 12:50:47 ■ run started · ochre-desert                  │
-│ Draft    ✓ Done  ↑118 ↓12 · 130 t  -16% vs usual 154 t     ││ 12:50:50 ◆ gate → then                                 │
-│ Produced Cats nap in sunbeams and judge you quietly.       ││ 12:50:50 ⟳ drafts · 3 passes · 2 wide                  │
-│                                                            ││                                                        │
-│                                                            ││                                                        │
-│                                                            ││                                                        │
+╭─ Pass 1 · pass 1 · Selected ───────────────────────────────╮╭─ Story · Decisions and Failures ───────────────────────╮
+│ Status   ● Running  edit_files · 9.7s · slot 1             ││ 17:47:46 ◆ reuse_checkout → else                       │
+│ Plan_files✓ Done  ↑29.9k (23.6 kt cached) ↓162 · 30.1 kt  -││ 17:47:48 ⟳ repos · 2 passes · 2 wide                   │
+│ Edit_files⟳ pass 4 of 10                                   ││ 17:47:51 ◆ clean_first → else                          │
+│                                                            ││ 17:47:51 ⟳ iter_1 › edit_files · 12 passes · 4 wide    │
+│                                                            ││ 17:47:51 ◆ clean_first → then                          │
+│                                                            ││ 17:47:52 ⟳ iter_0 › edit_files · 10 passes · 4 wide    │
 ╰────────────────────────────────────────────────────────────╯╰────────────────────────────────────────────────────────╯
- ✓ gate › reply finished · ↑348 ↓41 · 0.6s ago
- ←→ Scroll  ↑↓ Lane  enter In  esc Out  [/] Pass  f Follow  +/- Lanes  0-3 Screens                       ? Help  q Quit 
+ ✓ iter_3 › edit finished · ↑28.5k ↓238 · 0.4s ago
+ ←→ Scroll  ↑↓ Lane  enter In  esc Out  [/] Pass  f Follow  +/- Lanes  t Timeline  0-3 Screens           ? Help  q Quit
 ```
-*`frames/flow--normal--120x30.mock` · [png](frames/flow--normal--120x30.png)*
+*`frames/flow-lanes--build--120x30.mock` · [png](frames/flow-lanes--build--120x30.png)*
 
-**The level.** The rail draws one container's own steps at a time, never the whole plan flattened onto one
-track: a container with two or more steps of its own, or the run itself -- a container that is its parent's
-only step is never the level. While following, it is the innermost such container that holds everything
-running. The one exception is a container whose only step is itself a parallel section (a tree `dynamic` or
-tree `loop`): the section's own station and band draw in the wrapper's place as the level there, rather than
-the walk stopping one step short with no band at all. The breadcrumb above the rail names every loop container
-between the run's own root and the level shown, each with its own progress (`run › rounds 2 of ≤3 › items 2 of
-3` in `flow--nested--187x61`: a `while` loop's own bound, then an `each` loop's own total, a pass's label after
-its count when it has one), and every other container on the way down that is one of several of its own
-parent's steps (a `use` among other steps, a tree dynamic's own branch), with no count of its own -- a parent's
-lone step still folds away before the breadcrumb ever sees it; at the run's own level it reads `run` (this
-frame, `flow--parallel--187x61`), and cuts from the left with `⋯` when it does not fit, keeping the innermost
-levels.
+The run's phases sit on one track, and the running phase opens below it. The `flow-lanes--*` and
+`flow-timeline--*` frames are this section's; the `flow--*` frames show the rail and the sideways band osi draws
+today.
 
-**The rail.** Stations run left to right in plan order and grow off the right edge. A station is three lines in
-ten cells: glyph and name, the headline figure (`215 t +6%`, `3.0s`, `→ then`, `72 t`), and the bar or
-detail (`▰▰▰▰▱▱▱▱`, `sleep 3`, the condition `kind!=""`). Connectors are `──` for the past, the accent colour
-for the live edge, faint ahead. The run's own level keeps `■ Start` (the start time and engine under it) and
-`■ End`; an inner level has neither (`flow--nested--187x61`). `■ Start` stands for the run itself: `←`
-from the level's first station selects it, and the pane below the rail, `Start · Selected`, is the run's own,
-the same fields as the Tape's `Run Started` pane (the engine by its bare name, as the station shows it).
-`■ End` is never selected. A decision forks into its taken and untaken
-lanes (`· reply  not taken`). `▾ Now 12:50:50 · 3.6s` sits above the running station, the band's first live
-lane, or a running container drawn as one station.
+**The level.** While following, the Flow stays at the run's own level, however deep the work is. `enter` on a
+phase or a row goes into that container, `esc` goes one level out. A level gone into by hand is drawn the same
+way: its own steps on the track, its running step opened below. Only the run's own level has `■ Start` and
+`■ End`. The breadcrumb above the track reads `run` there; further in it names every loop, with its progress, and
+every other container on the way down (`run › rounds 2 of ≤3 › items 2 of 3`), and is cut from the left with `⋯`.
 
-**The band.** A parallel section -- a tree `dynamic` or tree `loop` -- draws at the level that holds it: its
-own station (`⟳ drafts`, `3 wide`, `2 running`), then a band of one-row lanes opening with `═╦═` and closing
-with `═╩══` on the rail's main row, `╠═`/`═╣` below and `╚═`/`═╝` on the last (this frame, `flow--parallel--
-187x61`). The band lists every branch or pass the section has, started or not -- waiting ones are lanes too
-(`· birds`) -- running first, then finished, then waiting, plan order inside each group. A lane names the
-branch, or for a tree loop the pass's own label, else the item, else `pass N` (`cats`, `dogs`, `birds`); its
-own progress names a running inner step with its own glyph (`● tests    ⟳ suite 1 of 3`), a single step's own
-name and running time, a finished duration and tokens, a waiting glyph and name, or `✗ <step>` once failed.
-Up to eight lanes show at once; past that, `↑↓` scrolls a window of seven lanes with the eighth row reading
-`⋯ N more`.
+**The track.** A phase is a step of the level shown, in plan order, `finally:` included. An `if` whose branches
+hold nothing but `report`s is not a phase: it is a decision under the phase before it (under the first phase when
+none comes before). Any other `if` is a phase. A station is its glyph and whole name, never cut, as wide as the
+widest of its three lines, and ` ── ` joins it to the next (muted for the past, the accent colour into the running
+phase, faint ahead). When the stations don't fit on one row, `■ Start` and `■ End` go first
+(`flow-lanes--build--120x30`; `--187x61` has room for both). If they still don't fit, the track wraps before the first station that
+runs over, and each row of it keeps its own two lines below. `▾ Now 17:48:02 · 36.1s` sits above the running
+station; it shares the breadcrumb's row when decisions are folded away (below).
 
-**Follow rule.** The rail never scrolls while Now is in view; it runs off the right edge instead. When Now would
-leave the view, the rail scrolls to a station boundary that puts Now at about 60 % of the width. The indicator line
-(`◂ Start   ▸ flaky · summary · End`) names what is off each edge; with nothing out of view it names the passes
-`[`/`]` go to instead (`◂ pass 1   ▸ pass 3` in `flow--nested--187x61`). The track under it shows the viewport,
-ending one cell before the pane's own border.
+**Under each phase**, two lines:
 
-**The band, folded.** `-` folds the band into one double-rail row, `══ 3 lanes + ══`, that reads `● 2 run ·
-1 wait`; `+` opens it again. It starts open when the pane has the rows, folded below 100 columns regardless of
-height:
+| Phase | First line | Second line |
+| --- | --- | --- |
+| finished | the time it took, `46.9s` | its tokens, `692 kt`; empty when it used none |
+| running | its time so far, `13.9s` | `of ~46s`, its usual time |
+| waiting | its usual time, `~17s` | `runs 4 of 10` when it did work in fewer than all of them |
 
-```text
- osi  demo.yml · ochre-desert · ● Running 3.6s                                                         FLOW    12:50:50 
-╭─ Flow · 6/14 · ▰ = 50 t · Following ─────────────────────────────────────────────────────────────────────────────────╮
-│ run                                                                                                                  │
-│                                                                                  ▾ Now 12:50:50 · 3.6s               │
-│■ Start   ── ✓ kind    ── ✓ tests   ── ◆ gate    ─┬─ ✓ reply   ─┴── ⟳ drafts  ══ 3 lanes + ══ · flaky   ── · summary ─│
-│12:50:47     215 t +6%    3.0s         → then     │  389 t +47% │   3 wide       ● 2 run      tool · ls…   usual 402  │
-│cof 0.1.0    ▰▰▰▰▱▱▱▱     sleep 3      kind!=""   │  ▰▰▰▰▰▰▰▰   │   2 running    · 1 wait     usual —                 │
-│                                                  └─ · reply   ─┘                                                     │
-│                                                     not taken                                                        │
-│                                                                                                                      │
-│                                                                                                                      │
-│                                                                                                                      │
-│                                                                                                                      │
-│                                                                                                                      │
-│                                                                                                                      │
-│ ◂ Start   ▸ End                                                                                                      │
-│ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━─────────── │
-│──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────│
-│ Totals ↑796 ↓69 · 865 t  +12% Usual  6/14 Effects  ETA 12:50:52  Cost —                                              │
-╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-╭─ Pass 1 · cats · Selected ─────────────────────────────────╮╭─ Story · Decisions and Failures ───────────────────────╮
-│ Status   ● Running  pause · 0.6s · slot 1                  ││ 12:50:47 ■ run started · ochre-desert                  │
-│ Draft    ✓ Done  ↑118 ↓12 · 130 t  -16% vs usual 154 t     ││ 12:50:50 ◆ gate → then                                 │
-│ Produced Cats nap in sunbeams and judge you quietly.       ││ 12:50:50 ⟳ drafts · 3 passes · 2 wide                  │
-│                                                            ││                                                        │
-│                                                            ││                                                        │
-│                                                            ││                                                        │
-╰────────────────────────────────────────────────────────────╯╰────────────────────────────────────────────────────────╯
- ✓ gate › reply finished · ↑348 ↓41 · 0.6s ago
- ←→ Scroll  ↑↓ Lane  enter In  esc Out  [/] Pass  f Follow  +/- Lanes  0-3 Screens                       ? Help  q Quit 
-```
-*`frames/flow--folded--120x30.mock` · [png](frames/flow--folded--120x30.png)*
+A `use` phase has no tokens of its own, in the state or in the history: its figure is the sum over the calls under
+it, sent and received.
 
-**Below the rail.** A selected step keeps its own pane as before, starting with the step's own `description:`,
-wrapped to the pane, when the effect has one, as the Tape's detail pane does; a container has none. A selected
-lane gets the pass pane instead (`tests · Selected` in `flow--parallel--187x61`: Status, one line per step,
-Produced), `Pass 1 · cats · Selected` the same pane for an each loop's own lane. The **Story** pane: the run's decisions and failures as a
-short log (`■ run started · ochre-desert`, `◆ gate → then`, `⟳ drafts · 3 passes · 2 wide`) -- a sequential
-loop's own line says nothing about its width, a parallel section's keeps it.
+**Usual times** come from osi's run history: the last ten runs of the document that ended ok and hold the phase,
+whatever version of the document they ran. That number of runs is *M*.
+- A phase **did work** in a run when any step under it ran, not counting an `if`, a loop, any other container or a
+  `report`: those also run when there is nothing to do. A phase that is a single prompt or tool did work when it ran.
+  *N* is the number of runs in which the phase did work.
+- The **usual time** is the median of the phase's time over those *N* runs only, and the range is their shortest and
+  longest. In the fixture `fix` did work in 4 runs of 10, about 17 s each time; the other six took a few
+  milliseconds and would pull a plain median to zero.
+- *M* has to be at least three, as in §3.5. Below that the usual time, `of`, `runs N of M` and the range are left out.
+  With *N* = 0 the station reads `runs 0 of 10` and no time.
+- A history record keeps at most 500 steps and folds the others into `(other)`, so the record has to say for each
+  phase whether it did work. In a record that doesn't, the steps it holds decide.
+- A usual time is rounded: `<1s`, whole seconds below a minute (`~24s`), whole minutes below an hour (`~31m`), then
+  `~1h26m`.
 
-**Keys.** `←→` scroll the rail (and turn follow off until `f`), `↑↓` select a band lane, `enter` shows a
-container's own level (passing through a single-step container), opens a merged quick-steps station in place,
-or, on any other step, opens it full screen, `esc` goes one level out and selects the station or lane it came
-from -- climbing past a sequential loop's own pass and past a container whose only step is a parallel section,
-never stopping the level at either -- `[`/`]` show the previous/next pass at the same depth within a sequential
-loop's own pass (crossing into an enclosing loop's own neighbouring pass at the ends; a tree loop's own lanes
-are a parallel section, never passes `[`/`]` step between), `+/-` open and close a band, `f` returns to the
-level where the work is, never a level picked by hand in between.
+**Decisions under their phase.** A finished phase hangs its decisions from its station with `└`. First come its
+failed steps, `✗ coverage failed`, in the warning colour when the failure was handled, and its warnings, `▲` and the
+message of a `report` with `level: warning`. Then come the `if`s that took `else`, by name (`◆ clean_first → else`,
+`×2` for the same one twice), and last a count of the rest, `+1 routine`. Routine is exactly the `if`s that took
+`then`. A failure or a warning is never counted away. Hangers share a row when they don't touch; one further down
+keeps a `│` up to its station (`flow-lanes--check--187x61`). When these rows would leave a running call without a row
+of its own, all of them fold away. The Story pane keeps every one, and the running phase's own are not on the track.
 
-**At 80×24 and below** (`flow--normal--80x24`, `flow--nested--80x24`, `flow--parallel--80x24`), the Story
-pane and `Following` drop; the band folds below 100 columns regardless of height.
+**The running phase, opened.** A rule under the track, notched `┴` at the phase's station, names the phase, what runs
+side by side in it and how many calls are running: `╶─ build  ⟳ repos · 2 at once · 8 running ──┴──╴`. A phase that
+is one loop or one `dynamic` names it there and its lanes follow directly. Below the rule there is a row per lane and
+a row per call at every level, joined by `╠═`, `╚═` and `║` (`flow-lanes--check--187x61`: three branches, two of them
+with a row per repository and its calls). Parallel sections open downward everywhere; there is no sideways band.
+
+- A **lane** is a branch, or a pass of a tree loop by its label, else its item, else `pass N`. Its row is glyph, name,
+  time and its own steps in plan order: `✓ plan_files ─ ● edit_files 3 of 10 ─ · compile ─ · test`, the count being
+  finished passes of all. Of its `if`s, only one that took `else` shows (`◆ clean_first → else`). A lane that holds
+  nothing but parallel lanes says how many run at once instead (`⟳ 2 at once`). A sequential loop is one row, `⟳`,
+  its name and `pass 2 of 3`, opened to the running pass only.
+- A **call** is a prompt or a tool. Its row is glyph, name, time and what it is doing. The name is the pass's label
+  when the call is the pass's only step, `label › step` when it isn't, else the step's own name.
+- Names, times and the doing column start in the same cell on every row, at every depth: the name column ends 48 cells
+  in at 187 columns and 42 at 120 and 80. A name that doesn't fit is cut with `⋯`.
+- **Order:** lanes in plan order. Calls: running (plan order), then finished and failed (latest first), then waiting
+  (plan order). The waiting passes of a loop whose list isn't known yet have no rows.
+- **Overflow:** every lane keeps its row. When the running calls don't all fit, the list with the most rows gives one
+  up at a time. When there is room left, the lists take one more row each in turn. What a list doesn't show is its last
+  row, `+ 1 more running · 3 more done · 3 waiting`; one call left over takes that row itself.
+
+**What a call is doing**, by kind:
+
+| Kind | Running | Finished | Waiting |
+| --- | --- | --- | --- |
+| prompt | `prompt · thinking 2.0s`, then `prompt · writing · 210 t` | `prompt · 28.8 kt`, sent and received | `prompt` |
+| tool | `tool · rules loaded`, the last line it printed; its command when it has printed none | its last line, else `exit 0`; failed: `exit 1` | `tool · task`, its command's name |
+| agent | `agent · turn 4 · bash task serve · context 30.3 kt` | `agent · 4 turns · 273 kt` | `agent` |
+
+Every value of a running call is its own `meta.live`: a prompt's `phase`, `phase_started_at` and `thinking_ms` (timed
+as in §3.4) and `tokens_received`, or `tokens_received_estimate` until the exact count is there; a tool's `stdout_tail`,
+else `stderr_tail`, last line that isn't blank; an agent's `turns`, `current_tool` and `context_tokens`. The command is
+`meta.params_rendered`; a finished tool's line comes from `meta.stdout`. An engine or adapter that sends no live fields
+leaves the kind alone, `prompt`. An agent with no tool running leaves that part out.
+
+**One agent running alone.** When the only running call is an agent, the rows below its own show what it is at
+(`flow-lanes--verify--187x61`): `doing` (turn, context, tool calls by tool, from `meta.live`), `said` (its last words)
+and `calls`, its last eight tool calls, latest first, each with glyph, clock, time, tool and target. The last two come
+from its transcript; without one they are left out. The pane below shows the same fields when that agent is the selected
+item, and then these rows are left out here. While following, the running agent is the selected item; the frame has
+another item selected and follow off.
+
+Below them, the `ahead` table: a row for each waiting phase with its usual time, its range, `runs N of M` (always, here)
+and its `description:`, cut at the edge. It gives up rows from its end before the agent's rows give up any. Any other
+single running call has the table right below its row.
+
+**ETA.** On the Totals row, a time still to go instead of a clock time:
+
+> what is left of the running phase's usual time (nothing once it is over it)
+> + the usual time of every waiting phase with *N* ≥ *M* ÷ 2
+
+A waiting phase that did work less often is named after it: `ETA ~1m27s, +17s if fix runs (4 of 10)`. In the frame,
+`build` has 31.7 s of its 45.6 s left, and `check`, `verify`, `ship`, `release` and `report` add 55.2 s. The ETA is
+written like a usual time, but with seconds from one minute up to an hour. When the row is too narrow, the counts in
+brackets go first, then the `if` part. A phase with no usual time adds nothing, and without any the ETA is `—`. When
+several phases run at once, the largest remainder counts. An ended run keeps its end time.
+
+**Timeline (`t`).** `flow-timeline--ended--187x61`. The same run against time; `t` again goes back to the stations.
+- **Scale:** the run from its start to now, or to its end, over the whole width right of the names, linear; the first
+  row states it (`1.1s per column`). Ticks are the smallest of 1, 2, 5, 10, 15, 30 s, 1, 2, 5, 10, 15, 30 min, 1, 2 h
+  that puts them at least twelve cells apart.
+- **Phases:** each has a line of its own, always: glyph, name, time, and `8 at once` when calls overlapped in it. On
+  its `─` span, `◆` marks a decision, `✗` a failure and `▲` a warning, at the moment it happened. The words of
+  "Decisions under their phase" stand beside the span, on the right, or on the left when the right has no room. A
+  waiting phase has no span.
+- **Calls:** a phase in which calls overlapped has a row for each call at once. A call goes, by start time, into the
+  first row that is free. The row is named after its longest call, with the call's lane in front
+  (`repo-b ui/orders/list.ts 11.4s`). A bar is green, in the warning colour for a handled failure and in the error
+  colour for any other, and is at least one cell long; two that follow each other keep a blank between them. A bar with
+  room for it carries its call's name and time, else the last part of the name.
+- **Folding:** when the rows don't fit, the ones with the least time under bars go first, over all phases, and the
+  phase's line says how many are left (`11 at once · 10 rows`).
+
+**Selection and the panes below.** While following, the first running row below the rule is selected: a lane, or the
+only running call. A selected call has its step's pane, starting with the step's own `description:`; a selected lane has
+the pass pane (`Pass 1 · Selected`: Status, one line per step, Produced); `■ Start` has the run's own pane, the same
+fields as the Tape's `Run Started`; `■ End` is never selected. The pane's title is what names the selection: the rows
+above carry no mark. The **Story** pane is the run's decisions and failures as a short log (`■ run started · change`,
+`◆ reuse_checkout → else`, `⟳ repos · 2 passes · 2 wide`); a sequential loop's line says nothing about its width.
+
+**Keys.** `←→` select a station (and turn follow off until `f`), `↑↓` a row below the rule, `enter` goes into a
+container or opens a call full screen, `esc` goes one level out and selects what it came from, `[`/`]` show the
+previous and next pass of a sequential loop, `+/-` open and fold the rows under the lanes, `t` switches between
+stations and timeline, `f` follows again, at the run's own level.
+
+**At 120×30** (`flow-lanes--build--120x30`) and **80×24** (`flow-lanes--build--80x24`), §5 says what folds.
 
 ### 2.4 Store (`3`)
 
@@ -803,7 +844,7 @@ Counts in chrome are `6 Done · 2 Running · 4 Ahead` and `6/14 Effects`.
 | Everywhere | `0`–`3` Screens (Tape, Signal, Flow, Store) · `T` Colour theme · `?` Help · `q` Quit, confirms while a run is live · `c` Cancel the run, confirms (listed in Help) · `esc` closes the help, or goes back to where the screen was opened from |
 | Tape | `↑↓` Select (`↑` from the top row reaches `■ Run Started`) · `enter` Open the step · `tab` Focus the detail pane (`↑↓`/`PgUp`/`PgDn`/`Home`/`End` scroll it, `esc` or `tab` again gives focus back; below 100 columns, where the pane never draws, neither does this key) · `p` Previews on or off · `t` Tokens: units or vs usual |
 | Signal | `←→` Scrub · `+/-` Zoom (50 ms to 1 min per column, then fit the whole run) · `Home` Cursor to the run's start · `End`/`n` Now · `enter` Open the step under the cursor |
-| Flow | `←→` Scroll (on the run's own level, `←` from the first station selects `■ Start`; `■ End` is never selected) · `↑↓` Lane · `enter` In · `esc` Out · `[/]` Pass · `f` Follow · `+/-` Lanes |
+| Flow | `←→` Scroll (on the run's own level, `←` from the first station selects `■ Start`; `■ End` is never selected) · `↑↓` Lane · `enter` In · `esc` Out · `[/]` Pass · `f` Follow · `+/-` Lanes · `t` Timeline, then `t` Stations to go back (in the key bar from 100 columns, in Help at every width) |
 | Store | `↑↓` Select · `enter` Open |
 | Select | `↑↓` Select · `enter` Open the run, or All |
 | All | `0`–`3` Screens on every tile · `←→↑↓` Focus · `enter` Open the focused run · `u` Combined Signal · `esc` Select |
@@ -820,8 +861,8 @@ and quits at once otherwise. Below 80 columns only the Tape is offered, so its k
 land on `■ Run Started`; also
 binding its own detail pane, once `tab` has given it focus) and belong in Help; on the Signal, `Home`/`End`
 are its own keys instead (the row above), never the Tape's list jump. `/` filter and `e` errors-only act on the
-Tape's rows and belong in Help. `t` cycles the theme today; the design uses `t` for the token column, so
-theme cycling moves to `T`. `s` (state tree) and `l` (log) swapped panes on the shipped Flow; this design has
+Tape's rows and belong in Help. `t` cycles the theme today; the design uses `t` for the Tape's token column
+and the Flow's timeline, so theme cycling moves to `T`. `s` (state tree) and `l` (log) swapped panes on the shipped Flow; this design has
 no such panes, so they go, as does `z` (folding is the Flow's `+/-`) and `v`. `Tab` is otherwise unnecessary:
 every other screen has one list with a cursor, nothing of its own to focus.
 
@@ -832,8 +873,10 @@ every other screen has one list with a cursor, nothing of its own to focus.
 | Size | What shows |
 | --- | --- |
 | 120×30 and up | The primary layout: main pane with its detail or Readings pane beside or below it. |
+| Flow at 120×30 | Keeps the track with its two lines, a row for every lane and the most rows for running calls. Folds: `■ Start` and `■ End`; the decisions; `▾ Now` onto the breadcrumb's row; calls past the pane into `+ N more` rows; the ETA's counts in brackets. A lane's steps are cut at the edge. |
 | 100–119 columns | The same layout; long titles and labels shorten. |
-| 80–99 columns | One pane: the Tape without its detail pane (`enter` opens details in place), Signal and Store without Readings, Flow with its band folded, `Following` dropped and no Story pane. |
+| 80–99 columns | One pane: the Tape without its detail pane (`enter` opens details in place), Signal and Store without Readings, Flow as in the next row, without `Following` and the Story pane. |
+| Flow at 80×24 | The track folds to one row: a glyph per phase, the running one's place, name, time and usual time (`✓✓✓●······ 4/10 build 13.9s of ~46s`). What is ahead folds to one row, `ahead  check ~24s · fix ~17s in 4 of 10 · verify ~30s · ship <1s · 2 more`. The decisions, `▾ Now`, the ETA's `if` part and the `t` hint are left out; a lane shows its running step only. The running calls keep the most rows. |
 | 60–79 columns | Tape only, without the time and info columns; `0-3` are not offered. |
 | rows 24–29 | Fewer preview rows; the Readings and Story panes are the first to go. |
 | below 60×24 | The too-small screen: the minimum and `osi --log`. |
