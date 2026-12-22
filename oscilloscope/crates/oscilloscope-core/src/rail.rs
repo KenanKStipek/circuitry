@@ -310,7 +310,7 @@ fn condition_text(path: &str, ctx: &Ctx<'_>) -> Option<String> {
 /// strips, with a CEL expression's whitespace squeezed out too, since
 /// a spaced-out `kind != ""` never fits the station's own width. A
 /// model-mode condition is prose and keeps its spaces (issue #945).
-fn condense_condition(condition: &ConditionInfo) -> String {
+pub(crate) fn condense_condition(condition: &ConditionInfo) -> String {
     let text = condition
         .text
         .replace("state.prime.", "")
