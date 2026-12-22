@@ -1,0 +1,74 @@
+name: build
+description: Edits the planned files in each repository, then compiles and tests it.
+interface:
+  inputs:
+    repos: {type: array, required: true}
+effects:
+  - type: loop
+    name: repos
+    flow: tree
+    max_concurrency: 2
+    each: {in: input.repos, as: repo}
+    label: "{{repo.name}}"
+    body:
+      - type: prompt
+        name: plan_files
+        provider: pi
+        model: staged/writer
+        prompt_type: json
+        schema:
+          type: array
+          items:
+            type: object
+            required: [path, change]
+            properties:
+              path: {type: string}
+              change: {type: string}
+        template: |
+          List the files to change in {{repo.name}}, with one line on each change.
+          {{#repo.files}}
+          - {{.}}
+          {{/repo.files}}
+
+      - type: if
+        name: clean_first
+        if: {mode: cel, expr: "state.repo.clean"}
+        then:
+          - type: tool
+            name: clean
+            provider: shell
+            params: {command: task, args: [clean, "{{repo.name}}"], allowed_commands: [task]}
+
+      - type: loop
+        name: edit_files
+        flow: tree
+        max_concurrency: 4
+        each: {in: prime.plan_files.value, as: file}
+        label: "{{file.path}}"
+        body:
+          - type: prompt
+            name: edit
+            provider: pi
+            model: staged/writer
+            template: |
+              Edit {{file.path}} in {{repo.name}}.
+              {{file.change}}
+
+      - type: if
+        name: regenerate_client
+        if: {mode: cel, expr: "size(state.prime.plan_files.value) > 40"}
+        then:
+          - type: tool
+            name: generate
+            provider: shell
+            params: {command: task, args: [generate, "{{repo.name}}"], allowed_commands: [task]}
+
+      - type: tool
+        name: compile
+        provider: shell
+        params: {command: task, args: [compile, "{{repo.name}}"], allowed_commands: [task]}
+
+      - type: tool
+        name: test
+        provider: shell
+        params: {command: task, args: [test, "{{repo.name}}"], allowed_commands: [task]}

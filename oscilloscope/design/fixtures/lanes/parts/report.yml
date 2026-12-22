@@ -1,0 +1,13 @@
+name: report
+description: Says what the run did and saves its summary.
+interface:
+  inputs:
+    repos: {type: array, required: true}
+effects:
+  - type: report
+    name: outcome
+    message: "The change is in {{#input.repos}}{{name}} {{/input.repos}}"
+  - type: tool
+    name: save_summary
+    provider: shell
+    params: {command: task, args: [save-summary], allowed_commands: [task]}

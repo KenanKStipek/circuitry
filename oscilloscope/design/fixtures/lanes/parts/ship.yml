@@ -1,0 +1,17 @@
+name: ship
+description: Writes the release note, then pushes and tags both repositories.
+interface:
+  inputs:
+    request: {type: string, required: true}
+effects:
+  - type: prompt
+    name: note
+    template: "One line for the release note: {{input.request}}"
+  - type: tool
+    name: push
+    provider: shell
+    params: {command: task, args: [push], allowed_commands: [task]}
+  - type: tool
+    name: tag
+    provider: shell
+    params: {command: task, args: [tag], allowed_commands: [task]}

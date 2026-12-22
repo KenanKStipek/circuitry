@@ -63,6 +63,9 @@ config.json
 # The osi design's fixture run config is a committed test fixture, not a user config.
 !oscilloscope/design/fixtures/config.json
 !oscilloscope/design/fixtures/long/config.json
+!oscilloscope/design/fixtures/lanes/config.json
+!oscilloscope/design/fixtures/lanes/*/build/
+!oscilloscope/design/fixtures/lanes/*/ended/state.json
 !tests/conformance/cases/*/config.json
 
 # ================================

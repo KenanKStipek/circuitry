@@ -1,0 +1,4 @@
+prime.needs_plan:
+  - {text: "Yes.", tokens_sent: 96, tokens_received: 2}
+prime.ship.note:
+  - {text: "Orders now carry a delivery window you can pick, change and cancel.", tokens_sent: 118, tokens_received: 15}

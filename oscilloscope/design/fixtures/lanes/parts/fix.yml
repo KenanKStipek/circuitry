@@ -1,0 +1,24 @@
+name: fix
+description: One agent fixes what the checks found; does nothing when they found nothing.
+interface:
+  inputs:
+    checks_found: {type: boolean, required: true}
+effects:
+  - type: if
+    name: anything_to_fix
+    if: {mode: cel, expr: "state.input.checks_found"}
+    then:
+      - type: tool
+        name: fix_findings
+        provider: agent
+        params:
+          engine: pi
+          model: staged/fixer
+          tools: [read, bash, edit]
+          transcript: transcripts/fix.jsonl
+          prompt: |
+            Fix what the checks found: line coverage in repo-b is under its floor.
+      - type: tool
+        name: recheck
+        provider: shell
+        params: {command: task, args: [recheck, repo-b], allowed_commands: [task]}

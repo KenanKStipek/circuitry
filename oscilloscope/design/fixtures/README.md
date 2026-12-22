@@ -57,3 +57,37 @@ end. `state.live.json` and `events.jsonl` are the run's own final ones; the `sig
 running), and `signal--ended--187x61` shows it after `run_end`. This document has no history of its own, so
 Usual and ETA read `—` in those frames. Absolute paths and the recording machine's own username were scrubbed
 the same way the runs above were.
+
+## `lanes/` — a long workflow: phases as `use` children, parallel calls inside them (issue #941)
+
+`lanes/change.yml` is shaped like a long agent workflow, scaled down to a little over two minutes. Its phases are
+`use` children (`lanes/parts/<phase>.yml`), each with a `description:`: `intake`, `plan`, `setup`, `build`, `check`,
+`fix`, `verify`, `ship`, then `release` and `report` in `finally:`. Between and inside them are named `if`s, of which
+some take `then` and some `else`. Each engine's directory (`cof/`, `electricity/`) holds one run of it, as four moments:
+
+- `build/`: both repositories at their files, at least six prompts running (some thinking, at least one a while into
+  writing), at least four finished, at least four still waiting. `compile` and `test` come after them.
+- `check/`: all three branches of the parallel `sweep` running: `inspect` with a prompt per file in both repositories,
+  `checks` with two shell checks running in each and one finished, and `typed`.
+- `verify/`: the one agent running alone, at least four turns in, with a tool call running.
+- `ended/`: the finished run. One check failed under `on_error: continue` (`coverage` in `repo-b`), and `fix` fixed it.
+
+A running moment holds `state.live.json` as the engine had written it at that instant, `events.jsonl` up to it,
+`taken-at` (the instant, in Unix seconds) and `transcripts/`, the agents' own transcripts up to it. Times that still run
+are measured to `taken-at`. `ended/` holds the same with the run's `state.json`.
+
+`lanes/hist/run-h1` to `run-h10` are ten earlier runs of the same document on cof, for the usual times: each one's final
+state (`state.live.json`), run at its own pace from 0.88 to 1.21 times the recorded run's. The checks found something in
+four of them; in the other six they all passed and `fix` did nothing.
+
+`needs_plan` and the release note are answered by the scripted adapter from `replies.yaml`. A scripted reply arrives all
+at once, so every prompt meant to be seen running goes to the `pi` adapter instead, and the agent steps to the `agent`
+tool. Both reach `fakes/pi`, and the shell steps reach `fakes/task`: staged commands with real pauses between their
+lines, which reach no network. `STAGED_PACE` scales the pauses (`fakes/staging.py`), and `STAGED_FAILURE` names the task
+that fails.
+
+Record it, with `cof` and `electricity` on `PATH`, with
+`python oscilloscope/scripts/record_fixtures.py --lanes-design-fixture`: the ten history runs side by side, then one run
+on each engine, about seven and a half minutes in all. The committed runs are replaced only once every run has finished.
+Absolute paths were replaced with `<SCRUBBED>`; nothing else was edited.
+`python oscilloscope/scripts/record_fixtures.py --check-no-leaked-paths` checks the committed files for one.
