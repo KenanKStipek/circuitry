@@ -425,8 +425,9 @@ const AXIS_ROWS: usize = 2;
 const CHART_ROWS_MIN: usize = 4;
 
 /// What fits in `height` rows below the axis' heads, the heading of the
-/// chart of all runs included. The chart gives way first, then the blank
-/// rows between the runs and the rest of the chart, then a running run's
+/// chart of all runs included. The chart gives way first, down to
+/// `CHART_ROWS_MIN`, which it keeps while the blank rows between the runs
+/// go, then the rest of the chart, then a running run's
 /// input into one row, the finished runs to their head rows, and last
 /// whole runs, from the end but for the selected one.
 pub fn fold(runs: &[LaneRows], selected: usize, height: usize) -> Fold {
@@ -447,6 +448,7 @@ pub fn fold(runs: &[LaneRows], selected: usize, height: usize) -> Fold {
         let lanes = taken + if spaced { runs.len() } else { 0 };
         let chart = room.saturating_sub(lanes + AXIS_ROWS) / 4 * 4;
         if chart >= CHART_ROWS_MIN {
+            let chart = if spaced { chart } else { CHART_ROWS_MIN };
             return fits(whole, spaced, chart);
         }
     }
@@ -933,6 +935,22 @@ mod tests {
         assert_eq!(fold(&FOUR, 0, 20), whole(false, 4));
         assert_eq!(fold(&FOUR, 0, 19), whole(false, 0));
         assert_eq!(fold(&FOUR, 0, 14), whole(false, 0));
+    }
+
+    #[test]
+    fn the_chart_does_not_grow_with_the_rows_the_blank_ones_leave() {
+        let ten = [RUNNING; 10];
+        let drawn = |height| {
+            let fold = fold(&ten, 0, height);
+            (fold.spaced, fold.chart)
+        };
+        assert_eq!(drawn(51), (true, 8));
+        assert_eq!(drawn(47), (true, 4));
+        assert_eq!(drawn(46), (false, 4));
+        assert_eq!(drawn(37), (false, 4));
+        assert_eq!(drawn(36), (false, 0));
+        let charts: Vec<usize> = (0..100).map(|height| drawn(height).1).collect();
+        assert!(charts.is_sorted(), "{charts:?}");
     }
 
     #[test]
