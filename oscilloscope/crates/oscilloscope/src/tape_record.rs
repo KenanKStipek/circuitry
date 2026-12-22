@@ -296,8 +296,7 @@ fn rule(
         format!("Now {}", clock.unwrap_or_default()),
         format::format_duration(elapsed_s),
     ];
-    let running = (record.phases.iter()).filter(|p| p.status == StatusKind::Running);
-    let running: Vec<&str> = running.map(|p| p.name.as_str()).collect();
+    let running = record.live_phases();
     if !running.is_empty() {
         parts.push(running.join(", "));
     }

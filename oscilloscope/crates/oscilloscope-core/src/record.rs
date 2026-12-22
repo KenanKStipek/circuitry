@@ -104,6 +104,15 @@ pub struct AheadPhase {
     pub in_runs: Option<(usize, usize)>,
 }
 
+impl Record {
+    /// The names of the phases that are running, or likely are.
+    pub fn live_phases(&self) -> Vec<&str> {
+        let live = self.phases.iter();
+        let live = live.filter(|phase| crate::track::is_live(phase.status));
+        live.map(|phase| phase.name.as_str()).collect()
+    }
+}
+
 impl RecordStep {
     pub fn is_failure(&self) -> bool {
         matches!(
@@ -859,6 +868,20 @@ mod tests {
         assert_eq!(shown(4)[0], HashSet::from([3]));
         assert_eq!(shown(4)[1], HashSet::from([1, 2]));
         assert_eq!(shown(5)[1], HashSet::from([0, 1, 2]));
+    }
+
+    /// osi attached to a run after a phase started: it is likely running.
+    #[test]
+    fn a_phase_that_is_likely_running_is_live() {
+        let mut phases = two_phases();
+        phases.push(phase("three", Vec::new()));
+        phases[1].status = StatusKind::LikelyRunning;
+        phases[2].status = StatusKind::Running;
+        let record = Record {
+            phases,
+            ..Record::default()
+        };
+        assert_eq!(record.live_phases(), ["two", "three"]);
     }
 
     #[test]
