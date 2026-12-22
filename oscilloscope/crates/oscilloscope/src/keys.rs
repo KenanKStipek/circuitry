@@ -262,7 +262,7 @@ pub struct App {
     pub signal_opened: std::collections::BTreeMap<String, bool>,
     /// What the Signal last drew: the ledger's rows, the selected one,
     /// and what `enter` does there.
-    pub signal_rows: Vec<String>,
+    pub signal_rows: std::rc::Rc<[String]>,
     pub signal_selected: Option<String>,
     pub signal_enter: Enter,
     /// Whether
@@ -396,7 +396,7 @@ impl App {
             flow_followed_row: None,
             signal_scale_top: 0.0,
             signal_opened: Default::default(),
-            signal_rows: Vec::new(),
+            signal_rows: Default::default(),
             signal_selected: None,
             signal_enter: Enter::Nothing,
             flow_has_selection: false,
@@ -3503,7 +3503,7 @@ mod tests {
         app.screen = Screen::Signal;
         app.signal_rows = ["prime.a", "prime.b", "prime.b.0", "prime.c"]
             .map(str::to_string)
-            .to_vec();
+            .into();
         app.signal_selected = Some(selected.to_string());
         app.signal_enter = enter;
         app

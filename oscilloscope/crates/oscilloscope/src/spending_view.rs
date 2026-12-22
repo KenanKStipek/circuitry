@@ -2,6 +2,7 @@
 //! from [`oscilloscope_core::spending_screen`].
 
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 use crate::theme::Theme;
 use crate::tui::{tape_deviation_style, tape_glyph, tape_glyph_style};
@@ -14,9 +15,7 @@ use oscilloscope_core::render::RowKind;
 use oscilloscope_core::spending::{
     Ahead, LedgerPhase, LedgerRow, PhaseState, Spend, Spending, round_top,
 };
-use oscilloscope_core::spending_screen::{
-    Fold, LedgerLine, LedgerView, SpendingScreen, axis_tick_step_s,
-};
+use oscilloscope_core::spending_screen::{Fold, LedgerLine, SpendingScreen, axis_tick_step_s};
 use oscilloscope_core::track::Doing;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -173,7 +172,7 @@ pub struct Drawn {
     /// The top of the chart's scale.
     pub scale_top: f64,
     /// The paths of the ledger's rows, from the top.
-    pub rows: Vec<String>,
+    pub rows: Rc<[String]>,
     pub selected: Option<String>,
     pub enter: Enter,
 }
@@ -211,25 +210,14 @@ pub fn draw(
     let is_ahead_shown = spending.ahead.is_some();
     let height = (area.height as usize)
         .saturating_sub(usize::from(ledger_y) + below_ledger + usize::from(is_ahead_shown) + 1);
-    let oscilloscope_core::spending_screen::Ledger { lines, selectable } =
-        spending.ledger(&LedgerView {
-            height,
-            steps_in_lanes: sizes.steps_in_lanes,
-            opened,
-            selected: screen.selected_row.as_deref(),
-        });
-    // The row that stands for the selection: its own, or the innermost
-    // one drawn that it is folded into.
-    let selected = lines.iter().rposition(|line| {
-        let (Some(path), Some(selected)) = (line.path(), screen.selected_row.as_deref()) else {
-            return false;
-        };
-        selected
-            .strip_prefix(path)
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+    let shown = screen.ledger(height, sizes.steps_in_lanes, opened);
+    let (lines, selected) = (&shown.lines, shown.selected);
+    let row = selected.and_then(|at| spending.row_of(&lines[at]));
+    let phase_at = selected.and_then(|at| match lines[at] {
+        LedgerLine::Phase(phase) | LedgerLine::Under(_, phase, _) => Some(phase),
+        _ => None,
     });
-    let selected_path = selected.and_then(|at| lines[at].path());
-    let selected_phase = selected_path.and_then(|path| spending.phase_of(path));
+    let selected_phase = phase_at.map(|at| &spending.phases[at]);
 
     let scale_top = draw_chart(&mut canvas, &sizes, screen, clock, scale_top, styles);
     if sizes.phases_below_axis {
@@ -261,6 +249,7 @@ pub fn draw(
         ledger.draw_line(
             &mut canvas,
             ledger_y + (i - from) as u16,
+            spending,
             line,
             selected == Some(i),
         );
@@ -295,27 +284,21 @@ pub fn draw(
         );
     }
 
-    let row = selected.and_then(|at| match &lines[at] {
-        LedgerLine::Phase(phase) => Some(&phase.row),
-        LedgerLine::Under(_, row) => Some(*row),
-        _ => None,
-    });
     let only_call = row.and_then(|row| row.only_call.clone());
     let enter = match (only_call, row, selected_phase) {
         (Some(call), ..) => Enter::OpenStep(call),
         (None, Some(_), Some(phase)) if !phase.row.children.is_empty() => {
-            let is_open = lines.iter().any(|line| match line {
-                LedgerLine::Under(_, row) => phase.row.children.contains(row),
-                _ => false,
-            });
+            let is_open = lines.iter().any(
+                |line| matches!(line, LedgerLine::Under(_, under, _) if Some(*under) == phase_at),
+            );
             Enter::Fold(phase.row.path.clone(), is_open)
         }
         _ => Enter::Nothing,
     };
     Drawn {
         scale_top,
-        selected: selected_path.map(str::to_string),
-        rows: selectable.into_iter().map(str::to_string).collect(),
+        selected: row.map(|row| row.path.clone()),
+        rows: shown.selectable.clone(),
         enter,
     }
 }
@@ -705,15 +688,28 @@ impl<'a> Ledger<'a> {
         canvas.put(self.calls_x, y, "CALLS", bold);
     }
 
-    fn draw_line(&self, canvas: &mut Canvas<'_>, y: u16, line: &LedgerLine<'_>, selected: bool) {
+    fn draw_line(
+        &self,
+        canvas: &mut Canvas<'_>,
+        y: u16,
+        spending: &Spending,
+        line: &LedgerLine,
+        selected: bool,
+    ) {
         match line {
-            LedgerLine::Phase(phase) => self.draw_phase(canvas, y, phase),
-            LedgerLine::Under(joint, row) => {
+            LedgerLine::Phase(phase) => self.draw_phase(canvas, y, &spending.phases[*phase]),
+            LedgerLine::Under(joint, ..) => {
+                let Some(row) = spending.row_of(line) else {
+                    return;
+                };
                 let x = canvas.put(4, y, joint, self.styles.border);
                 let is_step = display_width(joint) > 3;
                 self.draw_below(canvas, x, y, row, is_step);
             }
-            LedgerLine::Doing(row) => {
+            LedgerLine::Doing(phase) => {
+                let Some(row) = &spending.phases[*phase].doing else {
+                    return;
+                };
                 let styles = self.styles;
                 let x = canvas.put(4, y, "╚═ ", styles.border);
                 canvas.put(x, y, &format!("● {}", row.name), styles.accent);
@@ -989,6 +985,7 @@ mod tests {
             open_step: None,
             last_finished: None,
             head: TapeHead::Normal,
+            drawn_ledger: Default::default(),
         }
     }
 
@@ -1112,7 +1109,7 @@ mod tests {
         let (drawn, text) = draw_at((187, 61), &screen, 0.0, &opened);
         assert!(row_with("build", &text).starts_with("❯ ✓ build"), "{text}");
         assert_eq!(
-            drawn.rows,
+            *drawn.rows,
             [
                 "prime.plan",
                 "prime.build",

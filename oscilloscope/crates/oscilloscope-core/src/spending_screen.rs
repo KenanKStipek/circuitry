@@ -1,7 +1,9 @@
 //! The Signal screen (`design/tui-design.md` §2.2): the run's
 //! [`Spending`], and which rows of its ledger show.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 use crate::render::Row;
 use crate::screens::{
@@ -9,7 +11,6 @@ use crate::screens::{
     last_finished_row,
 };
 use crate::spending::{LedgerPhase, LedgerRow, PhaseState, Spending, SpendingSource};
-use crate::track::OpenRow;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct SpendingScreen {
@@ -22,6 +23,9 @@ pub struct SpendingScreen {
     pub open_step: Option<FocusedStep>,
     pub last_finished: Option<SignalLastFinished>,
     pub head: TapeHead,
+    /// The ledger last drawn, for as long as nothing it depends on
+    /// changes. A new state makes a new screen.
+    pub drawn_ledger: RefCell<Option<(LedgerView, Rc<Ledger>)>>,
 }
 
 impl SpendingScreen {
@@ -49,6 +53,31 @@ impl SpendingScreen {
             last_finished: last_finished_row(folded_rows, source.flat, source.plan, run_start_ts),
             head: build_run_head(run_start_ts, header, folded_rows, source.flat),
             spending,
+            drawn_ledger: RefCell::default(),
+        }
+    }
+
+    /// The ledger's rows at a size. Worked out once, not on every draw.
+    pub fn ledger(
+        &self,
+        height: usize,
+        steps_in_lanes: bool,
+        opened: &BTreeMap<String, bool>,
+    ) -> Rc<Ledger> {
+        let view = LedgerView {
+            height,
+            steps_in_lanes,
+            opened: opened.clone(),
+            selected: self.selected_row.clone(),
+        };
+        let mut drawn = self.drawn_ledger.borrow_mut();
+        match drawn.as_ref() {
+            Some((drawn_view, ledger)) if *drawn_view == view => ledger.clone(),
+            _ => {
+                let ledger = Rc::new(self.spending.ledger(&view));
+                *drawn = Some((view, ledger.clone()));
+                ledger
+            }
         }
     }
 
@@ -79,14 +108,16 @@ fn holds(row_path: &str, path: &str) -> bool {
         .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
 }
 
-/// A row of the ledger as drawn.
+/// A row of the ledger as drawn. Phases and rows are named by their
+/// index in [`Spending::phases`] and [`LedgerRow::children`].
 #[derive(Debug, Clone, PartialEq)]
-pub enum LedgerLine<'a> {
-    Phase(&'a LedgerPhase),
-    /// A lane or a step, after its `╠═ ` or `╚═ `.
-    Under(String, &'a LedgerRow),
+pub enum LedgerLine {
+    Phase(usize),
+    /// A lane or a step, after its `╠═ ` or `╚═ `: its phase, and then
+    /// the child to take at each level below that.
+    Under(String, usize, Vec<usize>),
     /// What a phase's only call is doing.
-    Doing(&'a OpenRow),
+    Doing(usize),
     /// This many phases as one row.
     Folded(Fold, usize),
 }
@@ -101,42 +132,49 @@ pub enum Fold {
 }
 
 /// The ledger at one height.
-pub struct Ledger<'a> {
-    pub lines: Vec<LedgerLine<'a>>,
+#[derive(Debug, Clone, PartialEq)]
+pub struct Ledger {
+    pub lines: Vec<LedgerLine>,
+    /// The line that stands for the selection: its own, or the innermost
+    /// one drawn that it is folded into.
+    pub selected: Option<usize>,
     /// The rows `↑↓` move over: those drawn, and the folded phases,
     /// which show again when selected.
-    pub selectable: Vec<&'a str>,
-}
-
-impl LedgerLine<'_> {
-    /// `None` for a row that can't be selected.
-    pub fn path(&self) -> Option<&str> {
-        match self {
-            LedgerLine::Phase(phase) => Some(&phase.row.path),
-            LedgerLine::Under(_, row) => Some(&row.path),
-            LedgerLine::Doing(_) | LedgerLine::Folded(..) => None,
-        }
-    }
+    pub selectable: Rc<[String]>,
 }
 
 /// Which rows of the ledger to show.
-pub struct LedgerView<'a> {
+#[derive(Debug, Clone, PartialEq)]
+pub struct LedgerView {
     pub height: usize,
     pub steps_in_lanes: bool,
     /// The phases `enter` opened or folded, by path.
-    pub opened: &'a BTreeMap<String, bool>,
-    pub selected: Option<&'a str>,
+    pub opened: BTreeMap<String, bool>,
+    pub selected: Option<String>,
 }
 
 /// The rows of an opened phase: its lanes, and with `steps` theirs.
-fn rows_below<'a>(row: &'a LedgerRow, lead: &str, steps: bool, out: &mut Vec<LedgerLine<'a>>) {
+/// `above` is where `row` is.
+fn rows_below(
+    row: &LedgerRow,
+    above: (usize, &[usize]),
+    lead: &str,
+    steps: bool,
+    out: &mut Vec<LedgerLine>,
+) {
+    let (phase, above) = above;
     for (i, child) in row.children.iter().enumerate() {
         let is_last = i + 1 == row.children.len();
         let joint = if is_last { "╚═ " } else { "╠═ " };
-        out.push(LedgerLine::Under(format!("{lead}{joint}"), child));
+        let at = [above, &[i]].concat();
+        out.push(LedgerLine::Under(
+            format!("{lead}{joint}"),
+            phase,
+            at.clone(),
+        ));
         if steps {
             let lead = format!("{lead}{}", if is_last { "   " } else { "║  " });
-            rows_below(child, &lead, steps, out);
+            rows_below(child, (phase, &at), &lead, steps, out);
         }
     }
 }
@@ -170,22 +208,29 @@ impl Spending {
         phase.map(|phase| &phase.row)
     }
 
-    /// The path of the phase whose row, or a row below it, is `path`.
-    pub fn phase_of(&self, path: &str) -> Option<&LedgerPhase> {
-        self.phases.iter().find(|p| holds(&p.row.path, path))
+    /// `None` for a line that can't be selected.
+    pub fn row_of(&self, line: &LedgerLine) -> Option<&LedgerRow> {
+        match line {
+            LedgerLine::Phase(phase) => Some(&self.phases.get(*phase)?.row),
+            LedgerLine::Under(_, phase, at) => {
+                let row = &self.phases.get(*phase)?.row;
+                at.iter().try_fold(row, |row, &i| row.children.get(i))
+            }
+            LedgerLine::Doing(_) | LedgerLine::Folded(..) => None,
+        }
     }
 
     /// The running phases open, then the finished ones in rows to
     /// spare, the largest first, each whole or not at all. What still
     /// doesn't fit then folds, in [`Fold`]'s order.
-    pub fn ledger(&self, view: &LedgerView<'_>) -> Ledger<'_> {
-        let below = |phase| {
-            let phase: &LedgerPhase = phase;
+    fn ledger(&self, view: &LedgerView) -> Ledger {
+        let mut below: Vec<Vec<LedgerLine>> = Vec::new();
+        for (at, phase) in self.phases.iter().enumerate() {
             let mut out = Vec::new();
-            rows_below(&phase.row, "", view.steps_in_lanes, &mut out);
-            out.extend(phase.doing.as_ref().map(LedgerLine::Doing));
-            out
-        };
+            rows_below(&phase.row, (at, &[]), "", view.steps_in_lanes, &mut out);
+            out.extend(phase.doing.as_ref().map(|_| LedgerLine::Doing(at)));
+            below.push(out);
+        }
         let mut opened: Vec<bool> = self
             .phases
             .iter()
@@ -194,7 +239,7 @@ impl Spending {
                 chosen.unwrap_or(phase.state == PhaseState::Running)
             })
             .collect();
-        let rows_of = |at: usize, open: bool| 1 + usize::from(open) * below(&self.phases[at]).len();
+        let rows_of = |at: usize, open: bool| 1 + usize::from(open) * below[at].len();
         let mut used: usize = (0..opened.len()).map(|at| rows_of(at, opened[at])).sum();
 
         let mut largest: Vec<usize> = (0..self.phases.len()).collect();
@@ -215,19 +260,15 @@ impl Spending {
         let mut lines = Vec::new();
         let mut selectable = Vec::new();
         for (at, phase) in self.phases.iter().enumerate() {
-            selectable.push(phase.row.path.as_str());
+            selectable.push(phase.row.path.clone());
             if folds[at].is_some() {
                 continue;
             }
-            lines.push(LedgerLine::Phase(phase));
+            lines.push(LedgerLine::Phase(at));
             if opened[at] {
-                let below = below(phase);
-                for line in &below {
-                    if let LedgerLine::Under(_, row) = line {
-                        selectable.push(&row.path);
-                    }
-                }
-                lines.extend(below);
+                let rows = below[at].iter().filter_map(|line| self.row_of(line));
+                selectable.extend(rows.map(|row| row.path.clone()));
+                lines.append(&mut below[at]);
             }
         }
         for fold in [Fold::Smallest, Fold::Ahead, Fold::WithoutTokens] {
@@ -236,13 +277,23 @@ impl Spending {
                 lines.push(LedgerLine::Folded(fold, count));
             }
         }
-        Ledger { lines, selectable }
+        let selected = view.selected.as_deref().and_then(|selected| {
+            lines.iter().rposition(|line| {
+                let row = self.row_of(line);
+                row.is_some_and(|row| holds(&row.path, selected))
+            })
+        });
+        Ledger {
+            lines,
+            selected,
+            selectable: selectable.into(),
+        }
     }
 
     /// Which phases share a row, given how many rows each has now. The
     /// selected phase and the running one keep theirs, and one phase
     /// alone never folds.
-    fn folds(&self, view: &LedgerView<'_>, rows_of: impl Fn(usize) -> usize) -> Vec<Option<Fold>> {
+    fn folds(&self, view: &LedgerView, rows_of: impl Fn(usize) -> usize) -> Vec<Option<Fold>> {
         let mut folds = vec![None; self.phases.len()];
         let fits = |folds: &[Option<Fold>]| {
             let own = (0..folds.len()).filter(|&at| folds[at].is_none());
@@ -255,7 +306,10 @@ impl Spending {
             .filter(|&at| {
                 let path = &self.phases[at].row.path;
                 self.phases[at].state != PhaseState::Running
-                    && !view.selected.is_some_and(|selected| holds(path, selected))
+                    && !view
+                        .selected
+                        .as_ref()
+                        .is_some_and(|selected| holds(path, selected))
             })
             .collect();
         for fold in [Fold::WithoutTokens, Fold::Ahead] {
@@ -371,12 +425,13 @@ mod tests {
         let view = LedgerView {
             height,
             steps_in_lanes: true,
-            opened: &opened,
-            selected,
+            opened,
+            selected: selected.map(str::to_string),
         };
-        let text = |line: &LedgerLine<'_>| match line {
-            LedgerLine::Phase(phase) => phase.row.name.clone(),
-            LedgerLine::Under(_, row) => format!("- {}", row.name),
+        let name = |line: &LedgerLine| spending.row_of(line).unwrap().name.clone();
+        let text = |line: &LedgerLine| match line {
+            LedgerLine::Phase(_) => name(line),
+            LedgerLine::Under(..) => format!("- {}", name(line)),
             LedgerLine::Doing(_) => "doing".to_string(),
             LedgerLine::Folded(fold, count) => format!("{fold:?} {count}"),
         };
@@ -483,13 +538,37 @@ mod tests {
         let view = LedgerView {
             height: 2,
             steps_in_lanes: true,
-            opened: &opened,
+            opened,
             selected: None,
         };
         assert_eq!(
-            run.ledger(&view).selectable,
+            *run.ledger(&view).selectable,
             ["prime.a", "prime.b", "prime.c"]
         );
+    }
+
+    /// Until the size, the selection or what `enter` opened changes.
+    #[test]
+    fn the_ledger_is_worked_out_once_for_several_draws() {
+        let mut screen = SpendingScreen {
+            spending: spending(vec![phase("a", PhaseState::Ended, 40, 2)]),
+            now_ts: String::new(),
+            selected_row: None,
+            open_step: None,
+            last_finished: None,
+            head: TapeHead::Normal,
+            drawn_ledger: RefCell::default(),
+        };
+        let none = BTreeMap::new();
+        let first = screen.ledger(5, true, &none);
+        assert!(Rc::ptr_eq(&first, &screen.ledger(5, true, &none)));
+        assert_eq!(first.lines.len(), 3);
+        assert_eq!(screen.ledger(1, true, &none).lines.len(), 1);
+        let folded = BTreeMap::from([("prime.a".to_string(), false)]);
+        assert_eq!(screen.ledger(5, true, &folded).lines.len(), 1);
+        screen.selected_row = Some("prime.a.iter_1.edit".to_string());
+        assert_eq!(screen.ledger(5, true, &none).selected, Some(2));
+        assert_eq!(screen.ledger(5, true, &folded).selected, Some(0));
     }
 
     #[test]
