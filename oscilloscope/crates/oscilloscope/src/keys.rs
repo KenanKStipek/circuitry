@@ -328,8 +328,11 @@ pub struct App {
     pub flow_phase_stations: Vec<String>,
     /// What the keys chose on the Signal.
     pub signal_view: crate::spending_view::SpendingView,
-    /// What the Signal last drew: the ledger's rows, the selected one,
-    /// and what `enter` does there.
+    /// The Signal's chart as last drawn, which `←→` and `+/-` move by.
+    pub signal_chart: oscilloscope_core::spending_chart::ChartSize,
+    /// What the Signal last drew: the rows of its ledger, or of Biggest
+    /// Calls while the keys are there, the selected one, and what
+    /// `enter` does on it.
     pub signal_rows: std::rc::Rc<[String]>,
     pub signal_selected: Option<String>,
     pub signal_enter: Enter,
@@ -469,6 +472,7 @@ impl App {
             flow_followed_row: None,
             flow_followed_call: None,
             signal_view: Default::default(),
+            signal_chart: Default::default(),
             signal_rows: Default::default(),
             signal_selected: None,
             signal_enter: Enter::Nothing,
@@ -592,7 +596,7 @@ impl App {
     }
 
     /// `↑↓` on the Signal: the next row of its ledger, which stops
-    /// following the running phase.
+    /// following the running phase, or the next of its biggest calls.
     fn signal_select_row(&mut self, delta: i32) {
         let selected = self.signal_selected.as_deref();
         let at = self
@@ -602,9 +606,40 @@ impl App {
             .unwrap_or(0);
         let last = self.signal_rows.len().saturating_sub(1);
         let next = at.saturating_add_signed(delta as isize).min(last);
-        if let Some(path) = self.signal_rows.get(next).cloned() {
-            self.select_tree_path(Some(path));
+        let Some(row) = self.signal_rows.get(next).cloned() else {
+            return;
+        };
+        if self.signal_view.on_calls {
+            self.signal_view.call = Some(row);
+        } else {
+            self.select_tree_path(Some(row));
             self.follow = false;
+        }
+    }
+
+    /// `tab`, and the keys of the Signal's chart. Zooming fits the
+    /// scale to the columns' new rates.
+    fn handle_signal_chart_key(&mut self, code: KeyCode) {
+        let view = &mut self.signal_view;
+        let size = self.signal_chart;
+        match code {
+            KeyCode::Tab => view.on_calls = !view.on_calls,
+            KeyCode::Left => view.chart.move_cursor(-1, size),
+            KeyCode::Right => view.chart.move_cursor(1, size),
+            KeyCode::Home => view.chart.to_start(),
+            KeyCode::Char('+' | '=') => {
+                view.chart.zoom_in(size);
+                view.scale_top = 0.0;
+            }
+            KeyCode::Char('-') => {
+                view.chart.zoom_out(size);
+                view.scale_top = 0.0;
+            }
+            KeyCode::End | KeyCode::Char('n') => {
+                view.chart.back_to_now();
+                self.follow = true;
+            }
+            _ => {}
         }
     }
 
@@ -1056,11 +1091,17 @@ impl App {
             KeyCode::Down | KeyCode::Char('j') if self.screen == Screen::Signal => {
                 self.signal_select_row(1)
             }
-            KeyCode::PageUp
-            | KeyCode::PageDown
+            KeyCode::Tab
+            | KeyCode::Left
+            | KeyCode::Right
             | KeyCode::Home
             | KeyCode::End
-            | KeyCode::Char('g' | 'G')
+            | KeyCode::Char('n' | '+' | '=' | '-')
+                if self.screen == Screen::Signal && !self.tape_fullscreen_step =>
+            {
+                self.handle_signal_chart_key(key.code)
+            }
+            KeyCode::PageUp | KeyCode::PageDown | KeyCode::Char('g' | 'G')
                 if self.screen == Screen::Signal => {}
             KeyCode::Up | KeyCode::Char('k') => self.move_or_scroll(rows, state_rows, -1),
             KeyCode::Down | KeyCode::Char('j') => self.move_or_scroll(rows, state_rows, 1),
@@ -3712,6 +3753,61 @@ mod tests {
         assert_eq!(app.selected_path.as_deref(), Some("prime.a.ask"));
         app.handle_key(key(KeyCode::Esc), &[], &[], true, false, None);
         assert!(!app.tape_fullscreen_step);
+    }
+
+    #[test]
+    fn tab_moves_the_signals_keys_to_its_biggest_calls_and_back() {
+        let mut app = signal_app("prime.b", Enter::OpenStep("prime.b.0".to_string()));
+        app.handle_key(key(KeyCode::Tab), &[], &[], true, false, None);
+        assert!(app.signal_view.on_calls);
+        app.handle_key(key(KeyCode::Down), &[], &[], true, false, None);
+        assert_eq!(app.signal_view.call.as_deref(), Some("prime.b.0"));
+        // The ledger goes on following the running phase.
+        assert!(app.follow && app.selected_path.is_none());
+        app.handle_key(key(KeyCode::Enter), &[], &[], true, false, None);
+        assert!(app.tape_fullscreen_step);
+        assert_eq!(app.selected_path.as_deref(), Some("prime.b.0"));
+        // The open step has no pane to go to and no chart.
+        let view = app.signal_view.clone();
+        for code in [KeyCode::Tab, KeyCode::Left, KeyCode::Char('+')] {
+            app.handle_key(key(code), &[], &[], true, false, None);
+        }
+        assert_eq!(app.signal_view, view);
+        app.handle_key(key(KeyCode::Esc), &[], &[], true, false, None);
+        assert!(!app.tape_fullscreen_step && app.signal_view.on_calls);
+        app.handle_key(key(KeyCode::Tab), &[], &[], true, false, None);
+        assert!(!app.signal_view.on_calls);
+    }
+
+    #[test]
+    fn the_signals_chart_keys_move_its_cursor_and_zoom() {
+        let mut app = signal_app("prime.b", Enter::Nothing);
+        app.signal_chart = oscilloscope_core::spending_chart::ChartSize {
+            length_s: 250.0,
+            width: 100,
+            ended: false,
+        };
+        let size = app.signal_chart;
+        let press = |app: &mut App, code| {
+            app.handle_key(key(code), &[], &[], true, false, None);
+            let chart = &app.signal_view.chart;
+            (chart.cursor(size).map(|(x, _)| x), chart.zoom_step(size))
+        };
+        assert_eq!(press(&mut app, KeyCode::Left), (Some(98), None));
+        assert_eq!(press(&mut app, KeyCode::Left), (Some(97), None));
+        assert_eq!(press(&mut app, KeyCode::Right), (Some(98), None));
+        assert_eq!(press(&mut app, KeyCode::Home), (Some(0), None));
+        // The scale is fitted to the columns of the new step.
+        app.signal_view.scale_top = 4e6;
+        assert_eq!(press(&mut app, KeyCode::Char('+')), (Some(0), Some(5)));
+        assert_eq!(app.signal_view.scale_top, 0.0);
+        assert_eq!(press(&mut app, KeyCode::Char('-')), (Some(0), None));
+        for now in [KeyCode::Char('n'), KeyCode::End] {
+            press(&mut app, KeyCode::Home);
+            app.follow = false;
+            assert_eq!(press(&mut app, now), (None, None));
+            assert!(app.follow);
+        }
     }
 
     #[test]

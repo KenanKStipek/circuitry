@@ -65,8 +65,8 @@ pub struct DrawnCalls {
     pub enter: Enter,
 }
 
-#[allow(clippy::too_many_arguments)]
 /// The heads at `y`, and the calls in `height` rows below them.
+#[allow(clippy::too_many_arguments)]
 pub fn draw_calls(
     canvas: &mut Canvas<'_>,
     (y, height): (u16, usize),
@@ -198,9 +198,10 @@ impl CallsView<'_> {
                 self.put_name(canvas, x, y, &parts);
             }
         }
-        // What `N kt each` is wider than its column moves the rest.
+        // A text too wide for the column moves what is right of it.
         let context = context_text(call);
-        let over = display_width(&context).saturating_sub(11) as u16;
+        let column = self.columns.context_end - self.columns.turns_end;
+        let over = (display_width(&context) as u16 + 1).saturating_sub(column);
         self.draw_figures(canvas, y, &call.spend, over, (styles.bar, styles.text));
         let turns = match call.spend.turns {
             0 => "—".to_string(),
@@ -312,5 +313,172 @@ impl CallsView<'_> {
             let names: Vec<String> = others.iter().map(BiggestCall::name).collect();
             canvas.put(x, y, &names.join(" · "), muted);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme::ThemeName;
+    use oscilloscope_core::model::StatusKind;
+    use oscilloscope_core::spending::{CallKind, LedgerPhase, LedgerRow, PhaseState};
+    use ratatui::buffer::Buffer;
+    use ratatui::layout::Rect;
+
+    fn agent() -> BiggestCall {
+        let spend = Spend {
+            tokens: 218_000,
+            cost_usd: Some(0.2),
+            turns: 7,
+            agents: 1,
+            ..Default::default()
+        };
+        BiggestCall {
+            id: "prime.plan.write".to_string(),
+            kind: CallKind::Agent,
+            phase: "plan".to_string(),
+            step: Some("write".to_string()),
+            status: StatusKind::Done,
+            spend,
+            cached: Some(0.8),
+            context: Some((Some(18_400), 43_000)),
+            each: None,
+            model: Some("m".to_string()),
+            calls: vec![single("prime.plan.write", spend)],
+        }
+    }
+
+    fn single(path: &str, spend: Spend) -> SingleCall {
+        SingleCall {
+            id: path.to_string(),
+            path: path.to_string(),
+            passes: String::new(),
+            status: StatusKind::Done,
+            spend,
+            cached: Some(0.7),
+        }
+    }
+
+    /// Two prompts of a loop.
+    fn prompts() -> BiggestCall {
+        let spend = |tokens, prompts| Spend {
+            tokens,
+            prompts,
+            ..Default::default()
+        };
+        BiggestCall {
+            id: "prime.build.edit".to_string(),
+            kind: CallKind::Prompt,
+            phase: "build".to_string(),
+            step: Some("edit".to_string()),
+            spend: spend(57_200, 2),
+            cached: Some(0.7),
+            context: None,
+            each: Some(28_600),
+            calls: vec![
+                single("prime.build.edit.iter_1", spend(30_000, 1)),
+                single("prime.build.edit.iter_0", spend(27_200, 1)),
+            ],
+            ..agent()
+        }
+    }
+
+    fn draw(width: u16, calls: Vec<BiggestCall>, selected: Option<&str>) -> (DrawnCalls, String) {
+        // The largest phase, which has a full bar.
+        let row = LedgerRow {
+            path: "prime.plan".to_string(),
+            name: "plan".to_string(),
+            status: StatusKind::Done,
+            spend: agent().spend,
+            passes: None,
+            waiting: 0,
+            only_call: None,
+            children: Vec::new(),
+        };
+        let spending = Spending {
+            phases: vec![LedgerPhase {
+                state: PhaseState::Ended,
+                span_s: None,
+                usual: None,
+                row,
+                doing: None,
+            }],
+            calls,
+            ..Default::default()
+        };
+        let area = Rect::new(0, 0, width, 7);
+        let mut buffer = Buffer::empty(area);
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let mut canvas = Canvas {
+            buffer: &mut buffer,
+            area,
+        };
+        let drawn = draw_calls(
+            &mut canvas,
+            (1, 3),
+            width,
+            &spending,
+            &HashSet::new(),
+            selected,
+            true,
+            (&theme, &Styles::new(&theme, theme.border_focused)),
+        );
+        let rows: Vec<String> = (0..area.height)
+            .map(|y| (0..width).map(|x| buffer[(x, y)].symbol()).collect())
+            .collect();
+        (drawn, rows.join("\n"))
+    }
+
+    /// The words of the first row with `text`.
+    fn row_with(text: &str, screen: &str) -> String {
+        let row = screen.lines().find(|row| row.contains(text));
+        let row = row.unwrap_or_else(|| panic!("no {text:?} in:\n{screen}"));
+        row.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+
+    #[test]
+    fn a_call_has_every_figure_at_each_width() {
+        for (width, bar, kind) in [
+            (187, true, " agent · m"),
+            (149, true, " agent · m"),
+            (110, true, " agent · m"),
+            (109, false, ""),
+            (80, false, ""),
+        ] {
+            let (_, screen) = draw(width, vec![agent(), prompts()], None);
+            assert_eq!(
+                row_with("CALL", &screen),
+                "CALL TOKENS SHARE TURNS CONTEXT COST CACHED"
+            );
+            let agent = row_with("plan", &screen);
+            assert_eq!(agent.contains('▰'), bar, "{width}: {agent}");
+            let figures = format!("7 18k → 43k $0.20 80%{kind}");
+            assert!(agent.ends_with(&figures), "{width}: {agent}");
+            // The widest text of the column leaves the cached share whole.
+            let prompts = row_with("build", &screen);
+            assert!(prompts.contains("— 28.6 kt each"), "{width}: {prompts}");
+            assert!(prompts.contains(" 70%"), "{width}: {prompts}");
+        }
+    }
+
+    #[test]
+    fn the_mark_is_on_the_selected_call_else_on_the_largest() {
+        let calls = || vec![agent(), prompts()];
+        let (drawn, screen) = draw(187, calls(), None);
+        assert_eq!(*drawn.rows, ["prime.plan.write", "prime.build.edit"]);
+        assert!(row_with("plan", &screen).starts_with("❯ ✓"), "{screen}");
+        assert_eq!(drawn.enter, Enter::OpenStep("prime.plan.write".to_string()));
+        // A shared row opens its largest prompt, also when the selected
+        // prompt has no row of its own.
+        for selected in ["prime.build.edit", "prime.build.edit.iter_0"] {
+            let (drawn, screen) = draw(187, calls(), Some(selected));
+            assert!(row_with("build", &screen).starts_with("❯ ✓"), "{screen}");
+            assert_eq!(drawn.selected.as_deref(), Some("prime.build.edit"));
+            let largest = "prime.build.edit.iter_1".to_string();
+            assert_eq!(drawn.enter, Enter::OpenStep(largest));
+        }
+        let (drawn, screen) = draw(187, Vec::new(), None);
+        assert!(screen.contains("no calls yet"));
+        assert!(drawn.rows.is_empty() && drawn.enter == Enter::Nothing);
     }
 }

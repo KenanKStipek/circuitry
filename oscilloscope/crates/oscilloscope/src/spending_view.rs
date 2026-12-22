@@ -54,18 +54,14 @@ impl Sizes {
             100..=149 => (44, 30, 10),
             _ => (34, 20, 10),
         };
-        // Even, for the label at half of the scale.
-        let chart_rows = match height {
-            40.. => (6 + (height - 40) / 4 * 2).min(16),
-            30..=39 => 6,
-            _ => 4,
+        let (chart_rows, calls_rows) = match height {
+            40.. => tall_rows(height),
+            30..=39 => (6, 0),
+            _ => (4, 0),
         };
         Sizes {
             chart_rows,
-            calls_rows: match height {
-                40.. => (7 + (height - 40) / 3).min(14),
-                _ => 0,
-            },
+            calls_rows,
             spaced: chart_rows >= 8,
             chart_x,
             bar_x,
@@ -77,6 +73,20 @@ impl Sizes {
             spent: height >= 30,
         }
     }
+}
+
+/// The rows of the chart and of the Biggest Calls pane at 40 rows and
+/// more. From 61 rows down the calls give up the 4 rows their prompts
+/// open in, the chart 10, the ledger the 4 its finished phases open in,
+/// and then the calls 3 that the smallest ones have. So what folds does
+/// it in §2.2's order, and the lower chart leaves the running phase its
+/// lanes.
+fn tall_rows(height: u16) -> (u16, u16) {
+    let short = 61_u16.saturating_sub(height);
+    // The chart stays even, for the label at half of its scale.
+    let of_the_chart = short.saturating_sub(4).min(10).next_multiple_of(2);
+    let of_the_calls = short.min(4) + short.saturating_sub(18);
+    (16 - of_the_chart, 14 - of_the_calls)
 }
 
 pub struct Styles {
@@ -148,6 +158,10 @@ impl Canvas<'_> {
 
     pub(crate) fn mark_selected(&mut self, y: u16, styles: &Styles) {
         self.put(2, y, "❯", styles.accent);
+        self.put_selected_ground(y, styles);
+    }
+
+    fn put_selected_ground(&mut self, y: u16, styles: &Styles) {
         let row = Rect {
             x: self.area.x + 1,
             y: self.area.y + y,
@@ -181,16 +195,17 @@ pub fn calls_rows(terminal: Rect) -> u16 {
 }
 
 /// The title, without the parts that don't fit.
-pub fn title(spending: &Spending, view: &ChartView, terminal: Rect) -> String {
+pub fn title(spending: &Spending, view: &SpendingView, terminal: Rect) -> String {
     let sizes = Sizes::new(terminal);
     let size = chart_size(spending, terminal);
-    let key = match (sizes.ledger_rule, spending.ended) {
+    // The bars' key, where the ledger has no rule to show it.
+    let key = match (sizes.ledger_rule || view.on_calls, spending.ended) {
         (true, _) => "",
         (false, true) => " · ▰ Used",
         (false, false) => " · ▰ Used ▱ Still to Come",
     };
     let what = "Signal · Input per Minute";
-    if let Some(step) = view.zoom_step(size) {
+    if let Some(step) = view.chart.zoom_step(size) {
         return format!("{what} · {} per Column{key}", ZOOM_STEPS[step].1);
     }
     let column_s = Window::whole(size.length_s, size.width).column_s;
@@ -331,7 +346,8 @@ pub fn draw(
             ledger_y + (i - from) as u16,
             spending,
             line,
-            selected == Some(i) && !view.on_calls,
+            selected == Some(i),
+            !view.on_calls,
         );
     }
     // Above the Totals row and the pane's border.
@@ -859,6 +875,7 @@ impl<'a> Ledger<'a> {
         spending: &Spending,
         line: &LedgerLine,
         selected: bool,
+        has_focus: bool,
     ) {
         match line {
             LedgerLine::Phase(phase) => self.draw_phase(canvas, y, &spending.phases[*phase]),
@@ -897,7 +914,13 @@ impl<'a> Ledger<'a> {
             }
         }
         if selected {
-            canvas.mark_selected(y, self.styles);
+            // Without the keys the row keeps its ground, as its phase
+            // does under the chart.
+            if has_focus {
+                canvas.mark_selected(y, self.styles);
+            } else {
+                canvas.put_selected_ground(y, self.styles);
+            }
         }
     }
 
@@ -1238,7 +1261,7 @@ mod tests {
         let title_at = |length_s, width, height| {
             let screen = screen(length_s, false, 1.0, Vec::new());
             let terminal = Rect::new(0, 0, width, height);
-            title(&screen.spending, &ChartView::default(), terminal)
+            title(&screen.spending, &SpendingView::default(), terminal)
         };
         let whole = "Signal · Input per Minute · Whole Run";
         assert_eq!(
@@ -1253,6 +1276,89 @@ mod tests {
             title_at(36.1, 80, 24),
             format!("{whole} · ▰ Used ▱ Still to Come")
         );
+    }
+
+    #[test]
+    fn the_title_names_each_zoom_step_and_the_whole_run_past_the_last() {
+        let terminal = Rect::new(0, 0, 187, 61);
+        // Longer than the chart at a minute per column.
+        let screen = screen(10_000.0, false, 1.0, Vec::new());
+        let size = chart_size(&screen.spending, terminal);
+        let mut view = SpendingView::default();
+        let whole = title(&screen.spending, &view, terminal);
+        assert!(whole.contains("· Whole Run · 1m15s per Column"), "{whole}");
+        let steps = [
+            "1 min", "30 s", "10 s", "5 s", "2 s", "1 s", "500 ms", "200 ms", "100 ms", "50 ms",
+        ];
+        for step in steps {
+            view.chart.zoom_in(size);
+            assert_eq!(
+                title(&screen.spending, &view, terminal),
+                format!("Signal · Input per Minute · {step} per Column")
+            );
+        }
+        for _ in steps {
+            view.chart.zoom_out(size);
+        }
+        assert_eq!(title(&screen.spending, &view, terminal), whole);
+    }
+
+    /// The rows of the chart and of Biggest Calls, and the ledger's.
+    fn rows_at(height: u16) -> (u16, u16, u16) {
+        let sizes = Sizes::new(Rect::new(0, 0, 187, height));
+        // The header, status line and key bar; the pane's borders, the
+        // axis, the phases, the rule, the heads, the sums and Totals.
+        let ledger = height - 3 - sizes.calls_rows - sizes.chart_rows - 11;
+        (sizes.chart_rows, sizes.calls_rows, ledger)
+    }
+
+    #[test]
+    fn the_rows_opened_in_biggest_calls_fold_first() {
+        assert_eq!(rows_at(61), (16, 14, 17));
+        for (height, calls) in [(60, 13), (59, 12), (58, 11), (57, 10)] {
+            assert_eq!(rows_at(height), (16, calls, 17), "{height}");
+        }
+        // Rows past the frame's are the ledger's.
+        assert_eq!(rows_at(70), (16, 14, 26));
+    }
+
+    #[test]
+    fn the_chart_gets_lower_before_the_ledger_gives_up_a_row() {
+        for height in 47..=56 {
+            let (chart, calls, ledger) = rows_at(height);
+            assert_eq!(chart, 6 + (height - 47) / 2 * 2, "{height}");
+            assert_eq!(calls, 10, "{height}");
+            assert_eq!(ledger, 17 + (height - 47) % 2, "{height}");
+        }
+    }
+
+    #[test]
+    fn the_rows_for_finished_phases_fold_second() {
+        for (height, ledger) in [(46, 16), (45, 15), (44, 14), (43, 13)] {
+            assert_eq!(rows_at(height), (6, 10, ledger), "{height}");
+        }
+    }
+
+    #[test]
+    fn the_smallest_calls_fold_last_above_40_rows() {
+        for (height, calls) in [(42, 9), (41, 8), (40, 7)] {
+            assert_eq!(rows_at(height), (6, calls, 13), "{height}");
+        }
+    }
+
+    #[test]
+    fn below_40_rows_the_calls_the_steps_in_lanes_and_the_rule_go() {
+        let at = |height| {
+            let sizes = Sizes::new(Rect::new(0, 0, 187, height));
+            (
+                (sizes.calls_rows, sizes.steps_in_lanes, sizes.ledger_rule),
+                (sizes.chart_rows, sizes.phases_below_axis, sizes.spent),
+            )
+        };
+        assert_eq!(at(40), ((7, true, true), (6, true, true)));
+        assert_eq!(at(39), ((0, false, false), (6, true, true)));
+        assert_eq!(at(30), ((0, false, false), (6, true, true)));
+        assert_eq!(at(29), ((0, false, false), (4, false, false)));
     }
 
     #[test]
