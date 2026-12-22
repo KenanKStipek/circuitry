@@ -469,10 +469,10 @@ a row per repository and its calls). Parallel sections open downward everywhere;
 - **Order:** lanes in plan order. Calls: running (plan order), then finished and failed (latest first), then waiting
   (plan order). The waiting passes of a loop whose list isn't known yet have no rows.
 - **Room:** every lane keeps its row, and every running call has a row while there is room. The rows to spare then go
-  round the lanes in turn, one each, starting with the lane that has the most running calls, ties in lane order, and
-  show finished, then waiting calls. What a lane doesn't show is one last row, `+ 3 more done · 2 waiting`; when one
-  call is left over, it takes that row itself. In `flow--check--187x61` one row is to spare after the running calls, and
-  it goes to `repo-a` under `inspect`, the first of the two lanes with three of them.
+  round the innermost lanes in turn, one each, starting with the one that has the most running calls, ties in lane
+  order, and show finished, then waiting calls. What a lane doesn't show is one last row, `+ 3 more done · 2 waiting`;
+  when one call is left over, it takes that row itself. In `flow--check--187x61` one row is to spare after the running
+  calls, and it goes to `repo-a` under `inspect`, the first of the two lanes with three of them.
 - **Too little room** for the running calls: the lane showing the most calls gives up one at a time, ties in lane order,
   and its last row counts those first (`+ 1 more running · 3 more done · 3 waiting`, `flow--build--120x30`).
 
@@ -490,14 +490,15 @@ A running call's values are its own `meta.live`: a prompt's `phase`, `phase_star
 `meta.stdout`. An engine or adapter that sends no live fields leaves the kind alone, `prompt`.
 
 A running agent's text is `turn N · <tool> <target> · ctx <N>k`. The turn is `meta.live.turns`, the tool's name
-`meta.live.current_tool.name`, and the context `meta.live.context_tokens` in whole thousands. `current_tool` has no
-target: that is the target of the last tool call opened and not yet closed in the agent's transcript, which osi already
-reads for the agent's pane. With no readable transcript the tool's name stands alone (`turn 4 · bash · ctx 30k`), and
-between two tool calls that part is left out. A finished agent's turns are `meta.raw.turns`.
+`meta.live.current_tool.name`, and the context `meta.live.context_tokens`, rounded to the nearest thousand; without
+`context_tokens` the `ctx` part is left out. `current_tool` has no target: that is the target of the last tool call
+opened and not yet closed in the agent's transcript, which osi already reads for the agent's pane. With no readable
+transcript the tool's name stands alone (`turn 4 · bash · ctx 30k`), and between two tool calls that part is left out. A
+finished agent's turns are `meta.raw.turns`.
 
 **One agent running alone.** When the only running call is an agent, its own row says which one it is,
-`agent · <adapter> · <model>` (`agent · pi · staged/verifier`), and the rows below it say what it is at
-(`flow--verify--187x61`):
+`agent · <engine> · <model>` from `meta.live.engine` and `meta.live.model` (`agent · pi · staged/verifier`), and the
+rows below it say what it is at (`flow--verify--187x61`):
 - `doing`: the text above, turn, tool with its target, and context, then its tool calls by tool
   (`4 tool calls: 3 bash, 1 read`, from `meta.live`);
 - `said`: its last words;
@@ -511,27 +512,30 @@ Below them, the `ahead` table: a row for each waiting phase with its usual time,
 and its `description:`, cut at the edge. It gives up rows from its end before the agent's rows give up any. Any other
 single running call has the table right below its row.
 
-**ETA.** The Totals row's ETA is every screen's (§3.3, §3.5): a clock time, then each rarer phase still ahead. In the
-frame it is 17:48:02. `build` has 31.7 s of its usual 45.6 s left, and `check`, `verify`, `ship`, `release` and `report`
-add 55.2 s, which makes 17:49:29. `fix` did work in 4 runs of 10, fewer than half, so it is named after the time:
-`ETA 17:49:29, +17s if fix runs (4 of 10)`.
+**ETA.** The Totals row's ETA is every screen's (§3.3, §3.5): a clock time, then each rarer phase still ahead. In
+`flow--build--187x61` the clock reads 17:48:02. `build` has 31.7 s of its usual 45.6 s left, and `check`, `verify`,
+`ship`, `release` and `report` add 55.2 s, which makes 17:49:29. `fix` did work in 4 runs of 10, fewer than half, so it
+is named after the time: `ETA 17:49:29, +17s if fix runs (4 of 10)`.
 
 **Timeline (`t`).** `flow--timeline--187x61`. The same run against time; `t` again goes back to the stations.
 - **Scale:** the run from its start to now, or to its end, over the whole width right of the names, linear; the first
   row states it (`1.1s per column`). Ticks are the smallest of 1, 2, 5, 10, 15, 30 s, 1, 2, 5, 10, 15, 30 min, 1, 2 h
   that puts them at least twelve cells apart.
 - **Phases:** each has a line of its own, always: glyph, name, time, and, when calls overlapped in it, how many ran
-  at once and how many rows they take (`8 at once · 8 rows`). On its `─` span, `◆` marks a decision, `✗` a failure
-  and `▲` a warning, at the moment it happened. The words of "Decisions under their phase" stand beside the span, on
-  the right, or on the left when the right has no room. A waiting phase has no span.
-- **Calls:** a phase in which calls overlapped has its calls packed into rows below its line. In order of their
-  start, each call takes the first row that is free when it starts, so calls that don't overlap share a row. The row
-  is named after its longest call, with the call's lane in front (`repo-b ui/orders/list.ts 11.4s`). A bar is green,
-  in the warning colour for a handled failure and in the error colour for any other, and is at least one cell long;
-  two that follow each other keep a blank between them. A bar with room for it carries its call's name and time, else
-  the last part of the name.
+  at once at the most and how many rows are shown for them (`8 at once · 9 rows`). On its `─` span, `◆` marks a
+  decision, `✗` a failure and `▲` a warning, at the moment it happened. The words of "Decisions under their phase" stand
+  beside the span, on the right, or on the left when the right has no room. A waiting phase has no span.
+- **Calls:** a phase in which calls overlapped has its calls packed into rows below its line. Cells decide, not times. A
+  bar starts in the cell its call starts in and leaves the cell before the one its call ends in blank; it is at least
+  one cell long. In order of their start, each call takes the first row where it starts at least one blank cell after
+  that row's last bar ends. So calls that run back to back share a row, except after a call too short to leave that
+  blank, and there can be more rows than calls at once (`build` in the frame). The row is named after its longest call,
+  with the call's lane in front (`repo-b ui/orders/list.ts 11.4s`). A bar is green, in the warning colour for a handled
+  failure and in the error colour for any other. A bar with room for it carries its call's name and time, else the last
+  part of the name.
 - **Folding:** when the rows don't fit, the ones with the least time under bars go first, over all phases, and the
-  phase's line counts the rows that are left: `8 at once · 5 rows` when three of eight are folded away.
+  phase's line counts the rows shown: `check` in the frame packs into 13 rows, four of them are folded away, and its
+  line reads `11 at once · 9 rows`.
 
 **Selection and the panes below.** While following, the first running row below the rule is selected: a lane, or the
 only running call. A selected call has its step's pane, starting with the step's own `description:`; a selected lane has
@@ -545,8 +549,9 @@ bar); once the run has ended, or with follow off, they select a station (`Select
 select a row below the rule, a lane or a call (`Lane`). `enter` goes into a container or opens a call full screen,
 `esc` goes one level out and selects what it came from, `[`/`]` show the previous and next pass of a sequential loop,
 and `f` follows again, at the run's own level. `t` goes to the timeline (`t Timeline`) and from there back to the
-stations (`t Stations`); on the timeline `←→` and `↑↓` select the same things, a phase and a call in it. There is no
-`+/-`: it opened and folded the lanes of a band.
+stations (`t Stations`). On the timeline `←→` follow the same rule, scrolling while osi follows a running run and
+selecting a phase once the run has ended or follow is off, and `↑↓` select a call (`↑↓ Call`). There is no `+/-`: it
+opened and folded the lanes of a band.
 
 **At 120×30** (`flow--build--120x30`) and **80×24** (`flow--build--80x24`), §5 says what folds.
 
@@ -753,9 +758,10 @@ bar is the last line: keys in the accent colour, labels in Title Case, `? Help  
 Pinned above the bottom border of the main pane on every screen, never dependent on the selection:
 `Totals ↑796 ↓69 · 865 t  +12% Usual  6/14 Effects  ETA 12:50:52  Cost —`. The total is the pane's one bold figure;
 the deviation is coloured by §3.6. The ETA is one figure on every screen (§3.5): a clock time, followed by each rarer
-phase still ahead, `ETA 17:49:29, +17s if fix runs (4 of 10)`. When the row is too narrow, the counts in brackets go
-first, then the `if` part. An ended run shows its end time. Tiles use the same order. The Combined Signal adds
-`across 6 runs`, Peak, Rate and Quiet.
+phase still ahead, `ETA 17:49:29, +17s if fix runs (4 of 10)`. Several are separated by commas, in plan order:
+`ETA 17:49:29, +17s if fix runs (4 of 10), +3s if notify runs (2 of 10)`. When the row is too narrow, the counts in
+brackets go first, then the `if` parts one at a time, the last one first. An ended run shows its end time. Tiles use the
+same order. The Combined Signal adds `across 6 runs`, Peak, Rate and Quiet.
 
 ### 3.4 Rows and the Now band
 
@@ -868,7 +874,7 @@ Counts in chrome are `6 Done · 2 Running · 4 Ahead` and `6/14 Effects`.
 | Everywhere | `0`–`3` Screens (Tape, Signal, Flow, Store) · `T` Colour theme · `?` Help · `q` Quit, confirms while a run is live · `c` Cancel the run, confirms (listed in Help) · `esc` closes the help, or goes back to where the screen was opened from |
 | Tape | `↑↓` Select (`↑` from the top row reaches `■ Run Started`) · `enter` Open the step · `tab` Focus the detail pane (`↑↓`/`PgUp`/`PgDn`/`Home`/`End` scroll it, `esc` or `tab` again gives focus back; below 100 columns, where the pane never draws, neither does this key) · `p` Previews on or off · `t` Tokens: units or vs usual |
 | Signal | `←→` Scrub · `+/-` Zoom (50 ms to 1 min per column, then fit the whole run) · `Home` Cursor to the run's start · `End`/`n` Now · `enter` Open the step under the cursor |
-| Flow | `←→` Scroll while osi follows a running run, Select a station once it has ended or follow is off (on the run's own level, `←` from the first station selects `■ Start`; `■ End` is never selected) · `↑↓` Lane: a row below the track, a lane or a call (in the key bar from 100 columns) · `enter` In · `esc` Out · `[/]` Pass · `f` Follow · `t` Timeline, then `t` Stations to go back |
+| Flow | `←→` Scroll while osi follows a running run, Select a station (a phase on the timeline) once it has ended or follow is off (on the run's own level, `←` from the first station selects `■ Start`; `■ End` is never selected) · `↑↓` Lane: a row below the track, a lane or a call; on the timeline Call (in the key bar from 100 columns) · `enter` In · `esc` Out · `[/]` Pass · `f` Follow · `t` Timeline, then `t` Stations to go back |
 | Store | `↑↓` Select · `enter` Open |
 | Select | `↑↓` Select · `enter` Open the run, or All |
 | All | `0`–`3` Screens on every tile · `←→↑↓` Focus · `enter` Open the focused run · `u` Combined Signal · `esc` Select |
