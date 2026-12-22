@@ -29273,10 +29273,9 @@ effects:
 
     /// The Store at a moment of the lanes fixture, whole, against its
     /// frame. Not compared: the count of files in the title, the list's
-    /// `Files` section, and in the smaller frames the list between its
+    /// `Files` section, and, in the smaller frames, the list between its
     /// head and the pane's end, which folds the finished phases (all
-    /// issue #956); and the status line's step, which its frame names
-    /// by the items it is in (#965).
+    /// issue #956).
     fn assert_store_frame(name: &str, which: &str, selected: Option<&str>, opened: &[&str]) {
         let moment = lanes_moment(which);
         let theme = Theme::for_name(ThemeName::CatppuccinMocha);
@@ -29341,7 +29340,6 @@ effects:
         allow(0..1, bar_end.clone());
         allow(mock.height - 1..mock.height, bar_end);
         allow(1..2, files_at..mock.width);
-        allow(mock.height - 2..mock.height - 1, 0..mock.width);
         let rule = (2..mock.height).find(|&y| row(y).contains('┴'));
         let list_end = rule.map_or(mock.width - 1, |y| column(y, "┴"));
         if mock.width == 187 {
