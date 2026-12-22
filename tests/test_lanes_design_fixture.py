@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -39,7 +40,9 @@ def _state(path: Path) -> dict:
 @pytest.mark.parametrize(
     "document", ["change.yml", *sorted(f"parts/{p.name}" for p in (LANES / "parts").glob("*.yml"))]
 )
-def test_every_document_passes_check(document: str) -> None:
+def test_every_document_passes_check(document: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    # The documents' prompts go through the staged `pi` in fakes/, as when the fixture is recorded.
+    monkeypatch.setenv("PATH", f"{LANES / 'fakes'}{os.pathsep}{os.environ.get('PATH', '')}")
     result = CliRunner().invoke(app, ["check", str(LANES / document)])
     assert result.exit_code == 0, result.output
 
