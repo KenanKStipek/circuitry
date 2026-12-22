@@ -4634,6 +4634,9 @@ step's elapsed time -- apart (`rail::BandProgress::Active`), and the name is cut
 cells the figure leaves (`⟳ edit_e⋯ 17 of 30`, `tui::flow_band_station_text`). Every other lane
 text is cut to the same column.
 
+**A count of passes (issue #938).** Every screen writes a number of passes with
+`format::format_pass_count`: `1 pass`, `3 passes`, `0 of 1 pass`.
+
 ### 6.3h A watched run's plan (issue #933)
 
 `osi watch --plan doc.yml`, and a run attached from the Select screen, compile the plan with the

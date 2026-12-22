@@ -15527,6 +15527,15 @@ fn draw_store_table(
     );
 }
 
+/// The Store's loop line (`drafts · 1 of 3 passes have tokens`).
+fn store_loop_tokens_text(label: &str, with_tokens: usize, total: u64) -> String {
+    let verb = if total == 1 { "has" } else { "have" };
+    format!(
+        "{label} \u{b7} {with_tokens} of {} {verb} tokens",
+        oscilloscope_core::format::format_pass_count(total)
+    )
+}
+
 /// Readings (issue #695's rule 9): Largest, Stores with tokens,
 /// Ratio sent to received, and the loop's own progress -- absent
 /// without a loop in the document at all.
@@ -15605,10 +15614,7 @@ fn draw_store_readings(
         lines.push(pad_line(
             vec![
                 Span::styled("Loop    ", muted),
-                Span::styled(
-                    format!("{label} \u{b7} {with_tokens} of {total} passes have tokens"),
-                    default,
-                ),
+                Span::styled(store_loop_tokens_text(label, *with_tokens, *total), default),
             ],
             content_width,
         ));
@@ -17106,8 +17112,11 @@ fn flow_headline_spans(
         }
         Headline::LoopProgress { done, total } => {
             let text = match total {
-                Some(t) => format!("{done}/{t} passes"),
-                None => format!("{done} passes"),
+                Some(t) => format!(
+                    "{done}/{}",
+                    oscilloscope_core::format::format_pass_count(*t)
+                ),
+                None => oscilloscope_core::format::format_pass_count(*done),
             };
             vec![(text, default_text.add_modifier(Modifier::BOLD))]
         }
@@ -18182,6 +18191,47 @@ mod flow_paint_band_wide_name_tests {
         assert_eq!(
             rendered.get(&(tail_x + 1, 1)).map(String::as_str),
             Some("\u{255d}")
+        );
+    }
+}
+
+/// Issue #938: a count of one reads `1 pass`.
+#[cfg(test)]
+mod loop_pass_count_text_tests {
+    use super::*;
+    use oscilloscope_core::rail::Headline;
+
+    #[test]
+    fn a_loop_stations_headline_reads_1_pass() {
+        let theme = Theme::for_name(crate::theme::ThemeName::Dracula);
+        let zone = test_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let text = |done, total| {
+            let headline = Headline::LoopProgress { done, total };
+            flow_headline_spans(&headline, StatusKind::Running, &ctx)[0]
+                .0
+                .clone()
+        };
+        assert_eq!(text(1, None), "1 pass");
+        assert_eq!(text(2, None), "2 passes");
+        assert_eq!(text(0, Some(1)), "0/1 pass");
+        assert_eq!(text(1, Some(3)), "1/3 passes");
+    }
+
+    #[test]
+    fn the_stores_loop_line_reads_1_pass() {
+        assert_eq!(
+            store_loop_tokens_text("cleanup", 1, 1),
+            "cleanup \u{b7} 1 of 1 pass has tokens"
+        );
+        assert_eq!(
+            store_loop_tokens_text("drafts", 1, 3),
+            "drafts \u{b7} 1 of 3 passes have tokens"
         );
     }
 }
