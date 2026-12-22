@@ -254,7 +254,7 @@ fn open_phase(phase: &Row, ctx: &TrackCtx<'_>) -> Opened {
     } else if is_leaf(at) {
         (None, vec![call(at, at.label.clone(), ctx)])
     } else {
-        (None, running_rows(&at.path, None, ctx))
+        (None, step_rows(&at.path, None, true, ctx))
     };
     let section = section.map(|text| {
         let name = if at.path == phase.path {
@@ -300,41 +300,94 @@ fn running_calls(rows: &[OpenRow]) -> usize {
         .sum()
 }
 
-/// The running steps of `path`, opened. `pass` is the label of the
-/// sequential loop's pass they belong to: it has no row of its own,
-/// so its calls carry it.
-fn running_rows(path: &str, pass: Option<&str>, ctx: &TrackCtx<'_>) -> Vec<OpenRow> {
+/// The steps of `path`, one after the other: a row per call, and one
+/// per loop or parallel section that runs. A plain container has no row
+/// of its own, only its calls. `pass` is the label of the sequential
+/// loop's pass they belong to: it has no row either, so its calls carry
+/// it.
+fn step_rows(path: &str, pass: Option<&str>, running: bool, ctx: &TrackCtx<'_>) -> Vec<OpenRow> {
     let steps = children(path, ctx);
-    let only = steps.len() == 1 && later_steps(&steps[0].path, ctx).is_empty();
-    steps
-        .into_iter()
-        .filter(|r| is_live(r.status.kind))
-        .flat_map(|r| {
-            if is_leaf(r) {
-                let name = match pass {
-                    Some(label) if only => label.to_string(),
-                    Some(label) => format!("{label} › {}", r.label),
-                    None => r.label.clone(),
-                };
-                return vec![call(r, name, ctx)];
-            }
-            let (text, inner) = if crate::level::is_parallel_section(r, ctx.plan) {
+    let later = steps
+        .last()
+        .map(|last| later_steps(&last.path, ctx))
+        .unwrap_or_default();
+    let only = steps.len() == 1 && later.is_empty();
+    let name_of = |step: &str| match pass {
+        Some(label) if only => label.to_string(),
+        Some(label) => format!("{label} › {step}"),
+        None => step.to_string(),
+    };
+    let mut rows: Vec<OpenRow> = Vec::new();
+    for r in &steps {
+        let live = is_live(r.status.kind);
+        let ahead = is_ahead(r.status.kind);
+        if ahead && (!running || r.status.kind == StatusKind::Skipped) {
+            continue;
+        }
+        if is_leaf(r) {
+            rows.push(call(r, name_of(&r.label), ctx));
+        } else if crate::level::is_parallel_section(r, ctx.plan) {
+            if live {
                 let inner = lanes(r, ctx);
-                (at_once(&inner), inner)
-            } else if r.kind == RowKind::Loop {
-                (pass_text(r, ctx), running_pass_rows(r, ctx))
-            } else {
-                return running_rows(&r.path, pass, ctx);
-            };
-            vec![lane_row(
-                r,
-                r.label.clone(),
-                Doing::Section(text),
-                inner,
-                ctx,
-            )]
-        })
-        .collect()
+                let doing = Doing::Section(at_once(&inner));
+                rows.push(lane_row(r, r.label.clone(), doing, inner, ctx));
+            }
+        } else if r.kind == RowKind::Loop {
+            if live {
+                let doing = Doing::Section(pass_text(r, ctx));
+                let inner = running_pass_rows(r, ctx);
+                rows.push(lane_row(r, r.label.clone(), doing, inner, ctx));
+            }
+        } else if !ahead {
+            rows.extend(step_rows(&r.path, pass, live, ctx));
+        }
+    }
+    if running {
+        for template in later {
+            let step = template.rsplit('.').next().unwrap_or(template);
+            let at = format!("{path}.{step}");
+            if steps.iter().any(|r| r.path == at) {
+                continue;
+            }
+            if let Some(kind) = planned_call(&at, ctx) {
+                rows.push(waiting_row(at, name_of(step), kind, ctx));
+            }
+        }
+    }
+    let calls = rows.iter().all(|r| matches!(r.doing, Doing::Call(..)));
+    for row in &mut rows {
+        row.foldable = calls;
+    }
+    if calls { in_call_order(rows) } else { rows }
+}
+
+/// The kind of the call the plan has at `path`; `None` when it has
+/// something else there, or a step that is switched off.
+fn planned_call(path: &str, ctx: &TrackCtx<'_>) -> Option<RowKind> {
+    use crate::plan::{LeafEffectKind, PlanEntryKind};
+    let found = ctx.plan.match_path(path)?;
+    found.entries.iter().find_map(|e| match e.kind {
+        _ if !e.enabled => None,
+        PlanEntryKind::Leaf(LeafEffectKind::Tool) => Some(RowKind::Tool),
+        PlanEntryKind::Leaf(LeafEffectKind::Prompt) => Some(RowKind::Prompt),
+        PlanEntryKind::Leaf(LeafEffectKind::Reflector) => Some(RowKind::Reflector),
+        _ => None,
+    })
+}
+
+fn waiting_row(path: String, name: String, kind: RowKind, ctx: &TrackCtx<'_>) -> OpenRow {
+    OpenRow {
+        name,
+        kind,
+        status: StatusKind::Pending,
+        time_s: None,
+        doing: waiting_call(&path, kind, ctx),
+        path,
+        completed_at: None,
+        foldable: false,
+        transcript: None,
+        children: Vec::new(),
+    }
 }
 
 fn running_pass_rows(row: &Row, ctx: &TrackCtx<'_>) -> Vec<OpenRow> {
@@ -344,7 +397,7 @@ fn running_pass_rows(row: &Row, ctx: &TrackCtx<'_>) -> Vec<OpenRow> {
         .flat_map(|pass| {
             let label = pass_index(&pass.path)
                 .and_then(|i| crate::rail::pass_label(&row.path, i, ctx.flat));
-            running_rows(&pass.path, label.as_deref(), ctx)
+            step_rows(&pass.path, label.as_deref(), true, ctx)
         })
         .collect()
 }
@@ -493,9 +546,9 @@ fn lane(row: &Row, name: String, ctx: &TrackCtx<'_>) -> OpenRow {
             });
         }
     }
-    // The lane's running step is named in its own row, so what that
-    // step holds follows directly.
-    let inner = present
+    // The lane's steps are named in its own row, so what the running
+    // one holds follows directly.
+    let mut inner: Vec<OpenRow> = present
         .iter()
         .filter(|r| is_live(r.status.kind))
         .flat_map(|r| {
@@ -506,10 +559,16 @@ fn lane(row: &Row, name: String, ctx: &TrackCtx<'_>) -> OpenRow {
             } else if r.kind == RowKind::Loop {
                 running_pass_rows(r, ctx)
             } else {
-                running_rows(&r.path, None, ctx)
+                step_rows(&r.path, None, true, ctx)
             }
         })
         .collect();
+    // Calls fold only among calls.
+    if !inner.iter().all(|r| r.foldable) {
+        for row in &mut inner {
+            row.foldable = false;
+        }
+    }
     lane_row(row, name, Doing::Steps(steps), inner, ctx)
 }
 
@@ -1462,7 +1521,7 @@ mod tests {
             "iter_0": {"save": done},
             "iter_1": {"save": running},
         }}});
-        for (document, name) in [(&one, "b"), (&two, "b › save")] {
+        for (document, calls) in [(&one, &["b"][..]), (&two, &["b › save", "b › check"])] {
             let track = track_of(document, &state);
             assert_eq!(track.phases.len(), 1);
             let opened = &track.opened[0];
@@ -1472,9 +1531,55 @@ mod tests {
             );
             assert_eq!(opened.running_calls, 1);
             let names: Vec<&str> = opened.rows.iter().map(|r| r.name.as_str()).collect();
-            assert_eq!(names, [name]);
+            assert_eq!(names, calls);
             assert_eq!(followed_row(&track), Some("prime.files.iter_1.save"));
         }
+    }
+
+    /// A phase whose steps run one after the other has a row for each
+    /// of its calls: the running one, the finished ones, latest first,
+    /// then those to come. A container that has ended adds only the
+    /// calls it made.
+    #[test]
+    fn a_sequential_phase_has_a_row_for_every_call() {
+        let tool = |name: &str| {
+            format!(
+                "{{type: tool, name: {name}, provider: shell, params: {{command: \"true\", allowed_commands: [\"true\"]}}}}"
+            )
+        };
+        let document = format!(
+            "name: main\neffects:\n  - type: dynamic\n    name: build\n    flow: chain\n    effects:\n      - {}\n      - type: if\n        name: fast\n        if: {{mode: cel, expr: \"true\"}}\n        then:\n          - {}\n          - {}\n      - {}\n      - {}\n",
+            tool("fetch"),
+            tool("copy"),
+            tool("link"),
+            tool("compile"),
+            tool("test"),
+        );
+        let done = |at: &str| json!({"value": "", "meta": {"created_at": FIRST, "completed_at": at, "provider": "shell"}});
+        let state = json!({"prime": {"meta": {"created_at": FIRST}, "build": {
+            "value": null,
+            "meta": {"created_at": FIRST, "completed_at": null, "flow": "chain"},
+            "fetch": done("2026-01-01T00:00:01Z"),
+            "fast": {
+                "value": null,
+                "meta": {"created_at": FIRST, "completed_at": "2026-01-01T00:00:02Z", "branch": "then"},
+                "copy": done("2026-01-01T00:00:02Z"),
+            },
+            "compile": {"value": null, "meta": {"created_at": FIRST, "completed_at": null, "provider": "shell"}},
+        }}});
+        let track = track_of(&document, &state);
+        let opened = &track.opened[0];
+        let names: Vec<&str> = opened.rows.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(names, ["compile", "copy", "fetch", "test"]);
+        assert_eq!(opened.running_calls, 1);
+        assert_eq!(
+            fitted(&opened.rows, 2),
+            ["╠═ compile", "╚═ + 2 more done · 1 waiting"]
+        );
+        assert_eq!(
+            opened.rows[3].doing,
+            Doing::Call("tool", vec!["true".to_string()])
+        );
     }
 
     /// The state can be a second behind the events: the rule counts the

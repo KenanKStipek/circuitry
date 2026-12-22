@@ -58,7 +58,10 @@ fn child_steps_are_on_the_tape_and_the_flow(captured_buf: &DrainedPty, master: &
     });
     send_bytes(master, b"2");
     wait_for_screen(captured_buf, Duration::from_secs(20), |s| {
-        s.contains("FLOW") && s.contains("● build") && s.contains("╚═ ● compile")
+        s.contains("FLOW")
+            && s.contains("● build")
+            && s.contains("╠═ ● compile")
+            && s.contains("╚═ · test")
     });
 }
 

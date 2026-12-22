@@ -4559,7 +4559,9 @@ rule points up at the phase when the phase is on the track's last row. Below the
 - a **lane** is a row for each branch or pass of a parallel section: glyph, name, time, and its
   own steps in plan order with a running loop's count (`● edit_files 3 of 10`). A lane that is
   itself a parallel section reads `⟳ 2 at once`, with its lanes below it;
-- a **call** is a row for each prompt, tool or agent running in a lane: its kind and what it is at.
+- a **call** is a row for each prompt, tool or agent: its kind and what it is at. Steps that run one
+  after the other, in the phase itself or in a sequential loop's running pass, all have their row
+  (`track::step_rows`); a lane names its own steps in its row, so only the running one has another.
   A prompt reads `thinking 2.0s` or `writing · 210 t`; a tool the last line of its output, or its
   command before it has written any; an agent its turn, its open tool with the tool's target, and
   its context size. The state has no target for an open tool, so
@@ -4567,8 +4569,9 @@ rule points up at the phase when the phase is on the track's last row. Below the
   again only once the file has grown. A finished call shows its tokens, or a tool's last line of
   output, or `exit N`.
 
-The passes of a loop whose body is one call are calls themselves, one row each: the running ones
-in plan order, then the finished ones, latest first, then the waiting ones. A pass that hasn't started is
+The passes of a loop whose body is one call are calls themselves, one row each. Calls come in one
+order: the running ones in plan order, then the finished ones, latest first, then the waiting ones.
+Among lanes they keep the plan's order. A pass that hasn't started is
 named by the loop's `label:`, else by its item (`pass_name::waiting_pass_name`), and reads
 `pass N` when neither can be told before it starts. A step an earlier run saved, and this one has
 yet to run again, names nothing. The names are rendered once for each state
