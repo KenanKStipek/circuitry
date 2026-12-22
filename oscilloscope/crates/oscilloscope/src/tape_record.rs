@@ -221,7 +221,8 @@ pub(crate) fn lines(
     let phase_rows = phase_rows.sum::<usize>();
     let own_row = agent.is_some_and(|agent| agent.after_steps.is_some());
     let free = room.saturating_sub(phase_rows + usize::from(own_row));
-    let (earlier_calls, calls) = agent.map_or((None, [].as_slice()), |a| a.latest_calls(free));
+    let call_room = record::call_room(record, &app.tape_opened, rows.selected, free);
+    let (earlier_calls, calls) = agent.map_or((None, [].as_slice()), |a| a.latest_calls(call_room));
     let step_room = free.saturating_sub(calls.len() + usize::from(earlier_calls.is_some()));
     let shown = record::hand_out_rows(record, &app.tape_opened, rows.selected, step_room);
     let steps = |p: usize| {
@@ -1262,5 +1263,25 @@ mod tests {
             "00:00:10 ● walk 50.0s turn 4 · bash · ctx 30k",
         ];
         assert_eq!(from_agent(&rows), calls);
+    }
+
+    #[test]
+    fn a_failed_step_has_its_row_before_the_agents_calls_on_a_low_list() {
+        let mut state = phase_state(walk_live("00:59"), true);
+        state["prime"]["verify"]["build"]["meta"]["error"] = "make failed (exit 2)".into();
+        let mut transcript = Vec::new();
+        for id in 1..=9 {
+            let start = format!("00:{}", 11 + id);
+            transcript.extend(call(id, "bash", &format!("task {id}"), &start, Some(500)));
+        }
+        for (height, calls) in [(8, 1), (9, 2), (11, 4)] {
+            let (rows, _) = agent_rows(AGENT_IN_PHASE, &state, &transcript, (RUNNING, height));
+            assert_eq!(rows.len(), height - 1, "{rows:#?}");
+            assert!(rows[1].contains("✗ build"), "{rows:#?}");
+            let rows = from_agent(&rows);
+            assert_eq!(rows[1], format!("… {} earlier calls", 9 - calls));
+            assert_eq!(rows.len(), calls + 3, "{rows:#?}");
+            assert!(rows[calls + 1].contains("task 9"), "{rows:#?}");
+        }
     }
 }

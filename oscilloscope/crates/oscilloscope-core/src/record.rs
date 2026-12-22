@@ -267,6 +267,11 @@ impl RecordStep {
         )
     }
 
+    /// A failure or a warning, which has its row before an agent's calls.
+    fn is_urgent(&self) -> bool {
+        self.turn() <= 1
+    }
+
     /// The order rows are handed out in: lower first.
     fn turn(&self) -> u8 {
         match self.kind {
@@ -324,6 +329,25 @@ fn rank_steps(phases: &[RecordPhase]) -> Vec<(usize, usize)> {
         (a.turn().cmp(&b.turn())).then_with(|| time(b).total_cmp(&time(a)))
     });
     ranked
+}
+
+/// How many of `room` rows the calls of an agent running alone may take.
+/// The steps [`hand_out_rows`] always shows and the failures and warnings
+/// have theirs first, but for two rows: the latest call's and the count's.
+pub fn call_room(
+    record: &Record,
+    opened: &HashSet<String>,
+    selected: Option<&str>,
+    room: usize,
+) -> usize {
+    let before_calls: usize = (record.phases.iter())
+        .flat_map(|phase| phase.steps.iter().map(move |step| (phase, step)))
+        .filter(|(phase, step)| {
+            opened.contains(&phase.path) || Some(step.path.as_str()) == selected || step.is_urgent()
+        })
+        .map(|(_, step)| step.rows())
+        .sum();
+    room.saturating_sub(before_calls).max(room.min(2))
 }
 
 /// Hands `room` rows out over the whole run: which of each phase's steps

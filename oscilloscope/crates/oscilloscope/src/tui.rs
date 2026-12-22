@@ -27947,6 +27947,18 @@ mod tape_frame_goldens {
         size: (u16, u16),
         change: impl FnOnce(&mut App),
     ) -> ratatui::buffer::Buffer {
+        draw_lanes_tape_after(&[], which, selected, size, change)
+    }
+
+    /// [`draw_lanes_tape`] with `lines` written to the agents'
+    /// transcripts before their own.
+    fn draw_lanes_tape_after(
+        lines: &[serde_json::Value],
+        which: &str,
+        selected: Option<&str>,
+        size: (u16, u16),
+        change: impl FnOnce(&mut App),
+    ) -> ratatui::buffer::Buffer {
         let LanesMoment {
             rendered,
             plan,
@@ -27984,12 +27996,13 @@ mod tape_frame_goldens {
         };
         let read = |path: &str| {
             let file = std::path::Path::new(path).file_name()?;
-            let lines = oscilloscope_core::observe::tail_transcript_lines(
+            let mut read = lines.to_vec();
+            read.extend(oscilloscope_core::observe::tail_transcript_lines(
                 &dir.join("transcripts").join(file),
                 oscilloscope_core::observe::TRANSCRIPT_TAIL_BYTES,
-            );
+            ));
             Some(oscilloscope_core::transcript::build_transcript_view(
-                &lines, false,
+                &read, false,
             ))
         };
         let transcript = screen.selected.as_ref().and_then(|step| {
@@ -28223,6 +28236,32 @@ mod tape_frame_goldens {
     #[test]
     fn tape_verify_187x61_matches_the_frame() {
         assert_lanes_tape_frame("187x61", "verify");
+    }
+
+    /// Finished calls of `task old N`, a hundredth of a second apart, from
+    /// `second` of the minute the `verify` agent started in.
+    fn old_task_calls(count: u64, second: u64) -> Vec<serde_json::Value> {
+        let line = |id: u64| {
+            let t = format!("2026-12-22T01:49:{second:02}.{id:02}0000+00:00");
+            [
+                serde_json::json!({"t": t, "type": "tool_start", "id": id, "tool": "bash",
+                    "target": format!("task old {id}")}),
+                serde_json::json!({"t": t, "type": "tool_end", "id": id, "ok": true, "ms": 10}),
+            ]
+        };
+        (1..=count).flat_map(line).collect()
+    }
+
+    #[test]
+    fn a_low_verify_tape_keeps_the_failed_checks_row_beside_many_calls() {
+        let lines = old_task_calls(9, 15);
+        let buffer = draw_lanes_tape_after(&lines, "verify", None, (80, 24), |_| {});
+        let row = |y| (0..80).map(|x| buffer[(x, y)].symbol()).collect::<String>();
+        let rows: Vec<String> = (0..24).map(row).collect();
+        let has = |text: &str| rows.iter().any(|row| row.contains(text));
+        assert!(has("✗ repo-b › coverage"), "{rows:#?}");
+        assert!(has("earlier calls"), "{rows:#?}");
+        assert!(has("task order --window"), "{rows:#?}");
     }
 
     /// What the detail pane of [`draw_lanes_tape`] shows, one line per
