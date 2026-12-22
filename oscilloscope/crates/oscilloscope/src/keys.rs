@@ -3640,6 +3640,7 @@ mod tests {
                 took_s: None,
                 failed: false,
                 holds: String::new(),
+                only_in_expressions: false,
                 usable_after: None,
                 body: Body::Text("a value".to_string()),
             }),

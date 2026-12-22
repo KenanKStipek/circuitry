@@ -508,8 +508,14 @@ fn entry_lines(
             lines.push(line(label, vec![Span::styled(part, styles.reference)]));
         }
     }
-    if let Some(phase) = &entry.usable_after {
-        let text = format!("a later step can use it once {phase} has finished");
+    let when = entry
+        .usable_after
+        .as_ref()
+        .map(|phase| format!("a later step can use it once {phase} has finished"));
+    let how = entry.only_in_expressions.then(|| {
+        "a template can't name it; this expression works in if:, while: and expect:".to_string()
+    });
+    for text in how.into_iter().chain(when) {
         for part in wrap_text(&text, room.saturating_sub(LABEL)) {
             lines.push(line("", vec![Span::styled(part, styles.dim)]));
         }
@@ -845,6 +851,7 @@ mod tests {
             failed,
             holds: String::new(),
             reference: None,
+            only_in_expressions: false,
             usable_after: None,
             body: Body::Text(text.to_string()),
         };
@@ -862,6 +869,41 @@ mod tests {
             let lines = kept.of(&entry, width, &styles).to_vec();
             assert_eq!(lines, body_lines(&entry, width, &styles));
         }
+    }
+
+    #[test]
+    fn an_expression_says_where_it_works() {
+        let entry = SelectedEntry {
+            path: "input.a.b".to_string(),
+            names: vec!["input".to_string(), "a.b".to_string()],
+            by: None,
+            written: None,
+            took_s: None,
+            failed: false,
+            holds: String::new(),
+            reference: Some(r#"state.input["a.b"]"#.to_string()),
+            only_in_expressions: true,
+            usable_after: None,
+            body: Body::Nothing,
+        };
+        let styles = Styles::new(&Theme::for_name(crate::theme::ThemeName::Terminal));
+        let utc = chrono::FixedOffset::east_opt(0).unwrap();
+        let text = |entry: &SelectedEntry| -> String {
+            let lines = entry_lines(entry, 60, &styles, None, &utc);
+            let words = lines.iter().map(|line| line.to_string());
+            one_space(&words.collect::<Vec<_>>().join(" "))
+        };
+        let says = "a template can't name it; this expression works in if:, while: and expect:";
+        assert!(text(&entry).contains(says), "{}", text(&entry));
+        let named = SelectedEntry {
+            only_in_expressions: false,
+            ..entry
+        };
+        assert!(!text(&named).contains("template"));
+    }
+
+    fn one_space(text: &str) -> String {
+        text.split_whitespace().collect::<Vec<_>>().join(" ")
     }
 
     /// The body of ten lines in five rows, scrolled by `scroll`.

@@ -2922,7 +2922,9 @@ lines are laid out again only when the value, the width or the theme
 changes (`store_view::ValueLines`). Below the list it has only its
 name, its reference and the value. A reference is never cut: a long one
 breaks at a dot. A failed step's entry has its error, and refers to
-`.meta.error`.
+`.meta.error`. An input with a dot in its name is referred to by the
+expression `state.input["a.b"]`, since a template splits a name at its
+dots; the line under it says so.
 
 **Keys.** While osi follows, the cursor is on the newest value, or on
 the folded group that holds it; `f` turns following on and off. `↑↓`

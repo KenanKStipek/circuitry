@@ -79,6 +79,9 @@ pub struct SelectedEntry {
     pub failed: bool,
     pub holds: String,
     pub reference: Option<String>,
+    /// Whether `reference` is an expression because no template can
+    /// name the value.
+    pub only_in_expressions: bool,
     /// The running phase a later step has to wait for.
     pub usable_after: Option<String>,
     pub body: Body,
@@ -836,6 +839,9 @@ fn nearest_outward(path: &str, has: impl Fn(&str) -> bool) -> Option<&str> {
 }
 
 fn names_of(path: &str, ctx: &Ctx<'_>) -> Vec<String> {
+    if let Some(name) = path.strip_prefix("input.") {
+        return vec!["input".to_string(), name.to_string()];
+    }
     let mut at = String::new();
     let mut out = Vec::new();
     for (i, part) in path.split('.').enumerate() {
@@ -947,6 +953,7 @@ fn select(entry: &Entry, ctx: &TrackCtx<'_>) -> SelectedEntry {
         failed: matches!(entry.kind, EntryKind::Failed { .. }),
         holds: String::new(),
         reference: None,
+        only_in_expressions: false,
         usable_after: None,
         body: Body::Nothing,
     };
@@ -956,16 +963,24 @@ fn select(entry: &Entry, ctx: &TrackCtx<'_>) -> SelectedEntry {
         plural(sum.values, "value"),
         format_bytes(sum.size)
     );
-    if path == "input" || path.starts_with("input.") {
+    if path == "input" {
         out.by = Some("the run's input".to_string());
-        match ctx.state.and_then(|s| lookup(s, path)) {
-            Some(value) if path != "input" => {
-                out.holds = holds(value);
-                out.body = body_of(value);
-                out.reference = Some(format!("{{{{{path}}}}}"));
-            }
-            _ => out.holds = counted,
+        out.holds = counted;
+        return out;
+    }
+    if let Some(name) = path.strip_prefix("input.") {
+        out.by = Some("the run's input".to_string());
+        let input = ctx.state.and_then(|s| s.get("input"));
+        if let Some(value) = input.and_then(|i| i.get(name)) {
+            out.holds = holds(value);
+            out.body = body_of(value);
         }
+        // Both engines split a template's name at every dot.
+        out.only_in_expressions = name.contains('.');
+        out.reference = Some(match out.only_in_expressions {
+            true => format!("state.input[{}]", Value::from(name)),
+            false => format!("{{{{{path}}}}}"),
+        });
         return out;
     }
     let row = ctx.unfolded_rows.iter().find(|r| r.path == path);
@@ -1024,10 +1039,6 @@ fn select(entry: &Entry, ctx: &TrackCtx<'_>) -> SelectedEntry {
             .map(|r| r.label.clone());
     }
     out
-}
-
-fn lookup<'v>(value: &'v Value, path: &str) -> Option<&'v Value> {
-    path.split('.').try_fold(value, |v, name| v.get(name))
 }
 
 fn calls_out(provider: Option<&str>) -> bool {
@@ -1508,7 +1519,24 @@ mod tests {
         let input = screen(&lanes_plan(), &state, &now, Some("input.request"), &[]);
         let input = input.selected.unwrap();
         assert_eq!(input.reference.as_deref(), Some("{{input.request}}"));
+        assert!(!input.only_in_expressions);
         assert_eq!(input.usable_after, None);
+    }
+
+    #[test]
+    fn an_input_with_a_dot_in_its_name_is_read_by_an_expression() {
+        let state = json!({
+            "input": {"a.b": "hello"},
+            "prime": {"value": null, "meta": {"completed_at": null}},
+        });
+        let plan = crate::plan::PlanTree::empty();
+        let shown = screen(&plan, &state, TIME, Some("input.a.b"), &[]);
+        let entry = shown.selected.unwrap();
+        assert_eq!(entry.names, ["input", "a.b"]);
+        assert_eq!(entry.holds, "text · 5 B");
+        assert_eq!(entry.body, Body::Text("hello".to_string()));
+        assert_eq!(entry.reference.as_deref(), Some(r#"state.input["a.b"]"#));
+        assert!(entry.only_in_expressions);
     }
 
     /// The plan of `d.yml`, whose `files` are written beside it.
