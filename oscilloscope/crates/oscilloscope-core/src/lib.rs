@@ -10,7 +10,6 @@
 
 pub mod changes;
 pub mod clock;
-pub mod combined;
 pub mod config_discovery;
 pub mod data_store;
 pub mod diff;

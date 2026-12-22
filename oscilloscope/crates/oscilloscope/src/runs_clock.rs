@@ -381,7 +381,7 @@ impl Clock<'_> {
         };
         let Piece { from, to, .. } = *piece;
         let now = self.now.filter(|now| live && *now >= from);
-        for cell in from..=to.max(now.unwrap_or(to)) {
+        for cell in from..=to {
             let ahead = phase.ran_until_s.is_none() || now.is_some_and(|now| cell > now);
             let style = if ahead { styles.dim } else { line };
             let (glyph, style) = match cell {

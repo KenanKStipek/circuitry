@@ -21,8 +21,7 @@ const FINAL_STATE_WAIT: Duration = Duration::from_secs(5);
 /// and files are read on the thread that draws and answers keys.
 const FINISHED_PER_PASS: usize = 3;
 
-/// One run's files, as they are read while Runs or the Combined Signal
-/// is open.
+/// One run's files, as they are read while Runs is open.
 pub struct RunSlot {
     pub run: DiscoveredRun,
     pub document_label: String,
@@ -340,17 +339,6 @@ impl RunSlot {
                 });
         }
     }
-
-    /// The rows the Combined Signal draws this run from.
-    pub fn build_combined_slot_data(&mut self, now: &str) -> CombinedSlotData {
-        let engine_label = self.run.engine.clone();
-        CombinedSlotData {
-            document_label: self.document_label.clone(),
-            config_label: self.config_label.clone(),
-            engine_label: engine_label.unwrap_or_else(|| "cof".to_string()),
-            rendered: self.render(now),
-        }
-    }
 }
 
 /// The slots for `found`, in its order: the ones there were, then new
@@ -384,18 +372,6 @@ fn label_documents(slots: &mut [RunSlot]) {
     for (slot, label) in slots.iter_mut().zip(labels) {
         slot.document_label = label;
     }
-}
-
-/// The registry plus a process scan plus a `state.live.json` scan of
-/// the current directory (§7.2), the sources [`print_discovered_runs`]
-/// prints.
-pub fn discover_running() -> Vec<DiscoveredRun> {
-    let mut runs = runs_from_sources();
-    if let Some(dir) = registry_io::resolve_runs_dir() {
-        let finished = registry::read_finished_entries(&dir);
-        oscilloscope_core::discovery::leave_out_finished(&mut runs, &finished);
-    }
-    runs
 }
 
 fn runs_from_sources() -> Vec<DiscoveredRun> {
@@ -632,13 +608,10 @@ enum OpenRun {
 enum RunsAction {
     Quit(u8),
     Open(OpenRun),
-    /// No key opens it: the clock has its place.
-    #[allow(dead_code)]
-    Combined,
 }
 
-/// Bare `osi` on a TTY without `--log`: Runs, and from it any run or the
-/// Combined Signal, until one of them quits.
+/// Bare `osi` on a TTY without `--log`: Runs, and from it any run,
+/// until one of them quits.
 ///
 /// One `TerminalGuard` for all of it, never re-entered: toggling raw
 /// mode and the alternate screen off and on again was observed to leave
@@ -654,7 +627,6 @@ pub fn run_runs(theme_name: theme::ThemeName, no_animation: bool, no_history: bo
     };
     let mut runs = Runs::new(no_history);
     let mut state = keys::RunsState::default();
-    let mut combined = keys::CombinedState::new();
     let mut theme_name = theme_name;
     let mut reader = spawn_event_reader();
     let (code, output) = loop {
@@ -674,14 +646,6 @@ pub fn run_runs(theme_name: theme::ThemeName, no_animation: bool, no_history: bo
             RunsAction::Open(OpenRun::Earlier(run)) => {
                 attach_earlier_run(&run, no_animation, theme_name, no_history, handed_back)
             }
-            RunsAction::Combined => run_combined_loop(
-                no_history,
-                theme_name,
-                no_animation,
-                handed_back,
-                &mut combined,
-                &mut state.note,
-            ),
         };
         match outcome {
             WatchOutcome::Exited(code, output) => break (code, output),

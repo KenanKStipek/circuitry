@@ -120,7 +120,9 @@ impl RunClock {
 
     /// The cells of each phase that has one to itself. A phase leaves
     /// the cell the next one starts in to it, and the last keeps the one
-    /// it ends in. What is ahead starts after the Now line.
+    /// it ends in. A running phase reaches the Now line, which can be
+    /// past what its run was last read at, and what is ahead starts
+    /// after it.
     pub fn pieces(&self, grid: &Grid, now: Option<i64>) -> Vec<Piece> {
         let mut pieces: Vec<Piece> = Vec::new();
         for (nth, phase) in self.phases.iter().enumerate() {
@@ -129,8 +131,10 @@ impl RunClock {
             if nth + 1 < self.phases.len() {
                 to -= 1;
             }
-            if let (None, Some(now)) = (phase.ran_until_s, now) {
-                from = from.max(now + 1);
+            match now {
+                Some(now) if phase.ran_until_s.is_none() => from = from.max(now + 1),
+                Some(now) if is_live(phase.status) => to = to.max(now),
+                _ => {}
             }
             to = to.max(from);
             while pieces.last().is_some_and(|last| last.from >= from) {

@@ -2568,32 +2568,6 @@ field already is rather than dropped. Every one of these reads
 frame and golden fixture carries no cached keys at all, so none of
 them change.
 
-**An agent on a trace** (issue #702). The Signal draws an agent turn
-by turn (below). The Combined Signal draws what osi saw of it.
-`RunModel` keeps the last live totals seen per running agent path (`observe_agent_live`, called from `observe`
-for every flattened node): each increase since the last sighting
-becomes its own entry (`AgentLiveSighting`), at the live record's own
-`updated_at`, and adds to `agent_live_plotted_total`, a running total
-of everything already turned into a sighting for that path that a
-retry never clears; once the session ends, only whatever
-`node_tokens`' own final total still owes beyond that running total is
-added, at its own `completed_at` -- so the sum of one path's own
-sightings always equals its final tokens exactly, never
-double-counted, retries included: an abandoned attempt's own tokens
-are already in its own sightings, so the retried attempt's own
-eventual remainder (`node_tokens`'s own `_total`-first pair, which
-folds both attempts in) subtracts them rather than counting them
-twice. A session `osi` never once saw running (`osi watch` of an
-already-finished run, an attach after the fact, or one shorter than
-one poll) has nothing in `agent_live_plotted_total` yet, so its whole
-`node_tokens` becomes the remainder the moment it's seen finished.
-The Combined Signal plots one column per sighting
-(`RunModel::agent_live_sightings`), sent above and received below,
-never marked live (an agent's own figures are the provider's exact
-count, never a character-count estimate the way a running prompt's
-are) -- unlike a prompt, whose own running estimate only ever occupies
-the current Now column, overwritten on every redraw.
-
 None of this changes a run with no agent tool at all, or an
 electricity run (electricity has no agent tool). The frames of the
 Tape, the Signal, the Flow and the Store show the `lanes` run, which
@@ -3151,10 +3125,7 @@ and off-screen `◂`/`▸` markers, folded lanes' own `+N`, the token bar
 at its real unit, `▾` Now and the rail's own `━` position; the
 Store's own `●` running, `✗` failed and `◆` decision, its `▹`/`▾`
 groups, its `❯` cursor, a fresh write's age, a loop's `+ 4` calls with
-no value yet, the Totals row's `≈`, `≥` and `↑↓`, and `kB`; and
-the Combined Signal's own `●` running mark in its run's colour, the
-shared scale, a run's own name, its stacked bars, the legend swatch
-and the Run End mark. Runs' Key has the run and phase glyphs, a
+no value yet, the Totals row's `≈`, `≥` and `↑↓`, and `kB`. Runs' Key has the run and phase glyphs, a
 lane's `╠═`/`╚═`, the group headings' `╶ ╴`, `USUAL`, `≈`/`~`, `≥`
 and its own `❯` cursor.
 
@@ -3167,8 +3138,8 @@ there have been enough runs to pool, the real count pooled, not
 fixed `50 t`/`3` figures.
 
 **Part 5 groundwork (issue #698): the run registry, discovery and
-history's `config`/`run_dir`.** Runs and the Combined Signal (below),
-and scripts, read from these. `oscilloscope_core::registry` writes one
+history's `config`/`run_dir`.** Runs (below) and scripts read from
+these. `oscilloscope_core::registry` writes one
 `0600` JSON entry per run `osi` launches or watches, in a `0700`
 directory at `$OSI_RUNS_DIR`, else
 `$XDG_RUNTIME_DIR/circuitry/osi/runs`, else
@@ -3254,8 +3225,8 @@ process's own arguments, else nothing.
 both gain an optional `label` field (§3's own format table), read in
 that order -- `names::display_name(label, run_id)` shows the label in
 place of the generated name (issue #717) wherever that already
-showed: the header, Runs' RUN column, the Combined Signal's legend and
-Per Run table, `--log` lines and the exit summary.
+showed: the header, Runs' RUN column, `--log` lines and the exit
+summary.
 `DiscoveredRun`/`Header`/`HistoryRecord` each
 carry `label: Option<String>` next to their own `run_id`, already
 [`crate::names::clean_label`]'d by whichever of `render::build_header`,
@@ -3329,8 +3300,9 @@ Flow, read-only, and `esc` from there comes back. `x` dismisses the
 selected finished run and does nothing on any other; `X` dismisses
 every finished run. A dismissed run loses its registry entry and is one
 of the earlier ones from then on, so what it leaves is its history
-record, written first when it is still missing. `u` opens the Combined
-Signal (below), `T` changes the colour theme, for the runs opened from
+record, written first when it is still missing. `t` changes between the
+blocks and the clock (below), where `←→` scroll and `+/-` zoom. `T`
+changes the colour theme, for the runs opened from
 here too. `q` quits at once, without asking: the runs go on. A raw
 Ctrl-C (`Char('c')` with the `CONTROL` modifier) quits with exit 130; a
 forwarded SIGTERM/SIGHUP with 143/129 (`forward_signal_exit_code`,
@@ -3355,7 +3327,7 @@ again only when its newest file has changed
 again within one process left a real terminal's write side returning an
 I/O error for the rest of the process. `run_runs` therefore holds one
 `TerminalGuard`, and one event-reader thread (`spawn_event_reader`),
-for Runs, the Combined Signal and every run opened from either.
+for Runs and every run opened from it.
 `run_tui_watch` takes a `manage_terminal` flag: `true` is `osi watch`'s
 own, self-contained lifecycle; `false`, for a run opened from here,
 draws into a fresh `Terminal` on the guard that is already there. Each
@@ -3379,11 +3351,9 @@ alone has none of those yet; its history record still gets
 `model.run_start_config()`.
 
 *Goldens* (`tui::runs_five_187x61_matches_the_frame`, `_120x30`,
-`_80x24`, and `runs_one_running_187x61_matches_the_frame`), replayed
-from the `lanes/` fixture and compared row by row, text and style.
-`assert_runs_frame` allows only the key bar's `t Timeline` to differ:
-the runs on one clock (§2.5) are not drawn, and `runs--clock--187x61`
-has no golden.
+`_80x24`, `runs_one_running_187x61_matches_the_frame` and
+`runs_clock_187x61_matches_the_frame`), replayed from the `lanes/`
+fixture and compared row by row, text and style.
 
 *A run's block* is the Flow's track without the rows below an agent
 that runs alone, so `Track::move_lone_agent_into_its_row` gives that
@@ -3395,197 +3365,43 @@ agent's own row its turn, tool and context.
 pseudo-terminal: two runs are listed, one is opened and left, one ends
 and is dismissed; a finished run outlives osi and is an earlier one
 after `x`; two runs of one document have different names; one theme
-holds across Runs, a run and the Combined Signal. Every `osi` it starts
+holds across Runs and a run; on the clock (`t`) `←→` and `+/-` move the
+axis, and a run opened from it comes back to it. Every `osi` it starts
 sets `OSI_PROCESS_SCAN=0` and a registry under its own temporary
 `HOME`, so it finds exactly the runs the test started.
 
-**The Combined Signal** (issue #698; `u` on Runs). Every running run on one trace, stacked
-by run in launch order, sent tokens above a shared axis and received
-below it, one legend row per run, cross-run Totals, a Per Run table
-and Readings -- `oscilloscope_core::combined` carries the whole
-screen's own pure logic (`CombinedSignalScreen`/`CombinedRun`,
-built by `build_combined_signal`), read fresh from every discovered
-run's own `Row`/flattened-state pair, built with
-`render::build_folded` the same way a single-run
-attach is, from `unfolded_rows` rather than the folded `rows`,
-since a loop's own several passes fold into one
-`QuickSteps` row there, dropping the individual rows this screen's
-own finished-prompt and running-step scans need. The chart's own
-time axis is anchored to the earliest of every run's own
-`run_start_ts` (`earliest_run_start`), not each run's own start: 100
-ms per column, a tick every second, the Now sweep and the dashed
-axis ahead. The window holds Now wherever it falls until Now would sit
-past three quarters of the way across it (fifteen seconds ahead of
-Now at the golden's own 180 columns); from there the window scrolls
-to keep Now pinned at that three-quarter mark, so a run of any
-length still shows its own latest activity rather than only ever
-the first fifteen seconds. Legend rows carry every finished prompt,
-so the axis itself never draws a `✓` mark.
+**Runs' clock** (`t` on Runs; `oscilloscope_core::clock`, drawn by
+`runs_clock.rs`). The running and the finished runs, each with its
+phases on one axis of clock time, its input per minute below them, and
+the input of all of them together at the bottom. The earlier runs are
+not on it.
 
-**Stacking** (`combined::stack_column`): a column's own `rows` cells
-fill from the axis upward, in the caller's own run order -- a run's
-addition that completes a whole row claims it (the run active when
-the shared cumulative total first reaches that row's own
-threshold, the same rule a single run's own column already uses,
-just walked across every run in turn), drawn solid -- unless that
-row is the first one the run's own addition completes *and* the
-cumulative total just before it wasn't itself an exact multiple of
-the row's own unit, meaning an earlier run already left something
-in it: that one row draws one eighth short of solid, to mark the
-blend, while every row after it from the same addition stays solid;
-the one partial cap row, when
-the column's own total never completes a whole row by itself, goes
-to whichever run contributes the larger *share of that one row*,
-not simply the last one added -- a column where two runs' tokens
-both land inside the same partial row, neither alone enough to fill
-it, still reads as the larger contributor's own colour.
+*A run's phases* (`RunClock`) are its Flow's timeline (`timeline.rs`)
+moved to the run's own start, then the phases ahead, one after the
+other at their usual times (`PhaseUsual`). A phase that did work in
+fewer than half of the last runs is not drawn; right of the Now line the
+row below names it (`+17s if fix runs (4 of 10)`), as in the ETA. A phase
+from before a resumed run's own start is not drawn. A finished run's last
+phase reaches to the run's end, and a finished run whose files are gone
+is one phase without a name. A phase's name stands on the side of the
+Now line that has room, and nowhere when neither has.
 
-**The shared scale** (`multi::shared_signal_axis_top`): one round top
-at or above 1.5× the largest *stacked* 100 ms column across every run,
-sent and received separately, finished tokens plus a running prompt's
-own live estimate. It is the smallest of `{1, 2, 2.5, 4, 5, 8} × 10ⁿ`
-at or above that and only ever grows. It is never 0, even before any
-column exists: it starts at the smallest value in the series at or
-above the 600 sent and 80 received of a run without history -- 800 and
-80, `shared_signal_axis_starting_top`. The label has one decimal place
-in `k` from 1,000 up (`format_shared_axis_label`) and is the plain
-token figure below it. `keys::CombinedState` holds the two tops
-(`sent_top`/`received_top`) for as long as Runs is open, so the scale
-keeps growing from where it was after a run opened from here, or after
-`esc` to Runs and `u` again.
+*The axis* (`Axis`, `Window`) goes from the first start to the last ETA,
+with what stands after each run's end (`17:50:22`, `ok`), and a column is
+the smallest step of time at which all of it fits. Ticks follow the
+Flow's timeline (`tick_step_s`), on whole steps of the clock in osi's
+zone. `+` goes one step closer and `-` one step back, down to the whole
+axis; `←→` scroll by an eighth of the screen, never past the axis' ends.
+Closer than the whole axis, the screen follows now, which stands at two
+thirds of it, until it is scrolled.
 
-**Run colours:** each run has a role, one of six (`Theme::run_colors`,
-read off roles each theme already carries elsewhere --
-`accent_primary`, `warning`, `accent_secondary`, `status_info`,
-`status_done`, `text` -- so a later categorical palette, §9.5, is a
-change to that one list, not to every theme's own fields), by launch
-order, repeating past the sixth run. On Terminal and Dracula,
-`status_info` is the same colour as `accent_primary` elsewhere in
-that same theme; `run_colors` falls back to the next of `error`,
-`fg_muted` or `highlight` that isn't already taken (`error`, for
-both), so all six always read as distinct colours in every theme
-(`run_colors_are_all_six_distinct_in_every_theme`).
-
-**The legend** (`combined::finished_legend_text`): one row per run,
-a `■` swatch in the run's own role colour, the document, the first
-finished prompt or reflector by real finish time (`+N` for every
-other one, the run's own total tokens so far appended only while
-the whole label still ends strictly before the running label's own
-column -- the token figure is always the first thing a cut label
-loses, never the name or the `+N`) at its own combined-time column,
-and the running label (`● <first running step>`, `+N` for the rest,
-`combined::running_step_labels`) fixed at the Now column. The Per
-Run table (`combined::join_steps_with_overflow`) joins every
-running step the same way, cut to a fixed-width budget narrower
-than the column's own full gap to TOKENS, inferred from the frame
-(`review.yml`'s own three running passes cut to two plus `+1`;
-`classify.yml`'s own two, never cut) since no single width the
-frame draws pins the real one exactly.
-
-**Totals and Readings**: Peak and Quiet both read only up to the
-scrub cursor (Now's own column when not scrubbed), the same moment
-the trace itself stops drawing at -- Peak is the largest stacked
-column up to there (sent or received, whichever is larger) and its
-own elapsed time from the anchor; Quiet is the time from the newest
-column with anything in it, up to there, to Now. Sent/Received and
-the grand total always read every run's own full header figures,
-never cut at the cursor; Rate is that same grand total over the
-elapsed time since the anchor. SHARE and the Largest reading both
-read `combined::format_share` (`§3.3`'s own `<1%` rounding, not a
-second copy of it). DONE uses the shipped effects counter
-(`header.effects_done`/`effects_planned_full`) unchanged.
-
-**Keys** (`keys::CombinedState`, pure and unit-tested): `←→` scrub a column cursor, starting from Now the
-first time, clamped to `[0, now_col]` -- it never scrubs past Now,
-since there's nothing ahead of it to scrub to; `n` returns to Now;
-`↑↓` move the Per Run table's own cursor, wrapping at its own
-edges, the table scrolling to keep it in view once the runs outgrow
-its own rows (the same way the Store's own list does); `enter` opens the selected run full-screen on its Signal
-screen (through the same `attach_discovered_run` as Runs' own
-`enter`, which opens the Flow), so `esc` from it returns to a fresh
-Combined leg (`run_combined_signal_leg`'s own re-entry); `esc` on the
-Combined Signal itself returns to Runs, its selected run unchanged;
-`q` quits at once everywhere on this screen (watching only, never a
-confirm); `?` shows this screen's own Help, which lists `c` as inert.
-
-**Sizes** (issue #713): below 120 columns, or below the height
-`oscilloscope_core::combined::combined_body_rows_min` needs for the
-current run count (plus the three chrome rows every screen already
-carries), osi goes back to Runs, whose status line says what the
-Combined Signal needs and what the terminal has --
-`design/tui-design.md` §5 names no narrower rule of its own for
-this screen. Above that floor, the chart panel (the trace, the
-legend and Totals) and the bottom block (Per Run and Readings)
-split the body's own rows by `combined::combined_vertical_split`,
-restoring each piece in the reverse of the order it gives them up
-in as the height shrinks: the bottom block's own blank rows
-first, up to its own 180x48 size (13 of 45 body rows, a header row
-plus up to 10 blank/scrollable table rows); then the legend's own
-blank rows, up to its own 180x48 size (8, enough for up to 8 runs
-without the chart growing for them); then the trace itself, up to
-its own 180x48 size (19 rows: 14 above the axis, the axis, 4
-below). Shrinking past all of that, the trace still has a floor
-of its own (9 rows: 5 above the axis, the axis, 3 below) below
-which every run's own legend row and the bottom block's own floor
-(a header row plus up to 3 scrollable rows, or Readings' own 4
-lines, whichever needs more) are still the last things given up --
-only the separator row above Totals goes first, the one row this
-floor never needs. Past the golden's own 180x48 size, every extra
-row goes to the trace alone; the legend only grows past its own 8
-rows for a run count that itself needs more than 8, and the bottom
-block never grows past its own 180x48 size at all. TOKENS/SHARE/DONE
-stay right-aligned to the Per Run table's own right edge at any
-width, so they move further right as the table widens; NOW takes
-whatever gap that leaves before them, capped at the golden's own 40
-columns. RUN/CONFIG/ENGINE/NOW's own start columns stay pinned at
-the same offsets regardless. A Readings line too long for a
-narrower-than-golden panel wraps rather than truncates, since the
-panel almost always has rows to spare for it well before its own
-floor.
-
-Goldens: `all--combined-signal--180x48`
-(`tui::tape_frame_goldens::all_combined_signal_180x48_matches_the_
-frame`), replayed from the same six-run fixture frozen at the same
-instant. Every allow-listed cell: four
-received-side cells whose own single partial row never reaches a
-whole stacked row in this fixture, rounded here by the combined
-remainder's own share of the row's unit, which the frame rounds
-each one differently and not consistently in one direction
-(`COMBINED_SIGNAL_RECEIVED_PARTIAL_ROUNDING`, reported rather than
-bent to whichever rounding each one would need); the DONE
-column, where the frame counts one more finished effect for every run
-than the fixture's real state and events hold
-(`COMBINED_SIGNAL_EFFECTS_DONE_COUNTER`); the cross-run status line,
-where two of `classify.yml`'s steps finish in the same millisecond by
-its events and its live state's microseconds tell them apart, the
-other way round than the frame's own hand-chosen row
-(`COMBINED_SIGNAL_STATUS_LINE_PRECISION`); and the key bar's
-`esc Runs`, where the frame has `esc Tiles`
-(`COMBINED_SIGNAL_ESC_RUNS`). A shared full
-row -- one run's own leftover completed by the next run's own
-start, on the sent side -- draws one eighth short of solid to mark
-that blend; every other full row draws solid, reproducing the
-frame exactly rather than needing its own allow-listed group.
-
-**From the frames, not from the design text.** The legend's own
-finished-prompt label sits at its own real finish column, cut to
-drop the token figure the instant it would reach the running
-label's own column, never short of it. The Per Run table's own NOW
-column cuts to two running steps plus `+N` at a width narrower than
-the column's own full gap to TOKENS, inferred from the frame as
-above. The lower half's own 136/44 column split is that exact
-ratio, not a rounder percentage that only coincidentally matches at
-180 columns. The axis itself carries no `✓` marks -- every finished
-prompt is in the legend instead. The time axis extends fifteen
-seconds ahead of Now at 180 columns, from the window rule above.
-Stacking follows launch order, the same order the legend and the
-Per Run table already share. A run's role is
-read off the frame's own bar colours; the design's prose never states
-it.
-
-A PTY end-to-end test in Runs' own file (`e2e_tui_pty_runs.rs`)
-opens it from Runs with `u`, opens a run from it, and goes back with
-`esc` to the Combined Signal and again to Runs.
+*What gives way* (`fold`) on a smaller terminal: the chart of all runs
+down to four rows, the blank rows between the runs, the rest of that
+chart, a running run's input into one row, the finished runs to their
+head rows, and last whole runs from the end of the list into `+ N more`,
+with the selected one always in view. Every run's input has the same
+scale, a round top (`round_top`) over the highest column of any of them;
+the chart of all runs has its own.
 
 **Browsing every effect after a run, with one selection across
 screens** (issue #704, beyond anything `design/tui-design.md` itself
@@ -3779,33 +3595,6 @@ pane afresh; a live step's growing content follows the bottom only once
 the pane was already scrolled there (`App::tape_detail_bottom`,
 compared against the current scroll at the start of every draw,
 before its own clamp runs).
-
-**On a run longer than the window (issue #734).** The Combined Signal
-shows a window of the runs at 100 ms per column. It follows Now, at
-three quarters of the trace's width once the longest run is longer
-than that (`tui::trace_window_start`). The scrub moves the window by
-the same rule, and `n` returns it to following. Second marks read in
-one elapsed-time format (`format::format_signal_elapsed`): whole
-seconds under a minute (a decimal only for a fraction, `0.5s`),
-`MmSSs` from a minute, `HhMMmSSs` from an hour -- never a raw second
-count. The Totals' own `Peak … at` reads the same scale but keeps its
-decimal under a minute even on a whole second (`format::
-format_signal_elapsed_with_decimal`, `at 3.0s`); `Quiet` keeps its
-own separate one-decimal reading. The marks' spacing (`format::
-signal_mark_step_s`) widens past one mark a second only once a run's
-own longest label would otherwise overlap its neighbour. A mark
-never overlaps the Now label: at least one blank column stays clear
-on either side (`tui::mark_clears_label`), and one before the pane's
-right border. The Now label is cut to the room left before that
-border (`tui::cut_now_label`): the elapsed part is dropped first, and
-the clock itself is never broken -- too narrow even for that drops
-the whole label. The Per Run table cuts the RUN, CONFIG and ENGINE
-columns with an ellipsis before the next one starts
-(`store_cut_label`). Its Readings never wrap a line: a long Largest
-label is cut with an ellipsis, with the token figure and the share
-after it always whole; every other line (`Runs`, `Steps`, `Scale`) is
-cut the same way once the pane is too narrow for it
-(`tui::readings_cut_line`).
 
 **A JSON reply or value reads as a short summary, never raw JSON**
 (issue #739). One function, `oscilloscope_core::summary::
@@ -4284,7 +4073,7 @@ neither does any screen about a child whose file osi doesn't find (§5).
 - **A frame reaches the terminal in one piece, and type-ahead is dropped (issues #881, #883).** `oscilloscope/src/terminal.rs`'s own unit tests draw through a counting stand-in writer in `FullScreenTerminal`'s own backend's place: `draw_writes_one_synchronized_frame_larger_than_stdouts_own_1kib_buffer` pins a full repaint at 187×61 to exactly one `write` call, beginning with the synchronized-update begin sequence and ending with the end one, and larger than `Stdout`'s own 1 KiB buffer; `clear_and_draw_each_hand_off_their_own_bytes_without_batching` pins `clear` and `draw` each handing off their own bytes on their own, neither ever batched with the other; `dropping_the_terminal_after_a_draw_shows_the_cursor_again` pins the show-cursor sequence landing on the same shared sink once a `FullScreenTerminal` that has drawn at least one frame is itself dropped. On a real pseudo-terminal, `oscilloscope/tests/e2e_tui_pty.rs`'s `every_byte_after_the_alternate_screen_lies_inside_a_synchronized_frame` proves every byte osi writes once the alternate screen is up lies between the two sequences, with exactly the show-cursor sequence trailing the very last one; `a_key_typed_before_osi_starts_has_no_effect_even_after_a_later_key` and `a_key_typed_before_osi_watch_starts_has_no_effect_even_after_a_later_key` each prove a key written into the pty before osi is even spawned is discarded rather than acted on once later keys arrive, on a run osi starts itself and on one it attaches to with `osi watch`; both wait for a screen-specific effect only those later keys can cause (the Help overlay's own per-screen title), never a fixed delay. `oscilloscope/tests/support/mod.rs`'s `complete_frames` (public, so every screen read across the PTY suites goes through it, not only its own `wait_for_screen*` callers) replays only a capture's complete frames (trimmed at a begin sequence with no end one yet -- a frame still arriving -- and left alone otherwise, plain text printed once osi has already left the alternate screen included), so a screen any of them hands back is always a complete frame.
 - **A delivered signal wins the exit code over a lost terminal in the same tick (issue #828).** `oscilloscope/src/main.rs`'s own unit tests exercise `exit_code_with_signal_priority` directly, with no terminal and no engine: a delivered SIGINT, SIGTERM or SIGHUP each give their own 130/143/129 over a terminal-lost fallback of 129, and no signal at all still leaves that fallback standing.
 - **`OSI_EXIT_TRACE`: why osi exited (issue #825, a debugging aid).** With this variable unset, osi's behaviour and output are byte for byte what they are without it -- every write below is skipped entirely. When it names a file, osi appends one JSON line to it for its own exit: `pid`, `code` (the exit code), `phase` and a `detail` object specific to that phase. The phases: `signal_pending_after_probe`/`signal_pending_after_compile` (a signal already arrived before the engine was ever spawned, during `build_engine`'s own probe or the plan compile -- `detail` carries the signal, the sender's pid and signal-hook's own decoding of `si_code`, both read through the `WithOrigin` exfiltrator rather than a bare signal number); `terminal_guard_failed` (`TerminalGuard::enter` itself failed -- raw mode, or writing the alternate-screen sequence -- and osi fell back to the plain stream; `detail.error` is that failure); `lost_terminal_plain_stream` (the same fallback, but a `SIGHUP` was forwarded at some point during it -- not necessarily the last signal this run saw -- so the terminal was lost there too, not merely at entry; `detail` carries that plain stream's own first signal, the same sender pid/`si_code` shape as the two pre-spawn phases); `lost_terminal_tui` (the TUI loop's own terminal was lost -- `detail.check` names which test caught it: `poll_revents`, `read_disconnected`, `read_error` or `draw_errno`, with the underlying `io::Error`'s own message in `detail.check_error` for every check but `read_disconnected`, which has none); `forwarded_signal_tui` (a signal osi itself received decided this run's end, with the same sender pid/`si_code` detail); and `normal_end` for everything else -- `detail.signal` still names the first signal this run ever saw even then, since one can still arrive once the engine has already exited and the finished screen is up, deciding nothing about the exit code but still worth seeing in the trace. The signal handling itself never changes for any of this -- the trace only reads what `SignalWatcher` already saw. `oscilloscope/crates/oscilloscope/tests/support/mod.rs`'s `spawn_osi_on_pty`/`spawn_osi_on_pty_with_env` point this at a per-spawn file in the test's own temp directory, and `diagnose_stalled_wait` prints every one of them it knows about, for whichever `osi` a stalled wait's caller was itself waiting on.
-- **End-to-end with `cof`** (`tests/e2e_cof.rs`, plain mode; `tests/e2e_tui_pty.rs`, the TUI on a real pseudo-terminal via `posix_openpt`/`grantpt`/`unlockpt`/`ptsname` — no pty crate dependency; `tests/e2e_tui_pty_runs.rs`, the PTY tests of Runs and the Combined Signal, one at a time because each starts several engines), gated on `OSI_E2E_COF=1` (`cof` on `PATH` required once set):
+- **End-to-end with `cof`** (`tests/e2e_cof.rs`, plain mode; `tests/e2e_tui_pty.rs`, the TUI on a real pseudo-terminal via `posix_openpt`/`grantpt`/`unlockpt`/`ptsname` — no pty crate dependency; `tests/e2e_tui_pty_runs.rs`, the PTY tests of Runs and its clock, one at a time because each starts several engines), gated on `OSI_E2E_COF=1` (`cof` on `PATH` required once set):
   - the scripted adapter;
   - a temporary `HOME`;
   - credential variables removed (the four named in this repository's CLAUDE.md);
