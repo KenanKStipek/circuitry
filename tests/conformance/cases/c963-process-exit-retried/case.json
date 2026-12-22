@@ -1,0 +1,6 @@
+{
+  "spec_case": "issue #963 (a process's non-zero exit code on a failed step)",
+  "description": "A process that exits non-zero without `allow_nonzero` on both attempts of a `max_attempts: 2` policy records its code on `meta.exit_code` and on each `meta.attempts` entry; `meta.stdout`/`meta.stderr` stay null.",
+  "engines": ["python", "electricity"],
+  "expect": "success"
+}

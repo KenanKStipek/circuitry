@@ -23,7 +23,7 @@ from typing import Any
 
 from ..core.cancellation import run_tracked
 from ..preflight import CheckResult
-from ._subprocess import resolve_binary
+from ._subprocess import ProcessExitError, resolve_binary
 from .base import ToolResult, _as_bool
 
 _CANDIDATES = ("weasyprint", "wkhtmltopdf")
@@ -74,9 +74,10 @@ class PdfRenderPlugin:
             proc = run_tracked(cmd, timeout=int(timeout_seconds))
 
         if proc.returncode != 0:
-            raise RuntimeError(
+            raise ProcessExitError(
                 f"pdf_render: {Path(binary).name} failed (exit {proc.returncode}): "
-                f"{(proc.stderr or proc.stdout).strip()}"
+                f"{(proc.stderr or proc.stdout).strip()}",
+                exit_code=proc.returncode,
             )
 
         return ToolResult(

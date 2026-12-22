@@ -321,7 +321,8 @@ word itself animating in place of a separate icon while the run is
 live (a static word with `--no-animation`), the screen's own chip
 (`TAPE`/`SIGNAL`/`FLOW`/`STORE`) and the clock on the right; below the
 screen's own panel, a status line (the run's own latest report once
-one has arrived, else the newest finished step); a key bar naming
+one has arrived, else the newest finished step, named by its phase,
+the items its loops are at and itself); a key bar naming
 that screen's own keys; and a Totals row (tokens sent/received and
 the total, the run's own deviation from its usual tokens once
 history has one, effects done of planned, the ETA and the run's own
@@ -550,6 +551,12 @@ When the phases don't fit in one row, `Start` and `End` go first and the
 track then wraps onto a second row. `▾ Now` stands over the running
 phase.
 
+A finished phase shows what happened in it below its station (`└`): the
+steps that failed (`✗`, in the warning colour when the run carried on),
+its warnings (`▲`), the `if`s that took `else` (`◆ clean_first → else`),
+and how many took `then` (`+1 routine`). When the running calls need the
+rows, all of these fold away; the Story keeps every one.
+
 Below the track the running phase is opened under a rule with its name
 and how many calls run in it (`build  ⟳ repos · 2 at once · 8 running`):
 
@@ -689,7 +696,7 @@ time:
 │                                                            ││ 17:47:51 ◆ clean_first → then                          │
 │                                                            ││ 17:47:52 ⟳ iter_0 › edit_files · 10 passes · 4 wide    │
 ╰────────────────────────────────────────────────────────────╯╰────────────────────────────────────────────────────────╯
- ✓ iter_3 › edit finished · ↑28.5k ↓238 · 0.4s ago                                                                      
+ ✓ build › repo-a › edit_files › src/orders/mapper.cs › edit finished · ↑28.5k ↓238 · 0.4s ago                          
  ←→ Scroll  ↑↓ Lane  enter In  esc Out  [/] Pass  f Follow  0-3 Screens                                  ? Help  q Quit 
 ```
 
@@ -793,7 +800,7 @@ fixtures/run2`, replayed to 3.62 s after its own start, the cursor on
 │   drafts › iter_1 › draft    ▰▰▰▱▱▱▱▱  131 t   15%     -14%            ││ Loop    drafts · 2 of 3 passes have tokens │
 │   drafts › iter_0 › draft    ▰▰▰▱▱▱▱▱  130 t   15%     -16%            ││                                            │
 ╰────────────────────────────────────────────────────────────────────────╯╰────────────────────────────────────────────╯
- ✓ iter_1 › draft finished · ↑118 ↓13 · 0.6s ago                                                                        
+ ✓ drafts › dogs › draft finished · ↑118 ↓13 · 0.6s ago                                                                 
  ↑↓ Select  enter Open  0-3 Screens                                                                      ? Help  q Quit 
 ```
 

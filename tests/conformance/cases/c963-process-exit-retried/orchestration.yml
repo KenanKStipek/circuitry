@@ -1,0 +1,11 @@
+name: c963-process-exit-retried
+effects:
+  - type: tool
+    name: result
+    provider: shell
+    retries: {max_attempts: 2, backoff_ms: 0}
+    on_error: continue
+    params:
+      command: fake
+      allowed_commands: [fake]
+      args: ["--stdout", "partial", "--stderr", "boom", "--exit", "3"]
