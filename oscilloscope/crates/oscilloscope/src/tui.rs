@@ -5299,8 +5299,8 @@ fn draw_tape_detail(
     }
     // Issue #704 rule 4: the full-screen step scrolls with ↑↓/PgUp/
     // PgDn/Home/End (`App::scroll_details`, the same shared scroll
-    // position the Flow's own Selected pane already uses) -- a no-op
-    // in the ordinary detail pane, whose content already fits.
+    // position the Flow's own Selected pane already uses), and so does
+    // the pane beside the list while it has the focus.
     let viewport = content_area.height as usize;
     app.details_viewport = viewport;
     let total = lines.len();
@@ -13127,8 +13127,9 @@ fn transcript_section_title(
 /// [`agent_block_lines`]'s own transcript tail (issue #703's rule 3),
 /// extracted so issue #716's merged detail-pane renderer can append
 /// it after its own aligned fields, unchanged -- newest calls kept,
-/// oldest dropped first within `tail_budget`, with a leading `…`
-/// whenever either the read window or the budget cut the list short.
+/// oldest dropped first within `tail_budget`, under a row counting the
+/// earlier ones (`… 77 earlier calls`, or `…` when their number isn't
+/// known) whenever the read window or the budget cut the list short.
 fn agent_transcript_tail_lines(
     step: &oscilloscope_core::screens::FocusedStep,
     transcript_view: Option<&oscilloscope_core::transcript::TranscriptView>,
@@ -28229,8 +28230,8 @@ mod tape_frame_goldens {
 
     #[test]
     fn tape_verify_187x61_matches_the_frame() {
-        // An agent running alone and its tool calls in the record are
-        // #956's part C: here the agent is the Now row.
+        // The lone agent's block (§2.1, "One agent running alone") isn't
+        // drawn: its row and calls are left out, and it is the Now row.
         assert_lanes_tape_frame("187x61", ("verify", None), 49..53, &[(54..55, 0..118)]);
     }
 
