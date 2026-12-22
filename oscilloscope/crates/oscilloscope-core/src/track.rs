@@ -98,7 +98,7 @@ pub enum Shown<'a> {
 
 /// What a track is built from, with where each path's row is: a loop
 /// can have thousands of passes, each looked up on its own.
-struct TrackCtx<'a> {
+pub(crate) struct TrackCtx<'a> {
     ctx: Ctx<'a>,
     positions: HashMap<&'a str, usize>,
 }
@@ -112,7 +112,7 @@ impl<'a> std::ops::Deref for TrackCtx<'a> {
 }
 
 impl<'a> TrackCtx<'a> {
-    fn new(ctx: Ctx<'a>) -> Self {
+    pub(crate) fn new(ctx: Ctx<'a>) -> Self {
         let mut positions = HashMap::with_capacity(ctx.unfolded_rows.len());
         for (at, row) in ctx.unfolded_rows.iter().enumerate() {
             positions.entry(row.path.as_str()).or_insert(at);
@@ -147,7 +147,7 @@ fn children<'a>(path: &str, ctx: &TrackCtx<'a>) -> Vec<&'a Row> {
 }
 
 /// The plan's steps after `path` in its container.
-fn later_steps<'a>(path: &str, ctx: &TrackCtx<'a>) -> &'a [String] {
+pub(crate) fn later_steps<'a>(path: &str, ctx: &TrackCtx<'a>) -> &'a [String] {
     ctx.plan
         .later_siblings(&crate::plan::normalize_pass_segments(path))
 }
@@ -402,7 +402,7 @@ fn running_pass_rows(row: &Row, ctx: &TrackCtx<'_>) -> Vec<OpenRow> {
         .collect()
 }
 
-fn pass_index(path: &str) -> Option<u64> {
+pub(crate) fn pass_index(path: &str) -> Option<u64> {
     path.rsplit('.').next()?.strip_prefix("iter_")?.parse().ok()
 }
 
@@ -608,7 +608,7 @@ fn lane_step(row: &Row, ctx: &TrackCtx<'_>) -> Option<LaneStep> {
     })
 }
 
-fn call(row: &Row, name: String, ctx: &TrackCtx<'_>) -> OpenRow {
+pub(crate) fn call(row: &Row, name: String, ctx: &TrackCtx<'_>) -> OpenRow {
     let node = ctx.flat.get(&row.path);
     let doing = if is_ahead(row.status.kind) {
         waiting_call(&row.path, row.kind, ctx)
@@ -709,7 +709,7 @@ fn prompt_doing(row: &Row, node: Option<&NodeMeta>, ctx: &TrackCtx<'_>) -> Vec<S
     }
 }
 
-fn last_line(text: &str) -> Option<String> {
+pub(crate) fn last_line(text: &str) -> Option<String> {
     text.lines()
         .rev()
         .map(str::trim)
@@ -743,7 +743,7 @@ fn tool_doing(row: &Row, node: Option<&NodeMeta>) -> Option<String> {
         .or_else(|| exit.map(|code| format!("exit {code}")))
 }
 
-fn rendered_command(node: &NodeMeta) -> Option<String> {
+pub(crate) fn rendered_command(node: &NodeMeta) -> Option<String> {
     let params = node.meta.get("params_rendered")?;
     let command = params.get("command")?.as_str()?.to_string();
     let args = params.get("args").and_then(serde_json::Value::as_array);
