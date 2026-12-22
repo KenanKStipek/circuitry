@@ -260,8 +260,10 @@ lookup (absolute paths must already exist) — this happens **after** the allowl
 unresolvable binary never leaks path info for a disallowed command. `run_binary`
 (`_subprocess.py:166-224`) calls `subprocess.run([binary, *args], shell=False, capture_output=
 True, text=True, timeout=int(timeout_seconds), cwd=cwd, env=env, input=stdin, check=False)`.
-Non-zero exit raises `RuntimeError(f"{binary} failed (exit {code}): {err}")` unless
-`allow_nonzero`. `FileNotFoundError`/`TimeoutExpired` are translated to clearer `RuntimeError`s.
+Non-zero exit raises `ProcessExitError(f"{binary} failed (exit {code}): {err}")` unless
+`allow_nonzero`: a `RuntimeError` subclass carrying `exit_code`, which `core/tool.py` records on
+`meta.exit_code` (#963; `meta.stdout`/`stderr` stay `None`), and which a tree's multi-failure text
+still names `RuntimeError`. `ffmpeg`, `diff_patch`, `gpg` and `pdf_render` raise it too. `FileNotFoundError`/`TimeoutExpired` are translated to clearer `RuntimeError`s.
 
 Output: `value = stdout`; `raw = {"args": cmd[1:], "cwd": cwd, "binary": binary}`;
 `stdout`/`stderr`/`exit_code` populated.

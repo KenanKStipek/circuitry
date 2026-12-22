@@ -38,7 +38,8 @@ A tool effect fails the same way whether the plugin raised or just reported
 it: `on_error` reacts identically to an exception and to a result the
 plugin marks failed without one (an HTTP-family tool's 4xx/5xx response, by
 default). `meta.exit_code` means a process exit code only — never an HTTP
-status or a plugin-specific soft flag; see the `tool` effect's [result
+status or a plugin-specific soft flag — and a step that failed because its
+process exited non-zero records it too; see the `tool` effect's [result
 contract](../orchestration-reference.md#tool) for the full breakdown,
 including `meta.status_code` and `meta.raw`. An HTTP-family tool's failure
 message also carries a bounded, redacted excerpt of the response body when

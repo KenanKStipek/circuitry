@@ -1834,6 +1834,7 @@ mod tests {
             usual_s: Some(usual_s),
             usual_tokens: None,
             usual_cost_usd: None,
+            range_s: Some((usual_s, usual_s)),
             worked_runs: 3,
             runs: 3,
         };
@@ -2695,6 +2696,7 @@ mod tests {
             usual_s: Some(60.0),
             usual_tokens: None,
             usual_cost_usd: None,
+            range_s: Some((60.0, 60.0)),
             worked_runs: 3,
             runs: 3,
         };
@@ -2766,6 +2768,7 @@ mod tests {
             usual_s: Some(60.0),
             usual_tokens: None,
             usual_cost_usd: None,
+            range_s: Some((60.0, 60.0)),
             worked_runs: 3,
             runs: 3,
         };
@@ -2808,6 +2811,7 @@ mod tests {
             usual_s: Some(60.0),
             usual_tokens: None,
             usual_cost_usd: None,
+            range_s: Some((60.0, 60.0)),
             worked_runs: 3,
             runs: 3,
         };

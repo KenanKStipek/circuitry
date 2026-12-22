@@ -52,7 +52,7 @@ Every node has the shape `{value, meta}`. Every `meta` has `created_at`, `comple
 | Effect | `value` | Other `meta` fields seen |
 |---|---|---|
 | root `prime` / `dynamic` | `null` → `true`; `false` when a failure was swallowed (`on_error: continue`) or failed the run | `adapter` (`"_noop"` when no prompt needs one), `model`, `tokens_sent`/`tokens_received` (always `null`), `flow` (`chain`/`tree`), `dry_run`, `labels`. On failure: `error: "<child path>: <message>"`, e.g. `"guarded.g_fail: /bin/ls failed (exit 1): ls: ..."`. |
-| `tool` (shell) | stdout, e.g. `"x\n"` | `provider`, `stdout`, `stderr`, `exit_code`, `waiting_for`, `params_rendered`, `binary`, `raw`. **When the command fails, `exit_code`, `stdout` and `stderr` are `null`.** The exit code appears only inside `error` (`"/bin/ls failed (exit 1): <stderr>"`). |
+| `tool` (shell) | stdout, e.g. `"x\n"` | `provider`, `stdout`, `stderr`, `exit_code`, `waiting_for`, `params_rendered`, `binary`, `raw`. **When the command fails, `stdout` and `stderr` are `null`.** `exit_code` has the code it exited with; in a state from an older engine it is `null` too, and the code is only inside `error` (`"/bin/ls failed (exit 1): <stderr>"`), where osi then reads it. |
 | `tool` (json) | the parsed value | the same keys; `exit_code: null`, `raw: {mode}` |
 | `tool` + failed `expect` | `null` | `error: "expect failed: value == 'yes'"`, `expect: {mode, expr, result: false}`. `stdout` and `exit_code: 0` are kept. |
 | `tool` (agent), running | `null` | `provider: "agent"`, and (issue #637, from issue #636's engine side) **`live`**: `v`, `engine`, `model`, `session_id`, `transcript` (set from the first moment), `attempt`, `phase` (`"turn"`/`"repair"`), `started_at`/`updated_at`, `turns`, `tool_calls`, `tools: {name: {calls, ms}}`, `current_tool` (`{name, started_at}` or `null`), `tokens_sent`/`tokens_received`/`cost_usd` (`null` where the CLI doesn't report one live -- Claude Code's `tokens_received`/`cost_usd`), `tokens_cached_in`/`tokens_cache_write`, `context_tokens`/`context_window`, `turn_tokens` (so far), `files_changed`/`lines_added`/`lines_removed`, `earlier_attempts` (from the second attempt on). Published at most once a second. Removed once the attempt ends, except when the run itself was interrupted (see §1.4). |
@@ -653,8 +653,8 @@ is cut at its end with `⋯` by display cell; a file name is never cut
 there, and the clock on the right is never clipped. The document's
 own `description:` (`PlanTree::document_description`, carried on
 `render::Header::description`) is never on the header line; it
-shows in the run's own pane (the Tape's `■ Run Started`, the Flow's
-`■ Start`, §6.3g).
+shows in the run's own pane (the Tape's `Run Started · Selected`, the
+Flow's `■ Start`, §6.3g).
 
 A new report
 counts as its own header change for update-highlighting (`header:
@@ -1801,10 +1801,7 @@ at least half of the pool's runs. A waiting phase that did work in
 fewer, but in at least one, is named after the time on the Totals row
 instead: `ETA 17:49:29, +17s if fix runs (4 of 10)`. A phase the run
 went past, or on the branch it didn't take, isn't waiting. An ended run
-shows its end time, so the `tape--ended--120x30` and
-`tape--failed--120x30` frames, which were drawn with `ETA —`, now show
-`12:50:52` and `12:48:49`, their runs' end times. With no usual time for
-any phase there is no ETA: the row reads `ETA —`, for an ended run too.
+shows its end time. With no usual time for any phase there is no ETA: the row reads `ETA —`, for an ended run too.
 What is left is worked out again only when a phase or the run has started
 or ended (`RunModel::revision`), and the phases are read from a state
 once, when it is new (`RunModel::state_changed`). A finished step is
@@ -1840,7 +1837,9 @@ a cost above zero.
 
 As the Totals row narrows it drops the rarer phases' counts, then the
 cached input, then those phases from the last, then the effects, then
-the unpriced share; no figure loses a digit. Below 80 columns, and in
+the unpriced share; no figure loses a digit. The Flow's row leaves out the
+cached input, the rarer phases and the effects at 80 to 99 columns even
+where they would fit (`TotalsRowForm::Short`). Below 80 columns, and in
 any narrower pane none of those forms fits, such as a Signal tile, it
 keeps the total, the deviation, the effects and the time, and the effects
 go first when even those don't fit.
@@ -2306,71 +2305,44 @@ individually, all match the design builders' own summary (`hist/
 history.json`) exactly. The whole-run figure reaches the header
 through a new `Header::history_usual_total_tokens`, set in
 `history_io::apply_history_eta` from `DocumentStats::whole_run`'s
-own `tokens_p50` -- the Tape's `+12%` Totals deviation and `usually
-1,324 t` Run End both read it from there, not a `_total` step key
-that never existed.
+own `tokens_p50` -- the Tape's `+12%` Totals deviation and a
+Tape tile's `usually 1,324 t` Run End both read it from there, not a
+`_total` step key that never existed.
 
 **The Tape** (`screens::TapeScreen`, `build_tape`) replaces the
-Overview as screen 0. Built from the same inputs `render::build`
-already has, same as the Overview's own model was: no engine change.
-Its own list (`screens::TapeItem`) is, top to bottom: `RunStarted`;
-every row that has either finished or (a decision or loop) been
-dispatched, in finish order (a container ties with its own child at
-the same instant, broken by the plan's own depth-first order, the
-same order `render::build_folded` already returns rows in); the Now
-band while the run is live; every leaf actually running right now,
-bold; the slots rule for a loop with a busy pass; every row still
-ahead, in plan order, with `usually N t` from history when it has
-enough; `RunEnd`. A row's own text is read straight off its own
-flattened node (`model::NodeMeta`) and the compiled plan, never
-through `render::details_for` (which re-flattens the *whole* state on
-every call) -- the Tape asks for one row's worth of text for every
-row on screen, not only the selected one, so paying `details_for`'s
-own cost per row would turn one redraw of a long run back into the
-O(n²) walk issue #637's own budget test exists to catch. The token
-unit (`screens::tape_unit`) is the smallest of 10/20/50/100/200/500
-that keeps the usual largest step's own history inside eight bar
-cells by the same rounding the bar itself draws with, `50` without
-enough of it -- the design's own fixture history gives the largest
-step (`summary`) a usual 402 t, which still rounds to a full 8-cell
-bar at 50 t/cell, so every frame's own `▰ = 50 t` title is this
-derivation's real result for that history, not a separate fixed
-default kept alongside it. The detail pane reuses
-`screens::build_focused_step`/`FocusedStep` -- the same model Flow's
-and Time's own selected panes already build theirs from -- plus the
-selected row's own Usual (history's median and the run count behind
-it) and Share (percent of the run's own tokens so far) lines, which
-neither of those two needs.
+Overview as screen 0. Its list is the record of the whole run (issue
+#956), `TapeScreen::record`, a `record::Record` that `tui.rs` hands to
+`tape_record::lines` to draw. `record::build_record` takes the phases,
+their order and wall times from the Flow's own track
+(`track::build_track`), and their usual times from
+`Header::history_phases` as the track does, so the two screens never
+disagree, and gives
+each phase its steps: calls, the branch an `if` took and reports, in
+start order. A container has no row; its passes are in its steps' names
+(`record::fit_name` leaves out the folders first when a name is too
+long, then the lanes between the first and the last, then the start of
+the file's name). Starts are compared as instants, since the state
+and the events write them differently, and names are measured in the
+cells they take. A phase that is one call has that call's result and preview on
+its own row (`RecordPhase::own_call`). `TapeScreen::items`, the rows in
+finish order, stay for the All screen's own Tape tile and the rule under
+the record. A tile draws no record, so
+`screens::build_tape_items` leaves it empty for one.
 
-**The list's own window** (issue #710). While the head is Starting or
-Normal, the Now area (the Now band through the last running row, with
-any preview lines under them, and the slots rule; in Starting, the
-Starting rule alone) sits at the list's own vertical centre whenever
-it is shorter than the list: `tui::tape_list_window_start` places the
-Now area's own middle row on the list's middle row, rounding down on
-an uneven split, by starting the window at `now_area_start - (L - h) /
-2` (`L` the list's own height, `h` the Now area's own) -- negative, or
-past the real content's own end, is exactly the window's own blank
-padding above or below, drawn from the frame's own blank-row
-convention; a preview line landing at the window's own top with its
-own row scrolled off above it draws blank there instead, never
-floating on its own. A Now area at least as tall as the list itself
-shows from its own first row while the window is centred. With
-follow on, the centring is recomputed on every draw; with it off,
-`App::tape_list_start` keeps the window where it last was across
-draws, moving only as far as the selection needs to stay in view --
-this keep-in-view rule applies however tall the Now area is, so a
-Now area at least as tall as the list no longer pins the window to
-its own first row once follow is off. The one exception is the very
-first draw, before `tape_list_start` is ever set, which centres
-regardless of `follow`, the same as if it were on.
-Ended and Failed keep the list's own original rule: biased toward the
-tail, scrolling up only as far as it must to keep the anchor (the
-selection, or the last line while following) in view. Six of the nine
-`tape--*` frame goldens move their own rows to this rule (`tape--
-normal`'s own three sizes, `tape--usual`, `tape--help`, `tape--
-starting`, all at 120x30); `tape--ended`/`tape--failed`/`tape--
-toosmall` are unaffected.
+`record::hand_out_rows` says which steps have a row when they don't all
+fit: every step of a phase opened with `enter` (`App::tape_opened`), the
+selected step, then failures and warnings, the longest calls, `if`s that
+took `else`, and the other decisions and reports.
+That order is `Record::ranked`, made once with the record.
+`RecordPhase::fold_text` counts the rest. `record::now_rows` keeps the
+running calls to half of the list. Phase rows never fold: when they
+alone don't fit, the list scrolls and the Now rule and its rows stay
+(`App::tape_list_start`). The rows `↑↓` move over are the ones last
+drawn (`App::tape_row_paths`), so a folded step can't be selected with
+them; `/` can select one, which then has its row.
+
+An `http` call's result has the status first, then the request and what
+came back, since the end is what the column cuts.
 
 **A running prompt's own live figures** (issue #675, on top of #674's
 `meta.live`). `model::PromptLive::from_value` parses a streamed
@@ -2619,13 +2591,13 @@ Signal's and the Flow's `lanes` run has several.
 moves from `t` to `T` (issue #535's own key); the Tape's own `t`
 swaps its token column for the deviation-from-usual view instead,
 and `p` toggles prompt previews (`keys::App::tape_tokens_view`/
-`tape_previews_on`). `enter` on the Tape opens the selected row's own
-step full-screen (`tape_fullscreen_step`), in place of the
+`tape_previews_on`). `enter` on the Tape opens or folds the selected
+phase's steps, and opens a selected step full-screen (`tape_fullscreen_step`), in place of the
 Overview's old "open Flow with the running step selected". Every
 movement key (`j`/`k`, the arrows, `PageUp`/`PageDown`, `Home`/`End`,
 `g`/`G`, `/`, `e`, `f`) moves over `keys::visible_rows_for_tape`'s own
-list -- the Tape's own draw order (finish order, then running, then
-rows ahead), never the plan's depth-first order `visible_rows`
+list -- the rows the Tape last drew (the run's own pane, the record in
+start order, then the running calls), never the plan's depth-first order `visible_rows`
 returns for everything else, which put a loop's later passes and the
 plan's own root in places the Tape never draws them. On the Tape
 only, a manual move that lands the selection right back on the row
@@ -2642,22 +2614,10 @@ shipped panes, until their own part of the redesign; each of those
 three screens' own Help overlay (`tui::screen_help_text`) lists its
 own keys, since the Tape's no longer does.
 
-**Sizes.** 100 columns and up: the list beside its detail pane,
-preview rows on by default (off at 24–29 rows, to leave more height
-for the Now band and what's ahead of it); §5's own 100–119 shortened
-title (issue #684) is `tui::tape_list_title_fit`: the previews
-clause (` · Previews On`/`Off`, the one clause that width range
-actually overflows on) is dropped whole, with a trailing ellipsis
-marking the cut -- the same rule the key bar already follows for a
-left item that would not fit -- before the border ever has to clip
-the rest of the title mid-word; only once even the title's own
-counts and unit don't fit either does the remainder get a plain
-character cut. 80–99: the list alone, full width, previews always
-off. 60–79: the list without its
-clock column, with the name column absorbing the freed width and a
-fixed 16-cell token field, a shortened `Tape · done/planned · ▰ =
-unit t` title, and the Run Started/Run End rows, the status line and
-the Totals row all dropped to their own bare figures. Below 60×24:
+**Sizes.** 150 columns and up: every column and the detail pane.
+100–149: no `result` column, so a running call's words take the place of
+its tokens and cost. 80–99: the list alone, full width. 60–79: the list
+without its `started` column. Below 60×24:
 `tui::draw_tape_too_small` -- the `osi` word, `Terminal too small`,
 a Width/Height row each against what the terminal needs with a
 check or a cross, the plain-language line naming both and
@@ -2871,10 +2831,16 @@ band's own width (scaled from §2.3's own 120-column frame's 62/58
 split). On an All tile a loop's lanes fold into a band (`══ 3 lanes
 + ══`) when it is under 100 columns wide or the loop has four or
 more. Under the three-pane threshold the Story pane drops, Selected taking
-the whole lower band; below 80, the Tape's own key bar drops `0-3`
-same as every other screen. `↑↓ Lane` itself drops from the key bar
-below 100 columns too, alongside `Following`, since there is no
-longer room to show either.
+the whole lower band. The switch points, of the whole terminal:
+
+| Columns | 24–29 rows | 30 rows and more |
+| --- | --- | --- |
+| 60–79 | the Tape in the Flow's place | the same |
+| 80–99 | the one-row track (§6.3g), Selected below it; no `Following`, no `↑↓` in the key bar | the same |
+| 100 and more | the stations, Selected below them | Story beside Selected |
+
+Below 24 rows or 60 columns it is the too-small notice. The key bar drops
+`0-3 Screens` only where it has no room for it, as at 80 columns.
 
 **The Store** (`store::build_store`/`layout_store`/`build_store_table`/
 `build_store_readings`; `tui.rs`'s `draw_store`, issue #695, design
@@ -3043,13 +3009,13 @@ screen today.
 
 **Goldens and allow-listed cells.** Every `tape--*` frame in
 `design/frames/` is a cell-exact golden (`tui::tape_frame_goldens`:
-symbol, fg, bg, bold and dim per cell). The design's fixture run
-(`design/fixtures/run2`) is replayed to the frames' frozen instant,
-3.62 s after its `run_start`, in the frames' zone, with history built
-from `design/fixtures/hist/run-h1..3`, for the Normal, Usual, Help,
-80×24 and 60×24 frames; the Starting state, the Ended state (`run2`
-at its end) and the Failed state (`design/fixtures/run`) have their
-own frames, as does the too-small screen. The three states' detail
+symbol, fg, bg, bold and dim per cell). `design/fixtures/lanes` is
+replayed to the frames' own moments, `build`, `verify` and `ended`, with
+its ten recorded runs as history. Only the rows of a lone agent's tool
+calls in the `verify` record are left out, with the reason beside the
+call. The starting and failed rules, previews, the usual column and
+the 60-column Tape have no frame and are unit tests on
+`design/fixtures/run` and `run2`. The three states' detail
 panes are built: Engine, Plan, Shape, Usual, ETA and the first step
 before the first event; Outcome, Tokens, Usual, Effects, Decision,
 Largest, the handled failure and the run's summary at the end; the
@@ -3097,16 +3063,15 @@ last turn ends: the frames end it at its reply in the transcript, osi
 at the end of the call, which rounds up to one more `░`. Everything
 else matches exactly.
 
-Four `flow--*` frames (`flow--build` at 187×61 and 120×30,
+Five `flow--*` frames (`flow--build` at 187×61, 120×30 and 80×24,
 `flow--check` and `flow--verify` at 187×61) are goldens over the whole
 screen too, in `tui::tape_frame_goldens::flow_build_187x61_matches_
 the_frame` and its siblings (`assert_lanes_frame`), from the recorded
 run in `design/fixtures/lanes/` with its ten earlier runs as history.
-Each names the cells it leaves out, which osi doesn't draw (issue
-#941): usual times and the ETA they give, decisions under their
-phase, a lone agent's rows and `ahead`, and `t Timeline` in the key
-bar; and (issue #956) a running run's cost and the items that name a
-step on the status line.
+`flow--timeline--187x61`, the same run once it has ended, is one as well
+(`flow_timeline_187x61_matches_the_frame`). They leave out only blanks
+that the frame files leave unstyled: the header's and the key bar's last
+column, and the key bar's between its two halves.
 
 Engine parity for the rail follows the same pattern issue #635's
 own acceptance item set for the tree (`oscilloscope-core/tests/
@@ -3125,17 +3090,10 @@ second stays pending.
 
 **From the frames, not from the design text.** A few behaviours the
 design document's own prose never states, read off the frames
-themselves instead, so a later frame change could change them: the
-80–119 column floor keeps one row of slack at the bottom of its own
-scrollable list that 60–79 and 120 + do not, once a run has ended or
-failed (both fit `Run Started` through `Run End` in the same height;
-only 80–119 draws a trailing blank line before it) -- while a run is
-starting or live, this slack is folded into the centred window's own
-blank padding instead, the same at every width; rows read in plan
-order, not real finish order, once a run has ended (finish order would scramble a loop's
-own passes by whichever of two near-simultaneous steps the engine
-happened to write first); and prompt previews are off for the
-Starting, Ended and Failed states. The Help overlay (§3.7's glyph/
+themselves instead, so a later frame change could change them. The
+Tape's rows are in start order while the run goes and once it has ended,
+and its prompt previews are off until `p`; a Tape tile on the All screen
+lists an ended run's rows in plan order. The Help overlay (§3.7's glyph/
 line/colour Key, §4's own keyboard shortcuts) sizes its own popup to
 its content, capped at the screen, and splits onto as many pages as
 a small terminal needs (issue #738, also settling #684's own
@@ -3211,16 +3169,6 @@ band's own `● n run · m wait` reading only makes sense that way; and
 below 100 columns, the design's own prose naming only the Story
 pane's own drop there.
 
-**The follow notice (issue #684).** With `follow` off and the Now
-band's own row scrolled outside the list's own window
-(`App::tape_now_out_of_view`, set by `tui::draw_tape_list` right
-after it computes the window, the same lifecycle `tape_list_start`
-already has), the status line says so and names `f`: "follow is off
-· Now is out of view · f follows it again", in place of the newest-
-finished-step text it otherwise reads -- `f` isn't in the Tape's own
-key bar at all, so nothing else on screen below 100 columns would
-ever tell the user it's the way back.
-
 **From the frames, not from the design text: the Key's own contents
 (issue #738).** §3.7 and §4 name the glyphs and keys; which of them
 each screen's own Key page actually lists is read off the frames and
@@ -3237,11 +3185,10 @@ Every screen's Key starts from §3.7's shared glyphs it actually draws
 (never `❯`, the Signal/Select/All/Store screens' own row cursor --
 every other screen highlights a row's own background instead) and
 adds: the
-Tape's own Now band, a loop line's `slots`/`queued` (§3.4's `2 of 2
-Slots Busy · 1 Pass Queued`), breadcrumbs and preview lines (both
-`›`), the token bar, the Totals row's own `↑↓` sent/received arrows,
-the vs-usual column's `+25%`/`below` deviation colours and the `t`
-view's own filled `▓` tick, and a loop's own pass sparkline (`▁`–`█`);
+Tape's own Now band, breadcrumbs and preview lines (both
+`›`), a decision's `◆`, a report's `▸`, a phase's `+ 3 more`, `≈` and
+`≥`, the Totals row's own `↑↓` sent/received arrows and the vs-usual
+column's `+25%`/`below` deviation colours;
 the Signal's own `▁`–`█` new input and `░` input from cache, the
 axis's `┬` ticks and `┃` Now, a phase's span (`├ ┤ │`), the selected
 row's `❯`, the bars' `▰` used and `▱` still to come, the lanes
@@ -3267,7 +3214,7 @@ The Totals row's cost figure reads `—` on every
 screen until a run reports one (`meta.cost_usd`,
 `runtime.last_run.totals.cost_usd`); the frames' scripted adapter
 never does, so every frame reads `—` too. Below three finished runs,
-the Run End row reads `ETA — · no history yet` (§3.5); the Key
+a Tape tile's Run End row reads `ETA — · no history yet` (§3.5); the Key
 page's own `usual` line states the run's own actual unit and, once
 there have been enough runs to pool, the real count pooled, not
 fixed `50 t`/`3` figures.
@@ -3605,8 +3552,8 @@ is); `esc` on the grid itself returns to Select; `q` quits at once
 everywhere on this screen (watching only, never a confirm); `u`
 opens the Combined Signal (below).
 
-**Tile content:** a Tape tile keeps the Tape's
-own order (Run Started, the finished rows, the Now band, the
+**Tile content:** a Tape tile has an
+order of its own (Run Started, the finished rows, the Now band, the
 running rows, the slots rule, the rows ahead, Run End, the Totals
 row) without the clock column or a detail pane, folding the oldest
 finished rows into `… n earlier` and the farthest rows ahead into
@@ -3973,10 +3920,9 @@ the document's own `description:` when it has one, the start clock
 and the engine -- never a step or a pass in its place. `■ End`
 (`rail::end_station`) keeps an empty path, naming nothing for
 `enter` or the Selected pane to show, and is never a station ←→
-lands on. The Tape's `■ Run Started` line is selectable the same
-way, under the same path: `↑` from the list's top row, or `Home`,
-lands on it, and the detail pane, `Run Started · Selected`, shows
-the same run's own pane.
+lands on. On the Tape the same path has no row: `↑` from the list's
+top row, or `Home`, selects it, and the detail pane, `Run Started ·
+Selected`, shows the same run's own pane.
 
 The full-screen step (`enter`, shared by every screen) now has every
 section the run recorded, each only when the node has data for it:
@@ -4014,6 +3960,50 @@ screen's own bindings while the full-screen step is open. Every
 screen's key bar reads this shared full-screen key bar instead of
 its own ordinary one for as long as it stays open.
 
+**What the Tape's detail pane shows** (issue #956,
+`design/tui-design.md` §2.1). `draw_tape_detail` picks the pane by what
+is selected:
+
+- A prompt, an agent or a tool: `tape_normal_detail_lines`. Its
+  description, then Status, Type, Tokens and Cached (a running prompt
+  has First token, Received and Sent there), Usual, Share, and a tool's
+  Command and Exit or the Agent block. The sections come after: Prompt
+  Sent, then Reply or, while it runs, Reply So Far, each in its own
+  lines (`wrap_each_line`: only a line wider than the pane wraps). A
+  tool whose value is what it printed has Output and no Produced
+  (`produced_value`). Every wrap counts terminal cells, so wide
+  characters aren't cut off. The pane's lines are kept between draws
+  (`TapeDetailLines`) until the Tape is built again or the selection,
+  size, view or theme changes.
+- A phase: `tape_phase_detail_lines`. Its description, Status, Time,
+  Usual (its usual time, the range over the past runs and `runs N of
+  M`), Tokens and Cost. A phase that is one call has that call's pane
+  with the phase's figures in it: Usual has the time, the range and the
+  runs before the call's usual tokens, Cost follows, and a running
+  prompt gets a Time row, since its Status has only what it is doing.
+- The run's start: `run_started_pane_lines`, with Name, File,
+  Description, Started and Engine.
+- A run that has ended, with nothing selected or the row its end
+  selected: `tape_ended_detail_lines`. Every handled failure has its own
+  section, with the exit code from `meta.exit_code`, or from the error's
+  text when the state has none.
+
+The pane has one of three views (`DetailView`): beside the list, beside
+it with the focus, or in place of it. Beside the list, an agent's
+Transcript has the latest calls that fit under its fields, below a row
+counting the earlier ones (`… 77 earlier calls`), and a tool's output
+its last 20 lines, below `… n earlier lines`. With the focus the
+transcript is whole, and so it is when fewer than four rows are left for
+it; the pane then opens at its end. In place of the list everything is
+whole, and an agent has Said too, its last reply: beside the list the
+calls say what it is doing. An agent's Cost has `≥` while it runs.
+
+A running prompt's pane stays at the end of its reply as it grows. The
+focus doesn't move it; once its keys have scrolled it up it stays there.
+`App::tape_detail_drawn` has the selection last drawn and whether the
+pane had the keys, so another selection starts at the top, or at the end
+of what its own pane follows.
+
 **The detail pane's own description, fields and sections** (issue
 #716, shared by the Tape's own pane, the Signal's and the Store's
 full-screen step). `PlanTree` grows `PlanEntry::description` (read
@@ -4050,7 +4040,7 @@ its elapsed time against its usual busy time from history
 itself now, from the same `header.history_step_usual` the Tokens
 line's own "usual" already reads). Once finished, an Exit field and
 `── Output ───`/`── Errors ───` sections follow, each the run's own
-last 20 lines of stdout/stderr -- neither shows before the tool
+last 20 lines of stdout/stderr, as they were printed -- neither shows before the tool
 finishes, since neither engine publishes one before then -- except
 for a running subprocess tool's own `meta.live` (issue #741,
 `model::ToolLive`), told apart from the agent tool's own `meta.live`
@@ -4084,9 +4074,8 @@ selection stays put; `esc` or `Tab` again gives focus back without
 leaving the screen. Switching screens drops the focus back to the
 list. The pane's own top and bottom borders read `↑ n above`/
 `↓ n more` once its content overflows it (`Block::title_top`/
-`title_bottom`, new to this crate); choosing another row resets the
-scroll to the top (the existing `details_scroll` reset already did
-this); a live step's growing content follows the bottom only once
+`title_bottom`, new to this crate); choosing another row starts the
+pane afresh; a live step's growing content follows the bottom only once
 the pane was already scrolled there (`App::tape_detail_bottom`,
 compared against the current scroll at the start of every draw,
 before its own clamp runs).
@@ -4178,9 +4167,9 @@ breadcrumb's first segment and as many of its own trailing segments
 ` · Selected` suffix, rather than ratatui's own hard clip with no `⋯`
 at all; when even the first segment doesn't fit alongside the step's
 own name, the first segment drops too (`⋯ › {name}`), so the step's
-own name is never the part a hard clip eats into. `■ Run Started` and
-`■ Run End` (`tui::draw_tape_list`, and the All screen's own tile
-equivalent, `tui::draw_all_tape_tile`) now pad their own name field to
+own name is never the part a hard clip eats into. A Tape tile's
+`■ Run Started` and `■ Run End` (`tui::draw_all_tape_tile`) pad their
+own name field to
 the same `name_width` every other row on screen already widens to,
 rather than the old fixed 19-cell floor.
 
@@ -4297,8 +4286,9 @@ prompt's own preview line (`tape_running_prompt_preview`/`tape_running_reply_pre
 `meta.live.text_tail`, cut from the left to the row's own width, prefixed `⋯ ` the moment the tail is non-
 empty; before that, the prompt sent's own last non-empty line, the same `tape_preview_line` every finished
 row already uses. `RunModel::observe_event`'s own `Report` arm records every `report` line's path and message
-(`ReportSighting`); `RunModel::latest_report_under` finds the newest one whose path sits at or under a given
-container, and `screens::build_tape` draws it as one `TapeItem::Caption` row, a `▸` line right above that
+(`ReportSighting`), which is what a report's row in the record reads;
+`RunModel::latest_report_under` finds the newest one whose path sits at or under a given
+container, and the All screen's Tape tile draws it as one `TapeItem::Caption` row, a `▸` line right above that
 container's own running children, replaced the instant a later report arrives and dropped the instant the
 container itself leaves the Now tree. A pass label (`tape_pass_label`) reads the loop's own `pass` event line
 first, then `meta.pass_labels` for a loop osi attached to mid-run; a step label reads its own `start` line's
@@ -4377,6 +4367,49 @@ would leave a running call without one. Once the run has ended (`Track::run_ende
 header's own status), a phase that never ran, such as one in a branch not taken, is faint and reads
 `not run` where its time would be, and `End` is lit whichever phases ran.
 
+**Usual times.** `Phase::usual` is the phase's entry in `Header::history_phases` (`phase.rs`), so only
+a phase at the run's own level has one, from the third successful run on. A running phase's second
+line reads `of ~46s`; a waiting one's first line is its usual time, and its second reads `runs 4 of 10`
+when it did work in fewer than all of the runs. One that did work in none has no time. A skipped
+phase, and any phase once the run has ended, has neither (`flow_track::usual_lines`).
+
+**What hangs from a phase.** A finished phase carries what happened in it (`Phase::hangers`, made
+by `hangers::phase_hangers`), in this order: its failed steps (`✗ coverage failed`), its warnings
+(`▲` and the message of a `report` with `level: warning`), its `if`s that took `else`
+(`◆ clean_first → else`), and how many took `then` (`+1 routine`). The same step saying the same
+thing again, in another pass, is one text with `×2`; nothing but an `if` that took `then` is ever
+only counted. Each keeps when it happened, every time it did (`Hanger::times`). `phase_hangers` gives
+a running phase what it has had so far, which the timeline shows; the track draws none for it, nor
+for one that never ran.
+
+- A *failed step* is the innermost one: a container that failed with a step in it isn't one more. It
+  was handled when its own `on_error`, or that of a container it is in, let the run carry on, and its
+  `✗` is then in the warning colour. It is named as a call's row is, and by its own
+  name in a pass without a label.
+- An `if` that is no phase of its own, a `report`, and an event without a path of its own belong to the
+  phase before them, or to the first. An unnamed `if` or `report` at the level itself has only the
+  level's path in its event: it belongs to the phase of this level that had started last by then,
+  not to what a branch running beside it had started.
+- *Where a decision comes from:* the `decision` lines of `--events`, for every `if` they name. A
+  named `if` they say nothing of is read from its node, `meta.branch`: a run watched from its state
+  alone has only those. An unnamed `if` leaves no node, so without events it isn't there. It reads
+  its condition, or plain `if` when several share a container and the lines can't be told apart. A
+  `while` loop's own `decision` lines are not read.
+- *Where a warning comes from:* the `report` lines, and for a named `report` without one its node.
+- *How they are kept:* `RunModel` keeps each decision and warning as its event or state arrives
+  (`sightings.rs`), by the step's path without pass numbers and what it said, at most 50,000 of
+  either. An event takes the place of what the step's node said. After another `run_start`, what a
+  resumed run says again takes the place of what it said before, in order at each path, so it
+  counts once. What hangs from the phases is worked out once for each new event or state
+  (`RunModel::hangers`), and a redraw reads that.
+
+`flow_track::hanger_rows` draws them below the row of stations they belong to, from the last station
+to the first, each as high as it goes with a blank cell between it and what is right of it, and a
+`│` above it up to its station. A phase with more than fits up to the pane's edge goes on in the row
+below; a single text wider than that ends in `⋯`. They are drawn all or none: when they would leave a
+running lane or call without a row (`track::running_rows_fit`), or don't fit in the pane, they all
+fold away, and `▾ Now` stands on the breadcrumb's row.
+
 **The opened phase.** A rule names each running phase, how many calls run in it and, when the
 phase comes down to one loop or `dynamic` (`track::open_phase` passes through containers with one
 step), that section: `⟳ repos · 2 at once`, or `pass 2 of 3` for a sequential loop. `┴` on the
@@ -4391,9 +4424,12 @@ rule points up at the phase when the phase is on the track's last row. Below the
   A prompt reads `thinking 2.0s` or `writing · 210 t`; a tool the last line of its output, or its
   command before it has written any; an agent its turn, its open tool with the tool's target, and
   its context size. The state has no target for an open tool, so
-  `TranscriptView::open_target` reads it from the agent's transcript, only while a tool is open and
-  again only once the file has grown. A finished call shows its tokens, or a tool's last line of
-  output, or `exit N`.
+  `TranscriptView::open_target` reads it from the agent's transcript, only while a tool is open. A
+  finished call shows its tokens, or a tool's last line of output, or `exit N`.
+  An agent whose session has published nothing for more than five seconds while its step may be
+  running reads `turn 12 · quiet 41s`, with how long in place of the tool (`track::agent_doing`, issue
+  #952). One an interrupted run left behind reads `stopped · turn 4` where its row is drawn: on the
+Tape, and on the Flow while a phase is open (once the whole run has stopped, no phase is).
 
 The passes of a loop whose body is one call are calls themselves, one row each. Calls come in one
 order: the running ones in plan order, then the finished ones, latest first, then the waiting ones.
@@ -4404,6 +4440,47 @@ yet to run again, names nothing. The names are rendered once for each state
 (`RunModel::waiting_pass_name`, `note_new_state`), and only for the earliest 500 passes waiting
 (`track::MOST_PANE_ROWS`, more rows than any terminal has): the later ones never get a row. The
 track is built once for each redraw, in time proportional to its rows.
+
+**One agent running alone.** When the only running call is an agent with a live record, `build_track`
+moves what it is at from its row to `Track::lone_agent`, and the row names its engine and model. The
+rows below it are `doing`, `said` and `calls`, its last eight tool calls, latest first.
+`track::add_transcripts` fills in the last two and the open tool's target; each running agent's
+transcript is parsed again only once the file has grown (`running_agent_transcript`). When the agent
+is selected and the Selected pane is high enough for all of those rows below the step's description,
+name and type, whatever its width, the pane shows them and the track leaves them out
+(`tui::lone_agent_in_pane`). In a lower pane, as at 80×24, or while `■ Start` is selected and the pane
+shows the run, they stay on the track. A line of an
+agent's pane wider than the pane ends in `⋯`.
+
+**The track on one row.** From 80 to 99 columns, whatever the height, the stations give way to one row
+beside the breadcrumb (`flow_track::one_row_track`): a glyph for each phase, then the running phase's
+place, name, time and usual time (`✓✓✓●······ 4/10 build 13.9s of ~46s`).
+
+- A second running phase follows after ` · ` when it fits; if not, it is only its glyph. With none
+  running, the phase the run failed or stopped in has the words, and without one it is the count of the
+  phases that have ended (`10/10`). A level with no phases yet has only its breadcrumb.
+- A name too long for the row is cut with `⋯`, so the glyphs, the times and the breadcrumb keep their
+  room. It keeps at least `MIN_PHASE_NAME_WIDTH` cells.
+- When the glyphs don't fit even so, those around the running phase stay, with `⋯` for the others. The
+  breadcrumb is cut from the left to make room for the words, down to `MIN_BREADCRUMB_WIDTH` cells.
+- The row below has the waiting phases, `ahead  check ~24s · fix ~17s in 4 of 10 · 2 more`: as many as
+  fit, then how many more. It takes the place of the `ahead` table too, and isn't there when nothing
+  waits. The Tape's `ahead` row is the same text (`tape_record::ahead_spans`).
+- What hangs from the phases and `▾ Now` are left out, a lane shows its running step only, and the
+  Totals row is the short one. The opened phase's rows have the rest of the pane.
+- The timeline keeps its own rows at these sizes; only its Totals row is the short one.
+
+**Ahead.** From 100 columns, with one call running, whatever its kind, the `ahead` table is below it: each waiting
+phase's usual time, its range, `runs N of M` and its `description:` (`Track::ahead`,
+`flow_track::ahead_rows`). A phase with no history has no figures, and one with no `description:` ends
+there. The table gives up its rows from the end, then its rule, before the agent gives up any. The
+opened phase's finished and waiting calls only get the rows it leaves, and when they get some they
+are drawn in the phase's own `╠═`/`╚═` rows, between the running call and the table, so the
+phase's joints stay whole.
+
+Every screen's status line names the newest finished step by the same rule (`step_name::step_name`):
+its phase, its passes' names and itself. The step is worked out once for each new state or event,
+not on each redraw (`RunModel::last_finished`). `StepName::fit` makes every cut a narrow line needs.
 
 **Too little room.** `track::fit_rows` gives every lane its row first, then the running calls,
 taking from the lane with the most when they don't all fit, and shares what is left among the
@@ -4460,6 +4537,41 @@ whose steps give no such time shows none, never `0.0s`.
 unnamed `if`'s name draw a CEL expression with no whitespace (`kind!=""`). A model-mode condition is prose: its whole
 template on one line, one space between words, newlines included (`Does this…`,
 `rail::condense_condition`).
+
+**The timeline (issue #941).** `t` (`App::flow_timeline`) draws the level against time in place of the
+track and the opened phase. `oscilloscope_core::timeline` is the model and `flow_timeline` in the binary
+draws it; its phases are the track's own (`track::level_steps`). `rail::build_level_views` builds it only
+while it is shown, along with the track and from the same index of the rows (`track::TrackCtx`).
+
+- **Scale.** `timeline::Scale` is linear, from the run's start to now or its end, over the cells right of the
+  names: 50 cells of names from a pane 185 wide, 40 from 98, else 30. A moment's cell is its
+  time divided by the time per cell, rounded down, and never past the last cell. `Scale::ticks` takes
+  the smallest listed step that is at least twelve cells.
+- **Phases.** Every phase has a line. When there are more phases than rows, the ones drawn include the
+  selected one, else the followed or running one. Where two marks share a cell, an unhandled failure
+  is drawn over a handled one, then a warning, then a decision.
+- **A resumed run.** The scale begins with this run's own start (`run_start`). A phase that finished before it
+  has no span, marks or words, like one that is waiting, and its line still reads its time; a call that did
+  isn't among the calls. A phase that goes on in this run has its span from the scale's first cell.
+- **Marks and words.** Both come from the phase's hangers (above), a running phase's so far among them, so a
+  phase reads the same words here and below its station. An unnamed `if` has no node, but both engines write
+  a `decision` line for it: it has a `◆` at the line's time, and reads its condition when it took `else`
+  and is one of `+N routine` when it took `then`. A run watched without events has neither.
+  `TimelinePhase::marks` has one mark for each time of each hanger, the `if`s
+  that took `then` too. `timeline::words_place` picks the side of the span for the words. When they
+  fit on neither side, as in a run of one phase, they have the line under the phase's, before any call has a
+  row, and are cut beside the span only when there is no line to spare. A call's bar is in
+  the colour of a handled failure when a container it is in carried on, as its `✗` is.
+- **Calls.** A call has the name its row on the track has (`track::call_name`), and in front of it the lane it
+  runs in. `timeline::pack_calls` packs by cells: a bar's last cell is two before the cell its call ends in,
+  so that the cell before that one is blank, and never before its first. A running call's bar reaches
+  now. `timeline::fold_call_rows` takes away the rows with the least time under their bars, over all
+  phases, the lower of two alike first. `Timeline::call_rows` keeps the packed rows until the timeline is
+  built again or the pane's width changes, so a redraw doesn't pack.
+- **Keys.** `↑↓` goes from a row of calls to the next and selects the call the row is named after, unless the
+  row holds the selected or followed one. While osi follows a lane, which has no row here, they start from
+  that lane's first call with a row (`flow_track::Drawn::followed`). `←→` selects a phase, or, while following a running run, moves
+  the cut names of the calls sideways in their column; the bars stay where they are.
 
 ### 6.3h A watched run's plan (issue #933)
 

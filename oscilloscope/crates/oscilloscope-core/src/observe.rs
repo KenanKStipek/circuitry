@@ -427,6 +427,14 @@ pub enum Event {
         tokens_cache_write: Option<u64>,
         cost_usd: Option<f64>,
     },
+    /// An `if`'s condition was evaluated (issue #628). `path` is the
+    /// `if`'s own, or its container's when it has no name. A `while`
+    /// loop's own `decision` lines are none of these.
+    Decision {
+        ts: String,
+        path: String,
+        took_else: bool,
+    },
     RunEnd {
         ts: String,
         ok: bool,
@@ -543,6 +551,17 @@ pub fn parse_event(value: &Value) -> Option<Event> {
             tokens_cache_write: value.get("tokens_cache_write").and_then(Value::as_u64),
             cost_usd: value.get("cost_usd").and_then(Value::as_f64),
         }),
+        "decision" if value.get("kind").and_then(Value::as_str) == Some("if") => {
+            Some(Event::Decision {
+                ts,
+                path: value.get("path")?.as_str()?.to_string(),
+                took_else: match value.get("branch")?.as_str()? {
+                    "then" => false,
+                    "else" => true,
+                    _ => return None,
+                },
+            })
+        }
         "run_end" => Some(Event::RunEnd {
             ts,
             ok: value.get("ok")?.as_bool()?,
@@ -1009,18 +1028,30 @@ mod tests {
         assert_eq!(parse_event(&value), None);
     }
 
-    /// Issue #628: `ev: "decision"` (an `if`/`while` condition's own
-    /// outcome) is one more future `ev` -- osi ignores it until the
-    /// Flow screen draws it, the same as any other `ev` this build
-    /// doesn't recognize yet.
+    /// Issue #628: an `if`'s `decision` line says which branch it took.
+    /// A `while` loop's own is no `if`'s, and is ignored.
     #[test]
-    fn parse_event_ignores_a_decision_line() {
-        let value: Value = serde_json::from_str(
-            r#"{"v":1,"seq":1,"ts":"t","ev":"decision","path":"prime.gate",
-            "kind":"if","mode":"cel","branch":"then","values":{"state.input.n":5}}"#,
-        )
-        .unwrap();
-        assert_eq!(parse_event(&value), None);
+    fn parse_event_reads_the_decision_line_of_an_if_only() {
+        let line = |kind: &str, outcome: &str| -> Value {
+            serde_json::from_str(&format!(
+                r#"{{"v":1,"seq":1,"ts":"t","ev":"decision","path":"prime.gate",
+                "kind":"{kind}","mode":"cel",{outcome},"values":{{"state.input.n":5}}}}"#,
+            ))
+            .unwrap()
+        };
+        let took = |took_else| {
+            Some(Event::Decision {
+                ts: "t".to_string(),
+                path: "prime.gate".to_string(),
+                took_else,
+            })
+        };
+        assert_eq!(parse_event(&line("if", r#""branch":"then""#)), took(false));
+        assert_eq!(parse_event(&line("if", r#""branch":"else""#)), took(true));
+        assert_eq!(
+            parse_event(&line("while", r#""continue":true,"iteration":0"#)),
+            None
+        );
     }
 
     #[test]

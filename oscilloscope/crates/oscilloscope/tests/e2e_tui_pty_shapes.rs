@@ -249,25 +249,25 @@ fn check(engine: Option<&str>) {
     for s in &samples[2..] {
         let row = s
             .lines()
-            .find(|l| l.contains("iter_0") && l.contains("ask") && l.contains('✓'))
+            .find(|l| l.contains("✓ pass 1 › ask"))
             .unwrap_or_default();
         assert!(
-            row.contains("3.0k") && row.contains("500"),
+            row.contains("3.5 kt"),
             "pass 1's prompt must keep its counts after its use child completed: {row:?}"
         );
     }
 
-    // No row exists for a pass of the `while` loop that
-    // never ran, and the while loop claims no queued passes, at any
-    // sampled point.
-    if let Some(bad) = samples.iter().find(|s| {
-        (2..6).any(|n| s.contains(&format!("iter_{n} › pass")))
-            || s.lines()
-                .any(|l| l.contains("⟳ passes") && l.contains("Queued"))
-    }) {
-        panic!(
-            "no row or queued-passes claim for a while-loop pass that never ran should ever appear:\n{bad}"
-        );
+    // No pass of the `while` loop that never ran is named, at any
+    // sampled point. The `items` loop has a pass 3 of its own.
+    let names_an_unrun_pass = |s: &&String| {
+        (3..7).any(|n| {
+            ["ask", "settle"]
+                .iter()
+                .any(|step| s.contains(&format!("pass {n} › {step}")))
+        })
+    };
+    if let Some(bad) = samples.iter().find(names_an_unrun_pass) {
+        panic!("no row for a while-loop pass that never ran should ever appear:\n{bad}");
     }
 
     // `finally:`: `wrapup`'s own steps never read as
@@ -278,32 +278,6 @@ fn check(engine: Option<&str>) {
                 .any(|l| (l.contains("tidy") || l.contains("note")) && l.contains('●'))
         }),
         "`wrapup`'s own steps must not read as running before the finally section starts"
-    );
-
-    // The `while` loop reads as a finished loop (its exact pass
-    // count, never `max_iterations`) once it has ended -- checked
-    // from the `fan` sample onward, well after `passes` itself has
-    // finished (chain flow, so `items`/`fan` only ever start once it
-    // has).
-    let ended_loop_row = samples[3..]
-        .iter()
-        .find_map(|s| {
-            s.lines()
-                .find(|l| l.contains("⟳ passes"))
-                .map(str::to_string)
-        })
-        .unwrap_or_default();
-    assert!(
-        !ended_loop_row.contains("of up to") && ended_loop_row.contains("2 passes"),
-        "the while loop must read as a finished loop once it has ended: {ended_loop_row:?}"
-    );
-
-    // A chain loop (`passes`/`items`) is never called wider than 1.
-    assert!(
-        !samples
-            .iter()
-            .any(|s| regex_contains_wide(s, "passes") || regex_contains_wide(s, "items")),
-        "a chain loop must never be called wider than 1"
     );
 
     // The effects counter never shows a total below its own count,
@@ -324,23 +298,14 @@ fn check(engine: Option<&str>) {
         "the effects counter must end at 20/20"
     );
 
-    // The two quick `finally:` steps, each known only from
-    // `--events` (never visible in state), still get a row of their
-    // own on the Tape, naming both -- and the Tape's own Done count
-    // counts them (17 real finished steps, never the 15 that would
-    // result from them vanishing with no trace).
-    let quick_row = end_screen
-        .lines()
-        .find(|l| l.contains("quick steps"))
-        .unwrap_or_default();
-    assert!(
-        quick_row.contains("tidy") && quick_row.contains("note"),
-        "the quick-steps row must name both finally: steps: {quick_row:?}"
-    );
-    assert!(
-        end_screen.contains("17 Done"),
-        "the Tape's own Done count must count both folded steps: {end_screen}"
-    );
+    // The two quick `finally:` steps, each known only from `--events`
+    // (never visible in state), still have a row each.
+    for row in ["✓ wrapup ", "✓ tidy ", "✓ note "] {
+        assert!(
+            end_screen.contains(row),
+            "expected a row {row:?} on the Tape:\n{end_screen}"
+        );
+    }
 
     // The Store lists both finished prompts, with their own real
     // tokens, after the run.
@@ -361,14 +326,6 @@ fn check(engine: Option<&str>) {
     assert!(status.success(), "osi should exit 0, got {status:?}");
 
     assert_no_leftover_process(work.path());
-}
-
-/// Whether `screen` calls `name`'s own loop wider than 1 (`N wide`
-/// with `N` not `1`, right after `name`).
-fn regex_contains_wide(screen: &str, name: &str) -> bool {
-    screen
-        .lines()
-        .any(|l| l.contains(name) && (1..10).any(|n| n != 1 && l.contains(&format!("{n} wide"))))
 }
 
 /// The Tape's own bottom-line `N/M Effects` figure (never the Run

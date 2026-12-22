@@ -562,6 +562,7 @@ pub struct CombinedRunInput<'a> {
     pub flat: &'a BTreeMap<String, NodeMeta<'a>>,
     pub plan: &'a PlanTree,
     pub model: &'a RunModel,
+    pub state: Option<&'a serde_json::Value>,
     pub header: &'a Header,
 }
 
@@ -653,6 +654,8 @@ pub fn build_combined_signal(
             input.rows,
             input.flat,
             input.plan,
+            input.model,
+            input.state,
             input.header.run_start_ts.as_deref(),
         );
         engines.insert(
@@ -1022,6 +1025,7 @@ mod tests {
             flat,
             plan,
             model,
+            state: None,
             header,
         }
     }

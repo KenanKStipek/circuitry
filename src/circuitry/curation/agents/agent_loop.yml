@@ -435,10 +435,10 @@ effects:
             {{/prime.observation.meta.error}}
             {{^prime.observation.meta.error}}
             {{{prime.observation.value}}}
-            {{/prime.observation.meta.error}}
             {{#prime.observation.meta.exit_code}}
             exit code {{prime.observation.meta.exit_code}} {{{prime.observation.meta.stderr}}}
             {{/prime.observation.meta.exit_code}}
+            {{/prime.observation.meta.error}}
 
   # ─── Answer ────────────────────────────────────────────────────────────────
   # The last pass's answer when the model finished; otherwise say why there is

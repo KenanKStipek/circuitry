@@ -1136,7 +1136,9 @@ run.
 
 **Result contract**: the plugin returns a `ToolResult` (`ok, value, stdout,
 stderr, exit_code, raw`). `meta.exit_code` is only meaningful for
-process-backed plugins (`None` otherwise). A tool **fails** — `meta.error`
+process-backed plugins (`None` otherwise); a process that exits non-zero
+without `allow_nonzero` fails the step and still records it (#963), while a
+timeout, a missing binary or a cancelled step leaves it `None`. A tool **fails** — `meta.error`
 set, `on_error` applies — whenever the plugin raises, **or** returns
 `ok=False`. HTTP-family plugins (`http, web_fetch, webhook, linear`,
 `_HTTP_FAMILY_PROVIDERS`, `core/tool.py:41`) default to `ok=False` on a
@@ -1297,7 +1299,7 @@ with each effect type's own fields in place of `use`'s child-run ones. A
 (that attempt's own `meta.expect`, or `null` when the check never ran),
 then `exit_code` and `status_code`, each only when this attempt's own
 `meta` carries it (every tool sets `exit_code`, `null` for a non-process
-plugin; only an HTTP-family provider ever sets `status_code`). A `prompt`
+plugin or an attempt that ended without an exit code; only an HTTP-family provider ever sets `status_code`). A `prompt`
 entry: `created_at`, `completed_at`, `value`, `error`, `fallback_attempts`
 (that attempt's own provider tries -- a #660 `error_code`/`http_status`
 lives inside each of those, not at the entry's own top level), `tokens_sent`

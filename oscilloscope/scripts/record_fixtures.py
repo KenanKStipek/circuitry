@@ -1705,9 +1705,7 @@ def main() -> int:
     # `--streaming-design-fixture`: re-records only `design/fixtures/
     # streaming/` (issue #864) -- a design artifact, never part of the
     # default `tests/fixtures/` sweep below, since its own timing is
-    # real wall-clock (the staged `fakes/pi`'s own `time.sleep`s) and
-    # re-recording it changes what the committed `tape--streaming--*`
-    # frames were drawn from.
+    # real wall-clock (the staged `fakes/pi`'s own `time.sleep`s).
     if "--streaming-design-fixture" in sys.argv:
         return record_streaming_design_fixture(cof_bin)
 
