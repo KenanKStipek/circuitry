@@ -2548,7 +2548,9 @@ fn totals_row_spans(
 /// nothing draws at all -- `draw_tape_detail`'s own gutter column
 /// and every wholly blank row).
 fn tape_detail_line(mut spans: Vec<Span<'static>>, width: usize) -> Line<'static> {
-    let used: usize = spans.iter().map(|s| s.content.chars().count()).sum();
+    let used: usize = (spans.iter())
+        .map(|s| oscilloscope_core::names::display_width(&s.content))
+        .sum();
     if used < width {
         let fill_style = spans.last().map(|s| s.style).unwrap_or_default();
         spans.push(Span::styled(" ".repeat(width - used), fill_style));
@@ -2556,54 +2558,59 @@ fn tape_detail_line(mut spans: Vec<Span<'static>>, width: usize) -> Line<'static
     Line::from(spans)
 }
 
-/// Greedy word-wrap at `width` columns (issue #678's §2.1 detail
+/// `word` cut after the characters that fit in `width` cells: at least
+/// one, so that cutting on ends.
+fn cut_at_cells(word: &str, width: usize) -> (&str, &str) {
+    let mut cells = 0;
+    for (at, c) in word.char_indices() {
+        cells += oscilloscope_core::names::display_width(c.encode_utf8(&mut [0; 4]));
+        if at > 0 && cells > width {
+            return word.split_at(at);
+        }
+    }
+    (word, "")
+}
+
+/// Greedy word-wrap at `width` cells (issue #678's §2.1 detail
 /// pane: a prompt sent or a reply, shown in full, never truncated
 /// with `⋯`) -- whitespace collapsed first, same as a preview
 /// line's own text; a single word wider than `width` is hard-cut
 /// rather than left overflowing.
 fn tape_word_wrap(text: &str, width: usize) -> Vec<String> {
+    use oscilloscope_core::names::display_width;
     if width == 0 {
         return Vec::new();
     }
-    // Every run of whitespace reads as one space; each word's
-    // characters are counted once, however many lines it is cut into.
+    // Every run of whitespace reads as one space; each word is
+    // measured once, however many lines it is cut into.
     let mut lines = Vec::new();
     let mut current = String::new();
-    let mut current_chars = 0usize;
-    for word in text.split_whitespace() {
-        let mut word = word;
-        let mut word_chars = word.chars().count();
-        if current.is_empty() {
-            while word_chars > width {
-                let (cut, _) = word
-                    .char_indices()
-                    .nth(width)
-                    .expect("a word longer than `width` has a character at `width`");
-                lines.push(word[..cut].to_string());
-                word = &word[cut..];
-                word_chars -= width;
-            }
-        }
-        let extra = if current.is_empty() { 0 } else { 1 };
-        if current_chars + extra + word_chars > width {
-            if !current.is_empty() {
-                lines.push(std::mem::take(&mut current));
-            }
-            current.push_str(word);
-            current_chars = word_chars;
-        } else {
-            if !current.is_empty() {
+    let mut current_cells = 0usize;
+    for mut word in text.split_whitespace() {
+        let mut word_cells = display_width(word);
+        if !current.is_empty() {
+            if current_cells + 1 + word_cells <= width {
                 current.push(' ');
+                current.push_str(word);
+                current_cells += 1 + word_cells;
+                continue;
             }
-            current.push_str(word);
-            current_chars += extra + word_chars;
+            lines.push(std::mem::take(&mut current));
         }
+        while word_cells > width {
+            let (head, rest) = cut_at_cells(word, width);
+            if rest.is_empty() {
+                break;
+            }
+            lines.push(head.to_string());
+            word_cells -= display_width(head);
+            word = rest;
+        }
+        current.push_str(word);
+        current_cells = word_cells;
     }
-    if !current.is_empty() {
+    if !current.is_empty() || lines.is_empty() {
         lines.push(current);
-    }
-    if lines.is_empty() {
-        lines.push(String::new());
     }
     lines
 }
@@ -2622,16 +2629,25 @@ mod tape_word_wrap_tests {
     }
 
     #[test]
-    fn tape_word_wrap_collapses_whitespace_and_keeps_a_long_word_after_a_line_whole() {
+    fn tape_word_wrap_collapses_whitespace_and_cuts_a_long_word_after_a_line() {
         assert_eq!(tape_word_wrap("", 4), vec![""]);
         assert_eq!(tape_word_wrap(" \n\t ", 4), vec![""]);
         assert_eq!(tape_word_wrap("ab\n\ncd  ef", 5), vec!["ab cd", "ef"]);
         assert_eq!(
             tape_word_wrap("ab abcdefgh i", 4),
-            vec!["ab", "abcdefgh", "i"]
+            vec!["ab", "abcd", "efgh", "i"]
         );
         assert_eq!(tape_word_wrap("abcdefgh", 4), vec!["abcd", "efgh"]);
         assert!(tape_word_wrap("abc", 0).is_empty());
+    }
+
+    #[test]
+    fn tape_word_wrap_counts_cells() {
+        assert_eq!(tape_word_wrap("注文の状態", 5), vec!["注文", "の状", "態"]);
+        assert_eq!(tape_word_wrap("ab 注文 c", 5), vec!["ab", "注文", "c"]);
+        assert_eq!(tape_word_wrap("ab 注文の", 4), vec!["ab", "注文", "の"]);
+        // A pane narrower than a character still gets every one.
+        assert_eq!(tape_word_wrap("注文", 1), vec!["注", "文"]);
     }
 }
 
@@ -3175,9 +3191,10 @@ fn detail_section_rule(title: &str, width: usize, title_style: Style) -> Line<'s
 /// span it came from, so a value built from more than one style
 /// (a glyph, a bold total) still carries each piece's own look onto
 /// whichever wrapped line it lands on. A single word wider than
-/// `width` is hard-cut, the same rule `tape_word_wrap` already uses
+/// `width` cells is hard-cut, the same rule `tape_word_wrap` already uses
 /// for one plain string.
 fn wrap_detail_value(spans: Vec<Span<'static>>, width: usize) -> Vec<Vec<Span<'static>>> {
+    use oscilloscope_core::names::display_width;
     let mut words: Vec<(String, Style)> = Vec::new();
     for span in spans {
         for word in span.content.split_whitespace() {
@@ -3198,30 +3215,28 @@ fn wrap_detail_value(spans: Vec<Span<'static>>, width: usize) -> Vec<Vec<Span<'s
     let mut lines: Vec<Vec<Span<'static>>> = Vec::new();
     let mut current: Vec<Span<'static>> = Vec::new();
     let mut current_len = 0usize;
-    for (mut word, style) in words {
-        let mut word_len = word.chars().count();
+    for (word, style) in words {
+        let mut word = word.as_str();
+        let mut word_len = display_width(word);
         let extra = if current_len == 0 { 0 } else { 1 };
         if current_len + extra + word_len > width && current_len > 0 {
             lines.push(std::mem::take(&mut current));
             current_len = 0;
         }
-        if current_len == 0 && word_len > width {
-            while word_len > width {
-                let (head, rest) = {
-                    let mut chars = word.chars();
-                    let head: String = chars.by_ref().take(width).collect();
-                    (head, chars.as_str().to_string())
-                };
-                lines.push(vec![Span::styled(head, style)]);
-                word = rest;
-                word_len = word.chars().count();
+        while current_len == 0 && word_len > width {
+            let (head, rest) = cut_at_cells(word, width);
+            if rest.is_empty() {
+                break;
             }
+            lines.push(vec![Span::styled(head.to_string(), style)]);
+            word_len -= display_width(head);
+            word = rest;
         }
         if current_len > 0 {
             current.push(Span::raw(" "));
             current_len += 1;
         }
-        current.push(Span::styled(word, style));
+        current.push(Span::styled(word.to_string(), style));
         current_len += word_len;
     }
     if !current.is_empty() {
@@ -3425,6 +3440,14 @@ mod detail_renderer_tests {
         }
         let first: String = wrapped[0].iter().map(|s| s.content.as_ref()).collect();
         assert_eq!(first, "cd");
+    }
+
+    #[test]
+    fn wrap_detail_value_counts_cells() {
+        let wrapped = wrap_detail_value(vec![Span::raw("ab 注文の状態 c")], 5);
+        let text = |line: &Vec<Span>| line.iter().map(|s| s.content.as_ref()).collect::<String>();
+        let lines: Vec<String> = wrapped.iter().map(text).collect();
+        assert_eq!(lines, ["ab", "注文", "の状", "態 c"]);
     }
 
     /// A newline or a tab inside a value is whitespace too, same as
@@ -19778,6 +19801,30 @@ mod golden_tests {
         assert_eq!(app.pane, Pane::Tree);
         prompt_pane_after(&screen, &mut app, &[Tab, Tab]);
         assert_eq!(app.pane, Pane::Tree);
+    }
+
+    #[test]
+    fn a_wide_reply_and_prompt_are_shown_whole() {
+        let wide = |from: u32| -> String {
+            let chars = (0..60).map(|n| char::from_u32(from + n).unwrap());
+            chars.collect()
+        };
+        let (reply, sent) = (wide(0x4e00), wide(0x5200));
+        let mut screen = prompt_detail_tape_screen(1, 1);
+        let detail = screen.selected_detail.as_mut().unwrap();
+        detail.reply = Some(format!("ok {reply}"));
+        detail.prompt_sent = Some(sent.clone());
+        // 50 columns: 47 cells of text, so 23 of these characters.
+        let mut app = app_on_the_prompt();
+        app.tape_fullscreen_step = true;
+        let text = prompt_pane_after(&screen, &mut app, &[]);
+        let end = prompt_pane_after(&screen, &mut app, &[crossterm::event::KeyCode::End]);
+        for c in sent.chars() {
+            assert!(text.contains(c) || end.contains(c), "{c}: {text}");
+        }
+        for c in reply.chars() {
+            assert!(text.contains(c) || end.contains(c), "{c}: {end}");
+        }
     }
 
     #[test]
