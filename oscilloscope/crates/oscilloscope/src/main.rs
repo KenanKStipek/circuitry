@@ -3184,7 +3184,12 @@ fn run_tui(
                             && matches!(app.dialog, keys::Dialog::FilterInput(_));
                         let has_prompt_sent = details_selection_path(&app).is_some_and(|p| {
                             oscilloscope_core::render::full_value(
-                                &p,
+                                &oscilloscope_core::render::details_for(
+                                    &p,
+                                    &plan,
+                                    &model,
+                                    current_state.as_ref(),
+                                ),
                                 oscilloscope_core::render::FullValueField::PromptSent,
                                 current_state.as_ref(),
                             )
@@ -5164,7 +5169,12 @@ fn run_tui_watch(
                             && matches!(app.dialog, keys::Dialog::FilterInput(_));
                         let has_prompt_sent = details_selection_path(&app).is_some_and(|p| {
                             oscilloscope_core::render::full_value(
-                                &p,
+                                &oscilloscope_core::render::details_for(
+                                    &p,
+                                    &watch_plan.tree,
+                                    &model,
+                                    last_state.as_ref(),
+                                ),
                                 oscilloscope_core::render::FullValueField::PromptSent,
                                 last_state.as_ref(),
                             )
@@ -6999,9 +7009,8 @@ fn run_combined_signal_leg(
             let slot_flats: Vec<_> = slots
                 .iter()
                 .map(|s| {
-                    oscilloscope_core::model::flatten_state(
-                        s.last_state.as_ref().unwrap_or(&empty_state),
-                    )
+                    s.model
+                        .flatten_run_state(s.last_state.as_ref().unwrap_or(&empty_state))
                 })
                 .collect();
             let inputs: Vec<oscilloscope_core::combined::CombinedRunInput> = slot_data

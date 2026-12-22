@@ -376,6 +376,10 @@ pub struct HeaderReport {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Details {
     pub path: String,
+    /// Whether the state holds a node here that this run ran or
+    /// reused: `false` for a saved node that waits to run again
+    /// ([`RunModel::flatten_run_state`]), as for a step with no node.
+    pub has_node: bool,
     /// The row's own kind (#610): used to be a separate parameter
     /// every caller of `details_lines`/`draw_details` had to thread
     /// through on its own, kept in sync with whichever row happened
@@ -1213,6 +1217,7 @@ pub fn details_for(
 
     Details {
         path: path.to_string(),
+        has_node: true,
         kind,
         title,
         plan_summary,
@@ -1306,6 +1311,7 @@ fn report_details(path: &str, node: &NodeMeta, model: &RunModel, title: Option<S
 
     Details {
         path: path.to_string(),
+        has_node: true,
         kind: RowKind::Report,
         title,
         plan_summary: String::new(),
@@ -1417,11 +1423,18 @@ fn build_received_block(meta: &Value, node: &NodeMeta) -> TokenBlock {
 /// (§6.3), bypassing `Details`' truncated preview. Under
 /// `runtime.state.prompt_sent: sha256` (#587) `PromptSent` returns
 /// the same placeholder the `sent` block shows, not `None` --
-/// there is no untruncated text to fall through to.
-pub fn full_value(path: &str, field: FullValueField, state: Option<&Value>) -> Option<String> {
-    let empty = Value::Null;
-    let flat = flatten_state(state.unwrap_or(&empty));
-    let node = flat.get(path)?;
+/// there is no untruncated text to fall through to. `None` where
+/// `details` has no node of this run's own.
+pub fn full_value(
+    details: &Details,
+    field: FullValueField,
+    state: Option<&Value>,
+) -> Option<String> {
+    if !details.has_node {
+        return None;
+    }
+    let flat = flatten_state(state?);
+    let node = flat.get(&details.path)?;
     match field {
         FullValueField::PromptSent => crate::model::prompt_sent_or_placeholder(node.meta),
         FullValueField::Value => Some(display_value(node.value)),
@@ -5057,7 +5070,7 @@ mod tests {
         }});
         let details = details_for("prime.ask", &plan, &RunModel::new(), Some(&state_json));
         assert!(details.prompt_sent.as_ref().unwrap().len() < long_prompt.len());
-        let full = full_value("prime.ask", FullValueField::PromptSent, Some(&state_json));
+        let full = full_value(&details, FullValueField::PromptSent, Some(&state_json));
         assert_eq!(full, Some(long_prompt));
     }
 
@@ -5356,6 +5369,7 @@ mod tests {
             }}
         }});
         let details = details_for("prime.ask", &plan, &RunModel::new(), Some(&state_json));
+        let full = full_value(&details, FullValueField::PromptSent, Some(&state_json));
         let sent = details
             .sent
             .expect("a sha256 prompt still gets a sent block");
@@ -5368,7 +5382,6 @@ mod tests {
         let received = details.received.expect("still running");
         assert!(received.waiting);
 
-        let full = full_value("prime.ask", FullValueField::PromptSent, Some(&state_json));
         assert_eq!(
             full.as_deref(),
             Some("not recorded (40 characters, sha256 aaaaaaaaaaaa)")

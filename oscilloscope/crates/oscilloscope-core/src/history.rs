@@ -1215,7 +1215,9 @@ pub struct EtaInput {
 /// already resolves; `now_offset_s` is the header's own `elapsed_s`.
 /// The running step picked is whichever running leaf started most
 /// recently -- the same "innermost" tie-break the overview's now pane
-/// uses for which running step to focus.
+/// uses for which running step to focus. A node created ahead of the
+/// run's start came with a resumed run's saved state (issue #936): its
+/// times say nothing about this run's pace, so it is neither.
 pub fn eta_input_from_state(
     state: &Value,
     plan: &PlanTree,
@@ -1229,12 +1231,15 @@ pub fn eta_input_from_state(
         let Some(key) = display_key(path, plan) else {
             continue;
         };
+        let start_s = node
+            .created_at
+            .as_deref()
+            .and_then(|ca| duration_seconds(run_start_ts, ca));
+        if start_s.is_some_and(|s| s < 0.0) {
+            continue;
+        }
         if node.is_running() {
-            let Some(start_s) = node
-                .created_at
-                .as_deref()
-                .and_then(|ca| duration_seconds(run_start_ts, ca))
-            else {
+            let Some(start_s) = start_s else {
                 continue;
             };
             let elapsed = (now_offset_s - start_s).max(0.0);
@@ -1748,6 +1753,57 @@ mod tests {
         );
         assert_eq!(eta.remaining_s, Some(90.0));
         assert!(!eta.past_usual);
+    }
+
+    /// The state of a resumed run (issue #936), a minute after the
+    /// run that saved it: `a` and `d` are the earlier run's, `b` is
+    /// this run's own.
+    fn resumed_state(b_completed_at: Option<&str>) -> Value {
+        serde_json::json!({
+            "prime": {"value": null, "meta": {"created_at": "2026-01-01T00:01:00.1Z", "completed_at": null},
+                "a": {"value": 1, "meta": {"created_at": "2026-01-01T00:00:00Z", "completed_at": "2026-01-01T00:00:10Z"}},
+                "b": {"value": null, "meta": {"created_at": "2026-01-01T00:01:01Z", "completed_at": b_completed_at}},
+                "d": {"value": 1, "meta": {"created_at": "2026-01-01T00:00:20Z", "completed_at": "2026-01-01T00:00:30Z"}}
+            },
+            "runtime": {"last_run": {"run_id": "resumed", "started_at": "2026-01-01T00:01:00Z",
+                "completed_at": null, "document_hash": "h1"}}
+        })
+    }
+
+    #[test]
+    fn a_resumed_runs_eta_never_anchors_on_a_saved_node() {
+        let records: Vec<HistoryRecord> = (0..3)
+            .map(|i| {
+                let started_at = format!("2025-01-0{}T00:00:00Z", i + 1);
+                let mut r = record(&format!("r{i}"), &started_at, 100.0, Outcome::Ok, "h1");
+                r.steps
+                    .insert("a".to_string(), step(0.0, 10.0, 10.0, 1, true));
+                r.steps
+                    .insert("b".to_string(), step(10.0, 90.0, 80.0, 1, true));
+                r.steps
+                    .insert("d".to_string(), step(90.0, 100.0, 10.0, 1, true));
+                r
+            })
+            .collect();
+        let stats = compute_stats(&records, Some("h1"));
+        let eta = |state: &Value, now_offset_s: f64| {
+            let input = eta_input_from_state(
+                state,
+                &PlanTree::empty(),
+                "2026-01-01T00:01:00Z",
+                now_offset_s,
+            );
+            compute_eta(&stats, &input)
+        };
+        // Nothing of this run's own has finished: the whole run's
+        // usual time, less what has passed.
+        let running = eta(&resumed_state(None), 5.0);
+        assert_eq!(running.remaining_s, Some(95.0));
+        assert_eq!(running.vs_usual_s, None);
+        // `b` finished 81 seconds in, and 10 usually follow it.
+        let finished = eta(&resumed_state(Some("2026-01-01T00:02:21Z")), 81.0);
+        assert_eq!(finished.remaining_s, Some(10.0));
+        assert_eq!(finished.vs_usual_s, Some(-9.0));
     }
 
     #[test]
