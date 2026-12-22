@@ -223,7 +223,9 @@ fn note_spawned_osi(pid: u32, trace_path: PathBuf, sigusr1_dump_path: PathBuf) {
 /// it's blocked in, if any), its own exit status if it has already
 /// exited (a zombie `osi` that wrote nothing at all before dying is
 /// otherwise indistinguishable from one still working), and its
-/// per-thread state from `/proc/<pid>/task/*/stat`. Called from a
+/// per-thread state from `/proc/<pid>/task/*/stat` and `wchan` -- and,
+/// for `osi` itself, every thread's own stack ([`thread_stacks`],
+/// issue #984). Called from a
 /// `wait_for_pattern*`/`wait_for_screen*`/`wait_for_step_start`/
 /// `wait_with_timeout` panic instead of letting it report only the
 /// missing pattern or the bare fact of a timeout.
@@ -302,6 +304,7 @@ pub fn diagnose_stalled_wait(extra_pid: Option<u32>) -> String {
     roots.dedup();
 
     let mut keep: std::collections::HashSet<u32> = std::collections::HashSet::new();
+    let mut live_roots: Vec<u32> = Vec::new();
     for root in roots {
         let Some(root_proc) = procs.iter().find(|p| p.pid == root) else {
             continue;
@@ -309,6 +312,7 @@ pub fn diagnose_stalled_wait(extra_pid: Option<u32>) -> String {
         if !root_proc.looks_like_ours {
             continue;
         }
+        live_roots.push(root);
         let mut queue = vec![root];
         keep.insert(root);
         while let Some(pid) = queue.pop() {
@@ -340,6 +344,13 @@ pub fn diagnose_stalled_wait(extra_pid: Option<u32>) -> String {
                 queue.push(p.pid);
             }
         }
+    }
+
+    // Taken before the SIGUSR1 below: a `cof`'s own dump must not
+    // change what an osi waiting on it is caught doing.
+    let mut stacks = String::new();
+    for root in &live_roots {
+        stacks.push_str(&thread_stacks(*root));
     }
 
     let mut kept_pids: Vec<u32> = Vec::new();
@@ -386,9 +397,14 @@ pub fn diagnose_stalled_wait(extra_pid: Option<u32>) -> String {
                 if let Ok(stat) = std::fs::read_to_string(entry.path().join("stat")) {
                     out.push_str(&format!("pid {pid} task {tid:?} stat: {stat}\n"));
                 }
+                if let Ok(wchan) = std::fs::read_to_string(entry.path().join("wchan")) {
+                    out.push_str(&format!("pid {pid} task {tid:?} wchan: {wchan}\n"));
+                }
             }
         }
     }
+
+    out.push_str(&stacks);
 
     // `OSI_EXIT_TRACE` (issue #825): every osi this test spawned
     // gets its own trace file, printed here regardless of whether
@@ -431,6 +447,77 @@ pub fn diagnose_stalled_wait(extra_pid: Option<u32>) -> String {
         }
     }
     out
+}
+
+/// The most lines of one process's stacks [`thread_stacks`] prints.
+const STACK_LINES_MAX: usize = 200;
+
+/// How long the tool [`thread_stacks`] runs may take.
+const STACK_TOOL_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// Every thread's own stack in the live process *pid* (issue #984):
+/// macOS's `sample`, or `gdb` elsewhere when it is on `PATH` -- nothing
+/// at all without it. At most [`STACK_LINES_MAX`] lines, from a tool
+/// killed after [`STACK_TOOL_TIMEOUT`].
+fn thread_stacks(pid: u32) -> String {
+    let pid_arg = pid.to_string();
+    let (tool, args): (&str, Vec<&str>) = if cfg!(target_os = "macos") {
+        ("sample", vec![&pid_arg, "1", "-file", "/dev/stdout"])
+    } else {
+        let backtrace = "thread apply all bt";
+        ("gdb", vec!["-batch", "-p", &pid_arg, "-ex", backtrace])
+    };
+    if which(tool).is_none() {
+        return String::new();
+    }
+    let text = match output_within(Command::new(tool).args(args), STACK_TOOL_TIMEOUT) {
+        Ok(text) => text,
+        Err(why) => return format!("pid {pid} stacks: {tool} {why}\n"),
+    };
+    // `sample` lists every loaded library below its call graph.
+    let stacks = match text.split_once("Call graph:\n") {
+        Some((_, graph)) => graph
+            .split("\nTotal number in stack")
+            .next()
+            .unwrap_or(graph),
+        None => &text,
+    };
+    let mut out = format!("pid {pid} stacks ({tool}):\n");
+    for line in stacks.lines().take(STACK_LINES_MAX) {
+        out.push_str(line);
+        out.push('\n');
+    }
+    let left_out = stacks.lines().count().saturating_sub(STACK_LINES_MAX);
+    if left_out > 0 {
+        out.push_str(&format!("<{left_out} more lines>\n"));
+    }
+    out
+}
+
+/// What *cmd* writes to its stdout and stderr, or why there is none:
+/// it is killed once *timeout* runs out. Both go to a file, so a tool
+/// with a lot to say never blocks on a full pipe.
+fn output_within(cmd: &mut Command, timeout: Duration) -> Result<String, String> {
+    let file = tempfile::NamedTempFile::new().map_err(|e| e.to_string())?;
+    let stdout = file.reopen().map_err(|e| e.to_string())?;
+    let stderr = stdout.try_clone().map_err(|e| e.to_string())?;
+    let mut child = cmd
+        .stdin(Stdio::null())
+        .stdout(stdout)
+        .stderr(stderr)
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    let deadline = Instant::now() + timeout;
+    while child.try_wait().map_err(|e| e.to_string())?.is_none() {
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!("took longer than {timeout:?}"));
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let text = std::fs::read(file.path()).map_err(|e| e.to_string())?;
+    Ok(String::from_utf8_lossy(&text).into_owned())
 }
 
 /// Decodes the wait-status `/proc/<pid>/stat`'s own last field holds
@@ -1647,6 +1734,11 @@ pub fn spawn_osi_on_pty_with_env(
             if libc::setsid() < 0 {
                 return Err(std::io::Error::last_os_error());
             }
+            // Ubuntu lets only a process's own ancestor attach to it,
+            // and the `gdb` `thread_stacks` runs is osi's sibling. A
+            // kernel without that rule refuses this call, harmlessly.
+            #[cfg(target_os = "linux")]
+            libc::prctl(libc::PR_SET_PTRACER, libc::PR_SET_PTRACER_ANY, 0, 0, 0);
             Ok(())
         });
     }
