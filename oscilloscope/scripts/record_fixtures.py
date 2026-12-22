@@ -20,13 +20,6 @@ engine process starts its own session (``start_new_session=True``), so a
 signal this script sends during a case reaches only that process's own
 group — never the recorder's own session.
 
-``--design-long`` instead re-records ``design/fixtures/long/`` (issue
-#862's own long-run demo for the Signal's ``signal--long--*``/``signal--
-ended--187x61`` design frames), against that directory's own already-
-committed ``do.yml``/``config.json``/``replies.yaml`` rather than a
-synthetic ``Case``, over several minutes rather than this module's own
-short per-case timeout.
-
 ``--lanes-design-fixture`` re-records ``design/fixtures/lanes/`` (issue
 #941), a run shaped like a long agent workflow, on both engines, plus the
 ten history runs its usual times come from.
@@ -1296,92 +1289,6 @@ LANES_HISTORY = [
 #: required after `/private`: an incomplete scrub once left exactly `/private<SCRUBBED>` behind.
 LEAKED_PATH = re.compile(r"/Users/|/home/[^\s\"']+|/var/folders|/private|(?<!<)/tmp/")
 
-DESIGN_LONG_FIXTURE_DIR = Path(__file__).resolve().parent.parent / "design" / "fixtures" / "long"
-#: issue #862's own long-run design fixture takes about four minutes
-#: end to end -- several times every other case's own `HARD_TIMEOUT_S`.
-DESIGN_LONG_TIMEOUT_S = 360.0
-
-
-def record_design_long_fixture(engine_bin: str) -> None:
-    """Re-records `design/fixtures/long/` (issue #862's
-    `signal--long--*`/`signal--ended--187x61` frames): `cof` with the
-    scripted adapter against that directory's own already-committed
-    `do.yml`/`config.json`/`replies.yaml`, started and left to finish
-    on its own, the same way `record_one` runs every other fixture --
-    just against this one directory's own inputs in place, rather
-    than a `Case`'s own synthetic document, and over several minutes
-    instead of `HARD_TIMEOUT_S`. Overwrites that directory's own
-    `events.jsonl`/`state.live.json`/`stdout.txt`/`stderr.txt`; a
-    real run's own timing is never reproducible, so check the diff
-    like any other commit, the same caution this module's own
-    docstring already gives every other case.
-    """
-    work = DESIGN_LONG_FIXTURE_DIR
-    doc_path = work / "do.yml"
-    config_path = work / "config.json"
-    if not doc_path.exists() or not config_path.exists():
-        print(f"record_fixtures.py: {work} has no do.yml/config.json to record", file=sys.stderr)
-        return
-    print("recording design/fixtures/long (cof) ...", file=sys.stderr)
-    with tempfile.TemporaryDirectory(prefix="osi-record-long-") as scratch:
-        home = Path(scratch) / "home"
-        home.mkdir()
-        # Live state and events go to the scratch directory, never
-        # straight into the committed fixture: `cof` writes
-        # `--live-state` throughout the run, several minutes long,
-        # so writing it there directly would leave the committed
-        # fixture mid-run if this script is ever killed or crashes
-        # partway -- only a run that actually finished replaces it,
-        # copied over whole, below.
-        scratch_live_state = Path(scratch) / "state.live.json"
-        out_state = Path(scratch) / "state.json"
-        scratch_events = Path(scratch) / "events.jsonl"
-        env = dict(os.environ)
-        for key in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "CYBERDINER_TOKEN", "CYBERDINER_EXPO_URL"):
-            env.pop(key, None)
-        env["HOME"] = str(home)
-        cmd = [
-            engine_bin,
-            "run",
-            str(doc_path),
-            "--config",
-            str(config_path),
-            "--quiet",
-            "--live-state",
-            str(scratch_live_state),
-            "--out",
-            str(out_state),
-            "--events",
-            str(scratch_events),
-        ]
-        proc = subprocess.run(
-            cmd,
-            cwd=work,
-            env=env,
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            start_new_session=True,
-            timeout=DESIGN_LONG_TIMEOUT_S,
-            check=False,
-        )
-        if proc.returncode != 0 or not scratch_events.exists() or not scratch_live_state.exists():
-            print(
-                f"record_fixtures.py: design/fixtures/long run failed (exit {proc.returncode}), "
-                "leaving the committed fixture untouched",
-                file=sys.stderr,
-            )
-            sys.stderr.buffer.write(proc.stderr)
-            return
-        for path in (scratch_events, scratch_live_state):
-            text = path.read_text(encoding="utf-8")
-            path.write_text(scrub(text, work, home), encoding="utf-8")
-        # Only now, with a finished run's own output in hand, does
-        # the committed fixture change at all.
-        shutil.copyfile(scratch_events, work / "events.jsonl")
-        shutil.copyfile(scratch_live_state, work / "state.live.json")
-        (work / "stdout.txt").write_bytes(proc.stdout)
-        (work / "stderr.txt").write_bytes(proc.stderr)
-
 
 def _report_leaked_paths(*directories: Path, names: tuple[str, ...] = ()) -> int:
     """1, naming each file, when one under `directories` carries a path of the machine that recorded
@@ -1429,8 +1336,9 @@ def record_streaming_design_fixture(cof_bin: str) -> int:
     final state never carries `meta.live` at all once a prompt
     finishes (the adapter clears it), so unlike `record_one`'s own
     fixtures this one cannot be reconstructed after the fact from a
-    completed run with `oscilloscope_core::model::truncate_state_to`
-    -- it has to be caught while genuinely still streaming.
+    completed run with `tui.rs`'s `tape_frame_goldens::
+    truncate_state_to` -- it has to be caught while genuinely still
+    streaming.
     """
     fakes_dir = DESIGN_FIXTURES_DIR / "fakes"
 
@@ -1795,20 +1703,10 @@ def main() -> int:
         print("record_fixtures.py: 'cof' not found on PATH", file=sys.stderr)
         return 1
 
-    # `--design-long`: re-record `design/fixtures/long/` only (issue
-    # #862's own long-run demo for `signal--long--*`/`signal--ended--
-    # 187x61`), leaving every `tests/fixtures/` case this script
-    # otherwise records untouched.
-    if "--design-long" in sys.argv:
-        record_design_long_fixture(cof_bin)
-        return 0
-
     # `--streaming-design-fixture`: re-records only `design/fixtures/
     # streaming/` (issue #864) -- a design artifact, never part of the
     # default `tests/fixtures/` sweep below, since its own timing is
-    # real wall-clock (the staged `fakes/pi`'s own `time.sleep`s) and
-    # re-recording it changes what the committed `tape--streaming--*`
-    # frames were drawn from.
+    # real wall-clock (the staged `fakes/pi`'s own `time.sleep`s).
     if "--streaming-design-fixture" in sys.argv:
         return record_streaming_design_fixture(cof_bin)
 

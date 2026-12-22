@@ -92,6 +92,19 @@ fn normalize(mut tape: TapeScreen) -> TapeScreen {
             TapeItem::HeadRule => {}
         }
     }
+    // The order goes by the times too.
+    tape.record.ranked.clear();
+    for phase in &mut tape.record.phases {
+        phase.started = None;
+        phase.time_s = None;
+        for step in phase.steps.iter_mut().chain(&mut phase.own_call) {
+            step.started = None;
+            step.time_s = None;
+        }
+    }
+    if let Some(last) = &mut tape.last_finished {
+        last.ts = None;
+    }
     if let TapeHead::Ended { duration_s, .. } = &mut tape.head {
         *duration_s = 0.0;
     }

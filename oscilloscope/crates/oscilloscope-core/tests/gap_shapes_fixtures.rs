@@ -9,7 +9,6 @@
 //! last known counts, the Store still lists it, and the effects
 //! counter ends exactly at the engine's own `effects_run`.
 
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use oscilloscope_core::model::{ProcessState, RunModel, StatusKind};
@@ -71,6 +70,7 @@ fn load_fixture(name: &str) -> Fixture {
                 | Event::Progress { ts, .. }
                 | Event::Report { ts, .. }
                 | Event::Pass { ts, .. }
+                | Event::Decision { ts, .. }
                 | Event::RunEnd { ts, .. } => ts,
             };
             let parsed = chrono::DateTime::parse_from_rfc3339(ts).expect("a real RFC-3339 ts");
@@ -298,47 +298,8 @@ fn check_rules(engine_fixture_name: &str) {
         }
     }
 
-    // The Store screen's own table (issue #857): both
-    // finished prompts are listed with their own real tokens, even
-    // though neither is in `flat` by the time the run has ended.
     let final_state = &fixture.snapshots.last().unwrap().1;
-    let kinds: BTreeMap<String, RowKind> = last
-        .unfolded_rows
-        .iter()
-        .map(|r| (r.path.clone(), r.kind))
-        .collect();
     let flat = oscilloscope_core::model::flatten_state(final_state);
-    let store = oscilloscope_core::store::build_store(
-        &last.unfolded_rows,
-        &last.header,
-        &flat,
-        &kinds,
-        &fixture.plan,
-        &model,
-        Some(final_state),
-        "prime",
-        "2026-01-01T00:01:00.000Z",
-        None,
-    );
-    let ask_rows: Vec<_> = store
-        .table
-        .iter()
-        .filter(|r| r.path.ends_with(".ask"))
-        .collect();
-    assert_eq!(
-        ask_rows.len(),
-        2,
-        "{engine_fixture_name}: the Store must list both finished prompts; table: {:?}",
-        store.table.iter().map(|r| &r.path).collect::<Vec<_>>()
-    );
-    assert!(
-        ask_rows.iter().any(|r| r.tokens() == 3500),
-        "{engine_fixture_name}: pass 1's own 3.5 kt in the Store"
-    );
-    assert!(
-        ask_rows.iter().any(|r| r.tokens() == 3600),
-        "{engine_fixture_name}: pass 2's own 3.6 kt in the Store"
-    );
 
     // The Tape (issue #857): `wrapup`'s own two quick steps
     // (never seen in state at all, read only from `--events`) still

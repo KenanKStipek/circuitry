@@ -340,6 +340,17 @@ pub fn transcript_tail_truncated(path: &Path, max_bytes: u64) -> bool {
     std::fs::metadata(path).is_ok_and(|meta| meta.len() > max_bytes)
 }
 
+/// What the last `max_bytes` of a step's transcript say of the step.
+pub fn read_step_transcript(
+    transcript: &crate::transcript::StepTranscript,
+    max_bytes: u64,
+) -> crate::transcript::TranscriptView {
+    let path = Path::new(&transcript.path);
+    let lines = tail_transcript_lines(path, max_bytes);
+    let truncated = transcript_tail_truncated(path, max_bytes);
+    crate::transcript::step_transcript_view(&lines, truncated, transcript)
+}
+
 /// One parsed `--events` line (DESIGN.md §3). `v`/`seq` aren't carried
 /// through: osi only orders by `ts`, same as a state diff, and the
 /// tailer already delivers lines in file order.
@@ -426,6 +437,14 @@ pub enum Event {
         tokens_cached_in: Option<u64>,
         tokens_cache_write: Option<u64>,
         cost_usd: Option<f64>,
+    },
+    /// An `if`'s condition was evaluated (issue #628). `path` is the
+    /// `if`'s own, or its container's when it has no name. A `while`
+    /// loop's own `decision` lines are none of these.
+    Decision {
+        ts: String,
+        path: String,
+        took_else: bool,
     },
     RunEnd {
         ts: String,
@@ -543,6 +562,17 @@ pub fn parse_event(value: &Value) -> Option<Event> {
             tokens_cache_write: value.get("tokens_cache_write").and_then(Value::as_u64),
             cost_usd: value.get("cost_usd").and_then(Value::as_f64),
         }),
+        "decision" if value.get("kind").and_then(Value::as_str) == Some("if") => {
+            Some(Event::Decision {
+                ts,
+                path: value.get("path")?.as_str()?.to_string(),
+                took_else: match value.get("branch")?.as_str()? {
+                    "then" => false,
+                    "else" => true,
+                    _ => return None,
+                },
+            })
+        }
         "run_end" => Some(Event::RunEnd {
             ts,
             ok: value.get("ok")?.as_bool()?,
@@ -597,17 +627,6 @@ pub fn duration_seconds(start: &str, end: &str) -> Option<f64> {
     let end = chrono::DateTime::parse_from_rfc3339(end).ok()?;
     let micros = (end - start).num_microseconds()?;
     Some(micros as f64 / 1_000_000.0)
-}
-
-/// [`duration_seconds`]'s own inverse: `start` plus `seconds`, in the
-/// same RFC3339 shape -- the Signal's own scrub cursor (issue #690)
-/// reads a column index back into the absolute instant it is, to
-/// reconstruct the run as of that column rather than its own current
-/// state.
-pub fn add_seconds(start: &str, seconds: f64) -> Option<String> {
-    let start = chrono::DateTime::parse_from_rfc3339(start).ok()?;
-    let delta = chrono::Duration::microseconds((seconds * 1_000_000.0).round() as i64);
-    Some((start + delta).to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
 }
 
 /// The real wall clock's own current time, in the same RFC3339 shape
@@ -1020,18 +1039,30 @@ mod tests {
         assert_eq!(parse_event(&value), None);
     }
 
-    /// Issue #628: `ev: "decision"` (an `if`/`while` condition's own
-    /// outcome) is one more future `ev` -- osi ignores it until the
-    /// Flow screen draws it, the same as any other `ev` this build
-    /// doesn't recognize yet.
+    /// Issue #628: an `if`'s `decision` line says which branch it took.
+    /// A `while` loop's own is no `if`'s, and is ignored.
     #[test]
-    fn parse_event_ignores_a_decision_line() {
-        let value: Value = serde_json::from_str(
-            r#"{"v":1,"seq":1,"ts":"t","ev":"decision","path":"prime.gate",
-            "kind":"if","mode":"cel","branch":"then","values":{"state.input.n":5}}"#,
-        )
-        .unwrap();
-        assert_eq!(parse_event(&value), None);
+    fn parse_event_reads_the_decision_line_of_an_if_only() {
+        let line = |kind: &str, outcome: &str| -> Value {
+            serde_json::from_str(&format!(
+                r#"{{"v":1,"seq":1,"ts":"t","ev":"decision","path":"prime.gate",
+                "kind":"{kind}","mode":"cel",{outcome},"values":{{"state.input.n":5}}}}"#,
+            ))
+            .unwrap()
+        };
+        let took = |took_else| {
+            Some(Event::Decision {
+                ts: "t".to_string(),
+                path: "prime.gate".to_string(),
+                took_else,
+            })
+        };
+        assert_eq!(parse_event(&line("if", r#""branch":"then""#)), took(false));
+        assert_eq!(parse_event(&line("if", r#""branch":"else""#)), took(true));
+        assert_eq!(
+            parse_event(&line("while", r#""continue":true,"iteration":0"#)),
+            None
+        );
     }
 
     #[test]

@@ -9,14 +9,12 @@
 //! watched run) has actually announced itself with a `run_start`
 //! event -- so [`RegistryHandle::ensure_written`] is a no-op, every
 //! time it's called, until that happens, and writes the entry
-//! exactly once after it does. [`RegistryHandle`]'s own [`Drop`]
-//! removes it again -- covering a detach and osi's own exit
-//! (including every signal path, since every one of them already
-//! unwinds back to the scope that owns this handle) without this
-//! module needing to know which of those actually happened; callers
-//! that can see the run's own end before they return call
-//! [`RegistryHandle::remove`] explicitly right there instead of
-//! waiting for the TUI's own finished screen to close first.
+//! exactly once after it does. [`RegistryHandle::remove`] lets go of
+//! it: the entry of a run whose events record its end stays, with that
+//! end, until Runs dismisses it, and the entry of a run still going is
+//! removed. The handle's own [`Drop`] does the same, covering a detach
+//! and every way osi exits by unwinding, signals included; a caller
+//! that sees the run end calls it right there.
 //!
 //! A watch of a run another `osi` already launched shares that run's
 //! own `run_id`, and so would share its registry file too --
@@ -77,7 +75,7 @@ pub struct RegistryHandle {
     live_state: String,
     /// This handle's own launch (or attach) time, recorded once, at
     /// construction -- the registry entry's own `started_at`, so
-    /// Select's own launch-order rows can trust it rather than the
+    /// Runs' own launch-order rows can trust it rather than the
     /// engine's own `run_start` time, which can trail a `cof` run's
     /// actual launch by however long its own cold start takes.
     started_at: String,
@@ -165,7 +163,16 @@ impl RegistryHandle {
     /// the same treatment `history_io`'s own watch document key
     /// already gives it.
     pub fn ensure_written(&mut self, model: &RunModel, orchestration: &str) {
-        if self.written_run_id.is_some() || self.skip_write {
+        if self.skip_write {
+            return;
+        }
+        if self.written_run_id.is_some() {
+            if model.run_ended_by_events() {
+                // Written now rather than at osi's own exit, so that a
+                // Runs open in another terminal has the outcome too.
+                self.remove();
+                self.skip_write = true;
+            }
             return;
         }
         let Some(dir) = &self.dir else { return };
@@ -184,6 +191,12 @@ impl RegistryHandle {
             return;
         };
         if self.is_watch {
+            if model.run_ended_by_events() {
+                // Opened to look at a run that is over: its entry, if
+                // it still has one, is Runs' to keep or dismiss.
+                self.skip_write = true;
+                return;
+            }
             let existing_path = registry::registry_file_path(dir, run_id);
             if let Ok(bytes) = std::fs::read(&existing_path) {
                 if let Ok(existing) = serde_json::from_slice::<RegistryEntry>(&bytes) {
@@ -219,13 +232,16 @@ impl RegistryHandle {
             events: self.events.clone(),
             live_state: self.live_state.clone(),
             started_at: self.started_at.clone(),
+            end: None,
         };
         if registry::write_entry(dir, &entry).is_ok() {
             self.written_run_id = Some(run_id.to_string());
         }
     }
 
-    /// Removes this run's own entry, if one was ever written --
+    /// Lets go of this run's own entry, if one was ever written: an
+    /// ended run's stays with its outcome until it is dismissed on Runs,
+    /// any other's is removed --
     /// idempotent, so a caller that calls it explicitly (every exit
     /// path that ends with `std::process::exit` rather than a plain
     /// return, which skips every other value's own `Drop` on the
@@ -243,14 +259,15 @@ impl RegistryHandle {
             return;
         };
         let path = registry::registry_file_path(dir, &run_id);
-        if let Ok(bytes) = std::fs::read(&path) {
-            if let Ok(entry) = serde_json::from_slice::<RegistryEntry>(&bytes) {
-                if entry.launcher != self.launcher {
-                    return;
-                }
-            }
+        let Some(entry) = std::fs::read(&path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<RegistryEntry>(&bytes).ok())
+        else {
+            return;
+        };
+        if entry.launcher == self.launcher && entry.end.is_none() {
+            let _ = registry::settle_entry(dir, &entry);
         }
-        let _ = registry::remove_entry(dir, &run_id);
     }
 
     /// A new run started in the directory this watch is on (issue
@@ -263,7 +280,7 @@ impl RegistryHandle {
     /// a decision made for a run that's already gone. Also refreshes
     /// `started_at` to now, rather than this handle's own original
     /// construction time -- the new run's own entry must sort into
-    /// Select's launch order by when *it* started, not by when this
+    /// Runs' launch order by when *it* started, not by when this
     /// watch first attached to the directory, however much earlier
     /// that was.
     pub fn reset_for_new_run(&mut self) {
@@ -578,5 +595,54 @@ mod tests {
         let path = registry::registry_file_path(&dir, "run-1");
         let entry: RegistryEntry = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(entry.engine, "cof");
+    }
+
+    fn end_run(model: &mut RunModel) {
+        model.observe_event(&Event::RunEnd {
+            ts: "2026-01-01T00:01:00Z".to_string(),
+            ok: false,
+            error: None,
+            signal: None,
+        });
+    }
+
+    #[test]
+    fn a_launched_run_that_ended_stays_registered_and_one_opened_after_its_end_is_not_added() {
+        let base = tempfile::tempdir().unwrap();
+        let dir = base.path().join("runs");
+        let events = base.path().join("events.jsonl");
+        std::fs::write(
+            &events,
+            "{\"ev\":\"run_start\",\"run_id\":\"run-1\"}\n\
+             {\"ev\":\"run_end\",\"ts\":\"2026-01-01T00:01:00Z\",\"ok\":false}\n",
+        )
+        .unwrap();
+        let handle = |is_watch, launcher: &str| {
+            RegistryHandle::new(
+                Some(dir.clone()),
+                None,
+                Some("cof"),
+                launcher.to_string(),
+                base.path(),
+                &events,
+                &base.path().join("state.live.json"),
+                is_watch,
+            )
+        };
+        let mut launcher = handle(false, "osi 0.1.0");
+        let mut model = running_model("run-1", 4242);
+        launcher.ensure_written(&model, "/work/doc.yml");
+        end_run(&mut model);
+        launcher.ensure_written(&model, "/work/doc.yml");
+        drop(launcher);
+        let finished = registry::read_finished_entries(&dir);
+        assert_eq!(finished.len(), 1);
+        assert!(!finished[0].end.as_ref().unwrap().ok);
+
+        registry::remove_entry(&dir, "run-1").unwrap();
+        let mut watch = handle(true, "osi 0.1.0 watch");
+        watch.ensure_written(&model, "/work/doc.yml");
+        drop(watch);
+        assert!(registry::read_finished_entries(&dir).is_empty());
     }
 }

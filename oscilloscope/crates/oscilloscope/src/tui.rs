@@ -343,8 +343,7 @@ fn draw_tape_header_band(
     frame.render_widget(Paragraph::new(Line::from(left)).style(base), area);
 }
 
-/// The status line's own run-end chrome (DESIGN.md §2.1's
-/// `tape--starting`/`tape--ended`/`tape--failed` forms), shared by
+/// The status line's own run-end chrome (DESIGN.md §2.1), shared by
 /// every screen that watches a run -- `Some` for Starting/Ended/
 /// Failed, `None` for Normal, where a caller falls back to its own
 /// "newest finished step" line instead (the Tape's own row-based
@@ -462,12 +461,10 @@ fn draw_tape_status_line(
     header: &oscilloscope_core::render::Header,
     narrow: bool,
     dialog_open: bool,
-    now_out_of_view: bool,
     plan_notice: Option<&str>,
     ctx: &DrawCtx,
     now: &str,
 ) {
-    use oscilloscope_core::screens::TapeItem;
     if let Some(notice) = plan_notice {
         draw_plan_notice_status_line(frame, area, notice, ctx);
         return;
@@ -476,87 +473,93 @@ fn draw_tape_status_line(
         frame.render_widget(Paragraph::new(Line::from(spans)), area);
         return;
     }
-    // Issue #684: follow off with the Now band scrolled out of the
-    // list's own window -- said plainly, since nothing else on
-    // screen below 100 columns (no key bar room, no Now band of its
-    // own visible to look at) otherwise tells the user `f` is the
-    // way back.
-    if !dialog_open && now_out_of_view {
-        let spans = vec![Span::styled(
-            " follow is off · Now is out of view · f follows it again",
-            Style::default().fg(ctx.theme.text),
-        )];
-        frame.render_widget(Paragraph::new(Line::from(spans)), area);
-        return;
-    }
-    // §3.2's "the newest finished step", a loop pass's own leaf
-    // (`iter_N`'s own `draft`/`pause`, say) included: `screen.items`
-    // is already in finish order while the run is live, so the last
-    // `Done`/`FailedHandled` row scanning from the end is literally
-    // whichever step finished most recently by the clock.
-    let last = screen.items.iter().rev().find_map(|item| match item {
-        TapeItem::Row(row)
-            if matches!(
-                row.status.kind,
-                StatusKind::Done | StatusKind::FailedHandled
-            ) =>
-        {
-            Some(row)
-        }
-        _ => None,
-    });
-    let Some(row) = last else {
+    // §5: 60-79 columns drops the tokens, the same "info column"
+    // narrowing the list's own rows get.
+    let line = FinishedStepLine {
+        last: screen.last_finished.as_ref(),
+        run: None,
+        tokens: !narrow,
+        dialog_open,
+    };
+    draw_finished_step_line(frame, area, &line, now, ctx);
+}
+
+/// What the status line (§3.2) says of the newest finished step.
+pub(crate) struct FinishedStepLine<'a> {
+    pub(crate) last: Option<&'a oscilloscope_core::screens::SignalLastFinished>,
+    /// The step's run, on a screen of several.
+    pub(crate) run: Option<&'a str>,
+    pub(crate) tokens: bool,
+    /// Under a dialog every word is `fg.faint`; the blank after them
+    /// keeps its brightness.
+    pub(crate) dialog_open: bool,
+}
+
+/// The newest finished step with its tokens and age, on every screen.
+/// Too narrow a line shortens the step's name and drops the tokens
+/// and the age ([`oscilloscope_core::step_name::StepName::fit`]). The
+/// run's name is cut before the step's item is.
+pub(crate) fn draw_finished_step_line(
+    frame: &mut Frame,
+    area: Rect,
+    line: &FinishedStepLine<'_>,
+    now: &str,
+    ctx: &DrawCtx,
+) {
+    use oscilloscope_core::format::{format_duration, format_tokens_arrow};
+    use oscilloscope_core::names::{display_width, truncate_display_width};
+    let Some(last) = line.last else {
         frame.render_widget(Paragraph::new(Line::from("")), area);
         return;
     };
-    let glyph = tape_glyph(row.kind, row.status.kind);
-    let age = row
-        .ts
-        .as_deref()
-        .and_then(|t| oscilloscope_core::observe::duration_seconds(t, now));
-    // §5: 60-79 columns drops the tokens, the same "info column"
-    // narrowing the list's own rows get.
-    let tokens = row
+    let tokens = last
         .tokens
-        .total()
-        .filter(|_| row.tokens.sent.is_some() && !narrow)
-        .map(|_| {
+        .filter(|_| line.tokens)
+        .map(|(sent, received)| {
             format!(
                 " · ↑{} ↓{}",
-                oscilloscope_core::format::format_tokens_arrow(row.tokens.sent.unwrap_or(0)),
-                oscilloscope_core::format::format_tokens_arrow(row.tokens.received.unwrap_or(0))
+                format_tokens_arrow(sent),
+                format_tokens_arrow(received)
             )
         })
         .unwrap_or_default();
-    let age_text = age
-        .map(|a| format!(" · {} ago", oscilloscope_core::format::format_duration(a)))
+    let age = last
+        .ts
+        .as_deref()
+        .and_then(|t| oscilloscope_core::observe::duration_seconds(t, now))
+        .map(|a| format!(" · {} ago", format_duration(a)))
         .unwrap_or_default();
-    // A modal dialog open (issue #678's own Help) dims every span
-    // here to the same `fg.faint`, never the blanket backdrop
-    // sweep's own job for this one row -- that sweep touches every
-    // cell alike, which would also flatten this row's own trailing
-    // blank (nothing ever painted there, left at the frame's own
-    // base fill) that the design frame leaves at its own full
-    // brightness instead.
+    let glyph = format!(" {} ", tape_glyph(last.kind, last.status));
+    let room = (area.width as usize).saturating_sub(display_width(&glyph));
+    let run_room = room.saturating_sub(last.name.least_width());
+    let run = match line.run {
+        Some(run) if display_width(run) + 3 <= run_room => format!("{run} · "),
+        // The least of a name that can be shown is `⋯ · `.
+        Some(run) if run_room >= 4 => {
+            format!("{} · ", truncate_display_width(run, run_room - 3))
+        }
+        _ => String::new(),
+    };
+    let name = last.name.fit(
+        room.saturating_sub(display_width(&run)),
+        display_width(&tokens),
+        display_width(&age),
+    );
+    let tokens = if name.with_tokens { &tokens } else { "" };
+    let age = if name.with_age { &age } else { "" };
     let dim = Style::default().fg(ctx.theme.dim);
+    let (glyph_style, text_style) = if line.dialog_open {
+        (dim, dim)
+    } else {
+        (
+            tape_glyph_style(last.kind, last.status, ctx.theme),
+            Style::default().fg(ctx.theme.text),
+        )
+    };
     let spans = vec![
-        Span::styled(
-            format!(" {glyph} "),
-            if dialog_open {
-                dim
-            } else {
-                tape_glyph_style(row.kind, row.status.kind, ctx.theme)
-            },
-        ),
-        Span::styled(
-            format!("{} finished ", row.label),
-            if dialog_open {
-                dim
-            } else {
-                Style::default().fg(ctx.theme.text)
-            },
-        ),
-        Span::styled(format!("{tokens}{age_text}").trim_start().to_string(), dim),
+        Span::styled(glyph, glyph_style),
+        Span::styled(format!("{run}{}", name.text), text_style),
+        Span::styled(format!("{tokens}{age}"), dim),
     ];
     frame.render_widget(Paragraph::new(Line::from(spans)), area);
 }
@@ -570,7 +573,7 @@ fn draw_tape_status_line(
 /// draws by hand. A left item that would run into the right pair
 /// is dropped, not clipped mid-word (§3.8's own truncation rule),
 /// with a trailing `⋯` marking the cut.
-fn draw_key_bar(frame: &mut Frame, area: Rect, items: &[(&str, &str)], ctx: &DrawCtx) {
+pub(crate) fn draw_key_bar(frame: &mut Frame, area: Rect, items: &[(&str, &str)], ctx: &DrawCtx) {
     let bg = ctx.theme.statusbar_bg;
     let key_style = Style::default()
         .fg(ctx.theme.keyhint_key)
@@ -693,15 +696,20 @@ fn fullscreen_help_lines(ctx: &DrawCtx, width: u16) -> Vec<Line<'static>> {
     lines
 }
 
-fn tape_key_bar_items(wide: bool, detail_pane: bool) -> Vec<(&'static str, &'static str)> {
+fn tape_key_bar_items(
+    wide: bool,
+    detail_pane: bool,
+    usual_view: bool,
+    run_goes_on: bool,
+) -> Vec<(&'static str, &'static str)> {
     let mut items = vec![("↑↓", "Select"), ("enter", "Open")];
     if detail_pane {
-        items.push(("tab", "Focus"));
+        items.extend([("tab", "Focus"), ("p", "Previews")]);
     }
-    if wide {
-        items.push(("p", "Previews"));
+    items.push(("t", if usual_view { "Tokens" } else { "Usual" }));
+    if run_goes_on {
+        items.push(("f", "Follow"));
     }
-    items.push(("t", "Tokens"));
     if wide {
         items.push(("0-3", "Screens"));
     }
@@ -710,139 +718,9 @@ fn tape_key_bar_items(wide: bool, detail_pane: bool) -> Vec<(&'static str, &'sta
     items
 }
 
-/// §3.5's token bar: `▰▰▰▰▱▱▱▱   215 t`, eight cells at `unit`
-/// tokens each -- fewer once the count itself needs more than seven
-/// of the column's 16 cells.
-fn tape_token_bar(
-    total: u64,
-    unit: u64,
-    bold: bool,
-    live: bool,
-    ctx: &DrawCtx,
-) -> Vec<Span<'static>> {
-    let count_text = oscilloscope_core::format::format_tokens(total);
-    let count_len = count_text.chars().count();
-    // The gap before the count shrinks as the count itself widens (the
-    // same column-sizing `tape_token_column` already does for a loop's
-    // own sparkline+`t/p` suffix) -- the live estimate's own leading
-    // `≈` would otherwise push a count of 1,000 tokens or more past the
-    // 16-cell column and get cut by the pane's own clipping, silently
-    // turning it into a smaller, wrong number.
-    // Issue #702: an agent's own total routinely reaches six digits
-    // or more (cached input tokens push it well past a million), so
-    // the count alone can outgrow the 8 cells the bar always had
-    // left for it, 1 gap space included -- once it does, the bar
-    // gives up cells of its own as the count widens, dropped
-    // entirely once even one bar cell would no longer leave room for
-    // both it and the required gap, rather than let the row's own
-    // clipping cut the count's own trailing `t`, or worse, a
-    // trailing digit. The `+1` in `15 - count_len` is exactly that
-    // one required gap cell; `.min(8)` is the ordinary, small-count
-    // case's own full bar.
-    let bar_cells = 15usize.saturating_sub(count_len).min(8);
-    // Rounded, not floored: 389 at a 50-token unit reads a full
-    // bar (▰×8), not 7 filled and one empty.
-    let filled = ((total as f64 / unit.max(1) as f64).round() as usize).min(bar_cells);
-    let empty = bar_cells - filled;
-    // A running prompt's own estimate (issue #675) draws the filled
-    // cells in the faint style, never the accent colour a finished
-    // row's exact total earns -- the bar settles to the normal
-    // colour the instant the row's own tokens next read exact.
-    let filled_color = if live {
-        ctx.theme.dim
-    } else {
-        ctx.theme.accent_primary
-    };
-    // The bar's own count never gets the `≈` marker the row's `what`
-    // text and the detail pane's own Received line both carry (issue
-    // #675): the faint style already says "this is a running
-    // estimate", and a live total in the thousands -- a common
-    // prompt's own estimate -- needs every one of the column's 16
-    // cells just for the digits, with none to spare for a marker on
-    // top of them.
-    // The design always prints the count in full, with a space
-    // before it (§3.5, §3.8) -- `bar_cells` above already leaves
-    // room for exactly one, so this is always `>= 1` short of an
-    // unrealistically wide count that would overrun the column even
-    // with the bar dropped to nothing.
-    let gap = 16usize.saturating_sub(bar_cells).saturating_sub(count_len);
-    // The gap before the count reads as the empty bar's own
-    // colour (`design/frames/`'s own span grouping) -- or, once the
-    // bar is full and has no empty cells of its own to lend it one,
-    // the filled bar's own colour instead.
-    let mut spans = if empty > 0 {
-        vec![
-            Span::styled("▰".repeat(filled), Style::default().fg(filled_color)),
-            Span::styled(
-                format!("{}{}", "▱".repeat(empty), " ".repeat(gap)),
-                Style::default().fg(ctx.theme.dim),
-            ),
-        ]
-    } else {
-        vec![Span::styled(
-            "▰".repeat(filled) + &" ".repeat(gap),
-            Style::default().fg(filled_color),
-        )]
-    };
-    let count_style = if live {
-        Style::default().fg(ctx.theme.dim)
-    } else if bold {
-        Style::default()
-            .fg(ctx.theme.text)
-            .add_modifier(Modifier::BOLD)
-    } else {
-        Style::default().fg(ctx.theme.text)
-    };
-    spans.push(Span::styled(count_text, count_style));
-    spans
-}
-
 #[cfg(test)]
-mod tape_token_bar_tests {
+mod tape_detail_tokens_tests {
     use super::*;
-
-    fn printed_width(spans: &[Span<'static>]) -> usize {
-        spans.iter().map(|s| s.content.chars().count()).sum()
-    }
-
-    /// A live count of 1,000 tokens or more -- a common prompt's own
-    /// estimate -- still prints within the column's own 16-cell
-    /// budget: the leading marker the faint style's own count carries
-    /// must shrink the gap before it, not push the whole thing past
-    /// the column and get cut by the pane (issue #675). An agent
-    /// session's own total reaches six or seven digits once cached
-    /// input tokens are counted (issue #702): the bar itself must
-    /// give up cells rather than let the count's own trailing `t`,
-    /// or a trailing digit, be cut instead.
-    #[test]
-    fn a_live_estimate_in_the_thousands_still_fits_the_column() {
-        let theme = crate::theme::Theme::for_name(crate::theme::ThemeName::Terminal);
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &test_zone(),
-            no_animation: false,
-        };
-        for total in [41u64, 391, 1902, 9999, 11_680, 123_456, 1_234_567] {
-            let spans = tape_token_bar(total, 50, false, true, &ctx);
-            let width = printed_width(&spans);
-            assert!(
-                width <= 16,
-                "a live total of {total} printed {width} cells, over the 16-cell column"
-            );
-            let full: String = spans.iter().map(|s| s.content.as_ref()).collect();
-            let expected_count = oscilloscope_core::format::format_tokens(total);
-            assert!(
-                full.ends_with(&expected_count),
-                "the count itself must never be cut: {full:?}"
-            );
-            let before_count = &full[..full.len() - expected_count.len()];
-            assert!(
-                before_count.ends_with(' '),
-                "the design always prints a space before the count: {full:?}"
-            );
-        }
-    }
 
     /// Issue #702: Claude Code never reports `tokens_received` live
     /// (`docs/plugins/agent.md`) -- the Tape detail pane's own
@@ -896,7 +774,7 @@ mod tape_token_bar_tests {
             None,
             "2026-10-08T11:46:51Z",
             false,
-            false,
+            DetailView::Beside,
             &ctx,
         );
         let text: String = lines
@@ -1163,71 +1041,13 @@ mod header_label_tests {
     }
 }
 
-#[cfg(test)]
-mod truncate_flow_spans_tests {
-    use super::*;
-
-    fn text_of(spans: &[(String, Style)]) -> String {
-        spans.iter().map(|(t, _)| t.as_str()).collect()
-    }
-
-    #[test]
-    fn a_headline_that_fits_exactly_is_left_untouched() {
-        let spans = vec![("0/3 passes".to_string(), Style::default())];
-        let out = truncate_flow_spans(spans.clone(), rail::STATION_WIDTH);
-        assert_eq!(out, spans);
-    }
-
-    #[test]
-    fn a_long_tool_command_is_cut_to_ten_cells_with_an_ellipsis() {
-        let spans = vec![(
-            "tool · ls /nonexistent-osi-demo".to_string(),
-            Style::default(),
-        )];
-        let out = truncate_flow_spans(spans, rail::STATION_WIDTH);
-        let text = text_of(&out);
-        assert_eq!(text.chars().count(), rail::STATION_WIDTH);
-        assert!(text.ends_with('…'), "{text:?}");
-        assert!(text.starts_with("tool · ls"), "{text:?}");
-    }
-
-    #[test]
-    fn a_multi_span_detail_keeps_each_spans_own_style_up_to_the_cut() {
-        let bold = Style::default().add_modifier(Modifier::BOLD);
-        let spans = vec![
-            ("1,234,567 t ".to_string(), Style::default()),
-            ("+999%".to_string(), bold),
-        ];
-        let out = truncate_flow_spans(spans, rail::STATION_WIDTH);
-        let text = text_of(&out);
-        assert_eq!(text.chars().count(), rail::STATION_WIDTH);
-        assert!(text.ends_with('…'), "{text:?}");
-    }
-
-    /// Issue #934: a command of two-cell characters is cut by the
-    /// cells it takes, not by how many characters it has.
-    #[test]
-    fn a_wide_character_command_is_cut_to_the_stations_cells() {
-        let command = |text: &str| vec![(text.to_string(), Style::default())];
-        // Ten characters, seventeen cells.
-        let out = truncate_flow_spans(command("ls 日本語日本語日"), rail::STATION_WIDTH);
-        assert_eq!(text_of(&out), "ls 日本語…");
-        // The fourth wide character would end one cell past the cut.
-        let out = truncate_flow_spans(command("l 日本語日本語日"), rail::STATION_WIDTH);
-        assert_eq!(text_of(&out), "l 日本語…");
-        // Exactly ten cells fits whole.
-        let fits = command("日本語日本");
-        assert_eq!(truncate_flow_spans(fits.clone(), rail::STATION_WIDTH), fits);
-    }
-}
-
 /// §2.1's head rule: `━━ <label> ━━━━...`, filled to `width` -- the Now
 /// band, the slots rule and the Starting/Ended/Failed head rules all
 /// share this one full-width shape, differing only in colour and
 /// whether the outer `━━`/fill and the inner label share one colour
 /// (Now, the slots rule) or not (Starting's `border.default` rule
 /// around a `fg.muted` label).
-fn tape_rule_line(
+pub(crate) fn tape_rule_line(
     label: &str,
     outer: Color,
     inner: Color,
@@ -1290,7 +1110,7 @@ fn tape_detail_title_cut(breadcrumb: &str, suffix: &str, max_chars: usize) -> St
 /// starts (`╰─ Tape · ... ────╯`) -- `Block::title`'s own left
 /// alignment places a title flush against the border with no gap of
 /// its own, so this is the title [`Line`] itself, not a block option.
-fn tape_block_title(text: &str, border: Color, ctx: &DrawCtx) -> Line<'static> {
+pub(crate) fn tape_block_title(text: &str, border: Color, ctx: &DrawCtx) -> Line<'static> {
     Line::from(vec![
         Span::styled("─ ", Style::default().fg(border)),
         Span::styled(
@@ -1328,7 +1148,7 @@ fn tape_block_corner_label_right(text: &str, border: Color, ctx: &DrawCtx) -> Li
 /// border-coloured blank in `design/frames/*.mock`, never the
 /// frame's own base fill -- real content, drawn on top right after
 /// this, covers every cell it actually uses.
-fn fill_border_rows(frame: &mut Frame, area: Rect, border: Color) {
+pub(crate) fn fill_border_rows(frame: &mut Frame, area: Rect, border: Color) {
     if area.height == 0 || area.width == 0 {
         return;
     }
@@ -1340,7 +1160,7 @@ fn fill_border_rows(frame: &mut Frame, area: Rect, border: Color) {
 }
 
 /// §3.6's deviation colour band.
-fn tape_deviation_style(pct: f64, theme: &Theme) -> Style {
+pub(crate) fn tape_deviation_style(pct: f64, theme: &Theme) -> Style {
     if pct >= 50.0 {
         Style::default()
             .fg(theme.status_failed)
@@ -1356,573 +1176,6 @@ fn tape_deviation_style(pct: f64, theme: &Theme) -> Style {
             .fg(theme.accent_primary)
             .add_modifier(Modifier::BOLD)
     }
-}
-
-/// §4's deviation bar (the `t` view): a 4-cell tick either side of
-/// a `┼` pivot, growing from the pivot outward as `|pct|/12.5`
-/// cells (clamped at 4, so a 47% deviation reads a full tick, not a
-/// cell for every percent), filled toward whichever side the sign
-/// points -- the far side's own 4 cells stay the plain, unfilled
-/// `────`. The same 16 columns the fixed-scale bar fills, so
-/// toggling `t` never reflows the column next to it; the deviation
-/// colour (§3.6's own band) without [`tape_deviation_style`]'s own
-/// bold, which is for the Totals row's own figure, not a line this
-/// dense with colour already.
-fn tape_usual_deviation_bar(pct: f64, theme: &Theme) -> Vec<Span<'static>> {
-    let blocks = ((pct.abs() / 12.5).round() as usize).min(4);
-    let color = tape_deviation_style(pct, theme).fg.unwrap_or(theme.text);
-    let pct_text = format!("{pct:+.0}%");
-    let gap = 6usize.saturating_sub(pct_text.chars().count());
-    if pct >= 0.0 {
-        let filled = format!("{}{}", "▓".repeat(blocks), "─".repeat(4 - blocks));
-        vec![
-            Span::styled("────", Style::default().fg(theme.dim)),
-            Span::styled("┼", Style::default().fg(theme.fg_muted)),
-            Span::styled(
-                format!("{filled}{}{pct_text} ", " ".repeat(gap)),
-                Style::default().fg(color),
-            ),
-        ]
-    } else {
-        let filled = format!("{}{}", "─".repeat(4 - blocks), "▓".repeat(blocks));
-        vec![
-            Span::styled(filled, Style::default().fg(color)),
-            Span::styled("┼", Style::default().fg(theme.fg_muted)),
-            Span::styled(
-                format!("────{}", " ".repeat(gap)),
-                Style::default().fg(theme.dim),
-            ),
-            Span::styled(format!("{pct_text} "), Style::default().fg(color)),
-        ]
-    }
-}
-
-/// A row's own token column, in whichever view is active (§3.5's bar,
-/// or §4's `t` deviation view) -- `None` when the row has nothing to
-/// show there at all.
-fn tape_token_column(
-    tokens: &oscilloscope_core::screens::TapeTokens,
-    unit: u64,
-    tokens_view_usual: bool,
-    ctx: &DrawCtx,
-) -> Option<Line<'static>> {
-    if !tokens.loop_pass_tokens.is_empty() {
-        // Each pass's own level is its tokens in whole bar units
-        // (the same `unit` the fixed-scale bar uses), not a fraction
-        // of a wider range -- a 130-token pass at the 50-token unit
-        // reads ▃ (level 2), not a near-full block.
-        let spark: String = tokens
-            .loop_pass_tokens
-            .iter()
-            .map(|&t| {
-                let level = ((t / unit.max(1)) as u32).min(7);
-                char::from_u32(0x2581 + level).unwrap_or('▁')
-            })
-            .collect();
-        let avg =
-            tokens.loop_pass_tokens.iter().sum::<u64>() / tokens.loop_pass_tokens.len() as u64;
-        let suffix = format!("{}/p", oscilloscope_core::format::format_tokens(avg));
-        // The same 16-column token column the bar fills, with the
-        // suffix right-aligned in it rather than a fixed 3-space gap
-        // -- a run with more passes (a wider sparkline) needs a
-        // narrower gap to still land "t/p" in the same place.
-        let gap = 16usize
-            .saturating_sub(spark.chars().count())
-            .saturating_sub(suffix.chars().count())
-            .max(1);
-        return Some(Line::from(vec![
-            Span::styled(
-                format!("{spark}{}", " ".repeat(gap)),
-                Style::default().fg(ctx.theme.accent_secondary),
-            ),
-            Span::styled(suffix, Style::default().fg(ctx.theme.fg_muted)),
-        ]));
-    }
-    match tokens.total() {
-        Some(total) => {
-            if tokens_view_usual {
-                match tokens.usual {
-                    Some(usual) if usual > 0 => {
-                        let pct = ((total as f64 - usual as f64) / usual as f64) * 100.0;
-                        Some(Line::from(tape_usual_deviation_bar(pct, ctx.theme)))
-                    }
-                    _ => Some(Line::from(Span::styled(
-                        "—",
-                        Style::default().fg(ctx.theme.dim),
-                    ))),
-                }
-            } else {
-                Some(Line::from(tape_token_bar(
-                    total,
-                    unit,
-                    tokens.is_largest,
-                    tokens.live,
-                    ctx,
-                )))
-            }
-        }
-        None => tokens.usual.map(|usual| {
-            Line::from(Span::styled(
-                format!(
-                    "usually {}",
-                    oscilloscope_core::format::format_tokens(usual)
-                ),
-                Style::default().fg(ctx.theme.dim),
-            ))
-        }),
-    }
-}
-
-/// A breadcrumb label (issue #737's layout decision), split so its
-/// parent segments and every `›` draw in `dim_style` (`fg.muted`)
-/// while the step's own final segment keeps `name_style`, the row's
-/// own colour -- padded or cut to exactly `width` cells either way,
-/// so the caller never has to pad the result itself. A label too
-/// long for `width` loses its middle segments first, shown as a
-/// single `⋯`, keeping its first `lead_segments` and the step's own
-/// name (`lead_segments` grows past 1 only when the caller
-/// (`tape_breadcrumb_lead_segments`) found the plain one-segment cut
-/// would read the same as some other row on screen); if even that
-/// doesn't fit, it falls back to an end cut of the step's own name
-/// alone.
-fn tape_breadcrumb_spans(
-    label: &str,
-    width: usize,
-    lead_segments: usize,
-    name_style: Style,
-    dim_style: Style,
-) -> Vec<Span<'static>> {
-    // At least two cells of the field stay a trailing gap no matter
-    // what fits -- the design's own frames never show a name and
-    // its what text fewer than two cells apart -- every branch
-    // below fits its own content into `budget`, two cells narrower
-    // than `width` itself, and pads out to `width` whatever that
-    // leaves.
-    let budget = width.saturating_sub(2);
-    let segments: Vec<&str> = label.split(" › ").collect();
-    let Some((last, parents)) = segments.split_last() else {
-        return vec![Span::styled(" ".repeat(width), name_style)];
-    };
-    if parents.is_empty() {
-        return vec![Span::styled(
-            format!("{:<width$}", truncate_text(label, budget)),
-            name_style,
-        )];
-    }
-    let parents_text = format!("{} › ", parents.join(" › "));
-    let full_len = parents_text.chars().count() + last.chars().count();
-    if full_len <= budget {
-        let pad = width - full_len;
-        return vec![
-            Span::styled(parents_text, dim_style),
-            Span::styled(format!("{last}{}", " ".repeat(pad)), name_style),
-        ];
-    }
-    // The caller's own `lead_segments` is picked purely to avoid
-    // reading the same as some other row at its own width -- if
-    // that many segments don't themselves fit `budget`, fewer still
-    // keep *some* of the step's own ancestry on screen, which beats
-    // losing it all to a collision this narrow a column was never
-    // going to show anyway.
-    for lead in (1..=lead_segments.clamp(1, parents.len())).rev() {
-        // `⋯` reads as its own elided segment, `›` on both sides --
-        // never glued straight onto the step's own name, so a
-        // breadcrumb cut this way still ends in the same ` › ` any
-        // uncut one does, right before the name's own colour change.
-        // `tape_breadcrumb_kept_parents` picks which `lead` of the
-        // parent segments survive -- always the first, then every
-        // loop pass (`iter_N`) before a plain container's own name,
-        // since a pass is what tells two colliding siblings apart,
-        // never the generic container wrapping them.
-        let kept = tape_breadcrumb_kept_parents(parents, lead);
-        let dim_text = format!("{} › ⋯ › ", kept.join(" › "));
-        let dim_len = dim_text.chars().count();
-        let cut_len = dim_len + last.chars().count();
-        if cut_len <= budget {
-            let pad = width - cut_len;
-            return vec![
-                Span::styled(dim_text, dim_style),
-                Span::styled(format!("{last}{}", " ".repeat(pad)), name_style),
-            ];
-        }
-        let _ = dim_len;
-    }
-    // Not even the narrowest kept lead (`iter_0 › ⋯ › `) leaves room
-    // for the step's own name whole -- the step's own name is never
-    // the part that gives way ("keeping ... the step's own name",
-    // issue #737), so the elision marker drops its own kept segment
-    // before that ever happens.
-    let bare_dim = "⋯ › ".to_string();
-    let bare_cut_len = bare_dim.chars().count() + last.chars().count();
-    if bare_cut_len <= budget {
-        let pad = width - bare_cut_len;
-        return vec![
-            Span::styled(bare_dim, dim_style),
-            Span::styled(format!("{last}{}", " ".repeat(pad)), name_style),
-        ];
-    }
-    vec![Span::styled(
-        format!("{:<width$}", truncate_text(last, budget)),
-        name_style,
-    )]
-}
-
-/// Which `lead` of `parents` [`tape_breadcrumb_spans`] keeps when
-/// cutting: the first parent segment always, then every remaining
-/// loop-pass segment (`iter_N`) in its own original order before any
-/// plain container name, since a pass index is what actually tells
-/// two colliding siblings apart -- a generic container's own name
-/// (`files`, `build`) never does, so it only fills a slot `lead`
-/// still has room for once every pass is already kept. The result
-/// stays in the label's own original left-to-right order.
-fn tape_breadcrumb_kept_parents<'a>(parents: &[&'a str], lead: usize) -> Vec<&'a str> {
-    if lead >= parents.len() {
-        return parents.to_vec();
-    }
-    let is_pass = |s: &str| {
-        s.strip_prefix("iter_")
-            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-    };
-    let mut chosen: Vec<usize> = vec![0];
-    for (i, s) in parents.iter().enumerate().skip(1) {
-        if chosen.len() >= lead {
-            break;
-        }
-        if is_pass(s) {
-            chosen.push(i);
-        }
-    }
-    if chosen.len() < lead {
-        for i in 1..parents.len() {
-            if chosen.len() >= lead {
-                break;
-            }
-            if !chosen.contains(&i) {
-                chosen.push(i);
-            }
-        }
-    }
-    chosen.sort_unstable();
-    chosen.into_iter().map(|i| parents[i]).collect()
-}
-
-/// The displayed text [`tape_breadcrumb_spans`] would draw for
-/// `label` at `width`/`lead_segments` -- no styling, no padding,
-/// just the characters a reader would actually see, for
-/// [`tape_breadcrumb_lead_segments`]'s own collision check.
-fn tape_breadcrumb_preview(label: &str, width: usize, lead_segments: usize) -> String {
-    tape_breadcrumb_spans(
-        label,
-        width,
-        lead_segments,
-        Style::default(),
-        Style::default(),
-    )
-    .into_iter()
-    .map(|s| s.content.into_owned())
-    .collect::<String>()
-    .trim_end()
-    .to_string()
-}
-
-/// How many of a row's own leading breadcrumb segments to keep
-/// before the `⋯` (issue #737's own "keep more segments when the
-/// short form would collide"): 1 for every row, except a row whose
-/// own one-segment cut would read the same as some other row's own
-/// cut at its own width -- each such row grows its own count until
-/// its cut reads apart from every other row that collided with it,
-/// or it runs out of its own parent segments to add.
-fn tape_breadcrumb_lead_segments(
-    rows: &[(&str, &str, usize)], // (path, label, width)
-) -> std::collections::HashMap<String, usize> {
-    let mut lead: std::collections::HashMap<String, usize> = rows
-        .iter()
-        .map(|(p, _, _)| ((*p).to_string(), 1usize))
-        .collect();
-    let max_lead: std::collections::HashMap<&str, usize> = rows
-        .iter()
-        .map(|(p, label, _)| (*p, label.split(" › ").count().saturating_sub(1).max(1)))
-        .collect();
-    for _ in 0..8 {
-        let mut previews: std::collections::HashMap<String, Vec<&str>> =
-            std::collections::HashMap::new();
-        for (path, label, width) in rows {
-            let text = tape_breadcrumb_preview(label, *width, lead[*path]);
-            previews.entry(text).or_default().push(path);
-        }
-        let mut grew = false;
-        for paths in previews.values() {
-            if paths.len() < 2 {
-                continue;
-            }
-            for path in paths {
-                let entry = lead.get_mut(*path).unwrap();
-                let cap = max_lead.get(path).copied().unwrap_or(1);
-                if *entry < cap {
-                    *entry += 1;
-                    grew = true;
-                }
-            }
-        }
-        if !grew {
-            break;
-        }
-    }
-    lead
-}
-
-#[allow(clippy::too_many_arguments)]
-fn tape_row_line(
-    row: &oscilloscope_core::screens::TapeRow,
-    selected: bool,
-    unit: u64,
-    tokens_view_usual: bool,
-    narrow: bool,
-    wide_detail: bool,
-    name_width: usize,
-    what_width: usize,
-    token_width: usize,
-    lead_segments: usize,
-    border_color: Color,
-    ctx: &DrawCtx,
-) -> Line<'static> {
-    // A selected row's own background changes (§2.1's "Selected"),
-    // but every span keeps its own foreground -- only the name span
-    // switches to `selection.fg` -- so this never uses a line-level
-    // `patch_style` with its own `fg`, which would patch every span
-    // uniformly and erase the glyph's and token bar's own colours.
-    let bg = |s: Style| {
-        if selected {
-            s.bg(ctx.theme.selection_bg)
-        } else {
-            s
-        }
-    };
-    let name_style = if selected {
-        Style::default()
-            .fg(ctx.theme.selection_fg)
-            .add_modifier(Modifier::BOLD)
-    } else if row.bold
-        || (narrow
-            && matches!(
-                row.status.kind,
-                StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued
-            ))
-    {
-        // A running loop container's own name (never a leaf's --
-        // `row.bold` already covers those) reads bold at narrow
-        // widths: with no `what` text at all to carry "this is
-        // what's happening right now", the name is the only thing
-        // left to say so.
-        Style::default()
-            .fg(ctx.theme.text)
-            .add_modifier(Modifier::BOLD)
-    } else if matches!(row.status.kind, StatusKind::Pending | StatusKind::Skipped) {
-        Style::default().fg(ctx.theme.dim)
-    } else {
-        Style::default().fg(ctx.theme.text)
-    };
-    let what_style = if matches!(row.status.kind, StatusKind::Pending | StatusKind::Skipped) {
-        Style::default().fg(ctx.theme.dim)
-    } else {
-        Style::default().fg(ctx.theme.fg_muted)
-    };
-    // §5: 60–79 columns drops the clock column entirely, not just
-    // its text -- the Tape's own 18-cell name field moves 9 columns
-    // to the left to fill the space.
-    // A row ahead with no timestamp of its own (§3.4) leaves this
-    // gap as the pane's own border-coloured fill (`design/frames/`'s
-    // own blank convention), never a dim-coloured run of spaces --
-    // only a row that has a real clock reading paints over it.
-    let ts_text = if narrow {
-        None
-    } else {
-        row.ts
-            .as_deref()
-            .and_then(|t| oscilloscope_core::format::format_clock_time(t, ctx.zone))
-            .map(|t| format!("{t} "))
-    };
-    let ts_style = if ts_text.is_some() {
-        Style::default().fg(ctx.theme.dim)
-    } else {
-        Style::default().fg(border_color)
-    };
-    let ts_width = if narrow { 0 } else { 9 };
-    // The Now area's own tree (issue #737): two cells per level,
-    // ahead of the glyph -- the name field itself narrows by the
-    // same amount, so every row's own `what`/token columns still
-    // line up regardless of how deep a line sits.
-    let indent_cells = row.indent * 2;
-    // A faint row ahead (and a selected one, already its own single
-    // highlight colour) reads its whole breadcrumb in one colour --
-    // the parent/child split (`fg.muted` against the row's own
-    // colour) is a Normal-row distinction only.
-    let dim_style =
-        if selected || matches!(row.status.kind, StatusKind::Pending | StatusKind::Skipped) {
-            name_style
-        } else {
-            Style::default().fg(ctx.theme.fg_muted)
-        };
-    let mut spans = vec![Span::styled(
-        format!("{:<ts_width$}", ts_text.unwrap_or_default()),
-        bg(ts_style),
-    )];
-    if indent_cells > 0 {
-        spans.push(Span::styled(" ".repeat(indent_cells), bg(ts_style)));
-    }
-    spans.push(Span::styled(
-        format!("{} ", tape_glyph(row.kind, row.status.kind)),
-        bg(tape_glyph_style(row.kind, row.status.kind, ctx.theme)),
-    ));
-    let loop_what = tape_loop_what(row, wide_detail);
-    let name_field_width = name_width.saturating_sub(indent_cells);
-    // Narrow (60-79 columns) has no `what` column of its own at all
-    // (`what_width` is 0 there, never just a small one -- a tile
-    // also passes `narrow: true`, for its own clock-less layout, but
-    // keeps a real `what_width` of its own) to carry a running
-    // loop's own counts -- the point of that line -- so a loop row
-    // with room to spare in its own name field (the plain name is
-    // almost always far short of it) gives up that slack to its own
-    // counts instead of leaving it blank (issue #737).
-    let narrow_loop_counts = (what_width == 0
-        && row.kind == oscilloscope_core::render::RowKind::Loop)
-        .then(|| tape_loop_counts(&loop_what))
-        .flatten();
-    match narrow_loop_counts {
-        Some(_) => {
-            // Far wider than any real breadcrumb or terminal column
-            // -- `tape_breadcrumb_spans`' own dynamic field width
-            // ends up in a `format!("{:<width$}", ...)`, which
-            // panics past `u16::MAX`, so this never passes
-            // `usize::MAX` itself.
-            let natural = tape_breadcrumb_preview(&row.label, 4096, lead_segments)
-                .chars()
-                .count();
-            // `tape_breadcrumb_spans`' own budget reserves two
-            // trailing cells of its own, so the name field this
-            // leaves it must be at least `natural + 2`, not `+ 1`,
-            // or it would cut `row.label` a second time for no
-            // reason, right after computing `natural` as its own
-            // uncut width.
-            let counts_budget = name_field_width.saturating_sub(natural + 2);
-            let counts_text = tape_loop_slots_text(&loop_what, counts_budget);
-            let name_render_width = name_field_width - counts_budget;
-            spans.extend(
-                tape_breadcrumb_spans(
-                    &row.label,
-                    name_render_width,
-                    lead_segments,
-                    name_style,
-                    dim_style,
-                )
-                .into_iter()
-                .map(|s| Span::styled(s.content, bg(s.style))),
-            );
-            spans.push(Span::styled(
-                format!("{counts_text:<counts_budget$}"),
-                bg(what_style),
-            ));
-        }
-        None => {
-            spans.extend(
-                tape_breadcrumb_spans(
-                    &row.label,
-                    name_field_width,
-                    lead_segments,
-                    name_style,
-                    dim_style,
-                )
-                .into_iter()
-                .map(|s| Span::styled(s.content, bg(s.style))),
-            );
-        }
-    }
-    let is_loop = row.kind == oscilloscope_core::render::RowKind::Loop;
-    let is_running_loop = is_loop
-        && matches!(
-            row.status.kind,
-            StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued
-        );
-    let token_line_opt = tape_token_column(&row.tokens, unit, tokens_view_usual, ctx);
-    // Issue #737: a *running* loop's own counts (the point of its
-    // own line) spend the token column's own cells first, when this
-    // loop has none of its own to show there at all (no real
-    // sparkline, `token_line_opt` already `None`) -- only once even
-    // that doesn't fit the full text does `tape_loop_slots_text`'s
-    // own short form take over. Never a pending or finished loop's
-    // own different `what` text (`loop · each g · N passes`, `N
-    // passes · M wide · K done`), which keeps its own, unextended
-    // budget same as any other row. Never past a narrow width's own
-    // `what_width` of 0 either: that column's own slack comes from
-    // the name field instead (`narrow_loop_counts`, above).
-    let donate_tokens = is_running_loop && token_line_opt.is_none() && what_width > 0;
-    let loop_what_width = if donate_tokens {
-        what_width + token_width
-    } else {
-        what_width
-    };
-    spans.push(Span::styled(
-        format!(
-            "{:<loop_what_width$}",
-            if is_loop {
-                tape_loop_slots_text(&loop_what, loop_what_width)
-            } else if row.what_is_agent_text {
-                tape_agent_what_text(&loop_what, what_width)
-            } else {
-                tape_what_text(&loop_what, what_width)
-            }
-        ),
-        bg(what_style),
-    ));
-    if donate_tokens {
-        return Line::from(spans);
-    }
-    match token_line_opt {
-        Some(token_line) => {
-            // The token column is right-aligned flush to the pane's
-            // own inner edge (§3.5: "numbers are always printed next
-            // to a bar"), not left-padded by a fixed gap -- a bar and
-            // a loop's own sparkline end up the same number of
-            // printed characters apart from the right border even
-            // though the bar is always 8 cells and a sparkline is as
-            // wide as its own pass count. The gap itself reads as the
-            // row's own "what" colour (§3.4: the whole row is one span
-            // in `design/frames/` when there's nothing to show there
-            // yet), not a bare default.
-            let printed: usize = token_line
-                .spans
-                .iter()
-                .map(|s| s.content.chars().count())
-                .sum();
-            let pad = token_width.saturating_sub(printed);
-            // A bare "usually N t" (a row ahead with nothing of its
-            // own yet) reads left-aligned, its own padding trailing
-            // -- only a real bar or a loop's own sparkline, each with
-            // a count to line up, is right-aligned.
-            let trailing = row.tokens.total().is_none();
-            if pad > 0 && !trailing {
-                spans.push(Span::styled(" ".repeat(pad), bg(what_style)));
-            }
-            spans.extend(
-                token_line
-                    .spans
-                    .into_iter()
-                    .map(|s| Span::styled(s.content, bg(s.style))),
-            );
-            if pad > 0 && trailing {
-                spans.push(Span::styled(" ".repeat(pad), bg(what_style)));
-            }
-        }
-        None => {
-            // Narrow (60-79 columns) has no `what` text of its own at
-            // all (`what_width` is 0 there) -- this blank reads as
-            // the name's own colour instead, the only one a bare
-            // row like this still has.
-            let fill_style = if narrow { name_style } else { what_style };
-            spans.push(Span::styled(" ".repeat(token_width), bg(fill_style)));
-        }
-    }
-    Line::from(spans)
 }
 
 fn truncate_text(text: &str, max_chars: usize) -> String {
@@ -2006,405 +1259,9 @@ fn flow_breadcrumb_spans(
     spans
 }
 
-/// The Tape's own bordered list title, shortened to `budget` chars
-/// before the border ever has to clip it (issue #684): `base`
-/// (`Tape · N Done · M Running · K Ahead · ▰ = unit t`) is never cut
-/// itself -- `previews` (` · Previews On`/`Off`, the one clause this
-/// width range actually overflows on) is dropped whole first, with a
-/// trailing ellipsis marking the cut, the same rule the key bar
-/// already follows for a left item that would not fit; only once
-/// even `base` alone overflows does the remainder get
-/// `truncate_text`'s own plain cut.
-fn tape_list_title_fit(base: &str, previews: &str, budget: usize) -> String {
-    let full = format!("{base}{previews}");
-    if full.chars().count() <= budget {
-        return full;
-    }
-    if !previews.is_empty() {
-        let dropped = format!("{base} ⋯");
-        if dropped.chars().count() <= budget {
-            return dropped;
-        }
-    }
-    truncate_text(base, budget)
-}
-
-/// A row's own `what` text, cut to its own column's width -- one
-/// char narrower than [`truncate_text`]'s own plain budget
-/// (`what_width - 1`, not `what_width`): text that happens to fill
-/// the column exactly, with nothing left over for even one trailing
-/// space before the next column starts, still needs to read as cut
-/// short, the same `⋯` any longer text already gets, not as if it
-/// had simply ended right there by coincidence.
-/// A running loop's own `done` count (§3.4's `3 passes · 2 wide ·
-/// 0 done`) drops below the 120-column floor's own full height
-/// (`wide_detail`) -- the row's own sparkline just past it already
-/// carries that figure visually, and 80-119 columns needs the room
-/// more than the redundant count.
-fn tape_loop_what(
-    row: &oscilloscope_core::screens::TapeRow,
-    wide_detail: bool,
-) -> std::borrow::Cow<'_, str> {
-    if wide_detail || row.kind != oscilloscope_core::render::RowKind::Loop {
-        return std::borrow::Cow::Borrowed(&row.what);
-    }
-    match row.what.rfind(" · ") {
-        Some(idx) if row.what[idx + 3..].ends_with(" done") => {
-            std::borrow::Cow::Owned(row.what[..idx].to_string())
-        }
-        _ => std::borrow::Cow::Borrowed(&row.what),
-    }
-}
-
-/// The three figures `screens.rs`'s own running-loop `what` text
-/// (`"{busy} of {slots} Slots Busy"`, optionally followed by
-/// `" \u{b7} {queued} Pass(es) Queued"`) carries, parsed back out of
-/// that finished string -- the one place in `tui.rs` that ever needs
-/// the loop's own numbers rather than the text itself, since every
-/// other row's own `what` is free-form by comparison. `None` for any
-/// other loop text (a row ahead's `"loop \u{b7} each g \u{b7} N passes"`,
-/// a finished loop's `"N passes \u{b7} M wide \u{b7} K done"`), which this
-/// never needs to shorten the same way.
-fn tape_loop_counts(what: &str) -> Option<(u64, u64, u64)> {
-    let (head, queued) = match what.split_once(" \u{b7} ") {
-        Some((h, rest)) => (h, rest.split_whitespace().next()?.parse::<u64>().ok()?),
-        None => (what, 0),
-    };
-    let mut parts = head.split_whitespace();
-    let busy: u64 = parts.next()?.parse().ok()?;
-    if parts.next()? != "of" {
-        return None;
-    }
-    let slots: u64 = parts.next()?.parse().ok()?;
-    Some((busy, slots, queued))
-}
-
-/// A running loop's own slots-and-queued text (issue #737), shortened
-/// to `"{busy}/{slots} busy \u{b7} {queued} queued"` once the full form
-/// doesn't fit `width` -- the point of this line is the numbers, so
-/// they are never the part that gets cut: a loop row with a real
-/// counts text always reads either the full form or this short one
-/// whole, in full, never a half-written number. Anything that isn't
-/// a counts text at all (`tape_loop_counts` returning `None`) falls
-/// through to the ordinary character cut every other row's own
-/// `what` text gets.
-fn tape_loop_slots_text(what: &str, width: usize) -> String {
-    // Same trailing-gap budget every other row's own `what` text
-    // reserves (`tape_what_text`'s own `width - 1`) -- a loop row's
-    // counts fill no more of the column than any other row's text
-    // would.
-    let budget = width.saturating_sub(1);
-    if what.chars().count() <= budget {
-        return what.to_string();
-    }
-    if let Some((busy, slots, queued)) = tape_loop_counts(what) {
-        let short = if queued > 0 {
-            format!("{busy}/{slots} busy \u{b7} {queued} queued")
-        } else {
-            format!("{busy}/{slots} busy")
-        };
-        if short.chars().count() <= budget {
-            return short;
-        }
-    }
-    tape_what_text(what, width)
-}
-
-fn tape_what_text(what: &str, what_width: usize) -> String {
-    let budget = what_width.saturating_sub(1);
-    if what.chars().count() <= budget {
-        what.to_string()
-    } else if budget == 0 {
-        String::new()
-    } else {
-        let truncated: String = what.chars().take(budget.saturating_sub(1)).collect();
-        format!("{truncated}⋯")
-    }
-}
-
-/// The running/finished agent row's own cut (issue #703's rules 1
-/// and 2: "cut from the right in that order"): drops whole trailing
-/// " · "-separated pieces first, never half of one (`· ct⋯`) -- each
-/// piece is a discrete figure (a turn, a tool, a token count), never
-/// free text worth trimming by character the way [`tape_what_text`]
-/// trims a prompt row's own reply preview. Only once even the first
-/// piece alone still doesn't fit does this fall back to cutting that
-/// one piece by character, the same as [`tape_what_text`] would.
-fn tape_agent_what_text(what: &str, what_width: usize) -> String {
-    let budget = what_width.saturating_sub(1);
-    if what.chars().count() < budget {
-        return what.to_string();
-    }
-    if budget == 0 {
-        return String::new();
-    }
-    let segments: Vec<&str> = what.split(" · ").collect();
-    for end in (1..=segments.len()).rev() {
-        let cut = format!("{}⋯", segments[..end].join(" · "));
-        if cut.chars().count() <= budget {
-            return cut;
-        }
-    }
-    let truncated: String = segments[0].chars().take(budget.saturating_sub(1)).collect();
-    format!("{truncated}⋯")
-}
-
-/// A list line's own role in issue #710's window rule: every line
-/// is `Normal` except a prompt's own preview line, which never
-/// draws on its own once the window's own top lands exactly on it
-/// with its row scrolled out above -- `tape_list_window_start`'s own
-/// caller reads this back after slicing the window, to blank that
-/// one line rather than let it float with nothing above it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum TapeListLineKind {
-    Normal,
-    Preview,
-}
-
-/// Issue #710's window rule, kept pure of everything the list itself
-/// draws: which lines are a preview continuation (`kinds`), where the
-/// Now area sits (`now_area`, `None` outside `TapeHead::Starting`/
-/// `Normal` -- Ended/Failed keep the list's own original tail-biased
-/// rule, scrolling up only as far as it must to keep the anchor in
-/// view), how tall the list itself is (`content_rows`), whether the
-/// Tape is following Now, the current selection, and the window's
-/// own previous top (threaded through `App::tape_list_start` across
-/// draws, since a manual scroll with follow off moves no further
-/// than the selection needs).
-///
-/// The result is a signed top into `kinds`: a negative value, or one
-/// that leaves `kinds.len()` short of `start + content_rows`, is
-/// exactly the window's own blank padding above or below the real
-/// lines -- the caller clamps it to `0..kinds.len()` to find the
-/// real lines to draw, and draws blank for whatever of the window's
-/// own `content_rows` that clamp leaves uncovered.
-fn tape_list_window_start(
-    kinds: &[TapeListLineKind],
-    now_area: Option<std::ops::Range<usize>>,
-    content_rows: usize,
-    follow: bool,
-    selected: Option<usize>,
-    previous_start: Option<isize>,
-) -> isize {
-    let total = kinds.len();
-    let content_rows_i = content_rows as isize;
-    let Some(now_area) = now_area else {
-        // Ended/Failed: the list's own original rule, unchanged --
-        // biased toward the tail, scrolling up only as far as it
-        // must so the anchor (the selection, or the last line while
-        // following) never scrolls out of view above the top.
-        let anchor = if follow {
-            total.saturating_sub(1)
-        } else {
-            selected.unwrap_or(0)
-        };
-        return if total <= content_rows {
-            0
-        } else {
-            anchor.min(total - content_rows) as isize
-        };
-    };
-    let h = (now_area.end - now_area.start) as isize;
-    if follow || previous_start.is_none() {
-        if h >= content_rows_i {
-            // Taller than the list itself (many running rows) -- shown
-            // from its own first row, nothing above it at all.
-            return now_area.start as isize;
-        }
-        // Centred: the Now area's own middle row sits on the list's
-        // middle row, rounding down when the split is uneven. This
-        // same arithmetic is also where a window with follow off
-        // starts from the very first time it has nothing of its own
-        // to resume from yet (`previous_start` is `None` only before
-        // the Tape has ever drawn its list).
-        let above = (content_rows_i - h) / 2;
-        now_area.start as isize - above
-    } else {
-        // Follow off: keep the selected row in view, scrolling no
-        // further than the previous window already needs to, even
-        // when the Now area is itself taller than the list.
-        let mut start = previous_start.unwrap_or(0);
-        if let Some(selected) = selected {
-            let selected = selected as isize;
-            if selected < start {
-                start = selected;
-            } else if selected >= start + content_rows_i {
-                start = selected - content_rows_i + 1;
-            }
-        }
-        start
-    }
-}
-
-/// `tape_list_window_start`'s own output, resolved against the real
-/// content: the real line indices to draw (clamped to `0..kinds.
-/// len()`) and whether the first of them is a preview line whose own
-/// row scrolled off above the window, which must draw blank instead
-/// of floating on its own (issue #710) -- the only place this can
-/// happen is right at the window's own top edge, since a row and its
-/// own preview are always adjacent.
-fn tape_list_window_range(
-    kinds: &[TapeListLineKind],
-    start: isize,
-    content_rows: usize,
-) -> (std::ops::Range<usize>, bool) {
-    let total = kinds.len() as isize;
-    let content_rows_i = content_rows as isize;
-    let real_start = start.max(0) as usize;
-    let real_end = (start + content_rows_i).clamp(0, total).max(start.max(0)) as usize;
-    let blank_first = start >= 0 && kinds.get(real_start) == Some(&TapeListLineKind::Preview);
-    (real_start..real_end, blank_first)
-}
-
-#[cfg(test)]
-mod tape_list_window_tests {
-    use super::*;
-
-    /// `n` plain rows, the kind every ordinary row and blank padding
-    /// slot has.
-    fn normal(n: usize) -> Vec<TapeListLineKind> {
-        vec![TapeListLineKind::Normal; n]
-    }
-
-    #[test]
-    fn centres_the_now_area_with_a_long_past_and_a_long_plan() {
-        // 8 past + 4-row band + 8 ahead = 20 lines, an 11-row list:
-        // both sides have more than enough, so the window just picks
-        // the arithmetic middle with no padding either side.
-        let kinds = normal(20);
-        let start = tape_list_window_start(&kinds, Some(8..12), 11, true, None, None);
-        // (11 - 4) / 2 = 3 rows above the band.
-        assert_eq!(start, 5);
-        let (range, blank_first) = tape_list_window_range(&kinds, start, 11);
-        assert_eq!(range, 5..16);
-        assert!(!blank_first);
-    }
-
-    #[test]
-    fn pads_above_when_the_past_is_short() {
-        // No past at all (the Starting rule is the list's own first
-        // line) -- the desired 5 rows above the band exist nowhere,
-        // so the window starts negative (blank padding) instead of
-        // clamping to the real content's own start.
-        let kinds = normal(9);
-        let start = tape_list_window_start(&kinds, Some(0..1), 11, true, None, None);
-        assert_eq!(start, -5);
-        let (range, blank_first) = tape_list_window_range(&kinds, start, 11);
-        assert_eq!(range, 0..6);
-        assert!(!blank_first);
-    }
-
-    #[test]
-    fn pads_below_when_the_plan_is_short() {
-        // A band near the very end: plenty of past, nothing ahead.
-        let kinds = normal(10);
-        let start = tape_list_window_start(&kinds, Some(6..10), 11, true, None, None);
-        // (11 - 4) / 2 = 3 rows above; the window runs to 3 + 11 = 14,
-        // four past the real content's own end (10).
-        assert_eq!(start, 3);
-        let (range, _) = tape_list_window_range(&kinds, start, 11);
-        assert_eq!(range, 3..10);
-    }
-
-    #[test]
-    fn a_now_area_taller_than_the_list_shows_from_its_own_first_row() {
-        let kinds = normal(20);
-        let start = tape_list_window_start(&kinds, Some(5..17), 10, true, None, None);
-        assert_eq!(start, 5);
-        let (range, _) = tape_list_window_range(&kinds, start, 10);
-        assert_eq!(range, 5..15);
-    }
-
-    #[test]
-    fn an_orphaned_preview_line_draws_blank_not_floating() {
-        // The window's own arithmetic start (8 - 3 = 5) lands
-        // exactly on a preview line (index 5) with its own row
-        // (index 4) scrolled off above -- it must draw blank, not
-        // show the preview on its own.
-        let mut kinds = normal(20);
-        kinds[4] = TapeListLineKind::Normal;
-        kinds[5] = TapeListLineKind::Preview;
-        let start = tape_list_window_start(&kinds, Some(8..12), 11, true, None, None);
-        assert_eq!(start, 5);
-        let (range, blank_first) = tape_list_window_range(&kinds, start, 11);
-        assert_eq!(range, 5..16);
-        assert!(blank_first);
-    }
-
-    #[test]
-    fn follow_off_scrolls_no_further_than_the_selection_above_needs() {
-        let kinds = normal(30);
-        // Previously centred on a band at 14..18 inside a 11-row
-        // list: starts at 14 - 3 = 11.
-        let previous = tape_list_window_start(&kinds, Some(14..18), 11, true, None, None);
-        assert_eq!(previous, 11);
-        // The selection moves to row 2, above the current window --
-        // the window follows it up exactly as far as it must, not
-        // all the way back to a freshly centred position.
-        let start =
-            tape_list_window_start(&kinds, Some(14..18), 11, false, Some(2), Some(previous));
-        assert_eq!(start, 2);
-    }
-
-    #[test]
-    fn follow_off_scrolls_no_further_than_the_selection_below_needs() {
-        let kinds = normal(30);
-        let previous = tape_list_window_start(&kinds, Some(14..18), 11, true, None, None);
-        assert_eq!(previous, 11);
-        // The selection moves to row 25, below the current window
-        // (11..22) -- the window follows it down just enough to put
-        // it on the window's own last row.
-        let start =
-            tape_list_window_start(&kinds, Some(14..18), 11, false, Some(25), Some(previous));
-        assert_eq!(start, 15);
-    }
-
-    #[test]
-    fn follow_off_with_the_selection_already_in_view_does_not_move() {
-        let kinds = normal(30);
-        let previous = tape_list_window_start(&kinds, Some(14..18), 11, true, None, None);
-        let start =
-            tape_list_window_start(&kinds, Some(14..18), 11, false, Some(15), Some(previous));
-        assert_eq!(start, previous);
-    }
-
-    #[test]
-    fn follow_off_with_no_previous_window_centres_like_follow_on() {
-        // Follow off from the very first draw (no previous window
-        // recorded yet) centres exactly as follow on would.
-        let kinds = normal(20);
-        let on = tape_list_window_start(&kinds, Some(8..12), 11, true, None, None);
-        let off = tape_list_window_start(&kinds, Some(8..12), 11, false, Some(0), None);
-        assert_eq!(off, on);
-    }
-
-    #[test]
-    fn follow_off_keeps_the_selection_in_view_even_when_the_now_area_is_taller_than_the_list() {
-        // A band of 12 rows (5..17) inside a 10-row list -- on its
-        // own this would always show from the band's first row, but
-        // follow is off and the selection sits above the previous
-        // window, so it must scroll up to meet it instead.
-        let kinds = normal(30);
-        let start = tape_list_window_start(&kinds, Some(5..17), 10, false, Some(2), Some(5));
-        assert_eq!(start, 2);
-    }
-
-    #[test]
-    fn ended_keeps_the_tail_biased_rule_unaffected_by_the_window() {
-        // `now_area: None` (Ended/Failed): the original rule, biased
-        // toward the tail, is untouched by any of this.
-        let kinds = normal(30);
-        let start = tape_list_window_start(&kinds, None, 11, true, None, None);
-        assert_eq!(start, 19);
-        let start = tape_list_window_start(&kinds, None, 11, false, Some(5), None);
-        assert_eq!(start, 5);
-    }
-}
-
-/// The Tape's own list pane (§2.1): Run Started, finished rows in
-/// finish order with their own preview lines, the Now band, the
-/// running rows, the slots rule while a loop runs, the rows ahead,
-/// Run End, and the Totals row pinned above the bottom border.
+/// The Tape's own list pane (§2.1): the record, the Now rule, the
+/// running calls and the phases ahead ([`crate::tape_record`]), and the
+/// Totals row pinned above the bottom border.
 #[allow(clippy::too_many_arguments)]
 fn draw_tape_list(
     frame: &mut Frame,
@@ -2413,56 +1270,20 @@ fn draw_tape_list(
     header: &oscilloscope_core::render::Header,
     app: &mut App,
     narrow: bool,
-    wide_detail: bool,
+    with_result: bool,
     ctx: &DrawCtx,
 ) {
-    use oscilloscope_core::screens::TapeItem;
-    // §2.1/§5: 60-79 columns shortens the title to the done/planned
-    // count the Totals row's own Effects field already uses; every
-    // other width spells out Done/Running/Ahead, `t`'s own deviation
-    // view in place of the unit when it's on, and `p`'s own state
-    // once the detail pane has room to show previews at all.
-    let title = if narrow {
-        let planned = header.effects_planned.unwrap_or(header.effects_done);
-        format!(
-            "Tape · {}/{planned} · ▰ = {} t",
-            header.effects_done, screen.unit
-        )
-    } else {
-        let suffix = if app.tape_tokens_view {
-            match header.history_same_hash_count {
-                Some(n) if n >= oscilloscope_core::history::P50_MIN_RUNS => {
-                    format!("vs Usual · {n} Runs")
-                }
-                _ => "vs Usual".to_string(),
-            }
-        } else {
-            format!("▰ = {} t", screen.unit)
-        };
-        let previews = if wide_detail
-            && app.dialog == Dialog::None
-            && matches!(screen.head, oscilloscope_core::screens::TapeHead::Normal)
+    let mut title = crate::tape_record::title(&screen.record, &screen.head);
+    if app.tape_tokens_view {
+        title.push_str(" · vs Usual");
+        if let Some(n) = header
+            .history_same_hash_count
+            .filter(|&n| n >= oscilloscope_core::history::P50_MIN_RUNS)
         {
-            if app.tape_previews_on {
-                " · Previews On"
-            } else {
-                " · Previews Off"
-            }
-        } else {
-            ""
-        };
-        let base = format!(
-            "Tape · {} Done · {} Running · {} Ahead · {suffix}",
-            screen.done, screen.running, screen.ahead
-        );
-        // Issue #684: at 100-119 columns the list pane's own share of
-        // the terminal can fall short of the full title -- the block
-        // title has no truncation rule of its own, so without this
-        // the border just clips the text (`Previews O`), separately
-        // from the 60-79 switch above, which swaps in a shorter
-        // title outright rather than shortening this one.
-        tape_list_title_fit(&base, previews, (area.width as usize).saturating_sub(5))
-    };
+            title.push_str(&format!(" · {n} Runs"));
+        }
+    }
+    let title = truncate_text(&title, (area.width as usize).saturating_sub(5));
     let border_color = if app.pane == Pane::Tree {
         ctx.theme.border_focused
     } else {
@@ -2478,612 +1299,112 @@ fn draw_tape_list(
     if inner.height == 0 {
         return;
     }
-    // A row neither the list nor the rule/totals row below ever
-    // draws into (the design's own frames: a blank row inside the
-    // Tape's own border reads as a plain border-coloured blank, not
-    // the frame's own base fill) -- filled first, so every real
-    // widget below draws over it undisturbed.
     fill_border_rows(frame, inner, border_color);
-
-    // The token field's own width never flexes (the bar's own
-    // natural width: 8 cells, a 3-cell gap, up to 5 digits) -- it's
-    // the name/what text that gives way to however much room the
-    // terminal actually has. §5: 60-79 columns drops the clock and
-    // the what column entirely and gives the name whatever's left;
-    // 80 and up keeps the clock and gives the what column whatever
-    // the name and the token field don't already need.
-    let token_width = 16;
-    let longest = screen
-        .items
-        .iter()
-        .filter_map(|it| match it {
-            TapeItem::Row(r) => Some(r.indent * 2 + r.label.chars().count()),
-            _ => None,
-        })
-        .max()
-        .unwrap_or(0);
-    // Issue #737: the name column widens to fit the longest
-    // breadcrumb actually on screen (a running row's own indent
-    // counted in), up to a third of the list's own width, and never
-    // narrower than the design's own 19-cell floor -- so a document
-    // with nothing longer than that still lays out exactly as
-    // before. The 19-cell floor always wins over the cap itself: at
-    // an overall width narrow enough that a third of it is less
-    // than 19 (every tile; a single-run attach below ~57), the
-    // floor is the one real bound, not a cap the `.min` below would
-    // otherwise collapse under it.
-    let name_width_at = |cap_numerator: usize, cap_denominator: usize| -> usize {
-        let cap = ((inner.width as usize * cap_numerator) / cap_denominator).max(19);
-        (longest + 2).max(19).min(cap)
+    let row = |y: u16| Rect {
+        y: inner.y + y,
+        height: 1,
+        ..inner
     };
-    let lead_rows_at = |name_width: usize| -> Vec<(&str, &str, usize, usize)> {
-        screen
-            .items
-            .iter()
-            .filter_map(|it| match it {
-                TapeItem::Row(r) => Some((
-                    r.path.as_str(),
-                    r.label.as_str(),
-                    name_width.saturating_sub(r.indent * 2),
-                    r.indent,
-                )),
-                _ => None,
-            })
-            .collect()
-    };
-    fn for_lead_segments<'a>(
-        lead_rows: &[(&'a str, &'a str, usize, usize)],
-    ) -> Vec<(&'a str, &'a str, usize)> {
-        lead_rows.iter().map(|(p, l, w, _)| (*p, *l, *w)).collect()
-    }
-    // "Two different steps never read the same, so keep more
-    // segments when the short form would collide": whether every
-    // *finished or ahead* row's own already-cut-to-its-own-width
-    // preview (indent 0 -- a full, absolute breadcrumb, which must
-    // be globally unique) is still unique at its own grown
-    // `lead_segments`. A tree row's own *relative* label -- indent
-    // past 0 -- is deliberately never checked here: two different
-    // loops' own same-numbered pass may read identically relative
-    // to their own loop (the design's own allowed case, resolved by
-    // the tree's own indentation, never by text), and no amount of
-    // width ever changes that text, so counting it as a collision
-    // would escalate forever for no real gain.
-    let still_collides = |lead_rows: &[(&str, &str, usize, usize)],
-                          lead_segments: &std::collections::HashMap<String, usize>|
-     -> bool {
-        let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
-        let mut collides = false;
-        for (path, label, width, indent) in lead_rows {
-            if *indent > 0 {
-                continue;
-            }
-            let text = tape_breadcrumb_preview(
-                label,
-                *width,
-                lead_segments.get(*path).copied().unwrap_or(1),
-            );
-            if !seen.insert(text) {
-                collides = true;
-            }
-        }
-        collides
-    };
-    // A tree row's own relative label can't lose its own first
-    // (distinguishing) segment to a column too narrow to keep it
-    // alongside the step's own name (`tape_breadcrumb_spans`' own
-    // last resort, dropping it entirely, once
-    // `"{first} › ⋯ › {last}"` itself doesn't fit) -- this is never a
-    // true collision (`still_collides` rightly never checks a tree
-    // row at all), but it still needs more room, the same way one
-    // does, up to the same 40% ceiling.
-    let loses_its_distinguishing_segment = |lead_rows: &[(&str, &str, usize, usize)]| -> bool {
-        lead_rows.iter().any(|(_, label, width, indent)| {
-            if *indent == 0 {
-                return false;
-            }
-            let segments: Vec<&str> = label.split(" › ").collect();
-            let Some((last, parents)) = segments.split_last() else {
-                return false;
-            };
-            if parents.is_empty() {
-                return false;
-            }
-            // Whichever of `tape_breadcrumb_spans`' own two whole-
-            // name forms it would actually draw -- the full label
-            // when that itself fits, else the cut keeping only the
-            // first segment -- already reserves its own two-cell
-            // gap (`tape_breadcrumb_spans`' own `budget`); the real
-            // fallback with no kept segment at all drops the row's
-            // own distinguishing pass, so it always needs more room.
-            let full_len = format!("{} › {last}", parents.join(" › ")).chars().count();
-            let cut_len = format!("{} › ⋯ › {last}", parents[0]).chars().count();
-            let real_budget = width.saturating_sub(2);
-            full_len > real_budget && cut_len > real_budget
-        })
-    };
-    let (name_width, lead_segments) = if narrow {
-        (
-            (inner.width as usize).saturating_sub(2 + token_width),
-            std::collections::HashMap::new(),
-        )
-    } else {
-        let base_name_width = name_width_at(1, 3);
-        let base_lead_rows = lead_rows_at(base_name_width);
-        let base_lead_segments = tape_breadcrumb_lead_segments(&for_lead_segments(&base_lead_rows));
-        if !still_collides(&base_lead_rows, &base_lead_segments)
-            && !loses_its_distinguishing_segment(&base_lead_rows)
-        {
-            (base_name_width, base_lead_segments)
-        } else {
-            // Issue #737: "the name column may widen up to 40% of
-            // the list width, but no further" -- a ceiling, not a
-            // target: the smallest width at or past the usual third
-            // that actually resolves every collision (and keeps
-            // every tree row's own first segment) wins, so a wider
-            // column never takes more from the `what` column's own
-            // share than it needs.
-            let ceiling_name_width = name_width_at(2, 5).max(base_name_width);
-            let mut resolved = None;
-            for width in (base_name_width + 1)..=ceiling_name_width {
-                let rows = lead_rows_at(width);
-                let segments = tape_breadcrumb_lead_segments(&for_lead_segments(&rows));
-                if !still_collides(&rows, &segments) && !loses_its_distinguishing_segment(&rows) {
-                    resolved = Some((width, segments));
-                    break;
-                }
-            }
-            resolved.unwrap_or_else(|| {
-                let rows = lead_rows_at(ceiling_name_width);
-                (
-                    ceiling_name_width,
-                    tape_breadcrumb_lead_segments(&for_lead_segments(&rows)),
-                )
-            })
-        }
-    };
-    let what_width = if narrow {
-        0
-    } else {
-        // 9 for the clock, 2 for the glyph and its own trailing
-        // space.
-        (inner.width as usize).saturating_sub(9 + 2 + name_width + token_width)
-    };
-
-    let mut lines: Vec<(Option<String>, Line<'static>)> = Vec::new();
-    let mut kinds: Vec<TapeListLineKind> = Vec::new();
-    // Issue #710's window rule: the Now area's own extent in
-    // `lines` -- `None` outside `TapeHead::Starting`/`Normal`, set
-    // once `now_area_start` is known and again once the band itself
-    // ends (the first ahead row after it, or `Run End` with no ahead
-    // rows at all).
-    let mut now_area_start: Option<usize> = None;
-    let mut now_area_end: Option<usize> = None;
-    let mut in_now_area = false;
-    for item in &screen.items {
-        match item {
-            TapeItem::RunStarted {
-                ts,
-                document,
-                engine,
-            } => {
-                // Selectable under the root's own path (issue #908),
-                // drawn selected the way `tape_row_line` draws a row:
-                // every span on `selection.bg`, the name alone in
-                // `selection.fg`.
-                let selected = app.selected_path.as_deref() == Some("prime");
-                let bg = |s: Style| {
-                    if selected {
-                        s.bg(ctx.theme.selection_bg)
-                    } else {
-                        s
-                    }
-                };
-                let name_style = if selected {
-                    Style::default()
-                        .fg(ctx.theme.selection_fg)
-                        .add_modifier(Modifier::BOLD)
-                } else {
-                    Style::default().fg(ctx.theme.fg_muted)
-                };
-                let mut spans = Vec::new();
-                if !narrow {
-                    let ts_text = ts
-                        .as_deref()
-                        .and_then(|t| oscilloscope_core::format::format_clock_time(t, ctx.zone))
-                        .map(|t| format!("{t} "))
-                        .unwrap_or_else(|| " ".repeat(9));
-                    spans.push(Span::styled(
-                        ts_text,
-                        bg(Style::default().fg(ctx.theme.dim)),
-                    ));
-                }
-                if narrow {
-                    let used: usize = spans.iter().map(|s| s.content.chars().count()).sum();
-                    let width = (inner.width as usize).saturating_sub(used);
-                    spans.push(Span::styled(
-                        format!("{:<width$}", "■ Run Started"),
-                        bg(name_style),
-                    ));
-                } else {
-                    spans.push(Span::styled(
-                        format!("■ {:<name_width$}", "Run Started"),
-                        bg(name_style),
-                    ));
-                    let used: usize = spans.iter().map(|s| s.content.chars().count()).sum();
-                    let text = format!("{document} · {engine}");
-                    let width = (inner.width as usize).saturating_sub(used);
-                    spans.push(Span::styled(
-                        format!("{text:<width$}"),
-                        bg(Style::default().fg(ctx.theme.dim)),
-                    ));
-                }
-                lines.push((Some("prime".to_string()), Line::from(spans)));
-                kinds.push(TapeListLineKind::Normal);
-            }
-            TapeItem::Caption {
-                message,
-                level,
-                indent,
-            } => {
-                let style = match level {
-                    oscilloscope_core::observe::ReportLevel::Warning => {
-                        Style::default().fg(ctx.theme.warning)
-                    }
-                    oscilloscope_core::observe::ReportLevel::Info => {
-                        Style::default().fg(ctx.theme.fg_muted)
-                    }
-                };
-                let gutter = 9 + 2 + indent * 2;
-                let content_width = (inner.width as usize).saturating_sub(gutter + 2);
-                let text = truncate_text(message, content_width);
-                let spans = vec![
-                    Span::styled(" ".repeat(gutter), Style::default().fg(border_color)),
-                    Span::styled(format!("▸ {text}"), style),
-                ];
-                lines.push((None, Line::from(spans)));
-                kinds.push(TapeListLineKind::Preview);
-            }
-            TapeItem::Row(row) => {
-                // The first ahead row after the band (`in_now_area`
-                // set by `NowBand`, below): a running row's own
-                // `bold` is the only thing that tells bucket2 (still
-                // part of the band) apart from bucket3 (ahead, which
-                // ends it) -- both read `bold: false` otherwise, the
-                // same as every finished row above the band.
-                if in_now_area && !row.bold {
-                    now_area_end = Some(lines.len());
-                    in_now_area = false;
-                }
-                let selected = app.selected_path.as_deref() == Some(row.path.as_str());
-                lines.push((
-                    Some(row.path.clone()),
-                    tape_row_line(
-                        row,
-                        selected,
-                        screen.unit,
-                        app.tape_tokens_view,
-                        narrow,
-                        wide_detail,
-                        name_width,
-                        what_width,
-                        token_width,
-                        lead_segments.get(row.path.as_str()).copied().unwrap_or(1),
-                        border_color,
-                        ctx,
-                    ),
-                ));
-                kinds.push(TapeListLineKind::Normal);
-                // Previews are on at
-                // 120 columns and up, off below -- `narrow` (60-79)
-                // already has no room for a second line at all, but
-                // 80-119 doesn't either, below the detail pane's own
-                // threshold that `wide_detail` names. A modal dialog
-                // open (issue #678's own Help) drops them too, the
-                // same as the detail pane's own content -- nothing
-                // behind the modal reads as more than one line deep
-                // any more.
-                if let Some(preview) = &row.preview {
-                    if wide_detail && app.dialog == Dialog::None {
-                        let preview_style = if selected {
-                            Style::default()
-                                .fg(ctx.theme.dim)
-                                .bg(ctx.theme.selection_bg)
-                        } else {
-                            Style::default().fg(ctx.theme.dim)
-                        };
-                        // The preview's own text stays clear of
-                        // where a real row's token column would
-                        // sit (plus one more gap cell), so it never
-                        // reads as if it were trying to line up
-                        // under the bar/count instead of the name/
-                        // what text above it.
-                        let content_zone = (inner.width as usize).saturating_sub(13);
-                        let text_width = content_zone.saturating_sub(token_width).saturating_sub(1);
-                        let preview_text = if row.preview_is_reply_tail {
-                            oscilloscope_core::names::truncate_display_width_left_marked(
-                                preview, text_width,
-                            )
-                        } else {
-                            truncate_text(preview, text_width)
-                        };
-                        let gutter_style = if selected {
-                            preview_style
-                        } else {
-                            Style::default().fg(border_color)
-                        };
-                        let mut spans = vec![
-                            Span::styled("             ", gutter_style),
-                            Span::styled(preview_text.clone(), preview_style),
-                        ];
-                        {
-                            let used = preview_text.chars().count();
-                            if used < content_zone {
-                                spans.push(Span::styled(
-                                    " ".repeat(content_zone - used),
-                                    preview_style,
-                                ));
-                            }
-                        }
-                        lines.push((Some(row.path.clone()), Line::from(spans)));
-                        kinds.push(TapeListLineKind::Preview);
-                    }
-                }
-            }
-            TapeItem::NowBand { ts, elapsed_s } => {
-                now_area_start = Some(lines.len());
-                in_now_area = true;
-                let ts_text = ts
-                    .as_deref()
-                    .and_then(|t| oscilloscope_core::format::format_clock_time(t, ctx.zone))
-                    .unwrap_or_default();
-                let label = format!(
-                    "Now {ts_text} · {}",
-                    oscilloscope_core::format::format_duration(*elapsed_s)
-                );
-                lines.push((
-                    None,
-                    tape_rule_line(
-                        &label,
-                        ctx.theme.accent_primary,
-                        ctx.theme.accent_primary,
-                        true,
-                        inner.width as usize,
-                    ),
-                ));
-                kinds.push(TapeListLineKind::Normal);
-            }
-            TapeItem::HeadRule => {
-                // The Starting state's own Now area is this rule
-                // alone (issue #710) -- it is always `lines[0]`
-                // (core's own `build_tape` pushes it first, with no
-                // `Run Started` row before it yet).
-                if matches!(screen.head, oscilloscope_core::screens::TapeHead::Starting) {
-                    now_area_start = Some(lines.len());
-                }
-                let (outer, inner_color, bold, label) = match &screen.head {
-                    oscilloscope_core::screens::TapeHead::Starting => (
-                        ctx.theme.border,
-                        ctx.theme.fg_muted,
-                        true,
-                        format!("Starting · {} launching · no events yet", header.engine),
-                    ),
-                    oscilloscope_core::screens::TapeHead::Ended { ok, duration_s, .. } => {
-                        let end = header
-                            .run_end_ts
-                            .as_deref()
-                            .and_then(|t| oscilloscope_core::format::format_clock_time(t, ctx.zone))
-                            .unwrap_or_default();
-                        let outcome_word = if *ok {
-                            "OK"
-                        } else {
-                            tape_status_text(header.status)
-                        };
-                        (
-                            ctx.theme.status_done,
-                            ctx.theme.status_done,
-                            true,
-                            format!(
-                                "Run Ended · {outcome_word} · {} · {end}",
-                                oscilloscope_core::format::format_duration(*duration_s)
-                            ),
-                        )
-                    }
-                    oscilloscope_core::screens::TapeHead::Failed { .. } => {
-                        let end = header
-                            .run_end_ts
-                            .as_deref()
-                            .and_then(|t| oscilloscope_core::format::format_clock_time(t, ctx.zone))
-                            .unwrap_or_default();
-                        (
-                            ctx.theme.status_failed,
-                            ctx.theme.status_failed,
-                            true,
-                            format!(
-                                "Run Failed · {} · {end}",
-                                oscilloscope_core::format::format_duration(header.elapsed_s)
-                            ),
-                        )
-                    }
-                    oscilloscope_core::screens::TapeHead::Normal => continue,
-                };
-                lines.push((
-                    None,
-                    tape_rule_line(&label, outer, inner_color, bold, inner.width as usize),
-                ));
-                kinds.push(TapeListLineKind::Normal);
-                if matches!(screen.head, oscilloscope_core::screens::TapeHead::Starting) {
-                    now_area_end = Some(lines.len());
-                }
-            }
-            TapeItem::RunEnd {
-                usual_total_tokens,
-                usual_wall_s,
-                eta_ts,
-            } => {
-                // No ahead rows at all between the band and `Run
-                // End` -- the band runs right up to it.
-                if in_now_area {
-                    now_area_end = Some(lines.len());
-                    in_now_area = false;
-                }
-                let mut text = format!("{:<name_width$}", "Run End");
-                // §5: 60-79 columns drops the usual total, the
-                // duration and the ETA here -- the Totals row below
-                // already carries the ETA; the leading gap matches
-                // every other ahead row's own clock-column gap
-                // (§3.4: this row has no clock of its own either).
-                let gap = if narrow { String::new() } else { " ".repeat(9) };
-                if !narrow {
-                    match usual_total_tokens {
-                        Some(usual) => {
-                            text.push_str(&format!(
-                                "usually {}",
-                                oscilloscope_core::format::format_tokens(*usual)
-                            ));
-                            // 80-119 columns drops just the duration
-                            // (the row still carries its own usual
-                            // total and ETA) -- the Totals row
-                            // below already has less room there
-                            // too, and this row's own gap before
-                            // the ETA is tuned for 120's own layout.
-                            if wide_detail {
-                                if let Some(d) = usual_wall_s {
-                                    text.push_str(&format!(
-                                        " · {}",
-                                        oscilloscope_core::format::format_duration(*d)
-                                    ));
-                                }
-                            }
-                            if let Some(eta) = eta_ts.as_deref().and_then(|t| {
-                                oscilloscope_core::format::format_clock_time(t, ctx.zone)
-                            }) {
-                                // The wide gap only makes sense
-                                // lined up against the duration it
-                                // shares a row with; without one
-                                // (80-119 columns), ETA reads right
-                                // after the usual total instead.
-                                if wide_detail {
-                                    text.push_str(&format!("      ETA {eta}"));
-                                } else {
-                                    text.push_str(&format!(" · ETA {eta}"));
-                                }
-                            }
-                        }
-                        // §3.5: below three finished runs, `usually`
-                        // and the deviation are absent and the ETA
-                        // itself reads `—`, said plainly here since
-                        // this row is the one place `ETA` and no
-                        // history both show up together.
-                        None => text.push_str("ETA — · no history yet"),
-                    }
-                }
-                let width = (inner.width as usize).saturating_sub(gap.chars().count() + 2);
-                if text.chars().count() < width {
-                    text = format!("{text:<width$}");
-                }
-                lines.push((
-                    None,
-                    Line::from(vec![
-                        Span::styled(gap, Style::default().fg(border_color)),
-                        Span::styled("■ ", Style::default().fg(ctx.theme.fg_muted)),
-                        Span::styled(text, Style::default().fg(ctx.theme.dim)),
-                    ]),
-                ));
-                kinds.push(TapeListLineKind::Normal);
-            }
-        }
-    }
-
-    // -1 rule, -1 totals row.
-    let viewport = inner.height.saturating_sub(2) as usize;
-    let now_area = now_area_start.zip(now_area_end).map(|(s, e)| s..e);
-    // Issue #710: while a run is live, the list's own `L` for the
-    // centred window is the whole of this area, at every width --
-    // the 80-119 column floor's own one extra row of slack (issue
-    // #678's own 80x24 vs 60x24) is now exactly the centred
-    // window's own blank padding, not a separate fixed gap. Ended
-    // and Failed keep that floor's slack exactly as before.
-    let content_rows = if now_area.is_some() || narrow || wide_detail {
-        viewport
-    } else {
-        viewport.saturating_sub(1)
-    };
-    let selected_idx = app.selected_path.as_deref().and_then(|p| {
-        lines
-            .iter()
-            .position(|(path, _)| path.as_deref() == Some(p))
-    });
-    let now_band_row = now_area.as_ref().map(|r| r.start);
-    let start = tape_list_window_start(
-        &kinds,
-        now_area,
-        content_rows,
-        app.follow,
-        selected_idx,
-        app.tape_list_start,
+    let list_height = inner.height.saturating_sub(2);
+    let lines = crate::tape_record::lines(
+        screen,
+        header,
+        app,
+        (inner.width as usize, list_height as usize),
+        (narrow, with_result),
+        ctx,
     );
-    app.tape_list_start = Some(start);
-    let (real_range, blank_first) = tape_list_window_range(&kinds, start, content_rows);
-    // Issue #684: with follow off, the centred/kept-in-view window
-    // can still leave the Now band's own row outside what actually
-    // draws -- the status line names `f` when it does.
-    app.tape_now_out_of_view = !app.follow
-        && now_band_row.is_some_and(|row| row < real_range.start || row >= real_range.end);
-    let mut visible: Vec<Line> = lines
-        .into_iter()
-        .skip(real_range.start)
-        .take(real_range.len())
-        .map(|(_, l)| l)
-        .collect();
-    if blank_first {
-        if let Some(first) = visible.first_mut() {
-            *first = Line::styled(
-                " ".repeat(inner.width as usize),
-                Style::default().fg(border_color),
-            );
-        }
+    for (y, line) in lines.into_iter().enumerate() {
+        frame.render_widget(Paragraph::new(line), row(y as u16));
     }
-    let pad_before = real_range.start as isize - start;
-    let list_area = Rect {
-        x: inner.x,
-        y: inner.y + pad_before as u16,
-        width: inner.width,
-        height: visible.len() as u16,
-    };
-    frame.render_widget(Paragraph::new(visible), list_area);
+    if inner.height < 2 {
+        return;
+    }
+    frame.render_widget(
+        Paragraph::new("─".repeat(inner.width as usize))
+            .style(Style::default().fg(ctx.theme.border)),
+        row(list_height),
+    );
+    draw_totals_row(
+        frame,
+        row(list_height + 1),
+        header,
+        if narrow {
+            TotalsRowForm::Compact
+        } else {
+            TotalsRowForm::Full
+        },
+        header.effects_planned_full,
+        Some(border_color),
+        ctx,
+    );
+}
 
-    let rule_y = inner.y + viewport as u16;
-    if rule_y < inner.y + inner.height {
-        let rule_area = Rect {
-            x: inner.x,
-            y: rule_y,
-            width: inner.width,
-            height: 1,
-        };
-        frame.render_widget(
-            Paragraph::new(Line::from("─".repeat(inner.width as usize)))
-                .style(Style::default().fg(ctx.theme.border)),
-            rule_area,
-        );
-    }
-    let totals_y = rule_y + 1;
-    if totals_y < inner.y + inner.height {
-        let totals_area = Rect {
-            x: inner.x,
-            y: totals_y,
-            width: inner.width,
-            height: 1,
-        };
-        draw_totals_row(
-            frame,
-            totals_area,
-            header,
-            narrow,
-            header.effects_planned_full,
-            Some(border_color),
-            ctx,
-        );
-    }
+/// The rule of a run that is starting, has ended or has failed.
+pub(crate) fn tape_head_rule_line(
+    screen: &oscilloscope_core::screens::TapeScreen,
+    header: &oscilloscope_core::render::Header,
+    width: usize,
+    ctx: &DrawCtx,
+) -> Line<'static> {
+    let (outer, inner_color, bold, label) = match &screen.head {
+        oscilloscope_core::screens::TapeHead::Starting => (
+            ctx.theme.border,
+            ctx.theme.fg_muted,
+            true,
+            format!("Starting · {} launching · no events yet", header.engine),
+        ),
+        oscilloscope_core::screens::TapeHead::Ended { ok, duration_s, .. } => {
+            let end = header
+                .run_end_ts
+                .as_deref()
+                .and_then(|t| oscilloscope_core::format::format_clock_time(t, ctx.zone))
+                .unwrap_or_default();
+            let outcome_word = if *ok {
+                "OK"
+            } else {
+                tape_status_text(header.status)
+            };
+            (
+                ctx.theme.status_done,
+                ctx.theme.status_done,
+                true,
+                format!(
+                    "Run Ended · {outcome_word} · {} · {end}",
+                    oscilloscope_core::format::format_duration(*duration_s)
+                ),
+            )
+        }
+        oscilloscope_core::screens::TapeHead::Failed { .. } => {
+            let end = header
+                .run_end_ts
+                .as_deref()
+                .and_then(|t| oscilloscope_core::format::format_clock_time(t, ctx.zone))
+                .unwrap_or_default();
+            (
+                ctx.theme.status_failed,
+                ctx.theme.status_failed,
+                true,
+                format!(
+                    "Run Failed · {} · {end}",
+                    oscilloscope_core::format::format_duration(header.elapsed_s)
+                ),
+            )
+        }
+        oscilloscope_core::screens::TapeHead::Normal => return Line::default(),
+    };
+    tape_rule_line(&label, outer, inner_color, bold, width)
+}
+
+/// What the Totals row may say at a screen's size
+/// (`design/tui-design.md` §5), whatever room it has.
+#[derive(Clone, Copy, PartialEq)]
+enum TotalsRowForm {
+    Full,
+    /// Without the cached input, the rarer phases and the effects.
+    Short,
+    /// The Tape's below 80 columns.
+    Compact,
 }
 
 /// The Totals row (§3.3): tokens sent/received and the run's own
@@ -3095,7 +1416,7 @@ fn draw_totals_row(
     frame: &mut Frame,
     area: Rect,
     header: &oscilloscope_core::render::Header,
-    compact: bool,
+    form: TotalsRowForm,
     effects_planned_override: Option<u64>,
     gutter_color: Option<Color>,
     ctx: &DrawCtx,
@@ -3145,9 +1466,12 @@ fn draw_totals_row(
             totals_row_spans(header, effects_planned, parts, gutter_color, ctx)
         }
     };
+    let compact = form == TotalsRowForm::Compact;
+    let short = form == TotalsRowForm::Short;
     let full_forms = fits.into_iter().filter(|_| !compact).map(|p| (false, p));
     let mut spans = full_forms
         .chain([(true, whole), (true, narrowest)])
+        .filter(|(_, parts)| !(short && parts.effects))
         .map(row)
         .find(|spans| row_width(spans) <= width)
         .unwrap_or_else(|| row((true, narrowest)));
@@ -3178,7 +1502,7 @@ struct TotalsRowParts {
 /// holds a running prompt's own live estimate (issue #675) -- such a
 /// row grows while a prompt streams, in the faint style, and settles
 /// back once nothing is live any more.
-fn totals_row_tokens(header: &oscilloscope_core::render::Header) -> (u64, u64, bool) {
+pub(crate) fn totals_row_tokens(header: &oscilloscope_core::render::Header) -> (u64, u64, bool) {
     (
         header.tokens_sent + header.tokens_sent_live_estimate,
         header.tokens_received + header.tokens_received_live_estimate,
@@ -3186,7 +1510,7 @@ fn totals_row_tokens(header: &oscilloscope_core::render::Header) -> (u64, u64, b
     )
 }
 
-fn totals_row_effects_text(
+pub(crate) fn totals_row_effects_text(
     header: &oscilloscope_core::render::Header,
     effects_planned: Option<u64>,
 ) -> String {
@@ -3359,7 +1683,9 @@ fn totals_row_spans(
 /// nothing draws at all -- `draw_tape_detail`'s own gutter column
 /// and every wholly blank row).
 fn tape_detail_line(mut spans: Vec<Span<'static>>, width: usize) -> Line<'static> {
-    let used: usize = spans.iter().map(|s| s.content.chars().count()).sum();
+    let used: usize = (spans.iter())
+        .map(|s| oscilloscope_core::names::display_width(&s.content))
+        .sum();
     if used < width {
         let fill_style = spans.last().map(|s| s.style).unwrap_or_default();
         spans.push(Span::styled(" ".repeat(width - used), fill_style));
@@ -3367,54 +1693,59 @@ fn tape_detail_line(mut spans: Vec<Span<'static>>, width: usize) -> Line<'static
     Line::from(spans)
 }
 
-/// Greedy word-wrap at `width` columns (issue #678's §2.1 detail
+/// `word` cut after the characters that fit in `width` cells: at least
+/// one, so that cutting on ends.
+fn cut_at_cells(word: &str, width: usize) -> (&str, &str) {
+    let mut cells = 0;
+    for (at, c) in word.char_indices() {
+        cells += oscilloscope_core::names::display_width(c.encode_utf8(&mut [0; 4]));
+        if at > 0 && cells > width {
+            return word.split_at(at);
+        }
+    }
+    (word, "")
+}
+
+/// Greedy word-wrap at `width` cells (issue #678's §2.1 detail
 /// pane: a prompt sent or a reply, shown in full, never truncated
 /// with `⋯`) -- whitespace collapsed first, same as a preview
 /// line's own text; a single word wider than `width` is hard-cut
 /// rather than left overflowing.
 fn tape_word_wrap(text: &str, width: usize) -> Vec<String> {
+    use oscilloscope_core::names::display_width;
     if width == 0 {
         return Vec::new();
     }
-    // Every run of whitespace reads as one space; each word's
-    // characters are counted once, however many lines it is cut into.
+    // Every run of whitespace reads as one space; each word is
+    // measured once, however many lines it is cut into.
     let mut lines = Vec::new();
     let mut current = String::new();
-    let mut current_chars = 0usize;
-    for word in text.split_whitespace() {
-        let mut word = word;
-        let mut word_chars = word.chars().count();
-        if current.is_empty() {
-            while word_chars > width {
-                let (cut, _) = word
-                    .char_indices()
-                    .nth(width)
-                    .expect("a word longer than `width` has a character at `width`");
-                lines.push(word[..cut].to_string());
-                word = &word[cut..];
-                word_chars -= width;
-            }
-        }
-        let extra = if current.is_empty() { 0 } else { 1 };
-        if current_chars + extra + word_chars > width {
-            if !current.is_empty() {
-                lines.push(std::mem::take(&mut current));
-            }
-            current.push_str(word);
-            current_chars = word_chars;
-        } else {
-            if !current.is_empty() {
+    let mut current_cells = 0usize;
+    for mut word in text.split_whitespace() {
+        let mut word_cells = display_width(word);
+        if !current.is_empty() {
+            if current_cells + 1 + word_cells <= width {
                 current.push(' ');
+                current.push_str(word);
+                current_cells += 1 + word_cells;
+                continue;
             }
-            current.push_str(word);
-            current_chars += extra + word_chars;
+            lines.push(std::mem::take(&mut current));
         }
+        while word_cells > width {
+            let (head, rest) = cut_at_cells(word, width);
+            if rest.is_empty() {
+                break;
+            }
+            lines.push(head.to_string());
+            word_cells -= display_width(head);
+            word = rest;
+        }
+        current.push_str(word);
+        current_cells = word_cells;
     }
-    if !current.is_empty() {
+    if !current.is_empty() || lines.is_empty() {
         lines.push(current);
-    }
-    if lines.is_empty() {
-        lines.push(String::new());
     }
     lines
 }
@@ -3433,16 +1764,25 @@ mod tape_word_wrap_tests {
     }
 
     #[test]
-    fn tape_word_wrap_collapses_whitespace_and_keeps_a_long_word_after_a_line_whole() {
+    fn tape_word_wrap_collapses_whitespace_and_cuts_a_long_word_after_a_line() {
         assert_eq!(tape_word_wrap("", 4), vec![""]);
         assert_eq!(tape_word_wrap(" \n\t ", 4), vec![""]);
         assert_eq!(tape_word_wrap("ab\n\ncd  ef", 5), vec!["ab cd", "ef"]);
         assert_eq!(
             tape_word_wrap("ab abcdefgh i", 4),
-            vec!["ab", "abcdefgh", "i"]
+            vec!["ab", "abcd", "efgh", "i"]
         );
         assert_eq!(tape_word_wrap("abcdefgh", 4), vec!["abcd", "efgh"]);
         assert!(tape_word_wrap("abc", 0).is_empty());
+    }
+
+    #[test]
+    fn tape_word_wrap_counts_cells() {
+        assert_eq!(tape_word_wrap("注文の状態", 5), vec!["注文", "の状", "態"]);
+        assert_eq!(tape_word_wrap("ab 注文 c", 5), vec!["ab", "注文", "c"]);
+        assert_eq!(tape_word_wrap("ab 注文の", 4), vec!["ab", "注文", "の"]);
+        // A pane narrower than a character still gets every one.
+        assert_eq!(tape_word_wrap("注文", 1), vec!["注", "文"]);
     }
 }
 
@@ -3492,6 +1832,27 @@ fn tape_status_glyph_word_style(kind: StatusKind, theme: &Theme) -> (char, &'sta
         StatusKind::Cancelled => ('✗', "Cancelled", Style::default().fg(theme.status_failed)),
         StatusKind::Aborted => ('✗', "Aborted", Style::default().fg(theme.status_failed)),
     }
+}
+
+/// A prompt or a reply in a detail pane, whole, in its own lines.
+fn detail_text_lines(text: &str, width: usize, style: Style) -> Vec<Line<'static>> {
+    wrap_each_line(text.trim_end(), width.saturating_sub(1))
+        .into_iter()
+        .map(|line| tape_detail_line(vec![Span::styled(line, style)], width))
+        .collect()
+}
+
+/// `text` line by line: only a line wider than `width` is wrapped, and
+/// it loses its indent.
+fn wrap_each_line(text: &str, width: usize) -> Vec<String> {
+    let fits = |line: &str| oscilloscope_core::names::display_width(line) <= width;
+    text.lines()
+        .map(|line| line.trim_end().replace('\t', "    "))
+        .flat_map(|line| match fits(&line) {
+            true => vec![line],
+            false => tape_word_wrap(&line, width),
+        })
+        .collect()
 }
 
 /// Issue #704 rule 4's own Attempts section, shared by every screen:
@@ -3707,7 +2068,7 @@ fn tool_output_sections(
                 width,
             ));
         }
-        for line in tape_word_wrap(text, width.saturating_sub(1)) {
+        for line in wrap_each_line(text, width.saturating_sub(1)) {
             lines.push(tape_detail_line(vec![Span::styled(line, default)], width));
         }
     };
@@ -3965,9 +2326,10 @@ fn detail_section_rule(title: &str, width: usize, title_style: Style) -> Line<'s
 /// span it came from, so a value built from more than one style
 /// (a glyph, a bold total) still carries each piece's own look onto
 /// whichever wrapped line it lands on. A single word wider than
-/// `width` is hard-cut, the same rule `tape_word_wrap` already uses
+/// `width` cells is hard-cut, the same rule `tape_word_wrap` already uses
 /// for one plain string.
 fn wrap_detail_value(spans: Vec<Span<'static>>, width: usize) -> Vec<Vec<Span<'static>>> {
+    use oscilloscope_core::names::display_width;
     let mut words: Vec<(String, Style)> = Vec::new();
     for span in spans {
         for word in span.content.split_whitespace() {
@@ -3988,30 +2350,28 @@ fn wrap_detail_value(spans: Vec<Span<'static>>, width: usize) -> Vec<Vec<Span<'s
     let mut lines: Vec<Vec<Span<'static>>> = Vec::new();
     let mut current: Vec<Span<'static>> = Vec::new();
     let mut current_len = 0usize;
-    for (mut word, style) in words {
-        let mut word_len = word.chars().count();
+    for (word, style) in words {
+        let mut word = word.as_str();
+        let mut word_len = display_width(word);
         let extra = if current_len == 0 { 0 } else { 1 };
         if current_len + extra + word_len > width && current_len > 0 {
             lines.push(std::mem::take(&mut current));
             current_len = 0;
         }
-        if current_len == 0 && word_len > width {
-            while word_len > width {
-                let (head, rest) = {
-                    let mut chars = word.chars();
-                    let head: String = chars.by_ref().take(width).collect();
-                    (head, chars.as_str().to_string())
-                };
-                lines.push(vec![Span::styled(head, style)]);
-                word = rest;
-                word_len = word.chars().count();
+        while current_len == 0 && word_len > width {
+            let (head, rest) = cut_at_cells(word, width);
+            if rest.is_empty() {
+                break;
             }
+            lines.push(vec![Span::styled(head.to_string(), style)]);
+            word_len -= display_width(head);
+            word = rest;
         }
         if current_len > 0 {
             current.push(Span::raw(" "));
             current_len += 1;
         }
-        current.push(Span::styled(word, style));
+        current.push(Span::styled(word.to_string(), style));
         current_len += word_len;
     }
     if !current.is_empty() {
@@ -4217,6 +2577,14 @@ mod detail_renderer_tests {
         assert_eq!(first, "cd");
     }
 
+    #[test]
+    fn wrap_detail_value_counts_cells() {
+        let wrapped = wrap_detail_value(vec![Span::raw("ab 注文の状態 c")], 5);
+        let text = |line: &Vec<Span>| line.iter().map(|s| s.content.as_ref()).collect::<String>();
+        let lines: Vec<String> = wrapped.iter().map(text).collect();
+        assert_eq!(lines, ["ab", "注文", "の状", "態 c"]);
+    }
+
     /// A newline or a tab inside a value is whitespace too, same as
     /// `tape_word_wrap` already treats it -- ratatui drops `\n` when
     /// it draws, so splitting on `' '` alone glues the words either
@@ -4360,7 +2728,7 @@ mod detail_renderer_tests {
         let not_truncated = build_transcript_view(&calls, false);
         assert_eq!(
             transcript_section_title(Some(&not_truncated), &None, Some(99)),
-            "Transcript · 1 calls"
+            "Transcript · 1 call"
         );
         let truncated = TranscriptView {
             truncated: true,
@@ -4368,11 +2736,11 @@ mod detail_renderer_tests {
         };
         assert_eq!(
             transcript_section_title(Some(&truncated), &None, Some(42)),
-            "Transcript · last 1 of 42 calls"
+            "Transcript · 42 calls"
         );
         assert_eq!(
             transcript_section_title(Some(&truncated), &None, None),
-            "Transcript · 1 calls"
+            "Transcript · last 1 call"
         );
     }
 
@@ -4431,6 +2799,8 @@ mod detail_renderer_tests {
             description: None,
         };
         TapeScreen {
+            record: Default::default(),
+            last_finished: None,
             unit: 50,
             items: Vec::new(),
             done: 0,
@@ -4470,7 +2840,7 @@ mod detail_renderer_tests {
             .collect()
     }
 
-    /// The Tape's detail pane, 60x12, with `■ Run Started` selected
+    /// The Tape's detail pane, 60x12, with the run selected
     /// (`prime`) under `header`.
     fn run_started_tape_pane_rows(header: &oscilloscope_core::render::Header) -> Vec<String> {
         let theme = Theme::for_name(ThemeName::CatppuccinMocha);
@@ -4514,6 +2884,7 @@ mod detail_renderer_tests {
             rail: Default::default(),
             level: "prime".to_string(),
             track: Default::default(),
+            timeline: None,
             breadcrumb: Vec::new(),
             level_neighbours: (None, None),
             unit: 0,
@@ -4545,10 +2916,9 @@ mod detail_renderer_tests {
         buffer_rows(terminal.backend().buffer())
     }
 
-    /// Issue #908: `■ Run Started` selected, the Tape's detail pane
+    /// Issue #908: with the run selected, the Tape's detail pane
     /// is the run's own -- its name, file and description, then the
-    /// start clock and engine the row shows (the engine's version
-    /// with it).
+    /// start clock and engine (the engine's version with it).
     #[test]
     fn the_tapes_run_started_pane_shows_the_runs_name_file_and_description() {
         let header = test_run_header(
@@ -4747,7 +3117,7 @@ mod detail_renderer_tests {
     fn drawn_totals_row(
         header: &oscilloscope_core::render::Header,
         width: u16,
-        compact: bool,
+        form: TotalsRowForm,
     ) -> String {
         let theme = Theme::for_name(ThemeName::CatppuccinMocha);
         let zone = test_zone();
@@ -4759,7 +3129,7 @@ mod detail_renderer_tests {
         };
         let mut terminal = Terminal::new(TestBackend::new(width, 1)).unwrap();
         terminal
-            .draw(|f| draw_totals_row(f, f.area(), header, compact, None, None, &ctx))
+            .draw(|f| draw_totals_row(f, f.area(), header, form, None, None, &ctx))
             .unwrap();
         let text = terminal.backend().to_string();
         text.trim().trim_matches('"').trim_end().to_string()
@@ -4807,32 +3177,51 @@ mod detail_renderer_tests {
         ];
         for (index, form) in forms.iter().enumerate() {
             let width = form.chars().count() as u16;
-            assert_eq!(&drawn_totals_row(&header, width, false), form);
+            assert_eq!(&drawn_totals_row(&header, width, TotalsRowForm::Full), form);
             if let Some(narrower) = forms.get(index + 1) {
-                assert_eq!(&drawn_totals_row(&header, width - 1, false), narrower);
+                assert_eq!(
+                    &drawn_totals_row(&header, width - 1, TotalsRowForm::Full),
+                    narrower
+                );
             }
         }
         let compact = format!(" Totals 25.0 Mt +12% · 3/6 · ETA {clock}");
-        assert_eq!(drawn_totals_row(&header, 60, true), compact);
+        assert_eq!(
+            drawn_totals_row(&header, 60, TotalsRowForm::Compact),
+            compact
+        );
         let bare_compact = format!(" Totals 25.0 Mt +12% · ETA {clock}");
         let width = bare_compact.chars().count() as u16;
-        assert_eq!(drawn_totals_row(&header, width, true), bare_compact);
+        assert_eq!(
+            drawn_totals_row(&header, width, TotalsRowForm::Compact),
+            bare_compact
+        );
+
+        // The short row never says more than its own parts, however wide.
+        let short = |width| drawn_totals_row(&header, width, TotalsRowForm::Short);
+        assert_eq!(short(200), forms[5]);
+        let width_of = |form: &str| form.chars().count() as u16;
+        assert_eq!(short(width_of(&forms[5]) - 1), forms[6]);
+        assert_eq!(short(width_of(&forms[6]) - 1), bare_compact);
 
         // A pane too narrow for every full form, such as the Signal's
         // beside others, has the compact ones, with no figure cut.
         let narrowest_full = forms[forms.len() - 1].chars().count() as u16;
         assert_eq!(
-            drawn_totals_row(&header, narrowest_full - 1, false),
+            drawn_totals_row(&header, narrowest_full - 1, TotalsRowForm::Full),
             compact
         );
-        assert_eq!(drawn_totals_row(&header, width, false), bare_compact);
+        assert_eq!(
+            drawn_totals_row(&header, width, TotalsRowForm::Full),
+            bare_compact
+        );
     }
 
     /// With no history there is no time, and no cost until a call
     /// reports one.
     #[test]
     fn totals_row_shows_a_dash_for_an_unknown_eta_and_cost() {
-        let text = drawn_totals_row(&totals_row_header(None), 120, false);
+        let text = drawn_totals_row(&totals_row_header(None), 120, TotalsRowForm::Full);
         assert!(text.ends_with("3/6 Effects  ETA —  Cost —"), "{text}");
     }
 
@@ -4853,7 +3242,7 @@ mod detail_renderer_tests {
         let mut terminal = Terminal::new(TestBackend::new(120, 1)).unwrap();
         terminal
             .draw(|f| {
-                draw_totals_row(f, f.area(), &header, false, None, None, &ctx);
+                draw_totals_row(f, f.area(), &header, TotalsRowForm::Full, None, None, &ctx);
             })
             .unwrap();
         let text = terminal.backend().to_string();
@@ -4878,7 +3267,7 @@ mod detail_renderer_tests {
         let mut terminal = Terminal::new(TestBackend::new(60, 1)).unwrap();
         terminal
             .draw(|f| {
-                draw_totals_row(f, f.area(), &header, false, None, None, &ctx);
+                draw_totals_row(f, f.area(), &header, TotalsRowForm::Full, None, None, &ctx);
             })
             .unwrap();
         let text = terminal.backend().to_string();
@@ -4906,7 +3295,7 @@ mod detail_renderer_tests {
             let mut terminal = Terminal::new(TestBackend::new(width, 1)).unwrap();
             terminal
                 .draw(|f| {
-                    draw_totals_row(f, f.area(), &header, false, None, None, &ctx);
+                    draw_totals_row(f, f.area(), &header, TotalsRowForm::Full, None, None, &ctx);
                 })
                 .unwrap();
             terminal.backend().to_string()
@@ -4941,13 +3330,108 @@ mod detail_renderer_tests {
         let mut terminal = Terminal::new(TestBackend::new(120, 1)).unwrap();
         terminal
             .draw(|f| {
-                draw_totals_row(f, f.area(), &header, false, None, None, &ctx);
+                draw_totals_row(f, f.area(), &header, TotalsRowForm::Full, None, None, &ctx);
             })
             .unwrap();
         let text = terminal.backend().to_string();
         assert!(!text.contains("cached"), "{text}");
         assert!(text.contains("↑24.9M ↓125k"), "{text}");
     }
+}
+
+/// How a step's details are shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DetailView {
+    /// Beside the list, which has the keys.
+    Beside,
+    /// Beside the list, with the keys: they scroll it.
+    Focused,
+    /// In place of the list.
+    FullScreen,
+}
+
+/// What the lines of the Tape's detail pane depend on.
+#[derive(Debug, Clone, PartialEq)]
+struct TapeDetailKey {
+    /// `App::tape_build`.
+    build: u64,
+    path: Option<String>,
+    size: (usize, usize),
+    view: DetailView,
+    meta_unfolded: bool,
+    now: String,
+    theme: crate::theme::ThemeName,
+}
+
+/// The lines of the Tape's detail pane, kept until something they
+/// depend on changes: a reply can be megabytes long, and a live run
+/// draws ten times a second.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TapeDetailLines {
+    key: TapeDetailKey,
+    lines: Vec<Line<'static>>,
+    follows: Option<usize>,
+}
+
+/// A phase's usual time, its range and `runs N of M`.
+fn phase_usual_spans(
+    usual: &oscilloscope_core::phase::PhaseUsual,
+    ctx: &DrawCtx,
+) -> Vec<Span<'static>> {
+    use oscilloscope_core::format::{format_about_usual_time, format_usual_range};
+    let default = Style::default().fg(ctx.theme.text);
+    let muted = Style::default().fg(ctx.theme.fg_muted);
+    let about = usual.usual_s.map(format_about_usual_time);
+    let mut spans: Vec<_> = about
+        .map(|t| Span::styled(t, default))
+        .into_iter()
+        .collect();
+    let range = usual.range_s.map(format_usual_range);
+    for part in range.into_iter().chain([usual.runs_text()]) {
+        if !spans.is_empty() {
+            spans.push(Span::styled(" · ", muted));
+        }
+        spans.push(Span::styled(part, muted));
+    }
+    spans
+}
+
+/// A phase's `Cost`; `None` when it has no tokens to pay for.
+fn phase_cost_text(phase: &oscilloscope_core::record::RecordPhase) -> Option<String> {
+    phase.tokens?;
+    let cost = phase.cost;
+    let text =
+        (cost.usd).map(|usd| oscilloscope_core::format::format_cost(usd, cost.is_lower_bound));
+    Some(text.unwrap_or_else(|| "—".to_string()))
+}
+
+/// The pane of a selected phase that isn't one single call.
+fn tape_phase_detail_lines(
+    phase: &oscilloscope_core::record::RecordPhase,
+    width: usize,
+    ctx: &DrawCtx,
+) -> Vec<Line<'static>> {
+    use oscilloscope_core::format::{format_duration, format_tokens};
+    let default = Style::default().fg(ctx.theme.text);
+    let text = |text: String| vec![Span::styled(text, default)];
+    let (glyph, word, style) = tape_status_glyph_word_style(phase.status, ctx.theme);
+    let status = Span::styled(format!("{glyph} {word}"), style);
+    let mut fields: DetailFields = vec![("Status", vec![status])];
+    if let Some(s) = phase.time_s {
+        fields.push(("Time", text(format_duration(s))));
+    }
+    if let Some(usual) = &phase.usual {
+        fields.push(("Usual", phase_usual_spans(usual, ctx)));
+    }
+    if let Some(tokens) = phase.tokens {
+        fields.push(("Tokens", text(format_tokens(tokens))));
+    }
+    fields.extend(phase_cost_text(phase).map(|cost| ("Cost", text(cost))));
+    let description = phase.description.as_deref();
+    let mut lines = detail_description_lines(description, width.saturating_sub(1), width, ctx);
+    let key_width = detail_field_key_width(&fields);
+    lines.extend(detail_field_lines(&fields, key_width, width, ctx));
+    lines
 }
 
 /// The Normal/Usual states' own detail pane (§2.1): the selected
@@ -4963,49 +3447,54 @@ fn tape_normal_detail_lines(
     transcript_view: Option<&oscilloscope_core::transcript::TranscriptView>,
     now: &str,
     meta_unfolded: bool,
-    focused: bool,
+    view: DetailView,
     ctx: &DrawCtx,
 ) -> Vec<Line<'static>> {
-    tape_normal_detail_lines_and_prompt_end(
+    tape_normal_detail_lines_and_end(
         screen,
         width,
         height,
         transcript_view,
         now,
         meta_unfolded,
-        focused,
+        view,
         ctx,
     )
     .0
 }
 
-/// [`tape_normal_detail_lines`], plus where `Prompt Sent`'s own last
-/// line ends (an index into the lines, one past it) whenever the
-/// pane's unfocused view cuts `Prompt Sent` to its last rows -- so
-/// focusing the pane can open with that same last line at the
-/// bottom, rather than at the top of the whole text.
+/// A step's value for its Produced section. A prompt's is its Reply,
+/// and a tool's is often what it printed, which Output has.
+fn produced_value(step: &oscilloscope_core::screens::FocusedStep) -> Option<&str> {
+    use oscilloscope_core::screens::FocusDetail;
+    let value = step.value_full.as_deref()?;
+    let is_shown = match &step.detail {
+        FocusDetail::Prompt { .. } => true,
+        FocusDetail::Tool { stdout, .. } => {
+            (stdout.as_deref()).is_some_and(|printed| printed.trim_end() == value.trim_end())
+        }
+        _ => false,
+    };
+    (!is_shown).then_some(value)
+}
+
+/// [`tape_normal_detail_lines`], plus the end of what the pane follows
+/// (an index one past its last line): the reply of a running prompt,
+/// or an agent's transcript. The pane opens with it at the bottom.
 #[allow(clippy::too_many_arguments)]
-fn tape_normal_detail_lines_and_prompt_end(
+fn tape_normal_detail_lines_and_end(
     screen: &oscilloscope_core::screens::TapeScreen,
     width: usize,
-    // The pane's own visible row count -- the Agent block's own
-    // transcript no longer caps to it (issue #704 rule 4, "nothing
-    // is cut"), but `Prompt Sent`'s own heading reads it to say so
-    // when it and `Reply`/`Reply So Far` don't both fit.
-    // Every line still goes into the pane in full while `focused`
-    // (the pane has keyboard focus, so `App::scroll_details` can
-    // reach every line by scrolling up past the heading); not
-    // focused, only the body's own last rows that actually fit are
-    // generated at all, so the pane's default (unscrolled) view
-    // already ends on them.
+    // The rows the pane has.
     height: usize,
     transcript_view: Option<&oscilloscope_core::transcript::TranscriptView>,
     now: &str,
     meta_unfolded: bool,
-    focused: bool,
+    view: DetailView,
     ctx: &DrawCtx,
 ) -> (Vec<Line<'static>>, Option<usize>) {
-    let mut prompt_sent_end = None;
+    let mut follows = None;
+    let scrolls = view != DetailView::Beside;
     let muted = Style::default().fg(ctx.theme.fg_muted);
     let default = Style::default().fg(ctx.theme.text);
     let dim = Style::default().fg(ctx.theme.dim);
@@ -5022,6 +3511,10 @@ fn tape_normal_detail_lines_and_prompt_end(
         );
     };
     let detail = screen.selected_detail.clone().unwrap_or_default();
+    // A phase that is one call: the call's pane has the phase's own
+    // figures too.
+    let one_call_phase = (screen.record.phases.iter())
+        .find(|phase| phase.own_call.is_some() && phase.path == step.path);
     let mut lines = Vec::new();
 
     // Issue #716: the selected effect's own `description:`, wrapped
@@ -5079,17 +3572,18 @@ fn tape_normal_detail_lines_and_prompt_end(
             ],
         },
     ));
+    // The live words of a running prompt leave its whole time out.
+    let phase_time = one_call_phase.and_then(|phase| phase.time_s);
+    if let Some(s) = phase_time.filter(|_| phase_status_text.is_some()) {
+        let time = oscilloscope_core::format::format_duration(s);
+        fields.push(("Time", vec![Span::styled(time, default)]));
+    }
 
     let type_text = match step.provider_or_model.as_deref() {
         Some(m) if m != step.kind_label => format!("{} · {m}", step.kind_label),
         _ => step.kind_label.to_string(),
     };
     fields.push(("Type", vec![Span::styled(type_text, default)]));
-    // Issue #716: a tool step's own Command and (once finished) Exit
-    // fields, right after Type -- a shell step shows what it does,
-    // not only that it ran.
-    fields.extend(tool_detail_fields(step, ctx));
-
     // Issue #675's Live block: a running prompt shows its own live
     // figures here, in place of the Tokens line below (never both --
     // `detail.tokens_sent`/`_received` are `None` for exactly as long
@@ -5181,23 +3675,35 @@ fn tape_normal_detail_lines_and_prompt_end(
         }
     }
 
+    let phase_usual = one_call_phase.and_then(|phase| phase.usual.as_ref());
+    let mut usual_spans = phase_usual
+        .map(|usual| phase_usual_spans(usual, ctx))
+        .unwrap_or_default();
     if let Some((usual, count)) = screen.selected_usual {
         let dev = step
             .tokens
             .filter(|_| usual > 0)
             .map(|t| ((t as f64 - usual as f64) / usual as f64) * 100.0);
-        let mut spans = vec![Span::styled(
+        if !usual_spans.is_empty() {
+            usual_spans.push(Span::styled(" · ", muted));
+        }
+        usual_spans.push(Span::styled(
             format!("{} ", oscilloscope_core::format::format_tokens(usual)),
             default,
-        )];
+        ));
         if let Some(d) = dev {
-            spans.push(Span::styled(
+            usual_spans.push(Span::styled(
                 format!("{d:+.0}% "),
                 tape_deviation_style(d, ctx.theme).add_modifier(Modifier::BOLD),
             ));
         }
-        spans.push(Span::styled(format!("· median of {count} runs"), muted));
-        fields.push(("Usual", spans));
+        // The phase's part has said how many runs already.
+        if phase_usual.is_none() {
+            usual_spans.push(Span::styled(format!("· median of {count} runs"), muted));
+        }
+    }
+    if !usual_spans.is_empty() {
+        fields.push(("Usual", usual_spans));
     }
 
     if let Some(pct) = screen.selected_share_pct {
@@ -5206,6 +3712,8 @@ fn tape_normal_detail_lines_and_prompt_end(
             vec![Span::styled(format!("{pct}% of this run so far"), default)],
         ));
     }
+
+    fields.extend(tool_detail_fields(step, ctx));
 
     // Issue #703's rule 3: an agent step's own detail pane adds the
     // one shared Agent block's own fields right after Status/Type/
@@ -5218,9 +3726,15 @@ fn tape_normal_detail_lines_and_prompt_end(
         step.detail,
         oscilloscope_core::screens::FocusDetail::Agent { .. }
     ) {
-        let (agent_fields, bar) = agent_detail_fields(step, transcript_view, ctx);
+        let (mut agent_fields, bar) = agent_detail_fields(step, transcript_view, ctx);
+        // Beside the list the calls below say what it is doing.
+        agent_fields.retain(|(key, _)| *key != "Said" || view == DetailView::FullScreen);
         fields.extend(agent_fields);
         context_bar = bar;
+    }
+    if !fields.iter().any(|(key, _)| *key == "Cost") {
+        let cost = one_call_phase.and_then(phase_cost_text);
+        fields.extend(cost.map(|cost| ("Cost", vec![Span::styled(cost, default)])));
     }
 
     let key_width = detail_key_width_for_step(step);
@@ -5268,12 +3782,16 @@ fn tape_normal_detail_lines_and_prompt_end(
         if live.is_none() && running {
             lines.push(tape_detail_line(vec![Span::styled(*note, muted)], width));
         }
-        // Issue #704 rule 4: the detail pane (the small one and the
-        // full-screen step alike, both scrollable) reads the whole
-        // transcript, never cut to this pane's own current height --
-        // nothing the run recorded is cut.
+        // The latest calls that fit under the fields; all of them once
+        // the pane scrolls, or when hardly any would fit.
+        let room = height.saturating_sub(lines.len() + 1);
+        let budget = if scrolls || room < 4 {
+            usize::MAX
+        } else {
+            room
+        };
         let tail =
-            agent_transcript_tail_lines(step, transcript_view, ctx, now, usize::MAX, Some(width));
+            agent_transcript_tail_lines(step, transcript_view, ctx, now, budget, Some(width));
         if !tail.is_empty() {
             lines.push(Line::from(""));
             lines.push(detail_section_rule(
@@ -5282,12 +3800,28 @@ fn tape_normal_detail_lines_and_prompt_end(
                 title_bold,
             ));
             lines.extend(tail.into_iter().skip(1));
+            follows = Some(lines.len());
         }
     }
 
-    // The reply comes before the prompt sent --
-    // "Reply So Far" while the attempt is still running (the live
-    // tail, growing), "Reply" once it has finished.
+    if let Some(prompt_sent) = &detail.prompt_sent {
+        // A running prompt's own count is above, as Sent.
+        let title = match detail.prompt_sent_tokens {
+            Some(tokens) => format!(
+                "Prompt Sent · {}",
+                oscilloscope_core::format::format_tokens(tokens)
+            ),
+            None => "Prompt Sent".to_string(),
+        };
+        lines.push(Line::from(""));
+        lines.push(detail_section_rule(&title, width, title_bold));
+        lines.extend(detail_text_lines(prompt_sent, width, default));
+        if let Some(closing) = &detail.prompt_sent_closing {
+            lines.push(tape_detail_line(vec![Span::styled("⋯", muted)], width));
+            lines.extend(detail_text_lines(closing, width, default));
+        }
+    }
+
     if let Some(live) = &detail.live {
         if let Some(tail) = live.text_tail.as_deref().filter(|t| !t.is_empty()) {
             lines.push(Line::from(""));
@@ -5300,9 +3834,8 @@ fn tape_normal_detail_lines_and_prompt_end(
                 None => "Reply So Far".to_string(),
             };
             lines.push(detail_section_rule(&title, width, title_bold));
-            for line in tape_word_wrap(tail, width.saturating_sub(1)) {
-                lines.push(tape_detail_line(vec![Span::styled(line, default)], width));
-            }
+            lines.extend(detail_text_lines(tail, width, default));
+            follows = Some(lines.len());
         }
     } else if let Some(reply) = &detail.reply {
         lines.push(Line::from(""));
@@ -5311,9 +3844,7 @@ fn tape_normal_detail_lines_and_prompt_end(
             oscilloscope_core::format::format_tokens(detail.reply_tokens.unwrap_or(0))
         );
         lines.push(detail_section_rule(&title, width, title_bold));
-        for line in tape_word_wrap(reply, width.saturating_sub(1)) {
-            lines.push(tape_detail_line(vec![Span::styled(line, default)], width));
-        }
+        lines.extend(detail_text_lines(reply, width, default));
         // A kept row's own Reply, once its full
         // text was too long to keep whole, shows its opening (above)
         // and closing halves with a `⋯` line of its own between them
@@ -5322,65 +3853,7 @@ fn tape_normal_detail_lines_and_prompt_end(
         // gap rather than more reply.
         if let Some(closing) = &detail.reply_closing {
             lines.push(tape_detail_line(vec![Span::styled("⋯", muted)], width));
-            for line in tape_word_wrap(closing, width.saturating_sub(1)) {
-                lines.push(tape_detail_line(vec![Span::styled(line, default)], width));
-            }
-        }
-    }
-
-    if let Some(prompt_sent) = &detail.prompt_sent {
-        let mut body: Vec<Line> = Vec::new();
-        for line in tape_word_wrap(prompt_sent, width.saturating_sub(1)) {
-            body.push(tape_detail_line(vec![Span::styled(line, default)], width));
-        }
-        if let Some(closing) = &detail.prompt_sent_closing {
-            body.push(tape_detail_line(vec![Span::styled("⋯", muted)], width));
-            for line in tape_word_wrap(closing, width.saturating_sub(1)) {
-                body.push(tape_detail_line(vec![Span::styled(line, default)], width));
-            }
-        }
-        // When `Reply`/`Reply So Far` above and `Prompt Sent`'s own
-        // body here don't both fit in the pane's own visible height
-        // and the pane is not focused, the body is cut down to its
-        // own last rows that fit, under a heading that says so
-        // (`last N of M lines`), so the pane's default, unscrolled
-        // view ends on the prompt's own tail; when not even one of
-        // them fits, the whole section (heading included) is left
-        // out. Focused, the whole body follows under its usual
-        // heading, and `prompt_sent_end` says where it ends so the
-        // pane can open with that same last line at its bottom.
-        let overhead = lines.len() + 2; // the blank line above this section, and its own heading row
-        let fits = overhead + body.len() <= height;
-        let shown = height.saturating_sub(overhead).min(body.len());
-        if !focused && !fits {
-            if shown > 0 {
-                let title = format!("Prompt Sent · last {shown} of {} lines", body.len());
-                lines.push(Line::from(""));
-                lines.push(detail_section_rule(&title, width, title_bold));
-                lines.extend(body.split_off(body.len() - shown));
-            }
-        } else {
-            // Focused, the whole body follows under its usual heading.
-            // A running prompt's own `tokens_sent` reads `None`
-            // (`build_tape_selected_detail`'s own doc comment) -- the
-            // Live block above already carries the sent figure for one
-            // of those, so this heading drops its own count rather than
-            // print a bogus `0 t`.
-            let title = match detail.prompt_sent_tokens {
-                Some(tokens) => {
-                    format!(
-                        "Prompt Sent · {}",
-                        oscilloscope_core::format::format_tokens(tokens)
-                    )
-                }
-                None => "Prompt Sent".to_string(),
-            };
-            lines.push(Line::from(""));
-            lines.push(detail_section_rule(&title, width, title_bold));
-            lines.extend(body);
-            if !fits && shown > 0 {
-                prompt_sent_end = Some(lines.len());
-            }
+            lines.extend(detail_text_lines(closing, width, default));
         }
     }
 
@@ -5398,19 +3871,12 @@ fn tape_normal_detail_lines_and_prompt_end(
     }
 
     // Issue #704 rule 4: the sections every screen's own selection
-    // now shares, each only when the node has data for it -- a
-    // prompt's own Produced is already the Reply block above, never
-    // repeated here.
-    if !matches!(
-        step.detail,
-        oscilloscope_core::screens::FocusDetail::Prompt { .. }
-    ) {
-        if let Some(value) = &step.value_full {
-            lines.push(Line::from(""));
-            lines.push(detail_section_rule("Produced", width, title_bold));
-            for line in tape_word_wrap(value, width.saturating_sub(1)) {
-                lines.push(tape_detail_line(vec![Span::styled(line, default)], width));
-            }
+    // now shares, each only when the node has data for it.
+    if let Some(value) = produced_value(step) {
+        lines.push(Line::from(""));
+        lines.push(detail_section_rule("Produced", width, title_bold));
+        for line in tape_word_wrap(value, width.saturating_sub(1)) {
+            lines.push(tape_detail_line(vec![Span::styled(line, default)], width));
         }
     }
     if let Some(error) = &step.error {
@@ -5424,12 +3890,18 @@ fn tape_normal_detail_lines_and_prompt_end(
         }
     }
     lines.extend(focused_attempts_lines(step, width, ctx));
-    lines.extend(tool_output_sections(step, width, ctx, false, now));
+    lines.extend(tool_output_sections(
+        step,
+        width,
+        ctx,
+        view == DetailView::FullScreen,
+        now,
+    ));
     lines.extend(focused_decision_lines(step, width, ctx));
     lines.extend(focused_loop_lines(step, width, ctx));
     lines.extend(focused_meta_lines(step, width, ctx, meta_unfolded));
 
-    (lines, prompt_sent_end)
+    (lines, follows)
 }
 
 /// The Starting state's own detail pane (§2.1): Engine, Plan, Shape,
@@ -5639,11 +4111,12 @@ fn tape_ended_detail_lines(
         .effects_planned
         .map(|p| format!("{} of {p}", detail.effects_done))
         .unwrap_or_else(|| detail.effects_done.to_string());
-    let handled_text = if detail.handled_count > 0 {
+    let handled_count = detail.handled_failures.len();
+    let handled_text = if handled_count > 0 {
         format!(
             " · {} handled failure{}",
-            detail.handled_count,
-            if detail.handled_count == 1 { "" } else { "s" }
+            handled_count,
+            if handled_count == 1 { "" } else { "s" }
         )
     } else {
         String::new()
@@ -5672,17 +4145,14 @@ fn tape_ended_detail_lines(
     }
     let key_width = detail_field_key_width(&fields);
     let mut lines = detail_field_lines(&fields, key_width, width, ctx);
-    if let Some(handled) = &detail.handled_failure {
+    for handled in &detail.handled_failures {
         lines.push(Line::from(""));
         lines.push(detail_section_rule(
             &format!("Handled Failure · {}", handled.label),
             width,
             title_bold,
         ));
-        lines.push(tape_detail_line(
-            vec![Span::styled(handled.what.clone(), default)],
-            width,
-        ));
+        lines.extend(detail_text_lines(&handled.what, width, default));
         lines.push(tape_detail_line(
             vec![Span::styled(
                 truncate_text(&handled.exit_on_error, width),
@@ -5802,12 +4272,11 @@ fn tape_failed_detail_lines(
     lines
 }
 
-/// The run's own pane (issue #908): the Tape's `■ Run Started · Selected`
+/// The run's own pane (issue #908): the Tape's `Run Started · Selected`
 /// and the Flow's `Start · Selected` -- the run's name (when it has
 /// one), its file, its description (when it has one, wrapped), and
-/// the start clock and engine the selected row itself already shows
-/// (`ts`/`engine`: the Tape's row carries the engine's version, the
-/// Flow's station the bare engine name).
+/// the start clock and engine (`ts`/`engine`: the Tape has the engine's
+/// version, the Flow the bare engine name).
 fn run_started_pane_lines(
     header: &oscilloscope_core::render::Header,
     ts: Option<&str>,
@@ -5859,10 +4328,10 @@ fn draw_tape_detail(
     // only the Tape's own ↑↓) ends summary mode, and moving back onto
     // that exact row re-enters it, the same as any other row's own
     // details always have.
-    let ended_row_selected = app.tape_run_end_target.is_some()
-        && app.tape_run_end_target.as_deref() == app.selected_path.as_deref();
-    // `■ Run Started`, selected under the root's own path (issue
-    // #908): its start clock and engine, as the row itself shows them.
+    let ended_row_selected = app.selected_path.is_none()
+        || app.tape_run_end_target.as_deref() == app.selected_path.as_deref();
+    // The run itself, selected under the root's own path (issue
+    // #908): its start clock and engine.
     let run_started = screen
         .items
         .iter()
@@ -5911,71 +4380,101 @@ fn draw_tape_detail(
         height: inner.height,
     };
     let width = content_area.width as usize;
-    let mut prompt_sent_end = None;
-    let lines = match &screen.head {
-        _ if run_started.is_some() => {
-            let (ts, engine) = run_started.unwrap_or_default();
-            run_started_pane_lines(header, ts, engine, width, ctx)
-        }
-        TapeHead::Starting => screen
-            .starting_detail
-            .as_ref()
-            .map(|d| tape_starting_detail_lines(d, width, ctx))
-            .unwrap_or_default(),
-        TapeHead::Ended { .. } if ended_row_selected => screen
-            .ended_detail
-            .as_ref()
-            .map(|d| tape_ended_detail_lines(d, width, ctx))
-            .unwrap_or_default(),
-        TapeHead::Failed { .. } if ended_row_selected => screen
-            .failed_detail
-            .as_ref()
-            .map(|d| tape_failed_detail_lines(d, width, ctx))
-            .unwrap_or_default(),
-        TapeHead::Ended { .. } | TapeHead::Failed { .. } | TapeHead::Normal => {
-            let (lines, end) = tape_normal_detail_lines_and_prompt_end(
-                screen,
-                width,
-                content_area.height as usize,
-                transcript_view,
-                now,
-                app.step_meta_unfolded,
-                app.pane == Pane::Details,
-                ctx,
-            );
-            prompt_sent_end = end;
-            lines
+    let view = match app.pane {
+        _ if app.tape_fullscreen_step => DetailView::FullScreen,
+        Pane::Details => DetailView::Focused,
+        _ => DetailView::Beside,
+    };
+    let selected = app.selected_path.as_deref();
+    let selected_phase = (screen.record.phases.iter())
+        .find(|p| p.own_call.is_none() && Some(p.path.as_str()) == selected)
+        .filter(|_| view != DetailView::FullScreen);
+    let key = TapeDetailKey {
+        build: app.tape_build,
+        path: app.selected_path.clone(),
+        size: (width, content_area.height as usize),
+        view,
+        meta_unfolded: app.step_meta_unfolded,
+        now: now.to_string(),
+        theme: ctx.theme.name,
+    };
+    let kept = (app.tape_detail_lines.take()).filter(|kept| key.build != 0 && kept.key == key);
+    let is_kept = kept.is_some();
+    let build_pane = || {
+        let mut follows = None;
+        let lines = match &screen.head {
+            _ if run_started.is_some() => {
+                let (ts, engine) = run_started.unwrap_or_default();
+                run_started_pane_lines(header, ts, engine, width, ctx)
+            }
+            TapeHead::Starting => screen
+                .starting_detail
+                .as_ref()
+                .map(|d| tape_starting_detail_lines(d, width, ctx))
+                .unwrap_or_default(),
+            TapeHead::Ended { .. } if ended_row_selected => screen
+                .ended_detail
+                .as_ref()
+                .map(|d| tape_ended_detail_lines(d, width, ctx))
+                .unwrap_or_default(),
+            TapeHead::Failed { .. } if ended_row_selected => screen
+                .failed_detail
+                .as_ref()
+                .map(|d| tape_failed_detail_lines(d, width, ctx))
+                .unwrap_or_default(),
+            _ if selected_phase.is_some() => selected_phase
+                .map(|phase| tape_phase_detail_lines(phase, width, ctx))
+                .unwrap_or_default(),
+            TapeHead::Ended { .. } | TapeHead::Failed { .. } | TapeHead::Normal => {
+                let (lines, end) = tape_normal_detail_lines_and_end(
+                    screen,
+                    width,
+                    content_area.height as usize,
+                    transcript_view,
+                    now,
+                    app.step_meta_unfolded,
+                    view,
+                    ctx,
+                );
+                follows = end;
+                lines
+            }
+        };
+        TapeDetailLines {
+            key,
+            lines,
+            follows,
         }
     };
-    if let Some(step) = &screen.selected {
-        app.loop_pass_line_paths = loop_pass_line_paths(&lines, step);
+    let pane = kept.unwrap_or_else(build_pane);
+    let (lines, follows) = (&pane.lines, pane.follows);
+    if let Some(step) = screen.selected.as_ref().filter(|_| !is_kept) {
+        app.loop_pass_line_paths = loop_pass_line_paths(lines, step);
     }
     // Issue #704 rule 4: the full-screen step scrolls with ↑↓/PgUp/
     // PgDn/Home/End (`App::scroll_details`, the same shared scroll
-    // position the Flow's own Selected pane already uses) -- a no-op
-    // in the ordinary detail pane, whose content already fits.
+    // position the Flow's own Selected pane already uses), and so does
+    // the pane beside the list while it has the focus.
     let viewport = content_area.height as usize;
     app.details_viewport = viewport;
     let total = lines.len();
     // Issue #704 rule 4: `End` lands on the last full page, not the
     // last single line with the rest of the viewport left blank --
     // the clamp is against a whole page's worth, never `total - 1`.
-    // Freshly focusing the pane (`Tab`, caught here by comparing
-    // against what it was the last time this function drew it) on a
-    // prompt whose unfocused view showed only `Prompt Sent`'s own last
-    // rows opens with that same last line at the pane's bottom, so the
-    // view doesn't jump and `↑` reaches the rest; any other pane
-    // keeps its own scroll.
-    let just_focused = app.pane == Pane::Details && !app.tape_detail_pane_was_focused;
-    let scroll_in = match prompt_sent_end {
-        Some(end) if just_focused => end.saturating_sub(viewport),
+    // What the pane follows is at its bottom until its keys scroll it.
+    let drawn = (app.selected_path.clone(), view != DetailView::Beside);
+    let is_afresh = app.tape_detail_drawn.as_ref() != Some(&drawn);
+    let is_another = (app.tape_detail_drawn.as_ref()).is_some_and(|(path, _)| *path != drawn.0);
+    let scroll_in = match follows {
+        Some(end) if is_afresh || !drawn.1 => end.saturating_sub(viewport),
+        _ if is_another => 0,
         _ => app.details_scroll,
     };
+    app.tape_detail_drawn = Some(drawn);
     let (scroll, bottom) =
         tape_detail_scroll_follow(scroll_in, app.tape_detail_bottom, total, viewport);
     app.details_scroll = scroll;
     app.tape_detail_bottom = bottom;
-    app.tape_detail_pane_was_focused = app.pane == Pane::Details;
     let start = app.details_scroll.min(total);
     let above = start;
     let more_below = total.saturating_sub(start + viewport);
@@ -6005,36 +4504,33 @@ fn draw_tape_detail(
     // pane's own border and title, never its content -- the modal
     // itself is the only thing actually readable right now.
     if app.dialog != Dialog::None {
+        app.tape_detail_lines = Some(pane);
         return;
     }
-    let visible: Vec<Line> = lines.into_iter().skip(start).collect();
+    let visible: Vec<Line> = (lines.iter().skip(start).take(viewport)).cloned().collect();
+    app.tape_detail_lines = Some(pane);
     frame.render_widget(Paragraph::new(visible), content_area);
 }
 
 /// The too-small screen (§5): below 60×24, the minimum and
 /// `osi --log` -- every screen's own floor, not only the Tape's,
 /// since nothing below it has room for the shared chrome at all.
-const MIN_WIDTH: u16 = 60;
-const MIN_HEIGHT: u16 = 24;
-
-/// Select's own width floor (§5): its narrowest frame is 80x24, with
-/// nothing narrower ever shown -- higher than every other screen's
-/// shared 60-column [`MIN_WIDTH`].
-const SELECT_MIN_WIDTH: u16 = 80;
+pub(crate) const MIN_WIDTH: u16 = 60;
+pub(crate) const MIN_HEIGHT: u16 = 24;
 
 /// §5's own too-small screen (the design's `tape--toosmall` frame):
 /// the `osi` word, the minimum each dimension needs and whether it's
 /// met, the plain-language line naming both and `osi --log`, and a
 /// bare `q Quit` key bar -- the only state that ever draws below the
 /// shared 60×24 floor, on every screen.
-fn draw_too_small(frame: &mut Frame, area: Rect, ctx: &DrawCtx) {
+pub(crate) fn draw_too_small(frame: &mut Frame, area: Rect, ctx: &DrawCtx) {
     draw_too_small_with_min_width(frame, area, ctx, MIN_WIDTH);
 }
 
 /// [`draw_too_small`], with its own width floor rather than the
-/// shared [`MIN_WIDTH`] -- Select's own body needs 80 columns, wider
-/// than every other screen's shared 60 (§5), so it alone draws this
-/// notice that much sooner.
+/// shared [`MIN_WIDTH`] -- the Combined Signal needs
+/// [`COMBINED_MIN_WIDTH`], wider than every other screen's shared 60
+/// (§5), so it alone draws this notice that much sooner.
 fn draw_too_small_with_min_width(frame: &mut Frame, area: Rect, ctx: &DrawCtx, min_width: u16) {
     let ok_style = Style::default().fg(ctx.theme.status_done);
     let err_style = Style::default().fg(ctx.theme.status_failed);
@@ -6112,1932 +4608,6 @@ fn draw_too_small_with_min_width(frame: &mut Frame, area: Rect, ctx: &DrawCtx, m
     }
 }
 
-/// The Select screen's own body (issue #698, §2.5): either the
-/// running list or, with nothing running, the Recent Runs panel --
-/// never both. Drawn by [`draw_select`], which owns the shared
-/// chrome (header, status line, key bar) around whichever of these
-/// is showing.
-pub enum SelectBody<'a> {
-    Running(&'a [oscilloscope_core::select::Row]),
-    Empty(&'a [oscilloscope_core::select::RecentRow]),
-}
-
-/// The Select screen (issue #698): the shared header band and key
-/// bar (§3), with its own centred running list or full-width Recent
-/// Runs panel in between -- below the shared floor (§5), the same
-/// too-small notice every other screen reads, but at its own,
-/// higher width floor ([`SELECT_MIN_WIDTH`]): the 80-column frame is
-/// already this screen's own narrowest, with nothing narrower ever
-/// shown. `cursor` indexes whichever list `body` holds; out of range
-/// (an empty list) draws no selected row at all.
-pub fn draw_select(
-    frame: &mut Frame,
-    body: &SelectBody,
-    cursor: usize,
-    now: &str,
-    scan_enabled: bool,
-    ctx: &DrawCtx,
-) {
-    let area = frame.area();
-    if let Some(bg) = ctx.theme.background {
-        frame.render_widget(
-            Block::default().style(Style::default().bg(bg).fg(ctx.theme.text)),
-            area,
-        );
-    }
-    if area.width < SELECT_MIN_WIDTH || area.height < MIN_HEIGHT {
-        draw_too_small_with_min_width(frame, area, ctx, SELECT_MIN_WIDTH);
-        return;
-    }
-    let running = match body {
-        SelectBody::Running(rows) => rows.len().saturating_sub(1),
-        SelectBody::Empty(_) => 0,
-    };
-    draw_select_header_band(
-        frame,
-        Rect {
-            x: area.x,
-            y: area.y,
-            width: area.width,
-            height: 1,
-        },
-        running,
-        now,
-        ctx,
-    );
-    let body_area = Rect {
-        x: area.x,
-        y: area.y + 1,
-        width: area.width,
-        height: area.height.saturating_sub(3),
-    };
-    match body {
-        SelectBody::Running(rows) => draw_select_list(frame, body_area, rows, cursor, ctx),
-        SelectBody::Empty(recent) => {
-            draw_select_empty_panel(frame, body_area, recent, cursor, scan_enabled, ctx)
-        }
-    }
-    let status_area = Rect {
-        x: area.x,
-        y: area.y + area.height - 2,
-        width: area.width,
-        height: 1,
-    };
-    draw_select_status_line(frame, status_area, body, ctx);
-    let key_bar_area = Rect {
-        x: area.x,
-        y: area.y + area.height - 1,
-        width: area.width,
-        height: 1,
-    };
-    draw_key_bar(
-        frame,
-        key_bar_area,
-        &[
-            ("↑↓", "Select"),
-            ("enter", "Open"),
-            ("?", "Help"),
-            ("q", "Quit"),
-        ],
-        ctx,
-    );
-}
-
-/// The Select screen's own `?` overlay (issue #698, §4): exactly its
-/// own key bar's keys, same shape as every other screen's own Help
-/// (`draw_dialog_overlay`'s `Dialog::Help` arms) -- not frame-tested,
-/// since no `select--*` frame shows it open.
-pub fn draw_select_help(frame: &mut Frame, ctx: &DrawCtx) {
-    let area = frame.area();
-    let popup = Rect {
-        x: area.x + 2,
-        y: area.y + 5,
-        width: HELP_OVERLAY_WIDTH.min(area.width.saturating_sub(2)),
-        height: HELP_OVERLAY_HEIGHT.min(area.height.saturating_sub(5)),
-    };
-    frame.render_widget(Clear, popup);
-    let border = ctx.theme.border_focused;
-    frame.render_widget(
-        Block::default().style(Style::default().bg(ctx.theme.bg_surface)),
-        popup,
-    );
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_set(ratatui::symbols::border::ROUNDED)
-        .title(tape_block_title("Help · Select", border, ctx))
-        .border_style(Style::default().fg(border).bg(ctx.theme.bg_surface));
-    let inner = block.inner(popup);
-    frame.render_widget(block, popup);
-    fill_border_rows(frame, inner, border);
-    let content_area = Rect {
-        x: inner.x + 1,
-        y: inner.y,
-        width: inner.width.saturating_sub(1),
-        height: inner.height,
-    };
-    let key_style = Style::default()
-        .fg(ctx.theme.keyhint_key)
-        .add_modifier(Modifier::BOLD);
-    let desc_style = Style::default().fg(ctx.theme.keyhint_desc);
-    let row = |k: &str, d: &str| {
-        Line::from(vec![
-            Span::styled(format!("{k:<14}"), key_style),
-            Span::styled(d.to_string(), desc_style),
-        ])
-    };
-    let muted = Style::default().fg(ctx.theme.fg_muted);
-    let default = Style::default().fg(ctx.theme.text);
-    let running = Style::default()
-        .fg(ctx.theme.accent_primary)
-        .add_modifier(Modifier::BOLD);
-    let done = Style::default().fg(ctx.theme.status_done);
-    let failed = Style::default()
-        .fg(ctx.theme.status_failed)
-        .add_modifier(Modifier::BOLD);
-    let cursor = Style::default()
-        .fg(ctx.theme.accent_primary)
-        .add_modifier(Modifier::BOLD);
-    let key_row = |sym: &str, style: Style, d: &str| {
-        Line::from(vec![
-            Span::styled(format!("{sym:<14}"), style),
-            Span::styled(d.to_string(), default),
-        ])
-    };
-    // Issue #738: the running list's own `●` and the selected row's
-    // own `❯` cursor, Recent Runs' own `✓`/`✗`/`—`/`gone`, every one
-    // in the same style [`draw_select_list`]/[`recent_row_spans`]
-    // really draw it in -- never Select's own `●`, which stays the
-    // accent colour for every run, with no per-run colour of its
-    // own the way the All screen's tiles keep.
-    let lines = vec![
-        row("↑↓ j k", "Select"),
-        row("Home End g G", "Jump to the ends"),
-        row("enter", "Open the selected run"),
-        row("T ?", "Colour theme · this help"),
-        row("q", "Quit"),
-        row("c", "Inert here (no run attached to cancel)"),
-        Line::from(""),
-        Line::from(Span::styled("Key", muted)),
-        key_row("●", running, "a running orchestration"),
-        key_row("◌", muted, "nothing running"),
-        key_row("✓", done, "a finished run, in Recent Runs"),
-        key_row("✗", failed, "a failed run, in Recent Runs"),
-        key_row("—", muted, "no config, or no run directory"),
-        key_row("gone", muted, "its run directory is gone"),
-        key_row("❯", cursor, "the selected row's cursor"),
-        key_row("name", default, "a short name from the run's id"),
-    ];
-    frame.render_widget(
-        Paragraph::new(lines).style(Style::default().bg(ctx.theme.bg_surface)),
-        content_area,
-    );
-}
-
-/// The header band (§3.1), Select's own shape: ` osi  Select ·
-/// <status>` on the left, the `SELECT` chip and the clock on the
-/// right -- never animated (issue #698: Select watches no one run's
-/// own process to animate a trace for).
-fn draw_select_header_band(
-    frame: &mut Frame,
-    area: Rect,
-    running_count: usize,
-    now: &str,
-    ctx: &DrawCtx,
-) {
-    let bg = ctx.theme.statusbar_bg;
-    let base = Style::default().bg(bg).fg(ctx.theme.statusbar_fg);
-    let mut left = vec![
-        Span::styled(
-            " osi  ",
-            Style::default()
-                .fg(ctx.theme.accent_primary)
-                .bg(bg)
-                .add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Select ", Style::default().fg(ctx.theme.text).bg(bg)),
-        Span::styled("· ", Style::default().fg(ctx.theme.dim).bg(bg)),
-    ];
-    if running_count > 0 {
-        left.push(Span::styled(
-            "● ",
-            Style::default()
-                .fg(ctx.theme.accent_primary)
-                .bg(bg)
-                .add_modifier(Modifier::BOLD),
-        ));
-        left.push(Span::styled(
-            format!("{running_count} Running"),
-            Style::default().fg(ctx.theme.text).bg(bg),
-        ));
-    } else {
-        left.push(Span::styled(
-            "◌ Nothing Running",
-            Style::default()
-                .fg(ctx.theme.fg_muted)
-                .bg(bg)
-                .add_modifier(Modifier::BOLD),
-        ));
-    }
-    let banner_text = ctx
-        .theme_banner
-        .map(|name| format!("theme: {name}  "))
-        .unwrap_or_default();
-    let left_width: usize = left.iter().map(|s| s.content.chars().count()).sum();
-    let clock_text =
-        oscilloscope_core::format::format_clock_time(now, ctx.zone).unwrap_or_default();
-    let chip_text = "  SELECT  ".to_string();
-    let right_width = banner_text.chars().count()
-        + chip_text.chars().count()
-        + 2
-        + clock_text.chars().count()
-        + 1;
-    let pad = (area.width as usize).saturating_sub(left_width + right_width);
-    left.push(Span::styled(
-        " ".repeat(pad),
-        Style::default().fg(ctx.theme.text).bg(bg),
-    ));
-    if !banner_text.is_empty() {
-        left.push(Span::styled(
-            banner_text,
-            Style::default().fg(ctx.theme.dim).bg(bg),
-        ));
-    }
-    left.push(Span::styled(
-        chip_text,
-        Style::default()
-            .fg(ctx.theme.on_accent)
-            .bg(ctx.theme.accent_secondary),
-    ));
-    left.push(Span::styled(format!("  {clock_text} "), base));
-    frame.render_widget(Paragraph::new(Line::from(left)).style(base), area);
-}
-
-/// The running list's own box (§2.5): centred, 60 cells wide at 120
-/// columns and up, 56 below that (`design/frames/select--normal--
-/// 120x30`/`--80x24`) -- `All` first, then one row per run, `cursor`
-/// drawing the selected one with `selection.bg`.
-fn draw_select_list(
-    frame: &mut Frame,
-    area: Rect,
-    rows: &[oscilloscope_core::select::Row],
-    cursor: usize,
-    ctx: &DrawCtx,
-) {
-    let run_count = rows.len().saturating_sub(1);
-    // Issue #717's own name column is as wide as the longest name
-    // actually on screen, never a fixed width -- a screen full of
-    // short names (or none yet) never reserves more room than it
-    // needs, leaving the rest for `config_width` below.
-    let names: Vec<Option<&str>> = rows
-        .iter()
-        .map(|row| match row {
-            oscilloscope_core::select::Row::All { .. } => None,
-            oscilloscope_core::select::Row::Run { name, .. } => name.as_deref(),
-        })
-        .collect();
-    let name_col = oscilloscope_core::names::name_column_width(&names) as u16;
-    let box_width: u16 = if area.width >= 100 {
-        60 + name_col
-    } else {
-        (56 + name_col).min(area.width.saturating_sub(4))
-    };
-    let box_height = rows.len() as u16 + 2;
-    let box_x = area.x + area.width.saturating_sub(box_width) / 2;
-    let box_y = area.y + area.height.saturating_sub(box_height) / 2;
-    let rect = Rect {
-        x: box_x,
-        y: box_y,
-        width: box_width,
-        height: box_height.min(area.height),
-    };
-    let border = ctx.theme.border_focused;
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_set(ratatui::symbols::border::ROUNDED)
-        .title(tape_block_title(
-            &format!("Running Orchestrations · {run_count}"),
-            border,
-            ctx,
-        ))
-        .border_style(Style::default().fg(border));
-    let inner = block.inner(rect);
-    frame.render_widget(block, rect);
-
-    // The cursor can sit on a row the box isn't tall enough to show
-    // all of at once (more running rows than the terminal's own
-    // height leaves room for) -- the window scrolls to keep it in
-    // view, the selected row landing at the window's own bottom edge
-    // the moment it would otherwise scroll off, the same rule the
-    // Store table's own cursor already follows.
-    let max_visible = inner.height as usize;
-    let max_start = rows.len().saturating_sub(max_visible);
-    let start = cursor
-        .saturating_sub(max_visible.saturating_sub(1))
-        .min(max_start);
-
-    // Issue #717's own narrow-width rule: config gives way first
-    // (cut with `⋯`), then the document, once the box is too narrow
-    // at this screen's own `name_col` for both at their full width.
-    // 17 = the row's own prefix (5: `   `/` ❯ ` plus the glyph `● `)
-    // and the right-aligned engine field plus its own trailing space
-    // (11 + 1), the same fixed cost `config_width`'s own pre-#717
-    // formula already charged.
-    let doc_width = 15usize;
-    let fixed_without_config = doc_width + name_col as usize + 17;
-    let (doc_width, config_width) = if (inner.width as usize) >= fixed_without_config {
-        (
-            doc_width,
-            (inner.width as usize).saturating_sub(fixed_without_config),
-        )
-    } else {
-        (
-            (inner.width as usize)
-                .saturating_sub(name_col as usize + 17)
-                .max(1),
-            0,
-        )
-    };
-    for (i, row) in rows.iter().enumerate().skip(start).take(max_visible) {
-        let line_rect = Rect {
-            x: inner.x,
-            y: inner.y + (i - start) as u16,
-            width: inner.width,
-            height: 1,
-        };
-        let spans = select_row_spans(
-            row,
-            i == cursor,
-            doc_width,
-            name_col as usize,
-            config_width,
-            ctx,
-        );
-        frame.render_widget(Paragraph::new(Line::from(spans)), line_rect);
-    }
-}
-
-/// One [`draw_select_list`] row's own spans -- shared between `All`
-/// and a run row, and between a selected and a plain one, so the
-/// field widths (`doc_width`, `name_col`, `config_width`, engine 11)
-/// can never drift apart between the two stylings. `doc_width` and
-/// `config_width` are already narrowed for the terminal's own width
-/// (issue #717: config gives way before the document); `name_col` by
-/// construction always fits every name on screen, so it is never cut.
-fn select_row_spans(
-    row: &oscilloscope_core::select::Row,
-    selected: bool,
-    doc_width: usize,
-    name_col: usize,
-    config_width: usize,
-    ctx: &DrawCtx,
-) -> Vec<Span<'static>> {
-    use oscilloscope_core::select::Row as SelectRow;
-    let doc_text = truncate_text(
-        match row {
-            SelectRow::All { .. } => "All",
-            SelectRow::Run { document_label, .. } => document_label,
-        },
-        doc_width,
-    );
-    let name_text = match row {
-        SelectRow::All { .. } => String::new(),
-        SelectRow::Run { name, .. } => name.clone().unwrap_or_default(),
-    };
-    let tail = match row {
-        SelectRow::All { running } => {
-            // A refresh can leave exactly one run after another ends
-            // while Select stays open with more than one still on
-            // screen (the single-run auto-attach only ever applies
-            // at `run_select`'s own, one-time startup check).
-            let noun = if *running == 1 { "run" } else { "runs" };
-            format!(
-                "{:<w$}",
-                format!("{running} {noun} · tiled"),
-                w = config_width + 11 + 1
-            )
-        }
-        SelectRow::Run {
-            config_label, run, ..
-        } => format!(
-            "{:<cw$}{:>11} ",
-            truncate_text(config_label.as_deref().unwrap_or("—"), config_width),
-            run.engine.as_deref().unwrap_or("—"),
-            cw = config_width
-        ),
-    };
-    let rest = format!(
-        "{doc_text:<doc_width$}{}{tail}",
-        oscilloscope_core::names::pad_display_width(&name_text, name_col)
-    );
-    if selected {
-        let sel_bg = ctx.theme.selection_bg;
-        vec![
-            Span::styled(
-                " ❯ ".to_string(),
-                Style::default()
-                    .fg(ctx.theme.accent_primary)
-                    .bg(sel_bg)
-                    .add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(
-                "● ",
-                Style::default()
-                    .fg(ctx.theme.accent_primary)
-                    .bg(sel_bg)
-                    .add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(rest, Style::default().fg(ctx.theme.selection_fg).bg(sel_bg)),
-        ]
-    } else {
-        let doc_style = match row {
-            SelectRow::All { .. } => Style::default()
-                .fg(ctx.theme.text)
-                .add_modifier(Modifier::BOLD),
-            SelectRow::Run { .. } => Style::default().fg(ctx.theme.text),
-        };
-        vec![
-            Span::styled("   ", Style::default().fg(ctx.theme.text)),
-            Span::styled(
-                "● ",
-                Style::default()
-                    .fg(ctx.theme.accent_primary)
-                    .add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(format!("{doc_text:<doc_width$}"), doc_style),
-            Span::styled(
-                oscilloscope_core::names::pad_display_width(&name_text, name_col),
-                Style::default().fg(ctx.theme.text),
-            ),
-            Span::styled(tail, Style::default().fg(ctx.theme.fg_muted)),
-        ]
-    }
-}
-
-/// The status line (§3.2): what the screen is doing -- the engines'
-/// own counts on the running list, a fixed line with nothing
-/// running.
-fn draw_select_status_line(frame: &mut Frame, area: Rect, body: &SelectBody, ctx: &DrawCtx) {
-    let text = match body {
-        SelectBody::Running(rows) => {
-            let mut cof = 0usize;
-            let mut electricity = 0usize;
-            for row in rows.iter() {
-                if let oscilloscope_core::select::Row::Run { run, .. } = row {
-                    match run.engine.as_deref() {
-                        Some("cof") => cof += 1,
-                        Some("electricity") => electricity += 1,
-                        _ => {}
-                    }
-                }
-            }
-            let mut parts = Vec::new();
-            if cof > 0 {
-                parts.push(format!("{cof} on cof"));
-            }
-            if electricity > 0 {
-                parts.push(format!("{electricity} on electricity"));
-            }
-            parts.push("refreshing every 2s".to_string());
-            format!(" {}", parts.join(" · "))
-        }
-        SelectBody::Empty(_) => " nothing running · refreshing every 2s".to_string(),
-    };
-    frame.render_widget(
-        Paragraph::new(Line::styled(text, Style::default().fg(ctx.theme.text))),
-        area,
-    );
-}
-
-/// The empty Select screen's own panel (§2.5): a full-width box
-/// naming where discovery looked (just `registry` with
-/// `scan_enabled` false -- `OSI_PROCESS_SCAN=0` turns off both the
-/// process scan and the current-directory source together), the
-/// Recent Runs table, and the
-/// three ways to start a run.
-fn draw_select_empty_panel(
-    frame: &mut Frame,
-    area: Rect,
-    rows: &[oscilloscope_core::select::RecentRow],
-    cursor: usize,
-    scan_enabled: bool,
-    ctx: &DrawCtx,
-) {
-    let border = ctx.theme.border_focused;
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_set(ratatui::symbols::border::ROUNDED)
-        .title(tape_block_title("No Running Orchestrations", border, ctx))
-        .border_style(Style::default().fg(border));
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
-
-    let text_style = Style::default().fg(ctx.theme.text);
-    let muted_style = Style::default().fg(ctx.theme.fg_muted);
-    let title_style = Style::default()
-        .fg(ctx.theme.text)
-        .add_modifier(Modifier::BOLD);
-    let header_style = Style::default()
-        .fg(ctx.theme.text)
-        .add_modifier(Modifier::BOLD);
-
-    let mut y = inner.y;
-    render_line(
-        frame,
-        Rect {
-            x: inner.x,
-            y,
-            width: inner.width,
-            height: 1,
-        },
-        vec![
-            Span::styled(" Looked ", muted_style),
-            Span::styled(
-                if scan_enabled {
-                    "registry · process scan · live state in cwd"
-                } else {
-                    "registry"
-                },
-                text_style,
-            ),
-        ],
-    );
-    y += 1;
-    render_line(
-        frame,
-        Rect {
-            x: inner.x,
-            y,
-            width: inner.width,
-            height: 1,
-        },
-        vec![
-            Span::styled(" Found  ", muted_style),
-            Span::styled("0 running", text_style),
-        ],
-    );
-    y += 2;
-    render_line(
-        frame,
-        Rect {
-            x: inner.x,
-            y,
-            width: inner.width,
-            height: 1,
-        },
-        vec![Span::styled(" Recent Runs · open read-only", title_style)],
-    );
-    y += 1;
-    let name_col = oscilloscope_core::names::name_column_width(
-        &rows
-            .iter()
-            .map(|r| Some(r.name.as_str()))
-            .collect::<Vec<_>>(),
-    );
-    render_line(
-        frame,
-        Rect {
-            x: inner.x,
-            y,
-            width: inner.width,
-            height: 1,
-        },
-        vec![Span::styled(
-            format!(
-                "      DOC      {:<name_col$}CONFIG         STARTED   TOOK  TOKENS OUTCOME",
-                "NAME"
-            ),
-            header_style,
-        )],
-    );
-    y += 1;
-    // `y` has already drawn 5 rows (`Looked`, `Found`, a blank, the
-    // `Recent Runs` title and this header) and `Start One` below
-    // needs 5 more of its own (a blank, its own title, three
-    // examples) -- the table's own window scrolls to keep the
-    // cursor in view within whatever's left, the same rule
-    // `draw_select_list`'s own running rows already follow, rather
-    // than letting `enter` open a row that scrolled off with no
-    // indication it had.
-    let trailing_rows = 5u16;
-    let max_visible = (inner.height.saturating_sub(trailing_rows) as usize)
-        .saturating_sub((y - inner.y) as usize);
-    let max_start = rows.len().saturating_sub(max_visible);
-    let start = cursor
-        .saturating_sub(max_visible.saturating_sub(1))
-        .min(max_start);
-    for (i, row) in rows.iter().enumerate().skip(start).take(max_visible) {
-        if y >= inner.y + inner.height {
-            break;
-        }
-        let spans = recent_row_spans(row, i == cursor, name_col, ctx.zone, ctx);
-        render_line(
-            frame,
-            Rect {
-                x: inner.x,
-                y,
-                width: inner.width,
-                height: 1,
-            },
-            spans,
-        );
-        y += 1;
-    }
-    y += 1;
-    if y < inner.y + inner.height {
-        render_line(
-            frame,
-            Rect {
-                x: inner.x,
-                y,
-                width: inner.width,
-                height: 1,
-            },
-            vec![Span::styled(" Start One", title_style)],
-        );
-    }
-    y += 1;
-    for line_text in [
-        " osi demo.yml config.json      run a document and attach",
-        " osi watch ./run                attach to a run directory",
-        " osi --engine electricity …     run on the Rust engine",
-    ] {
-        if y >= inner.y + inner.height {
-            break;
-        }
-        render_line(
-            frame,
-            Rect {
-                x: inner.x,
-                y,
-                width: inner.width,
-                height: 1,
-            },
-            vec![Span::styled(line_text.to_string(), muted_style)],
-        );
-        y += 1;
-    }
-}
-
-fn render_line(frame: &mut Frame, rect: Rect, spans: Vec<Span<'static>>) {
-    frame.render_widget(Paragraph::new(Line::from(spans)), rect);
-}
-
-/// One Recent Runs row's own spans (issue #698): DOC(9) NAME
-/// (`name_col`, issue #717's own narrow-width rule: as wide as the
-/// longest name on this table, never a fixed width, so OUTCOME is
-/// never clipped while NAME has slack to give) CONFIG(15) STARTED(10)
-/// then TOOK+TOKENS combined (13, `{:<5}{:>7} `) and OUTCOME -- the
-/// other field widths measured from `design/frames/select--empty--
-/// 80x24`. A terminal narrower than the row's own full content still
-/// simply clips OUTCOME, the same as every other field here already
-/// would.
-fn recent_row_spans(
-    row: &oscilloscope_core::select::RecentRow,
-    selected: bool,
-    name_col: usize,
-    zone: &dyn oscilloscope_core::format::ClockZone,
-    ctx: &DrawCtx,
-) -> Vec<Span<'static>> {
-    let glyph = if row.gone {
-        '—'
-    } else if row.ok {
-        '✓'
-    } else {
-        '✗'
-    };
-    let config_text = row.config_label.clone().unwrap_or_else(|| "—".to_string());
-    let started =
-        oscilloscope_core::format::format_clock_time(&row.started_at, zone).unwrap_or_default();
-    let doc_field = format!("{:<9}", row.document_label);
-    let name_field = oscilloscope_core::names::pad_display_width(&row.name, name_col);
-    let config_field = format!("{config_text:<15}");
-    let started_field = format!("{started:<10}");
-    let tokens_text = oscilloscope_core::format::format_tokens(row.tokens);
-    let duration_text = oscilloscope_core::format::format_duration(row.took_s);
-    let took_tokens_field = format!("{duration_text:<5}{tokens_text:>7} ");
-    if selected {
-        // The frame's own first and last content columns stay
-        // border-coloured even on the selected row (`design/frames/
-        // select--empty--80x24`'s own trailing `{border.focus} │{/}`)
-        // -- `selection.bg` covers only the 76 columns in between, so
-        // the OUTCOME column is padded to 24, not the full remaining
-        // width, and neither this span nor any other reaches column 0
-        // or the very last one.
-        let outcome_field = format!("{:<24}", row.outcome_label);
-        let sel_bg = ctx.theme.selection_bg;
-        let glyph_color = if row.gone {
-            ctx.theme.fg_muted
-        } else if row.ok {
-            ctx.theme.status_done
-        } else {
-            ctx.theme.status_failed
-        };
-        vec![
-            Span::styled(" ".to_string(), Style::default().fg(ctx.theme.text)),
-            Span::styled(
-                " ❯ ".to_string(),
-                Style::default()
-                    .fg(ctx.theme.accent_primary)
-                    .bg(sel_bg)
-                    .add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(
-                format!("{glyph} "),
-                Style::default().fg(glyph_color).bg(sel_bg),
-            ),
-            Span::styled(
-                format!(
-                    "{doc_field}{name_field}{config_field}{started_field}{took_tokens_field}{outcome_field}"
-                ),
-                Style::default().fg(ctx.theme.selection_fg).bg(sel_bg),
-            ),
-        ]
-    } else {
-        let (glyph_color, glyph_bold) = if row.gone {
-            (ctx.theme.fg_muted, false)
-        } else if row.ok {
-            (ctx.theme.status_done, false)
-        } else {
-            (ctx.theme.status_failed, true)
-        };
-        let mut glyph_style = Style::default().fg(glyph_color);
-        if glyph_bold {
-            glyph_style = glyph_style.add_modifier(Modifier::BOLD);
-        }
-        vec![
-            Span::styled("    ".to_string(), Style::default().fg(ctx.theme.text)),
-            Span::styled(format!("{glyph} "), glyph_style),
-            Span::styled(doc_field, Style::default().fg(ctx.theme.text)),
-            Span::styled(name_field, Style::default().fg(ctx.theme.text)),
-            Span::styled(
-                format!("{config_field}{started_field}"),
-                Style::default().fg(ctx.theme.fg_muted),
-            ),
-            Span::styled(
-                format!("{took_tokens_field}{}", row.outcome_label),
-                Style::default().fg(ctx.theme.text),
-            ),
-        ]
-    }
-}
-
-/// One tile of the All screen (issue #698, §2.6): the same
-/// [`oscilloscope_core::multi::TileRender`] a single-run attach
-/// would build from this run's own model/plan/state, plus the
-/// labels the tile's own mini header band shows (the document and
-/// config are muted text in the band itself, never repeated inside
-/// the tile's own Run Started row -- that row carries the time and
-/// engine instead).
-pub struct AllTile {
-    pub document_label: String,
-    pub config_label: Option<String>,
-    /// This run's own short name (issue #717), already
-    /// disambiguated against every other running tile, not only
-    /// those on this same page -- `None` for a run whose `run_start`
-    /// hasn't arrived yet.
-    pub name: Option<String>,
-    pub render: oscilloscope_core::multi::TileRender,
-    /// This run's own position in launch order, across every page
-    /// (never a page-relative slot index) -- a Signal tile's own
-    /// sent trace keeps the same run colour wherever it's drawn.
-    pub run_index: usize,
-}
-
-/// The All screen's own body (issue #698, §2.6): the header band,
-/// one mini document band plus one bordered panel per tile in the
-/// grid, the status line (the newest finished step across every
-/// run) and the key bar. `tiles` is this page's own real tiles,
-/// already in display order; `more_count` is `0` on a page with
-/// nothing left to page to.
-#[allow(clippy::too_many_arguments)]
-pub fn draw_all(
-    frame: &mut Frame,
-    full_area: Rect,
-    tiles: &[AllTile],
-    grid: oscilloscope_core::multi::GridLayout,
-    focus: usize,
-    more_count: usize,
-    screen: oscilloscope_core::screens::Screen,
-    running_count: usize,
-    status_line: Option<(&str, &oscilloscope_core::screens::SignalLastFinished)>,
-    // The largest elapsed time across every run, not only this
-    // page's own drawn tiles (issue #698's own header reads "2.8s"
-    // for the whole grid, paged or not) -- the caller's to compute,
-    // since only it still has every slot once paging has cut this
-    // call's own `tiles` down to one page.
-    elapsed_s: f64,
-    // Shown in place of the usual status line for one redraw --
-    // `u` bouncing straight back here because the terminal was too
-    // small for the Combined Signal's own layout, the only caller
-    // today.
-    status_note: Option<&str>,
-    now: &str,
-    ctx: &DrawCtx,
-) {
-    if let Some(bg) = ctx.theme.background {
-        frame.render_widget(
-            Block::default().style(Style::default().bg(bg).fg(ctx.theme.text)),
-            full_area,
-        );
-    }
-    if full_area.width < oscilloscope_core::multi::TILE_MIN_WIDTH
-        || full_area.height < oscilloscope_core::multi::TILE_MIN_HEIGHT + 4
-    {
-        draw_too_small_with_min_width(
-            frame,
-            full_area,
-            ctx,
-            oscilloscope_core::multi::TILE_MIN_WIDTH,
-        );
-        return;
-    }
-    let sections = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([
-            Constraint::Length(1),
-            Constraint::Min(5),
-            Constraint::Length(1),
-            Constraint::Length(1),
-        ])
-        .split(full_area);
-    draw_all_header_band(
-        frame,
-        sections[0],
-        screen,
-        running_count,
-        elapsed_s,
-        now,
-        ctx,
-    );
-    if let Some(note) = status_note {
-        frame.render_widget(
-            Paragraph::new(Line::from(Span::styled(
-                format!(" {note}"),
-                Style::default().fg(ctx.theme.dim),
-            ))),
-            sections[2],
-        );
-    } else {
-        draw_all_status_line(frame, sections[2], status_line, more_count, now, ctx);
-    }
-    draw_key_bar(frame, sections[3], &all_key_bar_items(), ctx);
-
-    let body = sections[1];
-    let base_row_height = body.height / grid.rows as u16;
-    let row_remainder = body.height % grid.rows as u16;
-    let base_col_width = body.width / grid.columns as u16;
-    let col_remainder = body.width % grid.columns as u16;
-
-    let mut y = body.y;
-    for row in 0..grid.rows {
-        let row_height = base_row_height
-            + if row + 1 == grid.rows {
-                row_remainder
-            } else {
-                0
-            };
-        let mut x = body.x;
-        for col in 0..grid.columns {
-            let col_width = base_col_width
-                + if col + 1 == grid.columns {
-                    col_remainder
-                } else {
-                    0
-                };
-            let cell = Rect {
-                x,
-                y,
-                width: col_width,
-                height: row_height,
-            };
-            let index = row * grid.columns + col;
-            let cell_sections = Layout::default()
-                .direction(Direction::Vertical)
-                .constraints([
-                    Constraint::Length(1),
-                    Constraint::Min(oscilloscope_core::multi::TILE_MIN_HEIGHT),
-                ])
-                .split(cell);
-            if let Some(tile) = tiles.get(index) {
-                draw_all_tile_band(frame, cell_sections[0], tile, ctx);
-                draw_all_tile_panel(frame, cell_sections[1], tile, index == focus, now, ctx);
-            } else if index + 1 == grid.slots() && more_count > 0 {
-                draw_all_more_tile(frame, cell_sections[1], more_count, ctx);
-            }
-            x += col_width;
-        }
-        y += row_height;
-    }
-}
-
-fn all_key_bar_items() -> Vec<(&'static str, &'static str)> {
-    vec![
-        ("0-3", "Screens"),
-        ("←→↑↓", "Focus"),
-        ("enter", "Open"),
-        ("u", "Combined Signal"),
-        ("esc", "Select"),
-        ("?", "Help"),
-        ("q", "Quit"),
-    ]
-}
-
-/// The All screen's own header band (§2.6/§3.1): `osi  All ·
-/// ● 6 Running · 2.8s`, the `ALL · <screen>` chip and the clock.
-fn draw_all_header_band(
-    frame: &mut Frame,
-    area: Rect,
-    screen: oscilloscope_core::screens::Screen,
-    running_count: usize,
-    elapsed_s: f64,
-    now: &str,
-    ctx: &DrawCtx,
-) {
-    let bg = ctx.theme.statusbar_bg;
-    let base = Style::default().bg(bg).fg(ctx.theme.statusbar_fg);
-    let mut left = vec![
-        Span::styled(
-            " osi  ",
-            Style::default()
-                .fg(ctx.theme.accent_primary)
-                .bg(bg)
-                .add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("All ", Style::default().fg(ctx.theme.text).bg(bg)),
-        Span::styled("· ", Style::default().fg(ctx.theme.dim).bg(bg)),
-        Span::styled(
-            "● ",
-            Style::default()
-                .fg(ctx.theme.accent_primary)
-                .bg(bg)
-                .add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(
-            format!("{running_count} Running "),
-            Style::default().fg(ctx.theme.text).bg(bg),
-        ),
-        Span::styled("· ", Style::default().fg(ctx.theme.dim).bg(bg)),
-        Span::styled(
-            oscilloscope_core::format::format_duration(elapsed_s),
-            Style::default().fg(ctx.theme.text).bg(bg),
-        ),
-    ];
-    let banner_text = ctx
-        .theme_banner
-        .map(|name| format!("theme: {name}  "))
-        .unwrap_or_default();
-    let left_width: usize = left.iter().map(|s| s.content.chars().count()).sum();
-    let clock_text =
-        oscilloscope_core::format::format_clock_time(now, ctx.zone).unwrap_or_default();
-    let chip_text = format!("  ALL · {}  ", all_screen_chip_word(screen));
-    let right_width = banner_text.chars().count()
-        + chip_text.chars().count()
-        + 2
-        + clock_text.chars().count()
-        + 1;
-    let pad = (area.width as usize).saturating_sub(left_width + right_width);
-    left.push(Span::styled(
-        " ".repeat(pad),
-        Style::default().fg(ctx.theme.text).bg(bg),
-    ));
-    if !banner_text.is_empty() {
-        left.push(Span::styled(
-            banner_text,
-            Style::default().fg(ctx.theme.dim).bg(bg),
-        ));
-    }
-    left.push(Span::styled(
-        chip_text,
-        Style::default()
-            .fg(ctx.theme.on_accent)
-            .bg(ctx.theme.accent_secondary),
-    ));
-    left.push(Span::styled(format!("  {clock_text} "), base));
-    frame.render_widget(Paragraph::new(Line::from(left)).style(base), area);
-}
-
-fn all_screen_chip_word(screen: oscilloscope_core::screens::Screen) -> &'static str {
-    match screen {
-        oscilloscope_core::screens::Screen::Tape => "TAPE",
-        oscilloscope_core::screens::Screen::Signal => "SIGNAL",
-        oscilloscope_core::screens::Screen::Flow => "FLOW",
-        oscilloscope_core::screens::Screen::Store => "STORE",
-    }
-}
-
-/// The status line (§3.2): the newest finished step across every
-/// run, `None` with nothing finished anywhere yet. At a one-cell
-/// grid, where the extra runs have no `… n more` slot of their own
-/// to draw in, their count sits here instead, trailing whatever
-/// else the line already shows.
-fn draw_all_status_line(
-    frame: &mut Frame,
-    area: Rect,
-    status_line: Option<(&str, &oscilloscope_core::screens::SignalLastFinished)>,
-    more_count: usize,
-    now: &str,
-    ctx: &DrawCtx,
-) {
-    let more_text = if more_count > 0 {
-        format!("… {more_count} more · PageDown")
-    } else {
-        String::new()
-    };
-    let Some((document, last)) = status_line else {
-        if more_text.is_empty() {
-            frame.render_widget(Paragraph::new(Line::from("")), area);
-        } else {
-            frame.render_widget(
-                Paragraph::new(Line::from(Span::styled(
-                    format!(" {more_text}"),
-                    Style::default().fg(ctx.theme.dim),
-                ))),
-                area,
-            );
-        }
-        return;
-    };
-    let glyph = tape_glyph(last.kind, last.status);
-    let age = last
-        .ts
-        .as_deref()
-        .and_then(|t| oscilloscope_core::observe::duration_seconds(t, now));
-    let age_text = age
-        .map(|a| format!(" · {} ago", oscilloscope_core::format::format_duration(a)))
-        .unwrap_or_default();
-    let trailer = if more_text.is_empty() {
-        String::new()
-    } else {
-        format!(" · {more_text}")
-    };
-    let spans = vec![
-        Span::styled(
-            format!(" {glyph} "),
-            tape_glyph_style(last.kind, last.status, ctx.theme),
-        ),
-        Span::styled(
-            format!("{document} · {} finished", last.label),
-            Style::default().fg(ctx.theme.text),
-        ),
-        Span::styled(
-            format!("{age_text}{trailer}"),
-            Style::default().fg(ctx.theme.dim),
-        ),
-    ];
-    frame.render_widget(Paragraph::new(Line::from(spans)), area);
-}
-
-/// One tile's own mini document band (§2.6): `triage.yml amber-falcon
-/// config-triage.json · ● 2.2s   cof` (the name, issue #717, right
-/// after the document, same as a run's own header), on the statusbar
-/// colours, the same band style the main header uses but scoped to
-/// one run.
-fn draw_all_tile_band(frame: &mut Frame, area: Rect, tile: &AllTile, ctx: &DrawCtx) {
-    use oscilloscope_core::names::{display_width, truncate_display_width};
-    let bg = ctx.theme.statusbar_bg;
-    let base = Style::default().bg(bg).fg(ctx.theme.statusbar_fg);
-    let header = &tile.render.header;
-    let (glyph, glyph_color) = match header.status {
-        oscilloscope_core::model::RunStatus::Running => ('●', ctx.theme.accent_primary),
-        oscilloscope_core::model::RunStatus::Ok => ('✓', ctx.theme.status_done),
-        _ => ('✗', ctx.theme.status_failed),
-    };
-    let engine_word = header
-        .engine
-        .split_whitespace()
-        .next()
-        .unwrap_or(&header.engine)
-        .to_string();
-    let right_text = format!("{engine_word} ");
-    // Issue #717: the name follows the document directly, and is
-    // never dropped; when the band is too narrow for everything, the
-    // config -- already optional -- gives way first, then (issue
-    // #752, at the smallest tile widths) the name itself is cut with
-    // `⋯` to whatever's left, rather than pushing the elapsed time
-    // and engine off the band's own right edge.
-    let build = |show_config: bool, name: Option<&str>| -> Vec<Span<'static>> {
-        let config_text = if show_config {
-            tile.config_label
-                .as_deref()
-                .map(|c| format!("{c} "))
-                .unwrap_or_default()
-        } else {
-            String::new()
-        };
-        let name_text = name.map(|n| format!("{n} ")).unwrap_or_default();
-        vec![
-            Span::styled(
-                format!(" {} ", tile.document_label),
-                Style::default()
-                    .fg(ctx.theme.text)
-                    .bg(bg)
-                    .add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(name_text, Style::default().fg(ctx.theme.text).bg(bg)),
-            Span::styled(config_text, Style::default().fg(ctx.theme.fg_muted).bg(bg)),
-            Span::styled("· ", Style::default().fg(ctx.theme.dim).bg(bg)),
-            Span::styled(
-                format!("{glyph} "),
-                Style::default()
-                    .fg(glyph_color)
-                    .bg(bg)
-                    .add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(
-                oscilloscope_core::format::format_duration(header.elapsed_s),
-                Style::default().fg(ctx.theme.text).bg(bg),
-            ),
-        ]
-    };
-    let fits = |spans: &[Span<'static>]| -> bool {
-        let width: usize = spans.iter().map(|s| display_width(&s.content)).sum();
-        width + display_width(&right_text) <= area.width as usize
-    };
-    let mut left = build(true, tile.name.as_deref());
-    if !fits(&left) {
-        left = build(false, tile.name.as_deref());
-    }
-    if !fits(&left) {
-        let without_name = build(false, None);
-        let base_width: usize = without_name
-            .iter()
-            .map(|s| display_width(&s.content))
-            .sum::<usize>()
-            + display_width(&right_text);
-        let budget = (area.width as usize).saturating_sub(base_width);
-        let cut_name = tile.name.as_deref().and_then(|full| {
-            if budget < 2 {
-                None
-            } else {
-                Some(truncate_display_width(full, budget - 1))
-            }
-        });
-        left = build(false, cut_name.as_deref());
-    }
-    let left_width: usize = left.iter().map(|s| display_width(&s.content)).sum();
-    let pad = (area.width as usize).saturating_sub(left_width + display_width(&right_text));
-    left.push(Span::styled(" ".repeat(pad), base));
-    left.push(Span::styled(right_text, base));
-    frame.render_widget(Paragraph::new(Line::from(left)).style(base), area);
-}
-
-#[cfg(test)]
-mod draw_all_tile_band_label_tests {
-    use super::*;
-    use crate::theme::{Theme, ThemeName};
-    use ratatui::Terminal;
-    use ratatui::backend::TestBackend;
-
-    /// A labelled tile at [`oscilloscope_core::multi::TILE_MIN_WIDTH`]
-    /// (issue #752): even with the config already dropped, a label at
-    /// its own 32-cell column cap can still be wider than what's left
-    /// once the document, the glyph, the elapsed time and the engine
-    /// are all accounted for -- the name itself must give way too,
-    /// rather than pushing the elapsed time and engine off the band's
-    /// own right edge.
-    fn tile_with_label(document: &str, label: &str) -> AllTile {
-        let plan = oscilloscope_core::plan::PlanTree::empty();
-        let mut model = oscilloscope_core::model::RunModel::new();
-        model.observe_event(&oscilloscope_core::observe::Event::RunStart {
-            ts: "2026-01-01T00:00:00Z".to_string(),
-            run_id: "936ff268-5f52-479a-887f-fda1a47dae63".to_string(),
-            pid: None,
-            engine: None,
-            config: None,
-            label: Some(label.to_string()),
-        });
-        let render = oscilloscope_core::multi::build_tile(
-            document,
-            "electricity",
-            &plan,
-            &mut model,
-            None,
-            oscilloscope_core::screens::Screen::Tape,
-            &test_zone(),
-            "2026-01-01T00:01:02Z",
-            None,
-        );
-        AllTile {
-            document_label: document.to_string(),
-            config_label: Some("config-triage.json".to_string()),
-            name: Some(label.to_string()),
-            render,
-            run_index: 0,
-        }
-    }
-
-    fn band_row(tile: &AllTile, width: u16) -> String {
-        let theme = Theme::for_name(ThemeName::Terminal);
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &test_zone(),
-            no_animation: true,
-        };
-        let backend = TestBackend::new(width, 1);
-        let mut terminal = Terminal::new(backend).unwrap();
-        terminal
-            .draw(|f| draw_all_tile_band(f, f.area(), tile, &ctx))
-            .unwrap();
-        // Built cell by cell, never `TestBackend::to_string()` (which
-        // quotes and escapes its own output for display, throwing
-        // off a byte-for-byte width check): exactly `width` cells,
-        // whatever each one actually holds.
-        let buf = terminal.backend().buffer();
-        (0..buf.area.width)
-            .map(|x| buf[(x, 0)].symbol().to_string())
-            .collect()
-    }
-
-    #[test]
-    fn a_long_label_at_the_minimum_tile_width_never_pushes_out_the_elapsed_time_or_engine() {
-        let tile = tile_with_label("triage.yml", &"ticket ".repeat(10));
-        let row = band_row(&tile, oscilloscope_core::multi::TILE_MIN_WIDTH);
-        assert!(row.contains('⋯'), "the name itself must give way: {row:?}");
-        assert!(
-            row.trim_end().ends_with("electricity"),
-            "the elapsed time and engine must stay whole, at the row's own end: {row:?}"
-        );
-    }
-}
-
-/// A `… n more` tile (§9.6): the grid's own last slot once a page
-/// can't show every running run at once.
-fn draw_all_more_tile(frame: &mut Frame, area: Rect, more_count: usize, ctx: &DrawCtx) {
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_set(ratatui::symbols::border::ROUNDED)
-        .border_style(Style::default().fg(ctx.theme.border));
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
-    if inner.height == 0 {
-        return;
-    }
-    fill_border_rows(frame, inner, ctx.theme.border);
-    let mid = inner.y + inner.height / 2;
-    let text = format!("… {more_count} more");
-    let line_area = Rect {
-        x: inner.x,
-        y: mid,
-        width: inner.width,
-        height: 1,
-    };
-    frame.render_widget(
-        Paragraph::new(Line::from(Span::styled(
-            text,
-            Style::default().fg(ctx.theme.dim),
-        )))
-        .alignment(Alignment::Center),
-        line_area,
-    );
-}
-
-/// One tile's own panel (issue #698): a bordered box whose title is
-/// the tile's own screen-specific counts
-/// (`Tape · 1 Done · 1 Running · 10 Ahead · ▰ = 50 t`), dispatched to
-/// whichever of the four screens `screen` names -- the same shared
-/// `0`-`3` every tile draws at once.
-fn draw_all_tile_panel(
-    frame: &mut Frame,
-    area: Rect,
-    tile: &AllTile,
-    focused: bool,
-    now: &str,
-    ctx: &DrawCtx,
-) {
-    match &tile.render.screen {
-        oscilloscope_core::multi::TileScreen::Tape(s) => {
-            draw_all_tape_tile(frame, area, s, &tile.render.header, focused, ctx)
-        }
-        oscilloscope_core::multi::TileScreen::Signal(s) => draw_all_signal_tile(
-            frame,
-            area,
-            s,
-            &tile.render.header,
-            focused,
-            tile.run_index,
-            ctx,
-        ),
-        oscilloscope_core::multi::TileScreen::Flow(s) => {
-            draw_all_flow_tile(frame, area, s, &tile.render.header, focused, now, ctx)
-        }
-        oscilloscope_core::multi::TileScreen::Store(s) => {
-            draw_all_store_tile(frame, area, s, &tile.render.header, focused, ctx)
-        }
-    }
-}
-
-/// A Tape tile's own content: Run Started (time and engine, not the
-/// document -- already in the band above), the finished rows (the
-/// oldest folding into `… n earlier`), the Now band, the running
-/// rows, the slots rule, the rows ahead (folding into `… n more`),
-/// Run End, and the Totals row pinned above the bottom border --
-/// never the clock column or a detail pane (issue #698, Settled
-/// point 5). `content` is the panel's own interior shrunk by one
-/// more column on each side (the frames' own gutter around every
-/// row but the rule lines and the Totals row, which already carry
-/// their own).
-fn draw_all_tape_tile(
-    frame: &mut Frame,
-    area: Rect,
-    screen: &oscilloscope_core::screens::TapeScreen,
-    header: &oscilloscope_core::render::Header,
-    focused: bool,
-    ctx: &DrawCtx,
-) {
-    let border_color = if focused {
-        ctx.theme.border_focused
-    } else {
-        ctx.theme.border
-    };
-    let title = format!(
-        "Tape · {} Done · {} Running · {} Ahead · ▰ = {} t",
-        screen.done, screen.running, screen.ahead, screen.unit
-    );
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_set(ratatui::symbols::border::ROUNDED)
-        .title(tape_block_title(&title, border_color, ctx))
-        .border_style(Style::default().fg(border_color));
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
-    if inner.height < 3 {
-        fill_border_rows(frame, inner, border_color);
-        return;
-    }
-    fill_border_rows(frame, inner, border_color);
-    let content = Rect {
-        x: inner.x + 1,
-        y: inner.y,
-        width: inner.width.saturating_sub(2),
-        height: inner.height,
-    };
-    let viewport = (inner.height as usize).saturating_sub(2);
-    let folded = oscilloscope_core::multi::fold_tape_tile(&screen.items, viewport);
-    // Issue #737: a tile's own name column widens to fit the
-    // longest breadcrumb actually on screen, up to a third of its
-    // own width, and never narrower than the design's own 19-cell
-    // floor -- the same rule a single-run Tape's own list already
-    // follows, scoped to this tile's own folded rows (never the
-    // full, unfolded list a fuller attach would show).
-    let token_width = 16usize;
-    let longest = folded
-        .iter()
-        .filter_map(|l| match l {
-            oscilloscope_core::multi::TapeTileLine::Item(
-                oscilloscope_core::screens::TapeItem::Row(r),
-            ) => Some(r.indent * 2 + r.label.chars().count()),
-            _ => None,
-        })
-        .max()
-        .unwrap_or(0);
-    // The 19-cell floor always wins over the cap (a tile's own
-    // 56-60 cell width makes a third of it narrower than 19).
-    let cap = ((content.width as usize) / 3).max(19);
-    let name_width = (longest + 2).max(19).min(cap);
-    let what_width = (content.width as usize).saturating_sub(2 + name_width + token_width);
-    // Issue #737: "two different steps never read the same, so keep
-    // more segments when the short form would collide" -- the same
-    // once-over-every-row computation `draw_tape_list` makes, scoped
-    // to this tile's own folded rows.
-    let lead_rows: Vec<(&str, &str, usize)> = folded
-        .iter()
-        .filter_map(|l| match l {
-            oscilloscope_core::multi::TapeTileLine::Item(
-                oscilloscope_core::screens::TapeItem::Row(r),
-            ) => Some((
-                r.path.as_str(),
-                r.label.as_str(),
-                name_width.saturating_sub(r.indent * 2),
-            )),
-            _ => None,
-        })
-        .collect();
-    let lead_segments = tape_breadcrumb_lead_segments(&lead_rows);
-    // The focused tile's own first running row reads as if it were
-    // selected (the frames' own convention for a tile with no real
-    // cursor of its own) -- every other tile's running rows, and
-    // every row once this has already fired once, read plainly.
-    let mut highlighted_running_once = false;
-    // Each line goes straight to its own one-row area as it's built
-    // -- rule lines (the Now band, the slots rule, the head rule)
-    // span the panel's own full `inner` width flush to the border,
-    // unlike every other row, which sits in `content` (one column
-    // narrower on each side, the frames' own gutter); a single
-    // shared `Paragraph` at one width could never give the two
-    // their own, different ones.
-    for (i, line) in folded.iter().enumerate() {
-        if i >= viewport {
-            break;
-        }
-        let row_y = content.y + i as u16;
-        let content_row = Rect {
-            x: content.x,
-            y: row_y,
-            width: content.width,
-            height: 1,
-        };
-        let full_row = Rect {
-            x: inner.x,
-            y: row_y,
-            width: inner.width,
-            height: 1,
-        };
-        use oscilloscope_core::multi::TapeTileLine;
-        use oscilloscope_core::screens::TapeItem;
-        match line {
-            TapeTileLine::Item(TapeItem::RunStarted { ts, engine, .. }) => {
-                let prefix = format!("■ {:<name_width$}", "Run Started");
-                let used = prefix.chars().count();
-                let ts_text = ts
-                    .as_deref()
-                    .and_then(|t| oscilloscope_core::format::format_clock_time(t, ctx.zone))
-                    .unwrap_or_default();
-                let text = format!("{ts_text} · {engine}");
-                let width = (content.width as usize).saturating_sub(used);
-                frame.render_widget(
-                    Paragraph::new(Line::from(vec![
-                        Span::styled(prefix, Style::default().fg(ctx.theme.fg_muted)),
-                        Span::styled(
-                            format!("{text:<width$}"),
-                            Style::default().fg(ctx.theme.dim),
-                        ),
-                    ])),
-                    content_row,
-                );
-            }
-            TapeTileLine::Item(TapeItem::Caption {
-                message,
-                level,
-                indent,
-            }) => {
-                let style = match level {
-                    oscilloscope_core::observe::ReportLevel::Warning => {
-                        Style::default().fg(ctx.theme.warning)
-                    }
-                    oscilloscope_core::observe::ReportLevel::Info => {
-                        Style::default().fg(ctx.theme.fg_muted)
-                    }
-                };
-                let gutter = indent * 2;
-                let text_width = (content.width as usize).saturating_sub(gutter + 2);
-                let text = truncate_text(message, text_width);
-                frame.render_widget(
-                    Paragraph::new(Line::from(vec![
-                        Span::raw(" ".repeat(gutter)),
-                        Span::styled(format!("▸ {text}"), style),
-                    ])),
-                    content_row,
-                );
-            }
-            TapeTileLine::Item(TapeItem::Row(real_row)) => {
-                // A tile's own ahead `if` row drops its condition
-                // text (the frames: `gate               if`, never
-                // `if · kind != ""` the way a single-run Tape's own
-                // ahead row still reads it) -- the one row text a
-                // tile narrows from what a full attach would show.
-                let trimmed_what;
-                let row: &oscilloscope_core::screens::TapeRow = if real_row.kind
-                    == oscilloscope_core::render::RowKind::If
-                    && real_row.status.kind == StatusKind::Pending
-                {
-                    trimmed_what = oscilloscope_core::screens::TapeRow {
-                        what: "if".to_string(),
-                        ..real_row.clone()
-                    };
-                    &trimmed_what
-                } else {
-                    real_row
-                };
-                let is_running = matches!(
-                    row.status.kind,
-                    StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued
-                );
-                let selected = focused && is_running && !highlighted_running_once;
-                if selected {
-                    highlighted_running_once = true;
-                    // The one-column gutter either side of `content`
-                    // (the frames' own left/right margin around every
-                    // row but the rule lines) bleeds into the
-                    // selection background too, for the one row that
-                    // has one -- every other row leaves it as the
-                    // plain border-coloured fill `fill_border_rows`
-                    // already painted.
-                    frame.render_widget(
-                        Paragraph::new(Span::styled(
-                            " ",
-                            Style::default()
-                                .fg(ctx.theme.accent_primary)
-                                .bg(ctx.theme.selection_bg)
-                                .add_modifier(Modifier::BOLD),
-                        )),
-                        Rect {
-                            x: inner.x,
-                            y: row_y,
-                            width: 1,
-                            height: 1,
-                        },
-                    );
-                    frame.render_widget(
-                        Paragraph::new(Span::styled(
-                            " ",
-                            Style::default()
-                                .fg(ctx.theme.fg_muted)
-                                .bg(ctx.theme.selection_bg),
-                        )),
-                        Rect {
-                            x: inner.x + inner.width - 1,
-                            y: row_y,
-                            width: 1,
-                            height: 1,
-                        },
-                    );
-                }
-                frame.render_widget(
-                    // A tile's own width (56-60 cells) is well
-                    // below the 100-column floor a single-run
-                    // attach needs even to consider the wide
-                    // detail layout -- `wide_detail` is false here
-                    // for the same reason it is at any single-run
-                    // width that narrow, so a loop row's own
-                    // redundant ` · N done` gives way the same way.
-                    // The deviation view (issue #712) replaces a
-                    // row's own bar exactly when that row has a
-                    // `usual` figure to read it against -- the same
-                    // gate a single-run Tape's own `t` toggle checks
-                    // before it shows anything there either, so a
-                    // tile with too little history for this row
-                    // keeps its plain bar, never a bare `—`.
-                    Paragraph::new(tape_row_line(
-                        row,
-                        selected,
-                        screen.unit,
-                        row.tokens.usual.is_some(),
-                        true,
-                        false,
-                        name_width,
-                        what_width,
-                        token_width,
-                        lead_segments.get(row.path.as_str()).copied().unwrap_or(1),
-                        border_color,
-                        ctx,
-                    )),
-                    content_row,
-                );
-            }
-            TapeTileLine::Item(TapeItem::NowBand { ts, elapsed_s }) => {
-                let ts_text = ts
-                    .as_deref()
-                    .and_then(|t| oscilloscope_core::format::format_clock_time(t, ctx.zone))
-                    .unwrap_or_default();
-                let label = format!(
-                    "Now {ts_text} · {}",
-                    oscilloscope_core::format::format_duration(*elapsed_s)
-                );
-                frame.render_widget(
-                    Paragraph::new(tape_rule_line(
-                        &label,
-                        ctx.theme.accent_primary,
-                        ctx.theme.accent_primary,
-                        true,
-                        full_row.width as usize,
-                    )),
-                    full_row,
-                );
-            }
-            TapeTileLine::Item(TapeItem::HeadRule) => {
-                if let Some(spans) = shared_run_chrome_status_spans(&screen.head, header, ctx) {
-                    frame.render_widget(Paragraph::new(Line::from(spans)), content_row);
-                }
-            }
-            TapeTileLine::Item(TapeItem::RunEnd {
-                usual_total_tokens,
-                usual_wall_s,
-                eta_ts,
-            }) => {
-                let eta_text = eta_ts
-                    .as_deref()
-                    .and_then(|t| oscilloscope_core::format::format_clock_time(t, ctx.zone));
-                let mut text = format!("{:<name_width$}", "Run End");
-                // §3.5/§5's own 80-119-column Run End row, scoped to
-                // a tile's own narrower width (issue #712): `usually
-                // <tokens> · ETA <clock>` always, with ` · <duration>`
-                // folded in only once it still fits -- a tile has no
-                // clock-column gap of its own to spare the way the
-                // single-run row's 120-column layout does.
-                match usual_total_tokens {
-                    Some(usual) => {
-                        let budget = (content.width as usize).saturating_sub(2 + name_width);
-                        let tokens_part = format!(
-                            "usually {}",
-                            oscilloscope_core::format::format_tokens(*usual)
-                        );
-                        let eta_part = eta_text
-                            .as_deref()
-                            .map(|eta| format!(" · ETA {eta}"))
-                            .unwrap_or_default();
-                        let with_duration = usual_wall_s.map(|d| {
-                            format!(
-                                "{tokens_part} · {}{eta_part}",
-                                oscilloscope_core::format::format_duration(d)
-                            )
-                        });
-                        match with_duration {
-                            Some(full) if full.chars().count() <= budget => {
-                                text.push_str(&full);
-                            }
-                            _ => {
-                                text.push_str(&tokens_part);
-                                text.push_str(&eta_part);
-                            }
-                        }
-                    }
-                    None => text.push_str("ETA — · no history yet"),
-                }
-                let width = (content.width as usize).saturating_sub(2);
-                if text.chars().count() < width {
-                    text = format!("{text:<width$}");
-                }
-                frame.render_widget(
-                    Paragraph::new(Line::from(vec![
-                        Span::styled("■ ", Style::default().fg(ctx.theme.fg_muted)),
-                        Span::styled(text, Style::default().fg(ctx.theme.dim)),
-                    ])),
-                    content_row,
-                );
-            }
-            TapeTileLine::EarlierFold(n) => {
-                let text = format!("… {n} earlier");
-                let width = content.width as usize;
-                frame.render_widget(
-                    Paragraph::new(Line::from(Span::styled(
-                        format!("{text:<width$}"),
-                        Style::default().fg(ctx.theme.dim),
-                    ))),
-                    content_row,
-                );
-            }
-            TapeTileLine::MoreFold(n) => {
-                let text = format!("… {n} more");
-                let width = content.width as usize;
-                frame.render_widget(
-                    Paragraph::new(Line::from(Span::styled(
-                        format!("{text:<width$}"),
-                        Style::default().fg(ctx.theme.dim),
-                    ))),
-                    content_row,
-                );
-            }
-        }
-    }
-
-    let rule_y = inner.y + viewport as u16;
-    let rule_area = Rect {
-        x: inner.x,
-        y: rule_y,
-        width: inner.width,
-        height: 1,
-    };
-    frame.render_widget(
-        Paragraph::new(Line::from("─".repeat(inner.width as usize)))
-            .style(Style::default().fg(ctx.theme.border)),
-        rule_area,
-    );
-    let totals_area = Rect {
-        x: inner.x,
-        y: rule_y + 1,
-        width: inner.width,
-        height: 1,
-    };
-    draw_totals_row(
-        frame,
-        totals_area,
-        header,
-        false,
-        header.effects_planned_full,
-        Some(border_color),
-        ctx,
-    );
-}
-
-/// A Signal tile's own content (issue #698): the fifteen-row chart
-/// on the shared scale every tile's own
-/// [`oscilloscope_core::screens::SignalScreen`] has already been
-/// overridden to carry, two finished-step labels and a Now pane
-/// whose title carries the slots.
-fn draw_all_signal_tile(
-    frame: &mut Frame,
-    area: Rect,
-    screen: &oscilloscope_core::screens::SignalScreen,
-    header: &oscilloscope_core::render::Header,
-    focused: bool,
-    run_index: usize,
-    ctx: &DrawCtx,
-) {
-    let border_color = if focused {
-        ctx.theme.border_focused
-    } else {
-        ctx.theme.border
-    };
-    if area.height < 10 {
-        let block = Block::default()
-            .borders(Borders::ALL)
-            .border_set(ratatui::symbols::border::ROUNDED)
-            .border_style(Style::default().fg(border_color));
-        frame.render_widget(block, area);
-        return;
-    }
-    // Issue #698, §2.6: "a fifteen-row chart" -- fixed, not grown to
-    // fit the tile's own actual height the way a single-run Signal's
-    // own chart pane is, so every tile's own chart reads the same
-    // height regardless of how tall its own row in the grid is; the
-    // Now pane underneath it takes whatever is left over.
-    let sections = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([Constraint::Length(15), Constraint::Min(3)])
-        .split(area);
-    let sent_color = ctx.theme.run_colors()[oscilloscope_core::multi::run_role_index(run_index)];
-    draw_signal_chart(
-        frame,
-        sections[0],
-        screen,
-        header,
-        false,
-        border_color,
-        Some("Signal · Sent Above · Received Below · Shared Scale"),
-        oscilloscope_core::multi::format_shared_axis_label,
-        sent_color,
-        // A tile has no scrub of its own: its window always follows
-        // Now (issue #734).
-        None,
-        false,
-        ctx,
-    );
-    draw_signal_tile_now_pane(frame, sections[1], screen, ctx);
-}
-
-/// A Flow tile (issue #698): the 80-column Flow (folded lanes, no
-/// Story pane), clipped to the tile -- snapshot-tested, no frame of
-/// its own.
-fn draw_all_flow_tile(
-    frame: &mut Frame,
-    area: Rect,
-    screen: &oscilloscope_core::screens::FlowScreen,
-    header: &oscilloscope_core::render::Header,
-    focused: bool,
-    now: &str,
-    ctx: &DrawCtx,
-) {
-    let border_color = if focused {
-        ctx.theme.border_focused
-    } else {
-        ctx.theme.border
-    };
-    let mut app = App::new(false);
-    app.selected_path = screen.selected_step.as_ref().map(|s| s.path.clone());
-    draw_flow_rail_pane(
-        frame,
-        area,
-        screen,
-        header,
-        &mut app,
-        area.width,
-        border_color,
-        ctx,
-        now,
-    );
-}
-
-/// A Store tile (issue #698): the area diagram alone, clipped to
-/// the tile -- snapshot-tested, no frame of its own.
-fn draw_all_store_tile(
-    frame: &mut Frame,
-    area: Rect,
-    screen: &oscilloscope_core::store::StoreScreen,
-    _header: &oscilloscope_core::render::Header,
-    focused: bool,
-    ctx: &DrawCtx,
-) {
-    let border_color = if focused {
-        ctx.theme.border_focused
-    } else {
-        ctx.theme.border
-    };
-    let title = format!("Store · ▰ = {} t", screen.unit);
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_set(ratatui::symbols::border::ROUNDED)
-        .title(tape_block_title(&title, border_color, ctx))
-        .border_style(Style::default().fg(border_color));
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
-    if inner.width == 0 || inner.height == 0 {
-        return;
-    }
-    fill_border_rows(frame, inner, border_color);
-    let tiles_area = Rect {
-        x: inner.x + 1,
-        y: inner.y,
-        width: inner.width.saturating_sub(3),
-        height: inner.height,
-    };
-    if tiles_area.width > 0 && tiles_area.height > 0 {
-        let tiles = oscilloscope_core::store::layout_store(
-            &screen.tree,
-            tiles_area.x,
-            tiles_area.y,
-            tiles_area.width,
-            tiles_area.height,
-        );
-        draw_store_tiles(frame, &tiles, ctx.theme);
-    }
-}
-
-/// The All screen's own Help overlay (§4): exactly the All key bar's
-/// own keys plus the globals, the same shape [`draw_select_help`]
-/// already follows.
-pub fn draw_all_help(frame: &mut Frame, ctx: &DrawCtx) {
-    let area = frame.area();
-    let popup = Rect {
-        x: area.x + 2,
-        y: area.y + 5,
-        width: HELP_OVERLAY_WIDTH.min(area.width.saturating_sub(2)),
-        height: HELP_OVERLAY_HEIGHT.min(area.height.saturating_sub(5)),
-    };
-    frame.render_widget(Clear, popup);
-    let border = ctx.theme.border_focused;
-    frame.render_widget(
-        Block::default().style(Style::default().bg(ctx.theme.bg_surface)),
-        popup,
-    );
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_set(ratatui::symbols::border::ROUNDED)
-        .title(tape_block_title("Help · All", border, ctx))
-        .border_style(Style::default().fg(border).bg(ctx.theme.bg_surface));
-    let inner = block.inner(popup);
-    frame.render_widget(block, popup);
-    fill_border_rows(frame, inner, border);
-    let content_area = Rect {
-        x: inner.x + 1,
-        y: inner.y,
-        width: inner.width.saturating_sub(1),
-        height: inner.height,
-    };
-    let key_style = Style::default()
-        .fg(ctx.theme.keyhint_key)
-        .add_modifier(Modifier::BOLD);
-    let desc_style = Style::default().fg(ctx.theme.keyhint_desc);
-    let row = |k: &str, d: &str| {
-        Line::from(vec![
-            Span::styled(format!("{k:<16}"), key_style),
-            Span::styled(d.to_string(), desc_style),
-        ])
-    };
-    let muted = Style::default().fg(ctx.theme.fg_muted);
-    let default = Style::default().fg(ctx.theme.text);
-    let running = ctx.theme.run_colors()[0];
-    let running_style = Style::default().fg(running).add_modifier(Modifier::BOLD);
-    let key_row = |sym: &str, style: Style, d: &str| {
-        Line::from(vec![
-            Span::styled(format!("{sym:<16}"), style),
-            Span::styled(d.to_string(), default),
-        ])
-    };
-    // Issue #738: `●`, one colour per run (`run_colors`'s own
-    // first entry stands in for whichever colour a given run
-    // actually keeps); `—`/`gone` both read `fg.muted`.
-    let lines = vec![
-        row("0-3", "Screens on every tile"),
-        row("←→↑↓", "Move the focus"),
-        row("enter", "Open the focused run"),
-        row("PageUp PageDown", "Turn the page"),
-        row("u", "Combined Signal"),
-        row("T", "Colour theme"),
-        row("c", "Inert here (no run attached to cancel)"),
-        row("esc", "Back to Select"),
-        row("?", "This help"),
-        row("q", "Quit"),
-        Line::from(""),
-        Line::from(Span::styled("Key", muted)),
-        key_row(
-            "●",
-            running_style,
-            "a running orchestration, one colour per run",
-        ),
-        key_row(
-            "— / gone",
-            muted,
-            "no config or run directory · directory gone",
-        ),
-        key_row("name", default, "a short name from the run's id"),
-    ];
-    frame.render_widget(
-        Paragraph::new(lines).style(Style::default().bg(ctx.theme.bg_surface)),
-        content_area,
-    );
-}
-
 /// The three chrome rows every leg of this screen carries
 /// outside the body (the header band, the status line and the key
 /// bar) -- the Combined Signal's own floor is this plus however
@@ -8049,8 +4619,8 @@ const COMBINED_CHROME_ROWS: u16 = 3;
 /// for this screen): grows with every run past what the chart's
 /// own legend can fit without growing (issue #713) since each one
 /// always keeps its own legend row. The caller checks this before
-/// ever entering the screen (`u` bounces straight back to the
-/// tiles below it, with a status note); [`draw_combined_signal`]
+/// ever entering the screen (`u` bounces straight back to Runs,
+/// with a status note); [`draw_combined_signal`]
 /// itself only ever falls back as far as the shared [`MIN_WIDTH`]/
 /// [`MIN_HEIGHT`] floor every screen has.
 pub(crate) const COMBINED_MIN_WIDTH: u16 = 120;
@@ -8064,7 +4634,7 @@ fn combined_key_bar_items() -> Vec<(&'static str, &'static str)> {
         ("n", "Now"),
         ("↑↓", "Select"),
         ("enter", "Open"),
-        ("esc", "Tiles"),
+        ("esc", "Runs"),
         ("?", "Help"),
         ("q", "Quit"),
     ]
@@ -8072,9 +4642,8 @@ fn combined_key_bar_items() -> Vec<(&'static str, &'static str)> {
 
 /// The Combined Signal's own header band (issue #698, `u`): `osi
 /// All · ● 6 Running · 2.8s`, the `ALL · COMBINED SIGNAL` chip --
-/// the same band the grid's own header draws, with its own chip
-/// word and no screen-switch meaning behind `running_count` (every
-/// run shown here is, by definition, still running).
+/// `running_count` is the number of runs shown (every one is, by
+/// definition, still running).
 fn draw_combined_header_band(
     frame: &mut Frame,
     area: Rect,
@@ -8146,7 +4715,7 @@ fn draw_combined_header_band(
 }
 
 /// The status line (§3.2): the newest finished step across every
-/// run, same as the grid's own.
+/// run, as on Runs.
 fn draw_combined_status_line(
     frame: &mut Frame,
     area: Rect,
@@ -8162,31 +4731,14 @@ fn draw_combined_status_line(
         .iter()
         .map(|r| (r.document_label.clone(), r.last_finished.clone()))
         .collect();
-    let Some((document, last)) = oscilloscope_core::multi::newest_finished_across_runs(&entries)
-    else {
-        frame.render_widget(Paragraph::new(Line::from("")), area);
-        return;
+    let newest = oscilloscope_core::multi::newest_finished_across_runs(&entries);
+    let line = FinishedStepLine {
+        last: newest.as_ref().map(|(_, last)| last),
+        run: newest.as_ref().map(|(document, _)| document.as_str()),
+        tokens: false,
+        dialog_open: false,
     };
-    let glyph = tape_glyph(last.kind, last.status);
-    let age = last
-        .ts
-        .as_deref()
-        .and_then(|t| oscilloscope_core::observe::duration_seconds(t, now));
-    let age_text = age
-        .map(|a| format!(" · {} ago", oscilloscope_core::format::format_duration(a)))
-        .unwrap_or_default();
-    let spans = vec![
-        Span::styled(
-            format!(" {glyph} "),
-            tape_glyph_style(last.kind, last.status, ctx.theme),
-        ),
-        Span::styled(
-            format!("{document} · {} finished", last.label),
-            Style::default().fg(ctx.theme.text),
-        ),
-        Span::styled(age_text, Style::default().fg(ctx.theme.dim)),
-    ];
-    frame.render_widget(Paragraph::new(Line::from(spans)), area);
+    draw_finished_step_line(frame, area, &line, now, ctx);
 }
 
 /// The Combined Signal (issue #698, `u` on All): the stacked trace
@@ -8212,11 +4764,9 @@ pub fn draw_combined_signal(
     // generic too-small notice shows. Below the Combined Signal's
     // own, taller floor (`COMBINED_MIN_WIDTH`/`COMBINED_MIN_HEIGHT`)
     // but at or above this one, the caller never reaches here at
-    // all: it bounces back to the tiles with its own status note
-    // first, the same way the single-run Signal screen bounces to
-    // the Tape below 80 columns, rather than this screen drawing
-    // its own too-small notice for a floor already narrower than
-    // the grid it came from.
+    // all: it bounces back to Runs with its own status note
+    // first, rather than this screen drawing its own too-small
+    // notice.
     if full_area.width < MIN_WIDTH || full_area.height < MIN_HEIGHT {
         draw_too_small_with_min_width(frame, full_area, ctx, COMBINED_MIN_WIDTH);
         return;
@@ -8242,7 +4792,7 @@ pub fn draw_combined_signal(
     // table, never the other way around, down to the chart's own
     // floor (every run's own legend row, the trace at its own
     // floor). Below that floor the caller already bounced back to
-    // the tiles before ever drawing this screen; reaching `None`
+    // Runs before ever drawing this screen; reaching `None`
     // here falls back the same way the shared floor does.
     let Some(split) = oscilloscope_core::combined::combined_vertical_split(
         body.height as usize,
@@ -8370,8 +4920,7 @@ fn draw_combined_chart(
     // past three quarters of the way across it; once it would, the
     // window scrolls to keep the focus column pinned there instead
     // (so a run past a few seconds in keeps Now, or the scrub
-    // cursor, in view rather than running off the right edge) --
-    // the same rule the single-run Signal and its tiles already use
+    // cursor, in view rather than running off the right edge)
     // ([`trace_window_start`]).
     let start_col = trace_window_start(focus_col, data_width);
     let sweep_col = now_col_abs
@@ -8546,10 +5095,7 @@ fn draw_combined_chart_cell(
 
 /// Whether a tick's own text, `tick_len` columns starting at
 /// `tick_start`, keeps at least one blank column clear of a label
-/// at `[label_start, label_end)`, on either side (#734)
-/// -- shared by the single-run Signal's own seconds row (and its
-/// tiles, which draw through the same function) and the Combined
-/// Signal's own, rather than each keeping its own inline check.
+/// at `[label_start, label_end)`, on either side (#734).
 fn mark_clears_label(
     tick_start: usize,
     tick_len: usize,
@@ -8559,41 +5105,22 @@ fn mark_clears_label(
     tick_start + tick_len < label_start || tick_start > label_end
 }
 
-/// The Now label, and the Ahead label after it when there is one,
-/// cut to fit within `budget` columns without ever running past the
-/// pane's own right edge (#734): Ahead is dropped first,
-/// then the elapsed `\u{b7} <duration>` part of the Now label
-/// itself -- the clock (`Now HH:MM:SS`) is never broken to make
-/// room for either; too narrow even for the bare clock drops the
-/// whole label rather than cutting it. Shared by the single-run
-/// Signal's own seconds row (and its tiles) and the Combined
-/// Signal's own (which has no Ahead label of its own, so always
-/// passes `None`).
-fn cut_now_and_ahead_label(
-    now_label: &str,
-    ahead_label: Option<&str>,
-    budget: usize,
-) -> (String, Option<String>) {
-    let now_len = now_label.chars().count();
-    if let Some(ahead) = ahead_label {
-        if now_len + ahead.chars().count() <= budget {
-            return (now_label.to_string(), Some(ahead.to_string()));
-        }
-    }
-    if now_len <= budget {
-        return (now_label.to_string(), None);
+/// The Now label cut to fit within `budget` columns without ever
+/// running past the pane's own right edge (#734): the elapsed
+/// `\u{b7} <duration>` part is dropped first. The clock (`Now
+/// HH:MM:SS`) is never broken; too narrow even for that drops the
+/// whole label.
+fn cut_now_label(now_label: &str, budget: usize) -> String {
+    if now_label.chars().count() <= budget {
+        return now_label.to_string();
     }
     let clock_only = now_label
         .split_once(" \u{b7} ")
-        .map(|(clock, _)| clock.to_string())
-        .unwrap_or_else(|| now_label.to_string());
+        .map_or(now_label, |(clock, _)| clock);
     if clock_only.chars().count() <= budget {
-        return (clock_only, None);
+        return clock_only.to_string();
     }
-    // Not even `Now HH:MM:SS` itself fits: the clock is never
-    // broken to make it fit anyway, so nothing is drawn rather than
-    // a cut clock.
-    (String::new(), None)
+    String::new()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -8629,15 +5156,14 @@ fn draw_combined_seconds_row(
     let now_span = now_rel.map(|r| {
         let start = r.saturating_sub(1);
         let budget = data_width.saturating_sub(start);
-        let (now_label, _) = cut_now_and_ahead_label(&now_label_full, None, budget);
+        let now_label = cut_now_label(&now_label_full, budget);
         let end = start + now_label.chars().count();
         (start, end, now_label)
     });
     // Issue #734: the step between marks, wide enough that the
     // farthest one this row ever shows (`format_signal_elapsed`'s
     // own text, at the window's own right edge) never overlaps its
-    // neighbour -- the same rule the single-run Signal's own
-    // seconds row uses ([`signal_mark_step_s`]).
+    // neighbour.
     const COLS_PER_SECOND: u64 = 10;
     let max_elapsed_s = (start_col + data_width) as f64 / COLS_PER_SECOND as f64;
     let step_s =
@@ -8986,7 +5512,7 @@ fn draw_combined_per_run_table(
     let now_width = available_gap.min(PER_RUN_NOW_PREFERRED_WIDTH) as usize;
     // The window scrolls to keep the cursor in view once the runs
     // outgrow the table's own rows, the same way the Store's own
-    // Largest table already does: the selected row sits at the
+    // list does: the selected row sits at the
     // window's own bottom edge the moment it would otherwise scroll
     // off, rather than the table always starting at the first run
     // and leaving the cursor nowhere on screen.
@@ -9056,7 +5582,7 @@ fn draw_combined_per_run_table(
         // Issue #734: a column's own text fits before the next one
         // starts, or is cut with `⋯` -- never left to overwrite, or
         // be overwritten by, the column after it (`store_cut_label`,
-        // the Largest Stores table's own cut rule, shared here).
+        // shared here).
         buf.set_string(
             inner.x + PER_RUN_NAME_COL,
             y,
@@ -9307,7 +5833,7 @@ pub fn draw_combined_signal_help(frame: &mut Frame, ctx: &DrawCtx) {
         row("\u{2191}\u{2193}", "Select a run"),
         row("enter", "Open the selected run on its Signal"),
         row("T c", "Colour theme \u{b7} inert here"),
-        row("esc ?", "Back to the tiles \u{b7} this help"),
+        row("esc ?", "Back to Runs \u{b7} this help"),
         row("q", "Quit"),
         Line::from(""),
         Line::from(Span::styled("Key", muted)),
@@ -9394,15 +5920,21 @@ fn draw_tape(
     let key_bar_items = if app.tape_fullscreen_step {
         fullscreen_step_key_bar_items(full_area.width >= 80)
     } else {
-        tape_key_bar_items(full_area.width >= 80, full_area.width >= 100)
+        tape_key_bar_items(
+            full_area.width >= 80,
+            full_area.width >= 100,
+            app.tape_tokens_view,
+            matches!(
+                screen.head,
+                oscilloscope_core::screens::TapeHead::Starting
+                    | oscilloscope_core::screens::TapeHead::Normal
+            ),
+        )
     };
     draw_key_bar(frame, sections[3], &key_bar_items, ctx);
 
     let body = sections[1];
     if app.tape_fullscreen_step && screen.selected.is_some() {
-        // Issue #684: the list, and so the Now band, isn't on
-        // screen at all here -- nothing to say is out of view.
-        app.tape_now_out_of_view = false;
         draw_tape_detail(frame, body, screen, header, app, transcript_view, now, ctx);
         draw_tape_status_line(
             frame,
@@ -9411,7 +5943,6 @@ fn draw_tape(
             header,
             full_area.width < 80,
             app.dialog != Dialog::None,
-            app.tape_now_out_of_view,
             app.status_notice(),
             ctx,
             now,
@@ -9432,9 +5963,6 @@ fn draw_tape(
             .direction(Direction::Horizontal)
             .constraints([Constraint::Percentage(63), Constraint::Percentage(37)])
             .split(body);
-        // §5: rows 24-29 drop preview rows first, before anything
-        // else gives way, to leave more of a short terminal's own
-        // height for the Now band and what's ahead of it.
         draw_tape_list(
             frame,
             cols[0],
@@ -9442,7 +5970,7 @@ fn draw_tape(
             header,
             app,
             false,
-            full_area.height >= 30,
+            full_area.width >= 150,
             ctx,
         );
         draw_tape_detail(
@@ -9474,7 +6002,6 @@ fn draw_tape(
         header,
         full_area.width < 80,
         app.dialog != Dialog::None,
-        app.tape_now_out_of_view,
         app.status_notice(),
         ctx,
         now,
@@ -9485,7 +6012,7 @@ fn draw_tape(
 fn draw_signal(
     frame: &mut Frame,
     full_area: Rect,
-    screen: &oscilloscope_core::screens::SignalScreen,
+    screen: &oscilloscope_core::spending_screen::SpendingScreen,
     header: &oscilloscope_core::render::Header,
     app: &mut App,
     transcript_view: Option<&oscilloscope_core::transcript::TranscriptView>,
@@ -9493,34 +6020,10 @@ fn draw_signal(
     icon_frame: u64,
     now: &str,
 ) {
-    if full_area.width < MIN_WIDTH || full_area.height < MIN_HEIGHT {
-        draw_too_small(frame, full_area, ctx);
-        return;
-    }
-    // §4: below 80 columns only the Tape is offered -- a resize (or
-    // a stale `1` from a wider terminal) bounces straight back to
-    // it rather than drawing a screen with no key left to leave it
-    // from.
+    // Below 80 columns only the Tape is offered (§5).
     if full_area.width < 80 {
         app.screen = oscilloscope_core::screens::Screen::Tape;
         return;
-    }
-    app.signal_now_col = screen.now_col;
-    app.signal_drawn_col = screen.cursor_col;
-    app.signal_has_step = screen.selected.is_some();
-    // Issue #704 rule 2: free scrubbing (`app.signal_cursor_col`
-    // itself `Some`) moves the shared selection to follow whatever
-    // step the cursor actually lands on, the same way the Tape's
-    // own `↑↓` already does -- not scrubbing, the selection already
-    // drove the cursor's own column (`screens::build_signal`'s
-    // `selection_col`), so this is a no-op then. Writes back through
-    // `select_tree_path_from_scrub`, never `select_tree_path`, which
-    // would otherwise clear `signal_cursor_col` on the very call
-    // that is driven by it.
-    if app.signal_cursor_col.is_some() {
-        if let Some(step) = &screen.selected {
-            app.select_tree_path_from_scrub(Some(step.path.clone()));
-        }
     }
     let sections = Layout::default()
         .direction(Direction::Vertical)
@@ -9541,19 +6044,13 @@ fn draw_signal(
         ctx,
         now,
     );
-    let key_bar_items = if app.tape_fullscreen_step {
-        fullscreen_step_key_bar_items(full_area.width >= 80)
-    } else {
-        signal_key_bar_items(full_area.width >= 80)
-    };
-    draw_key_bar(frame, sections[3], &key_bar_items, ctx);
-
-    let body = sections[1];
-    if app.tape_fullscreen_step && screen.selected.is_some() {
+    if app.tape_fullscreen_step && screen.open_step.is_some() {
+        let keys = fullscreen_step_key_bar_items(true);
+        draw_key_bar(frame, sections[3], &keys, ctx);
         draw_focused_step_detail(
             frame,
-            body,
-            screen.selected.as_ref(),
+            sections[1],
+            screen.open_step.as_ref(),
             transcript_view,
             now,
             app,
@@ -9561,68 +6058,75 @@ fn draw_signal(
         );
         return;
     }
-    // §5: the full layout (chart beside/above the Now pane and
-    // Readings) needs 120 columns and 30 rows both -- rows 24-29
-    // drop Readings the same way columns 80-119 do, even at full
-    // width.
-    let wide = full_area.width >= 120 && full_area.height >= 30;
-    // Issue #862: the run strip (its own band plus its own axis row)
-    // sits above the chart's own trace now, so the minimum the chart
-    // ever needs grows by its height too -- the Now pane still never
-    // takes room the chart needs at its own smallest.
-    let chart_min_rows =
-        (SIGNAL_SENT_ROWS + 1 + SIGNAL_RECEIVED_ROWS) as u16 + 4 + SIGNAL_STRIP_ROWS;
-    let now_pane_max = body.height.saturating_sub(chart_min_rows).max(3);
-    let now_pane_rows = signal_now_pane_rows(screen, wide).min(now_pane_max);
-    let rows_split = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([
-            Constraint::Min(chart_min_rows),
-            Constraint::Length(now_pane_rows),
-        ])
-        .split(body);
-    // #734: `signal_scrub`'s own first `←→` press
-    // seeds from `app.signal_drawn_col` only when that column is
-    // still inside the window this very draw is about to show --
-    // `signal_window_start` is this draw's own answer, read back by
-    // the very next key press.
-    app.signal_window_start = Some(draw_signal_chart(
-        frame,
-        rows_split[0],
-        screen,
-        header,
-        wide,
-        ctx.theme.border_focused,
-        None,
-        oscilloscope_core::multi::format_shared_axis_label,
-        ctx.theme.accent_primary,
-        // The real scrub cursor (issue #734): `None` while following
-        // Now, never `screen.cursor_col`, which the shared tree
-        // selection can hold onto long after the trace has moved on.
-        app.signal_cursor_col,
-        app.signal_fit_to_run,
-        ctx,
-    ));
-    if wide {
-        let cols = Layout::default()
-            .direction(Direction::Horizontal)
-            .constraints([Constraint::Percentage(52), Constraint::Percentage(48)])
-            .split(rows_split[1]);
-        draw_signal_now_pane(frame, cols[0], screen, ctx, true);
-        draw_signal_readings(frame, cols[1], screen, ctx);
-    } else {
-        draw_signal_now_pane(frame, rows_split[1], screen, ctx, false);
-    }
+    draw_signal_pane(frame, sections[1], full_area, screen, header, app, ctx);
+    let keys = signal_key_bar_items(full_area.width, &app.signal_enter);
+    draw_key_bar(frame, sections[3], &keys, ctx);
 }
 
-fn signal_key_bar_items(wide: bool) -> Vec<(&'static str, &'static str)> {
-    let mut items = vec![
-        ("←→", "Scrub"),
-        ("+/-", "Zoom"),
-        ("n", "Now"),
-        ("enter", "Open"),
-    ];
-    if wide {
+/// The chart and the ledger, with the Totals row at the bottom.
+fn draw_signal_pane(
+    frame: &mut Frame,
+    area: Rect,
+    terminal: Rect,
+    screen: &oscilloscope_core::spending_screen::SpendingScreen,
+    header: &oscilloscope_core::render::Header,
+    app: &mut App,
+    ctx: &DrawCtx,
+) {
+    use crate::spending_view;
+    let border = ctx.theme.border_focused;
+    let title = spending_view::title(&screen.spending, terminal);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(ratatui::widgets::BorderType::Rounded)
+        .border_style(Style::default().fg(border))
+        .title(tape_block_title(&title, border, ctx));
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    let clock = oscilloscope_core::format::format_clock_time(&screen.now_ts, ctx.zone);
+    let drawn = spending_view::draw(
+        frame.buffer_mut(),
+        area,
+        terminal,
+        screen,
+        &clock.unwrap_or_default(),
+        app.signal_scale_top,
+        &app.signal_opened,
+        ctx.theme,
+        &spending_view::Styles::new(ctx.theme, border),
+    );
+    app.signal_scale_top = drawn.scale_top;
+    app.signal_rows = drawn.rows;
+    app.signal_selected = drawn.selected;
+    app.signal_enter = drawn.enter;
+    let totals = Rect {
+        y: inner.y + inner.height.saturating_sub(1),
+        height: 1,
+        ..inner
+    };
+    draw_totals_row(
+        frame,
+        totals,
+        header,
+        TotalsRowForm::Full,
+        None,
+        Some(border),
+        ctx,
+    );
+}
+
+fn signal_key_bar_items(
+    width: u16,
+    enter: &crate::spending_view::Enter,
+) -> Vec<(&'static str, &'static str)> {
+    use crate::spending_view::Enter;
+    let mut items = vec![("↑↓", "Select")];
+    match enter {
+        Enter::Nothing => {}
+        Enter::OpenStep(_) => items.push(("enter", "Open")),
+        Enter::Fold(..) => items.push(("enter", "Fold")),
+    }
+    if width >= 100 {
         items.push(("0-3", "Screens"));
     }
     items.push(("?", "Help"));
@@ -9634,7 +6138,7 @@ fn signal_key_bar_items(wide: bool) -> Vec<(&'static str, &'static str)> {
 fn draw_signal_status_line(
     frame: &mut Frame,
     area: Rect,
-    screen: &oscilloscope_core::screens::SignalScreen,
+    screen: &oscilloscope_core::spending_screen::SpendingScreen,
     header: &oscilloscope_core::render::Header,
     plan_notice: Option<&str>,
     ctx: &DrawCtx,
@@ -9648,3114 +6152,24 @@ fn draw_signal_status_line(
         frame.render_widget(Paragraph::new(Line::from(spans)), area);
         return;
     }
-    let Some(last) = &screen.last_finished else {
-        frame.render_widget(Paragraph::new(Line::from("")), area);
-        return;
+    let line = FinishedStepLine {
+        last: screen.last_finished.as_ref(),
+        run: None,
+        tokens: true,
+        dialog_open: false,
     };
-    let glyph = tape_glyph(last.kind, last.status);
-    let age = last
-        .ts
-        .as_deref()
-        .and_then(|t| oscilloscope_core::observe::duration_seconds(t, now));
-    let tokens = last
-        .tokens
-        .map(|(sent, received)| {
-            format!(
-                " \u{b7} \u{2191}{} \u{2193}{}",
-                oscilloscope_core::format::format_tokens_arrow(sent),
-                oscilloscope_core::format::format_tokens_arrow(received)
-            )
-        })
-        .unwrap_or_default();
-    let age_text = age
-        .map(|a| {
-            format!(
-                " \u{b7} {} ago",
-                oscilloscope_core::format::format_duration(a)
-            )
-        })
-        .unwrap_or_default();
-    let dim = Style::default().fg(ctx.theme.dim);
-    let spans = vec![
-        Span::styled(
-            format!(" {glyph} "),
-            tape_glyph_style(last.kind, last.status, ctx.theme),
-        ),
-        Span::styled(
-            format!("{} finished ", last.label),
-            Style::default().fg(ctx.theme.text),
-        ),
-        Span::styled(format!("{tokens}{age_text}").trim_start().to_string(), dim),
-    ];
-    frame.render_widget(Paragraph::new(Line::from(spans)), area);
+    draw_finished_step_line(frame, area, &line, now, ctx);
 }
 
-/// The Now pane's own interior height (border included), before its
-/// caller clamps it to whatever the chart can spare: the full tier
-/// (120x30 and up) shows every row the Now pane has; the 80-119
-/// tier shows the running rows alone.
-fn signal_now_pane_rows(screen: &oscilloscope_core::screens::SignalScreen, wide: bool) -> u16 {
-    let running = screen.now_pane.running.len();
-    if !wide {
-        return (running.max(1) + 2) as u16;
-    }
-    let mut content = running + screen.now_pane.waiting.len();
-    if screen.now_pane.loop_summary.is_some() {
-        content += 1;
-    }
-    content += 1; // the frame's own trailing blank row, after Next Signal
-    if screen.now_pane.last_burst.is_some() {
-        content += 1;
-    }
-    if screen.now_pane.next_signal.is_some() {
-        content += 1;
-    }
-    (content.max(1) + 2) as u16
-}
-
-fn signal_title(
-    screen: &oscilloscope_core::screens::SignalScreen,
-    wide: bool,
-    is_fit: bool,
-) -> String {
-    // 50 ms, 1 s, 30 s, 1 min -- never "60 s" for the zoom table's
-    // own coarsest step.
-    let column_text = if screen.column_ms < 1_000 {
-        format!("{} ms", screen.column_ms)
-    } else if screen.column_ms < 60_000 {
-        format!("{} s", screen.column_ms / 1_000)
-    } else {
-        format!("{} min", screen.column_ms / 60_000)
-    };
-    // Issue #862: the whole run fit to the pane's own width reads
-    // `Whole Run` in place of "<n> per Column" -- there is no single
-    // column width left to name once `-` has gone past every zoom
-    // step.
-    let scale_text = if is_fit {
-        "Whole Run".to_string()
-    } else {
-        format!("{column_text} per Column")
-    };
-    // Issue #862: the single-run Signal's own axis is logarithmic
-    // now, never the old fixed-scale rule -- a tile and the
-    // Combined Signal keep "Fixed Scale" (and "Shared Scale"), their
-    // own title never built by this function.
-    match (&screen.model_label, wide) {
-        (Some(model), true) => format!(
-            "Signal \u{b7} Tokens to {model} \u{b7} Sent Above \u{b7} Received Below \u{b7} {scale_text} \u{b7} Log Scale"
-        ),
-        (None, true) => format!(
-            "Signal \u{b7} Sent Above \u{b7} Received Below \u{b7} {scale_text} \u{b7} Log Scale"
-        ),
-        (_, false) => "Signal \u{b7} Sent Above \u{b7} Received Below \u{b7} Log Scale".to_string(),
-    }
-}
-
-#[cfg(test)]
-mod signal_title_tests {
-    use super::*;
-
-    fn screen_with_column_ms(column_ms: u64) -> oscilloscope_core::screens::SignalScreen {
-        oscilloscope_core::screens::SignalScreen {
-            column_ms,
-            ..Default::default()
-        }
-    }
-
-    #[test]
-    fn signal_title_writes_the_zoom_steps_in_their_own_units() {
-        assert!(signal_title(&screen_with_column_ms(50), true, false).contains("50 ms per Column"));
-        assert!(
-            signal_title(&screen_with_column_ms(1_000), true, false).contains("1 s per Column")
-        );
-        assert!(
-            signal_title(&screen_with_column_ms(30_000), true, false).contains("30 s per Column")
-        );
-        assert!(
-            signal_title(&screen_with_column_ms(60_000), true, false).contains("1 min per Column")
-        );
-    }
-
-    #[test]
-    fn signal_title_reads_whole_run_at_the_fit_zoom_regardless_of_column_ms() {
-        let title = signal_title(&screen_with_column_ms(1_234), true, true);
-        assert!(title.contains("Whole Run"), "{title}");
-        assert!(!title.contains("per Column"), "{title}");
-    }
-}
-
-/// `frac` in `[0, 1]`: one of the eight lower-anchored block glyphs
-/// (a bar growing from this cell's own bottom edge, continuing the
-/// solid fill below it), rounded to the nearest eighth -- `round(8
-/// times frac)`, the eighths frames draw a partial bar at, never
-/// `round(7 times frac)`, which reads a whole level high at several
-/// fractions in the lower half, such as .26 (the frame's own `▂`,
-/// not `▃`) and .375 (`▃`, not `▄`).
-fn signal_sent_partial_glyph(frac: f64) -> char {
-    const GLYPHS: [char; 8] = [
-        '\u{2581}', '\u{2582}', '\u{2583}', '\u{2584}', '\u{2585}', '\u{2586}', '\u{2587}',
-        '\u{2588}',
-    ];
-    let level = (frac.clamp(0.0, 1.0) * 8.0).round() as usize;
-    GLYPHS[level.saturating_sub(1).min(7)]
-}
-
-/// `frac` in `(0, 1]`: Unicode names only two upper-anchored partial
-/// blocks (`▔` an eighth, `▀` a half) -- a received bar's own
-/// partial cell (always filled from its own top edge, continuing
-/// the solid fill above it) rounds to the nearer of the two, or a
-/// full block past three-quarters.
-fn signal_received_partial_glyph(frac: f64) -> Option<char> {
-    if frac >= 0.75 {
-        Some('\u{2588}')
-    } else if frac >= 0.3125 {
-        Some('\u{2580}')
-    } else {
-        Some('\u{2594}')
-    }
-}
-
-/// One column's own sent bar: `rows` cells, index 0 the topmost
-/// (farthest from the axis), index `rows-1` adjacent to it.
-fn signal_sent_column(value: u64, axis_top: u64, rows: usize) -> Vec<Option<char>> {
-    let mut out = vec![None; rows];
-    if value == 0 || axis_top == 0 || rows == 0 {
-        return out;
-    }
-    let unit = axis_top as f64 / rows as f64;
-    let full = ((value as f64 / unit).floor() as usize).min(rows);
-    for i in 0..full {
-        out[rows - 1 - i] = Some('\u{2588}');
-    }
-    let remainder = value as f64 - full as f64 * unit;
-    if full < rows && remainder > 0.0 {
-        out[rows - 1 - full] = Some(signal_sent_partial_glyph(remainder / unit));
-    }
-    out
-}
-
-/// One column's own received bar: `rows` cells, index 0 adjacent to
-/// the axis, index `rows-1` the farthest from it.
-fn signal_received_column(value: u64, axis_top: u64, rows: usize) -> Vec<Option<char>> {
-    let mut out = vec![None; rows];
-    if value == 0 || axis_top == 0 || rows == 0 {
-        return out;
-    }
-    let unit = axis_top as f64 / rows as f64;
-    let full = ((value as f64 / unit).floor() as usize).min(rows);
-    for cell in out.iter_mut().take(full) {
-        *cell = Some('\u{2588}');
-    }
-    let remainder = value as f64 - full as f64 * unit;
-    if full < rows && remainder > 0.0 {
-        out[full] = signal_received_partial_glyph(remainder / unit);
-    }
-    out
-}
-
-const SIGNAL_SENT_ROWS: usize = 5;
-const SIGNAL_RECEIVED_ROWS: usize = 2;
-
-/// Issue #862: a tile and the Combined Signal keep the fixed
-/// `SIGNAL_SENT_ROWS`/`SIGNAL_RECEIVED_ROWS` above unconditionally;
-/// only the single-run chart ever grows past them, never below.
-const SIGNAL_SENT_ROWS_MIN: usize = SIGNAL_SENT_ROWS;
-const SIGNAL_RECEIVED_ROWS_MIN: usize = SIGNAL_RECEIVED_ROWS;
-
-/// The run strip's own height (issue #862 §2.2/§5): one row of block
-/// glyphs plus its own axis/tick row, above the detail -- present
-/// down to 80x24, never on a tile or the Combined Signal. Three
-/// glyph rows, on the same logarithmic scale across them, once the
-/// chart pane's own inner height reaches [`SIGNAL_STRIP_TALL_AT`].
-const SIGNAL_STRIP_ROWS: u16 = 2;
-const SIGNAL_STRIP_TALL_AT: u16 = 40;
-
-/// How many glyph rows the run strip draws, before its own axis row
-/// (issue #862): one below [`SIGNAL_STRIP_TALL_AT`] inner rows,
-/// three from there up, never on a tile (`inner_height` 0 there).
-fn signal_strip_glyph_rows(inner_height: u16) -> u16 {
-    if inner_height == 0 {
-        0
-    } else if inner_height >= SIGNAL_STRIP_TALL_AT {
-        3
-    } else {
-        1
-    }
-}
-
-/// §3.5's own fixed baseline for the logarithmic axis: the bottom
-/// of the log scale a column's own height is measured from, for
-/// both sent and received, at every size -- never the decade
-/// series' own floor (`SIGNAL_LOG_AXIS_FLOOR`, 20), which only ever
-/// bounds the *top*.
-const SIGNAL_LOG_BASELINE: f64 = 2.0;
-
-/// §3.5's logarithmic row fraction (replacing the old linear share
-/// of `axis_top` for the single-run Signal, which keeps the old
-/// linear `signal_sent_column`/`signal_received_column` for its
-/// tiles and the Combined Signal): rows are equal steps of the
-/// logarithm from [`SIGNAL_LOG_BASELINE`] up to `axis_top`. `value
-/// == 0` draws nothing; any other value draws at least the lowest
-/// block however far under the baseline it is (§3.5: "a column
-/// with any tokens always draws at least the lowest block").
-fn signal_log_fraction(value: u64, axis_top: u64) -> Option<f64> {
-    if value == 0 {
-        return None;
-    }
-    let log_base = SIGNAL_LOG_BASELINE.log10();
-    let log_top = (axis_top.max(1) as f64).log10();
-    if log_top <= log_base {
-        return Some(1.0);
-    }
-    let log_value = (value as f64).log10();
-    let frac = (log_value - log_base) / (log_top - log_base);
-    Some(frac.clamp(0.001, 1.0))
-}
-
-/// The logarithmic sibling of `signal_sent_column`: the same shape
-/// (`rows` cells, index 0 the topmost, farthest from the axis), its
-/// own fill driven by [`signal_log_fraction`] instead of a linear
-/// share of `axis_top`.
-fn signal_log_sent_column(value: u64, axis_top: u64, rows: usize) -> Vec<Option<char>> {
-    let mut out = vec![None; rows];
-    if rows == 0 {
-        return out;
-    }
-    let Some(frac) = signal_log_fraction(value, axis_top) else {
-        return out;
-    };
-    let position = frac * rows as f64;
-    let full = (position.floor() as usize).min(rows);
-    for i in 0..full {
-        out[rows - 1 - i] = Some('\u{2588}');
-    }
-    let remainder = position - full as f64;
-    if full < rows && remainder > 0.0 {
-        out[rows - 1 - full] = Some(signal_sent_partial_glyph(remainder));
-    }
-    out
-}
-
-/// The logarithmic sibling of `signal_received_column`.
-fn signal_log_received_column(value: u64, axis_top: u64, rows: usize) -> Vec<Option<char>> {
-    let mut out = vec![None; rows];
-    if rows == 0 {
-        return out;
-    }
-    let Some(frac) = signal_log_fraction(value, axis_top) else {
-        return out;
-    };
-    let position = frac * rows as f64;
-    let full = (position.floor() as usize).min(rows);
-    for cell in out.iter_mut().take(full) {
-        *cell = Some('\u{2588}');
-    }
-    let remainder = position - full as f64;
-    if full < rows && remainder > 0.0 {
-        out[full] = signal_received_partial_glyph(remainder);
-    }
-    out
-}
-
-/// §3.5's exact decades (`20, 200, 2k, 20k, ...`) up to and
-/// including `top` -- the series [`oscilloscope_core::screens::
-/// signal_axis_top`] (via its own internal, unexported helper)
-/// already grows `top` along.
-fn signal_log_decades_up_to(top: u64) -> Vec<u64> {
-    let mut decades = Vec::new();
-    let mut d = oscilloscope_core::screens::SIGNAL_LOG_AXIS_FLOOR;
-    while d <= top {
-        decades.push(d);
-        d = d.saturating_mul(10);
-    }
-    decades
-}
-
-/// Which decade (if any) labels each of `rows` rows, bottom to top
-/// (index 0 the row adjacent to the axis): the row whose own span
-/// contains the decade, upper edge inclusive, wins it -- the higher
-/// decade wins when more than one would otherwise land on the same
-/// row (§3.5).
-fn signal_log_row_labels(top: u64, rows: usize) -> Vec<Option<u64>> {
-    let mut labels = vec![None; rows];
-    if rows == 0 {
-        return labels;
-    }
-    let log_base = SIGNAL_LOG_BASELINE.log10();
-    let log_top = (top.max(1) as f64).log10();
-    if log_top <= log_base {
-        return labels;
-    }
-    for d in signal_log_decades_up_to(top) {
-        let position = rows as f64 * ((d as f64).log10() - log_base) / (log_top - log_base);
-        let row_from_bottom = position.ceil().max(1.0) as usize;
-        if row_from_bottom >= 1 && row_from_bottom <= rows {
-            labels[row_from_bottom - 1] = Some(d);
-        }
-    }
-    labels
-}
-
-/// A decade's own label text (§3.5): exact, no unit and no decimal
-/// -- `20`, `200`, `2k`, `20k`, `200k`, `2M`.
-fn signal_decade_label_text(v: u64) -> String {
-    if v >= 1_000_000 {
-        format!("{}M", v / 1_000_000)
-    } else if v >= 1_000 {
-        format!("{}k", v / 1_000)
-    } else {
-        format!("{v}")
-    }
-}
-
-/// §4's Height rule: the single-run trace takes the rows its own
-/// pane has, split between sent and received in today's proportion
-/// (5:2) once there is more than the minimum to give -- `available`
-/// is the rows for sent, the axis and received together (never the
-/// strip, the seconds row, the step rows or the Totals row below,
-/// each accounted for separately by the caller).
-fn signal_trace_rows(available: usize) -> (usize, usize) {
-    let min_total = SIGNAL_SENT_ROWS_MIN + 1 + SIGNAL_RECEIVED_ROWS_MIN;
-    if available <= min_total {
-        return (SIGNAL_SENT_ROWS_MIN, SIGNAL_RECEIVED_ROWS_MIN);
-    }
-    let bar_rows = available - 1;
-    let share =
-        SIGNAL_SENT_ROWS_MIN as f64 / (SIGNAL_SENT_ROWS_MIN + SIGNAL_RECEIVED_ROWS_MIN) as f64;
-    let sent = ((bar_rows as f64) * share).round() as usize;
-    let sent = sent.max(SIGNAL_SENT_ROWS_MIN);
-    let received = bar_rows.saturating_sub(sent).max(SIGNAL_RECEIVED_ROWS_MIN);
-    (sent, received)
-}
-
-/// §2.2's run strip: its own column span, in seconds -- the run's
-/// length so far divided by the strip's own width, never finer than
-/// 100 ms (issue #862: never the detail's own zoom, which would
-/// otherwise widen and narrow the strip's resolution for no reason
-/// of the strip's own -- at 1 min per column a 58-second run used
-/// to be one cell at the left of a strip whose axis ran to hours).
-fn signal_strip_column_s(run_elapsed_s: f64, strip_width: usize) -> f64 {
-    if strip_width == 0 {
-        return 0.1;
-    }
-    (run_elapsed_s / strip_width as f64).max(0.1)
-}
-
-/// The strip column a moment `offset_s` seconds into the run falls
-/// into -- the one mapping every strip column shares: a fine
-/// bucket's own start time, a round tick, and the bracket's own
-/// corners all read their column from here, so a block always sits
-/// under its own time on the axis, and no column but the last can
-/// hold more than its own share. Worked
-/// out in whole milliseconds, not the seconds `offset_s` and
-/// `strip_col_s` arrive in: `43.0 * 0.1 / 0.1` is `42.999999999999986`
-/// in floating point, so at the 100 ms floor -- the fine buckets'
-/// own resolution -- bucket 43 would otherwise land one column
-/// short of column 43.
-fn signal_strip_col_of_seconds(offset_s: f64, strip_col_s: f64) -> usize {
-    if strip_col_s <= 0.0 {
-        return 0;
-    }
-    let offset_ms = (offset_s * 1000.0).max(0.0).round() as u64;
-    let col_ms = (strip_col_s * 1000.0).round().max(1.0) as u64;
-    (offset_ms / col_ms) as usize
-}
-
-/// §2.2's bracket: the strip columns the detail's own visible
-/// window `[start_col, start_col + data_width)` (each `column_s`
-/// seconds wide) spans, moving with zoom and scrub exactly as the
-/// window itself does -- worked out in seconds, since the strip's
-/// own column span no longer has any fixed relationship to the
-/// detail's.
-fn signal_strip_bracket(
-    start_col: usize,
-    data_width: usize,
-    column_s: f64,
-    strip_col_s: f64,
-    strip_width: usize,
-) -> (usize, usize) {
-    let left_s = start_col as f64 * column_s;
-    let right_s = (start_col + data_width.max(1) - 1) as f64 * column_s;
-    let left = signal_strip_col_of_seconds(left_s, strip_col_s);
-    let right =
-        signal_strip_col_of_seconds(right_s, strip_col_s).min(strip_width.saturating_sub(1));
-    (left, right)
-}
-
-#[cfg(test)]
-mod signal_log_and_strip_tests {
-    use super::*;
-
-    #[test]
-    fn signal_log_fraction_is_none_only_for_zero() {
-        assert_eq!(signal_log_fraction(0, 20_000), None);
-        assert!(signal_log_fraction(1, 20_000).unwrap() > 0.0);
-    }
-
-    #[test]
-    fn signal_log_fraction_reaches_1_at_the_top_and_stays_in_range() {
-        assert_eq!(signal_log_fraction(20_000, 20_000), Some(1.0));
-        let mid = signal_log_fraction(200, 20_000).unwrap();
-        assert!((0.0..1.0).contains(&mid), "{mid}");
-        // 200 is exactly two of the four decades from the baseline
-        // (2) to the top (20,000): log10(20_000/2) = 4.
-        assert!((mid - 2.0 / 4.0).abs() < 1e-9, "{mid}");
-    }
-
-    #[test]
-    fn signal_log_fraction_never_zero_under_the_baseline() {
-        // 1 token, baseline 2: below it entirely, but still nonzero
-        // -- "a column with any tokens always draws at least the
-        // lowest block".
-        let frac = signal_log_fraction(1, 20_000).unwrap();
-        assert!(frac > 0.0, "{frac}");
-    }
-
-    #[test]
-    fn signal_log_fraction_is_whole_when_the_axis_has_no_range() {
-        assert_eq!(signal_log_fraction(5, 1), Some(1.0));
-    }
-
-    /// The design's own worked example (a top of 2,000 over five
-    /// rows): a largest sent column of 584 t holds that top (2k);
-    /// over 5 rows, 215 t and 584 t reach about 3.4 and 4.1 rows
-    /// respectively.
-    #[test]
-    fn signal_log_fraction_matches_the_demo_frames_own_worked_example() {
-        let top = 2_000;
-        let rows = 5.0;
-        let height_215 = signal_log_fraction(215, top).unwrap() * rows;
-        let height_584 = signal_log_fraction(584, top).unwrap() * rows;
-        assert!((height_215 - 3.4).abs() < 0.05, "{height_215}");
-        assert!((height_584 - 4.1).abs() < 0.05, "{height_584}");
-    }
-
-    #[test]
-    fn signal_log_sent_column_fills_from_the_bottom_up() {
-        let col = signal_log_sent_column(20_000, 20_000, 4);
-        assert_eq!(col, vec![Some('\u{2588}'); 4]);
-        let empty = signal_log_sent_column(0, 20_000, 4);
-        assert_eq!(empty, vec![None; 4]);
-    }
-
-    #[test]
-    fn signal_log_received_column_fills_from_the_axis_outward() {
-        let col = signal_log_received_column(20_000, 20_000, 4);
-        assert_eq!(col, vec![Some('\u{2588}'); 4]);
-        let small = signal_log_received_column(1, 20_000, 4);
-        assert!(small[0].is_some(), "{small:?}");
-        assert!(small[1..].iter().all(Option::is_none), "{small:?}");
-    }
-
-    /// The design's own worked example (a top of 2,000 over five
-    /// rows), sent side: from the top the labels are 2k, 200,
-    /// blank, 20, blank.
-    #[test]
-    fn signal_log_row_labels_matches_the_demo_frames_own_worked_example() {
-        let labels = signal_log_row_labels(2_000, 5);
-        let from_top: Vec<Option<u64>> = labels.iter().rev().copied().collect();
-        assert_eq!(from_top, vec![Some(2_000), Some(200), None, Some(20), None]);
-    }
-
-    /// The design's own worked example (a top of 2,000 over five
-    /// rows), received side, at a smaller top and row count of its
-    /// own: 20 on the first row below the axis, 200 on the second.
-    #[test]
-    fn signal_log_row_labels_matches_the_received_sides_worked_example() {
-        assert_eq!(signal_log_row_labels(200, 2), vec![Some(20), Some(200)]);
-    }
-
-    /// The picture design v1 chose this from: a top of 20,000 over
-    /// exactly 4 rows gives one decade per row.
-    #[test]
-    fn signal_log_row_labels_gives_one_decade_per_row_at_4_rows_and_20k() {
-        let labels = signal_log_row_labels(20_000, 4);
-        let from_top: Vec<Option<u64>> = labels.iter().rev().copied().collect();
-        assert_eq!(
-            from_top,
-            vec![Some(20_000), Some(2_000), Some(200), Some(20)]
-        );
-    }
-
-    #[test]
-    fn signal_decade_label_text_has_no_unit_and_no_decimal() {
-        assert_eq!(signal_decade_label_text(20), "20");
-        assert_eq!(signal_decade_label_text(200), "200");
-        assert_eq!(signal_decade_label_text(2_000), "2k");
-        assert_eq!(signal_decade_label_text(20_000), "20k");
-        assert_eq!(signal_decade_label_text(200_000), "200k");
-        assert_eq!(signal_decade_label_text(2_000_000), "2M");
-    }
-
-    #[test]
-    fn signal_trace_rows_stays_at_the_minimum_until_theres_more_to_give() {
-        assert_eq!(signal_trace_rows(0), (5, 2));
-        assert_eq!(signal_trace_rows(8), (5, 2), "exactly the minimum");
-    }
-
-    #[test]
-    fn signal_trace_rows_splits_the_extra_5_to_2() {
-        // 21 rows total (1 axis + 20 bar rows): the extra 12 bar
-        // rows over the minimum 7 split roughly 5:2, keeping the
-        // axis row out of the proportion.
-        let (sent, received) = signal_trace_rows(21);
-        assert_eq!(sent + received, 20);
-        assert!(sent > 5 && received > 2, "{sent} {received}");
-        let ratio = sent as f64 / received as f64;
-        assert!((ratio - 2.5).abs() < 0.5, "{sent}:{received}");
-    }
-
-    #[test]
-    fn signal_trace_rows_never_drops_below_its_own_minimum() {
-        for available in 0..40 {
-            let (sent, received) = signal_trace_rows(available);
-            assert!(
-                sent >= 5 && received >= 2,
-                "{available} -> {sent} {received}"
-            );
-        }
-    }
-
-    #[test]
-    fn signal_strip_column_s_floors_at_100ms_for_a_run_shorter_than_the_width() {
-        // A 3-second run over a 187-wide strip: the run hasn't even
-        // reached 100 ms per strip column yet.
-        assert_eq!(signal_strip_column_s(3.0, 187), 0.1);
-    }
-
-    #[test]
-    fn signal_strip_column_s_grows_for_a_run_of_hours() {
-        let column_s = signal_strip_column_s(3.0 * 3600.0, 187);
-        assert!((column_s - 57.75).abs() < 0.01, "{column_s}");
-    }
-
-    #[test]
-    fn signal_strip_column_s_does_not_follow_the_detail_zoom() {
-        // The strip's own resolution is the run's own length over
-        // its own width, never the detail's own zoom: at 1 min per
-        // column in the detail, a 58-second run still stays well
-        // under a second per strip column, never one cell on an
-        // axis that reads in hours.
-        let column_s = signal_strip_column_s(58.0, 187);
-        assert!(column_s < 1.0, "{column_s}");
-    }
-
-    #[test]
-    fn signal_strip_col_of_seconds_is_exact_at_the_100ms_floor() {
-        // `43.0 * 0.1 / 0.1` is `42.999999999999986` in plain
-        // floating point -- bucket `i`'s own start time, `i * 0.1`,
-        // must still land in column `i` exactly at the fine
-        // buckets' own 100 ms resolution.
-        for i in [43usize, 81, 86] {
-            let offset_s = i as f64 * 0.1;
-            assert_eq!(signal_strip_col_of_seconds(offset_s, 0.1), i, "bucket {i}");
-        }
-    }
-
-    #[test]
-    fn signal_strip_col_of_seconds_at_0_14s_per_column() {
-        assert_eq!(signal_strip_col_of_seconds(0.0, 0.14), 0);
-        assert_eq!(signal_strip_col_of_seconds(0.14, 0.14), 1);
-        assert_eq!(signal_strip_col_of_seconds(1.4, 0.14), 10);
-    }
-
-    #[test]
-    fn signal_strip_col_of_seconds_at_0_25s_per_column() {
-        assert_eq!(signal_strip_col_of_seconds(0.0, 0.25), 0);
-        assert_eq!(signal_strip_col_of_seconds(0.25, 0.25), 1);
-        assert_eq!(signal_strip_col_of_seconds(2.5, 0.25), 10);
-    }
-
-    #[test]
-    fn signal_strip_totals_places_a_burst_at_its_own_ticks_column_on_a_25s_run() {
-        // 25 s at 179 data columns: a burst 10 s in must land in
-        // exactly the column the "10s" tick itself stands over.
-        let data_width = 179usize;
-        let run_elapsed_s = 25.0;
-        let strip_col_s = signal_strip_column_s(run_elapsed_s, data_width);
-        let fine_count = (run_elapsed_s / 0.1_f64).round() as usize;
-        let mut fine_buckets =
-            vec![oscilloscope_core::screens::SignalBucket::default(); fine_count];
-        let burst_bucket = (10.0_f64 / 0.1).round() as usize;
-        fine_buckets[burst_bucket].sent = 500;
-
-        let totals = signal_strip_totals(&fine_buckets, data_width, strip_col_s);
-        let burst_col = totals
-            .iter()
-            .position(|&(t, _)| t > 0)
-            .expect("the burst must be visible somewhere in the strip");
-        let tick_col = signal_strip_col_of_seconds(10.0, strip_col_s);
-        assert_eq!(
-            burst_col, tick_col,
-            "the burst must land in the 10s tick's own column"
-        );
-    }
-
-    #[test]
-    fn signal_strip_totals_last_column_holds_exactly_its_own_share_of_every_bucket() {
-        // 1.3 s over 5 strip columns, 260 ms each (worked out to the
-        // nearest millisecond the same way `signal_strip_col_of_
-        // seconds` itself does): the 13 fine (100 ms) buckets split
-        // 3/3/2/3/2 across the five columns by hand, the last two
-        // (at 1.1s and 1.2s) landing in the strip's own last column.
-        // With one token in every bucket, `signal_strip_totals`'s
-        // own output, read directly rather than a second count built
-        // the same way it counts, must carry all 13 somewhere and
-        // exactly 2 of them in its own last column.
-        let data_width = 5usize;
-        let run_elapsed_s = 1.3;
-        let strip_col_s = signal_strip_column_s(run_elapsed_s, data_width);
-        let fine_count = (run_elapsed_s / 0.1_f64).round() as usize;
-        let mut fine_buckets =
-            vec![oscilloscope_core::screens::SignalBucket::default(); fine_count];
-        for bucket in &mut fine_buckets {
-            bucket.sent = 1;
-        }
-        let totals = signal_strip_totals(&fine_buckets, data_width, strip_col_s);
-        assert_eq!(
-            totals.iter().map(|&(t, _)| t).sum::<u64>(),
-            fine_count as u64,
-            "every bucket's own token must land in some column: {totals:?}"
-        );
-        assert_eq!(
-            totals.last().map(|&(t, _)| t),
-            Some(2),
-            "the strip's own last column must hold exactly its own two buckets, never every bucket this run has: {totals:?}"
-        );
-    }
-
-    #[test]
-    fn draw_signal_strip_draws_a_failed_columns_lowest_block_with_no_tokens_at_all() {
-        let theme = crate::theme::Theme::for_name(crate::theme::ThemeName::CatppuccinMocha);
-        let zone = test_zone();
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &zone,
-            no_animation: true,
-        };
-        let mut fine_buckets = vec![oscilloscope_core::screens::SignalBucket::default(); 5];
-        fine_buckets[0].failed = true;
-        let screen = oscilloscope_core::screens::SignalScreen {
-            fine_buckets,
-            now_elapsed_s: Some(0.5),
-            ..Default::default()
-        };
-        for glyph_rows in [1u16, 3u16] {
-            let area = Rect::new(0, 0, 12, glyph_rows + 1);
-            let mut buf = ratatui::buffer::Buffer::empty(area);
-            draw_signal_strip(
-                &mut buf,
-                0,
-                glyph_rows,
-                6,
-                4,
-                5,
-                5,
-                0,
-                5,
-                0.1,
-                &screen,
-                theme.border,
-                &ctx,
-            );
-            let bottom_row = glyph_rows - 1;
-            let cell = &buf[(6, bottom_row)];
-            assert_ne!(
-                cell.symbol(),
-                " ",
-                "a failed column with no tokens must still draw its lowest block ({glyph_rows} glyph row(s))"
-            );
-            assert_eq!(
-                cell.fg, theme.status_failed,
-                "that block must be in the error colour ({glyph_rows} glyph row(s))"
-            );
-        }
-    }
-
-    #[test]
-    fn draw_signal_strip_reads_history_through_the_detail_axis_tops_never_below_them() {
-        // The strip's own raw columns and the detail's own
-        // bucketed ones are both tiny here -- only the usual
-        // largest step (already folded into `sent_axis_top`) is
-        // large. The strip must still read that history, never a
-        // scale of its own that would draw a 50-token column at
-        // full height for no reason its own size earns: 50 tokens
-        // under a top of 20,000 is `signal_log_fraction(50, 20_000)`'s
-        // own ▃, the eighth it rounds to, not whatever glyph a
-        // smaller top this test didn't pin down would have given.
-        let theme = crate::theme::Theme::for_name(crate::theme::ThemeName::CatppuccinMocha);
-        let zone = test_zone();
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &zone,
-            no_animation: true,
-        };
-        let mut fine_buckets = vec![oscilloscope_core::screens::SignalBucket::default(); 5];
-        fine_buckets[0].sent = 50;
-        let screen = oscilloscope_core::screens::SignalScreen {
-            fine_buckets,
-            now_elapsed_s: Some(0.5),
-            sent_axis_top: 20_000,
-            received_axis_top: 20,
-            ..Default::default()
-        };
-        let area = Rect::new(0, 0, 12, 2);
-        let mut buf = ratatui::buffer::Buffer::empty(area);
-        draw_signal_strip(
-            &mut buf,
-            0,
-            1,
-            6,
-            4,
-            5,
-            5,
-            0,
-            5,
-            0.1,
-            &screen,
-            theme.border,
-            &ctx,
-        );
-        let cell = buf[(6, 0)].symbol().to_string();
-        assert_eq!(
-            cell, "\u{2583}",
-            "50 tokens under a top of 20,000 must draw the eighth that top gives it"
-        );
-    }
-
-    #[test]
-    fn signal_strip_bracket_sits_at_the_left_edge_at_the_runs_start() {
-        // A narrow detail window (20 of the run's 50 strip columns)
-        // right at the run's own start: the bracket's own left edge
-        // is strip column 0, never anything past it.
-        let strip_col_s = signal_strip_column_s(600.0, 50);
-        let (left, _right) = signal_strip_bracket(0, 20, 0.1, strip_col_s, 50);
-        assert_eq!(left, 0);
-    }
-
-    #[test]
-    fn signal_strip_bracket_reaches_the_right_edge_once_the_window_covers_the_whole_run() {
-        // A 300-detail-column run (30s at 100ms/column), the whole
-        // run inside a 300-wide window: the bracket spans every
-        // strip column there is.
-        let strip_col_s = signal_strip_column_s(30.0, 50);
-        let (left, right) = signal_strip_bracket(0, 300, 0.1, strip_col_s, 50);
-        assert_eq!(left, 0);
-        assert_eq!(
-            right, 49,
-            "the bracket must reach the strip's own last column"
-        );
-    }
-
-    #[test]
-    fn signal_strip_bracket_moves_with_the_window_on_a_resize() {
-        let strip_col_s = signal_strip_column_s(600.0, 50);
-        let narrow = signal_strip_bracket(1_000, 80, 0.1, strip_col_s, 50);
-        let wide = signal_strip_bracket(1_000, 160, 0.1, strip_col_s, 50);
-        assert!(
-            wide.1 - wide.0 >= narrow.1 - narrow.0,
-            "a wider detail window must never narrow the bracket: {narrow:?} vs {wide:?}"
-        );
-    }
-}
-
-/// The visible window's own leftmost column (issue #734: shared by
-/// the single-run Signal, its tiles and the Combined Signal, rather
-/// than each copying its own version, and by [`crate::keys::App::
-/// signal_zoom_out`]'s own whole-run rule, issue #862): `focus_col`
-/// (the scrub cursor, or Now while following it) stays on screen,
+/// The visible window's own leftmost column (issue #734), for the
+/// Combined Signal: `focus_col` (the scrub cursor, or Now while
+/// following it) stays on screen,
 /// with up to a quarter of `data_width` still ahead of it once the
 /// trace has run longer than the pane is wide -- a run that still
 /// fits inside `data_width` columns never scrolls at all, column 0
 /// stays the left edge.
-pub(crate) fn trace_window_start(focus_col: usize, data_width: usize) -> usize {
+fn trace_window_start(focus_col: usize, data_width: usize) -> usize {
     focus_col.saturating_sub(data_width * 3 / 4)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn draw_signal_chart(
-    frame: &mut Frame,
-    area: Rect,
-    screen: &oscilloscope_core::screens::SignalScreen,
-    header: &oscilloscope_core::render::Header,
-    wide: bool,
-    border_color: Color,
-    title_override: Option<&str>,
-    axis_label_format: fn(u64) -> String,
-    // A tile's own run colour for its sent trace (issue #698) --
-    // `ctx.theme.accent_primary`, a single-run Signal's own fixed
-    // colour, everywhere else.
-    sent_color: Color,
-    // The real scrub cursor (issue #734), never the shared tree
-    // selection's own column (`screen.cursor_col`, which may follow
-    // a long-finished step instead): `None` while following Now, so
-    // the window keeps the Now sweep in view even when the shared
-    // selection sits somewhere the trace long since scrolled past.
-    // Always `None` for a tile, which has no scrub of its own.
-    scrub_col: Option<usize>,
-    // Whether the Signal is at its own "whole run" zoom (issue
-    // #862: `App::signal_zoom_out` reaches it once the window as
-    // last drawn can no longer show the run's own start and end
-    // together) -- read only when `title_override` is `None`, so a
-    // tile (which always passes one) never needs to care.
-    is_fit: bool,
-    ctx: &DrawCtx,
-) -> usize {
-    let title = title_override
-        .map(str::to_string)
-        .unwrap_or_else(|| signal_title(screen, wide, is_fit));
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_set(ratatui::symbols::border::ROUNDED)
-        .title(tape_block_title(&title, border_color, ctx))
-        .border_style(Style::default().fg(border_color));
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
-    if inner.width == 0 || inner.height == 0 {
-        return 0;
-    }
-    fill_border_rows(frame, inner, border_color);
-
-    // Issue #862: a tile and the Combined Signal keep the fixed 5:2
-    // rows unconditionally (identified the same way every other
-    // tile-only detail here already is, by `title_override`); only
-    // the single-run chart's own rows grow with the pane, and only
-    // it ever draws the run strip above them.
-    let is_tile = title_override.is_some();
-    let sent_top_label = axis_label_format(screen.sent_axis_top);
-    let sent_half_label = axis_label_format(screen.sent_axis_top / 2);
-    let received_top_label = axis_label_format(screen.received_axis_top);
-    // The label field's own width: wide enough for the widest of
-    // the four `axis_label_format` labels, exactly as a tile already
-    // sizes it -- a single run reads its own narrower, exact decade
-    // text right-aligned in this same field (never the other way:
-    // this keeps the gutter, and so every data-aligned row after it
-    // (the strip, the seconds row, every step row), at the same
-    // column a run's own history already pinned it to, `axis_label_
-    // format`'s own `k`-scale text always at least as wide as the
-    // decade series' own for the same top).
-    // The sent side's own labels set the field's width (`0`, the
-    // top and its own half) for a tile: the shared `k`-scale's own
-    // received label is never wider there than the sent ones, so it
-    // overflows its own gutter rather than widening it, same as
-    // `saturating_sub` already lets it. A single run's own received
-    // label can still be wider than its sent ones, so it stays in
-    // this computation there -- the width is always read from
-    // `axis_label_format`'s own text, never the shorter exact-decade
-    // text a single run actually draws, so the gutter (and so the
-    // strip, the seconds row and every step row after it) never
-    // moves just because the decade labels happen to be shorter.
-    let label_width = ["0", sent_top_label.as_str(), sent_half_label.as_str()]
-        .iter()
-        .chain((!is_tile).then_some(&received_top_label.as_str()))
-        .map(|s| s.chars().count())
-        .max()
-        .unwrap_or(1) as u16;
-    // A tile's own axis labels (identified by its own title
-    // override) leave one more blank column before the data starts
-    // than a single run's own axis ever needed (the frames' own
-    // `all--signal--180x48`: the axis row's `0` sits one column
-    // further left than its own dashes' start would otherwise put
-    // it).
-    let gutter = label_width + 1 + u16::from(title_override.is_some());
-    let data_x = inner.x + gutter;
-    let data_width = (inner.width as usize).saturating_sub(gutter as usize);
-    let buf = frame.buffer_mut();
-
-    // The trace's own visible window, decided here (before the
-    // rows below are split between the strip, the burst-naming row,
-    // the step rows and the trace) so that split can tell which of
-    // the run's own step rows will actually be drawn in it, rather
-    // than reserving a row for one that has long since scrolled out
-    // of view.
-    let now_col_abs = screen.now_col.unwrap_or(0);
-    let focus_col = scrub_col.unwrap_or(now_col_abs);
-    // Issue #862: an ended run, while following Now, shows the
-    // window ending at Run End only when the last burst is still
-    // inside it -- otherwise (a cool-down far longer than the
-    // window) the window is placed with the last non-empty column
-    // three quarters of the way across, the same share a live
-    // window keeps ahead of its own focus column, so the burst that
-    // actually matters is never a flat line again.
-    let start_col = if is_fit {
-        // The whole-run fit zoom's own definition (issue #862: "the
-        // column is the run's length divided by the width") already
-        // puts the run's own last column at or near the pane's own
-        // right edge by construction -- the live share's own 3/4
-        // lookahead below, built for a trace that keeps growing,
-        // would otherwise read that as room to scroll into and pull
-        // the window off the run's own start for no reason.
-        0
-    } else if scrub_col.is_none() && header.run_end_ts.is_some() {
-        let ends_at_run_end = now_col_abs.saturating_sub(data_width.saturating_sub(1));
-        match screen.buckets.iter().rposition(|b| b.sent + b.received > 0) {
-            Some(col) if col >= ends_at_run_end && col < ends_at_run_end + data_width => {
-                ends_at_run_end
-            }
-            Some(col) => trace_window_start(col, data_width),
-            None => ends_at_run_end,
-        }
-    } else {
-        trace_window_start(focus_col, data_width)
-    };
-
-    let strip_glyph_rows = if is_tile {
-        0
-    } else {
-        signal_strip_glyph_rows(inner.height)
-    };
-    let strip_rows: u16 = if strip_glyph_rows == 0 {
-        0
-    } else {
-        strip_glyph_rows + 1
-    };
-    let burst_row_height: usize = if is_tile {
-        0
-    } else {
-        usize::from(
-            screen
-                .burst_labels
-                .iter()
-                .any(|b| b.col >= start_col && b.col < start_col + data_width),
-        )
-    };
-    let (sent_rows, received_rows): (usize, usize) = if is_tile {
-        (SIGNAL_SENT_ROWS, SIGNAL_RECEIVED_ROWS)
-    } else {
-        // The step rows get exactly the height their own content
-        // needs, never more (the fixed 8-row chart used to leave
-        // the rest blank at a tall terminal); the trace gets
-        // everything else, down to its own minimum. Issue #862: the
-        // step rows' own share counts only the rows that will
-        // actually draw inside the window just chosen above, never
-        // every row the run has ever started -- a document with
-        // many top-level steps must never hold the trace down to
-        // its own minimum for rows that have long since scrolled
-        // out of view.
-        // No separator row reserved here (it is never drawn for a
-        // single run at all, freeing a row for the strip before
-        // any step row has to give way -- see the `is_tile` guard
-        // around the separator's own draw call, below).
-        let visible_step_rows = screen
-            .step_rows
-            .iter()
-            .filter(|row| signal_step_row_is_visible(row, start_col, data_width))
-            .count();
-        let fixed_overhead =
-            strip_rows as usize + burst_row_height + 1 /* seconds row */ + 1 /* totals */;
-        let min_trace_total = SIGNAL_SENT_ROWS_MIN + 1 + SIGNAL_RECEIVED_ROWS_MIN;
-        let remaining = (inner.height as usize).saturating_sub(fixed_overhead);
-        let step_rows_height = remaining
-            .saturating_sub(min_trace_total)
-            .min(visible_step_rows);
-        let trace_total = remaining
-            .saturating_sub(step_rows_height)
-            .max(min_trace_total);
-        signal_trace_rows(trace_total)
-    };
-    let chart_rows = sent_rows + 1 + received_rows;
-    // A tile keeps its own long-standing, looser minimum (its chart
-    // rows plus 2); a single run's own true minimum also reserves
-    // the strip, the seconds row and the separator/Totals rows, so
-    // the layout below is never asked to lay out a trace taller
-    // than what's actually left once those are accounted for.
-    let min_inner_height = if is_tile {
-        chart_rows as u16 + 2
-    } else {
-        strip_rows + (SIGNAL_SENT_ROWS_MIN + 1 + SIGNAL_RECEIVED_ROWS_MIN) as u16 + 1 + 1
-    };
-    if inner.height < min_inner_height {
-        return 0;
-    }
-    let axis_row_y = inner.y + strip_rows + sent_rows as u16;
-
-    // Issue #862: a single run labels every row whose own span
-    // contains an exact decade (§3.5), never just the top and a
-    // linear half -- a tile and the Combined Signal keep their own
-    // linear top/half labelling (`axis_label_format`, the shared-
-    // scale formatter) unchanged.
-    let sent_decade_labels =
-        (!is_tile).then(|| signal_log_row_labels(screen.sent_axis_top, sent_rows));
-    let received_decade_labels =
-        (!is_tile).then(|| signal_log_row_labels(screen.received_axis_top, received_rows));
-
-    let dim = Style::default().fg(ctx.theme.dim);
-    let border_style = Style::default().fg(border_color);
-    // A label right-aligned in its own field: the padding before it
-    // stays border-coloured, only the text itself is `fg.faint`
-    // (from the frames: `80 t`, shorter than `600 t`, is not drawn
-    // with a dim leading space).
-    let axis_label = |buf: &mut ratatui::buffer::Buffer, y: u16, text: &str| {
-        let pad = (label_width as usize).saturating_sub(text.chars().count());
-        buf.set_string(inner.x, y, " ".repeat(pad), border_style);
-        buf.set_string(inner.x + pad as u16, y, text, dim);
-    };
-    if is_tile {
-        axis_label(buf, inner.y + strip_rows, &sent_top_label);
-        axis_label(
-            buf,
-            inner.y + strip_rows + sent_rows as u16 / 2,
-            &sent_half_label,
-        );
-        axis_label(buf, axis_row_y, "0");
-        buf.set_string(data_x - 1, axis_row_y, " ", dim);
-        axis_label(
-            buf,
-            inner.y + strip_rows + chart_rows as u16 - 1,
-            &received_top_label,
-        );
-    } else {
-        // Sent rows read top to bottom on screen, bottom to top in
-        // [`signal_log_row_labels`]' own `rows[0]` = the axis-
-        // adjacent row -- reversed here to walk the screen rows in
-        // their own drawing order.
-        if let Some(labels) = &sent_decade_labels {
-            for (i, label) in labels.iter().rev().enumerate() {
-                let y = inner.y + strip_rows + i as u16;
-                let text = label.map(signal_decade_label_text).unwrap_or_default();
-                axis_label(buf, y, &text);
-            }
-        }
-        axis_label(buf, axis_row_y, "0");
-        buf.set_string(data_x - 1, axis_row_y, " ", dim);
-        if let Some(labels) = &received_decade_labels {
-            for (i, label) in labels.iter().enumerate() {
-                let y = axis_row_y + 1 + i as u16;
-                let text = label.map(signal_decade_label_text).unwrap_or_default();
-                axis_label(buf, y, &text);
-            }
-        }
-    }
-
-    let sent_style = Style::default().fg(sent_color);
-    let received_style = Style::default().fg(ctx.theme.status_done);
-    let dim_sent_style = sent_style.add_modifier(Modifier::DIM);
-    let dim_received_style = received_style.add_modifier(Modifier::DIM);
-    let now_sweep_style = Style::default()
-        .fg(ctx.theme.accent_primary)
-        .add_modifier(Modifier::BOLD);
-
-    // The trace's own visible window: a run that outgrows the pane's
-    // own width keeps scrolling so the scrub cursor (or Now, while
-    // following it) never runs off the right edge -- every bucket,
-    // mark, step row and seconds label below reads at `start_col +
-    // col`, never the bare column index on its own. Issue #734: the
-    // real scrub cursor, never `screen.cursor_col` (which, with no
-    // scrub of its own, falls back to the shared tree selection's
-    // own column -- a long-finished step's, say), or an old
-    // selection parks the window there forever while Now sweeps on
-    // off screen.
-    // `None` (no run started yet) must stay sweep-less, never fall
-    // back to column 0 the way `now_col_abs`'s own window-math
-    // default does.
-    let sweep_col = screen
-        .now_col
-        .and_then(|c| c.checked_sub(start_col))
-        .filter(|&c| c < data_width)
-        .unwrap_or(usize::MAX);
-    let cursor_col = screen
-        .cursor_col
-        .and_then(|c| c.checked_sub(start_col))
-        .filter(|&c| c < data_width);
-
-    // Two passes: first every column's own glyphs (if any), so the
-    // second pass can tell each sent/received row's own blank cells
-    // apart by whether they come before or after that row's own
-    // first real glyph (from the frames: a row with two separate
-    // bars stays accent/received-tinted across the gap between
-    // them, not just at the bars themselves).
-    let mut sent_glyphs = vec![vec![None; data_width]; sent_rows];
-    let mut received_glyphs = vec![vec![None; data_width]; received_rows];
-    let mut sent_live_cols = vec![false; data_width];
-    let mut received_live_cols = vec![false; data_width];
-    for col in 0..data_width {
-        let bucket = screen.buckets.get(start_col + col);
-        let (sent, sent_live) = bucket.map(|b| (b.sent, b.sent_live)).unwrap_or((0, false));
-        let (received, received_live) = bucket
-            .map(|b| (b.received, b.received_live))
-            .unwrap_or((0, false));
-        sent_live_cols[col] = sent_live;
-        received_live_cols[col] = received_live;
-        let sent_col = if is_tile {
-            signal_sent_column(sent, screen.sent_axis_top, sent_rows)
-        } else {
-            signal_log_sent_column(sent, screen.sent_axis_top, sent_rows)
-        };
-        for (i, cell) in sent_col.into_iter().enumerate() {
-            sent_glyphs[i][col] = cell;
-        }
-        let received_col = if is_tile {
-            signal_received_column(received, screen.received_axis_top, received_rows)
-        } else {
-            signal_log_received_column(received, screen.received_axis_top, received_rows)
-        };
-        for (i, cell) in received_col.into_iter().enumerate() {
-            received_glyphs[i][col] = cell;
-        }
-    }
-    for (i, row) in sent_glyphs.iter().enumerate() {
-        // `sent_glyphs`' own index is top-down; a single run's own
-        // decade labels are bottom-up (axis-adjacent first) -- a
-        // tile keeps the old top/half rule, which this still reads
-        // correctly since `sent_decade_labels` is `None` there.
-        let labeled = match &sent_decade_labels {
-            Some(labels) => labels[sent_rows - 1 - i].is_some(),
-            None => i == 0 || i == sent_rows / 2,
-        };
-        let first_filled = row.iter().position(Option::is_some).unwrap_or(usize::MAX);
-        let y = inner.y + strip_rows + i as u16;
-        let gutter_style = if labeled {
-            dim
-        } else {
-            Style::default().fg(border_color)
-        };
-        buf.set_string(data_x - 1, y, " ", gutter_style);
-        for col in 0..data_width {
-            let x = data_x + col as u16;
-            if col > sweep_col {
-                buf.set_string(x, y, " ", now_sweep_style);
-            } else if let Some(ch) = row[col] {
-                // A filled cell keeps its own sent/live colour even
-                // at the sweep -- only an empty one there draws the
-                // sweep's own rule instead (a running prompt's live
-                // estimate must still read `≈`, not the sweep's own
-                // bold accent, once it lands in the Now column).
-                let style = if sent_live_cols[col] {
-                    dim_sent_style
-                } else {
-                    sent_style
-                };
-                buf.set_string(x, y, ch.to_string(), style);
-            } else if col == sweep_col {
-                buf.set_string(x, y, "\u{2503}", now_sweep_style);
-            } else if col >= first_filled {
-                buf.set_string(x, y, " ", sent_style);
-            } else {
-                let style = if labeled {
-                    dim
-                } else {
-                    Style::default().fg(border_color)
-                };
-                buf.set_string(x, y, " ", style);
-            }
-        }
-    }
-    for (i, row) in received_glyphs.iter().enumerate() {
-        let labeled = match &received_decade_labels {
-            Some(labels) => labels[i].is_some(),
-            None => i == received_rows - 1,
-        };
-        let first_filled = row.iter().position(Option::is_some).unwrap_or(usize::MAX);
-        let y = axis_row_y + 1 + i as u16;
-        let gutter_style = if labeled {
-            dim
-        } else {
-            Style::default().fg(border_color)
-        };
-        buf.set_string(data_x - 1, y, " ", gutter_style);
-        for col in 0..data_width {
-            let x = data_x + col as u16;
-            if col > sweep_col {
-                buf.set_string(x, y, " ", now_sweep_style);
-            } else if let Some(ch) = row[col] {
-                let style = if received_live_cols[col] {
-                    dim_received_style
-                } else {
-                    received_style
-                };
-                buf.set_string(x, y, ch.to_string(), style);
-            } else if col == sweep_col {
-                buf.set_string(x, y, "\u{2503}", now_sweep_style);
-            } else if col >= first_filled {
-                buf.set_string(x, y, " ", received_style);
-            } else {
-                let style = if labeled {
-                    dim
-                } else {
-                    Style::default().fg(border_color)
-                };
-                buf.set_string(x, y, " ", style);
-            }
-        }
-    }
-
-    // The axis row: `─` for the past, `╌` for the plan ahead, the
-    // run's own marks (`✓`/`◆`) over whichever it is.
-    let marks: std::collections::BTreeMap<usize, oscilloscope_core::screens::SignalMark> =
-        screen.marks.iter().copied().collect();
-    for col in 0..data_width {
-        let x = data_x + col as u16;
-        let ahead = col > sweep_col;
-        let (ch, style) = if col == sweep_col {
-            ('\u{2503}', now_sweep_style)
-        } else {
-            match marks.get(&(start_col + col)) {
-                Some(oscilloscope_core::screens::SignalMark::Done) => {
-                    ('\u{2713}', Style::default().fg(ctx.theme.status_done))
-                }
-                Some(oscilloscope_core::screens::SignalMark::Decision) => (
-                    '\u{25c6}',
-                    Style::default()
-                        .fg(ctx.theme.accent_secondary)
-                        .add_modifier(Modifier::BOLD),
-                ),
-                None if ahead => ('\u{254c}', dim),
-                None => ('\u{2500}', Style::default().fg(ctx.theme.border)),
-            }
-        };
-        buf.set_string(x, axis_row_y, ch.to_string(), style);
-    }
-
-    // The scrub cursor, once it differs from Now: a distinct
-    // selection tint down the whole chart's own height, never the
-    // sweep's own bold accent -- the two stay visually apart even
-    // when only one column separates them.
-    if let Some(c) = cursor_col {
-        if c != sweep_col {
-            let cursor_rect = Rect {
-                x: data_x + c as u16,
-                y: inner.y + strip_rows,
-                width: 1,
-                height: chart_rows as u16,
-            };
-            buf.set_style(cursor_rect, Style::default().bg(ctx.theme.selection_bg));
-        }
-    }
-
-    // Issue #862: the run strip sits above the sent rows, on the
-    // same scale as the detail (its own ceiling the two axes'
-    // combined, since each strip column holds sent and received
-    // together) -- never drawn for a tile or the Combined Signal.
-    if !is_tile {
-        let column_s = (screen.column_ms.max(1) as f64) / 1_000.0;
-        draw_signal_strip(
-            frame.buffer_mut(),
-            inner.y,
-            strip_glyph_rows,
-            data_x,
-            label_width,
-            inner.x,
-            data_width,
-            start_col,
-            data_width,
-            column_s,
-            screen,
-            border_color,
-            ctx,
-        );
-    }
-    let seconds_row_y = axis_row_y + 1 + received_rows as u16;
-    draw_signal_seconds_row(
-        frame,
-        seconds_row_y,
-        data_x,
-        data_width,
-        start_col,
-        screen,
-        wide,
-        title_override.is_none(),
-        ctx,
-    );
-    let burst_row_y = seconds_row_y + 1;
-    if burst_row_height > 0 {
-        draw_signal_burst_labels(
-            frame,
-            burst_row_y,
-            data_x,
-            inner.x + inner.width,
-            start_col,
-            data_width,
-            screen,
-            ctx,
-        );
-    }
-    let step_rows_y = burst_row_y + burst_row_height as u16;
-    // A tile reserves the separator and Totals rows; a single run
-    // never draws the separator at all, reserving only Totals.
-    let step_rows_available = (inner.y + inner.height)
-        .saturating_sub(step_rows_y)
-        .saturating_sub(if is_tile { 2 } else { 1 });
-    if title_override.is_some() {
-        draw_signal_tile_finished_labels(
-            frame,
-            Rect {
-                x: inner.x,
-                y: step_rows_y,
-                width: inner.width,
-                height: step_rows_available,
-            },
-            data_x,
-            start_col,
-            &screen.tile_finished_labels,
-            ctx,
-        );
-    } else {
-        draw_signal_step_rows(
-            frame,
-            Rect {
-                x: inner.x,
-                y: step_rows_y,
-                width: inner.width,
-                height: step_rows_available,
-            },
-            data_x,
-            start_col,
-            data_width,
-            screen,
-            ctx,
-        );
-    }
-    let totals_y = inner.y + inner.height - 1;
-    // Issue #862: the single-run chart no longer reserves a row for
-    // the separator rule above Totals -- its own row (one of the
-    // strip's own two) comes from there first, before any step row
-    // ever gives way. A tile keeps its own separator unchanged.
-    if is_tile {
-        let sep_y = totals_y - 1;
-        frame.buffer_mut().set_string(
-            inner.x,
-            sep_y,
-            "\u{2500}".repeat(inner.width as usize),
-            Style::default().fg(ctx.theme.border),
-        );
-    }
-    draw_totals_row(
-        frame,
-        Rect {
-            x: inner.x,
-            y: totals_y,
-            width: inner.width,
-            height: 1,
-        },
-        header,
-        false,
-        None,
-        Some(border_color),
-        ctx,
-    );
-    start_col
-}
-
-/// Issue #862's own round-tick steps for the run strip's own axis
-/// row (§2.2): nice multiples of a second, widening as the run
-/// grows, never the detail's own fine `signal_mark_step_s` series
-/// (meant for a far denser row).
-const SIGNAL_STRIP_TICK_STEPS_S: [f64; 15] = [
-    1.0, 2.0, 5.0, 10.0, 30.0, 60.0, 120.0, 300.0, 600.0, 900.0, 1_800.0, 3_600.0, 7_200.0,
-    14_400.0, 28_800.0,
-];
-
-/// The smallest step from [`SIGNAL_STRIP_TICK_STEPS_S`] that keeps
-/// every tick at least `MIN_GAP_COLS` columns from its neighbour
-/// across the strip's own `data_width` -- the widest step, for a
-/// run so long even the coarsest step still crowds, if none does.
-fn signal_strip_tick_step_s(total_span_s: f64, data_width: usize) -> f64 {
-    const MIN_GAP_COLS: f64 = 8.0;
-    for &step in &SIGNAL_STRIP_TICK_STEPS_S {
-        let ticks = (total_span_s / step).ceil().max(1.0);
-        if data_width as f64 / ticks >= MIN_GAP_COLS {
-            return step;
-        }
-    }
-    *SIGNAL_STRIP_TICK_STEPS_S.last().unwrap()
-}
-
-/// A strip tick's own label (§2.2: `0`, `2m`, `4m`): exact, never
-/// rounded to the nearest minute (a tick at 90s reads `1m30s`,
-/// never a misleading `2m`) -- bare `0` at the run's own start, a
-/// trailing unit dropped only when it is exactly zero.
-fn signal_strip_tick_label(seconds: f64) -> String {
-    let total = seconds.max(0.0).round() as u64;
-    if total == 0 {
-        return "0".to_string();
-    }
-    if total < 60 {
-        return format!("{total}s");
-    }
-    if total < 3_600 {
-        let m = total / 60;
-        let s = total % 60;
-        return if s == 0 {
-            format!("{m}m")
-        } else {
-            format!("{m}m{s:02}s")
-        };
-    }
-    let h = total / 3_600;
-    let m = (total % 3_600) / 60;
-    let s = total % 60;
-    if m == 0 && s == 0 {
-        format!("{h}h")
-    } else if s == 0 {
-        format!("{h}h{m:02}m")
-    } else {
-        format!("{h}h{m:02}m{s:02}s")
-    }
-}
-
-/// Every fine (100 ms) bucket's own tokens and failure flag,
-/// folded into the strip's own, usually coarser, `data_width`
-/// columns by [`signal_strip_col_of_seconds`] -- the one mapping
-/// [`draw_signal_strip`]'s blocks share with its own ticks and
-/// bracket, so a burst always sits under its own time on the axis
-/// below it.
-fn signal_strip_totals(
-    fine_buckets: &[oscilloscope_core::screens::SignalBucket],
-    data_width: usize,
-    strip_col_s: f64,
-) -> Vec<(u64, bool)> {
-    let mut totals = vec![(0u64, false); data_width];
-    if data_width == 0 {
-        return totals;
-    }
-    for (i, bucket) in fine_buckets.iter().enumerate() {
-        let offset_s = i as f64 * 0.1;
-        let col = signal_strip_col_of_seconds(offset_s, strip_col_s).min(data_width - 1);
-        totals[col].0 += bucket.sent + bucket.received;
-        totals[col].1 |= bucket.failed;
-    }
-    totals
-}
-
-/// §2.2's run strip: one row of block glyphs for the whole run so
-/// far (the whole run, once it has ended), fitted to the chart's
-/// own width, plus its own axis row -- round ticks, and a bracket
-/// marking the detail's own visible span, moving with zoom and
-/// scrub. Three glyph rows, on the same logarithmic scale across
-/// them, once `glyph_rows` is 3 rather than 1 (issue #862: a tall
-/// enough chart pane). Drawn only for the single-run Signal; a
-/// tile and the Combined Signal never call this (§5, out of scope
-/// there).
-#[allow(clippy::too_many_arguments)]
-fn draw_signal_strip(
-    buf: &mut ratatui::buffer::Buffer,
-    y: u16,
-    glyph_rows: u16,
-    data_x: u16,
-    label_width: u16,
-    gutter_x: u16,
-    data_width: usize,
-    detail_start_col: usize,
-    detail_data_width: usize,
-    column_s: f64,
-    screen: &oscilloscope_core::screens::SignalScreen,
-    border_color: Color,
-    ctx: &DrawCtx,
-) {
-    let dim = Style::default().fg(ctx.theme.dim);
-    let border_style = Style::default().fg(border_color);
-    if glyph_rows == 0 {
-        return;
-    }
-    // "Run", right-aligned in the same gutter field the token axis
-    // labels use, on the glyph row nearest the axis only -- every
-    // other glyph row, and the axis/tick row below them, leave the
-    // gutter blank, the same as the detail's own axis row does past
-    // its own `0`.
-    let run_label = "Run";
-    let label_y = y + glyph_rows - 1;
-    let pad = (label_width as usize).saturating_sub(run_label.chars().count());
-    for row in 0..glyph_rows {
-        let ry = y + row;
-        if ry == label_y {
-            buf.set_string(gutter_x, ry, " ".repeat(pad), border_style);
-            buf.set_string(gutter_x + pad as u16, ry, run_label, dim);
-        } else {
-            buf.set_string(gutter_x, ry, " ".repeat(label_width as usize), border_style);
-        }
-        buf.set_string(data_x - 1, ry, " ", border_style);
-    }
-    let axis_y = y + glyph_rows;
-    buf.set_string(
-        gutter_x,
-        axis_y,
-        " ".repeat(label_width as usize),
-        border_style,
-    );
-    buf.set_string(data_x - 1, axis_y, " ", border_style);
-
-    if data_width == 0 {
-        return;
-    }
-    // Issue #862: the strip's own column span is the run's length
-    // so far divided by its own width, never finer than 100 ms --
-    // never the detail's own zoom, which would otherwise widen and
-    // narrow the strip's resolution for no reason of the strip's
-    // own. Always read from `fine_buckets` (always 100 ms), never
-    // `buckets` (whatever the detail is zoomed to).
-    let run_elapsed_s = screen.now_elapsed_s.unwrap_or(0.0);
-    let strip_col_s = signal_strip_column_s(run_elapsed_s, data_width);
-    let totals = signal_strip_totals(&screen.fine_buckets, data_width, strip_col_s);
-    // Issue #862's own axis-top rule: the first decade that holds
-    // the largest strip column, the largest detail column at the
-    // zoom being drawn, and the usual largest step when history
-    // has one -- never below `sent_axis_top`/`received_axis_top`,
-    // the detail's own two tops, but not the same value as either:
-    // a strip column holds both directions together where the
-    // detail keeps them on two separate scales, so the strip's own
-    // top often reads a decade coarser than the detail's, never
-    // clipping a column for no reason its own size didn't earn.
-    let strip_max = totals.iter().map(|(t, _)| *t).max().unwrap_or(0);
-    let detail_max = screen
-        .buckets
-        .iter()
-        .map(|b| b.sent + b.received)
-        .max()
-        .unwrap_or(0);
-    let detail_top = screen.sent_axis_top.max(screen.received_axis_top);
-    let axis_top = oscilloscope_core::screens::signal_log_decade_min(
-        oscilloscope_core::screens::SIGNAL_LOG_AXIS_FLOOR,
-        strip_max.max(detail_max).max(detail_top),
-    );
-
-    let fill_style = Style::default().fg(ctx.theme.accent_primary);
-    let error_style = Style::default().fg(ctx.theme.status_failed);
-    if glyph_rows == 1 {
-        for (col, &(total, failed)) in totals.iter().enumerate() {
-            let x = data_x + col as u16;
-            match signal_log_fraction(total, axis_top) {
-                Some(frac) => {
-                    let ch = signal_sent_partial_glyph(frac);
-                    let style = if failed { error_style } else { fill_style };
-                    buf.set_string(x, y, ch.to_string(), style);
-                }
-                // A failed step with no tokens of its own still
-                // marks its column -- the lowest block, in the
-                // error colour, same as a failed step that did
-                // earn tokens already draws.
-                None if failed => {
-                    buf.set_string(
-                        x,
-                        y,
-                        signal_sent_partial_glyph(0.0).to_string(),
-                        error_style,
-                    );
-                }
-                None => {
-                    buf.set_string(x, y, " ", border_style);
-                }
-            }
-        }
-    } else {
-        for (col, &(total, failed)) in totals.iter().enumerate() {
-            let x = data_x + col as u16;
-            let mut glyphs = signal_log_sent_column(total, axis_top, glyph_rows as usize);
-            if failed && glyphs.iter().all(Option::is_none) {
-                if let Some(last) = glyphs.last_mut() {
-                    *last = Some(signal_sent_partial_glyph(0.0));
-                }
-            }
-            let style = if failed { error_style } else { fill_style };
-            for (i, cell) in glyphs.into_iter().enumerate() {
-                let ry = y + i as u16;
-                match cell {
-                    Some(ch) => buf.set_string(x, ry, ch.to_string(), style),
-                    None => buf.set_string(x, ry, " ", border_style),
-                };
-            }
-        }
-    }
-
-    // The axis row: round ticks, and the bracket marking the
-    // detail's own visible span.
-    let total_span_s = (data_width as f64) * strip_col_s;
-    let step_s = signal_strip_tick_step_s(total_span_s.max(1.0), data_width);
-    buf.set_string(data_x, axis_y, " ".repeat(data_width), dim);
-    let (bracket_left, bracket_right) = signal_strip_bracket(
-        detail_start_col,
-        detail_data_width,
-        column_s,
-        strip_col_s,
-        data_width,
-    );
-    let bracket_right = bracket_right.min(data_width.saturating_sub(1));
-    // A tick whose own label the bracket would land inside is left
-    // out whole, never drawn then partly overwritten.
-    let overlaps_bracket = |col: usize, label_end: usize| {
-        (bracket_left >= col && bracket_left < label_end)
-            || (bracket_right >= col && bracket_right < label_end)
-    };
-    let mut t = 0.0;
-    loop {
-        // The same mapping the blocks above and the bracket both
-        // use -- a tick never stands over a column its own time
-        // doesn't actually fall in.
-        let col = signal_strip_col_of_seconds(t, strip_col_s);
-        if col >= data_width {
-            break;
-        }
-        let label = signal_strip_tick_label(t);
-        let x = data_x + col as u16;
-        let label_end = col + label.chars().count();
-        if label_end <= data_width && !overlaps_bracket(col, label_end) {
-            buf.set_string(x, axis_y, &label, dim);
-        }
-        t += step_s;
-    }
-
-    // The bracket's own corner glyph overwrites exactly the one
-    // cell it lands on, same as a tick landing on the Now column
-    // already does to that column's own mark.
-    let bracket_style = Style::default()
-        .fg(ctx.theme.accent_primary)
-        .add_modifier(Modifier::BOLD);
-    if bracket_left < data_width {
-        buf.set_string(
-            data_x + bracket_left as u16,
-            axis_y,
-            "\u{2514}",
-            bracket_style,
-        );
-    }
-    if bracket_right < data_width && bracket_right != bracket_left {
-        buf.set_string(
-            data_x + bracket_right as u16,
-            axis_y,
-            "\u{2518}",
-            bracket_style,
-        );
-    }
-}
-
-/// The seconds-mark row: ticks in the one duration format every
-/// Signal screen's second marks share (issue #734,
-/// `format_signal_elapsed`), spaced widely enough
-/// (`signal_mark_step_s`) that the farthest one this row ever draws
-/// never overlaps its neighbour, replaced at the Now column by its
-/// own label -- with at least one blank column always kept between
-/// a tick and that label, on either side -- and, at the full width
-/// tier, `Ahead · plan order · usually ends <clock>` after it.
-#[allow(clippy::too_many_arguments)]
-fn draw_signal_seconds_row(
-    frame: &mut Frame,
-    y: u16,
-    data_x: u16,
-    data_width: usize,
-    start_col: usize,
-    screen: &oscilloscope_core::screens::SignalScreen,
-    wide: bool,
-    // A tile's own seconds row (identified the same way its own
-    // extra gutter column is, by `title_override`) drops the
-    // `Ahead`/`Ahead · plan order · usually ends ...` label after
-    // Now entirely -- the frame leaves the rest of the row blank.
-    show_ahead_label: bool,
-    ctx: &DrawCtx,
-) {
-    let dim = Style::default().fg(ctx.theme.dim);
-    // The whole data region starts dim (from the frames: the design
-    // text never says so, but every cell past the gutter on this
-    // row, ticks and the gaps between them alike, reads `fg.faint`
-    // in the frame, not a plain border-coloured blank).
-    frame
-        .buffer_mut()
-        .set_string(data_x, y, " ".repeat(data_width), dim);
-
-    let now_label_col = screen
-        .now_col
-        .and_then(|c| c.checked_sub(start_col))
-        .filter(|&c| c < data_width)
-        .map(|c| c.saturating_sub(1));
-    let now_x = now_label_col.map(|c| data_x + c as u16);
-    let now_style = Style::default()
-        .fg(ctx.theme.accent_primary)
-        .add_modifier(Modifier::BOLD);
-    let now_label_full = now_x.map(|_| {
-        let clock = screen
-            .now_ts
-            .as_deref()
-            .and_then(|t| oscilloscope_core::format::format_clock_time(t, ctx.zone))
-            .unwrap_or_default();
-        let elapsed = screen
-            .now_elapsed_s
-            .map(oscilloscope_core::format::format_duration)
-            .unwrap_or_default();
-        format!("Now {clock} \u{b7} {elapsed}  ")
-    });
-    let ahead_label_full = if show_ahead_label {
-        now_x.map(|_| {
-            if !wide {
-                "Ahead \u{25b8}".to_string()
-            } else {
-                match screen
-                    .ahead_eta_ts
-                    .as_deref()
-                    .and_then(|eta| oscilloscope_core::format::format_clock_time(eta, ctx.zone))
-                {
-                    Some(eta_clock) => {
-                        format!("Ahead \u{b7} plan order \u{b7} usually ends {eta_clock}")
-                    }
-                    None => "Ahead".to_string(),
-                }
-            }
-        })
-    } else {
-        None
-    };
-    // Issue #690: the row's own usable width keeps one trailing
-    // blank column before the pane's own right border, the same gap
-    // every tick and label already clears everywhere else on this
-    // row -- without it, whatever draws last here (a short `Ahead`,
-    // or the lone tick past it) can run flush up to the border with
-    // nothing between them.
-    let content_width = data_width.saturating_sub(1);
-    // #734: cut Now (and Ahead after it)
-    // to fit the room left to the pane's own right edge, Ahead
-    // dropped first, never running either past it.
-    let (now_text, ahead_text) = match (&now_label_full, now_label_col) {
-        (Some(label), Some(c)) => {
-            let budget = content_width.saturating_sub(c);
-            let (now_text, ahead_text) =
-                cut_now_and_ahead_label(label, ahead_label_full.as_deref(), budget);
-            (Some(now_text), ahead_text)
-        }
-        _ => (None, None),
-    };
-    let ahead_x = match (now_x, &now_text) {
-        (Some(x), Some(t)) if ahead_text.is_some() => Some(x + t.chars().count() as u16),
-        _ => None,
-    };
-    let occupied_end = match (ahead_x, &ahead_text) {
-        (Some(x), Some(t)) => x + t.chars().count() as u16,
-        _ => match (now_x, &now_text) {
-            (Some(x), Some(t)) => x + t.chars().count() as u16,
-            _ => now_label_col.map(|c| data_x + c as u16).unwrap_or(data_x),
-        },
-    };
-
-    // Issue #862: seconds per column, as a float -- never rounded
-    // or floored to a whole column first, or every zoom step from
-    // 2 s per column up puts its ticks (and so the gap the Now
-    // label is cut to fit) in the wrong place, disagreeing with
-    // where the trace itself and the Now sweep actually land.
-    let column_s = (screen.column_ms.max(1) as f64) / 1_000.0;
-    let cols_per_second = 1.0 / column_s;
-    // Issue #734: the step between tick labels, wide enough that the
-    // farthest one this row will ever show (`format_signal_elapsed`'s
-    // own text, at the window's own right edge) never runs into its
-    // neighbour -- the same rule the Combined Signal's own seconds
-    // row uses.
-    let max_elapsed_for_spacing = (start_col + content_width) as f64 * column_s;
-    let seconds_step =
-        oscilloscope_core::format::signal_mark_step_s(cols_per_second, max_elapsed_for_spacing);
-    let mut seconds = 0u64;
-    loop {
-        // The same bucket a timestamp this far into the run would
-        // land in (`screens::build_signal`'s own `col_of`): floored,
-        // never rounded, so a tick never reads one column later than
-        // the burst it is marking actually started.
-        let abs_col_f = (seconds as f64) / column_s;
-        if abs_col_f < start_col as f64 {
-            seconds += seconds_step;
-            continue;
-        }
-        let col = (abs_col_f - start_col as f64).floor() as usize;
-        if col >= content_width {
-            break;
-        }
-        let x = data_x + col as u16;
-        let text = oscilloscope_core::format::format_signal_elapsed(seconds as f64);
-        if col + text.chars().count() > content_width {
-            break;
-        }
-        // At least one blank column always separates a tick from
-        // the Now label (#734: the shared
-        // `mark_clears_label`, the Combined Signal's own seconds
-        // row also uses).
-        let before_now = match now_x {
-            Some(n) => mark_clears_label(x as usize, text.chars().count(), n as usize, usize::MAX),
-            None => true,
-        };
-        let after_everything = wide && x > occupied_end;
-        if before_now {
-            frame.buffer_mut().set_string(x, y, &text, dim);
-        } else if after_everything {
-            frame.buffer_mut().set_string(x, y, &text, dim);
-            break;
-        }
-        seconds += seconds_step;
-    }
-
-    if let (Some(x), Some(label)) = (now_x, &now_text) {
-        frame.buffer_mut().set_string(x, y, label, now_style);
-    }
-    if let (Some(x), Some(label)) = (ahead_x, &ahead_text) {
-        frame.buffer_mut().set_string(x, y, label, dim);
-    }
-}
-
-/// One step row's own styled fragments (§2.2's "step rows under the
-/// axis"), already positioned left to right -- the caller draws each
-/// in turn, clipping to the pane's own right edge, the row's own
-/// start column (`row.col`) included: a tool bar that started before
-/// the trace's own visible window still draws this same text, from
-/// the window's own left edge, with whatever of it still fits
-/// (issue #734).
-fn signal_step_row_spans(
-    row: &oscilloscope_core::screens::SignalStepRow,
-    visible_col: usize,
-    screen: &oscilloscope_core::screens::SignalScreen,
-    is_last: bool,
-    ctx: &DrawCtx,
-) -> Vec<(String, Style)> {
-    use oscilloscope_core::screens::SignalStepKind;
-    let muted = Style::default().fg(ctx.theme.fg_muted);
-    let faint = Style::default().fg(ctx.theme.dim);
-    let default = Style::default().fg(ctx.theme.text);
-    let bold = default.add_modifier(Modifier::BOLD);
-    let mut spans = Vec::new();
-    match &row.kind {
-        SignalStepKind::Prompt { rest } => {
-            let glyph = tape_glyph(row.row_kind, row.status);
-            spans.push((
-                format!("{glyph} {} ", row.label),
-                tape_glyph_style(row.row_kind, row.status, ctx.theme),
-            ));
-            spans.push((rest.clone(), muted));
-        }
-        SignalStepKind::Tool { end_col, text } => {
-            let style = tape_glyph_style(row.row_kind, row.status, ctx.theme);
-            let prefix = format!("\u{2501} {text} ");
-            let used_cols = visible_col + prefix.chars().count();
-            let fill = end_col.saturating_add(1).saturating_sub(used_cols);
-            spans.push((format!("{prefix}{}", "\u{2501}".repeat(fill)), style));
-        }
-        SignalStepKind::Decision { released, suffix } => {
-            spans.push((
-                format!("\u{25c6} {} \u{b7} ", row.label),
-                Style::default()
-                    .fg(ctx.theme.accent_secondary)
-                    .add_modifier(Modifier::BOLD),
-            ));
-            for (i, item) in released.iter().enumerate() {
-                if i > 0 {
-                    spans.push((" \u{b7} ".to_string(), muted));
-                }
-                spans.push((format!("{} ", item.label), default));
-                if let Some(tokens) = item.tokens {
-                    spans.push((
-                        format!("{} ", oscilloscope_core::format::format_tokens(tokens)),
-                        bold,
-                    ));
-                }
-                if let Some(dev) = item.dev_pct {
-                    spans.push((
-                        format!("{dev:+.0}% "),
-                        tape_deviation_style(dev, ctx.theme).add_modifier(Modifier::BOLD),
-                    ));
-                }
-            }
-            if !suffix.is_empty() {
-                spans.push((suffix.clone(), muted));
-            }
-        }
-        SignalStepKind::Loop { status_text, .. } => {
-            spans.push((
-                format!("\u{27f3} {} ", row.label),
-                signal_loop_style(ctx.theme),
-            ));
-            spans.push((format!("{status_text}  "), bold));
-            if is_last {
-                if let Some(suffix) = &screen.ahead_suffix {
-                    spans.push((suffix.clone(), faint));
-                }
-            }
-        }
-    }
-    if is_last && !matches!(row.kind, SignalStepKind::Loop { .. }) {
-        if let Some(suffix) = &screen.ahead_suffix {
-            spans.push(("  ".to_string(), faint));
-            spans.push((suffix.clone(), faint));
-        }
-    }
-    spans
-}
-
-/// A step row visible in the trace's own current window: `visible_col`
-/// is where it actually starts drawing (never before the window's
-/// own left edge) -- a tool bar already running when the window
-/// scrolled past its own start still draws its own full label there
-/// (issue #734: `draw_signal_step_rows`'s own per-span budget
-/// already clips it to whatever room is left, the same way it clips
-/// any other row's own text that runs long).
-struct SignalVisibleStepRow<'a> {
-    row: &'a oscilloscope_core::screens::SignalStepRow,
-    orig_index: usize,
-    visible_col: usize,
-}
-
-/// A Signal tile's own two rows under the chart (issue #698): its
-/// two most recent finished-prompt label groups, oldest first, each
-/// `✓ name [+N] · T t` in `fg.muted` -- never a single-run Signal's
-/// own time-positioned step rows, which a tile has no room for.
-fn draw_signal_tile_finished_labels(
-    frame: &mut Frame,
-    area: Rect,
-    data_x: u16,
-    start_col: usize,
-    groups: &[oscilloscope_core::multi::SignalFinishedLabelGroup],
-    ctx: &DrawCtx,
-) {
-    if area.height == 0 {
-        return;
-    }
-    let style = Style::default().fg(ctx.theme.fg_muted);
-    let right_edge = area.x + area.width;
-    for row in 0..area.height as usize {
-        let y = area.y + row as u16;
-        let Some(g) = groups.get(row) else {
-            continue;
-        };
-        // Scrolled off the window's own left edge entirely: a
-        // label is a plain point-in-time mark, the same as the
-        // single-run Signal's own finished-prompt step row -- it
-        // just isn't there any more, never clamped to column 0 the
-        // way `col.saturating_sub(start_col)` alone would for a
-        // group to the left of the window.
-        if g.col < start_col {
-            continue;
-        }
-        let extra_text = if g.extra > 0 {
-            format!(" +{}", g.extra)
-        } else {
-            String::new()
-        };
-        let tokens_text = format!(
-            " \u{b7} {}",
-            oscilloscope_core::format::format_tokens(g.tokens)
-        );
-        let label_x = data_x + (g.col - start_col) as u16;
-        if label_x >= right_edge {
-            continue;
-        }
-        let budget = (right_edge - label_x) as usize;
-        // The frame's own form is `\u{2713} name [+N] \u{b7} T t` --
-        // a budget too narrow for all of it drops the ` \u{b7} T t`
-        // part first (the trace above already carries the exact
-        // figure), then cuts the name itself with `\u22ef`, never
-        // mid-token-count with no mark at all.
-        let head = format!("\u{2713} {}{extra_text}", g.label);
-        let clipped = if head.chars().count() + tokens_text.chars().count() <= budget {
-            format!("{head}{tokens_text}")
-        } else {
-            truncate_text(&head, budget)
-        };
-        let width = clipped.chars().count() as u16;
-        frame.buffer_mut().set_string(label_x, y, &clipped, style);
-        let fill_from = label_x + width;
-        if fill_from < right_edge {
-            let fill = (right_edge - fill_from) as usize;
-            frame
-                .buffer_mut()
-                .set_string(fill_from, y, " ".repeat(fill), style);
-        }
-    }
-}
-
-/// Whether a step row's own span overlaps the trace's visible
-/// window at all (issue #862): a tool's own bar, a loop still
-/// running, or a loop that has finished, is drawn even when it
-/// started left of the window -- a running one's own end keeps
-/// growing with every redraw while it runs, exactly as its own
-/// duration does, so it is never scrolled away until it actually
-/// finishes; a finished one's own end is fixed, the same as a
-/// tool's own bar, and is drawn exactly as long as that end is
-/// still in the window, never only while its own start column
-/// still is. Every other row is a plain point in time, gone once
-/// the window has scrolled past its own column.
-fn signal_step_row_is_visible(
-    row: &oscilloscope_core::screens::SignalStepRow,
-    start_col: usize,
-    data_width: usize,
-) -> bool {
-    use oscilloscope_core::screens::SignalStepKind;
-    // A row whose own column has not yet reached the window at all
-    // -- right of its own right edge -- reserves no line: it draws
-    // nothing there for a tool's own bar or a loop's own heading to
-    // keep showing past, the way one already in the window, or
-    // scrolled out its left edge, does.
-    if row.col >= start_col + data_width {
-        return false;
-    }
-    match &row.kind {
-        SignalStepKind::Tool { end_col, .. } => *end_col >= start_col,
-        SignalStepKind::Loop { .. }
-            if matches!(
-                row.status,
-                StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued
-            ) =>
-        {
-            true
-        }
-        SignalStepKind::Loop { end_col, .. } => end_col
-            .map(|ec| ec >= start_col)
-            .unwrap_or(row.col >= start_col),
-        _ => row.col >= start_col,
-    }
-}
-
-#[cfg(test)]
-mod signal_step_row_visibility_tests {
-    use super::*;
-    use oscilloscope_core::render::RowKind;
-    use oscilloscope_core::screens::{SignalStepKind, SignalStepRow};
-
-    fn finished_step(col: usize) -> SignalStepRow {
-        SignalStepRow {
-            path: format!("prime.step_{col}"),
-            label: "step".to_string(),
-            col,
-            row_kind: RowKind::Tool,
-            status: StatusKind::Done,
-            kind: SignalStepKind::Prompt {
-                rest: String::new(),
-            },
-        }
-    }
-
-    #[test]
-    fn a_step_row_right_of_the_window_is_not_visible() {
-        // The window is columns [0, 5): a step at column 7, past
-        // its own right edge, has not happened inside it yet -- it
-        // must reserve no line, the way one already scrolled out
-        // the window's own left edge doesn't either.
-        let row = finished_step(7);
-        assert!(!signal_step_row_is_visible(&row, 0, 5));
-    }
-
-    #[test]
-    fn an_ended_runs_last_burst_followed_by_two_top_level_steps_leaves_room_for_the_burst_row() {
-        // A window that ends right at the run's own last burst: the
-        // two top-level steps that follow it in plan order, past
-        // the window's own right edge, must not count as visible
-        // rows -- or they would push the row naming that last burst
-        // out of a pane too short to hold every row at once.
-        let burst = finished_step(9);
-        let after_1 = finished_step(11);
-        let after_2 = finished_step(13);
-        let rows = [burst, after_1, after_2];
-        let start_col = 0;
-        let data_width = 10; // window: columns [0, 10)
-        let visible: Vec<&SignalStepRow> = rows
-            .iter()
-            .filter(|row| signal_step_row_is_visible(row, start_col, data_width))
-            .collect();
-        assert_eq!(
-            visible.len(),
-            1,
-            "only the burst still inside the window may reserve a row: {visible:?}"
-        );
-    }
-
-    fn labeled_step(col: usize, label: &str) -> SignalStepRow {
-        SignalStepRow {
-            path: format!("prime.{label}"),
-            label: label.to_string(),
-            col,
-            row_kind: RowKind::Tool,
-            status: StatusKind::Done,
-            kind: SignalStepKind::Prompt {
-                rest: String::new(),
-            },
-        }
-    }
-
-    #[test]
-    fn draw_signal_step_rows_reserves_no_line_for_a_column_right_of_the_data_window() {
-        // `area` here is the pane's own whole inner width (13), a
-        // few columns wider than the data columns actually drawn
-        // (10) -- the gutter the token axis labels sit in, to
-        // `data_x`'s own left, is part of `area` but holds no step
-        // row text. `charlie`, at column 14, falls in that gap:
-        // right of the data window `data_width` draws, but still
-        // left of `area`'s own right edge. Scrubbed back so the
-        // window starts at column 3, `alpha` (column 3) is the
-        // oldest row still actually in it, `bravo` (column 8) the
-        // newest -- exactly the two rows the pane's own two lines
-        // have room for.
-        let screen = oscilloscope_core::screens::SignalScreen {
-            step_rows: vec![
-                labeled_step(3, "alpha"),
-                labeled_step(8, "bravo"),
-                labeled_step(14, "charlie"),
-            ],
-            ..Default::default()
-        };
-        let theme = crate::theme::Theme::for_name(crate::theme::ThemeName::CatppuccinMocha);
-        let zone = test_zone();
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &zone,
-            no_animation: true,
-        };
-        let area = Rect {
-            x: 0,
-            y: 0,
-            width: 13,
-            height: 2,
-        };
-        let mut terminal =
-            ratatui::Terminal::new(ratatui::backend::TestBackend::new(13, 2)).unwrap();
-        terminal
-            .draw(|f| {
-                draw_signal_step_rows(f, area, 3, 3, 10, &screen, &ctx);
-            })
-            .unwrap();
-        let buf = terminal.backend().buffer();
-        let row_text = |y: u16| -> String {
-            (0..13u16)
-                .map(|x| buf[(x, y)].symbol().chars().next().unwrap_or(' '))
-                .collect()
-        };
-        let row0 = row_text(0);
-        let row1 = row_text(1);
-        assert!(
-            row0.contains("alpha"),
-            "the oldest row still in the window must still be shown: {row0:?}/{row1:?}"
-        );
-        assert!(
-            // "bravo"'s own text would otherwise run past the pane's
-            // right edge (column 13) -- it moves left until it ends
-            // exactly there, so it still reads whole.
-            row1.contains("bravo"),
-            "the newest row still in the window must still be shown: {row0:?}/{row1:?}"
-        );
-        assert!(
-            !row0.trim().is_empty() && !row1.trim().is_empty(),
-            "a column right of the data window must take no line, never a blank one: {row0:?}/{row1:?}"
-        );
-    }
-
-    #[test]
-    fn draw_signal_step_rows_moves_a_row_left_to_end_at_the_right_edge() {
-        // `bravo`'s own text ("✓ bravo ", 8 columns) starting at
-        // column 8 would run to column 16, past the pane's own right
-        // edge at 13 -- it moves left until it ends exactly there,
-        // drawn whole, never cut.
-        let screen = oscilloscope_core::screens::SignalScreen {
-            step_rows: vec![labeled_step(8, "bravo")],
-            ..Default::default()
-        };
-        let theme = crate::theme::Theme::for_name(crate::theme::ThemeName::CatppuccinMocha);
-        let zone = test_zone();
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &zone,
-            no_animation: true,
-        };
-        let area = Rect {
-            x: 0,
-            y: 0,
-            width: 13,
-            height: 1,
-        };
-        let mut terminal =
-            ratatui::Terminal::new(ratatui::backend::TestBackend::new(13, 1)).unwrap();
-        terminal
-            .draw(|f| {
-                draw_signal_step_rows(f, area, 0, 0, 13, &screen, &ctx);
-            })
-            .unwrap();
-        let buf = terminal.backend().buffer();
-        let row: String = (0..13u16)
-            .map(|x| buf[(x, 0)].symbol().chars().next().unwrap_or(' '))
-            .collect();
-        assert!(
-            row.contains("bravo"),
-            "the row must be drawn whole, moved left to the edge: {row:?}"
-        );
-        assert!(
-            row.trim_end().ends_with("bravo"),
-            "the row must end exactly at the pane's own right edge: {row:?}"
-        );
-    }
-
-    #[test]
-    fn draw_signal_step_rows_cuts_a_row_with_an_ellipsis_when_it_cannot_fit_even_moved_left() {
-        // `bravissimo`'s own text ("✓ bravissimo ", 13 columns) is
-        // still too wide to draw whole even moved all the way to the
-        // window's own left edge (10 columns wide) -- it is cut with
-        // `⋯`, never left clipped with no mark at all.
-        let screen = oscilloscope_core::screens::SignalScreen {
-            step_rows: vec![labeled_step(0, "bravissimo")],
-            ..Default::default()
-        };
-        let theme = crate::theme::Theme::for_name(crate::theme::ThemeName::CatppuccinMocha);
-        let zone = test_zone();
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &zone,
-            no_animation: true,
-        };
-        let area = Rect {
-            x: 0,
-            y: 0,
-            width: 10,
-            height: 1,
-        };
-        let mut terminal =
-            ratatui::Terminal::new(ratatui::backend::TestBackend::new(10, 1)).unwrap();
-        terminal
-            .draw(|f| {
-                draw_signal_step_rows(f, area, 0, 0, 10, &screen, &ctx);
-            })
-            .unwrap();
-        let buf = terminal.backend().buffer();
-        let row: String = (0..10u16)
-            .map(|x| buf[(x, 0)].symbol().chars().next().unwrap_or(' '))
-            .collect();
-        assert!(
-            row.contains('⋯'),
-            "a row too wide to draw whole even at the window's own left edge must be cut with ⋯: {row:?}"
-        );
-        assert!(
-            !row.contains("bravissimo"),
-            "a cut row must not read its own text in full: {row:?}"
-        );
-    }
-}
-
-/// A visible step row's own drawing column, clipped at the window's
-/// own left edge for the same rows [`signal_step_row_is_visible`]
-/// lets outlive their own start -- a tool's own bar, or a loop's
-/// own heading whether still running or already finished, all read
-/// from the window's own edge rather than off screen to its left.
-fn signal_step_row_visible_col(
-    row: &oscilloscope_core::screens::SignalStepRow,
-    start_col: usize,
-) -> usize {
-    use oscilloscope_core::screens::SignalStepKind;
-    match &row.kind {
-        SignalStepKind::Tool { .. } | SignalStepKind::Loop { .. } => row.col.max(start_col),
-        _ => row.col,
-    }
-}
-
-/// One burst label's own placed span (issue #862's "bursts are
-/// named" row): `col` is relative to the window's own left edge,
-/// already shifted right by [`signal_place_burst_labels`] when an
-/// earlier label needed the room; `head` (the glyph and the leaf's
-/// own name, in its own status colour) and `tail` (its tokens or
-/// phase, muted) are drawn as two separate spans but placed and
-/// measured as the one span they read as.
-#[derive(Debug, Clone, PartialEq)]
-struct BurstLabelSpan {
-    col: usize,
-    head: String,
-    tail: String,
-    tokens: u64,
-    row_kind: oscilloscope_core::render::RowKind,
-    status: StatusKind,
-}
-
-impl BurstLabelSpan {
-    fn text_len(&self) -> usize {
-        oscilloscope_core::names::display_width(&self.head)
-            + oscilloscope_core::names::display_width(&self.tail)
-    }
-}
-
-/// The issue's own overlap rule: labels placed left to right, a
-/// later one moved right to clear the one before it, with at
-/// least two cells kept free between one label's own end and the
-/// next one's own start, when there is room before the next
-/// burst's own column (and the window's own right edge); otherwise
-/// the smaller of the two (by its own tokens) is dropped, never
-/// both left overlapping, or touching, on screen.
-fn signal_place_burst_labels(
-    mut items: Vec<BurstLabelSpan>,
-    data_width: usize,
-) -> Vec<BurstLabelSpan> {
-    const LABEL_GAP: usize = 2;
-    items.sort_by_key(|i| i.col);
-    let mut placed: Vec<BurstLabelSpan> = Vec::new();
-    let mut i = 0;
-    while i < items.len() {
-        let mut cur = items[i].clone();
-        if let Some(last) = placed.last() {
-            let min_start = last.col + last.text_len() + LABEL_GAP;
-            if cur.col < min_start {
-                let shifted_col = min_start;
-                let next_start = items.get(i + 1).map(|n| n.col).unwrap_or(data_width);
-                let fits = shifted_col + cur.text_len() <= next_start
-                    && shifted_col + cur.text_len() <= data_width;
-                if fits {
-                    cur.col = shifted_col;
-                } else if cur.tokens >= last.tokens {
-                    placed.pop();
-                    placed.push(cur);
-                    i += 1;
-                    continue;
-                } else {
-                    i += 1;
-                    continue;
-                }
-            }
-        }
-        placed.push(cur);
-        i += 1;
-    }
-    placed
-}
-
-/// §2.2's "the bursts are named" row, directly under the time axis:
-/// every burst in the visible window that [`SignalScreen::step_rows`]
-/// does not already name (a step inside a loop pass or a `use`
-/// child) gets its own glyph, leaf name and tokens (or, running,
-/// what the model is doing) here, starting under its own column.
-#[allow(clippy::too_many_arguments)]
-fn draw_signal_burst_labels(
-    frame: &mut Frame,
-    y: u16,
-    data_x: u16,
-    right_edge: u16,
-    start_col: usize,
-    data_width: usize,
-    screen: &oscilloscope_core::screens::SignalScreen,
-    ctx: &DrawCtx,
-) {
-    let dim = Style::default().fg(ctx.theme.dim);
-    let muted = Style::default().fg(ctx.theme.fg_muted);
-    frame
-        .buffer_mut()
-        .set_string(data_x, y, " ".repeat(data_width), dim);
-    let visible: Vec<&oscilloscope_core::screens::SignalBurstLabel> = screen
-        .burst_labels
-        .iter()
-        .filter(|b| b.col >= start_col && b.col < start_col + data_width)
-        .collect();
-    // Issue #885: two or more bursts in the same visible window
-    // whose labels would otherwise read the same each fall back to
-    // their own disambiguated form -- only the ancestor passes
-    // that differ somewhere within that colliding group, outermost
-    // first, go in front (`items 4 \u{203a} ask`, `items 5 \u{203a}
-    // ask` when the `items` pass differs and an inner one doesn't).
-    // A label alone in the window stays as short as it already is;
-    // a group whose members' ancestor passes also match exactly
-    // (one loop, the same pass number, under two different `use`
-    // children) has nothing left to put in front, so it keeps
-    // reading the same.
-    let mut groups: std::collections::HashMap<
-        &str,
-        Vec<&oscilloscope_core::screens::SignalBurstLabel>,
-    > = std::collections::HashMap::new();
-    for b in &visible {
-        groups.entry(b.label.as_str()).or_default().push(b);
-    }
-    let mut disambiguated: std::collections::HashMap<usize, String> =
-        std::collections::HashMap::new();
-    for group in groups.values() {
-        if group.len() < 2 {
-            continue;
-        }
-        let max_len = group
-            .iter()
-            .map(|b| b.ancestor_passes.len())
-            .max()
-            .unwrap_or(0);
-        let differing: Vec<usize> = (0..max_len)
-            .filter(|&i| {
-                let first = group[0].ancestor_passes.get(i);
-                group[1..].iter().any(|b| b.ancestor_passes.get(i) != first)
-            })
-            .collect();
-        if differing.is_empty() {
-            continue;
-        }
-        for b in group {
-            let prefix = differing
-                .iter()
-                .filter_map(|&i| b.ancestor_passes.get(i))
-                .map(|(name, n)| format!("{name} {n}"))
-                .collect::<Vec<_>>()
-                .join(" ");
-            if !prefix.is_empty() {
-                disambiguated.insert(b.col, format!("{prefix} \u{203a} {}", b.label));
-            }
-        }
-    }
-    let items: Vec<BurstLabelSpan> = visible
-        .into_iter()
-        .filter_map(|b| {
-            let glyph = tape_glyph(b.row_kind, b.status);
-            let tail = if b.extra > 0 {
-                format!("{} +{}", b.detail, b.extra)
-            } else {
-                b.detail.clone()
-            };
-            let label = disambiguated
-                .get(&b.col)
-                .map(String::as_str)
-                .unwrap_or(&b.label);
-            // A running burst's label reads `● polish  writing 12.0s`,
-            // two spaces before its own phase -- a finished one's
-            // `✓ polish 23.7 kt` keeps the usual one.
-            let running = matches!(
-                b.status,
-                StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued
-            );
-            let head = if running {
-                format!("{glyph} {label}  ")
-            } else {
-                format!("{glyph} {label} ")
-            };
-            let text_len = oscilloscope_core::names::display_width(&head)
-                + oscilloscope_core::names::display_width(&tail);
-            // A label that doesn't fit between its own burst's
-            // column and the pane's own right edge moves left until
-            // it ends exactly at that edge, never cut mid-word by
-            // the render budget below -- one so wide it can't be
-            // drawn whole even from column 0 is left out entirely,
-            // the same as one that loses the overlap rule just
-            // below is. A running label at Now follows this same
-            // rule, `screen.burst_labels` carrying its own entry the
-            // same way a finished burst's does.
-            if text_len > data_width {
-                return None;
-            }
-            let col = (b.col - start_col).min(data_width - text_len);
-            Some(BurstLabelSpan {
-                col,
-                head,
-                tail,
-                tokens: b.tokens,
-                row_kind: b.row_kind,
-                status: b.status,
-            })
-        })
-        .collect();
-    for item in signal_place_burst_labels(items, data_width) {
-        let x = data_x + item.col as u16;
-        if x >= right_edge {
-            continue;
-        }
-        let budget = (right_edge - x) as usize;
-        let head_style = tape_glyph_style(item.row_kind, item.status, ctx.theme);
-        let head: String = item.head.chars().take(budget).collect();
-        let head_width = oscilloscope_core::names::display_width(&head) as u16;
-        frame.buffer_mut().set_string(x, y, &head, head_style);
-        let tail_x = x + head_width;
-        if tail_x < right_edge && head.chars().count() == item.head.chars().count() {
-            let tail_budget = (right_edge - tail_x) as usize;
-            let tail: String = item.tail.chars().take(tail_budget).collect();
-            frame.buffer_mut().set_string(tail_x, y, &tail, muted);
-        }
-    }
-}
-
-#[cfg(test)]
-mod signal_burst_label_tests {
-    use super::*;
-    use ratatui::Terminal;
-    use ratatui::backend::TestBackend;
-
-    fn span(col: usize, head: &str, tail: &str, tokens: u64) -> BurstLabelSpan {
-        BurstLabelSpan {
-            col,
-            head: head.to_string(),
-            tail: tail.to_string(),
-            tokens,
-            row_kind: oscilloscope_core::render::RowKind::Prompt,
-            status: StatusKind::Done,
-        }
-    }
-
-    #[test]
-    fn signal_place_burst_labels_leaves_non_overlapping_labels_where_they_are() {
-        let items = vec![span(0, "✓ a ", "10 t", 10), span(20, "✓ b ", "20 t", 20)];
-        let placed = signal_place_burst_labels(items, 100);
-        assert_eq!(placed[0].col, 0);
-        assert_eq!(placed[1].col, 20);
-    }
-
-    #[test]
-    fn signal_place_burst_labels_moves_a_later_label_right_when_there_is_room() {
-        // "a"'s own span ("✓ a " + "10 t", 8 chars) runs to column 8,
-        // overlapping "b" at column 3 -- there's room before the next
-        // burst (column 30) to push "b" to column 10 instead, two
-        // cells clear of where "a" ends.
-        let items = vec![
-            span(0, "✓ a ", "10 t", 10),
-            span(3, "✓ b ", "20 t", 20),
-            span(30, "✓ c ", "30 t", 30),
-        ];
-        let placed = signal_place_burst_labels(items, 100);
-        assert_eq!(placed[0].col, 0);
-        assert_eq!(placed[1].col, 10, "{placed:?}");
-        assert_eq!(placed[2].col, 30);
-    }
-
-    #[test]
-    fn signal_place_burst_labels_keeps_two_cells_between_labels_whose_raw_columns_touch() {
-        // "a"'s own span ("✓ a " + "10 t", 8 chars) runs to column 8
-        // exactly where "b"'s own raw column starts -- the two don't
-        // overlap, but they touch, so "b" still moves to column 10,
-        // two cells clear.
-        let items = vec![span(0, "✓ a ", "10 t", 10), span(8, "✓ b ", "20 t", 20)];
-        let placed = signal_place_burst_labels(items, 100);
-        assert_eq!(placed[0].col, 0);
-        assert_eq!(placed[1].col, 10, "{placed:?}");
-    }
-
-    #[test]
-    fn signal_place_burst_labels_drops_the_smaller_burst_when_there_is_no_room() {
-        // "a"'s own span runs to column 8 with no width left over at
-        // all (`data_width` 8) -- "b", overlapping it with fewer
-        // tokens, is dropped rather than drawn on top of it.
-        let items = vec![span(0, "✓ a ", "10 t", 10), span(3, "✓ b ", "5 t", 5)];
-        let placed = signal_place_burst_labels(items, 8);
-        let cols: Vec<usize> = placed.iter().map(|p| p.col).collect();
-        assert_eq!(cols, vec![0], "{placed:?}");
-    }
-
-    #[test]
-    fn signal_strip_glyph_rows_is_one_below_the_tall_threshold_three_at_and_above() {
-        assert_eq!(signal_strip_glyph_rows(0), 0);
-        assert_eq!(signal_strip_glyph_rows(39), 1);
-        assert_eq!(signal_strip_glyph_rows(40), 3);
-        assert_eq!(signal_strip_glyph_rows(61), 3);
-    }
-
-    fn a_label_two_columns_from_the_edge(data_width: usize) -> String {
-        // A label far too wide for the two columns its own burst
-        // leaves before the pane's right edge -- it must move left
-        // until it ends exactly there, never cut mid-word.
-        let label = oscilloscope_core::screens::SignalBurstLabel {
-            col: data_width - 2,
-            row_kind: oscilloscope_core::render::RowKind::Prompt,
-            status: StatusKind::Done,
-            label: "polish".to_string(),
-            ancestor_passes: Vec::new(),
-            detail: "23.7 kt".to_string(),
-            tokens: 23_700,
-            extra: 0,
-        };
-        let screen = oscilloscope_core::screens::SignalScreen {
-            burst_labels: vec![label],
-            ..Default::default()
-        };
-        let theme = crate::theme::Theme::for_name(crate::theme::ThemeName::CatppuccinMocha);
-        let zone = test_zone();
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &zone,
-            no_animation: true,
-        };
-        let mut terminal = Terminal::new(TestBackend::new(data_width as u16, 1)).unwrap();
-        terminal
-            .draw(|f| {
-                draw_signal_burst_labels(f, 0, 0, data_width as u16, 0, data_width, &screen, &ctx);
-            })
-            .unwrap();
-        let buf = terminal.backend().buffer();
-        (0..data_width as u16)
-            .map(|x| buf[(x, 0)].symbol().chars().next().unwrap_or(' '))
-            .collect()
-    }
-
-    #[test]
-    fn draw_signal_burst_labels_moves_a_label_left_to_end_at_the_edge_at_187_columns() {
-        let row = a_label_two_columns_from_the_edge(187);
-        assert!(
-            row.contains("✓ polish 23.7 kt"),
-            "the label must be drawn whole, moved left to the edge: {row:?}"
-        );
-    }
-
-    #[test]
-    fn draw_signal_burst_labels_moves_a_label_left_to_end_at_the_edge_at_80_columns() {
-        let row = a_label_two_columns_from_the_edge(80);
-        assert!(
-            row.contains("✓ polish 23.7 kt"),
-            "the label must be drawn whole, moved left to the edge: {row:?}"
-        );
-    }
-
-    #[test]
-    fn draw_signal_burst_labels_moves_a_running_label_at_now_left_to_end_at_the_edge() {
-        // A running burst right at Now, the trace's own last
-        // column: its own label follows the same move-left rule a
-        // finished one's does, with only one column of room before
-        // the pane's own right edge to start from.
-        let data_width = 80usize;
-        let label = oscilloscope_core::screens::SignalBurstLabel {
-            col: data_width - 1,
-            row_kind: oscilloscope_core::render::RowKind::Prompt,
-            status: StatusKind::Running,
-            label: "polish".to_string(),
-            ancestor_passes: Vec::new(),
-            detail: "writing 12.0s".to_string(),
-            tokens: 0,
-            extra: 0,
-        };
-        let screen = oscilloscope_core::screens::SignalScreen {
-            burst_labels: vec![label],
-            ..Default::default()
-        };
-        let theme = crate::theme::Theme::for_name(crate::theme::ThemeName::CatppuccinMocha);
-        let zone = test_zone();
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &zone,
-            no_animation: true,
-        };
-        let mut terminal = Terminal::new(TestBackend::new(data_width as u16, 1)).unwrap();
-        terminal
-            .draw(|f| {
-                draw_signal_burst_labels(f, 0, 0, data_width as u16, 0, data_width, &screen, &ctx);
-            })
-            .unwrap();
-        let buf = terminal.backend().buffer();
-        let row: String = (0..data_width as u16)
-            .map(|x| buf[(x, 0)].symbol().chars().next().unwrap_or(' '))
-            .collect();
-        assert!(
-            row.contains("polish  writing 12.0s"),
-            "a running label at Now must move left and still be drawn whole: {row:?}"
-        );
-        assert!(
-            row.trim_end().ends_with("writing 12.0s"),
-            "a running label at Now must end exactly at the pane's own right edge: {row:?}"
-        );
-    }
-
-    #[test]
-    fn draw_signal_burst_labels_a_running_label_reads_two_spaces_before_its_phase() {
-        let data_width = 40usize;
-        let label = oscilloscope_core::screens::SignalBurstLabel {
-            col: 2,
-            row_kind: oscilloscope_core::render::RowKind::Prompt,
-            status: StatusKind::Running,
-            label: "polish".to_string(),
-            ancestor_passes: Vec::new(),
-            detail: "writing 12.0s".to_string(),
-            tokens: 100,
-            extra: 0,
-        };
-        let screen = oscilloscope_core::screens::SignalScreen {
-            burst_labels: vec![label],
-            ..Default::default()
-        };
-        let theme = crate::theme::Theme::for_name(crate::theme::ThemeName::CatppuccinMocha);
-        let zone = test_zone();
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &zone,
-            no_animation: true,
-        };
-        let mut terminal = Terminal::new(TestBackend::new(data_width as u16, 1)).unwrap();
-        terminal
-            .draw(|f| {
-                draw_signal_burst_labels(f, 0, 0, data_width as u16, 0, data_width, &screen, &ctx);
-            })
-            .unwrap();
-        let buf = terminal.backend().buffer();
-        let row: String = (0..data_width as u16)
-            .map(|x| buf[(x, 0)].symbol().chars().next().unwrap_or(' '))
-            .collect();
-        assert!(
-            row.contains("● polish  writing 12.0s"),
-            "a running burst's label must read two spaces before its own phase: {row:?}"
-        );
-    }
-
-    fn row_text(
-        terminal: &mut Terminal<TestBackend>,
-        data_width: usize,
-        screen: &oscilloscope_core::screens::SignalScreen,
-        ctx: &DrawCtx,
-    ) -> String {
-        terminal
-            .draw(|f| {
-                draw_signal_burst_labels(f, 0, 0, data_width as u16, 0, data_width, screen, ctx);
-            })
-            .unwrap();
-        let buf = terminal.backend().buffer();
-        (0..data_width as u16)
-            .map(|x| buf[(x, 0)].symbol().chars().next().unwrap_or(' '))
-            .collect()
-    }
-
-    /// Issue #885: two bursts in the same view whose labels would
-    /// otherwise read the same each fall back to their own
-    /// disambiguated form (the ancestor pass that differs, in
-    /// front); a label alone in the window never does.
-    #[test]
-    fn draw_signal_burst_labels_disambiguates_only_within_a_colliding_group() {
-        let data_width = 60usize;
-        let make = |col: usize, pass: u64| oscilloscope_core::screens::SignalBurstLabel {
-            col,
-            row_kind: oscilloscope_core::render::RowKind::Prompt,
-            status: StatusKind::Done,
-            label: "ask".to_string(),
-            ancestor_passes: vec![("items".to_string(), pass)],
-            detail: "10 t".to_string(),
-            tokens: 10,
-            extra: 0,
-        };
-        let screen = oscilloscope_core::screens::SignalScreen {
-            burst_labels: vec![make(0, 4), make(20, 5)],
-            ..Default::default()
-        };
-        let theme = crate::theme::Theme::for_name(crate::theme::ThemeName::CatppuccinMocha);
-        let zone = test_zone();
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &zone,
-            no_animation: true,
-        };
-        let mut terminal = Terminal::new(TestBackend::new(data_width as u16, 1)).unwrap();
-        let row = row_text(&mut terminal, data_width, &screen, &ctx);
-        assert!(
-            row.contains("items 4 \u{203a} ask") && row.contains("items 5 \u{203a} ask"),
-            "colliding bursts must both read their own disambiguated form: {row:?}"
-        );
-    }
-
-    /// Issue #885: a nested loop's own outer pass stays out of the
-    /// front when only the inner one actually differs within the
-    /// colliding group -- the issue's own `attempts 1 \u{203a} ask`,
-    /// `attempts 2 \u{203a} ask` example, the outer `items` pass the
-    /// same for both.
-    #[test]
-    fn draw_signal_burst_labels_puts_only_the_differing_pass_in_front() {
-        let data_width = 60usize;
-        let make = |col: usize, attempt: u64| oscilloscope_core::screens::SignalBurstLabel {
-            col,
-            row_kind: oscilloscope_core::render::RowKind::Prompt,
-            status: StatusKind::Done,
-            label: "ask".to_string(),
-            ancestor_passes: vec![("items".to_string(), 4), ("attempts".to_string(), attempt)],
-            detail: "10 t".to_string(),
-            tokens: 10,
-            extra: 0,
-        };
-        let screen = oscilloscope_core::screens::SignalScreen {
-            burst_labels: vec![make(0, 1), make(20, 2)],
-            ..Default::default()
-        };
-        let theme = crate::theme::Theme::for_name(crate::theme::ThemeName::CatppuccinMocha);
-        let zone = test_zone();
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &zone,
-            no_animation: true,
-        };
-        let mut terminal = Terminal::new(TestBackend::new(data_width as u16, 1)).unwrap();
-        let row = row_text(&mut terminal, data_width, &screen, &ctx);
-        assert!(
-            row.contains("attempts 1 \u{203a} ask") && row.contains("attempts 2 \u{203a} ask"),
-            "colliding bursts must read the pass that actually differs: {row:?}"
-        );
-        assert!(
-            !row.contains("items 4"),
-            "a pass that matches across the whole colliding group carries no information and must not be put in front: {row:?}"
-        );
-    }
-
-    /// Issue #885: two bursts whose ancestor passes also match
-    /// exactly (one loop, the same pass number, under two different
-    /// `use` children) keep reading the same -- there is nothing
-    /// left to put in front that would tell them apart.
-    #[test]
-    fn draw_signal_burst_labels_keeps_reading_the_same_when_ancestor_passes_also_match() {
-        let data_width = 40usize;
-        let make = |col: usize| oscilloscope_core::screens::SignalBurstLabel {
-            col,
-            row_kind: oscilloscope_core::render::RowKind::Prompt,
-            status: StatusKind::Done,
-            label: "ask".to_string(),
-            ancestor_passes: vec![("attempts".to_string(), 1)],
-            detail: "10 t".to_string(),
-            tokens: 10,
-            extra: 0,
-        };
-        let screen = oscilloscope_core::screens::SignalScreen {
-            burst_labels: vec![make(0), make(20)],
-            ..Default::default()
-        };
-        let theme = crate::theme::Theme::for_name(crate::theme::ThemeName::CatppuccinMocha);
-        let zone = test_zone();
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &zone,
-            no_animation: true,
-        };
-        let mut terminal = Terminal::new(TestBackend::new(data_width as u16, 1)).unwrap();
-        let row = row_text(&mut terminal, data_width, &screen, &ctx);
-        assert_eq!(
-            row.matches("ask").count(),
-            2,
-            "both must still read the same, plain label: {row:?}"
-        );
-        assert!(
-            !row.contains("attempts"),
-            "a pass that matches across the whole colliding group carries no information: {row:?}"
-        );
-    }
-
-    /// A burst label alone in the window stays as short as it
-    /// already is, never disambiguated against nothing.
-    #[test]
-    fn draw_signal_burst_labels_never_disambiguates_a_label_alone_in_the_window() {
-        let data_width = 40usize;
-        let label = oscilloscope_core::screens::SignalBurstLabel {
-            col: 0,
-            row_kind: oscilloscope_core::render::RowKind::Prompt,
-            status: StatusKind::Done,
-            label: "ask".to_string(),
-            ancestor_passes: vec![("items".to_string(), 4)],
-            detail: "10 t".to_string(),
-            tokens: 10,
-            extra: 0,
-        };
-        let screen = oscilloscope_core::screens::SignalScreen {
-            burst_labels: vec![label],
-            ..Default::default()
-        };
-        let theme = crate::theme::Theme::for_name(crate::theme::ThemeName::CatppuccinMocha);
-        let zone = test_zone();
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &zone,
-            no_animation: true,
-        };
-        let mut terminal = Terminal::new(TestBackend::new(data_width as u16, 1)).unwrap();
-        let row = row_text(&mut terminal, data_width, &screen, &ctx);
-        assert!(
-            row.contains("ask") && !row.contains("items 4"),
-            "a label alone in the window must stay as short as it already is: {row:?}"
-        );
-    }
-
-    /// Issue #885: a burst label with user-chosen CJK text keeps its
-    /// own two-cell gap from the label before it -- the gap check
-    /// must measure both labels' own display width, not their char
-    /// count.
-    #[test]
-    fn draw_signal_burst_labels_keeps_the_two_cell_gap_for_a_cjk_label() {
-        let data_width = 40usize;
-        let cjk = oscilloscope_core::screens::SignalBurstLabel {
-            col: 0,
-            row_kind: oscilloscope_core::render::RowKind::Prompt,
-            status: StatusKind::Done,
-            label: "\u{6ce8}\u{6ce8}\u{6ce8}".to_string(),
-            ancestor_passes: Vec::new(),
-            detail: "10 t".to_string(),
-            tokens: 10,
-            extra: 0,
-        };
-        let b = oscilloscope_core::screens::SignalBurstLabel {
-            col: 11,
-            row_kind: oscilloscope_core::render::RowKind::Prompt,
-            status: StatusKind::Done,
-            label: "b".to_string(),
-            ancestor_passes: Vec::new(),
-            detail: "20 t".to_string(),
-            tokens: 20,
-            extra: 0,
-        };
-        let screen = oscilloscope_core::screens::SignalScreen {
-            burst_labels: vec![cjk, b],
-            ..Default::default()
-        };
-        let theme = crate::theme::Theme::for_name(crate::theme::ThemeName::CatppuccinMocha);
-        let zone = test_zone();
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &zone,
-            no_animation: true,
-        };
-        let mut terminal = Terminal::new(TestBackend::new(data_width as u16, 1)).unwrap();
-        terminal
-            .draw(|f| {
-                draw_signal_burst_labels(f, 0, 0, data_width as u16, 0, data_width, &screen, &ctx);
-            })
-            .unwrap();
-        let buf = terminal.backend().buffer();
-        // One char per cell (ratatui's own continuation cell, the
-        // second half of a wide grapheme, reads back as a plain
-        // space) -- read by cell index, never by the row's own byte
-        // offset, which a multi-byte CJK char ahead would throw off.
-        let cells: Vec<char> = (0..data_width as u16)
-            .map(|x| buf[(x, 0)].symbol().chars().next().unwrap_or(' '))
-            .collect();
-        // "注注注" is 3 characters but 6 display cells -- the CJK
-        // label's own head and tail (glyph, two spaces, the label,
-        // its own tail) end at cell 12; a char-counting gap would
-        // place "b" at cell 12, on top of the CJK label's own last
-        // cell, rather than past the two-cell gap at cell 15.
-        assert_eq!(cells[12], 't', "{cells:?}");
-        assert_eq!(
-            cells[13], ' ',
-            "the two-cell gap must stay clear: {cells:?}"
-        );
-        assert_eq!(
-            cells[14], ' ',
-            "the two-cell gap must stay clear: {cells:?}"
-        );
-        assert_eq!(
-            cells[15], '\u{2713}',
-            "b's own label must start past the CJK label's own two-cell gap: {cells:?}"
-        );
-    }
-}
-
-fn draw_signal_step_rows(
-    frame: &mut Frame,
-    area: Rect,
-    data_x: u16,
-    start_col: usize,
-    // The same data width the step rows' own share of the pane was
-    // counted against (issue #862), never `area.width` -- that
-    // counts the row label gutter too, so a row whose own column
-    // falls in the last few columns right of the data window, but
-    // still inside `area`, would otherwise draw here after already
-    // being left uncounted there, taking a blank slot from the
-    // oldest row that is actually still visible.
-    data_width: usize,
-    screen: &oscilloscope_core::screens::SignalScreen,
-    ctx: &DrawCtx,
-) {
-    if area.height == 0 {
-        return;
-    }
-    let last_idx = screen.step_rows.len().saturating_sub(1);
-    let right_edge = area.x + area.width;
-
-    // Scrolled off the window's own left edge entirely: a plain
-    // point-in-time row (a finished prompt, a decision, a finished
-    // loop's own heading) just isn't there any more; a tool's own
-    // bar, or a loop still running, keeps showing, its own label
-    // readable from the window's own edge (issue #734), for as long
-    // as it is still running past it.
-    let mut visible: Vec<SignalVisibleStepRow> = Vec::new();
-    for (i, row) in screen.step_rows.iter().enumerate() {
-        if !signal_step_row_is_visible(row, start_col, data_width) {
-            continue;
-        }
-        visible.push(SignalVisibleStepRow {
-            row,
-            orig_index: i,
-            visible_col: signal_step_row_visible_col(row, start_col),
-        });
-    }
-    // More rows fit in the window than fit the pane's own height:
-    // the most recent ones win, the same way the trace itself keeps
-    // whichever end is actually in view on screen.
-    let shown_from = visible.len().saturating_sub(area.height as usize);
-    for (slot, v) in visible[shown_from..].iter().enumerate() {
-        let y = area.y + slot as u16;
-        let mut x = data_x + (v.visible_col - start_col) as u16;
-        if x >= right_edge {
-            continue;
-        }
-        // Issue #734: a tool bar already running when the window
-        // scrolled past its own start still draws its own label
-        // (`━ plan · 12m54s ━━━`), starting at the window's own
-        // left edge -- the per-span budget below already clips it
-        // to whatever room is left, the same way it would for any
-        // row whose own full text simply runs long.
-        let spans: Vec<(String, Style)> =
-            signal_step_row_spans(v.row, v.visible_col, screen, v.orig_index == last_idx, ctx);
-        let total_len: usize = spans
-            .iter()
-            .map(|(text, _)| oscilloscope_core::names::display_width(text))
-            .sum();
-        let available = right_edge.saturating_sub(data_x) as usize;
-        // Issue #885: a row whose own text would run past the
-        // pane's right edge moves left until it ends exactly there,
-        // the same rule draw_signal_burst_labels follows for a
-        // label -- a tool bar's own length (its own count of bar
-        // characters standing for its duration) is never changed by
-        // this. One that still can't be drawn whole even moved all
-        // the way to the window's own left edge is cut with the
-        // ellipsis mark instead, the same one store_cut_spans
-        // already uses for the Largest Stores table and a tile's
-        // own lines.
-        if x as usize + total_len > right_edge as usize {
-            if total_len <= available {
-                x = right_edge - total_len as u16;
-            } else {
-                x = data_x;
-                let owned: Vec<Span<'static>> = spans
-                    .into_iter()
-                    .map(|(text, style)| Span::styled(text, style))
-                    .collect();
-                let mut cx = x;
-                let mut last_style = None;
-                for span in store_cut_spans(owned, available) {
-                    frame
-                        .buffer_mut()
-                        .set_string(cx, y, &span.content, span.style);
-                    cx += span.content.chars().count() as u16;
-                    last_style = Some(span.style);
-                }
-                if let Some(style) = last_style {
-                    if cx < right_edge {
-                        let fill = (right_edge - cx) as usize;
-                        frame
-                            .buffer_mut()
-                            .set_string(cx, y, " ".repeat(fill), style);
-                    }
-                }
-                continue;
-            }
-        }
-        let mut last_style = None;
-        for (text, style) in spans {
-            if x >= right_edge {
-                break;
-            }
-            let budget = (right_edge - x) as usize;
-            // A plain hard cut, not truncate_text's own ellipsis
-            // marker (from the frames: the design text names no
-            // such marker here, and the frame's own rows run right
-            // up to the border with a clean cut instead).
-            let clipped: String = text.chars().take(budget).collect();
-            let width = oscilloscope_core::names::display_width(&clipped) as u16;
-            frame.buffer_mut().set_string(x, y, &clipped, style);
-            x += width;
-            last_style = Some(style);
-        }
-        // The row's own last span's style continues through its
-        // own trailing blanks to the pane's right edge (from the
-        // frames: the design text never says this, the frame draws
-        // every step row's own tail this way).
-        if let Some(style) = last_style {
-            if x < right_edge {
-                let fill = (right_edge - x) as usize;
-                frame.buffer_mut().set_string(x, y, " ".repeat(fill), style);
-            }
-        }
-    }
-}
-
-/// Pads `spans` out to `width` columns with its own last span's
-/// style (from the frames: the design text never says this, but
-/// every row in the Now pane and Readings draws its own trailing
-/// blanks in whichever style ended the row, not a plain
-/// border-coloured blank).
-fn pad_line(spans: Vec<Span<'static>>, width: usize) -> Line<'static> {
-    let used: usize = spans.iter().map(|s| s.content.chars().count()).sum();
-    let style = spans.last().map(|s| s.style).unwrap_or_default();
-    let mut spans = spans;
-    if used < width {
-        spans.push(Span::styled(" ".repeat(width - used), style));
-    }
-    Line::from(spans)
 }
 
 /// A Readings line's own spans, cut with `⋯` only once their
@@ -12769,406 +6183,6 @@ fn readings_cut_line(spans: Vec<Span<'static>>, width: usize) -> Vec<Span<'stati
     } else {
         store_cut_spans(spans, width)
     }
-}
-
-fn draw_signal_now_pane(
-    frame: &mut Frame,
-    area: Rect,
-    screen: &oscilloscope_core::screens::SignalScreen,
-    ctx: &DrawCtx,
-    wide: bool,
-) {
-    let border_color = ctx.theme.border;
-    // Issue #690: the slots count (`N of M Slots Busy`) only means
-    // anything while a loop is actually running -- otherwise the
-    // title names what runs instead, the same as the Tape's own
-    // counts do, rather than falling all the way back to a bare
-    // `Now`.
-    let title = match screen.now_pane.slots_text.as_deref() {
-        Some(s) => format!("Now \u{b7} {s}"),
-        None => {
-            let running = screen.now_pane.running.len();
-            if running > 0 {
-                format!("Now \u{b7} {running} Running")
-            } else {
-                "Now".to_string()
-            }
-        }
-    };
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_set(ratatui::symbols::border::ROUNDED)
-        .title(tape_block_title(&title, border_color, ctx))
-        .border_style(Style::default().fg(border_color));
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
-    if inner.width == 0 || inner.height == 0 {
-        return;
-    }
-    fill_border_rows(frame, inner, border_color);
-    let muted = Style::default().fg(ctx.theme.fg_muted);
-    let faint = Style::default().fg(ctx.theme.dim);
-    let running_style = Style::default()
-        .fg(ctx.theme.accent_primary)
-        .add_modifier(Modifier::BOLD);
-    let bold = Style::default()
-        .fg(ctx.theme.text)
-        .add_modifier(Modifier::BOLD);
-    let mut y = inner.y;
-    let bottom = inner.y + inner.height;
-    const NOW_PANE_NAME_WIDTH: usize = 26;
-    for row in &screen.now_pane.running {
-        if y >= bottom {
-            return;
-        }
-        let slot = row
-            .slot
-            .map(|s| format!(" \u{b7} slot {s}"))
-            .unwrap_or_default();
-        // Issue #857: a long name must never run into its
-        // own time with no separator -- `truncate_text` always
-        // leaves room for the padding to add at least one space,
-        // the way `{:<26}` alone never does once the name itself
-        // is already 26 characters or longer.
-        let name = truncate_breadcrumb_keep_name(&row.label, NOW_PANE_NAME_WIDTH - 1);
-        let line = pad_line(
-            vec![
-                Span::styled("\u{25cf} ", running_style),
-                Span::styled(format!("{name:<NOW_PANE_NAME_WIDTH$}"), bold),
-                Span::styled(format!("{}{slot}", row.what), muted),
-            ],
-            (inner.width - 1) as usize,
-        );
-        frame
-            .buffer_mut()
-            .set_line(inner.x + 1, y, &line, inner.width - 1);
-        y += 1;
-    }
-    if !wide {
-        return;
-    }
-    for (label, text) in &screen.now_pane.waiting {
-        if y >= bottom {
-            return;
-        }
-        let line = pad_line(
-            vec![
-                Span::styled(format!("\u{b7} {label:<26}"), faint),
-                Span::styled(text.clone(), faint),
-            ],
-            (inner.width - 1) as usize,
-        );
-        frame
-            .buffer_mut()
-            .set_line(inner.x + 1, y, &line, inner.width - 1);
-        y += 1;
-    }
-    if let Some((label, status_text)) = &screen.now_pane.loop_summary {
-        if y >= bottom {
-            return;
-        }
-        let accent_secondary_bold = Style::default()
-            .fg(ctx.theme.accent_secondary)
-            .add_modifier(Modifier::BOLD);
-        let line = pad_line(
-            vec![
-                Span::styled(format!("\u{27f3} {label}  "), accent_secondary_bold),
-                Span::styled(status_text.clone(), Style::default().fg(ctx.theme.text)),
-            ],
-            (inner.width - 1) as usize,
-        );
-        frame
-            .buffer_mut()
-            .set_line(inner.x + 1, y, &line, inner.width - 1);
-        y += 1;
-    }
-    if let Some(text) = &screen.now_pane.last_burst {
-        if y < bottom {
-            let (age, rest) = text.split_once(" \u{b7} ").unwrap_or((text.as_str(), ""));
-            let line = pad_line(
-                vec![
-                    Span::styled("Last Burst  ", muted),
-                    Span::styled(format!("{age} "), Style::default().fg(ctx.theme.text)),
-                    Span::styled(format!("\u{b7} {rest}"), muted),
-                ],
-                (inner.width - 1) as usize,
-            );
-            frame
-                .buffer_mut()
-                .set_line(inner.x + 1, y, &line, inner.width - 1);
-            y += 1;
-        }
-    }
-    if let Some(text) = &screen.now_pane.next_signal {
-        if y < bottom {
-            let (label, rest) = text.split_once(" \u{b7} ").unwrap_or((text.as_str(), ""));
-            let line = pad_line(
-                vec![
-                    Span::styled("Next Signal ", muted),
-                    Span::styled(format!("{label} "), Style::default().fg(ctx.theme.text)),
-                    Span::styled(format!("\u{b7} {rest}"), muted),
-                ],
-                (inner.width - 1) as usize,
-            );
-            frame
-                .buffer_mut()
-                .set_line(inner.x + 1, y, &line, inner.width - 1);
-        }
-    }
-}
-
-/// A Signal tile's own Now pane: the running leaf rows, then the
-/// rows ahead, each a glyph, an 18-cell name field (20 together
-/// with the glyph and its own trailing space, a name over 17 chars
-/// cut with `⋯` so one space always separates it from the `what`
-/// text that follows) and the Tape's own `what` text for it --
-/// never the single-run pane's breadcrumbs or its waiting/loop-
-/// summary/Last-Burst/Next-Signal sections, which a tile has no
-/// room for.
-fn draw_signal_tile_now_pane(
-    frame: &mut Frame,
-    area: Rect,
-    screen: &oscilloscope_core::screens::SignalScreen,
-    ctx: &DrawCtx,
-) {
-    let border_color = ctx.theme.border;
-    let title = screen
-        .tile_now_slots_text
-        .as_deref()
-        .map(|s| format!("Now · {s}"))
-        .unwrap_or_else(|| "Now".to_string());
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_set(ratatui::symbols::border::ROUNDED)
-        .title(tape_block_title(&title, border_color, ctx))
-        .border_style(Style::default().fg(border_color));
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
-    if inner.width == 0 || inner.height == 0 {
-        return;
-    }
-    fill_border_rows(frame, inner, border_color);
-    let running_glyph_style = Style::default()
-        .fg(ctx.theme.accent_primary)
-        .add_modifier(Modifier::BOLD);
-    let bold = Style::default()
-        .fg(ctx.theme.text)
-        .add_modifier(Modifier::BOLD);
-    let muted = Style::default().fg(ctx.theme.fg_muted);
-    let faint = Style::default().fg(ctx.theme.dim);
-    const NAME_WIDTH: usize = 18;
-    let mut y = inner.y;
-    let bottom = inner.y + inner.height;
-    for row in &screen.tile_now_running {
-        if y >= bottom {
-            break;
-        }
-        let name = truncate_breadcrumb_keep_name(&row.label, NAME_WIDTH - 1);
-        let line = pad_line(
-            vec![
-                Span::styled("● ", running_glyph_style),
-                Span::styled(format!("{name:<NAME_WIDTH$}"), bold),
-                Span::styled(row.what.clone(), muted),
-            ],
-            (inner.width - 1) as usize,
-        );
-        frame
-            .buffer_mut()
-            .set_line(inner.x + 1, y, &line, inner.width - 1);
-        y += 1;
-    }
-    for row in &screen.tile_now_ahead {
-        if y >= bottom {
-            break;
-        }
-        let name = truncate_breadcrumb_keep_name(&row.label, NAME_WIDTH - 1);
-        let line = pad_line(
-            vec![
-                Span::styled("· ", faint),
-                Span::styled(format!("{name:<NAME_WIDTH$}"), faint),
-                Span::styled(row.what.clone(), faint),
-            ],
-            (inner.width - 1) as usize,
-        );
-        frame
-            .buffer_mut()
-            .set_line(inner.x + 1, y, &line, inner.width - 1);
-        y += 1;
-    }
-}
-
-fn draw_signal_readings(
-    frame: &mut Frame,
-    area: Rect,
-    screen: &oscilloscope_core::screens::SignalScreen,
-    ctx: &DrawCtx,
-) {
-    let border_color = ctx.theme.border;
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_set(ratatui::symbols::border::ROUNDED)
-        .title(tape_block_title("Readings", border_color, ctx))
-        .border_style(Style::default().fg(border_color));
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
-    if inner.width == 0 || inner.height == 0 {
-        return;
-    }
-    fill_border_rows(frame, inner, border_color);
-    let muted = Style::default().fg(ctx.theme.fg_muted);
-    let default = Style::default().fg(ctx.theme.text);
-    let bold = default.add_modifier(Modifier::BOLD);
-    let readings = &screen.readings;
-    let line_width = (inner.width - 1) as usize;
-    // Sent/Received draw in the faint style, and lead with `≈`, for
-    // exactly as long as a live part is still in them -- the same
-    // marker the Totals row and a streaming row put before an
-    // estimated figure.
-    let sent_style = if readings.sent_live { muted } else { default };
-    let received_style = if readings.received_live {
-        muted
-    } else {
-        default
-    };
-    let sent_marker = if readings.sent_live { "≈" } else { "" };
-    let received_marker = if readings.received_live { "≈" } else { "" };
-    // Issue #627/#780's drop-first rule: the cached-input
-    // parenthetical only joins the Sent line once the whole line
-    // still fits without it needing `readings_cut_line`'s own `⋯`
-    // -- a clean drop beats a mid-parenthetical cut.
-    let sent_text = format!(
-        "{sent_marker}{}",
-        oscilloscope_core::format::format_tokens(readings.sent)
-    );
-    let mut sent_spans = vec![
-        Span::styled("Sent     ", muted),
-        Span::styled(sent_text.clone(), sent_style),
-    ];
-    if let Some(suffix) = oscilloscope_core::format::format_cached_suffix(readings.tokens_cached_in)
-    {
-        let base_len = "Sent     ".len() + sent_text.chars().count();
-        if base_len + 1 + suffix.chars().count() <= line_width {
-            sent_spans.push(Span::styled(format!(" {suffix}"), muted));
-        }
-    }
-    let mut lines = vec![
-        pad_line(readings_cut_line(sent_spans, line_width), line_width),
-        pad_line(
-            readings_cut_line(
-                vec![
-                    Span::styled("Received ", muted),
-                    Span::styled(
-                        format!(
-                            "{received_marker}{}",
-                            oscilloscope_core::format::format_tokens(readings.received)
-                        ),
-                        received_style,
-                    ),
-                ],
-                line_width,
-            ),
-            line_width,
-        ),
-    ];
-    lines.push(pad_line(
-        readings_cut_line(
-            vec![
-                Span::styled("Ratio    ", muted),
-                Span::styled(
-                    readings
-                        .ratio
-                        .map(|r| format!("{r:.1} : 1"))
-                        .unwrap_or_else(|| "\u{2014}".to_string()),
-                    default,
-                ),
-            ],
-            line_width,
-        ),
-        line_width,
-    ));
-    lines.push(pad_line(
-        readings_cut_line(
-            match &readings.peak {
-                Some((tokens, ts)) => vec![
-                    Span::styled("Peak     ", muted),
-                    Span::styled(
-                        format!("{} ", oscilloscope_core::format::format_tokens(*tokens)),
-                        bold,
-                    ),
-                    Span::styled(
-                        format!(
-                            "at {}",
-                            oscilloscope_core::format::format_clock_time(ts, ctx.zone)
-                                .unwrap_or_default()
-                        ),
-                        muted,
-                    ),
-                ],
-                None => vec![
-                    Span::styled("Peak     ", muted),
-                    Span::styled("\u{2014}", muted),
-                ],
-            },
-            line_width,
-        ),
-        line_width,
-    ));
-    lines.push(pad_line(
-        match &readings.largest {
-            Some((label, tokens)) => {
-                let prefix = "Largest  ";
-                let tokens_text = oscilloscope_core::format::format_tokens(*tokens);
-                // #734: the label alone is cut with `⋯`
-                // when the whole line would otherwise overflow -- the
-                // token figure after it always stays whole.
-                let label_cut = readings_cut_leading_label(
-                    label,
-                    prefix.chars().count() + 1 + tokens_text.chars().count(),
-                    line_width,
-                );
-                vec![
-                    Span::styled(prefix, muted),
-                    Span::styled(format!("{label_cut} {tokens_text}"), default),
-                ]
-            }
-            None => vec![
-                Span::styled("Largest  ", muted),
-                Span::styled("\u{2014}", muted),
-            ],
-        },
-        line_width,
-    ));
-    lines.push(pad_line(
-        readings_cut_line(
-            match readings.quiet_s {
-                Some(s) => vec![
-                    Span::styled("Quiet    ", muted),
-                    Span::styled(
-                        format!(
-                            "{} since the last burst",
-                            oscilloscope_core::format::format_duration(s)
-                        ),
-                        default,
-                    ),
-                ],
-                None => vec![
-                    Span::styled("Quiet    ", muted),
-                    Span::styled("\u{2014}", muted),
-                ],
-            },
-            line_width,
-        ),
-        line_width,
-    ));
-    frame.render_widget(
-        Paragraph::new(lines),
-        Rect {
-            x: inner.x + 1,
-            y: inner.y,
-            width: inner.width - 1,
-            height: inner.height,
-        },
-    );
 }
 
 /// `enter`'s own full-screen step view (§4: "opens the step under
@@ -13618,6 +6632,34 @@ fn agent_block_lines(
     lines
 }
 
+/// The Selected pane's Agent block for the only running call: the rows
+/// the Flow has under it when it isn't selected, then the fields those
+/// don't cover.
+fn lone_agent_block_lines(
+    agent: &oscilloscope_core::track::LoneAgent,
+    step: &oscilloscope_core::screens::FocusedStep,
+    transcript_view: Option<&oscilloscope_core::transcript::TranscriptView>,
+    ctx: &DrawCtx,
+) -> Vec<Line<'static>> {
+    let muted = Style::default().fg(ctx.theme.fg_muted);
+    let mut lines = crate::flow_track::lone_agent_lines(agent, ctx.zone, ctx.theme);
+    let (fields, context_window) = agent_detail_fields(step, transcript_view, ctx);
+    for (key, value) in fields {
+        let above = match key {
+            "Turn" | "Tool" | "Tools" | "Said" => true,
+            "Context" => context_window.is_none(),
+            _ => false,
+        };
+        if above {
+            continue;
+        }
+        let mut spans = vec![Span::styled(format!("{:<9}", key.to_lowercase()), muted)];
+        spans.extend(value);
+        lines.push(Line::from(spans));
+    }
+    lines
+}
+
 /// [`agent_block_lines`]'s own field pairs (issue #703's rule 3:
 /// Asked, Turn, Tool, Tools, Context, Files, Tests, Said, Cost, each
 /// left out whenever the engine didn't report it), extracted so
@@ -13774,41 +6816,49 @@ fn agent_detail_fields(
         None => step.cost_usd,
     };
     if let Some(cost) = cost {
-        fields.push(("Cost", vec![Span::styled(format!("${cost:.2}"), default)]));
+        let running = oscilloscope_core::track::is_live(step.status.kind);
+        let cost = oscilloscope_core::format::format_cost(cost, running);
+        fields.push(("Cost", vec![Span::styled(cost, default)]));
     }
 
     (fields, context_bar)
 }
 
-/// The Transcript section's own title: `Transcript · N calls` for a
-/// read that reaches the session's own start, else `Transcript ·
-/// last N of M calls` once the live or finished total (`M`) is
-/// known -- `live.tool_calls` while running, `raw_tool_calls` once
-/// finished, both counting the whole session, unlike `view.calls`'s
-/// own read window.
+/// The calls a session made: those read, unless its transcript was
+/// read only from the middle on. `None` when nothing counted them then.
+fn session_calls(
+    view: Option<&oscilloscope_core::transcript::TranscriptView>,
+    live: Option<&oscilloscope_core::model::AgentLive>,
+    raw_tool_calls: Option<u64>,
+) -> Option<u64> {
+    oscilloscope_core::transcript::session_call_count(
+        view.map_or(0, |v| v.calls.len()),
+        view.is_some_and(|v| v.truncated),
+        live.and_then(|l| l.tool_calls).or(raw_tool_calls),
+    )
+}
+
+/// The Transcript section's own title.
 fn transcript_section_title(
     view: Option<&oscilloscope_core::transcript::TranscriptView>,
     live: &Option<Box<oscilloscope_core::model::AgentLive>>,
     raw_tool_calls: Option<u64>,
 ) -> String {
-    let calls = view.map(|v| v.calls.len()).unwrap_or(0);
-    if view.is_some_and(|v| v.truncated) {
-        if let Some(total) = live
-            .as_deref()
-            .and_then(|l| l.tool_calls)
-            .or(raw_tool_calls)
-        {
-            return format!("Transcript · last {calls} of {total} calls");
-        }
+    let read = view.map_or(0, |v| v.calls.len());
+    match session_calls(view, live.as_deref(), raw_tool_calls) {
+        Some(1) => "Transcript · 1 call".to_string(),
+        Some(calls) => format!("Transcript · {calls} calls"),
+        None if read == 1 => "Transcript · last 1 call".to_string(),
+        None => format!("Transcript · last {read} calls"),
     }
-    format!("Transcript · {calls} calls")
 }
 
 /// [`agent_block_lines`]'s own transcript tail (issue #703's rule 3),
 /// extracted so issue #716's merged detail-pane renderer can append
 /// it after its own aligned fields, unchanged -- newest calls kept,
-/// oldest dropped first within `tail_budget`, with a leading `…`
-/// whenever either the read window or the budget cut the list short.
+/// oldest dropped first within `tail_budget`, under a row counting the
+/// earlier ones (`… 77 earlier calls`, or `…` when their number isn't
+/// known) whenever the read window or the budget cut the list short.
 fn agent_transcript_tail_lines(
     step: &oscilloscope_core::screens::FocusedStep,
     transcript_view: Option<&oscilloscope_core::transcript::TranscriptView>,
@@ -13842,18 +6892,9 @@ fn agent_transcript_tail_lines(
         return lines;
     }
     lines.push(Line::from(""));
-    let budget_for_calls = tail_budget - 1;
-    let ellipsis = view.truncated || view.calls.len() > budget_for_calls;
-    let take = if ellipsis {
-        budget_for_calls.saturating_sub(1)
-    } else {
-        budget_for_calls
-    };
-    if ellipsis && budget_for_calls > 0 {
-        push_line(&mut lines, "…".to_string(), dim);
-    }
-    let calls = &view.calls[view.calls.len().saturating_sub(take)..];
-    for call in calls {
+    let mut calls: Vec<Vec<Line<'static>>> = Vec::new();
+    for call in &view.calls {
+        let mut lines = Vec::new();
         let clock = call
             .start_t
             .as_deref()
@@ -13910,16 +6951,31 @@ fn agent_transcript_tail_lines(
             ));
         }
         push_line(&mut lines, text, default);
+        calls.push(lines);
     }
+    let budget = tail_budget - 1;
+    let mut rows: usize = calls.iter().map(Vec::len).sum();
+    let mut first = 0;
+    while first < calls.len() && rows + usize::from(view.truncated || first > 0) > budget {
+        rows -= calls[first].len();
+        first += 1;
+    }
+    if (view.truncated || first > 0) && budget > 0 {
+        let (live, made) = match &step.detail {
+            oscilloscope_core::screens::FocusDetail::Agent {
+                live,
+                raw_tool_calls,
+                ..
+            } => (live.as_deref(), *raw_tool_calls),
+            _ => (None, None),
+        };
+        let shown = (calls.len() - first) as u64;
+        let earlier = session_calls(Some(view), live, made).map(|calls| calls - shown);
+        let earlier = oscilloscope_core::transcript::earlier_calls_text(earlier);
+        push_line(&mut lines, earlier, dim);
+    }
+    lines.extend(calls.into_iter().skip(first).flatten());
     lines
-}
-
-/// Cuts `label` to `max` display cells, with a trailing mark when it
-/// did (§3.8's own row-text ellipsis) -- a CJK character or an emoji
-/// counts two cells, same as a terminal actually draws it, never one
-/// per `char` (issue #900).
-fn truncate_label(label: &str, max: usize) -> String {
-    oscilloscope_core::names::truncate_display_width(label, max)
 }
 
 /// A bar of filled block characters, `value`'s own share of `max`
@@ -13998,13 +7054,13 @@ fn draw_overlay_at(
 // screen's own height, which used to cut "press any key to close"
 // off the bottom there).
 
-/// §4/§5's own 72-wide overlay (the design's `tape--help` frame):
+/// §4/§5's own 72-wide overlay (`the_tapes_help_overlay_*` below):
 /// fixed width, but tall enough -- when the terminal has the room --
 /// to carry every key and the Key together on one page; otherwise it
 /// falls back to its own fixed 18-row height, paged between Keys and
 /// Key with `←→` (issue #738).
-const HELP_OVERLAY_WIDTH: u16 = 72;
-const HELP_OVERLAY_HEIGHT: u16 = 18;
+pub(crate) const HELP_OVERLAY_WIDTH: u16 = 72;
+pub(crate) const HELP_OVERLAY_HEIGHT: u16 = 18;
 
 /// One cell of a help row: one or more differently styled runs of
 /// text, concatenated -- a plain keyboard key or meaning is always
@@ -14012,9 +7068,9 @@ const HELP_OVERLAY_HEIGHT: u16 = 18;
 /// more than one, each in its own real colour (issue #738's own
 /// rule that a key reads in the same style its screen draws it,
 /// never a generic muted placeholder).
-type HelpCell = Vec<(String, Style)>;
+pub(crate) type HelpCell = Vec<(String, Style)>;
 
-fn help_cell(text: &str, style: Style) -> HelpCell {
+pub(crate) fn help_cell(text: &str, style: Style) -> HelpCell {
     vec![(text.to_string(), style)]
 }
 
@@ -14059,7 +7115,7 @@ const HELP_DESC1_WIDTH: usize = 28;
 const HELP_KEY2_WIDTH: usize = 8;
 const HELP_DESC2_WIDTH: usize = 26;
 
-fn help_row(
+pub(crate) fn help_row(
     key1: HelpCell,
     desc1: HelpCell,
     key2: HelpCell,
@@ -14108,7 +7164,7 @@ fn help_row(
 /// A plain keyboard-key row: both keys in `fg.muted`, both meanings
 /// in `fg.default` -- the shortcut lists every screen's own Keys
 /// page shares.
-fn tape_help_row(
+pub(crate) fn tape_help_row(
     key1: &str,
     desc1: &str,
     key2: &str,
@@ -14366,14 +7422,12 @@ fn tape_usual_runs_text(history_runs: Option<usize>) -> String {
 /// §3.7's shared glyphs the Tape actually draws, each styled the way
 /// [`tape_glyph_style`]/[`tape_deviation_style`] really paint it
 /// (issue #738), plus the Tape's own additions (the Now band, a
-/// loop line's slots/queue, breadcrumbs and preview lines, the
-/// token bar, the Totals row's own sent/received arrows and the `t`
-/// view's own deviation ticks) -- never `❯` (the Select/All
-/// screens' own row cursor; the Tape highlights a row's own
+/// loop line's slots/queue, breadcrumbs and preview lines, folded
+/// steps, the Totals row's own sent/received arrows and `≥`) -- never `❯` (Runs' and the
+/// Combined Signal's own row cursor; the Tape highlights a row's own
 /// background instead) or `┃` (the Signal's own Now sweep).
 fn tape_help_key_rows(
     ctx: &DrawCtx,
-    unit: u64,
     history_runs: Option<usize>,
     width: u16,
 ) -> Vec<Vec<Line<'static>>> {
@@ -14394,13 +7448,9 @@ fn tape_help_key_rows(
     let now_style = Style::default()
         .fg(theme.accent_primary)
         .add_modifier(Modifier::BOLD);
-    let bar_filled = Style::default().fg(theme.accent_primary);
-    let bar_empty = Style::default().fg(theme.dim);
     // The same colour [`tape_deviation_style`] gives a figure above
-    // usual, without its own bold -- the `t` view's own tick
-    // (`tape_usual_deviation_bar`) draws this fill with colour alone
-    // (issue #738).
-    let tick_fill = Style::default().fg(above_usual.fg.unwrap_or(theme.text));
+    // usual, without its own bold -- the `t` view's own tick draws
+    // this fill with colour alone (issue #738).
     vec![
         help_row(
             vec![
@@ -14425,11 +7475,11 @@ fn tape_help_key_rows(
             ],
             help_cell("decision · loop", default),
             vec![
-                ("■".into(), muted),
+                ("▸".into(), muted),
                 (" ".into(), default),
                 ("◌".into(), muted),
             ],
-            help_cell("run start/end · starting", default),
+            help_cell("report · starting", default),
             width,
         ),
         help_row(
@@ -14449,8 +7499,8 @@ fn tape_help_key_rows(
         help_row(
             help_cell("━━ Now", now_style),
             help_cell("now band: clock · elapsed", default),
-            vec![("▰".into(), bar_filled), ("▱".into(), bar_empty)],
-            help_cell(&format!("= {unit} t token bar, fixed"), default),
+            help_cell("+ 3 more", muted),
+            help_cell("steps folded: enter opens", default),
             width,
         ),
         help_row(
@@ -14474,19 +7524,8 @@ fn tape_help_key_rows(
         help_row(
             help_cell("↑ ↓", default),
             help_cell("Totals: sent · received", default),
-            vec![
-                ("┼".into(), muted),
-                (" ".into(), default),
-                ("▓".into(), tick_fill),
-            ],
-            help_cell("the t view's tick", default),
-            width,
-        ),
-        help_row(
-            help_cell("▁▂▃▄▅▆▇█", bar_filled),
-            help_cell("a loop's pass sparkline", default),
-            help_cell("", default),
-            help_cell("", default),
+            help_cell("≈ ≥", default),
+            help_cell("estimated · at least", default),
             width,
         ),
     ]
@@ -14511,20 +7550,14 @@ fn signal_loop_style(theme: &Theme) -> Style {
 fn signal_help_keys_rows(ctx: &DrawCtx, is_watch: bool, width: u16) -> Vec<Vec<Line<'static>>> {
     const ROWS: &[(&str, &str, &str, &str)] = &[
         (
-            "← →",
-            "scrub the cursor along the axis",
-            "+ -",
-            "zoom: 50 ms to 1 min a column, then fit the run",
-        ),
-        (
-            "Home",
-            "cursor to the run's own start",
-            "End · n",
-            "cursor back to Now",
-        ),
-        (
+            "↑ ↓",
+            "select a phase or a lane",
             "enter",
-            "open the step under the cursor",
+            "fold a phase · open a step",
+        ),
+        (
+            "f",
+            "follow the running phase",
             "0 1 2 3",
             "Tape Signal Flow Store",
         ),
@@ -14545,70 +7578,73 @@ fn signal_help_keys_rows(ctx: &DrawCtx, is_watch: bool, width: u16) -> Vec<Vec<L
         .collect()
 }
 
-/// §3.7's shared glyphs plus the Signal's own additions, each in
-/// the real style [`tape_glyph_style`]/[`tape_deviation_style`]/
-/// [`signal_loop_style`] draws it in (issue #738): the Now sweep
-/// and its dashed axis ahead, a step's own done/failed/running/
-/// ahead marks and a loop station, sent above the axis and received
-/// below it, a tool's duration bar, the second marks, the released
-/// tokens' deviation colours and the axis's fixed scale.
+/// The symbols of the Signal, each in the style it is drawn in: the
+/// chart, the phases under it, the ledger's bars, glyphs and
+/// deviations, and what the status line and the Totals row add.
 fn signal_help_key_rows(ctx: &DrawCtx, width: u16) -> Vec<Vec<Line<'static>>> {
     use oscilloscope_core::render::RowKind;
     let theme = ctx.theme;
     let default = Style::default().fg(theme.text);
     let muted = Style::default().fg(theme.fg_muted);
     let dim = Style::default().fg(theme.dim);
+    let accent = Style::default().fg(theme.accent_primary);
+    let bold = accent.add_modifier(Modifier::BOLD);
     let done = tape_glyph_style(RowKind::Prompt, StatusKind::Done, theme);
     let failed = tape_glyph_style(RowKind::Prompt, StatusKind::Failed, theme);
     let running = tape_glyph_style(RowKind::Prompt, StatusKind::Running, theme);
-    let ahead = tape_glyph_style(RowKind::Prompt, StatusKind::Pending, theme);
     let decision = tape_glyph_style(RowKind::If, StatusKind::Done, theme);
-    let loop_style = signal_loop_style(theme);
-    let now_style = Style::default()
-        .fg(theme.accent_primary)
-        .add_modifier(Modifier::BOLD);
-    let sent_style = Style::default().fg(theme.accent_primary);
-    let received_style = Style::default().fg(theme.status_done);
     let above_usual = tape_deviation_style(25.0, theme);
     let far_above_usual = tape_deviation_style(50.0, theme);
     let below_usual = tape_deviation_style(-25.0, theme);
+    let space = || (" ".into(), default);
     vec![
         help_row(
-            help_cell("┃", now_style),
-            help_cell("Now · axis ╌ ahead", default),
-            vec![
-                ("✓".into(), done),
-                (" ".into(), default),
-                ("◆".into(), decision),
-            ],
-            help_cell("finished prompt · decision", default),
+            help_cell("▁▂▃▄▅▆▇█", bold),
+            help_cell("new input per minute", default),
+            help_cell("░", muted),
+            help_cell("input read again from cache", default),
             width,
         ),
         help_row(
-            vec![
-                ("✗".into(), failed),
-                (" ".into(), default),
-                ("●".into(), running),
-                (" ".into(), default),
-                ("·".into(), ahead),
-            ],
-            help_cell("failed · running · ahead", default),
-            help_cell("⟳", loop_style),
-            help_cell("a loop station", default),
+            help_cell("┬", dim),
+            help_cell("a tick of the time axis", default),
+            help_cell("┃", bold),
+            help_cell("now", default),
             width,
         ),
         help_row(
-            help_cell("above", sent_style),
-            help_cell("sent, above the axis", default),
-            help_cell("below", received_style),
-            help_cell("received, below the axis", default),
+            help_cell("├ ┤ │", muted),
+            help_cell("a phase's time, under the chart", default),
+            help_cell("❯", bold),
+            help_cell("the selected row", default),
             width,
         ),
         help_row(
-            help_cell("━", running),
-            help_cell("a tool's duration bar", default),
-            help_cell("seconds", dim),
-            help_cell("marks along the axis", default),
+            help_cell("▰", accent),
+            help_cell("tokens used", default),
+            help_cell("▱", muted),
+            help_cell("still to come, by earlier runs", default),
+            width,
+        ),
+        help_row(
+            help_cell("╠═ ║ ╚═", muted),
+            help_cell("the lanes and steps of a phase", default),
+            help_cell("—", dim),
+            help_cell("no tokens", default),
+            width,
+        ),
+        help_row(
+            vec![("✓".into(), done), space(), ("✗".into(), failed)],
+            help_cell("done · failed", default),
+            vec![("●".into(), running), space(), ("·".into(), dim)],
+            help_cell("running · ahead", default),
+            width,
+        ),
+        help_row(
+            help_cell("~", default),
+            help_cell("the usual of earlier runs", default),
+            help_cell("≥", default),
+            help_cell("a part has no price yet", default),
             width,
         ),
         help_row(
@@ -14616,35 +7652,28 @@ fn signal_help_key_rows(ctx: &DrawCtx, width: u16) -> Vec<Vec<Line<'static>>> {
             help_cell("below usual: accent colour", default),
             vec![
                 ("+25%".into(), above_usual),
-                (" ".into(), default),
+                space(),
                 ("+50%".into(), far_above_usual),
             ],
             help_cell("amber · red, above usual", default),
             width,
         ),
         help_row(
-            help_cell("scale", muted),
-            help_cell("logarithmic: 20, 200, 2k, 20k…", default),
-            vec![
-                ("▁▂▃▄▅▆▇█".into(), sent_style),
-                (" ".into(), default),
-                ("▀▔".into(), received_style),
-            ],
-            help_cell("a column's partial row", default),
-            width,
-        ),
-        help_row(
             help_cell("↑ ↓", default),
             help_cell("Totals: tokens sent · received", default),
-            help_cell("■", dim),
-            help_cell("the run's end, in the list of steps ahead", default),
+            help_cell("≈", default),
+            help_cell("a part is estimated", default),
             width,
         ),
         help_row(
-            help_cell("›", dim),
-            help_cell("path separator, in a step's name", default),
-            vec![("└ ┘".into(), now_style)],
-            help_cell("the run strip's own bracket, the detail's span", default),
+            vec![
+                ("◆".into(), decision),
+                space(),
+                ("⟳".into(), signal_loop_style(theme)),
+            ],
+            help_cell("a decision · a loop", default),
+            vec![("■".into(), dim), space(), ("›".into(), dim)],
+            help_cell("the run's end · path separator", default),
             width,
         ),
     ]
@@ -14678,7 +7707,14 @@ fn flow_help_keys_rows(ctx: &DrawCtx, is_watch: bool, width: u16) -> Vec<Vec<Lin
         .map(|(k1, d1, k2, d2)| tape_help_row(k1, d1, k2, d2, ctx, width))
         .collect();
     // Issue #714: `T` cycles the theme here too.
-    blocks.push(tape_help_row("T", "colour theme", "", "", ctx, width));
+    blocks.push(tape_help_row(
+        "t",
+        "timeline · stations",
+        "T",
+        "colour theme",
+        ctx,
+        width,
+    ));
     blocks
 }
 
@@ -14763,15 +7799,19 @@ fn flow_help_key_rows(ctx: &DrawCtx, unit: u64, width: u16) -> Vec<Vec<Line<'sta
     ]
 }
 
-/// The Store's own Help (issue #695, design v1 part 4), the same
-/// fixed overlay the Tape's, Signal's and Flow's own use, listing
-/// exactly §4's own Store keys (`↑↓`/its aliases, `enter`) and the
-/// globals every key bar shares -- never `i`/`o`/`$` (Cost's own
-/// measures, gone), `Tab`, `s`/`l`/`z`/`v`, `e` or `/`.
+/// The keys of the Store's Help: its own, then those of every screen.
 fn store_help_keys_rows(ctx: &DrawCtx, is_watch: bool, width: u16) -> Vec<Vec<Line<'static>>> {
     let mut rows: Vec<(&str, &str, &str, &str)> = vec![
-        ("↑ ↓", "select a row", "enter", "open the selected store"),
-        ("j k", "same as ↑ ↓", "PgUp PgDn", "move a page"),
+        ("↑ ↓", "select a value", "enter", "open a group or step"),
+        (
+            "tab",
+            "into the value, back",
+            "f",
+            "follow the newest value",
+        ),
+        ("y", "copy the reference", "/", "search keys and values"),
+        ("PgUp PgDn", "move a page", "esc", "end the search"),
+        ("j k", "same as ↑ ↓", "esc", "out of the value"),
         ("Home End", "first / last row", "g G", "same as Home/End"),
         ("0 1 2 3", "Tape Signal Flow Store", "?", "this help"),
     ];
@@ -14789,90 +7829,79 @@ fn store_help_keys_rows(ctx: &DrawCtx, is_watch: bool, width: u16) -> Vec<Vec<Li
         .collect()
 }
 
-/// The live-leaf style issue #738 wants the Store's own `dim` Key
-/// line to match exactly: [`Modifier::DIM`], or [`Modifier::ITALIC`]
-/// under a theme that paints no background for dim text to read
-/// against (the `terminal` theme) -- [`store_leaf_lines`]'s own
-/// rule, shared rather than rebuilt a second time.
-fn store_live_leaf_modifier(theme: &Theme) -> Modifier {
-    if theme.background.is_none() {
-        Modifier::ITALIC
-    } else {
-        Modifier::DIM
-    }
-}
-
-/// Issue #738: a tile's area is its share of tokens, the `check`
-/// tile is a container's tokens, `… N more` folds the smaller
-/// stores together, a running container reads its accent `●`, a
-/// live leaf reads the same style [`store_leaf_lines`] really draws
-/// it in, and the token bar (moved here from its own row between
-/// the keys and the Key) shares the fixed scale every tile uses.
-fn store_help_key_rows(ctx: &DrawCtx, unit: u64, width: u16) -> Vec<Vec<Line<'static>>> {
-    use oscilloscope_core::render::RowKind;
+/// The Store's Key: the glyphs of its list, which mark exceptions
+/// only, and those of its Totals row and status line.
+fn store_help_key_rows(ctx: &DrawCtx, width: u16) -> Vec<Vec<Line<'static>>> {
     let theme = ctx.theme;
     let default = Style::default().fg(theme.text);
     let dim = Style::default().fg(theme.dim);
-    let live_leaf = Style::default()
-        .fg(theme.text)
-        .add_modifier(store_live_leaf_modifier(theme));
-    let running = Style::default()
-        .fg(theme.accent_primary)
-        .add_modifier(Modifier::BOLD);
-    let bar_filled = Style::default().fg(theme.accent_primary);
-    let bar_empty = Style::default().fg(theme.dim);
-    let done = tape_glyph_style(RowKind::Prompt, StatusKind::Done, theme);
-    let failed = tape_glyph_style(RowKind::Prompt, StatusKind::Failed, theme);
+    let bold = |color| Style::default().fg(color).add_modifier(Modifier::BOLD);
+    let running = bold(theme.accent_primary);
+    let warning = Style::default().fg(theme.warning);
+    let row = |glyph: (&str, Style), says: &str, glyph2: (&str, Style), says2: &str| {
+        help_row(
+            help_cell(glyph.0, glyph.1),
+            help_cell(says, default),
+            help_cell(glyph2.0, glyph2.1),
+            help_cell(says2, default),
+            width,
+        )
+    };
     vec![
-        help_row(
-            help_cell("tile", default),
-            help_cell("area is its share of tokens", default),
-            help_cell("check", default),
-            help_cell("a container's tokens", default),
-            width,
+        row(
+            ("●", running),
+            "still running",
+            ("✗", warning),
+            "failed, and why",
         ),
-        help_row(
-            help_cell("… N more", dim),
-            help_cell("the smaller stores, folded", default),
-            help_cell("●", running),
-            help_cell("a running container", default),
-            width,
+        row(
+            ("◆", bold(theme.accent_secondary)),
+            "a decision and its answer",
+            ("▹ ▾", dim),
+            "a group, folded and open",
         ),
-        help_row(
-            help_cell("dim", live_leaf),
-            help_cell("a live leaf, dim (italic under terminal)", default),
-            help_cell("❯", running),
-            help_cell("the Largest table's cursor", default),
-            width,
+        row(("❯", running), "the selected value", ("›", dim), "is in"),
+        row(
+            ("5s ago", running),
+            "stored just now",
+            ("+ 4", dim),
+            "calls with no value yet",
         ),
-        help_row(
-            vec![
-                ("✓".into(), done),
-                (" ".into(), default),
-                ("✗".into(), failed),
-            ],
-            help_cell("a finished/failed step, in the status line", default),
-            help_cell("›", dim),
-            help_cell("path separator, in that step's name", default),
-            width,
+        row(
+            ("↑ ↓", default),
+            "tokens sent · received",
+            ("⋯", dim),
+            "cut to fit",
         ),
-        help_row(
-            help_cell("↑ ↓", default),
-            help_cell("sent · received, per store", default),
-            vec![("▰".into(), bar_filled), ("▱".into(), bar_empty)],
-            help_cell(&format!("= {unit} t · fixed scale"), default),
-            width,
+        row(("≈", dim), "not final", ("≥", dim), "at least"),
+        row(
+            ("✓", Style::default().fg(theme.status_done)),
+            "a finished step",
+            ("kB", dim),
+            "1000 bytes",
         ),
     ]
 }
 
-fn store_key_bar_items(wide: bool) -> Vec<(&'static str, &'static str)> {
-    let mut items = vec![("↑↓", "Select"), ("enter", "Open")];
+/// The Store's key bar: `y` is in Help only on a narrow screen, and an
+/// ended run has nothing to follow.
+fn store_key_bar_items(
+    wide: bool,
+    running: bool,
+    in_value: bool,
+) -> Vec<(&'static str, &'static str)> {
+    let mut items = if in_value {
+        vec![("↑↓", "Scroll"), ("tab", "Back")]
+    } else {
+        vec![("↑↓", "Select"), ("enter", "Open"), ("tab", "Value")]
+    };
     if wide {
-        items.push(("0-3", "Screens"));
+        items.push(("y", "Copy Reference"));
     }
-    items.push(("?", "Help"));
-    items.push(("q", "Quit"));
+    if running {
+        items.push(("f", "Follow"));
+    }
+    items.extend([("0-3", "Screens"), ("?", "Help"), ("q", "Quit")]);
     items
 }
 
@@ -14882,13 +7911,25 @@ fn store_key_bar_items(wide: bool) -> Vec<(&'static str, &'static str)> {
 fn draw_store_status_line(
     frame: &mut Frame,
     area: Rect,
-    screen: &oscilloscope_core::store::StoreScreen,
+    screen: &oscilloscope_core::data_store::DataStoreScreen,
     header: &oscilloscope_core::render::Header,
-    plan_notice: Option<&str>,
+    app: &App,
     ctx: &DrawCtx,
     now: &str,
 ) {
-    if let Some(notice) = plan_notice {
+    if let Some(reference) = app.copied_reference() {
+        let text = oscilloscope_core::names::truncate_display_width(
+            &format!("Copied {reference}"),
+            (area.width as usize).saturating_sub(3),
+        );
+        let spans = vec![
+            Span::styled(" ✓ ", Style::default().fg(ctx.theme.status_done)),
+            Span::styled(text, Style::default().fg(ctx.theme.text)),
+        ];
+        frame.render_widget(Paragraph::new(Line::from(spans)), area);
+        return;
+    }
+    if let Some(notice) = app.status_notice() {
         draw_plan_notice_status_line(frame, area, notice, ctx);
         return;
     }
@@ -14896,66 +7937,13 @@ fn draw_store_status_line(
         frame.render_widget(Paragraph::new(Line::from(spans)), area);
         return;
     }
-    let Some(last) = &screen.last_finished else {
-        frame.render_widget(Paragraph::new(Line::from("")), area);
-        return;
+    let line = FinishedStepLine {
+        last: screen.last_finished.as_ref(),
+        run: None,
+        tokens: true,
+        dialog_open: false,
     };
-    let glyph = tape_glyph(last.kind, last.status);
-    let age = last
-        .ts
-        .as_deref()
-        .and_then(|t| oscilloscope_core::observe::duration_seconds(t, now));
-    let tokens = last
-        .tokens
-        .map(|(sent, received)| {
-            format!(
-                " \u{b7} \u{2191}{} \u{2193}{}",
-                oscilloscope_core::format::format_tokens_arrow(sent),
-                oscilloscope_core::format::format_tokens_arrow(received)
-            )
-        })
-        .unwrap_or_default();
-    let age_text = age
-        .map(|a| {
-            format!(
-                " \u{b7} {} ago",
-                oscilloscope_core::format::format_duration(a)
-            )
-        })
-        .unwrap_or_default();
-    let dim = Style::default().fg(ctx.theme.dim);
-    let spans = vec![
-        Span::styled(
-            format!(" {glyph} "),
-            tape_glyph_style(last.kind, last.status, ctx.theme),
-        ),
-        Span::styled(
-            format!("{} finished ", last.label),
-            Style::default().fg(ctx.theme.text),
-        ),
-        Span::styled(format!("{tokens}{age_text}").trim_start().to_string(), dim),
-    ];
-    frame.render_widget(Paragraph::new(Line::from(spans)), area);
-}
-
-fn fill_rect(frame: &mut Frame, rect: Rect, bg: Color) {
-    frame.buffer_mut().set_style(rect, Style::default().bg(bg));
-}
-
-/// §3.6's deviation colour, without the table's own extra bold
-/// (issue #695's rule 7: "the table's own deviations are regular")
-/// -- the same bands [`tape_deviation_style`] uses, kept separate
-/// since that one always bolds the outer two bands.
-fn store_table_deviation_style(pct: f64, theme: &Theme) -> Style {
-    if pct >= 50.0 {
-        Style::default().fg(theme.status_failed)
-    } else if pct >= 25.0 {
-        Style::default().fg(theme.warning)
-    } else if pct >= 0.0 {
-        Style::default().fg(theme.text)
-    } else {
-        Style::default().fg(theme.accent_primary)
-    }
+    draw_finished_step_line(frame, area, &line, now, ctx);
 }
 
 /// Issue #695's rules 4 and 8: unchanged under `width` columns;
@@ -14963,8 +7951,8 @@ fn store_table_deviation_style(pct: f64, theme: &Theme) -> Style {
 /// at least one trailing space of its own (the frames cut a label
 /// that exactly fills its own field too, `drafts › iter_1 › draft`
 /// at 23 columns in a 23-wide field); nothing at all once `width`
-/// itself is under 2. The one cut rule the Largest Stores table's
-/// own plain-string labels (`store_cut_label`) and a tile's own
+/// itself is under 2. The one cut rule the
+/// Combined Signal's own plain-string labels (`store_cut_label`) and
 /// styled lines (`store_cut_spans`) share.
 fn store_cut_keep_len(total_chars: usize, width: usize) -> Option<usize> {
     if total_chars < width {
@@ -14977,12 +7965,9 @@ fn store_cut_keep_len(total_chars: usize, width: usize) -> Option<usize> {
 }
 
 /// Cuts `spans`' own combined text down to `width` columns, with a
-/// trailing `⋯` in the style of whichever span the cut falls in --
-/// a tile's own text is never wrapped, only clipped by its own rect
-/// otherwise, so a label wider than its tile needs this the same
-/// way the Largest Stores table's `store_cut_label` already cuts a
-/// plain string, through the one shared rule ([`store_cut_keep_len`])
-/// both follow.
+/// trailing `⋯` in the style of whichever span the cut falls in,
+/// the same way `store_cut_label` cuts a plain string, through the one
+/// shared rule ([`store_cut_keep_len`]) both follow.
 fn store_cut_spans(spans: Vec<Span<'static>>, width: usize) -> Vec<Span<'static>> {
     let total: usize = spans.iter().map(|s| s.content.chars().count()).sum();
     let Some(mut remaining) = store_cut_keep_len(total, width) else {
@@ -15013,369 +7998,6 @@ fn store_cut_spans(spans: Vec<Span<'static>>, width: usize) -> Vec<Span<'static>
     out
 }
 
-/// A leaf tile's own content lines (issue #695's rule 4): `name · N
-/// t` on one line when it fits, else `name` then `N t` on the next;
-/// the deviation line (absent without history); the arrows line --
-/// as many as the tile's own height allows, dropped from the bottom,
-/// each cut on the right with `⋯` when it overruns the tile's own
-/// width.
-fn store_leaf_lines(
-    leaf: &oscilloscope_core::store::StoreLeaf,
-    width: u16,
-    theme: &Theme,
-) -> Vec<Line<'static>> {
-    let width = width as usize;
-    // A live leaf reads faint; in a theme that paints no background
-    // (`terminal`), dim text on the leaf's bright-black fill would be
-    // the hardest text in the diagram to read, so it is set in italic
-    // there instead.
-    let faint = if !leaf.live {
-        Modifier::empty()
-    } else {
-        store_live_leaf_modifier(theme)
-    };
-    let name_style = Style::default()
-        .fg(theme.text)
-        .add_modifier(Modifier::BOLD | faint);
-    let value_style = Style::default().fg(theme.text).add_modifier(faint);
-    let muted_style = Style::default().fg(theme.fg_muted).add_modifier(faint);
-    let tok_text = oscilloscope_core::format::format_tokens(leaf.tokens());
-    let mut lines = Vec::new();
-    let one_line = format!(" {} \u{b7} {tok_text}", leaf.label);
-    if one_line.chars().count() <= width {
-        lines.push(pad_line(
-            store_cut_spans(
-                vec![
-                    Span::styled(format!(" {} ", leaf.label), name_style),
-                    Span::styled(format!("\u{b7} {tok_text}"), value_style),
-                ],
-                width,
-            ),
-            width,
-        ));
-    } else {
-        lines.push(pad_line(
-            store_cut_spans(
-                vec![Span::styled(format!(" {}", leaf.label), name_style)],
-                width,
-            ),
-            width,
-        ));
-        lines.push(pad_line(
-            store_cut_spans(
-                vec![Span::styled(format!(" {tok_text}"), value_style)],
-                width,
-            ),
-            width,
-        ));
-    }
-    if let Some(pct) = leaf.deviation_pct {
-        let dev_style = tape_deviation_style(pct, theme).add_modifier(Modifier::BOLD | faint);
-        lines.push(pad_line(
-            store_cut_spans(
-                vec![
-                    Span::styled(format!(" {pct:+.0}% "), dev_style),
-                    Span::styled("vs usual", muted_style),
-                ],
-                width,
-            ),
-            width,
-        ));
-    }
-    let sent_text = if leaf.tokens_sent_unknown {
-        "\u{2014}".to_string()
-    } else {
-        oscilloscope_core::format::format_tokens_arrow(leaf.tokens_sent)
-    };
-    let received_text = if leaf.tokens_received_unknown {
-        "\u{2014}".to_string()
-    } else {
-        oscilloscope_core::format::format_tokens_arrow(leaf.tokens_received)
-    };
-    lines.push(pad_line(
-        store_cut_spans(
-            vec![Span::styled(
-                format!(" \u{2191}{sent_text} \u{2193}{received_text}"),
-                muted_style,
-            )],
-            width,
-        ),
-        width,
-    ));
-    lines
-}
-
-/// A container tile's own title line (issue #695's rules 1/6/12): `●
-/// {name}` in the accent colour while running, until the run itself
-/// ends; `<n>/<m> with tokens` as a second line once its own
-/// children don't fit.
-fn store_container_lines(
-    label: &str,
-    running: bool,
-    collapsed: Option<oscilloscope_core::store::StoreCollapsedContainer>,
-    tokens: u64,
-    width: u16,
-    theme: &Theme,
-) -> Vec<Line<'static>> {
-    let width = width as usize;
-    let (name_text, name_style) = if running {
-        (
-            format!(" \u{25cf} {label} "),
-            Style::default()
-                .fg(theme.accent_primary)
-                .add_modifier(Modifier::BOLD),
-        )
-    } else {
-        (
-            format!(" {label} "),
-            Style::default().fg(theme.text).add_modifier(Modifier::BOLD),
-        )
-    };
-    let tok_text = format!(
-        "\u{b7} {}",
-        oscilloscope_core::format::format_tokens(tokens)
-    );
-    let mut lines = vec![pad_line(
-        store_cut_spans(
-            vec![
-                Span::styled(name_text, name_style),
-                Span::styled(tok_text, Style::default().fg(theme.fg_muted)),
-            ],
-            width,
-        ),
-        width,
-    )];
-    if let Some(c) = collapsed {
-        lines.push(pad_line(
-            store_cut_spans(
-                vec![Span::styled(
-                    format!(
-                        " {}/{} with tokens",
-                        c.children_with_tokens, c.children_planned
-                    ),
-                    Style::default().fg(theme.fg_muted),
-                )],
-                width,
-            ),
-            width,
-        ));
-    }
-    lines
-}
-
-fn render_tile_lines(frame: &mut Frame, rect: Rect, lines: Vec<Line<'static>>) {
-    if rect.width == 0 || rect.height == 0 {
-        return;
-    }
-    let take: Vec<Line<'static>> = lines.into_iter().take(rect.height as usize).collect();
-    frame.render_widget(Paragraph::new(take), rect);
-}
-
-fn store_rect_to_ratatui(rect: oscilloscope_core::store::StoreRect) -> Rect {
-    Rect {
-        x: rect.x,
-        y: rect.y,
-        width: rect.w,
-        height: rect.h,
-    }
-}
-
-/// A container tile's own bounds in the `terminal` theme (issue
-/// #714): `bg_inset` paints nothing there (`Color::Reset`, same as
-/// the unfilled pane -- no ANSI colour reads as a safe "recessed"
-/// fill against every terminal's own background, the way bright
-/// black safely reads as a leaf's own fill), so a container differs
-/// from both a leaf's solid fill and the pane itself by this guide
-/// line alone, drawn over the tile's own already-painted left edge
-/// after its text (`store_container_lines`'s own leading space on
-/// every row, never a character worth keeping). A no-op for every
-/// named theme, whose own `bg_inset` already is a real fill.
-fn mark_inset_frame(frame: &mut Frame, rect: Rect, theme: &Theme) {
-    if theme.background.is_some() {
-        return;
-    }
-    let style = Style::default().fg(theme.border_focused);
-    for y in rect.y..rect.y.saturating_add(rect.height) {
-        if let Some(cell) = frame.buffer_mut().cell_mut((rect.x, y)) {
-            cell.set_symbol("\u{2502}").set_style(style);
-        }
-    }
-}
-
-/// The area diagram's own tiles (issue #695's rule 2): a container's
-/// own rect fills with `bg.inset`, a leaf's with `bg.surface`,
-/// painted in the order [`oscilloscope_core::store::layout_store`]
-/// returns them -- a container always precedes its own children, so
-/// painting in that order lets a child's own smaller rect paint over
-/// its parent's fill without any extra bookkeeping.
-fn draw_store_tiles(
-    frame: &mut Frame,
-    tiles: &[oscilloscope_core::store::StoreTile],
-    theme: &Theme,
-) {
-    use oscilloscope_core::store::StoreTileKind;
-    for tile in tiles {
-        let rect = store_rect_to_ratatui(tile.rect);
-        if rect.width == 0 || rect.height == 0 {
-            continue;
-        }
-        match &tile.kind {
-            StoreTileKind::Leaf(leaf) => {
-                fill_rect(frame, rect, theme.bg_surface);
-                let lines = store_leaf_lines(leaf, rect.width, theme);
-                render_tile_lines(frame, rect, lines);
-            }
-            StoreTileKind::Container { running, collapsed } => {
-                fill_rect(frame, rect, theme.bg_inset);
-                let lines = store_container_lines(
-                    &tile.label,
-                    *running,
-                    *collapsed,
-                    tile.tokens,
-                    rect.width,
-                    theme,
-                );
-                render_tile_lines(frame, rect, lines);
-                mark_inset_frame(frame, rect, theme);
-            }
-            StoreTileKind::More { count, tokens } => {
-                fill_rect(frame, rect, theme.bg_inset);
-                // The leading space (never cut, like every other
-                // tile's own first column) keeps column 0 blank for
-                // `mark_inset_frame` to mark, below.
-                let text = format!(
-                    " \u{2026} {count} more \u{b7} {}",
-                    oscilloscope_core::format::format_tokens(*tokens)
-                );
-                let line = pad_line(
-                    store_cut_spans(
-                        vec![Span::styled(text, Style::default().fg(theme.fg_muted))],
-                        rect.width as usize,
-                    ),
-                    rect.width as usize,
-                );
-                render_tile_lines(frame, rect, vec![line]);
-                mark_inset_frame(frame, rect, theme);
-            }
-        }
-    }
-}
-
-/// Screen 3's own area diagram and Totals row (issue #695, design
-/// v1 part 4): a bordered pane, always focused (the Store has only
-/// one primary pane), with the tiles inset one column on the left
-/// and two on the right of its own interior (rule 2's margins), a
-/// one-cell gutter between siblings, and the shared Totals row
-/// pinned above its own bottom border, a blank row and a rule above
-/// that.
-fn draw_store_chart(
-    frame: &mut Frame,
-    area: Rect,
-    screen: &oscilloscope_core::store::StoreScreen,
-    header: &oscilloscope_core::render::Header,
-    title_full: bool,
-    ctx: &DrawCtx,
-) {
-    let border_color = ctx.theme.border_focused;
-    let title = if title_full {
-        "Store \u{b7} Tokens by Store \u{b7} Area = Tokens Used So Far"
-    } else {
-        "Store \u{b7} Area = Tokens Used So Far"
-    };
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_set(ratatui::symbols::border::ROUNDED)
-        .title(tape_block_title(title, border_color, ctx))
-        .border_style(Style::default().fg(border_color));
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
-    if inner.width == 0 || inner.height <= 3 {
-        return;
-    }
-    let tiles_area = Rect {
-        x: inner.x + 1,
-        y: inner.y,
-        width: inner.width.saturating_sub(3),
-        height: inner.height - 3,
-    };
-    if tiles_area.width > 0 && tiles_area.height > 0 {
-        let tiles = oscilloscope_core::store::layout_store(
-            &screen.tree,
-            tiles_area.x,
-            tiles_area.y,
-            tiles_area.width,
-            tiles_area.height,
-        );
-        draw_store_tiles(frame, &tiles, ctx.theme);
-    }
-    let totals_y = inner.y + inner.height - 1;
-    let sep_y = totals_y - 1;
-    frame.buffer_mut().set_string(
-        inner.x,
-        sep_y,
-        "\u{2500}".repeat(inner.width as usize),
-        Style::default().fg(ctx.theme.border),
-    );
-    draw_totals_row(
-        frame,
-        Rect {
-            x: inner.x,
-            y: totals_y,
-            width: inner.width,
-            height: 1,
-        },
-        header,
-        false,
-        None,
-        Some(border_color),
-        ctx,
-    );
-}
-
-/// The Largest Stores table's own column widths (issue #695's rule
-/// 8) -- `bar`(8 cells + 2 trailing)/`tokens` are fixed; `wide` is
-/// the same boolean that decides whether Readings sits beside the
-/// table. The label column grows with `content_width` rather than
-/// sitting fixed, so a path isn't cut on a wider terminal than
-/// either frame shows, but never below the frames' own 27 cells
-/// (`wide`) or 23 (not), reserving the same share/deviation width
-/// the two frames pin (24/34 cells) for anything beyond that.
-/// `widest_tokens_len` is the widest `TOKENS` text the table
-/// actually draws (issue #714): the column is sized for it, with
-/// room for at least one trailing space before `SHARE` -- `format!
-/// ("{:<width$}", ...)` never truncates, so a fixed 8-column floor
-/// (every frame's own figures stay well under it, so the floor
-/// alone still sizes those) ran an eight-digit count's own trailing
-/// `t` straight into `SHARE` once a real run's totals reached one
-/// (`35,396,916 t66%`, the issue's own example).
-fn store_table_columns(
-    wide: bool,
-    content_width: usize,
-    widest_tokens_len: usize,
-) -> (usize, usize, usize) {
-    let (min_label, bar_w, min_tokens_w, reserved_combined) = if wide {
-        (27usize, 10usize, 8usize, 24usize)
-    } else {
-        (23usize, 10usize, 8usize, 34usize)
-    };
-    let tokens_w = min_tokens_w.max(widest_tokens_len + 1);
-    let label_w = content_width
-        .saturating_sub(bar_w + tokens_w + reserved_combined)
-        .max(min_label);
-    (label_w, bar_w, tokens_w)
-}
-
-/// The table's own share/deviation split ("from the frames", issue
-/// #695's rule 8): deviation's own field keeps growing with the
-/// pane's own width (12 trailing cells, beyond its own text, in
-/// every row this part's frames show); share takes whatever is left
-/// of the fixed 12-cell gap between the two fields' own text.
-fn store_table_tail_widths(dev_text_len: usize, combined: usize) -> (usize, usize) {
-    let share = 12usize.saturating_sub(dev_text_len).max(1);
-    let share = share.min(combined);
-    (share, combined - share)
-}
-
 fn store_cut_label(label: &str, width: usize) -> String {
     let total = label.chars().count();
     match store_cut_keep_len(total, width) {
@@ -15393,293 +8015,20 @@ fn store_cut_label(label: &str, width: usize) -> String {
 /// `fixed_len` already counts the gap after the label, so a label
 /// that exactly fills what's left is kept whole -- never cut one
 /// character early the way `store_cut_label`'s own reserved
-/// trailing space would (that rule is the Store table's own, where
-/// a label flush with its own field still needs a space after it;
-/// here the gap is already in `fixed_len`).
+/// trailing space would (that rule is for a label flush with its own
+/// field, which still needs a space after it; here the gap is in
+/// `fixed_len`).
 fn readings_cut_leading_label(label: &str, fixed_len: usize, line_width: usize) -> String {
     truncate_text(label, line_width.saturating_sub(fixed_len))
 }
 
-/// The Largest Stores table (issue #695's rule 8): full path from
-/// the run's root, cut on the right with `…`, the fixed-scale bar,
-/// tokens, share and deviation, with a cursor -- up to `max_rows`,
-/// the rest simply cut (DESIGN.md: "no +N more line").
-fn draw_store_table(
-    frame: &mut Frame,
-    area: Rect,
-    screen: &oscilloscope_core::store::StoreScreen,
-    max_rows: usize,
-    wide: bool,
-    ctx: &DrawCtx,
-) {
-    let border_color = ctx.theme.border;
-    let title = format!("Largest Stores \u{b7} \u{25b0} = {} t", screen.unit);
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_set(ratatui::symbols::border::ROUNDED)
-        .title(tape_block_title(&title, border_color, ctx))
-        .border_style(Style::default().fg(border_color));
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
-    if inner.width < 5 || inner.height == 0 {
-        return;
-    }
-    fill_border_rows(frame, inner, border_color);
-    let content_width = (inner.width - 3) as usize;
-    let widest_tokens_len = screen
-        .table
-        .iter()
-        .map(|row| {
-            oscilloscope_core::format::format_tokens(row.tokens())
-                .chars()
-                .count()
-        })
-        .max()
-        .unwrap_or(0);
-    let (label_w, bar_w, tokens_w) = store_table_columns(wide, content_width, widest_tokens_len);
-    let combined = content_width.saturating_sub(label_w + bar_w + tokens_w);
-    let theme = ctx.theme;
-    // "From the frames": the header's own `TOKENS` lands one column
-    // to the left of where the data rows' own tokens column starts,
-    // at both pinned widths -- not literally aligned to it. Once an
-    // eight-digit figure widens `tokens_w` past its own 8-column
-    // floor (issue #714), `TOKENS` itself pads out to match, keeping
-    // that same one-column gap before `SHARE` rather than running
-    // into it.
-    let header_text = format!(
-        "   {:<label_bar_width$}{:<tokens_header_width$}SHARE VS USUAL",
-        "STORE",
-        "TOKENS",
-        label_bar_width = (label_w + bar_w).saturating_sub(1),
-        tokens_header_width = tokens_w.saturating_sub(1),
-    );
-    let mut lines = vec![pad_line(
-        vec![Span::styled(
-            header_text,
-            Style::default().fg(theme.text).add_modifier(Modifier::BOLD),
-        )],
-        content_width + 3,
-    )];
-    // Issue #695: the cursor can sit on a row past the first
-    // `max_rows`, once `↓`/`PgDn`/`End` moved it there -- the window
-    // scrolls to keep it in view, with the selected row at the
-    // window's own bottom edge the moment it would otherwise scroll
-    // off, rather than always starting at row 0 and letting the
-    // cursor itself disappear past the table's own bottom border.
-    let total_rows = screen.table.len();
-    let selected_index = screen
-        .cursor_path
-        .as_deref()
-        .and_then(|path| screen.table.iter().position(|r| r.path == path));
-    let max_start = total_rows.saturating_sub(max_rows);
-    let start = selected_index
-        .map(|idx| idx.saturating_sub(max_rows.saturating_sub(1)))
-        .unwrap_or(0)
-        .min(max_start);
-    for (i, row) in screen.table.iter().enumerate().skip(start).take(max_rows) {
-        let selected = screen.cursor_path.as_deref() == Some(row.path.as_str());
-        let bg = selected.then_some(theme.selection_bg);
-        let label_fg = if selected {
-            theme.selection_fg
-        } else {
-            theme.text
-        };
-        let share_fg = if selected {
-            theme.selection_fg
-        } else {
-            theme.fg_muted
-        };
-        let tokens_style = {
-            let mut s = Style::default().fg(label_fg);
-            if i == 0 {
-                s = s.add_modifier(Modifier::BOLD);
-            }
-            s
-        };
-        let dev_text = row
-            .deviation_pct
-            .map(|p| format!("{p:+.0}%"))
-            .unwrap_or_else(|| "\u{2014}".to_string());
-        let dev_style = row
-            .deviation_pct
-            .map(|p| store_table_deviation_style(p, theme))
-            .unwrap_or_else(|| Style::default().fg(theme.dim));
-        let (share_w, dev_w) = store_table_tail_widths(dev_text.chars().count(), combined);
-        let bar_unit = screen.unit.max(1);
-        let filled = ((row.tokens() as f64 / bar_unit as f64).round() as usize).min(8);
-        let cursor = Span::styled(
-            if selected { " \u{276f} " } else { "   " }.to_string(),
-            Style::default()
-                .fg(theme.accent_primary)
-                .add_modifier(Modifier::BOLD),
-        );
-        let mut spans = vec![cursor];
-        spans.push(Span::styled(
-            format!("{:<1$}", store_cut_label(&row.label, label_w), label_w),
-            Style::default().fg(label_fg),
-        ));
-        spans.push(Span::styled(
-            "\u{25b0}".repeat(filled),
-            Style::default().fg(theme.accent_primary),
-        ));
-        spans.push(Span::styled(
-            format!(
-                "{}{}",
-                "\u{25b1}".repeat(8 - filled),
-                " ".repeat(bar_w.saturating_sub(8))
-            ),
-            Style::default().fg(theme.dim),
-        ));
-        spans.push(Span::styled(
-            format!(
-                "{:<1$}",
-                oscilloscope_core::format::format_tokens(row.tokens()),
-                tokens_w
-            ),
-            tokens_style,
-        ));
-        spans.push(Span::styled(
-            format!(
-                "{:<1$}",
-                oscilloscope_core::format::format_share_pct(row.share_pct),
-                share_w
-            ),
-            Style::default().fg(share_fg),
-        ));
-        spans.push(Span::styled(format!("{dev_text:<dev_w$}"), dev_style));
-        if let Some(bg) = bg {
-            for span in &mut spans {
-                span.style = span.style.bg(bg);
-            }
-        }
-        lines.push(Line::from(spans));
-    }
-    frame.render_widget(
-        Paragraph::new(lines),
-        Rect {
-            x: inner.x,
-            y: inner.y,
-            width: inner.width,
-            height: inner.height,
-        },
-    );
-}
-
-/// The Store's loop line (`drafts · 1 of 3 passes have tokens`).
-fn store_loop_tokens_text(label: &str, with_tokens: usize, total: u64) -> String {
-    let verb = if total == 1 { "has" } else { "have" };
-    format!(
-        "{label} \u{b7} {with_tokens} of {} {verb} tokens",
-        oscilloscope_core::format::format_pass_count(total)
-    )
-}
-
-/// Readings (issue #695's rule 9): Largest, Stores with tokens,
-/// Ratio sent to received, and the loop's own progress -- absent
-/// without a loop in the document at all.
-fn draw_store_readings(
-    frame: &mut Frame,
-    area: Rect,
-    screen: &oscilloscope_core::store::StoreScreen,
-    ctx: &DrawCtx,
-) {
-    let border_color = ctx.theme.border;
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_set(ratatui::symbols::border::ROUNDED)
-        .title(tape_block_title("Readings", border_color, ctx))
-        .border_style(Style::default().fg(border_color));
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
-    if inner.width < 2 || inner.height == 0 {
-        return;
-    }
-    fill_border_rows(frame, inner, border_color);
-    let theme = ctx.theme;
-    let muted = Style::default().fg(theme.fg_muted);
-    let default = Style::default().fg(theme.text);
-    let bold = default.add_modifier(Modifier::BOLD);
-    let content_width = (inner.width - 1) as usize;
-    let readings = &screen.readings;
-    let mut lines = vec![pad_line(
-        match &readings.largest {
-            Some((label, tokens, share)) => vec![
-                Span::styled("Largest ", muted),
-                Span::styled(format!("{label} "), default),
-                Span::styled(
-                    format!("{} ", oscilloscope_core::format::format_tokens(*tokens)),
-                    bold,
-                ),
-                Span::styled(
-                    format!(
-                        "\u{b7} {}",
-                        oscilloscope_core::format::format_share_pct(*share)
-                    ),
-                    muted,
-                ),
-            ],
-            None => vec![
-                Span::styled("Largest ", muted),
-                Span::styled("\u{2014}", muted),
-            ],
-        },
-        content_width,
-    )];
-    lines.push(pad_line(
-        vec![
-            Span::styled("Stores  ", muted),
-            Span::styled(
-                format!("{} with tokens so far", readings.stores_with_tokens),
-                default,
-            ),
-        ],
-        content_width,
-    ));
-    lines.push(pad_line(
-        vec![
-            Span::styled("Ratio   ", muted),
-            Span::styled(
-                readings
-                    .ratio
-                    .map(|r| format!("{r:.1} : 1 sent to received"))
-                    .unwrap_or_else(|| "\u{2014}".to_string()),
-                default,
-            ),
-        ],
-        content_width,
-    ));
-    if let Some((label, with_tokens, total)) = &readings.loop_progress {
-        lines.push(pad_line(
-            vec![
-                Span::styled("Loop    ", muted),
-                Span::styled(store_loop_tokens_text(label, *with_tokens, *total), default),
-            ],
-            content_width,
-        ));
-    }
-    frame.render_widget(
-        Paragraph::new(lines),
-        Rect {
-            x: inner.x + 1,
-            y: inner.y,
-            width: inner.width - 1,
-            height: inner.height,
-        },
-    );
-}
-
-/// The table's own pane height for `rows` data rows: a header row
-/// plus `rows`, inside a border (issue #695's §2.4 frames: 7 at
-/// 120x30's 4 rows, 6 at 80x24's 3).
-fn store_table_pane_height(rows: usize) -> u16 {
-    rows as u16 + 3
-}
-
+/// Screen 3: what the run has stored (`design/tui-design.md` §2.4,
+/// issue #956), over the Totals row every screen has.
 #[allow(clippy::too_many_arguments)]
 fn draw_store(
     frame: &mut Frame,
     full_area: Rect,
-    screen: &oscilloscope_core::store::StoreScreen,
+    screen: &oscilloscope_core::data_store::DataStoreScreen,
     header: &oscilloscope_core::render::Header,
     app: &mut App,
     transcript_view: Option<&oscilloscope_core::transcript::TranscriptView>,
@@ -15706,67 +8055,90 @@ fn draw_store(
             Constraint::Length(1),
         ])
         .split(full_area);
+    let wide = full_area.width >= 100;
     draw_tape_header_band(frame, sections[0], header, "STORE", now, icon_frame, ctx);
-    draw_store_status_line(
-        frame,
-        sections[2],
-        screen,
-        header,
-        app.status_notice(),
-        ctx,
-        now,
-    );
-    let key_bar_items = if app.tape_fullscreen_step {
-        fullscreen_step_key_bar_items(full_area.width >= 80)
+    draw_store_status_line(frame, sections[2], screen, header, app, ctx, now);
+    let running = header.status == oscilloscope_core::model::RunStatus::Running;
+    let step_open = app.tape_fullscreen_step && screen.step.is_some();
+    let key_bar_items = if step_open {
+        fullscreen_step_key_bar_items(true)
     } else {
-        store_key_bar_items(full_area.width >= 80)
+        store_key_bar_items(wide, running, app.store_value_scroll.is_some())
     };
     draw_key_bar(frame, sections[3], &key_bar_items, ctx);
 
     let body = sections[1];
-    // Issue #704 rule 4: the full-screen view reads `raw_selected`
-    // (the exact selection, never climbed to an ancestor the way
-    // `selected`, the table's own cursor, is) -- it falls back to
-    // `selected` only when nothing stepped there at all (`enter` on
-    // the table's own fallback-to-first-row cursor, never set
-    // through `app.selected_path`).
-    let fullscreen_step = screen.raw_selected.as_ref().or(screen.selected.as_ref());
-    if app.tape_fullscreen_step && fullscreen_step.is_some() {
-        draw_focused_step_detail(frame, body, fullscreen_step, transcript_view, now, app, ctx);
+    if step_open {
+        let step = screen.step.as_ref();
+        draw_focused_step_detail(frame, body, step, transcript_view, now, app, ctx);
         return;
     }
-    let title_full = full_area.width >= 120;
-    // §5's own rule 11: Readings only at 100 columns and up *and* 30
-    // rows and up; the table shows 4 rows at 30 rows and up, 3 below
-    // that -- 80-99 is always one pane, no Readings, three rows.
-    if full_area.width < 100 {
-        let table_height = store_table_pane_height(3);
-        let rows_split = Layout::default()
-            .direction(Direction::Vertical)
-            .constraints([Constraint::Min(6), Constraint::Length(table_height)])
-            .split(body);
-        draw_store_chart(frame, rows_split[0], screen, header, title_full, ctx);
-        draw_store_table(frame, rows_split[1], screen, 3, false, ctx);
-        return;
+    let mut title = format!(
+        "Store · {} {} · {} {} · {} {} Out",
+        screen.values,
+        if screen.values == 1 {
+            "Value"
+        } else {
+            "Values"
+        },
+        screen.files_in_all,
+        if screen.files_in_all == 1 {
+            "File"
+        } else {
+            "Files"
+        },
+        screen.calls_out,
+        if screen.calls_out == 1 {
+            "Call"
+        } else {
+            "Calls"
+        },
+    );
+    if screen.following {
+        title.push_str(" · Following");
     }
-    let show_readings = full_area.height >= 30;
-    let max_rows = if show_readings { 4 } else { 3 };
-    let table_height = store_table_pane_height(max_rows);
-    let rows_split = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([Constraint::Min(6), Constraint::Length(table_height)])
-        .split(body);
-    draw_store_chart(frame, rows_split[0], screen, header, title_full, ctx);
-    if show_readings {
-        let cols = Layout::default()
-            .direction(Direction::Horizontal)
-            .constraints([Constraint::Percentage(62), Constraint::Percentage(38)])
-            .split(rows_split[1]);
-        draw_store_table(frame, cols[0], screen, max_rows, true, ctx);
-        draw_store_readings(frame, cols[1], screen, ctx);
-    } else {
-        draw_store_table(frame, rows_split[1], screen, max_rows, true, ctx);
-    }
+    let border_color = ctx.theme.border_focused;
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_set(ratatui::symbols::border::ROUNDED)
+        .title(tape_block_title(&title, border_color, ctx))
+        .border_style(Style::default().fg(border_color));
+    let inner = block.inner(body);
+    frame.render_widget(block, body);
+    fill_border_rows(frame, inner, border_color);
+    let drawn = crate::store_view::draw_store_view(
+        frame,
+        Rect {
+            height: inner.height.saturating_sub(1),
+            ..inner
+        },
+        screen,
+        app.store_list_top,
+        app.store_value_scroll,
+        &mut app.store_value_lines,
+        now,
+        ctx.zone,
+        ctx.theme,
+    );
+    app.store_value_scroll = match (app.store_value_scroll, drawn.value_max_scroll) {
+        (Some(scroll), Some(max)) => Some(scroll.min(max)),
+        _ => None,
+    };
+    app.store_list_top = drawn.list_top;
+    app.store_drawn = drawn;
+    draw_totals_row(
+        frame,
+        Rect {
+            y: inner.y + inner.height.saturating_sub(1),
+            height: 1,
+            ..inner
+        },
+        header,
+        TotalsRowForm::Full,
+        None,
+        Some(border_color),
+        ctx,
+    );
 }
 
 /// One redraw's whole layout (issue #626): a one-line header, shared
@@ -15798,9 +8170,9 @@ pub fn draw(
     icon_frame: u64,
     now: &str,
     tape_screen: Option<&oscilloscope_core::screens::TapeScreen>,
-    store_screen: Option<&oscilloscope_core::store::StoreScreen>,
+    store_screen: Option<&oscilloscope_core::data_store::DataStoreScreen>,
     flow_screen: Option<&oscilloscope_core::screens::FlowScreen>,
-    signal_screen: Option<&oscilloscope_core::screens::SignalScreen>,
+    signal_screen: Option<&oscilloscope_core::spending_screen::SpendingScreen>,
     transcript_view: Option<&oscilloscope_core::transcript::TranscriptView>,
 ) {
     let area = frame.area();
@@ -15869,8 +8241,7 @@ pub fn draw(
 
     // Signal (issue #688) draws its own header band, status line and
     // key bar too, the same self-contained way the Tape does -- its
-    // own panels (the trace, the Now pane, Readings) never share any
-    // generic layout; every screen now draws its own.
+    // pane shares no generic layout; every screen now draws its own.
     if app.screen == oscilloscope_core::screens::Screen::Signal {
         if let Some(signal_screen) = signal_screen {
             draw_signal(
@@ -15899,7 +8270,7 @@ pub fn draw(
             details,
             raw_state,
             ctx,
-            signal_screen.map(|s| s.unit).unwrap_or(50),
+            50,
             state.header.history_same_hash_count,
         );
         return;
@@ -15975,7 +8346,7 @@ pub fn draw(
             details,
             raw_state,
             ctx,
-            store_screen.map(|s| s.unit).unwrap_or(50),
+            50,
             state.header.history_same_hash_count,
         );
     }
@@ -16091,7 +8462,7 @@ fn draw_dialog_overlay(
             let pages = help_pages(
                 tape_help_keys_rows(ctx, app.is_watch, content_width),
                 help_key_header(ctx),
-                tape_help_key_rows(ctx, tape_unit, tape_history_runs, content_width),
+                tape_help_key_rows(ctx, tape_history_runs, content_width),
                 capacity,
             );
             draw_paged_help(frame, area, ctx, "Help · Tape", pages, app.help_page);
@@ -16127,7 +8498,7 @@ fn draw_dialog_overlay(
             let pages = help_pages(
                 store_help_keys_rows(ctx, app.is_watch, content_width),
                 help_key_header(ctx),
-                store_help_key_rows(ctx, tape_unit, content_width),
+                store_help_key_rows(ctx, content_width),
                 capacity,
             );
             draw_paged_help(frame, area, ctx, "Help · Store", pages, app.help_page);
@@ -16167,7 +8538,11 @@ fn draw_dialog_overlay(
                 Line::from(format!("/{buf}")),
                 Line::from("enter = apply   esc = cancel"),
             ];
-            draw_overlay(frame, area, " filter ", text, 40, 4, ctx);
+            let title = match app.screen {
+                oscilloscope_core::screens::Screen::Store => " search keys and values ",
+                _ => " filter ",
+            };
+            draw_overlay(frame, area, title, text, 40, 4, ctx);
         }
         Dialog::None => {}
     }
@@ -16224,6 +8599,7 @@ fn draw_flow_selected_pane(
     } else if let Some(step) = &screen.selected_step {
         flow_selected_step_lines(
             step,
+            lone_agent_in_pane(screen, area, ctx),
             transcript_view,
             ctx,
             now,
@@ -16454,6 +8830,57 @@ fn tape_status_kind_word(kind: StatusKind) -> &'static str {
     }
 }
 
+/// The agent that runs alone, when it is the selected step and its rows
+/// all fit in the Selected pane, which is `area`: the pane has them
+/// then, and the track doesn't.
+fn lone_agent_in_pane<'a>(
+    screen: &'a oscilloscope_core::screens::FlowScreen,
+    area: Rect,
+    ctx: &DrawCtx,
+) -> Option<&'a oscilloscope_core::track::LoneAgent> {
+    let step = screen.selected_step.as_ref()?;
+    let agent = screen.track.lone_agent.as_ref()?;
+    if agent.path != step.path {
+        return None;
+    }
+    let content_width = (area.width as usize).saturating_sub(3);
+    let head = flow_selected_step_head(step, content_width, ctx).len();
+    let rows = crate::flow_track::lone_agent_lines(agent, ctx.zone, ctx.theme).len();
+    (head + rows <= area.height.saturating_sub(2) as usize).then_some(agent)
+}
+
+/// The Selected pane's first lines: the step's own `description:`,
+/// wrapped to the pane, as in the Tape's pane (issue #909), its
+/// breadcrumb and what it is.
+fn flow_selected_step_head(
+    step: &oscilloscope_core::screens::FocusedStep,
+    content_width: usize,
+    ctx: &DrawCtx,
+) -> Vec<Line<'static>> {
+    use oscilloscope_core::screens::FocusDetail;
+    let mut lines = detail_description_lines(
+        step.description.as_deref(),
+        content_width,
+        content_width,
+        ctx,
+    );
+    lines.push(Line::from(step.breadcrumb.clone()));
+    let mut meta = vec![step.kind_label.to_string()];
+    match &step.detail {
+        FocusDetail::Agent {
+            live: Some(live), ..
+        } => meta.extend(oscilloscope_core::track::agent_identity(live)),
+        _ => meta.extend(
+            step.provider_or_model
+                .clone()
+                .filter(|name| name != step.kind_label),
+        ),
+    }
+    let dim = Style::default().fg(ctx.theme.dim);
+    lines.push(Line::styled(meta.join(" · "), dim));
+    lines
+}
+
 /// The selected pane's own asked/doing/produced sections (issue
 /// #635) -- built from the same [`FocusedStep`]/[`FocusDetail`]
 /// model the overview's now pane uses (so issue #612's live agent
@@ -16465,6 +8892,7 @@ fn tape_status_kind_word(kind: StatusKind) -> &'static str {
 #[allow(clippy::too_many_arguments)]
 fn flow_selected_step_lines(
     step: &oscilloscope_core::screens::FocusedStep,
+    lone_agent: Option<&oscilloscope_core::track::LoneAgent>,
     transcript_view: Option<&oscilloscope_core::transcript::TranscriptView>,
     ctx: &DrawCtx,
     now: &str,
@@ -16475,20 +8903,7 @@ fn flow_selected_step_lines(
     use oscilloscope_core::model::StatusKind;
     use oscilloscope_core::screens::FocusDetail;
     let dim = Style::default().fg(ctx.theme.dim);
-    // Issue #909: the step's own `description:`, wrapped to the
-    // pane, ahead of everything else, as the Tape's pane does.
-    let mut lines = detail_description_lines(
-        step.description.as_deref(),
-        content_width,
-        content_width,
-        ctx,
-    );
-    lines.push(Line::from(step.breadcrumb.clone()));
-    let mut meta = vec![step.kind_label.to_string()];
-    if let Some(provider_or_model) = &step.provider_or_model {
-        meta.push(provider_or_model.clone());
-    }
-    lines.push(Line::styled(meta.join(" · "), dim));
+    let mut lines = flow_selected_step_head(step, content_width, ctx);
 
     let running = matches!(
         step.status.kind,
@@ -16511,20 +8926,25 @@ fn flow_selected_step_lines(
         ..
     } = &step.detail
     {
-        if let Some(text) = agent_idle_text(*stopped, *quiet_s) {
+        // The rows of an agent that runs alone say it themselves.
+        let idle_text = agent_idle_text(*stopped, *quiet_s).filter(|_| lone_agent.is_none());
+        if let Some(text) = idle_text {
             lines.push(Line::styled(text, dim));
         }
         let note_reserved = usize::from(live.is_none() && running);
         let error_reserved = usize::from(step.error.is_some());
         let block_budget =
             max_lines.map(|max| max.saturating_sub(lines.len() + note_reserved + error_reserved));
-        lines.extend(agent_block_lines(
-            step,
-            transcript_view,
-            ctx,
-            now,
-            block_budget,
-        ));
+        match lone_agent {
+            Some(agent) => lines.extend(lone_agent_block_lines(agent, step, transcript_view, ctx)),
+            None => lines.extend(agent_block_lines(
+                step,
+                transcript_view,
+                ctx,
+                now,
+                block_budget,
+            )),
+        }
         // The fallback note only ever applies in the brief window
         // before the agent tool's very first `meta.live` write, which
         // the block above has nothing to show for at all yet.
@@ -16537,7 +8957,10 @@ fn flow_selected_step_lines(
                 Style::default().fg(ctx.theme.error),
             ));
         }
-        return lines;
+        return lines
+            .into_iter()
+            .map(|line| crate::flow_track::cut_line(line, content_width))
+            .collect();
     }
 
     let asked = match &step.detail {
@@ -16805,1057 +9228,18 @@ fn story_entry_line(entry: &oscilloscope_core::flow::StoryEntry, ctx: &DrawCtx) 
 // The Flow rail (screen 2, issue #691, part 3 of #677)
 // ---------------------------------------------------------------------
 
-use oscilloscope_core::rail::{self, EdgeStyle, Fork, ForkKind, RailItem, Station};
-
-fn flow_edge_color(style: EdgeStyle, theme: &Theme) -> Color {
-    match style {
-        EdgeStyle::Past => theme.border,
-        EdgeStyle::Live => theme.accent_primary,
-        EdgeStyle::Ahead => theme.dim,
-    }
-}
-
-/// Whether `fork`'s own lanes draw folded into their own band
-/// (DESIGN.md §2.3/§9: "below 100 columns the lanes start folded",
-/// "a loop four or more wide starts folded") -- every fork with four
-/// or more lanes, a loop or a parallel `dynamic` alike, starts folded
-/// the same way; a decision's own two lanes (the taken branch and
-/// the untaken ghost) never fold at all.
-fn flow_fork_folded(fork: &Fork, area_width: u16) -> bool {
-    if fork.kind == ForkKind::Decision {
-        return false;
-    }
-    fork.lanes.len() >= 4 || area_width < 100
-}
-
-fn flow_item_width(item: &RailItem, app: &App, area_width: u16) -> usize {
-    match item {
-        RailItem::Station(_) => rail::STATION_WIDTH,
-        RailItem::Fork(fork) => flow_fork_width(fork, app, area_width),
-    }
-}
-
-/// A lane's own painted width: every item's own width, plus the
-/// `── ` connector `flow_paint_sequence` actually paints between two
-/// adjacent plain stations -- never between a station and a fork or
-/// between two forks, where the fork's own `─┬─ ` lead-in or `─┴── `
-/// tail already bridges the gap, so adding one here would count a
-/// connector nothing ever paints and leave a stray blank gap before
-/// whatever follows this lane (its own fork's join, say).
-fn flow_lane_width(items: &[RailItem], app: &App, area_width: u16) -> usize {
-    if items.is_empty() {
-        return rail::STATION_WIDTH;
-    }
-    let mut total = 0usize;
-    for (i, item) in items.iter().enumerate() {
-        total += flow_item_width(item, app, area_width);
-        let both_stations = matches!(item, RailItem::Station(_))
-            && matches!(items.get(i + 1), Some(RailItem::Station(_)));
-        if both_stations {
-            total += rail::NORMAL_CONNECTOR;
-        }
-    }
-    total
-}
-
-fn flow_fork_width(fork: &Fork, app: &App, area_width: u16) -> usize {
-    if flow_fork_folded(fork, area_width) {
-        rail::FOLD_BAND_WIDTH
-    } else {
-        let max_lane = fork
-            .lanes
-            .iter()
-            .map(|l| flow_lane_width(&l.items, app, area_width))
-            .max()
-            .unwrap_or(rail::STATION_WIDTH);
-        rail::FORK_LEAD + max_lane + rail::FORK_TAIL
-    }
-}
-
-/// A lane's own painted height: three rows, unless one of its own
-/// items is itself an unfolded fork taller than that (a nested `if`
-/// or loop inside a loop's own pass, say) -- the outer fork's own
-/// next lane must start after that full height, never a flat three
-/// rows, or it paints over the inner fork's own lower lanes.
-fn flow_lane_height(items: &[RailItem], app: &App, area_width: u16) -> u16 {
-    items
-        .iter()
-        .map(|it| flow_item_height(it, app, area_width))
-        .max()
-        .unwrap_or(3)
-}
-
-fn flow_item_height(item: &RailItem, app: &App, area_width: u16) -> u16 {
-    match item {
-        RailItem::Station(_) => 3,
-        RailItem::Fork(fork) => flow_fork_height(fork, app, area_width),
-    }
-}
-
-fn flow_fork_height(fork: &Fork, app: &App, area_width: u16) -> u16 {
-    if flow_fork_folded(fork, area_width) {
-        return 3;
-    }
-    fork.lanes
-        .iter()
-        .map(|l| flow_lane_height(&l.items, app, area_width))
-        .sum()
-}
-
-/// `items`' own `(start, end)` full-coordinate span, in order --
-/// no gap at all around a fork (its own lead-in/lead-out already is
-/// one), DESIGN.md §2.3's own connector rule for every other pair.
-fn flow_layout(items: &[RailItem], app: &App, area_width: u16) -> Vec<(usize, usize)> {
-    let mut out = Vec::with_capacity(items.len());
-    let mut x = 0usize;
-    for (i, item) in items.iter().enumerate() {
-        let w = flow_item_width(item, app, area_width);
-        out.push((x, x + w));
-        x += w;
-        let is_fork = matches!(item, RailItem::Fork(_));
-        let next_is_fork = items
-            .get(i + 1)
-            .map(|n| matches!(n, RailItem::Fork(_)))
-            .unwrap_or(false);
-        if i + 1 < items.len() && !is_fork && !next_is_fork {
-            x += rail::NORMAL_CONNECTOR;
-        }
-    }
-    out
-}
-
-fn flow_lane_has_live(items: &[RailItem]) -> bool {
-    items.iter().any(|it| match it {
-        RailItem::Station(s) => rail::edge_style(s.status) == EdgeStyle::Live,
-        RailItem::Fork(f) => f.lanes.iter().any(|l| flow_lane_has_live(&l.items)),
-    })
-}
-
-/// The `▾ Now` indicator's own column (DESIGN.md §2.3): the
-/// leftmost currently-running leaf anywhere on the rail -- a
-/// decision or loop station itself never counts (its own fork is
-/// what actually carries the live edge), and a folded fork with a
-/// live lane inside reads at its own band's content start instead of
-/// descending into lanes it isn't drawing.
-fn flow_now_arrow_x(items: &[RailItem], app: &App, area_width: u16) -> Option<usize> {
-    let layout = flow_layout(items, app, area_width);
-    for (item, &(x_start, _)) in items.iter().zip(layout.iter()) {
-        match item {
-            RailItem::Station(s) => {
-                if !matches!(
-                    s.row_kind,
-                    oscilloscope_core::render::RowKind::If
-                        | oscilloscope_core::render::RowKind::Loop
-                ) && rail::edge_style(s.status) == EdgeStyle::Live
-                {
-                    return Some(x_start);
-                }
-            }
-            RailItem::Fork(fork) => {
-                let folded = flow_fork_folded(fork, area_width);
-                let has_live = fork.lanes.iter().any(|l| flow_lane_has_live(&l.items));
-                if !has_live {
-                    continue;
-                }
-                if folded {
-                    return Some(x_start + 3);
-                }
-                if let Some(lane0) = fork.lanes.first() {
-                    if let Some(rel) = flow_now_arrow_x(&lane0.items, app, area_width) {
-                        return Some(x_start + rail::FORK_LEAD + rel);
-                    }
-                }
-                return Some(x_start + rail::FORK_LEAD);
-            }
-        }
-    }
-    None
-}
-
-/// Whether `item` is, or contains anywhere in its own lanes, the
-/// station, fork host or loop/`dynamic` lane path named `path` --
-/// [`flow_selected_x`]'s own membership test, recursing to any
-/// depth (never stopping at the first lane the way [`flow_now_
-/// arrow_x`] does, since a selection can be inside any lane, running
-/// or not).
-fn flow_item_contains(item: &RailItem, path: &str) -> bool {
-    match item {
-        RailItem::Station(s) => s.path == path,
-        RailItem::Fork(fork) => {
-            fork.path == path
-                || fork.lanes.iter().any(|lane| {
-                    lane.path
-                        .as_deref()
-                        .is_some_and(|p| p == path || path.starts_with(&format!("{p}.")))
-                        || lane.items.iter().any(|it| flow_item_contains(it, path))
-                })
-        }
-    }
-}
-
-/// Writes `text` into `buf` at the rail's own full-coordinate `x`,
-/// clipped to whatever part of it actually falls in
-/// `[scroll, scroll + visible_width)` -- the rail's own "runs off the
-/// right edge" rule (DESIGN.md §2.3), one cell at a time so a
-/// station cut in half by the edge still prints its own visible
-/// half.
-#[allow(clippy::too_many_arguments)]
-fn flow_put(
-    buf: &mut ratatui::buffer::Buffer,
-    area: Rect,
-    scroll: usize,
-    visible_width: usize,
-    x_full: usize,
-    y_rel: u16,
-    text: &str,
-    style: Style,
-) {
-    if y_rel >= area.height {
-        return;
-    }
-    let mut cell_offset = 0usize;
-    for ch in text.chars() {
-        // A CJK character or an emoji takes two display cells, not
-        // one, so the next char's own column must skip both (issue
-        // #900) -- `encode_utf8` avoids a `String` allocation per char
-        // just to ask its own width.
-        let mut ch_bytes = [0u8; 4];
-        let width = oscilloscope_core::names::display_width(ch.encode_utf8(&mut ch_bytes));
-        let x_full_i = x_full + cell_offset;
-        cell_offset += width;
-        if x_full_i < scroll || x_full_i >= scroll + visible_width {
-            continue;
-        }
-        let x = area.x + (x_full_i - scroll) as u16;
-        let y = area.y + y_rel;
-        if x >= area.x + area.width {
-            continue;
-        }
-        buf.set_string(x, y, ch.to_string(), style);
-    }
-}
-
-/// Draws `spans` left to right from `x`, padding with the last
-/// span's own style up to `min_width` cells (DESIGN.md §2.3's own
-/// frames: a station's own trailing padding, and the gap before a
-/// plain connector, share whichever span's style was drawn right
-/// before them) -- returns that trailing style, so a caller painting
-/// the connector gap after this row can extend it.
-#[allow(clippy::too_many_arguments)]
-fn flow_paint_row(
-    buf: &mut ratatui::buffer::Buffer,
-    area: Rect,
-    scroll: usize,
-    visible_width: usize,
-    x: usize,
-    y: u16,
-    spans: &[(String, Style)],
-    min_width: usize,
-) -> Style {
-    let mut cursor = x;
-    let mut last_style = Style::default();
-    for (text, style) in spans {
-        flow_put(buf, area, scroll, visible_width, cursor, y, text, *style);
-        cursor += oscilloscope_core::names::display_width(text);
-        last_style = *style;
-    }
-    let used = cursor - x;
-    if used < min_width {
-        flow_put(
-            buf,
-            area,
-            scroll,
-            visible_width,
-            cursor,
-            y,
-            &" ".repeat(min_width - used),
-            last_style,
-        );
-    }
-    last_style
-}
-
-fn flow_headline_spans(
-    headline: &oscilloscope_core::rail::Headline,
-    status: StatusKind,
-    ctx: &DrawCtx,
-) -> Vec<(String, Style)> {
-    use oscilloscope_core::rail::Headline;
-    let muted = Style::default().fg(ctx.theme.fg_muted);
-    let faint = Style::default().fg(ctx.theme.dim);
-    let default_text = Style::default().fg(ctx.theme.text);
-    match headline {
-        Headline::Clock(c) => vec![(c.clone(), faint)],
-        Headline::Tokens { total, usual } => {
-            let mut spans = vec![(
-                format!("{} ", oscilloscope_core::format::format_tokens(*total)),
-                muted,
-            )];
-            if let Some(usual) = usual {
-                let pct = (*total as f64 - *usual as f64) / (*usual).max(1) as f64 * 100.0;
-                spans.push((format!("{pct:+.0}%"), tape_deviation_style(pct, ctx.theme)));
-            }
-            spans
-        }
-        Headline::PassTokens { label, total } => vec![(
-            format!(
-                "{label} {}",
-                oscilloscope_core::format::format_tokens(*total)
-            ),
-            muted,
-        )],
-        Headline::Duration(d) => {
-            let style = if matches!(
-                status,
-                StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued
-            ) {
-                default_text
-            } else {
-                muted
-            };
-            vec![(oscilloscope_core::format::format_duration(*d), style)]
-        }
-        Headline::Branch(branch) => {
-            let text = match branch {
-                Some(b) => format!("→ {b}"),
-                None => "→ …".to_string(),
-            };
-            vec![(text, default_text)]
-        }
-        Headline::LoopProgress { done, total } => {
-            let text = match total {
-                Some(t) => format!(
-                    "{done}/{}",
-                    oscilloscope_core::format::format_pass_count(*t)
-                ),
-                None => oscilloscope_core::format::format_pass_count(*done),
-            };
-            vec![(text, default_text.add_modifier(Modifier::BOLD))]
-        }
-        Headline::PassLabel(label) => vec![(label.clone(), faint)],
-        Headline::ToolAhead(cmd) => {
-            if cmd.is_empty() {
-                vec![("tool".to_string(), faint)]
-            } else {
-                vec![(format!("tool · {cmd}"), faint)]
-            }
-        }
-        Headline::QueuedCommand(cmd) => vec![(cmd.clone(), faint)],
-        Headline::ContainerAhead(kind) => vec![(kind.clone(), faint)],
-        Headline::UsualTokens(usual) => {
-            let text = match usual {
-                Some(u) => format!(
-                    "usual {}",
-                    oscilloscope_core::format::format_tokens_arrow(*u)
-                ),
-                None => "usual —".to_string(),
-            };
-            vec![(text, faint)]
-        }
-        Headline::NotTaken => vec![("not taken".to_string(), faint)],
-        Headline::Received { tokens, estimated } => {
-            let marker = if *estimated { "≈" } else { "" };
-            vec![(
-                format!(
-                    "↓{marker}{}",
-                    oscilloscope_core::format::format_tokens(*tokens)
-                ),
-                default_text,
-            )]
-        }
-        Headline::AgentTurn(text) => vec![(text.clone(), default_text)],
-        Headline::Text(text) => {
-            let style = if matches!(
-                status,
-                StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued
-            ) {
-                default_text.add_modifier(Modifier::BOLD)
-            } else {
-                muted
-            };
-            vec![(text.clone(), style)]
-        }
-        Headline::Blank => vec![(String::new(), faint)],
-    }
-}
-
-fn flow_detail_spans(
-    detail: &oscilloscope_core::rail::Detail,
-    status: StatusKind,
-    unit: u64,
-    ctx: &DrawCtx,
-) -> Vec<(String, Style)> {
-    use oscilloscope_core::rail::Detail;
-    let muted = Style::default().fg(ctx.theme.fg_muted);
-    let faint = Style::default().fg(ctx.theme.dim);
-    let accent = Style::default().fg(ctx.theme.accent_primary);
-    match detail {
-        Detail::Engine(e) => vec![(e.clone(), faint)],
-        Detail::Bar { total, unit: u } => {
-            let effective_unit = if *u > 0 { *u } else { unit };
-            let filled = ((*total as f64 / effective_unit.max(1) as f64).round() as usize).min(8);
-            let empty = 8 - filled;
-            vec![(
-                format!("{}{}  ", "▰".repeat(filled), "▱".repeat(empty)),
-                accent,
-            )]
-        }
-        Detail::Command(cmd) => {
-            let style = if matches!(
-                status,
-                StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued
-            ) {
-                muted
-            } else {
-                faint
-            };
-            vec![(cmd.clone(), style)]
-        }
-        Detail::Condition(c) => vec![(c.clone(), faint)],
-        Detail::Tokens(t) => vec![(oscilloscope_core::format::format_tokens(*t), muted)],
-        Detail::UsualTokens(u) => {
-            let text = match u {
-                Some(v) => format!(
-                    "usual {}",
-                    oscilloscope_core::format::format_tokens_arrow(*v)
-                ),
-                None => "usual —".to_string(),
-            };
-            vec![(text, faint)]
-        }
-        Detail::Queued => vec![("queued".to_string(), faint)],
-        Detail::Rate(rate) => vec![(
-            format!(
-                "{}/s",
-                oscilloscope_core::format::format_tokens(rate.round() as u64)
-            ),
-            faint,
-        )],
-        Detail::Waiting => vec![("waiting".to_string(), faint)],
-        Detail::Attempt(attempt) => vec![(format!("attempt {attempt}"), faint)],
-        Detail::AgentActivity(text) => vec![(text.clone(), muted)],
-        Detail::Text(text) => vec![(text.clone(), muted)],
-        Detail::Blank => vec![(String::new(), faint)],
-    }
-}
-
-/// One station's own three lines, `width` cells wide (DESIGN.md
-/// §2.3's ten-cell station, wider on a level with room for every
-/// whole name, §6.3g) -- returns the headline's and detail's own trailing style, so a
-/// plain connector right after this station can extend it across its
-/// own blank gap on those two rows (name row connectors draw real
-/// dashes instead, never blank).
-#[allow(clippy::too_many_arguments)]
-fn flow_paint_station(
-    buf: &mut ratatui::buffer::Buffer,
-    area: Rect,
-    scroll: usize,
-    visible_width: usize,
-    x: usize,
-    y0: u16,
-    station: &Station,
-    width: usize,
-    unit: u64,
-    ctx: &DrawCtx,
-) -> (Style, Style) {
-    let (glyph, glyph_style) = if station.is_edge {
-        ('■', Style::default().fg(ctx.theme.fg_muted))
-    } else {
-        let style = if station.row_kind == oscilloscope_core::render::RowKind::Loop
-            && rail::edge_style(station.status) == EdgeStyle::Live
-        {
-            // DESIGN.md §2.3: the rail's own running loop reads in
-            // the live edge's own accent, not the decision/loop
-            // accent every other screen's glyph table always uses.
-            Style::default()
-                .fg(ctx.theme.accent_primary)
-                .add_modifier(Modifier::BOLD)
-        } else {
-            tape_glyph_style(station.row_kind, station.status, ctx.theme)
-        };
-        (tape_glyph(station.row_kind, station.status), style)
-    };
-    let name = flow_station_name(&station.name, width.saturating_sub(2));
-    flow_paint_row(
-        buf,
-        area,
-        scroll,
-        visible_width,
-        x,
-        y0,
-        &[(format!("{glyph} {name}"), glyph_style)],
-        width,
-    );
-    let headline_last = flow_paint_row(
-        buf,
-        area,
-        scroll,
-        visible_width,
-        x,
-        y0 + 1,
-        &truncate_flow_spans(
-            flow_headline_spans(&station.headline, station.status, ctx),
-            width,
-        ),
-        width,
-    );
-    let detail_last = flow_paint_row(
-        buf,
-        area,
-        scroll,
-        visible_width,
-        x,
-        y0 + 2,
-        &truncate_flow_spans(
-            flow_detail_spans(&station.detail, station.status, unit, ctx),
-            width,
-        ),
-        width,
-    );
-    (headline_last, detail_last)
-}
-
-/// A Flow station's own name, cut to `max` cells with `⋯` only when
-/// it doesn't fit whole (issue #934).
-fn flow_station_name(name: &str, max: usize) -> String {
-    oscilloscope_core::names::truncate_display_width(name, max)
-}
-
-/// Cuts `spans`' own combined text to `max_cells` display cells, with
-/// `…` at the end once it doesn't fit whole -- a headline or detail row
-/// (`tool · <cmd>`, a queued command, a `use` path) otherwise spills
-/// past the station's own width into whatever draws next, and on
-/// a fork's last lane nothing draws there to cover it back up. A wide
-/// character counts two cells, and one that would straddle the cut is
-/// left out.
-fn truncate_flow_spans(spans: Vec<(String, Style)>, max_cells: usize) -> Vec<(String, Style)> {
-    use oscilloscope_core::names::display_width;
-    let total: usize = spans.iter().map(|(text, _)| display_width(text)).sum();
-    if total <= max_cells {
-        return spans;
-    }
-    if max_cells == 0 {
-        return vec![(String::new(), Style::default())];
-    }
-    let mut budget = max_cells - 1;
-    let mut out = Vec::new();
-    for (text, style) in spans {
-        let cells = display_width(&text);
-        if cells <= budget {
-            budget -= cells;
-            out.push((text, style));
-            continue;
-        }
-        let mut cut = String::new();
-        for ch in text.chars() {
-            let width = display_width(ch.encode_utf8(&mut [0u8; 4]));
-            if width > budget {
-                break;
-            }
-            budget -= width;
-            cut.push(ch);
-        }
-        if !cut.is_empty() {
-            out.push((cut, style));
-        }
-        break;
-    }
-    out.push(("…".to_string(), Style::default()));
-    out
-}
-
-#[allow(clippy::too_many_arguments)]
-fn flow_paint_ghost(
-    buf: &mut ratatui::buffer::Buffer,
-    area: Rect,
-    scroll: usize,
-    visible_width: usize,
-    x: usize,
-    y0: u16,
-    name: &str,
-    decided: bool,
-    ctx: &DrawCtx,
-) {
-    let style = Style::default().fg(ctx.theme.dim);
-    flow_paint_row(
-        buf,
-        area,
-        scroll,
-        visible_width,
-        x,
-        y0,
-        &[(
-            format!("· {}", truncate_label(name, rail::STATION_WIDTH - 2)),
-            style,
-        )],
-        rail::STATION_WIDTH,
-    );
-    // `not taken` is a verdict: only a decided fork's untaken lane
-    // reads it. While the decision is still pending both of its
-    // lanes are merely ahead, with a blank headline.
-    let headline = if decided { "not taken" } else { "" };
-    flow_paint_row(
-        buf,
-        area,
-        scroll,
-        visible_width,
-        x,
-        y0 + 1,
-        &[(headline.to_string(), style)],
-        rail::STATION_WIDTH,
-    );
-    // The ghost's own third line is blank, left untouched (DESIGN.md
-    // §2.3's own frame: not even a faint fill) -- unlike its first
-    // two, which fill with its own dim text all the way to wherever
-    // its own bridging gap with the rail's own next real content
-    // ends.
-    let _ = y0;
-}
-
-/// A flat run of stations and forks, drawn left to right from `x`
-/// along the three rows starting at `y0` -- used both for the rail's
-/// own top-level sequence and, recursively, for one lane's own
-/// content. Returns the ending `x`.
-#[allow(clippy::too_many_arguments)]
-fn flow_paint_sequence(
-    buf: &mut ratatui::buffer::Buffer,
-    area: Rect,
-    scroll: usize,
-    visible_width: usize,
-    items: &[RailItem],
-    x: usize,
-    y0: u16,
-    app: &App,
-    area_width: u16,
-    unit: u64,
-    ctx: &DrawCtx,
-) -> (usize, Style, Style) {
-    let mut cursor = x;
-    let neutral = Style::default().fg(ctx.theme.text);
-    let mut last_styles = (neutral, neutral);
-    for (i, item) in items.iter().enumerate() {
-        match item {
-            RailItem::Station(station) => {
-                let (h_last, d_last) = flow_paint_station(
-                    buf,
-                    area,
-                    scroll,
-                    visible_width,
-                    cursor,
-                    y0,
-                    station,
-                    rail::STATION_WIDTH,
-                    unit,
-                    ctx,
-                );
-                last_styles = (h_last, d_last);
-                cursor += rail::STATION_WIDTH;
-                if let Some(RailItem::Station(next)) = items.get(i + 1) {
-                    let style = Style::default()
-                        .fg(flow_edge_color(rail::edge_style(next.status), ctx.theme));
-                    flow_put(buf, area, scroll, visible_width, cursor, y0, "── ", style);
-                    flow_put(
-                        buf,
-                        area,
-                        scroll,
-                        visible_width,
-                        cursor,
-                        y0 + 1,
-                        "   ",
-                        h_last,
-                    );
-                    flow_put(
-                        buf,
-                        area,
-                        scroll,
-                        visible_width,
-                        cursor,
-                        y0 + 2,
-                        "   ",
-                        d_last,
-                    );
-                    cursor += rail::NORMAL_CONNECTOR;
-                }
-            }
-            RailItem::Fork(fork) => {
-                let next_is_ahead = items.get(i + 1).is_some_and(flow_item_is_ahead);
-                let (end, h_last, d_last) = flow_paint_fork(
-                    buf,
-                    area,
-                    scroll,
-                    visible_width,
-                    cursor,
-                    y0,
-                    fork,
-                    app,
-                    area_width,
-                    next_is_ahead,
-                    unit,
-                    last_styles,
-                    ctx,
-                );
-                cursor = end;
-                last_styles = (h_last, d_last);
-            }
-        }
-    }
-    (cursor, last_styles.0, last_styles.1)
-}
-
-fn flow_item_is_ahead(item: &RailItem) -> bool {
-    match item {
-        RailItem::Station(s) => rail::edge_style(s.status) == EdgeStyle::Ahead,
-        RailItem::Fork(f) => rail::edge_style(f.source_status) == EdgeStyle::Ahead,
-    }
-}
-
-/// A fork's own box (DESIGN.md §2.3): the tee/join on the top lane's
-/// own name row, walls down its own two continuation rows, and every
-/// other lane in its own three-row band below with a corner cap on
-/// its name row and (while it isn't the last lane) a wall continuing
-/// through the other two. Folded, the whole thing is one sixteen-
-/// character band instead. Returns the ending `x` and the headline/
-/// detail rows' own trailing style, for a caller that needs to
-/// extend it into whatever follows.
-#[allow(clippy::too_many_arguments)]
-fn flow_paint_fork(
-    buf: &mut ratatui::buffer::Buffer,
-    area: Rect,
-    scroll: usize,
-    visible_width: usize,
-    x: usize,
-    y0: u16,
-    fork: &Fork,
-    app: &App,
-    area_width: u16,
-    next_is_ahead: bool,
-    unit: u64,
-    prior_styles: (Style, Style),
-    ctx: &DrawCtx,
-) -> (usize, Style, Style) {
-    let tee_color = flow_edge_color(rail::edge_style(fork.source_status), ctx.theme);
-    let tee_style = Style::default().fg(tee_color);
-    let faint = Style::default().fg(ctx.theme.dim);
-    let bold_text = Style::default()
-        .fg(ctx.theme.text)
-        .add_modifier(Modifier::BOLD);
-    if flow_fork_folded(fork, area_width) {
-        flow_put(
-            buf,
-            area,
-            scroll,
-            visible_width,
-            x,
-            y0 + 1,
-            "   ",
-            prior_styles.0,
-        );
-        flow_put(
-            buf,
-            area,
-            scroll,
-            visible_width,
-            x,
-            y0 + 2,
-            "   ",
-            prior_styles.1,
-        );
-        flow_put(buf, area, scroll, visible_width, x, y0, "══ ", tee_style);
-        let content = format!("{} lanes + ", fork.lanes.len());
-        flow_paint_row(
-            buf,
-            area,
-            scroll,
-            visible_width,
-            x + 3,
-            y0,
-            &[(
-                content,
-                Style::default()
-                    .fg(ctx.theme.accent_primary)
-                    .add_modifier(Modifier::BOLD),
-            )],
-            rail::STATION_WIDTH,
-        );
-        let tail_style = if next_is_ahead { faint } else { tee_style };
-        flow_put(
-            buf,
-            area,
-            scroll,
-            visible_width,
-            x + 13,
-            y0,
-            "══ ",
-            tail_style,
-        );
-        let running = fork.lanes.iter().filter(|l| l.running).count();
-        let waiting = fork.lanes.iter().filter(|l| l.waiting).count();
-        flow_paint_row(
-            buf,
-            area,
-            scroll,
-            visible_width,
-            x + 3,
-            y0 + 1,
-            &[(format!("● {running} run"), bold_text)],
-            rail::STATION_WIDTH,
-        );
-        flow_paint_row(
-            buf,
-            area,
-            scroll,
-            visible_width,
-            x + 3,
-            y0 + 2,
-            &[(format!("· {waiting} wait"), faint)],
-            rail::STATION_WIDTH,
-        );
-        flow_put(
-            buf,
-            area,
-            scroll,
-            visible_width,
-            x + 13,
-            y0 + 1,
-            "   ",
-            bold_text,
-        );
-        flow_put(
-            buf,
-            area,
-            scroll,
-            visible_width,
-            x + 13,
-            y0 + 2,
-            "   ",
-            faint,
-        );
-        return (x + rail::FOLD_BAND_WIDTH, bold_text, faint);
-    }
-    flow_put(buf, area, scroll, visible_width, x, y0, "─┬─ ", tee_style);
-    let content_x = x + rail::FORK_LEAD;
-    let max_lane = fork
-        .lanes
-        .iter()
-        .map(|l| flow_lane_width(&l.items, app, area_width))
-        .max()
-        .unwrap_or(rail::STATION_WIDTH);
-    let wall_x = x + 1;
-    let tail_x = content_x + max_lane;
-    let right_wall_x = tail_x + 1;
-    let mut final_headline_style = faint;
-    let mut final_detail_style = faint;
-    let visible_lanes = &fork.lanes;
-    let mut cursor_y = y0;
-    for (k, lane) in visible_lanes.iter().enumerate() {
-        let lane_height = flow_lane_height(&lane.items, app, area_width);
-        let row_y = cursor_y;
-        cursor_y += lane_height;
-        let is_last = k == visible_lanes.len() - 1;
-        let (lane_end, h_last, d_last) = match &lane.ghost {
-            Some(name) => {
-                flow_paint_ghost(
-                    buf,
-                    area,
-                    scroll,
-                    visible_width,
-                    content_x,
-                    row_y,
-                    name,
-                    rail::edge_style(fork.source_status) == EdgeStyle::Past,
-                    ctx,
-                );
-                (content_x + rail::STATION_WIDTH, faint, faint)
-            }
-            None => flow_paint_sequence(
-                buf,
-                area,
-                scroll,
-                visible_width,
-                &lane.items,
-                content_x,
-                row_y,
-                app,
-                area_width,
-                unit,
-                ctx,
-            ),
-        };
-        if lane_end < content_x + max_lane {
-            let pad = " ".repeat(content_x + max_lane - lane_end);
-            for dy in 0..lane_height {
-                flow_put(
-                    buf,
-                    area,
-                    scroll,
-                    visible_width,
-                    lane_end,
-                    row_y + dy,
-                    &pad,
-                    faint,
-                );
-            }
-        }
-        if k == 0 {
-            // The top lane's own left wall mirrors the tee's own
-            // live/past/ahead colour (DESIGN.md's own frames: a
-            // running loop's left wall reads live, a resolved
-            // decision's reads faint like every other wall) -- the
-            // right wall never does, since it frames whatever comes
-            // next, not the fork's own source.
-            let left_wall_style = if rail::edge_style(fork.source_status) == EdgeStyle::Live {
-                tee_style
-            } else {
-                faint
-            };
-            for dy in 1..lane_height {
-                let prior_style = if dy == 1 {
-                    prior_styles.0
-                } else {
-                    prior_styles.1
-                };
-                flow_put(
-                    buf,
-                    area,
-                    scroll,
-                    visible_width,
-                    x,
-                    row_y + dy,
-                    " ",
-                    prior_style,
-                );
-                flow_put(
-                    buf,
-                    area,
-                    scroll,
-                    visible_width,
-                    wall_x,
-                    row_y + dy,
-                    "│  ",
-                    left_wall_style,
-                );
-            }
-            let tail_style = if next_is_ahead { faint } else { tee_style };
-            flow_put(
-                buf,
-                area,
-                scroll,
-                visible_width,
-                tail_x,
-                y0,
-                "─┴── ",
-                tail_style,
-            );
-            for dy in 1..lane_height {
-                let trailing_style = if dy == 1 { h_last } else { d_last };
-                flow_put(
-                    buf,
-                    area,
-                    scroll,
-                    visible_width,
-                    tail_x,
-                    row_y + dy,
-                    " ",
-                    trailing_style,
-                );
-                flow_put(
-                    buf,
-                    area,
-                    scroll,
-                    visible_width,
-                    right_wall_x,
-                    row_y + dy,
-                    "│   ",
-                    faint,
-                );
-            }
-            continue;
-        }
-        let left_corner = if is_last { '└' } else { '├' };
-        let right_corner = if is_last { '┘' } else { '┤' };
-        let cap_style = if lane.running {
-            Style::default().fg(ctx.theme.accent_primary)
-        } else {
-            faint
-        };
-        flow_put(
-            buf,
-            area,
-            scroll,
-            visible_width,
-            wall_x,
-            row_y,
-            &format!("{left_corner}─ "),
-            cap_style,
-        );
-        flow_put(buf, area, scroll, visible_width, tail_x, row_y, "─", faint);
-        flow_put(
-            buf,
-            area,
-            scroll,
-            visible_width,
-            right_wall_x,
-            row_y,
-            &format!("{right_corner}"),
-            faint,
-        );
-        if !is_last {
-            for dy in 1..lane_height {
-                flow_put(
-                    buf,
-                    area,
-                    scroll,
-                    visible_width,
-                    wall_x,
-                    row_y + dy,
-                    "│  ",
-                    faint,
-                );
-                let trailing_style = if dy == 1 { h_last } else { d_last };
-                flow_put(
-                    buf,
-                    area,
-                    scroll,
-                    visible_width,
-                    tail_x,
-                    row_y + dy,
-                    " ",
-                    trailing_style,
-                );
-                flow_put(
-                    buf,
-                    area,
-                    scroll,
-                    visible_width,
-                    right_wall_x,
-                    row_y + dy,
-                    "│   ",
-                    faint,
-                );
-            }
-        }
-        if is_last {
-            final_headline_style = faint;
-            final_detail_style = faint;
-        }
-    }
-    (
-        tail_x + rail::NORMAL_CONNECTOR + 2,
-        final_headline_style,
-        final_detail_style,
-    )
-}
-
 fn flow_key_bar_items(
     area_width: u16,
     selecting_stations: bool,
+    timeline: bool,
 ) -> Vec<(&'static str, &'static str)> {
     // DESIGN.md §6.3g: the rail's own level keys -- `enter` goes a
     // level in, `esc` a level out, `[`/`]` steps a sequential loop's
     // own pass, `↑↓` selects a lane. Issue #704 rule 3, unchanged by
     // the level: with follow off or the run ended, `←→` moves the
     // selected station instead of scrolling the rail, and the bar's
-    // own label follows whichever one actually happens.
+    // own label follows whichever one actually happens. `t` names the
+    // view it goes to.
     let mut items = vec![(
         "←→",
         if selecting_stations {
@@ -17869,12 +9253,13 @@ fn flow_key_bar_items(
     // too -- there's no Story pane left for it to change the
     // selection of.
     if area_width >= 100 {
-        items.push(("↑↓", "Lane"));
+        items.push(("↑↓", if timeline { "Call" } else { "Lane" }));
     }
     items.push(("enter", "In"));
     items.push(("esc", "Out"));
     items.push(("[/]", "Pass"));
     items.push(("f", "Follow"));
+    items.push(("t", if timeline { "Stations" } else { "Timeline" }));
     if area_width >= 80 {
         items.push(("0-3", "Screens"));
     }
@@ -17901,41 +9286,13 @@ fn draw_flow_status_line(
         frame.render_widget(Paragraph::new(Line::from(spans)), area);
         return;
     }
-    let Some(last) = &screen.last_finished else {
-        frame.render_widget(Paragraph::new(Line::from("")), area);
-        return;
+    let line = FinishedStepLine {
+        last: screen.last_finished.as_ref(),
+        run: None,
+        tokens: true,
+        dialog_open: false,
     };
-    let glyph = tape_glyph(last.kind, last.status);
-    let age = last
-        .ts
-        .as_deref()
-        .and_then(|t| oscilloscope_core::observe::duration_seconds(t, now));
-    let tokens = last
-        .tokens
-        .map(|(sent, received)| {
-            format!(
-                " · ↑{} ↓{}",
-                oscilloscope_core::format::format_tokens_arrow(sent),
-                oscilloscope_core::format::format_tokens_arrow(received)
-            )
-        })
-        .unwrap_or_default();
-    let age_text = age
-        .map(|a| format!(" · {} ago", oscilloscope_core::format::format_duration(a)))
-        .unwrap_or_default();
-    let dim = Style::default().fg(ctx.theme.dim);
-    let spans = vec![
-        Span::styled(
-            format!(" {glyph} "),
-            tape_glyph_style(last.kind, last.status, ctx.theme),
-        ),
-        Span::styled(
-            format!("{} finished ", last.label),
-            Style::default().fg(ctx.theme.text),
-        ),
-        Span::styled(format!("{tokens}{age_text}").trim_start().to_string(), dim),
-    ];
-    frame.render_widget(Paragraph::new(Line::from(spans)), area);
+    draw_finished_step_line(frame, area, &line, now, ctx);
 }
 
 /// The `▾ Now <clock> · <elapsed>` line (DESIGN.md §2.3), right-
@@ -17949,547 +9306,12 @@ fn flow_now_text(header: &oscilloscope_core::render::Header, now: &str, ctx: &Dr
     )
 }
 
-/// Issue #938: a count of one reads `1 pass`.
-#[cfg(test)]
-mod loop_pass_count_text_tests {
-    use super::*;
-    use oscilloscope_core::rail::Headline;
-
-    #[test]
-    fn a_loop_stations_headline_reads_1_pass() {
-        let theme = Theme::for_name(crate::theme::ThemeName::Dracula);
-        let zone = test_zone();
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &zone,
-            no_animation: true,
-        };
-        let text = |done, total| {
-            let headline = Headline::LoopProgress { done, total };
-            flow_headline_spans(&headline, StatusKind::Running, &ctx)[0]
-                .0
-                .clone()
-        };
-        assert_eq!(text(1, None), "1 pass");
-        assert_eq!(text(2, None), "2 passes");
-        assert_eq!(text(0, Some(1)), "0/1 pass");
-        assert_eq!(text(1, Some(3)), "1/3 passes");
-    }
-
-    #[test]
-    fn the_stores_loop_line_reads_1_pass() {
-        assert_eq!(
-            store_loop_tokens_text("cleanup", 1, 1),
-            "cleanup \u{b7} 1 of 1 pass has tokens"
-        );
-        assert_eq!(
-            store_loop_tokens_text("drafts", 1, 3),
-            "drafts \u{b7} 1 of 3 passes have tokens"
-        );
-    }
-}
-
 /// Issue #937: a lane's text never runs past the band's edge.
 #[cfg(test)]
 mod flow_layout_tests {
     use super::*;
     use oscilloscope_core::model::StatusKind;
-    use oscilloscope_core::rail::{Detail, Fork, ForkKind, Headline, Lane, RailItem, Station};
     use oscilloscope_core::render::RowKind;
-
-    fn station(path: &str, status: StatusKind) -> RailItem {
-        RailItem::Station(Station {
-            path: path.to_string(),
-            selectable: true,
-            is_edge: false,
-            row_kind: RowKind::Tool,
-            status,
-            name: path.to_string(),
-            headline: Headline::Blank,
-            detail: Detail::Blank,
-        })
-    }
-
-    fn empty_lane(running: bool, waiting: bool) -> Lane {
-        Lane {
-            items: Vec::new(),
-            ghost: None,
-            running,
-            waiting,
-            path: None,
-        }
-    }
-
-    #[test]
-    fn flow_layout_places_plain_stations_left_to_right_with_the_normal_connector_between() {
-        let items = vec![
-            station("a", StatusKind::Done),
-            station("b", StatusKind::Done),
-        ];
-        let app = App::new(false);
-        let layout = flow_layout(&items, &app, 200);
-        assert_eq!(layout[0], (0, rail::STATION_WIDTH));
-        assert_eq!(
-            layout[1],
-            (
-                rail::STATION_WIDTH + rail::NORMAL_CONNECTOR,
-                rail::STATION_WIDTH * 2 + rail::NORMAL_CONNECTOR
-            )
-        );
-    }
-
-    #[test]
-    fn flow_now_arrow_x_is_none_with_nothing_running() {
-        let items = vec![
-            station("a", StatusKind::Done),
-            station("b", StatusKind::Pending),
-        ];
-        let app = App::new(false);
-        assert_eq!(flow_now_arrow_x(&items, &app, 200), None);
-    }
-
-    #[test]
-    fn flow_now_arrow_x_points_at_the_first_running_leaf() {
-        let items = vec![
-            station("a", StatusKind::Done),
-            station("b", StatusKind::Running),
-        ];
-        let app = App::new(false);
-        let x = flow_now_arrow_x(&items, &app, 200).expect("a live leaf");
-        assert_eq!(x, rail::STATION_WIDTH + rail::NORMAL_CONNECTOR);
-    }
-
-    /// A folded fork (four or more lanes) with a live lane inside
-    /// reads Now at its own band's content start -- the band is
-    /// drawn as one unit, never descending into lanes it isn't
-    /// showing.
-    #[test]
-    fn flow_now_arrow_x_reads_a_folded_forks_own_band_start_when_a_lane_inside_is_live() {
-        let fork = Fork {
-            path: "prime.fan".to_string(),
-            kind: ForkKind::Loop,
-            source_status: StatusKind::Running,
-            lanes: (0..4)
-                .map(|i| {
-                    let mut lane = empty_lane(i == 0, i != 0);
-                    lane.items = vec![station(
-                        &format!("p{i}"),
-                        if i == 0 {
-                            StatusKind::Running
-                        } else {
-                            StatusKind::Pending
-                        },
-                    )];
-                    lane
-                })
-                .collect(),
-        };
-        let items = vec![station("start", StatusKind::Done), RailItem::Fork(fork)];
-        let app = App::new(false);
-        let x = flow_now_arrow_x(&items, &app, 200).expect("a live lane inside the fold");
-        // No connector sits between a plain station and the fork
-        // right after it (flow_layout's own rule); the band itself
-        // starts 3 cells into the fork (its own '══ ' lead-in).
-        assert_eq!(x, rail::STATION_WIDTH + 3);
-    }
-
-    /// A decision's own two lanes never fold -- its own painted
-    /// height is the sum of both three-row lanes, never a flat three
-    /// the way an un-nested lane would be.
-    #[test]
-    fn flow_fork_height_sums_a_decisions_own_two_lanes() {
-        let fork = Fork {
-            path: "prime.pick".to_string(),
-            kind: ForkKind::Decision,
-            source_status: StatusKind::Done,
-            lanes: vec![
-                Lane {
-                    items: vec![station("prime.pick.few", StatusKind::Done)],
-                    ghost: None,
-                    running: false,
-                    waiting: false,
-                    path: None,
-                },
-                Lane {
-                    items: Vec::new(),
-                    ghost: Some("many".to_string()),
-                    running: false,
-                    waiting: false,
-                    path: None,
-                },
-            ],
-        };
-        let app = App::new(false);
-        assert_eq!(flow_fork_height(&fork, &app, 200), 6);
-    }
-
-    /// A lane that ends in a nested fork's own join (a station,
-    /// then an unnamed `if`, the pass's own last step) must report
-    /// exactly what `flow_paint_sequence` actually paints -- never
-    /// three cells more for a `── ` connector into the fork that
-    /// nothing paints, since the fork's own `─┬─ ` lead-in already
-    /// bridges the gap (issue #693 item 2: the padding `flow_paint_
-    /// fork` adds up to this width, right before the outer join,
-    /// must be zero when this lane is the one defining it).
-    #[test]
-    fn flow_lane_width_matches_what_a_lane_ending_in_a_nested_fork_actually_paints() {
-        let inner = Fork {
-            path: "prime.fan.iter_0.__if".to_string(),
-            kind: ForkKind::Decision,
-            source_status: StatusKind::Done,
-            lanes: vec![
-                Lane {
-                    items: vec![station("yes_step", StatusKind::Done)],
-                    ghost: None,
-                    running: false,
-                    waiting: false,
-                    path: None,
-                },
-                Lane {
-                    items: Vec::new(),
-                    ghost: Some("no_step".to_string()),
-                    running: false,
-                    waiting: false,
-                    path: None,
-                },
-            ],
-        };
-        let items = vec![station("setup", StatusKind::Done), RailItem::Fork(inner)];
-        let app = App::new(false);
-        let computed = flow_lane_width(&items, &app, 200);
-        let theme = crate::theme::Theme::for_name(crate::theme::ThemeName::Dracula);
-        let zone = test_zone();
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &zone,
-            no_animation: false,
-        };
-        let area = Rect::new(0, 0, 200, 10);
-        let mut buf = ratatui::buffer::Buffer::empty(area);
-        let (painted_end, _, _) =
-            flow_paint_sequence(&mut buf, area, 0, 200, &items, 0, 0, &app, 200, 1, &ctx);
-        assert_eq!(
-            computed, painted_end,
-            "a lane ending in a fork must never report a width wider than what actually paints"
-        );
-    }
-
-    /// A lane holding a nested fork (an unnamed `if` inside a loop's
-    /// own pass, both ghost lanes visible) reports that nested
-    /// fork's own full height, never a flat three -- or the outer
-    /// fork's next lane would start too soon and paint over it.
-    #[test]
-    fn flow_lane_height_reports_a_nested_forks_own_full_height() {
-        let inner = Fork {
-            path: "prime.fan.iter_0.__if".to_string(),
-            kind: ForkKind::Decision,
-            source_status: StatusKind::Pending,
-            lanes: vec![
-                Lane {
-                    items: Vec::new(),
-                    ghost: Some("then_step".to_string()),
-                    running: false,
-                    waiting: false,
-                    path: None,
-                },
-                Lane {
-                    items: Vec::new(),
-                    ghost: Some("else_step".to_string()),
-                    running: false,
-                    waiting: false,
-                    path: None,
-                },
-            ],
-        };
-        let lane_items = vec![RailItem::Fork(inner)];
-        let app = App::new(false);
-        assert_eq!(flow_lane_height(&lane_items, &app, 200), 6);
-    }
-
-    /// A 2-pass loop whose own body holds an unnamed `if` (both
-    /// ghost lanes visible, issue's own repro shape): each pass's
-    /// own lane is six rows tall, not three, so the loop fork's own
-    /// total height is twelve -- the outer fork must step its next
-    /// lane by that, never a flat three per lane.
-    #[test]
-    fn a_loop_whose_body_holds_a_nested_if_is_taller_than_a_flat_three_rows_per_pass() {
-        let inner = Fork {
-            path: "prime.fan.iter_0.__if".to_string(),
-            kind: ForkKind::Decision,
-            source_status: StatusKind::Pending,
-            lanes: vec![
-                Lane {
-                    items: Vec::new(),
-                    ghost: Some("then_step".to_string()),
-                    running: false,
-                    waiting: false,
-                    path: None,
-                },
-                Lane {
-                    items: Vec::new(),
-                    ghost: Some("else_step".to_string()),
-                    running: false,
-                    waiting: false,
-                    path: None,
-                },
-            ],
-        };
-        let pass_lane = Lane {
-            items: vec![RailItem::Fork(inner)],
-            ghost: None,
-            running: false,
-            waiting: false,
-            path: Some("prime.fan.iter_0".to_string()),
-        };
-        let outer = Fork {
-            path: "prime.fan".to_string(),
-            kind: ForkKind::Loop,
-            source_status: StatusKind::Pending,
-            lanes: vec![pass_lane.clone(), pass_lane],
-        };
-        let app = App::new(false);
-        assert_eq!(flow_fork_height(&outer, &app, 200), 12);
-    }
-
-    /// A nested loop inside another fork's lane is bounded the same
-    /// way: an unfolded 2-pass inner loop reports six rows of its
-    /// own (two plain three-row lanes), not three.
-    #[test]
-    fn a_nested_loop_also_reports_the_sum_of_its_own_lanes() {
-        let inner_loop = Fork {
-            path: "prime.outer.iter_0.fan".to_string(),
-            kind: ForkKind::Loop,
-            source_status: StatusKind::Pending,
-            lanes: vec![empty_lane(false, true), empty_lane(false, true)],
-        };
-        let lane_items = vec![RailItem::Fork(inner_loop)];
-        let app = App::new(false);
-        assert_eq!(flow_lane_height(&lane_items, &app, 200), 6);
-    }
-
-    #[test]
-    fn flow_resolve_scroll_never_scrolls_while_now_is_in_view() {
-        let items = vec![station("a", StatusKind::Running)];
-        let mut app = App::new(false);
-        let scroll = flow_resolve_scroll(&items, &mut app, 200, 100, false);
-        assert_eq!(scroll, 0);
-        assert!(app.follow);
-    }
-
-    /// A 40-station synthetic plan, the last one running: once Now
-    /// would leave the visible window, the rail scrolls to the
-    /// station boundary closest to putting it 60% of the way across
-    /// the visible width -- never a different boundary, and never
-    /// leaving Now out of view.
-    #[test]
-    fn flow_resolve_scroll_scrolls_to_the_boundary_closest_to_60_percent_on_a_40_station_plan() {
-        let items: Vec<RailItem> = (0..40)
-            .map(|i| {
-                station(
-                    &format!("s{i}"),
-                    if i == 39 {
-                        StatusKind::Running
-                    } else {
-                        StatusKind::Done
-                    },
-                )
-            })
-            .collect();
-        let mut app = App::new(false);
-        let visible_width = 100usize;
-        let area_width = 200u16;
-        let scroll = flow_resolve_scroll(&items, &mut app, area_width, visible_width, false);
-        let arrow =
-            flow_now_arrow_x(&items, &app, area_width).expect("the running station's own x");
-        assert!(
-            scroll <= arrow && arrow < scroll + visible_width,
-            "Now must be in view: scroll={scroll} arrow={arrow}"
-        );
-        let target = (arrow as f64 - visible_width as f64 * 0.6).max(0.0) as usize;
-        let layout = flow_layout(&items, &app, area_width);
-        let max_scroll = flow_total_width(&items, &app, area_width).saturating_sub(visible_width);
-        let best = std::iter::once(0usize)
-            .chain(layout.iter().map(|&(s, _)| s))
-            .min_by_key(|&s| s.abs_diff(target))
-            .unwrap()
-            .min(max_scroll);
-        assert_eq!(
-            scroll, best,
-            "must land on the station boundary closest to 60%, clamped to the rail's own end"
-        );
-        assert!(
-            app.follow,
-            "follow stays on once it had to scroll to keep Now in view"
-        );
-    }
-
-    #[test]
-    fn flow_resolve_scroll_turns_follow_back_on_once_a_manual_scroll_lands_now_back_in_view() {
-        let items = vec![station("a", StatusKind::Running)];
-        let mut app = App::new(false);
-        app.follow = false;
-        app.flow_scroll = 0;
-        // The ←→ key handlers set this alongside turning follow off;
-        // `flow_resolve_scroll` only re-arms follow on the one draw
-        // that flag covers.
-        app.flow_manual_scroll = true;
-        let scroll = flow_resolve_scroll(&items, &mut app, 200, 100, false);
-        assert_eq!(scroll, 0);
-        assert!(
-            app.follow,
-            "a manual scroll landed Now back in view: follow resumes"
-        );
-    }
-
-    /// Issue: a redraw with no `←→` key in between (a clock tick, or
-    /// the very next frame after `↑↓`/`f` turned follow off) must
-    /// never flip follow back on just because Now happens to already
-    /// sit in the current view -- only a manual scroll's own next
-    /// draw may do that.
-    #[test]
-    fn flow_resolve_scroll_never_resumes_follow_without_a_manual_scroll_first() {
-        let items = vec![station("a", StatusKind::Running)];
-        let mut app = App::new(false);
-        app.follow = false;
-        app.flow_scroll = 0;
-        assert!(!app.flow_manual_scroll);
-        let scroll = flow_resolve_scroll(&items, &mut app, 200, 100, false);
-        assert_eq!(scroll, 0);
-        assert!(
-            !app.follow,
-            "Now being in view on an ordinary redraw must not resume follow on its own"
-        );
-        // A second ordinary redraw, same as the first: still no resume.
-        let scroll = flow_resolve_scroll(&items, &mut app, 200, 100, false);
-        assert_eq!(scroll, 0);
-        assert!(!app.follow);
-    }
-
-    /// The manual-scroll flag is one-shot: consumed by the very next
-    /// `flow_resolve_scroll` call regardless of outcome, so a later
-    /// redraw with no new ←→ press can't ride on a stale flag.
-    /// Once the run has ended there is no `▾ Now`; with follow on,
-    /// the view parks on the frontier (the End station of a finished
-    /// run), so a burst of fast final steps never leaves them off the
-    /// right edge.
-    #[test]
-    fn flow_resolve_scroll_parks_on_the_frontier_once_the_run_ended() {
-        let mut items: Vec<RailItem> = (0..40)
-            .map(|i| station(&format!("s{i}"), StatusKind::Done))
-            .collect();
-        items.push(station("End", StatusKind::Done));
-        let mut app = App::new(false);
-        app.follow = true;
-        app.flow_scroll = 0;
-        let area_width = 120u16;
-        let visible_width = 100usize;
-        let scroll = flow_resolve_scroll(&items, &mut app, area_width, visible_width, true);
-        let frontier = flow_frontier_x(&items, &app, area_width).expect("the End station ran");
-        assert!(
-            scroll <= frontier && frontier < scroll + visible_width,
-            "the frontier at {frontier} must be in view after scrolling to {scroll}"
-        );
-        assert!(
-            scroll > 0,
-            "a 41-station ended rail cannot stay at scroll 0"
-        );
-        assert!(app.follow, "follow stays on; it parked the view itself");
-    }
-
-    /// A moment with nothing running in a run that is still live is
-    /// not the frontier rule: the rail stays put until Now returns.
-    #[test]
-    fn flow_resolve_scroll_does_not_park_on_the_frontier_while_the_run_is_live() {
-        let mut items: Vec<RailItem> = (0..40)
-            .map(|i| station(&format!("s{i}"), StatusKind::Done))
-            .collect();
-        items.push(station("End", StatusKind::Pending));
-        let mut app = App::new(false);
-        app.follow = true;
-        app.flow_scroll = 0;
-        let scroll = flow_resolve_scroll(&items, &mut app, 120, 100, false);
-        assert_eq!(scroll, 0, "no Now and no ended run: nothing to scroll to");
-    }
-
-    /// A failed run's frontier is the station that failed, not the
-    /// planned tail behind it.
-    #[test]
-    fn flow_frontier_is_the_last_station_that_ran() {
-        let items = vec![
-            station("a", StatusKind::Done),
-            station("b", StatusKind::Failed),
-            station("c", StatusKind::Pending),
-            station("End", StatusKind::Pending),
-        ];
-        let app = App::new(false);
-        let layout = flow_layout(&items, &app, 120);
-        assert_eq!(
-            flow_frontier_x(&items, &app, 120),
-            Some(layout[1].1 - 1),
-            "the failed station b is the frontier"
-        );
-    }
-
-    #[test]
-    fn flow_resolve_scrolls_manual_scroll_flag_is_consumed_after_one_draw() {
-        let items = vec![station("a", StatusKind::Running)];
-        let mut app = App::new(false);
-        app.follow = false;
-        app.flow_scroll = 0;
-        app.flow_manual_scroll = true;
-        flow_resolve_scroll(&items, &mut app, 200, 100, false);
-        assert!(
-            !app.flow_manual_scroll,
-            "the flag is consumed by the draw it armed"
-        );
-    }
-
-    /// Issue #704 rule 2: with follow off (the ordinary state once
-    /// a run has ended and the user has looked at anything),
-    /// `flow_resolve_scroll` must bring the selected station into
-    /// view on its own -- `←→` only moves the selection then, never
-    /// scrolls, so nothing else ever would.
-    #[test]
-    fn flow_resolve_scroll_brings_the_selected_station_into_view_with_follow_off() {
-        let items: Vec<RailItem> = (0..40)
-            .map(|i| station(&format!("s{i}"), StatusKind::Done))
-            .collect();
-        let mut app = App::new(false);
-        app.follow = false;
-        app.flow_scroll = 0;
-        app.selected_path = Some("s39".to_string());
-        let visible_width = 100usize;
-        let area_width = 200u16;
-        let scroll = flow_resolve_scroll(&items, &mut app, area_width, visible_width, true);
-        let x = flow_selected_x(&items, &app, area_width, "s39").expect("s39 is on the rail");
-        assert!(
-            scroll <= x && x < scroll + visible_width,
-            "the selected station must be in view: scroll={scroll} x={x}"
-        );
-    }
-
-    #[test]
-    fn flow_indicator_line_names_start_and_end_with_nothing_off_either_edge() {
-        let items = vec![
-            station("Start", StatusKind::Done),
-            station("End", StatusKind::Done),
-        ];
-        let app = App::new(false);
-        let theme = crate::theme::Theme::for_name(crate::theme::ThemeName::Dracula);
-        let zone = test_zone();
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &zone,
-            no_animation: false,
-        };
-        let line = flow_indicator_line(&items, &app, 200, 0, 200, &ctx);
-        let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
-        assert!(text.contains("Start"));
-        assert!(text.contains("End"));
-    }
 
     #[test]
     fn selected_pass_lines_scales_its_own_vs_usual_figure() {
@@ -18597,552 +9419,10 @@ mod flow_layout_tests {
         assert!(!narrow_text.contains("cached"), "{narrow_text}");
         assert!(narrow_text.contains("↑24.9M ↓125k"), "{narrow_text}");
     }
-
-    #[test]
-    fn flow_indicator_line_names_whatever_is_off_the_right_edge() {
-        let items: Vec<RailItem> = (0..10)
-            .map(|i| station(&format!("s{i}"), StatusKind::Done))
-            .collect();
-        let app = App::new(false);
-        let theme = crate::theme::Theme::for_name(crate::theme::ThemeName::Dracula);
-        let zone = test_zone();
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &zone,
-            no_animation: false,
-        };
-        // Visible only wide enough for the first couple of stations.
-        let line = flow_indicator_line(&items, &app, 200, 0, 25, &ctx);
-        let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
-        assert!(text.contains("s9"), "{text}");
-    }
-
-    #[test]
-    fn flow_track_line_fills_the_whole_track_when_the_whole_rail_is_visible() {
-        let items: Vec<RailItem> = (0..10)
-            .map(|i| station(&format!("s{i}"), StatusKind::Done))
-            .collect();
-        let app = App::new(false);
-        let theme = crate::theme::Theme::for_name(crate::theme::ThemeName::Dracula);
-        let zone = test_zone();
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &zone,
-            no_animation: false,
-        };
-        let total = flow_total_width(&items, &app, 200);
-        let line = flow_track_line(&items, &app, 200, 0, total, 50, &ctx);
-        let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
-        assert_eq!(text.chars().filter(|&c| c == '━').count(), 50);
-        assert_eq!(text.chars().filter(|&c| c == '─').count(), 0);
-    }
-
-    #[test]
-    fn flow_fork_folded_by_width_below_100_columns() {
-        let fork = Fork {
-            path: "p".to_string(),
-            kind: ForkKind::Loop,
-            source_status: StatusKind::Running,
-            lanes: vec![empty_lane(false, false); 2],
-        };
-        assert!(flow_fork_folded(&fork, 99));
-        assert!(!flow_fork_folded(&fork, 100));
-    }
-
-    #[test]
-    fn flow_fork_folded_by_lane_count_at_four_or_more() {
-        let fork3 = Fork {
-            path: "p".to_string(),
-            kind: ForkKind::Loop,
-            source_status: StatusKind::Running,
-            lanes: vec![empty_lane(false, false); 3],
-        };
-        let fork4 = Fork {
-            lanes: vec![empty_lane(false, false); 4],
-            ..fork3.clone()
-        };
-        assert!(!flow_fork_folded(&fork3, 200));
-        assert!(flow_fork_folded(&fork4, 200));
-    }
-
-    #[test]
-    fn flow_fork_folded_never_folds_a_decision() {
-        let fork = Fork {
-            path: "p".to_string(),
-            kind: ForkKind::Decision,
-            source_status: StatusKind::Done,
-            lanes: vec![empty_lane(false, false); 5],
-        };
-        assert!(!flow_fork_folded(&fork, 50));
-    }
-
-    /// Issue #691's own follow-up: the three-lane window and the
-    /// `══ N lanes + ══` band apply to every fork, not only loops --
-    /// a parallel `dynamic` with five children starts folded the
-    /// same way a four-or-more-wide loop already did.
-    #[test]
-    fn flow_fork_folded_by_lane_count_also_folds_a_parallel_dynamic() {
-        let fork = Fork {
-            path: "p".to_string(),
-            kind: ForkKind::Parallel,
-            source_status: StatusKind::Running,
-            lanes: vec![empty_lane(false, false); 5],
-        };
-        assert!(flow_fork_folded(&fork, 200));
-    }
 }
 
-/// A continuation row under a fork whose own lanes are narrower
-/// than a sibling's (DESIGN.md §2.3's own frame: the gap under a
-/// plain station like `drafts`, on another fork's own lane rows)
-/// reads faint all the way up to wherever that row's own real
-/// content starts, never the pane's own unfilled border colour --
-/// swept once after painting, since no single fork painting its own
-/// lanes knows what a *later* one will still draw on the same row.
-fn flow_fill_gaps_before_content(
-    buf: &mut ratatui::buffer::Buffer,
-    area: Rect,
-    untouched_fg: Color,
-    fill_fg: Color,
-) {
-    let faint = Style::default().fg(fill_fg);
-    for y in area.y + 1..area.y + area.height {
-        let Some(first_content_x) =
-            (area.x..area.x + area.width).find(|&x| buf[(x, y)].fg != untouched_fg)
-        else {
-            continue;
-        };
-        for x in first_content_x..area.x + area.width {
-            if buf[(x, y)].fg == untouched_fg {
-                let ch = buf[(x, y)].symbol().to_string();
-                buf.set_string(x, y, &ch, faint);
-            }
-        }
-    }
-}
-
-/// The rail's own bordered pane (DESIGN.md §2.3): the Now line, the
-/// rail itself, the indicator and track lines, a separator and the
-/// Totals row, all inside one block the same way the Signal's own
-/// chart pane is.
-fn flow_total_width(items: &[RailItem], app: &App, area_width: u16) -> usize {
-    flow_layout(items, app, area_width)
-        .last()
-        .map(|&(_, e)| e)
-        .unwrap_or(0)
-}
-
-/// The rail's own frontier: the right edge of the last top-level
-/// item that has actually run (a Past or Live station anywhere
-/// inside it). Once a run has ended there is no `▾ Now` left to
-/// follow, so follow parks the view on this instead -- the End
-/// station for a run that finished, the failed or cancelled station
-/// otherwise -- so a run that ends in a burst right after a long
-/// loop does not leave its last stations off the right edge.
-fn flow_frontier_x(items: &[RailItem], app: &App, area_width: u16) -> Option<usize> {
-    fn has_run(items: &[RailItem]) -> bool {
-        items.iter().any(|it| match it {
-            RailItem::Station(s) => rail::edge_style(s.status) != EdgeStyle::Ahead,
-            RailItem::Fork(f) => f.lanes.iter().any(|l| has_run(&l.items)),
-        })
-    }
-    let layout = flow_layout(items, app, area_width);
-    items
-        .iter()
-        .zip(layout.iter())
-        .rev()
-        .find(|(item, _)| has_run(std::slice::from_ref(*item)))
-        .map(|(_, &(_, end))| end.saturating_sub(1))
-}
-
-/// The rail's own follow rule (tui-design.md §2.3): never
-/// scrolls while Now is in view; once it would leave, scrolls to the
-/// top-level item boundary closest to putting Now at 60% of the
-/// visible width. A manual scroll (`follow` already off) turns
-/// follow back on the instant it lands Now back in view on its own,
-/// the same rule the Tape's own selection already follows.
-fn flow_resolve_scroll(
-    items: &[RailItem],
-    app: &mut App,
-    area_width: u16,
-    visible_width: usize,
-    run_ended: bool,
-) -> usize {
-    let total = flow_total_width(items, app, area_width);
-    let max_scroll = total.saturating_sub(visible_width);
-    let arrow = flow_now_arrow_x(items, app, area_width);
-    let in_view = |scroll: usize, arrow: usize| scroll <= arrow && arrow < scroll + visible_width;
-    if app.follow {
-        // While the run is live, follow tracks `▾ Now`; once it has
-        // ended, the rail's own frontier (`flow_frontier_x`) stands in
-        // for it, so the view parks where the run stopped.
-        let anchor = if run_ended {
-            arrow.or_else(|| flow_frontier_x(items, app, area_width))
-        } else {
-            arrow
-        };
-        if let Some(arrow) = anchor {
-            if !in_view(app.flow_scroll, arrow) {
-                app.flow_scroll =
-                    flow_scroll_to_boundary(items, app, area_width, visible_width, arrow)
-                        .min(max_scroll);
-            }
-        }
-    } else {
-        // The land-back rule (DESIGN.md's own Tape precedent, issue
-        // #691's follow-up): `↑↓` moving away turns follow off, but
-        // it resumes on its own the instant the selection it left
-        // behind is, again, the row follow would itself pick -- not
-        // only right at the keypress (`flow_select_lane`'s own
-        // one-shot check), but on any later redraw too, since a
-        // loop's own "the running pass" is a moving target: the
-        // exact pass `↑↓` landed on can start running again several
-        // passes later, with no further key pressed at all. The rule
-        // is for `↑↓` alone (`flow_land_back_armed`): `enter`, `esc` and
-        // `[`/`]` also turn `follow` off deliberately, and must never
-        // have it turn back on just because the row they landed on
-        // happens to be the one `↑↓` would itself pick too.
-        let rows: Vec<&oscilloscope_core::render::Row> = app.flow_rows.iter().collect();
-        let land_back = app.flow_land_back_armed && app.lands_back_on_the_followed_row(&rows);
-        let mut resumed_follow = false;
-        if app.flow_manual_scroll || land_back {
-            if let Some(arrow) = arrow {
-                if in_view(app.flow_scroll, arrow) {
-                    app.follow = true;
-                    resumed_follow = true;
-                }
-            }
-        }
-        // Issue #704 rule 2 (the Flow's own station cursor, "scrolled
-        // into view"): with follow off, the view has no other way to
-        // move at all (`←→` moves the selection itself, never
-        // scrolls, once follow is off -- `keys::flow_select_station`),
-        // so it must always keep the selected station in view on its
-        // own, the same snap-to-boundary rule follow itself uses.
-        if !resumed_follow {
-            if let Some(selected) = app.selected_path.clone() {
-                if let Some(x) = flow_selected_x(items, app, area_width, &selected) {
-                    if !in_view(app.flow_scroll, x) {
-                        app.flow_scroll =
-                            flow_scroll_to_boundary(items, app, area_width, visible_width, x)
-                                .min(max_scroll);
-                    }
-                }
-            }
-        }
-    }
-    // One-shot: only the draw right after a ←→ key press may land
-    // follow back on through the manual-scroll flag (the key handler
-    // sets this); any other redraw (a clock tick, `f` turning follow
-    // off) must never flip it back on just because Now happens to
-    // already be in view -- only the land-back rule above, or a
-    // fresh manual scroll, may do that.
-    app.flow_manual_scroll = false;
-    app.flow_scroll = app.flow_scroll.min(max_scroll);
-    app.flow_scroll
-}
-
-/// The top-level item boundary closest to putting `x` at 60% of the
-/// visible width -- `flow_resolve_scroll`'s own snapping rule,
-/// shared by its follow-the-arrow branch and its follow-off
-/// selection-tracking branch.
-fn flow_scroll_to_boundary(
-    items: &[RailItem],
-    app: &App,
-    area_width: u16,
-    visible_width: usize,
-    x: usize,
-) -> usize {
-    let target = (x as f64 - visible_width as f64 * 0.6).max(0.0) as usize;
-    let layout = flow_layout(items, app, area_width);
-    let mut best = 0usize;
-    let mut best_dist = target;
-    for &(start, _) in std::iter::once(&(0, 0)).chain(layout.iter()) {
-        let dist = start.abs_diff(target);
-        if dist < best_dist {
-            best = start;
-            best_dist = dist;
-        }
-    }
-    best
-}
-
-/// Issue #704 rule 2: the selected effect's own x on the rail, for
-/// `flow_resolve_scroll`'s own follow-off scrolling -- the start of
-/// whichever top-level item owns it, at any depth inside a fork's
-/// own lanes (never only the x of its own leaf station, which a
-/// folded fork never draws at all) -- `None` when `path` is nowhere
-/// on the rail (a selection some other screen made that the Flow
-/// doesn't have, DESIGN.md's own "nothing selected" case).
-fn flow_selected_x(items: &[RailItem], app: &App, area_width: u16, path: &str) -> Option<usize> {
-    let layout = flow_layout(items, app, area_width);
-    items
-        .iter()
-        .zip(layout.iter())
-        .find(|(item, _)| flow_item_contains(item, path))
-        .map(|(_, &(start, _))| start)
-}
-
-/// The indicator line (DESIGN.md §2.3's `◂ Start   ▸ flaky · summary
-/// · End`): every top-level item not fully inside
-/// `[scroll, scroll + visible_width)`, named on whichever side it
-/// falls off of -- `Start`/`End` stand in on their own side when
-/// nothing there is actually cut off, so the line always names where
-/// the run began and will end.
-fn flow_indicator_line(
-    items: &[RailItem],
-    app: &App,
-    area_width: u16,
-    scroll: usize,
-    visible_width: usize,
-    ctx: &DrawCtx,
-) -> Line<'static> {
-    let layout = flow_layout(items, app, area_width);
-    let names = |item: &RailItem| -> Option<String> {
-        match item {
-            RailItem::Station(s) => Some(s.name.clone()),
-            RailItem::Fork(_) => None,
-        }
-    };
-    let mut left: Vec<String> = items
-        .iter()
-        .zip(layout.iter())
-        .filter(|&(_, &(start, _))| start < scroll)
-        .filter_map(|(item, _)| names(item))
-        .collect();
-    if left.is_empty() {
-        if let Some(first) = items.first().and_then(names) {
-            left.push(first);
-        }
-    }
-    let mut right: Vec<String> = items
-        .iter()
-        .zip(layout.iter())
-        .filter(|&(_, &(_, end))| end > scroll + visible_width)
-        .filter_map(|(item, _)| names(item))
-        .collect();
-    if right.is_empty() {
-        if let Some(last) = items.last().and_then(names) {
-            right.push(last);
-        }
-    }
-    let muted = Style::default().fg(ctx.theme.fg_muted);
-    Line::from(vec![
-        Span::styled(format!("◂ {}   ", left.join(" · ")), muted),
-        Span::styled(format!("▸ {}", right.join(" · ")), muted),
-    ])
-}
-
-/// The track line under the indicator (DESIGN.md §2.3): the visible
-/// window's own share of the rail's full extent, drawn as an accent
-/// run over a border-coloured rest.
-fn flow_track_line(
-    items: &[RailItem],
-    app: &App,
-    area_width: u16,
-    scroll: usize,
-    visible_width: usize,
-    track_width: usize,
-    ctx: &DrawCtx,
-) -> Line<'static> {
-    let total = flow_total_width(items, app, area_width).max(1);
-    let filled = ((track_width as f64 * visible_width as f64 / total as f64).round() as usize)
-        .min(track_width);
-    let offset = ((track_width as f64 * scroll as f64 / total as f64).round() as usize)
-        .min(track_width.saturating_sub(filled));
-    let mut spans = Vec::new();
-    if offset > 0 {
-        spans.push(Span::styled(
-            "─".repeat(offset),
-            Style::default().fg(ctx.theme.border),
-        ));
-    }
-    spans.push(Span::styled(
-        "━".repeat(filled),
-        Style::default().fg(ctx.theme.accent_primary),
-    ));
-    let rest = track_width.saturating_sub(offset + filled);
-    if rest > 0 {
-        spans.push(Span::styled(
-            "─".repeat(rest),
-            Style::default().fg(ctx.theme.border),
-        ));
-    }
-    spans.push(Span::styled(" ", Style::default().fg(ctx.theme.border)));
-    Line::from(spans)
-}
-
-/// The rail's own bordered pane (DESIGN.md §2.3): the Now line, the
-/// rail itself, the indicator and track lines, a separator and the
-/// Totals row, all inside one block the same way the Signal's own
-/// chart pane is.
-#[allow(clippy::too_many_arguments)]
-fn draw_flow_rail_pane(
-    frame: &mut Frame,
-    area: Rect,
-    screen: &oscilloscope_core::screens::FlowScreen,
-    header: &oscilloscope_core::render::Header,
-    app: &mut App,
-    frame_width: u16,
-    border_color: Color,
-    ctx: &DrawCtx,
-    now: &str,
-) {
-    let mut title = format!(
-        "Flow · {}/{} · ▰ = {} t",
-        header.effects_done,
-        header.effects_planned.unwrap_or(header.effects_done),
-        screen.unit
-    );
-    // Once the run has ended, there is nothing left to follow --
-    // the title drops the word on its own, the same instant the
-    // run does, never waiting on the next key press to notice.
-    let nothing_to_follow = matches!(
-        screen.head,
-        oscilloscope_core::screens::TapeHead::Ended { .. }
-            | oscilloscope_core::screens::TapeHead::Failed { .. }
-    );
-    if app.follow && !nothing_to_follow && area.width >= 100 {
-        title.push_str(" · Following");
-    }
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_set(ratatui::symbols::border::ROUNDED)
-        .title(tape_block_title(&title, border_color, ctx))
-        .border_style(Style::default().fg(border_color));
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
-    if inner.width == 0 || inner.height == 0 {
-        return;
-    }
-    fill_border_rows(frame, inner, border_color);
-
-    let visible_width = inner.width as usize;
-    let scroll = flow_resolve_scroll(
-        &screen.rail.items,
-        app,
-        frame_width,
-        visible_width,
-        nothing_to_follow,
-    );
-
-    let now_row = Rect {
-        x: inner.x,
-        y: inner.y,
-        width: inner.width,
-        height: 1,
-    };
-    // Nothing is running at all (every station is either past or
-    // still ahead): there is no live edge for the arrow to point at,
-    // so the line stays blank rather than pointing at the rail's own
-    // left edge, which nothing there is actually live.
-    if let Some(arrow_x) = flow_now_arrow_x(&screen.rail.items, app, frame_width) {
-        let mut now_text = flow_now_text(header, now, ctx);
-        let now_style = Style::default()
-            .fg(ctx.theme.accent_primary)
-            .add_modifier(Modifier::BOLD);
-        let end_x = scroll + visible_width;
-        let now_end = arrow_x + now_text.chars().count();
-        if now_end < end_x {
-            now_text.push_str(&" ".repeat(end_x - now_end));
-        }
-        flow_put(
-            frame.buffer_mut(),
-            now_row,
-            scroll,
-            visible_width,
-            arrow_x,
-            0,
-            &now_text,
-            now_style,
-        );
-    }
-
-    let rail_body_rows = inner.height.saturating_sub(5);
-    let rail_area = Rect {
-        x: inner.x,
-        y: inner.y + 1,
-        width: inner.width,
-        height: rail_body_rows,
-    };
-    let buf = frame.buffer_mut();
-    flow_paint_sequence(
-        buf,
-        rail_area,
-        scroll,
-        visible_width,
-        &screen.rail.items,
-        0,
-        0,
-        app,
-        frame_width,
-        screen.unit,
-        ctx,
-    );
-    flow_fill_gaps_before_content(buf, rail_area, border_color, ctx.theme.dim);
-
-    let indicator_y = inner.y + inner.height.saturating_sub(4);
-    frame.render_widget(
-        Paragraph::new(pad_line_to_width(
-            flow_indicator_line(
-                &screen.rail.items,
-                app,
-                frame_width,
-                scroll,
-                visible_width,
-                ctx,
-            ),
-            inner.width.saturating_sub(1) as usize,
-            ctx.theme.fg_muted,
-        )),
-        Rect {
-            x: inner.x + 1,
-            y: indicator_y,
-            width: inner.width.saturating_sub(1),
-            height: 1,
-        },
-    );
-    frame.render_widget(
-        Paragraph::new(flow_track_line(
-            &screen.rail.items,
-            app,
-            frame_width,
-            scroll,
-            visible_width,
-            inner.width.saturating_sub(2) as usize,
-            ctx,
-        )),
-        Rect {
-            x: inner.x + 1,
-            y: indicator_y + 1,
-            width: inner.width.saturating_sub(1),
-            height: 1,
-        },
-    );
-    let sep_y = indicator_y + 2;
-    frame.buffer_mut().set_string(
-        inner.x,
-        sep_y,
-        "─".repeat(inner.width as usize),
-        Style::default().fg(ctx.theme.border),
-    );
-    draw_totals_row(
-        frame,
-        Rect {
-            x: inner.x,
-            y: sep_y + 1,
-            width: inner.width,
-            height: 1,
-        },
-        header,
-        false,
-        None,
-        Some(border_color),
-        ctx,
-    );
-}
+/// The cells a longer breadcrumb keeps beside a track of one row.
+const MIN_BREADCRUMB_WIDTH: usize = 20;
 
 #[allow(clippy::too_many_arguments)]
 fn draw_flow_track_pane(
@@ -19151,6 +9431,7 @@ fn draw_flow_track_pane(
     screen: &oscilloscope_core::screens::FlowScreen,
     header: &oscilloscope_core::render::Header,
     app: &mut App,
+    agent_in_pane: bool,
     border_color: Color,
     ctx: &DrawCtx,
     now: &str,
@@ -19192,30 +9473,77 @@ fn draw_flow_track_pane(
     // and progress stay at full text brightness. Cut from the left
     // with `⋯`, keeping the innermost levels, once it does not fit
     // -- never a plain paragraph's own hard clip on the right.
+    // The timeline is the last of them.
+    let timeline = screen.timeline.as_ref().filter(|_| app.flow_timeline);
+    let mut breadcrumb = screen.breadcrumb.clone();
+    breadcrumb.extend(timeline.map(|_| "timeline".to_string()));
+    // Below 100 columns the track is one glyph for each phase, on the
+    // breadcrumb's row (`design/tui-design.md` §5).
+    let track_row = (area.width < 100 && timeline.is_none()).then(|| {
+        let names = breadcrumb
+            .iter()
+            .map(|name| 3 + oscilloscope_core::names::display_width(name));
+        let whole = 4 + names.sum::<usize>();
+        let kept = whole.min(MIN_BREADCRUMB_WIDTH) + 3;
+        let room = (inner.width as usize).saturating_sub(kept);
+        crate::flow_track::one_row_track(&screen.track, room, ctx.theme)
+    });
+    // Two blanks between them and one at the pane's edge.
+    let beside = track_row
+        .as_ref()
+        .map_or(0, |row| crate::flow_track::spans_width(row) + 3);
     let breadcrumb_spans = flow_breadcrumb_spans(
-        &screen.breadcrumb,
-        inner.width as usize,
+        &breadcrumb,
+        (inner.width as usize).saturating_sub(beside),
         Style::default().fg(ctx.theme.fg_muted),
         Style::default().fg(ctx.theme.dim),
         Style::default().fg(ctx.theme.text),
     );
-    let drawn = crate::flow_track::draw_track(
-        frame,
-        Rect {
-            height: inner.height.saturating_sub(2),
-            ..inner
-        },
-        &screen.track,
-        breadcrumb_spans,
-        flow_now_text(header, now, ctx).trim_end(),
-        app.flow_scroll,
-        border_color,
-        ctx.theme,
-    );
+    let area_above_totals = Rect {
+        height: inner.height.saturating_sub(2),
+        ..inner
+    };
+    let drawn = if let Some(timeline) = timeline {
+        let following = app.follow && !nothing_to_follow;
+        crate::flow_timeline::draw_timeline(
+            frame,
+            area_above_totals,
+            timeline,
+            breadcrumb_spans,
+            &crate::flow_timeline::View {
+                scroll: app.flow_scroll,
+                selected: app.selected_path.as_deref().filter(|_| !following),
+                followed: app.flow_followed_row.as_deref(),
+            },
+            border_color,
+            ctx.theme,
+        )
+    } else {
+        let now = flow_now_text(header, now, ctx);
+        let head = match track_row {
+            Some(row) => crate::flow_track::Head::OneRow(row),
+            None => crate::flow_track::Head::Stations {
+                now: now.trim_end(),
+            },
+        };
+        crate::flow_track::draw_track(
+            frame,
+            area_above_totals,
+            &screen.track,
+            breadcrumb_spans,
+            head,
+            app.flow_scroll,
+            agent_in_pane,
+            border_color,
+            ctx.theme,
+            ctx.zone,
+        )
+    };
     app.flow_scroll = app.flow_scroll.min(drawn.max_scroll);
     // What `←→` and `↑↓` select next: only what is on the screen.
     app.flow_phase_stations = drawn.stations;
     app.flow_opened_rows = drawn.rows;
+    app.flow_followed_call = drawn.followed;
     let sep_y = inner.y + inner.height.saturating_sub(2);
     frame.buffer_mut().set_string(
         inner.x,
@@ -19232,7 +9560,11 @@ fn draw_flow_track_pane(
             height: 1,
         },
         header,
-        false,
+        if area.width < 100 {
+            TotalsRowForm::Short
+        } else {
+            TotalsRowForm::Full
+        },
         None,
         Some(border_color),
         ctx,
@@ -19294,7 +9626,7 @@ fn draw_flow(
             oscilloscope_core::screens::TapeHead::Ended { .. }
                 | oscilloscope_core::screens::TapeHead::Failed { .. }
         );
-        flow_key_bar_items(full_area.width, !app.follow || run_ended)
+        flow_key_bar_items(full_area.width, !app.follow || run_ended, app.flow_timeline)
     };
     draw_key_bar(frame, sections[3], &key_bar_items, ctx);
 
@@ -19349,49 +9681,47 @@ fn draw_flow(
         .direction(Direction::Vertical)
         .constraints([Constraint::Min(5), Constraint::Length(panes_height)])
         .split(body);
+    // DESIGN.md's own frame: 62/58 at 120 columns -- scaled by the
+    // same ratio at every other wide width, since nothing ties this
+    // split to a rounder fraction.
+    let pass_width = (rows_split[1].width as u32 * 31 / 60) as u16;
+    let (selected_area, story_area) = if wide {
+        let cols = Layout::default()
+            .direction(Direction::Horizontal)
+            .constraints([Constraint::Length(pass_width), Constraint::Min(0)])
+            .split(rows_split[1]);
+        (cols[0], Some(cols[1]))
+    } else {
+        (rows_split[1], None)
+    };
+    // `■ Start` selected shows the run's own pane, so a lone agent's
+    // rows stay on the track then.
+    let agent_in_pane = app.selected_path.as_deref() != Some("prime")
+        && lone_agent_in_pane(screen, selected_area, ctx).is_some();
     draw_flow_track_pane(
         frame,
         rows_split[0],
         screen,
         header,
         app,
+        agent_in_pane,
         ctx.theme.border_focused,
         ctx,
         now,
     );
-    if wide {
-        // DESIGN.md's own frame: 62/58 at 120 columns -- scaled by
-        // the same ratio at every other wide width, since nothing
-        // ties this split to a rounder fraction.
-        let pass_width = (rows_split[1].width as u32 * 31 / 60) as u16;
-        let cols = Layout::default()
-            .direction(Direction::Horizontal)
-            .constraints([Constraint::Length(pass_width), Constraint::Min(0)])
-            .split(rows_split[1]);
-        draw_flow_selected_pane(
-            frame,
-            cols[0],
-            wide,
-            screen,
-            header,
-            app,
-            transcript_view,
-            ctx,
-            now,
-        );
-        draw_flow_story_pane(frame, cols[1], screen, ctx);
-    } else {
-        draw_flow_selected_pane(
-            frame,
-            rows_split[1],
-            wide,
-            screen,
-            header,
-            app,
-            transcript_view,
-            ctx,
-            now,
-        );
+    draw_flow_selected_pane(
+        frame,
+        selected_area,
+        wide,
+        screen,
+        header,
+        app,
+        transcript_view,
+        ctx,
+        now,
+    );
+    if let Some(area) = story_area {
+        draw_flow_story_pane(frame, area, screen, ctx);
     }
 }
 
@@ -19768,6 +10098,8 @@ mod golden_tests {
     ) -> oscilloscope_core::screens::TapeScreen {
         use oscilloscope_core::screens::{TapeHead, TapeScreen, TapeSelectedDetail};
         TapeScreen {
+            record: Default::default(),
+            last_finished: None,
             unit: 50,
             items: Vec::new(),
             done: 0,
@@ -19808,7 +10140,7 @@ mod golden_tests {
             None,
             "2026-01-01T00:01:54Z",
             false,
-            false,
+            DetailView::Beside,
             &ctx,
         ));
         assert!(text.contains("Command"), "{text}");
@@ -19840,7 +10172,7 @@ mod golden_tests {
             None,
             "2026-01-01T00:02:30Z",
             false,
-            false,
+            DetailView::Beside,
             &ctx,
         ));
         assert!(text.contains("Command"), "{text}");
@@ -19889,7 +10221,7 @@ mod golden_tests {
             None,
             "2026-01-01T00:01:54Z",
             false,
-            false,
+            DetailView::Beside,
             &ctx,
         ));
         assert!(text.contains("── Output (live) "), "{text}");
@@ -19939,7 +10271,7 @@ mod golden_tests {
             None,
             "2026-01-01T00:01:54Z",
             false,
-            false,
+            DetailView::Beside,
             &ctx,
         ));
         assert!(text.contains("── Output (live) ─"), "{text}");
@@ -19970,7 +10302,7 @@ mod golden_tests {
             None,
             "2026-01-01T00:00:01Z",
             false,
-            false,
+            DetailView::Beside,
             &ctx,
         );
         let value_col = |label: &str| {
@@ -20023,7 +10355,7 @@ mod golden_tests {
             None,
             "2026-01-01T00:01:54Z",
             false,
-            false,
+            DetailView::Beside,
             &ctx,
         );
         let first_text = lines[0].to_string();
@@ -20061,6 +10393,7 @@ mod golden_tests {
             rail: Default::default(),
             level: String::new(),
             track: Default::default(),
+            timeline: None,
             breadcrumb: Vec::new(),
             level_neighbours: (None, None),
             unit: 0,
@@ -20149,7 +10482,7 @@ mod golden_tests {
         };
         let plan = oscilloscope_core::plan::PlanTree::empty();
         let mut model = oscilloscope_core::model::RunModel::new();
-        let header = oscilloscope_core::render::build(
+        let rendered = oscilloscope_core::render::build(
             "do.yml",
             "cof",
             &plan,
@@ -20159,11 +10492,24 @@ mod golden_tests {
             5.0,
             "t1",
             &[],
-        )
-        .header;
-        let screen = oscilloscope_core::screens::SignalScreen {
-            selected: Some(step),
-            ..Default::default()
+        );
+        let header = rendered.header;
+        let source = oscilloscope_core::spending::SpendingSource {
+            rows: &rendered.rows,
+            flat: &Default::default(),
+            plan: &plan,
+            header: &header,
+            state: None,
+            model: &model,
+            now: "t1",
+        };
+        let screen = oscilloscope_core::spending_screen::SpendingScreen {
+            open_step: Some(step),
+            ..oscilloscope_core::spending_screen::SpendingScreen::build(
+                &source,
+                &rendered.rows,
+                None,
+            )
         };
         let mut app = crate::keys::App::new(false);
         app.screen = oscilloscope_core::screens::Screen::Signal;
@@ -20257,7 +10603,7 @@ mod golden_tests {
             None,
             "2026-01-01T00:01:54Z",
             false,
-            false,
+            DetailView::Beside,
             &ctx,
         ));
         assert!(text.contains("↑24.9M ↓125k"), "{text}");
@@ -20293,7 +10639,7 @@ mod golden_tests {
             None,
             "2026-01-01T00:01:54Z",
             false,
-            false,
+            DetailView::Beside,
             &ctx,
         ));
         assert!(!text.contains("Cached"), "{text}");
@@ -20322,7 +10668,7 @@ mod golden_tests {
             None,
             "2026-01-01T00:01:54Z",
             false,
-            false,
+            DetailView::Beside,
             &ctx,
         ));
         assert!(!text.contains("agent · agent"), "{text}");
@@ -20380,6 +10726,8 @@ mod golden_tests {
             description: None,
         };
         TapeScreen {
+            record: Default::default(),
+            last_finished: None,
             unit: 50,
             items: Vec::new(),
             done: 0,
@@ -20401,158 +10749,6 @@ mod golden_tests {
             ended_detail: None,
             failed_detail: None,
         }
-    }
-
-    /// `Reply` and `Prompt Sent` both fit in the pane's own
-    /// visible height, so `Prompt Sent`'s heading reads its usual
-    /// sent-token count, never a "last N of M" notice.
-    #[test]
-    fn tape_normal_detail_lines_prompt_sent_heading_is_plain_when_it_fits() {
-        let theme = crate::theme::Theme::for_name(crate::theme::ThemeName::CatppuccinMocha);
-        let zone = test_zone();
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &zone,
-            no_animation: true,
-        };
-        let screen = prompt_detail_tape_screen(2, 2);
-        let text = agent_block_lines_text(&tape_normal_detail_lines(
-            &screen,
-            80,
-            40,
-            None,
-            "2026-01-01T00:00:05Z",
-            false,
-            false,
-            &ctx,
-        ));
-        assert!(text.contains("Prompt Sent · 40 t"), "{text}");
-        assert!(!text.contains("last"), "{text}");
-        assert!(
-            text.contains("Sent number 1") && text.contains("Sent number 2"),
-            "{text}"
-        );
-    }
-
-    /// Not focused, `Reply` and `Prompt Sent` together don't fit in
-    /// the pane's own visible height: `Prompt Sent`'s own heading
-    /// says so (`last N of M lines`), and its body is cut down to
-    /// only its own last `N` lines, the ones the heading names --
-    /// the pane's default, unscrolled view ends on the prompt's own
-    /// tail, never its start.
-    #[test]
-    fn tape_normal_detail_lines_prompt_sent_heading_says_so_when_it_does_not_fit() {
-        let theme = crate::theme::Theme::for_name(crate::theme::ThemeName::CatppuccinMocha);
-        let zone = test_zone();
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &zone,
-            no_animation: true,
-        };
-        let screen = prompt_detail_tape_screen(2, 20);
-        let lines = tape_normal_detail_lines(
-            &screen,
-            80,
-            12,
-            None,
-            "2026-01-01T00:00:05Z",
-            false,
-            false,
-            &ctx,
-        );
-        let text = agent_block_lines_text(&lines);
-        assert!(text.contains("Prompt Sent · last"), "{text}");
-        assert!(text.contains("of 8 lines"), "{text}");
-        // Only the prompt's own tail is there, not its start.
-        assert!(!text.contains("Sent number 1 "), "{text}");
-        assert!(text.contains("Sent number 20"), "{text}");
-    }
-
-    /// Not focused, a `Reply` long enough to fill the pane alone
-    /// leaves `Prompt Sent` no room at all -- the whole section is
-    /// dropped, heading included, rather than a heading with
-    /// nothing under it.
-    #[test]
-    fn tape_normal_detail_lines_prompt_sent_heading_handles_a_reply_that_fills_the_pane_alone() {
-        let theme = crate::theme::Theme::for_name(crate::theme::ThemeName::CatppuccinMocha);
-        let zone = test_zone();
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &zone,
-            no_animation: true,
-        };
-        let screen = prompt_detail_tape_screen(40, 20);
-        let lines = tape_normal_detail_lines(
-            &screen,
-            80,
-            10,
-            None,
-            "2026-01-01T00:00:05Z",
-            false,
-            false,
-            &ctx,
-        );
-        let text = agent_block_lines_text(&lines);
-        assert!(!text.contains("Prompt Sent"), "{text}");
-    }
-
-    /// Focused (`Tab`), the pane carries the whole prompt regardless
-    /// of the pane's own height, for `App::scroll_details` to reach
-    /// by scrolling up past the heading.
-    #[test]
-    fn tape_normal_detail_lines_prompt_sent_carries_the_whole_body_once_focused() {
-        let theme = crate::theme::Theme::for_name(crate::theme::ThemeName::CatppuccinMocha);
-        let zone = test_zone();
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &zone,
-            no_animation: true,
-        };
-        let screen = prompt_detail_tape_screen(2, 20);
-        let lines = tape_normal_detail_lines(
-            &screen,
-            80,
-            12,
-            None,
-            "2026-01-01T00:00:05Z",
-            false,
-            true,
-            &ctx,
-        );
-        let text = agent_block_lines_text(&lines);
-        assert!(text.contains("Sent number 1 "), "{text}");
-        assert!(text.contains("Sent number 20"), "{text}");
-        // The whole body follows under the usual heading, which only
-        // the cut, unfocused view replaces with `last N of M lines`.
-        assert!(!text.contains("Prompt Sent \u{b7} last"), "{text}");
-
-        // Focused, it says where the prompt's own last line ends, so
-        // the pane can open with that line at its bottom; unfocused,
-        // or when the prompt fits, it says nothing.
-        let at = |height: usize, focused: bool| {
-            tape_normal_detail_lines_and_prompt_end(
-                &screen,
-                80,
-                height,
-                None,
-                "2026-01-01T00:00:05Z",
-                false,
-                focused,
-                &ctx,
-            )
-        };
-        let (lines, end) = at(12, true);
-        let end = end.expect("the unfocused view cuts this prompt");
-        let through_end = agent_block_lines_text(&lines[..end]);
-        let after_end = agent_block_lines_text(&lines[end..]);
-        assert!(through_end.contains("Sent number 20"), "{through_end}");
-        assert!(!after_end.contains("Sent number"), "{after_end}");
-        assert_eq!(at(12, false).1, None);
-        assert_eq!(at(200, true).1, None);
     }
 
     /// The pane's own interior text, rows and columns excluding the
@@ -20583,13 +10779,12 @@ mod golden_tests {
         out.split_whitespace().collect::<Vec<_>>().join(" ")
     }
 
-    /// On the drawn pane, not the heading string: unfocused, a fresh
-    /// selection shows the prompt's own last line, never its first;
-    /// `Tab` focuses the pane on the whole text, opened with that same
-    /// last line at its bottom; scrolling up far enough from there
-    /// reaches the prompt's own first line, under its usual heading.
-    #[test]
-    fn draw_tape_detail_prompt_sent_preview_ends_on_the_tail_and_tab_opens_there_too() {
+    /// The detail pane of `screen` with 12 rows, after each of `keys`.
+    fn prompt_pane_after(
+        screen: &oscilloscope_core::screens::TapeScreen,
+        app: &mut App,
+        keys: &[crossterm::event::KeyCode],
+    ) -> String {
         let theme = crate::theme::Theme::for_name(crate::theme::ThemeName::CatppuccinMocha);
         let zone = test_zone();
         let ctx = DrawCtx {
@@ -20598,117 +10793,254 @@ mod golden_tests {
             zone: &zone,
             no_animation: true,
         };
-        let screen = prompt_detail_tape_screen(2, 60);
         let header = test_run_header(None, None);
-        let mut app = crate::keys::App::new(false);
-        app.selected_path = Some("prime.ask".to_string());
-        let backend = TestBackend::new(50, 14);
-        let mut terminal = Terminal::new(backend).unwrap();
-        terminal
-            .draw(|f| {
-                draw_tape_detail(
-                    f,
-                    f.area(),
-                    &screen,
-                    &header,
-                    &mut app,
-                    None,
-                    "2026-01-01T00:00:05Z",
-                    &ctx,
-                )
-            })
-            .unwrap();
-        let unfocused = pane_text(&terminal);
-        assert!(unfocused.contains("Prompt Sent \u{b7} last"), "{unfocused}");
-        assert!(
-            unfocused.contains("Sent number 60 of the text"),
-            "{unfocused}"
-        );
-        assert!(
-            !unfocused.contains("Sent number 1 of the text"),
-            "{unfocused}"
-        );
-
-        app.pane = Pane::Details;
-        terminal
-            .draw(|f| {
-                draw_tape_detail(
-                    f,
-                    f.area(),
-                    &screen,
-                    &header,
-                    &mut app,
-                    None,
-                    "2026-01-01T00:00:05Z",
-                    &ctx,
-                )
-            })
-            .unwrap();
-        let just_focused = pane_text(&terminal);
-        assert!(
-            just_focused.contains("Sent number 60 of the text"),
-            "{just_focused}"
-        );
-        assert!(
-            !just_focused.contains("Sent number 1 of the text"),
-            "{just_focused}"
-        );
-
-        for _ in 0..30 {
-            app.details_scroll = app.details_scroll.saturating_sub(1);
+        let now = "2026-01-01T00:00:05Z";
+        app.tape_detail_visible = true;
+        let mut terminal = Terminal::new(TestBackend::new(50, 14)).unwrap();
+        let mut keys = keys.iter();
+        loop {
             terminal
-                .draw(|f| {
-                    draw_tape_detail(
-                        f,
-                        f.area(),
-                        &screen,
-                        &header,
-                        &mut app,
-                        None,
-                        "2026-01-01T00:00:05Z",
-                        &ctx,
-                    )
-                })
+                .draw(|f| draw_tape_detail(f, f.area(), screen, &header, app, None, now, &ctx))
                 .unwrap();
+            let Some(&code) = keys.next() else { break };
+            let key = crossterm::event::KeyEvent::from(code);
+            app.handle_key(key, &[], &[], true, false, None);
         }
-        let scrolled_up = pane_text(&terminal);
-        assert!(
-            scrolled_up.contains("Sent number 1 of the text"),
-            "{scrolled_up}"
-        );
-        assert!(
-            !scrolled_up.contains("Prompt Sent \u{b7} last"),
-            "{scrolled_up}"
-        );
+        let borders = terminal.backend().to_string();
+        format!("{}\n{borders}", pane_text(&terminal))
     }
 
-    /// Issue #703's rules 1/2: a running or finished agent row's
-    /// own "what" text is cut from the right by dropping whole
-    /// ` · `-separated pieces, never half of one -- `ctx 41k` goes
-    /// first, whole, never `· ct⋯`, and so on back toward the
-    /// elapsed time, which stays on its own once nothing else fits.
+    fn app_on_the_prompt() -> App {
+        let mut app = App::new(false);
+        app.selected_path = Some("prime.ask".to_string());
+        app
+    }
+
     #[test]
-    fn tape_agent_what_text_cuts_from_the_right_at_segment_boundaries() {
-        let what = "1m12s · turn 4 · bash 12.0s · ctx 41k/200k";
-        assert_eq!(tape_agent_what_text(what, 100), what);
-        // Just short of the whole string: the context piece drops
-        // entirely, never a partial `ctx 41k⋯` or `· ct⋯`.
-        let cut = tape_agent_what_text(what, what.chars().count());
-        assert_eq!(cut, "1m12s · turn 4 · bash 12.0s⋯");
-        assert!(!cut.contains("ctx"), "{cut}");
-        // Narrower still: the tool segment drops too.
-        let cut = tape_agent_what_text(what, 24);
-        assert_eq!(cut, "1m12s · turn 4⋯");
-        assert!(!cut.contains("bash"), "{cut}");
-        // Narrower yet: even the turn segment drops, leaving the
-        // elapsed time alone.
-        let cut = tape_agent_what_text(what, 12);
-        assert_eq!(cut, "1m12s⋯");
-        // Narrower than even the first segment alone: falls back to
-        // cutting that one piece by character, same as any other
-        // row's own text would.
-        let cut = tape_agent_what_text(what, 4);
-        assert_eq!(cut, "1m⋯");
+    fn a_finished_prompts_pane_has_the_prompt_then_the_reply_whole() {
+        use crossterm::event::KeyCode::{End, Esc, Home, Tab, Up};
+        let screen = prompt_detail_tape_screen(30, 3);
+        let mut app = app_on_the_prompt();
+        let text = prompt_pane_after(&screen, &mut app, &[]);
+        assert!(text.contains("Prompt Sent \u{b7} 40 t"), "{text}");
+        assert!(text.contains("Sent number 1 of the text"), "{text}");
+        assert!(text.contains(" more "), "{text}");
+        assert!(!text.contains(" above "), "{text}");
+        // The list has the keys until the pane has the focus.
+        let text = prompt_pane_after(&screen, &mut app, &[Tab, End]);
+        assert!(text.contains("Reply number 30 of the text"), "{text}");
+        assert!(text.contains(" above "), "{text}");
+        assert!(!text.contains(" more "), "{text}");
+        let text = prompt_pane_after(&screen, &mut app, &[Up]);
+        assert!(text.contains("\u{2193} 1 more"), "{text}");
+        let text = prompt_pane_after(&screen, &mut app, &[Home]);
+        assert!(text.contains("Status"), "{text}");
+        assert!(!text.contains(" above "), "{text}");
+        prompt_pane_after(&screen, &mut app, &[Esc]);
+        assert_eq!(app.pane, Pane::Tree);
+        prompt_pane_after(&screen, &mut app, &[Tab, Tab]);
+        assert_eq!(app.pane, Pane::Tree);
+    }
+
+    #[test]
+    fn a_pane_is_wrapped_again_only_when_what_it_shows_changes() {
+        use crossterm::event::KeyCode::{End, Tab};
+        let mut screen = prompt_detail_tape_screen(30, 3);
+        let mut app = app_on_the_prompt();
+        app.tape_build = 1;
+        let lines_at = |app: &App| app.tape_detail_lines.as_ref().unwrap().lines.as_ptr();
+        let text = prompt_pane_after(&screen, &mut app, &[]);
+        let at = lines_at(&app);
+        assert_eq!(prompt_pane_after(&screen, &mut app, &[]), text);
+        assert_eq!(lines_at(&app), at);
+        let text = prompt_pane_after(&screen, &mut app, &[Tab, End]);
+        assert!(text.contains("Reply number 30 of the text"), "{text}");
+        let at = lines_at(&app);
+        prompt_pane_after(&screen, &mut app, &[]);
+        assert_eq!(lines_at(&app), at);
+        let detail = screen.selected_detail.as_mut().unwrap();
+        detail.reply = Some("Another reply".to_string());
+        app.tape_build = 2;
+        let text = prompt_pane_after(&screen, &mut app, &[]);
+        assert!(text.contains("Another reply"), "{text}");
+        screen.selected_detail.as_mut().unwrap().reply = None;
+        app.selected_path = Some("prime.other".to_string());
+        let text = prompt_pane_after(&screen, &mut app, &[]);
+        assert!(!text.contains("Another reply"), "{text}");
+    }
+
+    /// A list, code or JSON reads as it was written.
+    #[test]
+    fn a_prompt_and_its_reply_keep_their_own_lines() {
+        let theme = crate::theme::Theme::for_name(crate::theme::ThemeName::CatppuccinMocha);
+        let zone = test_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let mut screen = prompt_detail_tape_screen(1, 1);
+        let lines = |screen: &oscilloscope_core::screens::TapeScreen, title: &str| {
+            let (now, view) = ("2026-01-01T00:00:05Z", DetailView::Beside);
+            let lines = tape_normal_detail_lines(screen, 24, 20, None, now, false, view, &ctx);
+            let lines = lines.iter().map(|l| l.to_string().trim_end().to_string());
+            let section = lines.skip_while(|l| !l.starts_with(title)).skip(1);
+            section.collect::<Vec<_>>()
+        };
+        let detail = screen.selected_detail.as_mut().unwrap();
+        detail.prompt_sent = Some("Two things:\n\n- the plan\n- the risks\n".to_string());
+        detail.reply =
+            Some("{\n  \"plan\": [\"one\"]\n}\nA line that is wider than the pane.".into());
+        let reply = [
+            "{",
+            "  \"plan\": [\"one\"]",
+            "}",
+            "A line that is wider",
+            "than the pane.",
+        ];
+        let sent = lines(&screen, "── Prompt Sent");
+        assert_eq!(
+            sent[..5],
+            ["Two things:", "", "- the plan", "- the risks", ""]
+        );
+        assert!(sent[5].starts_with("── Reply"), "{sent:#?}");
+        assert_eq!(lines(&screen, "── Reply"), reply);
+        let detail = screen.selected_detail.as_mut().unwrap();
+        let live = oscilloscope_core::model::PromptLiveFigures {
+            streaming: true,
+            text_tail: detail.reply.take(),
+            ..Default::default()
+        };
+        detail.live = Some(Box::new(live));
+        assert_eq!(lines(&screen, "── Reply So Far"), reply);
+    }
+
+    #[test]
+    fn a_wide_reply_and_prompt_are_shown_whole() {
+        let wide = |from: u32| -> String {
+            let chars = (0..60).map(|n| char::from_u32(from + n).unwrap());
+            chars.collect()
+        };
+        let (reply, sent) = (wide(0x4e00), wide(0x5200));
+        let mut screen = prompt_detail_tape_screen(1, 1);
+        let detail = screen.selected_detail.as_mut().unwrap();
+        detail.reply = Some(format!("ok {reply}"));
+        detail.prompt_sent = Some(sent.clone());
+        // 50 columns: 47 cells of text, so 23 of these characters.
+        let mut app = app_on_the_prompt();
+        app.tape_fullscreen_step = true;
+        let text = prompt_pane_after(&screen, &mut app, &[]);
+        let end = prompt_pane_after(&screen, &mut app, &[crossterm::event::KeyCode::End]);
+        for c in sent.chars() {
+            assert!(text.contains(c) || end.contains(c), "{c}: {text}");
+        }
+        for c in reply.chars() {
+            assert!(text.contains(c) || end.contains(c), "{c}: {end}");
+        }
+    }
+
+    #[test]
+    fn another_selection_starts_the_pane_afresh() {
+        use crossterm::event::KeyCode::{End, Tab};
+        let screen = prompt_detail_tape_screen(30, 3);
+        let mut app = app_on_the_prompt();
+        let text = prompt_pane_after(&screen, &mut app, &[Tab, End]);
+        assert!(text.contains(" above "), "{text}");
+        app.selected_path = Some("prime.other".to_string());
+        let text = prompt_pane_after(&screen, &mut app, &[]);
+        assert!(!text.contains(" above "), "{text}");
+    }
+
+    #[test]
+    fn a_running_prompts_pane_follows_the_end_of_its_reply() {
+        use crossterm::event::KeyCode::{Tab, Up};
+        let running = |words: usize| {
+            let mut screen = prompt_detail_tape_screen(words, 3);
+            let detail = screen.selected_detail.as_mut().unwrap();
+            let live = oscilloscope_core::model::PromptLiveFigures {
+                streaming: true,
+                first_token_elapsed_s: Some(0.2),
+                tokens_sent_estimate: Some(20),
+                tokens_received_estimate: Some(200),
+                text_tail: detail.reply.take(),
+                ..Default::default()
+            };
+            (detail.live, detail.prompt_sent_tokens) = (Some(Box::new(live)), None);
+            screen
+        };
+        let mut app = app_on_the_prompt();
+        let text = prompt_pane_after(&running(1), &mut app, &[]);
+        for part in ["First token", "Received", "Sent"] {
+            assert!(text.contains(part), "{part}: {text}");
+        }
+        for words in [20, 30] {
+            let text = prompt_pane_after(&running(words), &mut app, &[]);
+            let last = format!("Reply number {words} of the text");
+            assert!(text.contains(&last), "{text}");
+        }
+        // Taking the focus doesn't move it; scrolled up, it stays.
+        let text = prompt_pane_after(&running(30), &mut app, &[Tab]);
+        assert!(text.contains("Reply number 30 of the text"), "{text}");
+        prompt_pane_after(&running(30), &mut app, &[Up, Up, Up]);
+        let text = prompt_pane_after(&running(40), &mut app, &[]);
+        assert!(!text.contains("Reply number 40 of the text"), "{text}");
+        assert!(text.contains(" more "), "{text}");
+    }
+
+    #[test]
+    fn a_tools_output_keeps_its_last_20_lines_as_they_were_printed() {
+        let theme = crate::theme::Theme::for_name(crate::theme::ThemeName::CatppuccinMocha);
+        let zone = test_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let mut screen = prompt_detail_tape_screen(1, 1);
+        let printed: Vec<String> = (1..=26).map(|n| format!("  line  {n}")).collect();
+        screen.selected.as_mut().unwrap().detail = oscilloscope_core::screens::FocusDetail::Tool {
+            command: Some("task check".to_string()),
+            exit_code: Some(1),
+            stdout: Some(printed.join("\n")),
+            stderr: None,
+            live: None,
+            http_request: None,
+            http_response: None,
+        };
+        screen.selected.as_mut().unwrap().value_full = Some(printed.join("\n") + "\n");
+        screen.selected_detail = Some(Default::default());
+        let lines_of = |screen: &oscilloscope_core::screens::TapeScreen, view| {
+            let now = "2026-01-01T00:00:05Z";
+            let lines = tape_normal_detail_lines(screen, 60, 20, None, now, false, view, &ctx);
+            let lines = lines.iter().map(|l| l.to_string().trim_end().to_string());
+            lines.collect::<Vec<_>>()
+        };
+        let lines = |view| lines_of(&screen, view);
+        let beside = lines(DetailView::Beside);
+        for lines in [&beside, &lines(DetailView::FullScreen)] {
+            assert!(!lines.iter().any(|l| l.contains("Produced")), "{lines:#?}");
+        }
+        let earlier = beside
+            .iter()
+            .position(|l| l == "… 6 earlier lines")
+            .unwrap();
+        assert_eq!(beside[earlier + 1..], printed[6..]);
+        let whole = lines(DetailView::FullScreen);
+        assert_eq!(whole[whole.len() - 26..], printed);
+        let key = |key: &str| whole.iter().position(|l| l.contains(key)).unwrap();
+        assert!(key("Type") < key("Command") && key("Command") < key("Exit"));
+        // A value of its own, such as the output parsed, is shown too.
+        let mut parsed = screen.clone();
+        parsed.selected.as_mut().unwrap().value_full = Some("{\"lines\": 26}".to_string());
+        let lines = lines_of(&parsed, DetailView::Beside);
+        for part in ["── Produced", "{\"lines\": 26}", "── Output"] {
+            assert!(
+                lines.iter().any(|l| l.starts_with(part)),
+                "{part}: {lines:#?}"
+            );
+        }
     }
 
     /// Issue #647, carried over by #703's shared Agent block: with no
@@ -20808,13 +11140,56 @@ mod golden_tests {
             for pane in [
                 text(focused_step_full_lines(step, None, now, false, 80, &ctx)),
                 text(flow_selected_step_lines(
-                    step, None, &ctx, now, None, 60, false,
+                    step, None, None, &ctx, now, None, 60, false,
                 )),
             ] {
                 assert!(pane.contains(word), "{pane}");
                 assert!(!pane.contains(other), "{pane}");
             }
         }
+    }
+
+    /// An agent's last words and its calls' targets are as long as the
+    /// agent makes them.
+    #[test]
+    fn the_flows_pane_cuts_an_agents_long_lines_with_an_ellipsis() {
+        use oscilloscope_core::names::display_width;
+        let theme = crate::theme::Theme::for_name(crate::theme::ThemeName::Terminal);
+        let zone = test_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let long = "a long line of words ".repeat(10);
+        let transcript = oscilloscope_core::transcript::build_transcript_view(
+            &[
+                serde_json::json!({"t": "2026-01-01T11:52:50Z", "type": "reply", "text": long}),
+                serde_json::json!({"t": "2026-01-01T11:52:51Z", "type": "tool_start", "id": 1, "tool": "bash", "target": long}),
+            ],
+            false,
+        );
+        let live = oscilloscope_core::model::AgentLive {
+            engine: Some("pi".to_string()),
+            turns: Some(4),
+            ..Default::default()
+        };
+        let step = agent_focused_step(Some(live), false, None, StatusKind::Running);
+        let lines = flow_selected_step_lines(
+            &step,
+            None,
+            Some(&transcript),
+            &ctx,
+            "2026-01-01T11:52:54Z",
+            None,
+            60,
+            false,
+        );
+        let texts: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
+        let cut: Vec<&String> = texts.iter().filter(|t| t.ends_with('⋯')).collect();
+        assert_eq!(cut.len(), 2, "{texts:#?}");
+        assert!(cut.iter().all(|t| display_width(t) == 60), "{texts:#?}");
     }
 
     /// Issue #641: two tool calls genuinely running at once (neither
@@ -21164,7 +11539,7 @@ mod golden_tests {
             None,
             now,
             false,
-            false,
+            DetailView::Beside,
             &ctx,
         ));
         assert!(
@@ -21352,48 +11727,6 @@ mod golden_tests {
         assert_eq!(cut, "⋯ › build · Selected");
     }
 
-    /// Issue #745 rule 2: `■ Run Started` and `■ Run End` follow the
-    /// same widened name column every other row does, never the old
-    /// 19-cell floor -- here widened by the deep nested loop's own
-    /// long breadcrumbs.
-    #[test]
-    fn run_started_and_run_end_follow_the_same_widened_name_column_as_other_rows() {
-        let rows = nested_tree_loops_tape_rows(5, None);
-        let run_started = rows
-            .iter()
-            .find(|r| r.contains("Run Started"))
-            .expect("a Run Started row");
-        let run_end = rows
-            .iter()
-            .find(|r| r.contains("Run End"))
-            .expect("a Run End row");
-        let other_row = rows
-            .iter()
-            .find(|r| r.contains("setup"))
-            .expect("the finished setup row");
-        let name_width_col = other_row.find("1.0s").expect("setup's own what text");
-        assert_eq!(
-            run_started.find("do.yml"),
-            Some(name_width_col),
-            "Run Started's own column must match the widened one every row uses;\nRun Started: {run_started:?}\nother: {other_row:?}"
-        );
-        assert_eq!(
-            run_end.find("ETA"),
-            Some(name_width_col),
-            "Run End's own column must match the widened one every row uses;\nRun End: {run_end:?}\nother: {other_row:?}"
-        );
-        // The default 19-cell floor (glyph + 19) would have put
-        // these two columns well before the widened one -- in cells,
-        // not `name_width_col`'s own byte offset, which the glyph
-        // and clock's own multi-byte characters already inflate well
-        // past the floor on their own.
-        let name_width_cells = other_row[..name_width_col].chars().count();
-        assert!(
-            name_width_cells > 1 + 9 + 2 + 19,
-            "expected the name column to have widened past the 19-cell floor; got {name_width_cells} cells"
-        );
-    }
-
     /// Issue #704 rule 4's own Tokens section, "totals across
     /// attempts": the shared full-screen renderer sums every
     /// recorded attempt's own tokens, shown only once there was
@@ -21502,7 +11835,7 @@ mod golden_tests {
             None,
             now,
             false,
-            false,
+            DetailView::Beside,
             &ctx,
         ));
         assert!(text.contains("Error"), "{text}");
@@ -21539,7 +11872,7 @@ mod golden_tests {
             None,
             now,
             false,
-            false,
+            DetailView::Beside,
             &ctx,
         ));
         assert!(text.contains("Command"), "{text}");
@@ -21718,7 +12051,7 @@ mod golden_tests {
             None,
             now,
             false,
-            false,
+            DetailView::Beside,
             &ctx,
         ));
         assert!(text.contains("Loop"), "{text}");
@@ -21779,7 +12112,7 @@ mod golden_tests {
             &[],
             false,
             false,
-            &[],
+            None,
         );
         assert_eq!(
             app.selected_path.as_deref(),
@@ -22119,6 +12452,7 @@ mod golden_tests {
                 ms: None,
                 lines_added: None,
                 lines_removed: None,
+                said: None,
                 stopped: true,
             }],
             ..Default::default()
@@ -22156,6 +12490,7 @@ mod golden_tests {
                 ms: Some(2000),
                 lines_added: None,
                 lines_removed: None,
+                said: None,
                 stopped: false,
             }],
             truncated: true,
@@ -22196,6 +12531,7 @@ mod golden_tests {
             ms: Some(0),
             lines_added: None,
             lines_removed: None,
+            said: None,
             stopped: false,
         };
         let view = oscilloscope_core::transcript::TranscriptView {
@@ -23557,204 +13893,6 @@ mod highlight_tests {
     }
 }
 
-/// Issue #737: the breadcrumb layout helpers the Now area's own tree
-/// and every finished/ahead row's own label share -- the uniqueness,
-/// widening, middle-cut and gap rules, tested directly rather than
-/// only through a full frame golden.
-#[cfg(test)]
-mod tape_breadcrumb_tests {
-    use super::*;
-
-    fn plain(spans: Vec<Span<'static>>) -> String {
-        spans.into_iter().map(|s| s.content.into_owned()).collect()
-    }
-
-    #[test]
-    fn a_short_label_pads_to_width_with_room_before_the_next_column() {
-        let text = plain(tape_breadcrumb_spans(
-            "drafts",
-            12,
-            1,
-            Style::default(),
-            Style::default(),
-        ));
-        assert_eq!(text, "drafts      ");
-        assert_eq!(text.chars().count(), 12);
-        assert_eq!(text.chars().last(), Some(' '));
-    }
-
-    #[test]
-    fn a_label_too_long_for_its_width_loses_its_middle_segments() {
-        let text = plain(tape_breadcrumb_spans(
-            "iter_0 › files › iter_2 › build › compile",
-            24,
-            1,
-            Style::default(),
-            Style::default(),
-        ));
-        assert!(text.contains('⋯'), "{text:?}");
-        assert!(text.trim_end().ends_with("compile"), "{text:?}");
-        assert!(text.starts_with("iter_0"), "{text:?}");
-        assert_eq!(text.chars().count(), 24);
-    }
-
-    /// Issue #737: a running leaf's own relative label (`iter_2 ›
-    /// build › compile`, two levels under its own files loop) drops
-    /// the plain container (`build`) before it would ever drop the
-    /// pass that tells it apart from its own sibling (`iter_3`), and
-    /// the step's own name is never the part that gives way --
-    /// `nowarea_probe.py`'s own 120x30 case, where the column is
-    /// just wide enough for the cut form and no wider.
-    #[test]
-    fn a_sibling_leaf_drops_its_container_before_its_own_pass_or_name() {
-        let a = plain(tape_breadcrumb_spans(
-            "iter_2 › build › compile",
-            25,
-            1,
-            Style::default(),
-            Style::default(),
-        ));
-        let b = plain(tape_breadcrumb_spans(
-            "iter_3 › build › compile",
-            25,
-            1,
-            Style::default(),
-            Style::default(),
-        ));
-        assert_eq!(a.trim_end(), "iter_2 › ⋯ › compile");
-        assert_eq!(b.trim_end(), "iter_3 › ⋯ › compile");
-        assert_ne!(a, b, "the two siblings' own cuts must still read apart");
-        // At least two cells of gap before the next column, never
-        // glued to it (the design's own frames never show fewer).
-        assert_eq!(a.chars().count(), 25);
-        assert!(a.ends_with("  "), "{a:?}");
-    }
-
-    #[test]
-    fn the_cut_always_leaves_at_least_two_trailing_spaces() {
-        let text = plain(tape_breadcrumb_spans(
-            "a › b › a_step_name_much_longer_than_the_column",
-            20,
-            1,
-            Style::default(),
-            Style::default(),
-        ));
-        assert_eq!(text.chars().count(), 20);
-        assert!(text.ends_with("  "), "{text:?}");
-    }
-
-    #[test]
-    fn kept_parents_always_keeps_the_first_segment_then_every_pass_before_a_plain_container() {
-        let parents = ["iter_0", "files", "iter_2", "build"];
-        assert_eq!(tape_breadcrumb_kept_parents(&parents, 1), vec!["iter_0"]);
-        assert_eq!(
-            tape_breadcrumb_kept_parents(&parents, 2),
-            vec!["iter_0", "iter_2"],
-            "a pass segment is kept over a plain container's own name"
-        );
-        assert_eq!(
-            tape_breadcrumb_kept_parents(&parents, 3),
-            vec!["iter_0", "files", "iter_2"],
-            "once every pass is kept, a plain container fills what's left, in the label's own original order"
-        );
-    }
-
-    #[test]
-    fn lead_segments_grow_only_for_rows_that_actually_collide() {
-        let rows = vec![
-            (
-                "prime.groups.iter_0.files.iter_2.build.compile",
-                "iter_0 › build › compile",
-                30,
-            ),
-            (
-                "prime.groups.iter_1.files.iter_2.build.compile",
-                "iter_1 › build › compile",
-                30,
-            ),
-            ("prime.watcher", "watcher", 30),
-        ];
-        let lead = tape_breadcrumb_lead_segments(&rows);
-        assert_eq!(
-            lead["prime.watcher"], 1,
-            "never grows with nothing to collide against"
-        );
-        assert_eq!(lead["prime.groups.iter_0.files.iter_2.build.compile"], 1);
-        assert_eq!(lead["prime.groups.iter_1.files.iter_2.build.compile"], 1);
-    }
-
-    #[test]
-    fn lead_segments_grow_until_two_colliding_rows_cuts_read_apart() {
-        // Both rows' own one-segment cut at this narrow a width reads
-        // identically ("iter_2 › ⋯ › compile"), since `build` is the
-        // only thing left to tell them apart -- neither parent is a
-        // pass, so growing from 1 to 2 segments is what actually
-        // changes the text (the kept parent becomes `build` too,
-        // which still collides) until there is nothing left to grow.
-        let rows = vec![
-            (
-                "prime.a.iter_2.build.compile",
-                "iter_2 › build › compile",
-                18,
-            ),
-            (
-                "prime.b.iter_2.build.compile",
-                "iter_2 › build › compile",
-                18,
-            ),
-        ];
-        let lead = tape_breadcrumb_lead_segments(&rows);
-        // Identical labels at the identical width can never actually
-        // read apart no matter how many segments are kept -- this
-        // only asserts growth is attempted (capped at the label's
-        // own parent count), never that it was free to resolve the
-        // collision here (`screens.rs`'s own full-breadcrumb fallback
-        // is what actually resolves a true collision like this one).
-        assert!(lead["prime.a.iter_2.build.compile"] >= 1);
-        assert!(lead["prime.b.iter_2.build.compile"] >= 1);
-    }
-
-    #[test]
-    fn loop_slots_text_shortens_to_the_short_form_once_the_full_text_doesnt_fit() {
-        assert_eq!(
-            tape_loop_slots_text("2 of 2 Slots Busy · 1 Pass Queued", 40),
-            "2 of 2 Slots Busy · 1 Pass Queued"
-        );
-        assert_eq!(
-            tape_loop_slots_text("2 of 2 Slots Busy · 3 Passes Queued", 25),
-            "2/2 busy · 3 queued"
-        );
-        assert_eq!(
-            tape_loop_slots_text("2 of 2 Slots Busy", 25),
-            "2 of 2 Slots Busy",
-            "no queued suffix at all still fits whole"
-        );
-    }
-
-    #[test]
-    fn loop_slots_text_falls_back_to_a_plain_cut_once_even_the_short_form_doesnt_fit() {
-        // One cell short of the short form's own 19 characters: the
-        // ordinary character cut every other row's own `what` text
-        // gets, same as before this fell back to a short form at
-        // all -- it only ever cuts the words around a count
-        // (`Busy`/`queued`), never a digit itself, since every count
-        // here is always a single one.
-        let text = tape_loop_slots_text("2 of 2 Slots Busy · 3 Passes Queued", 19);
-        assert_eq!(text, "2 of 2 Slots Busy⋯");
-    }
-
-    #[test]
-    fn loop_counts_reads_zero_queued_as_none_and_ignores_non_counts_text() {
-        assert_eq!(tape_loop_counts("2 of 2 Slots Busy"), Some((2, 2, 0)));
-        assert_eq!(
-            tape_loop_counts("2 of 2 Slots Busy · 1 Pass Queued"),
-            Some((2, 2, 1))
-        );
-        assert_eq!(tape_loop_counts("loop · each g · 2 passes"), None);
-        assert_eq!(tape_loop_counts("3 passes · 2 wide · 1 done"), None);
-    }
-}
-
 /// Issue #863: the Flow rail's own breadcrumb row, cut from the
 /// left with a single ⋯ when it does not fit, keeping the
 /// innermost (trailing) levels -- never a plain paragraph's own
@@ -24156,142 +14294,16 @@ mod tape_frame_goldens {
 
     use crate::theme::{Theme, ThemeName};
 
-    /// The Normal/Usual goldens' own status-line row (y=28 at
-    /// 120x30): `gate.reply` finishes 2 ms before two loop passes
-    /// do, but §3.2 reads the newest finished step regardless, same
-    /// as the frame -- `(50, 21)` is the unrelated Run End rounding
-    /// cell both goldens already carry, at its own centred window's
-    /// row (issue #710).
-    const STATUS_LINE_READS_AN_EARLIER_STEP_120X30: [(u16, u16); 43] = [
-        (50, 21),
-        (3, 28),
-        (4, 28),
-        (5, 28),
-        (6, 28),
-        (7, 28),
-        (8, 28),
-        (10, 28),
-        (11, 28),
-        (12, 28),
-        (13, 28),
-        (14, 28),
-        (15, 28),
-        (16, 28),
-        (17, 28),
-        (18, 28),
-        (20, 28),
-        (21, 28),
-        (22, 28),
-        (23, 28),
-        (24, 28),
-        (25, 28),
-        (26, 28),
-        (27, 28),
-        (28, 28),
-        (29, 28),
-        (30, 28),
-        (31, 28),
-        (32, 28),
-        (33, 28),
-        (34, 28),
-        (35, 28),
-        (36, 28),
-        (38, 28),
-        (39, 28),
-        (40, 28),
-        (41, 28),
-        (42, 28),
-        (43, 28),
-        (44, 28),
-        (45, 28),
-        (46, 28),
-        (47, 28),
+    /// These frames' status lines still name a pass `iter_N` (§3.2),
+    /// and some a step that finished just before the newest. osi's
+    /// own, by frame, drawn in the frame's styles
+    /// ([`status_row_reading`]).
+    const STATUS_LINES: [(&str, &str); 3] = [
+        ("all--tape--180x48", SNAP6),
+        ("all--signal--180x48", SNAP6),
+        ("all--combined-signal--180x48", SNAP6),
     ];
-
-    /// Same reason as [`STATUS_LINE_READS_AN_EARLIER_STEP_120X30`],
-    /// at 80x24's own status-line row (y=22).
-    const STATUS_LINE_READS_AN_EARLIER_STEP_80X24: [(u16, u16); 42] = [
-        (3, 22),
-        (4, 22),
-        (5, 22),
-        (6, 22),
-        (7, 22),
-        (8, 22),
-        (10, 22),
-        (11, 22),
-        (12, 22),
-        (13, 22),
-        (14, 22),
-        (15, 22),
-        (16, 22),
-        (17, 22),
-        (18, 22),
-        (20, 22),
-        (21, 22),
-        (22, 22),
-        (23, 22),
-        (24, 22),
-        (25, 22),
-        (26, 22),
-        (27, 22),
-        (28, 22),
-        (29, 22),
-        (30, 22),
-        (31, 22),
-        (32, 22),
-        (33, 22),
-        (34, 22),
-        (35, 22),
-        (36, 22),
-        (38, 22),
-        (39, 22),
-        (40, 22),
-        (41, 22),
-        (42, 22),
-        (43, 22),
-        (44, 22),
-        (45, 22),
-        (46, 22),
-        (47, 22),
-    ];
-
-    /// Same reason as [`STATUS_LINE_READS_AN_EARLIER_STEP_120X30`],
-    /// at 60x24's own status-line row (y=22) -- narrower, so the
-    /// row's own text (and the mismatch) cuts off sooner.
-    const STATUS_LINE_READS_AN_EARLIER_STEP_60X24: [(u16, u16); 32] = [
-        (3, 22),
-        (4, 22),
-        (5, 22),
-        (6, 22),
-        (7, 22),
-        (8, 22),
-        (10, 22),
-        (11, 22),
-        (12, 22),
-        (13, 22),
-        (14, 22),
-        (15, 22),
-        (16, 22),
-        (17, 22),
-        (18, 22),
-        (20, 22),
-        (21, 22),
-        (22, 22),
-        (23, 22),
-        (24, 22),
-        (25, 22),
-        (26, 22),
-        (27, 22),
-        (28, 22),
-        (29, 22),
-        (30, 22),
-        (31, 22),
-        (32, 22),
-        (33, 22),
-        (34, 22),
-        (35, 22),
-        (36, 22),
-    ];
+    const SNAP6: &str = "✓ classify.yml · labels › T-106 › label finished · 0.8s ago";
 
     fn frames_dir() -> std::path::PathBuf {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../design/frames")
@@ -24316,10 +14328,8 @@ mod tape_frame_goldens {
         .unwrap_or_else(|e| panic!("{path:?}: invalid JSON: {e}"))
     }
 
-    /// `ts` at or before `cutoff` (RFC3339) -- only ever used to
-    /// filter `events.jsonl` down to a cutoff, since `--events`
-    /// never goes through the state tree [`oscilloscope_core::model::
-    /// truncate_state_to`] prunes.
+    /// `ts` at or before `cutoff` (RFC3339), for the state tree
+    /// ([`truncate_state_to`]) and for `events.jsonl`.
     fn at_or_before(ts: &str, cutoff: &str) -> bool {
         oscilloscope_core::observe::duration_seconds(ts, cutoff).is_some_and(|d| d >= 0.0)
     }
@@ -24331,110 +14341,6 @@ mod tape_frame_goldens {
             oscilloscope_core::plan::compile(&doc, Some(&config), &indexmap::IndexMap::new())
                 .unwrap_or_else(|e| panic!("demo.yml doesn't compile: {e}"));
         oscilloscope_core::plan::PlanTree::from_program(&program)
-    }
-
-    /// Issue #862's own long-run fixture (`design/fixtures/long/`):
-    /// a dozen prompts from 50 to 19,500 sent tokens, sleep tools
-    /// between them, one loop of four sequential passes, about four
-    /// minutes end to end -- the `signal--long--*` and `signal--
-    /// ended--187x61` frames' own source.
-    fn long_plan() -> oscilloscope_core::plan::PlanTree {
-        let doc = fixtures_dir().join("long/do.yml");
-        let config = fixtures_dir().join("long/config.json");
-        let program =
-            oscilloscope_core::plan::compile(&doc, Some(&config), &indexmap::IndexMap::new())
-                .unwrap_or_else(|e| panic!("long/do.yml doesn't compile: {e}"));
-        oscilloscope_core::plan::PlanTree::from_program(&program)
-    }
-
-    /// 232 s in: `iter_3`'s own `polish` (19,500 sent, 4,200
-    /// received, the run's own largest burst) has already finished;
-    /// only its `cool_down` sleep, finishing at 240.4 s, is still
-    /// running.
-    const LONG_LIVE_NOW: &str = "2026-12-15T23:04:11.855Z";
-    /// `run_end`'s own timestamp, read straight from the recorded
-    /// `events.jsonl` -- the ended frame needs no truncation at all,
-    /// the recorded run having already finished there.
-    const LONG_ENDED_NOW: &str = "2026-12-15T23:04:20.282Z";
-
-    /// The long fixture, truncated to [`LONG_LIVE_NOW`] -- the same
-    /// `completed_at`/`totals` fix-up [`run2_frozen_at_3_62s`] needs,
-    /// since the recorded state is the run's own *final* one and
-    /// `truncate_state_to` only prunes the per-step tree, never
-    /// those two run-level fields.
-    fn long_frozen_at_232s() -> (serde_json::Value, Vec<serde_json::Value>) {
-        let run_dir = fixtures_dir().join("long");
-        let state = load_json(&run_dir.join("state.live.json"));
-        let now = LONG_LIVE_NOW;
-        let mut state = oscilloscope_core::model::truncate_state_to(&state, now);
-        let last_run = state
-            .pointer_mut("/runtime/last_run")
-            .unwrap()
-            .as_object_mut()
-            .unwrap();
-        last_run.remove("completed_at");
-        last_run["totals"] = serde_json::json!({
-            "wall_time_s": 232.0,
-            "effects_run": 29,
-            "tokens_sent": 45_850,
-            "tokens_received": 13_040,
-            "cost_usd": null,
-        });
-        let events: Vec<serde_json::Value> = load_events(&run_dir.join("events.jsonl"))
-            .into_iter()
-            .filter(|e| {
-                e.get("ts")
-                    .and_then(serde_json::Value::as_str)
-                    .is_some_and(|ts| at_or_before(ts, now))
-            })
-            .collect();
-        (state, events)
-    }
-
-    /// The long fixture at its own real end -- no truncation: the
-    /// recorded run already finished, `completed_at` and `totals`
-    /// already its own real final ones.
-    fn long_ended() -> (serde_json::Value, Vec<serde_json::Value>) {
-        let run_dir = fixtures_dir().join("long");
-        let state = load_json(&run_dir.join("state.live.json"));
-        let events = load_events(&run_dir.join("events.jsonl"));
-        (state, events)
-    }
-
-    /// Issue #864's own streaming fixture (`design/fixtures/streaming/`):
-    /// a labelled `each` loop (`roof` then `door`) whose body reports,
-    /// asks a prompt through the `pi` adapter and runs a `sleep` tool --
-    /// the `tape--streaming--*` frames' own source.
-    fn streaming_plan() -> oscilloscope_core::plan::PlanTree {
-        let doc = fixtures_dir().join("streaming/streaming.yml");
-        let config = fixtures_dir().join("streaming/config.json");
-        let program =
-            oscilloscope_core::plan::compile(&doc, Some(&config), &indexmap::IndexMap::new())
-                .unwrap_or_else(|e| panic!("streaming.yml doesn't compile: {e}"));
-        oscilloscope_core::plan::PlanTree::from_program(&program)
-    }
-
-    /// The streaming fixture's own recorded state and events --
-    /// already frozen, by `record_fixtures.py --streaming-design-
-    /// fixture`, at the instant the first pass's prompt is a few
-    /// seconds into writing its reply, so no truncation is needed
-    /// here the way [`run2_frozen_at_3_62s`]/[`long_frozen_at_232s`]
-    /// need it.
-    fn streaming_fixture() -> (serde_json::Value, Vec<serde_json::Value>) {
-        let run_dir = fixtures_dir().join("streaming");
-        let state = load_json(&run_dir.join("state.live.json"));
-        let events = load_events(&run_dir.join("events.jsonl"));
-        (state, events)
-    }
-
-    /// The streaming fixture's own "now": `updated_at` on the running
-    /// prompt's own live block, the instant the fixture was frozen at.
-    fn streaming_now(state: &serde_json::Value) -> String {
-        state
-            .pointer("/prime/parts/iter_0/draw/meta/live/updated_at")
-            .and_then(serde_json::Value::as_str)
-            .unwrap()
-            .to_string()
     }
 
     /// A real, disk-backed [`crate::history_io::HistoryHandle`] over
@@ -24720,6 +14626,41 @@ mod tape_frame_goldens {
         })
     }
 
+    /// A frame's status row with `text` for its own, in its own
+    /// styles: the glyph's cells and the fill after the text are the
+    /// frame's, and the words after `finished` take the style that the
+    /// frame's have.
+    fn status_row_reading(row: &[(char, MockCellStyle)], text: &str) -> Vec<(char, MockCellStyle)> {
+        const GLYPH_CELLS: usize = 3;
+        let words_end = |text: &str| {
+            let at = text.find(" finished").expect("a finished step") + " finished".len();
+            text[..at].chars().count()
+        };
+        let frame_text: String = row.iter().map(|cell| cell.0).collect();
+        let frame_words_end = words_end(&frame_text);
+        let frame_end = frame_text.trim_end().chars().count();
+        let style_of = |cells: std::ops::Range<usize>| {
+            let mut styles = row[cells].iter().filter(|cell| cell.0 != ' ').map(|c| c.1);
+            let first = styles.next().expect("some text");
+            assert!(styles.all(|style| style == first), "{frame_text:?}");
+            first
+        };
+        let words = style_of(GLYPH_CELLS..frame_words_end);
+        let faint = style_of(frame_words_end..frame_end);
+        // Every text starts with a blank and the glyph.
+        let text = format!(" {text}");
+        let text_words_end = words_end(&text);
+        let mut want = row.to_vec();
+        want[GLYPH_CELLS..frame_end].fill(row[row.len() - 1]);
+        for (x, ch) in text.chars().enumerate() {
+            want[x].0 = ch;
+            if x >= GLYPH_CELLS {
+                want[x].1 = if x < text_words_end { words } else { faint };
+            }
+        }
+        want
+    }
+
     /// Compares `buffer` against `mock` cell for cell, panicking with
     /// every mismatch found (not just the first) so a real divergence
     /// is reported all at once.
@@ -24736,14 +14677,22 @@ mod tape_frame_goldens {
     ) {
         assert_eq!(buffer.area.width, mock.width, "{name}: width");
         assert_eq!(buffer.area.height, mock.height, "{name}: height");
+        let status_row = mock.height as usize - 2;
+        let status_line = STATUS_LINES
+            .iter()
+            .find(|(frame, _)| *frame == name)
+            .map(|(_, text)| status_row_reading(&mock.cells[status_row], text));
         let mut mismatches = Vec::new();
         for y in 0..mock.height {
+            let row = match &status_line {
+                Some(row) if y as usize == status_row => row,
+                _ => &mock.cells[y as usize],
+            };
             for x in 0..mock.width {
                 if allowed_cells.contains(&(x, y)) {
                     continue;
                 }
-                let expected = &mock.cells[y as usize][x as usize];
-                if let Some(how) = cell_mismatch(&buffer[(x, y)], expected) {
+                if let Some(how) = cell_mismatch(&buffer[(x, y)], &row[x as usize]) {
                     mismatches.push(format!("({x},{y}): {how}"));
                 }
             }
@@ -24797,105 +14746,6 @@ mod tape_frame_goldens {
             }
         })
         .collect()
-    }
-
-    fn mock_row_cells(mock: &MockFrame, y: u16, x: std::ops::Range<u16>) -> Vec<CellSnapshot> {
-        x.map(|x| {
-            let (ch, style) = mock.cells[y as usize][x as usize];
-            if ch == ' ' {
-                CellSnapshot {
-                    ch,
-                    fg: Color::Reset,
-                    bg: style.bg,
-                    bold: false,
-                    dim: false,
-                }
-            } else {
-                CellSnapshot {
-                    ch,
-                    fg: style.fg,
-                    bg: style.bg,
-                    bold: style.bold,
-                    dim: style.dim,
-                }
-            }
-        })
-        .collect()
-    }
-
-    /// A block of rows that finish in real timestamp order, not the
-    /// frame's own hand-chosen pass-paired order (issue #698: two
-    /// loop children per pass, one quick and one slow, genuinely
-    /// interleave once several passes are in flight at once) --
-    /// compared as a set of whole rows, each one still cell-exact in
-    /// its own text and styles, rather than cell by cell at a fixed
-    /// position. The row count must still match.
-    fn assert_rows_match_as_a_set(
-        buffer: &ratatui::buffer::Buffer,
-        mock: &MockFrame,
-        name: &str,
-        x: std::ops::Range<u16>,
-        y: std::ops::Range<u16>,
-        // A column the row-content comparison never checks (an
-        // absolute `x`, applied to every row alike, since a row's
-        // own content reorders between the two sides here -- the
-        // same column index lands on a different logical row in
-        // each) -- a stray cell the two frames disagree on in a way
-        // unrelated to row order, allowed here the same way the
-        // main comparison allows one.
-        exception_columns: &[u16],
-    ) {
-        let mut want: Vec<Vec<CellSnapshot>> = y
-            .clone()
-            .map(|y| mock_row_cells(mock, y, x.clone()))
-            .collect();
-        let mut got: Vec<Vec<CellSnapshot>> = y
-            .clone()
-            .map(|y| buffer_row_cells(buffer, y, x.clone()))
-            .collect();
-        let wildcard = CellSnapshot {
-            ch: '\0',
-            fg: Color::Reset,
-            bg: Color::Reset,
-            bold: false,
-            dim: false,
-        };
-        for &ex in exception_columns {
-            if x.contains(&ex) {
-                let col = (ex - x.start) as usize;
-                for row in want.iter_mut().chain(got.iter_mut()) {
-                    row[col] = wildcard.clone();
-                }
-            }
-        }
-        assert_eq!(
-            got.len(),
-            want.len(),
-            "{name}: row count over y={y:?} must match"
-        );
-        for row in &got {
-            let Some(pos) = want.iter().position(|w| w == row) else {
-                let closest = want
-                    .iter()
-                    .enumerate()
-                    .min_by_key(|(_, w)| w.iter().zip(row).filter(|(a, b)| a != b).count())
-                    .map(|(i, w)| {
-                        let diffs: Vec<String> = w
-                            .iter()
-                            .zip(row)
-                            .enumerate()
-                            .filter(|(_, (a, b))| a != b)
-                            .map(|(idx, (a, b))| format!("[{idx}] got {b:?} want {a:?}"))
-                            .collect();
-                        format!("closest unmatched row {i}: {}", diffs.join(", "))
-                    });
-                panic!(
-                    "{name}: no row in the frame's own y={y:?} block matches this one: {row:?}\n{}",
-                    closest.unwrap_or_default()
-                );
-            };
-            want.remove(pos);
-        }
     }
 
     #[test]
@@ -24999,60 +14849,6 @@ mod tape_frame_goldens {
         );
     }
 
-    /// The real `run_id` `design/fixtures/multi/snap6/<key>/events.jsonl`'s
-    /// own first line (`run_start`) carries -- issue #717's own name is
-    /// derived from this id everywhere else osi shows one, so the design
-    /// fixtures' own helpers read the same id rather than standing in
-    /// the manifest's own `key` for it.
-    fn snap6_run_id(key: &str) -> String {
-        let events_path = fixtures_dir()
-            .join("multi/snap6")
-            .join(key)
-            .join("events.jsonl");
-        let first_line = std::fs::read_to_string(&events_path)
-            .unwrap_or_else(|e| panic!("couldn't read {events_path:?}: {e}"))
-            .lines()
-            .next()
-            .unwrap_or_else(|| panic!("{events_path:?} is empty"))
-            .to_string();
-        let event: serde_json::Value = serde_json::from_str(&first_line).expect("valid JSON line");
-        event["run_id"]
-            .as_str()
-            .unwrap_or_else(|| panic!("{events_path:?}'s first line has no run_id"))
-            .to_string()
-    }
-
-    /// `design/fixtures/multi/snap6/manifest.json` turned into
-    /// [`oscilloscope_core::discovery::DiscoveredRun`]s, in the
-    /// manifest's own order -- already launch order (the manifest
-    /// *is* what osi knew at launch, issue #698's own fixture note),
-    /// so no registry or liveness stub is needed to reproduce it.
-    fn snap6_runs() -> Vec<oscilloscope_core::discovery::DiscoveredRun> {
-        let manifest_path = fixtures_dir().join("multi/snap6/manifest.json");
-        let manifest: Vec<serde_json::Value> = serde_json::from_str(
-            &std::fs::read_to_string(&manifest_path)
-                .unwrap_or_else(|e| panic!("couldn't read {manifest_path:?}: {e}")),
-        )
-        .unwrap();
-        manifest
-            .iter()
-            .enumerate()
-            .map(|(i, entry)| oscilloscope_core::discovery::DiscoveredRun {
-                run_id: Some(snap6_run_id(entry["key"].as_str().unwrap())),
-                orchestration: Some(entry["orchestration"].as_str().unwrap().to_string()),
-                config: Some(entry["config"].as_str().unwrap().to_string()),
-                engine: Some(entry["engine"].as_str().unwrap().to_string()),
-                pid: Some(entry["pid"].as_u64().unwrap() as u32),
-                launcher: Some("osi 0.1.0".to_string()),
-                run_dir: Some(std::path::PathBuf::from(entry["run_dir"].as_str().unwrap())),
-                events: None,
-                live_state: None,
-                started_at: Some(format!("2026-11-08T23:51:5{}.000Z", 5 + i)),
-                label: None,
-            })
-            .collect()
-    }
-
     fn multi_basename(path: &str) -> String {
         std::path::Path::new(path)
             .file_name()
@@ -25060,83 +14856,16 @@ mod tape_frame_goldens {
             .unwrap_or_else(|| path.to_string())
     }
 
-    /// `design/fixtures/multi/snap6`'s own six runs, replayed to the
-    /// fixture's own frozen instant (`taken-at`), turned into
-    /// [`AllTile`]s on `screen_kind` (issue #698): the orchestration
-    /// documents and configs live beside the fixture at `multi/`,
-    /// never inside `snap6/` itself (`launch6.sh`'s own layout).
-    fn snap6_tiles(screen_kind: oscilloscope_core::screens::Screen, now: &str) -> Vec<AllTile> {
-        let manifest_path = fixtures_dir().join("multi/snap6/manifest.json");
-        let manifest: Vec<serde_json::Value> = serde_json::from_str(
-            &std::fs::read_to_string(&manifest_path)
-                .unwrap_or_else(|e| panic!("couldn't read {manifest_path:?}: {e}")),
-        )
-        .unwrap();
-        let zone = frame_zone();
-        let multi_dir = fixtures_dir().join("multi");
-        let run_ids: Vec<String> = manifest
-            .iter()
-            .map(|entry| snap6_run_id(entry["key"].as_str().unwrap()))
-            .collect();
-        let labelled_ids: Vec<(Option<&str>, Option<&str>)> =
-            run_ids.iter().map(|id| (None, Some(id.as_str()))).collect();
-        let names = oscilloscope_core::names::disambiguated_names(&labelled_ids);
-        manifest
-            .iter()
-            .enumerate()
-            .map(|(run_index, entry)| {
-                let key = entry["key"].as_str().unwrap();
-                let orchestration = entry["orchestration"].as_str().unwrap();
-                let config = entry["config"].as_str().unwrap();
-                let engine = entry["engine"].as_str().unwrap();
-                let doc_path = multi_dir.join(orchestration);
-                let config_path = multi_dir.join(config);
-                let program = oscilloscope_core::plan::compile(
-                    &doc_path,
-                    Some(&config_path),
-                    &indexmap::IndexMap::new(),
-                )
-                .unwrap_or_else(|e| panic!("{orchestration} doesn't compile: {e}"));
-                let plan = oscilloscope_core::plan::PlanTree::from_program(&program);
-                let snap_dir = fixtures_dir().join("multi/snap6").join(key);
-                let state = load_json(&snap_dir.join("state.live.json"));
-                let events = load_events(&snap_dir.join("events.jsonl"));
-                let mut model = oscilloscope_core::model::RunModel::new();
-                observe_all_events(&mut model, &events);
-                let render = oscilloscope_core::multi::build_tile(
-                    &multi_basename(orchestration),
-                    engine,
-                    &plan,
-                    &mut model,
-                    Some(&state),
-                    screen_kind,
-                    &zone,
-                    now,
-                    None,
-                );
-                AllTile {
-                    run_index,
-                    document_label: multi_basename(orchestration),
-                    config_label: Some(multi_basename(config)),
-                    name: names[run_index].clone(),
-                    render,
-                }
-            })
-            .collect()
-    }
-
     /// `design/fixtures/multi/snap6`'s own six runs, built straight
-    /// off `build_folded` (issue #698's own Combined Signal, `u`) --
-    /// never through [`snap6_tiles`]/[`build_tile`], which only ever
-    /// builds whichever one screen the All grid's own tiles are
-    /// showing, while the Combined Signal always needs every run's
-    /// own rows and flattened state regardless.
+    /// off `build_folded` (issue #698's own Combined Signal, `u`),
+    /// which gives every run's own rows and flattened state.
     struct Snap6CombinedRun {
         document_label: String,
         config_label: Option<String>,
         engine_label: String,
         plan: oscilloscope_core::plan::PlanTree,
         model: oscilloscope_core::model::RunModel,
+        state: &'static serde_json::Value,
         rendered: oscilloscope_core::render::RenderState,
         flat: std::collections::BTreeMap<String, oscilloscope_core::model::NodeMeta<'static>>,
     }
@@ -25187,6 +14916,7 @@ mod tape_frame_goldens {
                     &Default::default(),
                 );
                 Snap6CombinedRun {
+                    state,
                     document_label: multi_basename(orchestration),
                     config_label: Some(multi_basename(config)),
                     engine_label: engine.to_string(),
@@ -25211,362 +14941,10 @@ mod tape_frame_goldens {
                 flat: &r.flat,
                 plan: &r.plan,
                 model: &r.model,
+                state: Some(r.state),
                 header: &r.rendered.header,
             })
             .collect()
-    }
-
-    /// The Totals row's own `N/M Effects` count, the shipped
-    /// counter used unchanged: every snap6 frame counts exactly one
-    /// more finished effect than this osi's own walk of the
-    /// fixture's real state and events finds (triage 1 real → the
-    /// frame's own `2/13`; digest 2 → `3/5`; review 4 → `5/12`;
-    /// classify 10 → `11/15`) -- the part-1 fixtures' own frames
-    /// count exactly (run2 at 3.62s: 6 real ends → `6/14`). Reported
-    /// here rather than bent to match the frame's own extra one.
-    const ALL_TAPE_EFFECTS_DONE_COUNTER: &[(u16, u16)] =
-        &[(26, 21), (86, 21), (149, 21), (30, 44), (89, 44), (150, 44)];
-
-    /// `review.yml`'s own loop sparkline (`labels`'s is similarly
-    /// scaled) draws each pass's own level at the panel's own
-    /// absolute token unit (shared with `tape_token_column`'s own
-    /// single-run bars): the frame instead scales a loop's own
-    /// sparkline relative to its own passes, a rule no single-run
-    /// frame uses and the design text never states. Kept on the
-    /// shared absolute rule the single-run frames pin; these cells
-    /// alone are allow-listed.
-    const ALL_TAPE_LOOP_SPARKLINE_SCALE: &[(u16, u16)] = &[
-        (43, 27),
-        (44, 27),
-        (162, 26),
-        (163, 26),
-        (164, 26),
-        (165, 26),
-        (166, 26),
-        (167, 26),
-    ];
-
-    /// `classify.yml`'s own fixture carries microsecond timestamps
-    /// underneath the millisecond ones its own events log shows:
-    /// `iter_3 · store` and `iter_5 · label` both read `23:51:57.
-    /// 812Z` there, but the run's own live state has them at
-    /// `.812675` and `.812844` respectively -- genuinely not a tie,
-    /// so the newest-finished pick (earliest plan order only breaks
-    /// a *real* tie) reads the later one, `iter_5 · label`, not the
-    /// frame's own hand-chosen `iter_3 · store finished`. The same
-    /// reasoning parts 1-3 already used for `gate · reply`'s own
-    /// timestamp order: the fixture's real data disagrees with the
-    /// frame, so this is reported, not bent to match it.
-    const ALL_TAPE_STATUS_LINE_PRECISION: &[(u16, u16)] =
-        &[(23, 46), (27, 46), (28, 46), (29, 46), (30, 46), (31, 46)];
-    #[test]
-    fn all_tape_180x48_matches_the_frame() {
-        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
-        let mock = parse_mock("all--tape--180x48", &theme);
-        let zone = frame_zone();
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &zone,
-            no_animation: true,
-        };
-        let now = "2026-11-08T23:51:58.588Z";
-        let tiles = snap6_tiles(oscilloscope_core::screens::Screen::Tape, now);
-        let grid = oscilloscope_core::multi::tile_grid(tiles.len(), 180, 45);
-        let status_entries: Vec<(
-            String,
-            Option<oscilloscope_core::screens::SignalLastFinished>,
-        )> = tiles
-            .iter()
-            .map(|t| (t.document_label.clone(), t.render.last_finished.clone()))
-            .collect();
-        let status_line = oscilloscope_core::multi::newest_finished_across_runs(&status_entries);
-        let elapsed_s = tiles
-            .iter()
-            .map(|t| t.render.header.elapsed_s)
-            .fold(0.0_f64, f64::max);
-        let backend = TestBackend::new(180, 48);
-        let mut terminal = Terminal::new(backend).unwrap();
-        terminal
-            .draw(|f| {
-                draw_all(
-                    f,
-                    f.area(),
-                    &tiles,
-                    grid,
-                    0,
-                    0,
-                    oscilloscope_core::screens::Screen::Tape,
-                    tiles.len(),
-                    status_line.as_ref().map(|(d, lf)| (d.as_str(), lf)),
-                    elapsed_s,
-                    None,
-                    now,
-                    &ctx,
-                )
-            })
-            .unwrap();
-        // `classify.yml`'s own loop dispatches two children per pass
-        // (`label`, a quick prompt, then `store`, a one-second tool)
-        // -- several passes run at once, so the rows finish in real
-        // timestamp order, genuinely interleaved, rather than the
-        // frame's own hand-chosen pass-paired order. Compared as a
-        // set of whole rows instead, each one still cell-exact.
-        let classify_rows = 27..37u16;
-        let classify_cols = 120..180u16;
-        // `iter_2 › label`'s own reply word, `question`, exactly
-        // fills its field (`tape_what_text`'s own 18-character
-        // budget): drawn whole, uncut, the same as `tape_what_text`
-        // now draws any other exact fit (the off-by-one that used to
-        // cut it, `count < budget`, is fixed to `count <= budget`),
-        // so no exception column is needed here any more.
-        assert_rows_match_as_a_set(
-            terminal.backend().buffer(),
-            &mock,
-            "all--tape--180x48",
-            classify_cols.clone(),
-            classify_rows.clone(),
-            &[],
-        );
-        let mut allowed: Vec<(u16, u16)> = Vec::new();
-        for y in classify_rows {
-            for x in classify_cols.clone() {
-                allowed.push((x, y));
-            }
-        }
-        allowed.extend_from_slice(ALL_TAPE_EFFECTS_DONE_COUNTER);
-        allowed.extend_from_slice(ALL_TAPE_LOOP_SPARKLINE_SCALE);
-        allowed.extend_from_slice(ALL_TAPE_STATUS_LINE_PRECISION);
-        assert_matches_mock(
-            terminal.backend().buffer(),
-            &mock,
-            "all--tape--180x48",
-            &allowed,
-        );
-    }
-
-    /// Issue #712: a tile reads its own document's history exactly
-    /// as the single-run Tape does -- the same plan, state, model
-    /// and history fixture `tape_usual_120x30_matches_the_frame`
-    /// pins against the single-run frame (whose own `gate › reply`
-    /// row reads a `+47%` deviation once `t` is toggled) drives a
-    /// tile here too, proving both Run End's own figures and a
-    /// finished row's own deviation reach the tile's drawing, not
-    /// only its data.
-    #[test]
-    fn all_tape_tile_draws_run_end_figures_and_a_finished_rows_deviation() {
-        let plan = demo_plan();
-        let (_history_dir, history) = demo_history();
-        let now = RUN2_FROZEN_NOW;
-        let (state, events) = run2_frozen_at_3_62s();
-        let mut model = oscilloscope_core::model::RunModel::new();
-        observe_all_events(&mut model, &events);
-        let history_stats = history.stats(Some(&state), &plan);
-        assert!(
-            history_stats.is_some(),
-            "demo_history's own three fixture runs must resolve a real ETA"
-        );
-        let zone = frame_zone();
-        let render = oscilloscope_core::multi::build_tile(
-            "demo.yml",
-            "cof 0.1.0",
-            &plan,
-            &mut model,
-            Some(&state),
-            oscilloscope_core::screens::Screen::Tape,
-            &zone,
-            now,
-            history_stats.as_deref(),
-        );
-        let oscilloscope_core::multi::TileScreen::Tape(tape) = &render.screen else {
-            panic!("expected a Tape tile");
-        };
-        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &zone,
-            no_animation: true,
-        };
-        let backend = TestBackend::new(60, 24);
-        let mut terminal = Terminal::new(backend).unwrap();
-        terminal
-            .draw(|f| draw_all_tape_tile(f, f.area(), tape, &render.header, true, &ctx))
-            .unwrap();
-        let text: String = terminal
-            .backend()
-            .buffer()
-            .content()
-            .iter()
-            .map(|cell| cell.symbol())
-            .collect();
-        assert!(
-            !text.contains("no history yet"),
-            "expected a real Run End reading, not the no-history fallback:\n{text}"
-        );
-        assert!(
-            text.contains("usually") && text.contains("ETA "),
-            "expected Run End's own usual total and ETA on the tile:\n{text}"
-        );
-        assert!(
-            text.contains("+47%"),
-            "expected gate › reply's own +47% deviation next to its finished row, the same \
-             figure the single-run Tape's `t` view reads for it:\n{text}"
-        );
-    }
-
-    /// `N/M Effects`, the same frame-counts-one-more-than-real cause
-    /// as `ALL_TAPE_EFFECTS_DONE_COUNTER`.
-    const ALL_SIGNAL_EFFECTS_DONE_COUNTER: &[(u16, u16)] =
-        &[(26, 15), (86, 15), (149, 15), (30, 37), (89, 37), (150, 37)];
-
-    /// The axis row's own `✓` mark: the design text says "a `✓` on
-    /// the axis marks a finished prompt", and these tiles are the
-    /// trace, so the mark is kept here -- the hand-drawn frame
-    /// simply never drew one at these columns.
-    const ALL_SIGNAL_AXIS_DONE_MARKS: &[(u16, u16)] = &[
-        (7, 8),
-        (67, 8),
-        (137, 8),
-        (7, 30),
-        (67, 30),
-        (87, 30),
-        (127, 30),
-        (137, 30),
-        (147, 30),
-    ];
-
-    /// The axis row's own dashed "ahead" rule: the frame leaves its
-    /// very last column blank before the tile's own right border,
-    /// where every single-run Signal frame draws the dash flush to
-    /// its own edge instead -- kept on the single-run frames' own
-    /// rule, this column allow-listed here.
-    const ALL_SIGNAL_AXIS_AHEAD_DASH_EDGE: &[(u16, u16)] =
-        &[(58, 8), (118, 8), (178, 8), (58, 30), (118, 30), (178, 30)];
-
-    /// The status line's own tie, the same real sub-millisecond
-    /// precision disagreement `all--tape--180x48` already allows.
-    const ALL_SIGNAL_STATUS_LINE_PRECISION: &[(u16, u16)] =
-        &[(23, 46), (27, 46), (28, 46), (29, 46), (30, 46), (31, 46)];
-
-    /// The far (second) received row of `review.yml`'s own chart:
-    /// its one 100 ms column (206 t received) fills the near-axis
-    /// row in full (200 t, this tile's own 400 t top over 2 rows)
-    /// with a 6 t remainder, 0.03 of a row -- the frame leaves that
-    /// remainder's own cell blank, where it draws the same size
-    /// remainder solid (`▔`) against the axis itself on `triage.
-    /// yml`'s own two tiles (3 t and 6 t of a 200 t row, also 0.015
-    /// and 0.03). The same rule reproduces both tiles' every other
-    /// cell; only this one, hand-drawn inconsistency is allowed.
-    const ALL_SIGNAL_RECEIVED_FAR_ROW_REMAINDER: &[(u16, u16)] = &[(7, 32)];
-
-    /// The shared scale's own rule, pinned on snap6's real largest
-    /// columns (`review.yml`'s own 4,440 sent, 206 received), read
-    /// straight off `build_tile`'s own [`TileRender::largest_sent`]/
-    /// `largest_received` for every snap6 tile, never a hand-picked
-    /// number.
-    #[test]
-    fn shared_signal_axis_top_pinned_on_snap6s_real_columns() {
-        let now = "2026-11-08T23:51:58.588Z";
-        let tiles = snap6_tiles(oscilloscope_core::screens::Screen::Signal, now);
-        let largest_sent = tiles.iter().map(|t| t.render.largest_sent).max().unwrap();
-        let largest_received = tiles
-            .iter()
-            .map(|t| t.render.largest_received)
-            .max()
-            .unwrap();
-        assert_eq!(largest_sent, 4_440, "review.yml's own largest sent column");
-        assert_eq!(
-            largest_received, 206,
-            "review.yml's own largest received column"
-        );
-        assert_eq!(
-            oscilloscope_core::multi::shared_signal_axis_top(largest_sent, 0),
-            8_000
-        );
-        assert_eq!(
-            oscilloscope_core::multi::shared_signal_axis_top(largest_received, 0),
-            400
-        );
-    }
-
-    #[test]
-    fn all_signal_180x48_matches_the_frame() {
-        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
-        let mock = parse_mock("all--signal--180x48", &theme);
-        let zone = frame_zone();
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &zone,
-            no_animation: true,
-        };
-        let now = "2026-11-08T23:51:58.588Z";
-        let mut tiles = snap6_tiles(oscilloscope_core::screens::Screen::Signal, now);
-        // The rule (`shared_signal_axis_top_pinned_on_snap6s_real_
-        // columns`) gives 8,000 sent from review.yml's own 4,440 t
-        // column (1.5x -> 6,660 -> 8,000), but the frame draws
-        // 5,000; it gives 400 received, which the frame agrees
-        // with. The frame's own 5,000 doesn't follow from any
-        // column in this fixture, so the frame's own tops are
-        // injected here instead of the rule's, and every chart cell
-        // is then compared strictly (no received-top allow-list).
-        let sent_top = 5_000;
-        let received_top = 400;
-        for tile in &mut tiles {
-            if let oscilloscope_core::multi::TileScreen::Signal(s) = &mut tile.render.screen {
-                s.sent_axis_top = sent_top;
-                s.received_axis_top = received_top;
-            }
-        }
-        let grid = oscilloscope_core::multi::tile_grid(tiles.len(), 180, 45);
-        let status_entries: Vec<(
-            String,
-            Option<oscilloscope_core::screens::SignalLastFinished>,
-        )> = tiles
-            .iter()
-            .map(|t| (t.document_label.clone(), t.render.last_finished.clone()))
-            .collect();
-        let status_line = oscilloscope_core::multi::newest_finished_across_runs(&status_entries);
-        let elapsed_s = tiles
-            .iter()
-            .map(|t| t.render.header.elapsed_s)
-            .fold(0.0_f64, f64::max);
-        let backend = TestBackend::new(180, 48);
-        let mut terminal = Terminal::new(backend).unwrap();
-        terminal
-            .draw(|f| {
-                draw_all(
-                    f,
-                    f.area(),
-                    &tiles,
-                    grid,
-                    0,
-                    0,
-                    oscilloscope_core::screens::Screen::Signal,
-                    tiles.len(),
-                    status_line.as_ref().map(|(d, lf)| (d.as_str(), lf)),
-                    elapsed_s,
-                    None,
-                    now,
-                    &ctx,
-                )
-            })
-            .unwrap();
-        let allowed = [
-            ALL_SIGNAL_EFFECTS_DONE_COUNTER,
-            ALL_SIGNAL_AXIS_DONE_MARKS,
-            ALL_SIGNAL_AXIS_AHEAD_DASH_EDGE,
-            ALL_SIGNAL_RECEIVED_FAR_ROW_REMAINDER,
-            ALL_SIGNAL_STATUS_LINE_PRECISION,
-        ]
-        .concat();
-        assert_matches_mock(
-            terminal.backend().buffer(),
-            &mock,
-            "all--signal--180x48",
-            &allowed,
-        );
     }
 
     /// Four received-side cells whose own single partial row never
@@ -25602,13 +14980,10 @@ mod tape_frame_goldens {
         (130, 40),
     ];
 
-    /// Same reason as `ALL_TAPE_STATUS_LINE_PRECISION`:
-    /// `classify.yml`'s own fixture carries microsecond timestamps
-    /// under the millisecond ones its events log shows, so the
-    /// newest-finished pick genuinely differs from the frame's own
-    /// hand-chosen row, not a tie this screen breaks differently.
-    const COMBINED_SIGNAL_STATUS_LINE_PRECISION: &[(u16, u16)] =
-        &[(23, 46), (27, 46), (28, 46), (29, 46), (30, 46), (31, 46)];
+    /// `esc` goes back to Runs (issue #956); the frame still names
+    /// the tiles Runs replaced (`esc Tiles`).
+    const COMBINED_SIGNAL_ESC_RUNS: &[(u16, u16)] =
+        &[(45, 47), (46, 47), (47, 47), (48, 47), (49, 47)];
 
     /// The fixture's own arithmetic behind the frame's Totals row,
     /// worked out rather than only matched pixel for pixel: Peak is
@@ -25685,7 +15060,7 @@ mod tape_frame_goldens {
         let allowed = [
             COMBINED_SIGNAL_RECEIVED_PARTIAL_ROUNDING,
             COMBINED_SIGNAL_EFFECTS_DONE_COUNTER,
-            COMBINED_SIGNAL_STATUS_LINE_PRECISION,
+            COMBINED_SIGNAL_ESC_RUNS,
         ]
         .concat();
         assert_matches_mock(
@@ -25698,7 +15073,7 @@ mod tape_frame_goldens {
 
     /// Below the shared floor every screen needs (60x24),
     /// [`draw_combined_signal`] itself falls back to the generic
-    /// too-small notice -- the caller bounces back to the tiles
+    /// too-small notice -- the caller bounces back to Runs
     /// with a status note first, well above this floor, so this
     /// one is only ever reached if that check were ever skipped.
     #[test]
@@ -26098,7 +15473,7 @@ mod tape_frame_goldens {
 
     /// Once the runs outgrow the table's own rows, `↓` scrolls the
     /// window to keep the cursor in view -- the same way the Store's
-    /// own Largest table already does -- rather than always showing
+    /// own list does -- rather than always showing
     /// the first rows with the cursor nowhere on screen.
     #[test]
     fn combined_signal_per_run_table_scrolls_to_keep_the_cursor_in_view() {
@@ -26641,743 +16016,6 @@ mod tape_frame_goldens {
         );
     }
 
-    /// A group scrolled off the window's own left edge is never
-    /// drawn at column 0 -- it just isn't there any more, the same
-    /// as a single-run Signal's own point-in-time step rows.
-    #[test]
-    fn signal_tile_finished_label_scrolled_off_the_left_is_not_drawn_at_column_0() {
-        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &frame_zone(),
-            no_animation: true,
-        };
-        let groups = [oscilloscope_core::multi::SignalFinishedLabelGroup {
-            label: "plan".to_string(),
-            extra: 0,
-            tokens: 100,
-            col: 3,
-        }];
-        let backend = TestBackend::new(40, 2);
-        let mut terminal = Terminal::new(backend).unwrap();
-        let area = Rect::new(0, 0, 40, 2);
-        terminal
-            .draw(|f| draw_signal_tile_finished_labels(f, area, 0, 10, &groups, &ctx))
-            .unwrap();
-        let row: String = buffer_row_cells(terminal.backend().buffer(), 0, 0..40)
-            .iter()
-            .map(|c| c.ch)
-            .collect();
-        assert!(
-            row.trim().is_empty(),
-            "a group whose column scrolled off the left should draw nothing:\n{row:?}"
-        );
-    }
-
-    /// Too narrow a budget drops the ` · T t` part before cutting the
-    /// name itself with `⋯`, never mid-token-count with no mark.
-    #[test]
-    fn signal_tile_finished_label_drops_tokens_before_cutting_the_name() {
-        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &frame_zone(),
-            no_animation: true,
-        };
-        let groups = [oscilloscope_core::multi::SignalFinishedLabelGroup {
-            label: "a_very_long_finished_prompt_name".to_string(),
-            extra: 0,
-            tokens: 4_646,
-            col: 0,
-        }];
-        let backend = TestBackend::new(20, 1);
-        let mut terminal = Terminal::new(backend).unwrap();
-        let area = Rect::new(0, 0, 20, 1);
-        terminal
-            .draw(|f| draw_signal_tile_finished_labels(f, area, 0, 0, &groups, &ctx))
-            .unwrap();
-        let row: String = buffer_row_cells(terminal.backend().buffer(), 0, 0..20)
-            .iter()
-            .map(|c| c.ch)
-            .collect();
-        assert!(
-            !row.contains("4,646"),
-            "the tokens should drop first:\n{row:?}"
-        );
-        assert!(row.contains('⋯'), "the name should still be cut:\n{row:?}");
-    }
-
-    /// A tile's own Now label, running past Now's own 3/4 share on
-    /// a long run, drops its own elapsed part rather than
-    /// overflowing the tile's own right edge (#734) -- the clock itself stays whole, never cut.
-    #[test]
-    fn signal_tile_now_label_drops_its_elapsed_part_rather_than_overflow() {
-        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &frame_zone(),
-            no_animation: true,
-        };
-        let header = {
-            let plan = oscilloscope_core::plan::PlanTree::empty();
-            let mut model = oscilloscope_core::model::RunModel::new();
-            oscilloscope_core::render::build_folded(
-                "demo.yml",
-                "cof",
-                &plan,
-                &mut model,
-                None,
-                oscilloscope_core::model::ProcessState::Running,
-                0.0,
-                "2026-01-01T00:00:00Z",
-                &[],
-                true,
-                &std::collections::BTreeSet::new(),
-            )
-            .header
-        };
-        let screen = oscilloscope_core::screens::SignalScreen {
-            sent_axis_top: 600,
-            received_axis_top: 80,
-            now_col: Some(21_000), // 35 minutes in, long past a narrow tile's own width
-            now_ts: Some("2026-01-01T00:35:00Z".to_string()),
-            now_elapsed_s: Some(2_100.0),
-            buckets: vec![oscilloscope_core::screens::SignalBucket::default(); 21_001],
-            ..Default::default()
-        };
-        let backend = TestBackend::new(70, 17);
-        let mut terminal = Terminal::new(backend).unwrap();
-        let area = Rect::new(0, 0, 70, 17);
-        terminal
-            .draw(|f| draw_all_signal_tile(f, area, &screen, &header, false, 0, &ctx))
-            .unwrap();
-        let buf = terminal.backend().buffer();
-        let seconds_row_y = 1 + SIGNAL_SENT_ROWS as u16 + 1 + SIGNAL_RECEIVED_ROWS as u16;
-        let row: String = buffer_row_cells(buf, seconds_row_y, 0..70)
-            .iter()
-            .map(|c| c.ch)
-            .collect();
-        assert!(
-            row.contains("Now 16:35:00"),
-            "the clock itself must stay whole: {row:?}"
-        );
-        assert!(
-            !row.contains("35m00s"),
-            "the elapsed part must be dropped once it no longer fits: {row:?}"
-        );
-        assert_eq!(
-            buf[(69, seconds_row_y)].symbol(),
-            "│",
-            "the tile's own right border must survive uncut: {row:?}"
-        );
-    }
-
-    /// A tile too narrow even for the bare clock hides the Now
-    /// label entirely rather than ever cutting the clock itself
-    /// (#734): the clock is never broken.
-    #[test]
-    fn signal_tile_hides_the_now_label_entirely_when_even_the_clock_wont_fit() {
-        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &frame_zone(),
-            no_animation: true,
-        };
-        let header = {
-            let plan = oscilloscope_core::plan::PlanTree::empty();
-            let mut model = oscilloscope_core::model::RunModel::new();
-            oscilloscope_core::render::build_folded(
-                "demo.yml",
-                "cof",
-                &plan,
-                &mut model,
-                None,
-                oscilloscope_core::model::ProcessState::Running,
-                0.0,
-                "2026-01-01T00:00:00Z",
-                &[],
-                true,
-                &std::collections::BTreeSet::new(),
-            )
-            .header
-        };
-        let screen = oscilloscope_core::screens::SignalScreen {
-            sent_axis_top: 600,
-            received_axis_top: 80,
-            now_col: Some(21_000),
-            now_ts: Some("2026-01-01T00:35:00Z".to_string()),
-            now_elapsed_s: Some(2_100.0),
-            buckets: vec![oscilloscope_core::screens::SignalBucket::default(); 21_001],
-            ..Default::default()
-        };
-        let backend = TestBackend::new(30, 17);
-        let mut terminal = Terminal::new(backend).unwrap();
-        let area = Rect::new(0, 0, 30, 17);
-        terminal
-            .draw(|f| draw_all_signal_tile(f, area, &screen, &header, false, 0, &ctx))
-            .unwrap();
-        let buf = terminal.backend().buffer();
-        let seconds_row_y = 1 + SIGNAL_SENT_ROWS as u16 + 1 + SIGNAL_RECEIVED_ROWS as u16;
-        let row: String = buffer_row_cells(buf, seconds_row_y, 0..30)
-            .iter()
-            .map(|c| c.ch)
-            .collect();
-        assert!(
-            !row.contains("16:35:00") && !row.contains('⋯'),
-            "too narrow for even the bare clock must hide the label, never cut it: {row:?}"
-        );
-        assert_eq!(
-            buf[(29, seconds_row_y)].symbol(),
-            "│",
-            "the tile's own right border must survive: {row:?}"
-        );
-    }
-
-    /// A Now pane name over 17 characters is cut with `⋯`, never run
-    /// straight into the `what` text that follows it with no space
-    /// at all.
-    /// `c` is inert on the All screen (no run of this osi's own is
-    /// attached from the grid to cancel) -- the Help overlay says so
-    /// the same way Select's own already does for the same reason.
-    #[test]
-    fn all_help_lists_c_as_inert() {
-        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &frame_zone(),
-            no_animation: true,
-        };
-        let backend = TestBackend::new(80, 24);
-        let mut terminal = Terminal::new(backend).unwrap();
-        terminal.draw(|f| draw_all_help(f, &ctx)).unwrap();
-        let screen = terminal.backend().to_string();
-        assert!(screen.contains('c'), "{screen}");
-        assert!(screen.contains("Inert"), "{screen}");
-    }
-
-    #[test]
-    fn signal_tile_now_pane_cuts_a_long_name_and_keeps_a_space() {
-        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &frame_zone(),
-            no_animation: true,
-        };
-        let screen = oscilloscope_core::screens::SignalScreen {
-            tile_now_running: vec![oscilloscope_core::multi::TileNowRow {
-                label: "iter_12 › a_very_long_step_name".to_string(),
-                what: "tool · sleep 1".to_string(),
-            }],
-            ..Default::default()
-        };
-        let backend = TestBackend::new(40, 10);
-        let mut terminal = Terminal::new(backend).unwrap();
-        terminal
-            .draw(|f| draw_signal_tile_now_pane(f, f.area(), &screen, &ctx))
-            .unwrap();
-        let row: String = buffer_row_cells(terminal.backend().buffer(), 1, 0..40)
-            .iter()
-            .map(|c| c.ch)
-            .collect();
-        assert!(row.contains('⋯'), "expected a cut name:\n{row}");
-        assert!(
-            row.contains("⋯ tool"),
-            "expected one space between the cut name and `what`:\n{row}"
-        );
-    }
-
-    /// Flow and Store tiles have no frame of their own -- this
-    /// only proves every tile actually
-    /// draws real content at every grid size the Tape/Signal
-    /// goldens already exercise, never panicking and never leaving
-    /// a tile blank.
-    #[test]
-    fn all_flow_tiles_draw_real_content_for_every_run() {
-        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
-        let zone = frame_zone();
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &zone,
-            no_animation: true,
-        };
-        let now = "2026-11-08T23:51:58.588Z";
-        let tiles = snap6_tiles(oscilloscope_core::screens::Screen::Flow, now);
-        let grid = oscilloscope_core::multi::tile_grid(tiles.len(), 180, 45);
-        let elapsed_s = tiles
-            .iter()
-            .map(|t| t.render.header.elapsed_s)
-            .fold(0.0_f64, f64::max);
-        let backend = TestBackend::new(180, 48);
-        let mut terminal = Terminal::new(backend).unwrap();
-        terminal
-            .draw(|f| {
-                draw_all(
-                    f,
-                    f.area(),
-                    &tiles,
-                    grid,
-                    0,
-                    0,
-                    oscilloscope_core::screens::Screen::Flow,
-                    tiles.len(),
-                    None,
-                    elapsed_s,
-                    None,
-                    now,
-                    &ctx,
-                )
-            })
-            .unwrap();
-        // The first tile's own rail (`triage.yml`, clipped to the
-        // tile), cell-exact over its own two rows -- never just
-        // "Flow" appearing somewhere, which a blank tile with a
-        // bare title would already satisfy.
-        let row4: String = buffer_row_cells(terminal.backend().buffer(), 4, 0..60)
-            .iter()
-            .map(|c| c.ch)
-            .collect();
-        let row5: String = buffer_row_cells(terminal.backend().buffer(), 5, 0..60)
-            .iter()
-            .map(|c| c.ch)
-            .collect();
-        assert_eq!(
-            row4, "│■ Start   ── ✓ kind    ── ● tests   ── · gate    ─┬─ · rep│",
-            "the triage tile's own rail row, clipped to the tile:\n{row4}"
-        );
-        assert_eq!(
-            row5, "│15:51:56     215 t        2.2s         → …        │  usual│",
-            "the triage tile's own rail row below it:\n{row5}"
-        );
-    }
-
-    #[test]
-    fn all_store_tiles_draw_real_content_for_every_run() {
-        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
-        let zone = frame_zone();
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &zone,
-            no_animation: true,
-        };
-        let now = "2026-11-08T23:51:58.588Z";
-        let tiles = snap6_tiles(oscilloscope_core::screens::Screen::Store, now);
-        let grid = oscilloscope_core::multi::tile_grid(tiles.len(), 180, 45);
-        let elapsed_s = tiles
-            .iter()
-            .map(|t| t.render.header.elapsed_s)
-            .fold(0.0_f64, f64::max);
-        let backend = TestBackend::new(180, 48);
-        let mut terminal = Terminal::new(backend).unwrap();
-        terminal
-            .draw(|f| {
-                draw_all(
-                    f,
-                    f.area(),
-                    &tiles,
-                    grid,
-                    0,
-                    0,
-                    oscilloscope_core::screens::Screen::Store,
-                    tiles.len(),
-                    None,
-                    elapsed_s,
-                    None,
-                    now,
-                    &ctx,
-                )
-            })
-            .unwrap();
-        // The first tile's own area diagram (`triage.yml`'s own
-        // finished `kind` effect), cell-exact -- never just "Store"
-        // appearing somewhere, which a blank tile with a bare title
-        // would already satisfy.
-        let row3: String = buffer_row_cells(terminal.backend().buffer(), 3, 0..60)
-            .iter()
-            .map(|c| c.ch)
-            .collect();
-        let row4: String = buffer_row_cells(terminal.backend().buffer(), 4, 0..60)
-            .iter()
-            .map(|c| c.ch)
-            .collect();
-        assert_eq!(
-            row3, "│  kind · 215 t                                            │",
-            "the triage tile's own leaf tile, clipped to the tile:\n{row3}"
-        );
-        assert_eq!(
-            row4, "│  ↑212 ↓3                                                 │",
-            "the triage tile's own leaf tile's token figures:\n{row4}"
-        );
-    }
-
-    #[test]
-    fn select_normal_120x30_matches_the_frame() {
-        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
-        let mock = parse_mock("select--normal--120x30", &theme);
-        let zone = frame_zone();
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &zone,
-            no_animation: true,
-        };
-        let runs = snap6_runs();
-        let rows = oscilloscope_core::select::build_rows(&runs);
-        let backend = TestBackend::new(120, 30);
-        let mut terminal = Terminal::new(backend).unwrap();
-        terminal
-            .draw(|f| {
-                draw_select(
-                    f,
-                    &SelectBody::Running(&rows),
-                    1,
-                    "2026-11-08T23:51:58.588Z",
-                    true,
-                    &ctx,
-                )
-            })
-            .unwrap();
-        assert_matches_mock(
-            terminal.backend().buffer(),
-            &mock,
-            "select--normal--120x30",
-            &[],
-        );
-    }
-
-    #[test]
-    fn select_normal_80x24_matches_the_frame() {
-        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
-        let mock = parse_mock("select--normal--80x24", &theme);
-        let zone = frame_zone();
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &zone,
-            no_animation: true,
-        };
-        let runs = snap6_runs();
-        let rows = oscilloscope_core::select::build_rows(&runs);
-        let backend = TestBackend::new(80, 24);
-        let mut terminal = Terminal::new(backend).unwrap();
-        terminal
-            .draw(|f| {
-                draw_select(
-                    f,
-                    &SelectBody::Running(&rows),
-                    1,
-                    "2026-11-08T23:51:58.588Z",
-                    true,
-                    &ctx,
-                )
-            })
-            .unwrap();
-        assert_matches_mock(
-            terminal.backend().buffer(),
-            &mock,
-            "select--normal--80x24",
-            &[],
-        );
-    }
-
-    /// Issue #752: the Select screen's own NAME column, with a label
-    /// collision (two runs sharing one label, each adding its own
-    /// generated name) and an overlong label (cut to 32 display
-    /// cells), at the three required widths.
-    fn labelled_select_run(
-        run_id: &str,
-        label: Option<&str>,
-    ) -> oscilloscope_core::discovery::DiscoveredRun {
-        oscilloscope_core::discovery::DiscoveredRun {
-            run_id: Some(run_id.to_string()),
-            orchestration: Some("do-thing.yml".to_string()),
-            config: None,
-            engine: Some("cof".to_string()),
-            pid: Some(1),
-            launcher: None,
-            run_dir: None,
-            events: None,
-            live_state: None,
-            started_at: None,
-            label: label.map(str::to_string),
-        }
-    }
-
-    fn select_label_text(rows: &[oscilloscope_core::select::Row], width: u16) -> String {
-        let theme = Theme::for_name(ThemeName::Terminal);
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &test_zone(),
-            no_animation: true,
-        };
-        let backend = TestBackend::new(width, 30);
-        let mut terminal = Terminal::new(backend).unwrap();
-        terminal
-            .draw(|f| {
-                draw_select(
-                    f,
-                    &SelectBody::Running(rows),
-                    1,
-                    "2026-01-01T00:00:05Z",
-                    true,
-                    &ctx,
-                )
-            })
-            .unwrap();
-        terminal.backend().to_string()
-    }
-
-    #[test]
-    fn select_two_runs_sharing_a_label_each_add_their_own_generated_name() {
-        let runs = vec![
-            labelled_select_run("936ff268-5f52-479a-887f-fda1a47dae63", Some("ticket 42")),
-            labelled_select_run("d2c8267e-2864-4e04-89d6-4f174bc64516", Some("ticket 42")),
-        ];
-        let rows = oscilloscope_core::select::build_rows(&runs);
-        for width in [80, 120, 187] {
-            let text = select_label_text(&rows, width);
-            assert!(
-                text.contains("ticket 42 \u{b7} square-jay"),
-                "{width}: {text}"
-            );
-            assert!(
-                text.contains("ticket 42 \u{b7} ochre-desert"),
-                "{width}: {text}"
-            );
-        }
-    }
-
-    #[test]
-    fn select_an_overlong_label_is_cut_to_32_display_cells_in_the_name_column() {
-        let runs = vec![labelled_select_run(
-            "936ff268-5f52-479a-887f-fda1a47dae63",
-            Some(&"x".repeat(80)),
-        )];
-        let rows = oscilloscope_core::select::build_rows(&runs);
-        for width in [80, 120, 187] {
-            let text = select_label_text(&rows, width);
-            assert!(text.contains('\u{22ef}'), "{width}: {text}");
-            assert!(!text.contains(&"x".repeat(33)), "{width}: {text}");
-        }
-    }
-
-    /// A CJK label counts cells, not chars, for the NAME column's
-    /// own width (issue #752's own display-width rule) -- a char-
-    /// counting pad would widen or narrow this row's own NAME
-    /// column against the other row's (whose name is plain ASCII),
-    /// shifting ENGINE out from under the other row's own ENGINE.
-    #[test]
-    fn select_a_cjk_label_does_not_shift_the_engine_column() {
-        let runs = vec![
-            labelled_select_run("936ff268-5f52-479a-887f-fda1a47dae63", Some("注注注注")),
-            labelled_select_run("d2c8267e-2864-4e04-89d6-4f174bc64516", None),
-        ];
-        let rows = oscilloscope_core::select::build_rows(&runs);
-        let theme = Theme::for_name(ThemeName::Terminal);
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &test_zone(),
-            no_animation: true,
-        };
-        let backend = TestBackend::new(120, 30);
-        let mut terminal = Terminal::new(backend).unwrap();
-        terminal
-            .draw(|f| {
-                draw_select(
-                    f,
-                    &SelectBody::Running(&rows),
-                    1,
-                    "2026-01-01T00:00:05Z",
-                    true,
-                    &ctx,
-                )
-            })
-            .unwrap();
-        let buffer = terminal.backend().buffer();
-        // Every row in the box (`All` included) starts with its own
-        // bullet `●`, and so does the header band above the box --
-        // this run's own two Run rows are the last two of the three
-        // bulleted rows inside the box, `All` always listed first.
-        let bulleted_ys: Vec<u16> = (1..buffer.area.height)
-            .filter(|&y| (0..buffer.area.width).any(|x| buffer[(x, y)].symbol() == "●"))
-            .collect();
-        assert_eq!(bulleted_ys.len(), 3, "{bulleted_ys:?}");
-        let run_row_ys = &bulleted_ys[1..3];
-        let engine_x: Vec<u16> = run_row_ys
-            .iter()
-            .map(|&y| {
-                (0..buffer.area.width.saturating_sub(2))
-                    .find(|&x| {
-                        buffer[(x, y)].symbol() == "c"
-                            && buffer[(x + 1, y)].symbol() == "o"
-                            && buffer[(x + 2, y)].symbol() == "f"
-                    })
-                    .unwrap_or_else(|| panic!("no 'cof' found on row {y}"))
-            })
-            .collect();
-        assert_eq!(engine_x[0], engine_x[1], "{engine_x:?}");
-    }
-
-    #[test]
-    fn select_empty_80x24_matches_the_frame() {
-        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
-        let mock = parse_mock("select--empty--80x24", &theme);
-        let zone = frame_zone();
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &zone,
-            no_animation: true,
-        };
-        let plan = demo_plan();
-        let mut records = Vec::new();
-        for (dir, config) in [
-            ("hist/run-h3", "config-h3.json"),
-            ("hist/run-h2", "config-h2.json"),
-            ("hist/run-h1", "config-h1.json"),
-            ("run2", "config.json"),
-            ("run", "config.json"),
-        ] {
-            let state = load_json(&fixtures_dir().join(dir).join("state.live.json"));
-            let mut model = oscilloscope_core::model::RunModel::new();
-            model.observe(
-                &state,
-                &plan,
-                oscilloscope_core::model::ProcessState::exited(false),
-            );
-            let run_dir_path = fixtures_dir().join(dir);
-            let record = oscilloscope_core::history::build_record(
-                "demo.yml",
-                Some(config),
-                Some(&run_dir_path.to_string_lossy()),
-                Some("cof"),
-                &state,
-                &model,
-                &plan,
-            )
-            .unwrap_or_else(|| panic!("{dir}: not a finished, recordable run"));
-            records.push(record);
-        }
-        let run_dir_exists = |dir: &str| std::path::Path::new(dir).is_dir();
-        let rows = oscilloscope_core::select::build_recent_rows(&records, &run_dir_exists);
-        let backend = TestBackend::new(80, 24);
-        let mut terminal = Terminal::new(backend).unwrap();
-        terminal
-            .draw(|f| {
-                draw_select(
-                    f,
-                    &SelectBody::Empty(&rows),
-                    0,
-                    "2026-11-08T22:14:14.355262+00:00",
-                    true,
-                    &ctx,
-                )
-            })
-            .unwrap();
-        // `hist/run-h1`'s own `wall_s` (`build_record`'s own
-        // `started_at`→`completed_at` span from the state, 5.0565s)
-        // rounds to 5.1s, one tenth past the frame's own `5.0s` --
-        // the frame's TOOK column instead matches the fixture's own
-        // events (`run_start`→`run_end`, 5.049s) for every row. The
-        // fixture's state and events disagree by a few milliseconds,
-        // as parts 1-3 already saw for `gate › reply`; the one
-        // differing cell (the TOOK column's own tenths digit on the
-        // `config-h1.json` row) is allow-listed rather than bending
-        // the rounding rule to match it.
-        assert_matches_mock(
-            terminal.backend().buffer(),
-            &mock,
-            "select--empty--80x24",
-            &[(57, 9)],
-        );
-    }
-    /// `OSI_PROCESS_SCAN=0` turns off both the process scan and the
-    /// current-directory source together -- the empty Select's own
-    /// "Looked" line names only what it actually still looked at.
-    #[test]
-    fn select_empty_looked_line_names_only_the_registry_with_scan_off() {
-        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
-        let zone = frame_zone();
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &zone,
-            no_animation: true,
-        };
-        let backend = TestBackend::new(80, 24);
-        let mut terminal = Terminal::new(backend).unwrap();
-        terminal
-            .draw(|f| {
-                draw_select(
-                    f,
-                    &SelectBody::Empty(&[]),
-                    0,
-                    "2026-01-01T00:00:00Z",
-                    false,
-                    &ctx,
-                )
-            })
-            .unwrap();
-        let screen = terminal.backend().to_string();
-        assert!(screen.contains("Looked"), "{screen}");
-        assert!(!screen.contains("process scan"), "{screen}");
-        assert!(!screen.contains("live state in cwd"), "{screen}");
-    }
-
-    /// Issue #698's own §5: Select's narrowest frame is 80x24, so it
-    /// needs that many columns, not every other screen's shared 60
-    /// ([`SELECT_MIN_WIDTH`], not [`MIN_WIDTH`]).
-    #[test]
-    fn select_shows_the_too_small_notice_below_80_columns_not_60() {
-        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
-        let zone = frame_zone();
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &zone,
-            no_animation: true,
-        };
-        let draw_at = |cols: u16| {
-            let backend = TestBackend::new(cols, 24);
-            let mut terminal = Terminal::new(backend).unwrap();
-            terminal
-                .draw(|f| {
-                    draw_select(
-                        f,
-                        &SelectBody::Empty(&[]),
-                        0,
-                        "2026-01-01T00:00:00Z",
-                        true,
-                        &ctx,
-                    )
-                })
-                .unwrap();
-            terminal.backend().to_string()
-        };
-        assert!(
-            draw_at(79).contains("Terminal too small"),
-            "79 columns is below Select's own 80-column floor"
-        );
-        assert!(
-            !draw_at(80).contains("Terminal too small"),
-            "80 columns is Select's own narrowest frame"
-        );
-        assert!(
-            draw_at(65).contains("Terminal too small"),
-            "65 columns clears every other screen's shared 60-column floor, \
-             but not Select's own higher one"
-        );
-    }
-
     fn load_events(path: &std::path::Path) -> Vec<serde_json::Value> {
         std::fs::read_to_string(path)
             .unwrap_or_else(|e| panic!("couldn't read {path:?}: {e}"))
@@ -27396,390 +16034,6 @@ mod tape_frame_goldens {
                 model.observe_event(&event);
             }
         }
-    }
-
-    /// Issue #864: a running streamed prompt inside a labelled loop
-    /// pass, with a report caption above it -- the phase and tails
-    /// read straight off `meta.live`, the row and the pane's own
-    /// title read the pass's own label (`roof`), and the ahead
-    /// row for the loop's own second pass still reads `iter_1`,
-    /// having no `pass` line of its own yet.
-    #[test]
-    fn tape_streaming_187x61_matches_the_frame() {
-        let plan = streaming_plan();
-        let history = crate::history_io::HistoryHandle::for_run(
-            None,
-            "streaming.yml".to_string(),
-            None,
-            None,
-        );
-        let (state, events) = streaming_fixture();
-        let now = streaming_now(&state);
-        let (rendered, tape_screen) = build_tape_screen(
-            &plan,
-            &history,
-            &state,
-            &events,
-            oscilloscope_core::model::ProcessState::Running,
-            &now,
-            "cof 0.1.0",
-            Some("prime.parts.iter_0.draw"),
-            true,
-        );
-        assert_tape_frame(
-            "tape--streaming--187x61",
-            187,
-            61,
-            &rendered,
-            &tape_screen,
-            Some("prime.parts.iter_0.draw"),
-            |app| app.follow = false,
-            &now,
-            &[],
-        );
-    }
-
-    #[test]
-    fn tape_streaming_120x30_matches_the_frame() {
-        let plan = streaming_plan();
-        let history = crate::history_io::HistoryHandle::for_run(
-            None,
-            "streaming.yml".to_string(),
-            None,
-            None,
-        );
-        let (state, events) = streaming_fixture();
-        let now = streaming_now(&state);
-        let (rendered, tape_screen) = build_tape_screen(
-            &plan,
-            &history,
-            &state,
-            &events,
-            oscilloscope_core::model::ProcessState::Running,
-            &now,
-            "cof 0.1.0",
-            Some("prime.parts.iter_0.draw"),
-            true,
-        );
-        assert_tape_frame(
-            "tape--streaming--120x30",
-            120,
-            30,
-            &rendered,
-            &tape_screen,
-            Some("prime.parts.iter_0.draw"),
-            |app| app.follow = false,
-            &now,
-            &[],
-        );
-    }
-
-    /// Previews are off at this size (same as `tape--normal--80x24`'s
-    /// own), so the running prompt's own preview line is absent here
-    /// too; the report caption still draws, since that is not gated
-    /// by the previews toggle.
-    #[test]
-    fn tape_streaming_80x24_matches_the_frame() {
-        let plan = streaming_plan();
-        let history = crate::history_io::HistoryHandle::for_run(
-            None,
-            "streaming.yml".to_string(),
-            None,
-            None,
-        );
-        let (state, events) = streaming_fixture();
-        let now = streaming_now(&state);
-        let (rendered, tape_screen) = build_tape_screen(
-            &plan,
-            &history,
-            &state,
-            &events,
-            oscilloscope_core::model::ProcessState::Running,
-            &now,
-            "cof 0.1.0",
-            Some("prime.parts.iter_0.draw"),
-            true,
-        );
-        assert_tape_frame(
-            "tape--streaming--80x24",
-            80,
-            24,
-            &rendered,
-            &tape_screen,
-            Some("prime.parts.iter_0.draw"),
-            |app| app.follow = false,
-            &now,
-            &[],
-        );
-    }
-
-    #[test]
-    fn tape_failed_120x30_matches_the_frame() {
-        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
-        let mock = parse_mock("tape--failed--120x30", &theme);
-        let zone = frame_zone();
-        let plan = demo_plan();
-        let (_history_dir, history) = demo_history();
-
-        let run_dir = fixtures_dir().join("run");
-        let state = load_json(&run_dir.join("state.live.json"));
-        let events = load_events(&run_dir.join("events.jsonl"));
-        let mut model = oscilloscope_core::model::RunModel::new();
-        observe_all_events(&mut model, &events);
-        let process = oscilloscope_core::model::ProcessState::exited(false);
-        let now = state
-            .pointer("/runtime/last_run/completed_at")
-            .and_then(serde_json::Value::as_str)
-            .unwrap()
-            .to_string();
-        let mut rendered = oscilloscope_core::render::build_folded(
-            "demo.yml",
-            "cof",
-            &plan,
-            &mut model,
-            Some(&state),
-            process,
-            0.0,
-            &now,
-            &[],
-            true,
-            &Default::default(),
-        );
-        crate::history_io::apply_history(
-            &history,
-            &mut rendered.header,
-            Some(&state),
-            &model,
-            &plan,
-            &now,
-        );
-        let flat = oscilloscope_core::model::flatten_state(&state);
-        let tape_screen = oscilloscope_core::screens::build_tape(
-            &rendered.rows,
-            &rendered.unfolded_rows,
-            &rendered.header,
-            &flat,
-            &plan,
-            &model,
-            Some(&state),
-            Some("prime.tests"),
-            true,
-            &now,
-        );
-        let mut app = crate::keys::App::new(false);
-        app.selected_path = Some("prime.tests".to_string());
-        // Issue #704 rule 1: the frame depicts the Tape right as the
-        // run fails -- the list highlights the failure's own row
-        // (its own default selection), but the detail pane still
-        // reads the run summary until the user actually moves away
-        // from it.
-        app.tape_run_end_target = Some("prime.tests".to_string());
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &zone,
-            no_animation: true,
-        };
-        let backend = TestBackend::new(120, 30);
-        let mut terminal = Terminal::new(backend).unwrap();
-        terminal
-            .draw(|f| {
-                draw(
-                    f,
-                    &rendered,
-                    None,
-                    &[],
-                    &mut app,
-                    Some(&state),
-                    &ctx,
-                    0,
-                    &now,
-                    Some(&tape_screen),
-                    None,
-                    None,
-                    None,
-                    None,
-                )
-            })
-            .unwrap();
-        assert_matches_mock(
-            terminal.backend().buffer(),
-            &mock,
-            "tape--failed--120x30",
-            &[],
-        );
-    }
-
-    /// Issue #704 rule 1: a failed run can be browsed exactly the
-    /// same way an ended one can -- moving the selection away from
-    /// the failure's own default row shows that row's own details
-    /// instead of the run summary, and moving back onto it shows the
-    /// summary again.
-    #[test]
-    fn tape_failed_moving_the_selection_shows_that_rows_own_details() {
-        let plan = demo_plan();
-        let (_history_dir, history) = demo_history();
-        let run_dir = fixtures_dir().join("run");
-        let state = load_json(&run_dir.join("state.live.json"));
-        let events = load_events(&run_dir.join("events.jsonl"));
-        let now = state
-            .pointer("/runtime/last_run/completed_at")
-            .and_then(serde_json::Value::as_str)
-            .unwrap()
-            .to_string();
-        let (_rendered, tape_screen) = build_tape_screen(
-            &plan,
-            &history,
-            &state,
-            &events,
-            oscilloscope_core::model::ProcessState::exited(false),
-            &now,
-            "cof",
-            Some("prime.tests"),
-            true,
-        );
-        let mut app = crate::keys::App::new(false);
-        app.selected_path = Some("prime.tests".to_string());
-        app.tape_run_end_target = Some("prime.tests".to_string());
-        let rows = crate::keys::visible_rows_for_tape(&tape_screen);
-        let visible: Vec<&oscilloscope_core::render::Row> = rows.iter().collect();
-        app.handle_key(
-            crossterm::event::KeyEvent::new(
-                crossterm::event::KeyCode::Up,
-                crossterm::event::KeyModifiers::NONE,
-            ),
-            &visible,
-            &[],
-            false,
-            false,
-            &[],
-        );
-        assert_ne!(app.selected_path.as_deref(), Some("prime.tests"));
-        assert_ne!(
-            app.tape_run_end_target.as_deref(),
-            app.selected_path.as_deref()
-        );
-    }
-
-    /// Issue #908: `■ Run Started` is the Tape's own first selectable
-    /// line -- `↑` from the top row and `Home` both land on it, under
-    /// the root's own path, turning follow off as any manual move
-    /// does; drawn, the line reads selected and the detail pane is
-    /// the run's own.
-    #[test]
-    fn tape_up_from_the_top_row_and_home_reach_run_started() {
-        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-        let plan = demo_plan();
-        let (_history_dir, history) = demo_history();
-        let run_dir = fixtures_dir().join("run");
-        let state = load_json(&run_dir.join("state.live.json"));
-        let events = load_events(&run_dir.join("events.jsonl"));
-        let now = state
-            .pointer("/runtime/last_run/completed_at")
-            .and_then(serde_json::Value::as_str)
-            .unwrap()
-            .to_string();
-        let (rendered, tape_screen) = build_tape_screen(
-            &plan,
-            &history,
-            &state,
-            &events,
-            oscilloscope_core::model::ProcessState::exited(false),
-            &now,
-            "cof",
-            Some("prime"),
-            true,
-        );
-        assert!(
-            tape_screen.selected.is_none() && tape_screen.selected_breadcrumb.is_none(),
-            "the root is never a focused step of its own"
-        );
-        let rows = crate::keys::visible_rows_for_tape(&tape_screen);
-        let visible: Vec<&oscilloscope_core::render::Row> = rows.iter().collect();
-        let top_row = tape_screen
-            .items
-            .iter()
-            .find_map(|item| match item {
-                oscilloscope_core::screens::TapeItem::Row(row) => Some(row.path.clone()),
-                _ => None,
-            })
-            .expect("the Tape has a row");
-        let press = |app: &mut App, code: KeyCode| {
-            app.handle_key(
-                KeyEvent::new(code, KeyModifiers::NONE),
-                &visible,
-                &[],
-                false,
-                false,
-                &[],
-            );
-        };
-
-        let mut app = App::new(false);
-        app.selected_path = Some(top_row.clone());
-        app.follow = true;
-        press(&mut app, KeyCode::Up);
-        assert_eq!(app.selected_path.as_deref(), Some("prime"));
-        assert!(!app.follow);
-        press(&mut app, KeyCode::Down);
-        assert_eq!(app.selected_path.as_deref(), Some(top_row.as_str()));
-
-        let mut app = App::new(false);
-        app.selected_path = Some(top_row);
-        app.follow = true;
-        press(&mut app, KeyCode::End);
-        press(&mut app, KeyCode::Home);
-        assert_eq!(app.selected_path.as_deref(), Some("prime"));
-        assert!(!app.follow);
-
-        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
-        let zone = frame_zone();
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &zone,
-            no_animation: true,
-        };
-        let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
-        terminal
-            .draw(|f| {
-                draw(
-                    f,
-                    &rendered,
-                    None,
-                    &[],
-                    &mut app,
-                    Some(&state),
-                    &ctx,
-                    0,
-                    &now,
-                    Some(&tape_screen),
-                    None,
-                    None,
-                    None,
-                    None,
-                )
-            })
-            .unwrap();
-        let buffer = terminal.backend().buffer();
-        let row_text = |y: u16| -> String {
-            (0..buffer.area.width)
-                .map(|x| buffer[(x, y)].symbol())
-                .collect()
-        };
-        let run_started_y = (0..buffer.area.height)
-            .find(|&y| row_text(y).contains("■ Run Started"))
-            .expect("the Run Started line is drawn");
-        let name_x = row_text(run_started_y)
-            .chars()
-            .position(|c| c == '■')
-            .unwrap() as u16;
-        assert_eq!(buffer[(name_x, run_started_y)].bg, theme.selection_bg);
-        assert_eq!(buffer[(name_x + 2, run_started_y)].fg, theme.selection_fg);
-        assert!(
-            (0..buffer.area.height).any(|y| row_text(y).contains("Run Started · Selected")),
-            "the detail pane is the run's own"
-        );
     }
 
     /// Builds a real `TapeScreen` (issue #678's own goldens) the same
@@ -27838,297 +16092,120 @@ mod tape_frame_goldens {
         (rendered, tape_screen)
     }
 
-    /// Draws `tape_screen` at `width`x`height` and compares the
-    /// result against `name`'s own `.mock` frame, cell for cell.
-    #[allow(clippy::too_many_arguments)]
-    fn assert_tape_frame(
-        name: &str,
-        width: u16,
-        height: u16,
-        rendered: &RenderState,
-        tape_screen: &oscilloscope_core::screens::TapeScreen,
-        selected_path: Option<&str>,
-        app_setup: impl FnOnce(&mut crate::keys::App),
-        now: &str,
-        allowed_cells: &[(u16, u16)],
-    ) {
-        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
-        let mock = parse_mock(name, &theme);
-        let zone = frame_zone();
-        let mut app = crate::keys::App::new(false);
-        app.selected_path = selected_path.map(str::to_string);
-        app_setup(&mut app);
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &zone,
-            no_animation: true,
+    /// A single node of [`truncate_state_to`]'s own walk: `false` means
+    /// the caller drops this key entirely (the real engine hadn't
+    /// reached it yet by `cutoff`); a container not yet finished as a
+    /// whole keeps its own still-running shape, `value` forced back to
+    /// `Null` and `completed_at` removed, its `progress.done` (a loop's)
+    /// recomputed from whichever of its own passes had actually finished
+    /// by `cutoff` rather than the real, later figure.
+    fn truncate_node(value: &mut serde_json::Value, cutoff: &str) -> bool {
+        let Some(obj) = value.as_object_mut() else {
+            return true;
         };
-        let backend = TestBackend::new(width, height);
-        let mut terminal = Terminal::new(backend).unwrap();
-        terminal
-            .draw(|f| {
-                draw(
-                    f,
-                    rendered,
-                    None,
-                    &[],
-                    &mut app,
-                    None,
-                    &ctx,
-                    0,
-                    now,
-                    Some(tape_screen),
-                    None,
-                    None,
-                    None,
-                    None,
-                )
-            })
-            .unwrap();
-        assert_matches_mock(terminal.backend().buffer(), &mock, name, allowed_cells);
-    }
-
-    #[test]
-    fn tape_starting_120x30_matches_the_frame() {
-        let plan = demo_plan();
-        let (_history_dir, history) = demo_history();
-        let state = serde_json::json!({
-            "input": {
-                "issue": "parse_duration fails on 1h30m with ValueError: invalid duration. 90m works.",
-                "topics": ["cats", "dogs", "birds"]
-            },
-            "runtime": {
-                "last_run": {
-                    "document_hash": "aafd13c897942266511c4d3a2318e1da69026d296b6b69a22b0ab4459906f4cf"
-                },
-                "effective_settings": {
-                    "model": "scripted-model",
-                    "adapter": "scripted"
+        if !obj.contains_key("meta") {
+            // A bare container (a loop's own `iter_N`, or `prime` itself):
+            // no `created_at` of its own to check, only its children's.
+            let keys: Vec<String> = obj.keys().cloned().collect();
+            for key in keys {
+                let keep = truncate_node(obj.get_mut(&key).unwrap(), cutoff);
+                if !keep {
+                    obj.remove(&key);
                 }
             }
-        });
-        let now = "2026-11-08T20:50:47.303Z";
-        let (rendered, tape_screen) = build_tape_screen(
-            &plan,
-            &history,
-            &state,
-            &[],
-            oscilloscope_core::model::ProcessState::Running,
-            now,
-            "cof 0.1.0",
-            None,
-            true,
-        );
-        // Two cells allow-listed (issue #678's own "explicit,
-        // documented allow-list, never a weakened comparison"):
-        // osi's own history measures a run's wall time from
-        // `last_run.started_at` to `completed_at` (`build_record`'s
-        // own `duration_seconds`), and `hist/run-h1..3`'s own three
-        // runs give 5.056502s, 5.079809s, 5.044445s by that measure
-        // -- a median of 5.056502s, which rounds to `5.1s` under
-        // this renderer's own round-half-up `format_duration`. The
-        // design's own `hist/history.json` instead pools each run's
-        // `run_start`→`run_end` *event* timestamps (5.037s, 5.049s,
-        // 5.073s), a median of 5.049s, which rounds to `5.0s` --
-        // the frame reads `5.0s` in both places this figure appears
-        // (the detail pane's own Usual line, the list's own Run End
-        // row). The two measures of the same three runs disagree by
-        // design, not by a rounding choice this renderer could still
-        // make differently; matching the frame here would mean
-        // switching osi's own history to the event clock instead of
-        // `last_run`'s own fields, which is a data-source decision
-        // the design never asked for, not a bug this golden found.
-        let allowed_cells = [(96, 5), (51, 16)];
-        assert_tape_frame(
-            "tape--starting--120x30",
-            120,
-            30,
-            &rendered,
-            &tape_screen,
-            None,
-            |_| {},
-            now,
-            &allowed_cells,
-        );
+            return !obj.is_empty();
+        }
+        let created_at = obj
+            .get("meta")
+            .and_then(|m| m.get("created_at"))
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string);
+        if !created_at.is_some_and(|c| at_or_before(&c, cutoff)) {
+            return false;
+        }
+        let completed_at = obj
+            .get("meta")
+            .and_then(|m| m.get("completed_at"))
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string);
+        let own_done = completed_at.is_some_and(|c| at_or_before(&c, cutoff));
+        let keys: Vec<String> = obj
+            .keys()
+            .filter(|k| k.as_str() != "value" && k.as_str() != "meta")
+            .cloned()
+            .collect();
+        for key in &keys {
+            let keep = truncate_node(obj.get_mut(key).unwrap(), cutoff);
+            if !keep {
+                obj.remove(key);
+            }
+        }
+        if !own_done {
+            let has_progress = obj.get("meta").is_some_and(|m| m.get("progress").is_some());
+            let done = keys
+                .iter()
+                .filter(|k| k.starts_with("iter_"))
+                .filter(|k| {
+                    let pass = obj.get(k.as_str()).and_then(serde_json::Value::as_object);
+                    pass.is_some_and(|p| {
+                        p.values().all(|leaf| {
+                            leaf.get("meta")
+                                .and_then(|m| m.get("completed_at"))
+                                .and_then(serde_json::Value::as_str)
+                                .is_some_and(|c| at_or_before(c, cutoff))
+                        })
+                    })
+                })
+                .count();
+            obj.insert("value".to_string(), serde_json::Value::Null);
+            let meta = obj.get_mut("meta").unwrap().as_object_mut().unwrap();
+            meta.remove("completed_at");
+            // Every one of these is only ever written once the node is
+            // actually done -- a prompt/tool/agent step not finished by
+            // `cutoff` keeps the real document's own final meta for them
+            // otherwise, reading as if it had already finished.
+            meta.remove("error");
+            meta.remove("exit_code");
+            meta.remove("branch");
+            meta.remove("tokens_sent_total");
+            meta.remove("tokens_received_total");
+            meta.remove("tokens_sent");
+            meta.remove("tokens_received");
+            if has_progress {
+                meta["progress"]["done"] = serde_json::json!(done);
+                meta.remove("completed_passes");
+            }
+        }
+        true
     }
 
-    #[test]
-    fn tape_ended_120x30_matches_the_frame() {
-        let plan = demo_plan();
-        let (_history_dir, history) = demo_history();
-        let run_dir = fixtures_dir().join("run2");
-        let state = load_json(&run_dir.join("state.live.json"));
-        let events = load_events(&run_dir.join("events.jsonl"));
-        let now = state
-            .pointer("/runtime/last_run/completed_at")
-            .and_then(serde_json::Value::as_str)
-            .unwrap()
-            .to_string();
-        let (rendered, tape_screen) = build_tape_screen(
-            &plan,
-            &history,
-            &state,
-            &events,
-            oscilloscope_core::model::ProcessState::exited(false),
-            &now,
-            "cof",
-            Some("prime.flaky"),
-            true,
-        );
-        // One cell allow-listed, the same rounding discrepancy as
-        // the Starting golden's own: the design's `hist/run-h1..3`
-        // give a real median wall time of ~5.0565s, which rounds to
-        // `5.1s` under this renderer's own round-half-up
-        // `format_duration`; the frame itself reads `5.0s` in the
-        // detail pane's own Usual line.
-        assert_tape_frame(
-            "tape--ended--120x30",
-            120,
-            30,
-            &rendered,
-            &tape_screen,
-            Some("prime.flaky"),
-            // Issue #704 rule 1: the frame depicts the Tape right as
-            // the run ends -- the list highlights the handled
-            // failure (its own default selection), but the detail
-            // pane still reads the run summary until the user
-            // actually moves away from it.
-            |app| app.tape_run_end_target = Some("prime.flaky".to_string()),
-            &now,
-            &[(102, 4)],
-        );
-    }
-
-    /// Issue #704 rule 1: moving the selection away from the Ended
-    /// Tape's own default row shows that row's own details instead
-    /// of the run summary, and `enter` opens it -- the same Tape the
-    /// `tape--ended--120x30` golden freezes right at the run's own
-    /// end, one `↓` later.
-    #[test]
-    fn tape_ended_moving_the_selection_shows_that_rows_own_details() {
-        let plan = demo_plan();
-        let (_history_dir, history) = demo_history();
-        let run_dir = fixtures_dir().join("run2");
-        let state = load_json(&run_dir.join("state.live.json"));
-        let events = load_events(&run_dir.join("events.jsonl"));
-        let now = state
-            .pointer("/runtime/last_run/completed_at")
-            .and_then(serde_json::Value::as_str)
-            .unwrap()
-            .to_string();
-        let (rendered, tape_screen) = build_tape_screen(
-            &plan,
-            &history,
-            &state,
-            &events,
-            oscilloscope_core::model::ProcessState::exited(false),
-            &now,
-            "cof",
-            Some("prime.flaky"),
-            true,
-        );
-        let mut app = crate::keys::App::new(false);
-        app.selected_path = Some("prime.flaky".to_string());
-        app.tape_run_end_target = Some("prime.flaky".to_string());
-        let rows = crate::keys::visible_rows_for_tape(&tape_screen);
-        let visible: Vec<&oscilloscope_core::render::Row> = rows.iter().collect();
-        app.handle_key(
-            crossterm::event::KeyEvent::new(
-                crossterm::event::KeyCode::Down,
-                crossterm::event::KeyModifiers::NONE,
-            ),
-            &visible,
-            &[],
-            false,
-            false,
-            &[],
-        );
-        // The handled failure (`prime.flaky`) is immediately
-        // followed by `prime.summary` in the Tape's own finish
-        // order (the `tape--ended--120x30` frame itself draws them
-        // in exactly that sequence), and moving away from the
-        // default row no longer matches `tape_run_end_target`, so
-        // summary mode ends.
-        assert_eq!(app.selected_path.as_deref(), Some("prime.summary"));
-        assert_ne!(
-            app.tape_run_end_target.as_deref(),
-            app.selected_path.as_deref()
-        );
-        let tape_screen = oscilloscope_core::screens::build_tape(
-            &rendered.rows,
-            &rendered.unfolded_rows,
-            &rendered.header,
-            &oscilloscope_core::model::flatten_state(&state),
-            &plan,
-            &oscilloscope_core::model::RunModel::new(),
-            Some(&state),
-            app.selected_path.as_deref(),
-            true,
-            &now,
-        );
-        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
-        let zone = frame_zone();
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &zone,
-            no_animation: true,
-        };
-        let backend = TestBackend::new(120, 30);
-        let mut terminal = Terminal::new(backend).unwrap();
-        terminal
-            .draw(|f| {
-                draw(
-                    f,
-                    &rendered,
-                    None,
-                    &[],
-                    &mut app,
-                    Some(&state),
-                    &ctx,
-                    0,
-                    &now,
-                    Some(&tape_screen),
-                    None,
-                    None,
-                    None,
-                    None,
-                )
-            })
-            .unwrap();
-        let buffer = terminal.backend().buffer().clone();
-        let screen: String = (0..buffer.area.height)
-            .map(|y| {
-                (0..buffer.area.width)
-                    .map(|x| buffer[(x, y)].symbol().to_string())
-                    .collect::<String>()
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-        assert!(screen.contains("summary · Selected"), "{screen}");
-        assert!(!screen.contains("Run · Ended"), "{screen}");
-        // `enter` opens the now-selected row full screen (§4, shared
-        // with every other screen's own toggle).
-        app.handle_key(
-            crossterm::event::KeyEvent::new(
-                crossterm::event::KeyCode::Enter,
-                crossterm::event::KeyModifiers::NONE,
-            ),
-            &visible,
-            &[],
-            false,
-            false,
-            &[],
-        );
-        assert!(app.tape_fullscreen_step);
+    /// Prunes `state`'s own `prime` subtree down to what a real engine
+    /// would actually have persisted by `cutoff` (RFC3339) -- a node the
+    /// run hadn't reached by then has no entry at all, and a container
+    /// not yet finished as a whole has no `value` of its own and no
+    /// `completed_at`. A test of a run as of a past instant reads
+    /// this: `flatten_state` and a fresh `RunModel`'s own `observe` read
+    /// the result exactly as they would the real engine's own write at
+    /// that instant.
+    fn truncate_state_to(state: &serde_json::Value, cutoff: &str) -> serde_json::Value {
+        let mut state = state.clone();
+        if let Some(prime) = state.get_mut("prime") {
+            // The root itself unreached by `cutoff` (an engine still
+            // starting up, say) drops the whole tree rather than keeping
+            // it: `truncate_node`'s own `false` means exactly that for
+            // every other node, and the root is no different.
+            if !truncate_node(prime, cutoff) {
+                *prime = serde_json::Value::Object(serde_json::Map::new());
+            }
+        }
+        state
     }
 
     fn run2_frozen_at_3_62s() -> (serde_json::Value, Vec<serde_json::Value>) {
         let run_dir = fixtures_dir().join("run2");
         let state = load_json(&run_dir.join("state.live.json"));
         let now = RUN2_FROZEN_NOW;
-        let mut state = oscilloscope_core::model::truncate_state_to(&state, now);
+        let mut state = truncate_state_to(&state, now);
         // `runtime.last_run.totals`/`completed_at` are themselves
         // only ever written as the run goes/ends; `build_header`'s
         // own token/effects-run figures read `totals` first when
@@ -28163,269 +16240,185 @@ mod tape_frame_goldens {
 
     const RUN2_FROZEN_NOW: &str = "2026-11-08T20:50:50.923Z";
 
-    #[test]
-    fn tape_normal_120x30_matches_the_frame() {
-        let plan = demo_plan();
+    /// The list of a `demo.yml` moment's Tape, a line per row, runs of
+    /// spaces as one and no borders.
+    fn demo_tape_list(
+        (state, events): &(serde_json::Value, Vec<serde_json::Value>),
+        process: oscilloscope_core::model::ProcessState,
+        now: &str,
+        size: (u16, u16),
+        change: impl FnOnce(&mut App),
+    ) -> Vec<String> {
         let (_history_dir, history) = demo_history();
-        let now = RUN2_FROZEN_NOW;
-        let (state, events) = run2_frozen_at_3_62s();
+        let mut app = App::new(false);
+        app.screen = oscilloscope_core::screens::Screen::Tape;
+        change(&mut app);
         let (rendered, tape_screen) = build_tape_screen(
-            &plan,
+            &demo_plan(),
             &history,
-            &state,
-            &events,
-            oscilloscope_core::model::ProcessState::Running,
+            state,
+            events,
+            process,
             now,
             "cof 0.1.0",
-            Some("prime.gate.reply"),
-            true,
+            app.selected_path.as_deref(),
+            app.tape_previews_on,
         );
-        // One cell allow-listed, the same rounding discrepancy as
-        // the Starting/Ended goldens' own: the design's
-        // `hist/run-h1..3` give a real median wall time of
-        // ~5.0565s, which rounds to `5.1s` under this renderer's own
-        // round-half-up `format_duration`; the frame itself reads
-        // `5.0s` in the Run End row's own usual figure.
-        // A row explicitly selected (issue #678's own scenario)
-        // always means a user moved there by hand, not `follow`
-        // auto-advancing -- real key handling already turns it off
-        // the moment a selection moves (`move_or_scroll`); matters
-        // once the list is too short for every row and the Now
-        // band both to stay on screen at the same time.
-        //
-        // The status line's own row (y=28) is allow-listed too: §3.2
-        // says the status line shows the newest finished step, and
-        // `run2/events.jsonl` finishes `drafts.iter_1.draft` 2 ms
-        // after `gate.reply` -- the frame still reads `gate ›
-        // reply finished`, the step that finished 2 ms earlier.
-        assert_tape_frame(
-            "tape--normal--120x30",
-            120,
-            30,
-            &rendered,
-            &tape_screen,
-            Some("prime.gate.reply"),
-            |app| app.follow = false,
-            now,
-            &STATUS_LINE_READS_AN_EARLIER_STEP_120X30,
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let zone = frame_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let mut terminal = Terminal::new(TestBackend::new(size.0, size.1)).unwrap();
+        terminal
+            .draw(|f| {
+                draw(
+                    f,
+                    &rendered,
+                    None,
+                    &[],
+                    &mut app,
+                    Some(state),
+                    &ctx,
+                    0,
+                    now,
+                    Some(&tape_screen),
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+            })
+            .unwrap();
+        let screen = terminal.backend().to_string();
+        let list = screen.lines().map(|line| {
+            let line = line.trim_start_matches('"');
+            let end = line
+                .char_indices()
+                .skip(1)
+                .find(|(_, c)| "│┃╮╯".contains(*c));
+            let line = &line[..end.map_or(line.len(), |(at, _)| at)];
+            let line = line.trim_start_matches(['│', '┃']);
+            line.split_whitespace().collect::<Vec<_>>().join(" ")
+        });
+        list.filter(|line| !line.is_empty()).collect()
+    }
+
+    /// The rows from the column heads down to the Totals row's rule.
+    fn record_rows(list: &[String]) -> Vec<&str> {
+        let rows = list
+            .iter()
+            .skip(2)
+            .map(|l| l.trim_end_matches(['━', '─', ' ']));
+        rows.take_while(|row| !row.is_empty()).collect()
+    }
+
+    #[test]
+    fn before_the_first_event_the_tape_has_the_starting_rule_over_what_is_ahead() {
+        let running = oscilloscope_core::model::ProcessState::Running;
+        let nothing = (serde_json::json!({}), Vec::new());
+        let list = demo_tape_list(
+            &nothing,
+            running,
+            "2026-11-08T20:50:47.303Z",
+            (120, 30),
+            |_| {},
+        );
+        assert_eq!(
+            record_rows(&list),
+            [
+                "started step time tokens cost",
+                "━━ Starting · cof 0.1.0 launching · no events yet",
+                "ahead kind <1s · tests ~3s · gate <1s · drafts ~2s · 2 more",
+            ]
         );
     }
 
     #[test]
-    fn tape_usual_120x30_matches_the_frame() {
-        let plan = demo_plan();
-        let (_history_dir, history) = demo_history();
-        let now = RUN2_FROZEN_NOW;
-        let (state, events) = run2_frozen_at_3_62s();
-        let (rendered, tape_screen) = build_tape_screen(
-            &plan,
-            &history,
-            &state,
-            &events,
-            oscilloscope_core::model::ProcessState::Running,
-            now,
-            "cof 0.1.0",
-            Some("prime.gate.reply"),
-            true,
+    fn a_failed_run_ends_its_record_with_the_failed_rule_and_nothing_ahead() {
+        let run = fixtures_dir().join("run");
+        let moment = (
+            load_json(&run.join("state.live.json")),
+            load_events(&run.join("events.jsonl")),
         );
-        // Same cells allow-listed as the Normal golden's own.
-        assert_tape_frame(
-            "tape--usual--120x30",
-            120,
-            30,
-            &rendered,
-            &tape_screen,
-            Some("prime.gate.reply"),
-            |app| {
-                app.follow = false;
-                app.tape_tokens_view = true;
-            },
-            now,
-            &STATUS_LINE_READS_AN_EARLIER_STEP_120X30,
-        );
-    }
-
-    /// `flaky`'s own ahead row: its plan text, `tool · ls
-    /// /nonexistent-osi-demo`, is exactly 31 characters in this
-    /// row's 31-character budget (`tape_what_text`'s `what_width -
-    /// 1`) -- an exact fit, the same shape as `all--tape--180x48`'s
-    /// own column-160 wildcard (`classify.yml`'s `question`, which
-    /// that frame draws whole, uncut). The two frames disagree at
-    /// this exact boundary: that one draws the exact fit whole, this
-    /// one still cuts it (`tool · ls /nonexistent-osi-dem⋯`). Kept
-    /// on the fix that drops the column-160 wildcard (`<=`, not
-    /// `<`); this one cell is allow-listed instead.
-    const FLAKY_AHEAD_ROW_EXACT_FIT: [(u16, u16); 1] = [(61, 14)];
-
-    #[test]
-    fn tape_normal_80x24_matches_the_frame() {
-        let plan = demo_plan();
-        let (_history_dir, history) = demo_history();
-        let now = RUN2_FROZEN_NOW;
-        let (state, events) = run2_frozen_at_3_62s();
-        let (rendered, tape_screen) = build_tape_screen(
-            &plan,
-            &history,
-            &state,
-            &events,
-            oscilloscope_core::model::ProcessState::Running,
-            now,
-            "cof 0.1.0",
-            Some("prime.gate.reply"),
-            true,
-        );
-        // The status-line row (y=22) is allow-listed, same reason
-        // as the 120x30 goldens' own.
-        let allowed = [
-            &STATUS_LINE_READS_AN_EARLIER_STEP_80X24[..],
-            &FLAKY_AHEAD_ROW_EXACT_FIT[..],
-        ]
-        .concat();
-        assert_tape_frame(
-            "tape--normal--80x24",
-            80,
-            24,
-            &rendered,
-            &tape_screen,
-            Some("prime.gate.reply"),
-            |app| app.follow = false,
-            now,
-            &allowed,
+        let over = oscilloscope_core::model::ProcessState::exited(false);
+        let list = demo_tape_list(&moment, over, "2026-11-08T20:48:49.000Z", (120, 30), |_| {});
+        assert_eq!(
+            record_rows(&list),
+            [
+                "started step time tokens cost",
+                "12:48:49 ✓ kind 0.0s 215 t —",
+                "12:48:49 ✗ tests 0.0s",
+                "━━ Run Failed · 0.0s · 12:48:49",
+            ]
         );
     }
 
     #[test]
-    fn tape_normal_60x24_matches_the_frame() {
-        let plan = demo_plan();
-        let (_history_dir, history) = demo_history();
-        let now = RUN2_FROZEN_NOW;
-        let (state, events) = run2_frozen_at_3_62s();
-        let (rendered, tape_screen) = build_tape_screen(
-            &plan,
-            &history,
-            &state,
-            &events,
-            oscilloscope_core::model::ProcessState::Running,
-            now,
-            "cof 0.1.0",
-            Some("prime.gate.reply"),
-            true,
+    fn t_puts_the_difference_from_usual_in_the_place_of_the_tokens() {
+        let running = oscilloscope_core::model::ProcessState::Running;
+        let list = demo_tape_list(
+            &run2_frozen_at_3_62s(),
+            running,
+            RUN2_FROZEN_NOW,
+            (120, 30),
+            |app| app.tape_tokens_view = true,
         );
-        // The status-line row (y=22) is allow-listed, same reason
-        // as the 120x30 goldens' own.
-        assert_tape_frame(
-            "tape--normal--60x24",
-            60,
-            24,
-            &rendered,
-            &tape_screen,
-            Some("prime.gate.reply"),
-            |app| app.follow = false,
-            now,
-            &STATUS_LINE_READS_AN_EARLIER_STEP_60X24,
+        let rows = record_rows(&list);
+        assert!(
+            list[1].contains("2 Running · vs Usual · 3 Runs"),
+            "{list:#?}"
         );
+        assert_eq!(rows[0], "started step time usual cost");
+        assert_eq!(rows[5], "12:50:50 ✓ reply 0.0s +47% —");
     }
 
     #[test]
-    fn tape_help_120x30_matches_the_frame() {
-        let plan = demo_plan();
-        let (_history_dir, history) = demo_history();
-        let now = RUN2_FROZEN_NOW;
-        let (state, events) = run2_frozen_at_3_62s();
-        let (rendered, tape_screen) = build_tape_screen(
-            &plan,
-            &history,
-            &state,
-            &events,
-            oscilloscope_core::model::ProcessState::Running,
-            now,
-            "cof 0.1.0",
-            Some("prime.gate.reply"),
-            true,
+    fn previews_are_a_line_under_a_prompt_and_off_until_p() {
+        let running = oscilloscope_core::model::ProcessState::Running;
+        let previews = |on: bool| {
+            let list = demo_tape_list(
+                &run2_frozen_at_3_62s(),
+                running.clone(),
+                RUN2_FROZEN_NOW,
+                (120, 30),
+                |app| app.tape_previews_on |= on,
+            );
+            let rows = record_rows(&list)
+                .into_iter()
+                .filter(|r| r.starts_with('›'));
+            rows.map(str::to_string).collect::<Vec<_>>()
+        };
+        assert!(previews(false).is_empty());
+        let on = previews(true);
+        assert!(
+            on.contains(&"› Write one sentence about cats.".to_string()),
+            "{on:#?}"
         );
-        assert_tape_frame(
-            "tape--help--120x30",
-            120,
-            30,
-            &rendered,
-            &tape_screen,
-            Some("prime.gate.reply"),
-            |app| {
-                app.follow = false;
-                app.dialog = Dialog::Help;
-            },
-            now,
-            // Cells allow-listed, documented here, issue #678's
-            // own "explicit, documented allow-list, never a
-            // weakened comparison":
-            // - (119,0) and (119,29): the trailing blank past the
-            //   header and key bar's own content -- the `.mock`
-            //   parser pads every trimmed line out to the frame's
-            //   own width with a bare `fg.default` span of its own
-            //   (`parse_mock`'s own padding, not a style the mockup
-            //   itself ever wrote), where this renderer's base fill
-            //   is `fg.dim`/`fg.faint` instead. Every other cell on
-            //   both rows, including their own trailing blanks
-            //   elsewhere, matches exactly.
-            // - the status line's own row (y=28), below the modal:
-            //   same reason as the Normal/Usual goldens' own
-            //   (`STATUS_LINE_READS_AN_EARLIER_STEP_120X30`'s own
-            //   doc comment) -- the Help overlay never covers it.
-            //   The help overlay's own `0 1 2 3` row names every
-            //   screen `Tape Signal Flow Store` exactly, now that
-            //   the Store (issue #695) has replaced Cost -- no
-            //   longer allow-listed.
-            &[
-                (119, 0),
-                (119, 29),
-                (3, 28),
-                (4, 28),
-                (5, 28),
-                (6, 28),
-                (7, 28),
-                (8, 28),
-                (10, 28),
-                (11, 28),
-                (12, 28),
-                (13, 28),
-                (14, 28),
-                (15, 28),
-                (16, 28),
-                (17, 28),
-                (18, 28),
-                (20, 28),
-                (21, 28),
-                (22, 28),
-                (23, 28),
-                (24, 28),
-                (25, 28),
-                (27, 28),
-                (28, 28),
-                (29, 28),
-                (30, 28),
-                (31, 28),
-                (32, 28),
-                (33, 28),
-                (34, 28),
-                (35, 28),
-                (36, 28),
-                (38, 28),
-                (39, 28),
-                (40, 28),
-                (41, 28),
-                (42, 28),
-                (43, 28),
-                (44, 28),
-                (45, 28),
-                (46, 28),
-                (47, 28),
-            ],
-        );
+        assert_eq!(on.len(), 4, "{on:#?}");
     }
 
-    /// §3.5: below three finished runs of the document, the Run
-    /// End row's own ETA reads `—` with a plain `no history yet`,
-    /// never blank -- no shipped frame exercises this (every one
+    #[test]
+    fn under_80_columns_the_tape_has_no_started_column() {
+        let running = oscilloscope_core::model::ProcessState::Running;
+        let list = demo_tape_list(
+            &run2_frozen_at_3_62s(),
+            running,
+            RUN2_FROZEN_NOW,
+            (60, 24),
+            |_| {},
+        );
+        let rows = record_rows(&list);
+        assert_eq!(rows[0], "step time tokens cost");
+        assert_eq!(rows[2], "✓ tests 3.0s");
+        assert_eq!(rows[10], "● cats › pause 0.6s sleep 1");
+    }
+
+    /// §3.5: below three finished runs of the document, the run's
+    /// end has no usual total -- no shipped frame exercises this (every one
     /// has `demo.yml`'s own three `hist/run-h*` runs to go on), so
     /// this builds the same run with a brand new, empty history
     /// directory instead of `demo_history`'s populated one.
@@ -28466,46 +16459,6 @@ mod tape_frame_goldens {
             run_end, None,
             "an empty history directory gives no usual total"
         );
-
-        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
-        let zone = frame_zone();
-        let mut app = crate::keys::App::new(false);
-        app.selected_path = Some("prime.gate.reply".to_string());
-        app.follow = false;
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &zone,
-            no_animation: true,
-        };
-        let backend = TestBackend::new(120, 30);
-        let mut terminal = Terminal::new(backend).unwrap();
-        terminal
-            .draw(|f| {
-                draw_tape(
-                    f,
-                    f.area(),
-                    &tape_screen,
-                    &_rendered.header,
-                    &mut app,
-                    None,
-                    &ctx,
-                    0,
-                    now,
-                )
-            })
-            .unwrap();
-        let text: String = terminal
-            .backend()
-            .buffer()
-            .content()
-            .iter()
-            .map(|cell| cell.symbol())
-            .collect();
-        assert!(
-            text.contains("ETA — · no history yet"),
-            "Run End's own row must read the §3.5 fallback text without history"
-        );
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -28517,8 +16470,10 @@ mod tape_frame_goldens {
         process: oscilloscope_core::model::ProcessState,
         now: &str,
         engine: &str,
-        column_ms: u64,
-    ) -> (RenderState, oscilloscope_core::screens::SignalScreen) {
+    ) -> (
+        RenderState,
+        oscilloscope_core::spending_screen::SpendingScreen,
+    ) {
         let mut model = oscilloscope_core::model::RunModel::new();
         observe_all_events(&mut model, events);
         let mut rendered = oscilloscope_core::render::build_folded(
@@ -28543,498 +16498,21 @@ mod tape_frame_goldens {
             now,
         );
         let flat = oscilloscope_core::model::flatten_state(state);
-        let signal_screen = oscilloscope_core::screens::build_signal(
-            &rendered.rows,
-            &rendered.unfolded_rows,
-            &rendered.header,
-            &flat,
+        let source = oscilloscope_core::spending::SpendingSource {
+            rows: &rendered.unfolded_rows,
+            flat: &flat,
             plan,
-            &model,
-            Some(state),
-            column_ms,
-            None,
-            None,
+            header: &rendered.header,
+            state: Some(state),
+            model: &model,
             now,
-            true,
-            &Default::default(),
+        };
+        let signal_screen = oscilloscope_core::spending_screen::SpendingScreen::build(
+            &source,
+            &rendered.rows,
+            None,
         );
         (rendered, signal_screen)
-    }
-
-    /// [`build_signal_screen`]'s own long-fixture sibling: `do.yml`
-    /// as the document name (never `demo.yml`), and no history at
-    /// all -- the long fixture has none of its own, so Usual/ETA
-    /// read as the no-history rule already does everywhere else.
-    fn build_long_signal_screen(
-        plan: &oscilloscope_core::plan::PlanTree,
-        state: &serde_json::Value,
-        events: &[serde_json::Value],
-        process: oscilloscope_core::model::ProcessState,
-        now: &str,
-        column_ms: u64,
-    ) -> (RenderState, oscilloscope_core::screens::SignalScreen) {
-        let history =
-            crate::history_io::HistoryHandle::for_run(None, "do.yml".to_string(), None, None);
-        let mut model = oscilloscope_core::model::RunModel::new();
-        observe_all_events(&mut model, events);
-        let mut rendered = oscilloscope_core::render::build_folded(
-            "do.yml",
-            "cof 0.1.0",
-            plan,
-            &mut model,
-            Some(state),
-            process,
-            0.0,
-            now,
-            &[],
-            true,
-            &Default::default(),
-        );
-        crate::history_io::apply_history(
-            &history,
-            &mut rendered.header,
-            Some(state),
-            &model,
-            plan,
-            now,
-        );
-        let flat = oscilloscope_core::model::flatten_state(state);
-        let signal_screen = oscilloscope_core::screens::build_signal(
-            &rendered.rows,
-            &rendered.unfolded_rows,
-            &rendered.header,
-            &flat,
-            plan,
-            &model,
-            Some(state),
-            column_ms,
-            None,
-            None,
-            now,
-            true,
-            &Default::default(),
-        );
-        (rendered, signal_screen)
-    }
-
-    /// Signal's own status line (§3.2's "newest finished step"):
-    /// `drafts.iter_1.draft` finishes 2 ms after `gate.reply`, but
-    /// the frame still reads `gate › reply finished` -- at the
-    /// 120x30 tier's own row (y=28).
-    const SIGNAL_STATUS_LINE_READS_AN_EARLIER_STEP_120X30: [(u16, u16); 42] = [
-        (3, 28),
-        (4, 28),
-        (5, 28),
-        (6, 28),
-        (7, 28),
-        (8, 28),
-        (10, 28),
-        (11, 28),
-        (12, 28),
-        (13, 28),
-        (14, 28),
-        (15, 28),
-        (16, 28),
-        (17, 28),
-        (18, 28),
-        (20, 28),
-        (21, 28),
-        (22, 28),
-        (23, 28),
-        (24, 28),
-        (25, 28),
-        (26, 28),
-        (27, 28),
-        (28, 28),
-        (29, 28),
-        (30, 28),
-        (31, 28),
-        (32, 28),
-        (33, 28),
-        (34, 28),
-        (35, 28),
-        (36, 28),
-        (38, 28),
-        (39, 28),
-        (40, 28),
-        (41, 28),
-        (42, 28),
-        (43, 28),
-        (44, 28),
-        (45, 28),
-        (46, 28),
-        (47, 28),
-    ];
-
-    /// Same reason as
-    /// [`SIGNAL_STATUS_LINE_READS_AN_EARLIER_STEP_120X30`], at the
-    /// 80x24 tier's own row (y=22).
-    const SIGNAL_STATUS_LINE_READS_AN_EARLIER_STEP_80X24: [(u16, u16); 42] = [
-        (3, 22),
-        (4, 22),
-        (5, 22),
-        (6, 22),
-        (7, 22),
-        (8, 22),
-        (10, 22),
-        (11, 22),
-        (12, 22),
-        (13, 22),
-        (14, 22),
-        (15, 22),
-        (16, 22),
-        (17, 22),
-        (18, 22),
-        (20, 22),
-        (21, 22),
-        (22, 22),
-        (23, 22),
-        (24, 22),
-        (25, 22),
-        (26, 22),
-        (27, 22),
-        (28, 22),
-        (29, 22),
-        (30, 22),
-        (31, 22),
-        (32, 22),
-        (33, 22),
-        (34, 22),
-        (35, 22),
-        (36, 22),
-        (38, 22),
-        (39, 22),
-        (40, 22),
-        (41, 22),
-        (42, 22),
-        (43, 22),
-        (44, 22),
-        (45, 22),
-        (46, 22),
-        (47, 22),
-    ];
-
-    #[allow(clippy::too_many_arguments)]
-    fn assert_signal_frame(
-        name: &str,
-        width: u16,
-        height: u16,
-        rendered: &RenderState,
-        signal_screen: &oscilloscope_core::screens::SignalScreen,
-        now: &str,
-        allowed_cells: &[(u16, u16)],
-    ) {
-        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
-        let mock = parse_mock(name, &theme);
-        let zone = frame_zone();
-        let mut app = crate::keys::App::new(false);
-        app.screen = oscilloscope_core::screens::Screen::Signal;
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &zone,
-            no_animation: true,
-        };
-        let backend = TestBackend::new(width, height);
-        let mut terminal = Terminal::new(backend).unwrap();
-        terminal
-            .draw(|f| {
-                draw(
-                    f,
-                    rendered,
-                    None,
-                    &[],
-                    &mut app,
-                    None,
-                    &ctx,
-                    0,
-                    now,
-                    None,
-                    None,
-                    None,
-                    Some(signal_screen),
-                    None,
-                )
-            })
-            .unwrap();
-        assert_matches_mock(terminal.backend().buffer(), &mock, name, allowed_cells);
-    }
-
-    #[test]
-    fn signal_normal_120x30_matches_the_frame() {
-        let plan = demo_plan();
-        let (_history_dir, history) = demo_history();
-        let now = RUN2_FROZEN_NOW;
-        let (state, events) = run2_frozen_at_3_62s();
-        let (rendered, signal_screen) = build_signal_screen(
-            &plan,
-            &history,
-            &state,
-            &events,
-            oscilloscope_core::model::ProcessState::Running,
-            now,
-            "cof 0.1.0",
-            100,
-        );
-        assert_signal_frame(
-            "signal--normal--120x30",
-            120,
-            30,
-            &rendered,
-            &signal_screen,
-            now,
-            &SIGNAL_STATUS_LINE_READS_AN_EARLIER_STEP_120X30,
-        );
-    }
-
-    #[test]
-    fn signal_normal_80x24_matches_the_frame() {
-        let plan = demo_plan();
-        let (_history_dir, history) = demo_history();
-        let now = RUN2_FROZEN_NOW;
-        let (state, events) = run2_frozen_at_3_62s();
-        let (rendered, signal_screen) = build_signal_screen(
-            &plan,
-            &history,
-            &state,
-            &events,
-            oscilloscope_core::model::ProcessState::Running,
-            now,
-            "cof 0.1.0",
-            100,
-        );
-        assert_signal_frame(
-            "signal--normal--80x24",
-            80,
-            24,
-            &rendered,
-            &signal_screen,
-            now,
-            &SIGNAL_STATUS_LINE_READS_AN_EARLIER_STEP_80X24,
-        );
-    }
-
-    /// Issue #862: a live moment 232 s into the long fixture's own
-    /// four-minute run -- the run strip shows every pass's own
-    /// burst so far, growing left to right as the sent column grows
-    /// pass to pass; the detail stays at its own default zoom,
-    /// following Now.
-    #[test]
-    fn signal_long_187x61_matches_the_frame() {
-        let plan = long_plan();
-        let now = LONG_LIVE_NOW;
-        let (state, events) = long_frozen_at_232s();
-        let (rendered, signal_screen) = build_long_signal_screen(
-            &plan,
-            &state,
-            &events,
-            oscilloscope_core::model::ProcessState::Running,
-            now,
-            100,
-        );
-        assert_signal_frame(
-            "signal--long--187x61",
-            187,
-            61,
-            &rendered,
-            &signal_screen,
-            now,
-            &[],
-        );
-    }
-
-    #[test]
-    fn signal_long_120x30_matches_the_frame() {
-        let plan = long_plan();
-        let now = LONG_LIVE_NOW;
-        let (state, events) = long_frozen_at_232s();
-        let (rendered, signal_screen) = build_long_signal_screen(
-            &plan,
-            &state,
-            &events,
-            oscilloscope_core::model::ProcessState::Running,
-            now,
-            100,
-        );
-        assert_signal_frame(
-            "signal--long--120x30",
-            120,
-            30,
-            &rendered,
-            &signal_screen,
-            now,
-            &[],
-        );
-    }
-
-    #[test]
-    fn signal_long_80x24_matches_the_frame() {
-        let plan = long_plan();
-        let now = LONG_LIVE_NOW;
-        let (state, events) = long_frozen_at_232s();
-        let (rendered, signal_screen) = build_long_signal_screen(
-            &plan,
-            &state,
-            &events,
-            oscilloscope_core::model::ProcessState::Running,
-            now,
-            100,
-        );
-        assert_signal_frame(
-            "signal--long--80x24",
-            80,
-            24,
-            &rendered,
-            &signal_screen,
-            now,
-            &[],
-        );
-    }
-
-    /// Issue #862: once the run has ended, the detail opens with its
-    /// own last burst in view with no key press -- the seconds row
-    /// reads the run's own final seconds, never Now's own default
-    /// window from wherever it last was.
-    #[test]
-    fn signal_ended_187x61_matches_the_frame() {
-        let plan = long_plan();
-        let now = LONG_ENDED_NOW;
-        let (state, events) = long_ended();
-        let (rendered, signal_screen) = build_long_signal_screen(
-            &plan,
-            &state,
-            &events,
-            oscilloscope_core::model::ProcessState::exited(false),
-            now,
-            100,
-        );
-        assert_signal_frame(
-            "signal--ended--187x61",
-            187,
-            61,
-            &rendered,
-            &signal_screen,
-            now,
-            &[],
-        );
-    }
-
-    /// Issue #690: scrubbed to column 24 (cutoff 2.5s into the run2
-    /// fixture, before `tests` has finished and well before `drafts`
-    /// has even started) the step rows and the Now pane reconstruct
-    /// that instant -- `tests` still shows running, not the finished
-    /// row and the busy `drafts` loop the live state at `now` (3.62s)
-    /// actually has. A pinned golden, not a design frame: no `.mock`
-    /// fixture shows a scrubbed column.
-    #[test]
-    fn signal_scrubbed_to_a_past_column_reconstructs_the_run2_fixture() {
-        let plan = demo_plan();
-        let (_history_dir, history) = demo_history();
-        let now = RUN2_FROZEN_NOW;
-        let (state, events) = run2_frozen_at_3_62s();
-        let mut model = oscilloscope_core::model::RunModel::new();
-        observe_all_events(&mut model, &events);
-        let mut rendered = oscilloscope_core::render::build_folded(
-            "demo.yml",
-            "cof 0.1.0",
-            &plan,
-            &mut model,
-            Some(&state),
-            oscilloscope_core::model::ProcessState::Running,
-            0.0,
-            now,
-            &[],
-            true,
-            &Default::default(),
-        );
-        crate::history_io::apply_history(
-            &history,
-            &mut rendered.header,
-            Some(&state),
-            &model,
-            &plan,
-            now,
-        );
-        let flat = oscilloscope_core::model::flatten_state(&state);
-        let signal_screen = oscilloscope_core::screens::build_signal(
-            &rendered.rows,
-            &rendered.unfolded_rows,
-            &rendered.header,
-            &flat,
-            &plan,
-            &model,
-            Some(&state),
-            100,
-            Some(24),
-            None,
-            now,
-            true,
-            &Default::default(),
-        );
-        assert_eq!(
-            signal_screen.step_rows.len(),
-            2,
-            "tests still running, gate and drafts not started yet: {:?}",
-            signal_screen.step_rows
-        );
-        assert_eq!(signal_screen.step_rows[0].label, "kind");
-        assert_eq!(signal_screen.step_rows[1].label, "tests");
-        assert_eq!(signal_screen.step_rows[1].status, StatusKind::Running);
-
-        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
-        let zone = frame_zone();
-        let mut app = crate::keys::App::new(false);
-        app.screen = oscilloscope_core::screens::Screen::Signal;
-        // The chart draws the scrub cursor from the screen model's
-        // `cursor_col` (`Some(24)` above). The app's own
-        // `signal_cursor_col` is set too, because that is the state the
-        // TUI is in while scrubbing: the shared selection follows the
-        // step under the cursor.
-        app.signal_cursor_col = Some(24);
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &zone,
-            no_animation: true,
-        };
-        let backend = TestBackend::new(120, 30);
-        let mut terminal = Terminal::new(backend).unwrap();
-        terminal
-            .draw(|f| {
-                draw(
-                    f,
-                    &rendered,
-                    None,
-                    &[],
-                    &mut app,
-                    None,
-                    &ctx,
-                    0,
-                    now,
-                    None,
-                    None,
-                    None,
-                    Some(&signal_screen),
-                    None,
-                )
-            })
-            .unwrap();
-        // The scrub cursor is a background tint down the chart, which
-        // the text snapshot below can't show, so its column is checked
-        // here: cutoff 2.5s is 12 columns (100 ms each) left of Now's
-        // sweep at 3.62s, on the chart's own first sent row -- row 2
-        // for the header band and the chart's own border, plus the
-        // run strip's own two rows above the sent rows (issue #862).
-        let buf = terminal.backend().buffer();
-        let sent_row = 2 + SIGNAL_STRIP_ROWS;
-        let sweep_x = (0..buf.area.width)
-            .find(|&x| buf[(x, sent_row)].symbol() == "┃")
-            .expect("Now's sweep is drawn on the chart's first sent row");
-        let tinted: Vec<u16> = (0..buf.area.width)
-            .filter(|&x| buf[(x, sent_row)].bg == theme.selection_bg)
-            .collect();
-        assert_eq!(tinted, vec![sweep_x - 12], "the scrub cursor's column");
-        insta::assert_snapshot!(terminal.backend().to_string());
     }
 
     /// `main.rs`'s own `push_story_line` filter, reproduced here
@@ -29289,6 +16767,16 @@ mod tape_frame_goldens {
         rendered: &RenderState,
         screen: &oscilloscope_core::screens::FlowScreen,
         now: &str,
+        size: (u16, u16),
+    ) -> App {
+        flow_lists_drawn_by(App::new(false), rendered, screen, now, size)
+    }
+
+    fn flow_lists_drawn_by(
+        mut app: App,
+        rendered: &RenderState,
+        screen: &oscilloscope_core::screens::FlowScreen,
+        now: &str,
         (width, height): (u16, u16),
     ) -> App {
         let theme = Theme::for_name(ThemeName::CatppuccinMocha);
@@ -29299,7 +16787,6 @@ mod tape_frame_goldens {
             zone: &zone,
             no_animation: true,
         };
-        let mut app = App::new(false);
         app.screen = oscilloscope_core::screens::Screen::Flow;
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         terminal
@@ -29321,12 +16808,33 @@ mod tape_frame_goldens {
         app
     }
 
+    /// `check` follows a lane, a pass that runs its steps one after the
+    /// other: on the timeline `↓` goes on from that pass's first call.
+    #[test]
+    fn flow_down_on_the_timeline_goes_on_from_the_followed_lane() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let (rendered, screen, now) = build_lanes_flow_screen("check", None);
+        let lane = oscilloscope_core::track::followed_row(&screen.track).unwrap();
+        let mut app = App::new(false);
+        app.flow_timeline = true;
+        app.flow_followed_row = Some(lane.to_string());
+        let mut app = flow_lists_drawn_by(app, &rendered, &screen, &now, (187, 61));
+        let from = app.flow_followed_call.clone().unwrap();
+        assert!(from.starts_with(&format!("{lane}.")), "{from} in {lane}");
+        let at = app.flow_opened_rows.iter().position(|row| *row == from);
+        let next = app.flow_opened_rows[at.unwrap() + 1].clone();
+        assert!(at.unwrap() > 0, "not the first row, which `↓` starts from");
+        let down = KeyEvent::new(KeyCode::Down, KeyModifiers::NONE);
+        app.handle_key(down, &[], &[], true, false, None);
+        assert_eq!(app.selected_path, Some(next));
+    }
+
     /// At 120×30 `Start` gives way and `build`'s two lanes only count
     /// seven and nine of their calls; the keys pass over them.
     #[test]
     fn flow_keys_reach_only_what_is_drawn() {
         let (rendered, screen, now) = build_lanes_flow_screen("build", None);
-        let app = flow_lists_drawn(&rendered, &screen, &now, (187, 61));
+        let app = flow_lists_drawn(&rendered, &screen, &now, (187, 70));
         let all = (app.flow_phase_stations, app.flow_opened_rows);
         assert_eq!(all.0.first().map(String::as_str), Some("prime"));
         let app = flow_lists_drawn(&rendered, &screen, &now, (120, 30));
@@ -29376,7 +16884,7 @@ mod tape_frame_goldens {
                 &[],
                 false,
                 false,
-                &[],
+                None,
             );
         };
         press(&mut app, KeyCode::Left);
@@ -29396,22 +16904,485 @@ mod tape_frame_goldens {
         fixtures_dir().join("lanes")
     }
 
-    /// The lanes fixture's own moment `which`, its clock held at
-    /// `taken-at`, after the ten earlier runs in its history; the
-    /// followed row is selected unless `selected` names another.
-    fn build_lanes_flow_screen(
-        which: &str,
-        selected: Option<&str>,
-    ) -> (RenderState, oscilloscope_core::screens::FlowScreen, String) {
+    use crate::keys::RunsState;
+    use oscilloscope_core::runs::RunsScreen;
+
+    /// The instant the Runs frames share.
+    const RUNS_NOW: &str = "2026-12-22T01:49:30.000Z";
+
+    /// `value` with every timestamp in it moved by `offset`.
+    fn shift_timestamps(value: &mut serde_json::Value, offset: chrono::Duration) {
+        match value {
+            serde_json::Value::String(text) if text.len() >= 20 => {
+                if let Ok(ts) = chrono::DateTime::parse_from_rfc3339(text) {
+                    *text = (ts + offset).to_rfc3339_opts(chrono::SecondsFormat::Micros, true);
+                }
+            }
+            serde_json::Value::Array(items) => {
+                items.iter_mut().for_each(|v| shift_timestamps(v, offset));
+            }
+            serde_json::Value::Object(fields) => {
+                fields
+                    .values_mut()
+                    .for_each(|v| shift_timestamps(v, offset));
+            }
+            _ => {}
+        }
+    }
+
+    /// A run's files as osi reads them.
+    struct LanesRun {
+        state: serde_json::Value,
+        events: Vec<serde_json::Value>,
+        transcripts: std::path::PathBuf,
+        plan: oscilloscope_core::plan::PlanTree,
+        /// When they were as they are.
+        taken: chrono::DateTime<chrono::Utc>,
+    }
+
+    /// A moment of the lanes fixture, or one of its earlier runs
+    /// (`hist/run-h4`).
+    fn lanes_run(which: &str) -> LanesRun {
+        let earlier = which.starts_with("hist/");
+        let moment = lanes_fixture_dir().join(if earlier { "" } else { "cof" });
+        let moment = moment.join(which);
+        let ended = which == "ended";
+        let state = load_json(&moment.join(if ended {
+            "state.json"
+        } else {
+            "state.live.json"
+        }));
+        let events = std::fs::read_to_string(moment.join("events.jsonl")).unwrap_or_default();
+        let events: Vec<serde_json::Value> = events
+            .lines()
+            .filter(|l| !l.is_empty())
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        let instant = |ts: &serde_json::Value| {
+            let ts = chrono::DateTime::parse_from_rfc3339(ts.as_str().unwrap()).unwrap();
+            ts.to_utc()
+        };
+        let taken = if ended {
+            instant(&events.last().unwrap()["ts"])
+        } else if earlier {
+            instant(&state["prime"]["meta"]["completed_at"])
+        } else {
+            let taken = std::fs::read_to_string(moment.join("taken-at")).unwrap();
+            let millis = (taken.trim().parse::<f64>().unwrap() * 1000.0).round() as i64;
+            chrono::DateTime::from_timestamp_millis(millis).unwrap()
+        };
+        LanesRun {
+            state,
+            events,
+            transcripts: moment.join("transcripts"),
+            plan: lanes_plan(&lanes_fixture_dir()),
+            taken,
+        }
+    }
+
+    /// The fixture's run up to the check that failed in `repo-b`, as if
+    /// nothing handled that failure and it had ended the run there.
+    fn lanes_run_failed_by_its_check() -> LanesRun {
+        let mut run = lanes_run("ended");
+        let failed = run
+            .events
+            .iter()
+            .position(|e| e["ev"] == "end" && e["ok"] == false)
+            .unwrap();
+        run.events.truncate(failed + 1);
+        let (at, path) = (
+            run.events[failed]["ts"].clone(),
+            run.events[failed]["path"].as_str().unwrap().to_string(),
+        );
+        run.events
+            .push(serde_json::json!({"v": 1, "ts": at, "ev": "run_end", "ok": false}));
+        let mut node = &run.state;
+        for part in path.split('.') {
+            node = &node[part];
+        }
+        let end = node["meta"]["completed_at"].as_str().unwrap().to_string();
+        let error = node["meta"]["error"].clone();
+        stop_state_at(&mut run.state, &end);
+        // A failure ends every step that had started, its containers
+        // and the calls beside it too, and the engine counts them all.
+        let mut totals = serde_json::json!({
+            "effects_run": run.events.iter().filter(|e| e["ev"] == "start").count(),
+        });
+        for key in ["tokens_sent", "tokens_received", "cost_usd"] {
+            totals[key] = sum_of(&run.state["prime"], key);
+        }
+        // What the failure went through on its way out.
+        let mut node = &mut run.state;
+        for part in path.split('.') {
+            node = &mut node[part];
+            if node["meta"].is_object() {
+                node["meta"]["completed_at"] = end.clone().into();
+                node["meta"]["error"] = error.clone();
+            }
+        }
+        let last_run = &mut run.state["runtime"]["last_run"];
+        last_run["completed_at"] = end.into();
+        last_run["totals"] = totals;
+        let taken = run.events.last().unwrap()["ts"].as_str().unwrap();
+        run.taken = chrono::DateTime::parse_from_rfc3339(taken)
+            .unwrap()
+            .to_utc();
+
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("parts")).unwrap();
+        for part in std::fs::read_dir(lanes_fixture_dir().join("parts")).unwrap() {
+            let part = part.unwrap();
+            let text = std::fs::read_to_string(part.path()).unwrap();
+            let text = text.replace("on_error: continue", "on_error: fail");
+            std::fs::write(dir.path().join("parts").join(part.file_name()), text).unwrap();
+        }
+        for file in ["change.yml", "config.json", "replies.yaml"] {
+            std::fs::copy(lanes_fixture_dir().join(file), dir.path().join(file)).unwrap();
+        }
+        run.plan = lanes_plan(dir.path());
+        run
+    }
+
+    /// The sum of `meta.<key>` over the steps of `node`.
+    fn sum_of(node: &serde_json::Value, key: &str) -> serde_json::Value {
+        fn walk(node: &serde_json::Value, key: &str, tokens: &mut u64, cost: &mut f64) {
+            let figure = &node["meta"][key];
+            *tokens += figure.as_u64().unwrap_or(0);
+            *cost += figure.as_f64().unwrap_or(0.0);
+            let children = node.as_object().into_iter().flatten();
+            for (_, child) in children.filter(|(name, _)| *name != "meta" && *name != "value") {
+                walk(child, key, tokens, cost);
+            }
+        }
+        let (mut tokens, mut cost) = (0, 0.0);
+        walk(node, key, &mut tokens, &mut cost);
+        if key == "cost_usd" {
+            cost.into()
+        } else {
+            tokens.into()
+        }
+    }
+
+    /// Takes what came after `end` out of a finished run's state: steps
+    /// that hadn't started, and the ends of those that still ran.
+    fn stop_state_at(value: &mut serde_json::Value, end: &str) {
+        let Some(node) = value.as_object_mut() else {
+            return;
+        };
+        let after =
+            |meta: &serde_json::Value, key: &str| meta[key].as_str().is_some_and(|ts| ts > end);
+        node.retain(|key, child| key == "meta" || !after(&child["meta"], "created_at"));
+        if node.get("meta").is_some_and(|m| after(m, "completed_at")) {
+            node.insert("value".to_string(), serde_json::Value::Null);
+            let meta = node["meta"].as_object_mut().unwrap();
+            meta.retain(|key, _| !key.starts_with("tokens_") && key != "cost_usd");
+            meta.insert("completed_at".to_string(), serde_json::Value::Null);
+        }
+        let children = node.iter_mut().filter(|(key, _)| *key != "meta");
+        children.for_each(|(_, child)| stop_state_at(child, end));
+    }
+
+    /// `run` as a run called `name` on Runs, its clock moved so that it
+    /// was taken `ago` seconds before [`RUNS_NOW`].
+    fn build_lanes_run(run: LanesRun, name: &str, ago: f64) -> oscilloscope_core::runs::RunBlock {
         use oscilloscope_core::model::{ProcessState, RunModel};
-        let dir = lanes_fixture_dir();
+        let LanesRun {
+            mut state,
+            mut events,
+            transcripts,
+            plan,
+            taken,
+        } = run;
+        let (_, _history_dir, history) = lanes_plan_and_history();
+        let now = chrono::DateTime::parse_from_rfc3339(RUNS_NOW)
+            .unwrap()
+            .to_utc();
+        let offset = now - chrono::Duration::milliseconds((ago * 1000.0) as i64) - taken;
+        shift_timestamps(&mut state, offset);
+        events.iter_mut().for_each(|e| shift_timestamps(e, offset));
+        let mut model = RunModel::new();
+        build_story_lines(&events, &state, &plan, &mut model, false);
+        let process = if oscilloscope_core::model::run_ended(&state) {
+            ProcessState::exited(false)
+        } else {
+            ProcessState::Running
+        };
+        let mut rendered = oscilloscope_core::render::build_folded(
+            "change.yml",
+            "watch",
+            &plan,
+            &mut model,
+            Some(&state),
+            process,
+            0.0,
+            RUNS_NOW,
+            &[],
+            true,
+            &Default::default(),
+        );
+        crate::history_io::apply_history(
+            &history,
+            &mut rendered.header,
+            Some(&state),
+            &model,
+            &plan,
+            RUNS_NOW,
+        );
+        let flat = model.flatten_run_state(&state);
+        let mut track = oscilloscope_core::rail::build_level_track(
+            &rendered.unfolded_rows,
+            &flat,
+            &plan,
+            &rendered.header,
+            Some(&state),
+            &frame_zone(),
+            &model,
+            RUNS_NOW,
+            "prime",
+        );
+        oscilloscope_core::track::add_transcripts(&mut track, RUNS_NOW, &mut |transcript| {
+            let file = std::path::Path::new(&transcript.path).file_name()?;
+            let transcript = oscilloscope_core::transcript::StepTranscript {
+                path: transcripts.join(file).to_str()?.to_string(),
+                ..transcript.clone()
+            };
+            let view = oscilloscope_core::observe::read_step_transcript(&transcript, 1 << 20);
+            Some(std::rc::Rc::new(view))
+        });
+        let identity = oscilloscope_core::runs::RunIdentity {
+            key: name.to_string(),
+            name: name.to_string(),
+            document: "change.yml".to_string(),
+            recorded_end: None,
+        };
+        oscilloscope_core::runs::build_block(
+            identity,
+            rendered,
+            track,
+            &plan,
+            &model,
+            Some(&state),
+            RUNS_NOW,
+        )
+    }
+
+    fn draw_runs_text(
+        screen: &RunsScreen,
+        state: &RunsState,
+        scan_enabled: bool,
+        width: u16,
+        height: u16,
+    ) -> String {
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let zone = frame_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal
+            .draw(|f| crate::runs_screen::draw_runs(f, screen, state, scan_enabled, RUNS_NOW, &ctx))
+            .unwrap();
+        terminal.backend().to_string()
+    }
+
+    #[test]
+    fn runs_with_no_run_at_all_says_where_it_looked_and_how_to_start_one() {
+        let draw = |scan| {
+            let state = RunsState::default();
+            draw_runs_text(&RunsScreen::default(), &state, scan, 80, 24)
+        };
+        let screen = draw(true);
+        for wanted in [
+            "◌ Nothing Running",
+            "registry · process scan · live state in cwd · history",
+            "Start One",
+            "osi demo.yml config.json",
+            "osi watch ./run",
+            "osi --engine electricity …",
+        ] {
+            assert!(screen.contains(wanted), "{wanted:?} in:\n{screen}");
+        }
+        // `OSI_PROCESS_SCAN=0` turns off the current directory too.
+        let screen = draw(false);
+        assert!(screen.contains("Looked registry · history"), "{screen}");
+        assert!(!screen.contains("process scan"), "{screen}");
+    }
+
+    #[test]
+    fn runs_says_why_a_key_did_nothing_on_the_status_line() {
+        let state = RunsState {
+            note: Some("nightly's run directory is gone".to_string()),
+            ..RunsState::default()
+        };
+        let screen = draw_runs_text(&RunsScreen::default(), &state, true, 80, 24);
+        let status = screen.lines().nth(22).unwrap();
+        assert!(
+            status.contains("nightly's run directory is gone"),
+            "{status}"
+        );
+    }
+
+    #[test]
+    fn runs_below_60_columns_shows_the_too_small_notice() {
+        let state = RunsState::default();
+        let screen = draw_runs_text(&RunsScreen::default(), &state, true, 59, 24);
+        assert!(!screen.contains("Start One"), "{screen}");
+        let screen = draw_runs_text(&RunsScreen::default(), &state, true, 60, 24);
+        assert!(screen.contains("Start One"), "{screen}");
+    }
+
+    /// The five runs of the `runs--five` frames.
+    fn five_runs() -> Vec<oscilloscope_core::runs::RunBlock> {
+        let mut blocks = vec![
+            build_lanes_run(lanes_run("build"), "Order status", 0.0),
+            build_lanes_run(lanes_run("verify"), "Delivery windows", 0.0),
+        ];
+        blocks.extend(the_check_run_and_the_finished_two());
+        blocks
+    }
+
+    fn the_check_run_and_the_finished_two() -> Vec<oscilloscope_core::runs::RunBlock> {
+        vec![
+            build_lanes_run(lanes_run("check"), "Cart totals", 0.0),
+            build_lanes_run(lanes_run_failed_by_its_check(), "Refund rules", 74.0),
+            build_lanes_run(lanes_run("ended"), "Holiday hours", 38.0),
+        ]
+    }
+
+    /// The fixture's ten earlier runs, as the history has them.
+    fn lanes_earlier_runs(shown: &[&str]) -> Vec<oscilloscope_core::runs::EarlierRun> {
+        let (_, history_dir, _) = lanes_plan_and_history();
+        let records = oscilloscope_core::history::read_all_records(history_dir.path());
+        let shown = shown.iter().map(|id| id.to_string()).collect();
+        let mut runs = oscilloscope_core::runs::earlier_runs(&records, &shown, &|_| true);
+        // The fixture's records name no run directory.
+        runs.iter_mut().for_each(|run| run.openable = true);
+        runs
+    }
+
+    /// Compares all of Runs with a frame, every row and style, but for
+    /// the key bar's `t Timeline`, which comes with the clock: `x Dismiss`
+    /// is compared where it moves to without it, and from there to
+    /// `? Help` the row must be blank.
+    fn assert_runs_frame(name: &str, screen: &RunsScreen) {
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let mock = parse_mock(name, &theme);
+        let zone = frame_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let state = RunsState::default();
+        let mut terminal = Terminal::new(TestBackend::new(mock.width, mock.height)).unwrap();
+        terminal
+            .draw(|f| crate::runs_screen::draw_runs(f, screen, &state, true, RUNS_NOW, &ctx))
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        let (key_bar, edge) = (mock.height - 1, mock.width - 1);
+        let want_row = |y: u16| -> String { mock.cells[y as usize].iter().map(|c| c.0).collect() };
+        let mut wrong: Vec<String> = Vec::new();
+        // Compares `len` cells of a row, from a column of each on.
+        let mut compare = |y: u16, (got_x, want_x): (u16, u16), len: u16| {
+            let cells = (0..len).find_map(|i| {
+                let want = &mock.cells[y as usize][(want_x + i) as usize];
+                cell_mismatch(&buffer[(got_x + i, y)], want).map(|how| (want_x + i, how))
+            });
+            if let Some((x, how)) = cells {
+                let got: String = (0..mock.width).map(|x| buffer[(x, y)].symbol()).collect();
+                wrong.push(format!(
+                    "row {y}, column {x}: {how}\n want {}\n got  {got}",
+                    want_row(y)
+                ));
+            }
+        };
+        for y in 0..key_bar {
+            // The frame files leave these rows' last blank unstyled.
+            let last_blank = y == 0 || y + 1 == key_bar;
+            let len = if last_blank { edge } else { mock.width };
+            compare(y, (0, 0), len);
+        }
+        let keys = want_row(key_bar);
+        let start = |what: &str| -> u16 {
+            let at = keys.find(what);
+            let at = at.unwrap_or_else(|| panic!("{name}: no {what:?} in {keys:?}"));
+            keys[..at].chars().count() as u16
+        };
+        let (timeline, dismiss, help) = (start("t Timeline"), start("x Dismiss"), start("? Help"));
+        let dismiss_len = "x Dismiss".len() as u16;
+        let gap: String = (timeline + dismiss_len..help)
+            .map(|x| buffer[(x, key_bar)].symbol())
+            .collect();
+        assert_eq!(gap.trim(), "", "{name}: between x Dismiss and ? Help");
+        compare(key_bar, (0, 0), timeline);
+        compare(key_bar, (timeline, dismiss), dismiss_len);
+        compare(key_bar, (help, help), edge - help);
+        assert!(wrong.is_empty(), "{name}:\n{}", wrong.join("\n"));
+    }
+
+    #[test]
+    fn runs_five_187x61_matches_the_frame() {
+        let screen = RunsScreen::new(five_runs(), lanes_earlier_runs(&[]));
+        assert_runs_frame("runs--five--187x61", &screen);
+    }
+
+    #[test]
+    fn runs_five_120x30_matches_the_frame() {
+        let screen = RunsScreen::new(five_runs(), lanes_earlier_runs(&[]));
+        assert_runs_frame("runs--five--120x30", &screen);
+    }
+
+    #[test]
+    fn runs_five_80x24_matches_the_frame() {
+        let screen = RunsScreen::new(five_runs(), lanes_earlier_runs(&[]));
+        assert_runs_frame("runs--five--80x24", &screen);
+    }
+
+    /// One run going, its lanes and calls opened, and three finished:
+    /// the third is the latest of the earlier ones, not dismissed yet
+    /// and the first of its document, so it has no usual.
+    #[test]
+    fn runs_one_running_187x61_matches_the_frame() {
+        let earlier = lanes_earlier_runs(&[]);
+        let latest = &earlier[0];
+        let which = (1..=10)
+            .map(|n| format!("hist/run-h{n}"))
+            .find(|which| lanes_run(which).state["_run_id"] == latest.key.as_str())
+            .unwrap();
+        let run = lanes_run(&which);
+        let now = chrono::DateTime::parse_from_rfc3339(RUNS_NOW).unwrap();
+        let ago = (now.to_utc() - run.taken).as_seconds_f64();
+        let mut third = build_lanes_run(run, &latest.name, ago);
+        third.header.usual_dev_pct = None;
+        let mut blocks = the_check_run_and_the_finished_two();
+        blocks.push(third);
+        let screen = RunsScreen::new(blocks, lanes_earlier_runs(&[&latest.key]));
+        assert_runs_frame("runs--one-running--187x61", &screen);
+    }
+
+    fn lanes_plan(dir: &std::path::Path) -> oscilloscope_core::plan::PlanTree {
         let program = oscilloscope_core::plan::compile(
             &dir.join("change.yml"),
             Some(&dir.join("config.json")),
             &indexmap::IndexMap::new(),
         )
         .unwrap_or_else(|e| panic!("lanes/change.yml doesn't compile: {e}"));
-        let plan = oscilloscope_core::plan::PlanTree::from_program(&program);
+        oscilloscope_core::plan::PlanTree::from_program(&program)
+    }
+
+    /// `lanes/change.yml` compiled, and its ten earlier runs as history.
+    fn lanes_plan_and_history() -> (
+        oscilloscope_core::plan::PlanTree,
+        tempfile::TempDir,
+        crate::history_io::HistoryHandle,
+    ) {
+        use oscilloscope_core::model::{ProcessState, RunModel};
+        let dir = lanes_fixture_dir();
+        let plan = lanes_plan(&dir);
         let history_dir = tempfile::tempdir().unwrap();
         for n in 1..=10 {
             let state = load_json(&dir.join(format!("hist/run-h{n}/state.live.json")));
@@ -29436,8 +17407,64 @@ mod tape_frame_goldens {
             None,
             None,
         );
+        (plan, history_dir, history)
+    }
+
+    /// A recorded moment of the `lanes` fixture, its clock held at
+    /// `taken-at`, after the ten earlier runs in its history.
+    struct LanesMoment {
+        rendered: RenderState,
+        plan: oscilloscope_core::plan::PlanTree,
+        model: oscilloscope_core::model::RunModel,
+        state: serde_json::Value,
+        story: Vec<oscilloscope_core::diff::LogLine>,
+        now: String,
+        dir: std::path::PathBuf,
+    }
+
+    /// Adds to every agent call the two lists the agent tool doesn't
+    /// record yet (#955), as the frames have them: a turn starts at the
+    /// reply before it in the transcript, and what its input grew over
+    /// the turn before is new.
+    fn add_turn_times(node: &mut serde_json::Value, transcripts: &std::path::Path) {
+        let Some(node) = node.as_object_mut() else {
+            return;
+        };
+        for (key, child) in node.iter_mut() {
+            if !matches!(key.as_str(), "raw" | "live") || child["turn_tokens"].is_null() {
+                add_turn_times(child, transcripts);
+                continue;
+            }
+            let name = child["transcript"].as_str().unwrap().rsplit('/').next();
+            let lines = std::fs::read_to_string(transcripts.join(name.unwrap())).unwrap();
+            let mut starts = Vec::new();
+            for line in lines.lines() {
+                let entry: serde_json::Value = serde_json::from_str(line).unwrap();
+                if starts.is_empty() || entry["type"] == "reply" {
+                    starts.push(entry["t"].clone());
+                }
+            }
+            let sent = child["turn_tokens"].as_array().unwrap().clone();
+            starts.truncate(sent.len());
+            let before = std::iter::once(serde_json::json!(0)).chain(sent.iter().cloned());
+            child["turn_cached_tokens"] = before.take(sent.len()).collect();
+            child["turn_started_at"] = starts.into();
+        }
+    }
+
+    fn lanes_moment(which: &str) -> LanesMoment {
+        use oscilloscope_core::model::{ProcessState, RunModel};
+        let dir = lanes_fixture_dir();
+        let (plan, _history_dir, history) = lanes_plan_and_history();
         let moment = dir.join("cof").join(which);
-        let state = load_json(&moment.join("state.live.json"));
+        let live = moment.join("state.live.json");
+        let (state, process) = if live.exists() {
+            (live, ProcessState::Running)
+        } else {
+            (moment.join("state.json"), ProcessState::exited(false))
+        };
+        let mut state = load_json(&state);
+        add_turn_times(&mut state, &moment.join("transcripts"));
         let taken: f64 = std::fs::read_to_string(moment.join("taken-at"))
             .unwrap()
             .trim()
@@ -29453,14 +17480,15 @@ mod tape_frame_goldens {
             .map(|l| serde_json::from_str(l).unwrap())
             .collect();
         let mut model = RunModel::new();
-        let story = build_story_lines(&events, &state, &plan, &mut model, false);
+        let ended = which == "ended";
+        let story = build_story_lines(&events, &state, &plan, &mut model, ended);
         let mut rendered = oscilloscope_core::render::build_folded(
             "change.yml",
             "watch",
             &plan,
             &mut model,
             Some(&state),
-            ProcessState::Running,
+            process,
             0.0,
             &now,
             &[],
@@ -29475,8 +17503,34 @@ mod tape_frame_goldens {
             &plan,
             &now,
         );
+        LanesMoment {
+            rendered,
+            plan,
+            model,
+            state,
+            story,
+            now,
+            dir: moment,
+        }
+    }
+
+    /// The Flow at a moment of the lanes fixture; the followed row is
+    /// selected unless `selected` names another.
+    fn build_lanes_flow_screen(
+        which: &str,
+        selected: Option<&str>,
+    ) -> (RenderState, oscilloscope_core::screens::FlowScreen, String) {
+        let LanesMoment {
+            rendered,
+            plan,
+            model,
+            state,
+            story,
+            now,
+            dir: moment,
+        } = lanes_moment(which);
         let flat = oscilloscope_core::model::flatten_state(&state);
-        let track = oscilloscope_core::rail::build_level_track(
+        let (mut track, timeline) = oscilloscope_core::rail::build_level_views(
             &rendered.unfolded_rows,
             &flat,
             &plan,
@@ -29486,11 +17540,22 @@ mod tape_frame_goldens {
             &model,
             &now,
             "prime",
+            true,
         );
+        oscilloscope_core::track::add_transcripts(&mut track, &now, &mut |transcript| {
+            let file = std::path::Path::new(&transcript.path).file_name()?;
+            let lines = oscilloscope_core::observe::tail_transcript_lines(
+                &moment.join("transcripts").join(file),
+                oscilloscope_core::observe::TRANSCRIPT_TAIL_BYTES,
+            );
+            let view =
+                oscilloscope_core::transcript::step_transcript_view(&lines, false, transcript);
+            Some(std::rc::Rc::new(view))
+        });
         let selected = selected
             .or_else(|| oscilloscope_core::track::followed_row(&track))
             .map(str::to_string);
-        let flow_screen = oscilloscope_core::screens::build_flow(
+        let mut flow_screen = oscilloscope_core::screens::build_flow(
             &rendered.unfolded_rows,
             &rendered.rows,
             &flat,
@@ -29506,25 +17571,618 @@ mod tape_frame_goldens {
             "prime",
             track,
         );
+        flow_screen.timeline = timeline;
         (rendered, flow_screen, now)
     }
 
-    /// Compares the whole screen with a frame. Inside the Flow pane
-    /// `decision_rows` are the frame's rows of decisions under their
-    /// phase and `blank_rows` those of a lone agent and `ahead`; the
-    /// pane is drawn again without the first kind's height, so every
-    /// other row keeps its place; the track draws no usual times yet
-    /// (issue #941): right of a waiting phase it is compared without
-    /// its padding, and `of ~`/`~`/`runs` figures not at all. The key
-    /// bar is compared without `t Timeline`. Nor does osi draw the
-    /// items that name a step on the status line (issue #956), which
-    /// is compared from the step's own name on.
-    fn assert_lanes_frame(
-        name: &str,
-        (which, selected): (&str, Option<&str>),
-        decision_rows: std::ops::Range<u16>,
-        blank_rows: std::ops::Range<u16>,
-    ) {
+    /// The Tape of a moment of the `lanes/` run, with `selected` or, on
+    /// a run that goes on, the call it follows.
+    fn draw_lanes_tape(
+        which: &str,
+        selected: Option<&str>,
+        size: (u16, u16),
+        change: impl FnOnce(&mut App),
+    ) -> ratatui::buffer::Buffer {
+        draw_lanes_tape_after(&[], which, selected, size, change)
+    }
+
+    /// [`draw_lanes_tape`] with `lines` written to the agents'
+    /// transcripts before their own.
+    fn draw_lanes_tape_after(
+        lines: &[serde_json::Value],
+        which: &str,
+        selected: Option<&str>,
+        size: (u16, u16),
+        change: impl FnOnce(&mut App),
+    ) -> ratatui::buffer::Buffer {
+        let LanesMoment {
+            rendered,
+            plan,
+            model,
+            state,
+            now,
+            dir,
+            ..
+        } = lanes_moment(which);
+        let flat = model.flatten_run_state(&state);
+        let ended = rendered.header.run_end_ts.is_some();
+        let selected = selected
+            .or_else(|| App::follow_target(&rendered.rows).filter(|_| !ended))
+            .map(str::to_string);
+        let selected = selected.as_deref();
+        let mut screen = oscilloscope_core::screens::build_tape(
+            &rendered.rows,
+            &rendered.unfolded_rows,
+            &rendered.header,
+            &flat,
+            &plan,
+            &model,
+            Some(&state),
+            selected,
+            false,
+            &now,
+        );
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let zone = frame_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let read = |of: &oscilloscope_core::transcript::StepTranscript| {
+            let file = std::path::Path::new(&of.path).file_name()?;
+            let mut read = lines.to_vec();
+            read.extend(oscilloscope_core::observe::tail_transcript_lines(
+                &dir.join("transcripts").join(file),
+                oscilloscope_core::observe::TRANSCRIPT_TAIL_BYTES,
+            ));
+            Some(oscilloscope_core::transcript::step_transcript_view(
+                &read, false, of,
+            ))
+        };
+        let transcript = screen.selected.as_ref().and_then(|step| {
+            let meta = &flat.get(&step.path)?.meta;
+            let path = (meta["live"]["transcript"].as_str())
+                .or_else(|| meta["raw"]["transcript"].as_str())?;
+            read(&oscilloscope_core::transcript::StepTranscript {
+                path: path.to_string(),
+                started: step.since_ts.clone(),
+                finished: step.finished_ts.clone(),
+            })
+        });
+        oscilloscope_core::record::add_transcript(&mut screen.record, &now, &mut |of| {
+            read(of).map(std::rc::Rc::new)
+        });
+        let mut app = App::new(false);
+        app.selected_path = selected.map(str::to_string);
+        change(&mut app);
+        let mut terminal = Terminal::new(TestBackend::new(size.0, size.1)).unwrap();
+        terminal
+            .draw(|f| {
+                draw(
+                    f,
+                    &rendered,
+                    None,
+                    &[],
+                    &mut app,
+                    None,
+                    &ctx,
+                    0,
+                    &now,
+                    Some(&screen),
+                    None,
+                    None,
+                    None,
+                    transcript.as_ref(),
+                )
+            })
+            .unwrap();
+        terminal.backend().buffer().clone()
+    }
+
+    /// The Tape of a run of `design/fixtures` that has ended, with
+    /// `selected` the row its end selected, after each of `keys`.
+    fn ended_tape_after(
+        run: &str,
+        selected: &str,
+        keys: &[crossterm::event::KeyCode],
+    ) -> (App, String) {
+        let run_dir = fixtures_dir().join(run);
+        let state = load_json(&run_dir.join("state.live.json"));
+        let events = load_events(&run_dir.join("events.jsonl"));
+        ended_tape_of((120, 30), &state, &events, selected, keys)
+    }
+
+    fn ended_tape_of(
+        (width, height): (u16, u16),
+        state: &serde_json::Value,
+        events: &[serde_json::Value],
+        selected: &str,
+        keys: &[crossterm::event::KeyCode],
+    ) -> (App, String) {
+        let plan = demo_plan();
+        let (_history_dir, history) = demo_history();
+        let now = state["runtime"]["last_run"]["completed_at"]
+            .as_str()
+            .unwrap();
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let zone = frame_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let mut app = App::new(false);
+        app.selected_path = Some(selected.to_string());
+        app.tape_run_end_target = Some(selected.to_string());
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        let mut keys = keys.iter();
+        loop {
+            let (rendered, screen) = build_tape_screen(
+                &plan,
+                &history,
+                state,
+                events,
+                oscilloscope_core::model::ProcessState::exited(false),
+                now,
+                "cof",
+                app.selected_path.as_deref(),
+                false,
+            );
+            terminal
+                .draw(|f| {
+                    draw(
+                        f,
+                        &rendered,
+                        None,
+                        &[],
+                        &mut app,
+                        Some(state),
+                        &ctx,
+                        0,
+                        now,
+                        Some(&screen),
+                        None,
+                        None,
+                        None,
+                        None,
+                    )
+                })
+                .unwrap();
+            let Some(&code) = keys.next() else { break };
+            let rows = crate::keys::visible_rows_for_tape(&app);
+            let rows: Vec<&oscilloscope_core::render::Row> = rows.iter().collect();
+            let key = crossterm::event::KeyEvent::new(code, crossterm::event::KeyModifiers::NONE);
+            app.handle_key(key, &rows, &[], false, false, None);
+        }
+        let buffer = terminal.backend().buffer();
+        let line = |y| {
+            let cells = (0..width).map(|x| buffer[(x, y)].symbol());
+            cells.collect::<String>()
+        };
+        let text = (0..height).map(line).collect::<Vec<_>>().join("\n");
+        (app, text)
+    }
+
+    /// Issue #704: a run that has ended can be browsed. The row its end
+    /// selected has the run's pane, and any other its own.
+    #[test]
+    fn moving_the_selection_on_an_ended_tape_shows_that_rows_details() {
+        use crossterm::event::KeyCode::{Down, Up};
+        let (_, text) = ended_tape_after("run2", "prime.flaky", &[]);
+        assert!(text.contains("Run · Ended"), "{text}");
+        let (app, text) = ended_tape_after("run2", "prime.flaky", &[Down]);
+        assert_eq!(app.selected_path.as_deref(), Some("prime.summary"));
+        assert!(text.contains("summary · Selected"), "{text}");
+        assert!(!text.contains("Run · Ended"), "{text}");
+        let (_, text) = ended_tape_after("run2", "prime.flaky", &[Down, Up]);
+        assert!(text.contains("Run · Ended"), "{text}");
+    }
+
+    #[test]
+    fn moving_the_selection_on_a_failed_tape_shows_that_rows_details() {
+        use crossterm::event::KeyCode::{Down, Up};
+        let (_, text) = ended_tape_after("run", "prime.tests", &[]);
+        assert!(text.contains("Run · Failed"), "{text}");
+        let (app, text) = ended_tape_after("run", "prime.tests", &[Up]);
+        assert_eq!(app.selected_path.as_deref(), Some("prime.kind"));
+        assert!(text.contains("kind · Selected"), "{text}");
+        assert!(!text.contains("Run · Failed"), "{text}");
+        let (_, text) = ended_tape_after("run", "prime.tests", &[Up, Down]);
+        assert!(text.contains("Run · Failed"), "{text}");
+    }
+
+    /// Issue #908: `↑` from the top row and `Home` reach the run's own
+    /// pane, under the root's path, which has no row in the list.
+    #[test]
+    fn up_from_the_tapes_top_row_and_home_reach_the_runs_own_pane() {
+        use crossterm::event::KeyCode::{Down, End, Home, Up};
+        let (app, _) = ended_tape_after("run", "prime.tests", &[Home, Down]);
+        let top_row = app.selected_path.unwrap();
+        assert_ne!(top_row, "prime");
+        for keys in [&[Up][..], &[End, Home]] {
+            let (app, text) = ended_tape_after("run", &top_row, keys);
+            assert_eq!(app.selected_path.as_deref(), Some("prime"));
+            assert!(!app.follow);
+            assert!(text.contains("Run Started · Selected"), "{text}");
+        }
+    }
+
+    /// Compares the whole Tape with a frame.
+    fn assert_lanes_tape_frame(size: &str, which: &str) {
+        let name = format!("tape--{which}--{size}");
+        let mock = parse_mock(&name, &Theme::for_name(ThemeName::CatppuccinMocha));
+        let buffer = draw_lanes_tape(which, None, (mock.width, mock.height), |_| {});
+        let mut wrong = Vec::new();
+        for y in 0..mock.height {
+            let row = &mock.cells[y as usize];
+            let want: String = row.iter().map(|c| c.0).collect();
+            let got: String = (0..mock.width).map(|x| buffer[(x, y)].symbol()).collect();
+            // The frame files leave these rows' last blank unstyled.
+            let is_unstyled = y == 0 || y == mock.height - 1;
+            let columns = mock.width - u16::from(is_unstyled);
+            let differs = (0..columns).zip(row).find_map(|(x, want)| {
+                let how = cell_mismatch(&buffer[(x, y)], want)?;
+                Some(format!("({x},{y}): {how}"))
+            });
+            if let Some(how) = differs {
+                wrong.push(format!("{how}\n want {want}\n got  {got}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{name}:\n{}", wrong.join("\n"));
+    }
+
+    #[test]
+    fn an_opened_phase_keeps_every_step_and_the_others_give_up_theirs() {
+        let shown = |opened: Option<&str>| {
+            let buffer = draw_lanes_tape("verify", None, (100, 40), |app| {
+                app.tape_opened.extend(opened.map(str::to_string));
+            });
+            let row = |y| {
+                (0..100)
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect::<String>()
+            };
+            (0..40).map(row).collect::<Vec<_>>().join("\n")
+        };
+        let folded = shown(None);
+        for fold in ["intake  + 3 steps", "setup  + 3 steps", "check  + "] {
+            assert!(folded.contains(fold), "{fold:?} is missing:\n{folded}");
+        }
+        assert!(!folded.contains("needs_plan → then"), "{folded}");
+        let opened = shown(Some("prime.intake"));
+        assert!(!opened.contains("intake  + "), "{opened}");
+        assert!(opened.contains("◆ needs_plan → then"), "{opened}");
+        assert!(opened.contains("setup  + 3 steps"), "{opened}");
+    }
+
+    #[test]
+    fn tape_build_187x61_matches_the_frame() {
+        assert_lanes_tape_frame("187x61", "build");
+    }
+
+    #[test]
+    fn tape_build_120x30_matches_the_frame() {
+        assert_lanes_tape_frame("120x30", "build");
+    }
+
+    #[test]
+    fn tape_build_80x24_matches_the_frame() {
+        assert_lanes_tape_frame("80x24", "build");
+    }
+
+    #[test]
+    fn tape_verify_187x61_matches_the_frame() {
+        assert_lanes_tape_frame("187x61", "verify");
+    }
+
+    /// Finished calls of `task old N`, a hundredth of a second apart, from
+    /// `second` of the minute the `verify` agent started in.
+    fn old_task_calls(count: u64, second: u64) -> Vec<serde_json::Value> {
+        let line = |id: u64| {
+            let t = format!("2026-12-22T01:49:{second:02}.{id:02}0000+00:00");
+            [
+                serde_json::json!({"t": t, "type": "tool_start", "id": id, "tool": "bash",
+                    "target": format!("task old {id}")}),
+                serde_json::json!({"t": t, "type": "tool_end", "id": id, "ok": true, "ms": 10}),
+            ]
+        };
+        (1..=count).flat_map(line).collect()
+    }
+
+    /// Every earlier run of the document wrote to the same file.
+    #[test]
+    fn the_verify_tape_leaves_out_the_calls_of_earlier_runs() {
+        let earlier = old_task_calls(21, 2);
+        let drawn = |lines: &[serde_json::Value]| {
+            draw_lanes_tape_after(lines, "verify", None, (187, 61), |_| {})
+        };
+        assert_eq!(drawn(&earlier), drawn(&[]));
+    }
+
+    #[test]
+    fn a_low_verify_tape_keeps_the_failed_checks_row_beside_many_calls() {
+        let lines = old_task_calls(9, 15);
+        let buffer = draw_lanes_tape_after(&lines, "verify", None, (80, 24), |_| {});
+        let row = |y| (0..80).map(|x| buffer[(x, y)].symbol()).collect::<String>();
+        let rows: Vec<String> = (0..24).map(row).collect();
+        let has = |text: &str| rows.iter().any(|row| row.contains(text));
+        assert!(has("✗ repo-b › coverage"), "{rows:#?}");
+        assert!(has("earlier calls"), "{rows:#?}");
+        assert!(has("task order --window"), "{rows:#?}");
+    }
+
+    /// What the detail pane of [`draw_lanes_tape`] shows, one line per
+    /// row, with single spaces.
+    fn lanes_pane(which: &str, selected: &str, size: (u16, u16), focused: bool) -> Vec<String> {
+        let buffer = draw_lanes_tape(which, Some(selected), size, |app| {
+            if focused {
+                app.pane = Pane::Details;
+            }
+        });
+        let row = |y| {
+            let cells = (0..size.0).map(|x| buffer[(x, y)].symbol());
+            cells.collect::<String>()
+        };
+        let left = row(1).chars().position(|c| c == '╮').unwrap() + 1;
+        let words = |line: String| {
+            let line: String = line.chars().skip(left).collect();
+            let line = line.trim_matches(['│', ' ']);
+            line.split_whitespace().collect::<Vec<_>>().join(" ")
+        };
+        (1..size.1 - 2).map(|y| words(row(y))).collect()
+    }
+
+    #[test]
+    fn a_selected_phases_pane_has_its_own_figures() {
+        let pane = lanes_pane("build", "prime.build", (187, 61), false);
+        assert!(pane[0].contains("build · Selected"), "{pane:#?}");
+        let shown = [
+            "Edits the planned files in each repository, then compiles and",
+            "tests it.",
+            "",
+            "Status ● Running",
+            "Time 13.9s",
+            "Usual ~46s · 40s–53s · runs 10 of 10",
+            "Tokens 193 kt",
+            "Cost ≥$0.20",
+            "",
+        ];
+        assert_eq!(pane[1..=shown.len()], shown);
+        let pane = lanes_pane("verify", "prime.fix", (120, 30), false);
+        let shown = [
+            "Status ✓ Done",
+            "Time 16.1s",
+            "Usual ~17s · 14s–20s · runs 4 of 10",
+            "Tokens 129 kt",
+            "Cost $0.13",
+        ];
+        assert_eq!(pane[4..4 + shown.len()], shown);
+    }
+
+    #[test]
+    fn a_low_agents_pane_has_the_latest_calls_and_with_the_focus_all_of_them() {
+        let agent = "prime.verify.walk_through";
+        let pane = lanes_pane("verify", agent, (120, 26), false);
+        let rule = pane
+            .iter()
+            .position(|l| l.starts_with("── Transcript · 4 calls"));
+        let rule = rule.unwrap_or_else(|| panic!("{pane:#?}"));
+        let shown = [
+            "… 2 earlier calls",
+            "17:49:24 › bash task order --window",
+            "09:00-11:00 ✓ 2.8s",
+            "17:49:29 › bash task order --change",
+            "14:00-16:00 running 1.0s",
+        ];
+        assert_eq!(pane[rule + 1..rule + 1 + shown.len()], shown);
+        assert!(!pane.iter().any(|l| l.contains(" above")), "{pane:#?}");
+        // It opens on the latest, with the rest above.
+        let pane = lanes_pane("verify", agent, (120, 26), true);
+        assert!(pane[0].contains(" above"), "{pane:#?}");
+        assert!(!pane.iter().any(|l| l.contains("earlier")), "{pane:#?}");
+        for call in ["bash task serve", "read plan.md", "running 1.0s"] {
+            assert!(pane.iter().any(|l| l.contains(call)), "{call}: {pane:#?}");
+        }
+    }
+
+    #[test]
+    fn a_finished_agents_pane_has_what_it_cost_and_every_call() {
+        let pane = lanes_pane("ended", "prime.plan.write_plan", (187, 61), false);
+        assert!(
+            pane[0].contains("plan › write_plan · Selected"),
+            "{pane:#?}"
+        );
+        let at = |start: &str| {
+            let at = pane.iter().position(|l| l.starts_with(start));
+            at.unwrap_or_else(|| panic!("{start:?} is missing: {pane:#?}"))
+        };
+        let fields = [
+            "Status ✓ Done · 20.3s",
+            "Type agent",
+            "Tokens ↑217k ↓1.1k · 218 kt",
+            "Cached 174 kt",
+            "Usual 224 kt -3%",
+            "Share 11%",
+            "Asked Plan this change",
+            "Turn 7",
+            "Tools bash ×1 · grep ×1 · read ×3 · write ×1",
+            "Context 43k",
+            "Files 1 changed · +2 −0",
+            "Cost $0.20",
+            "── Transcript · 6 calls",
+        ];
+        assert!(fields.iter().map(|f| at(f)).is_sorted(), "{pane:#?}");
+        let calls = &pane[at("── Transcript") + 1..][..6];
+        assert!(calls.iter().all(|l| l.contains(" › ") && l.contains(" ✓ ")));
+    }
+
+    /// The pane has the call's own fields and sections, and the figures
+    /// of the phase it makes up.
+    #[test]
+    fn a_phase_that_is_one_call_has_its_usual_time_and_its_cost() {
+        use crossterm::event::KeyCode::{Down, Up};
+        let (app, text) = ended_tape_after("run2", "prime.gate", &[Up]);
+        assert_eq!(app.selected_path.as_deref(), Some("prime.tests"));
+        assert!(text.contains("Usual  ~3s · 3s · runs 3 of 3"), "{text}");
+        assert!(text.contains("Command  sleep 3"), "{text}");
+        assert!(!text.contains("Cost  —"), "{text}");
+        let (app, text) = ended_tape_after("run2", "prime.flaky", &[Down]);
+        assert_eq!(app.selected_path.as_deref(), Some("prime.summary"));
+        for part in ["· runs 3 of 3", "Cost  —", "── Prompt Sent", "── Reply"] {
+            assert!(text.contains(part), "{part:?} is missing:\n{text}");
+        }
+    }
+
+    #[test]
+    fn a_finished_tools_pane_has_its_output_once() {
+        let pane = lanes_pane("ended", "prime.setup.checkout", (187, 61), false);
+        let has = |text: &str| pane.iter().filter(|row| row.contains(text)).count();
+        assert_eq!((has("── Output"), has("── Produced")), (1, 0), "{pane:#?}");
+        let first = pane.iter().position(|row| row == "repo-a at main");
+        let first = first.unwrap_or_else(|| panic!("{pane:#?}"));
+        assert_eq!(pane[first + 1], "repo-b at main");
+        assert_eq!(has("repo-a at main"), 1, "{pane:#?}");
+    }
+
+    #[test]
+    fn the_run_started_pane_has_the_runs_name_file_start_and_engine() {
+        let pane = lanes_pane("ended", "prime", (187, 61), false);
+        assert!(pane[0].contains("Run Started · Selected"), "{pane:#?}");
+        let shown = [
+            "Name change",
+            "File change.yml",
+            "Description Plans a change across two repositories, makes it file",
+            "by file, checks it, and ships it.",
+            "Started 17:47:25",
+            "Engine cof 0.1.0",
+            "",
+        ];
+        assert_eq!(pane[1..=shown.len()], shown);
+    }
+
+    /// The state's own exit code comes before the one in the error's text.
+    #[test]
+    fn an_ended_runs_pane_has_a_handled_failures_exit_code_from_the_state() {
+        let run_dir = fixtures_dir().join("run2");
+        let mut state = load_json(&run_dir.join("state.live.json"));
+        let events = load_events(&run_dir.join("events.jsonl"));
+        state["prime"]["flaky"]["meta"]["exit_code"] = 7.into();
+        let (_, text) = ended_tape_of((120, 40), &state, &events, "prime.flaky", &[]);
+        for part in ["── Handled Failure · flaky", "exit 7 ·", "No such file or"] {
+            assert!(text.contains(part), "{part:?} is missing:\n{text}");
+        }
+    }
+
+    /// A handled failure's command is whole, however long it is.
+    #[test]
+    fn an_ended_runs_pane_wraps_a_handled_failures_command() {
+        use oscilloscope_core::screens::{TapeEndedDetail, TapeHandledFailureDetail};
+        let what = "tool · shell · ./scripts/check --only orders --only carts --verbose";
+        let detail = TapeEndedDetail {
+            ok: true,
+            duration_s: 1.0,
+            start_ts: None,
+            end_ts: None,
+            tokens_sent: 0,
+            tokens_received: 0,
+            usual_total_tokens: None,
+            usual_dev_pct: None,
+            usual_total_s: None,
+            effects_done: 0,
+            effects_planned: None,
+            decision_text: None,
+            largest_label: None,
+            largest_tokens: None,
+            handled_failures: vec![TapeHandledFailureDetail {
+                label: "check".to_string(),
+                what: what.to_string(),
+                exit_on_error: "exit 1".to_string(),
+                error: "failed".to_string(),
+            }],
+            summary: None,
+        };
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let zone = test_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let lines = tape_ended_detail_lines(&detail, 44, &ctx);
+        let lines: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
+        let from = lines.iter().position(|l| l.contains("── Handled")).unwrap() + 1;
+        let to = lines.iter().position(|l| l.starts_with("exit 1")).unwrap();
+        let command: Vec<&str> = lines[from..to].iter().map(|l| l.trim_end()).collect();
+        assert_eq!(command.len(), 2, "{lines:#?}");
+        let is_cut = |l: &&str| l.chars().count() >= 44;
+        assert!(!command.iter().any(is_cut), "{lines:#?}");
+        assert_eq!(command.join(" "), what);
+    }
+
+    /// At 80 columns there is no pane: `enter` opens a step in place of
+    /// the list, and a phase with steps opens and folds as ever.
+    #[test]
+    fn enter_at_80_columns_opens_a_step_in_place_of_the_list() {
+        use crossterm::event::KeyCode::{Down, Enter, Esc, Up};
+        let run_dir = fixtures_dir().join("run2");
+        let state = load_json(&run_dir.join("state.live.json"));
+        let events = load_events(&run_dir.join("events.jsonl"));
+        // Off the row the run's end selected, which has the run's pane.
+        let after = |keys: &[_]| {
+            let keys = [&[Down][..], keys].concat();
+            ended_tape_of((80, 24), &state, &events, "prime.flaky", &keys)
+        };
+        let (_, text) = after(&[]);
+        assert!(text.contains("╭─ Tape"), "{text}");
+        assert!(!text.contains("Prompt Sent"), "{text}");
+        let (_, text) = after(&[Enter]);
+        assert!(text.contains("╭─ summary · Selected"), "{text}");
+        assert!(!text.contains("╭─ Tape"), "{text}");
+        for part in ["Status", "── Prompt Sent", "── Reply"] {
+            assert!(text.contains(part), "{part:?} is missing:\n{text}");
+        }
+        for back in [Enter, Esc] {
+            let (app, text) = after(&[Enter, back]);
+            assert!(text.contains("╭─ Tape"), "{text}");
+            assert_eq!(app.selected_path.as_deref(), Some("prime.summary"));
+        }
+        let mut keys = vec![Up];
+        while after(&keys).0.selected_path.as_deref() != Some("prime.drafts") {
+            keys.push(Up);
+            assert!(keys.len() < 20, "prime.drafts has no row");
+        }
+        keys.push(Enter);
+        let (app, text) = after(&keys);
+        assert!(text.contains("╭─ Tape"), "{text}");
+        assert!(app.tape_opened.contains("prime.drafts"));
+    }
+
+    #[test]
+    fn tape_ended_187x61_matches_the_frame() {
+        assert_lanes_tape_frame("187x61", "ended");
+    }
+
+    /// The blanks a frame's file leaves unstyled in the header band and
+    /// the key bar, which osi fills: the space between the key bar's two
+    /// halves and the last cell of either row.
+    fn unstyled_blanks(mock: &MockFrame, theme: &Theme) -> Vec<(u16, u16)> {
+        let mut blanks = Vec::new();
+        for y in [0, mock.height - 1] {
+            for (x, (ch, style)) in (0..).zip(&mock.cells[y as usize]) {
+                if *ch == ' ' && Some(style.bg) == theme.background {
+                    blanks.push((x, y));
+                }
+            }
+        }
+        blanks
+    }
+
+    /// Compares the whole screen with a frame.
+    fn assert_lanes_frame(name: &str, (which, selected): (&str, Option<&str>)) {
         let (rendered, screen, now) = build_lanes_flow_screen(which, selected);
         let theme = Theme::for_name(ThemeName::CatppuccinMocha);
         let mock = parse_mock(name, &theme);
@@ -29537,94 +18195,9 @@ mod tape_frame_goldens {
         };
         let mut app = App::new(false);
         app.follow = selected.is_none();
-        let mut pane = 1;
-        while mock.cells[pane as usize][0].0 != '╰' {
-            pane += 1;
-        }
-        let height = pane - decision_rows.len() as u16;
-        let mut terminal = Terminal::new(TestBackend::new(mock.width, height)).unwrap();
-        terminal
-            .draw(|f| {
-                let area = f.area();
-                draw_flow_track_pane(
-                    f,
-                    area,
-                    &screen,
-                    &rendered.header,
-                    &mut app,
-                    theme.border_focused,
-                    &ctx,
-                    &now,
-                )
-            })
-            .unwrap();
-        let buffer = terminal.backend().buffer();
-        let row_of = |y: u16| -> String {
-            (0..mock.width)
-                .map(|x| buffer[(x, y)].symbol().to_string())
-                .collect()
-        };
-        let mut wrong = Vec::new();
-        let frame_rows = (1..=pane).filter(|y| !decision_rows.contains(y));
-        for (y, frame_y) in frame_rows.enumerate() {
-            let y = y as u16;
-            if blank_rows.contains(&frame_y) {
-                continue;
-            }
-            let want = &mock.cells[frame_y as usize];
-            let text: String = want.iter().map(|c| c.0).collect();
-            let is = |s: &str| text.contains(s);
-            let station_row = is(" ── ") && is("report");
-            let figures = frame_y > 1 && {
-                let above: String = mock.cells[frame_y as usize - 1]
-                    .iter()
-                    .map(|c| c.0)
-                    .collect();
-                let above2: String = mock.cells[frame_y as usize - 2]
-                    .iter()
-                    .map(|c| c.0)
-                    .collect();
-                [above, above2]
-                    .iter()
-                    .any(|a| a.contains(" ── ") && a.contains("report"))
-            };
-            // The last column of the track no usual figure moves.
-            let fixed = if station_row || figures {
-                screen_running_end(&mock, frame_y)
-            } else {
-                mock.width
-            };
-            if station_row {
-                let squeeze = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ");
-                assert_eq!(squeeze(&row_of(y)), squeeze(&text), "{name}: row {frame_y}");
-            }
-            for x in 0..mock.width {
-                if x >= fixed {
-                    continue;
-                }
-                let (ch, style) = &want[x as usize];
-                let cell = &buffer[(x, y)];
-                let got = cell.symbol().chars().next().unwrap_or(' ');
-                let same = got == *ch
-                    && (got == ' '
-                        || (cell.fg == style.fg
-                            && cell.modifier.contains(Modifier::BOLD) == style.bold));
-                if !same {
-                    wrong.push(frame_y);
-                    break;
-                }
-            }
-            if wrong.last() == Some(&frame_y) {
-                eprintln!("row {frame_y}\n want {text}\n got  {}", row_of(y));
-            }
-        }
-        assert!(wrong.is_empty(), "{name}: rows {wrong:?} differ");
-
-        let mut app = App::new(false);
-        app.follow = selected.is_none();
         app.screen = oscilloscope_core::screens::Screen::Flow;
-        let mut whole = Terminal::new(TestBackend::new(mock.width, mock.height)).unwrap();
-        whole
+        let mut terminal = Terminal::new(TestBackend::new(mock.width, mock.height)).unwrap();
+        terminal
             .draw(|f| {
                 draw(
                     f,
@@ -29644,112 +18217,794 @@ mod tape_frame_goldens {
                 )
             })
             .unwrap();
-        let buffer = whole.backend().buffer();
-        let want_row = |y: u16| -> String { mock.cells[y as usize].iter().map(|c| c.0).collect() };
-        let got_row = |y: u16| -> String {
-            (0..mock.width)
-                .map(|x| buffer[(x, y)].symbol().to_string())
-                .collect()
+        let buffer = terminal.backend().buffer();
+        for y in [0, mock.height - 1] {
+            let want: String = mock.cells[y as usize].iter().map(|c| c.0).collect();
+            let got: String = (0..mock.width).map(|x| buffer[(x, y)].symbol()).collect();
+            assert_eq!(got, want, "{name}: row {y}");
+        }
+        assert_matches_mock(buffer, &mock, name, &unstyled_blanks(&mock, &theme));
+    }
+
+    /// The whole screen of the finished run.
+    #[test]
+    fn flow_timeline_187x61_matches_the_frame() {
+        let name = "flow--timeline--187x61";
+        let failed = "prime.check.sweep.checks.iter_1.each_check.iter_3.run_check";
+        let (rendered, screen, now) = build_lanes_flow_screen("ended", Some(failed));
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let mock = parse_mock(name, &theme);
+        let zone = frame_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
         };
-        let words = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ");
-        let column = |t: &str, what: &str| -> u16 {
-            let at = t
-                .find(what)
-                .unwrap_or_else(|| panic!("{name}: no {what:?} in {t:?}"));
-            t[..at].chars().count() as u16
-        };
-        let edge = mock.width - 1;
-        let totals = (1..pane)
-            .find(|&y| want_row(y).starts_with("│ Totals "))
-            .unwrap_or_else(|| panic!("{name}: no Totals row"));
-        let key_bar = mock.height - 1;
-        let keys = want_row(key_bar);
-        assert_eq!(
-            words(&got_row(key_bar)),
-            words(&keys.replace("t Timeline", "")),
-            "{name}: key bar"
-        );
-        let status_line = mock.height - 2;
-        // The glyph is three cells wide; the step's own name follows it,
-        // or the names of what the step is in.
-        let step = |t: &str| {
-            t.rfind(" › ")
-                .map_or(3, |at| t[..at].chars().count() as u16 + 3)
-        };
-        let (want_line, got_line) = (want_row(status_line), got_row(status_line));
-        let (want_step, got_step) = (step(&want_line), step(&got_line));
-        let from = |t: &str, x: u16| t.chars().skip(x as usize).collect::<String>();
-        assert_eq!(
-            from(&got_line, got_step).trim_end(),
-            from(&want_line, want_step).trim_end(),
-            "{name}: status line"
-        );
-        let wrong: Vec<String> = (want_step..mock.width)
-            .zip(got_step..mock.width)
-            .filter_map(|(want_x, got_x)| {
-                let want = &mock.cells[status_line as usize][want_x as usize];
-                let how = cell_mismatch(&buffer[(got_x, status_line)], want)?;
-                Some(format!("({got_x},{status_line}): {how}"))
+        let mut app = App::new(false);
+        app.screen = oscilloscope_core::screens::Screen::Flow;
+        app.flow_timeline = true;
+        app.selected_path = Some(failed.to_string());
+        let mut terminal = Terminal::new(TestBackend::new(mock.width, mock.height)).unwrap();
+        terminal
+            .draw(|f| {
+                draw(
+                    f,
+                    &rendered,
+                    None,
+                    &[],
+                    &mut app,
+                    None,
+                    &ctx,
+                    0,
+                    &now,
+                    None,
+                    None,
+                    Some(&screen),
+                    None,
+                    None,
+                )
             })
-            .collect();
-        assert!(
-            wrong.is_empty(),
-            "{name}: status line:\n{}",
-            wrong.join("\n")
+            .unwrap();
+        let blanks = unstyled_blanks(&mock, &theme);
+        assert_matches_mock(terminal.backend().buffer(), &mock, name, &blanks);
+    }
+
+    /// What hangs from the phases takes rows only while every running
+    /// lane and call keeps its own. It folds away all at once, and
+    /// `▾ Now` moves up beside the breadcrumb.
+    #[test]
+    fn flow_decisions_fold_away_before_a_running_call_loses_its_row() {
+        for which in ["build", "check"] {
+            let (rendered, screen, now) = build_lanes_flow_screen(which, None);
+            let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+            let zone = frame_zone();
+            let ctx = DrawCtx {
+                theme: &theme,
+                theme_banner: None,
+                zone: &zone,
+                no_animation: true,
+            };
+            // The rows of the Flow pane alone, `height` rows high.
+            let pane = |height: u16| -> Vec<String> {
+                let mut app = App::new(false);
+                let mut terminal = Terminal::new(TestBackend::new(187, height)).unwrap();
+                terminal
+                    .draw(|f| {
+                        let area = f.area();
+                        draw_flow_track_pane(
+                            f,
+                            area,
+                            &screen,
+                            &rendered.header,
+                            &mut app,
+                            false,
+                            theme.border_focused,
+                            &ctx,
+                            &now,
+                        )
+                    })
+                    .unwrap();
+                let buffer = terminal.backend().buffer();
+                (0..height)
+                    .map(|y| (0..187).map(|x| buffer[(x, y)].symbol()).collect())
+                    .collect()
+            };
+            let running = |rows: &[String]| rows.iter().filter(|row| row.contains("═ ● ")).count();
+            let hangs = |rows: &[String]| rows.iter().filter(|row| row.contains("└ ")).count();
+            let whole = pane(80);
+            let (all_running, all_hangers) = (running(&whole), hangs(&whole));
+            assert!(all_running > 0 && all_hangers > 0);
+            let idle = |rows: &[String]| {
+                rows.iter()
+                    .filter(|row| row.contains("═ ✓ ") || row.contains("═ · "))
+                    .count()
+            };
+            let (mut folded, mut idle_while_hanging) = (0, 0);
+            for height in (14..80).rev() {
+                let rows = pane(height);
+                let now_row = rows.iter().position(|row| row.contains("▾ Now"));
+                if hangs(&rows) > 0 {
+                    idle_while_hanging = idle(&rows);
+                    assert_eq!(folded, 0, "{which}: back at {height} rows");
+                    assert_eq!(hangs(&rows), all_hangers, "{which} at {height}");
+                    assert_eq!(running(&rows), all_running, "{which} at {height}");
+                    assert_eq!(now_row, Some(2), "{which} at {height}");
+                } else {
+                    folded += 1;
+                    assert_eq!(now_row, Some(1), "{which} at {height}");
+                    // With one row more they hung, and no call was cut.
+                    if folded == 1 {
+                        assert_eq!(running(&rows), all_running, "{which} at {height}");
+                    }
+                }
+            }
+            assert!(folded > 0, "{which}: never folded");
+            // At the last height they hung, no other row was left to give.
+            assert_eq!(idle_while_hanging, 0, "{which}");
+        }
+    }
+
+    /// The status line of every frame of the `lanes/` run while it
+    /// runs, the Runs frames' with their run's name.
+    #[test]
+    fn a_running_steps_status_line_matches_every_lanes_frame() {
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let zone = frame_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let frames: [(&str, Option<&str>, &[&str]); 5] = [
+            (
+                "build",
+                None,
+                &[
+                    "flow--build--187x61",
+                    "flow--build--120x30",
+                    "flow--build--80x24",
+                    "tape--build--187x61",
+                    "tape--build--120x30",
+                    "tape--build--80x24",
+                ],
+            ),
+            ("check", None, &["flow--check--187x61"]),
+            (
+                "verify",
+                None,
+                &["flow--verify--187x61", "tape--verify--187x61"],
+            ),
+            (
+                "build",
+                Some("Order status"),
+                &[
+                    "runs--five--187x61",
+                    "runs--five--120x30",
+                    "runs--five--80x24",
+                    "runs--clock--187x61",
+                ],
+            ),
+            ("check", Some("Cart totals"), &["runs--one-running--187x61"]),
+        ];
+        for (moment, run, names) in frames {
+            let (_, screen, now) = build_lanes_flow_screen(moment, None);
+            for name in names {
+                let mock = parse_mock(name, &theme);
+                let line = FinishedStepLine {
+                    last: screen.last_finished.as_ref(),
+                    run,
+                    tokens: true,
+                    dialog_open: false,
+                };
+                let mut terminal = Terminal::new(TestBackend::new(mock.width, 1)).unwrap();
+                terminal
+                    .draw(|f| {
+                        let base = Style::default()
+                            .fg(theme.text)
+                            .bg(theme.background.unwrap());
+                        f.render_widget(Block::default().style(base), f.area());
+                        draw_finished_step_line(f, f.area(), &line, &now, &ctx);
+                    })
+                    .unwrap();
+                let buffer = terminal.backend().buffer();
+                let want = &mock.cells[mock.height as usize - 2];
+                let got: String = (0..mock.width)
+                    .map(|x| buffer[(x, 0)].symbol().to_string())
+                    .collect();
+                let text: String = want.iter().map(|cell| cell.0).collect();
+                assert_eq!(got.trim_end(), text.trim_end(), "{name}");
+                for x in 0..text.trim_end().chars().count() {
+                    let how = cell_mismatch(&buffer[(x as u16, 0)], &want[x]);
+                    assert_eq!(how, None, "{name}: column {x}");
+                }
+            }
+        }
+    }
+
+    /// The `lanes/` run's status line while it builds, in `width`
+    /// cells; `run`'s with a name.
+    fn build_status_line(width: u16, run: Option<&str>) -> String {
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let zone = frame_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let (_, screen, now) = build_lanes_flow_screen("build", None);
+        let last = screen.last_finished.as_ref();
+        let mut terminal = Terminal::new(TestBackend::new(width, 1)).unwrap();
+        terminal
+            .draw(|f| {
+                let line = FinishedStepLine {
+                    last,
+                    run,
+                    tokens: run.is_none(),
+                    dialog_open: false,
+                };
+                draw_finished_step_line(f, f.area(), &line, &now, &ctx);
+            })
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        (0..width)
+            .map(|x| buffer[(x, 0)].symbol())
+            .collect::<String>()
+            .trim_end()
+            .to_string()
+    }
+
+    #[test]
+    fn a_status_line_too_narrow_for_the_step_cuts_its_folders_then_ends_with_a_mark() {
+        let line = |width| build_status_line(width, None);
+        assert_eq!(line(43), " ✓ ⋯ › src/orders/mapper.cs › edit finished");
+        assert_eq!(line(42), " ✓ ⋯ › ⋯/mapper.cs › edit finished");
+        assert_eq!(line(33), " ✓ ⋯ › ⋯/mapper.cs › edit finish⋯");
+    }
+
+    #[test]
+    fn a_runs_name_is_cut_before_the_steps_item() {
+        let line = |width| build_status_line(width, Some("Order status"));
+        assert_eq!(
+            line(58),
+            " ✓ Order status · ⋯ › src/orders/mapper.cs › edit finished"
         );
-        let mut skipped: Vec<(u16, std::ops::Range<u16>)> =
-            (2..totals - 1).map(|y| (y, 1..edge)).collect();
-        // Compared above, each from its own step's name on.
-        skipped.push((status_line, 3..mock.width));
-        skipped.push((
-            key_bar,
-            column(&keys, "t Timeline")..column(&keys, "? Help"),
-        ));
-        // The frame files leave these rows' last blank unstyled.
-        skipped.extend([(0, edge..mock.width), (key_bar, edge..mock.width)]);
-        let cells: Vec<(u16, u16)> = skipped
-            .into_iter()
-            .flat_map(|(y, columns)| columns.map(move |x| (x, y)))
-            .collect();
-        assert_matches_mock(buffer, &mock, name, &cells);
+        assert_eq!(
+            line(50),
+            " ✓ Ord⋯ · ⋯ › src/orders/mapper.cs › edit finished"
+        );
+        assert_eq!(line(46), " ✓ ⋯ › src/orders/mapper.cs › edit finished");
     }
 
     #[test]
     fn flow_build_187x61_matches_the_frame() {
-        assert_lanes_frame("flow--build--187x61", ("build", None), 7..9, 0..0);
+        assert_lanes_frame("flow--build--187x61", ("build", None));
     }
 
     #[test]
     fn flow_check_187x61_matches_the_frame() {
-        assert_lanes_frame("flow--check--187x61", ("check", None), 7..10, 0..0);
+        assert_lanes_frame("flow--check--187x61", ("check", None));
     }
 
-    /// The agent's own row and the rows under it, and `ahead`, are
-    /// the lone agent's.
     #[test]
     fn flow_verify_187x61_matches_the_frame() {
-        assert_lanes_frame(
-            "flow--verify--187x61",
-            ("verify", Some("prime.report")),
-            7..12,
-            13..34,
-        );
+        assert_lanes_frame("flow--verify--187x61", ("verify", Some("prime.report")));
     }
 
     #[test]
     fn flow_build_120x30_matches_the_frame() {
-        assert_lanes_frame("flow--build--120x30", ("build", None), 0..0, 0..0);
+        assert_lanes_frame("flow--build--120x30", ("build", None));
     }
 
-    /// Where the running phase's own figures start on the frame's
-    /// track: right of it every column depends on usual times.
-    fn screen_running_end(mock: &MockFrame, frame_y: u16) -> u16 {
-        let text = |y: u16| -> Vec<char> { mock.cells[y as usize].iter().map(|c| c.0).collect() };
-        let stations = (frame_y.saturating_sub(2)..=frame_y)
-            .find(|&y| text(y).iter().collect::<String>().contains(" ── "))
+    /// The lanes fixture's moment `which` as the Signal draws it, at
+    /// the frame's size less `rows_less` rows.
+    fn draw_lanes_signal(
+        which: &str,
+        mock: &MockFrame,
+        rows_less: u16,
+        theme: &Theme,
+        app: &mut App,
+    ) -> ratatui::buffer::Buffer {
+        let moment = lanes_moment(which);
+        let flat = oscilloscope_core::model::flatten_state(&moment.state);
+        let source = oscilloscope_core::spending::SpendingSource {
+            rows: &moment.rendered.unfolded_rows,
+            flat: &flat,
+            plan: &moment.plan,
+            header: &moment.rendered.header,
+            state: Some(&moment.state),
+            model: &moment.model,
+            now: &moment.now,
+        };
+        let mut screen = oscilloscope_core::spending_screen::SpendingScreen::build(
+            &source,
+            &moment.rendered.rows,
+            app.selected_path.as_deref(),
+        );
+        screen.spending.add_open_targets(&mut |transcript| {
+            let file = std::path::Path::new(&transcript.path).file_name()?;
+            let of_moment = lanes_fixture_dir().join("cof").join(which);
+            let transcript = oscilloscope_core::transcript::StepTranscript {
+                path: (of_moment.join("transcripts").join(file).to_str()?).to_string(),
+                ..transcript.clone()
+            };
+            crate::running_agent_transcript(&transcript, &mut Default::default())
+        });
+        let zone = frame_zone();
+        let ctx = DrawCtx {
+            theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        app.screen = oscilloscope_core::screens::Screen::Signal;
+        let backend = TestBackend::new(mock.width, mock.height - rows_less);
+        let mut terminal = Terminal::new(backend).unwrap();
+        terminal
+            .draw(|f| {
+                draw(
+                    f,
+                    &moment.rendered,
+                    None,
+                    &[],
+                    app,
+                    None,
+                    &ctx,
+                    0,
+                    &moment.now,
+                    None,
+                    None,
+                    None,
+                    Some(&screen),
+                    None,
+                )
+            })
             .unwrap();
-        let running = text(stations).iter().position(|&c| c == '●').unwrap() as u16;
-        running + if frame_y == stations + 2 { 0 } else { 6 }
+        terminal.backend().buffer().clone()
+    }
+
+    /// Compares the whole screen with a frame. The frame's Biggest
+    /// Calls pane (`calls_rows` rows) and its keys after `enter` are
+    /// part B of issue #956, so the screen is drawn without that
+    /// pane's rows.
+    fn assert_lanes_signal_frame(which: &str, size: &str, calls_rows: u16) {
+        let name = match which {
+            "ended" => format!("signal--finished--{size}"),
+            _ => format!("signal--{which}--{size}"),
+        };
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let mock = parse_mock(&name, &theme);
+        let mut app = App::new(false);
+        let buffer = draw_lanes_signal(which, &mock, calls_rows, &theme, &mut app);
+        let pane_end = mock.height - 2 - calls_rows;
+        let mut wrong = Vec::new();
+        for y in 0..buffer.area.height {
+            let frame_y = if y < pane_end { y } else { y + calls_rows };
+            for x in 0..mock.width {
+                let is_key_of_part_b = y == pane_end + 1 && (24..mock.width - 16).contains(&x);
+                // The frames leave the bars' last column in the ground's
+                // colour; osi fills both bars on every screen.
+                let is_bar_end = x == mock.width - 1 && (y == 0 || y == pane_end + 1);
+                // The column where an agent's last turn ends, `plan`'s in
+                // `build` and `verify`'s in `finished`: the frames end
+                // that turn at its reply in the transcript, osi at the
+                // end of the call. So osi's column holds a little more
+                // of the turn, which rounds up to one more `░`.
+                let is_half_a_row =
+                    matches!((which, x, y), ("build", 128, 14) | ("ended", 183, 14))
+                        && size == "187x61";
+                if is_key_of_part_b || is_bar_end || is_half_a_row {
+                    continue;
+                }
+                let want = &mock.cells[frame_y as usize][x as usize];
+                if let Some(how) = cell_mismatch(&buffer[(x, y)], want) {
+                    wrong.push(format!("({x},{frame_y}): {how}"));
+                }
+            }
+        }
+        let rows: Vec<String> = (0..buffer.area.height)
+            .map(|y| (0..mock.width).map(|x| buffer[(x, y)].symbol()).collect())
+            .collect();
+        assert!(
+            wrong.is_empty(),
+            "{name}: {} wrong\n{}\n{}",
+            wrong.len(),
+            wrong.join("\n"),
+            rows.join("\n")
+        );
+    }
+
+    #[test]
+    fn signal_build_187x61_matches_the_frame() {
+        assert_lanes_signal_frame("build", "187x61", 14);
+    }
+
+    #[test]
+    fn signal_verify_187x61_matches_the_frame() {
+        assert_lanes_signal_frame("verify", "187x61", 14);
+    }
+
+    #[test]
+    fn signal_finished_187x61_matches_the_frame() {
+        assert_lanes_signal_frame("ended", "187x61", 14);
+    }
+
+    #[test]
+    fn signal_build_120x30_matches_the_frame() {
+        assert_lanes_signal_frame("build", "120x30", 0);
+    }
+
+    #[test]
+    fn signal_build_80x24_matches_the_frame() {
+        assert_lanes_signal_frame("build", "80x24", 0);
+    }
+
+    /// The keys against the screen they were pressed on, as in a run:
+    /// each redraw tells them the rows and what `enter` does.
+    #[test]
+    fn signal_keys_move_over_the_ledger_and_fold_a_finished_phase() {
+        use crossterm::event::KeyCode;
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let mock = parse_mock("signal--verify--187x61", &theme);
+        let mut app = App::new(false);
+        app.screen = oscilloscope_core::screens::Screen::Signal;
+        let mut press = |code: Option<KeyCode>| {
+            if let Some(code) = code {
+                let key = crossterm::event::KeyEvent::from(code);
+                app.handle_key(key, &[], &[], true, false, None);
+            }
+            let buffer = draw_lanes_signal("verify", &mock, 14, &theme, &mut app);
+            let rows: Vec<String> = (0..buffer.area.height)
+                .map(|y| (0..mock.width).map(|x| buffer[(x, y)].symbol()).collect())
+                .collect();
+            let at = rows.iter().position(|row| row.contains("❯"));
+            let at = at.expect("a selected row");
+            let words = |row: &str| row.split_whitespace().take(5).collect::<Vec<_>>().join(" ");
+            (words(&rows[at]), words(&rows[at + 1]))
+        };
+        assert!(press(None).0.starts_with("│ ❯ ● verify"));
+        let build = (0..40)
+            .map(|_| press(Some(KeyCode::Up)))
+            .find(|(selected, _)| selected.starts_with("│ ❯ ✓ build"));
+        let (_, below) = build.expect("`↑` gets to `build`");
+        assert!(below.starts_with("│ ╠═ ✓ repo-a"), "{below}");
+        // Folded, `build` stays selected, over the next phase.
+        let (selected, below) = press(Some(KeyCode::Enter));
+        assert!(selected.starts_with("│ ❯ ✓ build"), "{selected}");
+        assert!(below.starts_with("│ ✓ check"), "{below}");
+        let (selected, below) = press(Some(KeyCode::Enter));
+        assert!(selected.starts_with("│ ❯ ✓ build"), "{selected}");
+        assert!(below.starts_with("│ ╠═ ✓ repo-a"), "{below}");
+        let (selected, _) = press(Some(KeyCode::Down));
+        assert!(selected.starts_with("│ ❯ ╠═ ✓ repo-a"), "{selected}");
+    }
+
+    #[test]
+    fn flow_build_80x24_matches_the_frame() {
+        assert_lanes_frame("flow--build--80x24", ("build", None));
+    }
+
+    /// The whole screen of the `lanes/` run while it builds, opened on
+    /// the Flow at this size.
+    fn build_screen_rows(width: u16, height: u16) -> Vec<String> {
+        drawn_flow_rows(build_lanes_flow_screen("build", None), (width, height))
+    }
+
+    fn drawn_flow_rows(
+        screen: (RenderState, oscilloscope_core::screens::FlowScreen, String),
+        size: (u16, u16),
+    ) -> Vec<String> {
+        drawn_flow_rows_with(screen, size, |_| {})
+    }
+
+    fn drawn_flow_rows_with(
+        (rendered, screen, now): (RenderState, oscilloscope_core::screens::FlowScreen, String),
+        (width, height): (u16, u16),
+        set: impl FnOnce(&mut App),
+    ) -> Vec<String> {
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let zone = frame_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let mut app = App::new(false);
+        app.follow = true;
+        set(&mut app);
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal
+            .draw(|f| {
+                let area = f.area();
+                draw_flow(
+                    f,
+                    area,
+                    &screen,
+                    &rendered.header,
+                    &mut app,
+                    None,
+                    &ctx,
+                    0,
+                    &now,
+                );
+            })
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        (0..height)
+            .map(|y| (0..width).map(|x| buffer[(x, y)].symbol()).collect())
+            .collect()
+    }
+
+    #[test]
+    fn the_flow_changes_its_layout_at_100_columns_and_at_30_rows() {
+        for (width, height) in [(80, 24), (80, 30), (99, 24), (99, 61)] {
+            let rows = build_screen_rows(width, height);
+            let shown = rows.join("\n");
+            let at = format!("{width}x{height}:\n{shown}");
+            assert!(
+                rows[2].starts_with("│ run  ✓✓✓●······ 4/10 build 13.9s of ~46s "),
+                "{at}"
+            );
+            assert!(
+                rows[3].starts_with("│ ahead  check ~24s · fix ~17s"),
+                "{at}"
+            );
+            assert!(rows[4].starts_with("│ ╶─ build "), "{at}");
+            for left_out in ["Following", "▾ Now", "Story", "↑↓", "+1 routine"] {
+                assert!(!shown.contains(left_out), "{left_out} at {at}");
+            }
+        }
+        for (width, height) in [(100, 24), (100, 29), (100, 30), (120, 29), (120, 30)] {
+            let rows = build_screen_rows(width, height);
+            let shown = rows.join("\n");
+            let at = format!("{width}x{height}:\n{shown}");
+            for kept in ["Following", "▾ Now", "● build ── ", "↑↓ Lane", "of ~46s"] {
+                assert!(shown.contains(kept), "no {kept} at {at}");
+            }
+            assert!(!shown.contains("4/10 build"), "{at}");
+            assert_eq!(shown.contains("Story · "), height >= 30, "{at}");
+        }
+        for (width, height) in [(80, 23), (100, 23)] {
+            let shown = build_screen_rows(width, height).join("\n");
+            assert!(shown.contains("osi --log"), "{shown}");
+            assert!(!shown.contains("build"), "{shown}");
+        }
+    }
+
+    /// Below 100 columns the Flow's Totals row leaves out the cached
+    /// input, the rarer phases and the effects, on the timeline too, even
+    /// where one of them would fit.
+    #[test]
+    fn the_flows_totals_row_is_short_below_100_columns() {
+        let totals_of = |rows: Vec<String>| {
+            let row = rows.iter().find(|row| row.starts_with("│ Totals "));
+            let row = row.unwrap_or_else(|| panic!("no Totals row: {rows:#?}"));
+            row.trim_matches('│').trim().to_string()
+        };
+        let totals = |screen, size| totals_of(drawn_flow_rows(screen, size));
+        let short = "Totals ≈↑408k ↓3.4k · 411 kt  -2% Usual  ETA 17:49:29  Cost ≥$0.40";
+        for size in [(80, 24), (99, 24), (99, 61)] {
+            let row = totals(build_lanes_flow_screen("build", None), size);
+            assert_eq!(row, short, "{size:?}");
+            let build = build_lanes_flow_screen("build", None);
+            let timeline = drawn_flow_rows_with(build, size, |app| app.flow_timeline = true);
+            assert!(timeline[2].contains("› timeline"), "{timeline:#?}");
+            assert_eq!(totals_of(timeline), short, "{size:?}");
+        }
+        let row = totals(build_lanes_flow_screen("build", None), (100, 24));
+        assert!(row.contains("20/50 Effects"), "{row}");
+
+        let host = "prime.rounds.iter_1.round.items.iter_1";
+        let nested = || build_levels_flow_screen("nested", 17.5, &format!("{host}.check"), host);
+        for (width, effects) in [(80, false), (99, false), (100, true)] {
+            let row = totals(nested(), (width, 24));
+            assert_eq!(row.contains("15/25 Effects"), effects, "{width}: {row}");
+        }
+    }
+
+    /// The breadcrumb of a level deep in the run gives way to the track
+    /// on its row, from the left.
+    #[test]
+    fn a_track_of_one_row_stands_beside_the_breadcrumb_of_a_level_inside_the_run() {
+        let host = "prime.rounds.iter_1.round.items.iter_1";
+        let build = || build_levels_flow_screen("nested", 17.5, &format!("{host}.check"), host);
+        let rows = drawn_flow_rows(build(), (80, 24));
+        let whole = "│ run › rounds 2 of ≤3 › items 2 of 3  ✓● 2/2 check 1.2s ";
+        assert!(rows[2].starts_with(whole), "{rows:#?}");
+        let mut deeper = build();
+        let outermost = "a_container_with_a_long_name".to_string();
+        deeper.1.breadcrumb.insert(0, outermost);
+        let rows = drawn_flow_rows(deeper, (80, 24));
+        let cut = "│ ⋯ › rounds 2 of ≤3 › items 2 of 3  ✓● 2/2 check 1.2s ";
+        assert!(rows[2].starts_with(cut), "{rows:#?}");
+    }
+
+    /// A phase's long name gives way to its times and to the breadcrumb.
+    #[test]
+    fn a_track_of_one_row_cuts_a_phases_name_of_60_characters() {
+        let long = "the_phase_".repeat(6);
+        let whole = format!("{long} 13.9s of ~46s │");
+        for (width, end) in [(80, "⋯ 13.9s of ~46s │"), (99, &whole)] {
+            let mut build = build_lanes_flow_screen("build", None);
+            let running = &mut build.1.track.phases[3];
+            assert_eq!(running.name, "build");
+            running.name.clone_from(&long);
+            let row = &drawn_flow_rows(build, (width, 24))[2];
+            let start = "│ run  ✓✓✓●······ 4/10 the_phase_the_phase_";
+            assert!(row.starts_with(start), "{row}");
+            assert!(row.ends_with(end), "{row}");
+        }
+        let host = "prime.rounds.iter_1.round.items.iter_1";
+        let mut nested = build_levels_flow_screen("nested", 17.5, &format!("{host}.check"), host);
+        nested.1.track.phases[1].name = long;
+        let row = &drawn_flow_rows(nested, (80, 24))[2];
+        let start = "│ ⋯ › items 2 of 3  ✓● 2/2 the_phase_";
+        assert!(row.starts_with(start), "{row}");
+        assert!(row.contains("⋯ 1.2s "), "{row}");
+    }
+
+    #[test]
+    fn a_level_with_no_phases_yet_has_only_its_breadcrumb() {
+        let mut build = build_lanes_flow_screen("build", None);
+        build.1.track.phases.clear();
+        build.1.track.opened.clear();
+        let row = &drawn_flow_rows(build, (80, 24))[2];
+        assert_eq!(row.trim_matches('│').trim(), "run", "{row}");
+    }
+
+    /// The other screens but the Tape need 80 columns.
+    #[test]
+    fn the_flow_gives_way_to_the_tape_below_80_columns() {
+        let (rendered, screen, now) = build_lanes_flow_screen("build", None);
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let zone = frame_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        for (width, wanted) in [
+            (79, oscilloscope_core::screens::Screen::Tape),
+            (80, oscilloscope_core::screens::Screen::Flow),
+        ] {
+            let mut app = App::new(false);
+            app.screen = oscilloscope_core::screens::Screen::Flow;
+            let mut terminal = Terminal::new(TestBackend::new(width, 24)).unwrap();
+            terminal
+                .draw(|f| {
+                    let area = f.area();
+                    let header = &rendered.header;
+                    draw_flow(f, area, &screen, header, &mut app, None, &ctx, 0, &now);
+                })
+                .unwrap();
+            assert_eq!(app.screen, wanted, "{width} columns");
+        }
+    }
+
+    #[test]
+    fn a_quiet_lone_agents_pane_says_so_once() {
+        let (_, screen, now) = build_lanes_flow_screen("verify", None);
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let zone = frame_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let mut agent = screen.track.lone_agent.unwrap();
+        agent.doing = vec!["turn 4".to_string(), "quiet 41s".to_string()];
+        let mut step = screen.selected_step.unwrap();
+        if let oscilloscope_core::screens::FocusDetail::Agent { quiet_s, .. } = &mut step.detail {
+            *quiet_s = Some(41.0);
+        }
+        let lines =
+            flow_selected_step_lines(&step, Some(&agent), None, &ctx, &now, None, 90, false);
+        let quiet: Vec<String> = lines
+            .iter()
+            .map(|line| line.to_string())
+            .filter(|line| line.contains("quiet"))
+            .collect();
+        assert_eq!(
+            quiet,
+            ["doing    turn 4 · quiet 41s · 4 tool calls: 3 bash, 1 read"]
+        );
+    }
+
+    /// While following, the agent is selected: its rows are in the pane
+    /// and `ahead` is right below it. In a pane too low for all of them,
+    /// however wide, they stay under the agent.
+    #[test]
+    fn a_followed_lone_agents_rows_are_in_the_pane_below() {
+        let (rendered, screen, now) = build_lanes_flow_screen("verify", None);
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let zone = frame_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let rows_with = |width: u16, height: u16, start: bool| -> Vec<String> {
+            let mut app = App::new(false);
+            app.follow = !start;
+            if start {
+                app.selected_path = Some("prime".to_string());
+            }
+            let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+            terminal
+                .draw(|f| {
+                    let area = f.area();
+                    draw_flow(
+                        f,
+                        area,
+                        &screen,
+                        &rendered.header,
+                        &mut app,
+                        None,
+                        &ctx,
+                        0,
+                        &now,
+                    );
+                })
+                .unwrap();
+            let buffer = terminal.backend().buffer();
+            (0..height)
+                .map(|y| (0..width).map(|x| buffer[(x, y)].symbol()).collect())
+                .collect()
+        };
+        let rows_at = |width: u16, height: u16| rows_with(width, height, false);
+        for (width, height) in [(187, 61), (187, 34), (90, 61)] {
+            let rows = rows_at(width, height);
+            let find = |what: &str| {
+                rows.iter()
+                    .position(|r| r.contains(what))
+                    .unwrap_or_else(|| panic!("no {what:?} in {rows:#?}"))
+            };
+            let pane = find("walk_through · Selected");
+            if width < 100 {
+                assert_eq!(find("│ ahead  ship <1s · release <1s · report <1s"), 3);
+            } else {
+                assert_eq!(find("╶─ ahead"), find("╚═ ● walk_through") + 2);
+            }
+            let doing = pane
+                + rows[pane..]
+                    .iter()
+                    .position(|r| r.contains("agent · pi · staged/verifier"))
+                    .unwrap()
+                + 1;
+            assert_eq!(find("doing    turn 4 · bash task order"), doing);
+            assert_eq!(find("said     The order shows its window."), doing + 1);
+            assert_eq!(find("calls    ● 17:49:29    1.0s  bash"), doing + 2);
+        }
+        for (width, height) in [(187, 33), (120, 30), (80, 24)] {
+            let rows = rows_at(width, height);
+            let agent = rows.iter().position(|r| r.contains("╚═ ● walk_through"));
+            let below = &rows[agent.unwrap() + 1];
+            assert!(
+                below.starts_with("│    doing    turn 4 · bash"),
+                "{rows:#?}"
+            );
+        }
+        // With `■ Start` selected the pane shows the run, so the agent's
+        // rows stay under it on the track, however tall the pane.
+        for (width, height) in [(187, 61), (90, 61)] {
+            let rows = rows_with(width, height, true);
+            assert!(
+                rows.iter().any(|r| r.contains("Start · Selected")),
+                "{rows:#?}"
+            );
+            let agent = rows.iter().position(|r| r.contains("╚═ ● walk_through"));
+            let below = &rows[agent.unwrap() + 1];
+            assert!(
+                below.starts_with("│    doing    turn 4 · bash"),
+                "{rows:#?}"
+            );
+        }
     }
 
     /// Issue #933: a run osi couldn't compile a plan for says so on
@@ -30129,7 +19384,7 @@ effects:
         now: &str,
         engine: &str,
         selected_path: Option<&str>,
-    ) -> (RenderState, oscilloscope_core::store::StoreScreen) {
+    ) -> (RenderState, oscilloscope_core::data_store::DataStoreScreen) {
         let mut model = oscilloscope_core::model::RunModel::new();
         observe_all_events(&mut model, events);
         let mut rendered = oscilloscope_core::render::build_folded(
@@ -30154,1067 +19409,128 @@ effects:
             now,
         );
         let flat = oscilloscope_core::model::flatten_state(state);
-        let kinds: std::collections::BTreeMap<String, oscilloscope_core::render::RowKind> =
-            rendered
-                .unfolded_rows
-                .iter()
-                .map(|r| (r.path.clone(), r.kind))
-                .collect();
-        let store_screen = oscilloscope_core::store::build_store(
+
+        let store_screen = oscilloscope_core::data_store::build_data_store(
             &rendered.unfolded_rows,
             &rendered.header,
             &flat,
-            &kinds,
             plan,
             &model,
             Some(state),
-            "prime",
             now,
-            selected_path,
+            &Default::default(),
+            oscilloscope_core::data_store::StoreView {
+                selected: selected_path,
+                ..Default::default()
+            },
         );
         (rendered, store_screen)
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn assert_store_frame(
-        name: &str,
-        width: u16,
-        height: u16,
-        rendered: &RenderState,
-        store_screen: &oscilloscope_core::store::StoreScreen,
-        selected_path: Option<&str>,
-        now: &str,
-        allowed_cells: &[(u16, u16)],
-    ) {
+    /// The Store at a moment of the lanes fixture, whole, against its
+    /// frame, the status line with it.
+    fn assert_store_frame(name: &str, which: &str, selected: Option<&str>, opened: &[&str]) {
+        let moment = lanes_moment(which);
         let theme = Theme::for_name(ThemeName::CatppuccinMocha);
         let mock = parse_mock(name, &theme);
         let zone = frame_zone();
-        let mut app = crate::keys::App::new(false);
-        app.screen = oscilloscope_core::screens::Screen::Store;
-        app.selected_path = selected_path.map(str::to_string);
         let ctx = DrawCtx {
             theme: &theme,
             theme_banner: None,
             zone: &zone,
             no_animation: true,
         };
-        let backend = TestBackend::new(width, height);
-        let mut terminal = Terminal::new(backend).unwrap();
+        let mut app = App::new(false);
+        app.screen = oscilloscope_core::screens::Screen::Store;
+        app.follow = selected.is_none();
+        app.selected_path = selected.map(str::to_string);
+        app.store_groups = opened.iter().map(|p| (p.to_string(), true)).collect();
+        let flat = oscilloscope_core::model::flatten_state(&moment.state);
+        // The fixture's state has its transcripts' paths without the
+        // directory they were in.
+        let dir = lanes_fixture_dir().join("cof").join(which);
+        let mut transcripts = crate::transcript_files::TranscriptFiles::default();
+        let file_calls = oscilloscope_core::data_store::agent_transcripts(&flat)
+            .into_iter()
+            .map(|(step, transcript)| {
+                let (_, name) = transcript.split_once("/transcripts/").unwrap();
+                let path = dir.join("transcripts").join(name);
+                (step, transcripts.file_calls(path.to_str().unwrap()))
+            })
+            .collect();
+        let screen = oscilloscope_core::data_store::build_data_store(
+            &moment.rendered.unfolded_rows,
+            &moment.rendered.header,
+            &flat,
+            &moment.plan,
+            &moment.model,
+            Some(&moment.state),
+            &moment.now,
+            &file_calls,
+            app.store_view(),
+        );
+        let mut terminal = Terminal::new(TestBackend::new(mock.width, mock.height)).unwrap();
         terminal
             .draw(|f| {
                 draw(
                     f,
-                    rendered,
+                    &moment.rendered,
                     None,
                     &[],
                     &mut app,
                     None,
                     &ctx,
                     0,
-                    now,
+                    &moment.now,
                     None,
-                    Some(store_screen),
+                    Some(&screen),
                     None,
                     None,
                     None,
                 )
             })
             .unwrap();
-        assert_matches_mock(terminal.backend().buffer(), &mock, name, allowed_cells);
+        // The frames leave the last cell of both bars unpainted.
+        let allowed = [(mock.width - 1, 0), (mock.width - 1, mock.height - 1)];
+        assert_matches_mock(terminal.backend().buffer(), &mock, name, &allowed);
     }
 
     #[test]
-    fn store_normal_120x30_matches_the_frame() {
-        let plan = demo_plan();
-        let (_history_dir, history) = demo_history();
-        let now = RUN2_FROZEN_NOW;
-        let (state, events) = run2_frozen_at_3_62s();
-        let (rendered, store_screen) = build_store_screen(
-            &plan,
-            &history,
-            &state,
-            &events,
-            oscilloscope_core::model::ProcessState::Running,
-            now,
-            "cof 0.1.0",
-            Some("prime.gate.reply"),
-        );
+    fn store_build_187x61_matches_the_frame() {
+        assert_store_frame("store--build--187x61", "build", None, &[]);
+    }
+
+    #[test]
+    fn store_build_120x30_matches_the_frame() {
+        assert_store_frame("store--build--120x30", "build", None, &[]);
+    }
+
+    #[test]
+    fn store_build_80x24_matches_the_frame() {
+        assert_store_frame("store--build--80x24", "build", None, &[]);
+    }
+
+    #[test]
+    fn store_verify_187x61_matches_the_frame() {
         assert_store_frame(
-            "store--normal--120x30",
-            120,
-            30,
-            &rendered,
-            &store_screen,
-            Some("prime.gate.reply"),
-            now,
-            &SIGNAL_STATUS_LINE_READS_AN_EARLIER_STEP_120X30,
+            "store--verify--187x61",
+            "verify",
+            Some("prime.check.sweep.checks.iter_1.each_check.iter_3.run_check"),
+            &[
+                "prime.check",
+                "prime.check.sweep.checks",
+                "prime.check.sweep.checks.iter_1",
+            ],
         );
     }
 
     #[test]
-    fn store_normal_80x24_matches_the_frame() {
-        let plan = demo_plan();
-        let (_history_dir, history) = demo_history();
-        let now = RUN2_FROZEN_NOW;
-        let (state, events) = run2_frozen_at_3_62s();
-        let (rendered, store_screen) = build_store_screen(
-            &plan,
-            &history,
-            &state,
-            &events,
-            oscilloscope_core::model::ProcessState::Running,
-            now,
-            "cof 0.1.0",
-            Some("prime.gate.reply"),
-        );
+    fn store_ended_187x61_matches_the_frame() {
         assert_store_frame(
-            "store--normal--80x24",
-            80,
-            24,
-            &rendered,
-            &store_screen,
-            Some("prime.gate.reply"),
-            now,
-            &SIGNAL_STATUS_LINE_READS_AN_EARLIER_STEP_80X24,
-        );
-    }
-
-    /// Issue #714: in `terminal`, a leaf tile's own fill differs
-    /// from the pane (`bg_surface`, bright black, not `Color::
-    /// Reset`), and a container's own bounds carry a guide line the
-    /// pane has none of (`mark_inset_frame`) -- the two kinds, and
-    /// the pane around them, all read as visually distinct without
-    /// any theme painting a background at all.
-    #[test]
-    fn terminal_theme_store_tiles_differ_from_the_pane_and_each_other() {
-        let theme = Theme::for_name(ThemeName::Terminal);
-        let leaf = oscilloscope_core::store::StoreTile {
-            path: "prime.leaf".to_string(),
-            label: "leaf".to_string(),
-            rect: oscilloscope_core::store::StoreRect {
-                x: 2,
-                y: 1,
-                w: 10,
-                h: 2,
-            },
-            tokens: 100,
-            kind: oscilloscope_core::store::StoreTileKind::Leaf(
-                oscilloscope_core::store::StoreLeaf {
-                    path: "prime.leaf".to_string(),
-                    label: "leaf".to_string(),
-                    tokens_sent: 100,
-                    tokens_received: 0,
-                    tokens_sent_unknown: false,
-                    tokens_received_unknown: false,
-                    deviation_pct: None,
-                    live: false,
-                },
-            ),
-        };
-        let container = oscilloscope_core::store::StoreTile {
-            path: "prime.box".to_string(),
-            label: "box".to_string(),
-            rect: oscilloscope_core::store::StoreRect {
-                x: 14,
-                y: 1,
-                w: 10,
-                h: 2,
-            },
-            tokens: 200,
-            kind: oscilloscope_core::store::StoreTileKind::Container {
-                running: false,
-                collapsed: None,
-            },
-        };
-        let backend = TestBackend::new(30, 5);
-        let mut terminal = Terminal::new(backend).unwrap();
-        terminal
-            .draw(|f| draw_store_tiles(f, &[leaf, container], &theme))
-            .unwrap();
-        let buffer = terminal.backend().buffer();
-        assert_eq!(
-            buffer.cell((2, 1)).unwrap().bg,
-            Color::DarkGray,
-            "a leaf tile fills with bright black, not the unfilled pane"
-        );
-        assert_eq!(
-            buffer.cell((14, 1)).unwrap().symbol(),
-            "\u{2502}",
-            "a container tile's own left edge carries a guide line"
-        );
-        assert_eq!(buffer.cell((14, 1)).unwrap().fg, Color::Cyan);
-        assert_eq!(
-            buffer.cell((14, 1)).unwrap().bg,
-            Color::Reset,
-            "a container tile paints no fill of its own in this theme"
-        );
-        // Column 12, between the two tiles, is the pane itself --
-        // neither a leaf's fill nor a container's own guide line.
-        let pane_cell = buffer.cell((12, 1)).unwrap();
-        assert_eq!(pane_cell.bg, Color::Reset);
-        assert_ne!(pane_cell.symbol(), "\u{2502}");
-    }
-
-    fn empty_header() -> oscilloscope_core::render::Header {
-        let plan = oscilloscope_core::plan::PlanTree::empty();
-        let mut model = oscilloscope_core::model::RunModel::new();
-        oscilloscope_core::render::build_folded(
-            "demo.yml",
-            "cof",
-            &plan,
-            &mut model,
-            None,
-            oscilloscope_core::model::ProcessState::Running,
-            0.0,
-            "2026-01-01T00:00:00Z",
-            &[],
-            true,
-            &std::collections::BTreeSet::new(),
-        )
-        .header
-    }
-
-    fn draw_chart_only(
-        screen: &oscilloscope_core::screens::SignalScreen,
-        width: u16,
-        height: u16,
-        wide: bool,
-    ) -> ratatui::buffer::Buffer {
-        draw_chart_only_scrubbed(screen, width, height, wide, screen.cursor_col)
-    }
-
-    fn draw_chart_only_scrubbed(
-        screen: &oscilloscope_core::screens::SignalScreen,
-        width: u16,
-        height: u16,
-        wide: bool,
-        scrub_col: Option<usize>,
-    ) -> ratatui::buffer::Buffer {
-        let header = empty_header();
-        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &frame_zone(),
-            no_animation: true,
-        };
-        let backend = TestBackend::new(width, height);
-        let mut terminal = Terminal::new(backend).unwrap();
-        terminal
-            .draw(|f| {
-                let area = f.area();
-                draw_signal_chart(
-                    f,
-                    area,
-                    screen,
-                    &header,
-                    wide,
-                    theme.border_focused,
-                    None,
-                    oscilloscope_core::multi::format_shared_axis_label,
-                    theme.accent_primary,
-                    scrub_col,
-                    false,
-                    &ctx,
-                );
-            })
-            .unwrap();
-        terminal.backend().buffer().clone()
-    }
-
-    /// Issue #862: the whole-run fit zoom's own window starts at
-    /// column 0, never the live share's own 3/4 lookahead (which
-    /// reads the run's own last column sitting at the pane's right
-    /// edge -- fit's own definition -- as room to scroll into).
-    fn draw_chart_only_fit(
-        screen: &oscilloscope_core::screens::SignalScreen,
-        width: u16,
-        height: u16,
-        wide: bool,
-    ) -> ratatui::buffer::Buffer {
-        let header = empty_header();
-        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &frame_zone(),
-            no_animation: true,
-        };
-        let backend = TestBackend::new(width, height);
-        let mut terminal = Terminal::new(backend).unwrap();
-        terminal
-            .draw(|f| {
-                let area = f.area();
-                draw_signal_chart(
-                    f,
-                    area,
-                    screen,
-                    &header,
-                    wide,
-                    theme.border_focused,
-                    None,
-                    oscilloscope_core::multi::format_shared_axis_label,
-                    theme.accent_primary,
-                    None,
-                    true,
-                    &ctx,
-                );
-            })
-            .unwrap();
-        terminal.backend().buffer().clone()
-    }
-
-    /// #734: an ended run's own window ends at Run
-    /// End, at the pane's own right edge, not the live rule's own
-    /// three-quarters share.
-    fn draw_chart_only_ended(
-        screen: &oscilloscope_core::screens::SignalScreen,
-        width: u16,
-        height: u16,
-        wide: bool,
-    ) -> ratatui::buffer::Buffer {
-        let mut header = empty_header();
-        header.run_end_ts = Some("2026-01-01T00:00:00Z".to_string());
-        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &frame_zone(),
-            no_animation: true,
-        };
-        let backend = TestBackend::new(width, height);
-        let mut terminal = Terminal::new(backend).unwrap();
-        terminal
-            .draw(|f| {
-                let area = f.area();
-                draw_signal_chart(
-                    f,
-                    area,
-                    screen,
-                    &header,
-                    wide,
-                    theme.border_focused,
-                    None,
-                    oscilloscope_core::multi::format_shared_axis_label,
-                    theme.accent_primary,
-                    None,
-                    false,
-                    &ctx,
-                );
-            })
-            .unwrap();
-        terminal.backend().buffer().clone()
-    }
-
-    /// #734: an ended run's own window ends at Run
-    /// End, at the pane's own right edge, not the live 3/4 share
-    /// `trace_window_start` gives a still-running one.
-    #[test]
-    fn an_ended_runs_window_ends_at_run_end_not_the_live_share() {
-        let screen = oscilloscope_core::screens::SignalScreen {
-            sent_axis_top: 600,
-            received_axis_top: 80,
-            now_col: Some(21_000), // Run End, 35 minutes in
-            cursor_col: Some(21_000),
-            buckets: vec![oscilloscope_core::screens::SignalBucket::default(); 21_001],
-            ..Default::default()
-        };
-        let buffer = draw_chart_only_ended(&screen, 120, 15, true);
-        let axis_row_y = buffer.area.y + 3 + SIGNAL_SENT_ROWS as u16;
-        let right_edge_x = buffer.area.x + buffer.area.width - 2;
-        assert_eq!(
-            buffer[(right_edge_x, axis_row_y)].symbol(),
-            "\u{2503}",
-            "Run End's own sweep must sit at the pane's own right edge"
-        );
-    }
-
-    /// Issue #862: when the run's own last burst sits well outside
-    /// the window a flat Run-End-at-the-right-edge share would show
-    /// (a cool-down sleep running long past it, say), the window
-    /// holds that last burst three quarters of the way across, the
-    /// same share a still-running window already keeps ahead of its
-    /// own focus column, instead of ending at Run End with nothing
-    /// in view.
-    #[test]
-    fn an_ended_runs_window_holds_a_last_burst_far_from_run_end_three_quarters_across() {
-        let mut buckets = vec![oscilloscope_core::screens::SignalBucket::default(); 21_001];
-        // The run's only burst, far before Run End (column 21,000):
-        // a flat right-edge-at-Run-End window (about 100 columns
-        // wide at this pane) would show nothing at all.
-        buckets[1_000].sent = 500;
-        let screen = oscilloscope_core::screens::SignalScreen {
-            sent_axis_top: 600,
-            received_axis_top: 80,
-            now_col: Some(21_000),
-            cursor_col: Some(21_000),
-            buckets,
-            ..Default::default()
-        };
-        let buffer = draw_chart_only_ended(&screen, 120, 15, true);
-        let axis_row_y = buffer.area.y + 3 + SIGNAL_SENT_ROWS as u16;
-        let right_edge_x = buffer.area.x + buffer.area.width - 2;
-        assert_ne!(
-            buffer[(right_edge_x, axis_row_y)].symbol(),
-            "\u{2503}",
-            "the window must not end at Run End when the last burst is nowhere near it"
-        );
-        let sent_row_y = buffer.area.y + 3;
-        let row: String = (0..buffer.area.width)
-            .map(|x| {
-                buffer[(x, sent_row_y)]
-                    .symbol()
-                    .chars()
-                    .next()
-                    .unwrap_or(' ')
-            })
-            .collect();
-        let burst_x = row
-            .chars()
-            .position(|c| "▁▂▃▄▅▆▇█".contains(c))
-            .expect("the last burst must actually be drawn somewhere in the window");
-        // The gutter this screen's own fixed tops (600/80) give:
-        // `"600 t"`/`"300 t"` are the widest axis labels at 5
-        // characters, plus the one blank column before the data
-        // starts (`draw_signal_chart`'s own `gutter`) -- the left
-        // border column comes first, the right one is `data_width`'s
-        // own concern below.
-        let data_x = buffer.area.x as usize + 1 + 5 + 1;
-        let data_width = buffer.area.width as usize - 2 - 5 - 1;
-        let burst_col = burst_x - data_x;
-        assert_eq!(
-            burst_col * 4,
-            data_width * 3,
-            "the last burst must sit exactly three quarters of the way across the window: column {burst_col} of {data_width}"
-        );
-    }
-
-    /// Issue #862: at the whole-run fit zoom, the run's own first
-    /// burst (column 0) stays on screen even though Now (the run's
-    /// own last column) sits at the pane's own right edge, exactly
-    /// fit's own definition -- the live share's own 3/4 lookahead
-    /// must never read that as room to scroll the run's own start
-    /// off the left edge.
-    #[test]
-    fn the_fit_zoom_never_scrolls_the_runs_own_start_off_screen() {
-        let data_width = 100usize;
-        let mut buckets = vec![oscilloscope_core::screens::SignalBucket::default(); data_width];
-        buckets[0].sent = 500;
-        let screen = oscilloscope_core::screens::SignalScreen {
-            sent_axis_top: 600,
-            received_axis_top: 80,
-            now_col: Some(data_width - 1),
-            cursor_col: Some(data_width - 1),
-            buckets,
-            ..Default::default()
-        };
-        let buffer = draw_chart_only_fit(&screen, 120, 15, true);
-        let sent_row_y = buffer.area.y + 3;
-        let row: String = (0..buffer.area.width)
-            .map(|x| {
-                buffer[(x, sent_row_y)]
-                    .symbol()
-                    .chars()
-                    .next()
-                    .unwrap_or(' ')
-            })
-            .collect();
-        let first_filled = row
-            .chars()
-            .position(|c| ('\u{2581}'..='\u{2588}').contains(&c));
-        assert!(
-            first_filled.is_some_and(|c| c < 15),
-            "the run's own first burst must still be in view, near the left edge, at fit: {row:?}"
-        );
-    }
-
-    /// The single-run Signal's own Now and Ahead labels, together
-    /// too long for the room past Now's own 3/4 share on a long
-    /// run, drop Ahead first -- the clock itself stays whole and
-    /// never runs past the pane's own right edge (#734).
-    #[test]
-    fn signal_drops_the_ahead_label_before_the_now_label_overflows() {
-        let screen = oscilloscope_core::screens::SignalScreen {
-            sent_axis_top: 600,
-            received_axis_top: 80,
-            now_col: Some(21_000),
-            now_ts: Some("2026-01-01T00:35:00Z".to_string()),
-            now_elapsed_s: Some(2_100.0),
-            ahead_eta_ts: Some("2026-01-01T01:15:00Z".to_string()),
-            buckets: vec![oscilloscope_core::screens::SignalBucket::default(); 21_001],
-            ..Default::default()
-        };
-        let buffer = draw_chart_only(&screen, 120, 14, true);
-        let y = buffer.area.y + 1 + 2 + SIGNAL_SENT_ROWS as u16 + 1 + SIGNAL_RECEIVED_ROWS as u16;
-        let row: String = (0..buffer.area.width)
-            .map(|x| buffer[(x, y)].symbol().chars().next().unwrap_or(' '))
-            .collect();
-        assert!(
-            row.contains("Now"),
-            "the Now label must still draw: {row:?}"
-        );
-        assert!(
-            !row.contains("Ahead"),
-            "Ahead must be dropped once the two together don't fit: {row:?}"
-        );
-        let right_edge_x = buffer.area.x + buffer.area.width - 1;
-        assert_eq!(
-            buffer[(right_edge_x, y)].symbol(),
-            "│",
-            "the pane's own right border must never be overwritten: {row:?}"
-        );
-    }
-
-    /// Issue #690: without history, `Ahead` carries no `· plan order
-    /// · usually ends ...` tail at all, so it is short enough to fit
-    /// the room all the way up to the pane's own right edge -- which
-    /// must still leave at least one blank column before the
-    /// border, the same clearing rule a tick must always keep from
-    /// either label.
-    #[test]
-    fn signal_ahead_label_never_runs_flush_to_the_right_border_without_history() {
-        let screen = oscilloscope_core::screens::SignalScreen {
-            sent_axis_top: 600,
-            received_axis_top: 80,
-            column_ms: 100,
-            now_col: Some(27),
-            now_ts: Some("2026-01-01T00:00:02.700Z".to_string()),
-            now_elapsed_s: Some(2.7),
-            ahead_eta_ts: None,
-            buckets: vec![oscilloscope_core::screens::SignalBucket::default(); 28],
-            ..Default::default()
-        };
-        let buffer = draw_chart_only(&screen, 60, 15, true);
-        let y = buffer.area.y + 1 + 2 + SIGNAL_SENT_ROWS as u16 + 1 + SIGNAL_RECEIVED_ROWS as u16;
-        let row: String = (0..buffer.area.width)
-            .map(|x| buffer[(x, y)].symbol().chars().next().unwrap_or(' '))
-            .collect();
-        let border_x = buffer.area.x + buffer.area.width - 1;
-        assert_eq!(
-            buffer[(border_x - 1, y)].symbol(),
-            " ",
-            "expected at least one blank column before the border: {row:?}"
-        );
-    }
-
-    /// Issue #690's own `Ahead3s` collision: a second mark landing
-    /// right after the bare, no-history `Ahead` label still keeps
-    /// the same blank column every other mark/label pair on this
-    /// row already does (#734's `mark_clears_label`/`after_
-    /// everything`), never running the two together.
-    #[test]
-    fn signal_a_mark_after_the_ahead_label_still_keeps_a_blank_column_without_history() {
-        let screen = oscilloscope_core::screens::SignalScreen {
-            sent_axis_top: 600,
-            received_axis_top: 80,
-            column_ms: 1000,
-            now_col: Some(2),
-            now_ts: Some("2026-01-01T00:00:02.700Z".to_string()),
-            now_elapsed_s: Some(2.0),
-            ahead_eta_ts: None,
-            buckets: vec![oscilloscope_core::screens::SignalBucket::default(); 3],
-            ..Default::default()
-        };
-        let buffer = draw_chart_only(&screen, 60, 14, true);
-        let y = buffer.area.y + 1 + 2 + SIGNAL_SENT_ROWS as u16 + 1 + SIGNAL_RECEIVED_ROWS as u16;
-        let row: String = (0..buffer.area.width)
-            .map(|x| buffer[(x, y)].symbol().chars().next().unwrap_or(' '))
-            .collect();
-        let ahead_idx = row
-            .find("Ahead")
-            .unwrap_or_else(|| panic!("Ahead must still draw: {row:?}"));
-        let after = &row[ahead_idx + "Ahead".len()..];
-        let gap = after
-            .find(|c: char| c.is_ascii_digit())
-            .unwrap_or_else(|| panic!("a later mark must still draw: {row:?}"));
-        assert!(
-            gap >= 1,
-            "a mark right after Ahead must keep at least one blank column: {row:?}"
-        );
-    }
-
-    /// A running prompt's own live estimate, landing in the Now
-    /// column exactly as the model already marks it, draws its own
-    /// bar in the faint live style -- never the sweep's own bold
-    /// accent, which would make `≈` indistinguishable from an
-    /// ordinary finished bar.
-    #[test]
-    fn the_live_column_draws_its_bar_faint_not_in_the_sweeps_own_bold_style() {
-        let mut screen = oscilloscope_core::screens::SignalScreen {
-            sent_axis_top: 600,
-            received_axis_top: 80,
-            now_col: Some(0),
-            cursor_col: Some(0),
-            ..Default::default()
-        };
-        screen
-            .buckets
-            .push(oscilloscope_core::screens::SignalBucket {
-                sent: 300,
-                sent_live: true,
-                ..Default::default()
-            });
-        let buffer = draw_chart_only(&screen, 120, 15, true);
-        // The block border takes the first row and column; the
-        // gutter (`600 t` etc., width 6) the next six, then the
-        // bottom-most sent row (index 4) is five rows down.
-        let y = buffer.area.y + 1 + 2 + (SIGNAL_SENT_ROWS as u16 - 1);
-        let x = buffer.area.x + 1 + 6;
-        let cell = &buffer[(x, y)];
-        assert_ne!(
-            cell.symbol(),
-            "\u{2503}",
-            "a filled live column keeps its own bar glyph"
-        );
-        assert!(
-            cell.modifier.contains(Modifier::DIM),
-            "a live column's own bar is faint"
-        );
-        assert!(
-            !cell.modifier.contains(Modifier::BOLD),
-            "never the sweep's own bold style"
-        );
-    }
-
-    /// A run many times longer than the pane is wide still keeps Now
-    /// on screen -- the trace scrolls rather than losing the sweep
-    /// (and everything after it) off the right edge.
-    #[test]
-    fn the_trace_scrolls_to_keep_now_in_view_on_a_long_run() {
-        let screen = oscilloscope_core::screens::SignalScreen {
-            sent_axis_top: 600,
-            received_axis_top: 80,
-            now_col: Some(300), // 30s at the default 100ms/column
-            cursor_col: Some(300),
-            buckets: vec![oscilloscope_core::screens::SignalBucket::default(); 301],
-            ..Default::default()
-        };
-        let buffer = draw_chart_only(&screen, 120, 15, true);
-        let axis_row_y = buffer.area.y + 3 + SIGNAL_SENT_ROWS as u16;
-        let has_sweep =
-            (0..buffer.area.width).any(|x| buffer[(x, axis_row_y)].symbol() == "\u{2503}");
-        assert!(
-            has_sweep,
-            "Now's own sweep must still be drawn somewhere on screen"
-        );
-    }
-
-    /// Issue #734: the shared tree selection can sit on a step that
-    /// finished long ago (`screen.cursor_col`, with no scrub of its
-    /// own in play) while the run keeps going -- the window must
-    /// still follow Now, never park on that stale column, as long as
-    /// nothing is actually being scrubbed (`scrub_col` itself
-    /// `None`).
-    #[test]
-    fn the_window_follows_now_not_a_stale_selection_while_following() {
-        let screen = oscilloscope_core::screens::SignalScreen {
-            sent_axis_top: 600,
-            received_axis_top: 80,
-            now_col: Some(21_000), // 35 minutes at 100ms/column
-            // The shared selection's own column, parked on a step
-            // that finished in the run's first second -- exactly
-            // the stale value `screen.cursor_col` can hold with no
-            // scrub of the user's own.
-            cursor_col: Some(10),
-            buckets: vec![oscilloscope_core::screens::SignalBucket::default(); 21_001],
-            ..Default::default()
-        };
-        let buffer = draw_chart_only_scrubbed(&screen, 120, 15, true, None);
-        let axis_row_y = buffer.area.y + 3 + SIGNAL_SENT_ROWS as u16;
-        let has_sweep =
-            (0..buffer.area.width).any(|x| buffer[(x, axis_row_y)].symbol() == "\u{2503}");
-        assert!(
-            has_sweep,
-            "the window must follow Now, not the shared selection's stale column"
-        );
-    }
-
-    /// The scrub cursor, once it differs from Now, is drawn with its
-    /// own distinct tint -- pressing ←→ must change something visible,
-    /// not just which step `enter` would open.
-    #[test]
-    fn a_scrubbed_cursor_is_drawn_distinctly_from_the_now_sweep() {
-        let screen = oscilloscope_core::screens::SignalScreen {
-            sent_axis_top: 600,
-            received_axis_top: 80,
-            now_col: Some(10),
-            cursor_col: Some(5),
-            buckets: vec![oscilloscope_core::screens::SignalBucket::default(); 11],
-            ..Default::default()
-        };
-        let buffer = draw_chart_only(&screen, 120, 15, true);
-        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
-        let y = buffer.area.y + 1 + 2;
-        let cursor_x = buffer.area.x + 1 + 6 + 5;
-        let elsewhere_x = buffer.area.x + 1 + 6 + 2;
-        assert_eq!(
-            buffer[(cursor_x, y)].bg,
-            theme.selection_bg,
-            "the cursor's own column is tinted"
-        );
-        assert_ne!(
-            buffer[(elsewhere_x, y)].bg,
-            theme.selection_bg,
-            "only the cursor's own column is"
-        );
-    }
-
-    /// A decade top in the thousands (`20,000`) reads its own
-    /// exact, no-decimal label (`20k`) at the top row, right-
-    /// aligned in a field still sized by `axis_label_format`'s own
-    /// longer text (`20.0k`, 5 cells) -- the field never shrinks
-    /// just because the decade label it actually draws is shorter.
-    #[test]
-    fn a_decade_top_in_the_thousands_reads_its_own_short_label() {
-        let screen = oscilloscope_core::screens::SignalScreen {
-            sent_axis_top: 20_000,
-            received_axis_top: 80,
-            now_col: Some(0),
-            cursor_col: Some(0),
-            buckets: vec![oscilloscope_core::screens::SignalBucket::default()],
-            ..Default::default()
-        };
-        let buffer = draw_chart_only(&screen, 120, 15, true);
-        let row: String = (0..5)
-            .map(|i| {
-                buffer[(buffer.area.x + 1 + i, buffer.area.y + 1 + 2)]
-                    .symbol()
-                    .to_string()
-            })
-            .collect();
-        assert_eq!(row, "  20k");
-    }
-
-    /// A single-run Signal's own received decade label, at a top
-    /// whose own `axis_label_format` text is wider than the sent
-    /// side's (`20.0k` against a sent top of `20 t`), still fits
-    /// its own field, right-aligned within it -- only a tile
-    /// (`title_override.is_some()`) ever lets the received label
-    /// overflow the gutter the sent side alone sized.
-    #[test]
-    fn a_wide_received_label_still_fits_the_gutter_on_a_single_run() {
-        let screen = oscilloscope_core::screens::SignalScreen {
-            sent_axis_top: 20,
-            received_axis_top: 20_000,
-            now_col: Some(0),
-            cursor_col: Some(0),
-            buckets: vec![oscilloscope_core::screens::SignalBucket::default()],
-            ..Default::default()
-        };
-        // Height 14 keeps the trace at its own minimum (no step
-        // rows need any of the slack beyond it) -- `SIGNAL_SENT_
-        // ROWS`/`SIGNAL_RECEIVED_ROWS` below read the real row
-        // count exactly, not a grown one.
-        let buffer = draw_chart_only(&screen, 120, 14, true);
-        let y = buffer.area.y + 1 + 2 + SIGNAL_SENT_ROWS as u16 + SIGNAL_RECEIVED_ROWS as u16;
-        let row: String = (0..5)
-            .map(|i| buffer[(buffer.area.x + 1 + i, y)].symbol().to_string())
-            .collect();
-        assert_eq!(row, "  20k");
-    }
-
-    /// At a coarse zoom (1 s per column here), second marks keep
-    /// wide enough apart that the farthest one this row ever shows
-    /// never overlaps its neighbour (issue #734) -- `0s` and `10s`,
-    /// not `0s10s`.
-    #[test]
-    fn seconds_marks_stay_spaced_out_at_a_coarse_zoom() {
-        let screen = oscilloscope_core::screens::SignalScreen {
-            sent_axis_top: 600,
-            received_axis_top: 80,
-            column_ms: 1000,
-            ..Default::default()
-        };
-        let buffer = draw_chart_only(&screen, 120, 14, true);
-        let y = buffer.area.y + 1 + 2 + SIGNAL_SENT_ROWS as u16 + 1 + SIGNAL_RECEIVED_ROWS as u16;
-        let x0 = buffer.area.x + 1 + 6;
-        let row: Vec<String> = (0..16)
-            .map(|i| buffer[(x0 + i, y)].symbol().to_string())
-            .collect();
-        assert_eq!(row[0], "0", "{row:?}");
-        assert_eq!(row[1], "s", "{row:?}");
-        assert_eq!(row[10], "1", "{row:?}");
-        assert_eq!(row[11], "0", "{row:?}");
-        assert_eq!(row[12], "s", "{row:?}");
-        assert!(
-            row[2..10].iter().all(|c| c == " "),
-            "no overlap between labels: {row:?}"
-        );
-    }
-
-    /// A long-run second mark reads in the shared elapsed format,
-    /// never a raw second count (issue #734: `3600s` must read
-    /// `1h00m00s`).
-    #[test]
-    fn a_long_run_second_mark_reads_in_the_elapsed_format_not_raw_seconds() {
-        let screen = oscilloscope_core::screens::SignalScreen {
-            sent_axis_top: 600,
-            received_axis_top: 80,
-            now_col: Some(36_010), // 3,601s at the default 100ms/column
-            cursor_col: Some(36_010),
-            now_ts: Some("2026-01-01T01:00:01Z".to_string()),
-            now_elapsed_s: Some(3601.0),
-            ..Default::default()
-        };
-        let buffer = draw_chart_only(&screen, 187, 14, true);
-        let y = buffer.area.y + 1 + 2 + SIGNAL_SENT_ROWS as u16 + 1 + SIGNAL_RECEIVED_ROWS as u16;
-        let row: String = (0..buffer.area.width)
-            .map(|x| buffer[(x, y)].symbol().chars().next().unwrap_or(' '))
-            .collect();
-        assert!(
-            row.contains("1h00m"),
-            "expected an elapsed-format mark: {row:?}"
-        );
-        assert!(
-            !row.contains("3601s"),
-            "a mark must never read as a bare second count: {row:?}"
-        );
-    }
-
-    /// A mark never glues straight into the Now label with no gap
-    /// (issue #734: the single-run Signal and its tiles now keep the
-    /// same one-column gap the Combined Signal's own seconds row
-    /// already does).
-    #[test]
-    fn a_mark_never_glues_to_the_now_label() {
-        let screen = oscilloscope_core::screens::SignalScreen {
-            sent_axis_top: 600,
-            received_axis_top: 80,
-            // 3.3s: a mark at 3s (`abs_col` 30, ending at column 32)
-            // would otherwise touch a Now label starting right at 32.
-            now_col: Some(33),
-            cursor_col: Some(33),
-            now_ts: Some("2026-01-01T00:00:03.3Z".to_string()),
-            now_elapsed_s: Some(3.3),
-            ..Default::default()
-        };
-        let buffer = draw_chart_only(&screen, 120, 14, true);
-        let y = buffer.area.y + 1 + 2 + SIGNAL_SENT_ROWS as u16 + 1 + SIGNAL_RECEIVED_ROWS as u16;
-        let row: String = (0..buffer.area.width)
-            .map(|x| buffer[(x, y)].symbol().chars().next().unwrap_or(' '))
-            .collect();
-        let now_at = row
-            .find("Now")
-            .unwrap_or_else(|| panic!("expected a Now label: {row:?}"));
-        assert_eq!(
-            row.as_bytes().get(now_at - 1).copied(),
-            Some(b' '),
-            "expected a blank column right before the Now label: {row:?}"
-        );
-    }
-
-    /// A long Largest step name never wraps the single-run Signal's
-    /// own Readings pane -- it's cut with `⋯`, and the token figure
-    /// after it stays whole (#734).
-    #[test]
-    fn signal_readings_never_wraps_the_largest_line() {
-        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &frame_zone(),
-            no_animation: true,
-        };
-        let screen = oscilloscope_core::screens::SignalScreen {
-            readings: oscilloscope_core::screens::SignalReadings {
-                largest: Some(("pipelines › nightly-report › build".to_string(), 1_200)),
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        let area = Rect {
-            x: 0,
-            y: 0,
-            width: 30,
-            height: 8,
-        };
-        let backend = TestBackend::new(30, 8);
-        let mut terminal = Terminal::new(backend).unwrap();
-        terminal
-            .draw(|f| draw_signal_readings(f, area, &screen, &ctx))
-            .unwrap();
-        let buf = terminal.backend().buffer();
-        let rows: Vec<String> = (0..8)
-            .map(|y| {
-                buffer_row_cells(buf, y, 0..30)
-                    .iter()
-                    .map(|c| c.ch)
-                    .collect()
-            })
-            .collect();
-        let largest_row = rows
-            .iter()
-            .find(|r| r.contains("Largest"))
-            .unwrap_or_else(|| panic!("expected a Largest row: {rows:?}"));
-        assert!(
-            largest_row.contains("1.2 kt"),
-            "expected the token figure to stay whole: {largest_row:?}"
-        );
-        assert!(
-            largest_row.contains('⋯'),
-            "expected the long name to be cut with ⋯: {largest_row:?}"
-        );
-        let largest_count = rows.iter().filter(|r| r.contains("Largest")).count();
-        assert_eq!(
-            largest_count, 1,
-            "the Largest line must never wrap onto a second row: {rows:?}"
-        );
-    }
-
-    /// Issue #627/#780: the Readings pane's own Sent line shows
-    /// cached input right after the sent figure, the same way the
-    /// Totals row does (`readings.sent`/`.tokens_cached_in` follow
-    /// the Totals row's own figures).
-    #[test]
-    fn signal_readings_shows_cached_input_after_the_sent_figure() {
-        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &frame_zone(),
-            no_animation: true,
-        };
-        let screen = oscilloscope_core::screens::SignalScreen {
-            readings: oscilloscope_core::screens::SignalReadings {
-                sent: 24_900_000,
-                received: 125_000,
-                tokens_cached_in: Some(24_600_000),
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        let area = Rect {
-            x: 0,
-            y: 0,
-            width: 60,
-            height: 8,
-        };
-        let backend = TestBackend::new(60, 8);
-        let mut terminal = Terminal::new(backend).unwrap();
-        terminal
-            .draw(|f| draw_signal_readings(f, area, &screen, &ctx))
-            .unwrap();
-        let buf = terminal.backend().buffer();
-        let rows: Vec<String> = (0..8)
-            .map(|y| {
-                buffer_row_cells(buf, y, 0..60)
-                    .iter()
-                    .map(|c| c.ch)
-                    .collect()
-            })
-            .collect();
-        let sent_row = rows
-            .iter()
-            .find(|r| r.contains("Sent"))
-            .unwrap_or_else(|| panic!("expected a Sent row: {rows:?}"));
-        assert!(
-            sent_row.contains("24.9 Mt (24.6 Mt cached)"),
-            "{sent_row:?}"
-        );
-    }
-
-    /// The same cached-input figure as above, at a width too narrow
-    /// for the whole Sent line -- the parenthetical drops first,
-    /// never leaving a mid-parenthetical `⋯` cut or touching the
-    /// sent figure's own digits.
-    #[test]
-    fn signal_readings_drops_cached_input_at_a_narrow_width() {
-        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &frame_zone(),
-            no_animation: true,
-        };
-        let screen = oscilloscope_core::screens::SignalScreen {
-            readings: oscilloscope_core::screens::SignalReadings {
-                sent: 24_900_000,
-                received: 125_000,
-                tokens_cached_in: Some(24_600_000),
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        let area = Rect {
-            x: 0,
-            y: 0,
-            width: 20,
-            height: 8,
-        };
-        let backend = TestBackend::new(20, 8);
-        let mut terminal = Terminal::new(backend).unwrap();
-        terminal
-            .draw(|f| draw_signal_readings(f, area, &screen, &ctx))
-            .unwrap();
-        let buf = terminal.backend().buffer();
-        let rows: Vec<String> = (0..8)
-            .map(|y| {
-                buffer_row_cells(buf, y, 0..20)
-                    .iter()
-                    .map(|c| c.ch)
-                    .collect()
-            })
-            .collect();
-        let sent_row = rows
-            .iter()
-            .find(|r| r.contains("Sent"))
-            .unwrap_or_else(|| panic!("expected a Sent row: {rows:?}"));
-        assert!(!sent_row.contains("cached"), "{sent_row:?}");
-        assert!(sent_row.contains("24.9 Mt"), "{sent_row:?}");
-    }
-
-    /// Every line on the single-run Signal's own Readings pane, not
-    /// just Largest, is cut with `⋯` once the pane is too narrow
-    /// for it (#734): `Quiet`'s own line is
-    /// longer than a 30-wide pane leaves room for.
-    #[test]
-    fn signal_readings_cuts_the_quiet_line_at_width_30() {
-        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &frame_zone(),
-            no_animation: true,
-        };
-        let screen = oscilloscope_core::screens::SignalScreen {
-            readings: oscilloscope_core::screens::SignalReadings {
-                quiet_s: Some(2_100.0),
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        let area = Rect {
-            x: 0,
-            y: 0,
-            width: 30,
-            height: 8,
-        };
-        let backend = TestBackend::new(30, 8);
-        let mut terminal = Terminal::new(backend).unwrap();
-        terminal
-            .draw(|f| draw_signal_readings(f, area, &screen, &ctx))
-            .unwrap();
-        let buf = terminal.backend().buffer();
-        let rows: Vec<String> = (0..8)
-            .map(|y| {
-                buffer_row_cells(buf, y, 0..30)
-                    .iter()
-                    .map(|c| c.ch)
-                    .collect()
-            })
-            .collect();
-        let quiet_row = rows
-            .iter()
-            .find(|r| r.contains("Quiet"))
-            .unwrap_or_else(|| panic!("expected a Quiet row: {rows:?}"));
-        assert!(
-            quiet_row.contains('⋯'),
-            "a Quiet line too long for the pane must cut with ⋯, never wrap: {quiet_row:?}"
-        );
-        let quiet_count = rows.iter().filter(|r| r.contains("Quiet")).count();
-        assert_eq!(
-            quiet_count, 1,
-            "the Quiet line must never wrap onto a second row: {rows:?}"
+            "store--ended--187x61",
+            "ended",
+            Some("prime.build.repos.iter_0.plan_files"),
+            &["prime.build", "prime.build.repos.iter_0"],
         );
     }
 
@@ -31223,7 +19539,7 @@ effects:
     /// `—`/`gone`, run colours, the shared scale and a run's own
     /// name) alongside their own keys.
     #[test]
-    fn select_all_and_combined_signal_help_overlays_each_list_a_key() {
+    fn combined_signal_help_lists_a_key() {
         let theme = Theme::for_name(ThemeName::CatppuccinMocha);
         let zone = frame_zone();
         let ctx = DrawCtx {
@@ -31237,30 +19553,6 @@ effects:
             terminal.draw(|frame| f(frame, &ctx)).unwrap();
             terminal.backend().to_string()
         };
-        let select = render(draw_select_help);
-        assert!(select.contains("Key"), "expected a Key section:\n{select}");
-        assert!(
-            select.contains("a running orchestration")
-                && select.contains("no config, or no run directory"),
-            "expected Select's own Key lines:\n{select}"
-        );
-        assert!(
-            select.contains("its run directory is gone")
-                && select.contains("a short name from the run's id"),
-            "expected Select's own gone/name Key lines:\n{select}"
-        );
-
-        let all = render(draw_all_help);
-        assert!(all.contains("Key"), "expected a Key section:\n{all}");
-        assert!(
-            all.contains("a running orchestration") && all.contains("colour per run"),
-            "expected All's own Key lines:\n{all}"
-        );
-        assert!(
-            all.contains("no config or run directory") && all.contains("directory gone"),
-            "expected All's own dash/gone Key line:\n{all}"
-        );
-
         let combined = render(draw_combined_signal_help);
         assert!(
             combined.contains("Key"),
@@ -31348,12 +19640,7 @@ effects:
             zone: &zone,
             no_animation: true,
         };
-        let key_text = lines_text(&flatten_help_blocks(&tape_help_key_rows(
-            &ctx,
-            50,
-            Some(3),
-            72,
-        )));
+        let key_text = lines_text(&flatten_help_blocks(&tape_help_key_rows(&ctx, Some(3), 72)));
         for ch in derived_tape_glyphs() {
             assert!(
                 key_text.contains(ch),
@@ -31410,7 +19697,7 @@ effects:
     /// never, on its own, a symbol issue #738's Key owes a line to.
     const PROSE_PUNCTUATION: &[char] = &[
         '.', ',', ':', ';', '\'', '"', '`', '-', '+', '=', '(', ')', '[', ']', '{', '}', '/', '\\',
-        '*', '#', '&', '$', '@', '!', '?', '<', '>', '|', '~', '_', '%', '—', '×', '←', '→',
+        '*', '#', '&', '$', '@', '!', '?', '<', '>', '|', '~', '_', '%', '—', '×', '←', '→', '−',
     ];
 
     /// Every non-alphanumeric glyph an already-committed `.mock`
@@ -31448,20 +19735,15 @@ effects:
         };
         let mut symbols = std::collections::HashSet::new();
         for name in [
-            "tape--normal--120x30",
-            "tape--usual--120x30",
-            "tape--failed--120x30",
-            "tape--starting--120x30",
-            "tape--ended--120x30",
+            "tape--build--187x61",
+            "tape--build--120x30",
+            "tape--build--80x24",
+            "tape--verify--187x61",
+            "tape--ended--187x61",
         ] {
             symbols.extend(symbols_in_mock(name, &theme));
         }
-        let key_text = lines_text(&flatten_help_blocks(&tape_help_key_rows(
-            &ctx,
-            50,
-            Some(3),
-            72,
-        )));
+        let key_text = lines_text(&flatten_help_blocks(&tape_help_key_rows(&ctx, Some(3), 72)));
         for ch in symbols {
             assert!(
                 key_text.contains(ch),
@@ -31480,7 +19762,7 @@ effects:
             zone: &zone,
             no_animation: true,
         };
-        let symbols = symbols_in_mock("signal--normal--120x30", &theme);
+        let symbols = symbols_in_mock("signal--build--120x30", &theme);
         let key_text = lines_text(&flatten_help_blocks(&signal_help_key_rows(&ctx, 72)));
         for ch in symbols {
             assert!(
@@ -31527,8 +19809,13 @@ effects:
             zone: &zone,
             no_animation: true,
         };
-        let symbols = symbols_in_mock("store--normal--120x30", &theme);
-        let key_text = lines_text(&flatten_help_blocks(&store_help_key_rows(&ctx, 50, 72)));
+        let symbols = ["store--build--187x61", "store--verify--187x61"]
+            .iter()
+            .flat_map(|name| symbols_in_mock(name, &theme))
+            // The ends of a section's rule, and "no size" in its column.
+            .filter(|ch| !['╶', '╴', '—'].contains(ch))
+            .collect::<std::collections::BTreeSet<char>>();
+        let key_text = lines_text(&flatten_help_blocks(&store_help_key_rows(&ctx, 72)));
         for ch in symbols {
             assert!(
                 key_text.contains(ch),
@@ -31538,72 +19825,21 @@ effects:
     }
 
     #[test]
-    fn every_symbol_in_selects_own_frames_has_a_key_line() {
+    fn every_symbol_in_the_runs_frames_has_a_key_line() {
         let theme = Theme::for_name(ThemeName::CatppuccinMocha);
-        let zone = frame_zone();
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &zone,
-            no_animation: true,
-        };
         let mut symbols = std::collections::HashSet::new();
-        for name in ["select--normal--120x30", "select--empty--80x24"] {
-            symbols.extend(symbols_in_mock(name, &theme));
+        for size in ["187x61", "120x30", "80x24"] {
+            symbols.extend(symbols_in_mock(&format!("runs--five--{size}"), &theme));
         }
-        let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
-        terminal.draw(|f| draw_select_help(f, &ctx)).unwrap();
-        let key_text = terminal.backend().to_string();
+        let help = RunsState {
+            help_open: true,
+            ..RunsState::default()
+        };
+        let key_text = draw_runs_text(&RunsScreen::default(), &help, true, 120, 30);
         for ch in symbols {
             assert!(
                 key_text.contains(ch),
-                "{ch:?} is drawn in Select's own frames but its Help never mentions it:\n{key_text}"
-            );
-        }
-    }
-
-    #[test]
-    fn every_symbol_in_alls_own_frames_has_a_key_line() {
-        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
-        let zone = frame_zone();
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &zone,
-            no_animation: true,
-        };
-        let mut symbols = std::collections::HashSet::new();
-        for name in ["all--tape--180x48", "all--signal--180x48"] {
-            symbols.extend(symbols_in_mock(name, &theme));
-        }
-        let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
-        terminal.draw(|f| draw_all_help(f, &ctx)).unwrap();
-        // Every tile on this screen is that same screen's own
-        // single-run rendering (issue #698), so a symbol inside one
-        // -- the Tape's own `━`, say -- is already explained by
-        // that screen's own Key, reachable with `?` there; All's own
-        // Key only owes a line for what it adds itself (the grid's
-        // own `●`/`—`/`gone` and the run's own name).
-        let mut key_text = terminal.backend().to_string();
-        key_text.push_str(&lines_text(&flatten_help_blocks(&tape_help_key_rows(
-            &ctx,
-            50,
-            Some(3),
-            72,
-        ))));
-        key_text.push_str(&lines_text(&flatten_help_blocks(&signal_help_key_rows(
-            &ctx, 72,
-        ))));
-        key_text.push_str(&lines_text(&flatten_help_blocks(&flow_help_key_rows(
-            &ctx, 50, 72,
-        ))));
-        key_text.push_str(&lines_text(&flatten_help_blocks(&store_help_key_rows(
-            &ctx, 50, 72,
-        ))));
-        for ch in symbols {
-            assert!(
-                key_text.contains(ch),
-                "{ch:?} is drawn in All's own frames but no screen's own Key mentions it:\n{key_text}"
+                "{ch:?} is drawn in the Runs frames but its Help never mentions it:\n{key_text}"
             );
         }
     }
@@ -31899,7 +20135,7 @@ effects:
         }
         let all_pages = pages.join("\n");
         assert!(
-            all_pages.contains("a loop's pass sparkline"),
+            all_pages.contains("estimated · at least"),
             "the Key page's own last line is missing from every page:\n{all_pages}"
         );
         assert!(
@@ -31924,7 +20160,6 @@ effects:
             oscilloscope_core::model::ProcessState::Running,
             now,
             "cof 0.1.0",
-            100,
         );
         let mut app = crate::keys::App::new(false);
         app.screen = oscilloscope_core::screens::Screen::Signal;
@@ -31966,9 +20201,8 @@ effects:
         // `?` opens on Keys (page 0), the same order the merged page reads in.
         let text = draw_page(0);
         assert!(text.contains("Help") && text.contains("Signal"), "{text}");
-        assert!(text.contains("Scrub"), "{text}");
-        assert!(text.contains("Zoom"), "{text}");
-        assert!(text.contains("Now"), "{text}");
+        assert!(text.contains("select a phase or a lane"), "{text}");
+        assert!(text.contains("fold a phase"), "{text}");
         assert!(
             !text.contains("fold on/off"),
             "not the generic list:\n{text}"
@@ -31977,19 +20211,11 @@ effects:
             !text.contains("errors only"),
             "not the generic list:\n{text}"
         );
-        // Issue #738: the Key's own glyph/line/colour legend --
-        // the Now sweep, a finished prompt and a decision on the
-        // axis, sent above/received below, a tool's own bar and
-        // the axis's fixed scale.
         let text = draw_page(1);
         assert!(text.contains("Key"), "expected a Key section:\n{text}");
         assert!(
-            text.contains("axis ╌ ahead") && text.contains("finished prompt"),
-            "expected the Now sweep's own Key line:\n{text}"
-        );
-        assert!(
-            text.contains("sent, above the axis") && text.contains("received, below the axis"),
-            "expected the sent/received Key lines:\n{text}"
+            text.contains("new input per minute") && text.contains("tokens used"),
+            "{text}"
         );
     }
 
@@ -32120,10 +20346,8 @@ effects:
         );
     }
 
-    /// Issue #695: the Store's own Help lists exactly §4's own keys
-    /// (↑↓ and its aliases, `enter`), never `i`/`o`/`$` (Cost's own
-    /// measures, gone), or the generic tree-era keys (`Tab`,
-    /// `s`/`l`/`z`/`v`, `e`, `/`).
+    /// The Store's Help lists the keys it has, and none of another
+    /// screen's.
     #[test]
     fn the_store_help_overlay_lists_stores_own_keys() {
         let plan = demo_plan();
@@ -32174,8 +20398,8 @@ effects:
             .unwrap();
         let text = terminal.backend().to_string();
         assert!(text.contains("Help") && text.contains("Store"), "{text}");
-        assert!(text.contains("select a row"), "{text}");
-        assert!(text.contains("open the selected store"), "{text}");
+        assert!(text.contains("select a value"), "{text}");
+        assert!(text.contains("open a group or step"), "{text}");
         assert!(
             !text.contains("measure"),
             "not Cost's own i/o/$ measures:\n{text}"
@@ -32196,22 +20420,8 @@ effects:
             !text.contains("full value overlay"),
             "not the generic list:\n{text}"
         );
-        // Issue #738: a tile's own share of tokens, the `check`
-        // tile, `… N more`, a running container's own accent `●`
-        // and a live leaf's own dim (italic in `terminal`) style.
         assert!(text.contains("Key"), "expected a Key section:\n{text}");
-        assert!(
-            text.contains("area is its share of tokens") && text.contains("a container's tokens"),
-            "expected the tile/check Key lines:\n{text}"
-        );
-        assert!(
-            text.contains("the smaller stores, folded") && text.contains("a running container"),
-            "expected the more/running Key lines:\n{text}"
-        );
-        assert!(
-            text.contains("a live leaf"),
-            "expected the live-leaf Key line:\n{text}"
-        );
+        assert!(text.contains("a decision and its answer"), "{text}");
     }
 
     /// Renders `screen`'s own Help, every page `←`/`→` reaches
@@ -32331,7 +20541,7 @@ effects:
                 width,
             );
             assert_help_rows_fit(
-                &tape_help_key_rows(&ctx, 50, Some(3), content_width),
+                &tape_help_key_rows(&ctx, Some(3), content_width),
                 content_width,
                 "Tape Key",
                 width,
@@ -32370,7 +20580,7 @@ effects:
                 width,
             );
             assert_help_rows_fit(
-                &store_help_key_rows(&ctx, 50, content_width),
+                &store_help_key_rows(&ctx, content_width),
                 content_width,
                 "Store Key",
                 width,
@@ -32429,20 +20639,19 @@ effects:
             "done · failed",
             "running · ahead, queued",
             "decision · loop",
-            "run start/end · starting",
+            "report · starting",
             "a handled failure",
             "below usual",
             "path separator, dim parents",
             "shown under a finished step, toggled with p",
             "now band: clock · elapsed",
-            "token bar, fixed",
+            "steps folded: enter opens",
             "N of N Slots Busy at once",
             "passes waiting to run",
             "past runs",
             "above usual: amber · red",
             "Totals: sent · received",
-            "the t view's tick",
-            "a loop's pass sparkline",
+            "estimated · at least",
         ];
         for width in [60u16, 72, 73, 74, 80, 120, 187] {
             let pages = render_help_pages(
@@ -32488,36 +20697,36 @@ effects:
             oscilloscope_core::model::ProcessState::Running,
             now,
             "cof 0.1.0",
-            100,
         );
         const SIGNAL_PHRASES: &[&str] = &[
-            "scrub the cursor along the axis",
-            "zoom: 50 ms to 1 min a column, then fit the run",
-            "cursor to the run's own start",
-            "cursor back to Now",
-            "open the step under the cursor",
+            "select a phase or a lane",
+            "fold a phase · open a step",
+            "follow the running phase",
             "Tape Signal Flow Store",
             "this help",
             "close · back",
             "quit · confirms if running",
             "cancel · confirms",
             "colour theme",
-            "Now · axis ╌ ahead",
-            "finished prompt · decision",
-            "failed · running · ahead",
-            "a loop station",
-            "sent, above the axis",
-            "received, below the axis",
-            "a tool's duration bar",
-            "marks along the axis",
+            "new input per minute",
+            "input read again from cache",
+            "a tick of the time axis",
+            "a phase's time, under the chart",
+            "the selected row",
+            "tokens used",
+            "still to come, by earlier runs",
+            "the lanes and steps of a phase",
+            "no tokens",
+            "done · failed",
+            "running · ahead",
+            "the usual of earlier runs",
+            "a part has no price yet",
             "below usual: accent colour",
             "amber · red, above usual",
-            "logarithmic: 20, 200, 2k, 20k…",
-            "a column's partial row",
             "Totals: tokens sent · received",
-            "the run's end, in the list of steps ahead",
-            "path separator, in a step's name",
-            "the run strip's own bracket, the detail's span",
+            "a part is estimated",
+            "a decision · a loop",
+            "the run's end · path separator",
         ];
         for width in [80u16, 120, 187] {
             let pages = render_help_pages(
@@ -32640,8 +20849,12 @@ effects:
             Some("prime.gate.reply"),
         );
         const STORE_PHRASES: &[&str] = &[
-            "select a row",
-            "open the selected store",
+            "select a value",
+            "into the value, back",
+            "follow the newest value",
+            "copy the reference",
+            "out of the value",
+            "open a group or step",
             "same as ↑ ↓",
             "move a page",
             "first / last row",
@@ -32652,16 +20865,16 @@ effects:
             "quit · confirms if running",
             "cancel · confirms",
             "colour theme",
-            "area is its share of tokens",
-            "a container's tokens",
-            "the smaller stores, folded",
-            "a running container",
-            "a live leaf, dim (italic under terminal)",
-            "the Largest table's cursor",
-            "a finished/failed step, in the status line",
-            "path separator, in that step's name",
-            "sent · received, per store",
-            "fixed scale",
+            "still running",
+            "failed, and why",
+            "a decision and its answer",
+            "a group, folded and open",
+            "the selected value",
+            "stored just now",
+            "calls with no value yet",
+            "tokens sent · received",
+            "a finished step",
+            "1000 bytes",
         ];
         for width in [80u16, 120, 187] {
             let pages = render_help_pages(
@@ -32826,13 +21039,13 @@ effects:
         assert!(text.contains("unfold Meta"), "{text}");
         assert!(text.contains("open a pass"), "{text}");
         assert!(
-            !text.contains("open the selected store"),
+            !text.contains("open a group or step"),
             "not the Store's own ordinary Help:\n{text}"
         );
     }
 
     /// Issue #704's own key-sequence test: the same effect selected
-    /// on the Tape stays selected switching to the Signal, the Flow
+    /// on the Tape stays selected switching to the Flow
     /// and the Store -- one shared selection, not each screen's own.
     #[test]
     fn the_same_selected_effect_is_reachable_from_every_screen() {
@@ -32882,26 +21095,6 @@ effects:
             now,
         );
         let flat = oscilloscope_core::model::flatten_state(&state);
-        let signal_screen = oscilloscope_core::screens::build_signal(
-            &rendered.rows,
-            &rendered.unfolded_rows,
-            &rendered.header,
-            &flat,
-            &plan,
-            &model,
-            Some(&state),
-            100,
-            None,
-            Some(selected),
-            now,
-            true,
-            &Default::default(),
-        );
-        assert_eq!(
-            signal_screen.selected.as_ref().map(|s| s.path.as_str()),
-            Some(selected)
-        );
-
         let flow_screen = oscilloscope_core::screens::build_flow(
             &rendered.unfolded_rows,
             &rendered.rows,
@@ -32941,435 +21134,23 @@ effects:
             Some(selected)
         );
 
-        let kinds: std::collections::BTreeMap<String, oscilloscope_core::render::RowKind> =
-            rendered
-                .unfolded_rows
-                .iter()
-                .map(|r| (r.path.clone(), r.kind))
-                .collect();
-        let store_screen = oscilloscope_core::store::build_store(
+        let store_screen = oscilloscope_core::data_store::build_data_store(
             &rendered.unfolded_rows,
             &rendered.header,
             &flat,
-            &kinds,
             &plan,
             &model,
             Some(&state),
-            "prime",
             now,
-            Some(selected),
-        );
-        assert_eq!(
-            store_screen.selected.as_ref().map(|s| s.path.as_str()),
-            Some(selected)
-        );
-        assert_eq!(store_screen.cursor_path.as_deref(), Some(selected));
-    }
-
-    /// Issue #695's rule 10: the full title (`Tokens by Store`
-    /// included) only at 120 columns and up; 100-119 and 80-99 both
-    /// use the short title.
-    #[test]
-    fn store_title_drops_tokens_by_store_below_120_columns() {
-        let plan = demo_plan();
-        let (_history_dir, history) = demo_history();
-        let now = RUN2_FROZEN_NOW;
-        let (state, events) = run2_frozen_at_3_62s();
-        let (rendered, store_screen) = build_store_screen(
-            &plan,
-            &history,
-            &state,
-            &events,
-            oscilloscope_core::model::ProcessState::Running,
-            now,
-            "cof 0.1.0",
-            Some("prime.gate.reply"),
-        );
-        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
-        let zone = frame_zone();
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &zone,
-            no_animation: true,
-        };
-        for (width, expect_full) in [(119u16, false), (120u16, true), (100u16, false)] {
-            let mut app = crate::keys::App::new(false);
-            app.screen = oscilloscope_core::screens::Screen::Store;
-            let mut terminal = Terminal::new(TestBackend::new(width, 30)).unwrap();
-            terminal
-                .draw(|f| {
-                    draw(
-                        f,
-                        &rendered,
-                        None,
-                        &[],
-                        &mut app,
-                        None,
-                        &ctx,
-                        0,
-                        now,
-                        None,
-                        Some(&store_screen),
-                        None,
-                        None,
-                        None,
-                    )
-                })
-                .unwrap();
-            let text = terminal.backend().to_string();
-            assert_eq!(
-                text.contains("Tokens by Store"),
-                expect_full,
-                "at {width} columns:\n{text}"
-            );
-        }
-    }
-
-    /// Issue #695's rule 11: Readings only at 100 columns and up
-    /// *and* 30 rows and up -- dropped at 100 columns but 24 rows,
-    /// and at 80 columns regardless of height.
-    #[test]
-    fn store_readings_drop_below_30_rows_or_80_columns() {
-        let plan = demo_plan();
-        let (_history_dir, history) = demo_history();
-        let now = RUN2_FROZEN_NOW;
-        let (state, events) = run2_frozen_at_3_62s();
-        let (rendered, store_screen) = build_store_screen(
-            &plan,
-            &history,
-            &state,
-            &events,
-            oscilloscope_core::model::ProcessState::Running,
-            now,
-            "cof 0.1.0",
-            Some("prime.gate.reply"),
-        );
-        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
-        let zone = frame_zone();
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &zone,
-            no_animation: true,
-        };
-        for (width, height, expect_readings) in [
-            (120u16, 30u16, true),
-            (120u16, 24u16, false),
-            (80u16, 30u16, false),
-        ] {
-            let mut app = crate::keys::App::new(false);
-            app.screen = oscilloscope_core::screens::Screen::Store;
-            let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-            terminal
-                .draw(|f| {
-                    draw(
-                        f,
-                        &rendered,
-                        None,
-                        &[],
-                        &mut app,
-                        None,
-                        &ctx,
-                        0,
-                        now,
-                        None,
-                        Some(&store_screen),
-                        None,
-                        None,
-                        None,
-                    )
-                })
-                .unwrap();
-            let text = terminal.backend().to_string();
-            assert_eq!(
-                text.contains("Readings"),
-                expect_readings,
-                "at {width}x{height}:\n{text}"
-            );
-        }
-    }
-
-    /// Issue #695: once `↓`/`PgDn`/`End` moves the cursor past the
-    /// table's own first page, the window scrolls to keep the
-    /// selected row visible rather than always showing rows 0..
-    /// `max_rows` and leaving the cursor nowhere on screen.
-    #[test]
-    fn store_table_scrolls_to_keep_the_cursor_in_view() {
-        let plan = demo_plan();
-        let (_history_dir, history) = demo_history();
-        let now = RUN2_FROZEN_NOW;
-        let (state, events) = run2_frozen_at_3_62s();
-        let (rendered, mut store_screen) = build_store_screen(
-            &plan,
-            &history,
-            &state,
-            &events,
-            oscilloscope_core::model::ProcessState::Running,
-            now,
-            "cof 0.1.0",
-            None,
-        );
-        store_screen.table = (0..6)
-            .map(|i| oscilloscope_core::store::StoreTableRow {
-                path: format!("prime.n{i}"),
-                label: format!("n{i}"),
-                tokens_sent: (6 - i) as u64,
-                tokens_received: 0,
-                share_pct: 0.0,
-                deviation_pct: None,
-            })
-            .collect();
-        // `cursor_path` is this screen's own cursor now (issue #704
-        // rule 2) -- the override above replaced the table it was
-        // resolved against, so it's set here alongside it, the same
-        // as the override itself.
-        store_screen.cursor_path = Some("prime.n5".to_string());
-        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
-        let zone = frame_zone();
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &zone,
-            no_animation: true,
-        };
-        let mut app = crate::keys::App::new(false);
-        app.screen = oscilloscope_core::screens::Screen::Store;
-        app.selected_path = Some("prime.n5".to_string());
-        let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
-        terminal
-            .draw(|f| {
-                draw(
-                    f,
-                    &rendered,
-                    None,
-                    &[],
-                    &mut app,
-                    None,
-                    &ctx,
-                    0,
-                    now,
-                    None,
-                    Some(&store_screen),
-                    None,
-                    None,
-                    None,
-                )
-            })
-            .unwrap();
-        let text = terminal.backend().to_string();
-        assert!(
-            text.contains("n5"),
-            "the selected row must stay visible once it scrolls past the first page:\n{text}"
-        );
-    }
-
-    /// Issue #714: a large TOKENS figure keeps a space before SHARE
-    /// in the real table (the issue's own example, `35,396,916 t66%`,
-    /// now reads `35.4 Mt 66%`) rather than running the two together.
-    #[test]
-    fn store_table_row_keeps_a_space_before_share_at_eight_digits() {
-        let plan = demo_plan();
-        let (_history_dir, history) = demo_history();
-        let now = RUN2_FROZEN_NOW;
-        let (state, events) = run2_frozen_at_3_62s();
-        let (rendered, mut store_screen) = build_store_screen(
-            &plan,
-            &history,
-            &state,
-            &events,
-            oscilloscope_core::model::ProcessState::Running,
-            now,
-            "cof 0.1.0",
-            None,
-        );
-        store_screen.table = vec![oscilloscope_core::store::StoreTableRow {
-            path: "prime.big".to_string(),
-            label: "big".to_string(),
-            tokens_sent: 35_396_916,
-            tokens_received: 0,
-            share_pct: 66.0,
-            deviation_pct: None,
-        }];
-        store_screen.cursor_path = Some("prime.big".to_string());
-        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
-        let zone = frame_zone();
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &zone,
-            no_animation: true,
-        };
-        let mut app = crate::keys::App::new(false);
-        app.screen = oscilloscope_core::screens::Screen::Store;
-        app.selected_path = Some("prime.big".to_string());
-        let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
-        terminal
-            .draw(|f| {
-                draw(
-                    f,
-                    &rendered,
-                    None,
-                    &[],
-                    &mut app,
-                    None,
-                    &ctx,
-                    0,
-                    now,
-                    None,
-                    Some(&store_screen),
-                    None,
-                    None,
-                    None,
-                )
-            })
-            .unwrap();
-        let text = terminal.backend().to_string();
-        assert!(
-            text.contains("35.4 Mt") && !text.contains("Mt66%"),
-            "the TOKENS figure must keep a space before SHARE:\n{text}"
-        );
-        assert!(
-            !text.contains("35,396,916 t66%"),
-            "the TOKENS figure must never run straight into SHARE:\n{text}"
-        );
-        // With figures in kt/Mt/Gt no figure outgrows the column's
-        // 8-cell floor, so the header keeps the frames' single space.
-        assert!(
-            text.contains("TOKENS SHARE"),
-            "the header's own TOKENS must stay one space before SHARE:\n{text}"
-        );
-    }
-
-    /// Issue #695's rule 4: a leaf whose own `name · N t` doesn't fit
-    /// The label column grows past the frames' own 27/23 cells on a
-    /// pane wider than either frame shows, rather than sitting fixed
-    /// and cutting a path that would otherwise fit; at or below the
-    /// frames' own content width it never shrinks under them either.
-    #[test]
-    fn store_table_label_column_grows_with_a_wider_pane_never_below_the_frames() {
-        assert_eq!(store_table_columns(true, 69, 0).0, 27);
-        assert_eq!(store_table_columns(false, 75, 0).0, 23);
-        assert_eq!(store_table_columns(true, 69 + 20, 0).0, 27 + 20);
-        assert_eq!(store_table_columns(false, 75 + 20, 0).0, 23 + 20);
-        assert_eq!(store_table_columns(true, 10, 0).0, 27);
-        assert_eq!(store_table_columns(false, 10, 0).0, 23);
-    }
-
-    /// Issue #714: the TOKENS column fits the widest figure the
-    /// table actually draws, with room for at least one trailing
-    /// space before SHARE -- `"35,396,916 t"` (12 chars) needs a
-    /// 13-wide column, past the frames' own 8-column floor, which
-    /// keeps sizing every smaller figure exactly as before.
-    #[test]
-    fn store_table_tokens_column_fits_the_widest_figure_with_a_trailing_space() {
-        let (_, _, tokens_w) = store_table_columns(true, 69, 5);
-        assert_eq!(
-            tokens_w, 8,
-            "a small figure keeps the frames' own 8-column floor"
-        );
-        let (_, _, tokens_w) = store_table_columns(true, 69, 12);
-        assert_eq!(
-            tokens_w, 13,
-            "an eight-digit figure needs 12 + 1 trailing space"
-        );
-    }
-
-    /// A live leaf is dim on a painted background, but italic in the
-    /// `terminal` theme, where dim text on the bright-black fill would
-    /// be hard to read.
-    #[test]
-    fn a_live_store_leaf_is_italic_not_dim_in_the_terminal_theme() {
-        let leaf = oscilloscope_core::store::StoreLeaf {
-            path: "prime.agent".to_string(),
-            label: "agent".to_string(),
-            tokens_sent: 1_200,
-            tokens_received: 40,
-            tokens_sent_unknown: false,
-            tokens_received_unknown: false,
-            deviation_pct: None,
-            live: true,
-        };
-        let name_style = |theme: &Theme| store_leaf_lines(&leaf, 40, theme)[0].spans[0].style;
-        let terminal = name_style(&Theme::for_name(ThemeName::Terminal));
-        assert!(terminal.add_modifier.contains(Modifier::ITALIC));
-        assert!(!terminal.add_modifier.contains(Modifier::DIM));
-        let mocha = name_style(&Theme::for_name(ThemeName::CatppuccinMocha));
-        assert!(mocha.add_modifier.contains(Modifier::DIM));
-    }
-
-    /// one line wraps the name and tokens onto their own lines
-    /// instead, dropping the arrows line first when the tile's own
-    /// height runs out too.
-    #[test]
-    fn store_leaf_wraps_name_and_tokens_in_a_narrow_tile() {
-        let leaf = oscilloscope_core::store::StoreLeaf {
-            path: "prime.drafts.iter_0.draft".to_string(),
-            label: "iter_0 \u{203a} draft".to_string(),
-            tokens_sent: 118,
-            tokens_received: 12,
-            tokens_sent_unknown: false,
-            tokens_received_unknown: false,
-            deviation_pct: Some(-16.0),
-            live: false,
-        };
-        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
-        let wide = store_leaf_lines(&leaf, 27, &theme);
-        let wide_text: String = wide[0].spans.iter().map(|s| s.content.as_ref()).collect();
-        assert!(
-            wide_text.contains("130 t") || wide_text.contains("iter_0"),
-            "{wide_text}"
-        );
-        assert!(
-            wide_text.contains("\u{b7}"),
-            "a wide enough tile keeps name and tokens on one line: {wide_text}"
-        );
-        let narrow = store_leaf_lines(&leaf, 20, &theme);
-        let line0: String = narrow[0].spans.iter().map(|s| s.content.as_ref()).collect();
-        let line1: String = narrow[1].spans.iter().map(|s| s.content.as_ref()).collect();
-        assert!(
-            line0.contains("iter_0") && !line0.contains("130"),
-            "the name alone on its own line: {line0:?}"
-        );
-        assert!(
-            line1.trim_start().starts_with("130 t"),
-            "tokens alone on the next line: {line1:?}"
-        );
-    }
-
-    /// Issue #734: a tool bar already running when the window
-    /// scrolled past its own start (`row.col < visible_col`) must
-    /// still end at `end_col`, not run `visible_col - row.col`
-    /// columns too far right.
-    #[test]
-    fn a_scrolled_tool_bar_still_ends_at_its_own_end_col() {
-        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
-        let zone = frame_zone();
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &zone,
-            no_animation: true,
-        };
-        let row = oscilloscope_core::screens::SignalStepRow {
-            path: "prime.plan".to_string(),
-            label: "plan".to_string(),
-            col: 0,
-            row_kind: oscilloscope_core::render::RowKind::Tool,
-            status: oscilloscope_core::model::StatusKind::Running,
-            kind: oscilloscope_core::screens::SignalStepKind::Tool {
-                end_col: 1_000,
-                text: "plan".to_string(),
+            &Default::default(),
+            oscilloscope_core::data_store::StoreView {
+                selected: Some(selected),
+                ..Default::default()
             },
-        };
-        let screen = oscilloscope_core::screens::SignalScreen::default();
-        let visible_col = 500;
-        let spans = signal_step_row_spans(&row, visible_col, &screen, false, &ctx);
-        let drawn_len: usize = spans.iter().map(|(text, _)| text.chars().count()).sum();
+        );
         assert_eq!(
-            drawn_len,
-            1_000 + 1 - visible_col,
-            "the bar must end at end_col, not run past it"
+            store_screen.step.as_ref().map(|s| s.path.as_str()),
+            Some(selected)
         );
     }
 }

@@ -8,6 +8,8 @@ use serde_json::Value;
 
 use crate::observe::{Event, duration_seconds};
 use crate::plan::{Flow, PlanTree};
+use crate::screens::SignalLastFinished;
+use crate::sightings::Sightings;
 
 /// A tool name's own `{calls, ms}` entry under `meta.live.tools`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -511,8 +513,7 @@ pub fn prompt_live_figures(
 /// `tokens_received` ([`AgentLive`], read exact even mid-turn, never
 /// an estimate). A leftover `meta.live` whose own session has gone
 /// quiet ([`AgentLive::is_recent`] false, issue #637) still gives its
-/// last known figures, just no longer flagged `live` -- the same
-/// rule a stale leftover's Store tile already follows. `tokens_sent`/
+/// last known figures, just no longer flagged `live`. `tokens_sent`/
 /// `tokens_received` stay `None`, never `0`, for a figure neither
 /// source has ever reported (Claude Code's own `tokens_received:
 /// null` mid-turn); every caller that sums or shares this across
@@ -619,7 +620,7 @@ pub struct NodeMeta<'a> {
     pub progress_eta_s: Option<f64>,
     /// `meta.live` (`docs/plugins/agent.md`'s "Live progress while the
     /// session runs"), parsed once here so every reader (the overview's
-    /// now pane, Flow's selected pane, the Store's own running tiles)
+    /// now pane, Flow's selected pane)
     /// shares one parse instead of re-reading the raw `Value` each
     /// time. `None`
     /// for every node that isn't a currently- or recently-live agent
@@ -700,127 +701,6 @@ pub fn flatten_state(state: &Value) -> BTreeMap<String, NodeMeta<'_>> {
         walk(prime, "prime", &mut out);
     }
     out
-}
-
-fn truncate_ts_at_or_before(ts: &str, cutoff: &str) -> bool {
-    match (
-        chrono::DateTime::parse_from_rfc3339(ts),
-        chrono::DateTime::parse_from_rfc3339(cutoff),
-    ) {
-        (Ok(ts), Ok(cutoff)) => ts <= cutoff,
-        _ => false,
-    }
-}
-
-/// A single node of [`truncate_state_to`]'s own walk: `false` means
-/// the caller drops this key entirely (the real engine hadn't
-/// reached it yet by `cutoff`); a container not yet finished as a
-/// whole keeps its own still-running shape, `value` forced back to
-/// `Null` and `completed_at` removed, its `progress.done` (a loop's)
-/// recomputed from whichever of its own passes had actually finished
-/// by `cutoff` rather than the real, later figure.
-fn truncate_node(value: &mut Value, cutoff: &str) -> bool {
-    let Some(obj) = value.as_object_mut() else {
-        return true;
-    };
-    if !obj.contains_key("meta") {
-        // A bare container (a loop's own `iter_N`, or `prime` itself):
-        // no `created_at` of its own to check, only its children's.
-        let keys: Vec<String> = obj.keys().cloned().collect();
-        for key in keys {
-            let keep = truncate_node(obj.get_mut(&key).unwrap(), cutoff);
-            if !keep {
-                obj.remove(&key);
-            }
-        }
-        return !obj.is_empty();
-    }
-    let created_at = obj
-        .get("meta")
-        .and_then(|m| m.get("created_at"))
-        .and_then(Value::as_str)
-        .map(str::to_string);
-    if !created_at.is_some_and(|c| truncate_ts_at_or_before(&c, cutoff)) {
-        return false;
-    }
-    let completed_at = obj
-        .get("meta")
-        .and_then(|m| m.get("completed_at"))
-        .and_then(Value::as_str)
-        .map(str::to_string);
-    let own_done = completed_at.is_some_and(|c| truncate_ts_at_or_before(&c, cutoff));
-    let keys: Vec<String> = obj
-        .keys()
-        .filter(|k| k.as_str() != "value" && k.as_str() != "meta")
-        .cloned()
-        .collect();
-    for key in &keys {
-        let keep = truncate_node(obj.get_mut(key).unwrap(), cutoff);
-        if !keep {
-            obj.remove(key);
-        }
-    }
-    if !own_done {
-        let has_progress = obj.get("meta").is_some_and(|m| m.get("progress").is_some());
-        let done = keys
-            .iter()
-            .filter(|k| k.starts_with("iter_"))
-            .filter(|k| {
-                let pass = obj.get(k.as_str()).and_then(Value::as_object);
-                pass.is_some_and(|p| {
-                    p.values().all(|leaf| {
-                        leaf.get("meta")
-                            .and_then(|m| m.get("completed_at"))
-                            .and_then(Value::as_str)
-                            .is_some_and(|c| truncate_ts_at_or_before(c, cutoff))
-                    })
-                })
-            })
-            .count();
-        obj.insert("value".to_string(), Value::Null);
-        let meta = obj.get_mut("meta").unwrap().as_object_mut().unwrap();
-        meta.remove("completed_at");
-        // Every one of these is only ever written once the node is
-        // actually done -- a prompt/tool/agent step not finished by
-        // `cutoff` keeps the real document's own final meta for them
-        // otherwise, reading as if it had already finished.
-        meta.remove("error");
-        meta.remove("exit_code");
-        meta.remove("branch");
-        meta.remove("tokens_sent_total");
-        meta.remove("tokens_received_total");
-        meta.remove("tokens_sent");
-        meta.remove("tokens_received");
-        if has_progress {
-            meta["progress"]["done"] = serde_json::json!(done);
-            meta.remove("completed_passes");
-        }
-    }
-    true
-}
-
-/// Prunes `state`'s own `prime` subtree down to what a real engine
-/// would actually have persisted by `cutoff` (RFC3339) -- a node the
-/// run hadn't reached by then has no entry at all, and a container
-/// not yet finished as a whole has no `value` of its own and no
-/// `completed_at`. The Signal's own scrub cursor (issue #690) reads
-/// this to reconstruct the run as of a past column: `flatten_state`
-/// and a fresh `RunModel`'s own `observe` read the result exactly as
-/// they would the real engine's own write at that instant, the same
-/// way the design's own frame fixtures (`design/fixtures`) are built
-/// from a later, final document by this same truncation.
-pub fn truncate_state_to(state: &Value, cutoff: &str) -> Value {
-    let mut state = state.clone();
-    if let Some(prime) = state.get_mut("prime") {
-        // The root itself unreached by `cutoff` (an engine still
-        // starting up, say) drops the whole tree rather than keeping
-        // it: `truncate_node`'s own `false` means exactly that for
-        // every other node, and the root is no different.
-        if !truncate_node(prime, cutoff) {
-            *prime = Value::Object(serde_json::Map::new());
-        }
-    }
-    state
 }
 
 fn walk<'a>(node: &'a Value, path: &str, out: &mut BTreeMap<String, NodeMeta<'a>>) {
@@ -1325,6 +1205,9 @@ enum EventEnd {
     Err(Option<String>),
 }
 
+/// By how many rows the list has, and whether there is a plan.
+type LastFinishedByRows = HashMap<(usize, bool), Option<SignalLastFinished>>;
+
 /// A number no earlier call in this process returned.
 pub(crate) fn next_id() -> u64 {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -1493,6 +1376,17 @@ pub struct RunModel {
     /// filtering a report's state node out of the tree falls back to
     /// this set instead of `PlanTree::is_report_path`.
     report_event_paths: BTreeSet<String>,
+    /// The path of the latest `start` line.
+    last_started: Option<String>,
+    /// What `if`s took and what was warned of. An event's path without
+    /// a name is its container's, which several share: `reports_by_path`
+    /// has only the latest of them.
+    sightings: Sightings,
+    /// Goes up with every event and every new state, so what is worked
+    /// out from them ([`Self::hangers`]) can be kept in between.
+    changes: u64,
+    /// What hangs from each phase of the level the Flow last showed.
+    pub(crate) hangers: std::cell::RefCell<Option<crate::hangers::KeptHangers>>,
     /// `run_start`'s own `engine` field (issue #649's history record),
     /// when `--events` carried one -- both engines always write it,
     /// but a stream from an older build might not.
@@ -1653,6 +1547,13 @@ pub struct RunModel {
     /// [`RunModel::waiting_pass_name`]'s answers, by loop and pass,
     /// until the next state.
     waiting_pass_names: std::cell::RefCell<HashMap<String, HashMap<u64, Option<String>>>>,
+    /// [`RunModel::last_finished`]'s answers for the rows last built.
+    last_finished: std::cell::RefCell<LastFinishedByRows>,
+    /// Whether a state or an event has come since the last
+    /// [`RunModel::observe`].
+    has_unobserved_change: bool,
+    /// What the rows last built were folded by.
+    folding: (bool, BTreeSet<String>),
     /// The latest `progress` line seen for each path (issue #675's
     /// events-only attach) -- cleared at the path's next `start`
     /// (a retry, or an unnamed loop's next pass reusing it), so a
@@ -2017,6 +1918,10 @@ impl RunModel {
             latest_report: None,
             reports_by_path: BTreeMap::new(),
             report_event_paths: BTreeSet::new(),
+            last_started: None,
+            sightings: Sightings::default(),
+            changes: 0,
+            hangers: Default::default(),
             run_start_engine: None,
             run_start_config: None,
             run_start_label: None,
@@ -2039,6 +1944,9 @@ impl RunModel {
             overflowed_total_passes: 0,
             interval_offset_cache: std::cell::RefCell::new((None, Vec::new())),
             waiting_pass_names: Default::default(),
+            last_finished: Default::default(),
+            has_unobserved_change: false,
+            folding: Default::default(),
             progress: BTreeMap::new(),
             agent_live_last_totals: BTreeMap::new(),
             agent_live_last_seen_at: BTreeMap::new(),
@@ -2094,6 +2002,8 @@ impl RunModel {
     /// Feeds one parsed `--events` line in (DESIGN.md §2.1's "With
     /// events (exact)" table, §3's ordering/abort rules).
     pub fn observe_event(&mut self, event: &Event) {
+        self.changes += 1;
+        self.has_unobserved_change = true;
         let moves_a_phase = match event {
             Event::Start { path, .. } | Event::End { path, .. } => path
                 .strip_prefix("prime.")
@@ -2127,6 +2037,7 @@ impl RunModel {
                 config,
                 label,
             } => {
+                self.sightings.note_run_start();
                 self.run_start = Some((run_id.clone(), *pid));
                 self.run_start_ts = Some(ts.clone());
                 self.run_start_engine = engine.clone();
@@ -2140,6 +2051,7 @@ impl RunModel {
                 label,
             } => {
                 self.started_at.insert(path.clone(), ts.clone());
+                self.last_started = Some(path.clone());
                 self.note_event_ts(ts);
                 self.ended_ms.remove(path);
                 match label.as_deref().and_then(crate::names::clean_label) {
@@ -2325,9 +2237,22 @@ impl RunModel {
                     data: data.clone(),
                     data_truncated: *data_truncated,
                 };
+                self.sightings.forget_state(path);
+                if *level == crate::observe::ReportLevel::Warning {
+                    let after = self.last_started.as_deref();
+                    self.sightings.hear_warning(path, message, ts, after);
+                }
                 self.latest_report = Some(sighting.clone());
                 self.reports_by_path.insert(path.clone(), sighting);
                 self.report_event_paths.insert(path.clone());
+            }
+            Event::Decision {
+                ts,
+                path,
+                took_else,
+            } => {
+                let after = self.last_started.as_deref();
+                self.sightings.hear_decision(path, *took_else, ts, after);
             }
             Event::Pass {
                 path,
@@ -2379,10 +2304,23 @@ impl RunModel {
         self.latest_report.as_ref()
     }
 
+    pub(crate) fn sightings(&self) -> &Sightings {
+        &self.sightings
+    }
+
+    pub(crate) fn changes(&self) -> u64 {
+        self.changes
+    }
+
     /// The latest report seen for `path` specifically (#610's details
     /// pane), when `--events` has carried one.
     pub fn report_at(&self, path: &str) -> Option<&ReportSighting> {
         self.reports_by_path.get(path)
+    }
+
+    /// Every path a report has been seen at.
+    pub fn report_paths(&self) -> impl Iterator<Item = &str> {
+        self.reports_by_path.keys().map(String::as_str)
     }
 
     /// Issue #864's own caption rule: the latest report seen at
@@ -3408,6 +3346,7 @@ impl RunModel {
     ) {
         let waiting = self.find_saved_nodes(state, flat, plan);
         if self.waiting_saved_nodes != waiting {
+            self.changes += 1;
             self.waiting_pass_names.get_mut().clear();
         }
         self.waiting_saved_nodes = waiting;
@@ -3479,10 +3418,69 @@ impl RunModel {
             .collect()
     }
 
+    /// Keeps what the nodes say of the `if`s and warnings no event has
+    /// told of. A node can leave the state later, with its `use`.
+    fn note_what_nodes_say(&mut self, flat: &BTreeMap<String, NodeMeta>, plan: &PlanTree) {
+        let mut news = false;
+        for path in &self.waiting_saved_nodes {
+            news |= self.sightings.forget_state(path);
+        }
+        for (path, node) in flat {
+            let ts = node.created_at.as_deref();
+            if let Some(branch) = &node.branch {
+                news |= self.sightings.read_branch(path, branch, ts);
+            }
+            let warning = Some(node.value)
+                .filter(|v| v.get("level").and_then(Value::as_str) == Some("warning"))
+                .and_then(|v| v.get("message")?.as_str());
+            if let Some(message) = warning {
+                let is_report = plan.is_report_path(path)
+                    || (plan.match_path(path).is_none_or(|m| m.entries.is_empty())
+                        && crate::render::is_report_value(node.value));
+                if is_report && self.report_at(path).is_none() {
+                    news |= self.sightings.read_warning(path, message, ts);
+                }
+            }
+        }
+        if news {
+            self.changes += 1;
+        }
+    }
+
     /// A state other than the last one is about to be shown: the names
     /// read from the last one no longer hold.
     pub fn note_new_state(&mut self) {
+        self.changes += 1;
         self.waiting_pass_names.get_mut().clear();
+        self.has_unobserved_change = true;
+    }
+
+    /// The rows about to be built are folded by these.
+    pub(crate) fn note_folding(&mut self, enabled: bool, expanded_quick_steps: &BTreeSet<String>) {
+        if self.folding.0 != enabled || self.folding.1 != *expanded_quick_steps {
+            self.folding = (enabled, expanded_quick_steps.clone());
+            self.last_finished.get_mut().clear();
+        }
+    }
+
+    /// The newest finished step of a list of `row_count` rows, which
+    /// `find` works out once for each new state or event however often
+    /// it is drawn. Folding only ever shortens the list, so its length
+    /// tells the folded rows from the unfolded ones.
+    pub(crate) fn last_finished(
+        &self,
+        row_count: usize,
+        plan: &PlanTree,
+        find: impl FnOnce() -> Option<SignalLastFinished>,
+    ) -> Option<SignalLastFinished> {
+        // A watched run's plan can arrive after its state.
+        let rows = (row_count, plan.has_plan());
+        if let Some(known) = self.last_finished.borrow().get(&rows) {
+            return known.clone();
+        }
+        let found = find();
+        self.last_finished.borrow_mut().insert(rows, found.clone());
+        found
     }
 
     /// Whether `path` holds what an earlier run left there and this
@@ -3546,10 +3544,14 @@ impl RunModel {
         plan: &PlanTree,
         process: ProcessState,
     ) -> BTreeMap<String, RowStatus> {
+        if std::mem::take(&mut self.has_unobserved_change) {
+            self.last_finished.get_mut().clear();
+        }
         let mut flat = flatten_state(state);
         let waited = std::mem::take(&mut self.waiting_saved_nodes);
         self.note_saved_nodes(state, &flat, plan);
         flat.retain(|path, _| !self.waiting_saved_nodes.contains(path));
+        self.note_what_nodes_say(&flat, plan);
         // An event can change which saved nodes wait with no new state.
         if self.phase_nodes_due || waited != self.waiting_saved_nodes {
             self.phase_nodes_due = false;

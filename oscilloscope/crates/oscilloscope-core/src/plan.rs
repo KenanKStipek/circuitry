@@ -1502,7 +1502,7 @@ fn strip_http_userinfo(rest: &str) -> &str {
 /// `None` for anything that isn't `scheme://...` to begin with
 /// (never reached with a real `http`/`https` URL, which the tool
 /// itself already requires).
-fn parse_http_address(url: &str) -> Option<String> {
+pub(crate) fn parse_http_address(url: &str) -> Option<String> {
     let colon = url.find(':')?;
     let after_scheme = url[colon + 1..].strip_prefix("//")?;
     let rest = strip_http_userinfo(after_scheme);

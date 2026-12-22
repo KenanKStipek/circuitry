@@ -216,6 +216,7 @@ pub struct Rail {
     pub items: Vec<RailItem>,
 }
 
+#[derive(Clone, Copy)]
 pub(crate) struct Ctx<'a> {
     pub(crate) flat: &'a BTreeMap<String, NodeMeta<'a>>,
     pub(crate) plan: &'a PlanTree,
@@ -310,7 +311,7 @@ fn condition_text(path: &str, ctx: &Ctx<'_>) -> Option<String> {
 /// strips, with a CEL expression's whitespace squeezed out too, since
 /// a spaced-out `kind != ""` never fits the station's own width. A
 /// model-mode condition is prose and keeps its spaces (issue #945).
-fn condense_condition(condition: &ConditionInfo) -> String {
+pub(crate) fn condense_condition(condition: &ConditionInfo) -> String {
     let text = condition
         .text
         .replace("state.prime.", "")
@@ -1813,7 +1814,6 @@ pub fn build_rail(
 
 pub const STATION_WIDTH: usize = 10;
 pub const NORMAL_CONNECTOR: usize = 3;
-pub const FOLD_BAND_WIDTH: usize = 16;
 /// The fork's own left lead-in, `"─┬─ "` (DESIGN.md §2.3's rail).
 pub const FORK_LEAD: usize = 4;
 /// The fork's own right lead-out on the top lane, `"─┴── "`.
@@ -2070,8 +2070,7 @@ pub fn fork_width(fork: &Fork) -> usize {
 }
 
 /// The Flow's track at `host` ([`crate::track`]): the phases of one
-/// level, where [`build_rail`] flattens the whole plan for a tile on
-/// the All screen.
+/// level, where [`build_rail`] flattens the whole plan.
 #[allow(clippy::too_many_arguments)]
 pub fn build_level_track(
     rows: &[Row],
@@ -2084,20 +2083,47 @@ pub fn build_level_track(
     now: &str,
     host: &str,
 ) -> crate::track::Track {
-    let ctx = Ctx {
-        flat,
-        plan,
-        unfolded_rows: rows,
-        header,
-        state,
-        model,
-        now,
-    };
+    build_level_views(
+        rows, flat, plan, header, state, zone, model, now, host, false,
+    )
+    .0
+}
+
+/// [`build_level_track`]'s track and, when `with_timeline`, the same
+/// phases against the run's time ([`crate::timeline`]).
+#[allow(clippy::too_many_arguments)]
+pub fn build_level_views(
+    rows: &[Row],
+    flat: &BTreeMap<String, NodeMeta>,
+    plan: &PlanTree,
+    header: &Header,
+    state: Option<&Value>,
+    zone: &dyn crate::format::ClockZone,
+    model: &crate::model::RunModel,
+    now: &str,
+    host: &str,
+    with_timeline: bool,
+) -> (crate::track::Track, Option<crate::timeline::Timeline>) {
+    let ctx = &crate::track::TrackCtx::new(
+        Ctx {
+            flat,
+            plan,
+            unfolded_rows: rows,
+            header,
+            state,
+            model,
+            now,
+        },
+        host,
+    );
     let edges = rows
         .first()
         .filter(|root| root.path == host)
         .map(|_| (start_station(header, zone), end_station(header)));
-    crate::track::build_track(host, edges, ctx)
+    (
+        crate::track::build_track(edges, ctx),
+        with_timeline.then(|| crate::timeline::build_timeline(ctx)),
+    )
 }
 
 /// What a pass's lane or call is named: its label, else, before it
@@ -2737,7 +2763,7 @@ mod tests {
             unfolded_rows: &rows,
             ..ctx
         };
-        let track = crate::track::build_track("prime", None, ctx);
+        let track = crate::track::build_track(None, &crate::track::TrackCtx::new(ctx, "prime"));
         assert_eq!(track.phases[0].tokens, Some(375));
     }
 
