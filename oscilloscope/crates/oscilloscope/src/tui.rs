@@ -28171,7 +28171,10 @@ mod tape_frame_goldens {
             let (y, row) = (y as u16, &mock.cells[frame_y as usize]);
             let want: String = row.iter().map(|c| c.0).collect();
             let got: String = (0..mock.width).map(|x| buffer[(x, y)].symbol()).collect();
-            let differs = (0..mock.width - 1).zip(row).find_map(|(x, want)| {
+            // The frame files leave these rows' last blank unstyled.
+            let is_unstyled = frame_y == 0 || frame_y == mock.height - 1;
+            let columns = mock.width - u16::from(is_unstyled);
+            let differs = (0..columns).zip(row).find_map(|(x, want)| {
                 let is_allowed = allowed
                     .iter()
                     .any(|(rows, columns)| rows.contains(&frame_y) && columns.contains(&x));
