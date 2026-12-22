@@ -7,7 +7,8 @@ use crate::hangers::{Hanger, SeenAt, phase_hangers, status_with_containers};
 use crate::model::{StatusKind, subtree_span_s};
 use crate::render::Row;
 use crate::track::{
-    TrackCtx, call_name, is_ahead, is_leaf, is_live, level_steps, started_at, subtree, time_of,
+    TrackCtx, call_lane, call_name, is_ahead, is_leaf, is_live, level_steps, started_at, subtree,
+    time_of,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -92,7 +93,7 @@ impl TimelineCall {
     }
 }
 
-pub(crate) fn build_timeline(host: &str, ctx: &TrackCtx<'_>) -> Timeline {
+pub(crate) fn build_timeline(ctx: &TrackCtx<'_>) -> Timeline {
     let run_ended = ctx.header.status != crate::model::RunStatus::Running;
     let run_start = ctx.header.run_start_ts.as_deref().unwrap_or(ctx.now);
     let run_start = parse_instant(run_start);
@@ -107,8 +108,8 @@ pub(crate) fn build_timeline(host: &str, ctx: &TrackCtx<'_>) -> Timeline {
         Some(since.num_microseconds()? as f64 / 1e6)
     };
     let length_s = since_start(run_end).unwrap_or(0.0).max(0.0);
-    let (steps, phases) = level_steps(host, ctx);
-    let hangers = phase_hangers(host, &steps, &phases, ctx);
+    let (steps, phases) = level_steps(ctx);
+    let hangers = phase_hangers(ctx.host, &steps, &phases, ctx);
     let phases = phases
         .into_iter()
         .zip(hangers)
@@ -118,11 +119,11 @@ pub(crate) fn build_timeline(host: &str, ctx: &TrackCtx<'_>) -> Timeline {
                 .filter(|r| is_leaf(r))
                 .filter_map(|call| {
                     let span = span_of(call, length_s, &since_start, ctx)?;
-                    let name = call_name(call, ctx);
+                    let name = call_name(&call.path, &call.label, ctx);
                     Some(TimelineCall {
                         path: call.path.clone(),
-                        name: name.name,
-                        lane: name.lane,
+                        name,
+                        lane: call_lane(&call.path, ctx),
                         status: status_with_containers(call, ctx),
                         span,
                     })
@@ -550,7 +551,18 @@ effects:
     }
 
     fn views_of(state: &Value, events: &[Value], now: &str) -> (crate::track::Track, Timeline) {
-        let plan = crate::track::tests::plan_of(DOCUMENT);
+        views_at("prime", DOCUMENT, state, events, now)
+    }
+
+    /// Both views of the level `host`.
+    fn views_at(
+        host: &str,
+        document: &str,
+        state: &Value,
+        events: &[Value],
+        now: &str,
+    ) -> (crate::track::Track, Timeline) {
+        let plan = crate::track::tests::plan_of(document);
         let mut model = crate::model::RunModel::new();
         for event in events {
             model.observe_event(&crate::observe::parse_event(event).unwrap());
@@ -577,7 +589,7 @@ effects:
             &chrono::FixedOffset::east_opt(0).unwrap(),
             &model,
             now,
-            "prime",
+            host,
             true,
         );
         (track, timeline.unwrap())
@@ -660,6 +672,152 @@ effects:
             ]
         );
         assert_eq!(marks(&timeline, "fan"), [mark(8.0, "late")]);
+    }
+
+    /// `rounds` runs beside `other`: a loop over two files with `body`,
+    /// its second pass running.
+    fn rounds_of(loop_keys: &str, body: &str) -> String {
+        let shell = |name: &str| {
+            format!(
+                "{{type: tool, name: {name}, provider: shell, params: {{command: \"true\", allowed_commands: [\"true\"]}}}}"
+            )
+        };
+        let body = body
+            .replace("SAVE", &shell("save"))
+            .replace("CHECK", &shell("check"));
+        format!(
+            "name: main
+interface: {{inputs: {{files: {{type: array, default: [a, b]}}}}}}
+effects:
+  - type: dynamic
+    name: fan
+    flow: tree
+    effects:
+      - {}
+      - {{type: loop, name: rounds, each: {{in: input.files, as: file}}, {loop_keys}, body: [{body}]}}
+",
+            shell("other")
+        )
+    }
+
+    /// Every call that has a row on the track, by path.
+    fn track_calls(rows: &[crate::track::OpenRow]) -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        for row in rows {
+            if matches!(row.doing, crate::track::Doing::Call(..)) {
+                out.push((row.path.clone(), row.name.clone()));
+            }
+            out.extend(track_calls(&row.children));
+        }
+        out.sort();
+        out
+    }
+
+    #[test]
+    fn a_call_has_one_name_on_the_track_and_the_timeline() {
+        let shell = || json!({"provider": "shell"});
+        let label = "label: \"{{file}}\"";
+        let tree = "flow: tree";
+        let (one, two) = ("SAVE", "SAVE, CHECK");
+        let inner = "{type: dynamic, name: inner, flow: chain, effects: [SAVE]}";
+        let inner_and_check = format!("{inner}, CHECK");
+        let labelled_tree = format!("{tree}, {label}");
+        for (keys, body, names) in [
+            ("flow: chain", one, &["save"][..]),
+            ("flow: chain", two, &["check", "save"]),
+            (label, one, &["b"]),
+            (label, two, &["b › check", "b › save"]),
+            (label, inner, &["b"]),
+            (label, &inner_and_check, &["b › check", "b › save"]),
+            (tree, one, &["pass 2"]),
+            (&labelled_tree, one, &["b"]),
+        ] {
+            let mut pass = json!({});
+            let save = ran(4, body.contains("CHECK").then_some(6), shell());
+            if body.contains("inner") {
+                pass["inner"] = ran(4, body.contains("CHECK").then_some(6), json!({}));
+                pass["inner"]["save"] = save;
+            } else {
+                pass["save"] = save;
+            }
+            if body.contains("CHECK") {
+                pass["check"] = ran(6, None, shell());
+            }
+            let mut rounds = ran(0, None, json!({"progress": {"done": 1, "total": 2}}));
+            if keys.contains("label") {
+                rounds["meta"]["pass_labels"] = json!(["a", "b"]);
+            }
+            rounds["iter_1"] = pass;
+            let mut fan = ran(0, None, json!({}));
+            (fan["other"], fan["rounds"]) = (ran(0, None, shell()), rounds);
+            let state = run_of(json!({"fan": fan}));
+            let document = rounds_of(keys, body);
+            let (track, timeline) = views_at("prime", &document, &state, &[], &at(10));
+
+            let in_pass = |calls: Vec<(String, String)>| -> Vec<(String, String)> {
+                let second = |path: &str| path.starts_with("prime.fan.rounds.iter_1.");
+                calls.into_iter().filter(|(path, _)| second(path)).collect()
+            };
+            let on_track = in_pass(track_calls(&track.opened[0].rows));
+            let calls = timeline.phases[0].calls.iter();
+            let mut on_timeline =
+                in_pass(calls.map(|c| (c.path.clone(), c.name.clone())).collect());
+            on_timeline.sort();
+            // A running lane has a row for its running call only.
+            let mut shown: Vec<&str> = on_timeline.iter().map(|(_, name)| &**name).collect();
+            shown.sort_unstable();
+            assert_eq!(shown, names, "{keys}, {body}");
+            assert!(!on_track.is_empty(), "{keys}, {body}");
+            for call in &on_track {
+                assert!(on_timeline.contains(call), "{call:?} in {on_timeline:?}");
+            }
+        }
+    }
+
+    /// The breadcrumb names the pass a level is, or is in: neither its
+    /// calls nor its failures have that pass's label too, and it is no
+    /// lane.
+    #[test]
+    fn inside_a_pass_its_label_is_in_front_of_nothing() {
+        let shell = || json!({"provider": "shell"});
+        let two = "{type: dynamic, name: two, flow: tree, effects: [SAVE, CHECK]}";
+        let document = rounds_of("flow: tree, label: \"{{file}}\"", two);
+        let mut pass = json!({"two": ran(0, None, json!({}))});
+        pass["two"]["save"] = ran(0, None, shell());
+        pass["two"]["check"] = ran(0, None, shell());
+        let mut rounds = ran(0, None, json!({"pass_labels": ["a", "b"]}));
+        rounds["iter_1"] = pass;
+        let mut fan = ran(0, None, json!({}));
+        fan["rounds"] = rounds;
+        let state = run_of(json!({"fan": fan}));
+        let lanes = |host: &str| -> Vec<Option<String>> {
+            let (_, timeline) = views_at(host, &document, &state, &[], &at(10));
+            let calls = timeline.phases[0].calls.iter();
+            calls.map(|c| c.lane.clone()).collect()
+        };
+        let b = || Some("b".to_string());
+        assert_eq!(lanes("prime"), [b(), b()]);
+        assert_eq!(lanes("prime.fan.rounds.iter_1"), [None, None]);
+
+        let document = rounds_of("label: \"{{file}}\"", "SAVE, CHECK");
+        let mut rounds = ran(0, None, json!({"pass_labels": ["a", "b"]}));
+        let failed = json!({"error": "exit 1", "error_handled": true, "provider": "shell"});
+        rounds["iter_1"] = json!({"save": ran(0, Some(3), failed), "check": ran(3, None, shell())});
+        let mut fan = ran(0, None, json!({}));
+        fan["rounds"] = rounds;
+        let state = run_of(json!({"fan": fan}));
+        let texts = |host: &str| {
+            let (track, timeline) = views_at(host, &document, &state, &[], &at(10));
+            let words = timeline.phases[0].hangers[0].words();
+            let rows = track_calls(&track.opened[0].rows);
+            (words, rows.first().unwrap().1.clone())
+        };
+        let texts_at = |failed: &str, call: &str| (failed.to_string(), call.to_string());
+        assert_eq!(texts("prime").0, "b › save failed");
+        assert_eq!(
+            texts("prime.fan.rounds.iter_1"),
+            texts_at("save failed", "check")
+        );
     }
 
     /// Worked out once for both.

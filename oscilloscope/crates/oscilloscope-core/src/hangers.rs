@@ -14,7 +14,7 @@ use crate::model::{RunStatus, StatusKind};
 use crate::plan::{Flow, PlanEntryKind, normalize_pass_segments};
 use crate::render::{Row, RowKind};
 use crate::sightings::{Said, SaidAt, Sighting};
-use crate::track::{TrackCtx, children, later_steps, pass_index};
+use crate::track::{TrackCtx, name_with_pass_label};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 
@@ -249,7 +249,7 @@ fn find_hangers(
     let mut hung: Vec<Hung> = phases.iter().map(|_| Hung::default()).collect();
     for (row, handled) in failed_steps(ctx) {
         if let Some(at) = owners.of_step(&row.path) {
-            let name = failed_step_name(row, ctx);
+            let name = name_with_pass_label(&row.path, &row.label, ctx);
             hung[at].add(
                 &row.path,
                 Hanger::Failed {
@@ -382,24 +382,6 @@ fn failed_at(row: &Row, ctx: &TrackCtx<'_>) -> SeenAt {
             Some(kept.end_ts.clone())
         })
         .or_else(|| node?.created_at.clone())
-}
-
-/// A failed step's name, as a call's row has it: the pass's label when
-/// the step is all the pass does, `label › step` when it isn't, else
-/// the step's own name.
-fn failed_step_name(row: &Row, ctx: &TrackCtx<'_>) -> String {
-    let label = row.path.rsplit_once('.').and_then(|(pass, _)| {
-        let index = pass_index(pass)?;
-        let (section, _) = pass.rsplit_once('.')?;
-        let label = crate::rail::pass_label(section, index, ctx.flat)?;
-        let alone = children(pass, ctx).len() == 1 && later_steps(&row.path, ctx).is_empty();
-        Some((label, alone))
-    });
-    match label {
-        Some((label, true)) => label,
-        Some((label, false)) => format!("{label} › {}", row.label),
-        None => row.label.clone(),
-    }
 }
 
 struct Heard<'a> {

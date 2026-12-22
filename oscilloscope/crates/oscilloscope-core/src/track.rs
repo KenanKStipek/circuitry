@@ -100,10 +100,12 @@ pub enum Shown<'a> {
     More(String),
 }
 
-/// What a track is built from, with where each path's row is: a loop
-/// can have thousands of passes, each looked up on its own.
+/// What the track and the timeline of the level `host` are built from,
+/// with where each path's row is: a loop can have thousands of passes,
+/// each looked up on its own.
 pub(crate) struct TrackCtx<'a> {
     ctx: Ctx<'a>,
+    pub(crate) host: &'a str,
     pub(crate) positions: HashMap<&'a str, usize>,
 }
 
@@ -116,12 +118,16 @@ impl<'a> std::ops::Deref for TrackCtx<'a> {
 }
 
 impl<'a> TrackCtx<'a> {
-    pub(crate) fn new(ctx: Ctx<'a>) -> Self {
+    pub(crate) fn new(ctx: Ctx<'a>, host: &'a str) -> Self {
         let mut positions = HashMap::with_capacity(ctx.unfolded_rows.len());
         for (at, row) in ctx.unfolded_rows.iter().enumerate() {
             positions.entry(row.path.as_str()).or_insert(at);
         }
-        TrackCtx { ctx, positions }
+        TrackCtx {
+            ctx,
+            host,
+            positions,
+        }
     }
 }
 
@@ -222,90 +228,128 @@ pub(crate) fn started_at(row: &Row, ctx: &TrackCtx<'_>) -> Option<String> {
         .or_else(|| ctx.model.event_started_at(&row.path).map(str::to_string))
 }
 
-/// A call's name, and the lane it runs in.
-pub(crate) struct CallName {
-    pub(crate) name: String,
-    pub(crate) lane: Option<String>,
+/// The pass a step is in, below the level shown.
+struct InPass<'a> {
+    section: &'a Row,
+    index: u64,
+    parallel: bool,
+    /// Whether the step is all the pass does.
+    alone: bool,
 }
 
-/// A call has its pass's label when it is the pass's only step. In a
-/// pass with more steps it has its own name: that pass is its lane, or,
-/// in a sequential loop, comes before its name (`label › step`). The
-/// lane is otherwise the innermost branch or parallel pass it is in.
-pub(crate) fn call_name(row: &Row, ctx: &TrackCtx<'_>) -> CallName {
-    let row_at = |path: &str| {
-        let &at = ctx.positions.get(path)?;
-        Some(&ctx.unfolded_rows[at])
-    };
-    let parent = |path: &str| {
-        let (parent, _) = path.rsplit_once('.')?;
-        row_at(parent)
-    };
-    let parallel = |section: &Row| crate::level::is_parallel_section(section, ctx.plan);
-    let label = |section: &Row, pass: &str| {
-        crate::rail::pass_display_name(&section.path, pass_index(pass).unwrap_or(0), ctx)
-    };
-    let mut name = row.label.clone();
-    let mut at = row;
-    if let Some((pass, section)) =
-        parent(&row.path).and_then(|pass| Some((pass, parent(&pass.path)?)))
-    {
-        if pass.kind == RowKind::Pass && section.kind == RowKind::Loop {
-            let only =
-                children(&pass.path, ctx).len() == 1 && later_steps(&row.path, ctx).is_empty();
-            if only {
-                name = label(section, &pass.path);
-                at = section;
-            } else if !parallel(section) {
-                name = format!("{} › {name}", label(section, &pass.path));
-                at = section;
-            }
+/// The pass around the step at `path`. In a sequential loop's pass, a
+/// container without lanes has no row of its own on the track, so its
+/// steps are the pass's. The level shown is named by the breadcrumb: a
+/// pass that is that level, or one of its phases, is left out.
+fn pass_around<'a>(path: &str, ctx: &TrackCtx<'a>) -> Option<InPass<'a>> {
+    let row_at = |path: &str| ctx.positions.get(path).map(|&at| &ctx.unfolded_rows[at]);
+    let mut steps = vec![path];
+    let (pass, section) = loop {
+        let (parent, _) = steps[steps.len() - 1].rsplit_once('.')?;
+        let container = row_at(parent)?;
+        if parent == ctx.host || crate::level::is_parallel_section(container, ctx.plan) {
+            return None;
         }
-    }
-    while let Some(section) = parent(&at.path) {
-        if parallel(section) && at.path != row.path {
-            let lane = if section.kind == RowKind::Loop {
-                label(section, &at.path)
-            } else {
-                at.label.clone()
-            };
-            return CallName {
-                name,
-                lane: Some(lane),
-            };
+        if container.kind == RowKind::Pass {
+            let (section, _) = parent.rsplit_once('.')?;
+            break (container, row_at(section)?);
         }
-        at = section;
+        steps.push(parent);
+    };
+    let parallel = crate::level::is_parallel_section(section, ctx.plan);
+    if !parallel && section.path == ctx.host {
+        return None;
     }
-    CallName { name, lane: None }
+    let only_step = |step: &str| {
+        let (container, _) = step.rsplit_once('.').unwrap_or_default();
+        later_steps(step, ctx).is_empty() && children(container, ctx).iter().all(|r| r.path == step)
+    };
+    Some(InPass {
+        section,
+        index: pass_index(&pass.path)?,
+        parallel,
+        alone: (!parallel || steps.len() == 1) && steps.into_iter().all(only_step),
+    })
 }
 
-/// The steps of the level `host`, and those of them that are its phases:
+/// `step`, the name of the step at `path`, with the label of the pass it
+/// is in: the label alone when the step is all the pass does, else
+/// `label › step`. Without a label it is the step's own name.
+pub(crate) fn name_with_pass_label(path: &str, step: &str, ctx: &TrackCtx<'_>) -> String {
+    let label = pass_around(path, ctx).and_then(|pass| {
+        let label = crate::rail::pass_label(&pass.section.path, pass.index, ctx.flat)?;
+        Some((label, pass.alone))
+    });
+    match label {
+        Some((label, true)) => label,
+        Some((label, false)) => format!("{label} › {step}"),
+        None => step.to_string(),
+    }
+}
+
+/// The name of the call at `path`, whose step is `step`, on the track
+/// and on the timeline. A parallel pass is a lane: its only call has the
+/// lane's name, and with more of them each has its own.
+pub(crate) fn call_name(path: &str, step: &str, ctx: &TrackCtx<'_>) -> String {
+    match pass_around(path, ctx) {
+        Some(pass) if pass.parallel && pass.alone => {
+            crate::rail::pass_display_name(&pass.section.path, pass.index, ctx)
+        }
+        Some(pass) if pass.parallel => step.to_string(),
+        _ => name_with_pass_label(path, step, ctx),
+    }
+}
+
+/// The lane a call runs in: the innermost branch or parallel pass of the
+/// level shown that it is in and isn't named after.
+pub(crate) fn call_lane(path: &str, ctx: &TrackCtx<'_>) -> Option<String> {
+    let mut at = match pass_around(path, ctx) {
+        Some(pass) if pass.parallel && pass.alone => pass.section.path.as_str(),
+        _ => path,
+    };
+    while at != ctx.host {
+        let (parent, _) = at.rsplit_once('.')?;
+        let section = &ctx.unfolded_rows[*ctx.positions.get(parent)?];
+        if at != path && crate::level::is_parallel_section(section, ctx.plan) {
+            return Some(match pass_index(at) {
+                Some(index) if section.kind == RowKind::Loop => {
+                    crate::rail::pass_display_name(parent, index, ctx)
+                }
+                _ => ctx.unfolded_rows[*ctx.positions.get(at)?].label.clone(),
+            });
+        }
+        at = parent;
+    }
+    None
+}
+
+/// The steps of the level shown, and those of them that are its phases:
 /// a parallel section is its own only one.
-pub(crate) fn level_steps<'a>(host: &str, ctx: &TrackCtx<'a>) -> (Vec<&'a Row>, Vec<&'a Row>) {
-    let Some(host_row) = ctx.positions.get(host).map(|&at| &ctx.unfolded_rows[at]) else {
+pub(crate) fn level_steps<'a>(ctx: &TrackCtx<'a>) -> (Vec<&'a Row>, Vec<&'a Row>) {
+    let Some(host_row) = ctx
+        .positions
+        .get(ctx.host)
+        .map(|&at| &ctx.unfolded_rows[at])
+    else {
         return Default::default();
     };
     let steps = if crate::level::is_parallel_section(host_row, ctx.plan) {
         vec![host_row]
     } else {
-        children(host, ctx)
+        children(ctx.host, ctx)
     };
     let is_phase = |r: &&Row| r.kind != RowKind::Report && !is_only_a_decision(r, ctx);
     let phases = steps.iter().copied().filter(is_phase).collect();
     (steps, phases)
 }
 
-pub(crate) fn build_track(
-    host: &str,
-    edges: Option<(Station, Station)>,
-    ctx: &TrackCtx<'_>,
-) -> Track {
-    if !ctx.positions.contains_key(host) {
+pub(crate) fn build_track(edges: Option<(Station, Station)>, ctx: &TrackCtx<'_>) -> Track {
+    if !ctx.positions.contains_key(ctx.host) {
         return Track::default();
     }
     let run_ended = ctx.header.status != crate::model::RunStatus::Running;
-    let (all_steps, steps) = level_steps(host, ctx);
-    let hangers = crate::hangers::phase_hangers(host, &all_steps, &steps, ctx);
+    let (all_steps, steps) = level_steps(ctx);
+    let hangers = crate::hangers::phase_hangers(ctx.host, &all_steps, &steps, ctx);
     let shows_hangers =
         |status: StatusKind| !is_live(status) && (run_ended || status != StatusKind::Pending);
     let phases = steps
@@ -361,7 +405,7 @@ fn open_phase(phase: &Row, ctx: &TrackCtx<'_>) -> Opened {
     } else if is_leaf(at) {
         (None, vec![call(at, at.label.clone(), ctx)])
     } else {
-        (None, step_rows(&at.path, None, true, ctx))
+        (None, step_rows(&at.path, true, ctx))
     };
     let section = section.map(|text| {
         let name = if at.path == phase.path {
@@ -409,21 +453,13 @@ fn running_calls(rows: &[OpenRow]) -> usize {
 
 /// The steps of `path`, one after the other: a row per call, and one
 /// per loop or parallel section that runs. A plain container has no row
-/// of its own, only its calls. `pass` is the label of the sequential
-/// loop's pass they belong to: it has no row either, so its calls carry
-/// it.
-fn step_rows(path: &str, pass: Option<&str>, running: bool, ctx: &TrackCtx<'_>) -> Vec<OpenRow> {
+/// of its own, only its calls.
+fn step_rows(path: &str, running: bool, ctx: &TrackCtx<'_>) -> Vec<OpenRow> {
     let steps = children(path, ctx);
     let later = steps
         .last()
         .map(|last| later_steps(&last.path, ctx))
         .unwrap_or_default();
-    let only = steps.len() == 1 && later.is_empty();
-    let name_of = |step: &str| match pass {
-        Some(label) if only => label.to_string(),
-        Some(label) => format!("{label} › {step}"),
-        None => step.to_string(),
-    };
     let mut rows: Vec<OpenRow> = Vec::new();
     for r in &steps {
         let live = is_live(r.status.kind);
@@ -432,7 +468,7 @@ fn step_rows(path: &str, pass: Option<&str>, running: bool, ctx: &TrackCtx<'_>) 
             continue;
         }
         if is_leaf(r) {
-            rows.push(call(r, name_of(&r.label), ctx));
+            rows.push(call(r, call_name(&r.path, &r.label, ctx), ctx));
         } else if crate::level::is_parallel_section(r, ctx.plan) {
             if live {
                 let inner = lanes(r, ctx);
@@ -446,7 +482,7 @@ fn step_rows(path: &str, pass: Option<&str>, running: bool, ctx: &TrackCtx<'_>) 
                 rows.push(lane_row(r, r.label.clone(), doing, inner, ctx));
             }
         } else if !ahead {
-            rows.extend(step_rows(&r.path, pass, live, ctx));
+            rows.extend(step_rows(&r.path, live, ctx));
         }
     }
     if running {
@@ -457,7 +493,8 @@ fn step_rows(path: &str, pass: Option<&str>, running: bool, ctx: &TrackCtx<'_>) 
                 continue;
             }
             if let Some(kind) = planned_call(&at, ctx) {
-                rows.push(waiting_row(at, name_of(step), kind, ctx));
+                let name = call_name(&at, step, ctx);
+                rows.push(waiting_row(at, name, kind, ctx));
             }
         }
     }
@@ -501,11 +538,7 @@ fn running_pass_rows(row: &Row, ctx: &TrackCtx<'_>) -> Vec<OpenRow> {
     children(&row.path, ctx)
         .into_iter()
         .filter(|pass| is_live(pass.status.kind))
-        .flat_map(|pass| {
-            let label = pass_index(&pass.path)
-                .and_then(|i| crate::rail::pass_label(&row.path, i, ctx.flat));
-            step_rows(&pass.path, label.as_deref(), true, ctx)
-        })
+        .flat_map(|pass| step_rows(&pass.path, true, ctx))
         .collect()
 }
 
@@ -552,16 +585,19 @@ fn lanes(section: &Row, ctx: &TrackCtx<'_>) -> Vec<OpenRow> {
     let mut out: Vec<OpenRow> = present
         .iter()
         .map(|pass| {
-            let index = pass_index(&pass.path).unwrap_or(0);
-            let name = crate::rail::pass_display_name(&section.path, index, ctx);
             let steps = children(&pass.path, ctx);
             match steps.as_slice() {
                 [only] if is_leaf(only) && later_steps(&only.path, ctx).is_empty() => {
+                    let name = call_name(&only.path, &only.label, ctx);
                     let mut row = call(only, name, ctx);
                     row.foldable = true;
                     row
                 }
-                _ => lane(pass, name, ctx),
+                _ => {
+                    let index = pass_index(&pass.path).unwrap_or(0);
+                    let name = crate::rail::pass_display_name(&section.path, index, ctx);
+                    lane(pass, name, ctx)
+                }
             }
         })
         .collect();
@@ -678,7 +714,7 @@ fn lane(row: &Row, name: String, ctx: &TrackCtx<'_>) -> OpenRow {
             } else if r.kind == RowKind::Loop {
                 running_pass_rows(r, ctx)
             } else {
-                step_rows(&r.path, None, true, ctx)
+                step_rows(&r.path, true, ctx)
             }
         })
         .collect();
@@ -1453,7 +1489,7 @@ pub(crate) mod tests {
                 now: NOW,
             };
             let from = std::time::Instant::now();
-            let track = build_track("prime", None, &TrackCtx::new(ctx));
+            let track = build_track(None, &TrackCtx::new(ctx, "prime"));
             let took = from.elapsed();
             let calls = &track.opened[0].rows;
             assert_eq!(calls.len() as u64, passes);

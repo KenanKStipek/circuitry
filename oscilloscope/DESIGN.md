@@ -4590,7 +4590,8 @@ for one that never ran.
 
 - A *failed step* is the innermost one: a container that failed with a step in it isn't one more. It
   was handled when its own `on_error`, or that of a container it is in, let the run carry on, and its
-  `✗` is then in the warning colour. It is named as a call's row is.
+  `✗` is then in the warning colour. It is named as a call's row is, and by its own
+  name in a pass without a label.
 - An `if` that is no phase of its own, a `report`, and an event without a path of its own belong to the
   phase before them, or to the first. An unnamed `if` or `report` at the level itself has only the
   level's path in its event: it belongs to the phase of this level that had started last by then,
@@ -4721,7 +4722,8 @@ while it is shown, along with the track and from the same index of the rows (`tr
   `TimelinePhase::marks` has one mark for each time of each hanger, the `if`s
   that took `then` too. `timeline::words_place` picks the side of the span for the words. A call's bar is in
   the colour of a handled failure when a container it is in carried on, as its `✗` is.
-- **Calls.** `timeline::pack_calls` packs by cells: a bar's last cell is two before the cell its call ends in,
+- **Calls.** A call has the name its row on the track has (`track::call_name`), and in front of it the lane it
+  runs in. `timeline::pack_calls` packs by cells: a bar's last cell is two before the cell its call ends in,
   so that the cell before that one is blank, and never before its first. A running call's bar reaches
   now. `timeline::fold_call_rows` takes away the rows with the least time under their bars, over all
   phases, the lower of two alike first. `Timeline::call_rows` keeps the packed rows until the timeline is

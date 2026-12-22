@@ -2105,22 +2105,25 @@ pub fn build_level_views(
     host: &str,
     with_timeline: bool,
 ) -> (crate::track::Track, Option<crate::timeline::Timeline>) {
-    let ctx = &crate::track::TrackCtx::new(Ctx {
-        flat,
-        plan,
-        unfolded_rows: rows,
-        header,
-        state,
-        model,
-        now,
-    });
+    let ctx = &crate::track::TrackCtx::new(
+        Ctx {
+            flat,
+            plan,
+            unfolded_rows: rows,
+            header,
+            state,
+            model,
+            now,
+        },
+        host,
+    );
     let edges = rows
         .first()
         .filter(|root| root.path == host)
         .map(|_| (start_station(header, zone), end_station(header)));
     (
-        crate::track::build_track(host, edges, ctx),
-        with_timeline.then(|| crate::timeline::build_timeline(host, ctx)),
+        crate::track::build_track(edges, ctx),
+        with_timeline.then(|| crate::timeline::build_timeline(ctx)),
     )
 }
 
@@ -2761,7 +2764,7 @@ mod tests {
             unfolded_rows: &rows,
             ..ctx
         };
-        let track = crate::track::build_track("prime", None, &crate::track::TrackCtx::new(ctx));
+        let track = crate::track::build_track(None, &crate::track::TrackCtx::new(ctx, "prime"));
         assert_eq!(track.phases[0].tokens, Some(375));
     }
 
