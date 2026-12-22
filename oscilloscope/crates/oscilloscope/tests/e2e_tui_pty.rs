@@ -791,135 +791,131 @@ fn screen_keys_switch_screens_during_a_live_run() {
     assert_no_leftover_process(work.path());
 }
 
-/// Issue #695: `3` opens the Store screen during a live run, with
-/// the finished prompt's own tile on the area diagram and its own
-/// row in the Largest Stores table; `↑↓` move the table's cursor,
-/// `enter` opens the selected store's own step full-screen and
-/// `esc` returns.
-#[test]
-fn pressing_3_during_a_live_run_opens_the_store_screen() {
-    if !e2e_enabled() {
-        eprintln!("skipping: OSI_E2E_COF not set or cof not on PATH");
-        return;
-    }
+/// Two prompts whose values are stored at once, then a step that
+/// keeps the run going.
+const STORE_DOC: &str = "adapter: scripted\nmodel: scripted-model\neffects:\n  - name: ask\n    type: prompt\n    template: \"hi\"\n  - name: again\n    type: prompt\n    template: \"hi again\"\n  - name: slow\n    type: tool\n    provider: shell\n    params:\n      command: tail\n      args: [\"-f\", \"/dev/null\"]\n      allowed_commands: [\"tail\"]\n";
+
+const STORE_REPLIES: &str = "prime.ask:\n  - text: \"hello back\"\n    tokens_sent: 3\n    tokens_received: 5\nprime.again:\n  - text: \"hi yourself\"\n    tokens_sent: 2\n    tokens_received: 4\n";
+
+/// `3` opens the Store during a live run (issue #956): the values
+/// stored so far, the newest one beside them with its reference.
+/// `↑` goes to the one before, `y` writes its reference to the
+/// terminal's clipboard, `f` follows the newest again, `enter` opens a
+/// value's step and `esc` returns.
+fn the_store_lists_values_and_copies_a_reference(engine: &str) {
     let home = TestHome::new();
     let work = tempfile::tempdir().unwrap();
     let out_dir = tempfile::tempdir().unwrap();
-    let replies = write_doc(
-        work.path(),
-        "replies.yaml",
-        "prime.ask:\n  - text: \"hello back\"\n    tokens_sent: 3\n    tokens_received: 5\nprime.again:\n  - text: \"hi again\"\n    tokens_sent: 2\n    tokens_received: 4\n",
-    );
-    let doc = write_doc(
-        work.path(),
-        "do.yml",
-        "adapter: scripted\nmodel: scripted-model\neffects:\n  - name: ask\n    type: prompt\n    template: \"hi\"\n  - name: again\n    type: prompt\n    template: \"hi again\"\n  - name: slow\n    type: tool\n    provider: shell\n    params:\n      command: tail\n      args: [\"-f\", \"/dev/null\"]\n      allowed_commands: [\"tail\"]\n",
-    );
+    let replies = write_doc(work.path(), "replies.yaml", STORE_REPLIES);
+    let doc = write_doc(work.path(), "do.yml", STORE_DOC);
     let config = write_doc(work.path(), "config.json", &scripted_config(&replies));
 
     let (master, slave_path) = open_pty();
     let mut master = master;
     let captured_buf = drain_continuously(master.try_clone().expect("dup the pty master"));
-
-    let doc_arg = doc.as_os_str();
-    let config_arg = config.as_os_str();
-    let out_dir_arg = out_dir.path().as_os_str();
     let child = spawn_osi_on_pty(
         &home,
         &slave_path,
-        &[doc_arg, config_arg, OsStr::new("--out-dir"), out_dir_arg],
+        &[
+            doc.as_os_str(),
+            config.as_os_str(),
+            OsStr::new("--engine"),
+            OsStr::new(engine),
+            OsStr::new("--out-dir"),
+            out_dir.path().as_os_str(),
+        ],
     );
-
     wait_for_pattern(&captured_buf, b"\x1b[?1049h", Duration::from_secs(20));
     wait_for_step_start(
         &out_dir.path().join("events.jsonl"),
         "prime.slow",
         Duration::from_secs(20),
     );
-    std::thread::sleep(SIGNAL_DELAY);
 
-    let before_3 = captured_buf.lock().unwrap().len();
     send_bytes(&mut master, b"3");
-    wait_for_pattern_since(&captured_buf, before_3, b"STORE", Duration::from_secs(10));
-    {
-        let whole = captured_buf.lock().unwrap().clone();
-        let screen = support::screen_grid(complete_frames(&whole), 200, 60).join("\n");
-        assert!(
-            screen.contains("STORE"),
-            "expected the Store screen's own chip after pressing 3; screen:\n{screen}"
-        );
-        assert!(
-            screen.contains("Largest Stores"),
-            "expected the Largest Stores table after pressing 3; screen:\n{screen}"
-        );
-        assert!(
-            screen.contains("ask · 8 t"),
-            "expected the finished prompt's own tile or row, with its own tokens, to show on the Store screen; screen:\n{screen}"
-        );
-    }
-
-    // Two token-bearing stores (`ask` and `again`), so `↓`/`↑` has
-    // somewhere to actually move the cursor to -- a single-row table
-    // would let the cursor stay put and still pass a check that only
-    // looks for *some* redraw, which the ticking clock alone already
-    // guarantees.
-    // The table's own two rows (`ask` and `again`) are both already
-    // on screen before either arrow key -- only the cursor glyph
-    // itself moves, so waiting for either row's own text as new
-    // bytes (`wait_for_pattern_since`) would wait for text that was
-    // never going to be redrawn at all. Waited for on the rendered
-    // screen grid instead, for the cursor actually being on the row
-    // it belongs on.
-    // `wait_for_screen` only ever returns once its own predicate has
-    // held, and panics with the screen otherwise, so there is
-    // nothing left here for a further assert to check.
-    send_bytes(&mut master, b"\x1b[B");
-    wait_for_screen(&captured_buf, Duration::from_secs(10), |screen| {
-        screen
-            .lines()
-            .any(|l| l.contains('❯') && l.contains("again"))
-    });
+    wait_for_screen_texts(
+        &captured_buf,
+        &[
+            "STORE",
+            "2 Values",
+            "Following",
+            "hi yourself",
+            "{{prime.again.value}}",
+        ],
+        Duration::from_secs(20),
+    );
 
     send_bytes(&mut master, b"\x1b[A");
     wait_for_screen(&captured_buf, Duration::from_secs(10), |screen| {
-        screen
-            .lines()
-            .any(|l| l.contains('❯') && l.contains("ask") && !l.contains("again"))
+        screen.contains("{{prime.ask.value}}")
+            && screen.contains("hello back")
+            && !screen.contains("Following")
     });
+
+    let before_copy = captured_buf.lock().unwrap().len();
+    send_bytes(&mut master, b"y");
+    // `{{prime.ask.value}}` in base64.
+    wait_for_pattern_since(
+        &captured_buf,
+        before_copy,
+        b"\x1b]52;c;e3twcmltZS5hc2sudmFsdWV9fQ==\x07",
+        Duration::from_secs(10),
+    );
+    wait_for_screen_text(
+        &captured_buf,
+        "Copied {{prime.ask.value}}",
+        Duration::from_secs(10),
+    );
+
+    send_bytes(&mut master, b"f");
+    wait_for_screen_texts(
+        &captured_buf,
+        &["Following", "{{prime.again.value}}"],
+        Duration::from_secs(10),
+    );
 
     send_bytes(&mut master, b"\r");
     wait_for_screen_text(&captured_buf, "Selected", Duration::from_secs(10));
     send_bytes(&mut master, b"\x1b");
-    std::thread::sleep(Duration::from_millis(400));
+    wait_for_screen(&captured_buf, Duration::from_secs(10), |screen| {
+        screen.contains("2 Values") && !screen.contains("Selected")
+    });
 
-    // `q` while still running asks first; confirming both cancels
-    // and leaves once the engine actually exits.
+    // The quit asks first, and only then takes the `y`.
     send_bytes(&mut master, b"q");
-    // Confirming a live-run cancel with `y` only works once the
-    // confirm dialog is actually on screen -- a fixed delay here
-    // raced it on a loaded machine (osi dropped the `y`, never
-    // quit, and this hit its own exit wait's hard cap).
     wait_for_screen_text(&captured_buf, "cancel the run", Duration::from_secs(10));
     send_bytes(&mut master, b"y");
-    // A live-run cancel kills the step's own subprocess before
-    // osi can exit -- more headroom than a plain quit needs.
     let status = wait_with_timeout(child, Duration::from_secs(60));
     assert_eq!(
         status.code(),
         Some(130),
         "osi should exit 130 (cancelled), got {status:?}"
     );
-
     assert_no_leftover_process(work.path());
 }
 
-/// 100 columns and up at 30 rows and up shows the Largest Stores
-/// table beside Readings; below 30 rows (still 100 columns and up)
-/// Readings drops and the table keeps three rows; so does dropping
-/// below 100 columns on width alone, with 30 rows to spare -- all
-/// three picked up on the TUI's own next redraw, with no key needed.
 #[test]
-fn resizing_the_store_screen_drops_readings_below_30_rows() {
+fn the_store_lists_values_and_copies_a_reference_on_cof() {
+    if !e2e_enabled() {
+        eprintln!("skipping: OSI_E2E_COF not set or cof not on PATH");
+        return;
+    }
+    the_store_lists_values_and_copies_a_reference("cof");
+}
+
+#[test]
+fn the_store_lists_values_and_copies_a_reference_on_electricity() {
+    if !e2e_electricity_enabled() {
+        eprintln!("skipping: OSI_E2E_ELECTRICITY not set or electricity not on PATH");
+        return;
+    }
+    the_store_lists_values_and_copies_a_reference("electricity");
+}
+
+/// The selected value is beside the list, and below it once the
+/// terminal is too narrow for both: on the next redraw, with no key.
+#[test]
+fn the_store_puts_the_value_below_the_list_once_narrowed() {
     if !e2e_enabled() {
         eprintln!("skipping: OSI_E2E_COF not set or cof not on PATH");
         return;
@@ -927,16 +923,8 @@ fn resizing_the_store_screen_drops_readings_below_30_rows() {
     let home = TestHome::new();
     let work = tempfile::tempdir().unwrap();
     let out_dir = tempfile::tempdir().unwrap();
-    let replies = write_doc(
-        work.path(),
-        "replies.yaml",
-        "prime.ask:\n  - text: \"hello back\"\n    tokens_sent: 3\n    tokens_received: 5\n",
-    );
-    let doc = write_doc(
-        work.path(),
-        "do.yml",
-        "adapter: scripted\nmodel: scripted-model\neffects:\n  - name: ask\n    type: prompt\n    template: \"hi\"\n  - name: slow\n    type: tool\n    provider: shell\n    params:\n      command: tail\n      args: [\"-f\", \"/dev/null\"]\n      allowed_commands: [\"tail\"]\n",
-    );
+    let replies = write_doc(work.path(), "replies.yaml", STORE_REPLIES);
+    let doc = write_doc(work.path(), "do.yml", STORE_DOC);
     let config = write_doc(work.path(), "config.json", &scripted_config(&replies));
 
     let (master, slave_path) = open_pty();
@@ -957,51 +945,27 @@ fn resizing_the_store_screen_drops_readings_below_30_rows() {
         "prime.slow",
         Duration::from_secs(20),
     );
-    std::thread::sleep(SIGNAL_DELAY);
 
+    // The selected value's `Refer` line, above the list's `Files` or
+    // below it.
+    let refer_is_below_files = |screen: &str| {
+        let line = |what: &str| screen.lines().position(|l| l.contains(what));
+        Some(line("{{prime.again.value}}")? > line("Files")?)
+    };
     resize_pty(&slave_path, 120, 30);
-    let before_3 = captured_buf.lock().unwrap().len();
     send_bytes(&mut master, b"3");
-    wait_for_pattern_since(
-        &captured_buf,
-        before_3,
-        b"Readings",
-        Duration::from_secs(10),
-    );
-
-    // Checked against new bytes actually having arrived, not just
-    // the condition below -- it already holds from the first wait
-    // at the top of this test, so a resize that drew nothing at all
-    // (`resize_pty` silently doing nothing) would otherwise still
-    // read as the TUI having picked it up.
-    let before_resize = captured_buf.lock().unwrap().len();
-    resize_pty(&slave_path, 120, 24);
-    wait_for_screen(&captured_buf, Duration::from_secs(10), |screen| {
-        captured_buf.lock().unwrap().len() > before_resize
-            && !screen.contains("Readings")
-            && screen.contains("Largest Stores")
+    wait_for_screen(&captured_buf, Duration::from_secs(20), |screen| {
+        refer_is_below_files(screen) == Some(false)
     });
-
-    // 80-99 columns drops Readings too, on width alone -- back to 30
-    // rows (plenty), but narrow enough that the chart/table pane no
-    // longer has room for a second pane beside it.
-    let before_narrow = captured_buf.lock().unwrap().len();
     resize_pty(&slave_path, 90, 30);
     wait_for_screen(&captured_buf, Duration::from_secs(10), |screen| {
-        captured_buf.lock().unwrap().len() > before_narrow
-            && !screen.contains("Readings")
-            && screen.contains("Largest Stores")
+        refer_is_below_files(screen) == Some(true)
     });
 
+    // The quit asks first, and only then takes the `y`.
     send_bytes(&mut master, b"q");
-    // Confirming a live-run cancel with `y` only works once the
-    // confirm dialog is actually on screen -- a fixed delay here
-    // raced it on a loaded machine (osi dropped the `y`, never
-    // quit, and this hit its own exit wait's hard cap).
     wait_for_screen_text(&captured_buf, "cancel the run", Duration::from_secs(10));
     send_bytes(&mut master, b"y");
-    // A live-run cancel kills the step's own subprocess before
-    // osi can exit -- more headroom than a plain quit needs.
     let status = wait_with_timeout(child, Duration::from_secs(60));
     assert_eq!(
         status.code(),
@@ -1028,7 +992,7 @@ fn resizing_below_80_columns_bounces_store_back_to_the_tape() {
         spawn_scripted_run_on_tape(&home, work.path(), out_dir.path());
 
     send_bytes(&mut master, b"3");
-    wait_for_pattern(&captured_buf, b"STORE", Duration::from_secs(10));
+    wait_for_screen_text(&captured_buf, "STORE", Duration::from_secs(10));
 
     let before_60 = captured_buf.lock().unwrap().len();
     resize_pty(&slave_path, 60, 24);
@@ -2883,25 +2847,12 @@ fn pressing_3_during_osi_watch_of_a_live_run_opens_the_store_screen() {
     wait_for_pattern(&captured_buf, b"\x1b[?1049h", Duration::from_secs(20));
     std::thread::sleep(SIGNAL_DELAY);
 
-    let before_3 = captured_buf.lock().unwrap().len();
     send_bytes(&mut master, b"3");
-    wait_for_pattern_since(&captured_buf, before_3, b"STORE", Duration::from_secs(10));
-    {
-        let whole = captured_buf.lock().unwrap().clone();
-        let screen = support::screen_grid(complete_frames(&whole), 200, 60).join("\n");
-        assert!(
-            screen.contains("STORE"),
-            "expected the Store screen's own chip after pressing 3 under osi watch; screen:\n{screen}"
-        );
-        assert!(
-            screen.contains("Largest Stores"),
-            "expected the Largest Stores table after pressing 3 under osi watch; screen:\n{screen}"
-        );
-        assert!(
-            screen.contains("ask · 8 t"),
-            "expected the finished prompt's own store, with its own tokens, to show on the Store screen; screen:\n{screen}"
-        );
-    }
+    wait_for_screen_texts(
+        &captured_buf,
+        &["STORE", "1 Value ", "hello back", "{{prime.ask.value}}"],
+        Duration::from_secs(10),
+    );
 
     // `q` under `osi watch` detaches immediately, no confirm needed
     // (watch owns no engine to cancel) -- the still-running `cof`
@@ -4109,13 +4060,13 @@ fn the_help_overlay_lists_each_other_screens_own_key() {
         &captured_buf,
         &[
             "Help · Store",
-            "select a row",
-            "area is its share of tokens",
+            "select a value",
+            "a decision and its answer",
         ],
         Duration::from_secs(10),
     );
     assert!(
-        screen.contains("select a row") && screen.contains("area is its share of tokens"),
+        screen.contains("select a value") && screen.contains("a decision and its answer"),
         "expected the Store's own keys and Key; got:\n{screen}"
     );
     send_bytes(&mut master, b"\x1b");
