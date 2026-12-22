@@ -2505,9 +2505,10 @@ fn tape_row_content(
                     .and_then(Value::as_u64);
                 let what = if is_each || finished_while_total.is_some() {
                     let total = finished_while_total.unwrap_or(total);
+                    let passes = crate::format::format_pass_count(total);
                     match model.loop_wide(plan, &row.path, total, is_each) {
-                        Some(slots) => format!("{total} passes · {slots} wide · {done} done"),
-                        None => format!("{total} passes · {done} done"),
+                        Some(slots) => format!("{passes} · {slots} wide · {done} done"),
+                        None => format!("{passes} · {done} done"),
                     }
                 } else {
                     let busy = u64::from(matches!(
@@ -5854,10 +5855,9 @@ pub fn build_signal(
             let text = if plan.loop_is_each(&loop_row.path)
                 || flat.get(&loop_row.path).is_some_and(NodeMeta::is_each_loop)
             {
-                let total_text = total
-                    .map(|t| t.to_string())
-                    .unwrap_or_else(|| "?".to_string());
-                format!("{done} of {total_text} passes{per_pass}")
+                let passes =
+                    total.map_or_else(|| "? passes".to_string(), crate::format::format_pass_count);
+                format!("{done} of {passes}{per_pass}")
             } else {
                 let prefix = format!("{}.", loop_row.path);
                 let busy = rows
@@ -6326,12 +6326,13 @@ fn loop_story_lines(
             );
             let text = if is_each || finished_while_total.is_some() {
                 let total = finished_while_total.unwrap_or(total);
+                let passes = crate::format::format_pass_count(total);
                 match is_tree
                     .then(|| model.loop_wide(plan, &r.path, total, is_each))
                     .flatten()
                 {
-                    Some(wide) => format!("⟳ {name} · {total} passes · {wide} wide"),
-                    None => format!("⟳ {name} · {total} passes"),
+                    Some(wide) => format!("⟳ {name} · {passes} · {wide} wide"),
+                    None => format!("⟳ {name} · {passes}"),
                 }
             } else {
                 let (done, busy) = tape_loop_pass_counts(rows, &r.path);
@@ -8365,6 +8366,98 @@ mod tests {
         assert!(tape_row_is_under_a_queued_pass("prime.drafts.iter_2.draft"));
         assert!(!tape_row_is_under_a_queued_pass("prime.drafts"));
         assert!(!tape_row_is_under_a_queued_pass("prime.summary"));
+    }
+
+    /// Issue #938: a finished loop of one pass reads `1 pass` on its
+    /// Tape row, whether or not its width is known.
+    #[test]
+    fn a_loop_that_ran_once_reads_1_pass_on_its_tape_row() {
+        let mut row = tape_row("prime.fan", 1, "fan", RowKind::Loop, StatusKind::Done);
+        row.loop_progress = Some(crate::render::LoopProgress {
+            done: 1,
+            total: Some(1),
+            eta_s: None,
+        });
+        let mut node = tape_node("2026-01-01T00:00:00Z", Some("2026-01-01T00:00:01Z"));
+        node.meta = crate::model::test_value(json!({"mode": "each"}));
+        let flat = BTreeMap::from([("prime.fan".to_string(), node)]);
+        let what = |plan: &PlanTree| {
+            tape_row_content(
+                &row,
+                &flat,
+                plan,
+                &RunModel::new(),
+                None,
+                false,
+                false,
+                "2026-01-01T00:00:01Z",
+            )
+            .0
+        };
+        assert_eq!(
+            what(&tree_loop_with_prompt_plan()),
+            "1 pass · 2 wide · 1 done"
+        );
+        assert_eq!(what(&PlanTree::empty()), "1 pass · 1 done");
+    }
+
+    /// Issue #938: the Story's line for a loop of one pass, with and
+    /// without a width.
+    #[test]
+    fn a_loop_of_one_pass_reads_1_pass_in_the_story() {
+        let mut row = tape_row("prime.fan", 1, "fan", RowKind::Loop, StatusKind::Done);
+        row.loop_progress = Some(crate::render::LoopProgress {
+            done: 1,
+            total: Some(1),
+            eta_s: None,
+        });
+        let mut node = tape_node("2026-01-01T00:00:00Z", Some("2026-01-01T00:00:01Z"));
+        node.meta = crate::model::test_value(json!({"mode": "each"}));
+        let flat = BTreeMap::from([("prime.fan".to_string(), node)]);
+        let text = |plan: &PlanTree| {
+            let lines = loop_story_lines(std::slice::from_ref(&row), &flat, plan, &RunModel::new());
+            lines[0].text.clone()
+        };
+        assert_eq!(
+            text(&tree_loop_with_prompt_plan()),
+            "⟳ fan · 1 pass · 2 wide"
+        );
+        assert_eq!(text(&PlanTree::empty()), "⟳ fan · 1 pass");
+    }
+
+    /// Issue #938: the Signal's Now pane reads a running loop of one
+    /// pass as `of 1 pass`.
+    #[test]
+    fn a_running_loop_of_one_pass_reads_0_of_1_pass_in_the_now_pane() {
+        let mut row = tape_row("prime.fan", 1, "fan", RowKind::Loop, StatusKind::Running);
+        row.loop_progress = Some(crate::render::LoopProgress {
+            done: 0,
+            total: Some(1),
+            eta_s: None,
+        });
+        let rows = vec![row];
+        let mut node = tape_node("2026-01-01T00:00:00Z", None);
+        node.meta = crate::model::test_value(json!({"mode": "each"}));
+        let flat = BTreeMap::from([("prime.fan".to_string(), node)]);
+        let signal = build_signal(
+            &rows,
+            &rows,
+            &base_header(),
+            &flat,
+            &PlanTree::empty(),
+            &RunModel::new(),
+            None,
+            100,
+            None,
+            None,
+            "2026-01-01T00:00:01Z",
+            true,
+            &Default::default(),
+        );
+        assert_eq!(
+            signal.now_pane.loop_summary,
+            Some(("fan".to_string(), "0 of 1 pass".to_string()))
+        );
     }
 
     /// A queued ahead prompt's own preview line (§2.1) reads the

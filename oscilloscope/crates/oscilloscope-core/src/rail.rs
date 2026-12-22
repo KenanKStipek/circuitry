@@ -23,8 +23,8 @@ use std::collections::BTreeMap;
 
 use serde_json::Value;
 
-use crate::model::{NodeMeta, StatusKind, subtree_tokens};
-use crate::plan::{Flow, PlanEntryKind, PlanTree, UnnamedIfDecision};
+use crate::model::{NodeMeta, StatusKind, subtree_span_s, subtree_tokens};
+use crate::plan::{ConditionInfo, ConditionMode, Flow, PlanEntryKind, PlanTree, UnnamedIfDecision};
 use crate::render::{Header, LoopProgress, Row, RowKind};
 
 /// A connector's or glyph's own place on the run's own timeline
@@ -302,19 +302,23 @@ fn condition_text(path: &str, ctx: &Ctx<'_>) -> Option<String> {
     else {
         return None;
     };
-    Some(condense_condition(&condition.text))
+    Some(condense_condition(condition))
 }
 
 /// The rail's own cramped condition text (DESIGN.md §2.3's ten-cell
 /// station): the same `state.prime.`/`.value` noise the Tape already
-/// strips, with the surrounding whitespace squeezed out too, since a
-/// spaced-out `kind != ""` never fits the station's own width.
-fn condense_condition(text: &str) -> String {
-    text.replace("state.prime.", "")
-        .replace(".value", "")
-        .chars()
-        .filter(|c| !c.is_whitespace())
-        .collect()
+/// strips, with a CEL expression's whitespace squeezed out too, since
+/// a spaced-out `kind != ""` never fits the station's own width. A
+/// model-mode condition is prose and keeps its spaces (issue #945).
+fn condense_condition(condition: &ConditionInfo) -> String {
+    let text = condition
+        .text
+        .replace("state.prime.", "")
+        .replace(".value", "");
+    match condition.mode {
+        ConditionMode::Cel => text.chars().filter(|c| !c.is_whitespace()).collect(),
+        ConditionMode::Model => text,
+    }
 }
 
 fn plain_station(row: &Row, ctx: &Ctx<'_>) -> Station {
@@ -1053,14 +1057,14 @@ fn build_unnamed_decision(
         "if \u{2192} ?".to_string()
     } else {
         match &decision.condition {
-            Some(c) => format!("if {}", condense_condition(&c.text)),
+            Some(c) => format!("if {}", condense_condition(c)),
             None => "if".to_string(),
         }
     };
     let condition = decision
         .condition
         .as_ref()
-        .map(|c| condense_condition(&c.text))
+        .map(condense_condition)
         .unwrap_or_default();
     let station = Station {
         path,
@@ -2133,16 +2137,21 @@ pub enum BandProgress {
     Active {
         kind: RowKind,
         status: StatusKind,
-        text: String,
-        /// Whether `text` names a distinct inner station running
-        /// inside the branch (`scan` inside `lint`) rather than the
-        /// branch's own row (a single-step branch has no inner
-        /// station to name -- showing one would repeat the lane's
-        /// own name, already drawn to its left).
-        has_inner_station: bool,
+        /// The distinct inner station running inside the branch
+        /// (`scan` inside `lint`). `None` when the branch's own row is
+        /// the one running: a single-step branch has no inner station
+        /// to name, and showing one would repeat the lane's own name,
+        /// already drawn to its left.
+        inner_station: Option<String>,
+        /// The running station's own count (`1 of 3`) or elapsed time
+        /// (`1.2s`), kept apart from `inner_station` so a narrow lane
+        /// cuts the name and never the figure (issue #937).
+        figure: String,
     },
     Finished {
-        duration_s: f64,
+        /// `None` when nothing under the lane has finished: it then
+        /// shows no time at all (issue #944).
+        duration_s: Option<f64>,
         tokens: Option<u64>,
     },
     Waiting,
@@ -2821,8 +2830,8 @@ fn collapsed_loop_station(row: &Row, ctx: &Ctx<'_>) -> Station {
 
 /// [`collapsed_loop_station`]'s own count text, and
 /// [`band_lane_progress`]'s for a lane whose own live station is a
-/// loop (there, with the loop's own label ahead of it,
-/// [`crate::level::loop_breadcrumb_segment`]) -- while running, the
+/// loop (there read by [`crate::level::loop_progress_count_text`],
+/// apart from the loop's own label) -- while running, the
 /// same `current of total`/`current of ≤bound` form the breadcrumb
 /// above the rail already reads; once ended, how many passes it ran
 /// in total, never the breadcrumb's own `current of total` (which
@@ -3081,14 +3090,16 @@ fn waiting_pass_lane(loop_path: &str, index: u64, ctx: &Ctx<'_>) -> BandLane {
 }
 
 /// A lane's own progress (DESIGN.md §6.3g): a finished lane reads its
-/// duration and tokens, a not-yet-started one has none to show yet,
+/// duration (a loop pass's from its steps, [`subtree_span_s`]) and tokens, a not-yet-started one has none to show yet,
 /// and a running one reads its own deepest currently-live station
 /// ([`band_lane_current`]) the same way a collapsed container's
 /// headline would.
 fn band_lane_progress(row: &Row, ctx: &Ctx<'_>) -> BandProgress {
     match edge_style(row.status.kind) {
         EdgeStyle::Past => BandProgress::Finished {
-            duration_s: row.duration_s.unwrap_or(0.0),
+            duration_s: row
+                .duration_s
+                .or_else(|| subtree_span_s(&row.path, ctx.flat)),
             tokens: row_tokens(&row.path, ctx.flat, ctx.model),
         },
         EdgeStyle::Ahead => BandProgress::Waiting,
@@ -3098,32 +3109,17 @@ fn band_lane_progress(row: &Row, ctx: &Ctx<'_>) -> BandProgress {
             // station of its own to descend into, reads its own
             // name already, to the left -- naming it again here
             // would read it twice (DESIGN.md §6.3g).
-            let has_inner_station = current.path != row.path;
-            if current.kind == RowKind::Loop {
-                let text = if has_inner_station {
-                    crate::level::loop_breadcrumb_segment(&current, ctx.flat, ctx.plan)
-                } else {
-                    crate::level::loop_progress_count_text(&current, ctx.flat, ctx.plan)
-                };
-                BandProgress::Active {
-                    kind: RowKind::Loop,
-                    status: current.status.kind,
-                    text,
-                    has_inner_station,
-                }
+            let inner_station = (current.path != row.path).then(|| current.label.clone());
+            let figure = if current.kind == RowKind::Loop {
+                crate::level::loop_progress_count_text(&current, ctx.flat, ctx.plan)
             } else {
-                let duration = crate::format::format_duration(current.duration_s.unwrap_or(0.0));
-                let text = if has_inner_station {
-                    format!("{} {duration}", current.label)
-                } else {
-                    duration
-                };
-                BandProgress::Active {
-                    kind: current.kind,
-                    status: current.status.kind,
-                    text,
-                    has_inner_station,
-                }
+                crate::format::format_duration(current.duration_s.unwrap_or(0.0))
+            };
+            BandProgress::Active {
+                kind: current.kind,
+                status: current.status.kind,
+                inner_station,
+                figure,
             }
         }
     }
@@ -3603,8 +3599,24 @@ mod tests {
     #[test]
     fn condense_condition_drops_the_state_prefix_and_every_space() {
         assert_eq!(
-            condense_condition(r#"state.prime.kind.value != """#),
+            condense_condition(&ConditionInfo {
+                mode: ConditionMode::Cel,
+                text: r#"state.prime.kind.value != """#.to_string(),
+            }),
             r#"kind!=""#.to_string() + "\""
+        );
+    }
+
+    /// Issue #945: a model-mode condition is prose, so its words stay
+    /// apart.
+    #[test]
+    fn condense_condition_keeps_a_model_mode_conditions_spaces() {
+        assert_eq!(
+            condense_condition(&ConditionInfo {
+                mode: ConditionMode::Model,
+                text: "Is {{state.prime.kind.value}} a bug?".to_string(),
+            }),
+            "Is {{kind}} a bug?"
         );
     }
 
@@ -5050,12 +5062,12 @@ effects:
         // elapsed time alone, never its own name a second time.
         match &band.lanes[1].progress {
             BandProgress::Active {
-                text,
-                has_inner_station,
+                inner_station,
+                figure,
                 ..
             } => {
-                assert!(!has_inner_station);
-                assert_eq!(text, "0.0s");
+                assert_eq!(inner_station, &None);
+                assert_eq!(figure, "0.0s");
             }
             other => panic!("{other:?}"),
         }
@@ -5155,12 +5167,12 @@ effects:
         // lane's own progress text names that inner step.
         match &lint.progress {
             BandProgress::Active {
-                text,
-                has_inner_station,
+                inner_station,
+                figure,
                 ..
             } => {
-                assert!(has_inner_station);
-                assert!(text.contains("scan"), "{text:?}");
+                assert_eq!(inner_station.as_deref(), Some("scan"));
+                assert!(figure.ends_with('s'), "{figure:?}");
             }
             other => panic!("{other:?}"),
         }
