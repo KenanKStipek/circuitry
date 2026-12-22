@@ -102,6 +102,25 @@ enum Move {
     Last,
 }
 
+/// The `esc` crossterm read as part of *key*, taken back out of it
+/// (issue #984). A terminal sends the same bytes for `esc` followed by
+/// a key as for Alt and that key, so the two typed quickly, or read
+/// late by a busy osi, arrive as one Alt+key. osi binds no Alt key, so
+/// such a key is always `esc` and then the key itself. Only the keys a
+/// terminal sends that way count: an Alt+arrow has a sequence of its
+/// own, with no `esc` typed.
+pub fn take_esc_read_with(key: &mut KeyEvent) -> Option<KeyEvent> {
+    let sent_after_esc = matches!(
+        key.code,
+        KeyCode::Char(_) | KeyCode::Enter | KeyCode::Tab | KeyCode::Backspace
+    );
+    if !sent_after_esc || !key.modifiers.contains(KeyModifiers::ALT) {
+        return None;
+    }
+    key.modifiers.remove(KeyModifiers::ALT);
+    Some(KeyEvent::from(KeyCode::Esc))
+}
+
 fn vertical_move(code: KeyCode, page: isize) -> Option<Move> {
     Some(match code {
         KeyCode::Up | KeyCode::Char('k') => Move::By(-1),
@@ -2613,6 +2632,36 @@ mod tests {
             loop_progress: None,
             dim: None,
             has_children: false,
+        }
+    }
+
+    #[test]
+    fn an_alt_key_is_esc_and_then_the_key_itself() {
+        for (code, modifiers) in [
+            (KeyCode::Char('q'), KeyModifiers::NONE),
+            (KeyCode::Char('T'), KeyModifiers::SHIFT),
+            (KeyCode::Char('c'), KeyModifiers::CONTROL),
+            (KeyCode::Enter, KeyModifiers::NONE),
+            (KeyCode::Tab, KeyModifiers::NONE),
+            (KeyCode::Backspace, KeyModifiers::NONE),
+        ] {
+            let mut read = KeyEvent::new(code, modifiers | KeyModifiers::ALT);
+            assert_eq!(take_esc_read_with(&mut read), Some(key(KeyCode::Esc)));
+            assert_eq!(read, KeyEvent::new(code, modifiers));
+        }
+    }
+
+    #[test]
+    fn a_key_with_no_esc_typed_ahead_of_it_stays_as_read() {
+        for read in [
+            key(KeyCode::Char('q')),
+            key(KeyCode::Esc),
+            ctrl_key(KeyCode::Char('c')),
+            KeyEvent::new(KeyCode::Down, KeyModifiers::ALT),
+        ] {
+            let mut after = read;
+            assert_eq!(take_esc_read_with(&mut after), None);
+            assert_eq!(after, read);
         }
     }
 
