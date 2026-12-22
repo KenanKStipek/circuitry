@@ -234,6 +234,18 @@ pub struct AheadPhase {
     pub in_runs: Option<(usize, usize)>,
 }
 
+impl AheadPhase {
+    pub fn new(name: &str, usual: Option<&crate::phase::PhaseUsual>) -> Self {
+        AheadPhase {
+            name: name.to_string(),
+            usual_s: usual.and_then(|u| u.usual_s),
+            in_runs: usual
+                .filter(|u| u.usual_s.is_some() && u.worked_runs < u.runs)
+                .map(|u| (u.worked_runs, u.runs)),
+        }
+    }
+}
+
 impl Record {
     /// The names of the phases that are running, or likely are.
     pub fn live_phases(&self) -> Vec<&str> {
@@ -561,7 +573,7 @@ pub(crate) fn build_record(ctx: Ctx<'_>, previews_on: bool) -> Record {
         } else {
             (track.phases.iter())
                 .filter(|p| crate::track::is_ahead(p.status) && p.status != StatusKind::Skipped)
-                .map(|p| ahead_phase(&p.name, ctx))
+                .map(|p| AheadPhase::new(&p.name, usual_of(&p.name, ctx)))
                 .collect()
         },
         ranked: rank_steps(&phases),
@@ -573,17 +585,6 @@ pub(crate) fn build_record(ctx: Ctx<'_>, previews_on: bool) -> Record {
 
 fn usual_of<'a>(name: &str, ctx: &TrackCtx<'a>) -> Option<&'a crate::phase::PhaseUsual> {
     ctx.header.history_phases.iter().find(|u| u.name == name)
-}
-
-fn ahead_phase(name: &str, ctx: &TrackCtx<'_>) -> AheadPhase {
-    let usual = usual_of(name, ctx);
-    AheadPhase {
-        name: name.to_string(),
-        usual_s: usual.and_then(|u| u.usual_s),
-        in_runs: usual
-            .filter(|u| u.usual_s.is_some() && u.worked_runs < u.runs)
-            .map(|u| (u.worked_runs, u.runs)),
-    }
 }
 
 /// A named report has a path of its own but no row in the tree.

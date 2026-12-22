@@ -8,7 +8,8 @@ use oscilloscope_core::format;
 use oscilloscope_core::model::StatusKind;
 use oscilloscope_core::names::{display_width, truncate_display_width_left_marked};
 use oscilloscope_core::record::{
-    self, CallRow, Preview, Record, RecordAgent, RecordPhase, RecordStep, StepCost, StepKind,
+    self, AheadPhase, CallRow, Preview, Record, RecordAgent, RecordPhase, RecordStep, StepCost,
+    StepKind,
 };
 use oscilloscope_core::screens::{TapeHead, TapeItem, TapeScreen};
 use oscilloscope_core::track::AgentCall;
@@ -750,51 +751,66 @@ impl Rows<'_> {
         if record.ahead.is_empty() {
             return None;
         }
-        let figure = |phase: &record::AheadPhase| {
-            let usual = phase.usual_s.map(format::format_about_usual_time);
-            let runs = phase.in_runs.map(|(n, of)| format!("in {n} of {of}"));
-            usual.into_iter().chain(runs).collect::<Vec<_>>().join(" ")
-        };
         let start = if self.columns.started.is_some() {
             10
         } else {
             7
         };
         let room = (self.columns.width - 1).saturating_sub(start);
-        let len = |phase: &record::AheadPhase| {
-            let figure = display_width(&figure(phase));
-            display_width(&phase.name) + figure + usize::from(figure > 0)
-        };
-        let count = record.ahead.len();
-        let taken = |n: usize| {
-            let names: usize = record.ahead[..n].iter().map(len).sum();
-            let rest = if n < count {
-                format!("{} more", count - n).len() + 3
-            } else {
-                0
-            };
-            names + 3 * n.saturating_sub(1) + rest
-        };
-        let shown = (1..=count).rev().find(|&n| taken(n) <= room).unwrap_or(1);
         let mut cells = Cells::new(self.columns.width);
         cells.put(1, "ahead", self.muted());
         let mut x = start;
-        for (at, phase) in record.ahead[..shown].iter().enumerate() {
-            if at > 0 {
-                x = cells.put(x, " · ", self.faint());
-            }
-            x = cells.put(x, &phase.name, self.muted());
-            let figure = figure(phase);
-            if !figure.is_empty() {
-                x = cells.put(x + 1, &figure, self.text());
-            }
-        }
-        if shown < count {
-            x = cells.put(x, " · ", self.muted());
-            cells.put(x, &format!("{} more", count - shown), self.muted());
+        for (text, style) in ahead_spans(&record.ahead, room, self.theme()) {
+            x = cells.put(x, &text, style);
         }
         Some(cells.line(None))
     }
+}
+
+/// `check ~24s · fix ~17s in 4 of 10 · 3 more`: the waiting phases in
+/// `room` cells, the last ones only counted when they don't all fit.
+pub(crate) fn ahead_spans(
+    ahead: &[AheadPhase],
+    room: usize,
+    theme: &Theme,
+) -> Vec<(String, Style)> {
+    let fg = |color| Style::default().fg(color);
+    let (muted, faint, text) = (fg(theme.fg_muted), fg(theme.dim), fg(theme.text));
+    let figure = |phase: &AheadPhase| {
+        let usual = phase.usual_s.map(format::format_about_usual_time);
+        let runs = phase.in_runs.map(|(n, of)| format!("in {n} of {of}"));
+        usual.into_iter().chain(runs).collect::<Vec<_>>().join(" ")
+    };
+    let len = |phase: &AheadPhase| {
+        let figure = display_width(&figure(phase));
+        display_width(&phase.name) + figure + usize::from(figure > 0)
+    };
+    let count = ahead.len();
+    let taken = |n: usize| {
+        let names: usize = ahead[..n].iter().map(len).sum();
+        let rest = if n < count {
+            format!("{} more", count - n).len() + 3
+        } else {
+            0
+        };
+        names + 3 * n.saturating_sub(1) + rest
+    };
+    let shown = (1..=count).rev().find(|&n| taken(n) <= room).unwrap_or(1);
+    let mut out = Vec::new();
+    for (at, phase) in ahead.iter().take(shown).enumerate() {
+        if at > 0 {
+            out.push((" · ".to_string(), faint));
+        }
+        out.push((phase.name.clone(), muted));
+        let figure = figure(phase);
+        if !figure.is_empty() {
+            out.push((format!(" {figure}"), text));
+        }
+    }
+    if shown < count {
+        out.push((format!(" · {} more", count - shown), muted));
+    }
+    out
 }
 
 fn token_deviation(step: &RecordStep) -> Option<f64> {

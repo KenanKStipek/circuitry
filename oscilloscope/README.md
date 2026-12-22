@@ -547,25 +547,28 @@ it while Signal is on screen.
 
 ### Screen 2 (`flow`): the run's phases, and what runs now
 
-The steps of the run sit on one track, left to right in plan order:
-each phase has its glyph and whole name, the time it took (or has taken
-so far), and, once it has finished, the tokens of every call under it.
-When the phases don't fit in one row, `Start` and `End` go first and the
-track then wraps onto a second row. `▾ Now` stands over the running
-phase.
+The steps of the run sit on one track, left to right in plan order.
+From 100 columns up each phase has its glyph and whole name, the time it
+took (or has taken so far), and, once it has finished, the tokens of
+every call under it. When the phases don't fit in one row, `Start` and
+`End` go first and the track then wraps onto a second row. `▾ Now`
+stands over the running phase. At 80–99 columns the track is one row of
+glyphs (see Sizes below).
 
-A finished phase shows what happened in it below its station (`└`): the
+From 100 columns up a finished phase shows what happened in it below its station (`└`): the
 steps that failed (`✗`, in the warning colour when the run carried on),
 its warnings (`▲`), the `if`s that took `else` (`◆ clean_first → else`),
 and how many took `then` (`+1 routine`). When the running calls need the
 rows, all of these fold away; the Story keeps every one.
 
-Below the track the running phase is opened under a rule with its name
-and how many calls run in it (`build  ⟳ repos · 2 at once · 8 running`):
+Below the track, at every size, the running phase is opened under a rule
+with its name and how many calls run in it
+(`build  ⟳ repos · 2 at once · 8 running`):
 
 - a row per **lane**, a branch or pass running side by side with others:
   its time and its own steps, with a running loop's count
-  (`✓ plan_files ─ ● edit_files 3 of 10 ─ · compile`);
+  (`✓ plan_files ─ ● edit_files 3 of 10 ─ · compile`), or only the
+  running one at 80–99 columns;
 - a row per **call** under its lane: a prompt with what it is doing
   (`thinking 2.0s`, `writing · 210 t`), a tool with the last line it
   wrote, or its command, an agent with its turn, its open tool and what
@@ -622,7 +625,16 @@ Sizes:
    side, roughly at the golden section;
 2. 80×24 up to that: the Story pane is
    dropped -- the Selected pane takes the whole lower band;
-3. below 80×24: the Flow isn't offered, same floor as the Signal's.
+3. 80–99 columns, at any height: the track is one row beside the
+   breadcrumb, a glyph for each phase and then the running phase's
+   place, name, time and usual time
+   (`✓✓✓●······ 4/10 build 13.9s of ~46s`). The row below it has the
+   phases still waiting and counts those without room
+   (`ahead  check ~24s · fix ~17s in 4 of 10 · 2 more`). Decisions and
+   `▾ Now` are left out, a lane shows its running step only, and the
+   Totals row leaves out the cached input, the phases that may still run
+   and `Effects`. The timeline (`t`) keeps its rows;
+4. below 80×24: the Flow isn't offered, same floor as the Signal's.
 
 Follow is on when the TUI starts: the Flow shows the run's own steps and
 selects the first running pass or call below the rule. `←`/`→` scroll the rows

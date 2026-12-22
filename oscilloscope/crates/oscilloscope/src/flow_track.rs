@@ -2,6 +2,7 @@
 //! (`design/tui-design.md` §2.3, issue #941) from
 //! [`oscilloscope_core::track`].
 
+use crate::tape_record::ahead_spans;
 use crate::theme::Theme;
 use crate::tui::{tape_glyph, tape_glyph_style};
 use oscilloscope_core::format::{
@@ -13,6 +14,7 @@ use oscilloscope_core::model::StatusKind;
 use oscilloscope_core::names::{display_width, pad_display_width, truncate_display_width};
 use oscilloscope_core::phase::PhaseUsual;
 use oscilloscope_core::rail::{Detail, EdgeStyle, Headline, Station, edge_style};
+use oscilloscope_core::record::{AheadPhase, cut_to};
 use oscilloscope_core::render::RowKind;
 use oscilloscope_core::track::{
     Doing, LoneAgent, OpenRow, Opened, Phase, Shown, Track, fit_rows, rows_wanted, running_rows_fit,
@@ -420,7 +422,8 @@ fn rule(
     out
 }
 
-fn doing_spans(row: &OpenRow, styles: &Styles, theme: &Theme) -> Spans {
+/// With `running_step_only` a lane's other steps are left out.
+fn doing_spans(row: &OpenRow, running_step_only: bool, styles: &Styles, theme: &Theme) -> Spans {
     let mut out = Spans::new();
     match &row.doing {
         Doing::Section(text) => {
@@ -428,8 +431,9 @@ fn doing_spans(row: &OpenRow, styles: &Styles, theme: &Theme) -> Spans {
             out.push((text.clone(), styles.muted));
         }
         Doing::Steps(steps) => {
-            for (i, step) in steps.iter().enumerate() {
-                let edge = edge_style(step.status);
+            let steps = steps.iter().map(|step| (edge_style(step.status), step));
+            let shown = steps.filter(|(edge, _)| !running_step_only || *edge == EdgeStyle::Live);
+            for (i, (edge, step)) in shown.enumerate() {
                 if i > 0 {
                     out.push((" ─ ".to_string(), styles.dim));
                 }
@@ -617,6 +621,7 @@ fn row_spans(
     joint: &str,
     row: &OpenRow,
     columns: Columns,
+    running_step_only: bool,
     styles: &Styles,
     theme: &Theme,
 ) -> Spans {
@@ -663,7 +668,7 @@ fn row_spans(
         (name, name_style),
         (time, time_style),
     ];
-    out.extend(doing_spans(row, styles, theme));
+    out.extend(doing_spans(row, running_step_only, styles, theme));
     out
 }
 
@@ -717,6 +722,123 @@ fn opened_fits(opened: &[Opened], mut left: usize) -> bool {
     })
 }
 
+/// How the pane's rows above the opened phase are drawn.
+pub enum Head<'a> {
+    /// The stations with their figures and what hangs from them, under
+    /// the text of `▾ Now`.
+    Stations { now: &'a str },
+    /// One row for the track, [`one_row_track`]'s, on the breadcrumb's,
+    /// and one for what is ahead. A lane shows its running step only.
+    OneRow(Spans),
+}
+
+/// The part of `count` glyphs that `room` cells show, around the one at
+/// `at`, a cut end taking one cell for its `⋯`.
+fn glyphs_shown(count: usize, at: usize, room: usize) -> std::ops::Range<usize> {
+    if count <= room {
+        return 0..count;
+    }
+    let shown = room.saturating_sub(2).max(1);
+    let first = at.saturating_sub(shown / 2).min(count - shown);
+    first..first + shown
+}
+
+/// The cells a phase's name keeps in [`one_row_track`] while there are
+/// glyphs that can give way to it.
+const MIN_PHASE_NAME_WIDTH: usize = 12;
+
+/// `✓✓✓●······ 4/10 build 13.9s of ~46s` in `room` cells: a glyph for
+/// each phase, then the place, the name and the times of each one that
+/// runs. With none running it is the phase the run failed or stopped in,
+/// and without one the count of the phases that have ended. A second
+/// running phase that doesn't fit is only its glyph. A name too long to
+/// leave the glyphs and the times their room is cut. A level with no
+/// phases yet has nothing here.
+pub(crate) fn one_row_track(track: &Track, room: usize, theme: &Theme) -> Spans {
+    let styles = Styles::new(theme, theme.border);
+    let phases = &track.phases;
+    if phases.is_empty() {
+        return Spans::new();
+    }
+    let at = |wanted: &dyn Fn(StatusKind) -> bool| -> Vec<usize> {
+        let phases = phases.iter().enumerate();
+        let phases = phases.filter(|(_, phase)| wanted(phase.status));
+        phases.map(|(i, _)| i).collect()
+    };
+    let mut named = at(&|status| edge_style(status) == EdgeStyle::Live);
+    if named.is_empty() {
+        named = at(&|status| {
+            use StatusKind::{Aborted, Cancelled, Failed};
+            matches!(status, Failed | Cancelled | Aborted)
+        });
+        named.truncate(1);
+    }
+    let bold = styles.text.add_modifier(Modifier::BOLD);
+    let glyph_style = |status| match edge_style(status) {
+        EdgeStyle::Live => styles.accent,
+        EdgeStyle::Ahead => styles.dim,
+        EdgeStyle::Past => tape_glyph_style(RowKind::Unknown, status, theme),
+    };
+    let count = phases.len();
+    let ended = at(&|status| edge_style(status) == EdgeStyle::Past).len();
+    let mut words: Spans = Vec::new();
+    for &i in &named {
+        let phase = &phases[i];
+        let [time, of] = usual_lines(phase, track.run_ended);
+        let times = if edge_style(phase.status) == EdgeStyle::Live {
+            [time, of]
+        } else {
+            [
+                phase.time_s.map(format_duration).unwrap_or_default(),
+                String::new(),
+            ]
+        };
+        // A phase whose own row isn't written yet has no time.
+        let times: Vec<String> = times.into_iter().filter(|t| !t.is_empty()).collect();
+        let gap = if times.is_empty() { "" } else { " " };
+        let name_style = glyph_style(phase.status).add_modifier(Modifier::BOLD);
+        let place = format!("{}/{count} ", i + 1);
+        let times = times.join(" ");
+        let mut name = phase.name.clone();
+        if words.is_empty() {
+            let others = count + 1 + display_width(&format!("{place}{gap}{times}"));
+            let left = room.saturating_sub(others);
+            name = cut_to(&name, left.max(MIN_PHASE_NAME_WIDTH));
+        }
+        let next = vec![
+            (place, bold),
+            (format!("{name}{gap}"), name_style),
+            (times, styles.text),
+        ];
+        if words.is_empty() {
+            words = next;
+        } else if count + 1 + spans_width(&words) + 3 + spans_width(&next) <= room {
+            words.push((" · ".to_string(), styles.dim));
+            words.extend(next);
+        }
+    }
+    if words.is_empty() {
+        words.push((format!("{ended}/{count}"), bold));
+    }
+    let glyph_room = room.saturating_sub(1 + spans_width(&words));
+    let middle = named.first().copied().unwrap_or(ended);
+    let shown = glyphs_shown(count, middle, glyph_room);
+    let mut out = Spans::new();
+    if shown.start > 0 {
+        out.push(("⋯".to_string(), styles.dim));
+    }
+    for phase in &phases[shown.clone()] {
+        let glyph = tape_glyph(RowKind::Unknown, phase.status);
+        out.push((glyph.to_string(), glyph_style(phase.status)));
+    }
+    if shown.end < count {
+        out.push(("⋯".to_string(), styles.dim));
+    }
+    out.push((" ".to_string(), styles.dim));
+    out.extend(words);
+    out
+}
+
 /// What the pane, stations or timeline, tells the keys: how far its rows
 /// can scroll sideways, and what they can select.
 pub struct Drawn {
@@ -731,40 +853,75 @@ pub struct Drawn {
     pub followed: Option<String>,
 }
 
-/// The breadcrumb, `▾ Now`, the track and the opened phase, in `area`.
-/// With `agent_in_pane` the Selected pane has the rows of the agent that
-/// runs alone.
-#[allow(clippy::too_many_arguments)]
-pub fn draw_track(
-    frame: &mut ratatui::Frame,
-    area: Rect,
+/// The rows above the first opened phase.
+struct Above {
+    lines: Vec<Line<'static>>,
+    /// What `←→` select.
+    stations: Vec<String>,
+    /// Where the first opened phase's rule points up at its station.
+    notch: Option<usize>,
+}
+
+fn indent(line: Line<'static>) -> Line<'static> {
+    let mut spans = vec![Span::raw(" ")];
+    spans.extend(line.spans);
+    Line::from(spans)
+}
+
+/// The track on the breadcrumb's row, then the phases still waiting.
+fn above_in_one_row(
+    track: &Track,
+    breadcrumb: Vec<Span<'static>>,
+    track_row: Spans,
+    width: usize,
+    styles: &Styles,
+    theme: &Theme,
+) -> Above {
+    let mut first: Spans = breadcrumb
+        .into_iter()
+        .map(|span| (span.content.into_owned(), span.style))
+        .collect();
+    first.push(("  ".to_string(), styles.dim));
+    first.extend(track_row);
+    let mut lines = vec![window(first, 0, width + 1)];
+    let waiting = track.phases.iter();
+    let waiting = waiting.filter(|p| p.status == StatusKind::Pending && !track.run_ended);
+    let waiting: Vec<AheadPhase> = waiting
+        .map(|p| AheadPhase::new(&p.name, p.usual.as_ref()))
+        .collect();
+    if !waiting.is_empty() {
+        let mut row = vec![("ahead  ".to_string(), styles.muted)];
+        row.extend(ahead_spans(&waiting, width.saturating_sub(7), theme));
+        lines.push(indent(window(row, 0, width)));
+    }
+    Above {
+        lines,
+        stations: track.phases.iter().map(|p| p.path.clone()).collect(),
+        notch: None,
+    }
+}
+
+/// The breadcrumb, `▾ Now`, and the stations with what hangs from them.
+/// The opened phases want `wanted` rows below.
+fn above_with_stations(
     track: &Track,
     breadcrumb: Vec<Span<'static>>,
     now_text: &str,
-    scroll: usize,
-    agent_in_pane: bool,
-    border: ratatui::style::Color,
+    wanted: usize,
+    (width, height): (usize, usize),
+    styles: &Styles,
     theme: &Theme,
-    zone: &dyn ClockZone,
-) -> Drawn {
-    let styles = Styles::new(theme, border);
-    let width = (area.width as usize).saturating_sub(2);
-    let height = area.height as usize;
-    let rows = track_rows(track, width, &styles, theme);
+) -> Above {
+    let rows = track_rows(track, width, styles, theme);
     let running = rows.iter().enumerate().find_map(|(i, row)| {
         let at = row.iter().position(|s| s.running)?;
         Some((i, starts(row)[at]))
     });
-    let wanted: usize = track
-        .opened
-        .iter()
-        .map(|o| 1 + rows_wanted(&o.rows))
-        .sum::<usize>();
     let crumb_width: usize = breadcrumb.iter().map(|s| display_width(&s.content)).sum();
     let head = 1 + 3 * rows.len();
     let mut hangers: Vec<Vec<Spans>> = rows
         .iter()
-        .map(|row| hanger_rows(row, width, &styles))
+        .map(|row| hanger_rows(row, width, styles))
         .collect();
     let hanging: usize = hangers.iter().map(Vec::len).sum();
     let with_hangers = head + usize::from(running.is_some()) + hanging;
@@ -788,11 +945,6 @@ pub fn draw_track(
             (now_text.to_string(), styles.accent),
         ]
     };
-    let indent = |line: Line<'static>| {
-        let mut spans = vec![Span::raw(" ")];
-        spans.extend(line.spans);
-        Line::from(spans)
-    };
     if let (Some((_, x)), false) = (running, own_now_row) {
         lines[0].spans.push(Span::styled(
             " ".repeat((x + 1).saturating_sub(crumb_width)),
@@ -813,7 +965,7 @@ pub fn draw_track(
         if lines.len() < height {
             stations.extend(row.iter().filter_map(|s| s.path.clone()));
         }
-        for line in station_lines(row, &styles) {
+        for line in station_lines(row, styles) {
             // The last station's own padding never counts as text.
             lines.push(indent(window(line, 0, width + 1)));
         }
@@ -821,6 +973,57 @@ pub fn draw_track(
             lines.push(indent(window(line, 0, width)));
         }
     }
+    let notch = running.filter(|(row, _)| *row + 1 == rows.len());
+    Above {
+        lines,
+        stations,
+        notch: notch.map(|(_, x)| x),
+    }
+}
+
+/// The breadcrumb, the track and the opened phase, in `area`.
+/// With `agent_in_pane` the Selected pane has the rows of the agent that
+/// runs alone.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_track(
+    frame: &mut ratatui::Frame,
+    area: Rect,
+    track: &Track,
+    breadcrumb: Vec<Span<'static>>,
+    head: Head,
+    scroll: usize,
+    agent_in_pane: bool,
+    border: ratatui::style::Color,
+    theme: &Theme,
+    zone: &dyn ClockZone,
+) -> Drawn {
+    let styles = Styles::new(theme, border);
+    let width = (area.width as usize).saturating_sub(2);
+    let height = area.height as usize;
+    let wanted: usize = track
+        .opened
+        .iter()
+        .map(|o| 1 + rows_wanted(&o.rows))
+        .sum::<usize>();
+    let one_row = matches!(head, Head::OneRow(_));
+    let Above {
+        mut lines,
+        stations,
+        notch,
+    } = match head {
+        Head::Stations { now } => above_with_stations(
+            track,
+            breadcrumb,
+            now,
+            wanted,
+            (width, height),
+            &styles,
+            theme,
+        ),
+        Head::OneRow(track_row) => {
+            above_in_one_row(track, breadcrumb, track_row, width, &styles, theme)
+        }
+    };
     let name_end = if area.width >= 185 { 46 } else { 40 };
     let mut below: Vec<Below> = Vec::new();
     let mut left = height.saturating_sub(lines.len());
@@ -834,13 +1037,15 @@ pub fn draw_track(
     // that don't run.
     let spare = left.saturating_sub(wanted);
     let agent_height = agent_rows.len().min(spare);
-    let ahead = ahead_rows(&track.ahead(), spare - agent_height, width, &styles);
+    let ahead = if one_row {
+        Vec::new()
+    } else {
+        ahead_rows(&track.ahead(), spare - agent_height, width, &styles)
+    };
     left -= agent_height + ahead.len();
     for (i, opened) in track.opened.iter().enumerate() {
         let room = opened_room(left, phases - i);
-        let notch = running
-            .filter(|(row, _)| i == 0 && *row + 1 == rows.len())
-            .map(|(_, x)| x);
+        let notch = notch.filter(|_| i == 0);
         if left == 0 {
             break;
         }
@@ -865,7 +1070,7 @@ pub fn draw_track(
             });
             below.push(match row.what {
                 Shown::Row(r) => Below::Row(
-                    row_spans(&row.joint, r, columns, &styles, theme),
+                    row_spans(&row.joint, r, columns, one_row, &styles, theme),
                     Some(r.path.clone()),
                 ),
                 Shown::More(text) => {
@@ -916,6 +1121,233 @@ mod tests {
             .into_iter()
             .map(|row| row.into_iter().map(|s| s.name).collect())
             .collect()
+    }
+
+    /// The track of a level with these phases, by name, status and time.
+    fn track_with(phases: &[(&str, StatusKind, f64)], run_ended: bool) -> Track {
+        let names: Vec<&str> = phases.iter().map(|(name, ..)| *name).collect();
+        let mut track = track_of(&names, true, run_ended);
+        for (phase, (_, status, time_s)) in track.phases.iter_mut().zip(phases) {
+            phase.status = *status;
+            phase.time_s = (*status != StatusKind::Pending).then_some(*time_s);
+        }
+        track
+    }
+
+    fn one_row(track: &Track, room: usize) -> String {
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let spans = one_row_track(track, room, &theme);
+        spans.into_iter().map(|(text, _)| text).collect()
+    }
+
+    use StatusKind::{Done, Failed, FailedHandled, Pending, Running, Skipped};
+
+    #[test]
+    fn a_track_of_one_row_names_the_running_phase_with_its_place() {
+        let mut track = track_with(
+            &[
+                ("plan", Done, 2.0),
+                ("build", Running, 13.9),
+                ("check", Pending, 0.0),
+            ],
+            false,
+        );
+        assert_eq!(one_row(&track, 60), "✓●· 2/3 build 13.9s");
+        track.phases[1].usual = Some(usual("build", Some((40.0, 45.6, 50.0)), 10));
+        assert_eq!(one_row(&track, 60), "✓●· 2/3 build 13.9s of ~46s");
+        // Between two phases, the next one has no time of its own yet.
+        track.phases[1].time_s = None;
+        assert_eq!(one_row(&track, 60), "✓●· 2/3 build of ~46s");
+        track.phases[1].usual = None;
+        assert_eq!(one_row(&track, 60), "✓●· 2/3 build");
+        // With none running, only how many have ended.
+        track.phases[1].status = Done;
+        assert_eq!(one_row(&track, 60), "✓✓· 2/3");
+    }
+
+    #[test]
+    fn a_track_of_one_row_cuts_a_long_name_and_keeps_the_glyphs_and_the_times() {
+        let name = "n".repeat(60);
+        let track_of_phases = |count: usize| {
+            let mut phases = vec![("plan", Done, 2.0), (name.as_str(), Running, 13.9)];
+            phases.resize(count, ("check", Pending, 0.0));
+            let mut track = track_with(&phases, false);
+            track.phases[1].usual = Some(usual(&name, Some((40.0, 45.6, 50.0)), 10));
+            track
+        };
+        let track = track_of_phases(10);
+        let whole = format!("✓●········ 2/10 {name} 13.9s of ~46s");
+        let width = display_width(&whole);
+        assert_eq!(one_row(&track, width), whole);
+        let cut = format!("✓●········ 2/10 {}⋯ 13.9s of ~46s", "n".repeat(58));
+        assert_eq!(one_row(&track, width - 1), cut);
+        // The name keeps twelve cells, and then the glyphs give way.
+        let cut = format!("✓●········ 2/10 {}⋯ 13.9s of ~46s", "n".repeat(11));
+        assert_eq!(one_row(&track, display_width(&cut)), cut);
+        let many = one_row(&track_of_phases(40), 60);
+        let words = format!("⋯ 2/40 {}⋯ 13.9s of ~46s", "n".repeat(11));
+        assert!(many.starts_with("✓●·") && many.ends_with(&words), "{many}");
+        assert!(display_width(&many) <= 60, "{many}");
+    }
+
+    #[test]
+    fn a_track_of_one_row_names_every_running_phase_it_has_room_for() {
+        let track = track_with(
+            &[
+                ("plan", Done, 2.0),
+                ("build", Running, 13.9),
+                ("lint", Running, 3.0),
+            ],
+            false,
+        );
+        let both = "✓●● 2/3 build 13.9s · 3/3 lint 3.0s";
+        let width = display_width(both);
+        assert_eq!(one_row(&track, width), both);
+        assert_eq!(one_row(&track, width - 1), "✓●● 2/3 build 13.9s");
+    }
+
+    #[test]
+    fn a_track_of_one_row_tells_a_failure_that_ended_the_run_from_a_handled_one() {
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let phases = |last| {
+            [
+                ("plan", Done, 2.0),
+                ("lint", FailedHandled, 1.0),
+                ("check", last, 12.3),
+                ("ship", Pending, 0.0),
+            ]
+        };
+        let failed = track_with(&phases(Failed), true);
+        assert_eq!(one_row(&failed, 60), "✓✗✗· 3/4 check 12.3s");
+        let spans = one_row_track(&failed, 60, &theme);
+        let colour = |at: usize| spans[at].1.fg;
+        assert_eq!(colour(1), Some(theme.warning));
+        assert_eq!(colour(2), Some(theme.status_failed));
+        let name = spans.iter().find(|(text, _)| text == "check ").unwrap();
+        assert_eq!(name.1.fg, Some(theme.status_failed));
+        // While the run goes on, the phase that runs is the one named.
+        let handled = track_with(&phases(Running), false);
+        assert_eq!(one_row(&handled, 60), "✓✗●· 3/4 check 12.3s");
+    }
+
+    #[test]
+    fn a_finished_runs_track_of_one_row_counts_the_phases_that_ran() {
+        let all = [("plan", Done, 2.0), ("ship", Done, 1.0)];
+        assert_eq!(one_row(&track_with(&all, true), 60), "✓✓ 2/2");
+        let skipped = [("plan", Done, 2.0), ("ship", Skipped, 0.0)];
+        assert_eq!(one_row(&track_with(&skipped, true), 60), "✓· 1/2");
+        // A level whose phases aren't written yet has none to count.
+        assert_eq!(one_row(&track_with(&[], false), 60), "");
+    }
+
+    #[test]
+    fn a_track_of_one_row_with_too_many_phases_keeps_those_around_the_running_one() {
+        let names: Vec<String> = (1..=40).map(|i| format!("p{i}")).collect();
+        let at = |running: usize| {
+            let status = |i: usize| match i.cmp(&running) {
+                std::cmp::Ordering::Less => Done,
+                std::cmp::Ordering::Equal => Running,
+                std::cmp::Ordering::Greater => Pending,
+            };
+            let phases = names.iter().enumerate();
+            let phases: Vec<_> = phases.map(|(i, n)| (n.as_str(), status(i), 1.0)).collect();
+            one_row(&track_with(&phases, false), 25)
+        };
+        assert_eq!(at(0), "●·········⋯ 1/40 p1 1.0s");
+        assert_eq!(at(20), "⋯✓✓✓✓●···⋯ 21/40 p21 1.0s");
+        assert_eq!(at(39), "⋯✓✓✓✓✓✓✓● 40/40 p40 1.0s");
+    }
+
+    /// The Flow's rows in `width` cells with the track on one of them.
+    fn drawn_in_one_row(track: &Track, width: u16) -> Vec<String> {
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let zone = chrono::FixedOffset::east_opt(0).unwrap();
+        let backend = ratatui::backend::TestBackend::new(width, 12);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal
+            .draw(|f| {
+                let head = Head::OneRow(one_row_track(track, width as usize - 7, &theme));
+                let crumb = vec![Span::raw(" run")];
+                let (area, border) = (f.area(), theme.border);
+                draw_track(f, area, track, crumb, head, 0, false, border, &theme, &zone);
+            })
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        let row = |y| {
+            (0..width)
+                .map(|x| buffer[(x, y)].symbol())
+                .collect::<String>()
+        };
+        (0..12).map(|y| row(y).trim_end().to_string()).collect()
+    }
+
+    #[test]
+    fn the_waiting_phases_share_one_row_and_those_without_room_are_counted() {
+        let mut track = track_with(
+            &[
+                ("build", Running, 13.9),
+                ("check", Pending, 0.0),
+                ("fix", Pending, 0.0),
+                ("ship", Pending, 0.0),
+            ],
+            false,
+        );
+        track.phases[1].usual = Some(usual("check", Some((20.0, 24.0, 30.0)), 10));
+        track.phases[2].usual = Some(usual("fix", Some((9.0, 17.0, 20.0)), 4));
+        let whole = " ahead  check ~24s · fix ~17s in 4 of 10 · ship";
+        // A row ends one cell before the pane does.
+        let width = display_width(whole) as u16 + 1;
+        assert_eq!(drawn_in_one_row(&track, width)[1], whole);
+        assert_eq!(
+            drawn_in_one_row(&track, width - 1)[1],
+            " ahead  check ~24s · 2 more"
+        );
+        // With nothing waiting the row is the opened phase's.
+        for phase in &mut track.phases[1..] {
+            phase.status = Done;
+        }
+        assert_eq!(drawn_in_one_row(&track, width)[1], "");
+        // What never ran in a run that has ended isn't ahead.
+        let ended = track_with(&[("plan", Failed, 1.0), ("ship", Pending, 0.0)], true);
+        assert_eq!(drawn_in_one_row(&ended, 60)[1], "");
+    }
+
+    #[test]
+    fn a_lane_below_a_track_of_one_row_shows_its_running_step_only() {
+        use serde_json::json;
+        let document = "name: main
+effects:
+  - name: build
+    type: dynamic
+    flow: tree
+    effects:
+      - name: api
+        type: dynamic
+        effects:
+          - {name: plan, type: prompt, template: hi}
+          - {name: edit, type: prompt, template: hi}
+          - {name: test, type: prompt, template: hi}
+      - {name: lint, type: prompt, template: hi}
+";
+        let (start, now) = ("2026-01-01T00:00:00Z", "2026-01-01T00:00:10Z");
+        let running = json!({"value": null, "meta": {"created_at": start, "completed_at": null}});
+        let state = json!({"prime": {"meta": {"created_at": start}, "build": {
+            "value": null, "meta": {"created_at": start, "completed_at": null},
+            "api": {
+                "value": null, "meta": {"created_at": start, "completed_at": null},
+                "plan": {"value": "a", "meta": {
+                    "created_at": start, "completed_at": "2026-01-01T00:00:05Z",
+                }},
+                "edit": running,
+            },
+            "lint": running,
+        }}});
+        let track = track_at(document, &state, now);
+        let stations = drawn(&track, (90, 24), "▾ Now", false).join("\n");
+        assert!(stations.contains("✓ plan ─ ● edit ─ · test"), "{stations}");
+        let folded = drawn_in_one_row(&track, 90);
+        let lane = folded.iter().find(|row| row.contains("● api")).unwrap();
+        assert!(lane.ends_with("  ● edit"), "{folded:#?}");
     }
 
     /// Waiting phases with these names.
@@ -983,7 +1415,7 @@ mod tests {
                     area,
                     track,
                     breadcrumb,
-                    now,
+                    Head::Stations { now },
                     0,
                     agent_in_pane,
                     border,
@@ -1540,7 +1972,16 @@ effects:
                 let crumb = vec![Span::raw(" run")];
                 let (border, area) = (theme.border, f.area());
                 draw_track(
-                    f, area, track, crumb, "▾ Now", 0, false, border, theme, &zone,
+                    f,
+                    area,
+                    track,
+                    crumb,
+                    Head::Stations { now: "▾ Now" },
+                    0,
+                    false,
+                    border,
+                    theme,
+                    &zone,
                 );
             })
             .unwrap();
