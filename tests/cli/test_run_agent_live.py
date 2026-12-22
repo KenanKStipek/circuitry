@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import threading
 import time
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -124,6 +125,8 @@ GATE_EXPECTATIONS: dict[str, dict[str, dict[str, Any]]] = {
 #: it comes from the parser these tests don't touch, but still worth
 #: pinning down exactly rather than a loose `>= 2`.
 FINAL_TURNS = {"pi": 2, "claude_code": 3}
+#: Each turn's cache reads, from each engine's own fixture stream.
+FINAL_TURN_CACHED_TOKENS = {"pi": [10, 10], "claude_code": [10, 10, 10]}
 
 
 @pytest.mark.parametrize(
@@ -214,6 +217,8 @@ def test_live_state_tracks_the_running_summary_while_gated(
         assert second["turns"] == expect["gate2"]["turns"]
         assert second["tokens_sent"] == expect["gate2"]["tokens_sent"]
         assert second["context_tokens"] == expect["gate2"]["context_tokens"]
+        assert second["turn_cached_tokens"] == FINAL_TURN_CACHED_TOKENS[engine][: second["turns"]]
+        assert len(second["turn_started_at"]) == second["turns"]
 
         (work / "gate2").touch()
         thread.join(timeout=20)
@@ -229,6 +234,15 @@ def test_live_state_tracks_the_running_summary_while_gated(
     assert "live" not in node["meta"]
     assert node["meta"]["raw"]["turns"] == FINAL_TURNS[engine]
     assert node["meta"]["raw"]["tool_calls"] == 2
+    # The turns the live record already dated keep their time in the final one.
+    assert node["meta"]["raw"]["turn_cached_tokens"] == FINAL_TURN_CACHED_TOKENS[engine]
+    started = node["meta"]["raw"]["turn_started_at"]
+    assert len(started) == len(node["meta"]["raw"]["turn_tokens"]) == FINAL_TURNS[engine]
+    assert started[: second["turns"]] == second["turn_started_at"]
+    times = [node["meta"]["created_at"], *started, node["meta"]["completed_at"]]
+    parsed = [datetime.fromisoformat(time_text) for time_text in times]
+    assert parsed == sorted(parsed)
+    assert all(moment.utcoffset() == timedelta(0) for moment in parsed)
     assert node["meta"]["raw"]["tool_counts"]
     assert node["meta"]["raw"]["files_changed"] == 1
     transcript_path = Path(node["meta"]["raw"]["transcript"])

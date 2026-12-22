@@ -2200,8 +2200,13 @@ carrying `earlier_attempts: {tokens_sent, tokens_received}` from before
 it; the repair turn continues the same one. The compact transcript
 (`meta.raw.transcript`) is JSONL, written as the session goes rather than
 only after each turn, and `meta.raw` gains `context_tokens`,
-`context_window`, `tool_counts`, `turn_tokens`, `files_changed`,
-`lines_added` and `lines_removed` once the attempt ends. `model`, in both
+`context_window`, `tool_counts`, `turn_tokens`, `turn_started_at`,
+`turn_cached_tokens`, `files_changed`, `lines_added` and `lines_removed`
+once the attempt ends. `turn_started_at` (when each turn started, ISO 8601
+UTC) and `turn_cached_tokens` (how much of its input was read from cache)
+have one entry per entry of `turn_tokens`, in both `meta.live` and
+`meta.raw`, and are absent when the CLI doesn't report them for every one
+of those turns. `model`, in both
 `meta.live` and `meta.raw`, is the effect's own `model` param or, when it
 sets none, the model the CLI reports. See
 [`docs/plugins/agent.md`](./plugins/agent.md#live-progress-while-the-session-runs).
