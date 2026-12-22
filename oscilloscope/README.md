@@ -370,9 +370,9 @@ and reports, and a phase counts the rest: `+ 3 more · longest 0.4s`.
 Below the record are the `━━ Now` rule with the running phase, a row per
 running call with what it is doing, and one `ahead` line with the
 phases to come and their usual times. While an agent is
-the only call running, its row is in the record and its finished tool
-calls are under it, the last eight rows of them, with what the agent
-said before each. Reads and searches that follow each other share a row
+the only call running, its row is in the record with its turn and
+context, and its finished tool calls are under it, the last eight rows
+of them; from 150 columns each has what the agent said before it. Reads and searches that follow each other share a row
 (`+ 6 reads and searches`), and a row above counts the earlier calls.
 The call it is in is the Now row. A Totals row (tokens, the run's
 own deviation from usual, effects done, ETA, cost) is pinned above the

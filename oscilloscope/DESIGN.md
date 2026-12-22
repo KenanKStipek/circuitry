@@ -2344,7 +2344,9 @@ last eight rows and the text that counts the earlier calls. The phases
 and the agent's row come first, then its calls, whose first rows go
 into that count when the room is short, then the finished steps. When
 the phase is the agent, its turn and context are the phase row's
-result. The open call is the Now row, and `↑↓` reach the agent on its
+result. Without a result column they take the place of the agent's
+tokens and cost, as a Now row's text does (`Columns::doing`), and what
+it said is on the Now row only. The open call is the Now row, and `↑↓` reach the agent on its
 row in the record. Between two calls, and when the transcript can't be
 read, Now has the agent itself. A stopped agent is not running, so it
 has its row and no calls.
