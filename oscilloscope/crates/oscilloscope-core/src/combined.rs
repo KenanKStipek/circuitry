@@ -194,8 +194,8 @@ fn note_activity(latest: &mut Option<(usize, String)>, col: usize, ts: &str) {
 
 /// [`CombinedBuckets`] for one run, anchored to `anchor_ts` (the
 /// earliest of every run's own `run_start_ts`) rather than this
-/// run's own start -- the reason this can't simply reuse a tile's
-/// own [`crate::screens::SignalScreen::buckets`], which are anchored
+/// run's own start -- the reason this can't simply reuse
+/// [`crate::screens::SignalScreen::buckets`], which are anchored
 /// to that run alone.
 pub fn combined_run_buckets(
     rows: &[Row],
@@ -548,11 +548,8 @@ pub struct CombinedRun {
 }
 
 /// One input the Combined Signal builds one [`CombinedRun`] from --
-/// the same `Row`/flattened-state/`Header` triple a tile's own
-/// Signal screen already builds from, built fresh for every run
-/// (regardless of whichever screen the All grid's own tiles happen
-/// to be showing) since the Combined Signal needs every run's own
-/// Signal data at once.
+/// the same `Row`/flattened-state/`Header` triple a single run's
+/// Signal screen builds from.
 pub struct CombinedRunInput<'a> {
     pub document_label: String,
     pub config_label: Option<String>,

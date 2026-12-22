@@ -124,7 +124,7 @@ pub struct HistoryRecord {
     /// recorded, never the config's own contents.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub config: Option<String>,
-    /// This run's own run directory: lets "Recent Runs" open a finished run read-only
+    /// This run's own run directory: lets Runs open a finished run read-only
     /// (`osi watch <run_dir>`) without the registry, which is gone
     /// by the time a later `osi` looks for it. `None` the same way
     /// `config` is.
@@ -919,8 +919,8 @@ fn parse_records_file(file_path: &Path) -> Vec<HistoryRecord> {
 }
 
 /// Every record in every document's own history file under
-/// `history_dir` (the Select screen's own empty-state Recent Runs
-/// table, issue #698: "newest first across every document") -- `[]`
+/// `history_dir` (the Runs screen's own earlier runs,
+/// issue #698: "newest first across every document") -- `[]`
 /// for a missing directory, same as [`read_records`] reads an empty
 /// history. Files are named by a document's own hash
 /// ([`history_file_path`]), never by anything readable on its own,
@@ -941,8 +941,8 @@ pub fn read_all_records(history_dir: &Path) -> Vec<HistoryRecord> {
 }
 
 /// Whether [`read_all_records`]'s own result for `history_dir` might
-/// have changed since a caller's last read (issue #698's own empty
-/// Select, refreshed every two seconds): the latest modification time
+/// have changed since a caller's last read (the Runs
+/// screen, refreshed every two seconds): the latest modification time
 /// across the directory's own `.jsonl` files, listed and `stat`ed but
 /// never read or parsed -- far cheaper than re-reading and re-parsing
 /// every record on every refresh tick just to find out most of them

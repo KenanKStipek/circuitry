@@ -84,7 +84,7 @@ pub enum Action {
     CtrlC,
     /// `t` (issue #535): cycle to the next colour theme, wrapping.
     CycleTheme,
-    /// `esc` on a run opened from the Select screen (issue #698,
+    /// `esc` on a run opened from the Runs screen (issue #698,
     /// §2.5: "`esc` from the run comes back here") -- never fires
     /// unless `App::opened_from_runs` is set, so a plain `osi
     /// <doc>`/`osi watch` run's own `esc` (already unbound at this
@@ -125,7 +125,7 @@ pub struct App {
     /// confirm there, since watch owns no engine of its own to cancel
     /// — it only ever detaches.
     pub is_watch: bool,
-    /// Set when this run was attached from the Select screen (issue
+    /// Set when this run was attached from the Runs screen (issue
     /// #698): `esc` then returns there (`Action::BackToRuns`)
     /// instead of doing nothing, the one difference from a plain
     /// `osi watch`'s own key handling.
@@ -1075,14 +1075,14 @@ impl App {
         }
         // Issue #716: `esc` with the Tape's own detail pane focused
         // returns focus to the list -- it never leaves the screen,
-        // checked here (before the Select-return guard just below)
-        // so a run also opened from Select doesn't jump there
+        // checked here (before the Runs-return guard just below)
+        // so a run also opened from Runs doesn't jump there
         // instead while the pane still has focus.
         if key.code == KeyCode::Esc && self.screen == Screen::Tape && self.pane == Pane::Details {
             self.pane = Pane::Tree;
             return Action::None;
         }
-        // Issue #698 (§2.5): `esc` on a run opened from the Select
+        // Issue #698 (§2.5): `esc` on a run opened from the Runs
         // screen returns there, before any of this screen's own
         // bindings below -- checked here rather than added as a
         // `KeyCode::Esc` arm further down, since every screen's own
@@ -3872,7 +3872,7 @@ mod tests {
     }
 
     #[test]
-    fn combined_esc_goes_back_to_the_tiles() {
+    fn combined_esc_goes_back_to_runs() {
         let mut state = CombinedState::new();
         let (code, modifiers) = all_key(KeyCode::Esc);
         assert_eq!(

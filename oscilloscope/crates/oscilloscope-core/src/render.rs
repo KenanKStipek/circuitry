@@ -1490,9 +1490,7 @@ fn json_summary_or_display_value(value: &Value, max_chars: usize) -> String {
 /// `document`, whatever the orchestration path handed to `build`/
 /// `build_folded` looks like -- `osi watch <dir> --plan /path/to/
 /// ticket.yml` once showed the whole absolute path, where every
-/// frame shows the file name alone (`demo.yml`); two runs on the
-/// same file name are already told apart by the parent directory on
-/// Select and All, never here. Falls back to `document` itself only
+/// frame shows the file name alone (`demo.yml`). Falls back to `document` itself only
 /// if it carries no file name of its own (empty, or `.`/`..`/`/`),
 /// never expected for a real path.
 fn document_file_name(document: &str) -> String {

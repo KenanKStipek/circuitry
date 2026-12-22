@@ -1428,7 +1428,7 @@ fn do_run(args: RunArgs) -> ExitCode {
     };
     // `config` recorded in history exactly as given on the command
     // line, never resolved further; `run_dir` made absolute so
-    // "Recent Runs" can still open it later regardless of osi's own
+    // Runs can still open it later regardless of osi's own
     // cwd at that later time.
     let history = history_io::HistoryHandle::for_run(
         history_io::resolve_history_dir(args.no_history),
@@ -2188,7 +2188,7 @@ fn hang_up_verdict(polled: std::io::Result<libc::c_short>) -> Option<bool> {
 /// The channel [`spawn_event_reader`] hands back -- named so a
 /// function that takes one as a parameter (rather than spawning its
 /// own) doesn't have to spell out the full `Receiver<...>` type
-/// itself (issue #698: the Select screen and an attached run share
+/// itself (issue #698: the Runs screen and an attached run share
 /// exactly one of these for the whole process, passed by ownership
 /// between the two, never two reader threads at once).
 type EventReader = std::sync::mpsc::Receiver<std::io::Result<CEvent>>;
@@ -3380,7 +3380,7 @@ fn run_tui(
                             // `App::opened_from_runs` is never set
                             // true on this loop's own `app` (only
                             // `run_tui_watch`'s does, for a run
-                            // attached from the Select screen), so
+                            // attached from the Runs screen), so
                             // `handle_key` never actually returns
                             // this here.
                             keys::Action::BackToRuns | keys::Action::None => {}
@@ -4522,7 +4522,7 @@ fn do_watch(args: WatchArgs) -> ExitCode {
             // `opened_from_runs` is false here, so `run_tui_watch`
             // never actually returns this for a plain `osi watch`.
             WatchOutcome::BackToRuns(..) => {
-                unreachable!("a plain `osi watch` never opens from the Select screen")
+                unreachable!("a plain `osi watch` never opens from the Runs screen")
             }
         };
     }
@@ -4594,9 +4594,9 @@ fn do_watch(args: WatchArgs) -> ExitCode {
 /// one redraw before leaving on its own.
 /// What [`run_tui_watch`] leaves its caller to do once its own loop
 /// ends -- `Exited` for a plain `osi watch`'s own detach/abort
-/// (`do_watch`'s only path), `BackToRuns` for a Select-opened
+/// (`do_watch`'s only path), `BackToRuns` for a Runs-opened
 /// run's own `esc` (issue #698, §2.5), carrying the one event-reader
-/// thread (`EventReader`) back so the Select loop can reuse it
+/// thread (`EventReader`) back so the Runs loop can reuse it
 /// rather than spawning a second one (`spawn_event_reader`'s own
 /// doc comment: never more than one, for the whole process).
 /// `Exited`'s own second field is `finish_watch`'s plain-text output,
@@ -4610,7 +4610,7 @@ fn do_watch(args: WatchArgs) -> ExitCode {
 enum WatchOutcome {
     Exited(ExitCode, Vec<u8>),
     /// Issue #714: carries the theme this leg ended on, so the
-    /// Select/All/Combined loop it returns to keeps drawing in
+    /// Runs/Combined loop it returns to keeps drawing in
     /// whatever the user last cycled to here, rather than
     /// reverting to what it started this leg with.
     BackToRuns(EventReader, theme::ThemeName),
@@ -4631,7 +4631,7 @@ fn run_tui_watch(
     // rather than before it, so the reader thread's own blocking
     // `event::read()` can never read a key still sitting in the
     // terminal's canonical-mode queue ahead of `enter`'s own
-    // `tcflush` (issue #883). A run attached from the Select screen
+    // `tcflush` (issue #883). A run attached from the Runs screen
     // instead carries the already-running reader its own, earlier
     // `enter` started -- `Some`.
     event_rx: Option<EventReader>,
@@ -4657,7 +4657,7 @@ fn run_tui_watch(
     // `q` on a still-live run is a voluntary detach, not
     // an abort.
     let mut detached_while_live = false;
-    // Issue #698: set once `esc` leaves this loop for the Select
+    // Issue #698: set once `esc` leaves this loop for the Runs
     // screen rather than for the process to exit.
     let mut back_to_runs = false;
     let mut start = Instant::now();
@@ -4672,9 +4672,6 @@ fn run_tui_watch(
 
     let mut app = App::new(true);
     app.opened_from_runs = opened_from_runs;
-    // Issue #698, §4: opened from the All grid, this attach starts
-    // on whichever screen every tile was already showing there --
-    // never a bare `osi` or a Select attach's own Tape default.
     app.screen = starting_screen;
     app.plan_notice = watch_plan.notice.clone();
     show_warnings(&mut app, registry.take_warning());
@@ -4699,8 +4696,8 @@ fn run_tui_watch(
     )> = None;
     let mut theme_banner_until: Option<Instant> = None;
 
-    // Issue #698: a run attached from the Select screen shares the
-    // Select loop's own `TerminalGuard` rather than leaving raw mode
+    // Issue #698: a run attached from the Runs screen shares the
+    // Runs loop's own `TerminalGuard` rather than leaving raw mode
     // and the alternate screen only to re-enter them here -- toggling
     // either twice in the same process, on a real pty, was observed
     // to leave the terminal's own write side returning EIO for the
@@ -5353,10 +5350,10 @@ fn run_tui_watch(
                                 break 'tui;
                             }
                             // Issue #698 (§2.5): `esc` on a run
-                            // attached from the Select screen
+                            // attached from the Runs screen
                             // returns there -- the same voluntary
                             // detach `q` already is, just leaving
-                            // this loop for the Select loop to pick
+                            // this loop for the Runs loop to pick
                             // back up instead of for the process to
                             // exit.
                             keys::Action::BackToRuns => {
@@ -5595,9 +5592,9 @@ fn run_tui_watch(
         (code, buf)
     };
     registry.remove();
-    // Issue #698: a run attached from the Select screen hands the
+    // Issue #698: a run attached from the Runs screen hands the
     // event-reader thread back rather than ending the process, so
-    // the Select loop can pick it back up -- a plain `osi watch`
+    // the Runs loop can pick it back up -- a plain `osi watch`
     // (`opened_from_runs` false, `back_to_runs` therefore never
     // set) still ends the process explicitly here, same as `run_tui`'s
     // own matching tail.

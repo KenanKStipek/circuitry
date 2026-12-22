@@ -34,12 +34,9 @@ fn round_top_series_min(floor: u64, need: u64) -> u64 {
         .unwrap_or(need)
 }
 
-/// The Combined Signal's and the Signal tiles' own shared scale: one
-/// round top for the largest 100 ms-bucketed column (finished tokens
-/// plus a running prompt's own live estimate, the same figure a
-/// single run's own axis already sizes itself from --
-/// [`crate::screens::SignalScreen::largest_col_sent`]/
-/// `largest_col_received`) across every run, at or above 1.5× that
+/// The Combined Signal's own shared scale: one round top for the
+/// largest stacked 100 ms column (finished tokens plus a running
+/// prompt's own live estimate) across every run, at or above 1.5× that
 /// largest column, growing only. `floor` is the previous frame's own
 /// top (the single-run Signal's own no-history starting axis, 600
 /// sent or 80 received, for a first computation -- so the scale is
@@ -74,9 +71,7 @@ pub fn format_shared_axis_label(n: u64) -> String {
 }
 
 /// Six roles (`run.1`..`run.6`, issue #698) -- past six runs the
-/// set repeats (issue #677, §9.5, for the Combined Signal; a tile
-/// itself only ever needs one role per run, never a full palette of
-/// its own).
+/// set repeats (issue #677, §9.5).
 pub fn run_role_index(run_position: usize) -> usize {
     run_position % 6
 }

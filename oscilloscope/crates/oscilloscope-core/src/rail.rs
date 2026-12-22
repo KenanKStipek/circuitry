@@ -2070,8 +2070,7 @@ pub fn fork_width(fork: &Fork) -> usize {
 }
 
 /// The Flow's track at `host` ([`crate::track`]): the phases of one
-/// level, where [`build_rail`] flattens the whole plan for a tile on
-/// the All screen.
+/// level, where [`build_rail`] flattens the whole plan.
 #[allow(clippy::too_many_arguments)]
 pub fn build_level_track(
     rows: &[Row],

@@ -4597,13 +4597,6 @@ pub struct SignalScreen {
     pub column_ms: u64,
     pub sent_axis_top: u64,
     pub received_axis_top: u64,
-    /// The run's own largest 100ms-bucketed sent/received column
-    /// (finished tokens plus a running prompt's own live estimate,
-    /// the same figure `sent_axis_top`/`received_axis_top` are
-    /// already a holding decade of) -- a tile's own contribution to
-    /// the All screen's shared Signal scale across every run.
-    pub largest_col_sent: u64,
-    pub largest_col_received: u64,
     pub buckets: Vec<SignalBucket>,
     /// The same run, bucketed at a fixed 100 ms regardless of
     /// `column_ms` -- the run strip's own basis (issue #862: its
@@ -6064,8 +6057,6 @@ pub fn build_signal(
         column_ms,
         sent_axis_top: sent_axis_top_val,
         received_axis_top: received_axis_top_val,
-        largest_col_sent,
-        largest_col_received,
         buckets,
         fine_buckets,
         marks: marks.into_iter().collect(),
@@ -6176,10 +6167,8 @@ pub struct SelectedPass {
 /// selection at once.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FlowScreen {
-    /// The All screen's own tile keeps reading this -- the whole
-    /// plan flattened onto one rail, built by [`crate::rail::
-    /// build_rail`] exactly as it always has (issue #863's own level
-    /// never applies there).
+    /// The whole plan flattened onto one rail, built by
+    /// [`crate::rail::build_rail`]; no screen draws it.
     pub rail: crate::rail::Rail,
     /// The level the track draws: the run's own while following,
     /// else the one `enter` or `esc` left it at.
@@ -6564,8 +6553,7 @@ fn level_neighbours(
 /// rule all read it instead, so the three screens never disagree
 /// over something folding changed (a breadcrumb's own quick steps,
 /// say) just because the Flow alone read the unfolded list.
-/// `track` is [`crate::rail::build_level_track`]'s for `level`; a tile,
-/// which draws only the rail, passes an empty one.
+/// `track` is [`crate::rail::build_level_track`]'s for `level`.
 #[allow(clippy::too_many_arguments)]
 pub fn build_flow(
     rows: &[Row],
