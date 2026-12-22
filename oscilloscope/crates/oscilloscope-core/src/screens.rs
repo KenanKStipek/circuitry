@@ -1508,8 +1508,7 @@ pub struct TapeFailedDetail {
 /// §3.5's unit rule: the smallest of these that keeps `largest`'s
 /// own drawn bar inside eight cells, `50` with no `largest` to go on
 /// at all (no history, or nothing finished yet). "Inside eight
-/// cells" means by the same rounding the bar itself draws with
-/// (`tape_token_bar`'s round-half-up, capped at eight) -- 402 at a
+/// cells" means rounded half up, capped at eight -- 402 at a
 /// 50-token unit rounds to a full 8-cell bar, not 9, so the unit
 /// stays 50 for it.
 pub(crate) fn tape_unit(largest_usual: Option<u64>) -> u64 {
@@ -1918,9 +1917,8 @@ fn tape_prompt_what(sent: u64, received: u64, reply_first_words: Option<&str>) -
 /// A running prompt's own "what" text (issue #675): the elapsed
 /// time and, on a retry, its own attempt number, first -- the
 /// row's own `what` column is cut from the right the moment the
-/// pane is too narrow for the rest of it (`tape_what_text`), so
-/// whatever comes after this point is the first thing to go. After
-/// that: for a streaming adapter, `waiting <elapsed>` before its
+/// pane is too narrow for the rest of it, so whatever comes after
+/// this point is the first thing to go. After that: for a streaming adapter, `waiting <elapsed>` before its
 /// own first delta, else how much has come back so far
 /// (exact once the provider has reported it, `≈` while it's still
 /// an estimate) and the rate, once there's been enough of a second
@@ -9252,10 +9250,7 @@ mod tests {
     /// `tape_running_agent_what`'s own " · "-separated pieces are in
     /// cut-from-the-right order -- context, then the tool, then the
     /// turn, never reordered -- since each shorter string is simply
-    /// the longest prefix of the one before it. The actual width-cut
-    /// (`oscilloscope`'s own `tape_agent_what_text`, which drops
-    /// whole pieces rather than trimming into one) has its own test
-    /// against a real rendered row.
+    /// the longest prefix of the one before it.
     #[test]
     fn tape_row_content_running_agent_cuts_from_the_right_at_narrow_widths() {
         let live = crate::model::AgentLive::from_value(&json!({

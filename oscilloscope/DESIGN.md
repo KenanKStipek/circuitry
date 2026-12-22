@@ -2389,13 +2389,8 @@ running prompt with a `meta.live` of its own to begin with.
 (`screens::tape_running_agent_what`) reads the elapsed time, the
 turn (`repair` in its own place during the repair turn, an `attempt
 N` segment added on a retry), the current tool with its own elapsed,
-and context usage (`/200k` once `context_window` is known) -- in
-that order, so the row's own cut-from-the-right rule (`tui::
-tape_agent_what_text`) drops exactly this list's own tail first,
-a whole ` · `-separated piece at a time, never half of one (`·
-ct⋯`) the way a prompt row's own reply preview still cuts by
-character -- only once a single remaining piece still doesn't fit
-on its own does this fall back to cutting it by character too.
+and context usage (`/200k` once `context_window` is known), in
+that order.
 Before the agent tool's very first `meta.live` write, the elapsed
 time alone. The agent tool writes only when something happens in the
 session, so a long model turn leaves the record untouched: past a few

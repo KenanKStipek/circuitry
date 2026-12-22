@@ -866,18 +866,18 @@ pub struct Drawn {
     pub followed: Option<String>,
 }
 
-/// The opened phases, each a rule and its rows, in `left` rows. An agent
+/// The opened phases, each a rule and its rows, in `height` rows. An agent
 /// that runs alone has its own rows below its call.
 fn opened_rows(
     track: &Track,
-    mut left: usize,
+    (width, height): (usize, usize),
     lone_agent: Option<(&LoneAgent, &[Spans])>,
     (name_end, running_step_only): (usize, bool),
     notch: Option<usize>,
-    width: usize,
     styles: &Styles,
     theme: &Theme,
 ) -> Vec<Below> {
+    let mut left = height;
     let mut below: Vec<Below> = Vec::new();
     let phases = track.opened.len();
     for (i, opened) in track.opened.iter().enumerate() {
@@ -950,7 +950,7 @@ pub(crate) fn run_lines(
         Some(starts(row)[at])
     });
     let columns = (name_end, false);
-    let below = opened_rows(track, opened, None, columns, notch, width, styles, theme);
+    let below = opened_rows(track, (width, opened), None, columns, notch, styles, theme);
     lines.extend(scroll_rows(below, 0, width).0);
     lines
 }
@@ -1146,7 +1146,13 @@ pub fn draw_track(
     let lone_agent = lone_agent.map(|agent| (agent, &agent_rows[..agent_height]));
     let columns = (name_end, one_row);
     let mut below = opened_rows(
-        track, left, lone_agent, columns, notch, width, &styles, theme,
+        track,
+        (width, left),
+        lone_agent,
+        columns,
+        notch,
+        &styles,
+        theme,
     );
     below.extend(ahead.into_iter().map(Below::Fixed));
     let rows = below
