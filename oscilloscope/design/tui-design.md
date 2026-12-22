@@ -685,7 +685,7 @@ it. `/` is in Help only, and so is `y` at 80 columns.
 ### 2.5 Runs
 
 ```text
- osi  Runs · ● 3 Running · ✓ 1 Ended · ✗ 1 Failed                                                       RUNS    17:49:30
+ osi  Runs · ● 3 Running · ✓ 1 Ended · ✗ 1 Failed                                                      RUNS    17:49:30
 ╭─ Runs ───────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
 │     RUN                DOCUMENT      TIME   TOKENS  USUAL    COST  EFFECTS    ENDS                                   │
 │ ❯ ● Delivery windows   change.yml   2m04s   1.7 Mt    +0%  ≥$1.79    90/98    ETA   17:49:46 · ~16s left             │
@@ -708,13 +708,13 @@ it. `/` is in Help only, and so is `y` at 80 columns.
 │   ✓ Holiday hours      change.yml   2m21s   1.9 Mt    +6%   $1.91  102/102    ended 17:48:52 · 38s ago · ok          │
 │     ✓✓✓✓✓✓✓✓✓✓ 10/10   ✗ check › coverage repo-b failed, handled                                                     │
 │                                                                                                                      │
-│   ✗ Refund rules       change.yml   1m21s   1.2 Mt    +3%   $1.26    83/93    ended 17:48:16 · 1m14s ago · failed    │
+│   ✗ Refund rules       change.yml   1m21s   1.2 Mt    +1%   $1.26    83/93    ended 17:48:16 · 1m14s ago · failed    │
 │     ✓✓✓✓✗····· 5/10 check 12.3s  ✗ coverage: repo-b is under its floor                                               │
 │ ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
 │ Totals ≈↑6.2M ↓41.8k · 6.2 Mt  across 5 runs  first ends 17:49:46  last ends 17:50:57  Cost ≥$6.30                   │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
  ✓ Order status · build › repo-a › edit_files › src/orders/mapper.cs › edit finished · ↑28.5k ↓238 · 0.4s ago
- ↑↓ Select  enter Open  t Timeline  x Dismiss                                                             ? Help  q Quit
+ ↑↓ Select  enter Open  t Timeline  x Dismiss                                                            ? Help  q Quit
 ```
 *`frames/runs--five--120x30.mock` · [png](frames/runs--five--120x30.png)*
 
@@ -726,7 +726,7 @@ run stopped at its handled failure as if that had ended it.
 
 Runs opens even when only one run is going, with that run selected, so its Flow is one `enter` away and the finished
 runs are seen. With nothing running it opens on the finished and earlier runs; with none of those either, it says where
-it looked (§7.2) and lists the three ways to start a run, as Select does today.
+it looked (§7.2) and lists the three ways to start a run.
 
 **Header.** `osi  Runs · ● 3 Running · ✓ 1 Ended · ✗ 1 Failed`: the runs going, and the finished ones not yet dismissed.
 A run counts as running only until its `run_end`. The chip is `RUNS`.
@@ -815,7 +815,7 @@ earlier run's are in its history record (`HistoryRecord.label` and the fields be
 the clock `←→` scroll and `+/-` zoom.
 
 ```text
- osi  Runs · ● 3 Running · ✓ 1 Ended · ✗ 1 Failed               RUNS    17:49:30
+ osi  Runs · ● 3 Running · ✓ 1 Ended · ✗ 1 Failed              RUNS    17:49:30
 ╭─ Runs ───────────────────────────────────────────────────────────────────────╮
 │ ❯ ● Delivery windows  2m04s   1.7 Mt   ≥$1.79   ETA   17:49:46 · ~16s left   │
 │     ✓✓✓✓✓✓●··· 7/10 verify 15.4s of ~30s   next ship <1s · 2 more            │
@@ -838,21 +838,15 @@ the clock `←→` scroll and `+/-` zoom.
 │ Totals 6.2 Mt  first ends 17:49:46  last ends 17:50:57  Cost ≥$6.30          │
 ╰──────────────────────────────────────────────────────────────────────────────╯
  ✓ Order status · build › ⋯ › src/orders/mapper.cs › edit finished · 0.4s ago
- ↑↓ Select  enter Open  t Timeline  x Dismiss                     ? Help  q Quit
+ ↑↓ Select  enter Open  t Timeline  x Dismiss                    ? Help  q Quit
 ```
 *`frames/runs--five--80x24.mock` · [png](frames/runs--five--80x24.png)*
 
-### 2.6 Select, All and the Combined Signal
+### 2.6 The Combined Signal
 
-Runs replaces all three. Select's list and its Recent Runs are Runs' groups; the All tiles go, because a block carries
-what a tile showed and the Flow has the rest; the Combined Signal gives way to the clock. osi still draws them until
-Runs does, and `select--*` and `all--*` show them as they ship.
-- **Select:** bare `osi` attaches straight away to a single run, lists several with an `All` row on top, and with none
-  shows Recent Runs and the ways to start one (`select--normal`, `select--empty`).
-- **All:** a full osi per running run, tiled at 56×20 or more; `0`–`3` switch every tile, `enter` opens the focused one
-  (`all--tape`, `all--signal`).
-- **Combined Signal (`u`):** every run's tokens on one trace, stacked in the run's colour, with a Per Run table
-  (`all--combined-signal`).
+`u` on Runs opens it: every run's tokens on one trace, stacked in the run's colour, with a Per Run table
+(`all--combined-signal`). `enter` there opens the selected run on its Signal, and `esc` goes back to Runs. Runs' clock
+(`t`, §2.5) takes its place: until osi draws the clock, `u` stays.
 
 ---
 
@@ -977,11 +971,8 @@ reply, a few hundred characters each -- never the whole text; the pane says the 
   largest remainder counts. A phase with no usual time adds nothing, and when no phase has one the ETA reads `—`. A
   waiting phase that did work in fewer than half of the runs, but in at least one, is named after the time on the Totals
   row, `+17s if fix runs (4 of 10)`; anywhere else the ETA is the time alone.
-- **The single-run Signal's axis is linear**, input tokens per minute from 0 to a round top (§2.2). The Signal osi draws
-  today has a logarithmic one. A tile and the Combined Signal keep the old fixed, linear axis (sent at
-  the smallest of 300, 600, 1,200, 2,400… that holds 1.5 × the usual largest step, received likewise from
-  40; without history the axis starts at 600/80 and doubles once when exceeded, never sliding); the
-  Combined Signal picks one round top for the largest stacked column and shares it.
+- **The single-run Signal's axis is linear**, input tokens per minute from 0 to a round top (§2.2). The Combined Signal's is linear too, with one round top for the largest stacked
+  column, shared by every run: it starts at 800 sent and 80 received and only grows.
 
 ### 3.6 Deviation colours
 
@@ -1091,7 +1082,7 @@ Gruvbox, Latte, Tokyo Night, One Dark all have token files).
 | Role | Mocha | Used for | `theme.rs` today |
 | --- | --- | --- | --- |
 | `bg.base` | `#1e1e2e` | panes | `background` |
-| `bg.inset` | `#181825` | header and key bar bands, container tiles in an All tile's area diagram | *new* (`inset`) |
+| `bg.inset` | `#181825` | header and key bar bands | *new* (`inset`) |
 | `bg.surface` | `#313244` | leaf tiles in that diagram, overlays | *new* (`surface`) |
 | `fg.default` | `#cdd6f4` | body text | `text` |
 | `fg.muted` | `#a6adc8` | what a step did, labels, the ■ glyph | *new* (`muted`) |
@@ -1147,7 +1138,7 @@ carry one); no colour at all leaves bold, dim and the glyphs, which is why every
 | Config file | the registry | known to osi when it launched the run | **not in `run_start`**: add `config`; the registry below carries it for attached runs |
 | Exit code of a failed tool | Tape result | `meta.exit_code`; in a state from an older engine only in the text of `meta.error` | none |
 | What an agent said before each tool call | Tape, under a running agent | the transcript (`reply`, then `tool_start`) | osi keeps only the last reply |
-| Phase track, lanes and ETA of every run | Runs | the Flow's model (§2.3) | built today for the open run only |
+| Phase track, lanes and ETA of every run | Runs | the Flow's model (§2.3) | none |
 
 ### 7.2 Finding runs (Runs)
 
@@ -1155,10 +1146,10 @@ Three sources, most trusted first; with nothing running, Runs says where it look
 history.
 
 1. **Run registry.** When osi launches or attaches to a run it writes one small file,
-   `${XDG_RUNTIME_DIR:-~/.local/state}/osi/runs/<run_id>.json`, and removes it when the run ends. An entry whose `pid`
-   is dead is pruned on read. Runs needs a finished run's entry to **stay**, with its end time and outcome, until the
-   run is dismissed: `x` removes one, `X` every finished one. osi starting again reads them back. Engines need no
-   change for this; an engine that writes its own entry at `run_start` would make runs started without osi visible
+   `${XDG_RUNTIME_DIR:-~/.local/state}/circuitry/osi/runs/<run_id>.json`, which Runs reads. A run's end is written into its
+   entry, with the time and the outcome, and the entry **stays** until the run is dismissed: `x` removes one, `X` every
+   finished one. An entry whose `pid` is dead gets the end its events record, or goes when they record none. Engines
+   need no change for this; an engine that writes its own entry at `run_start` would make runs started without osi visible
    too.
 
    ```json
@@ -1184,7 +1175,7 @@ like that. The list refreshes every two seconds while Runs is open.
 
 | | Shipped (`DESIGN.md` §6.3, §6.3a–d) | This design |
 | --- | --- | --- |
-| Screens | `0` Overview (phase strip, now pane, time, flow and cost cards), `1` Time, `2` Flow (indented tree, selected and story panes), `3` Cost (treemap, largest stores) | `0` Tape, `1` Signal, `2` Flow as a track with the running phase opened below it, `3` Store; plus Runs, in place of Select, All and the Combined Signal. osi opens on the Flow |
+| Screens | `0` Overview (phase strip, now pane, time, flow and cost cards), `1` Time, `2` Flow (indented tree, selected and story panes), `3` Cost (treemap, largest stores) | `0` Tape, `1` Signal, `2` Flow as a track with the running phase opened below it, `3` Store; plus Runs, whose clock takes the Combined Signal's place. osi opens on the Flow |
 | Header line | scope trace, document, ♥, state, elapsed, clock, ETA | `osi  demo.yml · ● Running 3.6s`, chip, clock; the ETA, effects and tokens live in the Totals row |
 | Where the overview's cards went | header and overview | Tape (the phases and their times), Flow (what runs now), Totals row (effects, tokens, cost, ETA), Flow's Story pane (decisions, failures), beside the Signal's chart (peak, rate) |
 | Layout splits | golden section 62/38 | main pane 62–64 % wide; detail beside, Now or Story below |
@@ -1236,13 +1227,9 @@ plain-text goldens for the new screens at their sizes once the widgets exist.
 | `runs--five--187x61`, `--120x30`, `--80x24` | five runs of the `lanes/` document on one clock: three running, one ended, one failed; at `--187x61` ten earlier ones |
 | `runs--one-running--187x61` | one run going, opened to its calls, and three finished |
 | `runs--clock--187x61` | the five runs as lanes against time (`t`), with their input per minute |
-| `select--normal--120x30`, `--80x24` | six running orchestrations |
-| `select--empty--80x24` | nothing running; the project's five finished demo runs |
-| `all--tape--180x48` | six tiles, 3 × 2, on Tape |
-| `all--signal--180x48` | the same six on Signal |
-| `all--combined-signal--180x48` | every run on one trace |
+| `all--combined-signal--180x48` | six running orchestrations on one trace |
 
-The `tape--*` frames not from `design/fixtures/lanes`, `select--*` and `all--*` show the osi that ships today.
+The `tape--*` frames not from `design/fixtures/lanes` and `all--combined-signal` show the osi that ships today.
 
 Naming: `<screen>--<state>--<cols>x<rows>`. Screen is the key map's word; state is `normal` or the named state;
 hyphens join words inside a slot. TUI Studio documents use `osi-<frame>.tui`.
@@ -1251,7 +1238,7 @@ hyphens join words inside a slot. TUI Studio documents use `osi-<frame>.tui`.
 
 The mockups live in `~/Projects/osi-spike/design` and are regenerated by `sh build_final.sh`, which runs the four
 builders (`concepts_final.py` the Tape, `views.py` Signal and Store, `views2.py` Flow and the Tape states,
-`views3.py` Select and All), copies the eight pages into `final/osi/`, converts every frame to a TUI Studio
+`views3.py` the Combined Signal), copies the eight pages into `final/osi/`, converts every frame to a TUI Studio
 document and builds both galleries. Builders draw with the tui-design skill's mockkit and lint clean (0 errors,
 0 warnings). Data:
 

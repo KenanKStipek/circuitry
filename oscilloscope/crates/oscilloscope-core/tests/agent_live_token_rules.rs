@@ -2,16 +2,17 @@
 //! (`tests/fixtures/agent_live_pi`, `agent_live_claude_code`,
 //! `agent_live_pi_cancelled`) rather than hand-copied JSON, fed
 //! through the real `render::build`/`screens::build_tape`/
-//! `screens::build_signal` pipeline the way
+//! `SpendingSource::build` pipeline the way
 //! `tui.rs` itself drives it, one snapshot at a time so the model's
-//! own bookkeeping (retries, the Signal trace) builds up exactly as
-//! it would during a real run.
+//! own bookkeeping (retries, an agent's sightings) builds up exactly
+//! as it would during a real run.
 
 use std::path::{Path, PathBuf};
 
 use oscilloscope_core::model::{ProcessState, RunModel, flatten_state};
 use oscilloscope_core::render;
-use oscilloscope_core::screens::{TapeItem, build_signal, build_tape};
+use oscilloscope_core::screens::{TapeItem, build_tape};
+use oscilloscope_core::spending::SpendingSource;
 use serde_json::Value;
 
 /// `agent_live_pi`'s own recorded clock range (`t=0.393`..`10.528`
@@ -277,11 +278,10 @@ fn an_interrupted_runs_share_counts_its_leftover_live_tokens() {
     assert_eq!(tape_share, 100);
 }
 
-/// Rule 4: the Signal's own columns for `top_agent`'s real recorded
-/// run sum to its final tokens exactly, the figure the Totals row
-/// shows.
+/// Rule 4: the Signal's figures for `top_agent`'s real recorded run
+/// come to its final tokens exactly, the figure the Totals row shows.
 #[test]
-fn signal_columns_sum_to_the_agents_final_tokens() {
+fn the_signals_figures_come_to_the_agents_final_tokens() {
     let (model, rendered, state) = replay_through(
         "agent_live_pi",
         10,
@@ -294,22 +294,23 @@ fn signal_columns_sum_to_the_agents_final_tokens() {
         PI_ENDED_NOW,
     );
     let flat = flatten_state(&state);
-    let signal = build_signal(
-        &rendered.rows,
-        &rendered.header,
-        &flat,
-        &model,
-        PI_ENDED_NOW,
-    );
-    let (sent, received) = signal
-        .buckets
-        .iter()
-        .fold((0u64, 0u64), |(s, r), b| (s + b.sent, r + b.received));
+    let spending = SpendingSource {
+        rows: &rendered.rows,
+        flat: &flat,
+        plan: &oscilloscope_core::plan::PlanTree::empty(),
+        header: &rendered.header,
+        state: Some(&state),
+        model: &model,
+        now: PI_ENDED_NOW,
+    }
+    .build();
+    let sent: f64 = spending.spans.iter().map(|s| s.new + s.cached).sum();
+    let received = spending.tokens() - sent as u64;
     // top_agent and fan.iter_0.tree_agent both reach 11550/130 in
-    // this fixture; the trace plots both.
-    assert_eq!(sent, 23100);
+    // this fixture; the chart draws both.
+    assert_eq!(sent, 23100.0);
     assert_eq!(received, 260);
-    assert_eq!(sent, rendered.header.tokens_sent);
+    assert_eq!(sent as u64, rendered.header.tokens_sent);
     assert_eq!(received, rendered.header.tokens_received);
 }
 

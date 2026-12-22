@@ -133,8 +133,16 @@ fn usual_lines(phase: &Phase, run_ended: bool) -> [String; 2] {
     [time, runs]
 }
 
-/// The track's rows of stations, each no wider than `width`.
-fn track_rows(track: &Track, width: usize, styles: &Styles, theme: &Theme) -> Vec<Vec<Stop>> {
+/// The track's rows of stations, each no wider than `width`. Only the
+/// Flow has `Start` and `End`, where there is room, and what hangs from
+/// a phase besides its failures.
+fn track_rows(
+    track: &Track,
+    on_flow: bool,
+    width: usize,
+    styles: &Styles,
+    theme: &Theme,
+) -> Vec<Vec<Stop>> {
     let mut stops: Vec<Stop> = track
         .phases
         .iter()
@@ -187,13 +195,14 @@ fn track_rows(track: &Track, width: usize, styles: &Styles, theme: &Theme) -> Ve
         stop.hangers = phase
             .hangers
             .iter()
+            .filter(|h| on_flow || matches!(h, Hanger::Failed { .. }))
             .map(|h| hanger_spans(h, styles, theme))
             .collect();
     }
     let total = |stops: &[Stop]| {
         stops.iter().map(|s| s.width + 1).sum::<usize>() + 3 * stops.len().saturating_sub(1)
     };
-    if let Some((start, end)) = &track.edges {
+    if let Some((start, end)) = track.edges.as_ref().filter(|_| on_flow) {
         let edges = [
             edge_stop(start, styles, true),
             edge_stop(end, styles, track.run_ended),
@@ -423,7 +432,12 @@ fn rule(
 }
 
 /// With `running_step_only` a lane's other steps are left out.
-fn doing_spans(row: &OpenRow, running_step_only: bool, styles: &Styles, theme: &Theme) -> Spans {
+pub(crate) fn doing_spans(
+    row: &OpenRow,
+    running_step_only: bool,
+    styles: &Styles,
+    theme: &Theme,
+) -> Spans {
     let mut out = Spans::new();
     match &row.doing {
         Doing::Section(text) => {
@@ -459,15 +473,14 @@ fn doing_spans(row: &OpenRow, running_step_only: bool, styles: &Styles, theme: &
             }
         }
         Doing::Call(kind, parts) => {
-            let live = edge_style(row.status) == EdgeStyle::Live;
-            let (kind_style, text) = if live {
-                (styles.accent, styles.text)
-            } else {
-                (styles.muted, styles.muted)
+            let (kind_style, dot, text) = match edge_style(row.status) {
+                EdgeStyle::Live => (styles.accent, styles.dim, styles.text),
+                EdgeStyle::Past => (styles.muted, styles.dim, styles.muted),
+                EdgeStyle::Ahead => (styles.muted, styles.muted, styles.muted),
             };
             out.push((kind.to_string(), kind_style));
             if !parts.is_empty() {
-                out.push((" · ".to_string(), styles.dim));
+                out.push((" · ".to_string(), dot));
                 out.push((parts.join(" · "), text));
             }
         }
@@ -853,6 +866,95 @@ pub struct Drawn {
     pub followed: Option<String>,
 }
 
+/// The opened phases, each a rule and its rows, in `height` rows. An agent
+/// that runs alone has its own rows below its call.
+fn opened_rows(
+    track: &Track,
+    (width, height): (usize, usize),
+    lone_agent: Option<(&LoneAgent, &[Spans])>,
+    (name_end, running_step_only): (usize, bool),
+    notch: Option<usize>,
+    styles: &Styles,
+    theme: &Theme,
+) -> Vec<Below> {
+    let mut left = height;
+    let mut below: Vec<Below> = Vec::new();
+    let phases = track.opened.len();
+    for (i, opened) in track.opened.iter().enumerate() {
+        let room = opened_room(left, phases - i);
+        let notch = notch.filter(|_| i == 0);
+        if left == 0 {
+            break;
+        }
+        below.push(Below::Fixed(opened_rule(opened, notch, width, styles)));
+        let shown = fit_rows(&opened.rows, room - 1);
+        left = left.saturating_sub(1 + shown.len());
+        let columns = if shown.len() == 1 && phases == 1 && lone_agent.is_some() {
+            Columns::Own(name_end)
+        } else {
+            Columns::Aligned(name_end)
+        };
+        for row in shown {
+            let agent_rows = match row.what {
+                Shown::Row(r) => lone_agent.filter(|(agent, _)| agent.path == r.path),
+                Shown::More(_) => None,
+            };
+            let under_agent = agent_rows.map(|(_, rows)| {
+                let last = row.joint.ends_with("╚═ ");
+                let above: String = row.joint.chars().rev().skip(3).collect();
+                let above: String = above.chars().rev().collect();
+                (format!("{above}{}", if last { "   " } else { "║  " }), rows)
+            });
+            below.push(match row.what {
+                Shown::Row(r) => Below::Row(
+                    row_spans(&row.joint, r, columns, running_step_only, styles, theme),
+                    Some(r.path.clone()),
+                ),
+                Shown::More(text) => {
+                    Below::Row(vec![(row.joint, styles.border), (text, styles.muted)], None)
+                }
+            });
+            if let Some((lead, rows)) = under_agent {
+                for mut spans in rows.iter().cloned() {
+                    spans.insert(0, (lead.clone(), styles.border));
+                    below.push(Below::Row(spans, None));
+                }
+            }
+        }
+    }
+    below
+}
+
+/// A run's track on Runs, without the breadcrumb, `▾ Now`, `Start` and
+/// `End`, and with `opened` rows for its running phases below it (none for 0).
+pub(crate) fn run_lines(
+    track: &Track,
+    width: usize,
+    opened: usize,
+    name_end: usize,
+    styles: &Styles,
+    theme: &Theme,
+) -> Vec<Line<'static>> {
+    let rows = track_rows(track, false, width, styles, theme);
+    let mut lines = Vec::new();
+    for row in &rows {
+        for line in station_lines(row, styles) {
+            lines.push(window(line, 0, width + 1));
+        }
+        for line in hanger_rows(row, width, styles) {
+            lines.push(window(line, 0, width));
+        }
+    }
+    let notch = rows.last().and_then(|row| {
+        let at = row.iter().position(|s| s.running)?;
+        Some(starts(row)[at])
+    });
+    let columns = (name_end, false);
+    let below = opened_rows(track, (width, opened), None, columns, notch, styles, theme);
+    lines.extend(scroll_rows(below, 0, width).0);
+    lines
+}
+
 /// The rows above the first opened phase.
 struct Above {
     lines: Vec<Line<'static>>,
@@ -912,7 +1014,7 @@ fn above_with_stations(
     styles: &Styles,
     theme: &Theme,
 ) -> Above {
-    let rows = track_rows(track, width, styles, theme);
+    let rows = track_rows(track, true, width, styles, theme);
     let running = rows.iter().enumerate().find_map(|(i, row)| {
         let at = row.iter().position(|s| s.running)?;
         Some((i, starts(row)[at]))
@@ -1025,9 +1127,7 @@ pub fn draw_track(
         }
     };
     let name_end = if area.width >= 185 { 46 } else { 40 };
-    let mut below: Vec<Below> = Vec::new();
     let mut left = height.saturating_sub(lines.len());
-    let phases = track.opened.len();
     let lone_agent = track.lone_agent.as_ref();
     let agent_rows = lone_agent
         .filter(|_| !agent_in_pane)
@@ -1043,48 +1143,17 @@ pub fn draw_track(
         ahead_rows(&track.ahead(), spare - agent_height, width, &styles)
     };
     left -= agent_height + ahead.len();
-    for (i, opened) in track.opened.iter().enumerate() {
-        let room = opened_room(left, phases - i);
-        let notch = notch.filter(|_| i == 0);
-        if left == 0 {
-            break;
-        }
-        below.push(Below::Fixed(opened_rule(opened, notch, width, &styles)));
-        let shown = fit_rows(&opened.rows, room - 1);
-        left = left.saturating_sub(1 + shown.len());
-        let columns = if shown.len() == 1 && phases == 1 && lone_agent.is_some() {
-            Columns::Own(name_end)
-        } else {
-            Columns::Aligned(name_end)
-        };
-        for row in shown {
-            let agent = match row.what {
-                Shown::Row(r) => lone_agent.filter(|agent| agent.path == r.path),
-                Shown::More(_) => None,
-            };
-            let under_agent = agent.map(|_| {
-                let last = row.joint.ends_with("╚═ ");
-                let above: String = row.joint.chars().rev().skip(3).collect();
-                let above: String = above.chars().rev().collect();
-                format!("{above}{}", if last { "   " } else { "║  " })
-            });
-            below.push(match row.what {
-                Shown::Row(r) => Below::Row(
-                    row_spans(&row.joint, r, columns, one_row, &styles, theme),
-                    Some(r.path.clone()),
-                ),
-                Shown::More(text) => {
-                    Below::Row(vec![(row.joint, styles.border), (text, styles.muted)], None)
-                }
-            });
-            if let Some(lead) = under_agent {
-                for mut spans in agent_rows.iter().take(agent_height).cloned() {
-                    spans.insert(0, (lead.clone(), styles.border));
-                    below.push(Below::Row(spans, None));
-                }
-            }
-        }
-    }
+    let lone_agent = lone_agent.map(|agent| (agent, &agent_rows[..agent_height]));
+    let columns = (name_end, one_row);
+    let mut below = opened_rows(
+        track,
+        (width, left),
+        lone_agent,
+        columns,
+        notch,
+        &styles,
+        theme,
+    );
     below.extend(ahead.into_iter().map(Below::Fixed));
     let rows = below
         .iter()
@@ -1117,10 +1186,16 @@ mod tests {
     fn rows_at(names: &[&str], run_level: bool, width: usize) -> Vec<Vec<String>> {
         let theme = Theme::for_name(ThemeName::CatppuccinMocha);
         let track = track_of(names, run_level, false);
-        track_rows(&track, width, &Styles::new(&theme, theme.border), &theme)
-            .into_iter()
-            .map(|row| row.into_iter().map(|s| s.name).collect())
-            .collect()
+        track_rows(
+            &track,
+            true,
+            width,
+            &Styles::new(&theme, theme.border),
+            &theme,
+        )
+        .into_iter()
+        .map(|row| row.into_iter().map(|s| s.name).collect())
+        .collect()
     }
 
     /// The track of a level with these phases, by name, status and time.
@@ -1807,7 +1882,7 @@ effects:
         let mut track = track_of(&["fetch", "a_else"], true, false);
         track.phases[0].status = StatusKind::Done;
         let last_two = |track: &Track| {
-            let mut row = track_rows(track, 80, &styles, &theme).remove(0);
+            let mut row = track_rows(track, true, 80, &styles, &theme).remove(0);
             let end = row.pop().unwrap();
             (row.pop().unwrap(), end)
         };
@@ -1871,7 +1946,7 @@ effects:
         for (phase, (_, hangers)) in track.phases.iter_mut().zip(phases) {
             phase.hangers = (*hangers).into();
         }
-        track_rows(&track, width, &styles, &theme)
+        track_rows(&track, true, width, &styles, &theme)
             .iter()
             .flat_map(|row| hanger_rows(row, width, &styles))
             .map(|spans| spans.into_iter().map(|(text, _)| text).collect())

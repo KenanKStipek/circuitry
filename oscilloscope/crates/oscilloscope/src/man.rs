@@ -178,7 +178,7 @@ const RUN_EXAMPLES: &[(&str, &str)] = &[
         "osi --log",
         "Without an orchestration: lists the orchestrations already \
          running on this machine and exits, instead of opening the \
-         Select screen.",
+         Runs screen.",
     ),
 ];
 

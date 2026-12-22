@@ -1491,9 +1491,7 @@ fn json_summary_or_display_value(value: &Value, max_chars: usize) -> String {
 /// `document`, whatever the orchestration path handed to `build`/
 /// `build_folded` looks like -- `osi watch <dir> --plan /path/to/
 /// ticket.yml` once showed the whole absolute path, where every
-/// frame shows the file name alone (`demo.yml`); two runs on the
-/// same file name are already told apart by the parent directory on
-/// Select and All, never here. Falls back to `document` itself only
+/// frame shows the file name alone (`demo.yml`). Falls back to `document` itself only
 /// if it carries no file name of its own (empty, or `.`/`..`/`/`),
 /// never expected for a real path.
 fn document_file_name(document: &str) -> String {
@@ -1708,6 +1706,17 @@ fn build_header(
     let effects_run_from_totals = state
         .and_then(run_totals)
         .and_then(|totals| totals.get("effects_run").and_then(Value::as_u64));
+    // The units that haven't run: still to come while the run goes on,
+    // never reached once it ended early.
+    let ahead_count = || {
+        let ahead = statuses.iter().filter(|(path, status)| {
+            matches!(
+                status.kind,
+                crate::model::StatusKind::Pending | crate::model::StatusKind::Skipped
+            ) && is_effects_row(path)
+        });
+        ahead.count() as u64
+    };
     let (effects_planned, effects_planned_is_lower_bound, effects_done) = if run_has_ended {
         let count = effects_run_from_totals.unwrap_or(effects_done_raw);
         (Some(count), false, count)
@@ -1744,16 +1753,7 @@ fn build_header(
                     ) && is_effects_row(path)
                 })
                 .count() as u64;
-            let ahead_count = statuses
-                .iter()
-                .filter(|(path, status)| {
-                    matches!(
-                        status.kind,
-                        crate::model::StatusKind::Pending | crate::model::StatusKind::Skipped
-                    ) && is_effects_row(path)
-                })
-                .count() as u64;
-            planned.max(done + running_count + ahead_count)
+            planned.max(done + running_count + ahead_count())
         });
         (planned, effects_planned_is_lower_bound, done)
     };
@@ -1770,14 +1770,13 @@ fn build_header(
         effects_run_from_totals.or(effects_planned_full)
     } else if run_has_ended {
         // A `Failed`/`Cancelled` run's own Totals row still reads
-        // the document's real size when the static walk knows it in
-        // full, not what actually ran -- but that walk can itself
-        // under-count a run's own loops and `use` children it has
-        // no way to size in advance, the same way it can for a run
-        // still going (issue #857): never below `effects_done`, even
-        // cut short, so the total it shows is never less than what
-        // the run actually did.
-        effects_planned_full.map(|full| full.max(effects_done))
+        // the document's real size, not what actually ran. The
+        // static walk can under-count a run's own loops and `use`
+        // children, the same way it can for a run still going (issue
+        // #857), so what ran and what was never reached is the floor:
+        // the total doesn't drop when the run stops.
+        let known = effects_done + ahead_count();
+        effects_planned_full.map(|full| full.max(known))
     } else {
         // The Totals row's own total must grow the same way
         // `effects_planned` just above did, for the same reason
@@ -4682,6 +4681,48 @@ mod tests {
             rendered.header.effects_done
         );
         assert_eq!(rendered.header.effects_planned_full, Some(5));
+    }
+
+    /// A failed run whose loop ran more often than the plan could say
+    /// keeps the steps it never reached in its total: `5/6`, not `5/5`.
+    #[test]
+    fn effects_planned_full_of_a_failed_run_counts_the_steps_it_never_reached() {
+        use electricity_bytecode::{EffectPath, NodeKind, Region};
+        let mut program = unnamed_loop_with_one_leaf_program();
+        let NodeKind::Control(Region::Block { ops, .. }) = &mut program.root.kind else {
+            unreachable!()
+        };
+        let NodeKind::Control(Region::Loop { body, .. }) = &ops[0].kind else {
+            unreachable!()
+        };
+        let Region::Block { ops: body, .. } = body.as_ref() else {
+            unreachable!()
+        };
+        let mut save = body[0].clone();
+        save.path = EffectPath::root().push_name("save");
+        save.name = Some("save".to_string());
+        ops.push(save);
+        let state = json!({
+            "runtime": {"last_run": {"completed_at": "t5", "totals": {"effects_run": 5}}},
+            "prime": {"value": null, "meta": {"completed_at": "t5", "error": "boom"},
+                "u_nap": {"value": null, "meta": {"created_at": "t4", "completed_at": "t5",
+                    "provider": "shell", "error": "boom"}}
+            }
+        });
+        let rendered = build(
+            "do-thing.yml",
+            "cof",
+            &PlanTree::from_program(&program),
+            &mut RunModel::new(),
+            Some(&state),
+            ProcessState::exited(true),
+            1.0,
+            "t5",
+            &[],
+        );
+        assert_eq!(rendered.header.status, RunStatus::Failed);
+        assert_eq!(rendered.header.effects_done, 5);
+        assert_eq!(rendered.header.effects_planned_full, Some(6));
     }
 
     /// [`named_loop_with_one_leaf_program`], with two leaves per pass

@@ -62,6 +62,26 @@ impl Track {
             .filter(|p| p.status == StatusKind::Pending)
             .collect()
     }
+
+    /// Gives a lone agent's row what the agent is at in place of which
+    /// agent it is, for a screen without the rows below it.
+    pub fn move_lone_agent_into_its_row(&mut self) {
+        fn row_at<'a>(rows: &'a mut [OpenRow], path: &str) -> Option<&'a mut OpenRow> {
+            rows.iter_mut().find_map(|row| {
+                if row.path == path {
+                    return Some(row);
+                }
+                row_at(&mut row.children, path)
+            })
+        }
+        let Some(agent) = self.lone_agent.take() else {
+            return;
+        };
+        let mut opened = self.opened.iter_mut();
+        if let Some(row) = opened.find_map(|o| row_at(&mut o.rows, &agent.path)) {
+            row.doing = Doing::Call("agent", agent.doing);
+        }
+    }
 }
 
 /// How many of a lone agent's tool calls are listed.
@@ -1544,7 +1564,8 @@ pub(crate) mod tests {
     }
 
     /// Alone, an agent's row names its engine and its model; a second
-    /// running call puts what it is at back into the row. The target is
+    /// running call, or a screen without the rows below it, puts what it
+    /// is at into the row. The target is
     /// the open call's in the transcript, and the tool's name stands
     /// alone when that can't be read.
     #[test]
@@ -1573,6 +1594,11 @@ pub(crate) mod tests {
         assert_eq!(alone.lone_agent.as_ref().unwrap().doing, without_target);
         add_transcripts(&mut alone, NOW, &mut read);
         assert_eq!(alone.lone_agent.as_ref().unwrap().doing, with_target);
+        alone.move_lone_agent_into_its_row();
+        assert_eq!(
+            (&alone.opened[0].rows[0].doing, &alone.lone_agent),
+            (&Doing::Call("agent", with_target.clone()), &None)
+        );
 
         let mut beside = track_of(AGENT_AND_TOOL, &agent_and_tool_state(live));
         assert_eq!(

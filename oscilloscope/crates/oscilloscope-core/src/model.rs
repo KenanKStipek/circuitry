@@ -513,8 +513,7 @@ pub fn prompt_live_figures(
 /// `tokens_received` ([`AgentLive`], read exact even mid-turn, never
 /// an estimate). A leftover `meta.live` whose own session has gone
 /// quiet ([`AgentLive::is_recent`] false, issue #637) still gives its
-/// last known figures, just no longer flagged `live` -- the same
-/// rule a stale leftover's Store tile already follows. `tokens_sent`/
+/// last known figures, just no longer flagged `live`. `tokens_sent`/
 /// `tokens_received` stay `None`, never `0`, for a figure neither
 /// source has ever reported (Claude Code's own `tokens_received:
 /// null` mid-turn); every caller that sums or shares this across
@@ -621,7 +620,7 @@ pub struct NodeMeta<'a> {
     pub progress_eta_s: Option<f64>,
     /// `meta.live` (`docs/plugins/agent.md`'s "Live progress while the
     /// session runs"), parsed once here so every reader (the overview's
-    /// now pane, Flow's selected pane, the Store's own running tiles)
+    /// now pane, Flow's selected pane)
     /// shares one parse instead of re-reading the raw `Value` each
     /// time. `None`
     /// for every node that isn't a currently- or recently-live agent

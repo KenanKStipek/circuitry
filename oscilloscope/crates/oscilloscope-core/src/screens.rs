@@ -1507,8 +1507,7 @@ pub struct TapeFailedDetail {
 /// §3.5's unit rule: the smallest of these that keeps `largest`'s
 /// own drawn bar inside eight cells, `50` with no `largest` to go on
 /// at all (no history, or nothing finished yet). "Inside eight
-/// cells" means by the same rounding the bar itself draws with
-/// (`tape_token_bar`'s round-half-up, capped at eight) -- 402 at a
+/// cells" means rounded half up, capped at eight -- 402 at a
 /// 50-token unit rounds to a full 8-cell bar, not 9, so the unit
 /// stays 50 for it.
 pub(crate) fn tape_unit(largest_usual: Option<u64>) -> u64 {
@@ -1917,9 +1916,8 @@ fn tape_prompt_what(sent: u64, received: u64, reply_first_words: Option<&str>) -
 /// A running prompt's own "what" text (issue #675): the elapsed
 /// time and, on a retry, its own attempt number, first -- the
 /// row's own `what` column is cut from the right the moment the
-/// pane is too narrow for the rest of it (`tape_what_text`), so
-/// whatever comes after this point is the first thing to go. After
-/// that: for a streaming adapter, `waiting <elapsed>` before its
+/// pane is too narrow for the rest of it, so whatever comes after
+/// this point is the first thing to go. After that: for a streaming adapter, `waiting <elapsed>` before its
 /// own first delta, else how much has come back so far
 /// (exact once the provider has reported it, `≈` while it's still
 /// an estimate) and the rate, once there's been enough of a second
@@ -2108,8 +2106,7 @@ fn tape_running_prompt_tokens(live: &crate::model::PromptLiveFigures) -> TapeTok
 /// can't tell "never spent any tokens" apart from "spent exactly
 /// zero" (both read `Some(0)`/`Some(0)` once finished, `node_tokens`'s
 /// own missing-field default), so this is the one place that treats
-/// a `0` total the same as having nothing at all, the same rule
-/// `store::build_leaf` already follows for a leaf tile.
+/// a `0` total the same as having nothing at all.
 fn tape_row_tool_tokens(
     node: Option<&NodeMeta>,
     path: &str,
@@ -3801,10 +3798,9 @@ pub fn build_tape(
     screen
 }
 
-/// [`build_tape`] with an empty [`TapeScreen::record`], for a tile,
-/// which draws only the rest.
+/// [`build_tape`] with an empty [`TapeScreen::record`].
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn build_tape_items(
+fn build_tape_items(
     rows: &[Row],
     // Issue #704 rule 4: `[`/`]` steps to any effect in plan order,
     // folded or not (`App::fullscreen_step`'s own candidates are
@@ -4447,73 +4443,6 @@ pub(crate) fn build_tape_items(
 // Screen 1: Signal (issue #688)
 // ---------------------------------------------------------------------
 
-/// One column's own totals (§2.2's trace, §3.5's bucketing rule): a
-/// column holds [`SIGNAL_COLUMN_S`] seconds
-/// since `run_start`, and every finished prompt's own sent/received
-/// pair lands in the column that holds its own end time -- `sent`/
-/// `received` are this column's whole sum, over every prompt whose
-/// end landed here, not one prompt's own figure. `sent_live`/
-/// `received_live` mark a running prompt's own estimate, counted
-/// only in the Now column, growing it as the estimate grows, the
-/// same mutually-exclusive rule the Tape's own live estimate follows
-/// -- never both a finished node's exact figure and its own running
-/// estimate in the same redraw.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct SignalBucket {
-    pub sent: u64,
-    pub received: u64,
-    pub sent_live: bool,
-    pub received_live: bool,
-}
-
-/// What a trace column's own axis mark means (§3.7): a decision wins
-/// over a finished prompt when both land in the same column -- the
-/// design's own `run2` fixture has three prompts and one decision
-/// share a column, and the frame marks it `◆`, never `✓`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SignalMark {
-    Done,
-    Decision,
-}
-
-/// A Signal tile on the All screen: its chart's columns and axis
-/// marks, at [`SIGNAL_COLUMN_S`] seconds each, and the rows under it.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct SignalScreen {
-    /// The tops of the scale every tile shares, set by the All
-    /// screen once it has built them all.
-    pub sent_axis_top: u64,
-    pub received_axis_top: u64,
-    /// The run's own largest column (finished tokens plus a running
-    /// prompt's live estimate): what it adds to the shared scale.
-    pub largest_col_sent: u64,
-    pub largest_col_received: u64,
-    pub buckets: Vec<SignalBucket>,
-    pub marks: Vec<(usize, SignalMark)>,
-    /// The Now sweep's own column, `None` before the run has a start
-    /// time at all.
-    pub now_col: Option<usize>,
-    /// `now`'s own raw timestamp, for a front end's own clock
-    /// formatting (never pre-formatted here, same reason a
-    /// `TapeRow`'s own `ts` isn't) -- `None` exactly when `now_col`
-    /// is.
-    pub now_ts: Option<String>,
-    /// `now`'s own elapsed seconds since `run_start` -- the Now
-    /// label's own `3.6s`, kept alongside the raw clock so a front
-    /// end never has to re-derive it from the two timestamps.
-    pub now_elapsed_s: Option<f64>,
-    /// The two most recent finished-prompt label groups (issue #698).
-    pub tile_finished_labels: Vec<crate::multi::SignalFinishedLabelGroup>,
-    /// The Now pane's title suffix, its running rows and then its rows
-    /// ahead: the text the Tape's own list shows for each.
-    pub tile_now_slots_text: Option<String>,
-    pub tile_now_running: Vec<crate::multi::TileNowRow>,
-    pub tile_now_ahead: Vec<crate::multi::TileNowRow>,
-}
-
-/// How many seconds one column of a Signal tile holds.
-pub const SIGNAL_COLUMN_S: f64 = 0.1;
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct SignalLastFinished {
     pub name: crate::step_name::StepName,
@@ -4584,138 +4513,6 @@ fn find_last_finished_row(
                 ts: finish_ts(&row).map(str::to_string),
             }
         })
-}
-
-pub fn build_signal(
-    rows: &[Row],
-    header: &crate::render::Header,
-    flat: &BTreeMap<String, NodeMeta>,
-    model: &RunModel,
-    now: &str,
-) -> SignalScreen {
-    // Once a run has ended, its own Now sweep stays at the run's
-    // own end rather than drifting on with the wall clock a caller
-    // still passes in (`osi watch` of an old run, say) -- the run
-    // has no later activity for a sweep past its end to mean.
-    let now = header.run_end_ts.as_deref().unwrap_or(now);
-    let run_start = header.run_start_ts.as_deref();
-    let elapsed_offset = |ts: &str| run_start.and_then(|s| duration_seconds(s, ts));
-    let col_of = |offset_s: f64| (offset_s / SIGNAL_COLUMN_S).floor().max(0.0) as usize;
-    let now_offset = elapsed_offset(now);
-    let now_col = now_offset.map(col_of);
-
-    let mut buckets: Vec<SignalBucket> = Vec::new();
-    let mut marks: BTreeMap<usize, SignalMark> = BTreeMap::new();
-    fn ensure_len(buckets: &mut Vec<SignalBucket>, len: usize) {
-        if buckets.len() < len {
-            buckets.resize(len, SignalBucket::default());
-        }
-    }
-    for row in rows {
-        let node = flat.get(&row.path);
-        match row.kind {
-            RowKind::Prompt | RowKind::Reflector => {
-                let is_running = matches!(
-                    row.status.kind,
-                    StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued
-                );
-                if is_running {
-                    let Some(now_col) = now_col else { continue };
-                    let Some(live) = crate::model::prompt_live_figures(node, &row.path, model, now)
-                    else {
-                        continue;
-                    };
-                    ensure_len(&mut buckets, now_col + 1);
-                    let b = &mut buckets[now_col];
-                    if let Some((sent, live_sent)) = live.tokens_sent_or_estimate() {
-                        b.sent += sent;
-                        b.sent_live = b.sent_live || live_sent;
-                    }
-                    if let Some((received, live_recv)) = live.tokens_received_or_estimate() {
-                        b.received += received;
-                        b.received_live = b.received_live || live_recv;
-                    }
-                } else if row.status.kind == StatusKind::Done
-                    || row.status.kind == StatusKind::FailedHandled
-                {
-                    // A finished prompt's own node may already be
-                    // gone from state (a `use` child that declared
-                    // `outputs:`) -- its last known counts and end
-                    // time still live in `RunModel::step_intervals`
-                    // (issue #857).
-                    let found = match node {
-                        Some(node) => node
-                            .completed_at
-                            .clone()
-                            .map(|end_ts| (end_ts, crate::model::node_tokens(node.meta))),
-                        None => model.last_step_interval(&row.path).map(|iv| {
-                            (
-                                iv.end_ts.clone(),
-                                (iv.tokens_sent.unwrap_or(0), iv.tokens_received.unwrap_or(0)),
-                            )
-                        }),
-                    };
-                    let Some((end_ts, (sent, received))) = found else {
-                        continue;
-                    };
-                    let Some(offset) = elapsed_offset(&end_ts) else {
-                        continue;
-                    };
-                    let col = col_of(offset);
-                    ensure_len(&mut buckets, col + 1);
-                    let b = &mut buckets[col];
-                    b.sent += sent;
-                    b.received += received;
-                    marks.entry(col).or_insert(SignalMark::Done);
-                }
-            }
-            RowKind::If => {
-                let Some(node) = node else { continue };
-                if node.branch.is_none() {
-                    continue;
-                }
-                let Some(start_ts) = node.created_at.as_deref() else {
-                    continue;
-                };
-                let Some(offset) = elapsed_offset(start_ts) else {
-                    continue;
-                };
-                marks.insert(col_of(offset), SignalMark::Decision);
-            }
-            _ => {}
-        }
-    }
-
-    // Issue #702's rule 4: an agent's own live totals, each increase
-    // RunModel::observe already turned into a sighting at its own
-    // observation time (DESIGN.md: never both a running total and a
-    // sighting of it in the same column, same as a prompt's live
-    // estimate and its own finished figure never overlap) -- unlike
-    // a prompt's single Now-column estimate, these are historical and
-    // exact, so every sighting lands at its own column, never only
-    // at `now_col`, and never marked `live` (an agent's own tokens
-    // are the provider's exact count, never a character-count guess).
-    for sighting in model.agent_live_sightings() {
-        let Some(offset) = elapsed_offset(&sighting.ts) else {
-            continue;
-        };
-        let col = col_of(offset);
-        ensure_len(&mut buckets, col + 1);
-        let b = &mut buckets[col];
-        b.sent += sighting.tokens_sent;
-        b.received += sighting.tokens_received;
-    }
-
-    SignalScreen {
-        largest_col_sent: buckets.iter().map(|b| b.sent).max().unwrap_or(0),
-        largest_col_received: buckets.iter().map(|b| b.received).max().unwrap_or(0),
-        buckets,
-        marks: marks.into_iter().collect(),
-        now_col,
-        now_ts: now_col.map(|_| now.to_string()),
-        now_elapsed_s: now_offset,
-        ..Default::default()
-    }
 }
 
 /// A decision row's own detail, for the selected pane when the
@@ -4791,17 +4588,15 @@ pub struct SelectedPass {
 /// Screen 2's own model (issue #691, part 3 of #677) -- built only
 /// while the Flow screen is actually on display, the same
 /// performance rule the Store screen's own model follows for screen
-/// 3 (`store::build_store`). `rail` is [`crate::rail::build_rail`]'s own output; `story` is
+/// 3 (`data_store.rs`). `rail` is [`crate::rail::build_rail`]'s own output; `story` is
 /// `crate::flow::build_story`'s; `selected_pass`/`selected_step` pick
 /// whichever of the two the current selection actually is -- never
 /// both, a loop pass and a plain station are never the same
 /// selection at once.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FlowScreen {
-    /// The All screen's own tile keeps reading this -- the whole
-    /// plan flattened onto one rail, built by [`crate::rail::
-    /// build_rail`] exactly as it always has (issue #863's own level
-    /// never applies there).
+    /// The whole plan flattened onto one rail, built by
+    /// [`crate::rail::build_rail`]; no screen draws it.
     pub rail: crate::rail::Rail,
     /// The level the track draws: the run's own while following,
     /// else the one `enter` or `esc` left it at.
@@ -5188,8 +4983,7 @@ fn level_neighbours(
 /// rule all read it instead, so the three screens never disagree
 /// over something folding changed (a breadcrumb's own quick steps,
 /// say) just because the Flow alone read the unfolded list.
-/// `track` is [`crate::rail::build_level_track`]'s for `level`; a tile,
-/// which draws only the rail, passes an empty one.
+/// `track` is [`crate::rail::build_level_track`]'s for `level`.
 #[allow(clippy::too_many_arguments)]
 pub fn build_flow(
     rows: &[Row],
@@ -7785,10 +7579,7 @@ mod tests {
     /// `tape_running_agent_what`'s own " · "-separated pieces are in
     /// cut-from-the-right order -- context, then the tool, then the
     /// turn, never reordered -- since each shorter string is simply
-    /// the longest prefix of the one before it. The actual width-cut
-    /// (`oscilloscope`'s own `tape_agent_what_text`, which drops
-    /// whole pieces rather than trimming into one) has its own test
-    /// against a real rendered row.
+    /// the longest prefix of the one before it.
     #[test]
     fn tape_row_content_running_agent_cuts_from_the_right_at_narrow_widths() {
         let live = crate::model::AgentLive::from_value(&json!({
@@ -9103,418 +8894,6 @@ mod tests {
     // -------------------------------------------------------------
     // Signal (issue #688)
     // -------------------------------------------------------------
-
-    fn signal_node(
-        created_at: &str,
-        completed_at: Option<&str>,
-        sent: u64,
-        received: u64,
-    ) -> NodeMeta<'static> {
-        let mut n = tape_node(created_at, completed_at);
-        n.meta = crate::model::test_value(
-            json!({"tokens_sent": sent, "tokens_received": received, "adapter": "scripted", "model": "scripted-model"}),
-        );
-        n
-    }
-
-    /// What the tiles' shared scale is made from: the largest column,
-    /// never the run's total.
-    #[test]
-    fn build_signal_measures_the_largest_column_not_the_run_total() {
-        let rows = vec![
-            tape_row("prime.a", 1, "a", RowKind::Prompt, StatusKind::Done),
-            tape_row("prime.b", 1, "b", RowKind::Prompt, StatusKind::Done),
-            tape_row("prime.c", 1, "c", RowKind::Prompt, StatusKind::Done),
-        ];
-        let mut flat = BTreeMap::new();
-        for (name, end) in [
-            ("a", "2026-01-01T00:00:01.000Z"),
-            ("b", "2026-01-01T00:00:02.000Z"),
-            ("c", "2026-01-01T00:00:03.000Z"),
-        ] {
-            flat.insert(
-                format!("prime.{name}"),
-                signal_node("2026-01-01T00:00:00.000Z", Some(end), 300, 20),
-            );
-        }
-        let mut header = base_header();
-        header.run_start_ts = Some("2026-01-01T00:00:00Z".to_string());
-        header.tokens_sent = 900;
-        header.tokens_received = 60;
-        let model = RunModel::new();
-        let signal = build_signal(&rows, &header, &flat, &model, "2026-01-01T00:00:03.100Z");
-        assert_eq!(signal.largest_col_sent, 300);
-        assert_eq!(signal.largest_col_received, 20);
-    }
-
-    /// Two top-level prompts ending in the same 100 ms column sum
-    /// into that one column rather than each getting their own.
-    #[test]
-    fn build_signal_sums_two_prompts_ending_in_the_same_column() {
-        let rows = vec![
-            tape_row("prime.a", 1, "a", RowKind::Prompt, StatusKind::Done),
-            tape_row("prime.b", 1, "b", RowKind::Prompt, StatusKind::Done),
-        ];
-        let mut flat = BTreeMap::new();
-        flat.insert(
-            "prime.a".to_string(),
-            signal_node(
-                "2026-01-01T00:00:00.000Z",
-                Some("2026-01-01T00:00:03.050Z"),
-                100,
-                10,
-            ),
-        );
-        flat.insert(
-            "prime.b".to_string(),
-            signal_node(
-                "2026-01-01T00:00:00.000Z",
-                Some("2026-01-01T00:00:03.070Z"),
-                50,
-                5,
-            ),
-        );
-        let mut header = base_header();
-        header.run_start_ts = Some("2026-01-01T00:00:00Z".to_string());
-        header.tokens_sent = 150;
-        header.tokens_received = 15;
-        let model = RunModel::new();
-        let signal = build_signal(&rows, &header, &flat, &model, "2026-01-01T00:00:03.100Z");
-        // Bucket 30 spans [3.0s, 3.1s) -- both ends land there.
-        let bucket = &signal.buckets[30];
-        assert_eq!(bucket.sent, 150);
-        assert_eq!(bucket.received, 15);
-        assert!(
-            !signal.buckets[0..30]
-                .iter()
-                .any(|b| b.sent > 0 || b.received > 0)
-        );
-    }
-
-    /// A decision's own mark wins over a finished prompt's `✓` when
-    /// both land in the same column, matching `run2`'s own frame:
-    /// `◆` at the column three prompts and a decision share.
-    #[test]
-    fn build_signal_a_decision_mark_wins_over_a_prompt_mark_in_the_same_column() {
-        let mut gate = tape_row("prime.gate", 1, "gate", RowKind::If, StatusKind::Done);
-        let mut reply = tape_row(
-            "prime.gate.reply",
-            2,
-            "reply",
-            RowKind::Prompt,
-            StatusKind::Done,
-        );
-        gate.depth = 1;
-        reply.depth = 2;
-        let rows = vec![gate, reply];
-        let mut flat = BTreeMap::new();
-        let mut gate_node = signal_node(
-            "2026-01-01T00:00:03.000Z",
-            Some("2026-01-01T00:00:03.010Z"),
-            0,
-            0,
-        );
-        gate_node.branch = Some("then".to_string());
-        flat.insert("prime.gate".to_string(), gate_node);
-        flat.insert(
-            "prime.gate.reply".to_string(),
-            signal_node(
-                "2026-01-01T00:00:03.000Z",
-                Some("2026-01-01T00:00:03.050Z"),
-                10,
-                2,
-            ),
-        );
-        let mut header = base_header();
-        header.run_start_ts = Some("2026-01-01T00:00:00Z".to_string());
-        let model = RunModel::new();
-        let signal = build_signal(&rows, &header, &flat, &model, "2026-01-01T00:00:03.100Z");
-        let mark = signal
-            .marks
-            .iter()
-            .find(|(col, _)| *col == 30)
-            .map(|(_, m)| *m);
-        assert_eq!(mark, Some(SignalMark::Decision));
-    }
-
-    /// A running prompt's own live estimate grows the Now column,
-    /// never the column its own start time would otherwise place it
-    /// at.
-    #[test]
-    fn build_signal_a_running_prompts_live_estimate_lands_in_the_now_column() {
-        let rows = vec![tape_row(
-            "prime.a",
-            1,
-            "a",
-            RowKind::Prompt,
-            StatusKind::Running,
-        )];
-        let mut flat = BTreeMap::new();
-        let mut node = tape_node("2026-01-01T00:00:00.000Z", None);
-        node.meta = crate::model::test_value(json!({
-            "adapter": "scripted", "model": "scripted-model",
-            "live": {
-                "adapter": "scripted", "attempt": 0, "streaming": true,
-                "started_at": "2026-01-01T00:00:00.000Z",
-                "tokens_sent": 40, "tokens_received_estimate": 7,
-            }
-        }));
-        node.prompt_live = crate::model::PromptLive::from_value(&node.meta["live"]);
-        flat.insert("prime.a".to_string(), node);
-        let mut header = base_header();
-        header.run_start_ts = Some("2026-01-01T00:00:00Z".to_string());
-        let model = RunModel::new();
-        let now = "2026-01-01T00:00:00.650Z";
-        let signal = build_signal(&rows, &header, &flat, &model, now);
-        assert_eq!(signal.now_col, Some(6));
-        let bucket = &signal.buckets[6];
-        assert_eq!(bucket.sent, 40);
-        assert_eq!(bucket.received, 7);
-        assert!(bucket.received_live);
-    }
-
-    /// Issue #702's rule 4: an agent session's own live totals plot
-    /// one column per sighting (never only at the Now column, unlike
-    /// a prompt's running estimate), and the sum of its own columns
-    /// equals its final tokens exactly once it finishes.
-    #[test]
-    fn build_signal_an_agents_live_totals_plot_one_column_per_sighting() {
-        let plan = PlanTree::empty();
-        let mut model = RunModel::new();
-        let running_at = |sent: u64, received: u64, updated_at: &str| {
-            json!({"prime": {"value": null, "meta": {"completed_at": null},
-                "fixer": {"value": null, "meta": {
-                    "created_at": "2026-01-01T00:00:00.000Z", "completed_at": null,
-                    "provider": "agent",
-                    "live": {"engine": "pi", "updated_at": updated_at,
-                        "tokens_sent": sent, "tokens_received": received}
-                }}
-            }})
-        };
-        model.observe(
-            &running_at(2100, 40, "2026-01-01T00:00:00.350Z"),
-            &plan,
-            ProcessState::Running,
-        );
-        model.observe(
-            &running_at(4450, 90, "2026-01-01T00:00:01.350Z"),
-            &plan,
-            ProcessState::Running,
-        );
-        let finished = json!({"prime": {"value": null, "meta": {"completed_at": null},
-            "fixer": {"value": "done", "meta": {
-                "created_at": "2026-01-01T00:00:00.000Z",
-                "completed_at": "2026-01-01T00:00:02.050Z", "provider": "agent",
-                "tokens_sent_total": 11550, "tokens_received_total": 130
-            }}
-        }});
-        model.observe(&finished, &plan, ProcessState::Running);
-        let flat = crate::model::flatten_state(&finished);
-        let mut header = base_header();
-        header.run_start_ts = Some("2026-01-01T00:00:00Z".to_string());
-        let now = "2026-01-01T00:00:02.100Z";
-        let signal = build_signal(&[], &header, &flat, &model, now);
-        // The two live sightings land at their own observation
-        // columns (350ms and 1350ms since the run started, at 100ms
-        // per column); the remainder lands at the agent's own end
-        // (2050ms).
-        assert_eq!(signal.buckets[3].sent, 2100);
-        assert_eq!(signal.buckets[3].received, 40);
-        assert!(
-            !signal.buckets[3].sent_live,
-            "an agent's own tokens are exact, never live"
-        );
-        assert_eq!(signal.buckets[13].sent, 2350);
-        assert_eq!(signal.buckets[13].received, 50);
-        assert_eq!(signal.buckets[20].sent, 11550 - 4450);
-        assert_eq!(signal.buckets[20].received, 130 - 90);
-        let (total_sent, total_received) = signal
-            .buckets
-            .iter()
-            .fold((0u64, 0u64), |(s, r), b| (s + b.sent, r + b.received));
-        assert_eq!(total_sent, 11550);
-        assert_eq!(total_received, 130);
-    }
-
-    /// The agent's own sightings and a real prompt row's own
-    /// finished-column contribution must both land in the trace with
-    /// no overlap: `rows` carries a real `Prompt` row this time (the
-    /// earlier sighting test above passes none at all, so it alone
-    /// could never catch a prompt row's own column being counted
-    /// twice, or an agent's own sighting being dropped because a row
-    /// now exists for a different path).
-    #[test]
-    fn build_signal_an_agents_sightings_and_a_prompt_rows_own_column_both_count_with_no_overlap() {
-        let plan = PlanTree::empty();
-        let mut model = RunModel::new();
-        let running_at = |sent: u64, received: u64, updated_at: &str| {
-            json!({"prime": {"value": null, "meta": {"completed_at": null},
-                "ask": {"value": "ok", "meta": {
-                    "created_at": "2026-01-01T00:00:00.000Z",
-                    "completed_at": "2026-01-01T00:00:00.500Z",
-                    "adapter": "scripted", "model": "scripted-model",
-                    "tokens_sent": 100, "tokens_received": 10
-                }},
-                "fixer": {"value": null, "meta": {
-                    "created_at": "2026-01-01T00:00:00.000Z", "completed_at": null,
-                    "provider": "agent",
-                    "live": {"engine": "pi", "updated_at": updated_at,
-                        "tokens_sent": sent, "tokens_received": received}
-                }}
-            }})
-        };
-        model.observe(
-            &running_at(2100, 40, "2026-01-01T00:00:00.350Z"),
-            &plan,
-            ProcessState::Running,
-        );
-        let finished = json!({"prime": {"value": null, "meta": {"completed_at": null},
-            "ask": {"value": "ok", "meta": {
-                "created_at": "2026-01-01T00:00:00.000Z",
-                "completed_at": "2026-01-01T00:00:00.500Z",
-                "adapter": "scripted", "model": "scripted-model",
-                "tokens_sent": 100, "tokens_received": 10
-            }},
-            "fixer": {"value": "done", "meta": {
-                "created_at": "2026-01-01T00:00:00.000Z",
-                "completed_at": "2026-01-01T00:00:01.000Z", "provider": "agent",
-                "tokens_sent_total": 2100, "tokens_received_total": 40
-            }}
-        }});
-        model.observe(&finished, &plan, ProcessState::Running);
-        let flat = crate::model::flatten_state(&finished);
-        let rows = vec![
-            tape_row("prime.ask", 1, "ask", RowKind::Prompt, StatusKind::Done),
-            tape_row("prime.fixer", 1, "fixer", RowKind::Tool, StatusKind::Done),
-        ];
-        let mut header = base_header();
-        header.run_start_ts = Some("2026-01-01T00:00:00Z".to_string());
-        let now = "2026-01-01T00:00:01.100Z";
-        let signal = build_signal(&rows, &header, &flat, &model, now);
-        let (total_sent, total_received) = signal
-            .buckets
-            .iter()
-            .fold((0u64, 0u64), |(s, r), b| (s + b.sent, r + b.received));
-        // The prompt's own 100/10 (its own finished column) plus the
-        // agent's own 2100/40 (its sightings): 2200/50 total, neither
-        // counted twice nor dropped now that a row exists for both.
-        assert_eq!(total_sent, 2200);
-        assert_eq!(total_received, 50);
-        assert_eq!(signal.buckets[5].sent, 100, "the prompt's own column");
-        assert_eq!(signal.buckets[5].received, 10);
-    }
-
-    /// A finished prompt's node may already be gone from state (a
-    /// `use` child that declared `outputs:`): its column still counts
-    /// the tokens `RunModel::step_intervals` kept.
-    #[test]
-    fn build_signal_counts_a_prompt_whose_node_has_left_state() {
-        let mut drafts = tape_row(
-            "prime.drafts",
-            1,
-            "drafts",
-            RowKind::Loop,
-            StatusKind::Running,
-        );
-        drafts.loop_progress = Some(crate::render::LoopProgress {
-            done: 1,
-            total: Some(3),
-            eta_s: None,
-        });
-        let rows = vec![
-            drafts,
-            tape_row(
-                "prime.drafts.iter_0.draft",
-                3,
-                "draft",
-                RowKind::Prompt,
-                StatusKind::Done,
-            ),
-        ];
-        // `prime.drafts.iter_0.draft`'s own node has already left
-        // state by the time this frame builds -- only `model`'s own
-        // durable record still knows its tokens and when it
-        // finished.
-        let flat = BTreeMap::new();
-        let plan = PlanTree::empty();
-        let mut model = RunModel::new();
-        model.observe(
-            &json!({"prime": {"value": null, "meta": {"completed_at": null},
-                "drafts": {"iter_0": {"draft": {"value": null, "meta": {"created_at": "2026-01-01T00:00:00.000Z", "completed_at": null, "error": null}}}}
-            }}),
-            &plan,
-            ProcessState::Running,
-        );
-        model.observe(
-            &json!({"prime": {"value": null, "meta": {"completed_at": null},
-                "drafts": {"iter_0": {"draft": {"value": "ok", "meta": {"created_at": "2026-01-01T00:00:00.000Z", "completed_at": "2026-01-01T00:00:01.000Z", "error": null, "tokens_sent": 150, "tokens_received": 50}}}}
-            }}),
-            &plan,
-            ProcessState::Running,
-        );
-        let mut header = base_header();
-        header.run_start_ts = Some("2026-01-01T00:00:00Z".to_string());
-        let now = "2026-01-01T00:00:02.100Z";
-        let signal = build_signal(&rows, &header, &flat, &model, now);
-
-        assert_eq!(signal.buckets[10].sent, 150);
-        assert_eq!(signal.buckets[10].received, 50);
-    }
-
-    /// A running prompt's own live estimate marks its column
-    /// `received_live`; once the node finishes, the same column
-    /// carries the exact figure and `received_live` clears -- the
-    /// two are mutually exclusive, never both counted at once.
-    #[test]
-    fn build_signal_the_live_estimate_settles_to_the_exact_count_once() {
-        let rows_running = vec![tape_row(
-            "prime.a",
-            1,
-            "a",
-            RowKind::Prompt,
-            StatusKind::Running,
-        )];
-        let mut flat_running = BTreeMap::new();
-        let mut node = tape_node("2026-01-01T00:00:00.000Z", None);
-        node.meta = crate::model::test_value(json!({
-            "adapter": "scripted", "model": "scripted-model",
-            "live": {
-                "adapter": "scripted", "attempt": 0, "streaming": true,
-                "started_at": "2026-01-01T00:00:00.000Z",
-                "tokens_sent": 40, "tokens_received_estimate": 7,
-            }
-        }));
-        node.prompt_live = crate::model::PromptLive::from_value(&node.meta["live"]);
-        flat_running.insert("prime.a".to_string(), node);
-        let mut header = base_header();
-        header.run_start_ts = Some("2026-01-01T00:00:00Z".to_string());
-        let model = RunModel::new();
-        let now = "2026-01-01T00:00:00.650Z";
-        let running = build_signal(&rows_running, &header, &flat_running, &model, now);
-        assert!(running.buckets[6].received_live);
-        assert_eq!(running.buckets[6].received, 7);
-
-        let rows_done = vec![tape_row(
-            "prime.a",
-            1,
-            "a",
-            RowKind::Prompt,
-            StatusKind::Done,
-        )];
-        let mut flat_done = BTreeMap::new();
-        flat_done.insert(
-            "prime.a".to_string(),
-            signal_node(
-                "2026-01-01T00:00:00.000Z",
-                Some("2026-01-01T00:00:00.650Z"),
-                40,
-                9,
-            ),
-        );
-        let done = build_signal(&rows_done, &header, &flat_done, &model, now);
-        assert!(!done.buckets[6].received_live);
-        assert_eq!(done.buckets[6].received, 9);
-    }
 
     /// Issue #691's own follow-up: the Flow's status line and
     /// Totals deviation read `folded_rows` (the same `RenderState::
