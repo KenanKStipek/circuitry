@@ -7399,6 +7399,12 @@ pub fn draw_all_help(frame: &mut Frame, ctx: &DrawCtx) {
             "no config or run directory · directory gone",
         ),
         key_row("name", default, "a short name from the run's id"),
+        Line::from(vec![
+            Span::styled("▰", Style::default().fg(ctx.theme.accent_primary)),
+            Span::styled(" ▱", Style::default().fg(ctx.theme.dim)),
+            Span::styled(format!("{:13}", ""), default),
+            Span::styled("a step's tokens, a bar of up to 8 cells", default),
+        ]),
     ];
     frame.render_widget(
         Paragraph::new(lines).style(Style::default().bg(ctx.theme.bg_surface)),
@@ -30689,7 +30695,8 @@ effects:
         // -- the Tape's own `━`, say -- is already explained by
         // that screen's own Key, reachable with `?` there; All's own
         // Key only owes a line for what it adds itself (the grid's
-        // own `●`/`—`/`gone` and the run's own name).
+        // own `●`/`—`/`gone`, the run's own name and the token bar
+        // of a Tape tile).
         let mut key_text = terminal.backend().to_string();
         key_text.push_str(&lines_text(&flatten_help_blocks(&tape_help_key_rows(
             &ctx,
