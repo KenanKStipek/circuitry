@@ -4660,7 +4660,8 @@ rows below it are `doing`, `said` and `calls`, its last eight tool calls, latest
 transcript is parsed again only once the file has grown (`running_agent_transcript`). When the agent
 is selected and the Selected pane is high enough for all of those rows below the step's description,
 name and type, whatever its width, the pane shows them and the track leaves them out
-(`tui::lone_agent_in_pane`). In a lower pane, as at 80×24, they stay on the track.
+(`tui::lone_agent_in_pane`). In a lower pane, as at 80×24, they stay on the track. A line of an
+agent's pane wider than the pane ends in `⋯`.
 
 **Ahead.** With one call running, whatever its kind, the `ahead` table is below it: each waiting
 phase's usual time, its range, `runs N of M` and its `description:` (`Track::ahead`,

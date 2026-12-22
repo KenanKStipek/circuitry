@@ -269,6 +269,14 @@ fn window(spans: Spans, from: usize, width: usize) -> Line<'static> {
     Line::from(out)
 }
 
+/// `line` in at most `width` cells, its last one `⋯` when it is cut.
+pub fn cut_line(line: Line<'static>, width: usize) -> Line<'static> {
+    let style = line.style;
+    let spans = line.spans.into_iter();
+    let spans = spans.map(|s| (s.content.into_owned(), s.style)).collect();
+    window(spans, 0, width).style(style)
+}
+
 fn opened_rule(opened: &Opened, notch: Option<usize>, width: usize, styles: &Styles) -> Spans {
     let mut text = String::new();
     if let Some((kind, section)) = &opened.section {

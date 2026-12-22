@@ -16599,7 +16599,10 @@ fn flow_selected_step_lines(
                 Style::default().fg(ctx.theme.error),
             ));
         }
-        return lines;
+        return lines
+            .into_iter()
+            .map(|line| crate::flow_track::cut_line(line, content_width))
+            .collect();
     }
 
     let asked = match &step.detail {
@@ -20874,6 +20877,49 @@ mod golden_tests {
                 assert!(!pane.contains(other), "{pane}");
             }
         }
+    }
+
+    /// An agent's last words and its calls' targets are as long as the
+    /// agent makes them.
+    #[test]
+    fn the_flows_pane_cuts_an_agents_long_lines_with_an_ellipsis() {
+        use oscilloscope_core::names::display_width;
+        let theme = crate::theme::Theme::for_name(crate::theme::ThemeName::Terminal);
+        let zone = test_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let long = "a long line of words ".repeat(10);
+        let transcript = oscilloscope_core::transcript::build_transcript_view(
+            &[
+                serde_json::json!({"t": "2026-01-01T11:52:50Z", "type": "reply", "text": long}),
+                serde_json::json!({"t": "2026-01-01T11:52:51Z", "type": "tool_start", "id": 1, "tool": "bash", "target": long}),
+            ],
+            false,
+        );
+        let live = oscilloscope_core::model::AgentLive {
+            engine: Some("pi".to_string()),
+            turns: Some(4),
+            ..Default::default()
+        };
+        let step = agent_focused_step(Some(live), false, None, StatusKind::Running);
+        let lines = flow_selected_step_lines(
+            &step,
+            None,
+            Some(&transcript),
+            &ctx,
+            "2026-01-01T11:52:54Z",
+            None,
+            60,
+            false,
+        );
+        let texts: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
+        let cut: Vec<&String> = texts.iter().filter(|t| t.ends_with('⋯')).collect();
+        assert_eq!(cut.len(), 2, "{texts:#?}");
+        assert!(cut.iter().all(|t| display_width(t) == 60), "{texts:#?}");
     }
 
     /// Issue #641: two tool calls genuinely running at once (neither
