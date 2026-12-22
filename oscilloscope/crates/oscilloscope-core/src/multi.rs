@@ -623,7 +623,7 @@ pub fn build_tile(
     screen_kind: Screen,
     zone: &dyn ClockZone,
     now: &str,
-    history: Option<(&crate::history::EtaOutput, &crate::history::DocumentStats)>,
+    history: Option<&crate::history::DocumentStats>,
 ) -> TileRender {
     let mut rendered = crate::render::build_folded(
         document_label,
@@ -638,8 +638,15 @@ pub fn build_tile(
         true,
         &Default::default(),
     );
-    if let Some((eta, stats)) = history {
-        crate::history::apply_eta_to_header(&mut rendered.header, eta, stats, state, now);
+    if let Some(stats) = history {
+        crate::history::apply_history_to_header(
+            &mut rendered.header,
+            stats,
+            state,
+            model,
+            plan,
+            now,
+        );
     }
     let empty = Value::Null;
     let flat = model.flatten_run_state(state.unwrap_or(&empty));
@@ -1410,6 +1417,7 @@ mod tests {
             tokens_received: 50,
             cost_usd: None,
             steps,
+            phases: BTreeMap::new(),
         }
     }
 
@@ -1437,13 +1445,7 @@ mod tests {
             ok_record("r2", "2026-01-01T00:01:00Z", 100.0, "h1"),
             ok_record("r3", "2026-01-01T00:02:00Z", 100.0, "h1"),
         ];
-        let stats = crate::history::compute_stats(&records, Some("h1"));
-        let eta_input = crate::history::EtaInput {
-            now_offset_s: 0.0,
-            finished_steps: Vec::new(),
-            running_step: None,
-        };
-        let eta = crate::history::compute_eta(&stats, &eta_input);
+        let stats = crate::history::compute_stats(&records, Some("h1"), &plan);
         let render = build_tile(
             "alpha.yml",
             "cof",
@@ -1453,7 +1455,7 @@ mod tests {
             Screen::Tape,
             &chrono::FixedOffset::east_opt(0).unwrap(),
             "2026-01-01T00:00:00Z",
-            Some((&eta, &stats)),
+            Some(&stats),
         );
         let TileScreen::Tape(tape) = &render.screen else {
             panic!("expected a Tape tile");
@@ -1502,13 +1504,7 @@ mod tests {
             ok_record("r1", "2026-01-01T00:00:00Z", 100.0, "h1"),
             ok_record("r2", "2026-01-01T00:01:00Z", 100.0, "h1"),
         ];
-        let stats = crate::history::compute_stats(&records, Some("h1"));
-        let eta_input = crate::history::EtaInput {
-            now_offset_s: 0.0,
-            finished_steps: Vec::new(),
-            running_step: None,
-        };
-        let eta = crate::history::compute_eta(&stats, &eta_input);
+        let stats = crate::history::compute_stats(&records, Some("h1"), &plan);
         let render = build_tile(
             "alpha.yml",
             "cof",
@@ -1518,7 +1514,7 @@ mod tests {
             Screen::Tape,
             &chrono::FixedOffset::east_opt(0).unwrap(),
             "2026-01-01T00:00:00Z",
-            Some((&eta, &stats)),
+            Some(&stats),
         );
         let TileScreen::Tape(tape) = &render.screen else {
             panic!("expected a Tape tile");

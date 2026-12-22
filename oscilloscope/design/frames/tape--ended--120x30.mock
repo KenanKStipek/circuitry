@@ -5,9 +5,9 @@
 #! state: ended
 #! theme: catppuccin-mocha
 #! note: data: osi-spike/demo/run2 (events.jsonl, state.json), frozen 3.62 s after run_start; cof 0.1.0 + scripted adapter, so prompts finish instantly and tokens arrive as bursts
-#! note: invented: nothing. ETA reads — because this document has no run history
+#! note: invented: nothing. ETA is the time the run ended
 #! note: craft-ok CR6 a 14-effect demo run leaves rows free; a real run fills them
-#! note: usual = median of 3 real history runs (demo/hist); ETA = run start + usual wall time
+#! note: usual = median of 3 real history runs (demo/hist)
 #! region r1 header 0,0,120,1
 #! region r2 list 0,1,76,27 Tape · 12 Done · 0 Running · 0 Ahead · ▰ = 50 t
 #! region r3 detail 76,1,44,27 Run · Ended
@@ -39,7 +39,7 @@
 {border.focus}│                                                                          │{/}{border.default}│{/}{fg.default}                                          {/}{border.default}│{/}
 {border.focus}│                                                                          │{/}{border.default}│{/}{fg.default}                                          {/}{border.default}│{/}
 {border.focus}│{/}{border.default}──────────────────────────────────────────────────────────────────────────{/}{border.focus}│{/}{border.default}│{/}{fg.default}                                          {/}{border.default}│{/}
-{border.focus}│ {/}{fg.default bold}Totals {/}{fg.default}↑1.3k ↓94 · {/}{fg.default bold}1.4 kt  +6% {/}{fg.muted}Usual  {/}{fg.default}14/14 {/}{fg.muted}Effects  ETA {/}{fg.faint}—  {/}{fg.muted}Cost {/}{fg.faint}—       {/}{border.focus}│{/}{border.default}│{/}{fg.default}                                          {/}{border.default}│{/}
+{border.focus}│ {/}{fg.default bold}Totals {/}{fg.default}↑1.3k ↓94 · {/}{fg.default bold}1.4 kt  +6% {/}{fg.muted}Usual  {/}{fg.default}14/14 {/}{fg.muted}Effects  ETA {/}{fg.default}12:50:52  {/}{fg.muted}Cost {/}{fg.faint}—{/}{border.focus}│{/}{border.default}│{/}{fg.default}                                          {/}{border.default}│{/}
 {border.focus}╰──────────────────────────────────────────────────────────────────────────╯{/}{border.default}╰──────────────────────────────────────────╯{/}
 {status.success} ✓ {/}{fg.default}run ok · 1.4 kt · 5.1s {/}{fg.faint}· 1 handled failure · flaky{/}{fg.default}                                                                   {/}
 {accent.primary bold on:statusbar.bg} ↑↓ {/}{fg.default on:statusbar.bg}Select  {/}{accent.primary bold on:statusbar.bg}enter {/}{fg.default on:statusbar.bg}Open  {/}{accent.primary bold on:statusbar.bg}tab {/}{fg.default on:statusbar.bg}Focus  {/}{accent.primary bold on:statusbar.bg}p {/}{fg.default on:statusbar.bg}Previews  {/}{accent.primary bold on:statusbar.bg}t {/}{fg.default on:statusbar.bg}Tokens  {/}{accent.primary bold on:statusbar.bg}0-3 {/}{fg.default on:statusbar.bg}Screens                                     {/}{accent.primary bold on:statusbar.bg}? {/}{fg.default on:statusbar.bg}Help  {/}{accent.primary bold on:statusbar.bg}q {/}{fg.default on:statusbar.bg}Quit {/}

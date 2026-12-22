@@ -1329,12 +1329,89 @@ enum EventEnd {
 /// By how many rows the list has, and whether there is a plan.
 type LastFinishedByRows = HashMap<(usize, bool), Option<SignalLastFinished>>;
 
+/// A number no earlier call in this process returned.
+pub(crate) fn next_id() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+/// What the state last observed says of one step of the run's own level.
+#[derive(Debug, Default, PartialEq)]
+struct PhaseNode {
+    created_at: Option<String>,
+    ended: bool,
+    /// Finished in the run a resumed one started from (issue #936).
+    reused: bool,
+    /// The earliest `created_at` under it, while it has none itself.
+    first_below: Option<String>,
+}
+
+/// A resumed run's saved node (issue #936), created ahead of
+/// `run_start`, says when no unfinished phase started.
+fn phase_nodes(
+    flat: &BTreeMap<String, NodeMeta>,
+    run_start: Option<chrono::DateTime<chrono::FixedOffset>>,
+) -> BTreeMap<String, PhaseNode> {
+    let started_in_run = |node: &NodeMeta| {
+        let created = node
+            .created_at
+            .as_deref()
+            .and_then(crate::diff::parse_instant);
+        created.is_none_or(|created| run_start.is_none_or(|start| created >= start))
+    };
+    let mut phases: BTreeMap<String, PhaseNode> = BTreeMap::new();
+    for (path, node) in flat {
+        let Some(relative) = path.strip_prefix("prime.") else {
+            continue;
+        };
+        let Some((name, _)) = relative.split_once('.') else {
+            let ended = node.completed_at.is_some();
+            let phase = PhaseNode {
+                created_at: node
+                    .created_at
+                    .clone()
+                    .filter(|_| ended || started_in_run(node)),
+                ended,
+                reused: ended && !started_in_run(node),
+                first_below: None,
+            };
+            phases.insert(relative.to_string(), phase);
+            continue;
+        };
+        // A path sorts before every path under it.
+        if !phases.contains_key(name) {
+            phases.insert(name.to_string(), PhaseNode::default());
+        }
+        let phase = phases.get_mut(name).expect("inserted above");
+        if phase.created_at.is_some() || !started_in_run(node) {
+            continue;
+        }
+        if let Some(ts) = &node.created_at {
+            let earlier = phase.first_below.as_deref().is_none_or(|first| {
+                crate::diff::parse_instant(ts) < crate::diff::parse_instant(first)
+            });
+            if earlier {
+                phase.first_below = Some(ts.clone());
+            }
+        }
+    }
+    phases
+}
+
 /// Tracks per-path status across a run's observations, from state alone
 /// (DESIGN.md §2.1's "From state alone (best effort)" rules) plus
 /// whatever `--events` has arrived (#419): a stream from a `cof`
 /// without `--events` simply never calls `observe_event`, so every
 /// status still comes from `observe`'s own state-only rules.
 pub struct RunModel {
+    /// [`Self::id`].
+    id: u64,
+    /// [`Self::revision`].
+    revision: u64,
+    phase_nodes: BTreeMap<String, PhaseNode>,
+    /// Whether `phase_nodes` is still to be read from the state the
+    /// next [`Self::observe`] gets.
+    phase_nodes_due: bool,
     last_created_at: BTreeMap<String, String>,
     /// A path's own `created_at` the last time it was seen not running
     /// with an error set -- a later running sighting with the *same*
@@ -1467,6 +1544,8 @@ pub struct RunModel {
     /// in again -- `recorded_state_intervals` for the state-sourced
     /// half, `id` uniqueness for the events-sourced half.
     step_intervals: Vec<StepInterval>,
+    /// [`Self::backfilled_intervals`].
+    backfilled_intervals: Vec<usize>,
     /// Every token ever folded into [`Self::seen_token_totals`] so
     /// far (issue #872) -- updated wherever an interval's own
     /// tokens become known, in [`Self::push_step_interval`] (a
@@ -1484,6 +1563,8 @@ pub struct RunModel {
     /// [`Self::seen_tokens_sent_total`]'s own counterpart for
     /// received tokens.
     seen_tokens_received_total: u64,
+    /// What every finished interval cost, kept the same way.
+    seen_cost: SeenCost,
     /// `step_intervals` indices, by path, still waiting for
     /// `push_state_interval`'s own backfill (issue #780): pushed
     /// alongside an events-sourced interval with no tokens of its
@@ -1794,6 +1875,46 @@ pub struct StepInterval {
     pub tokens_cached_in: Option<u64>,
 }
 
+/// What the finished calls of a run cost, and how many of their tokens
+/// that covers ([`RunModel::seen_cost`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct SeenCost {
+    pub usd: f64,
+    /// The tokens of the calls that reported a cost above zero.
+    pub priced_tokens: u64,
+    /// The tokens of the calls that reported none, or zero.
+    pub unpriced_tokens: u64,
+}
+
+impl SeenCost {
+    fn figures(interval: &StepInterval) -> (Option<f64>, u64) {
+        let tokens = interval.tokens_sent.unwrap_or(0) + interval.tokens_received.unwrap_or(0);
+        (interval.cost_usd.filter(|usd| *usd > 0.0), tokens)
+    }
+
+    fn add(&mut self, interval: &StepInterval) {
+        match Self::figures(interval) {
+            (Some(usd), tokens) => {
+                self.usd += usd;
+                self.priced_tokens += tokens;
+            }
+            (None, tokens) => self.unpriced_tokens += tokens,
+        }
+    }
+
+    /// Takes back what [`Self::add`] counted for an interval whose
+    /// figures are about to be replaced.
+    fn remove(&mut self, interval: &StepInterval) {
+        match Self::figures(interval) {
+            (Some(usd), tokens) => {
+                self.usd -= usd;
+                self.priced_tokens -= tokens;
+            }
+            (None, tokens) => self.unpriced_tokens -= tokens,
+        }
+    }
+}
+
 /// [`RunModel::step_intervals`]'s own bound (issue #649).
 pub(crate) const MAX_STEP_INTERVALS: usize = 50_000;
 
@@ -1881,6 +2002,10 @@ pub struct ProgressSample {
 impl RunModel {
     pub fn new() -> Self {
         RunModel {
+            id: next_id(),
+            revision: next_id(),
+            phase_nodes: BTreeMap::new(),
+            phase_nodes_due: true,
             last_created_at: BTreeMap::new(),
             last_failed_created_at: BTreeMap::new(),
             dispatch: BTreeMap::new(),
@@ -1910,8 +2035,10 @@ impl RunModel {
             start_ts_by_id: BTreeMap::new(),
             paths_with_id_events: BTreeSet::new(),
             step_intervals: Vec::new(),
+            backfilled_intervals: Vec::new(),
             seen_tokens_sent_total: 0,
             seen_tokens_received_total: 0,
+            seen_cost: SeenCost::default(),
             unfilled_token_intervals: BTreeMap::new(),
             pending_state_tokens: BTreeMap::new(),
             pending_state_tokens_order: VecDeque::new(),
@@ -1939,10 +2066,59 @@ impl RunModel {
         }
     }
 
+    /// No two models share one.
+    pub(crate) fn id(&self) -> u64 {
+        self.id
+    }
+
+    /// Changes when one of the run's phases may have started or ended,
+    /// or the run has: what the ETA is worked out from.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// When the phase `name` started: its own node's time, else its
+    /// `start` event's, else the earliest under it.
+    pub(crate) fn phase_started_at(&self, name: &str) -> Option<&str> {
+        let node = self.phase_nodes.get(name);
+        node.and_then(|node| node.created_at.as_deref())
+            .or_else(|| self.event_started_at(&format!("prime.{name}")))
+            .or_else(|| node.and_then(|node| node.first_below.as_deref()))
+    }
+
+    pub(crate) fn phase_ended(&self, name: &str) -> bool {
+        self.phase_nodes.get(name).is_some_and(|node| node.ended)
+            || self.path_ended_by_events(&format!("prime.{name}"))
+    }
+
+    /// Whether a resumed run took the phase `name` from its saved state,
+    /// finished: that says nothing of how far this run has come.
+    pub(crate) fn phase_reused(&self, name: &str) -> bool {
+        self.phase_nodes.get(name).is_some_and(|node| node.reused)
+    }
+
+    /// Says that the state given to [`Self::observe`] from now on is a
+    /// new one. The phases are read from the first state a model gets,
+    /// then once after each call, or when an event changes which of a
+    /// resumed run's saved nodes wait; not on every redraw.
+    pub fn state_changed(&mut self) {
+        self.phase_nodes_due = true;
+    }
+
     /// Feeds one parsed `--events` line in (DESIGN.md §2.1's "With
     /// events (exact)" table, §3's ordering/abort rules).
     pub fn observe_event(&mut self, event: &Event) {
         self.has_unobserved_change = true;
+        let moves_a_phase = match event {
+            Event::Start { path, .. } | Event::End { path, .. } => path
+                .strip_prefix("prime.")
+                .is_some_and(|name| !name.contains('.')),
+            Event::RunEnd { .. } => true,
+            _ => false,
+        };
+        if moves_a_phase {
+            self.revision = next_id();
+        }
         match event {
             Event::Dispatch {
                 path,
@@ -2533,6 +2709,7 @@ impl RunModel {
             self.seen_tokens_sent_total += interval.tokens_sent.unwrap_or(0);
             self.seen_tokens_received_total += interval.tokens_received.unwrap_or(0);
         }
+        self.seen_cost.add(&interval);
         if self.step_intervals.len() >= MAX_STEP_INTERVALS {
             self.overflowed_total_passes += 1;
             self.bump_overflowed_minute(&interval.start_ts);
@@ -2706,10 +2883,16 @@ impl RunModel {
                 .and_then(Vec::pop)
             {
                 let interval = &mut self.step_intervals[index];
+                let tokens_before = (interval.tokens_sent, interval.tokens_received);
+                self.seen_cost.remove(interval);
                 interval.tokens_sent = tokens_sent;
                 interval.tokens_received = tokens_received;
                 interval.cost_usd = cost_usd;
                 interval.tokens_cached_in = tokens_cached_in;
+                self.seen_cost.add(interval);
+                if tokens_before != (tokens_sent, tokens_received) {
+                    self.backfilled_intervals.push(index);
+                }
                 if tokens_sent.is_some() {
                     self.note_interval_with_tokens(path, index);
                 }
@@ -2808,6 +2991,14 @@ impl RunModel {
         &self.step_intervals
     }
 
+    /// The indices in [`Self::step_intervals`] of the intervals whose
+    /// tokens changed after they were pushed, in the order they did,
+    /// each once: a tool's `end` line has none, so in most runs that is
+    /// nearly every step. Only ever grows.
+    pub(crate) fn backfilled_intervals(&self) -> &[usize] {
+        &self.backfilled_intervals
+    }
+
     /// Every token osi has ever actually seen, summed over every
     /// finished interval it has recorded (issue #857) --
     /// monotonically increasing across a run, never reduced merely
@@ -2821,6 +3012,13 @@ impl RunModel {
     /// this long keeps going.
     pub fn seen_token_totals(&self) -> (u64, u64) {
         (self.seen_tokens_sent_total, self.seen_tokens_received_total)
+    }
+
+    /// What every call osi has seen finish cost (issue #950), under the
+    /// same rule as [`Self::seen_token_totals`]: a call whose node left
+    /// the state still counts.
+    pub fn seen_cost(&self) -> SeenCost {
+        self.seen_cost
     }
 
     /// Every cached-input token osi has ever seen for a path that
@@ -3396,8 +3594,18 @@ impl RunModel {
             self.last_finished.get_mut().clear();
         }
         let mut flat = flatten_state(state);
+        let waited = std::mem::take(&mut self.waiting_saved_nodes);
         self.note_saved_nodes(state, &flat, plan);
         flat.retain(|path, _| !self.waiting_saved_nodes.contains(path));
+        // An event can change which saved nodes wait with no new state.
+        if self.phase_nodes_due || waited != self.waiting_saved_nodes {
+            self.phase_nodes_due = false;
+            let phase_nodes = phase_nodes(&flat, self.run_start_instant(state));
+            if phase_nodes != self.phase_nodes {
+                self.phase_nodes = phase_nodes;
+                self.revision = next_id();
+            }
+        }
         let mut rows = BTreeMap::new();
 
         for (path, node) in &flat {
@@ -6285,6 +6493,62 @@ mod tests {
         assert_eq!(intervals[0].tokens_sent, Some(348));
         assert_eq!(intervals[0].tokens_received, Some(41));
         assert_eq!(intervals[0].cost_usd, Some(0.012));
+    }
+
+    /// The state's figures for a finished call replace what its `end`
+    /// line gave: its cost doesn't count twice, and its tokens count.
+    #[test]
+    fn seen_cost_takes_a_calls_figures_from_state_in_place_of_its_end_lines() {
+        let mut model = RunModel::new();
+        let calls = [("prime.priced", Some(0.5)), ("prime.unpriced", None)];
+        for (id, (path, cost_usd)) in (1..).zip(calls) {
+            model.observe_event(&Event::Start {
+                ts: "2026-01-01T00:00:00Z".to_string(),
+                id: Some(id),
+                path: path.to_string(),
+                label: None,
+            });
+            model.observe_event(&Event::End {
+                ts: "2026-01-01T00:00:05Z".to_string(),
+                id: Some(id),
+                path: path.to_string(),
+                ok: true,
+                ms: Some(5000),
+                error: None,
+                tokens_sent: None,
+                tokens_received: None,
+                tokens_cached_in: None,
+                tokens_cache_write: None,
+                cost_usd,
+            });
+        }
+        let by_events = SeenCost {
+            usd: 0.5,
+            ..Default::default()
+        };
+        assert_eq!(model.seen_cost(), by_events);
+
+        let node = |cost_usd: Option<f64>| {
+            json!({"value": "ok", "meta": {
+                "created_at": "2026-01-01T00:00:00Z",
+                "completed_at": "2026-01-01T00:00:05Z",
+                "error": null,
+                "tokens_sent": 90,
+                "tokens_received": 10,
+                "cost_usd": cost_usd
+            }})
+        };
+        let state = json!({"prime": {"value": null, "meta": {"completed_at": null},
+            "priced": node(Some(0.75)), "unpriced": node(None)
+        }});
+        model.observe(&state, &PlanTree::empty(), ProcessState::Running);
+        model.observe(&state, &PlanTree::empty(), ProcessState::Running);
+        let with_state = SeenCost {
+            usd: 0.75,
+            priced_tokens: 100,
+            unpriced_tokens: 100,
+        };
+        assert_eq!(model.seen_cost(), with_state);
     }
 
     /// Issue #872: state can show an id-paired pass already finished

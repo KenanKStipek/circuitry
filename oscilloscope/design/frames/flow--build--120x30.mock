@@ -8,7 +8,7 @@
 #! note: invented: nothing
 #! region r1 header 0,0,120,1
 #! region r2 chart 0,1,120,19 Flow · 20/50 · ▰ = 500 t · Following
-#! region r3 detail 0,20,62,8 Pass 1 · pass 1 · Selected
+#! region r3 detail 0,20,62,8 Pass 1 · repo-a · Selected
 #! region r4 log 62,20,58,8 Story · Decisions and Failures
 #! region r5 keybar 0,29,120,1
 #! focus r2
@@ -30,12 +30,12 @@
 {border.focus}│    ╠═ {/}{accent.primary bold}● {/}{fg.default}ui/orders/detail.ts                 1.6s  {/}{accent.primary bold}prompt {/}{fg.faint}· {/}{fg.default}thinking 1.4s                                             {/}{border.focus}│{/}
 {border.focus}│    ╚═ {/}{fg.muted}+ 1 more running · 2 more done · 6 waiting                                                                     {/}{border.focus}│{/}
 {border.focus}│{/}{border.default}──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────{/}{border.focus}│{/}
-{border.focus}│ {/}{fg.default bold}Totals {/}{fg.faint}≈↑408k {/}{fg.muted}(318 kt cached) {/}{fg.faint}↓3.4k · 411 kt  {/}{accent.primary bold}-35% {/}{fg.muted}Usual  {/}{fg.default}20/50 {/}{fg.muted}Effects  ETA {/}{fg.default}17:49:29, +17s if fix runs  {/}{fg.muted}Cost {/}{fg.default}≥$0.40 {/}{border.focus}│{/}
+{border.focus}│ {/}{fg.default bold}Totals {/}{fg.faint}≈↑408k {/}{fg.muted}(318 kt cached) {/}{fg.faint}↓3.4k · 411 kt  {/}{accent.primary bold}-2% {/}{fg.muted}Usual  {/}{fg.default}20/50 {/}{fg.muted}Effects  ETA {/}{fg.default}17:49:29, +17s if fix runs  {/}{fg.muted}Cost {/}{fg.default}≥$0.40  {/}{border.focus}│{/}
 {border.focus}╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯{/}
-{border.default}╭─ {/}{fg.default bold}Pass 1 · pass 1 · Selected {/}{border.default}───────────────────────────────╮╭─ {/}{fg.default bold}Story · Decisions and Failures {/}{border.default}───────────────────────╮{/}
-{border.default}│ {/}{fg.muted}Status   {/}{accent.primary bold}● Running  {/}{fg.default}edit_files · 9.7s · slot 1             {/}{border.default}││ {/}{fg.faint}17:47:46 {/}{accent.secondary bold}◆ {/}{fg.default}reuse_checkout → else                       {/}{border.default}│{/}
-{border.default}│ {/}{fg.muted}Plan_files{/}{status.success}✓ Done  {/}{fg.default}↑29.9k {/}{fg.muted}(23.6 kt cached) {/}{fg.default}↓162 · {/}{fg.default bold}30.1 kt  {/}{accent.primary bold}-{/}{border.default}││ {/}{fg.faint}17:47:48 {/}{accent.secondary bold}⟳ {/}{fg.default}repos · 2 passes · 2 wide                   {/}{border.default}│{/}
-{border.default}│ {/}{fg.muted}Edit_files{/}{accent.secondary bold}⟳ {/}{fg.default}pass 4 of 10                                   {/}{border.default}││ {/}{fg.faint}17:47:51 {/}{accent.secondary bold}◆ {/}{fg.default}clean_first → else                          {/}{border.default}│{/}
+{border.default}╭─ {/}{fg.default bold}Pass 1 · repo-a · Selected {/}{border.default}───────────────────────────────╮╭─ {/}{fg.default bold}Story · Decisions and Failures {/}{border.default}───────────────────────╮{/}
+{border.default}│ {/}{fg.muted}Status      {/}{accent.primary bold}● Running  {/}{fg.default}edit_files · 9.7s · slot 1          {/}{border.default}││ {/}{fg.faint}17:47:46 {/}{accent.secondary bold}◆ {/}{fg.default}reuse_checkout → else                       {/}{border.default}│{/}
+{border.default}│ {/}{fg.muted}Plan_files  {/}{status.success}✓ Done  {/}{fg.default}↑29.9k {/}{fg.muted}(23.6 kt cached) {/}{fg.default}↓162 · {/}{fg.default bold}30.1 kt {/}{border.default}││ {/}{fg.faint}17:47:48 {/}{accent.secondary bold}⟳ {/}{fg.default}repos · 2 passes · 2 wide                   {/}{border.default}│{/}
+{border.default}│ {/}{fg.muted}Edit_files  {/}{accent.secondary bold}⟳ {/}{fg.default}pass 4 of 10                                 {/}{border.default}││ {/}{fg.faint}17:47:51 {/}{accent.secondary bold}◆ {/}{fg.default}clean_first → else                          {/}{border.default}│{/}
 {border.default}│                                                            ││ {/}{fg.faint}17:47:51 {/}{accent.secondary bold}⟳ {/}{fg.default}iter_1 › edit_files · 12 passes · 4 wide    {/}{border.default}│{/}
 {border.default}│                                                            ││ {/}{fg.faint}17:47:51 {/}{accent.secondary bold}◆ {/}{fg.default}clean_first → then                          {/}{border.default}│{/}
 {border.default}│                                                            ││ {/}{fg.faint}17:47:52 {/}{accent.secondary bold}⟳ {/}{fg.default}iter_0 › edit_files · 10 passes · 4 wide    {/}{border.default}│{/}
