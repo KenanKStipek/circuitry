@@ -1325,10 +1325,9 @@ impl App {
                     self.screen = screen;
                 }
             }
-            // Issue #678: `T` cycles the theme (moved from `t`,
-            // which the Tape now uses for its own token column and the
-            // Flow for its timeline); `p` below is a no-op on every
-            // other screen.
+            // Issue #678: `T` cycles the theme; `t` is the Tape's token
+            // column and the Flow's timeline. `p` below is a no-op on
+            // every other screen.
             KeyCode::Char('T') => return Action::CycleTheme,
             KeyCode::Char('t') if self.screen == Screen::Tape => {
                 self.tape_tokens_view = !self.tape_tokens_view;
