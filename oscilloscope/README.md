@@ -287,9 +287,8 @@ running label fixed at the Now column. Below that, cross-run Totals
 what's running now, tokens, share, done) with a cursor, and Readings.
 
 - **Keys:** `←→` scrub a column cursor, clamped to Now (it never
-  scrubs into the future); it moves Peak and Quiet the same way Signal's
-  own scrub cursor does. `n` returns to Now; `↑↓` select a run in the
-  Per Run table, which scrolls to keep the cursor in view once the runs
+  scrubs into the future); Peak and Quiet read the trace up to it. `n`
+  returns to Now; `↑↓` select a run in the Per Run table, which scrolls to keep the cursor in view once the runs
   outgrow it; `enter` opens the selected run full-screen on its Signal
   screen -- `esc` from it returns to the Combined Signal, not the grid;
   `esc` on the Combined Signal returns to the grid, with its own focus
@@ -307,8 +306,8 @@ On a TTY, `osi <doc>` and `osi watch <dir>` show the interactive terminal UI
 stdout (a pipe, a file, `CI` set), keeps the plain stream unchanged.
 
 osi has four screens, switched with `0`-`3`: the Tape (`0`, the
-default for both `osi <doc>` and `osi watch`), Signal (`1`, the
-token trace, below), Flow (`2`, the rail as control flow, below) and
+default for both `osi <doc>` and `osi watch`), Signal (`1`, when the
+tokens were used and by which phase, below), Flow (`2`, the rail as control flow, below) and
 the Store (`3`, where the run's tokens went, below). Selection,
 follow, folding, filters and collapsed rows live on `keys::App`
 outside the `screen` field, so switching never touches them; each of
@@ -446,10 +445,8 @@ The selection is one, shared across all four screens: switching
 with `0`-`3` keeps the same effect selected, wherever it names a
 row each screen actually has (the Store's own table cursor lands on
 the nearest ancestor with tokens of its own when the effect itself
-has none; the Signal's own scrub cursor sits at the selected
-effect's own column, its end time once finished, its start while
-still running, until an actual `←→` scrub moves it, and the
-selection, to wherever the cursor then lands). Once a run has ended,
+has none; the Signal selects the row of its ledger the effect is
+in, the innermost one shown). Once a run has ended,
 the selection starts on the run's own most notable row (a handled
 failure, or else the last one), and the detail pane shows the run
 summary for as long as it stays there; moving the selection shows
@@ -481,65 +478,50 @@ terminal, only that one final line is ever printed.
 
 ### The Signal (`1`)
 
-The trace is one column per 100 ms since the run's own start: tokens
-sent to the model rise above a fixed axis, tokens received fall
-below it, both in the run's own fixed unit (`600 t`/`80 t` by
-default, or derived from history's own usual largest step the same
-way the Tape's own bar unit is — 1.5x it, rounded up to the nearest
-of a doubling series, never sliding once the run has started). A
-`✓` on the axis marks a finished prompt, a `◆` a decision; the Now
-sweep (`┃`) is bold, the axis ahead of it dashed. Seconds marks run
-along the bottom; the Now sweep's own label replaces the marks it
-covers, followed by `Ahead · plan order · usually ends <clock>` once
-there's a whole-run usual to name. Step rows under the axis show
-each top-level entry that has started, at its own column: a
-finished prompt's tokens and deviation and the first words of its
-reply, a tool as a bar across its own duration, a decision with the
-steps its taken branch released, a loop as a bar to Now with how
-many passes are running and queued — the plan still ahead trails the
-last such row, faint.
+When the run's tokens were used, which phase used them, and what is
+still to come.
 
-The Now pane lists the currently running leaves with their own slot,
-a pass waiting for one, the active loop's own progress and per-pass
-tokens, the last burst (how long ago, its tokens, how many prompts)
-and the next prompt in plan order with its usual tokens. Readings
-shows the run's own sent, received, their ratio, the largest column
-(tokens and clock), the single largest finished prompt, and how long
-since the last burst.
+The chart is input tokens per minute over the whole run, so a column
+covers more time as the run gets longer; the title says how much
+(`0.5s per Column`). `█` is new input and `░` is input read again from
+cache. A call's input is spread evenly over the time it took, and an
+agent's over each of its turns when the engine recorded their starts.
+A running prompt has no exact count before its reply, so it isn't
+drawn; a text beside the chart says how many those are. The scale is
+linear and starts at 0. Its top only grows while the run goes on, and
+fits the largest column once the run has ended. Beside the chart are
+the peak with its time, and the rate over the last minute (`so far` in
+a younger run, the mean of the run once it has ended). Under it are
+the time, `Now`, and each phase's span.
 
-A running agent session's own tokens plot on the trace too, one
-column per increase actually observed (sent above, received below),
-at the time each was seen -- not only in the Now column the way a
-running prompt's own estimate does -- so the sum of its own columns
-always equals its final tokens once it finishes, even for a session
-osi never once saw running or one that was retried along the way.
-Readings' own Peak, Largest and Quiet read the trace's own columns
-up to the cursor; Sent and Received instead always read the same
-live-inclusive total the run's own Totals do, never cut at the
-scrub cursor, since the trace's own columns alone leave out
-anything with no column of its own (a model-mode decision's own
-tokens, say).
+The ledger under the chart has one row per phase, in plan order: a bar
+(`▰` used, `▱` still to come), its tokens, its share of the run so
+far, the usual tokens from earlier runs with the deviation from them,
+its cost, and its calls. A waiting phase shows its usual figures. The
+running phase is open: its lanes and their steps, or what its only
+call is doing. Finished phases open in the rows to spare, the largest
+first; when the phases don't fit, those without tokens fold into one
+row, then those ahead, then the smallest finished ones. `Spent` splits
+the tokens between agents and prompts, and `Ahead` is what is usually
+left of the run. Usual figures and `Ahead` need three earlier runs.
 
-With no explicit scrub, the cursor sits at the selected effect's own
-column instead of always at Now -- its end time once finished, its
-start while it is still running. `←`/`→` scrub it freely along the
-axis, drawn distinctly from the Now sweep, turning follow off; the
-selection then follows whichever step the cursor lands on. `n`
-returns it to Now, and moves which column Readings' own Peak,
-Largest and Quiet read up to. `+`/`-` zoom the column width from
-50 ms to 1 s (100 ms the default), and return a scrubbed cursor to
-Now. `⏎` opens the step under the cursor full-screen, the same
-shared full-screen step every other screen opens, and only while
-there's a step under the cursor to show at all. A run longer than
-the pane is wide scrolls to keep the cursor (Now, while following
-it) on screen.
+| Key | Action |
+|---|---|
+| `↑` / `↓` / `j` / `k` | select a row of the ledger, turning follow off |
+| `⏎` | fold or open a phase; on a row that is a single call, open its step full-screen, and back |
+| `f` | follow the running phase again (on by default) |
+| `0`-`3` | switch screens (Tape, Signal, Flow, Store) |
+| `?` | help |
 
-At 120 columns and 30 rows and up, the trace sits above the Now pane
-and Readings side by side; 80–119 columns, or rows 24–29 even at full
-width, Readings drops and the Now pane keeps only the running rows,
-with a shortened title; below 80 columns the Signal isn't offered,
-bouncing back to the Tape on its own if the terminal shrinks below
-it while Signal is on screen.
+`c`, `q` and Ctrl-C do what they do on the Flow, below. Until you
+select a row, the running phase is selected, or, once the run has
+ended, the phase that used the most.
+
+The chart is 16 rows high in a terminal of 40 rows and up, 6 from 30
+rows and 4 below that. Below 40 rows the steps inside the lanes are
+left out, and below 30 the phases under the chart and `Spent`. Below
+80 columns the Signal isn't offered, bouncing back to the Tape on its
+own if the terminal shrinks below it while the Signal is on screen.
 
 ### Screen 2 (`flow`): the run's phases, and what runs now
 
@@ -634,8 +616,7 @@ from, so a retried prompt can never make one surface disagree with
 another. There is no live *output* count: both engines report a prompt's
 tokens only once it finishes. Where a node reports cached input (`meta.
 tokens_cached_in`, already part of `tokens_sent`), a one-line Tokens
-figure (the header, the Flow's own selected-pass pane, the Signal's own
-Readings Sent line) adds a muted `(N cached)` right after the sent one,
+figure (the header, the Flow's own selected-pass pane) adds a muted `(N cached)` right after the sent one,
 dropped first if the line runs short of room; a key/value pane with its
 own `Tokens` field (the Tape's detail pane, and the full-screen step view
 shared by the Signal and the Store) instead shows it on a separate
