@@ -413,11 +413,15 @@ impl Clock<'_> {
     }
 
     /// The input of each column from `y` down, `top` a minute the
-    /// highest.
+    /// highest. The Now line keeps its column.
     fn draw_input(&self, canvas: &mut Canvas, y: usize, rows: usize, columns: &Columns, top: f64) {
         let styles = &self.view.styles;
+        let now = self.now.and_then(|now| self.column(now));
         for (x, (&new, &cached)) in columns.new.iter().zip(&columns.cached).enumerate() {
             let x = self.chart + x;
+            if now == Some(x) {
+                continue;
+            }
             let cells = |tokens: f64| tokens / top * rows as f64;
             let eighths = ((cells(new) * 8.0).round() as usize).max(usize::from(new > 0.0));
             let height = cells(new + cached).round() as usize;
@@ -559,6 +563,7 @@ mod tests {
     use oscilloscope_core::plan::PlanTree;
     use oscilloscope_core::render::RowKind;
     use oscilloscope_core::runs::{RunBlock, RunState, RunsScreen};
+    use oscilloscope_core::spending::InputSpan;
     use oscilloscope_core::track::{Phase, Track};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
@@ -729,13 +734,24 @@ mod tests {
     #[test]
     fn the_now_line_goes_through_every_lane_and_the_chart_and_goes_with_the_last_running_run() {
         let runs = |last| {
-            vec![
+            let mut runs = vec![
                 run("Refunds", RunState::Ended, "check"),
                 run("Orders", last, "check"),
-            ]
+            ];
+            for run in &mut runs {
+                // Into the column that holds now.
+                run.clock.as_mut().unwrap().input = vec![InputSpan {
+                    start_s: 0.0,
+                    end_s: 61.0,
+                    new: 40_000.0,
+                    cached: 40_000.0,
+                }];
+            }
+            runs
         };
-        let drawn = rows(runs(RunState::Running), 60.0, 0, (100, 30));
+        let drawn = rows(runs(RunState::Running), 61.0, 0, (100, 30));
         let now = drawn[AXIS].iter().position(|c| *c == '┃').unwrap();
+        assert!(!" ┃".contains(drawn[BELOW_LANE + 1][now - 1]));
         let axes: Vec<usize> = (0..drawn.len())
             .filter(|y| text(&drawn[*y]).contains('┬'))
             .collect();
@@ -745,7 +761,7 @@ mod tests {
                 assert_eq!(row[now], '┃', "row {y}: {}", text(row));
             }
         }
-        for row in rows(runs(RunState::Failed), 60.0, 0, (100, 30)) {
+        for row in rows(runs(RunState::Failed), 61.0, 0, (100, 30)) {
             assert!(!row.contains(&'┃'), "{}", text(&row));
         }
     }
