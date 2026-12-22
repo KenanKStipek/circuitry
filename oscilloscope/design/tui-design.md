@@ -522,6 +522,8 @@ the pass pane (`Pass 1 · Selected`: Status, one line per step, Produced); `■ 
 fields as the Tape's `Run Started`; `■ End` is never selected. The pane's title is what names the selection: the rows
 above carry no mark. The **Story** pane is the run's decisions and failures as a short log (`■ run started · change`,
 `◆ reuse_checkout → else`, `⟳ repos · 2 passes · 2 wide`); a sequential loop's line says nothing about its width.
+The pass pane's title reads the pass's own label, or else its `each` item, and `Pass 1 · Selected` with neither; its
+key column widens to two cells past the longest step name, a name over 16 cells cut with `⋯`.
 
 **Keys.** While osi follows a running run, `←→` scroll the rows sideways and turn follow off (`Scroll` in the key
 bar); once the run has ended, or with follow off, they select a station (`Select`), both as osi does today. `↑↓`

@@ -55,6 +55,7 @@ pub fn resolve_runs_dir() -> Option<PathBuf> {
 /// written once its run's `run_id` is known and removed again when
 /// this handle itself is dropped.
 pub struct RegistryHandle {
+    warning: Option<String>,
     dir: Option<PathBuf>,
     config: Option<String>,
     /// `None` for `osi watch`, which doesn't know which engine wrote
@@ -102,10 +103,9 @@ impl RegistryHandle {
     /// *different* process, possibly from a different cwd, so every
     /// path in it is resolved once, here, rather than left for a
     /// reader to guess at. Also checks, right here and once, whether
-    /// the resolved runs directory is already too open -- before
-    /// this osi has entered the TUI's own alternate screen, so a
-    /// warning about it is never written to stderr in the middle of
-    /// a redraw.
+    /// the resolved runs directory is already too open: the caller
+    /// prints [`Self::take_warning`], or shows it on the status line
+    /// when the TUI is already up (issue #940).
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         dir: Option<PathBuf>,
@@ -117,17 +117,16 @@ impl RegistryHandle {
         live_state: &Path,
         is_watch: bool,
     ) -> Self {
-        if let Some(d) = &dir {
-            if let Some(mode) = registry::insecure_runs_dir_mode(d) {
-                eprintln!(
-                    "osi: run registry directory {} is group- or world-accessible \
-                     (mode {:o}); it can hold document and config paths",
-                    d.display(),
-                    mode
-                );
-            }
-        }
+        let warning = dir.as_deref().and_then(|d| {
+            let mode = registry::insecure_runs_dir_mode(d)?;
+            Some(format!(
+                "osi: run registry directory {} is group- or world-accessible \
+                 (mode {mode:o}); it can hold document and config paths",
+                d.display()
+            ))
+        });
         RegistryHandle {
+            warning,
             dir,
             config: config.map(|c| absolute_path(c).to_string_lossy().into_owned()),
             engine: engine.map(str::to_string),
@@ -141,6 +140,11 @@ impl RegistryHandle {
             written_run_id: None,
             skip_write: false,
         }
+    }
+
+    /// The runs directory's own permission warning, once.
+    pub fn take_warning(&mut self) -> Option<String> {
+        self.warning.take()
     }
 
     /// Writes this run's own entry, the first time `model` carries a
