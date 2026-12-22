@@ -1521,4 +1521,60 @@ mod tests {
             ]
         );
     }
+
+    /// 2,000 stored values are listed well within a redraw interval.
+    #[test]
+    fn a_store_of_2000_values_is_built_well_under_the_redraw_interval() {
+        let mut prime = serde_json::Map::new();
+        prime.insert("value".to_string(), Value::Null);
+        prime.insert(
+            "meta".to_string(),
+            serde_json::json!({"completed_at": null}),
+        );
+        for i in 0..2000 {
+            prime.insert(
+                format!("n{i}"),
+                serde_json::json!({"value": format!("ok{i}"), "meta": {
+                    "created_at": "2026-01-01T00:00:00Z",
+                    "completed_at": "2026-01-01T00:00:01Z",
+                    "provider": "shell",
+                }}),
+            );
+        }
+        let state = serde_json::json!({"prime": prime});
+        let plan = crate::plan::PlanTree::empty();
+        let mut model = crate::model::RunModel::new();
+        let now = "2026-01-01T00:00:02Z";
+        let rendered = crate::render::build(
+            "do.yml",
+            "cof",
+            &plan,
+            &mut model,
+            Some(&state),
+            crate::model::ProcessState::Running,
+            2.0,
+            now,
+            &[],
+        );
+        let flat = flatten_state(&state);
+        let start = std::time::Instant::now();
+        let screen = build_data_store(
+            &rendered.unfolded_rows,
+            &rendered.header,
+            &flat,
+            &plan,
+            &model,
+            Some(&state),
+            now,
+            None,
+            true,
+            &Default::default(),
+        );
+        let elapsed = start.elapsed();
+        assert_eq!(screen.values, 2000);
+        assert!(
+            elapsed < std::time::Duration::from_millis(500),
+            "listing 2,000 values took {elapsed:?}"
+        );
+    }
 }

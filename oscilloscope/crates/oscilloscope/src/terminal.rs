@@ -446,6 +446,21 @@ mod tests {
         );
     }
 
+    #[test]
+    fn copy_writes_osc_52_with_the_text_in_base64() {
+        let mut term =
+            FullScreenTerminal::with_sink_and_fixed_size(CountingWriter::default(), 80, 24)
+                .unwrap();
+        term.copy("{{input.brief}}").unwrap();
+        assert_eq!(
+            term.sink().writes,
+            [b"\x1b]52;c;e3tpbnB1dC5icmllZn19\x07".to_vec()]
+        );
+        assert_eq!(base64(b"a"), "YQ==");
+        assert_eq!(base64(b"ab"), "YWI=");
+        assert_eq!(base64("é›".as_bytes()), "w6nigLo=");
+    }
+
     /// Issue #881's own rule that nothing is ever left pending: a
     /// `clear()` outside of any frame is handed to the terminal before
     /// it returns, and a `draw()` afterwards is still its own, separate

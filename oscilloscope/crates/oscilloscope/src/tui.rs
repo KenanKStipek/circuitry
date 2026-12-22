@@ -9056,7 +9056,7 @@ fn draw_combined_per_run_table(
         // Issue #734: a column's own text fits before the next one
         // starts, or is cut with `⋯` -- never left to overwrite, or
         // be overwritten by, the column after it (`store_cut_label`,
-        // the Largest Stores table's own cut rule, shared here).
+        // shared here).
         buf.set_string(
             inner.x + PER_RUN_NAME_COL,
             y,
@@ -12683,8 +12683,7 @@ fn draw_signal_step_rows(
         // this. One that still can't be drawn whole even moved all
         // the way to the window's own left edge is cut with the
         // ellipsis mark instead, the same one store_cut_spans
-        // already uses for the Largest Stores table and a tile's
-        // own lines.
+        // already uses for a tile's own lines.
         if x as usize + total_len > right_edge as usize {
             if total_len <= available {
                 x = right_edge - total_len as u16;
@@ -14968,8 +14967,8 @@ fn fill_rect(frame: &mut Frame, rect: Rect, bg: Color) {
 /// at least one trailing space of its own (the frames cut a label
 /// that exactly fills its own field too, `drafts › iter_1 › draft`
 /// at 23 columns in a 23-wide field); nothing at all once `width`
-/// itself is under 2. The one cut rule the Largest Stores table's
-/// own plain-string labels (`store_cut_label`) and a tile's own
+/// itself is under 2. The one cut rule the
+/// Combined Signal's own plain-string labels (`store_cut_label`) and a tile's own
 /// styled lines (`store_cut_spans`) share.
 fn store_cut_keep_len(total_chars: usize, width: usize) -> Option<usize> {
     if total_chars < width {
@@ -14985,7 +14984,7 @@ fn store_cut_keep_len(total_chars: usize, width: usize) -> Option<usize> {
 /// trailing `⋯` in the style of whichever span the cut falls in --
 /// a tile's own text is never wrapped, only clipped by its own rect
 /// otherwise, so a label wider than its tile needs this the same
-/// way the Largest Stores table's `store_cut_label` already cuts a
+/// way `store_cut_label` already cuts a
 /// plain string, through the one shared rule ([`store_cut_keep_len`])
 /// both follow.
 fn store_cut_spans(spans: Vec<Span<'static>>, width: usize) -> Vec<Span<'static>> {

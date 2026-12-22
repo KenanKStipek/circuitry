@@ -884,7 +884,7 @@ fn layout_node(node: &StoreNode, rect: StoreRect, depth: u16) -> Vec<StoreTile> 
 }
 
 // ---------------------------------------------------------------
-// The "Largest Stores" table and Readings (DESIGN.md §2.4).
+// The model an All tile draws.
 // ---------------------------------------------------------------
 
 /// A run's stores and their tokens, as an All tile draws them.

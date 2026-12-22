@@ -30,8 +30,7 @@ pub enum Screen {
     Tape,
     Signal,
     Flow,
-    /// The area diagram of filled tiles, the Largest Stores table
-    /// and Readings (issue #695, design v1 part 4, replacing Cost).
+    /// What each step has stored, and the selected value whole.
     Store,
 }
 

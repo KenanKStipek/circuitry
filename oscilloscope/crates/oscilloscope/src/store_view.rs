@@ -309,10 +309,15 @@ fn reference_lines(reference: &str, first: usize, rest: usize) -> Vec<String> {
             last.push_str(&part);
         }
     }
-    let width = first.min(rest).max(1);
     lines
         .iter()
-        .flat_map(|line| wrap_text(line, width))
+        .enumerate()
+        .flat_map(|(i, line)| {
+            let own = if i == 0 { first } else { rest };
+            // Only a part longer than its line is broken elsewhere.
+            let fits = display_width(line) <= own;
+            wrap_text(line, if fits { own } else { first.min(rest) })
+        })
         .collect()
 }
 
@@ -747,4 +752,74 @@ pub fn draw_store_view(
     let max = draw_body(frame, value_area, body, value_scroll, &styles);
     drawn.value_max_scroll = has_value.then_some(max);
     drawn
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_reference_breaks_at_its_dots_and_keeps_every_part() {
+        let reference = "{{prime.build.repos.iter_0.plan_files.value}}";
+        assert_eq!(reference_lines(reference, 50, 60), [reference]);
+        assert_eq!(
+            reference_lines(reference, 24, 30),
+            ["{{prime.build.repos", ".iter_0.plan_files.value}}"]
+        );
+        let narrow = reference_lines(reference, 8, 8);
+        assert!(narrow.iter().all(|line| display_width(line) <= 8));
+        assert_eq!(narrow.concat(), reference);
+    }
+
+    #[test]
+    fn text_wraps_at_spaces_and_breaks_a_word_longer_than_a_line() {
+        assert_eq!(
+            wrap_text("a plan for it\n\n  - one item here", 9),
+            ["a plan", "for it", "", "  - one", "item here"]
+        );
+        assert_eq!(wrap_text("abcdefgh ij", 5), ["abcde", "fgh", "ij"]);
+        assert_eq!(wrap_text("計画計画", 5), ["計画", "計画"]);
+    }
+
+    #[test]
+    fn the_list_scrolls_only_as_far_as_the_cursor_needs() {
+        for (top, cursor, expected) in [(0, 4, 0), (0, 5, 1), (3, 1, 1), (3, 5, 3), (18, 19, 15)] {
+            assert_eq!(
+                window_top(top, Some(cursor), 20, 5),
+                expected,
+                "{top} with the cursor on {cursor}"
+            );
+        }
+        assert_eq!(window_top(9, None, 3, 5), 0);
+    }
+
+    /// The body of ten lines in five rows, scrolled by `scroll`.
+    fn body(scroll: Option<usize>) -> (String, usize) {
+        use ratatui::{Terminal, backend::TestBackend};
+        let styles = Styles::new(&Theme::for_name(crate::theme::ThemeName::Terminal));
+        let lines = (0..10)
+            .map(|i| vec![Span::raw(format!("line {i}"))])
+            .collect();
+        let mut terminal = Terminal::new(TestBackend::new(40, 5)).unwrap();
+        let mut max = 0;
+        terminal
+            .draw(|f| max = draw_body(f, f.area(), lines, scroll, &styles))
+            .unwrap();
+        (terminal.backend().to_string(), max)
+    }
+
+    #[test]
+    fn a_value_longer_than_its_pane_counts_the_lines_left() {
+        let (text, max) = body(None);
+        assert_eq!(max, 6);
+        assert!(
+            text.contains("line 3") && !text.contains("line 4"),
+            "{text}"
+        );
+        assert!(text.contains("+ 6 more lines · tab, then ↓"), "{text}");
+        let (text, _) = body(Some(4));
+        assert!(text.contains("+ 2 more lines · ↓"), "{text}");
+        let (text, _) = body(Some(99));
+        assert!(text.contains("line 9") && !text.contains("more"), "{text}");
+    }
 }
