@@ -1212,22 +1212,27 @@ pub fn apply_history_to_header(
         header.history_eta_ts = eta.eta_ts(now);
         header.history_eta_rarer = eta.rarer;
     }
-    header.usual_dev_pct = usual_dev_pct(header, model, plan, ended);
+    let succeeded = match state.filter(|state| crate::model::run_ended(state)) {
+        Some(state) => matches!(ended_outcome(state), crate::model::EndedOutcome::Ok),
+        None => model.run_end_ok() == Some(true),
+    };
+    header.usual_dev_pct = usual_dev_pct(header, model, plan, succeeded);
 }
 
 /// The run's deviation from its usual tokens, in percent. While it
 /// runs: what the finished steps that have a usual figure used,
 /// against the sum of those figures, a step without one being on
-/// neither side. Once it has ended: the whole run against the usual
-/// run. History may know the steps but no usual run, this version of
-/// the document having run too few times: the steps' figure stands.
+/// neither side. Once it has succeeded: the whole run against the
+/// usual run. A run that failed or was cancelled stopped part of the
+/// way through one, so its steps' figure stands, as it does when this
+/// version of the document has run too few times to have a usual run.
 fn usual_dev_pct(
     header: &crate::render::Header,
     model: &RunModel,
     plan: &PlanTree,
-    ended: bool,
+    succeeded: bool,
 ) -> Option<f64> {
-    let usual_run = header.history_usual_total_tokens.filter(|_| ended);
+    let usual_run = header.history_usual_total_tokens.filter(|_| succeeded);
     let (used, usual) = match usual_run {
         Some(usual) => (header.tokens_sent + header.tokens_received, usual),
         None => model
@@ -2100,9 +2105,40 @@ mod tests {
         assert_eq!(usual_dev_pct(&header, &model, &plan, false), None);
     }
 
-    /// Issue #951: an ended run compares as a whole with the usual run.
+    /// Issue #951: only a run that succeeded compares as a whole with
+    /// the usual run; one that failed or was cancelled got only part of
+    /// the way, and compares its finished steps.
     #[test]
-    fn usual_dev_pct_compares_an_ended_run_with_the_usual_run() {
+    fn a_failed_run_compares_its_finished_steps_and_a_successful_one_the_whole_run() {
+        let (header, model, plan) = header_and_model_with_one_known_step();
+        let stats = DocumentStats {
+            whole_run: Some(RunStats {
+                count: 3,
+                p50_s: 1.0,
+                p10_s: None,
+                p90_s: None,
+                tokens_p50: Some(18_300),
+            }),
+            per_step: header.history_step_usual.clone(),
+            ..Default::default()
+        };
+        let dev_pct = |value: Value, error: Value| {
+            let ended = "2026-01-01T00:00:01.000Z";
+            let state = json!({
+                "runtime": {"last_run": {"completed_at": ended}},
+                "prime": {"value": value, "meta": {"completed_at": ended, "error": error}},
+            });
+            let mut header = header.clone();
+            apply_history_to_header(&mut header, &stats, Some(&state), &model, &plan, ended);
+            header.usual_dev_pct
+        };
+        assert_eq!(dev_pct(json!(true), Value::Null), Some(-50.0));
+        assert_eq!(dev_pct(Value::Null, json!("step b failed")), Some(50.0));
+        assert_eq!(dev_pct(Value::Null, json!("Interrupted")), Some(50.0));
+    }
+
+    #[test]
+    fn usual_dev_pct_falls_back_to_the_steps_without_a_usual_run() {
         let (mut header, model, plan) = header_and_model_with_one_known_step();
         header.history_usual_total_tokens = Some(18_300);
         assert_eq!(usual_dev_pct(&header, &model, &plan, true), Some(-50.0));
