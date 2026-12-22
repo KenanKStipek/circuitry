@@ -141,13 +141,14 @@ pub(crate) fn biggest_calls(
             });
         groups[at].push((call, earlier));
     }
+    let mut single_call_loops = HashMap::new();
     let mut rows: Vec<BiggestCall> = groups
         .into_iter()
         .map(|mut group| {
             group.sort_by_key(|(call, _)| (call.running, std::cmp::Reverse(call.tokens())));
             let (group, earlier): (Vec<&Call>, Vec<Option<usize>>) = group.into_iter().unzip();
             let first = group[0];
-            let (phase, step) = name_of(source, &first.path, owners);
+            let (phase, step) = name_of(source, &first.path, owners, &mut single_call_loops);
             let spend = Spend::of(group.iter().copied());
             let singles: Vec<SingleCall> = group
                 .iter()
@@ -215,11 +216,14 @@ pub(crate) fn biggest_calls(
 }
 
 /// A call's phase and its step. A loop whose passes are one call each
-/// is the step, as in the ledger.
+/// is the step, as in the ledger. `single_call_loops` has the loops
+/// looked up so far: it takes the whole plan, and is the same for every
+/// pass of the loops around one.
 fn name_of(
     source: &SpendingSource<'_>,
     path: &str,
     owners: &BTreeMap<String, String>,
+    single_call_loops: &mut HashMap<String, bool>,
 ) -> (String, Option<String>) {
     let segments: Vec<&str> = path.split('.').skip(1).collect();
     let first = segments.first().copied().unwrap_or(path);
@@ -228,7 +232,13 @@ fn name_of(
     let mut step = segments.iter().rev().find(|segment| !is_pass(segment));
     if let Some(at) = segments.iter().rposition(is_pass) {
         let loop_path = format!("prime.{}", segments[..at].join("."));
-        if at > 0 && source.passes_are_single_calls(&loop_path) {
+        let loop_path = normalize_pass_segments(&loop_path);
+        let is_step = |path: &String| source.passes_are_single_calls(path);
+        if at > 0
+            && *single_call_loops
+                .entry(loop_path)
+                .or_insert_with_key(is_step)
+        {
             step = segments.get(at - 1);
         }
     }
@@ -336,6 +346,8 @@ pub fn call_on<'a>(calls: &'a [BiggestCall], line: &CallLine) -> Option<(&'a str
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::plan::PlanTree;
+    use std::time::Duration;
 
     /// A row of prompts of these sizes, then `running` more.
     fn row(name: &str, sizes: &[u64], running: usize) -> BiggestCall {
@@ -385,8 +397,17 @@ mod tests {
         lines.iter().map(text).collect()
     }
 
-    /// The rows of `calls`, each a path, its start and its tokens.
     fn rows_of(kind: CallKind, calls: &[(&str, f64, u64)]) -> Vec<BiggestCall> {
+        timed_rows_of(&PlanTree::empty(), kind, calls).0
+    }
+
+    /// The rows of `calls`, each a path, its start and its tokens, and
+    /// the time they took.
+    fn timed_rows_of(
+        plan: &PlanTree,
+        kind: CallKind,
+        calls: &[(&str, f64, u64)],
+    ) -> (Vec<BiggestCall>, Duration) {
         let calls: Vec<Call> = calls
             .iter()
             .map(|&(path, start_s, sent)| Call {
@@ -404,12 +425,11 @@ mod tests {
                 model: None,
             })
             .collect();
-        let plan = crate::plan::PlanTree::empty();
         let mut model = crate::model::RunModel::new();
         let screen = crate::render::build_folded(
             "main.yml",
             "watch",
-            &plan,
+            plan,
             &mut model,
             None,
             crate::model::ProcessState::Running,
@@ -422,13 +442,48 @@ mod tests {
         let source = SpendingSource {
             rows: &[],
             flat: &BTreeMap::new(),
-            plan: &plan,
+            plan,
             header: &screen.header,
             state: None,
             model: &model,
             now: "",
         };
-        biggest_calls(&source, &calls, &BTreeMap::new(), &HashMap::new())
+        let from = std::time::Instant::now();
+        let rows = biggest_calls(&source, &calls, &BTreeMap::new(), &HashMap::new());
+        (rows, from.elapsed())
+    }
+
+    /// An agent has a row of its own, and looking its loop up in the
+    /// plan for each one takes hundreds of times as long.
+    #[test]
+    fn the_plan_is_read_once_for_all_the_agents_of_a_loop() {
+        let steps: String = (0..200)
+            .map(|n| format!("      - {{type: prompt, name: s{n}, template: hi}}\n"))
+            .collect();
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("main.yml");
+        let document = format!(
+            "name: main\ninterface:\n  inputs:\n    files: {{type: array}}\neffects:\n  - type: loop\n    name: edit\n    each: {{in: input.files, as: file}}\n    body:\n{steps}"
+        );
+        std::fs::write(&file, document).unwrap();
+        let program = crate::plan::compile(&file, None, &indexmap::IndexMap::new()).unwrap();
+        let plan = PlanTree::from_program(&program);
+        let paths: Vec<String> = (0..2000)
+            .map(|n| format!("prime.edit.iter_{n}.s0"))
+            .collect();
+        let calls: Vec<_> = paths.iter().map(|path| (path.as_str(), 1.0, 9)).collect();
+        let fastest = |kind, rows| {
+            let runs = (0..3).map(|_| {
+                let (built, took) = timed_rows_of(&plan, kind, &calls);
+                assert_eq!(built.len(), rows);
+                took.as_secs_f64()
+            });
+            runs.fold(f64::MAX, f64::min)
+        };
+        let prompts = fastest(CallKind::Prompt, 1);
+        let agents = fastest(CallKind::Agent, 2000);
+        eprintln!("prompts: {prompts:.4}s, agents: {agents:.4}s");
+        assert!(agents < 10.0 * prompts, "{:.1} times", agents / prompts);
     }
 
     /// Its passes have one path, so they are told apart by their start.
