@@ -271,13 +271,53 @@ fn resolve_interval_with_key(
 /// it had ended before this one was launched.
 const EVENT_TS_PRECISION_S: f64 = 0.001;
 
+/// The paths of the nodes `state` still holds from the run whose
+/// saved state this one started from (issue #936). Empty for a run
+/// that reused nothing.
+fn saved_node_paths(state: &Value, run_start_ts: &str) -> Vec<String> {
+    crate::model::flatten_state(state)
+        .into_iter()
+        .filter(|(path, node)| {
+            path.as_str() != "prime"
+                && node
+                    .created_at
+                    .as_deref()
+                    .and_then(|created_at| duration_seconds(run_start_ts, created_at))
+                    .is_some_and(|start_s| start_s < 0.0)
+        })
+        .map(|(path, _)| path)
+        .collect()
+}
+
+/// The keys of the steps a resumed run took from its saved state,
+/// whole or in part: a container with a saved node inside it is one,
+/// and so is a loop body's step with a saved pass. `(other)` stands
+/// for no one step, so it is never among them.
+fn reused_step_keys(saved_paths: &[String], plan: &PlanTree) -> BTreeSet<String> {
+    let mut keys = BTreeSet::new();
+    for saved_path in saved_paths {
+        let mut path = saved_path.as_str();
+        while path != "prime" {
+            keys.extend(display_key(path, plan));
+            keys.extend(display_key_literal(path, plan));
+            path = path.rsplit_once('.').map_or("prime", |(parent, _)| parent);
+        }
+    }
+    keys.remove(OTHER_STEP);
+    keys
+}
+
 /// Only what this run ran: an interval that starts ahead of the run
-/// came with a resumed run's saved state, and is left out.
+/// came with a resumed run's saved state, and is left out. So is every
+/// step in [`reused_step_keys`]: the part of it this run ran says
+/// nothing about how long the whole step takes.
 fn build_steps(
     model: &RunModel,
     plan: &PlanTree,
     run_start_ts: &str,
+    saved_paths: &[String],
 ) -> BTreeMap<String, StepRecord> {
+    let reused = reused_step_keys(saved_paths, plan);
     let mut by_key: BTreeMap<String, Vec<ResolvedInterval>> = BTreeMap::new();
     let mut literal_keys_seen: HashMap<String, BTreeSet<String>> = HashMap::new();
     for interval in model.step_intervals() {
@@ -324,6 +364,9 @@ fn build_steps(
 
     let mut steps: BTreeMap<String, StepRecord> = BTreeMap::new();
     for (key, intervals) in by_key {
+        if reused.contains(&key) {
+            continue;
+        }
         let ranges: Vec<(f64, f64)> = intervals.iter().map(|i| (i.start_s, i.end_s)).collect();
         let start_s = intervals
             .iter()
@@ -544,12 +587,9 @@ pub fn build_record(
         .and_then(|t| t.get("cost_usd"))
         .and_then(Value::as_f64);
 
-    let steps = build_steps(model, plan, &started_at);
-    let resumed = crate::model::flatten_state(state)
-        .iter()
-        .filter(|(path, _)| path.as_str() != "prime")
-        .filter_map(|(_, node)| duration_seconds(&started_at, node.created_at.as_deref()?))
-        .any(|start_s| start_s < 0.0);
+    let saved_paths = saved_node_paths(state, &started_at);
+    let steps = build_steps(model, plan, &started_at, &saved_paths);
+    let resumed = !saved_paths.is_empty();
 
     Some(HistoryRecord {
         v: FORMAT_VERSION,
@@ -1904,6 +1944,86 @@ mod tests {
             .map(|(key, s)| (key.as_str(), s.start_s, s.passes))
             .collect();
         assert_eq!(steps, [("b", 1.0, 1), ("d", 5.5, 1)]);
+    }
+
+    /// A step this run ran only the rest of is no measure of the whole
+    /// one: a `dynamic`, a `use` and a chain loop with a saved node
+    /// inside stay out of the record, and so does the total of a loop
+    /// body's step with a saved pass. The steps and passes this run ran
+    /// whole stay in.
+    #[test]
+    fn a_resumed_runs_record_leaves_out_the_steps_it_ran_only_part_of() {
+        let yaml = "effects:
+  - name: box
+    type: dynamic
+    effects:
+      - {name: x, type: tool, provider: json, params: {mode: parse, input: '1'}}
+      - {name: y, type: tool, provider: json, params: {mode: parse, input: '1'}}
+  - {name: gen, type: use, inline: 'effects: []'}
+  - name: each
+    type: loop
+    each: {in: input.list, as: n}
+    body:
+      - {name: p, type: tool, provider: json, params: {mode: parse, input: '1'}}
+      - {name: q, type: tool, provider: json, params: {mode: parse, input: '1'}}
+  - name: whole
+    type: dynamic
+    effects:
+      - {name: z, type: tool, provider: json, params: {mode: parse, input: '1'}}
+";
+        let dir = tempfile::tempdir().unwrap();
+        let doc = dir.path().join("do.yml");
+        std::fs::write(&doc, yaml).unwrap();
+        let program = crate::plan::compile(&doc, None, &indexmap::IndexMap::new())
+            .unwrap_or_else(|e| panic!("doesn't compile: {e}"));
+        let plan = PlanTree::from_program(&program);
+
+        let ran = |from_s: u32, to_s: u32| {
+            serde_json::json!({"value": 1, "meta": {
+                "created_at": format!("2026-01-01T00:01:{from_s:02}Z"),
+                "completed_at": format!("2026-01-01T00:01:{to_s:02}Z")}})
+        };
+        let saved = || {
+            serde_json::json!({"value": 1, "meta": {
+                "created_at": "2026-01-01T00:00:01Z", "completed_at": "2026-01-01T00:00:09Z"}})
+        };
+        let mut prime = ran(1, 20);
+        prime["box"] = ran(1, 3);
+        prime["box"]["x"] = saved();
+        prime["box"]["y"] = ran(1, 3);
+        prime["gen"] = ran(3, 5);
+        prime["gen"]["v"] = saved();
+        prime["gen"]["w"] = ran(3, 5);
+        prime["each"] = ran(5, 12);
+        prime["each"]["iter_0"] = serde_json::json!({"p": saved(), "q": ran(5, 7)});
+        prime["each"]["iter_1"] = serde_json::json!({"p": ran(7, 9), "q": ran(9, 12)});
+        prime["whole"] = ran(12, 20);
+        prime["whole"]["z"] = ran(12, 20);
+        let state = serde_json::json!({"prime": prime, "runtime": {"last_run": {
+            "run_id": "resumed", "document_hash": "h1", "started_at": "2026-01-01T00:01:00Z",
+            "completed_at": "2026-01-01T00:01:20Z"}}});
+        let mut model = RunModel::new();
+        model.observe(&state, &plan, crate::model::ProcessState::exited(false));
+        let record = resumed_record(&model, &state, &plan);
+        assert!(record.resumed);
+        let steps: Vec<(&str, f64)> = record
+            .steps
+            .iter()
+            .map(|(key, s)| (key.as_str(), s.busy_s))
+            .collect();
+        assert_eq!(
+            steps,
+            [
+                (OTHER_STEP, 2.0),
+                ("box.y", 2.0),
+                ("each.iter_*.q", 5.0),
+                ("each.iter_0.q", 2.0),
+                ("each.iter_1.p", 2.0),
+                ("each.iter_1.q", 3.0),
+                ("whole", 8.0),
+                ("whole.z", 8.0),
+            ]
+        );
     }
 
     /// The events are ahead of the state read with them: `d` has
