@@ -4611,7 +4611,7 @@ stations, connectors, forks and bands together, fits the Flow pane inside its bo
 doesn't, the longest names are cut to one shared width, the widest that still lets the row fit,
 never below ten cells (`tui::flow_level_station_cap`): a name already that short stays whole,
 and the rail scrolls as §6.3g describes once even ten cells each don't fit. A cut name ends in
-`…` (`tui::flow_station_name`). A station's second and third rows are cut to the station's own
+`⋯` (`tui::flow_station_name`). A station's second and third rows are cut to the station's own
 width, so each starts under its own glyph and stops short of the next station. The run's own
 level draws `Start` and `End` as stations too, so a run of eleven steps is thirteen stations
 and twelve connectors: 166 cells at ten cells each, more than a 160-column terminal's Flow

@@ -17278,14 +17278,10 @@ fn flow_paint_station(
     (headline_last, detail_last)
 }
 
-/// A Flow station's own name, cut to `max` cells with `…` only when
+/// A Flow station's own name, cut to `max` cells with `⋯` only when
 /// it doesn't fit whole (issue #934).
 fn flow_station_name(name: &str, max: usize) -> String {
-    let cut = oscilloscope_core::names::truncate_display_width(name, max);
-    match cut.strip_suffix('⋯') {
-        Some(kept) if cut != name => format!("{kept}…"),
-        _ => cut,
-    }
+    oscilloscope_core::names::truncate_display_width(name, max)
 }
 
 /// Cuts `spans`' own combined text to `max_chars`, the same
@@ -20161,18 +20157,18 @@ mod flow_layout_tests {
         );
     }
 
-    /// Issue #934: short of room, the longest names are cut with `…`
+    /// Issue #934: short of room, the longest names are cut with `⋯`
     /// to one shared width, only as far as the row needs, and a name
     /// that already fits that width stays whole.
     #[test]
     fn a_level_short_of_room_cuts_only_its_longest_names() {
         let items = eleven_step_run_level();
         let (rows, _) = paint_level(&items, 176);
-        assert!(rows[0].contains("✓ checkout…──"), "{}", rows[0]);
-        assert!(rows[0].contains("✓ unit_tes…──"), "{}", rows[0]);
+        assert!(rows[0].contains("✓ checkout⋯──"), "{}", rows[0]);
+        assert!(rows[0].contains("✓ unit_tes⋯──"), "{}", rows[0]);
         assert!(rows[0].contains("✓ build_all──"), "{}", rows[0]);
         assert!(rows[0].contains("✓ announce ──"), "{}", rows[0]);
-        assert!(!rows[0].contains('⋯'), "{}", rows[0]);
+        assert!(!rows[0].contains('…'), "{}", rows[0]);
 
         // At 160 columns the eleven steps, `Start` and `End` don't fit
         // even at ten cells each: every station keeps its ten cells.
@@ -20184,7 +20180,7 @@ mod flow_layout_tests {
                 .all(|&w| w == rail::STATION_WIDTH + rail::NORMAL_CONNECTOR),
             "{widths:?}"
         );
-        assert!(rows[0].contains("✓ checkou…──"), "{}", rows[0]);
+        assert!(rows[0].contains("✓ checkou⋯──"), "{}", rows[0]);
         assert!(rows[0].contains("✓ lint "), "{}", rows[0]);
     }
 }
