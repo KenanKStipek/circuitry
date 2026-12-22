@@ -68,7 +68,7 @@ pub struct RunIdentity {
 pub fn build_block(
     identity: RunIdentity,
     rendered: RenderState,
-    track: Track,
+    mut track: Track,
     plan: &PlanTree,
     model: &RunModel,
     state: Option<&Value>,
@@ -80,6 +80,7 @@ pub fn build_block(
         unfolded_rows,
         ..
     } = rendered;
+    track.move_lone_agent_into_its_row();
     let empty = Value::Null;
     let flat = model.flatten_run_state(state.unwrap_or(&empty));
     let end = identity.recorded_end;
