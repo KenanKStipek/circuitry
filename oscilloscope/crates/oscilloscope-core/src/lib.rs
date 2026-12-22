@@ -10,7 +10,7 @@
 
 pub mod biggest_calls;
 pub mod changes;
-pub mod combined;
+pub mod clock;
 pub mod config_discovery;
 pub mod data_store;
 pub mod diff;

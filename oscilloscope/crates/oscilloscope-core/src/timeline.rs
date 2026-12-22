@@ -20,7 +20,7 @@ pub struct Span {
     pub end_s: f64,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Timeline {
     /// From the run's start to now, or to its end.
     pub length_s: f64,
@@ -232,6 +232,15 @@ const TICK_STEPS_S: [u64; 14] = [
 ];
 const TICK_CELLS: f64 = 12.0;
 
+/// The time from one tick to the next: the smallest step that is at
+/// least [`TICK_CELLS`] wide. The largest doubles until it is.
+pub(crate) fn tick_step_s(per_cell_s: f64) -> u64 {
+    let apart = |step: &u64| *step as f64 / per_cell_s >= TICK_CELLS;
+    let longer = std::iter::successors(TICK_STEPS_S.last().copied(), |step| step.checked_mul(2));
+    let mut steps = TICK_STEPS_S.into_iter().chain(longer);
+    steps.find(apart).unwrap_or(u64::MAX)
+}
+
 impl Scale {
     pub fn new(length_s: f64, width: usize) -> Self {
         let width = width.max(1);
@@ -246,20 +255,9 @@ impl Scale {
         ((at_s / self.per_cell_s) as usize).min(self.width - 1)
     }
 
-    /// Each tick's cell and its time in seconds. A run too long for the
-    /// largest step doubles it.
+    /// Each tick's cell and its time in seconds.
     pub fn ticks(&self) -> Vec<(usize, u64)> {
-        let apart = |step: u64| step as f64 / self.per_cell_s >= TICK_CELLS;
-        let step = TICK_STEPS_S
-            .into_iter()
-            .find(|&step| apart(step))
-            .unwrap_or_else(|| {
-                let mut step = TICK_STEPS_S[TICK_STEPS_S.len() - 1];
-                while !apart(step) {
-                    step *= 2;
-                }
-                step
-            });
+        let step = tick_step_s(self.per_cell_s);
         let length_s = self.per_cell_s * self.width as f64;
         (0..)
             .map(|n| n * step)

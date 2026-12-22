@@ -38,6 +38,35 @@ pub struct Columns {
 }
 
 impl Columns {
+    pub fn new(column_s: f64, width: usize) -> Self {
+        Columns {
+            start_s: 0.0,
+            column_s,
+            new: vec![0.0; width],
+            cached: vec![0.0; width],
+        }
+    }
+
+    /// Adds the input of `span`, used from `start_s` to `end_s` after the
+    /// first column's start. What is left or right of the columns isn't
+    /// in any.
+    pub fn add(&mut self, start_s: f64, end_s: f64, span: &InputSpan) {
+        let whole_s = (end_s - start_s).max(1e-6);
+        let length_s = self.column_s * self.new.len() as f64;
+        if length_s <= 0.0 || start_s >= length_s || start_s + whole_s <= 0.0 {
+            return;
+        }
+        let last = self.new.len() - 1;
+        let first = ((start_s / self.column_s) as usize).min(last);
+        for column in first..=((end_s / self.column_s) as usize).clamp(first, last) {
+            let from = start_s.max(column as f64 * self.column_s);
+            let to = (start_s + whole_s).min((column + 1) as f64 * self.column_s);
+            let part = (to - from).max(0.0) / whole_s * 60.0 / self.column_s;
+            self.new[column] += span.new * part;
+            self.cached[column] += span.cached * part;
+        }
+    }
+
     pub fn total(&self, column: usize) -> f64 {
         self.new[column] + self.cached[column]
     }
@@ -466,6 +495,13 @@ impl Call {
     }
 }
 
+/// The input of the calls that have reported some.
+fn drawn_input(calls: &[Call]) -> Vec<InputSpan> {
+    let drawn = |call: &&Call| call.sent > 0 && (!call.running || call.kind == CallKind::Agent);
+    let calls = calls.iter().filter(drawn);
+    calls.flat_map(Call::input_spans).collect()
+}
+
 fn model_of(node: &NodeMeta<'_>) -> Option<String> {
     let of_agent = ["/raw/model", "/live/model"].iter();
     let model = of_agent.chain(["/model"].iter());
@@ -810,6 +846,13 @@ impl SpendingSource<'_> {
         (Some((done, total)), total.saturating_sub(calls))
     }
 
+    /// The run's input alone.
+    pub fn input(&self) -> Vec<InputSpan> {
+        let run_start_ts = self.header.run_start_ts.as_deref();
+        let run_start_ts = run_start_ts.or(self.model.run_start_ts());
+        run_start_ts.map_or_else(Vec::new, |ts| drawn_input(&self.calls(ts)))
+    }
+
     pub fn build(&self) -> Spending {
         let header = self.header;
         let ended = header.run_end_ts.is_some();
@@ -829,7 +872,6 @@ impl SpendingSource<'_> {
             .unwrap_or(0.0)
             .max(0.0);
         let calls = self.calls(run_start_ts);
-        let drawn = |call: &&Call| call.sent > 0 && (!call.running || call.kind == CallKind::Agent);
         let is_undrawn =
             |c: &&Call| c.running && matches!(c.kind, CallKind::Prompt | CallKind::Decision);
 
@@ -906,11 +948,7 @@ impl SpendingSource<'_> {
         Spending {
             length_s,
             ended,
-            spans: calls
-                .iter()
-                .filter(drawn)
-                .flat_map(Call::input_spans)
-                .collect(),
+            spans: drawn_input(&calls),
             undrawn_prompts: calls.iter().filter(is_undrawn).count() as u64,
             agents: Spend::of(is(true)),
             prompts: Spend::of(is(false)),

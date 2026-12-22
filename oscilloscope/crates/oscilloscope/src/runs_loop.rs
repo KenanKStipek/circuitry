@@ -21,8 +21,7 @@ const FINAL_STATE_WAIT: Duration = Duration::from_secs(5);
 /// and files are read on the thread that draws and answers keys.
 const FINISHED_PER_PASS: usize = 3;
 
-/// One run's files, as they are read while Runs or the Combined Signal
-/// is open.
+/// One run's files, as they are read while Runs is open.
 pub struct RunSlot {
     pub run: DiscoveredRun,
     pub document_label: String,
@@ -274,7 +273,7 @@ impl RunSlot {
         let flat = self.model.flatten_run_state(state.unwrap_or(&empty));
         let root = rendered.unfolded_rows.first();
         let level = root.map_or_else(|| "prime".to_string(), |row| row.path.clone());
-        let mut track = oscilloscope_core::rail::build_level_track(
+        let (mut track, timeline) = oscilloscope_core::rail::build_level_views(
             &rendered.unfolded_rows,
             &flat,
             plan,
@@ -284,7 +283,9 @@ impl RunSlot {
             &self.model,
             now,
             &level,
+            true,
         );
+        let timeline = timeline.unwrap_or_default();
         add_running_transcripts(&mut track, now, &mut self.transcripts);
         let live_state = live_state_of(&self.run);
         let key = self.run_id().map(str::to_string);
@@ -294,7 +295,16 @@ impl RunSlot {
             document: String::new(),
             recorded_end: self.end.clone(),
         };
-        let block = runs::build_block(identity, rendered, track, plan, &self.model, state, now);
+        let block = runs::build_block(
+            identity,
+            rendered,
+            track,
+            &timeline,
+            plan,
+            &self.model,
+            state,
+            now,
+        );
         self.block = Some(block);
         self.changed = false;
     }
@@ -327,17 +337,6 @@ impl RunSlot {
                     is_lower_bound: false,
                     unpriced_share: 0.0,
                 });
-        }
-    }
-
-    /// The rows the Combined Signal draws this run from.
-    pub fn build_combined_slot_data(&mut self, now: &str) -> CombinedSlotData {
-        let engine_label = self.run.engine.clone();
-        CombinedSlotData {
-            document_label: self.document_label.clone(),
-            config_label: self.config_label.clone(),
-            engine_label: engine_label.unwrap_or_else(|| "cof".to_string()),
-            rendered: self.render(now),
         }
     }
 }
@@ -373,18 +372,6 @@ fn label_documents(slots: &mut [RunSlot]) {
     for (slot, label) in slots.iter_mut().zip(labels) {
         slot.document_label = label;
     }
-}
-
-/// The registry plus a process scan plus a `state.live.json` scan of
-/// the current directory (§7.2), the sources [`print_discovered_runs`]
-/// prints.
-pub fn discover_running() -> Vec<DiscoveredRun> {
-    let mut runs = runs_from_sources();
-    if let Some(dir) = registry_io::resolve_runs_dir() {
-        let finished = registry::read_finished_entries(&dir);
-        oscilloscope_core::discovery::leave_out_finished(&mut runs, &finished);
-    }
-    runs
 }
 
 fn runs_from_sources() -> Vec<DiscoveredRun> {
@@ -621,11 +608,10 @@ enum OpenRun {
 enum RunsAction {
     Quit(u8),
     Open(OpenRun),
-    Combined,
 }
 
-/// Bare `osi` on a TTY without `--log`: Runs, and from it any run or the
-/// Combined Signal, until one of them quits.
+/// Bare `osi` on a TTY without `--log`: Runs, and from it any run,
+/// until one of them quits.
 ///
 /// One `TerminalGuard` for all of it, never re-entered: toggling raw
 /// mode and the alternate screen off and on again was observed to leave
@@ -641,7 +627,6 @@ pub fn run_runs(theme_name: theme::ThemeName, no_animation: bool, no_history: bo
     };
     let mut runs = Runs::new(no_history);
     let mut state = keys::RunsState::default();
-    let mut combined = keys::CombinedState::new();
     let mut theme_name = theme_name;
     let mut reader = spawn_event_reader();
     let (code, output) = loop {
@@ -661,14 +646,6 @@ pub fn run_runs(theme_name: theme::ThemeName, no_animation: bool, no_history: bo
             RunsAction::Open(OpenRun::Earlier(run)) => {
                 attach_earlier_run(&run, no_animation, theme_name, no_history, handed_back)
             }
-            RunsAction::Combined => run_combined_loop(
-                no_history,
-                theme_name,
-                no_animation,
-                handed_back,
-                &mut combined,
-                &mut state.note,
-            ),
         };
         match outcome {
             WatchOutcome::Exited(code, output) => break (code, output),
@@ -739,7 +716,8 @@ fn run_runs_leg(
                 runs.build(&now, false);
             }
             let width = terminal.size().unwrap_or_default().width;
-            state.follow(&reachable(&runs.screen, width));
+            state.clock &= has_clock(&runs.screen);
+            state.follow(&reachable(&runs.screen, state.clock, width));
             let banner = theme_banner_until.filter(|until| Instant::now() < *until);
             let ctx = tui::DrawCtx {
                 theme: &theme,
@@ -784,7 +762,7 @@ fn run_runs_leg(
             Ok(Ok(CEvent::Key(key))) if key.kind == KeyEventKind::Press => {
                 needs_draw = true;
                 let width = terminal.size().unwrap_or_default().width;
-                let count = reachable(&runs.screen, width).len();
+                let count = reachable(&runs.screen, state.clock, width).len();
                 match state.handle_key(key.code, key.modifiers, count) {
                     keys::RunsKeyOutcome::None => {}
                     keys::RunsKeyOutcome::Quit(code) => break RunsAction::Quit(code),
@@ -796,14 +774,14 @@ fn run_runs_leg(
                         runs.dismiss(Some(state.cursor), &now_rfc3339());
                     }
                     keys::RunsKeyOutcome::DismissAll => runs.dismiss(None, &now_rfc3339()),
-                    keys::RunsKeyOutcome::Combined => break RunsAction::Combined,
+                    keys::RunsKeyOutcome::Clock => switch_clock(state, &runs.screen),
                     keys::RunsKeyOutcome::CycleTheme => {
                         theme_name = theme_name.next();
                         theme = theme::resolve(theme_name, color_mode).theme;
                         theme_banner_until = Some(Instant::now() + Duration::from_secs(2));
                     }
                 }
-                state.follow(&reachable(&runs.screen, width));
+                state.follow(&reachable(&runs.screen, state.clock, width));
             }
             Ok(Ok(CEvent::Resize(..))) => needs_draw = true,
             Ok(Ok(_)) => {}
@@ -816,10 +794,34 @@ fn run_runs_leg(
 }
 
 /// The keys of the runs the cursor can reach at this width.
-fn reachable(screen: &RunsScreen, width: u16) -> Vec<&str> {
+fn reachable(screen: &RunsScreen, clock: bool, width: u16) -> Vec<&str> {
     let mut keys = screen.keys();
-    keys.truncate(runs_screen::selectable(screen, width));
+    keys.truncate(if clock {
+        current_runs(screen)
+    } else {
+        runs_screen::selectable(screen, width)
+    });
     keys
+}
+
+/// How many runs the clock lists.
+fn current_runs(screen: &RunsScreen) -> usize {
+    screen.running.len() + screen.finished.len()
+}
+
+/// Whether a run has a place on the clock: one whose start isn't known
+/// has none.
+fn has_clock(screen: &RunsScreen) -> bool {
+    let mut runs = screen.running.iter().chain(&screen.finished);
+    runs.any(|run| run.clock.is_some())
+}
+
+/// `t`: the runs on one clock, or the blocks again.
+fn switch_clock(state: &mut keys::RunsState, screen: &RunsScreen) {
+    state.clock = !state.clock && has_clock(screen);
+    if !has_clock(screen) {
+        state.note = Some("no run to show on the clock".to_string());
+    }
 }
 
 #[cfg(test)]
@@ -1022,7 +1024,7 @@ mod tests {
         update(&mut runs.slots, &found);
         runs.build(NOW, true);
 
-        let keys = reachable(&runs.screen, 160);
+        let keys = reachable(&runs.screen, false, 160);
         let mut state = keys::RunsState::default();
         state.follow(&keys);
         let mut visited = vec![state.key.clone().unwrap()];
@@ -1092,6 +1094,41 @@ mod tests {
             assert_eq!(runs.finished_ids(None).len(), count);
             assert_eq!(runs.finished_ids(Some(0)), [id(0)]);
         }
+    }
+
+    #[test]
+    fn t_opens_the_clock_only_with_a_run_whose_start_is_known() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut runs = runs_in(dir.path());
+        for (id, ended_at) in [
+            ("r1", "2026-01-01T00:02:00Z"),
+            ("r2", "2026-01-01T00:01:00Z"),
+        ] {
+            write_finished_entry(&dir.path().join("runs"), id, ended_at);
+        }
+        runs.list(Vec::new(), NOW);
+        runs.read_finished();
+        runs.tick();
+        runs.list(Vec::new(), NOW);
+        let mut screen = runs.screen;
+        let known = screen.finished[0].clock.take();
+        assert!(known.is_some());
+        screen.finished[1].clock = None;
+        let mut state = keys::RunsState::default();
+        switch_clock(&mut state, &screen);
+        assert!(!state.clock);
+        assert_eq!(state.note.as_deref(), Some("no run to show on the clock"));
+
+        state.note = None;
+        screen.finished[0].clock = known;
+        switch_clock(&mut state, &screen);
+        assert!(state.clock);
+        assert_eq!(state.note, None);
+        // The other one is still listed there.
+        assert_eq!(reachable(&screen, true, 120), ["r1", "r2"]);
+        switch_clock(&mut state, &screen);
+        assert!(!state.clock);
+        assert_eq!(state.note, None);
     }
 
     #[test]

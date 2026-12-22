@@ -1,7 +1,7 @@
 //! A short, memorable name for a run (issue #717): `amber-falcon`, derived purely from the run id both
 //! engines write (`run_start`'s own `run_id`, carried from there into [`crate::render::Header::run_id`],
 //! [`crate::discovery::DiscoveredRun::run_id`] and [`crate::history::HistoryRecord::run_id`]) -- so Runs,
-//! the Combined Signal, a run's own header, `--log` and the exit summary all show the same name for the
+//! a run's own header, `--log` and the exit summary all show the same name for the
 //! same run, and Runs keeps it once the run has ended, with no extra field needed since history
 //! already carries the run id. [`run_name`] hashes the id with FNV-1a 64 and picks one adjective and one
 //! noun from the two word lists in `names/adjectives.txt`/`names/nouns.txt` -- about 200 plain, inoffensive
