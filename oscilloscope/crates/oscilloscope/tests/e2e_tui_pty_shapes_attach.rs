@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use support::{
     TestHome, assert_no_leftover_process, e2e_electricity_enabled, e2e_enabled, open_pty,
-    resize_pty, scripted_config, send_bytes, spawn_osi_on_pty, wait_for_screen,
+    resize_pty, scripted_config, send_bytes, show_the_tape, spawn_osi_on_pty, wait_for_screen,
     wait_for_step_start, wait_with_timeout, write_doc,
 };
 
@@ -170,6 +170,7 @@ fn check(engine: &str) {
         ],
     );
 
+    show_the_tape(&mut master, &captured_buf);
     // Waits for the rows this test then reads, not for a fixed delay
     // after the first frame: both passes' own `ask` rows and the
     // finished loop's own row come from the events file, which osi

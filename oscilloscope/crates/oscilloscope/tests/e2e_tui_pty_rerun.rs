@@ -22,7 +22,7 @@ use oscilloscope_core::history;
 use support::{
     DrainedPty, ELECTRICITY_CONFIG, SCRIPTED_CONFIG, TestHome, assert_no_leftover_process,
     e2e_electricity_enabled, e2e_enabled, open_pty, osi_command, resize_pty, send_bytes,
-    spawn_osi_on_pty, wait_for_step_start, wait_with_timeout, write_doc,
+    show_the_tape, spawn_osi_on_pty, wait_for_step_start, wait_with_timeout, write_doc,
 };
 
 /// [`support::wait_for_screen`], but replayed at this file's own
@@ -356,6 +356,7 @@ fn check_rerun(engine: &str) {
         status1.success(),
         "the first engine run should exit 0, got {status1:?}"
     );
+    show_the_tape(&mut master, &captured_buf);
     wait_for_run_end(&events_path, Duration::from_secs(10));
     // The first run's own end, with its step_b row finished. osi
     // writes a frame in several pieces, so every wait here is for
@@ -472,6 +473,7 @@ fn check_replaced_while_running(engine: &str) {
         ],
     );
 
+    show_the_tape(&mut master, &captured_buf);
     wait_for_screen(&captured_buf, Duration::from_secs(15), |s| {
         s.contains("\u{25cf} Running")
     });

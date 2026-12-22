@@ -13,7 +13,8 @@ use std::time::Duration;
 
 use support::{
     TestHome, assert_no_leftover_process, e2e_electricity_enabled, e2e_enabled, open_pty,
-    resize_pty, send_bytes, spawn_osi_on_pty, wait_for_screen, wait_with_timeout, write_doc,
+    resize_pty, send_bytes, show_the_tape, spawn_osi_on_pty, wait_for_screen, wait_with_timeout,
+    write_doc,
 };
 
 /// A `pi` that runs a command, reads three times, and then is in a
@@ -131,6 +132,7 @@ fn a_lone_agents_calls_are_on_the_tape(engine: &str) {
     }
     let engine_child = cmd.spawn().expect("spawn the engine");
 
+    show_the_tape(&mut master, &captured_buf);
     wait_for_screen(&captured_buf, Duration::from_secs(30), |s| {
         rows_read(
             s,

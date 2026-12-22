@@ -24,7 +24,7 @@ use support::{
     AutoKill, DrainedPty, ELECTRICITY_CONFIG, SCRIPTED_CONFIG, SIGNAL_DELAY, TestHome,
     assert_no_leftover_process, complete_frames, diagnose_stalled_wait, drain_continuously,
     e2e_electricity_enabled, e2e_enabled, engine_pid_for_doc, open_pty, osi_command,
-    registry_json_entries, screen_grid, screen_grid_fg, scripted_config, send_bytes,
+    registry_json_entries, screen_grid, screen_grid_fg, scripted_config, send_bytes, show_the_tape,
     spawn_osi_on_pty, spawn_osi_on_pty_with_env, wait_for_screen, wait_for_screen_text,
     wait_for_screen_text_gone, wait_for_screen_texts, wait_for_step_start, wait_with_timeout,
     write_doc,
@@ -334,6 +334,7 @@ fn after_a_run_ends_down_and_enter_browse_a_row_and_bracket_steps_to_the_next() 
     );
 
     wait_for_pattern(&captured_buf, b"\x1b[?1049h", Duration::from_secs(20));
+    show_the_tape(&mut master, &captured_buf);
     let screen = wait_for_screen_texts(
         &captured_buf,
         &["Ended", "alpha", "beta", "gamma"],
@@ -424,6 +425,7 @@ fn tab_focuses_the_detail_pane_and_down_scrolls_it_while_the_list_stays() {
     );
 
     wait_for_pattern(&captured_buf, b"\x1b[?1049h", Duration::from_secs(20));
+    show_the_tape(&mut master, &captured_buf);
     wait_for_screen_text(&captured_buf, "Ended", Duration::from_secs(20));
 
     std::thread::sleep(SIGNAL_DELAY);
@@ -667,15 +669,22 @@ fn screen_keys_switch_screens_during_a_live_run() {
         "prime.slow",
         Duration::from_secs(20),
     );
-    // Default is the Tape; this run is still live.
+    // A run opens on its Flow; this one is still live. `Flow ·` is the
+    // rail pane's own title, drawn only on the Flow screen.
+    wait_for_screen_texts(
+        &captured_buf,
+        &["Flow \u{b7}", "Totals"],
+        Duration::from_secs(10),
+    );
+
+    send_bytes(&mut master, b"0");
     wait_for_screen_texts(
         &captured_buf,
         &["\u{2501}\u{2501} Now", "Totals"],
         Duration::from_secs(10),
     );
 
-    // `Flow ·` is the rail pane's own title, drawn only on the Flow
-    // screen -- waited for on the rendered screen rather than a
+    // Waited for on the rendered screen rather than a
     // fixed delay, since a key press only redraws the cells that
     // changed and a styled run is split by escapes in the raw
     // stream.
@@ -984,6 +993,7 @@ fn pressing_2_during_a_live_run_opens_the_flow_screen() {
     );
 
     wait_for_pattern(&captured_buf, b"\x1b[?1049h", Duration::from_secs(20));
+    show_the_tape(&mut master, &captured_buf);
     wait_for_step_start(
         &out_dir.path().join("events.jsonl"),
         "prime.gate.slow",
@@ -1670,6 +1680,7 @@ fn two_unnamed_ifs_on_one_host_each_read_their_own_decision() {
     );
 
     wait_for_pattern(&captured_buf, b"\x1b[?1049h", Duration::from_secs(20));
+    show_the_tape(&mut master, &captured_buf);
     let screen = wait_for_screen_text(&captured_buf, "Ended", Duration::from_secs(20));
     assert!(
         screen.contains("Ended"),
@@ -1742,6 +1753,7 @@ fn an_unnamed_ifs_decision_without_evidence_draws_before_a_later_resolved_one() 
     );
 
     wait_for_pattern(&captured_buf, b"\x1b[?1049h", Duration::from_secs(20));
+    show_the_tape(&mut master, &captured_buf);
     let screen = wait_for_screen_text(&captured_buf, "Ended", Duration::from_secs(20));
     assert!(
         screen.contains("Ended"),
@@ -3184,6 +3196,7 @@ fn a_fast_exiting_engine_shows_the_real_ok_ending_not_aborted() {
     );
 
     wait_for_pattern(&captured_buf, b"\x1b[?1049h", Duration::from_secs(20));
+    show_the_tape(&mut master, &captured_buf);
     // The engine double sleeps 0.3s before writing anything at all
     // (comfortably more than one of the TUI's own ~30ms poll ticks),
     // then writes and exits in one burst. Waited for on the header's
@@ -3351,7 +3364,7 @@ fn spawn_scripted_run_on_tape(
         "effects:\n  - name: slow\n    type: tool\n    provider: shell\n    params:\n      command: tail\n      args: [\"-f\", \"/dev/null\"]\n      allowed_commands: [\"tail\"]\n",
     );
     let config = write_doc(work, "config.json", SCRIPTED_CONFIG);
-    let (master, slave_path) = open_pty();
+    let (mut master, slave_path) = open_pty();
     let captured_buf = drain_continuously(master.try_clone().expect("dup the pty master"));
     let doc_arg = doc.as_os_str();
     let config_arg = config.as_os_str();
@@ -3362,6 +3375,7 @@ fn spawn_scripted_run_on_tape(
         &[doc_arg, config_arg, OsStr::new("--out-dir"), out_dir_arg],
     );
     wait_for_pattern(&captured_buf, b"\x1b[?1049h", Duration::from_secs(20));
+    show_the_tape(&mut master, &captured_buf);
     wait_for_step_start(
         &out_dir.join("events.jsonl"),
         "prime.slow",
@@ -3408,6 +3422,7 @@ fn pressing_p_on_the_tape_toggles_previews() {
         ],
     );
     wait_for_pattern(&captured_buf, b"\x1b[?1049h", Duration::from_secs(20));
+    show_the_tape(&mut master, &captured_buf);
     wait_for_step_start(
         &out_dir.path().join("events.jsonl"),
         "prime.slow",
@@ -3482,6 +3497,7 @@ fn pressing_t_on_the_tape_toggles_the_tokens_view() {
         ],
     );
     wait_for_pattern(&captured_buf, b"\x1b[?1049h", Duration::from_secs(20));
+    show_the_tape(&mut master, &captured_buf);
     wait_for_step_start(
         &out_dir.path().join("events.jsonl"),
         "prime.slow",
@@ -3620,6 +3636,7 @@ fn history_across_four_runs_shows_usual_tokens_and_a_deviation() {
         ],
     );
     wait_for_pattern(&captured_buf, b"\x1b[?1049h", Duration::from_secs(20));
+    show_the_tape(&mut master, &captured_buf);
     // `pause` has started, so `ask` has already finished and
     // `again` is still ahead, queued behind it.
     wait_for_step_start(
@@ -3746,6 +3763,7 @@ fn totals_row_shows_cached_input_from_a_patched_state_file() {
         &[OsStr::new("watch"), run_dir.path().as_os_str()],
     );
     wait_for_pattern(&captured_buf, b"\x1b[?1049h", Duration::from_secs(20));
+    show_the_tape(&mut master, &captured_buf);
     let screen = wait_for_screen_text(&captured_buf, "(40 t cached)", Duration::from_secs(10));
     assert!(
         screen.contains("(40 t cached)"),
@@ -3808,6 +3826,7 @@ fn phase_rows_that_dont_fit_scroll_and_the_now_rows_stay() {
         ],
     );
     wait_for_pattern(&captured_buf, b"\x1b[?1049h", Duration::from_secs(20));
+    show_the_tape(&mut master, &captured_buf);
     resize_pty(&slave_path, 80, 24);
     wait_for_step_start(
         &out_dir.path().join("events.jsonl"),
@@ -4261,6 +4280,7 @@ fn arrow_keys_enter_and_esc_move_and_open_a_step_on_the_tape() {
         ],
     );
     wait_for_pattern(&captured_buf, b"\x1b[?1049h", Duration::from_secs(20));
+    show_the_tape(&mut master, &captured_buf);
     wait_for_step_start(
         &out_dir.path().join("events.jsonl"),
         "prime.slow",
@@ -4523,6 +4543,7 @@ fn a_slow_streaming_prompt_shows_live_token_figures_then_settles() {
     );
 
     wait_for_pattern(&captured_buf, b"\x1b[?1049h", Duration::from_secs(20));
+    show_the_tape(&mut master, &captured_buf);
     wait_for_ask_row(&captured_buf, "● ask", "writing");
     // `prompt_eval_count` 8 and `eval_count` 4.
     wait_for_ask_row(&captured_buf, "✓ ask", " 12 t ");
@@ -4589,6 +4610,7 @@ fn a_slow_streaming_prompt_shows_live_token_figures_then_settles_on_electricity(
     );
 
     wait_for_pattern(&captured_buf, b"\x1b[?1049h", Duration::from_secs(20));
+    show_the_tape(&mut master, &captured_buf);
     wait_for_ask_row(&captured_buf, "● ask", "writing");
     // `prompt_eval_count` 8 and `eval_count` 4.
     wait_for_ask_row(&captured_buf, "✓ ask", " 12 t ");
@@ -4661,6 +4683,7 @@ fn a_running_agent_shows_its_turn_and_tool_live_and_the_block_grows_on_enter() {
     );
 
     wait_for_pattern(&captured_buf, b"\x1b[?1049h", Duration::from_secs(20));
+    show_the_tape(&mut master, &captured_buf);
     wait_for_step_start(
         &out_dir.path().join("events.jsonl"),
         "prime.fixer",
@@ -4847,6 +4870,7 @@ fn the_totals_row_grows_while_an_agent_session_runs() {
 
     let events_path = out_dir.path().join("events.jsonl");
     wait_for_pattern(&captured_buf, b"\x1b[?1049h", Duration::from_secs(20));
+    show_the_tape(&mut master, &captured_buf);
     wait_for_step_start(&events_path, "prime.fixer", Duration::from_secs(20));
     // Named, polling waits capped by a generous deadline, never a
     // fixed sleep: the fake's own two tool calls together run for
@@ -4914,6 +4938,7 @@ fn large_token_figures_never_show_thousands_separators_on_any_screen() {
         ],
     );
     wait_for_pattern(&captured_buf, b"\x1b[?1049h", Duration::from_secs(20));
+    show_the_tape(&mut master, &captured_buf);
     wait_for_pattern(&captured_buf, "Ended".as_bytes(), Duration::from_secs(20));
     std::thread::sleep(SIGNAL_DELAY);
 
@@ -4989,6 +5014,7 @@ fn a_running_shell_steps_detail_pane_shows_its_live_output() {
     );
 
     wait_for_pattern(&captured_buf, b"\x1b[?1049h", Duration::from_secs(20));
+    show_the_tape(&mut master, &captured_buf);
     let screen = wait_for_screen_texts(
         &captured_buf,
         &["── Output (live) ", "tick-1"],
@@ -5078,6 +5104,7 @@ fn running_calls_of_nested_loops_have_their_rows_below_the_now_rule() {
     );
 
     wait_for_pattern(&captured_buf, b"\x1b[?1049h", Duration::from_secs(20));
+    show_the_tape(&mut master, &captured_buf);
     wait_for_step_start(
         &out_dir.path().join("events.jsonl"),
         "prime.work.groups.iter_0.files.iter_0.build.compile",
@@ -5209,6 +5236,7 @@ effects:
     // Wide enough for the `result` column.
     resize_pty(&slave_path, 187, 40);
     wait_for_pattern(&captured_buf, b"\x1b[?1049h", Duration::from_secs(20));
+    show_the_tape(&mut master, &captured_buf);
     wait_for_step_start(
         &out_dir.path().join("events.jsonl"),
         "prime.slow",
@@ -5452,9 +5480,9 @@ fn every_byte_after_the_alternate_screen_lies_inside_a_synchronized_frame() {
 /// sits in the line discipline's own input queue, still in canonical
 /// mode (nothing has put the tty into raw mode yet). Without a flush
 /// of that queue right after raw mode begins, osi's own first read of
-/// stdin returns it one key late: `2` typed ahead of time only takes
+/// stdin returns it one key late: `0` typed ahead of time only takes
 /// effect once a *later*, real key arrives, acting as whichever
-/// screen `2` opens rather than whatever that later key itself does.
+/// screen `0` opens rather than whatever that later key itself does.
 #[test]
 fn a_key_typed_before_osi_starts_has_no_effect_even_after_a_later_key() {
     if !e2e_enabled() {
@@ -5477,9 +5505,9 @@ fn a_key_typed_before_osi_starts_has_no_effect_even_after_a_later_key() {
 
     // Written to the pty's master side before osi is even spawned --
     // exactly what a key typed in the instant between launching osi
-    // and its first frame would deliver. `2` would open the Flow
-    // screen if osi ever acted on it.
-    send_bytes(&mut master, b"2");
+    // and its first frame would deliver. `0` would open the Tape if
+    // osi ever acted on it.
+    send_bytes(&mut master, b"0");
 
     let doc_arg = doc.as_os_str();
     let config_arg = config.as_os_str();
@@ -5491,30 +5519,30 @@ fn a_key_typed_before_osi_starts_has_no_effect_even_after_a_later_key() {
     );
 
     wait_for_pattern(&captured_buf, b"\x1b[?1049h", Duration::from_secs(20));
-    wait_for_screen_text(&captured_buf, "Tape \u{b7}", Duration::from_secs(20));
+    wait_for_screen_text(&captured_buf, "Flow \u{b7}", Duration::from_secs(20));
 
-    // A later key that changes nothing lasting on screen: `p` toggles
-    // previews on, a second `p` toggles them back off. If the early
-    // `2` was never discarded, osi's first read of stdin after raw
-    // mode began would return it right here, switching to the Flow
-    // screen instead of toggling anything.
-    send_bytes(&mut master, b"p");
-    send_bytes(&mut master, b"p");
+    // A later key that changes nothing lasting on screen: `t` shows
+    // the timeline, a second `t` the stations again. If the early
+    // `0` was never discarded, osi's first read of stdin after raw
+    // mode began would return it right here, switching to the Tape
+    // instead of toggling anything.
+    send_bytes(&mut master, b"t");
+    send_bytes(&mut master, b"t");
     // `?` opens the Help overlay, titled with whichever screen is
-    // actually open -- `Help \u{b7} Flow` rather than `Help \u{b7}
-    // Tape` is exactly what the early `2` acted on late would show,
-    // so waiting for the Tape's own title (never a fixed delay) is
-    // what actually proves both `p`s were read, not merely that no
+    // actually open -- `Help \u{b7} Tape` rather than `Help \u{b7}
+    // Flow` is exactly what the early `0` acted on late would show,
+    // so waiting for the Flow's own title (never a fixed delay) is
+    // what actually proves both `t`s were read, not merely that no
     // screen change happened to land before an arbitrary sleep ran
     // out.
     send_bytes(&mut master, b"?");
-    let screen = wait_for_screen_text(&captured_buf, "Help \u{b7} Tape", Duration::from_secs(10));
+    let screen = wait_for_screen_text(&captured_buf, "Help \u{b7} Flow", Duration::from_secs(10));
     assert!(
-        !screen.contains("Flow \u{b7}") && !screen.contains("Help \u{b7} Flow"),
+        !screen.contains("Tape \u{b7}") && !screen.contains("Help \u{b7} Tape"),
         "a key typed before osi started should never be acted on later; screen:\n{screen}"
     );
     send_bytes(&mut master, b"?");
-    wait_for_screen_text(&captured_buf, "Tape \u{b7}", Duration::from_secs(10));
+    wait_for_screen_text(&captured_buf, "Flow \u{b7}", Duration::from_secs(10));
 
     // Waited for before quitting, the same way the other short-run
     // tests do: `q` while the run is still going opens a confirm-
@@ -5581,26 +5609,26 @@ fn a_key_typed_before_osi_watch_starts_has_no_effect_even_after_a_later_key() {
     // Same timing `a_key_typed_before_osi_starts_has_no_effect_even_
     // after_a_later_key` exercises for a plain run, written before
     // `osi watch` is even spawned.
-    send_bytes(&mut master, b"2");
+    send_bytes(&mut master, b"0");
 
     let run_dir_arg = run_dir.path().as_os_str();
     let child = spawn_osi_on_pty(&home, &slave_path, &[OsStr::new("watch"), run_dir_arg]);
 
     wait_for_pattern(&captured_buf, b"\x1b[?1049h", Duration::from_secs(20));
-    wait_for_screen_text(&captured_buf, "Tape \u{b7}", Duration::from_secs(20));
+    wait_for_screen_text(&captured_buf, "Flow \u{b7}", Duration::from_secs(20));
 
-    send_bytes(&mut master, b"p");
-    send_bytes(&mut master, b"p");
+    send_bytes(&mut master, b"t");
+    send_bytes(&mut master, b"t");
     send_bytes(&mut master, b"?");
-    let screen = wait_for_screen_text(&captured_buf, "Help \u{b7} Tape", Duration::from_secs(10));
+    let screen = wait_for_screen_text(&captured_buf, "Help \u{b7} Flow", Duration::from_secs(10));
     assert!(
-        !screen.contains("Flow \u{b7}") && !screen.contains("Help \u{b7} Flow"),
+        !screen.contains("Tape \u{b7}") && !screen.contains("Help \u{b7} Tape"),
         "a key typed before osi watch started should never be acted on later; screen:\n{screen}"
     );
 
     // `q` under `osi watch` detaches at once, no confirm needed.
     send_bytes(&mut master, b"\x1b");
-    wait_for_screen_text(&captured_buf, "Tape \u{b7}", Duration::from_secs(10));
+    wait_for_screen_text(&captured_buf, "Flow \u{b7}", Duration::from_secs(10));
     send_bytes(&mut master, b"q");
     let status = wait_with_timeout(child, Duration::from_secs(45));
     assert!(status.success(), "osi watch should exit 0, got {status:?}");

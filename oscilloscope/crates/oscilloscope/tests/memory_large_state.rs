@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use support::{
-    TestHome, open_pty, resize_pty, send_bytes, spawn_osi_on_pty, wait_for_screen,
+    TestHome, open_pty, resize_pty, send_bytes, show_the_tape, spawn_osi_on_pty, wait_for_screen,
     wait_with_timeout,
 };
 
@@ -240,6 +240,7 @@ fn resident_after_first_draw(run_dir: &Path) -> Option<u64> {
             plan.as_os_str(),
         ],
     );
+    show_the_tape(&mut master, &captured_buf);
     // The last stage's prompt row and the last step, each with its
     // reply, which only the state holds: osi has read the whole run
     // and drawn it.

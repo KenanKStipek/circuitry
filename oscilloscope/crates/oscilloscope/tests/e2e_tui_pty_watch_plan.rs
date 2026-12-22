@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use support::{
     AutoKill, ELECTRICITY_CONFIG, TestHome, assert_no_leftover_process, e2e_electricity_enabled,
-    e2e_enabled, engine_pid_for_doc, open_pty, osi_command, resize_pty, send_bytes,
+    e2e_enabled, engine_pid_for_doc, open_pty, osi_command, resize_pty, send_bytes, show_the_tape,
     spawn_osi_on_pty, wait_for_registry_entries, wait_for_screen, wait_for_step_start,
     wait_with_timeout, write_doc,
 };
@@ -155,6 +155,7 @@ fn later_step_waits(engine: &str) {
         &home,
     );
 
+    show_the_tape(&mut master, &captured_buf);
     wait_for_screen(&captured_buf, Duration::from_secs(30), |s| {
         s.contains("TAPE")
             && s.lines().any(|l| l.contains("● hold"))
@@ -239,6 +240,7 @@ fn plan_failure_is_said_on_the_status_line(engine: &str, plan_doc: &str, reason:
         ],
     );
 
+    show_the_tape(&mut master, &captured_buf);
     let screen = wait_for_screen(&captured_buf, Duration::from_secs(30), |s| {
         let rows: Vec<&str> = s.lines().collect();
         rows.first().is_some_and(|r| r.contains("TAPE"))
@@ -382,6 +384,7 @@ fn each_run_has_its_own_plan(engine: &str) {
             doc.as_os_str(),
         ],
     );
+    show_the_tape(&mut master, &captured_buf);
     wait_for_screen(&captured_buf, Duration::from_secs(30), |s| {
         s.contains("TAPE") && s.contains("per_item")
     });

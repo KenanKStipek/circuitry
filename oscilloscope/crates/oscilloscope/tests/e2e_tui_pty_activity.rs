@@ -17,9 +17,9 @@ use std::time::{Duration, Instant};
 
 use support::{
     TestHome, assert_no_leftover_process, drain_continuously, e2e_electricity_enabled, e2e_enabled,
-    open_pty, resize_pty, scripted_config, send_bytes, spawn_osi_on_pty, spawn_osi_on_pty_with_env,
-    wait_for_screen, wait_for_screen_text, wait_for_screen_texts, wait_for_step_start,
-    wait_with_timeout, write_doc,
+    open_pty, resize_pty, scripted_config, send_bytes, show_the_tape, spawn_osi_on_pty,
+    spawn_osi_on_pty_with_env, wait_for_screen, wait_for_screen_text, wait_for_screen_texts,
+    wait_for_step_start, wait_with_timeout, write_doc,
 };
 
 /// Polls *events_path* until it carries a `run_end` line, bounded at
@@ -116,6 +116,7 @@ fn check_streaming_labelled_pass(engine: Option<&str>) {
     args.push(out_dir_arg);
     let child = spawn_osi_on_pty_with_env(&home, &slave, &args, &[("PATH", path_val.as_os_str())]);
 
+    show_the_tape(&mut master, &captured);
     wait_for_step_start(
         &events_path,
         "prime.parts.iter_0.draw",
@@ -325,6 +326,7 @@ fn check_kept_row(engine: Option<&str>) {
     args.push(out_dir_arg);
     let child = spawn_osi_on_pty(&home, &slave, &args);
 
+    show_the_tape(&mut master, &captured);
     // Previews are off until `p`.
     wait_for_screen_text(&captured, "Tape \u{b7}", Duration::from_secs(20));
     send_bytes(&mut master, b"p");
@@ -535,6 +537,7 @@ fn check_http_tool(engine: Option<&str>) {
     args.push(out_dir_arg);
     let child = spawn_osi_on_pty(&home, &slave, &args);
 
+    show_the_tape(&mut master, &captured);
     wait_for_step_start(&events_path, "prime.create", Duration::from_secs(30));
     let host_port = format!("127.0.0.1:{port}");
     let running = wait_for_screen(&captured, Duration::from_secs(30), |s| {
