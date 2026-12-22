@@ -538,6 +538,22 @@ fn plan_failure_notice(err: &str) -> String {
 /// named ahead of the first one's reason, of which only the first line
 /// is given, so that the status line's cut takes the reason's end
 /// rather than a name.
+/// The one line of a compile error the status line has room for: the
+/// first that says something past a heading (a line ending in `:`,
+/// such as `Orchestration validation failed:`), without a list's
+/// leading `- `; the first line when every line is a heading.
+fn reason_line(reason: &str) -> &str {
+    let mut lines = reason
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty());
+    let first = lines.clone().next().unwrap_or_default();
+    lines
+        .find(|line| !line.ends_with(':'))
+        .map(|line| line.trim_start_matches("- "))
+        .unwrap_or(first)
+}
+
 fn uncompiled_uses_notice(plan: &PlanTree) -> Option<String> {
     let uses = plan.uncompiled_uses();
     let first = uses.first()?;
@@ -552,7 +568,7 @@ fn uncompiled_uses_notice(plan: &PlanTree) -> Option<String> {
             "couldn't compile use children {} ({}: {})",
             children.join(", "),
             first.child,
-            first.reason.lines().next().unwrap_or_default()
+            reason_line(&first.reason)
         ));
     }
     let steps: Vec<String> = uses
@@ -567,7 +583,7 @@ fn uncompiled_uses_notice(plan: &PlanTree) -> Option<String> {
         "couldn't compile a plan for {} ({}: {}); the steps inside show as they start",
         steps.join(", "),
         first.child,
-        first.reason
+        reason_line(&first.reason)
     ))
 }
 
@@ -7812,7 +7828,7 @@ mod tests {
         assert_eq!(
             uncompiled_uses_notice(&plan).as_deref(),
             Some(
-                "couldn't compile use children a.yml, b.yml (a.yml: Orchestration validation failed:)"
+                "couldn't compile use children a.yml, b.yml (a.yml: effects[0]: 'provider' is a required property)"
             )
         );
     }
