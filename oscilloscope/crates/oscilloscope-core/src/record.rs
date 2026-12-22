@@ -9,6 +9,7 @@ use crate::observe::ReportLevel;
 use crate::rail::Ctx;
 use crate::render::{Row, RowKind};
 use crate::track::{Doing, OpenRow, TrackCtx};
+use chrono::{DateTime, FixedOffset};
 use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -206,6 +207,12 @@ pub fn now_rows(now: &[RecordStep], selected: Option<&str>, most: usize) -> Vec<
     rows
 }
 
+/// A start to sort by. The state's times and the events' are not written
+/// alike, so their text doesn't sort by time.
+fn instant(started: &Option<String>) -> Option<DateTime<FixedOffset>> {
+    crate::diff::parse_instant(started.as_deref()?)
+}
+
 fn joined(parts: impl IntoIterator<Item = String>) -> String {
     parts.into_iter().collect::<Vec<_>>().join(" · ")
 }
@@ -263,7 +270,7 @@ pub(crate) fn build_record(ctx: Ctx<'_>, previews_on: bool) -> Record {
             continue;
         }
         let mut steps = std::mem::take(&mut steps_of[at]);
-        steps.sort_by(|a, b| a.started.cmp(&b.started));
+        steps.sort_by_cached_key(|step| instant(&step.started));
         let calls = || steps.iter().chain(own_call[at].as_ref());
         let of_kind = |kind| calls().filter(|s| s.kind == kind).count();
         let made_of = joined(
@@ -310,8 +317,8 @@ pub(crate) fn build_record(ctx: Ctx<'_>, previews_on: bool) -> Record {
             steps,
         });
     }
-    phases.sort_by(|a, b| a.started.cmp(&b.started));
-    now.sort_by(|a, b| a.started.cmp(&b.started));
+    phases.sort_by_cached_key(|phase| instant(&phase.started));
+    now.sort_by_cached_key(|call| instant(&call.started));
     let handled = |s: &RecordStep| s.status == StatusKind::FailedHandled;
     Record {
         phase_count: paths.len().max(ctx.header.history_phases.len()),
@@ -880,5 +887,57 @@ mod tests {
     fn a_lane_wider_than_the_row_loses_its_end() {
         let of = |width| fit(&["Every page of the shop"], "edit", width);
         assert_eq!(of(24), "Every page of th⋯ › edit");
+    }
+
+    #[test]
+    fn rows_are_in_the_order_of_their_starts_however_the_times_are_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("main.yml");
+        let tool = |name: &str| {
+            format!(
+                "  - type: tool\n    name: {name}\n    provider: shell\n    params: {{command: ls}}\n"
+            )
+        };
+        let document = ["third", "first", "second"].map(tool).concat();
+        std::fs::write(&file, format!("name: main\neffects:\n{document}")).unwrap();
+        let program = crate::plan::compile(&file, None, &indexmap::IndexMap::new()).unwrap();
+        let plan = crate::plan::PlanTree::from_program(&program);
+        let node =
+            |started: &str| serde_json::json!({"value": "", "meta": {"created_at": started}});
+        let state = serde_json::json!({"prime": {
+            "meta": {"created_at": "2026-01-01T00:00:00Z"},
+            "first": node("2026-01-01T00:00:01Z"),
+            "second": node("2026-01-01T00:00:01.250000+00:00"),
+            "third": node("2026-01-01T00:00:01.5Z"),
+        }});
+        let now = "2026-01-01T00:01:00Z";
+        let mut model = crate::model::RunModel::new();
+        let rendered = crate::render::build_folded(
+            "main.yml",
+            "watch",
+            &plan,
+            &mut model,
+            Some(&state),
+            crate::model::ProcessState::Running,
+            0.0,
+            now,
+            &[],
+            true,
+            &Default::default(),
+        );
+        let ctx = Ctx {
+            flat: &crate::model::flatten_state(&state),
+            plan: &plan,
+            unfolded_rows: &rendered.unfolded_rows,
+            header: &rendered.header,
+            state: Some(&state),
+            model: &model,
+            now,
+        };
+        let record = build_record(ctx, false);
+        let phases: Vec<&str> = record.phases.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(phases, ["first", "second", "third"]);
+        let calls: Vec<&str> = record.now.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(calls, ["first", "second", "third"]);
     }
 }
