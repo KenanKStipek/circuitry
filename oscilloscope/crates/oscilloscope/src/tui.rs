@@ -5812,7 +5812,7 @@ fn draw_select_list(
     // height leaves room for) -- the window scrolls to keep it in
     // view, the selected row landing at the window's own bottom edge
     // the moment it would otherwise scroll off, the same rule the
-    // Store table's own cursor already follows.
+    // Store list's own cursor follows.
     let max_visible = inner.height as usize;
     let max_start = rows.len().saturating_sub(max_visible);
     let start = cursor
@@ -7399,6 +7399,12 @@ pub fn draw_all_help(frame: &mut Frame, ctx: &DrawCtx) {
             "no config or run directory · directory gone",
         ),
         key_row("name", default, "a short name from the run's id"),
+        Line::from(vec![
+            Span::styled("▰", Style::default().fg(ctx.theme.accent_primary)),
+            Span::styled(" ▱", Style::default().fg(ctx.theme.dim)),
+            Span::styled(format!("{:13}", ""), default),
+            Span::styled("a step's tokens, a bar of up to 8 cells", default),
+        ]),
     ];
     frame.render_widget(
         Paragraph::new(lines).style(Style::default().bg(ctx.theme.bg_surface)),
@@ -8338,7 +8344,7 @@ fn draw_combined_per_run_table(
     let now_width = available_gap.min(PER_RUN_NOW_PREFERRED_WIDTH) as usize;
     // The window scrolls to keep the cursor in view once the runs
     // outgrow the table's own rows, the same way the Store's own
-    // Largest table already does: the selected row sits at the
+    // list does: the selected row sits at the
     // window's own bottom edge the moment it would otherwise scroll
     // off, rather than the table always starting at the first run
     // and leaving the cursor nowhere on screen.
@@ -8408,7 +8414,7 @@ fn draw_combined_per_run_table(
         // Issue #734: a column's own text fits before the next one
         // starts, or is cut with `⋯` -- never left to overwrite, or
         // be overwritten by, the column after it (`store_cut_label`,
-        // the Largest Stores table's own cut rule, shared here).
+        // shared here).
         buf.set_string(
             inner.x + PER_RUN_NAME_COL,
             y,
@@ -12004,8 +12010,7 @@ fn draw_signal_step_rows(
         // this. One that still can't be drawn whole even moved all
         // the way to the window's own left edge is cut with the
         // ellipsis mark instead, the same one store_cut_spans
-        // already uses for the Largest Stores table and a tile's
-        // own lines.
+        // uses for a tile's own lines.
         if x as usize + total_len > right_edge as usize {
             if total_len <= available {
                 x = right_edge - total_len as u16;
@@ -14129,15 +14134,18 @@ fn flow_help_key_rows(ctx: &DrawCtx, unit: u64, width: u16) -> Vec<Vec<Line<'sta
     ]
 }
 
-/// The Store's own Help (issue #695, design v1 part 4), the same
-/// fixed overlay the Tape's, Signal's and Flow's own use, listing
-/// exactly §4's own Store keys (`↑↓`/its aliases, `enter`) and the
-/// globals every key bar shares -- never `i`/`o`/`$` (Cost's own
-/// measures, gone), `Tab`, `s`/`l`/`z`/`v`, `e` or `/`.
+/// The keys of the Store's Help: its own, then those of every screen.
 fn store_help_keys_rows(ctx: &DrawCtx, is_watch: bool, width: u16) -> Vec<Vec<Line<'static>>> {
     let mut rows: Vec<(&str, &str, &str, &str)> = vec![
-        ("↑ ↓", "select a row", "enter", "open the selected store"),
-        ("j k", "same as ↑ ↓", "PgUp PgDn", "move a page"),
+        ("↑ ↓", "select a value", "enter", "open a group or step"),
+        (
+            "tab",
+            "into the value, back",
+            "f",
+            "follow the newest value",
+        ),
+        ("y", "copy the reference", "PgUp PgDn", "move a page"),
+        ("j k", "same as ↑ ↓", "esc", "out of the value"),
         ("Home End", "first / last row", "g G", "same as Home/End"),
         ("0 1 2 3", "Tape Signal Flow Store", "?", "this help"),
     ];
@@ -14168,77 +14176,79 @@ fn store_live_leaf_modifier(theme: &Theme) -> Modifier {
     }
 }
 
-/// Issue #738: a tile's area is its share of tokens, the `check`
-/// tile is a container's tokens, `… N more` folds the smaller
-/// stores together, a running container reads its accent `●`, a
-/// live leaf reads the same style [`store_leaf_lines`] really draws
-/// it in, and the token bar (moved here from its own row between
-/// the keys and the Key) shares the fixed scale every tile uses.
-fn store_help_key_rows(ctx: &DrawCtx, unit: u64, width: u16) -> Vec<Vec<Line<'static>>> {
-    use oscilloscope_core::render::RowKind;
+/// The Store's Key: the glyphs of its list, which mark exceptions
+/// only, and those of its Totals row and status line.
+fn store_help_key_rows(ctx: &DrawCtx, width: u16) -> Vec<Vec<Line<'static>>> {
     let theme = ctx.theme;
     let default = Style::default().fg(theme.text);
     let dim = Style::default().fg(theme.dim);
-    let live_leaf = Style::default()
-        .fg(theme.text)
-        .add_modifier(store_live_leaf_modifier(theme));
-    let running = Style::default()
-        .fg(theme.accent_primary)
-        .add_modifier(Modifier::BOLD);
-    let bar_filled = Style::default().fg(theme.accent_primary);
-    let bar_empty = Style::default().fg(theme.dim);
-    let done = tape_glyph_style(RowKind::Prompt, StatusKind::Done, theme);
-    let failed = tape_glyph_style(RowKind::Prompt, StatusKind::Failed, theme);
+    let bold = |color| Style::default().fg(color).add_modifier(Modifier::BOLD);
+    let running = bold(theme.accent_primary);
+    let warning = Style::default().fg(theme.warning);
+    let row = |glyph: (&str, Style), says: &str, glyph2: (&str, Style), says2: &str| {
+        help_row(
+            help_cell(glyph.0, glyph.1),
+            help_cell(says, default),
+            help_cell(glyph2.0, glyph2.1),
+            help_cell(says2, default),
+            width,
+        )
+    };
     vec![
-        help_row(
-            help_cell("tile", default),
-            help_cell("area is its share of tokens", default),
-            help_cell("check", default),
-            help_cell("a container's tokens", default),
-            width,
+        row(
+            ("●", running),
+            "still running",
+            ("✗", warning),
+            "failed, and why",
         ),
-        help_row(
-            help_cell("… N more", dim),
-            help_cell("the smaller stores, folded", default),
-            help_cell("●", running),
-            help_cell("a running container", default),
-            width,
+        row(
+            ("◆", bold(theme.accent_secondary)),
+            "a decision and its answer",
+            ("▹ ▾", dim),
+            "a group, folded and open",
         ),
-        help_row(
-            help_cell("dim", live_leaf),
-            help_cell("a live leaf, dim (italic under terminal)", default),
-            help_cell("❯", running),
-            help_cell("the Largest table's cursor", default),
-            width,
+        row(("❯", running), "the selected value", ("›", dim), "is in"),
+        row(
+            ("5s ago", running),
+            "stored just now",
+            ("+ 4", dim),
+            "calls with no value yet",
         ),
-        help_row(
-            vec![
-                ("✓".into(), done),
-                (" ".into(), default),
-                ("✗".into(), failed),
-            ],
-            help_cell("a finished/failed step, in the status line", default),
-            help_cell("›", dim),
-            help_cell("path separator, in that step's name", default),
-            width,
+        row(
+            ("↑ ↓", default),
+            "tokens sent · received",
+            ("⋯", dim),
+            "cut to fit",
         ),
-        help_row(
-            help_cell("↑ ↓", default),
-            help_cell("sent · received, per store", default),
-            vec![("▰".into(), bar_filled), ("▱".into(), bar_empty)],
-            help_cell(&format!("= {unit} t · fixed scale"), default),
-            width,
+        row(("≈", dim), "not final", ("≥", dim), "at least"),
+        row(
+            ("✓", Style::default().fg(theme.status_done)),
+            "a finished step",
+            ("kB", dim),
+            "1000 bytes",
         ),
     ]
 }
 
-fn store_key_bar_items(wide: bool) -> Vec<(&'static str, &'static str)> {
-    let mut items = vec![("↑↓", "Select"), ("enter", "Open")];
+/// The Store's key bar: `y` is in Help only on a narrow screen, and an
+/// ended run has nothing to follow.
+fn store_key_bar_items(
+    wide: bool,
+    running: bool,
+    in_value: bool,
+) -> Vec<(&'static str, &'static str)> {
+    let mut items = if in_value {
+        vec![("↑↓", "Scroll"), ("tab", "Back")]
+    } else {
+        vec![("↑↓", "Select"), ("enter", "Open"), ("tab", "Value")]
+    };
     if wide {
-        items.push(("0-3", "Screens"));
+        items.push(("y", "Copy Reference"));
     }
-    items.push(("?", "Help"));
-    items.push(("q", "Quit"));
+    if running {
+        items.push(("f", "Follow"));
+    }
+    items.extend([("0-3", "Screens"), ("?", "Help"), ("q", "Quit")]);
     items
 }
 
@@ -14248,13 +14258,25 @@ fn store_key_bar_items(wide: bool) -> Vec<(&'static str, &'static str)> {
 fn draw_store_status_line(
     frame: &mut Frame,
     area: Rect,
-    screen: &oscilloscope_core::store::StoreScreen,
+    screen: &oscilloscope_core::data_store::DataStoreScreen,
     header: &oscilloscope_core::render::Header,
-    plan_notice: Option<&str>,
+    app: &App,
     ctx: &DrawCtx,
     now: &str,
 ) {
-    if let Some(notice) = plan_notice {
+    if let Some(reference) = app.copied_reference() {
+        let text = oscilloscope_core::names::truncate_display_width(
+            &format!("Copied {reference}"),
+            (area.width as usize).saturating_sub(3),
+        );
+        let spans = vec![
+            Span::styled(" ✓ ", Style::default().fg(ctx.theme.status_done)),
+            Span::styled(text, Style::default().fg(ctx.theme.text)),
+        ];
+        frame.render_widget(Paragraph::new(Line::from(spans)), area);
+        return;
+    }
+    if let Some(notice) = app.status_notice() {
         draw_plan_notice_status_line(frame, area, notice, ctx);
         return;
     }
@@ -14276,29 +14298,13 @@ fn fill_rect(frame: &mut Frame, rect: Rect, bg: Color) {
     frame.buffer_mut().set_style(rect, Style::default().bg(bg));
 }
 
-/// §3.6's deviation colour, without the table's own extra bold
-/// (issue #695's rule 7: "the table's own deviations are regular")
-/// -- the same bands [`tape_deviation_style`] uses, kept separate
-/// since that one always bolds the outer two bands.
-fn store_table_deviation_style(pct: f64, theme: &Theme) -> Style {
-    if pct >= 50.0 {
-        Style::default().fg(theme.status_failed)
-    } else if pct >= 25.0 {
-        Style::default().fg(theme.warning)
-    } else if pct >= 0.0 {
-        Style::default().fg(theme.text)
-    } else {
-        Style::default().fg(theme.accent_primary)
-    }
-}
-
 /// Issue #695's rules 4 and 8: unchanged under `width` columns;
 /// otherwise cut to `width - 2` plus a trailing `⋯`, always leaving
 /// at least one trailing space of its own (the frames cut a label
 /// that exactly fills its own field too, `drafts › iter_1 › draft`
 /// at 23 columns in a 23-wide field); nothing at all once `width`
-/// itself is under 2. The one cut rule the Largest Stores table's
-/// own plain-string labels (`store_cut_label`) and a tile's own
+/// itself is under 2. The one cut rule the
+/// Combined Signal's own plain-string labels (`store_cut_label`) and a tile's own
 /// styled lines (`store_cut_spans`) share.
 fn store_cut_keep_len(total_chars: usize, width: usize) -> Option<usize> {
     if total_chars < width {
@@ -14314,9 +14320,8 @@ fn store_cut_keep_len(total_chars: usize, width: usize) -> Option<usize> {
 /// trailing `⋯` in the style of whichever span the cut falls in --
 /// a tile's own text is never wrapped, only clipped by its own rect
 /// otherwise, so a label wider than its tile needs this the same
-/// way the Largest Stores table's `store_cut_label` already cuts a
-/// plain string, through the one shared rule ([`store_cut_keep_len`])
-/// both follow.
+/// way `store_cut_label` cuts a plain string, through the one shared
+/// rule ([`store_cut_keep_len`]) both follow.
 fn store_cut_spans(spans: Vec<Span<'static>>, width: usize) -> Vec<Span<'static>> {
     let total: usize = spans.iter().map(|s| s.content.chars().count()).sum();
     let Some(mut remaining) = store_cut_keep_len(total, width) else {
@@ -14595,121 +14600,6 @@ fn draw_store_tiles(
     }
 }
 
-/// Screen 3's own area diagram and Totals row (issue #695, design
-/// v1 part 4): a bordered pane, always focused (the Store has only
-/// one primary pane), with the tiles inset one column on the left
-/// and two on the right of its own interior (rule 2's margins), a
-/// one-cell gutter between siblings, and the shared Totals row
-/// pinned above its own bottom border, a blank row and a rule above
-/// that.
-fn draw_store_chart(
-    frame: &mut Frame,
-    area: Rect,
-    screen: &oscilloscope_core::store::StoreScreen,
-    header: &oscilloscope_core::render::Header,
-    title_full: bool,
-    ctx: &DrawCtx,
-) {
-    let border_color = ctx.theme.border_focused;
-    let title = if title_full {
-        "Store \u{b7} Tokens by Store \u{b7} Area = Tokens Used So Far"
-    } else {
-        "Store \u{b7} Area = Tokens Used So Far"
-    };
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_set(ratatui::symbols::border::ROUNDED)
-        .title(tape_block_title(title, border_color, ctx))
-        .border_style(Style::default().fg(border_color));
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
-    if inner.width == 0 || inner.height <= 3 {
-        return;
-    }
-    let tiles_area = Rect {
-        x: inner.x + 1,
-        y: inner.y,
-        width: inner.width.saturating_sub(3),
-        height: inner.height - 3,
-    };
-    if tiles_area.width > 0 && tiles_area.height > 0 {
-        let tiles = oscilloscope_core::store::layout_store(
-            &screen.tree,
-            tiles_area.x,
-            tiles_area.y,
-            tiles_area.width,
-            tiles_area.height,
-        );
-        draw_store_tiles(frame, &tiles, ctx.theme);
-    }
-    let totals_y = inner.y + inner.height - 1;
-    let sep_y = totals_y - 1;
-    frame.buffer_mut().set_string(
-        inner.x,
-        sep_y,
-        "\u{2500}".repeat(inner.width as usize),
-        Style::default().fg(ctx.theme.border),
-    );
-    draw_totals_row(
-        frame,
-        Rect {
-            x: inner.x,
-            y: totals_y,
-            width: inner.width,
-            height: 1,
-        },
-        header,
-        TotalsRowForm::Full,
-        None,
-        Some(border_color),
-        ctx,
-    );
-}
-
-/// The Largest Stores table's own column widths (issue #695's rule
-/// 8) -- `bar`(8 cells + 2 trailing)/`tokens` are fixed; `wide` is
-/// the same boolean that decides whether Readings sits beside the
-/// table. The label column grows with `content_width` rather than
-/// sitting fixed, so a path isn't cut on a wider terminal than
-/// either frame shows, but never below the frames' own 27 cells
-/// (`wide`) or 23 (not), reserving the same share/deviation width
-/// the two frames pin (24/34 cells) for anything beyond that.
-/// `widest_tokens_len` is the widest `TOKENS` text the table
-/// actually draws (issue #714): the column is sized for it, with
-/// room for at least one trailing space before `SHARE` -- `format!
-/// ("{:<width$}", ...)` never truncates, so a fixed 8-column floor
-/// (every frame's own figures stay well under it, so the floor
-/// alone still sizes those) ran an eight-digit count's own trailing
-/// `t` straight into `SHARE` once a real run's totals reached one
-/// (`35,396,916 t66%`, the issue's own example).
-fn store_table_columns(
-    wide: bool,
-    content_width: usize,
-    widest_tokens_len: usize,
-) -> (usize, usize, usize) {
-    let (min_label, bar_w, min_tokens_w, reserved_combined) = if wide {
-        (27usize, 10usize, 8usize, 24usize)
-    } else {
-        (23usize, 10usize, 8usize, 34usize)
-    };
-    let tokens_w = min_tokens_w.max(widest_tokens_len + 1);
-    let label_w = content_width
-        .saturating_sub(bar_w + tokens_w + reserved_combined)
-        .max(min_label);
-    (label_w, bar_w, tokens_w)
-}
-
-/// The table's own share/deviation split ("from the frames", issue
-/// #695's rule 8): deviation's own field keeps growing with the
-/// pane's own width (12 trailing cells, beyond its own text, in
-/// every row this part's frames show); share takes whatever is left
-/// of the fixed 12-cell gap between the two fields' own text.
-fn store_table_tail_widths(dev_text_len: usize, combined: usize) -> (usize, usize) {
-    let share = 12usize.saturating_sub(dev_text_len).max(1);
-    let share = share.min(combined);
-    (share, combined - share)
-}
-
 fn store_cut_label(label: &str, width: usize) -> String {
     let total = label.chars().count();
     match store_cut_keep_len(total, width) {
@@ -14727,293 +14617,20 @@ fn store_cut_label(label: &str, width: usize) -> String {
 /// `fixed_len` already counts the gap after the label, so a label
 /// that exactly fills what's left is kept whole -- never cut one
 /// character early the way `store_cut_label`'s own reserved
-/// trailing space would (that rule is the Store table's own, where
-/// a label flush with its own field still needs a space after it;
-/// here the gap is already in `fixed_len`).
+/// trailing space would (that rule is for a label flush with its own
+/// field, which still needs a space after it; here the gap is in
+/// `fixed_len`).
 fn readings_cut_leading_label(label: &str, fixed_len: usize, line_width: usize) -> String {
     truncate_text(label, line_width.saturating_sub(fixed_len))
 }
 
-/// The Largest Stores table (issue #695's rule 8): full path from
-/// the run's root, cut on the right with `…`, the fixed-scale bar,
-/// tokens, share and deviation, with a cursor -- up to `max_rows`,
-/// the rest simply cut (DESIGN.md: "no +N more line").
-fn draw_store_table(
-    frame: &mut Frame,
-    area: Rect,
-    screen: &oscilloscope_core::store::StoreScreen,
-    max_rows: usize,
-    wide: bool,
-    ctx: &DrawCtx,
-) {
-    let border_color = ctx.theme.border;
-    let title = format!("Largest Stores \u{b7} \u{25b0} = {} t", screen.unit);
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_set(ratatui::symbols::border::ROUNDED)
-        .title(tape_block_title(&title, border_color, ctx))
-        .border_style(Style::default().fg(border_color));
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
-    if inner.width < 5 || inner.height == 0 {
-        return;
-    }
-    fill_border_rows(frame, inner, border_color);
-    let content_width = (inner.width - 3) as usize;
-    let widest_tokens_len = screen
-        .table
-        .iter()
-        .map(|row| {
-            oscilloscope_core::format::format_tokens(row.tokens())
-                .chars()
-                .count()
-        })
-        .max()
-        .unwrap_or(0);
-    let (label_w, bar_w, tokens_w) = store_table_columns(wide, content_width, widest_tokens_len);
-    let combined = content_width.saturating_sub(label_w + bar_w + tokens_w);
-    let theme = ctx.theme;
-    // "From the frames": the header's own `TOKENS` lands one column
-    // to the left of where the data rows' own tokens column starts,
-    // at both pinned widths -- not literally aligned to it. Once an
-    // eight-digit figure widens `tokens_w` past its own 8-column
-    // floor (issue #714), `TOKENS` itself pads out to match, keeping
-    // that same one-column gap before `SHARE` rather than running
-    // into it.
-    let header_text = format!(
-        "   {:<label_bar_width$}{:<tokens_header_width$}SHARE VS USUAL",
-        "STORE",
-        "TOKENS",
-        label_bar_width = (label_w + bar_w).saturating_sub(1),
-        tokens_header_width = tokens_w.saturating_sub(1),
-    );
-    let mut lines = vec![pad_line(
-        vec![Span::styled(
-            header_text,
-            Style::default().fg(theme.text).add_modifier(Modifier::BOLD),
-        )],
-        content_width + 3,
-    )];
-    // Issue #695: the cursor can sit on a row past the first
-    // `max_rows`, once `↓`/`PgDn`/`End` moved it there -- the window
-    // scrolls to keep it in view, with the selected row at the
-    // window's own bottom edge the moment it would otherwise scroll
-    // off, rather than always starting at row 0 and letting the
-    // cursor itself disappear past the table's own bottom border.
-    let total_rows = screen.table.len();
-    let selected_index = screen
-        .cursor_path
-        .as_deref()
-        .and_then(|path| screen.table.iter().position(|r| r.path == path));
-    let max_start = total_rows.saturating_sub(max_rows);
-    let start = selected_index
-        .map(|idx| idx.saturating_sub(max_rows.saturating_sub(1)))
-        .unwrap_or(0)
-        .min(max_start);
-    for (i, row) in screen.table.iter().enumerate().skip(start).take(max_rows) {
-        let selected = screen.cursor_path.as_deref() == Some(row.path.as_str());
-        let bg = selected.then_some(theme.selection_bg);
-        let label_fg = if selected {
-            theme.selection_fg
-        } else {
-            theme.text
-        };
-        let share_fg = if selected {
-            theme.selection_fg
-        } else {
-            theme.fg_muted
-        };
-        let tokens_style = {
-            let mut s = Style::default().fg(label_fg);
-            if i == 0 {
-                s = s.add_modifier(Modifier::BOLD);
-            }
-            s
-        };
-        let dev_text = row
-            .deviation_pct
-            .map(|p| format!("{p:+.0}%"))
-            .unwrap_or_else(|| "\u{2014}".to_string());
-        let dev_style = row
-            .deviation_pct
-            .map(|p| store_table_deviation_style(p, theme))
-            .unwrap_or_else(|| Style::default().fg(theme.dim));
-        let (share_w, dev_w) = store_table_tail_widths(dev_text.chars().count(), combined);
-        let bar_unit = screen.unit.max(1);
-        let filled = ((row.tokens() as f64 / bar_unit as f64).round() as usize).min(8);
-        let cursor = Span::styled(
-            if selected { " \u{276f} " } else { "   " }.to_string(),
-            Style::default()
-                .fg(theme.accent_primary)
-                .add_modifier(Modifier::BOLD),
-        );
-        let mut spans = vec![cursor];
-        spans.push(Span::styled(
-            format!("{:<1$}", store_cut_label(&row.label, label_w), label_w),
-            Style::default().fg(label_fg),
-        ));
-        spans.push(Span::styled(
-            "\u{25b0}".repeat(filled),
-            Style::default().fg(theme.accent_primary),
-        ));
-        spans.push(Span::styled(
-            format!(
-                "{}{}",
-                "\u{25b1}".repeat(8 - filled),
-                " ".repeat(bar_w.saturating_sub(8))
-            ),
-            Style::default().fg(theme.dim),
-        ));
-        spans.push(Span::styled(
-            format!(
-                "{:<1$}",
-                oscilloscope_core::format::format_tokens(row.tokens()),
-                tokens_w
-            ),
-            tokens_style,
-        ));
-        spans.push(Span::styled(
-            format!(
-                "{:<1$}",
-                oscilloscope_core::format::format_share_pct(row.share_pct),
-                share_w
-            ),
-            Style::default().fg(share_fg),
-        ));
-        spans.push(Span::styled(format!("{dev_text:<dev_w$}"), dev_style));
-        if let Some(bg) = bg {
-            for span in &mut spans {
-                span.style = span.style.bg(bg);
-            }
-        }
-        lines.push(Line::from(spans));
-    }
-    frame.render_widget(
-        Paragraph::new(lines),
-        Rect {
-            x: inner.x,
-            y: inner.y,
-            width: inner.width,
-            height: inner.height,
-        },
-    );
-}
-
-/// The Store's loop line (`drafts · 1 of 3 passes have tokens`).
-fn store_loop_tokens_text(label: &str, with_tokens: usize, total: u64) -> String {
-    let verb = if total == 1 { "has" } else { "have" };
-    format!(
-        "{label} \u{b7} {with_tokens} of {} {verb} tokens",
-        oscilloscope_core::format::format_pass_count(total)
-    )
-}
-
-/// Readings (issue #695's rule 9): Largest, Stores with tokens,
-/// Ratio sent to received, and the loop's own progress -- absent
-/// without a loop in the document at all.
-fn draw_store_readings(
-    frame: &mut Frame,
-    area: Rect,
-    screen: &oscilloscope_core::store::StoreScreen,
-    ctx: &DrawCtx,
-) {
-    let border_color = ctx.theme.border;
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_set(ratatui::symbols::border::ROUNDED)
-        .title(tape_block_title("Readings", border_color, ctx))
-        .border_style(Style::default().fg(border_color));
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
-    if inner.width < 2 || inner.height == 0 {
-        return;
-    }
-    fill_border_rows(frame, inner, border_color);
-    let theme = ctx.theme;
-    let muted = Style::default().fg(theme.fg_muted);
-    let default = Style::default().fg(theme.text);
-    let bold = default.add_modifier(Modifier::BOLD);
-    let content_width = (inner.width - 1) as usize;
-    let readings = &screen.readings;
-    let mut lines = vec![pad_line(
-        match &readings.largest {
-            Some((label, tokens, share)) => vec![
-                Span::styled("Largest ", muted),
-                Span::styled(format!("{label} "), default),
-                Span::styled(
-                    format!("{} ", oscilloscope_core::format::format_tokens(*tokens)),
-                    bold,
-                ),
-                Span::styled(
-                    format!(
-                        "\u{b7} {}",
-                        oscilloscope_core::format::format_share_pct(*share)
-                    ),
-                    muted,
-                ),
-            ],
-            None => vec![
-                Span::styled("Largest ", muted),
-                Span::styled("\u{2014}", muted),
-            ],
-        },
-        content_width,
-    )];
-    lines.push(pad_line(
-        vec![
-            Span::styled("Stores  ", muted),
-            Span::styled(
-                format!("{} with tokens so far", readings.stores_with_tokens),
-                default,
-            ),
-        ],
-        content_width,
-    ));
-    lines.push(pad_line(
-        vec![
-            Span::styled("Ratio   ", muted),
-            Span::styled(
-                readings
-                    .ratio
-                    .map(|r| format!("{r:.1} : 1 sent to received"))
-                    .unwrap_or_else(|| "\u{2014}".to_string()),
-                default,
-            ),
-        ],
-        content_width,
-    ));
-    if let Some((label, with_tokens, total)) = &readings.loop_progress {
-        lines.push(pad_line(
-            vec![
-                Span::styled("Loop    ", muted),
-                Span::styled(store_loop_tokens_text(label, *with_tokens, *total), default),
-            ],
-            content_width,
-        ));
-    }
-    frame.render_widget(
-        Paragraph::new(lines),
-        Rect {
-            x: inner.x + 1,
-            y: inner.y,
-            width: inner.width - 1,
-            height: inner.height,
-        },
-    );
-}
-
-/// The table's own pane height for `rows` data rows: a header row
-/// plus `rows`, inside a border (issue #695's §2.4 frames: 7 at
-/// 120x30's 4 rows, 6 at 80x24's 3).
-fn store_table_pane_height(rows: usize) -> u16 {
-    rows as u16 + 3
-}
-
+/// Screen 3: what the run has stored (`design/tui-design.md` §2.4,
+/// issue #956), over the Totals row every screen has.
 #[allow(clippy::too_many_arguments)]
 fn draw_store(
     frame: &mut Frame,
     full_area: Rect,
-    screen: &oscilloscope_core::store::StoreScreen,
+    screen: &oscilloscope_core::data_store::DataStoreScreen,
     header: &oscilloscope_core::render::Header,
     app: &mut App,
     transcript_view: Option<&oscilloscope_core::transcript::TranscriptView>,
@@ -15040,67 +14657,84 @@ fn draw_store(
             Constraint::Length(1),
         ])
         .split(full_area);
+    let wide = full_area.width >= 100;
     draw_tape_header_band(frame, sections[0], header, "STORE", now, icon_frame, ctx);
-    draw_store_status_line(
-        frame,
-        sections[2],
-        screen,
-        header,
-        app.status_notice(),
-        ctx,
-        now,
-    );
-    let key_bar_items = if app.tape_fullscreen_step {
-        fullscreen_step_key_bar_items(full_area.width >= 80)
+    draw_store_status_line(frame, sections[2], screen, header, app, ctx, now);
+    let running = header.status == oscilloscope_core::model::RunStatus::Running;
+    let step_open = app.tape_fullscreen_step && screen.step.is_some();
+    let key_bar_items = if step_open {
+        fullscreen_step_key_bar_items(true)
     } else {
-        store_key_bar_items(full_area.width >= 80)
+        store_key_bar_items(wide, running, app.store_value_scroll.is_some())
     };
     draw_key_bar(frame, sections[3], &key_bar_items, ctx);
 
     let body = sections[1];
-    // Issue #704 rule 4: the full-screen view reads `raw_selected`
-    // (the exact selection, never climbed to an ancestor the way
-    // `selected`, the table's own cursor, is) -- it falls back to
-    // `selected` only when nothing stepped there at all (`enter` on
-    // the table's own fallback-to-first-row cursor, never set
-    // through `app.selected_path`).
-    let fullscreen_step = screen.raw_selected.as_ref().or(screen.selected.as_ref());
-    if app.tape_fullscreen_step && fullscreen_step.is_some() {
-        draw_focused_step_detail(frame, body, fullscreen_step, transcript_view, now, app, ctx);
+    if step_open {
+        let step = screen.step.as_ref();
+        draw_focused_step_detail(frame, body, step, transcript_view, now, app, ctx);
         return;
     }
-    let title_full = full_area.width >= 120;
-    // §5's own rule 11: Readings only at 100 columns and up *and* 30
-    // rows and up; the table shows 4 rows at 30 rows and up, 3 below
-    // that -- 80-99 is always one pane, no Readings, three rows.
-    if full_area.width < 100 {
-        let table_height = store_table_pane_height(3);
-        let rows_split = Layout::default()
-            .direction(Direction::Vertical)
-            .constraints([Constraint::Min(6), Constraint::Length(table_height)])
-            .split(body);
-        draw_store_chart(frame, rows_split[0], screen, header, title_full, ctx);
-        draw_store_table(frame, rows_split[1], screen, 3, false, ctx);
-        return;
+    let mut title = format!(
+        "Store · {} {} · {} {} Out",
+        screen.values,
+        if screen.values == 1 {
+            "Value"
+        } else {
+            "Values"
+        },
+        screen.calls_out,
+        if screen.calls_out == 1 {
+            "Call"
+        } else {
+            "Calls"
+        },
+    );
+    if screen.following {
+        title.push_str(" · Following");
     }
-    let show_readings = full_area.height >= 30;
-    let max_rows = if show_readings { 4 } else { 3 };
-    let table_height = store_table_pane_height(max_rows);
-    let rows_split = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([Constraint::Min(6), Constraint::Length(table_height)])
-        .split(body);
-    draw_store_chart(frame, rows_split[0], screen, header, title_full, ctx);
-    if show_readings {
-        let cols = Layout::default()
-            .direction(Direction::Horizontal)
-            .constraints([Constraint::Percentage(62), Constraint::Percentage(38)])
-            .split(rows_split[1]);
-        draw_store_table(frame, cols[0], screen, max_rows, true, ctx);
-        draw_store_readings(frame, cols[1], screen, ctx);
-    } else {
-        draw_store_table(frame, rows_split[1], screen, max_rows, true, ctx);
-    }
+    let border_color = ctx.theme.border_focused;
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_set(ratatui::symbols::border::ROUNDED)
+        .title(tape_block_title(&title, border_color, ctx))
+        .border_style(Style::default().fg(border_color));
+    let inner = block.inner(body);
+    frame.render_widget(block, body);
+    fill_border_rows(frame, inner, border_color);
+    let drawn = crate::store_view::draw_store_view(
+        frame,
+        Rect {
+            height: inner.height.saturating_sub(1),
+            ..inner
+        },
+        screen,
+        app.store_list_top,
+        app.store_value_scroll,
+        &mut app.store_value_lines,
+        now,
+        ctx.zone,
+        ctx.theme,
+    );
+    app.store_value_scroll = match (app.store_value_scroll, drawn.value_max_scroll) {
+        (Some(scroll), Some(max)) => Some(scroll.min(max)),
+        _ => None,
+    };
+    app.store_list_top = drawn.list_top;
+    app.store_drawn = drawn;
+    draw_totals_row(
+        frame,
+        Rect {
+            y: inner.y + inner.height.saturating_sub(1),
+            height: 1,
+            ..inner
+        },
+        header,
+        TotalsRowForm::Full,
+        None,
+        Some(border_color),
+        ctx,
+    );
 }
 
 /// One redraw's whole layout (issue #626): a one-line header, shared
@@ -15132,7 +14766,7 @@ pub fn draw(
     icon_frame: u64,
     now: &str,
     tape_screen: Option<&oscilloscope_core::screens::TapeScreen>,
-    store_screen: Option<&oscilloscope_core::store::StoreScreen>,
+    store_screen: Option<&oscilloscope_core::data_store::DataStoreScreen>,
     flow_screen: Option<&oscilloscope_core::screens::FlowScreen>,
     signal_screen: Option<&oscilloscope_core::screens::SignalScreen>,
     transcript_view: Option<&oscilloscope_core::transcript::TranscriptView>,
@@ -15309,7 +14943,7 @@ pub fn draw(
             details,
             raw_state,
             ctx,
-            store_screen.map(|s| s.unit).unwrap_or(50),
+            50,
             state.header.history_same_hash_count,
         );
     }
@@ -15461,7 +15095,7 @@ fn draw_dialog_overlay(
             let pages = help_pages(
                 store_help_keys_rows(ctx, app.is_watch, content_width),
                 help_key_header(ctx),
-                store_help_key_rows(ctx, tape_unit, content_width),
+                store_help_key_rows(ctx, content_width),
                 capacity,
             );
             draw_paged_help(frame, area, ctx, "Help · Store", pages, app.help_page);
@@ -17333,18 +16967,6 @@ mod loop_pass_count_text_tests {
         assert_eq!(text(2, None), "2 passes");
         assert_eq!(text(0, Some(1)), "0/1 pass");
         assert_eq!(text(1, Some(3)), "1/3 passes");
-    }
-
-    #[test]
-    fn the_stores_loop_line_reads_1_pass() {
-        assert_eq!(
-            store_loop_tokens_text("cleanup", 1, 1),
-            "cleanup \u{b7} 1 of 1 pass has tokens"
-        );
-        assert_eq!(
-            store_loop_tokens_text("drafts", 1, 3),
-            "drafts \u{b7} 1 of 3 passes have tokens"
-        );
     }
 }
 
@@ -19871,7 +19493,7 @@ mod golden_tests {
                 .unwrap();
             let Some(&code) = keys.next() else { break };
             let key = crossterm::event::KeyEvent::from(code);
-            app.handle_key(key, &[], &[], true, false, &[]);
+            app.handle_key(key, &[], &[], true, false, None);
         }
         let borders = terminal.backend().to_string();
         format!("{}\n{borders}", pane_text(&terminal))
@@ -21208,7 +20830,7 @@ mod golden_tests {
             &[],
             false,
             false,
-            &[],
+            None,
         );
         assert_eq!(
             app.selected_path.as_deref(),
@@ -25406,7 +25028,7 @@ mod tape_frame_goldens {
 
     /// Once the runs outgrow the table's own rows, `↓` scrolls the
     /// window to keep the cursor in view -- the same way the Store's
-    /// own Largest table already does -- rather than always showing
+    /// own list does -- rather than always showing
     /// the first rows with the cursor nowhere on screen.
     #[test]
     fn combined_signal_per_run_table_scrolls_to_keep_the_cursor_in_view() {
@@ -27764,7 +27386,7 @@ mod tape_frame_goldens {
         let next = app.flow_opened_rows[at.unwrap() + 1].clone();
         assert!(at.unwrap() > 0, "not the first row, which `↓` starts from");
         let down = KeyEvent::new(KeyCode::Down, KeyModifiers::NONE);
-        app.handle_key(down, &[], &[], true, false, &[]);
+        app.handle_key(down, &[], &[], true, false, None);
         assert_eq!(app.selected_path, Some(next));
     }
 
@@ -27823,7 +27445,7 @@ mod tape_frame_goldens {
                 &[],
                 false,
                 false,
-                &[],
+                None,
             );
         };
         press(&mut app, KeyCode::Left);
@@ -27844,9 +27466,7 @@ mod tape_frame_goldens {
     }
 
     /// The lanes fixture's own moment `which`, its clock held at
-    /// `taken-at`, after the ten earlier runs in its history; the
-    /// followed row is selected unless `selected` names another.
-    /// A recorded moment of the `lanes` fixture, its clock held.
+    /// `taken-at`, after the ten earlier runs in its history.
     struct LanesMoment {
         rendered: RenderState,
         plan: oscilloscope_core::plan::PlanTree,
@@ -27948,6 +27568,8 @@ mod tape_frame_goldens {
         }
     }
 
+    /// The Flow at a moment of the lanes fixture; the followed row is
+    /// selected unless `selected` names another.
     fn build_lanes_flow_screen(
         which: &str,
         selected: Option<&str>,
@@ -28163,7 +27785,7 @@ mod tape_frame_goldens {
             let rows = crate::keys::visible_rows_for_tape(&app);
             let rows: Vec<&oscilloscope_core::render::Row> = rows.iter().collect();
             let key = crossterm::event::KeyEvent::new(code, crossterm::event::KeyModifiers::NONE);
-            app.handle_key(key, &rows, &[], false, false, &[]);
+            app.handle_key(key, &rows, &[], false, false, None);
         }
         let buffer = terminal.backend().buffer();
         let line = |y| {
@@ -29614,7 +29236,7 @@ effects:
         now: &str,
         engine: &str,
         selected_path: Option<&str>,
-    ) -> (RenderState, oscilloscope_core::store::StoreScreen) {
+    ) -> (RenderState, oscilloscope_core::data_store::DataStoreScreen) {
         let mut model = oscilloscope_core::model::RunModel::new();
         observe_all_events(&mut model, events);
         let mut rendered = oscilloscope_core::render::build_folded(
@@ -29639,128 +29261,138 @@ effects:
             now,
         );
         let flat = oscilloscope_core::model::flatten_state(state);
-        let kinds: std::collections::BTreeMap<String, oscilloscope_core::render::RowKind> =
-            rendered
-                .unfolded_rows
-                .iter()
-                .map(|r| (r.path.clone(), r.kind))
-                .collect();
-        let store_screen = oscilloscope_core::store::build_store(
+
+        let store_screen = oscilloscope_core::data_store::build_data_store(
             &rendered.unfolded_rows,
             &rendered.header,
             &flat,
-            &kinds,
             plan,
             &model,
             Some(state),
-            "prime",
             now,
             selected_path,
+            false,
+            &Default::default(),
         );
         (rendered, store_screen)
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn assert_store_frame(
-        name: &str,
-        width: u16,
-        height: u16,
-        rendered: &RenderState,
-        store_screen: &oscilloscope_core::store::StoreScreen,
-        selected_path: Option<&str>,
-        now: &str,
-        allowed_cells: &[(u16, u16)],
-    ) {
+    /// The Store at a moment of the lanes fixture, whole, against its
+    /// frame. Not compared: the count of files in the title, the list's
+    /// `Files` section, and, in the smaller frames, the list between its
+    /// head and the pane's end, which folds the finished phases (all
+    /// issue #956).
+    fn assert_store_frame(name: &str, which: &str, selected: Option<&str>, opened: &[&str]) {
+        let moment = lanes_moment(which);
         let theme = Theme::for_name(ThemeName::CatppuccinMocha);
         let mock = parse_mock(name, &theme);
         let zone = frame_zone();
-        let mut app = crate::keys::App::new(false);
-        app.screen = oscilloscope_core::screens::Screen::Store;
-        app.selected_path = selected_path.map(str::to_string);
         let ctx = DrawCtx {
             theme: &theme,
             theme_banner: None,
             zone: &zone,
             no_animation: true,
         };
-        let backend = TestBackend::new(width, height);
-        let mut terminal = Terminal::new(backend).unwrap();
+        let mut app = App::new(false);
+        app.screen = oscilloscope_core::screens::Screen::Store;
+        app.follow = selected.is_none();
+        app.store_groups = opened.iter().map(|p| (p.to_string(), true)).collect();
+        let screen = oscilloscope_core::data_store::build_data_store(
+            &moment.rendered.unfolded_rows,
+            &moment.rendered.header,
+            &oscilloscope_core::model::flatten_state(&moment.state),
+            &moment.plan,
+            &moment.model,
+            Some(&moment.state),
+            &moment.now,
+            selected,
+            app.follow,
+            &app.store_groups,
+        );
+        let mut terminal = Terminal::new(TestBackend::new(mock.width, mock.height)).unwrap();
         terminal
             .draw(|f| {
                 draw(
                     f,
-                    rendered,
+                    &moment.rendered,
                     None,
                     &[],
                     &mut app,
                     None,
                     &ctx,
                     0,
-                    now,
+                    &moment.now,
                     None,
-                    Some(store_screen),
+                    Some(&screen),
                     None,
                     None,
                     None,
                 )
             })
             .unwrap();
-        assert_matches_mock(terminal.backend().buffer(), &mock, name, allowed_cells);
+        let row = |y: u16| -> String { mock.cells[y as usize].iter().map(|c| c.0).collect() };
+        let row_with = |what: &str| (0..mock.height).find(|&y| row(y).contains(what)).unwrap();
+        let column = |y: u16, what: &str| {
+            let text = row(y);
+            text[..text.find(what).unwrap()].chars().count() as u16
+        };
+        let mut allowed: Vec<(u16, u16)> = Vec::new();
+        let mut allow = |rows: std::ops::Range<u16>, cells: std::ops::Range<u16>| {
+            allowed.extend(rows.flat_map(|y| cells.clone().map(move |x| (x, y))));
+        };
+        let files_at = column(1, " File") - 4;
+        // The frames leave the last cell of both bars unpainted.
+        let bar_end = mock.width - 1..mock.width;
+        allow(0..1, bar_end.clone());
+        allow(mock.height - 1..mock.height, bar_end);
+        allow(1..2, files_at..mock.width);
+        let rule = (2..mock.height).find(|&y| row(y).contains('┴'));
+        let list_end = rule.map_or(mock.width - 1, |y| column(y, "┴"));
+        if mock.width == 187 {
+            allow(row_with("─ Files")..row_with("─ Calls Out"), 1..list_end);
+        } else {
+            let head = row_with("KEY");
+            allow(head..row_with("Files 1") + 1, 1..list_end);
+        }
+        assert_matches_mock(terminal.backend().buffer(), &mock, name, &allowed);
     }
 
     #[test]
-    fn store_normal_120x30_matches_the_frame() {
-        let plan = demo_plan();
-        let (_history_dir, history) = demo_history();
-        let now = RUN2_FROZEN_NOW;
-        let (state, events) = run2_frozen_at_3_62s();
-        let (rendered, store_screen) = build_store_screen(
-            &plan,
-            &history,
-            &state,
-            &events,
-            oscilloscope_core::model::ProcessState::Running,
-            now,
-            "cof 0.1.0",
-            Some("prime.gate.reply"),
-        );
+    fn store_build_187x61_matches_the_frame() {
+        assert_store_frame("store--build--187x61", "build", None, &[]);
+    }
+
+    #[test]
+    fn store_build_120x30_matches_the_frame() {
+        assert_store_frame("store--build--120x30", "build", None, &[]);
+    }
+
+    #[test]
+    fn store_build_80x24_matches_the_frame() {
+        assert_store_frame("store--build--80x24", "build", None, &[]);
+    }
+
+    #[test]
+    fn store_verify_187x61_matches_the_frame() {
         assert_store_frame(
-            "store--normal--120x30",
-            120,
-            30,
-            &rendered,
-            &store_screen,
-            Some("prime.gate.reply"),
-            now,
-            &[],
+            "store--verify--187x61",
+            "verify",
+            Some("prime.check.sweep.checks.iter_1.each_check.iter_3.run_check"),
+            &[
+                "prime.check",
+                "prime.check.sweep.checks",
+                "prime.check.sweep.checks.iter_1",
+            ],
         );
     }
 
     #[test]
-    fn store_normal_80x24_matches_the_frame() {
-        let plan = demo_plan();
-        let (_history_dir, history) = demo_history();
-        let now = RUN2_FROZEN_NOW;
-        let (state, events) = run2_frozen_at_3_62s();
-        let (rendered, store_screen) = build_store_screen(
-            &plan,
-            &history,
-            &state,
-            &events,
-            oscilloscope_core::model::ProcessState::Running,
-            now,
-            "cof 0.1.0",
-            Some("prime.gate.reply"),
-        );
+    fn store_ended_187x61_matches_the_frame() {
         assert_store_frame(
-            "store--normal--80x24",
-            80,
-            24,
-            &rendered,
-            &store_screen,
-            Some("prime.gate.reply"),
-            now,
-            &[],
+            "store--ended--187x61",
+            "ended",
+            Some("prime.build.repos.iter_0.plan_files"),
+            &["prime.build", "prime.build.repos.iter_0"],
         );
     }
 
@@ -31002,8 +30634,13 @@ effects:
             zone: &zone,
             no_animation: true,
         };
-        let symbols = symbols_in_mock("store--normal--120x30", &theme);
-        let key_text = lines_text(&flatten_help_blocks(&store_help_key_rows(&ctx, 50, 72)));
+        let symbols = ["store--build--187x61", "store--verify--187x61"]
+            .iter()
+            .flat_map(|name| symbols_in_mock(name, &theme))
+            // The ends of a section's rule, and "no size" in its column.
+            .filter(|ch| !['╶', '╴', '—'].contains(ch))
+            .collect::<std::collections::BTreeSet<char>>();
+        let key_text = lines_text(&flatten_help_blocks(&store_help_key_rows(&ctx, 72)));
         for ch in symbols {
             assert!(
                 key_text.contains(ch),
@@ -31058,7 +30695,8 @@ effects:
         // -- the Tape's own `━`, say -- is already explained by
         // that screen's own Key, reachable with `?` there; All's own
         // Key only owes a line for what it adds itself (the grid's
-        // own `●`/`—`/`gone` and the run's own name).
+        // own `●`/`—`/`gone`, the run's own name and the token bar
+        // of a Tape tile).
         let mut key_text = terminal.backend().to_string();
         key_text.push_str(&lines_text(&flatten_help_blocks(&tape_help_key_rows(
             &ctx,
@@ -31072,7 +30710,7 @@ effects:
             &ctx, 50, 72,
         ))));
         key_text.push_str(&lines_text(&flatten_help_blocks(&store_help_key_rows(
-            &ctx, 50, 72,
+            &ctx, 72,
         ))));
         for ch in symbols {
             assert!(
@@ -31594,10 +31232,8 @@ effects:
         );
     }
 
-    /// Issue #695: the Store's own Help lists exactly §4's own keys
-    /// (↑↓ and its aliases, `enter`), never `i`/`o`/`$` (Cost's own
-    /// measures, gone), or the generic tree-era keys (`Tab`,
-    /// `s`/`l`/`z`/`v`, `e`, `/`).
+    /// The Store's Help lists the keys it has, and none of another
+    /// screen's.
     #[test]
     fn the_store_help_overlay_lists_stores_own_keys() {
         let plan = demo_plan();
@@ -31648,8 +31284,8 @@ effects:
             .unwrap();
         let text = terminal.backend().to_string();
         assert!(text.contains("Help") && text.contains("Store"), "{text}");
-        assert!(text.contains("select a row"), "{text}");
-        assert!(text.contains("open the selected store"), "{text}");
+        assert!(text.contains("select a value"), "{text}");
+        assert!(text.contains("open a group or step"), "{text}");
         assert!(
             !text.contains("measure"),
             "not Cost's own i/o/$ measures:\n{text}"
@@ -31670,22 +31306,8 @@ effects:
             !text.contains("full value overlay"),
             "not the generic list:\n{text}"
         );
-        // Issue #738: a tile's own share of tokens, the `check`
-        // tile, `… N more`, a running container's own accent `●`
-        // and a live leaf's own dim (italic in `terminal`) style.
         assert!(text.contains("Key"), "expected a Key section:\n{text}");
-        assert!(
-            text.contains("area is its share of tokens") && text.contains("a container's tokens"),
-            "expected the tile/check Key lines:\n{text}"
-        );
-        assert!(
-            text.contains("the smaller stores, folded") && text.contains("a running container"),
-            "expected the more/running Key lines:\n{text}"
-        );
-        assert!(
-            text.contains("a live leaf"),
-            "expected the live-leaf Key line:\n{text}"
-        );
+        assert!(text.contains("a decision and its answer"), "{text}");
     }
 
     /// Renders `screen`'s own Help, every page `←`/`→` reaches
@@ -31844,7 +31466,7 @@ effects:
                 width,
             );
             assert_help_rows_fit(
-                &store_help_key_rows(&ctx, 50, content_width),
+                &store_help_key_rows(&ctx, content_width),
                 content_width,
                 "Store Key",
                 width,
@@ -32113,8 +31735,12 @@ effects:
             Some("prime.gate.reply"),
         );
         const STORE_PHRASES: &[&str] = &[
-            "select a row",
-            "open the selected store",
+            "select a value",
+            "into the value, back",
+            "follow the newest value",
+            "copy the reference",
+            "out of the value",
+            "open a group or step",
             "same as ↑ ↓",
             "move a page",
             "first / last row",
@@ -32125,16 +31751,16 @@ effects:
             "quit · confirms if running",
             "cancel · confirms",
             "colour theme",
-            "area is its share of tokens",
-            "a container's tokens",
-            "the smaller stores, folded",
-            "a running container",
-            "a live leaf, dim (italic under terminal)",
-            "the Largest table's cursor",
-            "a finished/failed step, in the status line",
-            "path separator, in that step's name",
-            "sent · received, per store",
-            "fixed scale",
+            "still running",
+            "failed, and why",
+            "a decision and its answer",
+            "a group, folded and open",
+            "the selected value",
+            "stored just now",
+            "calls with no value yet",
+            "tokens sent · received",
+            "a finished step",
+            "1000 bytes",
         ];
         for width in [80u16, 120, 187] {
             let pages = render_help_pages(
@@ -32299,7 +31925,7 @@ effects:
         assert!(text.contains("unfold Meta"), "{text}");
         assert!(text.contains("open a pass"), "{text}");
         assert!(
-            !text.contains("open the selected store"),
+            !text.contains("open a group or step"),
             "not the Store's own ordinary Help:\n{text}"
         );
     }
@@ -32414,337 +32040,21 @@ effects:
             Some(selected)
         );
 
-        let kinds: std::collections::BTreeMap<String, oscilloscope_core::render::RowKind> =
-            rendered
-                .unfolded_rows
-                .iter()
-                .map(|r| (r.path.clone(), r.kind))
-                .collect();
-        let store_screen = oscilloscope_core::store::build_store(
+        let store_screen = oscilloscope_core::data_store::build_data_store(
             &rendered.unfolded_rows,
             &rendered.header,
             &flat,
-            &kinds,
             &plan,
             &model,
             Some(&state),
-            "prime",
             now,
             Some(selected),
+            false,
+            &Default::default(),
         );
         assert_eq!(
-            store_screen.selected.as_ref().map(|s| s.path.as_str()),
+            store_screen.step.as_ref().map(|s| s.path.as_str()),
             Some(selected)
-        );
-        assert_eq!(store_screen.cursor_path.as_deref(), Some(selected));
-    }
-
-    /// Issue #695's rule 10: the full title (`Tokens by Store`
-    /// included) only at 120 columns and up; 100-119 and 80-99 both
-    /// use the short title.
-    #[test]
-    fn store_title_drops_tokens_by_store_below_120_columns() {
-        let plan = demo_plan();
-        let (_history_dir, history) = demo_history();
-        let now = RUN2_FROZEN_NOW;
-        let (state, events) = run2_frozen_at_3_62s();
-        let (rendered, store_screen) = build_store_screen(
-            &plan,
-            &history,
-            &state,
-            &events,
-            oscilloscope_core::model::ProcessState::Running,
-            now,
-            "cof 0.1.0",
-            Some("prime.gate.reply"),
-        );
-        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
-        let zone = frame_zone();
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &zone,
-            no_animation: true,
-        };
-        for (width, expect_full) in [(119u16, false), (120u16, true), (100u16, false)] {
-            let mut app = crate::keys::App::new(false);
-            app.screen = oscilloscope_core::screens::Screen::Store;
-            let mut terminal = Terminal::new(TestBackend::new(width, 30)).unwrap();
-            terminal
-                .draw(|f| {
-                    draw(
-                        f,
-                        &rendered,
-                        None,
-                        &[],
-                        &mut app,
-                        None,
-                        &ctx,
-                        0,
-                        now,
-                        None,
-                        Some(&store_screen),
-                        None,
-                        None,
-                        None,
-                    )
-                })
-                .unwrap();
-            let text = terminal.backend().to_string();
-            assert_eq!(
-                text.contains("Tokens by Store"),
-                expect_full,
-                "at {width} columns:\n{text}"
-            );
-        }
-    }
-
-    /// Issue #695's rule 11: Readings only at 100 columns and up
-    /// *and* 30 rows and up -- dropped at 100 columns but 24 rows,
-    /// and at 80 columns regardless of height.
-    #[test]
-    fn store_readings_drop_below_30_rows_or_80_columns() {
-        let plan = demo_plan();
-        let (_history_dir, history) = demo_history();
-        let now = RUN2_FROZEN_NOW;
-        let (state, events) = run2_frozen_at_3_62s();
-        let (rendered, store_screen) = build_store_screen(
-            &plan,
-            &history,
-            &state,
-            &events,
-            oscilloscope_core::model::ProcessState::Running,
-            now,
-            "cof 0.1.0",
-            Some("prime.gate.reply"),
-        );
-        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
-        let zone = frame_zone();
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &zone,
-            no_animation: true,
-        };
-        for (width, height, expect_readings) in [
-            (120u16, 30u16, true),
-            (120u16, 24u16, false),
-            (80u16, 30u16, false),
-        ] {
-            let mut app = crate::keys::App::new(false);
-            app.screen = oscilloscope_core::screens::Screen::Store;
-            let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-            terminal
-                .draw(|f| {
-                    draw(
-                        f,
-                        &rendered,
-                        None,
-                        &[],
-                        &mut app,
-                        None,
-                        &ctx,
-                        0,
-                        now,
-                        None,
-                        Some(&store_screen),
-                        None,
-                        None,
-                        None,
-                    )
-                })
-                .unwrap();
-            let text = terminal.backend().to_string();
-            assert_eq!(
-                text.contains("Readings"),
-                expect_readings,
-                "at {width}x{height}:\n{text}"
-            );
-        }
-    }
-
-    /// Issue #695: once `↓`/`PgDn`/`End` moves the cursor past the
-    /// table's own first page, the window scrolls to keep the
-    /// selected row visible rather than always showing rows 0..
-    /// `max_rows` and leaving the cursor nowhere on screen.
-    #[test]
-    fn store_table_scrolls_to_keep_the_cursor_in_view() {
-        let plan = demo_plan();
-        let (_history_dir, history) = demo_history();
-        let now = RUN2_FROZEN_NOW;
-        let (state, events) = run2_frozen_at_3_62s();
-        let (rendered, mut store_screen) = build_store_screen(
-            &plan,
-            &history,
-            &state,
-            &events,
-            oscilloscope_core::model::ProcessState::Running,
-            now,
-            "cof 0.1.0",
-            None,
-        );
-        store_screen.table = (0..6)
-            .map(|i| oscilloscope_core::store::StoreTableRow {
-                path: format!("prime.n{i}"),
-                label: format!("n{i}"),
-                tokens_sent: (6 - i) as u64,
-                tokens_received: 0,
-                share_pct: 0.0,
-                deviation_pct: None,
-            })
-            .collect();
-        // `cursor_path` is this screen's own cursor now (issue #704
-        // rule 2) -- the override above replaced the table it was
-        // resolved against, so it's set here alongside it, the same
-        // as the override itself.
-        store_screen.cursor_path = Some("prime.n5".to_string());
-        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
-        let zone = frame_zone();
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &zone,
-            no_animation: true,
-        };
-        let mut app = crate::keys::App::new(false);
-        app.screen = oscilloscope_core::screens::Screen::Store;
-        app.selected_path = Some("prime.n5".to_string());
-        let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
-        terminal
-            .draw(|f| {
-                draw(
-                    f,
-                    &rendered,
-                    None,
-                    &[],
-                    &mut app,
-                    None,
-                    &ctx,
-                    0,
-                    now,
-                    None,
-                    Some(&store_screen),
-                    None,
-                    None,
-                    None,
-                )
-            })
-            .unwrap();
-        let text = terminal.backend().to_string();
-        assert!(
-            text.contains("n5"),
-            "the selected row must stay visible once it scrolls past the first page:\n{text}"
-        );
-    }
-
-    /// Issue #714: a large TOKENS figure keeps a space before SHARE
-    /// in the real table (the issue's own example, `35,396,916 t66%`,
-    /// now reads `35.4 Mt 66%`) rather than running the two together.
-    #[test]
-    fn store_table_row_keeps_a_space_before_share_at_eight_digits() {
-        let plan = demo_plan();
-        let (_history_dir, history) = demo_history();
-        let now = RUN2_FROZEN_NOW;
-        let (state, events) = run2_frozen_at_3_62s();
-        let (rendered, mut store_screen) = build_store_screen(
-            &plan,
-            &history,
-            &state,
-            &events,
-            oscilloscope_core::model::ProcessState::Running,
-            now,
-            "cof 0.1.0",
-            None,
-        );
-        store_screen.table = vec![oscilloscope_core::store::StoreTableRow {
-            path: "prime.big".to_string(),
-            label: "big".to_string(),
-            tokens_sent: 35_396_916,
-            tokens_received: 0,
-            share_pct: 66.0,
-            deviation_pct: None,
-        }];
-        store_screen.cursor_path = Some("prime.big".to_string());
-        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
-        let zone = frame_zone();
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &zone,
-            no_animation: true,
-        };
-        let mut app = crate::keys::App::new(false);
-        app.screen = oscilloscope_core::screens::Screen::Store;
-        app.selected_path = Some("prime.big".to_string());
-        let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
-        terminal
-            .draw(|f| {
-                draw(
-                    f,
-                    &rendered,
-                    None,
-                    &[],
-                    &mut app,
-                    None,
-                    &ctx,
-                    0,
-                    now,
-                    None,
-                    Some(&store_screen),
-                    None,
-                    None,
-                    None,
-                )
-            })
-            .unwrap();
-        let text = terminal.backend().to_string();
-        assert!(
-            text.contains("35.4 Mt") && !text.contains("Mt66%"),
-            "the TOKENS figure must keep a space before SHARE:\n{text}"
-        );
-        assert!(
-            !text.contains("35,396,916 t66%"),
-            "the TOKENS figure must never run straight into SHARE:\n{text}"
-        );
-        // With figures in kt/Mt/Gt no figure outgrows the column's
-        // 8-cell floor, so the header keeps the frames' single space.
-        assert!(
-            text.contains("TOKENS SHARE"),
-            "the header's own TOKENS must stay one space before SHARE:\n{text}"
-        );
-    }
-
-    /// Issue #695's rule 4: a leaf whose own `name · N t` doesn't fit
-    /// The label column grows past the frames' own 27/23 cells on a
-    /// pane wider than either frame shows, rather than sitting fixed
-    /// and cutting a path that would otherwise fit; at or below the
-    /// frames' own content width it never shrinks under them either.
-    #[test]
-    fn store_table_label_column_grows_with_a_wider_pane_never_below_the_frames() {
-        assert_eq!(store_table_columns(true, 69, 0).0, 27);
-        assert_eq!(store_table_columns(false, 75, 0).0, 23);
-        assert_eq!(store_table_columns(true, 69 + 20, 0).0, 27 + 20);
-        assert_eq!(store_table_columns(false, 75 + 20, 0).0, 23 + 20);
-        assert_eq!(store_table_columns(true, 10, 0).0, 27);
-        assert_eq!(store_table_columns(false, 10, 0).0, 23);
-    }
-
-    /// Issue #714: the TOKENS column fits the widest figure the
-    /// table actually draws, with room for at least one trailing
-    /// space before SHARE -- `"35,396,916 t"` (12 chars) needs a
-    /// 13-wide column, past the frames' own 8-column floor, which
-    /// keeps sizing every smaller figure exactly as before.
-    #[test]
-    fn store_table_tokens_column_fits_the_widest_figure_with_a_trailing_space() {
-        let (_, _, tokens_w) = store_table_columns(true, 69, 5);
-        assert_eq!(
-            tokens_w, 8,
-            "a small figure keeps the frames' own 8-column floor"
-        );
-        let (_, _, tokens_w) = store_table_columns(true, 69, 12);
-        assert_eq!(
-            tokens_w, 13,
-            "an eight-digit figure needs 12 + 1 trailing space"
         );
     }
 

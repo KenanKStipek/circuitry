@@ -11,6 +11,7 @@
 pub mod changes;
 pub mod combined;
 pub mod config_discovery;
+pub mod data_store;
 pub mod diff;
 pub mod discovery;
 pub mod engine;
