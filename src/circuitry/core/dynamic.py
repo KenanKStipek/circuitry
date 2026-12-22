@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any, Literal, Union
 from ..adapters import Adapter
 from ..output import console as _console
 from ..output import live_region as _live_region
+from ..plugins._subprocess import ProcessExitError
 from .cancellation import (
     RunCancelledBySignal,
     as_completed_promptly,
@@ -61,9 +62,15 @@ class TreeExecutionError(RuntimeError):
             # Each entry is wrapped in a RuntimeError to carry the failing
             # child's path (#289); show the original error's own type,
             # which is what the author's exception handling actually cares
-            # about, not the wrapper's.
+            # about, not the wrapper's. A process's non-zero exit reads as
+            # the `RuntimeError` it is a subclass of (#963).
             original = err.__cause__ or err
-            parts.append(f"  [{i}] {type(original).__name__}: {err}")
+            type_name = (
+                RuntimeError.__name__
+                if isinstance(original, ProcessExitError)
+                else type(original).__name__
+            )
+            parts.append(f"  [{i}] {type_name}: {err}")
         return "\n".join(parts)
 
 

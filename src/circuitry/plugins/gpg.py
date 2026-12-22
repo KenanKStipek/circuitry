@@ -32,7 +32,7 @@ from typing import Any
 
 from ..core.cancellation import run_tracked
 from ..preflight import CheckResult
-from ._subprocess import check_binary, resolve_binary
+from ._subprocess import ProcessExitError, check_binary, resolve_binary
 from .base import ToolResult, _as_bool
 
 _GPG_CANDIDATES = ("gpg", "gpg2")
@@ -191,7 +191,9 @@ def _build_result(
         err = (proc.stderr or proc.stdout or "").strip()
         if passphrase:
             err = err.replace(str(passphrase), "***")
-        raise RuntimeError(f"gpg failed (exit {proc.returncode}): {err}")
+        raise ProcessExitError(
+            f"gpg failed (exit {proc.returncode}): {err}", exit_code=proc.returncode
+        )
 
     output_path = params.get("output")
     if isinstance(output_path, str) and output_path:
