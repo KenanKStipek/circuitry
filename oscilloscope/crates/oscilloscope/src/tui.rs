@@ -24311,21 +24311,18 @@ mod tape_frame_goldens {
     }
 
     #[test]
-    #[ignore = "Runs does not match its frame yet (#973)"]
     fn runs_five_187x61_matches_the_frame() {
         let screen = RunsScreen::new(five_runs(), lanes_earlier_runs(&[]));
         assert_runs_frame("runs--five--187x61", &screen);
     }
 
     #[test]
-    #[ignore = "Runs does not match its frame yet (#973)"]
     fn runs_five_120x30_matches_the_frame() {
         let screen = RunsScreen::new(five_runs(), lanes_earlier_runs(&[]));
         assert_runs_frame("runs--five--120x30", &screen);
     }
 
     #[test]
-    #[ignore = "Runs does not match its frame yet (#973)"]
     fn runs_five_80x24_matches_the_frame() {
         let screen = RunsScreen::new(five_runs(), lanes_earlier_runs(&[]));
         assert_runs_frame("runs--five--80x24", &screen);
@@ -24335,7 +24332,6 @@ mod tape_frame_goldens {
     /// the third is the latest of the earlier ones, not dismissed yet
     /// and the first of its document, so it has no usual.
     #[test]
-    #[ignore = "Runs does not match its frame yet (#973)"]
     fn runs_one_running_187x61_matches_the_frame() {
         let earlier = lanes_earlier_runs(&[]);
         let latest = &earlier[0];

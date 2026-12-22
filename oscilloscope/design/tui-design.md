@@ -709,7 +709,7 @@ it. `/` is in Help only, and so is `y` at 80 columns.
 │   ✓ Holiday hours      change.yml   2m21s   1.9 Mt    +6%   $1.91  102/102    ended 17:48:52 · 38s ago · ok          │
 │     ✓✓✓✓✓✓✓✓✓✓ 10/10   ✗ check › coverage repo-b failed, handled                                                     │
 │                                                                                                                      │
-│   ✗ Refund rules       change.yml   1m21s   1.2 Mt    +3%   $1.26    83/93    ended 17:48:16 · 1m14s ago · failed    │
+│   ✗ Refund rules       change.yml   1m21s   1.2 Mt    +1%   $1.26    83/93    ended 17:48:16 · 1m14s ago · failed    │
 │     ✓✓✓✓✗····· 5/10 check 12.3s  ✗ coverage: repo-b is under its floor                                               │
 │ ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
 │ Totals ≈↑6.2M ↓41.8k · 6.2 Mt  across 5 runs  first ends 17:49:46  last ends 17:50:57  Cost ≥$6.30                   │
