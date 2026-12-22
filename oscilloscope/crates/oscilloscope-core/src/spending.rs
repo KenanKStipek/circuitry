@@ -78,7 +78,9 @@ pub struct Spend {
     pub turns: u64,
     /// Of all of those, the calls still running.
     pub running: u64,
+    pub running_prompts: u64,
     pub running_agents: u64,
+    pub running_tools: u64,
 }
 
 fn counted(n: u64, noun: &str) -> String {
@@ -93,15 +95,24 @@ impl Spend {
         } else if !call.running {
             self.unpriced_tokens += call.tokens();
         }
+        let running = u64::from(call.running);
+        self.running += running;
         match call.kind {
-            CallKind::Prompt => self.prompts += 1,
-            CallKind::Agent => self.agents += 1,
+            CallKind::Prompt => {
+                self.prompts += 1;
+                self.running_prompts += running;
+            }
+            CallKind::Agent => {
+                self.agents += 1;
+                self.running_agents += running;
+            }
             CallKind::Decision => self.decisions += 1,
-            CallKind::Tool => self.tools += 1,
+            CallKind::Tool => {
+                self.tools += 1;
+                self.running_tools += running;
+            }
         }
         self.turns += call.turns;
-        self.running += u64::from(call.running);
-        self.running_agents += u64::from(call.running && call.kind == CallKind::Agent);
     }
 
     fn of<'a>(calls: impl IntoIterator<Item = &'a Call>) -> Self {
@@ -126,16 +137,13 @@ impl Spend {
         if is_one_running_agent && self.agents == 1 && self.prompts + self.decisions == 0 {
             return "1 agent running".to_string();
         }
-        let running_tools = self.running * u64::from(self.prompts + self.agents == 0);
+        let running_decisions =
+            self.running - self.running_prompts - self.running_agents - self.running_tools;
         let done = [
-            (
-                self.prompts
-                    .saturating_sub(self.running - self.running_agents - running_tools),
-                "prompt",
-            ),
+            (self.prompts - self.running_prompts, "prompt"),
             (self.agents - self.running_agents, "agent"),
-            (self.decisions, "decision"),
-            (self.tools.saturating_sub(running_tools), "tool"),
+            (self.decisions - running_decisions, "decision"),
+            (self.tools - self.running_tools, "tool"),
         ];
         let has_calls = self.prompts + self.agents + self.decisions > 0;
         let mut parts: Vec<String> = done
@@ -985,6 +993,11 @@ mod tests {
         let tool = || call(CallKind::Tool, false, 0, None);
         assert_eq!(text(&[tool(), tool()], 0), "2 tools");
         assert_eq!(text(&[tool(), prompt(false, None)], 0), "1 prompt");
+        let running_tool = call(CallKind::Tool, true, 0, None);
+        assert_eq!(
+            text(&[prompt(false, None), prompt(false, None), running_tool], 0),
+            "2 prompts done · 1 running"
+        );
     }
 
     /// The figures of `design/fixtures/lanes` at the moment `which`,

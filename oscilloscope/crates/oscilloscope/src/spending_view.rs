@@ -149,7 +149,12 @@ pub fn title(spending: &Spending, terminal: Rect) -> String {
     let columns = terminal.width.saturating_sub(sizes.chart_x + 2).max(1);
     let column_s = spending.length_s / f64::from(columns);
     let whole = "Signal · Input per Minute · Whole Run".to_string();
-    let per_column = format!(" · {} per Column", format_duration(column_s));
+    let per_column = if column_s < 0.05 {
+        format!("{:.0} ms", (column_s * 1e3).max(1.0))
+    } else {
+        format_duration(column_s)
+    };
+    let per_column = format!(" · {per_column} per Column");
     let key = match (sizes.ledger_rule, spending.ended) {
         (true, _) => "",
         (false, true) => " · ▰ Used",

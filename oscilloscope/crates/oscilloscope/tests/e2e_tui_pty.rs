@@ -1864,157 +1864,198 @@ fn resizing_the_flow_screen_drops_the_story_pane_then_bounces_to_the_tape() {
     assert_no_leftover_process(work.path());
 }
 
-/// Issue #688: pressing `1` opens the Signal screen during a live
-/// run, with the Now sweep on the trace and the running step's own
-/// name below it; `←`/`→` scrub the cursor and `n` returns it to
-/// Now; `+`/`-` zoom the column width; `⏎` opens the step under the
-/// cursor full-screen and `esc` returns; `0` goes back to the Tape.
-#[test]
-fn pressing_1_during_a_live_run_opens_the_signal_screen() {
-    if !e2e_enabled() {
-        eprintln!("skipping: OSI_E2E_COF not set or cof not on PATH");
-        return;
+/// Starts a run whose `plan` is done and whose `build` loop has two
+/// lanes running, each past its two prompts, and opens the Signal.
+fn spawn_spending_run_on_signal(
+    home: &TestHome,
+    work: &Path,
+    out_dir: &Path,
+    engine: &str,
+) -> (File, PathBuf, std::process::Child, DrainedPty) {
+    let doc = write_doc(
+        work,
+        "do.yml",
+        "adapter: scripted\nmodel: scripted-model\ninterface:\n  inputs:\n    items: {type: array, default: [\"a\", \"b\"]}\neffects:\n  - name: plan\n    type: prompt\n    template: \"plan it\"\n  - type: loop\n    name: build\n    each:\n      in: input.items\n    flow: tree\n    max_concurrency: 2\n    body:\n      - name: read\n        type: prompt\n        template: \"read it\"\n      - name: edit\n        type: prompt\n        template: \"edit it\"\n      - name: slow\n        type: tool\n        provider: shell\n        params:\n          command: tail\n          args: [\"-f\", \"/dev/null\"]\n          allowed_commands: [\"tail\"]\n",
+    );
+    let replies = write_doc(
+        work,
+        "replies.yaml",
+        "prime.plan:\n  - text: \"ok\"\n    tokens_sent: 12000\n    tokens_received: 100\nprime.build.iter_0.read:\n  - text: \"ok\"\n    tokens_sent: 900\n    tokens_received: 100\nprime.build.iter_0.edit:\n  - text: \"ok\"\n    tokens_sent: 3000\n    tokens_received: 100\nprime.build.iter_1.read:\n  - text: \"ok\"\n    tokens_sent: 900\n    tokens_received: 100\nprime.build.iter_1.edit:\n  - text: \"ok\"\n    tokens_sent: 4000\n    tokens_received: 100\n",
+    );
+    let config = write_doc(work, "config.json", &scripted_config(&replies));
+    let (mut master, slave_path) = open_pty();
+    let captured_buf = drain_continuously(master.try_clone().expect("dup the pty master"));
+    let child = spawn_osi_on_pty(
+        home,
+        &slave_path,
+        &[
+            doc.as_os_str(),
+            config.as_os_str(),
+            OsStr::new("--engine"),
+            OsStr::new(engine),
+            OsStr::new("--out-dir"),
+            out_dir.as_os_str(),
+        ],
+    );
+    wait_for_pattern(&captured_buf, b"\x1b[?1049h", Duration::from_secs(20));
+    for lane in ["iter_0", "iter_1"] {
+        wait_for_step_start(
+            &out_dir.join("events.jsonl"),
+            &format!("prime.build.{lane}.slow"),
+            Duration::from_secs(20),
+        );
     }
+    std::thread::sleep(SIGNAL_DELAY);
+    send_bytes(&mut master, b"1");
+    (master, slave_path, child, captured_buf)
+}
+
+/// Quits a live run and answers its confirmation, once that is on
+/// screen: osi drops a `y` that comes before it.
+fn cancel_and_quit(
+    master: &mut File,
+    child: std::process::Child,
+    captured_buf: &DrainedPty,
+    work: &Path,
+) {
+    send_bytes(master, b"q");
+    wait_for_screen_text(captured_buf, "cancel the run", Duration::from_secs(10));
+    send_bytes(master, b"y");
+    // osi waits for the running steps' processes to end first.
+    let status = wait_with_timeout(child, Duration::from_secs(60));
+    assert_eq!(
+        status.code(),
+        Some(130),
+        "osi should exit 130 (cancelled), got {status:?}"
+    );
+    assert_no_leftover_process(work);
+}
+
+/// The screen's only row with `text`, without the spaces that line its
+/// columns up.
+fn row_with(screen: &str, text: &str) -> Option<String> {
+    let mut rows = screen.lines().filter(|row| row.contains(text));
+    let row = rows.next()?;
+    let words: Vec<&str> = row.split_whitespace().collect();
+    rows.next().is_none().then(|| words.join(" "))
+}
+
+/// The Signal of a live run: the chart up to now, and a ledger whose
+/// running phase is open and selected. `enter` folds that phase and
+/// opens it again, `↑` goes to the phase before it, whose only call
+/// `enter` opens; `esc` comes back, and `0` goes to the Tape.
+fn check_the_signal_of_a_live_run(engine: &str) {
     let home = TestHome::new();
     let work = tempfile::tempdir().unwrap();
     let out_dir = tempfile::tempdir().unwrap();
     let (mut master, _slave_path, child, captured_buf) =
-        spawn_scripted_run_on_tape(&home, work.path(), out_dir.path());
+        spawn_spending_run_on_signal(&home, work.path(), out_dir.path(), engine);
+    let row_starts = |screen: &str, text: &str, start: &str| {
+        row_with(screen, text).is_some_and(|row| row.starts_with(start))
+    };
+    let on_build = |screen: &str| row_starts(screen, "● build", "│ ❯ ● build");
+    let wait = |check: &dyn Fn(&str) -> bool| {
+        wait_for_screen(&captured_buf, Duration::from_secs(10), check)
+    };
 
-    send_bytes(&mut master, b"1");
-    // The replayed screen, not the bytes drawn since the key press: a
-    // screen switch redraws only the cells that changed, so text that
-    // sits in the same cells on both screens is never sent again.
-    let screen = wait_for_screen_texts(
-        &captured_buf,
-        &["SIGNAL", "┃", "slow"],
-        Duration::from_secs(10),
-    );
+    let screen = wait(&|screen| {
+        screen.contains("SIGNAL")
+            && screen.contains("Input per Minute · Whole Run")
+            && screen.contains("┃")
+            && row_with(screen, "● build")
+                .is_some_and(|row| row.contains("4 prompts done · 2 running"))
+            && on_build(screen)
+            && screen.contains("╠═ ● a")
+            && screen.contains("╚═ ● b")
+            && screen.contains("5 prompts 21.3 kt")
+    });
+    let plan = row_with(&screen, "✓ plan").unwrap_or_default();
     assert!(
-        screen.contains("SIGNAL"),
-        "expected the Signal screen's own chip after pressing 1; got:\n{screen}"
-    );
-    assert!(
-        screen.contains('┃'),
-        "expected the Now sweep on the trace; got:\n{screen}"
-    );
-    assert!(
-        screen.contains("slow"),
-        "expected the running step's own row; got:\n{screen}"
+        plan.contains("12.1 kt 57%") && plan.contains("1 prompt"),
+        "expected plan's tokens, share and calls; got {plan:?} in:\n{screen}"
     );
 
-    // Scrub left, then right, then zoom in and out, then back to
-    // Now -- this fixture's own single, always-running step gives
-    // no second step for a scrub to change the selection to, and a
-    // live run's own spinner redraws regardless of any key here, so
-    // this only checks that none of these keys breaks the screen;
-    // the cursor's own distinct rendering, separate from the Now
-    // sweep, is a buffer-level unit test (`tui.rs`'s own
-    // `a_scrubbed_cursor_is_drawn_distinctly_from_the_now_sweep`).
-    for key in [&b"\x1b[D"[..], b"\x1b[C", b"+", b"-", b"n"] {
-        send_bytes(&mut master, key);
-        std::thread::sleep(Duration::from_millis(300));
-    }
-    {
-        let snapshot = captured_buf.lock().unwrap().clone();
-        let rendered = String::from_utf8_lossy(&snapshot);
-        assert!(
-            rendered.contains("Signal"),
-            "the Signal screen must still be showing after scrub/zoom/n; got:\n{rendered:?}"
-        );
-    }
-
-    let before_enter = captured_buf.lock().unwrap().len();
     send_bytes(&mut master, b"\r");
-    std::thread::sleep(Duration::from_millis(300));
+    wait(&|screen| on_build(screen) && !screen.contains("╠═") && !screen.contains("╚═"));
+    send_bytes(&mut master, b"\r");
+    wait(&|screen| on_build(screen) && screen.contains("╠═ ● a") && screen.contains("╚═ ● b"));
+
+    send_bytes(&mut master, b"\x1b[A");
+    wait(&|screen| {
+        row_starts(screen, "✓ plan", "│ ❯ ✓ plan")
+            && row_starts(screen, "● build", "│ ● build")
+            && screen.contains("enter Open")
+    });
+    send_bytes(&mut master, b"\r");
+    wait(&|screen| !screen.contains("Whole Run") && screen.contains("plan it"));
     send_bytes(&mut master, b"\x1b");
-    std::thread::sleep(Duration::from_millis(300));
-    {
-        let after = captured_buf.lock().unwrap()[before_enter..].to_vec();
-        let rendered = String::from_utf8_lossy(&after);
-        assert!(
-            rendered.contains("Signal"),
-            "expected the Signal screen back after ⏎ then esc; got:\n{rendered:?}"
-        );
-    }
+    wait(&|screen| screen.contains("Whole Run") && row_starts(screen, "✓ plan", "│ ❯ ✓ plan"));
 
-    let before_0 = captured_buf.lock().unwrap().len();
     send_bytes(&mut master, b"0");
-    wait_for_pattern_since(&captured_buf, before_0, b"TAPE", Duration::from_secs(10));
-    {
-        let after = captured_buf.lock().unwrap()[before_0..].to_vec();
-        let rendered = String::from_utf8_lossy(&after);
-        assert!(
-            rendered.contains("TAPE"),
-            "expected the Tape's own chip after pressing 0; got:\n{rendered:?}"
-        );
-    }
-
-    send_bytes(&mut master, b"q");
-    // Confirming a live-run cancel with `y` only works once the
-    // confirm dialog is actually on screen -- a fixed delay here
-    // raced it on a loaded machine (osi dropped the `y`, never
-    // quit, and this hit its own exit wait's hard cap).
-    wait_for_screen_text(&captured_buf, "cancel the run", Duration::from_secs(10));
-    send_bytes(&mut master, b"y");
-    // A live-run cancel kills the step's own subprocess before
-    // osi can exit -- more headroom than a plain quit needs.
-    let status = wait_with_timeout(child, Duration::from_secs(60));
-    assert_eq!(
-        status.code(),
-        Some(130),
-        "osi should exit 130 (cancelled), got {status:?}"
-    );
-
-    assert_no_leftover_process(work.path());
+    wait_for_screen_text(&captured_buf, "TAPE", Duration::from_secs(10));
+    cancel_and_quit(&mut master, child, &captured_buf, work.path());
 }
 
-/// 120×30 and up shows the Now pane with Readings beside it;
-/// 80-119 drops Readings and keeps the Now pane's own running rows
-/// alone -- picked up on the TUI's own next redraw, with no key of
-/// its own needed.
 #[test]
-fn resizing_the_signal_screen_drops_readings_at_80_columns() {
+fn the_signal_of_a_live_run_folds_and_opens_its_ledger() {
     if !e2e_enabled() {
         eprintln!("skipping: OSI_E2E_COF not set or cof not on PATH");
         return;
     }
+    check_the_signal_of_a_live_run("cof");
+}
+
+#[test]
+fn the_signal_of_a_live_run_folds_and_opens_its_ledger_on_electricity() {
+    if !e2e_electricity_enabled() {
+        eprintln!("skipping: OSI_E2E_ELECTRICITY not set or electricity not on PATH");
+        return;
+    }
+    check_the_signal_of_a_live_run("electricity");
+}
+
+/// At 80×24 the Signal leaves out the phases under the axis and
+/// `Spent`, and at 120×30 the steps inside lanes; the next redraw
+/// follows a resize without a key.
+fn check_the_signal_at_smaller_sizes(engine: &str) {
     let home = TestHome::new();
     let work = tempfile::tempdir().unwrap();
     let out_dir = tempfile::tempdir().unwrap();
     let (mut master, slave_path, child, captured_buf) =
-        spawn_scripted_run_on_tape(&home, work.path(), out_dir.path());
+        spawn_spending_run_on_signal(&home, work.path(), out_dir.path(), engine);
+    let wait = |has: &[&str], lacks: &[&str]| {
+        wait_for_screen(&captured_buf, Duration::from_secs(10), |screen| {
+            has.iter().all(|text| screen.contains(text))
+                && !lacks.iter().any(|text| screen.contains(text))
+        })
+    };
+    let ledger = ["PHASE", "✓ plan", "● build", "╠═ ● a", "╚═ ● b", "Totals"];
+    let with = |more: &[&'static str]| [&ledger[..], more].concat();
 
-    send_bytes(&mut master, b"1");
-    wait_for_pattern(&captured_buf, b"Readings", Duration::from_secs(10));
-
-    // Checked against new bytes having actually arrived since this
-    // resize, not just the condition below -- a previous frame could
-    // already happen to show no Readings pane.
-    let before_80 = captured_buf.lock().unwrap().len();
+    wait(&with(&["phases", "Spent", "✓ read", "✓ edit"]), &[]);
+    resize_pty(&slave_path, 120, 30);
+    wait(&with(&["phases", "Spent"]), &["✓ edit"]);
     resize_pty(&slave_path, 80, 24);
-    wait_for_screen(&captured_buf, Duration::from_secs(10), |screen| {
-        captured_buf.lock().unwrap().len() > before_80
-            && !screen.contains("Readings")
-            && screen.contains("slow")
-    });
+    wait(&with(&["┃"]), &["phases", "Spent", "✓ edit"]);
+    cancel_and_quit(&mut master, child, &captured_buf, work.path());
+}
 
-    send_bytes(&mut master, b"q");
-    // Confirming a live-run cancel with `y` only works once the
-    // confirm dialog is actually on screen -- a fixed delay here
-    // raced it on a loaded machine (osi dropped the `y`, never
-    // quit, and this hit its own exit wait's hard cap).
-    wait_for_screen_text(&captured_buf, "cancel the run", Duration::from_secs(10));
-    send_bytes(&mut master, b"y");
-    // A live-run cancel kills the step's own subprocess before
-    // osi can exit -- more headroom than a plain quit needs.
-    let status = wait_with_timeout(child, Duration::from_secs(60));
-    assert_eq!(
-        status.code(),
-        Some(130),
-        "osi should exit 130 (cancelled), got {status:?}"
-    );
-    assert_no_leftover_process(work.path());
+#[test]
+fn a_smaller_terminal_leaves_out_parts_of_the_signal() {
+    if !e2e_enabled() {
+        eprintln!("skipping: OSI_E2E_COF not set or cof not on PATH");
+        return;
+    }
+    check_the_signal_at_smaller_sizes("cof");
+}
+
+#[test]
+fn a_smaller_terminal_leaves_out_parts_of_the_signal_on_electricity() {
+    if !e2e_electricity_enabled() {
+        eprintln!("skipping: OSI_E2E_ELECTRICITY not set or electricity not on PATH");
+        return;
+    }
+    check_the_signal_at_smaller_sizes("electricity");
 }
 
 /// §4: below 80 columns only the Tape is offered -- shrinking the
@@ -4079,11 +4120,16 @@ fn the_help_overlay_lists_each_other_screens_own_key() {
     send_bytes(&mut master, b"?");
     let screen = wait_for_screen_texts(
         &captured_buf,
-        &["Help · Signal", "scrub the cursor", "finished prompt"],
+        &[
+            "Help · Signal",
+            "select a phase or a lane",
+            "input read again from cache",
+        ],
         Duration::from_secs(10),
     );
     assert!(
-        screen.contains("scrub the cursor") && screen.contains("finished prompt"),
+        screen.contains("select a phase or a lane")
+            && screen.contains("input read again from cache"),
         "expected the Signal's own keys and Key; got:\n{screen}"
     );
     send_bytes(&mut master, b"\x1b");
