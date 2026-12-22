@@ -716,7 +716,7 @@ fn run_runs_leg(
                 runs.build(&now, false);
             }
             let width = terminal.size().unwrap_or_default().width;
-            state.clock &= current_runs(&runs.screen) > 0;
+            state.clock &= has_clock(&runs.screen);
             state.follow(&reachable(&runs.screen, state.clock, width));
             let banner = theme_banner_until.filter(|until| Instant::now() < *until);
             let ctx = tui::DrawCtx {
@@ -774,13 +774,7 @@ fn run_runs_leg(
                         runs.dismiss(Some(state.cursor), &now_rfc3339());
                     }
                     keys::RunsKeyOutcome::DismissAll => runs.dismiss(None, &now_rfc3339()),
-                    keys::RunsKeyOutcome::Clock => {
-                        state.clock = !state.clock;
-                        if current_runs(&runs.screen) == 0 {
-                            state.clock = false;
-                            state.note = Some("no run to show on the clock".to_string());
-                        }
-                    }
+                    keys::RunsKeyOutcome::Clock => switch_clock(state, &runs.screen),
                     keys::RunsKeyOutcome::CycleTheme => {
                         theme_name = theme_name.next();
                         theme = theme::resolve(theme_name, color_mode).theme;
@@ -810,9 +804,24 @@ fn reachable(screen: &RunsScreen, clock: bool, width: u16) -> Vec<&str> {
     keys
 }
 
-/// How many runs the clock shows.
+/// How many runs the clock lists.
 fn current_runs(screen: &RunsScreen) -> usize {
     screen.running.len() + screen.finished.len()
+}
+
+/// Whether a run has a place on the clock: one whose start isn't known
+/// has none.
+fn has_clock(screen: &RunsScreen) -> bool {
+    let mut runs = screen.running.iter().chain(&screen.finished);
+    runs.any(|run| run.clock.is_some())
+}
+
+/// `t`: the runs on one clock, or the blocks again.
+fn switch_clock(state: &mut keys::RunsState, screen: &RunsScreen) {
+    state.clock = !state.clock && has_clock(screen);
+    if !has_clock(screen) {
+        state.note = Some("no run to show on the clock".to_string());
+    }
 }
 
 #[cfg(test)]
@@ -1085,6 +1094,41 @@ mod tests {
             assert_eq!(runs.finished_ids(None).len(), count);
             assert_eq!(runs.finished_ids(Some(0)), [id(0)]);
         }
+    }
+
+    #[test]
+    fn t_opens_the_clock_only_with_a_run_whose_start_is_known() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut runs = runs_in(dir.path());
+        for (id, ended_at) in [
+            ("r1", "2026-01-01T00:02:00Z"),
+            ("r2", "2026-01-01T00:01:00Z"),
+        ] {
+            write_finished_entry(&dir.path().join("runs"), id, ended_at);
+        }
+        runs.list(Vec::new(), NOW);
+        runs.read_finished();
+        runs.tick();
+        runs.list(Vec::new(), NOW);
+        let mut screen = runs.screen;
+        let known = screen.finished[0].clock.take();
+        assert!(known.is_some());
+        screen.finished[1].clock = None;
+        let mut state = keys::RunsState::default();
+        switch_clock(&mut state, &screen);
+        assert!(!state.clock);
+        assert_eq!(state.note.as_deref(), Some("no run to show on the clock"));
+
+        state.note = None;
+        screen.finished[0].clock = known;
+        switch_clock(&mut state, &screen);
+        assert!(state.clock);
+        assert_eq!(state.note, None);
+        // The other one is still listed there.
+        assert_eq!(reachable(&screen, true, 120), ["r1", "r2"]);
+        switch_clock(&mut state, &screen);
+        assert!(!state.clock);
+        assert_eq!(state.note, None);
     }
 
     #[test]
