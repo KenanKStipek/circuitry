@@ -4,7 +4,7 @@ The runs the frames in `../frames/` were drawn from, recorded with the scripted 
 `config.json` and `replies.yaml` (see the design document's Appendix B):
 
 - `run2/`: the good run the single-run frames show, frozen 3.62 s after its `run_start`.
-- `run/`: the failed run (`tape--failed`).
+- `run/`: the failed run.
 - `run3/`: another good run.
 - `hist/`: three history runs (`run-h1..3`, with their configs and replies) whose per-step medians are the
   frames' "usual"; `history.json` is the builders' own summary of those medians.
@@ -17,7 +17,7 @@ Absolute paths inside the recorded state were replaced with neutral ones; nothin
 
 ## `streaming/` — a running streamed prompt inside a labelled loop pass
 
-The moment `tape--streaming--*` (§2.1's streaming anatomy, issue #864) shows: `streaming.yml`, a labelled
+A moment of a prompt streaming its reply (issue #864): `streaming.yml`, a labelled
 `each` loop (`parts`, over `roof` then `door`) whose body reports (`drawing the roof`), asks a prompt
 through the `pi` adapter (`config.json`'s own `default_adapter`), and runs a `sleep` tool. The prompt's
 own model is `staged`, answered by `fakes/pi`, a staged `pi` kept beside the fixture: a real subprocess

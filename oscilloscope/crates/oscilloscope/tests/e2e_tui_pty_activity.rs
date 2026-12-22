@@ -68,7 +68,7 @@ fn strip_pane_border(line: &str) -> &str {
 }
 
 /// *line* cut to the list pane's own width at 187 columns (`118`,
-/// `design/frames/tape--streaming--187x61.mock`'s own `region r2`)
+/// `design/frames/tape--build--187x61.mock`'s own `region r2`)
 /// -- the detail pane past that column changes for reasons that
 /// have nothing to do with the list row a caller is actually
 /// comparing, so two screens' otherwise-identical list rows must

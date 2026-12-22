@@ -7419,8 +7419,7 @@ mod tests {
 
     /// A demo.yml-shaped moment (§2.1): two finished leaves, a
     /// two-slot tree loop with one finished pass and one still
-    /// running, and one pass ahead -- the same shape the
-    /// `tape--normal--120x30` frame freezes. Checks the ordering
+    /// running, and one pass ahead. Checks the ordering
     /// rule (finished rows above the Now band, in finish order;
     /// running leaves below it; a dispatched loop stays above even
     /// though it hasn't finished) and the slots rule's own figures.

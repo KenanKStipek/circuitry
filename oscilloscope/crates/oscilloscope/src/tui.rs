@@ -343,8 +343,7 @@ fn draw_tape_header_band(
     frame.render_widget(Paragraph::new(Line::from(left)).style(base), area);
 }
 
-/// The status line's own run-end chrome (DESIGN.md §2.1's
-/// `tape--starting`/`tape--ended`/`tape--failed` forms), shared by
+/// The status line's own run-end chrome (DESIGN.md §2.1), shared by
 /// every screen that watches a run -- `Some` for Starting/Ended/
 /// Failed, `None` for Normal, where a caller falls back to its own
 /// "newest finished step" line instead (the Tape's own row-based
@@ -13175,7 +13174,7 @@ fn draw_overlay_at(
 // screen's own height, which used to cut "press any key to close"
 // off the bottom there).
 
-/// §4/§5's own 72-wide overlay (the design's `tape--help` frame):
+/// §4/§5's own 72-wide overlay (`the_tapes_help_overlay_*` below):
 /// fixed width, but tall enough -- when the terminal has the room --
 /// to carry every key and the Key together on one page; otherwise it
 /// falls back to its own fixed 18-row height, paged between Keys and
@@ -26440,6 +26439,183 @@ mod tape_frame_goldens {
 
     const RUN2_FROZEN_NOW: &str = "2026-11-08T20:50:50.923Z";
 
+    /// The list of a `demo.yml` moment's Tape, a line per row, runs of
+    /// spaces as one and no borders.
+    fn demo_tape_list(
+        (state, events): &(serde_json::Value, Vec<serde_json::Value>),
+        process: oscilloscope_core::model::ProcessState,
+        now: &str,
+        size: (u16, u16),
+        change: impl FnOnce(&mut App),
+    ) -> Vec<String> {
+        let (_history_dir, history) = demo_history();
+        let mut app = App::new(false);
+        app.screen = oscilloscope_core::screens::Screen::Tape;
+        change(&mut app);
+        let (rendered, tape_screen) = build_tape_screen(
+            &demo_plan(),
+            &history,
+            state,
+            events,
+            process,
+            now,
+            "cof 0.1.0",
+            app.selected_path.as_deref(),
+            app.tape_previews_on,
+        );
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let zone = frame_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let mut terminal = Terminal::new(TestBackend::new(size.0, size.1)).unwrap();
+        terminal
+            .draw(|f| {
+                draw(
+                    f,
+                    &rendered,
+                    None,
+                    &[],
+                    &mut app,
+                    Some(state),
+                    &ctx,
+                    0,
+                    now,
+                    Some(&tape_screen),
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+            })
+            .unwrap();
+        let screen = terminal.backend().to_string();
+        let list = screen.lines().map(|line| {
+            let line = line.trim_start_matches('"');
+            let end = line
+                .char_indices()
+                .skip(1)
+                .find(|(_, c)| "│┃╮╯".contains(*c));
+            let line = &line[..end.map_or(line.len(), |(at, _)| at)];
+            let line = line.trim_start_matches(['│', '┃']);
+            line.split_whitespace().collect::<Vec<_>>().join(" ")
+        });
+        list.filter(|line| !line.is_empty()).collect()
+    }
+
+    /// The rows from the column heads down to the Totals row's rule.
+    fn record_rows(list: &[String]) -> Vec<&str> {
+        let rows = list
+            .iter()
+            .skip(2)
+            .map(|l| l.trim_end_matches(['━', '─', ' ']));
+        rows.take_while(|row| !row.is_empty()).collect()
+    }
+
+    #[test]
+    fn before_the_first_event_the_tape_has_the_starting_rule_over_what_is_ahead() {
+        let running = oscilloscope_core::model::ProcessState::Running;
+        let nothing = (serde_json::json!({}), Vec::new());
+        let list = demo_tape_list(
+            &nothing,
+            running,
+            "2026-11-08T20:50:47.303Z",
+            (120, 30),
+            |_| {},
+        );
+        assert_eq!(
+            record_rows(&list),
+            [
+                "started step time tokens cost",
+                "━━ Starting · cof 0.1.0 launching · no events yet",
+                "ahead kind <1s · tests ~3s · gate <1s · drafts ~2s · 2 more",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_failed_run_ends_its_record_with_the_failed_rule_and_nothing_ahead() {
+        let run = fixtures_dir().join("run");
+        let moment = (
+            load_json(&run.join("state.live.json")),
+            load_events(&run.join("events.jsonl")),
+        );
+        let over = oscilloscope_core::model::ProcessState::exited(false);
+        let list = demo_tape_list(&moment, over, "2026-11-08T20:48:49.000Z", (120, 30), |_| {});
+        assert_eq!(
+            record_rows(&list),
+            [
+                "started step time tokens cost",
+                "12:48:49 ✓ kind 0.0s 215 t —",
+                "12:48:49 ✗ tests 0.0s",
+                "━━ Run Failed · 0.0s · 12:48:49",
+            ]
+        );
+    }
+
+    #[test]
+    fn t_puts_the_difference_from_usual_in_the_place_of_the_tokens() {
+        let running = oscilloscope_core::model::ProcessState::Running;
+        let list = demo_tape_list(
+            &run2_frozen_at_3_62s(),
+            running,
+            RUN2_FROZEN_NOW,
+            (120, 30),
+            |app| app.tape_tokens_view = true,
+        );
+        let rows = record_rows(&list);
+        assert!(
+            list[1].contains("2 Running · vs Usual · 3 Runs"),
+            "{list:#?}"
+        );
+        assert_eq!(rows[0], "started step time usual cost");
+        assert_eq!(rows[5], "12:50:50 ✓ reply 0.0s +47% —");
+    }
+
+    #[test]
+    fn previews_are_a_line_under_a_prompt_and_off_until_p() {
+        let running = oscilloscope_core::model::ProcessState::Running;
+        let previews = |on: bool| {
+            let list = demo_tape_list(
+                &run2_frozen_at_3_62s(),
+                running.clone(),
+                RUN2_FROZEN_NOW,
+                (120, 30),
+                |app| app.tape_previews_on |= on,
+            );
+            let rows = record_rows(&list)
+                .into_iter()
+                .filter(|r| r.starts_with('›'));
+            rows.map(str::to_string).collect::<Vec<_>>()
+        };
+        assert!(previews(false).is_empty());
+        let on = previews(true);
+        assert!(
+            on.contains(&"› Write one sentence about cats.".to_string()),
+            "{on:#?}"
+        );
+        assert_eq!(on.len(), 3, "{on:#?}");
+    }
+
+    #[test]
+    fn under_80_columns_the_tape_has_no_started_column() {
+        let running = oscilloscope_core::model::ProcessState::Running;
+        let list = demo_tape_list(
+            &run2_frozen_at_3_62s(),
+            running,
+            RUN2_FROZEN_NOW,
+            (60, 24),
+            |_| {},
+        );
+        let rows = record_rows(&list);
+        assert_eq!(rows[0], "step time tokens cost");
+        assert_eq!(rows[2], "✓ tests 3.0s");
+        assert_eq!(rows[10], "● cats › pause 0.6s sleep 1");
+    }
+
     /// §3.5: below three finished runs of the document, the run's
     /// end has no usual total -- no shipped frame exercises this (every one
     /// has `demo.yml`'s own three `hist/run-h*` runs to go on), so
@@ -27520,19 +27696,14 @@ mod tape_frame_goldens {
         (rendered, flow_screen, now)
     }
 
-    /// Compares the whole Tape with a frame, but for `allowed`: rows
-    /// and columns another part of the design draws. Of the Totals row
-    /// it compares neither `% Usual` (the frames have an older rule's
-    /// figure) nor the cached share, which goes or stays by that
-    /// figure's width. The rows `undrawn` osi doesn't draw yet: the
-    /// screen is drawn without their height, so the others keep theirs.
-    fn assert_lanes_tape_frame(
-        size: &str,
-        (which, selected): (&str, Option<&str>),
-        undrawn: std::ops::Range<u16>,
-        allowed: &[(std::ops::Range<u16>, std::ops::Range<u16>)],
-    ) {
-        let name = format!("tape--{which}--{size}");
+    /// The Tape of a moment of the `lanes/` run, with `selected` or, on
+    /// a run that goes on, the call it follows.
+    fn draw_lanes_tape(
+        which: &str,
+        selected: Option<&str>,
+        size: (u16, u16),
+        change: impl FnOnce(&mut App),
+    ) -> ratatui::buffer::Buffer {
         let LanesMoment {
             rendered,
             plan,
@@ -27560,7 +27731,6 @@ mod tape_frame_goldens {
             &now,
         );
         let theme = Theme::for_name(ThemeName::CatppuccinMocha);
-        let mock = parse_mock(&name, &theme);
         let zone = frame_zone();
         let ctx = DrawCtx {
             theme: &theme,
@@ -27570,11 +27740,8 @@ mod tape_frame_goldens {
         };
         let mut app = App::new(false);
         app.selected_path = selected.map(str::to_string);
-        let mut terminal = Terminal::new(TestBackend::new(
-            mock.width,
-            mock.height - undrawn.len() as u16,
-        ))
-        .unwrap();
+        change(&mut app);
+        let mut terminal = Terminal::new(TestBackend::new(size.0, size.1)).unwrap();
         terminal
             .draw(|f| {
                 draw(
@@ -27595,7 +27762,25 @@ mod tape_frame_goldens {
                 )
             })
             .unwrap();
-        let buffer = terminal.backend().buffer();
+        terminal.backend().buffer().clone()
+    }
+
+    /// Compares the whole Tape with a frame, but for `allowed`: rows
+    /// and columns another part of the design draws. Of the Totals row
+    /// it compares neither `% Usual` (the frames have an older rule's
+    /// figure) nor the cached share, which goes or stays by that
+    /// figure's width. The rows `undrawn` osi doesn't draw yet: the
+    /// screen is drawn without their height, so the others keep theirs.
+    fn assert_lanes_tape_frame(
+        size: &str,
+        (which, selected): (&str, Option<&str>),
+        undrawn: std::ops::Range<u16>,
+        allowed: &[(std::ops::Range<u16>, std::ops::Range<u16>)],
+    ) {
+        let name = format!("tape--{which}--{size}");
+        let mock = parse_mock(&name, &Theme::for_name(ThemeName::CatppuccinMocha));
+        let drawn_height = mock.height - undrawn.len() as u16;
+        let buffer = draw_lanes_tape(which, selected, (mock.width, drawn_height), |_| {});
         let totals = |row: &str| -> String {
             let row: String = row.chars().take_while(|c| *c != '╮').collect();
             let pane = row.split('│').nth(1).unwrap_or_default();
@@ -27635,6 +27820,30 @@ mod tape_frame_goldens {
             }
         }
         assert!(wrong.is_empty(), "{name}:\n{}", wrong.join("\n"));
+    }
+
+    #[test]
+    fn an_opened_phase_keeps_every_step_and_the_others_give_up_theirs() {
+        let shown = |opened: Option<&str>| {
+            let buffer = draw_lanes_tape("verify", None, (100, 40), |app| {
+                app.tape_opened.extend(opened.map(str::to_string));
+            });
+            let row = |y| {
+                (0..100)
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect::<String>()
+            };
+            (0..40).map(row).collect::<Vec<_>>().join("\n")
+        };
+        let folded = shown(None);
+        for fold in ["intake  + 3 steps", "setup  + 3 steps", "check  + "] {
+            assert!(folded.contains(fold), "{fold:?} is missing:\n{folded}");
+        }
+        assert!(!folded.contains("needs_plan → then"), "{folded}");
+        let opened = shown(Some("prime.intake"));
+        assert!(!opened.contains("intake  + "), "{opened}");
+        assert!(opened.contains("◆ needs_plan → then"), "{opened}");
+        assert!(opened.contains("setup  + 3 steps"), "{opened}");
     }
 
     #[test]
