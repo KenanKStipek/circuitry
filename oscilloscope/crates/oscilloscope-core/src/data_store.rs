@@ -1760,29 +1760,50 @@ mod tests {
         assert_eq!(error_text(&error), "make failed (exit 1): red text");
     }
 
-    /// 2,000 stored values are listed well within a redraw interval.
+    /// 2,000 stored values, half of them in a running loop's passes,
+    /// are listed well within a redraw interval.
     #[test]
     fn a_store_of_2000_values_is_built_well_under_the_redraw_interval() {
+        let step = |value: String, second: usize| {
+            json!({"value": value, "meta": {
+                "created_at": "2026-01-01T00:00:00Z",
+                "completed_at": format!("2026-01-01T00:{:02}:{:02}Z", second / 60, second % 60),
+                "provider": "shell",
+            }})
+        };
         let mut prime = serde_json::Map::new();
         prime.insert("value".to_string(), Value::Null);
-        prime.insert(
-            "meta".to_string(),
-            serde_json::json!({"completed_at": null}),
-        );
-        for i in 0..2000 {
-            prime.insert(
-                format!("n{i}"),
-                serde_json::json!({"value": format!("ok{i}"), "meta": {
-                    "created_at": "2026-01-01T00:00:00Z",
-                    "completed_at": "2026-01-01T00:00:01Z",
-                    "provider": "shell",
-                }}),
-            );
+        prime.insert("meta".to_string(), json!({"completed_at": null}));
+        for i in 0..1000 {
+            prime.insert(format!("n{i}"), step(format!("ok{i}"), i));
         }
-        let state = serde_json::json!({"prime": prime});
-        let plan = crate::plan::PlanTree::empty();
+        let mut each = serde_json::Map::new();
+        each.insert("value".to_string(), Value::Null);
+        each.insert(
+            "meta".to_string(),
+            json!({"completed_at": null, "progress": {"done": 1000, "total": 1200}}),
+        );
+        for i in 0..1000 {
+            let pass = json!({"say": step(format!("said{i}"), 1000 + i)});
+            each.insert(format!("iter_{i}"), pass);
+        }
+        prime.insert("each".to_string(), Value::Object(each));
+        let state = json!({"prime": prime});
+        // A compiled plan, so that each entry's place in it is looked up.
+        let step = |name: &str| {
+            format!(
+                "{{name: {name}, type: tool, provider: shell, params: {{command: \"true\", allowed_commands: [\"true\"]}}}}\n"
+            )
+        };
+        let mut doc = "name: d\neffects:\n".to_string();
+        for i in 0..1000 {
+            doc.push_str(&format!("  - {}", step(&format!("n{i}"))));
+        }
+        doc.push_str("  - type: loop\n    name: each\n    each: {in: input.items, as: item}\n    body:\n      - ");
+        doc.push_str(&step("say"));
+        let plan = plan_of(&[("d.yml", &doc)]);
         let mut model = crate::model::RunModel::new();
-        let now = "2026-01-01T00:00:02Z";
+        let now = "2026-01-01T00:33:21Z";
         let rendered = crate::render::build(
             "do.yml",
             "cof",
@@ -1795,23 +1816,33 @@ mod tests {
             &[],
         );
         let flat = flatten_state(&state);
-        let start = std::time::Instant::now();
-        let screen = build_data_store(
-            &rendered.unfolded_rows,
-            &rendered.header,
-            &flat,
-            &plan,
-            &model,
-            Some(&state),
-            now,
-            None,
-            true,
-            &Default::default(),
-        );
-        let elapsed = start.elapsed();
+        let build = || {
+            let start = std::time::Instant::now();
+            let screen = build_data_store(
+                &rendered.unfolded_rows,
+                &rendered.header,
+                &flat,
+                &plan,
+                &model,
+                Some(&state),
+                now,
+                None,
+                true,
+                &Default::default(),
+            );
+            (start.elapsed(), screen)
+        };
+        // The fastest of a few: the tests beside this one take the
+        // processor too.
+        let (elapsed, screen) = (0..5).map(|_| build()).min_by_key(|(t, _)| *t).unwrap();
         assert_eq!(screen.values, 2000);
+        let at = |name: &str| screen.rows.iter().position(|r| r.name == name).unwrap();
         assert!(
-            elapsed < std::time::Duration::from_millis(500),
+            at("each") < at("+ 200 waiting"),
+            "the loop lists its passes"
+        );
+        assert!(
+            elapsed < std::time::Duration::from_millis(100),
             "listing 2,000 values took {elapsed:?}"
         );
     }
