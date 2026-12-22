@@ -20701,12 +20701,7 @@ mod tape_frame_goldens {
     /// and some a step that finished just before the newest. osi's
     /// own, by frame, drawn in the frame's styles
     /// ([`status_row_reading`]).
-    const STATUS_LINES: [(&str, &str); 10] = [
-        ("signal--normal--120x30", RUN2),
-        ("signal--normal--80x24", RUN2),
-        ("signal--long--187x61", LONG),
-        ("signal--long--120x30", LONG),
-        ("signal--long--80x24", LONG),
+    const STATUS_LINES: [(&str, &str); 5] = [
         ("store--normal--120x30", RUN2),
         ("store--normal--80x24", RUN2),
         ("all--tape--180x48", SNAP6),
@@ -20714,7 +20709,6 @@ mod tape_frame_goldens {
         ("all--combined-signal--180x48", SNAP6),
     ];
     const RUN2: &str = "✓ drafts › dogs › draft finished · ↑118 ↓13 · 0.6s ago";
-    const LONG: &str = "✓ drafts › pass 4 › polish finished · ↑19.5k ↓4.2k · 6.6s ago";
     const SNAP6: &str = "✓ classify.yml · labels › T-106 › label finished · 0.8s ago";
 
     fn frames_dir() -> std::path::PathBuf {
@@ -25673,8 +25667,7 @@ mod tape_frame_goldens {
     /// Compares the whole screen with a frame. The frame's Biggest
     /// Calls pane (`calls_rows` rows) and its keys after `enter` are
     /// part B of issue #956, so the screen is drawn without that
-    /// pane's rows. The status line waits for #965 where a step's items
-    /// name it.
+    /// pane's rows.
     fn assert_lanes_signal_frame(which: &str, size: &str, calls_rows: u16) {
         let name = match which {
             "ended" => format!("signal--finished--{size}"),
@@ -25690,8 +25683,6 @@ mod tape_frame_goldens {
             let frame_y = if y < pane_end { y } else { y + calls_rows };
             for x in 0..mock.width {
                 let is_key_of_part_b = y == pane_end + 1 && (24..mock.width - 16).contains(&x);
-                // Issue #965: the status line names a step by its items.
-                let is_step_name = y == pane_end && which == "build";
                 // The frames leave the bars' last column in the ground's
                 // colour; osi fills both bars on every screen.
                 let is_bar_end = x == mock.width - 1 && (y == 0 || y == pane_end + 1);
@@ -25703,7 +25694,7 @@ mod tape_frame_goldens {
                 let is_half_a_row =
                     matches!((which, x, y), ("build", 128, 14) | ("ended", 183, 14))
                         && size == "187x61";
-                if is_key_of_part_b || is_step_name || is_bar_end || is_half_a_row {
+                if is_key_of_part_b || is_bar_end || is_half_a_row {
                     continue;
                 }
                 let want = &mock.cells[frame_y as usize][x as usize];
