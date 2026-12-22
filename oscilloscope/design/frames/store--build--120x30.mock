@@ -1,0 +1,43 @@
+#! tui-mockup 1
+#! size: 120x30
+#! caps: attrs=bold,dim,italic,underline,inverse colors=truecolor glyphs=unicode source=docs
+#! title: osi — store · what the run has stored
+#! state: normal
+#! note: data: oscilloscope/design/fixtures/lanes/cof/build (state, events.jsonl, transcripts)
+#! note: header, status line and the Totals row up to its ETA: osi's own screen of that moment, cell for cell
+#! note: files: the write and edit calls in the agents' transcripts; their changed lines are not recorded, so the column reads —
+#! note: invented: nothing
+#! region r1 header 0,0,120,1
+#! region r2 table 0,1,120,27 Store
+#! region r3 keybar 0,29,120,1
+#! focus r2
+{accent.primary bold on:statusbar.bg} osi  {/}{fg.default on:statusbar.bg}change {/}{fg.faint on:statusbar.bg}· {/}{fg.default on:statusbar.bg}verdant-warbler {/}{fg.faint on:statusbar.bg}· {/}{accent.primary bold on:statusbar.bg}● Running {/}{fg.default on:statusbar.bg}36.1s                                                    {/}{fg.on-accent on:accent.secondary}  STORE  {/}{statusbar.fg on:statusbar.bg}  17:48:02{/}
+{border.focus}╭─ {/}{fg.default bold}Store · 21 Values · 1 File · 0 Calls Out · Following {/}{border.focus}───────────────────────────────────────────────────────────────╮{/}
+{border.focus}│ ╶─ {/}{fg.default bold}State {/}{fg.muted}· 21 values · 5.7 kB {/}{border.focus}────────────────────────╴ │ {/}{fg.muted}⋯ › edit_files › src/orders/mapper.cs › {/}{fg.default bold}edit               {/}{border.focus}│{/}
+{border.focus}│     {/}{fg.faint}KEY                                 WRITTEN    SIZE {/}{border.focus}│                                                            │{/}
+{border.focus}│   {/}{fg.faint}▸ {/}{fg.default}input + 3 finished phases          {/}{fg.faint}17:47:48  1.1 kB {/}{border.focus}│ {/}{fg.faint}By       {/}{fg.default}prompt · staged/writer · 28.8 kt                  {/}{border.focus}│{/}
+{border.focus}│   {/}{accent.primary bold}● build                                        {/}{fg.faint}4.7 kB {/}{border.focus}│ {/}{fg.faint}Written  {/}{fg.default}17:48:01 {/}{accent.primary bold}· 0.4s ago {/}{fg.muted}· took 9.3s                   {/}{border.focus}│{/}
+{border.focus}│     {/}{accent.primary bold}● repo-a                                     {/}{fg.faint}2.5 kB {/}{border.focus}│ {/}{fg.faint}Holds    {/}{fg.default}text · 479 B                                      {/}{border.focus}│{/}
+{border.focus}│         {/}{fg.default}plan_files                     {/}{fg.faint}17:47:51   949 B {/}{border.focus}│ {/}{fg.faint}Refer    {/}{accent.primary}{{{{prime.build.repos.iter_0.edit_files.iter_3      {/}{border.focus}│{/}
+{border.focus}│       {/}{accent.secondary bold}◆ {/}{fg.default}clean_first                    {/}{accent.primary bold}9.7s ago   {/}{fg.faint}104 B {/}{border.focus}│          {/}{accent.primary}.edit.value}}}}                                     {/}{border.focus}│{/}
+{border.focus}│           {/}{fg.default}clean                        {/}{accent.primary bold}9.7s ago    {/}{fg.faint}23 B {/}{border.focus}│          {/}{fg.faint}a later step can use it once build has finished   {/}{border.focus}│{/}
+{border.focus}│       {/}{accent.primary bold}● edit_files                               {/}{fg.faint}1.4 kB {/}{border.focus}│                                                            │{/}
+{border.focus}│ {/}{accent.primary bold on:selection.bg}❯         {/}{fg.default on:selection.bg}src/orders/mapper.cs         {/}{accent.primary bold on:selection.bg}0.4s ago   {/}{fg.faint on:selection.bg}479 B{/}{border.focus} │ ╶─ {/}{fg.default bold}Value {/}{border.focus}────────────────────────────────────────────────╴ │{/}
+{border.focus}│           {/}{fg.default}src/orders/repository.cs     {/}{accent.primary bold}2.0s ago   {/}{fg.faint}483 B {/}{border.focus}│ {/}{fg.default}Changed mapper to carry the delivery window. Step 1: the   {/}{border.focus}│{/}
+{border.focus}│           {/}{fg.default}src/orders/window.cs         {/}{accent.primary bold}2.2s ago   {/}{fg.faint}479 B {/}{border.focus}│ {/}{fg.default}window is a start and an end in the shop's own time zone.  {/}{border.focus}│{/}
+{border.focus}│         {/}{fg.faint}+ 4 running · 3 waiting                         {/}{border.focus}│ {/}{fg.default}Step 2: an order without a window keeps the path it has    {/}{border.focus}│{/}
+{border.focus}│     {/}{accent.primary bold}● repo-b                                     {/}{fg.faint}2.2 kB {/}{border.focus}│ {/}{fg.default}today, so nothing that exists changes. Step 3: a window    {/}{border.focus}│{/}
+{border.focus}│         {/}{fg.default}plan_files                     {/}{fg.faint}17:47:51  1.1 kB {/}{border.focus}│ {/}{fg.default}that has already begun is refused with the message the     {/}{border.focus}│{/}
+{border.focus}│       {/}{accent.secondary bold}◆ {/}{fg.default}clean_first                    {/}{fg.faint}17:47:51    50 B {/}{border.focus}│ {/}{fg.default}plan gives. Step 4: the value is passed on as it is, never {/}{border.focus}│{/}
+{border.focus}│       {/}{accent.primary bold}● edit_files                                {/}{fg.faint}966 B {/}{border.focus}│ {/}{fg.default}parsed twice. Step 5: the names follow the ones next to    {/}{border.focus}│{/}
+{border.focus}│           {/}{fg.default}ui/cart/window_picker.ts     {/}{accent.primary bold}0.4s ago   {/}{fg.faint}486 B {/}{border.focus}│ {/}{fg.default}them in this folder. Step 6: callers that don't know about {/}{border.focus}│{/}
+{border.focus}│           {/}{fg.default}ui/cart/summary.ts           {/}{accent.primary bold}1.6s ago   {/}{fg.faint}480 B {/}{border.focus}│ {/}{fg.default}windows need no change.                                    {/}{border.focus}│{/}
+{border.focus}│         {/}{fg.faint}+ 4 running · 6 waiting                         {/}{border.focus}│                                                            │{/}
+{border.focus}│                                                         │                                                            │{/}
+{border.focus}│                                                         │                                                            │{/}
+{border.focus}│   {/}{fg.default bold}Files {/}{fg.muted}1 · plan.md   {/}{fg.default bold}Calls Out {/}{fg.muted}none                    {/}{border.focus}│                                                            │{/}
+{border.focus}│{/}{border.default}─────────────────────────────────────────────────────────┴────────────────────────────────────────────────────────────{/}{border.focus}│{/}
+{border.focus}│ {/}{fg.default bold}Totals {/}{fg.faint}≈↑408k {/}{fg.muted}(318 kt cached) {/}{fg.faint}↓3.4k · 411 kt  {/}{accent.primary bold}-35% {/}{fg.muted}Usual  {/}{fg.default}20/50 {/}{fg.muted}Effects  ETA {/}{fg.default}17:49:29, +17s if fix runs  {/}{fg.muted}Cost {/}{fg.default}≥$0.40 {/}{border.focus}│{/}
+{border.focus}╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯{/}
+{status.success} ✓ {/}{fg.default}iter_3 › edit finished {/}{fg.faint}· ↑28.5k ↓238 · 0.4s ago{/}
+{accent.primary bold on:statusbar.bg} ↑↓ {/}{fg.default on:statusbar.bg}Select  {/}{accent.primary bold on:statusbar.bg}enter {/}{fg.default on:statusbar.bg}Open  {/}{accent.primary bold on:statusbar.bg}tab {/}{fg.default on:statusbar.bg}Value  {/}{accent.primary bold on:statusbar.bg}y {/}{fg.default on:statusbar.bg}Copy Reference  {/}{accent.primary bold on:statusbar.bg}f {/}{fg.default on:statusbar.bg}Follow  {/}{accent.primary bold on:statusbar.bg}0-3 {/}{fg.default on:statusbar.bg}Screens                               {/}{accent.primary bold on:statusbar.bg}? {/}{fg.default on:statusbar.bg}Help  {/}{accent.primary bold on:statusbar.bg}q {/}{fg.default on:statusbar.bg}Quit{/}
