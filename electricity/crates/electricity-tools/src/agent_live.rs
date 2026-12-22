@@ -212,6 +212,8 @@ pub struct LiveTracker<'a> {
     attempt: i64,
     transcript_path: PathBuf,
     publish: &'a dyn Fn(Value),
+    /// Gives the time a turn started; [`now_iso`] outside tests.
+    turn_clock: Box<dyn Fn() -> String>,
     session_id: RefCell<Option<String>>,
     phase: RefCell<String>,
     started_at: String,
@@ -276,6 +278,7 @@ impl<'a> LiveTracker<'a> {
             attempt,
             transcript_path: transcript_path.to_path_buf(),
             publish,
+            turn_clock: Box::new(now_iso),
             session_id: RefCell::new(None),
             phase: RefCell::new("turn".to_string()),
             started_at: now_iso(),
@@ -839,7 +842,7 @@ impl<'a> LiveTracker<'a> {
                 self.end_tool(ok, duration_ms, call_id);
             }
             Some("turn_start") => {
-                *self.open_turn_started_at.borrow_mut() = Some(now_iso());
+                *self.open_turn_started_at.borrow_mut() = Some((self.turn_clock)());
             }
             Some("message_start") => {
                 let role = event
@@ -850,7 +853,7 @@ impl<'a> LiveTracker<'a> {
                 if role == Some("assistant") {
                     self.open_turn_started_at
                         .borrow_mut()
-                        .get_or_insert_with(now_iso);
+                        .get_or_insert_with(&self.turn_clock);
                 }
                 let model = event
                     .get(&key("message"))
@@ -964,7 +967,7 @@ impl<'a> LiveTracker<'a> {
                                     .and_then(as_i64),
                                 // Claude Code prints no event when a turn starts: the
                                 // message's first line is the earliest sign of it.
-                                Some(now_iso()),
+                                Some((self.turn_clock)()),
                             );
                         }
                     }
@@ -1136,6 +1139,18 @@ mod tests {
         )
     }
 
+    /// A pi tracker whose turn clock moves one second each time it is read.
+    fn ticking_pi_tracker(publish: &dyn Fn(Value)) -> LiveTracker<'_> {
+        let ticks = Cell::new(0);
+        let mut tracker = tracker("pi", publish);
+        tracker.turn_clock = Box::new(move || {
+            let second = ticks.get();
+            ticks.set(second + 1);
+            format!("2026-01-01T00:00:{second:02}.000000+00:00")
+        });
+        tracker
+    }
+
     #[test]
     fn snapshot_key_order_matches_agent_live_py() {
         let tracker = tracker("pi", &|_v| {});
@@ -1215,10 +1230,10 @@ mod tests {
 
     #[test]
     fn pi_turns_record_their_start_and_cached_input() {
-        let tracker = tracker("pi", &|_v| {});
-        let before = now_iso();
+        let tracker = ticking_pi_tracker(&|_v| {});
         tracker.handle_line(r#"{"type": "turn_start"}"#);
         let opened = tracker.open_turn_started_at.borrow().clone();
+        assert!(opened.is_some());
         // The user's own message, then the assistant's: neither moves a
         // start `turn_start` already gave.
         tracker.handle_line(r#"{"type": "message_start", "message": {"role": "user"}}"#);
@@ -1241,7 +1256,7 @@ mod tests {
         let started = started_at_texts(&dict);
         assert_eq!(started.len(), 2);
         assert_eq!(Some(&started[0]), opened.as_ref());
-        assert!(before <= started[0] && started[0] <= started[1] && started[1] <= now_iso());
+        assert!(started[0] < started[1]);
 
         let names: Vec<Value> = tracker.raw_extra().into_iter().map(|(k, _)| k).collect();
         assert_eq!(
@@ -1260,6 +1275,19 @@ mod tests {
             ]
             .map(key)
         );
+    }
+
+    #[test]
+    fn a_turn_a_failed_cli_call_left_open_does_not_date_the_next_call() {
+        let tracker = ticking_pi_tracker(&|_v| {});
+        tracker.handle_line(r#"{"type": "turn_start"}"#);
+        tracker.start_turn("repair", None, None);
+        tracker.handle_line(
+            r#"{"type": "message_end", "message": {"role": "assistant", "usage": {"input": 3}}}"#,
+        );
+        let dict = snapshot_dict(&tracker);
+        assert_eq!(dict.get(&key("turn_tokens")).cloned(), ints(&[3]));
+        assert!(dict.get(&key("turn_started_at")).is_none());
     }
 
     #[test]
