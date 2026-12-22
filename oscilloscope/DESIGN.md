@@ -3058,9 +3058,11 @@ the_frame` and its siblings (`assert_lanes_frame`), from the recorded
 run in `design/fixtures/lanes/` with its ten earlier runs as history.
 Each names the cells it leaves out, which osi doesn't draw (issue
 #941): usual times and the ETA they give, decisions under their
-phase, a lone agent's rows and `ahead`, and `t Timeline` in the key
-bar; and (issue #956) a running run's cost and the items that name a
-step on the status line.
+phase, and a lone agent's rows and `ahead`; and (issue #956) a
+running run's cost and the items that name a step on the status line.
+`flow--timeline--187x61`, the same run once it has ended, is a golden
+over the whole screen but for the cost on the Totals row
+(`flow_timeline_187x61_matches_the_frame`).
 
 Engine parity for the rail follows the same pattern issue #635's
 own acceptance item set for the tree (`oscilloscope-core/tests/
@@ -4661,6 +4663,31 @@ whose steps give no such time shows none, never `0.0s`.
 unnamed `if`'s name draw a CEL expression with no whitespace (`kind!=""`). A model-mode condition is prose: its whole
 template on one line, one space between words, newlines included (`Does this…`,
 `rail::condense_condition`).
+
+**The timeline (issue #941).** `t` (`App::flow_timeline`) draws the level against time in place of the
+track and the opened phase. `oscilloscope_core::timeline` is the model and `flow_timeline` in the binary
+draws it; its phases are the track's own (`track::phase_rows`). It is built only while it is shown.
+
+- **Scale.** `timeline::Scale` is linear, from the run's start to now or its end, over the cells right of the
+  names: 50 cells of names from a pane 185 wide, 40 from 98, else 30. A moment's cell is its
+  time divided by the time per cell, rounded down, and never past the last cell. `Scale::ticks` takes
+  the smallest listed step that is at least twelve cells.
+- **Phases.** Every phase has a line. When there are more phases than rows, the ones drawn include the
+  selected one, else the followed or running one. Where two moments share a cell, an unhandled failure
+  is drawn over a handled one, then a warning, then a decision.
+- **Decisions.** `decisions::phase_moments` collects a phase's failed steps, warnings and `if` outcomes, and
+  `decisions::decision_words` puts them into words: failures, then warnings, then `if`s that took `else`,
+  by name, a repeat as `×N`, and the rest as `+N routine`. A handled failure and an unhandled one of the
+  same name stay apart. A container that failed because a step in it did isn't named beside that step.
+  An unnamed `if` has no moment, since neither engine records one for it. `RunModel::warnings` keeps
+  every warning of the run, up to `MAX_WARNINGS`. `timeline::words_place` picks the side of the span.
+- **Calls.** `timeline::pack_calls` packs by cells: a bar's last cell is two before the cell its call ends in,
+  so that the cell before that one is blank, and never before its first. A running call's bar reaches
+  now. `timeline::fold_call_rows` takes away the rows with the least time under their bars, over all
+  phases, the lower of two alike first.
+- **Keys.** `↑↓` goes from a row of calls to the next and selects the call the row is named after, unless the
+  row holds the selected or followed one. `←→` selects a phase, or, while following a running run, moves
+  the cut names of the calls sideways in their column; the bars stay where they are.
 
 ### 6.3h A watched run's plan (issue #933)
 
