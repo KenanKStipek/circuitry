@@ -29272,10 +29272,10 @@ mod tape_frame_goldens {
     /// `decision_rows` are the frame's rows of decisions under their
     /// phase and `blank_rows` those of a lone agent and `ahead`; the
     /// pane is drawn again without the first kind's height, so every
-    /// other row keeps its place. Usual times aren't drawn yet: right
-    /// of a waiting phase the track is compared without its padding,
-    /// and `of ~`/`~`/`runs` figures not at all, nor the ETA they
-    /// give. The key bar is compared without `t Timeline`.
+    /// other row keeps its place. Osi draws no usual times (issue
+    /// #941): right of a waiting phase the track is compared without
+    /// its padding, and `of ~`/`~`/`runs` figures not at all, nor the
+    /// ETA they give. The key bar is compared without `t Timeline`.
     fn assert_lanes_frame(
         name: &str,
         (which, selected): (&str, Option<&str>),
