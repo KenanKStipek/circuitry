@@ -2119,21 +2119,32 @@ pub async fn execute_tool<R: ParamsCtx>(
             // Issue #576: `plugins/_subprocess.py::ParseFailure`'s own
             // raw-output fields -- a `parse: json` failure still
             // records them, the same raw-output fields a successful
-            // run of the same tool already gets.
-            if let electricity_tools::ErrorCause::ParseFailureRawOutput {
-                stdout,
-                stderr,
-                exit_code,
-            } = &failure.cause
-            {
-                set_leaf(store, &meta_node, "stdout", Value::Str(stdout.clone()));
-                set_leaf(store, &meta_node, "stderr", Value::Str(stderr.clone()));
-                set_leaf(
-                    store,
-                    &meta_node,
-                    "exit_code",
-                    Value::from(i64::from(*exit_code)),
-                );
+            // run of the same tool already gets. A process that exited
+            // non-zero (#963) records its exit code alone.
+            match &failure.cause {
+                electricity_tools::ErrorCause::ParseFailureRawOutput {
+                    stdout,
+                    stderr,
+                    exit_code,
+                } => {
+                    set_leaf(store, &meta_node, "stdout", Value::Str(stdout.clone()));
+                    set_leaf(store, &meta_node, "stderr", Value::Str(stderr.clone()));
+                    set_leaf(
+                        store,
+                        &meta_node,
+                        "exit_code",
+                        Value::from(i64::from(*exit_code)),
+                    );
+                }
+                electricity_tools::ErrorCause::ProcessExit { exit_code } => {
+                    set_leaf(
+                        store,
+                        &meta_node,
+                        "exit_code",
+                        Value::from(i64::from(*exit_code)),
+                    );
+                }
+                _ => {}
             }
             retry_attempts.push(attempt_entry(
                 store,

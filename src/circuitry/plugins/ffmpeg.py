@@ -10,7 +10,12 @@ from typing import Any
 from ..core.cancellation import run_tracked
 from ..preflight import CheckResult
 from ..subprocess_live import SubprocessLiveTracker
-from ._subprocess import check_binary, merged_env, resolve_plugin_binary
+from ._subprocess import (
+    ProcessExitError,
+    check_binary,
+    merged_env,
+    resolve_plugin_binary,
+)
 from .base import ToolResult
 
 _SHELL_METACHARACTERS = ("&&", "||", "|", ";", ">", "<", "`", "$(", "\n")
@@ -180,10 +185,11 @@ class FfmpegPlugin:
 
         if proc.returncode != 0:
             cmd_str = " ".join(shlex.quote(a) for a in cmd)
-            raise RuntimeError(
+            raise ProcessExitError(
                 f"ffmpeg failed (exit {proc.returncode})\n"
                 f"cmd: {cmd_str}\n"
-                f"stderr: {proc.stderr.strip()}"
+                f"stderr: {proc.stderr.strip()}",
+                exit_code=proc.returncode,
             )
 
         return ToolResult(

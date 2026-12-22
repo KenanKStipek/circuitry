@@ -274,6 +274,37 @@ fn sigint_exits_130_runs_finally_and_writes_out() {
     assert!(run_end.contains("\"SIGINT\""));
 }
 
+/// Issue #963: a process the run's own cancellation killed did not fail
+/// by its exit code, so `meta.exit_code` stays null.
+#[test]
+fn sigint_leaves_the_exit_code_of_a_killed_process_step_null() {
+    let home = TempHome::new("sigint-exit-code");
+    let config = home.write("config.json", "{}");
+    let doc = home.write(
+        "doc.yml",
+        "\
+effects:
+  - name: slow
+    type: tool
+    provider: shell
+    params: {command: sleep, args: [\"30\"], allowed_commands: [sleep]}
+",
+    );
+    let out = home.path.join("out.json");
+    let mut child = spawn(&home, &config, &doc, &["--out", out.to_str().unwrap()]);
+    wait_until_running(&home);
+    child.send(libc::SIGINT);
+    let status = child
+        .wait_timeout(Duration::from_secs(10))
+        .expect("electricity exited after SIGINT");
+    assert_eq!(status.code(), Some(130));
+    let state: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&out).unwrap()).unwrap();
+    let meta = &state["prime"]["slow"]["meta"];
+    assert_eq!(meta["provider"], "shell", "{state}");
+    assert!(meta["exit_code"].is_null(), "{state}");
+}
+
 #[test]
 fn sigterm_exits_143() {
     let home = TempHome::new("sigterm");
