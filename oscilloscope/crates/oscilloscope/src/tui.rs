@@ -2212,7 +2212,11 @@ fn draw_tape_list(
         frame,
         row(list_height + 1),
         header,
-        narrow,
+        if narrow {
+            TotalsRowForm::Compact
+        } else {
+            TotalsRowForm::Full
+        },
         header.effects_planned_full,
         Some(border_color),
         ctx,
@@ -2275,6 +2279,17 @@ pub(crate) fn tape_head_rule_line(
     tape_rule_line(&label, outer, inner_color, bold, width)
 }
 
+/// What the Totals row may say at a screen's size
+/// (`design/tui-design.md` §5), whatever room it has.
+#[derive(Clone, Copy, PartialEq)]
+enum TotalsRowForm {
+    Full,
+    /// Without the cached input, the rarer phases and the effects.
+    Short,
+    /// The Tape's below 80 columns.
+    Compact,
+}
+
 /// The Totals row (§3.3): tokens sent/received and the run's own
 /// total, its deviation from its usual tokens once history knows one,
 /// effects done of planned, the ETA and the run's own cost -- shared by
@@ -2284,7 +2299,7 @@ fn draw_totals_row(
     frame: &mut Frame,
     area: Rect,
     header: &oscilloscope_core::render::Header,
-    compact: bool,
+    form: TotalsRowForm,
     effects_planned_override: Option<u64>,
     gutter_color: Option<Color>,
     ctx: &DrawCtx,
@@ -2334,9 +2349,12 @@ fn draw_totals_row(
             totals_row_spans(header, effects_planned, parts, gutter_color, ctx)
         }
     };
+    let compact = form == TotalsRowForm::Compact;
+    let short = form == TotalsRowForm::Short;
     let full_forms = fits.into_iter().filter(|_| !compact).map(|p| (false, p));
     let mut spans = full_forms
         .chain([(true, whole), (true, narrowest)])
+        .filter(|(_, parts)| !(short && parts.effects))
         .map(row)
         .find(|spans| row_width(spans) <= width)
         .unwrap_or_else(|| row((true, narrowest)));
@@ -3982,7 +4000,7 @@ mod detail_renderer_tests {
     fn drawn_totals_row(
         header: &oscilloscope_core::render::Header,
         width: u16,
-        compact: bool,
+        form: TotalsRowForm,
     ) -> String {
         let theme = Theme::for_name(ThemeName::CatppuccinMocha);
         let zone = test_zone();
@@ -3994,7 +4012,7 @@ mod detail_renderer_tests {
         };
         let mut terminal = Terminal::new(TestBackend::new(width, 1)).unwrap();
         terminal
-            .draw(|f| draw_totals_row(f, f.area(), header, compact, None, None, &ctx))
+            .draw(|f| draw_totals_row(f, f.area(), header, form, None, None, &ctx))
             .unwrap();
         let text = terminal.backend().to_string();
         text.trim().trim_matches('"').trim_end().to_string()
@@ -4042,32 +4060,51 @@ mod detail_renderer_tests {
         ];
         for (index, form) in forms.iter().enumerate() {
             let width = form.chars().count() as u16;
-            assert_eq!(&drawn_totals_row(&header, width, false), form);
+            assert_eq!(&drawn_totals_row(&header, width, TotalsRowForm::Full), form);
             if let Some(narrower) = forms.get(index + 1) {
-                assert_eq!(&drawn_totals_row(&header, width - 1, false), narrower);
+                assert_eq!(
+                    &drawn_totals_row(&header, width - 1, TotalsRowForm::Full),
+                    narrower
+                );
             }
         }
         let compact = format!(" Totals 25.0 Mt +12% · 3/6 · ETA {clock}");
-        assert_eq!(drawn_totals_row(&header, 60, true), compact);
+        assert_eq!(
+            drawn_totals_row(&header, 60, TotalsRowForm::Compact),
+            compact
+        );
         let bare_compact = format!(" Totals 25.0 Mt +12% · ETA {clock}");
         let width = bare_compact.chars().count() as u16;
-        assert_eq!(drawn_totals_row(&header, width, true), bare_compact);
+        assert_eq!(
+            drawn_totals_row(&header, width, TotalsRowForm::Compact),
+            bare_compact
+        );
+
+        // The short row never says more than its own parts, however wide.
+        let short = |width| drawn_totals_row(&header, width, TotalsRowForm::Short);
+        assert_eq!(short(200), forms[5]);
+        let width_of = |form: &str| form.chars().count() as u16;
+        assert_eq!(short(width_of(&forms[5]) - 1), forms[6]);
+        assert_eq!(short(width_of(&forms[6]) - 1), bare_compact);
 
         // A pane too narrow for every full form, such as the Signal's
         // beside others, has the compact ones, with no figure cut.
         let narrowest_full = forms[forms.len() - 1].chars().count() as u16;
         assert_eq!(
-            drawn_totals_row(&header, narrowest_full - 1, false),
+            drawn_totals_row(&header, narrowest_full - 1, TotalsRowForm::Full),
             compact
         );
-        assert_eq!(drawn_totals_row(&header, width, false), bare_compact);
+        assert_eq!(
+            drawn_totals_row(&header, width, TotalsRowForm::Full),
+            bare_compact
+        );
     }
 
     /// With no history there is no time, and no cost until a call
     /// reports one.
     #[test]
     fn totals_row_shows_a_dash_for_an_unknown_eta_and_cost() {
-        let text = drawn_totals_row(&totals_row_header(None), 120, false);
+        let text = drawn_totals_row(&totals_row_header(None), 120, TotalsRowForm::Full);
         assert!(text.ends_with("3/6 Effects  ETA —  Cost —"), "{text}");
     }
 
@@ -4088,7 +4125,7 @@ mod detail_renderer_tests {
         let mut terminal = Terminal::new(TestBackend::new(120, 1)).unwrap();
         terminal
             .draw(|f| {
-                draw_totals_row(f, f.area(), &header, false, None, None, &ctx);
+                draw_totals_row(f, f.area(), &header, TotalsRowForm::Full, None, None, &ctx);
             })
             .unwrap();
         let text = terminal.backend().to_string();
@@ -4113,7 +4150,7 @@ mod detail_renderer_tests {
         let mut terminal = Terminal::new(TestBackend::new(60, 1)).unwrap();
         terminal
             .draw(|f| {
-                draw_totals_row(f, f.area(), &header, false, None, None, &ctx);
+                draw_totals_row(f, f.area(), &header, TotalsRowForm::Full, None, None, &ctx);
             })
             .unwrap();
         let text = terminal.backend().to_string();
@@ -4141,7 +4178,7 @@ mod detail_renderer_tests {
             let mut terminal = Terminal::new(TestBackend::new(width, 1)).unwrap();
             terminal
                 .draw(|f| {
-                    draw_totals_row(f, f.area(), &header, false, None, None, &ctx);
+                    draw_totals_row(f, f.area(), &header, TotalsRowForm::Full, None, None, &ctx);
                 })
                 .unwrap();
             terminal.backend().to_string()
@@ -4176,7 +4213,7 @@ mod detail_renderer_tests {
         let mut terminal = Terminal::new(TestBackend::new(120, 1)).unwrap();
         terminal
             .draw(|f| {
-                draw_totals_row(f, f.area(), &header, false, None, None, &ctx);
+                draw_totals_row(f, f.area(), &header, TotalsRowForm::Full, None, None, &ctx);
             })
             .unwrap();
         let text = terminal.backend().to_string();
@@ -7144,7 +7181,7 @@ fn draw_all_tape_tile(
         frame,
         totals_area,
         header,
-        false,
+        TotalsRowForm::Full,
         header.effects_planned_full,
         Some(border_color),
         ctx,
@@ -10314,7 +10351,7 @@ fn draw_signal_chart(
             height: 1,
         },
         header,
-        false,
+        TotalsRowForm::Full,
         None,
         Some(border_color),
         ctx,
@@ -14622,7 +14659,7 @@ fn draw_store_chart(
             height: 1,
         },
         header,
-        false,
+        TotalsRowForm::Full,
         None,
         Some(border_color),
         ctx,
@@ -18457,12 +18494,15 @@ fn draw_flow_rail_pane(
             height: 1,
         },
         header,
-        false,
+        TotalsRowForm::Full,
         None,
         Some(border_color),
         ctx,
     );
 }
+
+/// The cells a longer breadcrumb keeps beside a track of one row.
+const MIN_BREADCRUMB_WIDTH: usize = 20;
 
 #[allow(clippy::too_many_arguments)]
 fn draw_flow_track_pane(
@@ -18517,9 +18557,24 @@ fn draw_flow_track_pane(
     let timeline = screen.timeline.as_ref().filter(|_| app.flow_timeline);
     let mut breadcrumb = screen.breadcrumb.clone();
     breadcrumb.extend(timeline.map(|_| "timeline".to_string()));
+    // Below 100 columns the track is one glyph for each phase, on the
+    // breadcrumb's row (`design/tui-design.md` §5).
+    let track_row = (area.width < 100 && timeline.is_none()).then(|| {
+        let names = breadcrumb
+            .iter()
+            .map(|name| 3 + oscilloscope_core::names::display_width(name));
+        let whole = 4 + names.sum::<usize>();
+        let kept = whole.min(MIN_BREADCRUMB_WIDTH) + 3;
+        let room = (inner.width as usize).saturating_sub(kept);
+        crate::flow_track::one_row_track(&screen.track, room, ctx.theme)
+    });
+    // Two blanks between them and one at the pane's edge.
+    let beside = track_row
+        .as_ref()
+        .map_or(0, |row| crate::flow_track::spans_width(row) + 3);
     let breadcrumb_spans = flow_breadcrumb_spans(
         &breadcrumb,
-        inner.width as usize,
+        (inner.width as usize).saturating_sub(beside),
         Style::default().fg(ctx.theme.fg_muted),
         Style::default().fg(ctx.theme.dim),
         Style::default().fg(ctx.theme.text),
@@ -18544,12 +18599,19 @@ fn draw_flow_track_pane(
             ctx.theme,
         )
     } else {
+        let now = flow_now_text(header, now, ctx);
+        let head = match track_row {
+            Some(row) => crate::flow_track::Head::OneRow(row),
+            None => crate::flow_track::Head::Stations {
+                now: now.trim_end(),
+            },
+        };
         crate::flow_track::draw_track(
             frame,
             area_above_totals,
             &screen.track,
             breadcrumb_spans,
-            flow_now_text(header, now, ctx).trim_end(),
+            head,
             app.flow_scroll,
             agent_in_pane,
             border_color,
@@ -18578,7 +18640,11 @@ fn draw_flow_track_pane(
             height: 1,
         },
         header,
-        false,
+        if area.width < 100 {
+            TotalsRowForm::Short
+        } else {
+            TotalsRowForm::Full
+        },
         None,
         Some(border_color),
         ctx,
@@ -28487,14 +28553,19 @@ mod tape_frame_goldens {
         assert_lanes_tape_frame("187x61", ("ended", None), 0..0, &[]);
     }
 
-    /// The blanks between the key bar's two halves, which the frame
-    /// files leave unstyled.
-    fn key_bar_blank(text: &str) -> std::ops::Range<u16> {
-        let help = text
-            .find("? Help")
-            .expect("a key bar ends in Help and Quit");
-        let left = text[..help].trim_end().chars().count() as u16;
-        left..text[..help].chars().count() as u16
+    /// The blanks a frame's file leaves unstyled in the header band and
+    /// the key bar, which osi fills: the space between the key bar's two
+    /// halves and the last cell of either row.
+    fn unstyled_blanks(mock: &MockFrame, theme: &Theme) -> Vec<(u16, u16)> {
+        let mut blanks = Vec::new();
+        for y in [0, mock.height - 1] {
+            for (x, (ch, style)) in (0..).zip(&mock.cells[y as usize]) {
+                if *ch == ' ' && Some(style.bg) == theme.background {
+                    blanks.push((x, y));
+                }
+            }
+        }
+        blanks
     }
 
     /// Compares the whole screen with a frame.
@@ -28511,62 +28582,9 @@ mod tape_frame_goldens {
         };
         let mut app = App::new(false);
         app.follow = selected.is_none();
-        let mut pane = 1;
-        while mock.cells[pane as usize][0].0 != '╰' {
-            pane += 1;
-        }
-        let mut terminal = Terminal::new(TestBackend::new(mock.width, pane)).unwrap();
-        terminal
-            .draw(|f| {
-                let area = f.area();
-                draw_flow_track_pane(
-                    f,
-                    area,
-                    &screen,
-                    &rendered.header,
-                    &mut app,
-                    false,
-                    theme.border_focused,
-                    &ctx,
-                    &now,
-                )
-            })
-            .unwrap();
-        let buffer = terminal.backend().buffer();
-        let row_of = |y: u16| -> String {
-            (0..mock.width)
-                .map(|x| buffer[(x, y)].symbol().to_string())
-                .collect()
-        };
-        let mut wrong = Vec::new();
-        for (y, frame_y) in (1..=pane).enumerate() {
-            let y = y as u16;
-            let want = &mock.cells[frame_y as usize];
-            let text: String = want.iter().map(|c| c.0).collect();
-            for x in 0..mock.width {
-                let (ch, style) = &want[x as usize];
-                let cell = &buffer[(x, y)];
-                let got = cell.symbol().chars().next().unwrap_or(' ');
-                let same = got == *ch
-                    && (got == ' '
-                        || (cell.fg == style.fg
-                            && cell.modifier.contains(Modifier::BOLD) == style.bold));
-                if !same {
-                    wrong.push(frame_y);
-                    break;
-                }
-            }
-            if wrong.last() == Some(&frame_y) {
-                eprintln!("row {frame_y}\n want {text}\n got  {}", row_of(y));
-            }
-        }
-        assert!(wrong.is_empty(), "{name}: rows {wrong:?} differ");
-
-        let mut app = App::new(false);
-        app.follow = selected.is_none();
         app.screen = oscilloscope_core::screens::Screen::Flow;
-        let mut whole = Terminal::new(TestBackend::new(mock.width, mock.height)).unwrap();
-        whole
+        let mut terminal = Terminal::new(TestBackend::new(mock.width, mock.height)).unwrap();
+        terminal
             .draw(|f| {
                 draw(
                     f,
@@ -28586,29 +28604,13 @@ mod tape_frame_goldens {
                 )
             })
             .unwrap();
-        let buffer = whole.backend().buffer();
-        let want_row = |y: u16| -> String { mock.cells[y as usize].iter().map(|c| c.0).collect() };
-        let got_row = |y: u16| -> String {
-            (0..mock.width)
-                .map(|x| buffer[(x, y)].symbol().to_string())
-                .collect()
-        };
-        let edge = mock.width - 1;
-        let totals = (1..pane)
-            .find(|&y| want_row(y).starts_with("│ Totals "))
-            .unwrap_or_else(|| panic!("{name}: no Totals row"));
-        let key_bar = mock.height - 1;
-        assert_eq!(got_row(key_bar), want_row(key_bar), "{name}: key bar");
-        let mut skipped: Vec<(u16, std::ops::Range<u16>)> =
-            (2..totals - 1).map(|y| (y, 1..edge)).collect();
-        skipped.push((key_bar, key_bar_blank(&want_row(key_bar))));
-        // The frame files leave these rows' last blank unstyled.
-        skipped.extend([(0, edge..mock.width), (key_bar, edge..mock.width)]);
-        let cells: Vec<(u16, u16)> = skipped
-            .into_iter()
-            .flat_map(|(y, columns)| columns.map(move |x| (x, y)))
-            .collect();
-        assert_matches_mock(buffer, &mock, name, &cells);
+        let buffer = terminal.backend().buffer();
+        for y in [0, mock.height - 1] {
+            let want: String = mock.cells[y as usize].iter().map(|c| c.0).collect();
+            let got: String = (0..mock.width).map(|x| buffer[(x, y)].symbol()).collect();
+            assert_eq!(got, want, "{name}: row {y}");
+        }
+        assert_matches_mock(buffer, &mock, name, &unstyled_blanks(&mock, &theme));
     }
 
     /// The whole screen of the finished run.
@@ -28651,13 +28653,8 @@ mod tape_frame_goldens {
                 )
             })
             .unwrap();
-        let edge = mock.width - 1;
-        let key_bar = mock.height - 1;
-        let keys: String = mock.cells[key_bar as usize].iter().map(|c| c.0).collect();
-        let mut allowed: Vec<(u16, u16)> = key_bar_blank(&keys).map(|x| (x, key_bar)).collect();
-        // The frame files leave these rows' last blank unstyled.
-        allowed.extend([(edge, 0), (edge, key_bar)]);
-        assert_matches_mock(terminal.backend().buffer(), &mock, name, &allowed);
+        let blanks = unstyled_blanks(&mock, &theme);
+        assert_matches_mock(terminal.backend().buffer(), &mock, name, &blanks);
     }
 
     /// What hangs from the phases takes rows only while every running
@@ -28915,6 +28912,210 @@ mod tape_frame_goldens {
     }
 
     #[test]
+    fn flow_build_80x24_matches_the_frame() {
+        assert_lanes_frame("flow--build--80x24", ("build", None));
+    }
+
+    /// The whole screen of the `lanes/` run while it builds, opened on
+    /// the Flow at this size.
+    fn build_screen_rows(width: u16, height: u16) -> Vec<String> {
+        drawn_flow_rows(build_lanes_flow_screen("build", None), (width, height))
+    }
+
+    fn drawn_flow_rows(
+        screen: (RenderState, oscilloscope_core::screens::FlowScreen, String),
+        size: (u16, u16),
+    ) -> Vec<String> {
+        drawn_flow_rows_with(screen, size, |_| {})
+    }
+
+    fn drawn_flow_rows_with(
+        (rendered, screen, now): (RenderState, oscilloscope_core::screens::FlowScreen, String),
+        (width, height): (u16, u16),
+        set: impl FnOnce(&mut App),
+    ) -> Vec<String> {
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let zone = frame_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let mut app = App::new(false);
+        app.follow = true;
+        set(&mut app);
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal
+            .draw(|f| {
+                let area = f.area();
+                draw_flow(
+                    f,
+                    area,
+                    &screen,
+                    &rendered.header,
+                    &mut app,
+                    None,
+                    &ctx,
+                    0,
+                    &now,
+                );
+            })
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        (0..height)
+            .map(|y| (0..width).map(|x| buffer[(x, y)].symbol()).collect())
+            .collect()
+    }
+
+    #[test]
+    fn the_flow_changes_its_layout_at_100_columns_and_at_30_rows() {
+        for (width, height) in [(80, 24), (80, 30), (99, 24), (99, 61)] {
+            let rows = build_screen_rows(width, height);
+            let shown = rows.join("\n");
+            let at = format!("{width}x{height}:\n{shown}");
+            assert!(
+                rows[2].starts_with("│ run  ✓✓✓●······ 4/10 build 13.9s of ~46s "),
+                "{at}"
+            );
+            assert!(
+                rows[3].starts_with("│ ahead  check ~24s · fix ~17s"),
+                "{at}"
+            );
+            assert!(rows[4].starts_with("│ ╶─ build "), "{at}");
+            for left_out in ["Following", "▾ Now", "Story", "↑↓", "+1 routine"] {
+                assert!(!shown.contains(left_out), "{left_out} at {at}");
+            }
+        }
+        for (width, height) in [(100, 24), (100, 29), (100, 30), (120, 29), (120, 30)] {
+            let rows = build_screen_rows(width, height);
+            let shown = rows.join("\n");
+            let at = format!("{width}x{height}:\n{shown}");
+            for kept in ["Following", "▾ Now", "● build ── ", "↑↓ Lane", "of ~46s"] {
+                assert!(shown.contains(kept), "no {kept} at {at}");
+            }
+            assert!(!shown.contains("4/10 build"), "{at}");
+            assert_eq!(shown.contains("Story · "), height >= 30, "{at}");
+        }
+        for (width, height) in [(80, 23), (100, 23)] {
+            let shown = build_screen_rows(width, height).join("\n");
+            assert!(shown.contains("osi --log"), "{shown}");
+            assert!(!shown.contains("build"), "{shown}");
+        }
+    }
+
+    /// Below 100 columns the Flow's Totals row leaves out the cached
+    /// input, the rarer phases and the effects, on the timeline too, even
+    /// where one of them would fit.
+    #[test]
+    fn the_flows_totals_row_is_short_below_100_columns() {
+        let totals_of = |rows: Vec<String>| {
+            let row = rows.iter().find(|row| row.starts_with("│ Totals "));
+            let row = row.unwrap_or_else(|| panic!("no Totals row: {rows:#?}"));
+            row.trim_matches('│').trim().to_string()
+        };
+        let totals = |screen, size| totals_of(drawn_flow_rows(screen, size));
+        let short = "Totals ≈↑408k ↓3.4k · 411 kt  -2% Usual  ETA 17:49:29  Cost ≥$0.40";
+        for size in [(80, 24), (99, 24), (99, 61)] {
+            let row = totals(build_lanes_flow_screen("build", None), size);
+            assert_eq!(row, short, "{size:?}");
+            let build = build_lanes_flow_screen("build", None);
+            let timeline = drawn_flow_rows_with(build, size, |app| app.flow_timeline = true);
+            assert!(timeline[2].contains("› timeline"), "{timeline:#?}");
+            assert_eq!(totals_of(timeline), short, "{size:?}");
+        }
+        let row = totals(build_lanes_flow_screen("build", None), (100, 24));
+        assert!(row.contains("20/50 Effects"), "{row}");
+
+        let host = "prime.rounds.iter_1.round.items.iter_1";
+        let nested = || build_levels_flow_screen("nested", 17.5, &format!("{host}.check"), host);
+        for (width, effects) in [(80, false), (99, false), (100, true)] {
+            let row = totals(nested(), (width, 24));
+            assert_eq!(row.contains("15/25 Effects"), effects, "{width}: {row}");
+        }
+    }
+
+    /// The breadcrumb of a level deep in the run gives way to the track
+    /// on its row, from the left.
+    #[test]
+    fn a_track_of_one_row_stands_beside_the_breadcrumb_of_a_level_inside_the_run() {
+        let host = "prime.rounds.iter_1.round.items.iter_1";
+        let build = || build_levels_flow_screen("nested", 17.5, &format!("{host}.check"), host);
+        let rows = drawn_flow_rows(build(), (80, 24));
+        let whole = "│ run › rounds 2 of ≤3 › items 2 of 3  ✓● 2/2 check 1.2s ";
+        assert!(rows[2].starts_with(whole), "{rows:#?}");
+        let mut deeper = build();
+        let outermost = "a_container_with_a_long_name".to_string();
+        deeper.1.breadcrumb.insert(0, outermost);
+        let rows = drawn_flow_rows(deeper, (80, 24));
+        let cut = "│ ⋯ › rounds 2 of ≤3 › items 2 of 3  ✓● 2/2 check 1.2s ";
+        assert!(rows[2].starts_with(cut), "{rows:#?}");
+    }
+
+    /// A phase's long name gives way to its times and to the breadcrumb.
+    #[test]
+    fn a_track_of_one_row_cuts_a_phases_name_of_60_characters() {
+        let long = "the_phase_".repeat(6);
+        let whole = format!("{long} 13.9s of ~46s │");
+        for (width, end) in [(80, "⋯ 13.9s of ~46s │"), (99, &whole)] {
+            let mut build = build_lanes_flow_screen("build", None);
+            let running = &mut build.1.track.phases[3];
+            assert_eq!(running.name, "build");
+            running.name.clone_from(&long);
+            let row = &drawn_flow_rows(build, (width, 24))[2];
+            let start = "│ run  ✓✓✓●······ 4/10 the_phase_the_phase_";
+            assert!(row.starts_with(start), "{row}");
+            assert!(row.ends_with(end), "{row}");
+        }
+        let host = "prime.rounds.iter_1.round.items.iter_1";
+        let mut nested = build_levels_flow_screen("nested", 17.5, &format!("{host}.check"), host);
+        nested.1.track.phases[1].name = long;
+        let row = &drawn_flow_rows(nested, (80, 24))[2];
+        let start = "│ ⋯ › items 2 of 3  ✓● 2/2 the_phase_";
+        assert!(row.starts_with(start), "{row}");
+        assert!(row.contains("⋯ 1.2s "), "{row}");
+    }
+
+    #[test]
+    fn a_level_with_no_phases_yet_has_only_its_breadcrumb() {
+        let mut build = build_lanes_flow_screen("build", None);
+        build.1.track.phases.clear();
+        build.1.track.opened.clear();
+        let row = &drawn_flow_rows(build, (80, 24))[2];
+        assert_eq!(row.trim_matches('│').trim(), "run", "{row}");
+    }
+
+    /// The other screens but the Tape need 80 columns.
+    #[test]
+    fn the_flow_gives_way_to_the_tape_below_80_columns() {
+        let (rendered, screen, now) = build_lanes_flow_screen("build", None);
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let zone = frame_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        for (width, wanted) in [
+            (79, oscilloscope_core::screens::Screen::Tape),
+            (80, oscilloscope_core::screens::Screen::Flow),
+        ] {
+            let mut app = App::new(false);
+            app.screen = oscilloscope_core::screens::Screen::Flow;
+            let mut terminal = Terminal::new(TestBackend::new(width, 24)).unwrap();
+            terminal
+                .draw(|f| {
+                    let area = f.area();
+                    let header = &rendered.header;
+                    draw_flow(f, area, &screen, header, &mut app, None, &ctx, 0, &now);
+                })
+                .unwrap();
+            assert_eq!(app.screen, wanted, "{width} columns");
+        }
+    }
+
+    #[test]
     fn a_quiet_lone_agents_pane_says_so_once() {
         let (_, screen, now) = build_lanes_flow_screen("verify", None);
         let theme = Theme::for_name(ThemeName::CatppuccinMocha);
@@ -28995,7 +29196,11 @@ mod tape_frame_goldens {
                     .unwrap_or_else(|| panic!("no {what:?} in {rows:#?}"))
             };
             let pane = find("walk_through · Selected");
-            assert_eq!(find("╶─ ahead"), find("╚═ ● walk_through") + 2);
+            if width < 100 {
+                assert_eq!(find("│ ahead  ship <1s · release <1s · report <1s"), 3);
+            } else {
+                assert_eq!(find("╶─ ahead"), find("╚═ ● walk_through") + 2);
+            }
             let doing = pane
                 + rows[pane..]
                     .iter()
