@@ -29,6 +29,7 @@ mod pass_name;
 pub mod phase;
 pub mod plan;
 pub mod rail;
+pub mod record;
 pub mod registry;
 pub mod render;
 pub mod screens;

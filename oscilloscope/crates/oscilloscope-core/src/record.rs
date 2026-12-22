@@ -1,0 +1,802 @@
+//! The Tape's record of the whole run (`design/tui-design.md` §2.1,
+//! issue #956): a row per phase that has started, the steps in it, the
+//! calls running now and the phases still ahead.
+
+use crate::level::is_under;
+use crate::model::{NodeMeta, RowStatus, StatusKind, step_tokens_so_far};
+use crate::observe::ReportLevel;
+use crate::rail::Ctx;
+use crate::render::{Row, RowKind};
+use crate::track::{Doing, OpenRow, TrackCtx};
+use std::collections::{HashMap, HashSet};
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Record {
+    /// The phases that have started, first started first.
+    pub phases: Vec<RecordPhase>,
+    /// How many phases the run has, started or not.
+    pub phase_count: usize,
+    /// The place of the running phase in the plan, from 1.
+    pub running_phase: Option<usize>,
+    /// The calls running, first started first.
+    pub now: Vec<RecordStep>,
+    pub ahead: Vec<AheadPhase>,
+    pub handled_failures: usize,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct RecordPhase {
+    pub path: String,
+    pub name: String,
+    pub status: StatusKind,
+    pub started: Option<String>,
+    pub time_s: Option<f64>,
+    pub usual_s: Option<f64>,
+    pub tokens: Option<u64>,
+    pub cost: StepCost,
+    /// `22 prompts · 9 tools`.
+    pub made_of: String,
+    pub failed: usize,
+    /// The phase is one call, which has no row under it: what it did.
+    pub own_call: Option<RecordStep>,
+    /// Finished, first started first.
+    pub steps: Vec<RecordStep>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct StepCost {
+    /// `None` when nothing reported a price.
+    pub usd: Option<f64>,
+    pub is_lower_bound: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StepKind {
+    Prompt,
+    Agent,
+    Tool,
+    /// `took_else`: the branch the decision took.
+    Decision {
+        took_else: bool,
+    },
+    Report {
+        warning: bool,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct RecordStep {
+    pub path: String,
+    pub kind: StepKind,
+    pub status: StatusKind,
+    /// `repo-a`: the passes and branches the step is in.
+    pub lanes: Vec<String>,
+    pub name: String,
+    pub started: Option<String>,
+    pub time_s: Option<f64>,
+    pub tokens: Option<u64>,
+    pub usual_tokens: Option<u64>,
+    pub cost: StepCost,
+    /// `exit 1`, on a failed step whose code is known.
+    pub exit: Option<String>,
+    /// What came of it; of a running call, what it is doing.
+    pub result: String,
+    /// A prompt's line under its row, with previews on.
+    pub preview: Option<Preview>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Preview {
+    pub text: String,
+    /// The end of the reply so far, not the start of the text sent.
+    pub is_reply_tail: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct AheadPhase {
+    pub name: String,
+    pub usual_s: Option<f64>,
+    /// `in 4 of 10`, when it did work in fewer than all of the runs.
+    pub in_runs: Option<(usize, usize)>,
+}
+
+impl RecordStep {
+    pub fn is_failure(&self) -> bool {
+        matches!(
+            self.status,
+            StatusKind::Failed | StatusKind::FailedHandled | StatusKind::Aborted
+        )
+    }
+
+    fn is_call(&self) -> bool {
+        matches!(
+            self.kind,
+            StepKind::Prompt | StepKind::Agent | StepKind::Tool
+        )
+    }
+
+    /// The order rows are handed out in: lower first.
+    fn turn(&self) -> u8 {
+        match self.kind {
+            _ if self.status == StatusKind::Failed => 0,
+            _ if self.is_failure() => 1,
+            StepKind::Report { warning: true } => 1,
+            StepKind::Prompt | StepKind::Agent | StepKind::Tool => 2,
+            StepKind::Decision { took_else: true } => 3,
+            _ => 4,
+        }
+    }
+}
+
+impl RecordPhase {
+    /// `+ 17 more · longest 5.2s`, for the steps not in `shown`.
+    pub fn fold_text(&self, shown: &HashSet<usize>) -> Option<String> {
+        let folded = || {
+            (self.steps.iter().enumerate())
+                .filter(|(at, _)| !shown.contains(at))
+                .map(|(_, step)| step)
+        };
+        let count = folded().count();
+        let what = match (count, shown.is_empty()) {
+            (0, _) => return None,
+            (1, true) => "step",
+            (_, true) => "steps",
+            (_, false) => "more",
+        };
+        let longest = folded()
+            .filter_map(|step| step.time_s)
+            .fold(None, |most: Option<f64>, s| {
+                Some(most.map_or(s, |m| m.max(s)))
+            });
+        let longest = longest.map(|s| format!(" · longest {}", crate::format::format_duration(s)));
+        Some(format!("+ {count} {what}{}", longest.unwrap_or_default()))
+    }
+}
+
+/// Hands `room` rows out over the whole run: which of each phase's steps
+/// have one. The steps of a phase in `opened` all have theirs, whatever
+/// the room, and so does the `selected` step.
+pub fn hand_out_rows(
+    phases: &[RecordPhase],
+    opened: &HashSet<String>,
+    selected: Option<&str>,
+    room: usize,
+) -> Vec<HashSet<usize>> {
+    let mut shown: Vec<HashSet<usize>> = vec![HashSet::new(); phases.len()];
+    let mut rest: Vec<(usize, usize, &RecordStep)> = Vec::new();
+    let mut room = room;
+    for (p, phase) in phases.iter().enumerate() {
+        if opened.contains(&phase.path) {
+            shown[p] = (0..phase.steps.len()).collect();
+            room = room.saturating_sub(phase.steps.len());
+        } else {
+            rest.extend(phase.steps.iter().enumerate().map(|(s, step)| (p, s, step)));
+        }
+    }
+    // A stable sort: of two steps that took as long, the earlier one.
+    rest.sort_by(|(.., a), (.., b)| {
+        let turn = |step: &RecordStep| (Some(step.path.as_str()) != selected, step.turn());
+        turn(a).cmp(&turn(b)).then_with(|| {
+            let time = |step: &RecordStep| step.time_s.unwrap_or(0.0);
+            time(b).total_cmp(&time(a))
+        })
+    });
+    let selected_first =
+        (rest.first()).is_some_and(|(.., step)| Some(step.path.as_str()) == selected);
+    for (p, s, _) in rest.into_iter().take(room.max(selected_first.into())) {
+        shown[p].insert(s);
+    }
+    shown
+}
+
+/// Which of the running calls keep a row when they may take `most`
+/// rows: all, or the first ones and the selected one, with one row left
+/// for the count of the others.
+pub fn now_rows(now: &[RecordStep], selected: Option<&str>, most: usize) -> Vec<usize> {
+    if now.len() <= most {
+        return (0..now.len()).collect();
+    }
+    let keep = most.saturating_sub(1).max(1);
+    let mut rows: Vec<usize> = (0..keep).collect();
+    let selected = now.iter().position(|s| Some(s.path.as_str()) == selected);
+    if let Some(at) = selected.filter(|&at| at >= keep) {
+        rows[keep - 1] = at;
+    }
+    rows
+}
+
+fn joined(parts: impl IntoIterator<Item = String>) -> String {
+    parts.into_iter().collect::<Vec<_>>().join(" · ")
+}
+
+fn counted(n: usize, what: &str) -> Option<String> {
+    (n > 0).then(|| format!("{n} {what}{}", if n == 1 { "" } else { "s" }))
+}
+
+pub(crate) fn build_record(ctx: Ctx<'_>, previews_on: bool) -> Record {
+    let track = crate::track::build_track("prime", None, ctx);
+    let ctx = &TrackCtx::new(ctx);
+    let kept_costs = kept_costs(ctx);
+    let run_ended = track.run_ended;
+    let mut now = Vec::new();
+    let mut phases = Vec::new();
+    // Where the plan has a step of the run's own level.
+    let place = |path: &str| ctx.plan.position(path).unwrap_or(usize::MAX);
+    let paths: Vec<&str> = track.phases.iter().map(|p| p.path.as_str()).collect();
+    let phase_of = |row: &Row| -> Option<usize> {
+        let own = paths
+            .iter()
+            .position(|p| *p == row.path || is_under(p, &row.path));
+        own.or_else(|| {
+            // A decision or a report between phases stands under the
+            // phase before it, or under the first.
+            let top = row
+                .path
+                .splitn(3, '.')
+                .take(2)
+                .collect::<Vec<_>>()
+                .join(".");
+            let before = paths.iter().rposition(|p| place(p) <= place(&top));
+            before.or((!paths.is_empty()).then_some(0))
+        })
+    };
+    let mut steps_of: Vec<Vec<RecordStep>> = vec![Vec::new(); paths.len()];
+    let mut own_call: Vec<Option<RecordStep>> = vec![None; paths.len()];
+    let named_reports = named_report_rows(ctx);
+    for row in ctx.unfolded_rows.iter().chain(&named_reports) {
+        let Some(at) = phase_of(row) else { continue };
+        for step in row_steps(row, paths[at], &kept_costs, previews_on, ctx) {
+            let running = crate::track::is_live(step.status) && !run_ended;
+            if running && step.is_call() {
+                now.push(step.clone());
+            }
+            if row.path == paths[at] && step.is_call() {
+                own_call[at] = Some(step);
+            } else {
+                steps_of[at].push(step);
+            }
+        }
+    }
+    for (at, phase) in track.phases.iter().enumerate() {
+        if crate::track::is_ahead(phase.status) {
+            continue;
+        }
+        let mut steps = std::mem::take(&mut steps_of[at]);
+        steps.sort_by(|a, b| a.started.cmp(&b.started));
+        let calls = || steps.iter().chain(own_call[at].as_ref());
+        let of_kind = |kind| calls().filter(|s| s.kind == kind).count();
+        let made_of = joined(
+            [
+                counted(of_kind(StepKind::Prompt), "prompt"),
+                counted(of_kind(StepKind::Agent), "agent"),
+                counted(of_kind(StepKind::Tool), "tool"),
+            ]
+            .into_iter()
+            .flatten(),
+        );
+        let failed = calls().filter(|s| s.is_failure()).count();
+        let sum = |of: &dyn Fn(&RecordStep) -> Option<u64>| {
+            calls()
+                .filter_map(of)
+                .fold(None, |sum: Option<u64>, n| Some(sum.unwrap_or(0) + n))
+        };
+        let tokens = sum(&|s| s.tokens);
+        let unpriced = sum(&|s| s.tokens.filter(|_| s.cost.usd.is_none())).unwrap_or(0);
+        let usd: f64 = calls().filter_map(|s| s.cost.usd).sum();
+        let unpriced_share = unpriced as f64 / tokens.unwrap_or(0).max(1) as f64;
+        let cost = StepCost {
+            usd: (usd > 0.0).then_some(usd),
+            is_lower_bound: (crate::track::is_live(phase.status) && !run_ended)
+                || unpriced_share >= crate::format::MIN_UNPRICED_SHARE,
+        };
+        let node = ctx.flat.get(&phase.path);
+        let started = (ctx.model.event_started_at(&phase.path).map(str::to_string))
+            .or_else(|| node.and_then(|n| n.created_at.clone()))
+            .or_else(|| calls().find_map(|s| s.started.clone()));
+        steps.retain(|s| run_ended || !crate::track::is_live(s.status));
+        phases.push(RecordPhase {
+            path: phase.path.clone(),
+            name: phase.name.clone(),
+            status: phase.status,
+            started,
+            time_s: phase.time_s,
+            usual_s: usual_of(&phase.name, ctx).and_then(|u| u.usual_s),
+            tokens,
+            cost,
+            made_of,
+            failed,
+            own_call: own_call[at].take(),
+            steps,
+        });
+    }
+    phases.sort_by(|a, b| a.started.cmp(&b.started));
+    now.sort_by(|a, b| a.started.cmp(&b.started));
+    let handled = |s: &RecordStep| s.status == StatusKind::FailedHandled;
+    Record {
+        phase_count: paths.len().max(ctx.header.history_phases.len()),
+        running_phase: (track.phases.iter())
+            .position(|p| crate::track::is_live(p.status))
+            .map(|at| at + 1),
+        handled_failures: (phases.iter())
+            .flat_map(|p| p.steps.iter().chain(p.own_call.as_ref()))
+            .filter(|s| handled(s))
+            .count(),
+        ahead: if run_ended {
+            Vec::new()
+        } else {
+            (track.phases.iter())
+                .filter(|p| crate::track::is_ahead(p.status) && p.status != StatusKind::Skipped)
+                .map(|p| ahead_phase(&p.name, ctx))
+                .collect()
+        },
+        phases,
+        now,
+    }
+}
+
+fn usual_of<'a>(name: &str, ctx: &TrackCtx<'a>) -> Option<&'a crate::phase::PhaseUsual> {
+    ctx.header.history_phases.iter().find(|u| u.name == name)
+}
+
+fn ahead_phase(name: &str, ctx: &TrackCtx<'_>) -> AheadPhase {
+    let usual = usual_of(name, ctx);
+    AheadPhase {
+        name: name.to_string(),
+        usual_s: usual.and_then(|u| u.usual_s),
+        in_runs: usual
+            .filter(|u| u.usual_s.is_some() && u.worked_runs < u.runs)
+            .map(|u| (u.worked_runs, u.runs)),
+    }
+}
+
+/// A named report has a path of its own but no row in the tree.
+fn named_report_rows(ctx: &TrackCtx<'_>) -> Vec<Row> {
+    let in_state = ctx.flat.keys().map(String::as_str);
+    let in_state = in_state.filter(|path| ctx.plan.is_report_path(path));
+    let mut paths: Vec<&str> = ctx.model.report_paths().chain(in_state).collect();
+    paths.sort_unstable();
+    paths.dedup();
+    paths.retain(|path| !ctx.positions.contains_key(path));
+    let row = |path: &str| Row {
+        path: path.to_string(),
+        depth: path.matches('.').count(),
+        label: path.rsplit('.').next().unwrap_or(path).to_string(),
+        kind: RowKind::Report,
+        status: RowStatus {
+            kind: StatusKind::Done,
+            skip_reason: None,
+            retrying: false,
+        },
+        duration_s: None,
+        loop_progress: None,
+        dim: None,
+        has_children: false,
+    };
+    paths.into_iter().map(row).collect()
+}
+
+/// What the calls that have left the state cost.
+fn kept_costs(ctx: &TrackCtx<'_>) -> HashMap<String, f64> {
+    let mut costs = HashMap::new();
+    for iv in ctx.model.step_intervals() {
+        if let (false, Some(usd)) = (ctx.flat.contains_key(&iv.path), iv.cost_usd) {
+            *costs.entry(iv.path.clone()).or_insert(0.0) += usd;
+        }
+    }
+    costs
+}
+
+/// The steps a row stands for: none for a container or a step that has
+/// not run, and two for a decision that also made a report.
+fn row_steps(
+    row: &Row,
+    phase: &str,
+    kept_costs: &HashMap<String, f64>,
+    previews_on: bool,
+    ctx: &TrackCtx<'_>,
+) -> Vec<RecordStep> {
+    let mut out = Vec::new();
+    if crate::track::is_ahead(row.status.kind) {
+        return out;
+    }
+    let node = ctx.flat.get(&row.path);
+    let node_started = node.and_then(|n| n.created_at.clone());
+    let step = |kind, name: String| {
+        let (lanes, name) = step_names(row, phase, name, ctx);
+        RecordStep {
+            path: row.path.clone(),
+            kind,
+            status: row.status.kind,
+            lanes,
+            name,
+            started: node_started
+                .clone()
+                .or_else(|| ctx.model.event_started_at(&row.path).map(str::to_string)),
+            time_s: None,
+            tokens: None,
+            usual_tokens: None,
+            cost: StepCost::default(),
+            exit: None,
+            result: String::new(),
+            preview: None,
+        }
+    };
+    let tokens = || {
+        step_tokens_so_far(node, &row.path, ctx.model, ctx.now)
+            .total()
+            .or_else(|| crate::rail::row_tokens(&row.path, ctx.flat, ctx.model))
+            .filter(|&n| n > 0)
+    };
+    if crate::track::is_leaf(row) {
+        let OpenRow { time_s, doing, .. } = crate::track::call(row, String::new(), ctx);
+        let Doing::Call(kind, doing) = doing else {
+            return out;
+        };
+        let kind = match kind {
+            "agent" => StepKind::Agent,
+            "tool" => StepKind::Tool,
+            _ => StepKind::Prompt,
+        };
+        let live = crate::track::is_live(row.status.kind);
+        let mut call = step(kind, row.label.clone());
+        call.time_s = time_s;
+        call.tokens = tokens();
+        call.usual_tokens = crate::screens::tape_row_usual_tokens(&row.path, ctx.plan, ctx.header);
+        call.cost = StepCost {
+            usd: node
+                .and_then(|n| {
+                    let ended = n.meta.get("cost_usd").and_then(serde_json::Value::as_f64);
+                    ended.or_else(|| n.live.as_ref()?.cost_usd)
+                })
+                .or_else(|| kept_costs.get(&row.path).copied())
+                .filter(|&usd| usd > 0.0),
+            is_lower_bound: live,
+        };
+        if live {
+            call.result = joined(doing);
+        } else if call.is_failure() {
+            (call.exit, call.result) = failure(node);
+        } else {
+            call.result = result_of(kind, row, node, doing, ctx);
+        }
+        if previews_on && kind == StepKind::Prompt {
+            call.preview = crate::screens::tape_step_preview(row, ctx);
+        }
+        out.push(call);
+    } else if row.kind == RowKind::If {
+        if let Some(branch) = node.and_then(|n| n.branch.as_deref()) {
+            let took_else = branch == "else";
+            let name = format!("{} → {branch}", row.label);
+            let mut decision = step(StepKind::Decision { took_else }, name);
+            decision.tokens = node
+                .map(|n| crate::model::node_tokens_if_reported(n.meta))
+                .map(|(sent, received)| sent.unwrap_or(0) + received.unwrap_or(0))
+                .filter(|&n| n > 0);
+            out.push(decision);
+        }
+    }
+    let said = ctx.model.report_at(&row.path);
+    if said.is_some() || row.kind == RowKind::Report {
+        let warning = said.is_some_and(|r| r.level == ReportLevel::Warning);
+        let words = said
+            .map(|r| r.message.as_str())
+            .or_else(|| node?.value.get("message")?.as_str())
+            .unwrap_or(&row.label);
+        let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
+        let mut report = step(StepKind::Report { warning }, words);
+        report.status = StatusKind::Done;
+        report.started = said.map(|r| r.ts.clone()).or(report.started);
+        out.push(report);
+    }
+    out
+}
+
+/// A step's lanes below its phase, and its own name: a pass with one
+/// step gives it the pass's.
+fn step_names(row: &Row, phase: &str, own: String, ctx: &TrackCtx<'_>) -> (Vec<String>, String) {
+    let mut lanes = Vec::new();
+    let mut only_step_of_pass = false;
+    let Some(rest) = row
+        .path
+        .strip_prefix(phase)
+        .and_then(|r| r.strip_prefix('.'))
+    else {
+        return (lanes, own);
+    };
+    let is_call = crate::track::is_leaf(row);
+    let mut parent = phase.to_string();
+    for part in rest.split('.') {
+        let at = format!("{parent}.{part}");
+        let container = at != row.path;
+        let host = ctx
+            .positions
+            .get(parent.as_str())
+            .map(|&i| &ctx.unfolded_rows[i]);
+        let is_loop = host.is_some_and(|h| h.kind == RowKind::Loop);
+        if let (true, Some(index)) = (is_loop, crate::track::pass_index(&at)) {
+            lanes.push(crate::rail::pass_display_name(&parent, index, ctx));
+            let steps = crate::track::children(&at, ctx);
+            only_step_of_pass = is_call
+                && matches!(steps.as_slice(), [only] if only.path == row.path
+                    && crate::track::later_steps(&only.path, ctx).is_empty());
+        } else if container && host.is_some_and(|h| crate::level::is_parallel_section(h, ctx.plan))
+        {
+            // A loop that is a branch is named by its passes.
+            let own_row = ctx
+                .positions
+                .get(at.as_str())
+                .map(|&i| &ctx.unfolded_rows[i]);
+            lanes.extend(
+                own_row
+                    .filter(|r| r.kind != RowKind::Loop)
+                    .map(|r| r.label.clone()),
+            );
+        }
+        parent = at;
+    }
+    match (only_step_of_pass, lanes.pop()) {
+        (true, Some(pass)) => (lanes, pass),
+        (_, pass) => {
+            lanes.extend(pass);
+            (lanes, own)
+        }
+    }
+}
+
+fn first_line(text: &str) -> String {
+    let line = text.lines().map(str::trim).find(|l| !l.is_empty());
+    line.unwrap_or_default().to_string()
+}
+
+/// A failed call's exit code and what it said.
+fn failure(node: Option<&NodeMeta>) -> (Option<String>, String) {
+    let Some(node) = node else {
+        return (None, String::new());
+    };
+    let error = node.meta.get("error").and_then(serde_json::Value::as_str);
+    let error = error.unwrap_or_default();
+    let in_text = crate::screens::tape_exit_code(error);
+    let code = (node.meta.get("exit_code"))
+        .and_then(serde_json::Value::as_i64)
+        .map(|n| n.to_string())
+        .or_else(|| in_text.map(str::to_string));
+    let said = in_text
+        .and_then(|code| error.split_once(&format!("(exit {code}):")))
+        .map_or(error, |(_, said)| said);
+    (code.map(|code| format!("exit {code}")), first_line(said))
+}
+
+fn result_of(
+    kind: StepKind,
+    row: &Row,
+    node: Option<&NodeMeta>,
+    doing: Vec<String>,
+    ctx: &TrackCtx<'_>,
+) -> String {
+    match kind {
+        StepKind::Agent => {
+            let Some(node) = node else {
+                return joined(doing);
+            };
+            let raw = crate::screens::agent_raw_summary(node.meta);
+            let count = |n: Option<u64>, what| counted(n.unwrap_or(0) as usize, what);
+            let files = count(raw.files_changed, "file").map(|files| {
+                match (raw.lines_added, raw.lines_removed) {
+                    (None, None) => files,
+                    (added, removed) => {
+                        format!("{files} +{} −{}", added.unwrap_or(0), removed.unwrap_or(0))
+                    }
+                }
+            });
+            let parts = [
+                count(raw.turns, "turn"),
+                count(raw.tool_calls, "tool"),
+                files,
+            ];
+            joined(parts.into_iter().flatten())
+        }
+        StepKind::Tool if crate::screens::is_http_tool_row(row, node, ctx.plan) => {
+            let status = crate::screens::tape_http_call_status_prefix(row, node, ctx.plan);
+            let said = crate::screens::tape_http_response_text(node).unwrap_or_default();
+            format!("{status}{said}")
+        }
+        StepKind::Tool => joined(doing),
+        _ => node
+            .filter(|n| !n.value.is_null())
+            .map(|n| crate::summary::json_value_summary(n.value, 200))
+            .or_else(|| {
+                ctx.model
+                    .kept_row_text(&row.path)
+                    .map(|k| k.row_tail.clone())
+            })
+            .unwrap_or_default(),
+    }
+}
+
+/// `text` in `width` cells, its end cut with `⋯`.
+pub fn cut_to(text: &str, width: usize) -> String {
+    if text.chars().count() <= width {
+        return text.to_string();
+    }
+    let kept: String = text.chars().take(width.saturating_sub(1)).collect();
+    format!("{}⋯", kept.trim_end())
+}
+
+/// `name` in `width` cells: its folders go first, then its end.
+pub fn fit_name(lanes: &[String], name: &str, width: usize) -> (String, String) {
+    let lead: String = lanes.iter().map(|lane| format!("{lane} › ")).collect();
+    let len = |text: &str| text.chars().count();
+    if len(&lead) + len(name) <= width {
+        return (lead, name.to_string());
+    }
+    let short = match name.rsplit_once('/') {
+        Some((_, file)) if !file.is_empty() && !name.contains(' ') => format!("⋯/{file}"),
+        _ => name.to_string(),
+    };
+    if len(&lead) + len(&short) <= width {
+        return (lead, short);
+    }
+    let lead = match lanes {
+        [first, .., last] if len(&lead) + len(&short) > width => format!("{first} › ⋯ › {last} › "),
+        _ => lead,
+    };
+    let room = width.saturating_sub(len(&lead));
+    if room >= 8 {
+        return (lead, cut_to(&short, room));
+    }
+    (String::new(), cut_to(&short, width))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn step(name: &str, kind: StepKind, status: StatusKind, time_s: Option<f64>) -> RecordStep {
+        RecordStep {
+            path: format!("prime.{name}"),
+            kind,
+            status,
+            lanes: Vec::new(),
+            name: name.to_string(),
+            started: None,
+            time_s,
+            tokens: None,
+            usual_tokens: None,
+            cost: StepCost::default(),
+            exit: None,
+            result: String::new(),
+            preview: None,
+        }
+    }
+
+    fn phase(name: &str, steps: Vec<RecordStep>) -> RecordPhase {
+        RecordPhase {
+            path: format!("prime.{name}"),
+            name: name.to_string(),
+            status: StatusKind::Done,
+            started: None,
+            time_s: None,
+            usual_s: None,
+            tokens: None,
+            cost: StepCost::default(),
+            made_of: String::new(),
+            failed: 0,
+            own_call: None,
+            steps,
+        }
+    }
+
+    fn two_phases() -> Vec<RecordPhase> {
+        use StepKind::{Decision, Report, Tool};
+        let done = StatusKind::Done;
+        let failed = StatusKind::FailedHandled;
+        vec![
+            phase(
+                "one",
+                vec![
+                    step("then", Decision { took_else: false }, done, None),
+                    step("quick", Tool, done, Some(0.4)),
+                    step("else", Decision { took_else: true }, done, None),
+                    step("slow", Tool, done, Some(9.0)),
+                ],
+            ),
+            phase(
+                "two",
+                vec![
+                    step("medium", Tool, done, Some(3.0)),
+                    step("failed", Tool, failed, Some(0.1)),
+                    step("warning", Report { warning: true }, done, None),
+                ],
+            ),
+        ]
+    }
+
+    /// The names with a row, phase by phase, `-` for a folded one.
+    fn handed(opened: &[&str], selected: Option<&str>, room: usize) -> String {
+        let phases = two_phases();
+        let opened = opened.iter().map(|p| p.to_string()).collect();
+        let shown = hand_out_rows(&phases, &opened, selected, room);
+        let names = phases.iter().zip(&shown).map(|(phase, shown)| {
+            let steps = phase.steps.iter().enumerate();
+            let names = steps.map(|(at, s)| if shown.contains(&at) { &*s.name } else { "-" });
+            names.collect::<Vec<_>>().join(" ")
+        });
+        names.collect::<Vec<_>>().join(" | ")
+    }
+
+    #[test]
+    fn rows_go_to_failures_and_warnings_then_the_longest_calls_then_decisions() {
+        assert_eq!(handed(&[], None, 0), "- - - - | - - -");
+        assert_eq!(handed(&[], None, 2), "- - - - | - failed warning");
+        assert_eq!(handed(&[], None, 4), "- - - slow | medium failed warning");
+        assert_eq!(
+            handed(&[], None, 5),
+            "- quick - slow | medium failed warning"
+        );
+        assert_eq!(
+            handed(&[], None, 6),
+            "- quick else slow | medium failed warning"
+        );
+        assert_eq!(
+            handed(&[], None, 7),
+            "then quick else slow | medium failed warning"
+        );
+    }
+
+    #[test]
+    fn an_opened_phase_and_the_selected_step_have_their_rows_whatever_the_room() {
+        assert_eq!(
+            handed(&["prime.one"], None, 0),
+            "then quick else slow | - - -"
+        );
+        assert_eq!(
+            handed(&["prime.one"], None, 5),
+            "then quick else slow | - failed -"
+        );
+        assert_eq!(handed(&[], Some("prime.then"), 0), "then - - - | - - -");
+        assert_eq!(handed(&[], Some("prime.then"), 1), "then - - - | - - -");
+    }
+
+    #[test]
+    fn a_fold_counts_what_has_no_row_and_names_the_longest() {
+        let phases = two_phases();
+        let text = |phase: usize, shown: &[usize]| {
+            phases[phase].fold_text(&shown.iter().copied().collect())
+        };
+        assert_eq!(text(0, &[]).as_deref(), Some("+ 4 steps · longest 9.0s"));
+        assert_eq!(text(0, &[3]).as_deref(), Some("+ 3 more · longest 0.4s"));
+        assert_eq!(text(0, &[1, 3]).as_deref(), Some("+ 2 more"));
+        assert_eq!(text(0, &[0, 1, 2, 3]), None);
+        let single = phase(
+            "three",
+            vec![step("a", StepKind::Tool, StatusKind::Done, None)],
+        );
+        assert_eq!(
+            single.fold_text(&HashSet::new()).as_deref(),
+            Some("+ 1 step")
+        );
+    }
+
+    #[test]
+    fn the_now_band_keeps_a_row_for_the_count_and_one_for_the_selected_call() {
+        let now = ["a", "b", "c", "d"];
+        let now = now.map(|n| step(n, StepKind::Prompt, StatusKind::Running, None));
+        assert_eq!(now_rows(&now, None, 4), [0, 1, 2, 3]);
+        assert_eq!(now_rows(&now, None, 3), [0, 1]);
+        assert_eq!(now_rows(&now, Some("prime.d"), 3), [0, 3]);
+        assert_eq!(now_rows(&now, None, 1), [0]);
+    }
+
+    #[test]
+    fn a_name_loses_its_folders_first_then_its_end() {
+        let lanes = ["repo-b".to_string()];
+        let fit = |width| {
+            let (lead, name) = fit_name(&lanes, "tests/cart/window_picker.ts", width);
+            lead + &name
+        };
+        assert_eq!(fit(40), "repo-b › tests/cart/window_picker.ts");
+        assert_eq!(fit(30), "repo-b › ⋯/window_picker.ts");
+        assert_eq!(fit(20), "repo-b › ⋯/window_p⋯");
+        assert_eq!(fit(12), "⋯/window_pi⋯");
+    }
+}

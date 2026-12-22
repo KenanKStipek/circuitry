@@ -455,7 +455,7 @@ pub fn pass_neighbours(
     (prev, next)
 }
 
-pub(crate) fn is_under(container: &str, path: &str) -> bool {
+pub fn is_under(container: &str, path: &str) -> bool {
     path == container || path.starts_with(&format!("{container}."))
 }
 

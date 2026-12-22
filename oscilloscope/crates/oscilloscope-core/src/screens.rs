@@ -535,19 +535,19 @@ fn agent_asked_text(meta: &Value) -> Option<String> {
 /// `raw_turns`, all read from `meta.raw` -- present only once the
 /// session has actually finished and reported one.
 #[derive(Default)]
-struct AgentRawSummary {
-    transcript: Option<String>,
-    files_changed: Option<u64>,
-    lines_added: Option<u64>,
-    lines_removed: Option<u64>,
-    turns: Option<u64>,
-    tool_calls: Option<u64>,
-    tool_counts: BTreeMap<String, crate::model::AgentLiveToolUsage>,
-    context_tokens: Option<u64>,
-    context_window: Option<u64>,
+pub(crate) struct AgentRawSummary {
+    pub(crate) transcript: Option<String>,
+    pub(crate) files_changed: Option<u64>,
+    pub(crate) lines_added: Option<u64>,
+    pub(crate) lines_removed: Option<u64>,
+    pub(crate) turns: Option<u64>,
+    pub(crate) tool_calls: Option<u64>,
+    pub(crate) tool_counts: BTreeMap<String, crate::model::AgentLiveToolUsage>,
+    pub(crate) context_tokens: Option<u64>,
+    pub(crate) context_window: Option<u64>,
 }
 
-fn agent_raw_summary(meta: &Value) -> AgentRawSummary {
+pub(crate) fn agent_raw_summary(meta: &Value) -> AgentRawSummary {
     AgentRawSummary {
         transcript: meta
             .pointer("/raw/transcript")
@@ -1340,6 +1340,8 @@ pub enum TapeItem {
 /// theirs from).
 #[derive(Debug, Clone, PartialEq)]
 pub struct TapeScreen {
+    /// The list of §2.1: phases, their steps, Now and ahead.
+    pub record: crate::record::Record,
     /// Tokens per bar cell, derived from history (§3.5) -- `50`
     /// without enough of it.
     pub unit: u64,
@@ -1729,7 +1731,7 @@ pub(crate) fn tool_http_call(
 /// once there is one, else the plan's own static `provider`, the
 /// same cascade [`is_agent_row`] already reads a tool's provider
 /// through.
-fn is_http_tool_row(row: &Row, node: Option<&NodeMeta>, plan: &PlanTree) -> bool {
+pub(crate) fn is_http_tool_row(row: &Row, node: Option<&NodeMeta>, plan: &PlanTree) -> bool {
     if row.kind != RowKind::Tool {
         return false;
     }
@@ -1749,7 +1751,7 @@ fn is_http_tool_row(row: &Row, node: Option<&NodeMeta>, plan: &PlanTree) -> bool
 /// its status and, when the reply carried one, its content type
 /// (`meta.raw.headers["content-type"]`) -- `None` while running,
 /// or for a call the engine never recorded a status for at all.
-fn tape_http_response_text(node: Option<&NodeMeta>) -> Option<String> {
+pub(crate) fn tape_http_response_text(node: Option<&NodeMeta>) -> Option<String> {
     let status = node
         .and_then(|n| n.meta.get("status_code"))
         .and_then(Value::as_i64)?;
@@ -1815,7 +1817,11 @@ fn tape_http_tool_what(
 /// `http` tool's row already has today (issue #864), `"GET
 /// host/path · 404 · "` -- empty for every other provider, or an
 /// `http` call this can't read at all.
-fn tape_http_call_status_prefix(row: &Row, node: Option<&NodeMeta>, plan: &PlanTree) -> String {
+pub(crate) fn tape_http_call_status_prefix(
+    row: &Row,
+    node: Option<&NodeMeta>,
+    plan: &PlanTree,
+) -> String {
     if !is_http_tool_row(row, node, plan) {
         return String::new();
     }
@@ -1877,7 +1883,7 @@ fn tape_tool_what(
 /// carry one in the message instead (issue #678's Ended/Failed
 /// states: a handled failure's own row, `exit 1 · handled ·
 /// on_error: continue`). `None` when the text has no such substring.
-fn tape_exit_code(error: &str) -> Option<&str> {
+pub(crate) fn tape_exit_code(error: &str) -> Option<&str> {
     let after = error.split_once("(exit ")?.1;
     after.split(')').next()
 }
@@ -2245,6 +2251,20 @@ pub(crate) fn tape_preview_line(text: &str) -> String {
     let (body, cut) = crate::render::collapse_whitespace_prefix(text, TAPE_PREVIEW_CHARS);
     let ellipsis = if cut { "⋯" } else { "" };
     format!("› {body}{ellipsis}")
+}
+
+/// The line under a prompt's row in the Tape's record.
+pub(crate) fn tape_step_preview(
+    row: &Row,
+    ctx: &crate::rail::Ctx<'_>,
+) -> Option<crate::record::Preview> {
+    let (_, text, _) = tape_row_content(
+        row, ctx.flat, ctx.plan, ctx.model, ctx.state, true, false, ctx.now,
+    );
+    Some(crate::record::Preview {
+        text: text?,
+        is_reply_tail: tape_row_preview_is_reply_tail(row, ctx.flat, ctx.model, ctx.now),
+    })
 }
 
 /// Whether `row`'s own `preview` is the tail of a running reply so
@@ -4377,7 +4397,21 @@ pub fn build_tape(
         _ => None,
     };
 
+    let record = crate::record::build_record(
+        crate::rail::Ctx {
+            flat,
+            plan,
+            unfolded_rows,
+            header,
+            state,
+            model,
+            now,
+        },
+        previews_on,
+    );
+
     TapeScreen {
+        record,
         unit,
         items,
         done,
