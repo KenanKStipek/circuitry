@@ -2181,7 +2181,7 @@ fn build_tape_if_active(
         return None;
     }
     let empty = serde_json::Value::Null;
-    let flat = oscilloscope_core::model::flatten_state(state.unwrap_or(&empty));
+    let flat = model.flatten_run_state(state.unwrap_or(&empty), plan);
     Some(oscilloscope_core::screens::build_tape(
         &render_state.rows,
         &render_state.unfolded_rows,
@@ -2253,7 +2253,7 @@ fn build_flow_screen_if_active(
         return None;
     }
     let empty = serde_json::Value::Null;
-    let flat = oscilloscope_core::model::flatten_state(state.unwrap_or(&empty));
+    let flat = model.flatten_run_state(state.unwrap_or(&empty), plan);
     let selected_path = details_selection_path(app);
     // A root or follow-chosen selection counts as "nothing selected"
     // for `build_flow`'s own default-pass fallback: `app.selected_path`
@@ -2425,7 +2425,7 @@ fn build_signal_screen_if_active(
         return None;
     }
     let empty = serde_json::Value::Null;
-    let flat = oscilloscope_core::model::flatten_state(state.unwrap_or(&empty));
+    let flat = model.flatten_run_state(state.unwrap_or(&empty), plan);
     // Issue #862: fit-to-run computes its own column width fresh
     // every draw from the run's own current length -- never a value
     // read back from `app`, which has nowhere to stash one that

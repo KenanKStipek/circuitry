@@ -569,7 +569,7 @@ pub fn build(
 ) -> RenderState {
     let empty = Value::Null;
     let state_ref = state.unwrap_or(&empty);
-    let flat = flatten_state(state_ref);
+    let flat = model.flatten_run_state(state_ref, plan);
     let statuses = model.observe(state_ref, plan, process.clone());
     // Every path either side of a run has ever heard of (hoisted here
     // for `use` accounting): the header's own
@@ -592,9 +592,11 @@ pub fn build(
         model,
         header.run_end_ts.as_deref(),
     );
+    // The state pane shows what the state holds, a saved node this run
+    // has yet to run again included.
     let state_rows = build_state_rows(
         plan,
-        &flat,
+        &flatten_state(state_ref),
         &statuses,
         model,
         header.run_end_ts.as_deref(),
@@ -1071,7 +1073,7 @@ pub fn details_for(
     state: Option<&Value>,
 ) -> Details {
     let empty = Value::Null;
-    let flat = flatten_state(state.unwrap_or(&empty));
+    let flat = model.flatten_run_state(state.unwrap_or(&empty), plan);
     let kind = row_kind_for(path, plan, &flat);
     let plan_entry = plan.match_path(path).and_then(|m| m.entries.first());
     let plan_summary = plan_entry
@@ -2288,12 +2290,15 @@ fn use_leaf_contribution(
 /// order, and finally to the label itself — three independent tie
 /// breaks, each of which alone can be absent (a pending plan node has
 /// no `created_at` yet; an observed-only path with no plan has no
-/// declaration order).
+/// declaration order). `plan_order_first` puts the plan's declaration
+/// order ahead of `created_at`: a run started from a saved state holds
+/// nodes whose `created_at` belongs to an earlier run.
 fn child_segments(
     parent: &str,
     paths: &BTreeMap<String, ()>,
     flat: &BTreeMap<String, NodeMeta>,
     plan_order: &BTreeMap<String, usize>,
+    plan_order_first: bool,
 ) -> Vec<(String, String)> {
     let prefix = format!("{parent}.");
     let mut seen = std::collections::BTreeSet::new();
@@ -2318,6 +2323,18 @@ fn child_segments(
         let pass_b = pass_index(seg_b);
         if let (Some(a), Some(b)) = (pass_a, pass_b) {
             return a.cmp(&b);
+        }
+        if plan_order_first {
+            let place = |path: &str| {
+                plan_order
+                    .get(&crate::plan::normalize_pass_segments(path))
+                    .copied()
+                    .unwrap_or(usize::MAX)
+            };
+            let by_plan = place(path_a).cmp(&place(path_b));
+            if by_plan != std::cmp::Ordering::Equal {
+                return by_plan;
+            }
         }
         let created_a = earliest_created_at(path_a, paths, flat);
         let created_b = earliest_created_at(path_b, paths, flat);
@@ -2715,7 +2732,7 @@ fn walk_rows(
             .map(str::to_string)
     });
 
-    let children = child_segments(path, all_paths, flat, plan_order);
+    let children = child_segments(path, all_paths, flat, plan_order, model.has_saved_nodes());
     out.push(Row {
         path: path.to_string(),
         depth,
@@ -2838,7 +2855,7 @@ mod tests {
         paths.insert("prime.a".to_string(), ());
         paths.insert("prime.b".to_string(), ());
         let plan_order = BTreeMap::new();
-        let kids = child_segments("prime", &paths, &flat, &plan_order);
+        let kids = child_segments("prime", &paths, &flat, &plan_order, false);
         assert_eq!(
             kids,
             vec![
@@ -7381,5 +7398,229 @@ mod tests {
         });
         // The root, `step1`, `gate` itself, and `step2` -- never `gate.chosen`.
         assert_finished_n_of_n(&plan, &state, 4);
+    }
+
+    /// Issue #936: `SAVED` is when the earlier run created a node,
+    /// `RUN_START` when this run started, `NOW` when it created one.
+    const SAVED: &str = "2026-01-01T00:00:01.5+00:00";
+    const RUN_START: &str = "2026-01-01T00:01:00.25+00:00";
+    const NOW: &str = "2026-01-01T00:01:01.5+00:00";
+
+    fn finished_at(created_at: &str) -> Value {
+        json!({"value": 1, "meta": {"created_at": created_at, "completed_at": created_at}})
+    }
+
+    fn running_now() -> Value {
+        json!({"value": null, "meta": {"created_at": NOW, "completed_at": null}})
+    }
+
+    /// The rows under `prime` of a resumed run of `yaml` whose
+    /// `prime` holds `nodes`, each as its path and its status.
+    fn resumed_rows(yaml: &str, nodes: Value, events: &[Event]) -> (Vec<String>, Header) {
+        let dir = tempfile::tempdir().unwrap();
+        let doc = dir.path().join("do.yml");
+        std::fs::write(&doc, yaml).unwrap();
+        let program = crate::plan::compile(&doc, None, &indexmap::IndexMap::new())
+            .unwrap_or_else(|e| panic!("doesn't compile: {e}"));
+        let plan = PlanTree::from_program(&program);
+        let mut prime = json!({"value": null, "meta": {"created_at": NOW, "completed_at": null}});
+        prime
+            .as_object_mut()
+            .unwrap()
+            .extend(nodes.as_object().unwrap().clone());
+        let state = json!({
+            "prime": prime,
+            "runtime": {"last_run": {"run_id": "r2", "started_at": RUN_START, "completed_at": null}}
+        });
+        let mut model = RunModel::new();
+        for event in events {
+            model.observe_event(event);
+        }
+        let built = build(
+            "do.yml",
+            "cof",
+            &plan,
+            &mut model,
+            Some(&state),
+            ProcessState::Running,
+            0.0,
+            "2026-01-01T00:01:02+00:00",
+            &[],
+        );
+        let rows = built
+            .rows
+            .iter()
+            .skip(1)
+            .map(|r| {
+                let path = r.path.strip_prefix("prime.").unwrap_or(&r.path);
+                format!("{path} {:?}", r.status.kind)
+            })
+            .collect();
+        (rows, built.header)
+    }
+
+    const RESUMED_CHAIN: &str = "effects:
+  - {name: a, type: tool, provider: json, params: {mode: parse, input: '1'}}
+  - {name: b, type: tool, provider: json, params: {mode: parse, input: '1'}}
+  - {name: c, type: tool, provider: json, params: {mode: parse, input: '1'}}
+finally:
+  - {name: d, type: tool, provider: json, params: {mode: parse, input: '1'}}
+";
+
+    /// Issue #936: `a` is reused, `b` runs, and the saved run's
+    /// `finally:` step `d` runs again after `c`, so it waits, in the
+    /// plan's order, and isn't counted as done.
+    #[test]
+    fn a_resumed_runs_saved_step_waits_until_the_run_reaches_it() {
+        let nodes = json!({"a": finished_at(SAVED), "d": finished_at(SAVED), "b": running_now()});
+        let (rows, header) = resumed_rows(RESUMED_CHAIN, nodes, &[]);
+        assert_eq!(rows, ["a Done", "b Running", "c Pending", "d Pending"]);
+        assert_eq!(header.effects_done, 1);
+
+        let nodes = json!({"a": finished_at(SAVED), "b": finished_at(NOW),
+            "c": finished_at(NOW), "d": running_now()});
+        let (rows, _) = resumed_rows(RESUMED_CHAIN, nodes, &[]);
+        assert_eq!(rows, ["a Done", "b Done", "c Done", "d Running"]);
+    }
+
+    /// Ahead of the run's first `start` the rows are in the plan's
+    /// order too, whatever the saved nodes' own times. Once events say `b` started,
+    /// `d` waits, whatever the state still holds for `b`.
+    #[test]
+    fn a_resumed_runs_rows_follow_the_plan_ahead_of_its_first_step() {
+        let failed = json!({"value": null, "meta": {"created_at": SAVED,
+            "completed_at": SAVED, "error": "exit 1"}});
+        let nodes = json!({"d": finished_at(SAVED), "b": failed, "a": finished_at(SAVED)});
+        let run_start = Event::RunStart {
+            ts: "2026-01-01T00:01:00.251Z".to_string(),
+            run_id: "r2".to_string(),
+            label: None,
+            config: None,
+            engine: None,
+            pid: None,
+        };
+        let (rows, _) = resumed_rows(
+            RESUMED_CHAIN,
+            nodes.clone(),
+            std::slice::from_ref(&run_start),
+        );
+        let names: Vec<&str> = rows.iter().filter_map(|r| r.split(' ').next()).collect();
+        assert_eq!(names, ["a", "b", "c", "d"]);
+        assert_eq!(rows[0], "a Done");
+
+        let start = Event::Start {
+            ts: "2026-01-01T00:01:00.252Z".to_string(),
+            id: Some(1),
+            path: "prime.b".to_string(),
+            label: None,
+        };
+        let (rows, _) = resumed_rows(RESUMED_CHAIN, nodes, &[run_start, start]);
+        assert_eq!(rows, ["a Done", "b Running", "c Pending", "d Pending"]);
+    }
+
+    /// The rule holds inside a container the run continues, and a
+    /// container after the first started step waits with everything
+    /// inside it.
+    #[test]
+    fn a_resumed_runs_nested_steps_follow_the_same_rule() {
+        let yaml = "effects:
+  - name: outer
+    type: dynamic
+    flow: chain
+    effects:
+      - {name: a, type: tool, provider: json, params: {mode: parse, input: '1'}}
+      - {name: b, type: tool, provider: json, params: {mode: parse, input: '1'}}
+    finally:
+      - {name: d, type: tool, provider: json, params: {mode: parse, input: '1'}}
+  - name: tidy
+    type: dynamic
+    flow: tree
+    effects:
+      - {name: x, type: tool, provider: json, params: {mode: parse, input: '1'}}
+";
+        let mut outer = running_now();
+        outer["a"] = finished_at(SAVED);
+        outer["b"] = running_now();
+        outer["d"] = finished_at(SAVED);
+        let mut tidy = finished_at(SAVED);
+        tidy["x"] = finished_at(SAVED);
+        let (rows, _) = resumed_rows(yaml, json!({"tidy": tidy, "outer": outer}), &[]);
+        assert_eq!(
+            rows,
+            [
+                "outer Running",
+                "outer.a Done",
+                "outer.b Running",
+                "outer.d Pending",
+                "tidy Pending",
+                "tidy.x Pending",
+            ]
+        );
+    }
+
+    /// A tree container's branches don't wait on each other: the run
+    /// starts the unfinished ones and reuses each finished one, so a
+    /// finished branch after a started one stays finished.
+    #[test]
+    fn a_resumed_tree_containers_finished_branch_stays_finished() {
+        let yaml = "effects:
+  - name: fan
+    type: dynamic
+    flow: tree
+    effects:
+      - {name: x, type: tool, provider: json, params: {mode: parse, input: '1'}}
+      - {name: y, type: tool, provider: json, params: {mode: parse, input: '1'}}
+";
+        let mut fan = running_now();
+        fan["x"] = running_now();
+        fan["y"] = finished_at(SAVED);
+        let (rows, _) = resumed_rows(yaml, json!({"fan": fan}), &[]);
+        assert_eq!(rows, ["fan Running", "fan.x Running", "fan.y Done"]);
+    }
+
+    /// A chain loop continues at its first unfinished pass, so the
+    /// passes ahead of it stay finished; a tree loop runs every pass
+    /// again.
+    #[test]
+    fn a_resumed_loops_saved_passes_follow_the_loops_flow() {
+        let passes = || {
+            let mut fan = running_now();
+            fan["meta"]["mode"] = json!("each");
+            fan["meta"]["progress"] = json!({"done": 1, "total": 3});
+            fan["iter_0"] = json!({"x": finished_at(SAVED), "y": finished_at(SAVED)});
+            fan["iter_1"] = json!({"x": running_now(), "y": finished_at(SAVED)});
+            fan["iter_2"] = json!({"x": finished_at(SAVED), "y": finished_at(SAVED)});
+            json!({"fan": fan})
+        };
+        let doc = |flow: &str| {
+            format!(
+                "effects:
+  - name: fan
+    type: loop
+    flow: {flow}
+    each: {{in: input.list, as: n}}
+    body:
+      - {{name: x, type: tool, provider: json, params: {{mode: parse, input: '1'}}}}
+      - {{name: y, type: tool, provider: json, params: {{mode: parse, input: '1'}}}}
+"
+            )
+        };
+        let steps = |flow: &str| -> Vec<String> {
+            resumed_rows(&doc(flow), passes(), &[])
+                .0
+                .into_iter()
+                .filter(|r| r.contains(".x ") || r.contains(".y "))
+                .collect()
+        };
+        let chain = steps("chain");
+        assert_eq!(
+            chain,
+            [
+                "fan.iter_0.x Done",
+                "fan.iter_0.y Done",
+                "fan.iter_1.x Running",
+            ]
+        );
+        assert_eq!(steps("tree"), ["fan.iter_1.x Running"]);
     }
 }

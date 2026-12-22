@@ -4843,8 +4843,8 @@ fn signal_reconstruct_at(
     expanded_quick_steps: &BTreeSet<String>,
 ) -> Option<SignalReconstruction> {
     let truncated = crate::model::truncate_state_to(state?, cutoff);
-    let flat = crate::model::flatten_state(&truncated);
     let mut model = RunModel::new();
+    let flat = model.flatten_run_state(&truncated, plan);
     let statuses = model.observe(&truncated, plan, crate::model::ProcessState::Running);
     let all_paths = crate::render::all_observed_paths(&flat, &statuses, plan, &model);
     let rows = crate::render::build_rows(plan, &flat, &statuses, &all_paths, cutoff, &model, None);
@@ -5177,7 +5177,7 @@ pub fn build_signal(
             .unwrap_or(rows);
         let scrub_flat = scrub_recon
             .as_ref()
-            .map(|(_, _, s)| crate::model::flatten_state(s));
+            .map(|(_, m, s)| m.flatten_run_state(s, plan));
         let flat: &BTreeMap<String, NodeMeta> = scrub_flat.as_ref().unwrap_or(flat);
         let model: &RunModel = scrub_recon.as_ref().map(|(_, m, _)| m).unwrap_or(model);
         let state: Option<&Value> = scrub_recon.as_ref().map(|(_, _, s)| s).or(state);
