@@ -2352,7 +2352,10 @@ only for a step that can't be running (`StatusKind::may_be_running`
 false: it ended, or the run ended or was interrupted, #637). The pane,
 the Flow's card and Selected pane, the Signal's Now pane and the All
 tiles follow the same rule, and a quiet agent still counts in the
-header's `N agents`.
+header's `N agents`. When an engine dies without an end line and osi
+can't tell (a watch without an events stream has no pid to check, and an
+All tile never checks one), its agent keeps reading `quiet`, never
+`stopped`.
 A finished agent's own row (`screens::tape_finished_agent_what`)
 reads its turns, tool calls and files/lines changed from
 `meta.raw`, same cut-from-the-right rule; a failed session keeps
