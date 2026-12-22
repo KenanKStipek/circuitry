@@ -1359,6 +1359,9 @@ pub struct RunModel {
     /// [`Self::revision`].
     revision: u64,
     phase_nodes: BTreeMap<String, PhaseNode>,
+    /// Whether `phase_nodes` is still to be read from the state the
+    /// next [`Self::observe`] gets.
+    phase_nodes_due: bool,
     last_created_at: BTreeMap<String, String>,
     /// A path's own `created_at` the last time it was seen not running
     /// with an error set -- a later running sighting with the *same*
@@ -1937,6 +1940,7 @@ impl RunModel {
             id: next_id(),
             revision: next_id(),
             phase_nodes: BTreeMap::new(),
+            phase_nodes_due: true,
             last_created_at: BTreeMap::new(),
             last_failed_created_at: BTreeMap::new(),
             dispatch: BTreeMap::new(),
@@ -2014,6 +2018,13 @@ impl RunModel {
     pub(crate) fn phase_ended(&self, name: &str) -> bool {
         self.phase_nodes.get(name).is_some_and(|node| node.ended)
             || self.path_ended_by_events(&format!("prime.{name}"))
+    }
+
+    /// Says that the state given to [`Self::observe`] from now on is a
+    /// new one. The phases are read from the first state a model gets
+    /// and then once after each call, not on every redraw.
+    pub fn state_changed(&mut self) {
+        self.phase_nodes_due = true;
     }
 
     /// Feeds one parsed `--events` line in (DESIGN.md §2.1's "With
@@ -3289,10 +3300,13 @@ impl RunModel {
         process: ProcessState,
     ) -> BTreeMap<String, RowStatus> {
         let flat = flatten_state(state);
-        let phase_nodes = phase_nodes(&flat);
-        if phase_nodes != self.phase_nodes {
-            self.phase_nodes = phase_nodes;
-            self.revision = next_id();
+        if self.phase_nodes_due {
+            self.phase_nodes_due = false;
+            let phase_nodes = phase_nodes(&flat);
+            if phase_nodes != self.phase_nodes {
+                self.phase_nodes = phase_nodes;
+                self.revision = next_id();
+            }
         }
         let mut rows = BTreeMap::new();
 

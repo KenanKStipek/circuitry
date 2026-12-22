@@ -2286,6 +2286,47 @@ mod tests {
         );
     }
 
+    /// A loop or an `if` that starts changes the state alone: nothing has
+    /// finished, and without `--events` no line says so. The ETA then
+    /// counts from its start, once the model is told of the new state.
+    #[test]
+    fn the_eta_moves_when_only_a_container_phase_starts() {
+        let plan = compile_doc(
+            "effects:\n  - {type: tool, name: a, provider: shell, params: {command: \"true\"}}\n  - type: loop\n    name: tries\n    each: {in: input.items, as: item}\n    body:\n      - {type: tool, name: b, provider: shell, params: {command: \"true\"}}\n",
+        );
+        let usual = PhaseUsual {
+            name: "tries".to_string(),
+            usual_s: Some(60.0),
+            worked_runs: 3,
+            runs: 3,
+        };
+        let stats = DocumentStats {
+            phases: Arc::new(vec![usual]),
+            ..Default::default()
+        };
+        let waiting = json!({"prime": {"value": null, "meta": {
+            "created_at": "2026-01-01T00:00:00Z", "completed_at": null
+        }}});
+        let mut started = waiting.clone();
+        started["prime"]["tries"] = json!({"value": null, "meta": {
+            "created_at": "2026-01-01T00:00:10Z", "completed_at": null
+        }});
+        let mut model = RunModel::new();
+        let mut eta_at_30s = |state: &Value, is_new: bool| {
+            if is_new {
+                model.state_changed();
+            }
+            let now = "2026-01-01T00:00:30Z";
+            let header = draw_tile(&plan, &mut model, Some(state), now, &stats);
+            assert!(model.step_intervals().is_empty());
+            header.history_eta_ts.unwrap()
+        };
+        assert_eq!(eta_at_30s(&waiting, true), "2026-01-01T00:01:30+00:00");
+        // A redraw doesn't read the phases again.
+        assert_eq!(eta_at_30s(&started, false), "2026-01-01T00:01:30+00:00");
+        assert_eq!(eta_at_30s(&started, true), "2026-01-01T00:01:10+00:00");
+    }
+
     /// A run drawn after each of its steps reads each once when it
     /// finishes and once when the state brings its tokens, however many
     /// have finished before it, and comes to the sum of a run drawn

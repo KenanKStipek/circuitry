@@ -3753,6 +3753,7 @@ fn observe_tick(
     let state = live_poller.poll();
     if let Some(state) = &state {
         differ.note_preview(state);
+        model.state_changed();
     }
     let mut lines = Vec::new();
     for raw_event in events_tailer.poll() {
@@ -3988,6 +3989,7 @@ fn observe_tick_watch(
     }
     if let Some(state) = &state {
         differ.note_preview(state);
+        model.state_changed();
     }
     let mut lines = Vec::new();
     for raw_event in events_to_process {
@@ -4067,6 +4069,7 @@ fn drain_until_ended(
         .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
     if let Some(state) = &final_state {
         lines.extend(differ.diff(state, plan));
+        model.state_changed();
     }
     // A held `End` line (#545) still waiting on its node's state must
     // not be abandoned here: there is no further tick coming once
@@ -4152,6 +4155,7 @@ fn drain_until_ended_watch(
         .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
     if let Some(state) = &final_state {
         lines.extend(differ.diff(state, &plan.tree));
+        model.state_changed();
     }
     lines.extend(differ.flush_pending_ends());
     (lines, final_state, last_live, false)
@@ -8322,6 +8326,98 @@ mod tests {
             "the entry must carry state.json's own totals, not the running state this watch last read"
         );
         assert_eq!(records[0].outcome, oscilloscope_core::history::Outcome::Ok);
+    }
+
+    /// Every way a new state reaches a run's screens tells the model of
+    /// it, so a phase whose start only the state shows moves the ETA.
+    #[test]
+    fn each_new_state_has_the_model_read_its_phases_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let live = dir.path().join("state.live.json");
+        let out = dir.path().join("state.json");
+        let phase_started = |second: u32| {
+            serde_json::json!({"prime": {"value": null, "tries": {"value": null, "meta": {
+                "created_at": format!("2026-01-01T00:00:{second:02}Z"), "completed_at": null
+            }}}})
+        };
+        let mut live_poller = LiveStatePoller::new(&live);
+        let mut events_tailer = EventsTailer::new(dir.path().join("events.jsonl"));
+        let mut differ = Differ::new();
+        let mut model = RunModel::new();
+        let mut plan = WatchPlan::new(None);
+        let history = history_io::HistoryHandle::for_watch(None, None, None, None);
+        let moved = |model: &mut RunModel, state: Option<serde_json::Value>| {
+            let before = model.revision();
+            let state = state.expect("a new state");
+            model.observe(&state, &PlanTree::empty(), ProcessState::Running);
+            model.revision() != before
+        };
+
+        std::fs::write(&live, phase_started(1).to_string()).unwrap();
+        let (_, state) = observe_tick(
+            &mut live_poller,
+            &mut events_tailer,
+            &mut differ,
+            &mut model,
+            &plan.tree,
+        );
+        assert!(moved(&mut model, state));
+
+        // A state one byte longer is a new file to the poller, whatever
+        // the resolution of its modification time.
+        std::fs::write(&live, format!("{} ", phase_started(2))).unwrap();
+        let (_, state) = observe_tick(
+            &mut live_poller,
+            &mut events_tailer,
+            &mut differ,
+            &mut model,
+            &plan.tree,
+        );
+        assert!(moved(&mut model, state));
+
+        std::fs::write(&live, format!("{}  ", phase_started(3))).unwrap();
+        let (_, state, _) = observe_tick_watch(
+            &mut live_poller,
+            &mut events_tailer,
+            &mut differ,
+            &mut model,
+            &mut plan,
+            dir.path(),
+            &mut None,
+            &mut None,
+            &mut HashSet::new(),
+            &None,
+            &history,
+        );
+        assert!(moved(&mut model, state));
+
+        std::fs::write(&out, phase_started(4).to_string()).unwrap();
+        let (_, final_state, _) = drain_until_ended(
+            &out,
+            &mut live_poller,
+            &mut events_tailer,
+            &mut differ,
+            &mut model,
+            &plan.tree,
+        );
+        assert!(moved(&mut model, final_state));
+
+        std::fs::write(&out, phase_started(5).to_string()).unwrap();
+        let (_, final_state, _, _) = drain_until_ended_watch(
+            &out,
+            &mut live_poller,
+            &mut events_tailer,
+            &mut differ,
+            &mut model,
+            &mut plan,
+            dir.path(),
+            &mut None,
+            &mut None,
+            &mut HashSet::new(),
+            &None,
+            &history,
+        );
+        assert!(moved(&mut model, final_state));
     }
 
     /// [`observe_tick_watch_backfills_the_switch_from_state_json_when_it_names_the_outgoing_run`],
