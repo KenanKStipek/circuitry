@@ -1732,8 +1732,9 @@ a report don't count, since they also run when there is nothing to do).
 `phases` has no cap, so a quick phase of a long run is there even when
 its step was folded into `(other)`. When the line would still be over
 64 KiB, more of the shortest steps join `(other)` until it fits, since a
-reader skips a longer line. A record written before `phases` existed is
-read from its `steps`.
+reader skips a longer line; when it doesn't fit with a single step, it is
+written without any. A record written before `phases` existed is read
+from its `steps`.
 
 **Statistics** (`history::compute_stats`): nearest-rank percentiles over
 the newest 20 ok runs -- p50 needs 3, p10/p90 need 5. Whole-run figures
@@ -1754,11 +1755,11 @@ remainder), plus the usual time of every waiting phase that did work in
 at least half of the pool's runs. A waiting phase that did work in
 fewer, but in at least one, is named after the time on the Totals row
 instead: `ETA 17:49:29, +17s if fix runs (4 of 10)`. A phase the run
-went past, or on the branch it didn't take, isn't waiting. An ended run shows its end time, so the
-`tape--ended--120x30` and `tape--failed--120x30` frames, which were drawn
-with `ETA —`, now show `12:50:52` and `12:48:49`, their runs' end times.
-With no usual time for any phase there is no ETA: the row reads `ETA —`,
-for an ended run too.
+went past, or on the branch it didn't take, isn't waiting. An ended run
+shows its end time, so the `tape--ended--120x30` and
+`tape--failed--120x30` frames, which were drawn with `ETA —`, now show
+`12:50:52` and `12:48:49`, their runs' end times. With no usual time for
+any phase there is no ETA: the row reads `ETA —`, for an ended run too.
 
 **`% Usual`** (`Header::usual_dev_pct`) is one figure on every screen:
 what the finished steps that have a usual figure used, against the sum

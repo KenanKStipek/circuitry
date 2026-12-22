@@ -556,11 +556,15 @@ pub fn build_record(
         phases,
     };
     // A reader skips a line past `MAX_LINE_BYTES`, the whole run with
-    // it: the shortest steps join `(other)` until the record fits.
+    // it: the shortest steps join `(other)` until the record fits, and
+    // when one step alone is too long none is kept.
     let mut max_steps = record.steps.len();
-    while max_steps > 1 && serde_json::to_string(&record).ok()?.len() > MAX_LINE_BYTES {
+    while max_steps > 0 && serde_json::to_string(&record).ok()?.len() > MAX_LINE_BYTES {
         max_steps = max_steps * 3 / 4;
-        record.steps = build_steps(model, plan, &record.started_at, max_steps);
+        record.steps = match max_steps {
+            0 => BTreeMap::new(),
+            _ => build_steps(model, plan, &record.started_at, max_steps),
+        };
     }
     Some(record)
 }
@@ -1253,6 +1257,7 @@ fn step_usual_tokens(path: &str, plan: &PlanTree, header: &crate::render::Header
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     fn step(start_s: f64, end_s: f64, busy_s: f64, passes: u64, ok: bool) -> StepRecord {
         StepRecord {
@@ -1992,6 +1997,33 @@ mod tests {
         let program = crate::plan::compile(&doc, None, &indexmap::IndexMap::new())
             .unwrap_or_else(|e| panic!("doesn't compile: {e}"));
         PlanTree::from_program(&program)
+    }
+
+    /// A step whose name alone fills most of a line: the run is still
+    /// recorded, with its phases and without its steps.
+    #[test]
+    fn a_record_too_long_with_one_step_is_written_without_steps() {
+        let name = "a".repeat(MAX_LINE_BYTES * 2 / 3);
+        let ended = "2026-01-01T00:00:01Z";
+        let meta = json!({"created_at": "2026-01-01T00:00:00Z", "completed_at": ended});
+        let state = json!({
+            "runtime": {"last_run": {
+                "run_id": "r1", "document_hash": "h1",
+                "started_at": "2026-01-01T00:00:00Z", "completed_at": ended,
+            }},
+            "prime": {"value": true, "meta": meta, name.as_str(): {"value": "x", "meta": meta}},
+        });
+        let plan = PlanTree::empty();
+        let mut model = RunModel::new();
+        model.observe(&state, &plan, crate::model::ProcessState::exited(false));
+        let record = build_record("/doc.yml", None, None, None, &state, &model, &plan).unwrap();
+        let history_dir = tempfile::tempdir().unwrap();
+        append_record(history_dir.path(), "/doc.yml", &record).unwrap();
+
+        let read_back = read_records(history_dir.path(), "/doc.yml");
+        assert_eq!(read_back.len(), 1, "the run must not be lost");
+        assert!(read_back[0].steps.is_empty());
+        assert!(read_back[0].phases.contains_key(&name));
     }
 
     /// `usual_dev_pct`'s own inputs: a header whose history knows
