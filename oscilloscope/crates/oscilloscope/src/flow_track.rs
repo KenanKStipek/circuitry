@@ -682,6 +682,12 @@ pub fn draw_track(
         .filter(|agent| selected != Some(agent.path.as_str()))
         .map(|agent| lone_agent_rows(agent, zone, &styles, theme))
         .unwrap_or_default();
+    // The agent's rows and then the table come before the rows of calls
+    // that don't run.
+    let spare = left.saturating_sub(wanted);
+    let agent_height = agent_rows.len().min(spare);
+    let ahead = ahead_rows(&track.ahead(), spare - agent_height, width, &styles);
+    left -= agent_height + ahead.len();
     for (i, opened) in track.opened.iter().enumerate() {
         let later: usize = phases - i - 1;
         let room = (left / (later + 1)).max(1);
@@ -692,15 +698,8 @@ pub fn draw_track(
             break;
         }
         below.push(Below::Fixed(opened_rule(opened, notch, width, &styles)));
-        // The agent's rows come before those of calls that don't run.
-        let agent_height = if opened.running_calls > 0 {
-            let spare = (room - 1).saturating_sub(rows_wanted(&opened.rows));
-            agent_rows.len().min(spare)
-        } else {
-            0
-        };
-        let shown = fit_rows(&opened.rows, room - 1 - agent_height);
-        left = left.saturating_sub(1 + shown.len() + agent_height);
+        let shown = fit_rows(&opened.rows, room - 1);
+        left = left.saturating_sub(1 + shown.len());
         let columns = if shown.len() == 1 && phases == 1 && lone_agent.is_some() {
             Columns::Own(name_end)
         } else {
@@ -734,7 +733,6 @@ pub fn draw_track(
             }
         }
     }
-    let ahead = ahead_rows(&track.ahead(), left, width, &styles);
     below.extend(ahead.into_iter().map(Below::Fixed));
     let rows = below
         .iter()
@@ -856,6 +854,41 @@ mod tests {
         }
     }
 
+    /// The track of `document` at the run's own level, as `state` has it.
+    fn track_at(document: &str, state: &serde_json::Value, now: &str) -> Track {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("main.yml");
+        std::fs::write(&file, document).unwrap();
+        let program =
+            oscilloscope_core::plan::compile(&file, None, &indexmap::IndexMap::new()).unwrap();
+        let plan = oscilloscope_core::plan::PlanTree::from_program(&program);
+        let mut model = oscilloscope_core::model::RunModel::new();
+        let rendered = oscilloscope_core::render::build_folded(
+            "main.yml",
+            "watch",
+            &plan,
+            &mut model,
+            Some(state),
+            oscilloscope_core::model::ProcessState::Running,
+            0.0,
+            now,
+            &[],
+            true,
+            &Default::default(),
+        );
+        oscilloscope_core::rail::build_level_track(
+            &rendered.unfolded_rows,
+            &oscilloscope_core::model::flatten_state(state),
+            &plan,
+            &rendered.header,
+            Some(state),
+            &chrono::FixedOffset::east_opt(0).unwrap(),
+            &model,
+            now,
+            "prime",
+        )
+    }
+
     /// `walk` runs in `verify`, and `ship`, `fix` and `report` wait.
     fn lone_agent_track(transcript: &[serde_json::Value]) -> Track {
         use serde_json::json;
@@ -870,12 +903,6 @@ effects:
   - {name: fix, type: tool, provider: shell, params: {command: ls}}
   - {name: report, type: tool, provider: shell, params: {command: ls}}
 ";
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("main.yml");
-        std::fs::write(&file, document).unwrap();
-        let program =
-            oscilloscope_core::plan::compile(&file, None, &indexmap::IndexMap::new()).unwrap();
-        let plan = oscilloscope_core::plan::PlanTree::from_program(&program);
         let (start, now) = ("2026-01-01T17:49:14.6Z", "2026-01-01T17:49:30Z");
         let live = json!({
             "engine": "pi", "model": "large", "updated_at": now, "transcript": "walk.jsonl",
@@ -888,31 +915,7 @@ effects:
                 "created_at": start, "completed_at": null, "provider": "agent", "live": live,
             }},
         }}});
-        let mut model = oscilloscope_core::model::RunModel::new();
-        let rendered = oscilloscope_core::render::build_folded(
-            "main.yml",
-            "watch",
-            &plan,
-            &mut model,
-            Some(&state),
-            oscilloscope_core::model::ProcessState::Running,
-            0.0,
-            now,
-            &[],
-            true,
-            &Default::default(),
-        );
-        let mut track = oscilloscope_core::rail::build_level_track(
-            &rendered.unfolded_rows,
-            &oscilloscope_core::model::flatten_state(&state),
-            &plan,
-            &rendered.header,
-            Some(&state),
-            &chrono::FixedOffset::east_opt(0).unwrap(),
-            &model,
-            now,
-            "prime",
-        );
+        let mut track = track_at(document, &state, now);
         let view = oscilloscope_core::transcript::build_transcript_view(transcript, false);
         let view = std::rc::Rc::new(view);
         oscilloscope_core::track::add_transcripts(&mut track, now, &mut |_| {
@@ -943,8 +946,8 @@ effects:
         "             ✓ 17:49:24    1.0s  bash  task serve",
     ];
 
-    fn below_the_rule(rows: &[String]) -> Vec<&str> {
-        let rule = rows.iter().position(|r| r.contains("╶─ verify"));
+    fn below_the_rule<'a>(rows: &'a [String], phase: &str) -> Vec<&'a str> {
+        let rule = rows.iter().position(|r| r.contains(&format!("╶─ {phase}")));
         let rule = rule.unwrap_or_else(|| panic!("no opened phase: {rows:#?}"));
         let mut below: Vec<&str> = rows[rule + 1..].iter().map(String::as_str).collect();
         while below.last() == Some(&"") {
@@ -991,7 +994,7 @@ effects:
         assert_eq!(column(2, "· fix"), column(3, "~17s"));
         assert_eq!(column(2, "· fix"), column(4, "runs 4 of 10"));
         assert_eq!(column(2, "● verify"), column(4, "of ~30s"));
-        let below = below_the_rule(&rows);
+        let below = below_the_rule(&rows, "verify");
         assert_eq!(below[..5], AGENT_ROWS);
         assert_eq!(below[5], "");
         assert!(
@@ -1014,7 +1017,10 @@ effects:
     fn without_a_transcript_a_lone_agent_only_says_what_it_is_doing() {
         let rows = drawn(&lone_agent_track(&[]), (90, 24), "▾ Now", None);
         let doing = "    doing    turn 4 · bash · 2 tool calls: 2 bash";
-        assert_eq!(below_the_rule(&rows)[..3], [AGENT_ROWS[0], doing, ""]);
+        assert_eq!(
+            below_the_rule(&rows, "verify")[..3],
+            [AGENT_ROWS[0], doing, ""]
+        );
     }
 
     #[test]
@@ -1024,7 +1030,7 @@ effects:
             phase.usual = None;
         }
         let rows = drawn(&track, (90, 24), "▾ Now", None);
-        let below = below_the_rule(&rows);
+        let below = below_the_rule(&rows, "verify");
         assert!(below[3].starts_with(" ╶─ ahead  ──"), "{}", below[3]);
         assert_eq!(
             below[4..],
@@ -1036,18 +1042,76 @@ effects:
         );
     }
 
+    /// The calls that don't run get what the table leaves.
+    #[test]
+    fn ahead_comes_before_the_rows_of_calls_that_do_not_run() {
+        use serde_json::json;
+        let document = "name: main
+effects:
+  - name: build
+    type: dynamic
+    flow: chain
+    effects:
+      - {name: fetch, type: tool, provider: shell, params: {command: ls}}
+      - {name: lint, type: tool, provider: shell, params: {command: ls}}
+      - {name: make, type: tool, provider: shell, params: {command: ls}}
+      - {name: test, type: tool, provider: shell, params: {command: ls}}
+  - {name: ship, type: tool, provider: shell, params: {command: ls}}
+  - {name: fix, type: tool, provider: shell, params: {command: ls}}
+";
+        let step = |start: &str, end: Option<&str>| {
+            json!({"value": null, "meta": {
+                "created_at": start, "completed_at": end, "provider": "shell",
+            }})
+        };
+        let [first, second, third] = [1, 2, 3].map(|s| format!("2026-01-01T17:49:0{s}Z"));
+        let state = json!({"prime": {"meta": {"created_at": first}, "build": {
+            "value": null, "meta": {"created_at": first, "completed_at": null},
+            "fetch": step(&first, Some(&second)),
+            "lint": step(&second, Some(&third)),
+            "make": step(&third, None),
+        }}});
+        let track = track_at(document, &state, "2026-01-01T17:49:05Z");
+        // The rule of the opened phase and what is above it.
+        let above = 6;
+        let table = ["", "ahead", "ship", "fix"];
+        let counted = ["make", "+ 2 more done · 1 waiting"];
+        let all = ["make", "lint", "fetch", "test"];
+        for (rows_below, calls, ahead) in [
+            (2, &counted[..], &table[..0]),
+            // Too low for the table's rule and a row.
+            (4, &all, &table[..0]),
+            (5, &counted, &table[..3]),
+            (6, &counted, &table),
+            (7, &["make", "lint", "+ 1 more done · 1 waiting"], &table),
+            (8, &all, &table),
+        ] {
+            let rows = drawn(&track, (60, above + rows_below), "▾ Now", None);
+            let below = below_the_rule(&rows, "build");
+            let wanted: Vec<&str> = calls.iter().chain(ahead).copied().collect();
+            assert_eq!(below.len(), wanted.len(), "{rows_below} rows: {rows:#?}");
+            for (row, wanted) in below.iter().zip(wanted) {
+                assert!(row.contains(wanted), "{rows_below} rows: {rows:#?}");
+            }
+        }
+    }
+
     /// The table gives up its rows from the end, then its rule, and only
     /// then does the agent.
     #[test]
     fn ahead_gives_up_its_rows_before_the_agent_does() {
         let track = lone_agent_track(&walk_transcript());
         let full = drawn(&track, (90, 24), "▾ Now", None);
-        let full = below_the_rule(&full);
+        let full = below_the_rule(&full, "verify");
         // The rows above the agent's own.
         let above = 6;
         for (rows_below, shown) in [(10, 10), (9, 9), (8, 8), (7, 5), (5, 5), (4, 4), (1, 1)] {
             let rows = drawn(&track, (90, above + rows_below), "▾ Now", None);
-            assert_eq!(below_the_rule(&rows), full[..shown], "{rows_below} rows");
+            assert_eq!(
+                below_the_rule(&rows, "verify"),
+                full[..shown],
+                "{rows_below} rows"
+            );
         }
     }
 
@@ -1055,7 +1119,7 @@ effects:
     fn a_selected_agent_leaves_its_rows_to_the_pane() {
         let track = lone_agent_track(&walk_transcript());
         let rows = drawn(&track, (90, 24), "▾ Now", Some("prime.verify.walk"));
-        let below = below_the_rule(&rows);
+        let below = below_the_rule(&rows, "verify");
         assert_eq!(below[..2], [AGENT_ROWS[0], ""]);
         assert!(below[2].contains("╶─ ahead"), "{below:?}");
         let theme = Theme::for_name(ThemeName::CatppuccinMocha);

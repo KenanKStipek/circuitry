@@ -4661,10 +4661,12 @@ transcript is parsed again only once the file has grown (`running_agent_transcri
 is selected, the Selected pane shows those rows and the track leaves them out. Where that pane is only
 two lines high (below 100 columns or 30 rows) they stay on the track.
 
-**Ahead.** With one call running, whatever its kind, the `ahead` table takes the rows left below it: each
-waiting phase's usual time, its range, `runs N of M` and its `description:` (`Track::ahead`,
-`flow_track::ahead_rows`). It gives up its rows from the end, then its rule, before the agent gives up
-any. A phase with no history has no figures, and one with no `description:` ends there.
+**Ahead.** With one call running, whatever its kind, the `ahead` table is below it: each waiting
+phase's usual time, its range, `runs N of M` and its `description:` (`Track::ahead`,
+`flow_track::ahead_rows`). A phase with no history has no figures, and one with no `description:` ends
+there. The table gives up its rows from the end, then its rule, before the agent gives up any. It has
+its rows before the opened phase's finished and waiting calls get those left over, so a low pane shows it right
+below the running call.
 
 **Too little room.** `track::fit_rows` gives every lane its row first, then the running calls,
 taking from the lane with the most when they don't all fit, and shares what is left among the
