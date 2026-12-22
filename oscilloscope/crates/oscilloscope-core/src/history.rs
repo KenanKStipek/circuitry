@@ -3192,6 +3192,58 @@ mod tests {
         assert_eq!(stats.whole_run.and_then(|r| r.tokens_p50), Some(1324));
     }
 
+    /// Issue #943: a `use: path:` child that requires an input is in
+    /// the plan, so its steps are recorded by name, not as `(other)`.
+    #[test]
+    fn build_record_names_the_steps_of_a_use_child_that_requires_an_input() {
+        let dir = tempfile::tempdir().unwrap();
+        let doc = dir.path().join("main.yml");
+        std::fs::write(
+            &doc,
+            "effects:\n  - name: build\n    type: use\n    path: build.yml\n    inputs: {target: x}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join("build.yml"),
+            "interface:\n  inputs:\n    target: {type: string, required: true}\neffects:\n  - name: compile\n    type: tool\n    provider: shell\n    params: {command: echo}\n  - name: test\n    type: tool\n    provider: shell\n    params: {command: echo}\n",
+        )
+        .unwrap();
+        let program = crate::plan::compile(&doc, None, &indexmap::IndexMap::new()).unwrap();
+        let plan = PlanTree::from_program(&program);
+
+        let meta = |start: u32, end: u32| {
+            serde_json::json!({
+                "created_at": format!("2026-01-01T00:00:{start:02}Z"),
+                "completed_at": format!("2026-01-01T00:00:{end:02}Z"),
+            })
+        };
+        let state = serde_json::json!({
+            "runtime": {"last_run": {
+                "run_id": "r1",
+                "document_hash": "h1",
+                "started_at": "2026-01-01T00:00:00Z",
+                "completed_at": "2026-01-01T00:00:06Z",
+                "totals": {"effects_run": 4, "tokens_sent": 0, "tokens_received": 0},
+            }},
+            "prime": {
+                "value": null,
+                "meta": meta(0, 6),
+                "build": {
+                    "value": null,
+                    "meta": meta(0, 6),
+                    "compile": {"value": "a", "meta": meta(0, 5)},
+                    "test": {"value": "b", "meta": meta(5, 6)},
+                },
+            },
+        });
+        let mut model = RunModel::new();
+        model.observe(&state, &plan, crate::model::ProcessState::exited(false));
+        let record = build_record("/main.yml", None, None, Some("cof"), &state, &model, &plan)
+            .expect("a completed, hashed run is recorded");
+        let steps: Vec<&str> = record.steps.keys().map(String::as_str).collect();
+        assert_eq!(steps, ["build", "build.compile", "build.test"]);
+    }
+
     #[test]
     fn history_dir_signature_is_none_with_no_directory_or_no_jsonl_files() {
         let dir = tempfile::tempdir().unwrap();
