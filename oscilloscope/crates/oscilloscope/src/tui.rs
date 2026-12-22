@@ -28045,14 +28045,19 @@ mod tape_frame_goldens {
         assert_lanes_tape_frame("187x61", ("ended", None), 0..0, &[(1..59, 118..187)]);
     }
 
-    /// The blanks between the key bar's two halves, which the frame
-    /// files leave unstyled.
-    fn key_bar_blank(text: &str) -> std::ops::Range<u16> {
-        let help = text
-            .find("? Help")
-            .expect("a key bar ends in Help and Quit");
-        let left = text[..help].trim_end().chars().count() as u16;
-        left..text[..help].chars().count() as u16
+    /// The blanks a frame's file leaves unstyled in the header band and
+    /// the key bar, which osi fills: the space between the key bar's two
+    /// halves and the last cell of either row.
+    fn unstyled_blanks(mock: &MockFrame, theme: &Theme) -> Vec<(u16, u16)> {
+        let mut blanks = Vec::new();
+        for y in [0, mock.height - 1] {
+            for (x, (ch, style)) in (0..).zip(&mock.cells[y as usize]) {
+                if *ch == ' ' && Some(style.bg) == theme.background {
+                    blanks.push((x, y));
+                }
+            }
+        }
+        blanks
     }
 
     /// Compares the whole screen with a frame.
@@ -28069,62 +28074,9 @@ mod tape_frame_goldens {
         };
         let mut app = App::new(false);
         app.follow = selected.is_none();
-        let mut pane = 1;
-        while mock.cells[pane as usize][0].0 != '╰' {
-            pane += 1;
-        }
-        let mut terminal = Terminal::new(TestBackend::new(mock.width, pane)).unwrap();
-        terminal
-            .draw(|f| {
-                let area = f.area();
-                draw_flow_track_pane(
-                    f,
-                    area,
-                    &screen,
-                    &rendered.header,
-                    &mut app,
-                    false,
-                    theme.border_focused,
-                    &ctx,
-                    &now,
-                )
-            })
-            .unwrap();
-        let buffer = terminal.backend().buffer();
-        let row_of = |y: u16| -> String {
-            (0..mock.width)
-                .map(|x| buffer[(x, y)].symbol().to_string())
-                .collect()
-        };
-        let mut wrong = Vec::new();
-        for (y, frame_y) in (1..=pane).enumerate() {
-            let y = y as u16;
-            let want = &mock.cells[frame_y as usize];
-            let text: String = want.iter().map(|c| c.0).collect();
-            for x in 0..mock.width {
-                let (ch, style) = &want[x as usize];
-                let cell = &buffer[(x, y)];
-                let got = cell.symbol().chars().next().unwrap_or(' ');
-                let same = got == *ch
-                    && (got == ' '
-                        || (cell.fg == style.fg
-                            && cell.modifier.contains(Modifier::BOLD) == style.bold));
-                if !same {
-                    wrong.push(frame_y);
-                    break;
-                }
-            }
-            if wrong.last() == Some(&frame_y) {
-                eprintln!("row {frame_y}\n want {text}\n got  {}", row_of(y));
-            }
-        }
-        assert!(wrong.is_empty(), "{name}: rows {wrong:?} differ");
-
-        let mut app = App::new(false);
-        app.follow = selected.is_none();
         app.screen = oscilloscope_core::screens::Screen::Flow;
-        let mut whole = Terminal::new(TestBackend::new(mock.width, mock.height)).unwrap();
-        whole
+        let mut terminal = Terminal::new(TestBackend::new(mock.width, mock.height)).unwrap();
+        terminal
             .draw(|f| {
                 draw(
                     f,
@@ -28144,29 +28096,13 @@ mod tape_frame_goldens {
                 )
             })
             .unwrap();
-        let buffer = whole.backend().buffer();
-        let want_row = |y: u16| -> String { mock.cells[y as usize].iter().map(|c| c.0).collect() };
-        let got_row = |y: u16| -> String {
-            (0..mock.width)
-                .map(|x| buffer[(x, y)].symbol().to_string())
-                .collect()
-        };
-        let edge = mock.width - 1;
-        let totals = (1..pane)
-            .find(|&y| want_row(y).starts_with("│ Totals "))
-            .unwrap_or_else(|| panic!("{name}: no Totals row"));
-        let key_bar = mock.height - 1;
-        assert_eq!(got_row(key_bar), want_row(key_bar), "{name}: key bar");
-        let mut skipped: Vec<(u16, std::ops::Range<u16>)> =
-            (2..totals - 1).map(|y| (y, 1..edge)).collect();
-        skipped.push((key_bar, key_bar_blank(&want_row(key_bar))));
-        // The frame files leave these rows' last blank unstyled.
-        skipped.extend([(0, edge..mock.width), (key_bar, edge..mock.width)]);
-        let cells: Vec<(u16, u16)> = skipped
-            .into_iter()
-            .flat_map(|(y, columns)| columns.map(move |x| (x, y)))
-            .collect();
-        assert_matches_mock(buffer, &mock, name, &cells);
+        let buffer = terminal.backend().buffer();
+        for y in [0, mock.height - 1] {
+            let want: String = mock.cells[y as usize].iter().map(|c| c.0).collect();
+            let got: String = (0..mock.width).map(|x| buffer[(x, y)].symbol()).collect();
+            assert_eq!(got, want, "{name}: row {y}");
+        }
+        assert_matches_mock(buffer, &mock, name, &unstyled_blanks(&mock, &theme));
     }
 
     /// The whole screen of the finished run.
@@ -28209,13 +28145,8 @@ mod tape_frame_goldens {
                 )
             })
             .unwrap();
-        let edge = mock.width - 1;
-        let key_bar = mock.height - 1;
-        let keys: String = mock.cells[key_bar as usize].iter().map(|c| c.0).collect();
-        let mut allowed: Vec<(u16, u16)> = key_bar_blank(&keys).map(|x| (x, key_bar)).collect();
-        // The frame files leave these rows' last blank unstyled.
-        allowed.extend([(edge, 0), (edge, key_bar)]);
-        assert_matches_mock(terminal.backend().buffer(), &mock, name, &allowed);
+        let blanks = unstyled_blanks(&mock, &theme);
+        assert_matches_mock(terminal.backend().buffer(), &mock, name, &blanks);
     }
 
     /// What hangs from the phases takes rows only while every running
