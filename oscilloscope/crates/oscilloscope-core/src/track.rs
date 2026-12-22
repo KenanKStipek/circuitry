@@ -73,6 +73,8 @@ pub struct OpenRow {
     /// A pass's call can be folded into the lane's last row; a
     /// lane, or a branch that is a call, keeps its row.
     foldable: bool,
+    /// The transcript of a running agent with a tool open.
+    transcript: Option<String>,
     pub children: Vec<OpenRow>,
 }
 
@@ -327,6 +329,7 @@ fn lane_row(
         doing,
         completed_at: None,
         foldable: false,
+        transcript: None,
         children,
     }
 }
@@ -391,6 +394,7 @@ fn lanes(section: &Row, ctx: &Ctx<'_>) -> Vec<OpenRow> {
             doing,
             completed_at: None,
             foldable: kind != RowKind::Pass,
+            transcript: None,
             children: Vec::new(),
         });
     }
@@ -510,7 +514,33 @@ fn call(row: &Row, name: String, ctx: &Ctx<'_>) -> OpenRow {
     };
     let mut out = lane_row(row, name, doing, Vec::new(), ctx);
     out.completed_at = node.and_then(|n| n.completed_at.clone());
+    if let (true, Doing::Call("agent", _)) = (is_live(row.status.kind), &out.doing) {
+        out.transcript = node
+            .and_then(|n| n.live.as_ref())
+            .filter(|live| live.current_tool.is_some())
+            .and_then(|live| live.transcript.clone());
+    }
     out
+}
+
+/// Puts the target of each running agent's open tool after the tool's
+/// name. `target_of` reads it off the transcript at a path.
+pub fn add_tool_targets(track: &mut Track, target_of: &mut dyn FnMut(&str) -> Option<String>) {
+    fn walk(rows: &mut [OpenRow], target_of: &mut dyn FnMut(&str) -> Option<String>) {
+        for row in rows {
+            walk(&mut row.children, target_of);
+            let target = row.transcript.as_deref().and_then(&mut *target_of);
+            // The tool is the part before the context, if there is one.
+            if let (Some(target), Doing::Call(_, parts)) = (target, &mut row.doing) {
+                if let Some(tool) = parts.iter_mut().rfind(|p| !p.starts_with("ctx ")) {
+                    *tool = format!("{tool} {target}");
+                }
+            }
+        }
+    }
+    for opened in &mut track.opened {
+        walk(&mut opened.rows, target_of);
+    }
 }
 
 fn waiting_call(path: &str, kind: RowKind, ctx: &Ctx<'_>) -> Doing {
@@ -817,4 +847,94 @@ fn more_text(statuses: impl Iterator<Item = StatusKind>) -> String {
     .map(|(_, text)| text)
     .collect();
     format!("+ {}", parts.join(" · "))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{Value, json};
+
+    const NOW: &str = "2026-01-01T00:01:00Z";
+    const FIRST: &str = "2026-01-01T00:00:00Z";
+
+    /// The track of `document` at the run's own level, as `state` has it.
+    fn track_of(document: &str, state: &Value) -> Track {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("main.yml");
+        std::fs::write(&file, document).unwrap();
+        let program = crate::plan::compile(&file, None, &indexmap::IndexMap::new()).unwrap();
+        let plan = crate::plan::PlanTree::from_program(&program);
+        let mut model = crate::model::RunModel::new();
+        let rendered = crate::render::build_folded(
+            "main.yml",
+            "watch",
+            &plan,
+            &mut model,
+            Some(state),
+            crate::model::ProcessState::Running,
+            0.0,
+            NOW,
+            &[],
+            true,
+            &Default::default(),
+        );
+        crate::rail::build_level_track(
+            &rendered.unfolded_rows,
+            &crate::model::flatten_state(state),
+            &plan,
+            &rendered.header,
+            Some(state),
+            &chrono::FixedOffset::east_opt(0).unwrap(),
+            &model,
+            NOW,
+            "prime",
+        )
+    }
+
+    const AGENT: &str = "name: main\neffects:\n  - type: tool\n    name: walk\n    provider: agent\n    params: {engine: pi, prompt: hi}\n";
+
+    fn agent_state(live: Value) -> Value {
+        json!({"prime": {"meta": {"created_at": FIRST}, "walk": {"value": null, "meta": {
+            "created_at": FIRST, "completed_at": null, "provider": "agent", "live": live,
+        }}}})
+    }
+
+    /// `turn N · <tool> <target> · ctx <N>k`: the target is the open
+    /// call's in the transcript, and the tool's name stands alone when
+    /// that can't be read.
+    #[test]
+    fn a_running_agents_text_names_its_tool_and_the_tools_target() {
+        let live = json!({
+            "turns": 4, "context_tokens": 29_600, "transcript": "walk.jsonl", "updated_at": NOW,
+            "current_tool": {"name": "bash", "started_at": NOW},
+        });
+        let mut track = track_of(AGENT, &agent_state(live));
+        let doing = |track: &Track| track.opened[0].rows[0].doing.clone();
+        let parts =
+            |texts: &[&str]| Doing::Call("agent", texts.iter().map(|t| t.to_string()).collect());
+        assert_eq!(doing(&track), parts(&["turn 4", "bash", "ctx 30k"]));
+        add_tool_targets(&mut track, &mut |_| None);
+        assert_eq!(doing(&track), parts(&["turn 4", "bash", "ctx 30k"]));
+        add_tool_targets(&mut track, &mut |path| {
+            assert_eq!(path, "walk.jsonl");
+            Some("task order".to_string())
+        });
+        assert_eq!(
+            doing(&track),
+            parts(&["turn 4", "bash task order", "ctx 30k"])
+        );
+    }
+
+    /// Between two tool calls the text has no tool, and the transcript
+    /// isn't read.
+    #[test]
+    fn an_agent_between_two_tools_names_none() {
+        let live = json!({"turns": 4, "transcript": "walk.jsonl", "updated_at": NOW});
+        let mut track = track_of(AGENT, &agent_state(live));
+        add_tool_targets(&mut track, &mut |_| panic!("no tool is open"));
+        assert_eq!(
+            track.opened[0].rows[0].doing,
+            Doing::Call("agent", vec!["turn 4".to_string()])
+        );
+    }
 }

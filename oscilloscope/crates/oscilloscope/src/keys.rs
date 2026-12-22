@@ -243,6 +243,9 @@ pub struct App {
     /// live would freeze there instead of wherever following last
     /// actually was.
     pub flow_followed_level: Option<String>,
+    /// Each running agent's open tool target, with its transcript's
+    /// length when it was read.
+    pub flow_tool_targets: std::collections::HashMap<String, (u64, Option<String>)>,
     /// Issue #863: `enter`'s own target, `oscilloscope_core::level::
     /// enter_level`'s output against the currently selected station
     /// or band lane -- `None` on a step, a decision or a parallel
@@ -474,6 +477,7 @@ impl App {
             flow_rows: Vec::new(),
             flow_level: None,
             flow_followed_level: None,
+            flow_tool_targets: Default::default(),
             flow_enter_target: None,
             flow_quick_open_target: None,
             flow_exit_target: None,

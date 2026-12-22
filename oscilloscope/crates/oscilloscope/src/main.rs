@@ -2420,7 +2420,7 @@ fn build_flow_screen_if_active(
                 )
         })
         .map(str::to_string);
-    Some(oscilloscope_core::screens::build_flow(
+    let mut screen = oscilloscope_core::screens::build_flow(
         &render_state.unfolded_rows,
         &render_state.rows,
         &flat,
@@ -2435,7 +2435,30 @@ fn build_flow_screen_if_active(
         now,
         &level,
         &app.flow_expanded_quick_steps,
-    ))
+    );
+    oscilloscope_core::track::add_tool_targets(&mut screen.track, &mut |transcript| {
+        open_tool_target(transcript, &mut app.flow_tool_targets)
+    });
+    Some(screen)
+}
+
+/// The target of the tool an agent has open, off the end of its
+/// transcript, read again only once the file has grown.
+fn open_tool_target(
+    transcript: &str,
+    read: &mut std::collections::HashMap<String, (u64, Option<String>)>,
+) -> Option<String> {
+    let path = Path::new(transcript);
+    let len = std::fs::metadata(path).ok()?.len();
+    if let Some((read_len, target)) = read.get(transcript) {
+        if *read_len == len {
+            return target.clone();
+        }
+    }
+    let lines = tail_transcript_lines(path, TRANSCRIPT_TAIL_BYTES);
+    let target = oscilloscope_core::transcript::build_transcript_view(&lines, false).open_target();
+    read.insert(transcript.to_string(), (len, target.clone()));
+    target
 }
 
 /// Issue #862's own fit-to-run zoom: the column width that fits
