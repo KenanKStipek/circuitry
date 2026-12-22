@@ -441,7 +441,10 @@ mod tests {
                 json!({"t": t(2), "type": "tool_end", "id": 1, "ok": true, "ms": 1000}),
             ]
         };
-        let lines = [run(1, "pytest one"), run(2, "pytest two"), run(3, "ls")].concat();
+        let mut lines = [run(1, "pytest one"), run(2, "pytest two"), run(3, "ls")].concat();
+        // The second run's call, two hours ahead of UTC: its clock reads
+        // later than the step's start, and it is older.
+        lines[4]["t"] = json!("2026-01-01T02:02:01.500000+02:00");
         let targets = |view: &TranscriptView| -> Vec<String> {
             view.calls.iter().filter_map(|c| c.target.clone()).collect()
         };
