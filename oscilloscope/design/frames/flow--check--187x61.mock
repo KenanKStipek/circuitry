@@ -8,7 +8,7 @@
 #! note: invented: nothing
 #! region r1 header 0,0,187,1
 #! region r2 chart 0,1,187,35 Flow · 49/78 · ▰ = 500 t · Following
-#! region r3 detail 0,36,96,23 Pass 1 · pass 1 · Selected
+#! region r3 detail 0,36,96,23 Pass 1 · repo-a · Selected
 #! region r4 log 96,36,91,23 Story · Decisions and Failures
 #! region r5 keybar 0,60,187,1
 #! focus r2
@@ -46,9 +46,9 @@
 {border.focus}│ ║     ╚═ {/}{fg.muted}+ 1 more done · 1 waiting                                                                                                                                                      {/}{border.focus}│{/}
 {border.focus}│ ╚═ {/}{accent.primary bold}● {/}{fg.default}typed                                        3.7s  {/}{accent.primary bold}tool {/}{fg.faint}· {/}{fg.default}checking repo-b                                                                                                          {/}{border.focus}│{/}
 {border.focus}│{/}{border.default}─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────{/}{border.focus}│{/}
-{border.focus}│ {/}{fg.default bold}Totals {/}{fg.faint}≈↑904k {/}{fg.muted}(694 kt cached) {/}{fg.faint}↓7.4k · 911 kt  {/}{accent.primary bold}-13% {/}{fg.muted}Usual  {/}{fg.default}49/78 {/}{fg.muted}Effects  ETA {/}{fg.default}17:49:30, +17s if fix runs (4 of 10)  {/}{fg.muted}Cost {/}{fg.default}≥$0.94                                                          {/}{border.focus}│{/}
+{border.focus}│ {/}{fg.default bold}Totals {/}{fg.faint}≈↑904k {/}{fg.muted}(694 kt cached) {/}{fg.faint}↓7.4k · 911 kt  {/}{fg.default bold}+3% {/}{fg.muted}Usual  {/}{fg.default}49/78 {/}{fg.muted}Effects  ETA {/}{fg.default}17:49:30, +17s if fix runs (4 of 10)  {/}{fg.muted}Cost {/}{fg.default}≥$0.94                                                           {/}{border.focus}│{/}
 {border.focus}╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯{/}
-{border.default}╭─ {/}{fg.default bold}Pass 1 · pass 1 · Selected {/}{border.default}─────────────────────────────────────────────────────────────────╮╭─ {/}{fg.default bold}Story · Decisions and Failures {/}{border.default}────────────────────────────────────────────────────────╮{/}
+{border.default}╭─ {/}{fg.default bold}Pass 1 · repo-a · Selected {/}{border.default}─────────────────────────────────────────────────────────────────╮╭─ {/}{fg.default bold}Story · Decisions and Failures {/}{border.default}────────────────────────────────────────────────────────╮{/}
 {border.default}│ {/}{fg.muted}Status   {/}{accent.primary bold}● Running  {/}{fg.default}files · 3.7s · slot 1                                                    {/}{border.default}││ {/}{fg.faint}17:47:25 {/}{fg.muted}■ {/}{fg.default}run started · change                                                         {/}{border.default}│{/}
 {border.default}│ {/}{fg.muted}Files    {/}{accent.secondary bold}⟳ {/}{fg.default}pass 1 of 10                                                                      {/}{border.default}││ {/}{fg.faint}17:47:26 {/}{accent.secondary bold}◆ {/}{fg.default}needs_plan → then                                                            {/}{border.default}│{/}
 {border.default}│                                                                                              ││ {/}{fg.faint}17:47:26 {/}{status.info}▸ {/}{fg.default}Planning before any file changes.                                            {/}{border.default}│{/}

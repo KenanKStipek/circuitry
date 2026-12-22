@@ -29504,13 +29504,12 @@ mod tape_frame_goldens {
     /// `decision_rows` are the frame's rows of decisions under their
     /// phase and `blank_rows` those of a lone agent and `ahead`; the
     /// pane is drawn again without the first kind's height, so every
-    /// other row keeps its place; osi draws no usual times (issue
-    /// #941): right of a waiting phase the track is compared without
-    /// its padding, and `of ~`/`~`/`runs` figures not at all, nor the
-    /// ETA they give. The key bar is compared without `t Timeline`.
-    /// Nor does it draw what issue #956 adds: a running run's cost on
-    /// the Totals row, and the items that name a step on the status
-    /// line, which is compared from the step's own name on.
+    /// other row keeps its place; the track draws no usual times yet
+    /// (issue #941): right of a waiting phase it is compared without
+    /// its padding, and `of ~`/`~`/`runs` figures not at all. The key
+    /// bar is compared without `t Timeline`. Nor does osi draw the
+    /// items that name a step on the status line (issue #956), which
+    /// is compared from the step's own name on.
     fn assert_lanes_frame(
         name: &str,
         (which, selected): (&str, Option<&str>),
@@ -29591,7 +29590,7 @@ mod tape_frame_goldens {
                 assert_eq!(squeeze(&row_of(y)), squeeze(&text), "{name}: row {frame_y}");
             }
             for x in 0..mock.width {
-                if x >= fixed || (is(" Totals ") && x >= totals_eta_column(&text)) {
+                if x >= fixed {
                     continue;
                 }
                 let (ch, style) = &want[x as usize];
@@ -29661,7 +29660,6 @@ mod tape_frame_goldens {
             words(&keys.replace("t Timeline", "")),
             "{name}: key bar"
         );
-        assert!(got_row(totals).contains(" Cost —"), "{name}: Totals row");
         let status_line = mock.height - 2;
         // The glyph is three cells wide; the step's own name follows it,
         // or the names of what the step is in.
@@ -29692,7 +29690,6 @@ mod tape_frame_goldens {
         );
         let mut skipped: Vec<(u16, std::ops::Range<u16>)> =
             (2..totals - 1).map(|y| (y, 1..edge)).collect();
-        skipped.push((totals, totals_eta_column(&want_row(totals))..edge));
         // Compared above, each from its own step's name on.
         skipped.push((status_line, 3..mock.width));
         skipped.push((
@@ -29701,16 +29698,6 @@ mod tape_frame_goldens {
         ));
         // The frame files leave these rows' last blank unstyled.
         skipped.extend([(0, edge..mock.width), (key_bar, edge..mock.width)]);
-        // The frames' pass pane titles a pass `pass 1` and runs a key
-        // into its value; §2.3 titles it by the pass's item and gives
-        // the keys a column of their own (issue #947). Its title and
-        // first three rows are left out until the frames show that.
-        if let Some(y) =
-            (0..mock.height).find(|&y| want_row(y).contains("Pass 1 · pass 1 · Selected"))
-        {
-            let right = want_row(y).chars().position(|c| c == '╮').unwrap_or(1) as u16;
-            skipped.extend((y..y + 4).map(|y| (y, 1..right)));
-        }
         let cells: Vec<(u16, u16)> = skipped
             .into_iter()
             .flat_map(|(y, columns)| columns.map(move |x| (x, y)))
@@ -29754,15 +29741,6 @@ mod tape_frame_goldens {
             .unwrap();
         let running = text(stations).iter().position(|&c| c == '●').unwrap() as u16;
         running + if frame_y == stations + 2 { 0 } else { 6 }
-    }
-
-    /// The Totals row's ETA is drawn from the phases' usual times.
-    fn totals_eta_column(text: &str) -> u16 {
-        text.chars()
-            .collect::<Vec<_>>()
-            .windows(4)
-            .position(|w| w == [' ', 'E', 'T', 'A'])
-            .unwrap_or(0) as u16
     }
 
     /// Issue #933: a run osi couldn't compile a plan for says so on
