@@ -65,7 +65,7 @@ fn check(engine: &str) {
     });
     send_bytes(&mut master, b"2");
     let flow = wait_for_screen(&captured_buf, Duration::from_secs(20), |s| {
-        s.contains("FLOW") && s.contains("needs_plan")
+        s.contains("FLOW") && s.contains("needs_plan") && s.contains("Does")
     });
     assert!(
         flow.contains("Does this re\u{2026}"),

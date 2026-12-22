@@ -83,11 +83,11 @@ fn check(engine: &str) {
     });
     send_bytes(&mut master, b"2");
     let flow = wait_for_screen(&captured_buf, Duration::from_secs(20), |s| {
-        s.contains("FLOW") && s.contains("\u{2713} pass 1") && s.contains("\u{2713} pass 2")
+        s.contains("FLOW") && finished_lane_seconds(s).len() == 2
     });
     let seconds = finished_lane_seconds(&flow);
     assert!(
-        seconds.len() == 2 && seconds.iter().all(|s| *s >= 2.0),
+        seconds.iter().all(|s| *s >= 2.0),
         "each finished pass reads the time of both its steps, got {seconds:?}; screen:\n{flow}"
     );
 
