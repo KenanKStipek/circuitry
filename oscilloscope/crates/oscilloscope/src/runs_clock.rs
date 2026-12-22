@@ -106,9 +106,18 @@ fn axis(view: &View, runs: &[&RunBlock]) -> Option<Axis> {
     })
 }
 
-fn handled(run: &RunBlock) -> impl Iterator<Item = &FailedStep> {
-    let failed = run.failed.iter();
-    failed.filter(|step| step.handled && step.failed_at.is_some())
+/// The run's handled failures, or those that weren't, each with when it
+/// failed. A resumed run has some from before its own start, when it had
+/// no lane: they are left out.
+fn failures(run: &RunBlock, handled: bool) -> impl Iterator<Item = (f64, &FailedStep)> {
+    let start_s = run.clock.as_ref().map(|clock| clock.start_s);
+    let failed = run
+        .failed
+        .iter()
+        .filter(move |step| step.handled == handled);
+    failed
+        .filter_map(|step| Some((epoch_s(step.failed_at.as_deref()?)?, step)))
+        .filter(move |(at_s, _)| start_s.is_none_or(|start_s| *at_s >= start_s))
 }
 
 /// The runs' lanes over the pane's rows, `runs` not empty.
@@ -148,7 +157,7 @@ pub fn draw(
         .iter()
         .map(|run| LaneRows {
             running: run.state == RunState::Running,
-            handled: handled(run).next().is_some(),
+            handled: failures(run, true).next().is_some(),
         })
         .collect();
     let height = usize::from(area.height).saturating_sub(HEAD_ROWS);
@@ -350,13 +359,11 @@ impl Clock<'_> {
             self.draw_piece(canvas, y, clock, piece);
         }
         let Some(last) = pieces.last() else { return };
-        for step in run.failed.iter().filter(|step| !step.handled) {
-            let cell = step.failed_at.as_deref().and_then(epoch_s);
+        for (at_s, _) in failures(run, false) {
+            let cell = self.grid.cell(at_s);
             // One in the last two cells is the mark the phase ends in.
-            if let Some(cell) = cell.map(|at_s| self.grid.cell(at_s)) {
-                if cell + 1 < last.to && Some(cell) != self.now {
-                    self.put(canvas, cell, y, "✗", bold(self.failed()));
-                }
+            if cell + 1 < last.to && Some(cell) != self.now {
+                self.put(canvas, cell, y, "✗", bold(self.failed()));
             }
         }
         let (text, style) = end_label(self.view, run);
@@ -481,11 +488,10 @@ impl Clock<'_> {
     /// on the side that has room.
     fn draw_handled(&self, canvas: &mut Canvas, y: usize, run: &RunBlock) {
         let styles = &self.view.styles;
-        let mut marks: Vec<(i64, String)> = handled(run)
-            .filter_map(|step| {
-                let at_s = epoch_s(step.failed_at.as_deref()?)?;
+        let mut marks: Vec<(i64, String)> = failures(run, true)
+            .map(|(at_s, step)| {
                 let place = step.place.rsplit(" › ").next().unwrap_or(&step.place);
-                Some((self.grid.cell(at_s), format!("{place} failed, handled")))
+                (self.grid.cell(at_s), format!("{place} failed, handled"))
             })
             .collect();
         marks.sort_by_key(|(cell, _)| *cell);
@@ -562,7 +568,7 @@ mod tests {
     use oscilloscope_core::phase::{PhaseUsual, RarerPhase};
     use oscilloscope_core::plan::PlanTree;
     use oscilloscope_core::render::RowKind;
-    use oscilloscope_core::runs::{RunBlock, RunState, RunsScreen};
+    use oscilloscope_core::runs::{FailedStep, RunBlock, RunState, RunsScreen};
     use oscilloscope_core::spending::InputSpan;
     use oscilloscope_core::track::{Phase, Track};
     use ratatui::Terminal;
@@ -764,6 +770,50 @@ mod tests {
         for row in rows(runs(RunState::Failed), 61.0, 0, (100, 30)) {
             assert!(!row.contains(&'┃'), "{}", text(&row));
         }
+    }
+
+    #[test]
+    fn a_resumed_run_shows_no_failure_from_before_its_own_start() {
+        let failed = |name: &str, handled: bool, at_s: f64| FailedStep {
+            name: name.to_string(),
+            place: format!("check › {name}"),
+            error: None,
+            handled,
+            failed_at: Some(ts(at_s)),
+        };
+        // It starts 30 s after the run above it.
+        let drawn = |failures: Vec<FailedStep>| {
+            let mut resumed = run("Resumed", RunState::Running, "check");
+            let clock = resumed.clock.as_mut().unwrap();
+            clock.start_s += 30.0;
+            clock.phases[0].start_s += 30.0;
+            clock.phases[0].ran_until_s = Some(clock.phases[0].start_s + 1.0);
+            resumed.failed = failures;
+            let runs = vec![
+                run("Refunds", RunState::Running, "check"),
+                resumed,
+                run("Orders", RunState::Ended, "check"),
+            ];
+            let rows = rows(runs, 80.0, 0, (100, 40));
+            let rows: Vec<String> = rows.iter().map(|row| text(row)).collect();
+            rows
+        };
+        let without = drawn(Vec::new());
+        let before = vec![failed("repo-a", true, 10.0), failed("repo-b", false, 15.0)];
+        assert_eq!(drawn(before), without);
+
+        // From its start on they are there, the handled one in a row of
+        // its own.
+        let since = drawn(vec![
+            failed("repo-a", true, 30.0),
+            failed("repo-b", false, 45.0),
+        ]);
+        let at = |rows: &[String], what: &str| rows.iter().position(|row| row.contains(what));
+        let lane = at(&since, "Resumed").unwrap();
+        assert!(since[lane].contains('✗'), "{}", since[lane]);
+        assert_eq!(at(&since, "✗ repo-a failed, handled"), Some(lane + 3));
+        assert_eq!(at(&since, "Orders"), Some(lane + 5));
+        assert_eq!(at(&without, "Orders"), Some(lane + 4));
     }
 
     #[test]
