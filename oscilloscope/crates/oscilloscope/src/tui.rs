@@ -13568,6 +13568,34 @@ fn agent_block_lines(
     lines
 }
 
+/// The Selected pane's Agent block for the only running call: the rows
+/// the Flow has under it when it isn't selected, then the fields those
+/// don't cover.
+fn lone_agent_block_lines(
+    agent: &oscilloscope_core::track::LoneAgent,
+    step: &oscilloscope_core::screens::FocusedStep,
+    transcript_view: Option<&oscilloscope_core::transcript::TranscriptView>,
+    ctx: &DrawCtx,
+) -> Vec<Line<'static>> {
+    let muted = Style::default().fg(ctx.theme.fg_muted);
+    let mut lines = crate::flow_track::lone_agent_lines(agent, ctx.zone, ctx.theme);
+    let (fields, context_window) = agent_detail_fields(step, transcript_view, ctx);
+    for (key, value) in fields {
+        let above = match key {
+            "Turn" | "Tool" | "Tools" | "Said" => true,
+            "Context" => context_window.is_none(),
+            _ => false,
+        };
+        if above {
+            continue;
+        }
+        let mut spans = vec![Span::styled(format!("{:<9}", key.to_lowercase()), muted)];
+        spans.extend(value);
+        lines.push(Line::from(spans));
+    }
+    lines
+}
+
 /// [`agent_block_lines`]'s own field pairs (issue #703's rule 3:
 /// Asked, Turn, Tool, Tools, Context, Files, Tests, Said, Cost, each
 /// left out whenever the engine didn't report it), extracted so
@@ -16142,6 +16170,7 @@ fn draw_flow_selected_pane(
     } else if let Some(step) = &screen.selected_step {
         flow_selected_step_lines(
             step,
+            lone_agent_in_pane(screen, area, ctx),
             transcript_view,
             ctx,
             now,
@@ -16372,6 +16401,57 @@ fn tape_status_kind_word(kind: StatusKind) -> &'static str {
     }
 }
 
+/// The agent that runs alone, when it is the selected step and its rows
+/// all fit in the Selected pane, which is `area`: the pane has them
+/// then, and the track doesn't.
+fn lone_agent_in_pane<'a>(
+    screen: &'a oscilloscope_core::screens::FlowScreen,
+    area: Rect,
+    ctx: &DrawCtx,
+) -> Option<&'a oscilloscope_core::track::LoneAgent> {
+    let step = screen.selected_step.as_ref()?;
+    let agent = screen.track.lone_agent.as_ref()?;
+    if agent.path != step.path {
+        return None;
+    }
+    let content_width = (area.width as usize).saturating_sub(3);
+    let head = flow_selected_step_head(step, content_width, ctx).len();
+    let rows = crate::flow_track::lone_agent_lines(agent, ctx.zone, ctx.theme).len();
+    (head + rows <= area.height.saturating_sub(2) as usize).then_some(agent)
+}
+
+/// The Selected pane's first lines: the step's own `description:`,
+/// wrapped to the pane, as in the Tape's pane (issue #909), its
+/// breadcrumb and what it is.
+fn flow_selected_step_head(
+    step: &oscilloscope_core::screens::FocusedStep,
+    content_width: usize,
+    ctx: &DrawCtx,
+) -> Vec<Line<'static>> {
+    use oscilloscope_core::screens::FocusDetail;
+    let mut lines = detail_description_lines(
+        step.description.as_deref(),
+        content_width,
+        content_width,
+        ctx,
+    );
+    lines.push(Line::from(step.breadcrumb.clone()));
+    let mut meta = vec![step.kind_label.to_string()];
+    match &step.detail {
+        FocusDetail::Agent {
+            live: Some(live), ..
+        } => meta.extend(oscilloscope_core::track::agent_identity(live)),
+        _ => meta.extend(
+            step.provider_or_model
+                .clone()
+                .filter(|name| name != step.kind_label),
+        ),
+    }
+    let dim = Style::default().fg(ctx.theme.dim);
+    lines.push(Line::styled(meta.join(" · "), dim));
+    lines
+}
+
 /// The selected pane's own asked/doing/produced sections (issue
 /// #635) -- built from the same [`FocusedStep`]/[`FocusDetail`]
 /// model the overview's now pane uses (so issue #612's live agent
@@ -16383,6 +16463,7 @@ fn tape_status_kind_word(kind: StatusKind) -> &'static str {
 #[allow(clippy::too_many_arguments)]
 fn flow_selected_step_lines(
     step: &oscilloscope_core::screens::FocusedStep,
+    lone_agent: Option<&oscilloscope_core::track::LoneAgent>,
     transcript_view: Option<&oscilloscope_core::transcript::TranscriptView>,
     ctx: &DrawCtx,
     now: &str,
@@ -16393,20 +16474,7 @@ fn flow_selected_step_lines(
     use oscilloscope_core::model::StatusKind;
     use oscilloscope_core::screens::FocusDetail;
     let dim = Style::default().fg(ctx.theme.dim);
-    // Issue #909: the step's own `description:`, wrapped to the
-    // pane, ahead of everything else, as the Tape's pane does.
-    let mut lines = detail_description_lines(
-        step.description.as_deref(),
-        content_width,
-        content_width,
-        ctx,
-    );
-    lines.push(Line::from(step.breadcrumb.clone()));
-    let mut meta = vec![step.kind_label.to_string()];
-    if let Some(provider_or_model) = &step.provider_or_model {
-        meta.push(provider_or_model.clone());
-    }
-    lines.push(Line::styled(meta.join(" · "), dim));
+    let mut lines = flow_selected_step_head(step, content_width, ctx);
 
     let running = matches!(
         step.status.kind,
@@ -16429,20 +16497,25 @@ fn flow_selected_step_lines(
         ..
     } = &step.detail
     {
-        if let Some(text) = agent_idle_text(*stopped, *quiet_s) {
+        // The rows of an agent that runs alone say it themselves.
+        let idle_text = agent_idle_text(*stopped, *quiet_s).filter(|_| lone_agent.is_none());
+        if let Some(text) = idle_text {
             lines.push(Line::styled(text, dim));
         }
         let note_reserved = usize::from(live.is_none() && running);
         let error_reserved = usize::from(step.error.is_some());
         let block_budget =
             max_lines.map(|max| max.saturating_sub(lines.len() + note_reserved + error_reserved));
-        lines.extend(agent_block_lines(
-            step,
-            transcript_view,
-            ctx,
-            now,
-            block_budget,
-        ));
+        match lone_agent {
+            Some(agent) => lines.extend(lone_agent_block_lines(agent, step, transcript_view, ctx)),
+            None => lines.extend(agent_block_lines(
+                step,
+                transcript_view,
+                ctx,
+                now,
+                block_budget,
+            )),
+        }
         // The fallback note only ever applies in the brief window
         // before the agent tool's very first `meta.live` write, which
         // the block above has nothing to show for at all yet.
@@ -16455,7 +16528,10 @@ fn flow_selected_step_lines(
                 Style::default().fg(ctx.theme.error),
             ));
         }
-        return lines;
+        return lines
+            .into_iter()
+            .map(|line| crate::flow_track::cut_line(line, content_width))
+            .collect();
     }
 
     let asked = match &step.detail {
@@ -19042,6 +19118,7 @@ fn draw_flow_track_pane(
     screen: &oscilloscope_core::screens::FlowScreen,
     header: &oscilloscope_core::render::Header,
     app: &mut App,
+    agent_in_pane: bool,
     border_color: Color,
     ctx: &DrawCtx,
     now: &str,
@@ -19100,8 +19177,10 @@ fn draw_flow_track_pane(
         breadcrumb_spans,
         flow_now_text(header, now, ctx).trim_end(),
         app.flow_scroll,
+        agent_in_pane,
         border_color,
         ctx.theme,
+        ctx.zone,
     );
     app.flow_scroll = app.flow_scroll.min(drawn.max_scroll);
     // What `←→` and `↑↓` select next: only what is on the screen.
@@ -19240,49 +19319,47 @@ fn draw_flow(
         .direction(Direction::Vertical)
         .constraints([Constraint::Min(5), Constraint::Length(panes_height)])
         .split(body);
+    // DESIGN.md's own frame: 62/58 at 120 columns -- scaled by the
+    // same ratio at every other wide width, since nothing ties this
+    // split to a rounder fraction.
+    let pass_width = (rows_split[1].width as u32 * 31 / 60) as u16;
+    let (selected_area, story_area) = if wide {
+        let cols = Layout::default()
+            .direction(Direction::Horizontal)
+            .constraints([Constraint::Length(pass_width), Constraint::Min(0)])
+            .split(rows_split[1]);
+        (cols[0], Some(cols[1]))
+    } else {
+        (rows_split[1], None)
+    };
+    // `■ Start` selected shows the run's own pane, so a lone agent's
+    // rows stay on the track then.
+    let agent_in_pane = app.selected_path.as_deref() != Some("prime")
+        && lone_agent_in_pane(screen, selected_area, ctx).is_some();
     draw_flow_track_pane(
         frame,
         rows_split[0],
         screen,
         header,
         app,
+        agent_in_pane,
         ctx.theme.border_focused,
         ctx,
         now,
     );
-    if wide {
-        // DESIGN.md's own frame: 62/58 at 120 columns -- scaled by
-        // the same ratio at every other wide width, since nothing
-        // ties this split to a rounder fraction.
-        let pass_width = (rows_split[1].width as u32 * 31 / 60) as u16;
-        let cols = Layout::default()
-            .direction(Direction::Horizontal)
-            .constraints([Constraint::Length(pass_width), Constraint::Min(0)])
-            .split(rows_split[1]);
-        draw_flow_selected_pane(
-            frame,
-            cols[0],
-            wide,
-            screen,
-            header,
-            app,
-            transcript_view,
-            ctx,
-            now,
-        );
-        draw_flow_story_pane(frame, cols[1], screen, ctx);
-    } else {
-        draw_flow_selected_pane(
-            frame,
-            rows_split[1],
-            wide,
-            screen,
-            header,
-            app,
-            transcript_view,
-            ctx,
-            now,
-        );
+    draw_flow_selected_pane(
+        frame,
+        selected_area,
+        wide,
+        screen,
+        header,
+        app,
+        transcript_view,
+        ctx,
+        now,
+    );
+    if let Some(area) = story_area {
+        draw_flow_story_pane(frame, area, screen, ctx);
     }
 }
 
@@ -20701,13 +20778,56 @@ mod golden_tests {
             for pane in [
                 text(focused_step_full_lines(step, None, now, false, 80, &ctx)),
                 text(flow_selected_step_lines(
-                    step, None, &ctx, now, None, 60, false,
+                    step, None, None, &ctx, now, None, 60, false,
                 )),
             ] {
                 assert!(pane.contains(word), "{pane}");
                 assert!(!pane.contains(other), "{pane}");
             }
         }
+    }
+
+    /// An agent's last words and its calls' targets are as long as the
+    /// agent makes them.
+    #[test]
+    fn the_flows_pane_cuts_an_agents_long_lines_with_an_ellipsis() {
+        use oscilloscope_core::names::display_width;
+        let theme = crate::theme::Theme::for_name(crate::theme::ThemeName::Terminal);
+        let zone = test_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let long = "a long line of words ".repeat(10);
+        let transcript = oscilloscope_core::transcript::build_transcript_view(
+            &[
+                serde_json::json!({"t": "2026-01-01T11:52:50Z", "type": "reply", "text": long}),
+                serde_json::json!({"t": "2026-01-01T11:52:51Z", "type": "tool_start", "id": 1, "tool": "bash", "target": long}),
+            ],
+            false,
+        );
+        let live = oscilloscope_core::model::AgentLive {
+            engine: Some("pi".to_string()),
+            turns: Some(4),
+            ..Default::default()
+        };
+        let step = agent_focused_step(Some(live), false, None, StatusKind::Running);
+        let lines = flow_selected_step_lines(
+            &step,
+            None,
+            Some(&transcript),
+            &ctx,
+            "2026-01-01T11:52:54Z",
+            None,
+            60,
+            false,
+        );
+        let texts: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
+        let cut: Vec<&String> = texts.iter().filter(|t| t.ends_with('⋯')).collect();
+        assert_eq!(cut.len(), 2, "{texts:#?}");
+        assert!(cut.iter().all(|t| display_width(t) == 60), "{texts:#?}");
     }
 
     /// Issue #641: two tool calls genuinely running at once (neither
@@ -29166,7 +29286,7 @@ mod tape_frame_goldens {
             &now,
         );
         let flat = oscilloscope_core::model::flatten_state(&state);
-        let track = oscilloscope_core::rail::build_level_track(
+        let mut track = oscilloscope_core::rail::build_level_track(
             &rendered.unfolded_rows,
             &flat,
             &plan,
@@ -29177,6 +29297,15 @@ mod tape_frame_goldens {
             &now,
             "prime",
         );
+        oscilloscope_core::track::add_transcripts(&mut track, &now, &mut |transcript| {
+            let file = std::path::Path::new(transcript).file_name()?;
+            let lines = oscilloscope_core::observe::tail_transcript_lines(
+                &moment.join("transcripts").join(file),
+                oscilloscope_core::observe::TRANSCRIPT_TAIL_BYTES,
+            );
+            let view = oscilloscope_core::transcript::build_transcript_view(&lines, false);
+            Some(std::rc::Rc::new(view))
+        });
         let selected = selected
             .or_else(|| oscilloscope_core::track::followed_row(&track))
             .map(str::to_string);
@@ -29199,17 +29328,9 @@ mod tape_frame_goldens {
         (rendered, flow_screen, now)
     }
 
-    /// Compares the whole screen with a frame. Inside the Flow pane
-    /// `blank_rows` are the frame's rows of a lone agent and `ahead`,
-    /// which osi doesn't draw, nor usual times (issue #941): right of
-    /// a waiting phase the track is compared without its padding, and
-    /// `of ~`/`~`/`runs` figures not at all. The key bar is compared
-    /// without `t Timeline`.
-    fn assert_lanes_frame(
-        name: &str,
-        (which, selected): (&str, Option<&str>),
-        blank_rows: std::ops::Range<u16>,
-    ) {
+    /// Compares the whole screen with a frame; `t Timeline` is left out
+    /// of the key bar's comparison (issue #941).
+    fn assert_lanes_frame(name: &str, (which, selected): (&str, Option<&str>)) {
         let (rendered, screen, now) = build_lanes_flow_screen(which, selected);
         let theme = Theme::for_name(ThemeName::CatppuccinMocha);
         let mock = parse_mock(name, &theme);
@@ -29236,6 +29357,7 @@ mod tape_frame_goldens {
                     &screen,
                     &rendered.header,
                     &mut app,
+                    false,
                     theme.border_focused,
                     &ctx,
                     &now,
@@ -29251,40 +29373,9 @@ mod tape_frame_goldens {
         let mut wrong = Vec::new();
         for (y, frame_y) in (1..=pane).enumerate() {
             let y = y as u16;
-            if blank_rows.contains(&frame_y) {
-                continue;
-            }
             let want = &mock.cells[frame_y as usize];
             let text: String = want.iter().map(|c| c.0).collect();
-            let is = |s: &str| text.contains(s);
-            let station_row = is(" ── ") && is("report");
-            let figures = frame_y > 1 && {
-                let above: String = mock.cells[frame_y as usize - 1]
-                    .iter()
-                    .map(|c| c.0)
-                    .collect();
-                let above2: String = mock.cells[frame_y as usize - 2]
-                    .iter()
-                    .map(|c| c.0)
-                    .collect();
-                [above, above2]
-                    .iter()
-                    .any(|a| a.contains(" ── ") && a.contains("report"))
-            };
-            // The last column of the track no usual figure moves.
-            let fixed = if station_row || figures {
-                screen_running_end(&mock, frame_y)
-            } else {
-                mock.width
-            };
-            if station_row {
-                let squeeze = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ");
-                assert_eq!(squeeze(&row_of(y)), squeeze(&text), "{name}: row {frame_y}");
-            }
             for x in 0..mock.width {
-                if x >= fixed {
-                    continue;
-                }
                 let (ch, style) = &want[x as usize];
                 let cell = &buffer[(x, y)];
                 let got = cell.symbol().chars().next().unwrap_or(' ');
@@ -29395,6 +29486,7 @@ mod tape_frame_goldens {
                             &screen,
                             &rendered.header,
                             &mut app,
+                            false,
                             theme.border_focused,
                             &ctx,
                             &now,
@@ -29602,39 +29694,140 @@ mod tape_frame_goldens {
 
     #[test]
     fn flow_build_187x61_matches_the_frame() {
-        assert_lanes_frame("flow--build--187x61", ("build", None), 0..0);
+        assert_lanes_frame("flow--build--187x61", ("build", None));
     }
 
     #[test]
     fn flow_check_187x61_matches_the_frame() {
-        assert_lanes_frame("flow--check--187x61", ("check", None), 0..0);
+        assert_lanes_frame("flow--check--187x61", ("check", None));
     }
 
-    /// The agent's own row and the rows under it, and `ahead`, are
-    /// the lone agent's.
     #[test]
     fn flow_verify_187x61_matches_the_frame() {
-        assert_lanes_frame(
-            "flow--verify--187x61",
-            ("verify", Some("prime.report")),
-            13..34,
-        );
+        assert_lanes_frame("flow--verify--187x61", ("verify", Some("prime.report")));
     }
 
     #[test]
     fn flow_build_120x30_matches_the_frame() {
-        assert_lanes_frame("flow--build--120x30", ("build", None), 0..0);
+        assert_lanes_frame("flow--build--120x30", ("build", None));
     }
 
-    /// Where the running phase's own figures start on the frame's
-    /// track: right of it every column depends on usual times.
-    fn screen_running_end(mock: &MockFrame, frame_y: u16) -> u16 {
-        let text = |y: u16| -> Vec<char> { mock.cells[y as usize].iter().map(|c| c.0).collect() };
-        let stations = (frame_y.saturating_sub(2)..=frame_y)
-            .find(|&y| text(y).iter().collect::<String>().contains(" ── "))
-            .unwrap();
-        let running = text(stations).iter().position(|&c| c == '●').unwrap() as u16;
-        running + if frame_y == stations + 2 { 0 } else { 6 }
+    #[test]
+    fn a_quiet_lone_agents_pane_says_so_once() {
+        let (_, screen, now) = build_lanes_flow_screen("verify", None);
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let zone = frame_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let mut agent = screen.track.lone_agent.unwrap();
+        agent.doing = vec!["turn 4".to_string(), "quiet 41s".to_string()];
+        let mut step = screen.selected_step.unwrap();
+        if let oscilloscope_core::screens::FocusDetail::Agent { quiet_s, .. } = &mut step.detail {
+            *quiet_s = Some(41.0);
+        }
+        let lines =
+            flow_selected_step_lines(&step, Some(&agent), None, &ctx, &now, None, 90, false);
+        let quiet: Vec<String> = lines
+            .iter()
+            .map(|line| line.to_string())
+            .filter(|line| line.contains("quiet"))
+            .collect();
+        assert_eq!(
+            quiet,
+            ["doing    turn 4 · quiet 41s · 4 tool calls: 3 bash, 1 read"]
+        );
+    }
+
+    /// While following, the agent is selected: its rows are in the pane
+    /// and `ahead` is right below it. In a pane too low for all of them,
+    /// however wide, they stay under the agent.
+    #[test]
+    fn a_followed_lone_agents_rows_are_in_the_pane_below() {
+        let (rendered, screen, now) = build_lanes_flow_screen("verify", None);
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let zone = frame_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let rows_with = |width: u16, height: u16, start: bool| -> Vec<String> {
+            let mut app = App::new(false);
+            app.follow = !start;
+            if start {
+                app.selected_path = Some("prime".to_string());
+            }
+            let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+            terminal
+                .draw(|f| {
+                    let area = f.area();
+                    draw_flow(
+                        f,
+                        area,
+                        &screen,
+                        &rendered.header,
+                        &mut app,
+                        None,
+                        &ctx,
+                        0,
+                        &now,
+                    );
+                })
+                .unwrap();
+            let buffer = terminal.backend().buffer();
+            (0..height)
+                .map(|y| (0..width).map(|x| buffer[(x, y)].symbol()).collect())
+                .collect()
+        };
+        let rows_at = |width: u16, height: u16| rows_with(width, height, false);
+        for (width, height) in [(187, 61), (187, 34), (90, 61)] {
+            let rows = rows_at(width, height);
+            let find = |what: &str| {
+                rows.iter()
+                    .position(|r| r.contains(what))
+                    .unwrap_or_else(|| panic!("no {what:?} in {rows:#?}"))
+            };
+            let pane = find("walk_through · Selected");
+            assert_eq!(find("╶─ ahead"), find("╚═ ● walk_through") + 2);
+            let doing = pane
+                + rows[pane..]
+                    .iter()
+                    .position(|r| r.contains("agent · pi · staged/verifier"))
+                    .unwrap()
+                + 1;
+            assert_eq!(find("doing    turn 4 · bash task order"), doing);
+            assert_eq!(find("said     The order shows its window."), doing + 1);
+            assert_eq!(find("calls    ● 17:49:29    1.0s  bash"), doing + 2);
+        }
+        for (width, height) in [(187, 33), (120, 30), (80, 24)] {
+            let rows = rows_at(width, height);
+            let agent = rows.iter().position(|r| r.contains("╚═ ● walk_through"));
+            let below = &rows[agent.unwrap() + 1];
+            assert!(
+                below.starts_with("│    doing    turn 4 · bash"),
+                "{rows:#?}"
+            );
+        }
+        // With `■ Start` selected the pane shows the run, so the agent's
+        // rows stay under it on the track, however tall the pane.
+        for (width, height) in [(187, 61), (90, 61)] {
+            let rows = rows_with(width, height, true);
+            assert!(
+                rows.iter().any(|r| r.contains("Start · Selected")),
+                "{rows:#?}"
+            );
+            let agent = rows.iter().position(|r| r.contains("╚═ ● walk_through"));
+            let below = &rows[agent.unwrap() + 1];
+            assert!(
+                below.starts_with("│    doing    turn 4 · bash"),
+                "{rows:#?}"
+            );
+        }
     }
 
     /// Issue #933: a run osi couldn't compile a plan for says so on

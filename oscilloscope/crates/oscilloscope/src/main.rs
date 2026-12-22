@@ -19,6 +19,7 @@ use std::io::{IsTerminal, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 mod exit_trace;
@@ -2383,9 +2384,13 @@ fn build_flow_screen_if_active(
         now,
         &level,
     );
-    oscilloscope_core::track::add_tool_targets(&mut track, &mut |transcript| {
-        open_tool_target(transcript, &mut app.flow_tool_targets)
+    let mut running = HashSet::new();
+    oscilloscope_core::track::add_transcripts(&mut track, now, &mut |transcript| {
+        running.insert(transcript.to_string());
+        running_agent_transcript(transcript, &mut app.flow_transcripts)
     });
+    app.flow_transcripts
+        .retain(|path, _| running.contains(path));
     let flow_selected_path = if following_live || nothing_selected {
         if !following_live
             && oscilloscope_core::level::innermost_pass(&render_state.unfolded_rows, &level)
@@ -2453,23 +2458,25 @@ fn build_flow_screen_if_active(
     Some(screen)
 }
 
-/// The target of the tool an agent has open, off the end of its
-/// transcript, read again only once the file has grown.
-fn open_tool_target(
+/// What the end of a running agent's transcript says, read again only
+/// once the file has grown.
+fn running_agent_transcript(
     transcript: &str,
-    read: &mut std::collections::HashMap<String, (u64, Option<String>)>,
-) -> Option<String> {
+    read: &mut keys::RunningTranscripts,
+) -> Option<Rc<oscilloscope_core::transcript::TranscriptView>> {
     let path = Path::new(transcript);
     let len = std::fs::metadata(path).ok()?.len();
-    if let Some((read_len, target)) = read.get(transcript) {
+    if let Some((read_len, view)) = read.get(transcript) {
         if *read_len == len {
-            return target.clone();
+            return Some(Rc::clone(view));
         }
     }
     let lines = tail_transcript_lines(path, TRANSCRIPT_TAIL_BYTES);
-    let target = oscilloscope_core::transcript::build_transcript_view(&lines, false).open_target();
-    read.insert(transcript.to_string(), (len, target.clone()));
-    target
+    let view = Rc::new(oscilloscope_core::transcript::build_transcript_view(
+        &lines, false,
+    ));
+    read.insert(transcript.to_string(), (len, Rc::clone(&view)));
+    Some(view)
 }
 
 /// Issue #862's own fit-to-run zoom: the column width that fits

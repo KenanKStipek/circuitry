@@ -4623,6 +4623,12 @@ would leave a running call without one. Once the run has ended (`Track::run_ende
 header's own status), a phase that never ran, such as one in a branch not taken, is faint and reads
 `not run` where its time would be, and `End` is lit whichever phases ran.
 
+**Usual times.** `Phase::usual` is the phase's entry in `Header::history_phases` (`phase.rs`), so only
+a phase at the run's own level has one, from the third successful run on. A running phase's second
+line reads `of ~46s`; a waiting one's first line is its usual time, and its second reads `runs 4 of 10`
+when it did work in fewer than all of the runs. One that did work in none has no time. A skipped
+phase, and any phase once the run has ended, has neither (`flow_track::usual_lines`).
+
 **What hangs from a phase.** A finished phase carries what happened in it (`Phase::hangers`, made
 by `hangers::phase_hangers`), in this order: its failed steps (`✗ coverage failed`), its warnings
 (`▲` and the message of a `report` with `level: warning`), its `if`s that took `else`
@@ -4672,9 +4678,12 @@ rule points up at the phase when the phase is on the track's last row. Below the
   A prompt reads `thinking 2.0s` or `writing · 210 t`; a tool the last line of its output, or its
   command before it has written any; an agent its turn, its open tool with the tool's target, and
   its context size. The state has no target for an open tool, so
-  `TranscriptView::open_target` reads it from the agent's transcript, only while a tool is open and
-  again only once the file has grown. A finished call shows its tokens, or a tool's last line of
-  output, or `exit N`.
+  `TranscriptView::open_target` reads it from the agent's transcript, only while a tool is open. A
+  finished call shows its tokens, or a tool's last line of output, or `exit N`.
+  An agent whose session has published nothing for more than five seconds while its step may be
+  running reads `turn 12 · quiet 41s`, with how long in place of the tool (`track::agent_doing`, issue
+  #952). One an interrupted run left behind reads `stopped · turn 4` where its row is drawn: on the
+Tape, and on the Flow while a phase is open (once the whole run has stopped, no phase is).
 
 The passes of a loop whose body is one call are calls themselves, one row each. Calls come in one
 order: the running ones in plan order, then the finished ones, latest first, then the waiting ones.
@@ -4685,6 +4694,25 @@ yet to run again, names nothing. The names are rendered once for each state
 (`RunModel::waiting_pass_name`, `note_new_state`), and only for the earliest 500 passes waiting
 (`track::MOST_PANE_ROWS`, more rows than any terminal has): the later ones never get a row. The
 track is built once for each redraw, in time proportional to its rows.
+
+**One agent running alone.** When the only running call is an agent with a live record, `build_track`
+moves what it is at from its row to `Track::lone_agent`, and the row names its engine and model. The
+rows below it are `doing`, `said` and `calls`, its last eight tool calls, latest first.
+`track::add_transcripts` fills in the last two and the open tool's target; each running agent's
+transcript is parsed again only once the file has grown (`running_agent_transcript`). When the agent
+is selected and the Selected pane is high enough for all of those rows below the step's description,
+name and type, whatever its width, the pane shows them and the track leaves them out
+(`tui::lone_agent_in_pane`). In a lower pane, as at 80×24, or while `■ Start` is selected and the pane
+shows the run, they stay on the track. A line of an
+agent's pane wider than the pane ends in `⋯`.
+
+**Ahead.** With one call running, whatever its kind, the `ahead` table is below it: each waiting
+phase's usual time, its range, `runs N of M` and its `description:` (`Track::ahead`,
+`flow_track::ahead_rows`). A phase with no history has no figures, and one with no `description:` ends
+there. The table gives up its rows from the end, then its rule, before the agent gives up any. The
+opened phase's finished and waiting calls only get the rows it leaves, and when they get some they
+are drawn in the phase's own `╠═`/`╚═` rows, between the running call and the table, so the
+phase's joints stay whole.
 
 Every screen's status line names the newest finished step by the same rule (`step_name::step_name`):
 its phase, its passes' names and itself. The step is worked out once for each new state or event,

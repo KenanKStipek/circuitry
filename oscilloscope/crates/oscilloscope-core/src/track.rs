@@ -4,10 +4,16 @@
 
 use crate::hangers::Hanger;
 use crate::level::is_under;
-use crate::model::{NodeMeta, StatusKind, prompt_live_figures, subtree_span_s};
+use crate::model::{
+    AgentLive, AgentLiveCurrentTool, NodeMeta, StatusKind, agent_quiet_text, prompt_live_figures,
+    subtree_span_s,
+};
+use crate::phase::PhaseUsual;
 use crate::rail::{Ctx, EdgeStyle, Station, edge_style};
 use crate::render::{Row, RowKind};
+use crate::transcript::{TranscriptView, on_one_line};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::rc::Rc;
 
 /// One step of the level shown.
 #[derive(Debug, Clone, PartialEq)]
@@ -20,6 +26,11 @@ pub struct Phase {
     pub time_s: Option<f64>,
     /// Sent and received by every call under it, once finished.
     pub tokens: Option<u64>,
+    /// Its figures over the past runs: only a phase of the run's own
+    /// level has them, from the third successful run on.
+    pub usual: Option<PhaseUsual>,
+    /// A waiting phase's own `description:`.
+    pub description: Option<String>,
     /// What failed, warned and was decided in it, once finished: a
     /// running phase shows its calls instead.
     pub hangers: std::rc::Rc<[Hanger]>,
@@ -34,6 +45,52 @@ pub struct Track {
     pub phases: Vec<Phase>,
     /// One for each phase running, in plan order.
     pub opened: Vec<Opened>,
+    /// The only running call, when it is an agent with a live record.
+    pub lone_agent: Option<LoneAgent>,
+}
+
+impl Track {
+    /// The waiting phases to list below the only running call; none
+    /// when more than one runs.
+    pub fn ahead(&self) -> Vec<&Phase> {
+        let running: usize = self.opened.iter().map(|o| o.running_calls).sum();
+        if running != 1 || self.run_ended {
+            return Vec::new();
+        }
+        self.phases
+            .iter()
+            .filter(|p| p.status == StatusKind::Pending)
+            .collect()
+    }
+}
+
+/// How many of a lone agent's tool calls are listed.
+const LONE_AGENT_CALLS: usize = 8;
+
+/// What the rows below an agent that runs alone say.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LoneAgent {
+    pub path: String,
+    /// Its turn, its open tool and its context.
+    pub doing: Vec<String>,
+    /// `4 tool calls: 3 bash, 1 read`.
+    pub tool_calls: Option<String>,
+    /// Its last words, on one line.
+    pub said: Option<String>,
+    /// Its last tool calls, latest first.
+    pub calls: Vec<AgentCall>,
+    transcript: Option<String>,
+    tool_open: bool,
+}
+
+/// One tool call of an agent.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AgentCall {
+    pub status: StatusKind,
+    pub start_ts: Option<String>,
+    pub time_s: Option<f64>,
+    pub tool: String,
+    pub target: Option<String>,
 }
 
 /// A running phase below its rule.
@@ -80,7 +137,7 @@ pub struct OpenRow {
     /// A pass's call can be folded into the lane's last row; a
     /// lane, or a branch that is a call, keeps its row.
     foldable: bool,
-    /// The transcript of a running agent with a tool open.
+    /// The transcript of a running agent whose text names its open tool.
     transcript: Option<String>,
     pub children: Vec<OpenRow>,
 }
@@ -214,6 +271,11 @@ pub(crate) fn build_track(host: &str, edges: Option<(Station, Station)>, ctx: Ct
         .copied()
         .filter(|r| r.kind != RowKind::Report && !is_only_a_decision(r, ctx))
         .collect();
+    let usual_of = |path: &str| {
+        let name = path.strip_prefix("prime.").filter(|_| edges.is_some())?;
+        let mut phases = ctx.header.history_phases.iter();
+        phases.find(|usual| usual.name == name).cloned()
+    };
     let hangers = crate::hangers::phase_hangers(host, &all_steps, &steps, ctx);
     let shows_hangers =
         |status: StatusKind| !is_live(status) && (run_ended || status != StatusKind::Pending);
@@ -221,6 +283,10 @@ pub(crate) fn build_track(host: &str, edges: Option<(Station, Station)>, ctx: Ct
         .iter()
         .zip(hangers)
         .map(|(r, hangers)| Phase {
+            usual: usual_of(&r.path),
+            description: (r.status.kind == StatusKind::Pending)
+                .then(|| ctx.plan.description(&r.path))
+                .flatten(),
             path: r.path.clone(),
             name: r.label.clone(),
             kind: r.kind,
@@ -236,17 +302,83 @@ pub(crate) fn build_track(host: &str, edges: Option<(Station, Station)>, ctx: Ct
             },
         })
         .collect();
-    let opened = steps
+    let mut opened: Vec<Opened> = steps
         .iter()
         .filter(|r| is_live(r.status.kind))
         .map(|r| open_phase(r, ctx))
         .collect();
+    let lone_agent = take_lone_agent(&mut opened, ctx);
     Track {
         edges,
         run_ended,
         phases,
         opened,
+        lone_agent,
     }
+}
+
+/// The only running call of `opened`, when it is an agent: its row then
+/// says which agent it is, and what it is at is told below it.
+fn take_lone_agent(opened: &mut [Opened], ctx: &TrackCtx<'_>) -> Option<LoneAgent> {
+    fn running_call(rows: &mut [OpenRow]) -> Option<&mut OpenRow> {
+        rows.iter_mut().find_map(|row| match row.doing {
+            Doing::Call(..) => is_live(row.status).then_some(row),
+            _ => running_call(&mut row.children),
+        })
+    }
+    if opened.iter().map(|o| o.running_calls).sum::<usize>() != 1 {
+        return None;
+    }
+    let row = opened
+        .iter_mut()
+        .find_map(|o| running_call(&mut o.rows))
+        .filter(|row| matches!(row.doing, Doing::Call("agent", _)))?;
+    let live = ctx.flat.get(&row.path)?.live.as_ref()?;
+    let doing = std::mem::replace(&mut row.doing, Doing::Call("agent", agent_identity(live)));
+    row.transcript = None;
+    let Doing::Call(_, doing) = doing else {
+        return None;
+    };
+    Some(LoneAgent {
+        path: row.path.clone(),
+        doing,
+        tool_calls: tool_calls_text(live),
+        said: None,
+        calls: Vec::new(),
+        transcript: live.transcript.clone(),
+        tool_open: tool_named(live, ctx.now).is_some(),
+    })
+}
+
+/// Which agent it is: its engine and its model.
+pub fn agent_identity(live: &AgentLive) -> Vec<String> {
+    live.engine.iter().chain(&live.model).cloned().collect()
+}
+
+/// `4 tool calls: 3 bash, 1 read`, the most used tool first.
+fn tool_calls_text(live: &AgentLive) -> Option<String> {
+    let counted: u64 = live.tools.values().map(|usage| usage.calls).sum();
+    let total = live.tool_calls.unwrap_or(counted);
+    if total == 0 {
+        return None;
+    }
+    let mut tools: Vec<(u64, &str)> = live
+        .tools
+        .iter()
+        .filter(|(_, usage)| usage.calls > 0)
+        .map(|(name, usage)| (usage.calls, name.as_str()))
+        .collect();
+    tools.sort_by_key(|&(calls, _)| std::cmp::Reverse(calls));
+    let tools: Vec<String> = tools
+        .iter()
+        .map(|(calls, name)| format!("{calls} {name}"))
+        .collect();
+    let plural = if total == 1 { "" } else { "s" };
+    let mut text = format!("{total} tool call{plural}");
+    if !tools.is_empty() {
+        text.push_str(&format!(": {}", tools.join(", ")));
+    }
+    Some(text)
 }
 
 fn open_phase(phase: &Row, ctx: &TrackCtx<'_>) -> Opened {
@@ -640,29 +772,73 @@ fn call(row: &Row, name: String, ctx: &TrackCtx<'_>) -> OpenRow {
     if let (true, Doing::Call("agent", _)) = (is_live(row.status.kind), &out.doing) {
         out.transcript = node
             .and_then(|n| n.live.as_ref())
-            .filter(|live| live.current_tool.is_some())
+            .filter(|live| tool_named(live, ctx.now).is_some())
             .and_then(|live| live.transcript.clone());
     }
     out
 }
 
-/// Puts the target of each running agent's open tool after the tool's
-/// name. `target_of` reads it off the transcript at a path.
-pub fn add_tool_targets(track: &mut Track, target_of: &mut dyn FnMut(&str) -> Option<String>) {
-    fn walk(rows: &mut [OpenRow], target_of: &mut dyn FnMut(&str) -> Option<String>) {
+/// Adds what only the transcripts of the running agents say: the target
+/// of each one's open tool, after the tool's name, and the last words
+/// and tool calls of one that runs alone. `view_of` reads the
+/// transcript at a path.
+pub fn add_transcripts(
+    track: &mut Track,
+    now: &str,
+    view_of: &mut dyn FnMut(&str) -> Option<Rc<TranscriptView>>,
+) {
+    fn walk(rows: &mut [OpenRow], view_of: &mut dyn FnMut(&str) -> Option<Rc<TranscriptView>>) {
         for row in rows {
-            walk(&mut row.children, target_of);
-            let target = row.transcript.as_deref().and_then(&mut *target_of);
-            // The tool is the part before the context, if there is one.
-            if let (Some(target), Doing::Call(_, parts)) = (target, &mut row.doing) {
-                if let Some(tool) = parts.iter_mut().rfind(|p| !p.starts_with("ctx ")) {
-                    *tool = format!("{tool} {target}");
-                }
+            walk(&mut row.children, view_of);
+            let view = row.transcript.as_deref().and_then(&mut *view_of);
+            if let (Some(view), Doing::Call(_, parts)) = (view, &mut row.doing) {
+                add_open_target(parts, &view);
             }
         }
     }
     for opened in &mut track.opened {
-        walk(&mut opened.rows, target_of);
+        walk(&mut opened.rows, view_of);
+    }
+    let Some(agent) = &mut track.lone_agent else {
+        return;
+    };
+    let Some(view) = agent.transcript.as_deref().and_then(view_of) else {
+        return;
+    };
+    if agent.tool_open {
+        add_open_target(&mut agent.doing, &view);
+    }
+    agent.said = view.last_reply.as_deref().and_then(on_one_line);
+    agent.calls = view
+        .calls
+        .iter()
+        .rev()
+        .take(LONE_AGENT_CALLS)
+        .map(|call| AgentCall {
+            status: match call.ok {
+                Some(true) => StatusKind::Done,
+                Some(false) => StatusKind::Failed,
+                None if call.stopped => StatusKind::Cancelled,
+                None => StatusKind::Running,
+            },
+            start_ts: call.start_t.clone(),
+            time_s: if call.is_running() {
+                let start_ts = call.start_t.as_deref();
+                start_ts.and_then(|ts| crate::observe::duration_seconds(ts, now))
+            } else {
+                call.ms.map(|ms| ms as f64 / 1000.0)
+            },
+            tool: call.tool.clone(),
+            target: call.target.as_deref().and_then(on_one_line),
+        })
+        .collect();
+}
+
+/// The tool is the part before the context, if there is one.
+fn add_open_target(parts: &mut [String], view: &TranscriptView) {
+    let tool = parts.iter_mut().rfind(|p| !p.starts_with("ctx "));
+    if let (Some(tool), Some(target)) = (tool, view.open_target()) {
+        *tool = format!("{tool} {target}");
     }
 }
 
@@ -774,9 +950,24 @@ fn rendered_command(node: &NodeMeta) -> Option<String> {
     )
 }
 
+/// An agent's open tool, unless its session has been quiet: how long it
+/// has been is said in the tool's place.
+fn tool_named<'a>(live: &'a AgentLive, now: &str) -> Option<&'a AgentLiveCurrentTool> {
+    let tool = live.current_tool.as_ref();
+    tool.filter(|_| live.quiet_s(now).is_none())
+}
+
+/// What an agent is at, or what it came to. One that an interrupted run
+/// left behind has a live record and never ended.
 fn agent_doing(row: &Row, node: Option<&NodeMeta>, ctx: &TrackCtx<'_>) -> Vec<String> {
+    let live = node.and_then(|n| n.live.as_ref());
+    let turn = live.and_then(|l| l.turns).map(|n| format!("turn {n}"));
+    let interrupted = matches!(row.status.kind, StatusKind::Cancelled | StatusKind::Aborted);
+    if interrupted && live.is_some() {
+        return std::iter::once("stopped".to_string()).chain(turn).collect();
+    }
     let mut out = Vec::new();
-    if !is_live(row.status.kind) {
+    if !row.status.kind.may_be_running() {
         let turns = node
             .and_then(|n| n.meta.pointer("/raw/turns"))
             .and_then(serde_json::Value::as_u64);
@@ -784,9 +975,10 @@ fn agent_doing(row: &Row, node: Option<&NodeMeta>, ctx: &TrackCtx<'_>) -> Vec<St
         out.extend(finished_tokens(&row.path, ctx));
         return out;
     }
-    if let Some(live) = node.and_then(|n| n.live.as_ref()) {
-        out.extend(live.turns.map(|n| format!("turn {n}")));
-        out.extend(live.current_tool.as_ref().map(|t| t.name.clone()));
+    out.extend(turn);
+    if let Some(live) = live {
+        out.extend(live.quiet_s(ctx.now).map(agent_quiet_text));
+        out.extend(tool_named(live, ctx.now).map(|t| t.name.clone()));
         out.extend(
             live.context_tokens
                 .map(|n| format!("ctx {}k", (n + 500) / 1000)),
@@ -1184,30 +1376,169 @@ pub(crate) mod tests {
         }}}})
     }
 
-    /// `turn N · <tool> <target> · ctx <N>k`: the target is the open
-    /// call's in the transcript, and the tool's name stands alone when
-    /// that can't be read.
+    /// The same agent beside a running tool.
+    const AGENT_AND_TOOL: &str = "name: main\neffects:\n  - type: dynamic\n    name: both\n    flow: tree\n    effects:\n      - {name: walk, type: tool, provider: agent, params: {engine: pi, prompt: hi}}\n      - {name: build, type: tool, provider: shell, params: {command: make}}\n";
+
+    fn agent_and_tool_state(live: Value) -> Value {
+        let mut state = agent_state(live);
+        let walk = state["prime"]["walk"].take();
+        state["prime"].as_object_mut().unwrap().remove("walk");
+        state["prime"]["both"] = json!({
+            "value": null, "meta": {"created_at": FIRST, "completed_at": null},
+            "walk": walk,
+            "build": {"value": null, "meta": {
+                "created_at": FIRST, "completed_at": null, "provider": "shell",
+            }},
+        });
+        state
+    }
+
+    fn view_of(transcript: &[Value]) -> Option<Rc<TranscriptView>> {
+        let view = crate::transcript::build_transcript_view(transcript, false);
+        Some(Rc::new(view))
+    }
+
+    fn tool_start(id: u64, target: &str) -> Value {
+        json!({"t": FIRST, "type": "tool_start", "id": id, "tool": "bash", "target": target})
+    }
+
+    /// Alone, an agent's row names its engine and its model; a second
+    /// running call puts what it is at back into the row. The target is
+    /// the open call's in the transcript, and the tool's name stands
+    /// alone when that can't be read.
     #[test]
     fn a_running_agents_text_names_its_tool_and_the_tools_target() {
         let live = json!({
+            "engine": "pi", "model": "large",
             "turns": 4, "context_tokens": 29_600, "transcript": "walk.jsonl", "updated_at": NOW,
             "current_tool": {"name": "bash", "started_at": NOW},
         });
-        let mut track = track_of(AGENT, &agent_state(live));
-        let doing = |track: &Track| track.opened[0].rows[0].doing.clone();
-        let parts =
-            |texts: &[&str]| Doing::Call("agent", texts.iter().map(|t| t.to_string()).collect());
-        assert_eq!(doing(&track), parts(&["turn 4", "bash", "ctx 30k"]));
-        add_tool_targets(&mut track, &mut |_| None);
-        assert_eq!(doing(&track), parts(&["turn 4", "bash", "ctx 30k"]));
-        add_tool_targets(&mut track, &mut |path| {
+        let texts =
+            |texts: &[&str]| -> Vec<String> { texts.iter().map(|t| t.to_string()).collect() };
+        let without_target = texts(&["turn 4", "bash", "ctx 30k"]);
+        let with_target = texts(&["turn 4", "bash task order", "ctx 30k"]);
+        let mut read = |path: &str| {
             assert_eq!(path, "walk.jsonl");
-            Some("task order".to_string())
-        });
+            view_of(&[tool_start(1, "task\n  order")])
+        };
+
+        let mut alone = track_of(AGENT, &agent_state(live.clone()));
         assert_eq!(
-            doing(&track),
-            parts(&["turn 4", "bash task order", "ctx 30k"])
+            alone.opened[0].rows[0].doing,
+            Doing::Call("agent", texts(&["pi", "large"]))
         );
+        assert_eq!(alone.lone_agent.as_ref().unwrap().doing, without_target);
+        add_transcripts(&mut alone, NOW, &mut |_| None);
+        assert_eq!(alone.lone_agent.as_ref().unwrap().doing, without_target);
+        add_transcripts(&mut alone, NOW, &mut read);
+        assert_eq!(alone.lone_agent.as_ref().unwrap().doing, with_target);
+
+        let mut beside = track_of(AGENT_AND_TOOL, &agent_and_tool_state(live));
+        assert_eq!(
+            (beside.opened[0].running_calls, &beside.lone_agent),
+            (2, &None)
+        );
+        add_transcripts(&mut beside, NOW, &mut read);
+        let walk = beside.opened[0].rows.iter().find(|r| r.name == "walk");
+        assert_eq!(walk.unwrap().doing, Doing::Call("agent", with_target));
+        assert!(beside.ahead().is_empty());
+    }
+
+    #[test]
+    fn a_lone_agent_tells_its_last_words_and_its_last_eight_calls() {
+        let live = json!({
+            "engine": "pi", "turns": 9, "transcript": "walk.jsonl", "updated_at": NOW,
+            "tool_calls": 11, "tools": {
+                "bash": {"calls": 3, "ms": 1}, "edit": {"calls": 0, "ms": 0}, "read": {"calls": 8, "ms": 1},
+            },
+        });
+        let mut transcript = Vec::new();
+        for id in 1..=10 {
+            transcript.push(tool_start(id, &format!("step {id}")));
+            if id < 10 {
+                let end =
+                    json!({"t": FIRST, "type": "tool_end", "id": id, "ok": id != 9, "ms": 1500});
+                transcript.push(end);
+            }
+        }
+        transcript.push(json!({"t": FIRST, "type": "reply", "text": "One.\n\nTwo."}));
+        let mut track = track_of(AGENT, &agent_state(live));
+        add_transcripts(&mut track, NOW, &mut |_| view_of(&transcript));
+        let agent = track.lone_agent.unwrap();
+        assert_eq!(
+            agent.tool_calls.as_deref(),
+            Some("11 tool calls: 8 read, 3 bash")
+        );
+        assert_eq!(agent.said.as_deref(), Some("One. Two."));
+        let calls: Vec<_> = agent
+            .calls
+            .iter()
+            .map(|call| (call.target.as_deref().unwrap(), call.status, call.time_s))
+            .collect();
+        assert_eq!(calls.len(), 8);
+        assert_eq!(calls[0], ("step 10", StatusKind::Running, Some(60.0)));
+        assert_eq!(calls[1], ("step 9", StatusKind::Failed, Some(1.5)));
+        assert_eq!(calls[7], ("step 3", StatusKind::Done, Some(1.5)));
+    }
+
+    /// Only the run's own phases have figures in the history, and only
+    /// a phase that waits says what it is for. One with neither is
+    /// still ahead.
+    #[test]
+    fn a_waiting_phase_has_its_figures_and_its_description() {
+        let document = "name: main\neffects:\n  - {name: one, type: tool, provider: shell, description: First., params: {command: ls}}\n  - {name: two, type: tool, provider: shell, description: Second., params: {command: ls}}\n  - {name: three, type: tool, provider: shell, params: {command: ls}}\n";
+        let plan = plan_of(document);
+        let state = json!({"prime": {"meta": {"created_at": FIRST}, "one": {
+            "value": null, "meta": {"created_at": FIRST, "completed_at": null, "provider": "shell"},
+        }}});
+        let mut model = crate::model::RunModel::new();
+        let mut rendered = crate::render::build_folded(
+            "main.yml",
+            "watch",
+            &plan,
+            &mut model,
+            Some(&state),
+            crate::model::ProcessState::Running,
+            0.0,
+            NOW,
+            &[],
+            true,
+            &Default::default(),
+        );
+        let usual = |name: &str| PhaseUsual {
+            name: name.to_string(),
+            usual_s: Some(17.0),
+            range_s: Some((14.0, 20.0)),
+            worked_runs: 4,
+            runs: 10,
+        };
+        rendered.header.history_phases = std::sync::Arc::new(vec![usual("one"), usual("two")]);
+        let track = crate::rail::build_level_track(
+            &rendered.unfolded_rows,
+            &crate::model::flatten_state(&state),
+            &plan,
+            &rendered.header,
+            Some(&state),
+            &chrono::FixedOffset::east_opt(0).unwrap(),
+            &model,
+            NOW,
+            "prime",
+        );
+        let phases: Vec<_> = track
+            .phases
+            .iter()
+            .map(|p| (p.usual.clone(), p.description.as_deref()))
+            .collect();
+        assert_eq!(
+            phases,
+            [
+                (Some(usual("one")), None),
+                (Some(usual("two")), Some("Second.")),
+                (None, None),
+            ]
+        );
+        let ahead: Vec<&str> = track.ahead().iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(ahead, ["two", "three"], "the only running call is a tool");
     }
 
     /// A branch that started before the one written above it doesn't
@@ -1697,16 +2028,86 @@ pub(crate) mod tests {
         assert_eq!(pass(track).as_deref(), Some("pass 2 of ≤3"));
     }
 
+    /// Past a few seconds without a word from its session, a running
+    /// agent's text says how long, whether it runs alone or not, and the
+    /// transcript's open target has no tool to follow.
+    #[test]
+    fn a_quiet_agents_text_says_for_how_long_in_place_of_its_tool() {
+        let live = |updated_at: &str| {
+            json!({
+                "engine": "pi", "turns": 12, "context_tokens": 29_600, "transcript": "walk.jsonl",
+                "updated_at": updated_at, "current_tool": {"name": "bash", "started_at": FIRST},
+            })
+        };
+        let mut read = |_: &str| view_of(&[tool_start(1, "task order")]);
+        for (updated_at, second) in [
+            ("2026-01-01T00:00:55Z", "bash task order"),
+            ("2026-01-01T00:00:19Z", "quiet 41s"),
+        ] {
+            let wanted = ["turn 12", second, "ctx 30k"].map(str::to_string);
+            let mut alone = track_of(AGENT, &agent_state(live(updated_at)));
+            add_transcripts(&mut alone, NOW, &mut read);
+            assert_eq!(alone.lone_agent.unwrap().doing, wanted);
+            let mut beside = track_of(AGENT_AND_TOOL, &agent_and_tool_state(live(updated_at)));
+            add_transcripts(&mut beside, NOW, &mut read);
+            let walk = beside.opened[0].rows.iter().find(|r| r.name == "walk");
+            assert_eq!(walk.unwrap().doing, Doing::Call("agent", wanted.to_vec()));
+        }
+    }
+
+    /// The run has ended, so however fresh its record, the agent can't
+    /// be running.
+    #[test]
+    fn an_agent_an_interrupted_run_left_behind_reads_stopped() {
+        let state = agent_state(json!({
+            "turns": 4, "context_tokens": 29_600, "updated_at": NOW,
+            "current_tool": {"name": "bash", "started_at": FIRST},
+        }));
+        let plan = plan_of(AGENT);
+        let flat = crate::model::flatten_state(&state);
+        let mut model = crate::model::RunModel::new();
+        for interrupted in [true, false] {
+            let rendered = crate::render::build_folded(
+                "main.yml",
+                "watch",
+                &plan,
+                &mut model,
+                Some(&state),
+                crate::model::ProcessState::exited(interrupted),
+                0.0,
+                NOW,
+                &[],
+                true,
+                &Default::default(),
+            );
+            let ctx = TrackCtx::new(Ctx {
+                flat: &flat,
+                plan: &plan,
+                unfolded_rows: &rendered.unfolded_rows,
+                header: &rendered.header,
+                state: Some(&state),
+                model: &model,
+                now: NOW,
+            });
+            let walk = ctx.unfolded_rows.iter().find(|r| r.path == "prime.walk");
+            let walk = call(walk.unwrap(), "walk".to_string(), &ctx);
+            let wanted = ["stopped", "turn 4"].map(str::to_string);
+            assert_eq!(walk.doing, Doing::Call("agent", wanted.to_vec()));
+        }
+    }
+
     /// Between two tool calls the text has no tool, and the transcript
-    /// isn't read.
+    /// of an agent beside another call isn't read.
     #[test]
     fn an_agent_between_two_tools_names_none() {
         let live = json!({"turns": 4, "transcript": "walk.jsonl", "updated_at": NOW});
-        let mut track = track_of(AGENT, &agent_state(live));
-        add_tool_targets(&mut track, &mut |_| panic!("no tool is open"));
-        assert_eq!(
-            track.opened[0].rows[0].doing,
-            Doing::Call("agent", vec!["turn 4".to_string()])
-        );
+        let mut alone = track_of(AGENT, &agent_state(live.clone()));
+        add_transcripts(&mut alone, NOW, &mut |_| view_of(&[tool_start(1, "old")]));
+        assert_eq!(alone.lone_agent.unwrap().doing, ["turn 4"]);
+        let mut beside = track_of(AGENT_AND_TOOL, &agent_and_tool_state(live));
+        add_transcripts(&mut beside, NOW, &mut |path| panic!("{path} is read"));
+        let walk = beside.opened[0].rows.iter().find(|r| r.name == "walk");
+        let turn = vec!["turn 4".to_string()];
+        assert_eq!(walk.unwrap().doing, Doing::Call("agent", turn));
     }
 }

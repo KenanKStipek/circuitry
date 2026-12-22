@@ -7,6 +7,7 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use oscilloscope_core::render::{FullValueField, Row, StateRow};
 use oscilloscope_core::screens::Screen;
+use std::collections::HashMap;
 
 /// The Signal chart's own data columns are always a few narrower
 /// than the terminal (its own border and the token axis's gutter);
@@ -94,6 +95,16 @@ pub enum Action {
 
 /// How long one warning holds the status line.
 const WARNING_SHOWN: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// What each running agent's transcript said, with the file's length
+/// when it was read.
+pub type RunningTranscripts = HashMap<
+    String,
+    (
+        u64,
+        std::rc::Rc<oscilloscope_core::transcript::TranscriptView>,
+    ),
+>;
 
 /// The TUI's whole navigation/dialog state (DESIGN.md §6.3). `running`
 /// is the caller's own signal of whether the engine osi started (or,
@@ -232,9 +243,7 @@ pub struct App {
     /// left it at, which nothing redraws away on its own. `None` only
     /// before the first draw.
     pub flow_level: Option<String>,
-    /// Each running agent's open tool target, with its transcript's
-    /// length when it was read.
-    pub flow_tool_targets: std::collections::HashMap<String, (u64, Option<String>)>,
+    pub flow_transcripts: RunningTranscripts,
     /// Issue #863: `enter`'s own target, `oscilloscope_core::level::
     /// enter_level`'s output against the currently selected station
     /// or opened row -- `None` on a step, a decision or a parallel
@@ -449,7 +458,7 @@ impl App {
             flow_land_back_armed: false,
             flow_rows: Vec::new(),
             flow_level: None,
-            flow_tool_targets: Default::default(),
+            flow_transcripts: Default::default(),
             flow_enter_target: None,
             flow_exit_target: None,
             flow_pass_prev: None,
