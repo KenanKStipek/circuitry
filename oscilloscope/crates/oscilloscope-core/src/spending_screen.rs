@@ -292,3 +292,236 @@ pub fn axis_tick_step_s(length_s: f64, width: usize) -> f64 {
         step
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::StatusKind;
+    use crate::phase::PhaseUsual;
+    use crate::spending::Spend;
+
+    fn row(path: &str, tokens: u64, children: Vec<LedgerRow>) -> LedgerRow {
+        LedgerRow {
+            path: path.to_string(),
+            name: path.rsplit('.').next().unwrap().to_string(),
+            status: StatusKind::Done,
+            spend: Spend {
+                tokens,
+                ..Default::default()
+            },
+            passes: None,
+            waiting: 0,
+            only_call: None,
+            children,
+        }
+    }
+
+    /// `prime.<name>` with the lanes `iter_0` and up.
+    fn phase(name: &str, state: PhaseState, tokens: u64, lanes: usize) -> LedgerPhase {
+        let path = format!("prime.{name}");
+        let lanes = (0..lanes).map(|i| row(&format!("{path}.iter_{i}"), 1, Vec::new()));
+        LedgerPhase {
+            state,
+            span_s: None,
+            usual: None,
+            row: row(&path, tokens, lanes.collect()),
+            doing: None,
+        }
+    }
+
+    fn waiting(name: &str, usual_tokens: Option<u64>) -> LedgerPhase {
+        LedgerPhase {
+            usual: Some(PhaseUsual {
+                name: name.to_string(),
+                usual_s: None,
+                usual_tokens,
+                usual_cost_usd: None,
+                worked_runs: 3,
+                runs: 3,
+            }),
+            ..phase(name, PhaseState::Waiting, 0, 0)
+        }
+    }
+
+    fn spending(phases: Vec<LedgerPhase>) -> Spending {
+        Spending {
+            phases,
+            ..Default::default()
+        }
+    }
+
+    /// The ledger's rows in short: a phase's name, `- ` before a row
+    /// under one, and a fold with its count.
+    fn lines(
+        spending: &Spending,
+        height: usize,
+        opened: &[(&str, bool)],
+        selected: Option<&str>,
+    ) -> Vec<String> {
+        let opened = opened
+            .iter()
+            .map(|(name, open)| (format!("prime.{name}"), *open))
+            .collect();
+        let view = LedgerView {
+            height,
+            steps_in_lanes: true,
+            opened: &opened,
+            selected,
+        };
+        let text = |line: &LedgerLine<'_>| match line {
+            LedgerLine::Phase(phase) => phase.row.name.clone(),
+            LedgerLine::Under(_, row) => format!("- {}", row.name),
+            LedgerLine::Doing(_) => "doing".to_string(),
+            LedgerLine::Folded(fold, count) => format!("{fold:?} {count}"),
+        };
+        spending.ledger(&view).lines.iter().map(text).collect()
+    }
+
+    #[test]
+    fn finished_phases_open_in_the_rows_to_spare_the_largest_first() {
+        use PhaseState::{Ended, Running};
+        let run = spending(vec![
+            phase("small", Ended, 10, 1),
+            phase("large", Ended, 90, 2),
+            phase("now", Running, 5, 1),
+        ]);
+        let running_open = ["small", "large", "now", "- iter_0"];
+        assert_eq!(lines(&run, 4, &[], None), running_open);
+        // `large` is opened whole or not at all, and `small` then
+        // takes the one row left.
+        assert_eq!(
+            lines(&run, 5, &[], None),
+            ["small", "- iter_0", "large", "now", "- iter_0"]
+        );
+        assert_eq!(
+            lines(&run, 6, &[], None),
+            ["small", "large", "- iter_0", "- iter_1", "now", "- iter_0"]
+        );
+    }
+
+    #[test]
+    fn what_enter_opened_or_folded_stays_so() {
+        use PhaseState::{Ended, Running};
+        let run = spending(vec![
+            phase("small", Ended, 10, 1),
+            phase("large", Ended, 90, 2),
+            phase("now", Running, 5, 1),
+        ]);
+        assert_eq!(
+            lines(&run, 4, &[("now", false), ("small", true)], None),
+            ["small", "- iter_0", "large", "now"]
+        );
+        assert_eq!(
+            lines(&run, 20, &[("large", false)], None),
+            ["small", "- iter_0", "large", "now", "- iter_0"]
+        );
+    }
+
+    #[test]
+    fn phases_without_tokens_fold_first_then_those_ahead() {
+        use PhaseState::{Ended, Running};
+        let run = spending(vec![
+            phase("intake", Ended, 0, 0),
+            phase("plan", Ended, 200, 0),
+            phase("build", Running, 100, 2),
+            waiting("check", Some(500)),
+            waiting("fix", Some(100)),
+            waiting("release", None),
+        ]);
+        assert_eq!(lines(&run, 8, &[], None).len(), 8);
+        let build = ["plan", "build", "- iter_0", "- iter_1"];
+        assert_eq!(
+            lines(&run, 7, &[], None),
+            [&build[..], &["check", "fix", "WithoutTokens 2"]].concat()
+        );
+        assert_eq!(
+            lines(&run, 6, &[], None),
+            [&build[..], &["Ahead 2", "WithoutTokens 2"]].concat()
+        );
+        // One phase alone keeps its row, and so does the selected one.
+        assert_eq!(
+            lines(&run, 6, &[], Some("prime.fix")),
+            [&build[..], &["check", "fix", "WithoutTokens 2"]].concat()
+        );
+    }
+
+    #[test]
+    fn the_smallest_finished_phases_fold_last_as_many_as_it_takes() {
+        use PhaseState::{Ended, Running};
+        let run = spending(vec![
+            phase("a", Ended, 10, 0),
+            phase("b", Ended, 300, 0),
+            phase("c", Ended, 20, 0),
+            phase("d", Ended, 5, 0),
+            phase("now", Running, 1, 0),
+        ]);
+        assert_eq!(lines(&run, 5, &[], None), ["a", "b", "c", "d", "now"]);
+        assert_eq!(lines(&run, 4, &[], None), ["b", "c", "now", "Smallest 2"]);
+        assert_eq!(lines(&run, 3, &[], None), ["b", "now", "Smallest 3"]);
+        assert_eq!(
+            lines(&run, 4, &[], Some("prime.d")),
+            ["b", "d", "now", "Smallest 2"]
+        );
+    }
+
+    /// A folded phase can be selected, which gives it its row back.
+    #[test]
+    fn the_selection_moves_over_folded_phases_too() {
+        use PhaseState::Ended;
+        let run = spending(vec![
+            phase("a", Ended, 10, 0),
+            phase("b", Ended, 300, 0),
+            phase("c", Ended, 20, 1),
+        ]);
+        let opened = BTreeMap::from([("prime.b".to_string(), true)]);
+        let view = LedgerView {
+            height: 2,
+            steps_in_lanes: true,
+            opened: &opened,
+            selected: None,
+        };
+        assert_eq!(
+            run.ledger(&view).selectable,
+            ["prime.a", "prime.b", "prime.c"]
+        );
+    }
+
+    #[test]
+    fn the_selection_starts_on_the_running_phase_and_then_on_the_largest() {
+        use PhaseState::{Ended, Running};
+        let default = |phases| {
+            let run = spending(phases);
+            run.default_row().map(|row| row.name.clone())
+        };
+        let a = || phase("a", Ended, 70, 0);
+        let b = || phase("b", Ended, 90, 0);
+        let c = || phase("c", Ended, 90, 0);
+        let now = phase("now", Running, 1, 0);
+        assert_eq!(default(vec![a(), b(), now]).as_deref(), Some("now"));
+        assert_eq!(default(vec![a(), b(), c()]).as_deref(), Some("b"));
+        assert_eq!(default(Vec::new()), None);
+    }
+
+    #[test]
+    fn a_step_selected_elsewhere_selects_the_innermost_row_over_it() {
+        let run = spending(vec![
+            phase("build", PhaseState::Ended, 9, 0),
+            phase("build_more", PhaseState::Ended, 9, 2),
+        ]);
+        let held = |path| run.row_holding(path).map(|row| row.path.as_str());
+        assert_eq!(
+            held("prime.build_more.iter_1.edit"),
+            Some("prime.build_more.iter_1")
+        );
+        assert_eq!(held("prime.build_more.iter_7"), Some("prime.build_more"));
+        assert_eq!(held("prime.other"), None);
+    }
+
+    #[test]
+    fn the_axis_ticks_are_the_closest_round_times_that_fit() {
+        assert_eq!(axis_tick_step_s(36.1, 74), 10.0);
+        assert_eq!(axis_tick_step_s(5.0, 133), 1.0);
+        assert_eq!(axis_tick_step_s(3600.0, 133), 600.0);
+        assert_eq!(axis_tick_step_s(172_800.0, 74), 28_800.0);
+    }
+}

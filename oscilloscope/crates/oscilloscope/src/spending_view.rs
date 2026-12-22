@@ -926,3 +926,260 @@ fn short_calls_text(spend: &Spend, calls: &str) -> String {
     }
     calls.split(" · ").next().unwrap_or(calls).to_string()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme::ThemeName;
+    use oscilloscope_core::model::StatusKind;
+    use oscilloscope_core::screens::TapeHead;
+    use oscilloscope_core::spending::InputSpan;
+
+    fn row(path: &str, tokens: u64, children: Vec<LedgerRow>) -> LedgerRow {
+        LedgerRow {
+            path: path.to_string(),
+            name: path.rsplit('.').next().unwrap().to_string(),
+            status: StatusKind::Done,
+            spend: Spend {
+                tokens,
+                prompts: 1,
+                ..Default::default()
+            },
+            passes: None,
+            waiting: 0,
+            only_call: None,
+            children,
+        }
+    }
+
+    fn phase(name: &str, state: PhaseState, tokens: u64, lanes: &[&str]) -> LedgerPhase {
+        let path = format!("prime.{name}");
+        let lanes = lanes
+            .iter()
+            .map(|lane| row(&format!("{path}.{lane}"), 1, Vec::new()));
+        LedgerPhase {
+            state,
+            span_s: None,
+            usual: None,
+            row: row(&path, tokens, lanes.collect()),
+            doing: None,
+        }
+    }
+
+    /// A run of `length_s` whose `tokens` were all sent in its first
+    /// second.
+    fn screen(length_s: f64, ended: bool, tokens: f64, phases: Vec<LedgerPhase>) -> SpendingScreen {
+        SpendingScreen {
+            spending: Spending {
+                length_s,
+                ended,
+                spans: vec![InputSpan {
+                    start_s: 0.0,
+                    end_s: 1.0,
+                    new: tokens,
+                    cached: 0.0,
+                }],
+                phases,
+                ..Default::default()
+            },
+            now_ts: String::new(),
+            selected_row: None,
+            selected: None,
+            last_finished: None,
+            head: TapeHead::Normal,
+        }
+    }
+
+    fn draw_at(
+        (width, height): (u16, u16),
+        screen: &SpendingScreen,
+        scale_top: f64,
+        opened: &BTreeMap<String, bool>,
+    ) -> (Drawn, String) {
+        let terminal = Rect::new(0, 0, width, height);
+        let area = Rect::new(0, 0, width, height - 3);
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let mut buffer = Buffer::empty(area);
+        let styles = Styles::new(&theme, theme.border_focused);
+        let drawn = draw(
+            &mut buffer,
+            area,
+            terminal,
+            screen,
+            "12:00:00",
+            scale_top,
+            opened,
+            &theme,
+            &styles,
+        );
+        let rows: Vec<String> = (0..area.height)
+            .map(|y| (0..width).map(|x| buffer[(x, y)].symbol()).collect())
+            .collect();
+        (drawn, rows.join("\n"))
+    }
+
+    /// The screen's first row with `text`, its columns one space apart.
+    fn row_with(text: &str, screen: &str) -> String {
+        let row = screen.lines().find(|row| row.contains(text));
+        let row = row.unwrap_or_else(|| panic!("no {text:?} in:\n{screen}"));
+        row.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+
+    #[test]
+    fn the_scale_only_grows_while_the_run_goes_on_and_fits_once_it_has_ended() {
+        let none = BTreeMap::new();
+        let top = |length_s, ended, kept| {
+            let screen = screen(length_s, ended, 10_000.0, Vec::new());
+            let (drawn, text) = draw_at((120, 30), &screen, kept, &none);
+            (drawn.scale_top, text)
+        };
+        // 10 kt in the first second, 600 kt/min.
+        let (first, text) = top(20.0, false, 0.0);
+        assert_eq!(first, 8e5);
+        assert!(text.contains("800k") && text.contains("400k"), "{text}");
+        // A column of several seconds has a lower rate, on the same scale.
+        let (later, text) = top(600.0, false, first);
+        assert_eq!(later, 8e5);
+        assert!(text.contains("800k"), "{text}");
+        assert_eq!(top(20.0, false, 1e5).0, 8e5);
+        let (ended, text) = top(600.0, true, first);
+        assert_eq!(ended, 8e4);
+        assert!(text.contains("80k") && !text.contains("800k"), "{text}");
+    }
+
+    #[test]
+    fn the_rate_beside_the_chart_says_what_it_is_over() {
+        let none = BTreeMap::new();
+        let rate = |length_s, ended| {
+            let screen = screen(length_s, ended, 10_000.0, Vec::new());
+            let (_, text) = draw_at((187, 61), &screen, 0.0, &none);
+            let name = if ended { "mean" } else { "rate" };
+            row_with(name, &text)
+        };
+        assert!(rate(30.0, false).contains("rate 20.0 kt/min so far"));
+        assert!(rate(120.0, false).contains("rate 0 t/min over the last minute"));
+        assert!(rate(120.0, true).contains("mean 5.0 kt/min over the run"));
+    }
+
+    #[test]
+    fn running_prompts_are_counted_beside_the_chart() {
+        let none = BTreeMap::new();
+        let mut screen = screen(30.0, false, 10_000.0, Vec::new());
+        let mut text = |prompts| {
+            screen.spending.undrawn_prompts = prompts;
+            draw_at((187, 61), &screen, 0.0, &none).1
+        };
+        assert!(!text(0).contains("not drawn yet"));
+        assert!(text(1).contains("1 running prompt not drawn yet"));
+        assert!(text(8).contains("8 running prompts not drawn yet"));
+    }
+
+    #[test]
+    fn the_title_has_the_time_of_a_column_where_it_fits() {
+        let title_at = |length_s, width, height| {
+            let screen = screen(length_s, false, 1.0, Vec::new());
+            title(&screen.spending, Rect::new(0, 0, width, height))
+        };
+        let whole = "Signal · Input per Minute · Whole Run";
+        assert_eq!(
+            title_at(36.1, 187, 61),
+            format!("{whole} · 0.3s per Column")
+        );
+        assert_eq!(
+            title_at(1.5, 187, 61),
+            format!("{whole} · 11 ms per Column")
+        );
+        assert_eq!(
+            title_at(36.1, 80, 24),
+            format!("{whole} · ▰ Used ▱ Still to Come")
+        );
+    }
+
+    #[test]
+    fn the_selected_row_is_marked_and_enter_opens_or_folds_its_phase() {
+        use PhaseState::{Ended, Running};
+        let phases = vec![
+            phase("plan", Ended, 50, &["read", "write"]),
+            phase("build", Running, 90, &["a", "b"]),
+        ];
+        let mut screen = screen(30.0, false, 10_000.0, phases);
+        // `plan` opens by itself in rows to spare, unless `enter` folded it.
+        let mut opened = BTreeMap::from([("prime.plan".to_string(), false)]);
+
+        screen.selected_row = Some("prime.build".to_string());
+        let (drawn, text) = draw_at((187, 61), &screen, 0.0, &opened);
+        assert!(row_with("build", &text).starts_with("❯ ✓ build"), "{text}");
+        assert_eq!(
+            drawn.rows,
+            [
+                "prime.plan",
+                "prime.build",
+                "prime.build.a",
+                "prime.build.b"
+            ]
+        );
+        assert_eq!(drawn.enter, Enter::Fold("prime.build".to_string(), true));
+
+        screen.selected_row = Some("prime.plan".to_string());
+        let (drawn, text) = draw_at((187, 61), &screen, 0.0, &opened);
+        assert!(row_with("plan", &text).starts_with("❯ ✓ plan"), "{text}");
+        assert!(row_with("build", &text).starts_with("✓ build"), "{text}");
+        assert!(!text.contains("✓ write"), "{text}");
+        assert_eq!(drawn.enter, Enter::Fold("prime.plan".to_string(), false));
+
+        opened.insert("prime.plan".to_string(), true);
+        let (drawn, text) = draw_at((187, 61), &screen, 0.0, &opened);
+        assert!(row_with("write", &text).starts_with("╚═ ✓ write"), "{text}");
+        assert_eq!(drawn.enter, Enter::Fold("prime.plan".to_string(), true));
+        assert_eq!(
+            drawn.rows[..3],
+            ["prime.plan", "prime.plan.read", "prime.plan.write"]
+        );
+
+        // A row folded away leaves the mark on its phase.
+        opened.insert("prime.build".to_string(), false);
+        screen.selected_row = Some("prime.build.b".to_string());
+        let (drawn, text) = draw_at((187, 61), &screen, 0.0, &opened);
+        assert!(row_with("build", &text).starts_with("❯ ✓ build"), "{text}");
+        assert_eq!(drawn.selected.as_deref(), Some("prime.build"));
+    }
+
+    #[test]
+    fn enter_opens_a_row_of_a_single_call_and_nothing_on_one_without() {
+        let mut plan = phase("plan", PhaseState::Ended, 50, &[]);
+        plan.row.only_call = Some("prime.plan.ask".to_string());
+        let ship = phase("ship", PhaseState::Waiting, 0, &[]);
+        let mut screen = screen(30.0, false, 10_000.0, vec![plan, ship]);
+        screen.selected_row = Some("prime.plan".to_string());
+        let none = BTreeMap::new();
+        let drawn = draw_at((120, 30), &screen, 0.0, &none).0;
+        assert_eq!(drawn.enter, Enter::OpenStep);
+        screen.selected_row = Some("prime.ship".to_string());
+        let drawn = draw_at((120, 30), &screen, 0.0, &none).0;
+        assert_eq!(drawn.enter, Enter::Nothing);
+    }
+
+    #[test]
+    fn the_smallest_finished_phases_share_a_row_when_the_terminal_is_short() {
+        let mut phases: Vec<LedgerPhase> = (0..14)
+            .map(|i| phase(&format!("part{i:02}"), PhaseState::Ended, 100 - i, &[]))
+            .collect();
+        phases.push(phase("last", PhaseState::Running, 1, &[]));
+        let screen = screen(30.0, false, 10_000.0, phases);
+        let none = BTreeMap::new();
+        let (_, tall) = draw_at((187, 61), &screen, 0.0, &none);
+        assert!(!tall.contains("smaller phases") && tall.contains("part13"));
+        let (drawn, short) = draw_at((120, 30), &screen, 0.0, &none);
+        let shared = row_with("smaller phases", &short);
+        let shown = short.lines().filter(|row| row.contains("✓ part")).count();
+        assert!(
+            shared.starts_with(&format!("+ {} smaller phases", 14 - shown)),
+            "{short}"
+        );
+        assert!(
+            short.contains("part00") && short.contains("last"),
+            "{short}"
+        );
+        assert_eq!(drawn.rows.len(), 15);
+    }
+}

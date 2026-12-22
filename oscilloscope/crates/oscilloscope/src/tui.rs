@@ -28985,9 +28985,11 @@ mod tape_frame_goldens {
                 // The frames leave the bars' last column in the ground's
                 // colour; osi fills both bars on every screen.
                 let is_bar_end = x == mock.width - 1 && (y == 0 || y == pane_end + 1);
-                // An agent's last turn ends with its call here and with
-                // its reply, off the transcript, in the frames,
-                // which leaves this column just under a half row.
+                // The column where an agent's last turn ends, `plan`'s in
+                // `build` and `verify`'s in `finished`: the frames end
+                // that turn at its reply in the transcript, osi at the
+                // end of the call. So osi's column holds a little more
+                // of the turn, which rounds up to one more `░`.
                 let is_half_a_row =
                     matches!((which, x, y), ("build", 128, 14) | ("ended", 183, 14))
                         && size == "187x61";
@@ -29035,6 +29037,46 @@ mod tape_frame_goldens {
     #[test]
     fn signal_build_80x24_matches_the_frame() {
         assert_lanes_signal_frame("build", "80x24", 0);
+    }
+
+    /// The keys against the screen they were pressed on, as in a run:
+    /// each redraw tells them the rows and what `enter` does.
+    #[test]
+    fn signal_keys_move_over_the_ledger_and_fold_a_finished_phase() {
+        use crossterm::event::KeyCode;
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let mock = parse_mock("signal--verify--187x61", &theme);
+        let mut app = App::new(false);
+        app.screen = oscilloscope_core::screens::Screen::Signal;
+        let mut press = |code: Option<KeyCode>| {
+            if let Some(code) = code {
+                let key = crossterm::event::KeyEvent::from(code);
+                app.handle_key(key, &[], &[], true, false, &[]);
+            }
+            let buffer = draw_lanes_signal("verify", &mock, 14, &theme, &mut app);
+            let rows: Vec<String> = (0..buffer.area.height)
+                .map(|y| (0..mock.width).map(|x| buffer[(x, y)].symbol()).collect())
+                .collect();
+            let at = rows.iter().position(|row| row.contains("❯"));
+            let at = at.expect("a selected row");
+            let words = |row: &str| row.split_whitespace().take(5).collect::<Vec<_>>().join(" ");
+            (words(&rows[at]), words(&rows[at + 1]))
+        };
+        assert!(press(None).0.starts_with("│ ❯ ● verify"));
+        let build = (0..40)
+            .map(|_| press(Some(KeyCode::Up)))
+            .find(|(selected, _)| selected.starts_with("│ ❯ ✓ build"));
+        let (_, below) = build.expect("`↑` gets to `build`");
+        assert!(below.starts_with("│ ╠═ ✓ repo-a"), "{below}");
+        // Folded, `build` stays selected, over the next phase.
+        let (selected, below) = press(Some(KeyCode::Enter));
+        assert!(selected.starts_with("│ ❯ ✓ build"), "{selected}");
+        assert!(below.starts_with("│ ✓ check"), "{below}");
+        let (selected, below) = press(Some(KeyCode::Enter));
+        assert!(selected.starts_with("│ ❯ ✓ build"), "{selected}");
+        assert!(below.starts_with("│ ╠═ ✓ repo-a"), "{below}");
+        let (selected, _) = press(Some(KeyCode::Down));
+        assert!(selected.starts_with("│ ❯ ╠═ ✓ repo-a"), "{selected}");
     }
 
     /// Where the running phase's own figures start on the frame's
