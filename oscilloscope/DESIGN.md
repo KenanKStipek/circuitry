@@ -4620,6 +4620,12 @@ would leave a running call without one. Once the run has ended (`Track::run_ende
 header's own status), a phase that never ran, such as one in a branch not taken, is faint and reads
 `not run` where its time would be, and `End` is lit whichever phases ran.
 
+**Usual times.** `Phase::usual` is the phase's entry in `Header::history_phases` (`phase.rs`), so only
+a phase at the run's own level has one, from the third successful run on. A running phase's second
+line reads `of ~46s`; a waiting one's first line is its usual time, and its second reads `runs 4 of 10`
+when it did work in fewer than all of the runs. One that did work in none has no time. A skipped
+phase, and any phase once the run has ended, has neither (`flow_track::usual_lines`).
+
 **The opened phase.** A rule names each running phase, how many calls run in it and, when the
 phase comes down to one loop or `dynamic` (`track::open_phase` passes through containers with one
 step), that section: `⟳ repos · 2 at once`, or `pass 2 of 3` for a sequential loop. `┴` on the
@@ -4634,8 +4640,7 @@ rule points up at the phase when the phase is on the track's last row. Below the
   A prompt reads `thinking 2.0s` or `writing · 210 t`; a tool the last line of its output, or its
   command before it has written any; an agent its turn, its open tool with the tool's target, and
   its context size. The state has no target for an open tool, so
-  `TranscriptView::open_target` reads it from the agent's transcript, only while a tool is open and
-  again only once the file has grown. A finished call shows its tokens, or a tool's last line of
+  `TranscriptView::open_target` reads it from the agent's transcript, only while a tool is open. A finished call shows its tokens, or a tool's last line of
   output, or `exit N`.
 
 The passes of a loop whose body is one call are calls themselves, one row each. Calls come in one
@@ -4647,6 +4652,19 @@ yet to run again, names nothing. The names are rendered once for each state
 (`RunModel::waiting_pass_name`, `note_new_state`), and only for the earliest 500 passes waiting
 (`track::MOST_PANE_ROWS`, more rows than any terminal has): the later ones never get a row. The
 track is built once for each redraw, in time proportional to its rows.
+
+**One agent running alone.** When the only running call is an agent with a live record, `build_track`
+moves what it is at from its row to `Track::lone_agent`, and the row names its engine and model. The
+rows below it are `doing`, `said` and `calls`, its last eight tool calls, latest first.
+`track::add_transcripts` fills in the last two and the open tool's target; each running agent's
+transcript is parsed again only once the file has grown (`running_agent_transcript`). When the agent
+is selected, the Selected pane shows those rows and the track leaves them out. Where that pane is only
+two lines high (below 100 columns or 30 rows) they stay on the track.
+
+**Ahead.** With one call running, whatever its kind, the `ahead` table takes the rows left below it: each
+waiting phase's usual time, its range, `runs N of M` and its `description:` (`Track::ahead`,
+`flow_track::ahead_rows`). It gives up its rows from the end, then its rule, before the agent gives up
+any. A phase with neither a history nor a description has no row.
 
 **Too little room.** `track::fit_rows` gives every lane its row first, then the running calls,
 taking from the lane with the most when they don't all fit, and shares what is left among the
