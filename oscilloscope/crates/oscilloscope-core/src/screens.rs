@@ -1878,12 +1878,9 @@ fn tape_tool_what(
     }
 }
 
-/// A tool's own exit code, read out of its error text (`"/bin/ls
-/// failed (exit 1): ..."`) rather than `meta.exit_code` -- the shell
-/// adapter leaves that field `null` on exactly the failures that
-/// carry one in the message instead (issue #678's Ended/Failed
-/// states: a handled failure's own row, `exit 1 · handled ·
-/// on_error: continue`). `None` when the text has no such substring.
+/// The exit code in a failed tool's error text (`"/bin/ls failed
+/// (exit 1): ..."`): a state from an older engine has it only there,
+/// with `meta.exit_code` `null`. `record::failure` reads both.
 pub(crate) fn tape_exit_code(error: &str) -> Option<&str> {
     let after = error.split_once("(exit ")?.1;
     after.split(')').next()
@@ -2622,10 +2619,9 @@ fn tape_row_content(
                 let call_status = tape_http_call_status_prefix(row, node, plan);
                 (format!("{call_status}✗ {error}"), None, tokens)
             } else if row.status.kind == StatusKind::FailedHandled {
-                let error = node.and_then(|n| n.error.clone()).unwrap_or_default();
                 let call_status = tape_http_call_status_prefix(row, node, plan);
-                let exit = tape_exit_code(&error)
-                    .map(|c| format!("exit {c} · "))
+                let exit = (crate::record::failure(node).0)
+                    .map(|exit| format!("{exit} · "))
                     .unwrap_or_default();
                 let mode = tape_on_error_word(plan, &row.path);
                 let mode_text = if mode.is_empty() {
