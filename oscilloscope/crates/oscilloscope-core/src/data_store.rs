@@ -917,7 +917,7 @@ fn written_by(row: &Row, node: &NodeMeta<'_>, ctx: &TrackCtx<'_>) -> String {
                 parts.push(format!("{done} of {total} passes"));
             }
         }
-        _ => parts.push("use".to_string()),
+        kind => parts.push(kind.label().to_string()),
     }
     one_line(&parts.join(" · "))
 }
@@ -1543,6 +1543,24 @@ mod tests {
                 shown.selected.unwrap().reference.as_deref(),
                 Some("{{prime.count.value.total}}")
             );
+        }
+    }
+
+    #[test]
+    fn by_names_the_kind_of_the_step() {
+        let doc = "name: d\neffects:\n  - {type: yield, name: note, template: hi}\n  - type: dynamic\n    name: both\n    effects:\n      - {type: yield, name: a, template: hi}\n      - {type: yield, name: b, template: hi}\n";
+        let plan = plan_of(&[("d.yml", doc)]);
+        let hi = json!({"value": "hi", "meta": done()});
+        let state = json!({"prime": {
+            "value": true,
+            "meta": done(),
+            "note": hi,
+            "both": {"value": true, "meta": done(), "a": hi, "b": hi},
+        }});
+        for (path, by) in [("prime.note", "yield"), ("prime.both", "dynamic")] {
+            let shown = screen(&plan, &state, TIME, Some(path), &[]);
+            let entry = shown.selected.unwrap();
+            assert_eq!((&*entry.path, entry.by.as_deref()), (path, Some(by)));
         }
     }
 
