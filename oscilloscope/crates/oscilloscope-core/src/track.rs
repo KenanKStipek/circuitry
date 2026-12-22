@@ -281,7 +281,12 @@ fn at_once(rows: &[OpenRow]) -> String {
 fn pass_text(row: &Row, ctx: &TrackCtx<'_>) -> String {
     format!(
         "pass {}",
-        crate::level::loop_progress_count_text(row, ctx.flat, ctx.plan)
+        crate::level::loop_started_count_text(
+            row,
+            ctx.flat,
+            ctx.plan,
+            ctx.model.loop_passes_started(&row.path),
+        )
     )
 }
 
@@ -1017,13 +1022,16 @@ mod tests {
 
     /// The track of `document` at the run's own level, as `state` has it.
     fn track_of(document: &str, state: &Value) -> Track {
+        track_with(document, state, &mut crate::model::RunModel::new())
+    }
+
+    fn track_with(document: &str, state: &Value, model: &mut crate::model::RunModel) -> Track {
         let plan = plan_of(document);
-        let mut model = crate::model::RunModel::new();
         let rendered = crate::render::build_folded(
             "main.yml",
             "watch",
             &plan,
-            &mut model,
+            model,
             Some(state),
             crate::model::ProcessState::Running,
             0.0,
@@ -1039,7 +1047,7 @@ mod tests {
             &rendered.header,
             Some(state),
             &chrono::FixedOffset::east_opt(0).unwrap(),
-            &model,
+            model,
             NOW,
             "prime",
         )
@@ -1467,6 +1475,31 @@ mod tests {
             assert_eq!(names, [name]);
             assert_eq!(followed_row(&track), Some("prime.files.iter_1.save"));
         }
+    }
+
+    /// The state can be a second behind the events: the rule counts the
+    /// pass the events say has started.
+    #[test]
+    fn a_sequential_loops_pass_count_follows_events_ahead_of_the_state() {
+        let document = "name: main\neffects:\n  - type: loop\n    name: rounds\n    while: {mode: cel, expr: \"true\"}\n    max_iterations: 3\n    body:\n      - {type: tool, name: step, provider: shell, params: {command: \"true\", allowed_commands: [\"true\"]}}\n";
+        let running = json!({"value": null, "meta": {"created_at": FIRST, "completed_at": null, "provider": "shell"}});
+        let state = json!({"prime": {"meta": {"created_at": FIRST}, "rounds": {
+            "value": null,
+            "meta": {"created_at": FIRST, "completed_at": null, "progress": {"done": 0, "total": 3}},
+            "iter_0": {"step": running},
+        }}});
+        let mut model = crate::model::RunModel::new();
+        let pass = |track: Track| track.opened[0].section.clone().map(|(_, text)| text);
+        let track = track_with(document, &state, &mut model);
+        assert_eq!(pass(track).as_deref(), Some("pass 1 of ≤3"));
+        model.observe_event(&crate::observe::Event::Start {
+            ts: NOW.to_string(),
+            id: None,
+            path: "prime.rounds.iter_1.step".to_string(),
+            label: None,
+        });
+        let track = track_with(document, &state, &mut model);
+        assert_eq!(pass(track).as_deref(), Some("pass 2 of ≤3"));
     }
 
     /// Between two tool calls the text has no tool, and the transcript

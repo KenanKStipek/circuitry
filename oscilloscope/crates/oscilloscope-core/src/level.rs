@@ -575,6 +575,18 @@ pub(crate) fn loop_progress_count_text(
     flat: &BTreeMap<String, NodeMeta>,
     plan: &PlanTree,
 ) -> String {
+    loop_started_count_text(row, flat, plan, 0)
+}
+
+/// [`loop_progress_count_text`] for a loop `--events` says has started
+/// `started` passes (`RunModel::loop_passes_started`): the state can be
+/// up to a second behind.
+pub(crate) fn loop_started_count_text(
+    row: &Row,
+    flat: &BTreeMap<String, NodeMeta>,
+    plan: &PlanTree,
+    started: u64,
+) -> String {
     let progress = row.loop_progress.unwrap_or(LoopProgress {
         done: 0,
         total: None,
@@ -582,7 +594,7 @@ pub(crate) fn loop_progress_count_text(
     });
     let running = edge_style(row.status.kind) == EdgeStyle::Live;
     let current = if running {
-        progress.done.saturating_add(1)
+        progress.done.saturating_add(1).max(started)
     } else {
         progress.done.max(1)
     };
