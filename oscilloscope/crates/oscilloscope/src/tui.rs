@@ -14724,7 +14724,7 @@ fn draw_store(
             ..inner
         },
         header,
-        false,
+        TotalsRowForm::Full,
         None,
         Some(border_color),
         ctx,
@@ -19487,7 +19487,7 @@ mod golden_tests {
                 .unwrap();
             let Some(&code) = keys.next() else { break };
             let key = crossterm::event::KeyEvent::from(code);
-            app.handle_key(key, &[], &[], true, false, &[]);
+            app.handle_key(key, &[], &[], true, false, None);
         }
         let borders = terminal.backend().to_string();
         format!("{}\n{borders}", pane_text(&terminal))
@@ -27380,7 +27380,7 @@ mod tape_frame_goldens {
         let next = app.flow_opened_rows[at.unwrap() + 1].clone();
         assert!(at.unwrap() > 0, "not the first row, which `↓` starts from");
         let down = KeyEvent::new(KeyCode::Down, KeyModifiers::NONE);
-        app.handle_key(down, &[], &[], true, false, &[]);
+        app.handle_key(down, &[], &[], true, false, None);
         assert_eq!(app.selected_path, Some(next));
     }
 
@@ -27779,7 +27779,7 @@ mod tape_frame_goldens {
             let rows = crate::keys::visible_rows_for_tape(&app);
             let rows: Vec<&oscilloscope_core::render::Row> = rows.iter().collect();
             let key = crossterm::event::KeyEvent::new(code, crossterm::event::KeyModifiers::NONE);
-            app.handle_key(key, &rows, &[], false, false, &[]);
+            app.handle_key(key, &rows, &[], false, false, None);
         }
         let buffer = terminal.backend().buffer();
         let line = |y| {
