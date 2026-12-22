@@ -5991,14 +5991,14 @@ fn attach_recent_run(
 
 /// One All screen tile's own ingestion (issue #698, §2.6): the same
 /// live-state poller/events tailer/differ/[`RunModel`] a single-run
-/// attach keeps, plus the compiled plan from the registry's own
-/// orchestration/config paths -- unlike a Select-opened single-run
-/// attach (`attach_discovered_run`'s own `PlanTree::empty()`), a
-/// tile needs the real plan to show its own rows ahead at all. A
-/// document that no longer compiles (edited or removed since this
-/// osi discovered the run) falls back to the same empty plan a
-/// single-run attach already accepts; observations alone still
-/// carry the tile's own finished and running rows.
+/// attach keeps, plus the plan compiled from the registry's own
+/// orchestration/config paths, which a tile needs to show its own
+/// rows ahead at all. A tile compiles it with no inputs, where a run
+/// attached from Select compiles its plan with the run's own
+/// ([`WatchPlan`], issue #933). A document that doesn't compile
+/// (edited or removed since this osi discovered the run) leaves the
+/// plan empty; observations alone still carry the tile's own finished
+/// and running rows.
 struct AllRunSlot {
     run: oscilloscope_core::discovery::DiscoveredRun,
     document_label: String,
