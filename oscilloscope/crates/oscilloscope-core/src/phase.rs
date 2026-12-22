@@ -53,6 +53,14 @@ pub struct PhaseUsual {
     pub runs: usize,
 }
 
+impl PhaseUsual {
+    /// Whether it did work in at least half of the runs: only such a
+    /// phase counts in what is left of a run.
+    pub fn usually_works(&self) -> bool {
+        self.worked_runs * 2 >= self.runs
+    }
+}
+
 /// A waiting phase that did work in fewer than half of the runs.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RarerPhase {
@@ -384,17 +392,28 @@ fn median(sorted: &[f64]) -> Option<f64> {
     Some((sorted[sorted.len() / 2 - 1] + upper) / 2.0)
 }
 
-/// What is left of the run: the running phases, and every waiting phase
-/// that did work in at least half of the runs. It holds until `model`
-/// observes something new; only [`RunEta::remaining_s`] needs the time.
-pub fn run_eta(phases: &[PhaseUsual], model: &RunModel, plan: &PlanTree) -> RunEta {
-    if model.run_ended_by_events() || phases.iter().all(|phase| phase.usual_s.is_none()) {
-        return RunEta::default();
-    }
-    let paths: Vec<String> = phases.iter().map(|p| format!("prime.{}", p.name)).collect();
-    let started: Vec<Option<&str>> = phases
+/// Where the run is with one of its phases.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum PhaseStage<'a> {
+    Waiting,
+    /// The run went past it without running it, or took the other
+    /// branch.
+    Passed,
+    /// Since when.
+    Running(&'a str),
+    Ended,
+}
+
+/// The stage of each of `names`, the run's phases in plan order.
+pub(crate) fn phase_stages<'a>(
+    names: &[&str],
+    model: &'a RunModel,
+    plan: &PlanTree,
+) -> Vec<PhaseStage<'a>> {
+    let paths: Vec<String> = names.iter().map(|p| format!("prime.{p}")).collect();
+    let started: Vec<Option<&str>> = names
         .iter()
-        .map(|phase| model.phase_started_at(&phase.name))
+        .map(|name| model.phase_started_at(name))
         .collect();
     let started_paths: HashSet<&str> = paths
         .iter()
@@ -404,10 +423,10 @@ pub fn run_eta(phases: &[PhaseUsual], model: &RunModel, plan: &PlanTree) -> RunE
         .collect();
     // The run's own order: a phase a resumed run reuses can come after
     // one it has yet to run.
-    let ran_here: Vec<bool> = phases
+    let ran_here: Vec<bool> = names
         .iter()
         .zip(&started)
-        .map(|(phase, ts)| ts.is_some() && !model.phase_reused(&phase.name))
+        .map(|(name, ts)| ts.is_some() && !model.phase_reused(name))
         .collect();
     let ran_here_paths: HashSet<&str> = paths
         .iter()
@@ -416,44 +435,57 @@ pub fn run_eta(phases: &[PhaseUsual], model: &RunModel, plan: &PlanTree) -> RunE
         .map(|(path, _)| path.as_str())
         .collect();
     let last_started = ran_here.iter().rposition(|ran| *ran);
-
-    let mut running = Vec::new();
-    let mut waiting_s = 0.0;
-    let mut rarer = Vec::new();
-    for (index, phase) in phases.iter().enumerate() {
+    let stage = |(index, name): (usize, &&str)| {
         if let Some(start_ts) = started[index] {
-            if let (false, Some(usual_s)) = (model.phase_ended(&phase.name), phase.usual_s) {
-                running.push((start_ts.to_string(), usual_s));
-            }
-            continue;
+            return if model.phase_ended(name) {
+                PhaseStage::Ended
+            } else {
+                PhaseStage::Running(start_ts)
+            };
         }
-        // The run went past it, or took the other branch.
         let path = paths[index].as_str();
         let passed = if plan.has_plan() {
-            let went_past = plan
-                .later_siblings(path)
-                .iter()
-                .any(|other| ran_here_paths.contains(other.as_str()));
-            went_past
-                || plan
-                    .branch_alternates(path)
-                    .iter()
-                    .any(|other| started_paths.contains(other.as_str()))
+            let ran_after = |other: &String| ran_here_paths.contains(other.as_str());
+            let started_beside = |other: &String| started_paths.contains(other.as_str());
+            plan.later_siblings(path).iter().any(ran_after)
+                || plan.branch_alternates(path).iter().any(started_beside)
         } else {
             last_started.is_some_and(|last| index < last)
         };
-        let Some(usual_s) = phase.usual_s.filter(|_| !passed) else {
+        if passed {
+            PhaseStage::Passed
+        } else {
+            PhaseStage::Waiting
+        }
+    };
+    names.iter().enumerate().map(stage).collect()
+}
+
+/// What is left of the run: the running phases, and every waiting phase
+/// that did work in at least half of the runs. It holds until `model`
+/// observes something new; only [`RunEta::remaining_s`] needs the time.
+pub fn run_eta(phases: &[PhaseUsual], model: &RunModel, plan: &PlanTree) -> RunEta {
+    if model.run_ended_by_events() || phases.iter().all(|phase| phase.usual_s.is_none()) {
+        return RunEta::default();
+    }
+    let names: Vec<&str> = phases.iter().map(|phase| phase.name.as_str()).collect();
+    let mut running = Vec::new();
+    let mut waiting_s = 0.0;
+    let mut rarer = Vec::new();
+    for (phase, stage) in phases.iter().zip(phase_stages(&names, model, plan)) {
+        let Some(usual_s) = phase.usual_s else {
             continue;
         };
-        if phase.worked_runs * 2 >= phase.runs {
-            waiting_s += usual_s;
-        } else {
-            rarer.push(RarerPhase {
+        match stage {
+            PhaseStage::Ended | PhaseStage::Passed => {}
+            PhaseStage::Running(start_ts) => running.push((start_ts.to_string(), usual_s)),
+            PhaseStage::Waiting if phase.usually_works() => waiting_s += usual_s,
+            PhaseStage::Waiting => rarer.push(RarerPhase {
                 name: phase.name.clone(),
                 usual_s,
                 worked_runs: phase.worked_runs,
                 runs: phase.runs,
-            });
+            }),
         }
     }
     RunEta {

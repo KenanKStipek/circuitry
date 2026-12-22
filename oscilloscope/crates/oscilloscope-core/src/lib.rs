@@ -33,6 +33,7 @@ pub mod registry;
 pub mod render;
 pub mod screens;
 pub mod select;
+pub mod spending;
 pub mod store;
 pub mod summary;
 pub mod supervise;
