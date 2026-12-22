@@ -2920,8 +2920,9 @@ is on screen, and only what was added since the last read
 document names is added to by every run, so a call belongs to a step
 only when it ended between the step's `created_at` and its
 `completed_at` (`data_store::written_files`). A file is one row however
-often it was written, named from the agent's `cwd`, with its last write
-and that write's step. The size is `—`: osi doesn't read the file. A
+often it was written and whatever the writer's `cwd`: rows are told
+apart by the full path, and named as the last write has it, from that
+agent's `cwd`. A row has that write's time and step. The size is `—`: osi doesn't read the file. A
 quiet line says that shell commands can write files osi doesn't see.
 
 **Calls Out** has a row for each step whose provider is HTTP, MCP,

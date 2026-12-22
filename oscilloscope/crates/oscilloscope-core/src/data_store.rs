@@ -100,7 +100,8 @@ const MERGED: char = '+';
 /// The row that holds the files and the calls out.
 pub const SECTIONS_PATH: &str = "files+";
 
-/// The path of a file's row starts with it, and goes on with its name.
+/// The path of a file's row starts with it, and goes on with the file's
+/// own.
 const FILE_PATH: &str = "file:";
 
 /// The path of a call out's row starts with it, and goes on with its
@@ -1247,9 +1248,10 @@ struct WrittenFile {
 }
 
 /// The files the agents wrote or edited, the last one last. A file is
-/// one row however often it was written, with its last write.
+/// one row however often and from wherever it was written, with its last
+/// write.
 fn written_files(calls: &FileCalls, flat: &BTreeMap<String, NodeMeta<'_>>) -> Vec<WrittenFile> {
-    let mut files: BTreeMap<(String, String), WrittenFile> = BTreeMap::new();
+    let mut files: BTreeMap<String, WrittenFile> = BTreeMap::new();
     for (step, calls) in calls {
         let Some(node) = flat.get(step) else {
             continue;
@@ -1276,19 +1278,23 @@ fn written_files(calls: &FileCalls, flat: &BTreeMap<String, NodeMeta<'_>>) -> Ve
                 .and_then(|rest| rest.strip_prefix('/'))
                 .filter(|_| !cwd.is_empty())
                 .unwrap_or(&call.target);
+            // Steps with another `cwd` can write the same file.
+            let path = match name.starts_with('/') {
+                true => name.to_string(),
+                false => format!("{cwd}/{name}"),
+            };
             let file = WrittenFile {
-                path: format!("{FILE_PATH}{cwd}/{name}"),
+                path: format!("{FILE_PATH}{path}"),
                 name: one_line(name),
                 edited: call.edited,
                 at: call.at.clone(),
                 step: step.clone(),
             };
-            let key = (cwd.to_string(), name.to_string());
-            let is_older = files.get(&key).is_some_and(|known| {
+            let is_older = files.get(&path).is_some_and(|known| {
                 crate::observe::duration_seconds(&known.at, &file.at).is_some_and(|s| s < 0.0)
             });
             if !is_older {
-                files.insert(key, file);
+                files.insert(path, file);
             }
         }
     }
@@ -2595,6 +2601,8 @@ mod tests {
                 vec![
                     file_call("/w/a/notes.md", false, 12),
                     file_call("/w/a/src/a.rs", true, 14),
+                    // The second pass writes it too, from its own `cwd`.
+                    file_call("/etc/hosts", false, 16),
                     file_call("/w/a/notes.md", true, 30),
                     // A transcript several steps share has their calls too.
                     file_call("/w/a/earlier.md", false, 5),
