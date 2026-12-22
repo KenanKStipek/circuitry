@@ -2513,12 +2513,11 @@ still-running process whose one agent went quiet) instead folds
 straight into the exact pair, since nothing is updating it any more
 to call it live -- `runtime.last_run.totals` never carries it (the
 attempt never finished), so without this a cancelled run's own agent
-tokens would simply vanish from the Totals row. Every share (the
-Tape detail pane's own Share line) now
-divides by this same live-inclusive total, never only what has
-actually finished, which previously let a running agent's own share
-read far past 100% (a run with 35 t finished and an agent already at
-6,650 t once read `19000%`). An All tile's own area-diagram
+tokens would simply vanish from the Totals row. The Tape detail
+pane's own Share line divides by this same live-inclusive total, never
+only what has actually finished, which would let a running agent's own
+share read far past 100% (`19000%` with 35 t finished and an agent at
+6,650 t). An All tile's own area-diagram
 tiles (`store::build_leaf`) read the same helper, so a stale
 leftover there also stops drawing faint once it stops updating. The
 Tape's own token column (`screens::tape_row_tool_tokens`) now draws
@@ -2937,7 +2936,9 @@ into turns following off, and it stays the one shown, as it does after
 `f`. `y` copies the reference with OSC 52 (`FullScreenTerminal::copy`), which reaches
 the terminal's own clipboard over SSH too; the status line says so for
 three seconds. A terminal that doesn't support or allow OSC 52 ignores
-it, and osi can't tell. The other screens' keys do nothing here.
+it, and osi can't tell. `T` (the theme) and `m` (the full-screen step's
+Meta) work here as on every screen; keys that belong to one other screen
+do nothing.
 
 **Files and Calls Out** are at the list's end, each under its heading,
 or both on one row where the list is short of rows or the entry is below
@@ -3439,7 +3440,7 @@ confirm quitting against), and `c` "inert · launched only", not
 "cancel · confirms" (only a run `osi` launched itself can ever be
 cancelled). `signal_help_keys_rows`/`flow_help_keys_rows`/
 `store_help_keys_rows`/`tape_help_keys_rows` each take an `is_watch`
-flag for exactly this (the Tape's own Keys page, issue #738, now lists `c` too).
+flag for exactly this (the Tape's own Keys page, issue #738, lists `c` too).
 
 With no running orchestrations, the empty Select shows where
 discovery looked, and a Recent Runs table built from
@@ -4452,7 +4453,7 @@ otherwise run past the data window's own right edge (`tui::draw_signal_step_rows
 exactly there, drawn whole -- the same rule the burst labels above it already follow. A tool bar's own
 length (its own count of bar characters standing for its duration) is never changed by this, only where it
 starts. One that still cannot be drawn whole even moved all the way to the window's own left edge is cut
-with `⋯` instead, the same mark `store_cut_spans` already uses for a tile's own
+with `⋯` instead, the same mark `store_cut_spans` uses for a tile's own
 lines, never left clipped with no mark at all.
 
 **Zoom gains a fit-to-run step, and `Home`/`End` (issue #862).** `keys::App::SIGNAL_ZOOM_LEVELS_MS` grows from

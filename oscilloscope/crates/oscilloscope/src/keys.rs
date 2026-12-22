@@ -936,7 +936,7 @@ impl App {
     /// to read in full, and the value otherwise.
     /// `store` is the Store screen as last built, `None` on every
     /// other screen. It is one frame stale at worst, the same way
-    /// `rows`/`state_rows` already are.
+    /// `rows`/`state_rows` are.
     pub fn handle_key(
         &mut self,
         key: KeyEvent,
@@ -1055,7 +1055,7 @@ impl App {
     ) -> Action {
         // Issue #704 rule 4: while the full-screen step is open, its
         // own keys take over first, before any screen's own bindings
-        // below (including the Store's own table navigation just
+        // below (including the Store's own list and value keys just
         // below) -- `[`/`]` step to the previous/next effect in plan
         // order (skipping rows that have not started), ↑↓/PgUp/PgDn/
         // Home/End scroll its content, `esc` closes it. `0`-`3`, `?`,
@@ -1390,9 +1390,8 @@ impl App {
             // there is only one selection to unfold it for.
             KeyCode::Char('m') => self.step_meta_unfolded = !self.step_meta_unfolded,
             KeyCode::Char('f') => self.follow = !self.follow,
-            // Issue #695: `e`/`/` act on the Tape's own rows alone
-            // (§4); gone from the Store, which has no rows of its own
-            // to filter or restrict to errors.
+            // `e`/`/` act on the orchestration tree's rows, which the
+            // Store's list isn't made of.
             KeyCode::Char('e') if self.screen != Screen::Store => {
                 self.errors_only = !self.errors_only;
             }

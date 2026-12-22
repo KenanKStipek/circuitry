@@ -6428,7 +6428,7 @@ fn draw_select_list(
     // height leaves room for) -- the window scrolls to keep it in
     // view, the selected row landing at the window's own bottom edge
     // the moment it would otherwise scroll off, the same rule the
-    // Store table's own cursor already follows.
+    // Store list's own cursor follows.
     let max_visible = inner.height as usize;
     let max_start = rows.len().saturating_sub(max_visible);
     let start = cursor
@@ -12683,7 +12683,7 @@ fn draw_signal_step_rows(
         // this. One that still can't be drawn whole even moved all
         // the way to the window's own left edge is cut with the
         // ellipsis mark instead, the same one store_cut_spans
-        // already uses for a tile's own lines.
+        // uses for a tile's own lines.
         if x as usize + total_len > right_edge as usize {
             if total_len <= available {
                 x = right_edge - total_len as u16;
@@ -14980,9 +14980,8 @@ fn store_cut_keep_len(total_chars: usize, width: usize) -> Option<usize> {
 /// trailing `⋯` in the style of whichever span the cut falls in --
 /// a tile's own text is never wrapped, only clipped by its own rect
 /// otherwise, so a label wider than its tile needs this the same
-/// way `store_cut_label` already cuts a
-/// plain string, through the one shared rule ([`store_cut_keep_len`])
-/// both follow.
+/// way `store_cut_label` cuts a plain string, through the one shared
+/// rule ([`store_cut_keep_len`]) both follow.
 fn store_cut_spans(spans: Vec<Span<'static>>, width: usize) -> Vec<Span<'static>> {
     let total: usize = spans.iter().map(|s| s.content.chars().count()).sum();
     let Some(mut remaining) = store_cut_keep_len(total, width) else {
@@ -15278,9 +15277,9 @@ fn store_cut_label(label: &str, width: usize) -> String {
 /// `fixed_len` already counts the gap after the label, so a label
 /// that exactly fills what's left is kept whole -- never cut one
 /// character early the way `store_cut_label`'s own reserved
-/// trailing space would (that rule is the Store table's own, where
-/// a label flush with its own field still needs a space after it;
-/// here the gap is already in `fixed_len`).
+/// trailing space would (that rule is for a label flush with its own
+/// field, which still needs a space after it; here the gap is in
+/// `fixed_len`).
 fn readings_cut_leading_label(label: &str, fixed_len: usize, line_width: usize) -> String {
     truncate_text(label, line_width.saturating_sub(fixed_len))
 }

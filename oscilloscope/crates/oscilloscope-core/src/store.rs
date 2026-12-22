@@ -681,7 +681,7 @@ fn top_level_fold(weights: &[u64], span: u16) -> (Vec<usize>, Vec<usize>) {
     (kept, merged)
 }
 
-/// The Store's own area diagram, laid out into `w`×`h` cells at
+/// An All tile's area diagram, laid out into `w`×`h` cells at
 /// `(x, y)` (issue #695): `nodes` in plan order, alternating
 /// columns (even depth) and rows (odd depth), areas by
 /// largest-remainder apportionment of each node's own tokens, with
