@@ -2837,14 +2837,14 @@ impl RunModel {
                 .and_then(Vec::pop)
             {
                 let interval = &mut self.step_intervals[index];
-                let had_tokens = interval.tokens_received.is_some();
+                let tokens_before = (interval.tokens_sent, interval.tokens_received);
                 self.seen_cost.remove(interval);
                 interval.tokens_sent = tokens_sent;
                 interval.tokens_received = tokens_received;
                 interval.cost_usd = cost_usd;
                 interval.tokens_cached_in = tokens_cached_in;
                 self.seen_cost.add(interval);
-                if !had_tokens && (tokens_sent.is_some() || tokens_received.is_some()) {
+                if tokens_before != (tokens_sent, tokens_received) {
                     self.backfilled_intervals.push(index);
                 }
                 if tokens_sent.is_some() {
@@ -2945,10 +2945,10 @@ impl RunModel {
         &self.step_intervals
     }
 
-    /// The indices in [`Self::step_intervals`] of the intervals that
-    /// got their tokens after they were pushed, in the order they got
-    /// them, each once: a tool's `end` line has none, so in most runs
-    /// that is nearly every step. Only ever grows.
+    /// The indices in [`Self::step_intervals`] of the intervals whose
+    /// tokens changed after they were pushed, in the order they did,
+    /// each once: a tool's `end` line has none, so in most runs that is
+    /// nearly every step. Only ever grows.
     pub(crate) fn backfilled_intervals(&self) -> &[usize] {
         &self.backfilled_intervals
     }

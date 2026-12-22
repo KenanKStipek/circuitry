@@ -1134,8 +1134,9 @@ struct StepsUsage {
 #[derive(Debug, Clone, Default)]
 struct FinishedSteps {
     usage: StepsUsage,
-    /// How many of [`RunModel::step_intervals`].
-    intervals_added: usize,
+    /// What each of [`RunModel::step_intervals`] added so far is in
+    /// `usage` with: nothing for one without tokens or a usual figure.
+    counted: Vec<StepsUsage>,
     /// How many of [`RunModel::backfilled_intervals`].
     backfills_added: usize,
     /// How many intervals were read to get here.
@@ -1148,38 +1149,44 @@ impl FinishedSteps {
     fn add_new(&mut self, header: &crate::render::Header, model: &RunModel, plan: &PlanTree) {
         let intervals = model.step_intervals();
         let backfilled = model.backfilled_intervals();
-        // One past `intervals_added` has its tokens when it is added
-        // below; one before it had none then, so added nothing.
+        // One not counted yet has its tokens when it is added below.
         for &index in &backfilled[self.backfills_added..] {
-            if index < self.intervals_added {
-                self.add(&intervals[index], header, plan);
+            if let Some(&before) = self.counted.get(index) {
+                let now = self.read(&intervals[index], header, plan);
+                self.usage.used = self.usage.used - before.used + now.used;
+                self.usage.usual = self.usage.usual - before.usual + now.usual;
+                self.counted[index] = now;
             }
         }
-        for interval in &intervals[self.intervals_added..] {
-            self.add(interval, header, plan);
+        for interval in &intervals[self.counted.len()..] {
+            let now = self.read(interval, header, plan);
+            self.usage.used += now.used;
+            self.usage.usual += now.usual;
+            self.counted.push(now);
         }
         self.backfills_added = backfilled.len();
-        self.intervals_added = intervals.len();
     }
 
-    fn add(
+    /// What `interval` counts for as its tokens stand.
+    fn read(
         &mut self,
         interval: &crate::model::StepInterval,
         header: &crate::render::Header,
         plan: &PlanTree,
-    ) {
+    ) -> StepsUsage {
         #[cfg(test)]
         {
             self.intervals_read += 1;
         }
         if interval.tokens_sent.is_none() && interval.tokens_received.is_none() {
-            return;
+            return StepsUsage::default();
         }
-        if let Some(usual) = step_usual_tokens(&interval.path, plan, header) {
-            self.usage.used +=
-                interval.tokens_sent.unwrap_or(0) + interval.tokens_received.unwrap_or(0);
-            self.usage.usual += usual;
-        }
+        step_usual_tokens(&interval.path, plan, header).map_or_else(StepsUsage::default, |usual| {
+            StepsUsage {
+                used: interval.tokens_sent.unwrap_or(0) + interval.tokens_received.unwrap_or(0),
+                usual,
+            }
+        })
     }
 }
 
@@ -2785,6 +2792,34 @@ mod tests {
         assert_eq!(steps.usage, StepsUsage { used, usual });
         assert_eq!(steps.usage, added_at_once(&header, &model, &plan).usage);
         assert_eq!(steps.intervals_read as u64, STEPS + STEPS * 3 / 4);
+    }
+
+    /// The state can hold one of a step's two counts when its `end` line
+    /// arrives, and both later. The step's part of the sum then changes
+    /// with them.
+    #[test]
+    fn a_step_counted_with_one_count_is_counted_again_with_both() {
+        let (header, mut model, plan) = header_and_model_with_one_known_step();
+        let mut steps = added_at_once(&header, &model, &plan);
+        let ts = "2026-01-01T00:00:02Z";
+        let see = |model: &mut RunModel, tokens_sent: Option<u64>, tokens_received: u64| {
+            let state = json!({"prime": {"a": {"value": "x", "meta": {
+                "created_at": ts, "completed_at": ts, "prompt_sent": "p",
+                "tokens_sent": tokens_sent, "tokens_received": tokens_received,
+            }}}});
+            draw_tile(&plan, model, Some(&state), ts, &DocumentStats::default());
+        };
+        model.observe_event(&event_start(3, "prime.a", ts));
+        see(&mut model, None, 20);
+        model.observe_event(&event_end(3, "prime.a", ts));
+        steps.add_new(&header, &model, &plan);
+        let usage = |used| StepsUsage { used, usual: 200 };
+        assert_eq!(steps.usage, usage(150 + 20));
+
+        see(&mut model, Some(90), 25);
+        steps.add_new(&header, &model, &plan);
+        assert_eq!(steps.usage, usage(150 + 90 + 25));
+        assert_eq!(steps.usage, added_at_once(&header, &model, &plan).usage);
     }
 
     /// Two runs watched one after the other never share a sum.
