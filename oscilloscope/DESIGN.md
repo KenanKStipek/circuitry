@@ -4640,8 +4640,8 @@ rule points up at the phase when the phase is on the track's last row. Below the
   A prompt reads `thinking 2.0s` or `writing · 210 t`; a tool the last line of its output, or its
   command before it has written any; an agent its turn, its open tool with the tool's target, and
   its context size. The state has no target for an open tool, so
-  `TranscriptView::open_target` reads it from the agent's transcript, only while a tool is open. A finished call shows its tokens, or a tool's last line of
-  output, or `exit N`.
+  `TranscriptView::open_target` reads it from the agent's transcript, only while a tool is open. A
+  finished call shows its tokens, or a tool's last line of output, or `exit N`.
 
 The passes of a loop whose body is one call are calls themselves, one row each. Calls come in one
 order: the running ones in plan order, then the finished ones, latest first, then the waiting ones.
@@ -4664,7 +4664,7 @@ two lines high (below 100 columns or 30 rows) they stay on the track.
 **Ahead.** With one call running, whatever its kind, the `ahead` table takes the rows left below it: each
 waiting phase's usual time, its range, `runs N of M` and its `description:` (`Track::ahead`,
 `flow_track::ahead_rows`). It gives up its rows from the end, then its rule, before the agent gives up
-any. A phase with neither a history nor a description has no row.
+any. A phase with no history has no figures, and one with no `description:` ends there.
 
 **Too little room.** `track::fit_rows` gives every lane its row first, then the running calls,
 taking from the lane with the most when they don't all fit, and shares what is left among the

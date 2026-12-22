@@ -44,8 +44,7 @@ pub struct Track {
 
 impl Track {
     /// The waiting phases to list below the only running call; none
-    /// when more than one runs. A phase with nothing to say but its
-    /// name is on the track already.
+    /// when more than one runs.
     pub fn ahead(&self) -> Vec<&Phase> {
         let running: usize = self.opened.iter().map(|o| o.running_calls).sum();
         if running != 1 || self.run_ended {
@@ -54,7 +53,6 @@ impl Track {
         self.phases
             .iter()
             .filter(|p| p.status == StatusKind::Pending)
-            .filter(|p| p.usual.is_some() || p.description.is_some())
             .collect()
     }
 }
@@ -1407,7 +1405,8 @@ mod tests {
     }
 
     /// Only the run's own phases have figures in the history, and only
-    /// a phase that waits says what it is for.
+    /// a phase that waits says what it is for. One with neither is
+    /// still ahead.
     #[test]
     fn a_waiting_phase_has_its_figures_and_its_description() {
         let document = "name: main\neffects:\n  - {name: one, type: tool, provider: shell, description: First., params: {command: ls}}\n  - {name: two, type: tool, provider: shell, description: Second., params: {command: ls}}\n  - {name: three, type: tool, provider: shell, params: {command: ls}}\n";
@@ -1462,7 +1461,7 @@ mod tests {
             ]
         );
         let ahead: Vec<&str> = track.ahead().iter().map(|p| p.name.as_str()).collect();
-        assert_eq!(ahead, ["two"], "the only running call is a tool");
+        assert_eq!(ahead, ["two", "three"], "the only running call is a tool");
     }
 
     /// A branch that started before the one written above it doesn't

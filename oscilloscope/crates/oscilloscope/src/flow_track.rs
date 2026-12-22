@@ -1017,6 +1017,25 @@ effects:
         assert_eq!(below_the_rule(&rows)[..3], [AGENT_ROWS[0], doing, ""]);
     }
 
+    #[test]
+    fn a_waiting_phase_without_a_history_or_a_description_has_its_name_ahead() {
+        let mut track = lone_agent_track(&[]);
+        for phase in &mut track.phases {
+            phase.usual = None;
+        }
+        let rows = drawn(&track, (90, 24), "▾ Now", None);
+        let below = below_the_rule(&rows);
+        assert!(below[3].starts_with(" ╶─ ahead  ──"), "{}", below[3]);
+        assert_eq!(
+            below[4..],
+            [
+                "    · ship    Writes the release note.",
+                "    · fix",
+                "    · report",
+            ]
+        );
+    }
+
     /// The table gives up its rows from the end, then its rule, and only
     /// then does the agent.
     #[test]
