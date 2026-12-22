@@ -24531,6 +24531,39 @@ mod tape_frame_goldens {
         }
     }
 
+    /// How a drawn cell differs from the frame's, if it does.
+    fn cell_mismatch(
+        cell: &ratatui::buffer::Cell,
+        &(expected_ch, expected_style): &(char, MockCellStyle),
+    ) -> Option<String> {
+        let actual_bold = cell.modifier.contains(Modifier::BOLD);
+        let actual_dim = cell.modifier.contains(Modifier::DIM);
+        let actual_ch = cell.symbol().chars().next().unwrap_or(' ');
+        // Issue #695: a space cell's own foreground, weight
+        // and dimness are invisible -- a mockup's blank
+        // cells inherit the style of whatever text sits on
+        // the same row in another tile (`design/tui-design.md`
+        // doesn't draw them that way on purpose; it's an
+        // artefact of the grid the frames were authored on),
+        // so a space compares only its background and
+        // character here, never its fg/bold/dim.
+        let mismatch = if expected_ch == ' ' {
+            actual_ch != expected_ch || cell.bg != expected_style.bg
+        } else {
+            actual_ch != expected_ch
+                || cell.fg != expected_style.fg
+                || cell.bg != expected_style.bg
+                || actual_bold != expected_style.bold
+                || actual_dim != expected_style.dim
+        };
+        mismatch.then(|| {
+            format!(
+                "got {actual_ch:?} fg={:?} bg={:?} bold={actual_bold} dim={actual_dim} -- want {expected_ch:?} fg={:?} bg={:?} bold={} dim={}",
+                cell.fg, cell.bg, expected_style.fg, expected_style.bg, expected_style.bold, expected_style.dim
+            )
+        })
+    }
+
     /// Compares `buffer` against `mock` cell for cell, panicking with
     /// every mismatch found (not just the first) so a real divergence
     /// is reported all at once.
@@ -24553,33 +24586,9 @@ mod tape_frame_goldens {
                 if allowed_cells.contains(&(x, y)) {
                     continue;
                 }
-                let cell = &buffer[(x, y)];
-                let (expected_ch, expected_style) = mock.cells[y as usize][x as usize];
-                let actual_bold = cell.modifier.contains(Modifier::BOLD);
-                let actual_dim = cell.modifier.contains(Modifier::DIM);
-                let actual_ch = cell.symbol().chars().next().unwrap_or(' ');
-                // Issue #695: a space cell's own foreground, weight
-                // and dimness are invisible -- a mockup's blank
-                // cells inherit the style of whatever text sits on
-                // the same row in another tile (`design/tui-design.md`
-                // doesn't draw them that way on purpose; it's an
-                // artefact of the grid the frames were authored on),
-                // so a space compares only its background and
-                // character here, never its fg/bold/dim.
-                let mismatch = if expected_ch == ' ' {
-                    actual_ch != expected_ch || cell.bg != expected_style.bg
-                } else {
-                    actual_ch != expected_ch
-                        || cell.fg != expected_style.fg
-                        || cell.bg != expected_style.bg
-                        || actual_bold != expected_style.bold
-                        || actual_dim != expected_style.dim
-                };
-                if mismatch {
-                    mismatches.push(format!(
-                        "({x},{y}): got {actual_ch:?} fg={:?} bg={:?} bold={actual_bold} dim={actual_dim} -- want {expected_ch:?} fg={:?} bg={:?} bold={} dim={}",
-                        cell.fg, cell.bg, expected_style.fg, expected_style.bg, expected_style.bold, expected_style.dim
-                    ));
+                let expected = &mock.cells[y as usize][x as usize];
+                if let Some(how) = cell_mismatch(&buffer[(x, y)], expected) {
+                    mismatches.push(format!("({x},{y}): {how}"));
                 }
             }
         }
@@ -29482,15 +29491,37 @@ mod tape_frame_goldens {
         );
         assert!(got_row(totals).contains(" Cost —"), "{name}: Totals row");
         let status_line = mock.height - 2;
-        let step = |t: String| t.rsplit(" › ").next().unwrap_or_default().to_string();
+        // The glyph is three cells wide; the step's own name follows it,
+        // or the names of what the step is in.
+        let step = |t: &str| {
+            t.rfind(" › ")
+                .map_or(3, |at| t[..at].chars().count() as u16 + 3)
+        };
+        let (want_line, got_line) = (want_row(status_line), got_row(status_line));
+        let (want_step, got_step) = (step(&want_line), step(&got_line));
+        let from = |t: &str, x: u16| t.chars().skip(x as usize).collect::<String>();
         assert_eq!(
-            step(got_row(status_line)).trim_end(),
-            step(want_row(status_line)).trim_end(),
+            from(&got_line, got_step).trim_end(),
+            from(&want_line, want_step).trim_end(),
             "{name}: status line"
+        );
+        let wrong: Vec<String> = (want_step..mock.width)
+            .zip(got_step..mock.width)
+            .filter_map(|(want_x, got_x)| {
+                let want = &mock.cells[status_line as usize][want_x as usize];
+                let how = cell_mismatch(&buffer[(got_x, status_line)], want)?;
+                Some(format!("({got_x},{status_line}): {how}"))
+            })
+            .collect();
+        assert!(
+            wrong.is_empty(),
+            "{name}: status line:\n{}",
+            wrong.join("\n")
         );
         let mut skipped: Vec<(u16, std::ops::Range<u16>)> =
             (2..totals - 1).map(|y| (y, 1..edge)).collect();
         skipped.push((totals, totals_eta_column(&want_row(totals))..edge));
+        // Compared above, each from its own step's name on.
         skipped.push((status_line, 3..mock.width));
         skipped.push((
             key_bar,
