@@ -2556,8 +2556,9 @@ Flow's own `SelectedDecision` already carries, now reachable for an
 `if` row selected from any screen), Loop (`FocusDetail::Loop`, one
 line per pass read straight from state rather than from whichever
 row list the caller has -- a uniform loop's own passes are routinely
-folded into one `N quick steps` row, with no `Row` of their own left for a list-based reading), the existing Agent
-block, and Meta (`FocusedStep::meta_extra`, every other key the node
+folded into one `N quick steps` row, with no `Row` of their own left
+for a list-based reading), the existing Agent block, and Meta
+(`FocusedStep::meta_extra`, every other key the node
 recorded beyond every section above, folded by default, `m`
 unfolds). The Tape's own `tape_normal_detail_lines` and the Flow's
 own `flow_selected_step_lines` each append these sections after
