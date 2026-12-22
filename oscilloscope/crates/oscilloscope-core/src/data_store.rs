@@ -1992,6 +1992,23 @@ mod tests {
         selected: Option<&str>,
         by_hand: &[(&str, bool)],
     ) -> DataStoreScreen {
+        let by_hand = by_hand.iter().map(|(p, o)| (p.to_string(), *o)).collect();
+        let view = StoreView {
+            selected,
+            follow: selected.is_none(),
+            by_hand: Some(&by_hand),
+            search: None,
+        };
+        screen_of(plan, state, now, &FileCalls::new(), view)
+    }
+
+    fn screen_of(
+        plan: &crate::plan::PlanTree,
+        state: &Value,
+        now: &str,
+        file_calls: &FileCalls,
+        view: StoreView<'_>,
+    ) -> DataStoreScreen {
         let mut model = RunModel::new();
         let ended = !state["prime"]["meta"]["completed_at"].is_null();
         let process = match ended {
@@ -2011,7 +2028,6 @@ mod tests {
             true,
             &Default::default(),
         );
-        let by_hand = by_hand.iter().map(|(p, o)| (p.to_string(), *o)).collect();
         build_data_store(
             &rendered.unfolded_rows,
             &rendered.header,
@@ -2020,13 +2036,8 @@ mod tests {
             &model,
             Some(state),
             now,
-            &FileCalls::new(),
-            StoreView {
-                selected,
-                follow: selected.is_none(),
-                by_hand: Some(&by_hand),
-                search: None,
-            },
+            file_calls,
+            view,
         )
     }
 
@@ -2541,6 +2552,341 @@ mod tests {
             assert_eq!(body_of(&json!(text)), Body::Text(kept.to_string()));
         }
         assert_eq!(value_line(&json!("\u{1b}]0;a title\ntwo"), true), "two");
+    }
+
+    fn at(second: u32) -> String {
+        format!("2026-12-22T01:47:{second:02}.000000+00:00")
+    }
+
+    fn file_call(target: &str, edited: bool, second: u32) -> FileCall {
+        FileCall {
+            target: target.to_string(),
+            edited,
+            at: at(second),
+        }
+    }
+
+    /// Two passes of a loop, each an agent in its own directory.
+    fn two_agents() -> (crate::plan::PlanTree, Value) {
+        let doc = "name: d\neffects:\n  - type: loop\n    name: repos\n    each: {in: input.repos, as: repo}\n    body:\n      - {type: tool, name: edit, provider: claude, params: {prompt: hi}}\n";
+        let agent = |cwd: &str| {
+            json!({"value": "ok", "meta": {
+                "created_at": at(10),
+                "completed_at": at(40),
+                "params_rendered": {"cwd": cwd},
+            }})
+        };
+        let state = json!({"prime": {"value": true, "meta": done(), "repos": {
+            "value": true,
+            "meta": done(),
+            "iter_0": {"edit": agent("/w/a/")},
+            "iter_1": {"edit": agent("/w/b")},
+        }}});
+        (plan_of(&[("d.yml", doc)]), state)
+    }
+
+    #[test]
+    fn a_file_is_one_row_with_its_last_write_and_the_step_that_made_it() {
+        let (plan, state) = two_agents();
+        let calls = FileCalls::from([
+            (
+                "prime.repos.iter_0.edit".to_string(),
+                vec![
+                    file_call("/w/a/notes.md", false, 12),
+                    file_call("/w/a/src/a.rs", true, 14),
+                    file_call("/w/a/notes.md", true, 30),
+                    // A transcript several steps share has their calls too.
+                    file_call("/w/a/earlier.md", false, 5),
+                    file_call("/w/a/later.md", false, 50),
+                ],
+            ),
+            (
+                "prime.repos.iter_1.edit".to_string(),
+                vec![
+                    file_call("/w/b/notes.md", false, 20),
+                    file_call("/etc/hosts", true, 21),
+                ],
+            ),
+            (
+                "prime.gone".to_string(),
+                vec![file_call("/w/a/x", false, 20)],
+            ),
+        ]);
+        let view = StoreView {
+            selected: Some("file:/w/a/notes.md"),
+            ..Default::default()
+        };
+        let shown = screen_of(&plan, &state, TIME, &calls, view);
+        let list = &shown.lists[0];
+        assert_eq!((list.sections, list.file_rows), (Sections::Apart, 4));
+        assert_eq!(
+            list_text(list)[list.state_rows..],
+            [
+                "   src/a.rs |  | edited by repos › pass 1 › edit",
+                "   notes.md |  | written by repos › pass 2 › edit",
+                "   /etc/hosts |  | edited by repos › pass 2 › edit",
+                "❯  notes.md |  | edited by repos › pass 1 › edit",
+            ]
+        );
+        assert_eq!(shown.files_in_all, 4);
+        let entry = shown.selected.unwrap();
+        assert_eq!(entry.names, ["notes.md"]);
+        assert_eq!(entry.written, Some(at(30)));
+        assert_eq!(entry.holds, "a file edited by repos › pass 1 › edit");
+        assert_eq!((entry.reference, entry.body), (None, Body::Nothing));
+        assert_eq!(shown.step.unwrap().path, "prime.repos.iter_0.edit");
+    }
+
+    /// A finished run of one call to each kind of provider, a failed one
+    /// and one that never left the machine.
+    fn calls_out_run() -> (crate::plan::PlanTree, Value) {
+        let steps = [
+            ("get", "http", "url: \"https://api.example.com/v1/items\""),
+            ("ask", "mcp", "server: docs, tool: find"),
+            ("save", "surrealdb", "mode: query"),
+            ("count", "postgres", "mode: query"),
+            ("post", "http", "url: \"https://api.example.com/v1/jobs\""),
+            ("local", "shell", "command: \"true\""),
+        ];
+        let mut doc = "name: d\neffects:\n".to_string();
+        for (name, provider, params) in steps {
+            doc.push_str(&format!(
+                "  - {{name: {name}, type: tool, provider: {provider}, params: {{{params}}}}}\n"
+            ));
+        }
+        let mut second = 0;
+        let mut call = |provider: &str, params: Value, value: Value| {
+            second += 1;
+            json!({"value": value, "meta": {
+                "created_at": at(second), "completed_at": at(second),
+                "provider": provider, "params_rendered": params,
+            }})
+        };
+        let mut get = call(
+            "http",
+            json!({"method": "get", "url": "https://api.example.com/v1/items"}),
+            json!({"items": [1, 2]}),
+        );
+        get["meta"]["status_code"] = json!(200);
+        let db = json!({
+            "mode": "query", "url": "wss://db.example.com/rpc",
+            "namespace": "shop", "database": "orders",
+        });
+        let ask = call(
+            "mcp",
+            json!({"server": "docs", "tool": "find"}),
+            json!("found"),
+        );
+        let save = call("surrealdb", db, json!([]));
+        let count = call("postgres", json!({"mode": "query"}), json!(7));
+        let mut post = call(
+            "http",
+            json!({"method": "post", "url": "https://api.example.com/v1/jobs"}),
+            Value::Null,
+        );
+        post["meta"]["status_code"] = json!(503);
+        post["meta"]["error"] = json!("HTTP 503: try later");
+        let state = json!({"prime": {
+            "value": false,
+            "meta": failed("prime.post failed"),
+            "get": get,
+            "ask": ask,
+            "save": save,
+            "count": count,
+            "post": post,
+            "local": call("shell", json!({"command": "true"}), json!("ok")),
+        }});
+        (plan_of(&[("d.yml", &doc)]), state)
+    }
+
+    #[test]
+    fn a_call_out_is_named_by_its_address_and_says_what_came_back() {
+        let (plan, state) = calls_out_run();
+        let shown = screen(&plan, &state, TIME, Some("call:prime.get"), &[]);
+        let list = &shown.lists[0];
+        assert_eq!(
+            list_text(list)[list.state_rows..],
+            [
+                "❯  GET api.example.com/v1/items | 17 B | 200 · items 2 items",
+                "   docs › find | 5 B | ✓ · found",
+                "   query db.example.com/shop/orders | 2 B | ✓ · 0 items",
+                "   query postgres | 1 B | ✓ · 7",
+                " ✗ POST api.example.com/v1/jobs |  | 503 · HTTP 503: try later",
+            ]
+        );
+        assert_eq!((shown.calls_out, shown.plan_calls_out), (5, true));
+        let entry = shown.selected.unwrap();
+        assert_eq!(entry.reference.as_deref(), Some("{{prime.get.value}}"));
+        let Body::Call { request, reply } = entry.body else {
+            panic!("{:?}", entry.body);
+        };
+        assert_eq!(request["url"], "https://api.example.com/v1/items");
+        assert_eq!(*reply, Body::Json(json!({"items": [1, 2]})));
+        assert_eq!(shown.step.unwrap().path, "prime.get");
+    }
+
+    #[test]
+    fn a_failed_call_out_has_its_error_for_a_reply() {
+        let (plan, state) = calls_out_run();
+        let shown = screen(&plan, &state, TIME, Some("call:prime.post"), &[]);
+        let entry = shown.selected.unwrap();
+        assert!(entry.failed);
+        assert_eq!(entry.holds, "503 · nothing: the call failed");
+        let Body::Call { request, reply } = entry.body else {
+            panic!("{:?}", entry.body);
+        };
+        assert_eq!(request["method"], "post");
+        assert_eq!(*reply, Body::Text("HTTP 503: try later".to_string()));
+    }
+
+    #[test]
+    fn a_list_short_of_rows_folds_one_part_after_another() {
+        let plan = lanes_plan();
+        for engine in ["cof", "electricity"] {
+            let (state, now) = lanes_state(engine, "build");
+            let shown = screen(&plan, &state, &now, None, &[]);
+            let lists: Vec<Vec<String>> = shown.lists.iter().map(list_text).collect();
+            let sections: Vec<Sections> = shown.lists.iter().map(|l| l.sections).collect();
+            assert_eq!(
+                sections,
+                [
+                    Sections::Apart,
+                    Sections::OneRow,
+                    Sections::OneRow,
+                    Sections::OneRow
+                ]
+            );
+            // The finished phases, and the two sections.
+            assert_eq!(
+                lists[1][0],
+                " ▹ input + 3 finished phases | 1.1 kB | 11 values"
+            );
+            assert_eq!(lists[1][1..lists[1].len() - 1], lists[0][6..]);
+            assert_eq!(lists[1].last().unwrap(), " ▹ Files and Calls Out |  | ");
+            // The lane the cursor isn't in.
+            let lane = lists[1].iter().position(|r| r.contains("● repo-b"));
+            let lane = lane.unwrap();
+            assert_eq!(lists[2][..lane], lists[1][..lane]);
+            assert_eq!(
+                lists[2][lane..],
+                [
+                    "   ● repo-b | 2.2 kB | 4 values · plan_files, clean_first, edit_files",
+                    " ▹ Files and Calls Out |  | ",
+                ]
+            );
+            // What the cursor's lane stored before its running step.
+            assert_eq!(lists[3][..3], lists[2][..3]);
+            assert_eq!(
+                lists[3][3],
+                "     ▹ plan_files, clean_first | 1.1 kB | 3 values"
+            );
+            assert_eq!(lists[3][4..], lists[2][6..]);
+            let cursor = |list: &Vec<String>| list.iter().find(|r| r.starts_with('❯')).cloned();
+            for list in &lists {
+                assert_eq!(cursor(list), cursor(&lists[0]));
+                assert!(cursor(list).unwrap().contains("src/orders/mapper.cs"));
+            }
+        }
+    }
+
+    #[test]
+    fn a_group_opened_by_hand_is_not_merged_away() {
+        let (state, now) = lanes_state("cof", "build");
+        let by_hand = [("prime.setup", true), ("files+", true)];
+        let shown = screen(&lanes_plan(), &state, &now, None, &by_hand);
+        let list = &shown.lists[1];
+        let rows = list_text(list);
+        assert_eq!(rows[0], " ▹ input + 2 finished phases | 993 B | 8 values");
+        assert!(rows[1].starts_with(" ▾ setup"), "{rows:#?}");
+        assert_eq!(list.sections, Sections::Opened);
+        assert_eq!(rows[list.state_rows], " ▾ Files and Calls Out |  | ");
+        assert_eq!(rows.len(), list.state_rows + 2);
+        assert_eq!(list.rows.last().unwrap().name, SHELL_NOTE);
+    }
+
+    #[test]
+    fn a_merged_row_says_what_it_stands_for_while_the_cursor_is_on_it() {
+        let (state, now) = lanes_state("cof", "build");
+        let shown = screen(&lanes_plan(), &state, &now, Some("input+"), &[]);
+        let list = &shown.lists[1];
+        assert_eq!(list.cursor, Some(0));
+        let entry = shown.entry(list).unwrap();
+        assert_eq!(entry.names, ["input + 3 finished phases"]);
+        // With nothing folded the cursor is on the first of them.
+        let whole = &shown.lists[0];
+        assert_eq!(whole.cursor, Some(0));
+        assert_eq!(shown.entry(whole).unwrap().path, "input");
+    }
+
+    fn search<'a>(text: &'a str) -> StoreView<'a> {
+        StoreView {
+            follow: true,
+            search: Some(text),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_search_lists_the_entries_whose_key_or_value_has_the_text() {
+        let (state, now) = lanes_state("cof", "build");
+        let plan = lanes_plan();
+        let find = |text| screen_of(&plan, &state, &now, &FileCalls::new(), search(text));
+        let shown = find("MAPPER to");
+        let rows = text(&shown);
+        assert_eq!(
+            rows,
+            [
+                " ● build | 479 B | 1 value",
+                "   ● repo-a | 479 B | 1 value",
+                "     ● edit_files | 479 B | 1 value",
+                "❯        src/orders/mapper.cs | 479 B | Changed mapper to carry the delivery window.",
+            ]
+        );
+        assert_eq!(shown.search.as_deref(), Some("MAPPER to"));
+        // What is found isn't folded to fit, and the title counts it all.
+        for list in &shown.lists {
+            assert_eq!(list_text(list)[..list.state_rows], rows);
+        }
+        assert_eq!(shown.values, 21);
+        // A folded phase opens to what was found in it.
+        assert!(
+            text(&find("restore"))
+                .iter()
+                .any(|r| r.contains("restore |"))
+        );
+        let none = find("no such text");
+        assert_eq!(none.lists[0].rows, []);
+        assert_eq!(none.lists[0].cursor, None);
+        assert_eq!(none.selected, None);
+    }
+
+    #[test]
+    fn a_search_finds_files_and_calls_out() {
+        let (plan, state) = calls_out_run();
+        let none = FileCalls::new();
+        let found = |text| {
+            let shown = screen_of(&plan, &state, TIME, &none, search(text));
+            let list = &shown.lists[0];
+            let calls = list.rows[list.state_rows..].iter();
+            let calls: Vec<String> = calls.map(|r| r.name.clone()).collect();
+            (calls, shown.calls_out)
+        };
+        assert_eq!(found("db.EXAMPLE").0, ["query db.example.com/shop/orders"]);
+        assert_eq!(found("try later").0, ["POST api.example.com/v1/jobs"]);
+        assert_eq!(found("no such text"), (vec![], 5));
+
+        let (plan, state) = two_agents();
+        let edit = "prime.repos.iter_0.edit".to_string();
+        let files = vec![
+            file_call("/w/a/notes.md", false, 12),
+            file_call("/w/a/a.rs", false, 13),
+        ];
+        let calls = FileCalls::from([(edit, files)]);
+        let shown = screen_of(&plan, &state, TIME, &calls, search("NOTES"));
+        assert_eq!(
+            (shown.files, shown.files_in_all),
+            (vec!["notes.md".to_string()], 2)
+        );
     }
 
     /// 2,000 stored values, half of them in a running loop's passes,
