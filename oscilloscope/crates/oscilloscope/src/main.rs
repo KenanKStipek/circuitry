@@ -2373,7 +2373,7 @@ fn build_flow_screen_if_active(
     };
     app.flow_level = Some(level.clone());
     let following_live = app.follow && still_running;
-    let mut track = oscilloscope_core::rail::build_level_track(
+    let (mut track, timeline) = oscilloscope_core::rail::build_level_views(
         &render_state.unfolded_rows,
         &flat,
         plan,
@@ -2383,6 +2383,7 @@ fn build_flow_screen_if_active(
         model,
         now,
         &level,
+        app.flow_timeline,
     );
     oscilloscope_core::track::add_tool_targets(&mut track, &mut |transcript| {
         open_tool_target(transcript, &mut app.flow_tool_targets)
@@ -2443,18 +2444,7 @@ fn build_flow_screen_if_active(
         &level,
         track,
     );
-    screen.timeline = app.flow_timeline.then(|| {
-        oscilloscope_core::rail::build_level_timeline(
-            &render_state.unfolded_rows,
-            &flat,
-            plan,
-            &render_state.header,
-            state,
-            model,
-            now,
-            &level,
-        )
-    });
+    screen.timeline = timeline;
     app.flow_followed_row = if still_running && level == root_path {
         oscilloscope_core::track::followed_row(&screen.track).map(str::to_string)
     } else {

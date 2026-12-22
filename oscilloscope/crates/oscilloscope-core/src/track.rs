@@ -2,6 +2,7 @@
 //! phases of the level shown, and the running phase opened into one
 //! row per lane and one per call.
 
+use crate::hangers::Hanger;
 use crate::level::is_under;
 use crate::model::{NodeMeta, StatusKind, prompt_live_figures, subtree_span_s};
 use crate::rail::{Ctx, EdgeStyle, Station, edge_style};
@@ -19,6 +20,9 @@ pub struct Phase {
     pub time_s: Option<f64>,
     /// Sent and received by every call under it, once finished.
     pub tokens: Option<u64>,
+    /// What failed, warned and was decided in it, once finished: a
+    /// running phase shows its calls instead.
+    pub hangers: std::rc::Rc<[Hanger]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -100,7 +104,7 @@ pub enum Shown<'a> {
 /// can have thousands of passes, each looked up on its own.
 pub(crate) struct TrackCtx<'a> {
     ctx: Ctx<'a>,
-    positions: HashMap<&'a str, usize>,
+    pub(crate) positions: HashMap<&'a str, usize>,
 }
 
 impl<'a> std::ops::Deref for TrackCtx<'a> {
@@ -147,7 +151,7 @@ pub(crate) fn children<'a>(path: &str, ctx: &TrackCtx<'a>) -> Vec<&'a Row> {
 }
 
 /// The plan's steps after `path` in its container.
-fn later_steps<'a>(path: &str, ctx: &TrackCtx<'a>) -> &'a [String] {
+pub(crate) fn later_steps<'a>(path: &str, ctx: &TrackCtx<'a>) -> &'a [String] {
     ctx.plan
         .later_siblings(&crate::plan::normalize_pass_segments(path))
 }
@@ -275,49 +279,39 @@ pub(crate) fn call_name(row: &Row, ctx: &TrackCtx<'_>) -> CallName {
     CallName { name, lane: None }
 }
 
-/// A phase's own row, and the steps of its level that are no phase but
-/// belong to it: the decisions and reports that follow it (before the
-/// first phase, those too).
-pub(crate) struct PhaseRows<'a> {
-    pub(crate) row: &'a Row,
-    pub(crate) beside: Vec<&'a Row>,
-}
-
-pub(crate) fn phase_rows<'a>(host: &str, ctx: &TrackCtx<'a>) -> Vec<PhaseRows<'a>> {
+/// The steps of the level `host`, and those of them that are its phases:
+/// a parallel section is its own only one.
+pub(crate) fn level_steps<'a>(host: &str, ctx: &TrackCtx<'a>) -> (Vec<&'a Row>, Vec<&'a Row>) {
     let Some(host_row) = ctx.positions.get(host).map(|&at| &ctx.unfolded_rows[at]) else {
-        return Vec::new();
+        return Default::default();
     };
     let steps = if crate::level::is_parallel_section(host_row, ctx.plan) {
         vec![host_row]
     } else {
         children(host, ctx)
     };
-    let mut phases: Vec<PhaseRows<'a>> = Vec::new();
-    let mut before: Vec<&Row> = Vec::new();
-    for step in steps {
-        if step.kind != RowKind::Report && !is_only_a_decision(step, ctx) {
-            phases.push(PhaseRows {
-                row: step,
-                beside: std::mem::take(&mut before),
-            });
-        } else if let Some(phase) = phases.last_mut() {
-            phase.beside.push(step);
-        } else {
-            before.push(step);
-        }
-    }
-    phases
+    let is_phase = |r: &&Row| r.kind != RowKind::Report && !is_only_a_decision(r, ctx);
+    let phases = steps.iter().copied().filter(is_phase).collect();
+    (steps, phases)
 }
 
-pub(crate) fn build_track(host: &str, edges: Option<(Station, Station)>, ctx: Ctx<'_>) -> Track {
-    let ctx = &TrackCtx::new(ctx);
+pub(crate) fn build_track(
+    host: &str,
+    edges: Option<(Station, Station)>,
+    ctx: &TrackCtx<'_>,
+) -> Track {
     if !ctx.positions.contains_key(host) {
         return Track::default();
     }
-    let steps: Vec<&Row> = phase_rows(host, ctx).into_iter().map(|p| p.row).collect();
+    let run_ended = ctx.header.status != crate::model::RunStatus::Running;
+    let (all_steps, steps) = level_steps(host, ctx);
+    let hangers = crate::hangers::phase_hangers(host, &all_steps, &steps, ctx);
+    let shows_hangers =
+        |status: StatusKind| !is_live(status) && (run_ended || status != StatusKind::Pending);
     let phases = steps
         .iter()
-        .map(|r| Phase {
+        .zip(hangers)
+        .map(|(r, hangers)| Phase {
             path: r.path.clone(),
             name: r.label.clone(),
             kind: r.kind,
@@ -326,6 +320,11 @@ pub(crate) fn build_track(host: &str, edges: Option<(Station, Station)>, ctx: Ct
             tokens: (edge_style(r.status.kind) == EdgeStyle::Past)
                 .then(|| crate::rail::finished_subtree_tokens(&r.path, ctx))
                 .flatten(),
+            hangers: if shows_hangers(r.status.kind) {
+                hangers
+            } else {
+                Default::default()
+            },
         })
         .collect();
     let opened = steps
@@ -335,7 +334,7 @@ pub(crate) fn build_track(host: &str, edges: Option<(Station, Station)>, ctx: Ct
         .collect();
     Track {
         edges,
-        run_ended: ctx.header.status != crate::model::RunStatus::Running,
+        run_ended,
         phases,
         opened,
     }
@@ -510,7 +509,7 @@ fn running_pass_rows(row: &Row, ctx: &TrackCtx<'_>) -> Vec<OpenRow> {
         .collect()
 }
 
-fn pass_index(path: &str) -> Option<u64> {
+pub(crate) fn pass_index(path: &str) -> Option<u64> {
     path.rsplit('.').next()?.strip_prefix("iter_")?.parse().ok()
 }
 
@@ -959,6 +958,22 @@ fn rooms_for(rows: &[OpenRow]) -> (usize, Vec<Room>) {
     (fixed, rooms)
 }
 
+/// Whether every running lane and call has a row of its own when
+/// `rows` are drawn in `height` rows.
+pub fn running_rows_fit(rows: &[OpenRow], height: usize) -> bool {
+    fn running(rows: &[OpenRow]) -> usize {
+        rows.iter()
+            .map(|r| usize::from(is_live(r.status)) + running(&r.children))
+            .sum()
+    }
+    let shown = fit_rows(rows, height);
+    let with_a_row = shown.iter().filter(|row| match row.what {
+        Shown::Row(row) => is_live(row.status),
+        Shown::More(_) => false,
+    });
+    with_a_row.count() == running(rows)
+}
+
 /// The rows that give every lane and every running call its own.
 pub fn rows_wanted(rows: &[OpenRow]) -> usize {
     let (fixed, rooms) = rooms_for(rows);
@@ -1184,14 +1199,14 @@ impl LeftOut {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use serde_json::{Value, json};
 
     const NOW: &str = "2026-01-01T00:01:00Z";
     const FIRST: &str = "2026-01-01T00:00:00Z";
 
-    fn plan_of(document: &str) -> crate::plan::PlanTree {
+    pub(crate) fn plan_of(document: &str) -> crate::plan::PlanTree {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("main.yml");
         std::fs::write(&file, document).unwrap();
@@ -1204,12 +1219,32 @@ mod tests {
         track_with(document, state, &mut crate::model::RunModel::new())
     }
 
-    fn track_with(document: &str, state: &Value, model: &mut crate::model::RunModel) -> Track {
-        let plan = plan_of(document);
+    pub(crate) fn track_with(
+        document: &str,
+        state: &Value,
+        model: &mut crate::model::RunModel,
+    ) -> Track {
+        track_of_plan(&plan_of(document), state, model)
+    }
+
+    pub(crate) fn track_of_plan(
+        plan: &crate::plan::PlanTree,
+        state: &Value,
+        model: &mut crate::model::RunModel,
+    ) -> Track {
+        track_at("prime", plan, state, model)
+    }
+
+    pub(crate) fn track_at(
+        host: &str,
+        plan: &crate::plan::PlanTree,
+        state: &Value,
+        model: &mut crate::model::RunModel,
+    ) -> Track {
         let rendered = crate::render::build_folded(
             "main.yml",
             "watch",
-            &plan,
+            plan,
             model,
             Some(state),
             crate::model::ProcessState::Running,
@@ -1222,13 +1257,13 @@ mod tests {
         crate::rail::build_level_track(
             &rendered.unfolded_rows,
             &crate::model::flatten_state(state),
-            &plan,
+            plan,
             &rendered.header,
             Some(state),
             &chrono::FixedOffset::east_opt(0).unwrap(),
             model,
             NOW,
-            "prime",
+            host,
         )
     }
 
@@ -1418,7 +1453,7 @@ mod tests {
                 now: NOW,
             };
             let from = std::time::Instant::now();
-            let track = build_track("prime", None, ctx);
+            let track = build_track("prime", None, &TrackCtx::new(ctx));
             let took = from.elapsed();
             let calls = &track.opened[0].rows;
             assert_eq!(calls.len() as u64, passes);

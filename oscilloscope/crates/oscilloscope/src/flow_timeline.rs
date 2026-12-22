@@ -1,11 +1,13 @@
 //! Draws the Flow's timeline (`design/tui-design.md` §2.3, "Timeline
 //! (`t`)", issue #941) from [`oscilloscope_core::timeline`].
 
-use crate::flow_track::{Drawn, Spans, Styles, TIME_WIDTH, window};
+use crate::flow_track::{
+    Drawn, Spans, Styles, TIME_WIDTH, hanger_glyph_style, hanger_spans, spans_width, window,
+};
 use crate::theme::Theme;
 use crate::tui::{tape_glyph, tape_glyph_style};
-use oscilloscope_core::decisions::{DecisionWords, MomentKind, WordKind};
 use oscilloscope_core::format::format_duration;
+use oscilloscope_core::hangers::Hanger;
 use oscilloscope_core::model::StatusKind;
 use oscilloscope_core::names::{display_width, pad_display_width, truncate_display_width};
 use oscilloscope_core::rail::{EdgeStyle, edge_style};
@@ -41,17 +43,13 @@ pub struct View<'a> {
     pub followed: Option<&'a str>,
 }
 
-fn width_of(spans: &Spans) -> usize {
-    spans.iter().map(|(text, _)| display_width(text)).sum()
-}
-
 fn blank(cells: usize) -> (String, Style) {
     (" ".repeat(cells), Style::default())
 }
 
 /// Moves on to cell `to` of a row, never back.
 fn pad_to(spans: &mut Spans, to: usize) {
-    let used = width_of(spans);
+    let used = spans_width(spans);
     if to > used {
         spans.push(blank(to - used));
     }
@@ -85,7 +83,7 @@ fn head_spans(scale: Scale, room: usize, styles: &Styles, theme: &Theme) -> Span
         vec![blank(3), (short, styles.muted)],
     ]
     .into_iter()
-    .find(|spans| width_of(spans) <= room)
+    .find(|spans| spans_width(spans) <= room)
     .unwrap_or_default()
 }
 
@@ -114,75 +112,50 @@ fn axis_rows(scale: Scale, names: usize, styles: &Styles) -> [Spans; 2] {
     ]
 }
 
-fn moment_mark(kind: MomentKind, styles: &Styles, theme: &Theme) -> (&'static str, Style) {
-    match kind {
-        MomentKind::Failed { handled } => failure_mark(handled, theme),
-        MomentKind::Warned => ("▲", Style::default().fg(theme.warning)),
-        MomentKind::Else | MomentKind::Then => ("◆", styles.secondary),
-    }
-}
-
-fn failure_mark(handled: bool, theme: &Theme) -> (&'static str, Style) {
-    let color = if handled {
-        theme.warning
-    } else {
-        theme.status_failed
-    };
-    ("✗", Style::default().fg(color))
-}
-
 /// `✗ coverage failed  ◆ clean_first → else  +1 routine`.
-fn words_spans(words: &[DecisionWords], styles: &Styles, theme: &Theme) -> Spans {
+fn words_spans(hangers: &[Hanger], styles: &Styles, theme: &Theme) -> Spans {
     let mut out = Spans::new();
-    for (i, word) in words.iter().enumerate() {
+    for (i, hanger) in hangers.iter().enumerate() {
         if i > 0 {
             out.push(("  ".to_string(), styles.muted));
         }
-        let (mark, text) = match word.kind {
-            WordKind::Failed { handled } => (Some(failure_mark(handled, theme)), styles.text),
-            WordKind::Warned => (Some(("▲", Style::default().fg(theme.warning))), styles.text),
-            WordKind::Else => (Some(("◆", styles.secondary)), styles.muted),
-            WordKind::Routine => (None, styles.dim),
-        };
-        if let Some((glyph, style)) = mark {
-            out.push((format!("{glyph} "), style));
-        }
-        out.push((word.text.clone(), text));
+        out.extend(hanger_spans(hanger, styles, theme));
     }
     out
 }
 
-/// A phase's `─` span with its moments, and the words beside it, from
+/// A phase's `─` span with its marks, and the words beside it, from
 /// the scale's first cell.
 fn span_spans(phase: &TimelinePhase, scale: Scale, styles: &Styles, theme: &Theme) -> Spans {
     let Some(span) = phase.span else {
         return Spans::new();
     };
     let (from, to) = (scale.cell(span.start_s), scale.cell(span.end_s));
-    // Two moments in one cell: a failure hides a warning, and either a
+    // Two marks in one cell: a failure hides a warning, and either a
     // decision.
-    let rank = |kind: MomentKind| match kind {
-        MomentKind::Failed { handled: false } => 0,
-        MomentKind::Failed { handled: true } => 1,
-        MomentKind::Warned => 2,
-        MomentKind::Else | MomentKind::Then => 3,
+    let rank = |hanger: &Hanger| match hanger {
+        Hanger::Failed { handled: false, .. } => 0,
+        Hanger::Failed { handled: true, .. } => 1,
+        Hanger::Warning { .. } => 2,
+        Hanger::Else { .. } | Hanger::Routine { .. } => 3,
     };
-    let mut marks: Vec<Option<MomentKind>> = vec![None; to - from + 1];
-    for &(at_s, kind) in &phase.moments {
+    let mut marks: Vec<Option<&Hanger>> = vec![None; to - from + 1];
+    for &(at_s, nth) in &phase.marks {
         let mark = &mut marks[scale.cell(at_s).clamp(from, to) - from];
-        if mark.is_none_or(|other| rank(kind) < rank(other)) {
-            *mark = Some(kind);
+        let hanger = &phase.hangers[nth];
+        if mark.is_none_or(|other| rank(hanger) < rank(other)) {
+            *mark = Some(hanger);
         }
     }
     let line = marks.into_iter().map(|mark| match mark {
-        Some(kind) => {
-            let (glyph, style) = moment_mark(kind, styles, theme);
-            (glyph.to_string(), style)
+        Some(hanger) => {
+            let glyph = hanger.glyph().unwrap_or('◆');
+            (glyph.to_string(), hanger_glyph_style(hanger, styles, theme))
         }
         None => ("─".to_string(), styles.muted),
     });
-    let words = words_spans(&phase.words, styles, theme);
-    let (words_at, room) = words_place((from, to), width_of(&words), scale.width);
+    let words = words_spans(&phase.hangers, styles, theme);
+    let (words_at, room) = words_place((from, to), spans_width(&words), scale.width);
     let words: Spans = window(words, 0, room)
         .spans
         .into_iter()
@@ -266,7 +239,7 @@ fn phase_spans(
         (format!("{name} "), name_style),
         (format!("{time:>TIME_WIDTH$}"), time_style),
     ];
-    let room = names.saturating_sub(width_of(&out) + 2 * GAP);
+    let room = names.saturating_sub(spans_width(&out) + 2 * GAP);
     let overlap = overlap_text(phase, rows, room);
     if !overlap.is_empty() {
         out.push((format!("{:GAP$}{overlap}", ""), styles.muted));
@@ -294,7 +267,7 @@ fn call_label(
     .flatten()
     .collect();
     let room = names.saturating_sub(display_width(joint) + 1 + TIME_WIDTH + GAP);
-    let cut = width_of(&name).saturating_sub(room);
+    let cut = spans_width(&name).saturating_sub(room);
     let mut out = vec![(joint.to_string(), styles.border)];
     let shown = window(name, scroll.min(cut), room);
     out.extend(
@@ -494,8 +467,8 @@ mod tests {
             status: StatusKind::Done,
             time_s: Some(end_s - start_s),
             span: Some(Time { start_s, end_s }),
-            moments: Vec::new(),
-            words: Vec::new(),
+            hangers: [].into(),
+            marks: Vec::new(),
             at_once: 1,
             calls: Vec::new(),
         }
@@ -657,16 +630,16 @@ mod tests {
 
     #[test]
     fn the_words_stand_left_of_a_span_that_ends_with_the_run() {
-        let words = vec![DecisionWords {
-            kind: WordKind::Else,
-            text: "hold → else".to_string(),
-        }];
+        let hold = || Hanger::Else {
+            name: "hold".to_string(),
+            times: vec![None],
+        };
         let mut early = phase("early", 0.0, 10.0);
-        early.moments = vec![(0.0, MomentKind::Else)];
-        early.words = words.clone();
+        early.hangers = [hold()].into();
+        early.marks = vec![(0.0, 0)];
         let mut late = phase("late", 50.0, 68.0);
-        late.moments = vec![(68.0, MomentKind::Else)];
-        late.words = words;
+        late.hangers = [hold()].into();
+        late.marks = vec![(68.0, 0)];
         let (rows, _) = drawn(&timeline(vec![early, late]), &NOTHING, 6);
         assert!(
             rows[3].ends_with("  ◆──────── ◆ hold → else"),

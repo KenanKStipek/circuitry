@@ -8,6 +8,7 @@ use serde_json::Value;
 
 use crate::observe::{Event, duration_seconds};
 use crate::plan::{Flow, PlanTree};
+use crate::sightings::Sightings;
 
 /// A tool name's own `{calls, ms}` entry under `meta.live.tools`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -1410,15 +1411,23 @@ pub struct RunModel {
     /// sighting at that path is still the right one to show if a
     /// caller ever looks it up by it.
     reports_by_path: BTreeMap<String, ReportSighting>,
-    /// Every `level: warning` report with its path, oldest first, at
-    /// most [`MAX_WARNINGS`].
-    warnings: Vec<(String, ReportSighting)>,
     /// Every path a report event has ever named (#610's "no plan"
     /// fallback): `osi watch` and a `use: inline:`/`ref:` child have
     /// no compiled plan to resolve a report's own path from, so
     /// filtering a report's state node out of the tree falls back to
     /// this set instead of `PlanTree::is_report_path`.
     report_event_paths: BTreeSet<String>,
+    /// The path of the latest `start` line.
+    last_started: Option<String>,
+    /// What `if`s took and what was warned of. An event's path without
+    /// a name is its container's, which several share: `reports_by_path`
+    /// has only the latest of them.
+    sightings: Sightings,
+    /// Goes up with every event and every new state, so what is worked
+    /// out from them ([`Self::hangers`]) can be kept in between.
+    changes: u64,
+    /// What hangs from each phase of the level the Flow last showed.
+    pub(crate) hangers: std::cell::RefCell<Option<crate::hangers::KeptHangers>>,
     /// `run_start`'s own `engine` field (issue #649's history record),
     /// when `--events` carried one -- both engines always write it,
     /// but a stream from an older build might not.
@@ -1789,9 +1798,6 @@ pub struct StepInterval {
 /// [`RunModel::step_intervals`]'s own bound (issue #649).
 pub(crate) const MAX_STEP_INTERVALS: usize = 50_000;
 
-/// More warnings than any run means to give; the first are kept.
-const MAX_WARNINGS: usize = 10_000;
-
 /// [`RunModel::push_state_interval`]'s own kept-text snapshot (issue
 /// #864): `node` is the one moment this will ever see the
 /// node in full, the same instant its figures are recorded, so a
@@ -1897,8 +1903,11 @@ impl RunModel {
             frozen_end_ts: None,
             latest_report: None,
             reports_by_path: BTreeMap::new(),
-            warnings: Vec::new(),
             report_event_paths: BTreeSet::new(),
+            last_started: None,
+            sightings: Sightings::default(),
+            changes: 0,
+            hangers: Default::default(),
             run_start_engine: None,
             run_start_config: None,
             run_start_label: None,
@@ -1935,6 +1944,7 @@ impl RunModel {
     /// Feeds one parsed `--events` line in (DESIGN.md §2.1's "With
     /// events (exact)" table, §3's ordering/abort rules).
     pub fn observe_event(&mut self, event: &Event) {
+        self.changes += 1;
         match event {
             Event::Dispatch {
                 path,
@@ -1958,6 +1968,7 @@ impl RunModel {
                 config,
                 label,
             } => {
+                self.sightings.note_run_start();
                 self.run_start = Some((run_id.clone(), *pid));
                 self.run_start_ts = Some(ts.clone());
                 self.run_start_engine = engine.clone();
@@ -1971,6 +1982,7 @@ impl RunModel {
                 label,
             } => {
                 self.started_at.insert(path.clone(), ts.clone());
+                self.last_started = Some(path.clone());
                 self.note_event_ts(ts);
                 self.ended_ms.remove(path);
                 match label.as_deref().and_then(crate::names::clean_label) {
@@ -2156,14 +2168,22 @@ impl RunModel {
                     data: data.clone(),
                     data_truncated: *data_truncated,
                 };
-                self.latest_report = Some(sighting.clone());
-                if *level == crate::observe::ReportLevel::Warning
-                    && self.warnings.len() < MAX_WARNINGS
-                {
-                    self.warnings.push((path.clone(), sighting.clone()));
+                self.sightings.forget_state(path);
+                if *level == crate::observe::ReportLevel::Warning {
+                    let after = self.last_started.as_deref();
+                    self.sightings.hear_warning(path, message, ts, after);
                 }
+                self.latest_report = Some(sighting.clone());
                 self.reports_by_path.insert(path.clone(), sighting);
                 self.report_event_paths.insert(path.clone());
+            }
+            Event::Decision {
+                ts,
+                path,
+                took_else,
+            } => {
+                let after = self.last_started.as_deref();
+                self.sightings.hear_decision(path, *took_else, ts, after);
             }
             Event::Pass {
                 path,
@@ -2215,15 +2235,18 @@ impl RunModel {
         self.latest_report.as_ref()
     }
 
+    pub(crate) fn sightings(&self) -> &Sightings {
+        &self.sightings
+    }
+
+    pub(crate) fn changes(&self) -> u64 {
+        self.changes
+    }
+
     /// The latest report seen for `path` specifically (#610's details
     /// pane), when `--events` has carried one.
     pub fn report_at(&self, path: &str) -> Option<&ReportSighting> {
         self.reports_by_path.get(path)
-    }
-
-    /// Every `level: warning` report seen, with its path.
-    pub fn warnings(&self) -> &[(String, ReportSighting)] {
-        &self.warnings
     }
 
     /// Issue #864's own caption rule: the latest report seen at
@@ -3227,6 +3250,7 @@ impl RunModel {
     ) {
         let waiting = self.find_saved_nodes(state, flat, plan);
         if self.waiting_saved_nodes != waiting {
+            self.changes += 1;
             self.waiting_pass_names.get_mut().clear();
         }
         self.waiting_saved_nodes = waiting;
@@ -3298,9 +3322,39 @@ impl RunModel {
             .collect()
     }
 
+    /// Keeps what the nodes say of the `if`s and warnings no event has
+    /// told of. A node can leave the state later, with its `use`.
+    fn note_what_nodes_say(&mut self, flat: &BTreeMap<String, NodeMeta>, plan: &PlanTree) {
+        let mut news = false;
+        for path in &self.waiting_saved_nodes {
+            news |= self.sightings.forget_state(path);
+        }
+        for (path, node) in flat {
+            let ts = node.created_at.as_deref();
+            if let Some(branch) = &node.branch {
+                news |= self.sightings.read_branch(path, branch, ts);
+            }
+            let warning = Some(node.value)
+                .filter(|v| v.get("level").and_then(Value::as_str) == Some("warning"))
+                .and_then(|v| v.get("message")?.as_str());
+            if let Some(message) = warning {
+                let is_report = plan.is_report_path(path)
+                    || (plan.match_path(path).is_none_or(|m| m.entries.is_empty())
+                        && crate::render::is_report_value(node.value));
+                if is_report && self.report_at(path).is_none() {
+                    news |= self.sightings.read_warning(path, message, ts);
+                }
+            }
+        }
+        if news {
+            self.changes += 1;
+        }
+    }
+
     /// A state other than the last one is about to be shown: the names
     /// read from the last one no longer hold.
     pub fn note_new_state(&mut self) {
+        self.changes += 1;
         self.waiting_pass_names.get_mut().clear();
     }
 
@@ -3368,6 +3422,7 @@ impl RunModel {
         let mut flat = flatten_state(state);
         self.note_saved_nodes(state, &flat, plan);
         flat.retain(|path, _| !self.waiting_saved_nodes.contains(path));
+        self.note_what_nodes_say(&flat, plan);
         let mut rows = BTreeMap::new();
 
         for (path, node) in &flat {

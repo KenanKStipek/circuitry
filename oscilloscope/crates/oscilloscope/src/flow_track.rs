@@ -5,10 +5,14 @@
 use crate::theme::Theme;
 use crate::tui::{tape_glyph, tape_glyph_style};
 use oscilloscope_core::format::{format_duration, format_tokens};
+use oscilloscope_core::hangers::Hanger;
+use oscilloscope_core::model::StatusKind;
 use oscilloscope_core::names::{display_width, pad_display_width, truncate_display_width};
 use oscilloscope_core::rail::{Detail, EdgeStyle, Headline, Station, edge_style};
 use oscilloscope_core::render::RowKind;
-use oscilloscope_core::track::{Doing, OpenRow, Opened, Shown, Track, fit_rows, rows_wanted};
+use oscilloscope_core::track::{
+    Doing, OpenRow, Opened, Shown, Track, fit_rows, rows_wanted, running_rows_fit,
+};
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -54,6 +58,8 @@ struct Stop {
     name_style: Style,
     line_style: Style,
     running: bool,
+    /// What hangs from it, one text each.
+    hangers: Vec<Spans>,
 }
 
 fn stop(glyph: char, name: &str, lines: [String; 2]) -> Stop {
@@ -71,6 +77,7 @@ fn stop(glyph: char, name: &str, lines: [String; 2]) -> Stop {
         name_style: Style::default(),
         line_style: Style::default(),
         running: false,
+        hangers: Vec::new(),
     }
 }
 
@@ -137,6 +144,11 @@ fn track_rows(track: &Track, width: usize, styles: &Styles, theme: &Theme) -> Ve
         .collect();
     for (stop, phase) in stops.iter_mut().zip(&track.phases) {
         stop.path = Some(phase.path.clone());
+        stop.hangers = phase
+            .hangers
+            .iter()
+            .map(|h| hanger_spans(h, styles, theme))
+            .collect();
     }
     let total = |stops: &[Stop]| {
         stops.iter().map(|s| s.width + 1).sum::<usize>() + 3 * stops.len().saturating_sub(1)
@@ -194,6 +206,101 @@ fn station_lines(row: &[Stop]) -> [Spans; 3] {
         }
     }
     out
+}
+
+/// The style of a hanger's glyph. Only a failure's says whether it was
+/// handled.
+pub(crate) fn hanger_glyph_style(hanger: &Hanger, styles: &Styles, theme: &Theme) -> Style {
+    let failure = |status| tape_glyph_style(RowKind::Unknown, status, theme);
+    match hanger {
+        Hanger::Failed { handled: false, .. } => failure(StatusKind::Failed),
+        Hanger::Failed { handled: true, .. } => failure(StatusKind::FailedHandled),
+        Hanger::Warning { .. } => Style::default().fg(theme.warning),
+        Hanger::Else { .. } | Hanger::Routine { .. } => styles.secondary,
+    }
+}
+
+/// One hanger's glyph, when it has one, and words.
+pub(crate) fn hanger_spans(hanger: &Hanger, styles: &Styles, theme: &Theme) -> Spans {
+    let glyph_style = hanger_glyph_style(hanger, styles, theme);
+    let words_style = match hanger {
+        Hanger::Failed { .. } | Hanger::Warning { .. } => styles.text,
+        Hanger::Else { .. } => styles.muted,
+        Hanger::Routine { .. } => styles.dim,
+    };
+    let glyph = hanger.glyph().map(|g| (format!("{g} "), glyph_style));
+    glyph
+        .into_iter()
+        .chain([(hanger.words(), words_style)])
+        .collect()
+}
+
+pub(crate) fn spans_width(spans: &Spans) -> usize {
+    spans.iter().map(|(text, _)| display_width(text)).sum()
+}
+
+/// `hangers` two cells apart, on as many lines as it takes for none to
+/// be wider than `width`, unless one alone is.
+fn hanger_lines(hangers: &[Spans], width: usize) -> Vec<Spans> {
+    let mut lines: Vec<Spans> = Vec::new();
+    for hanger in hangers {
+        match lines.last_mut() {
+            Some(line) if spans_width(line) + 2 + spans_width(hanger) <= width => {
+                line.push(("  ".to_string(), Style::default()));
+                line.extend(hanger.iter().cloned());
+            }
+            _ => lines.push(hanger.clone()),
+        }
+    }
+    lines
+}
+
+/// The rows of hangers below one row of stations, from the last
+/// station to the first: each as high as it goes with a blank cell
+/// before what is right of it, a `│` above it up to its station.
+fn hanger_rows(row: &[Stop], width: usize, styles: &Styles) -> Vec<Spans> {
+    struct Hung {
+        x: usize,
+        first: usize,
+        lines: Vec<Spans>,
+    }
+    let mut hung: Vec<Hung> = Vec::new();
+    for (stop, x) in row.iter().zip(starts(row)).rev() {
+        let lines = hanger_lines(&stop.hangers, width.saturating_sub(x + 2));
+        if lines.is_empty() {
+            continue;
+        }
+        let is_free = |y: usize, line: &Spans| {
+            hung.iter()
+                .filter(|right| y < right.first + right.lines.len())
+                .all(|right| x + 2 + spans_width(line) < right.x)
+        };
+        let lowest = hung.iter().map(|right| right.first + right.lines.len());
+        let lowest = lowest.max().unwrap_or(0);
+        let first = (0..lowest)
+            .find(|first| lines.iter().zip(*first..).all(|(line, y)| is_free(y, line)))
+            .unwrap_or(lowest);
+        hung.push(Hung { x, first, lines });
+    }
+    let height = hung.iter().map(|h| h.first + h.lines.len()).max();
+    (0..height.unwrap_or(0))
+        .map(|y| {
+            let mut out = Spans::new();
+            for h in hung.iter().rev() {
+                let line = y.checked_sub(h.first).map(|nth| h.lines.get(nth));
+                let joint = match line {
+                    None => "│",
+                    Some(Some(_)) if y == h.first => "└ ",
+                    Some(Some(_)) => "  ",
+                    Some(None) => continue,
+                };
+                let blank = h.x.saturating_sub(spans_width(&out));
+                out.push((format!("{}{joint}", " ".repeat(blank)), styles.dim));
+                out.extend(line.flatten().into_iter().flatten().cloned());
+            }
+            out
+        })
+        .collect()
 }
 
 /// The cells `from..from + width` of `spans`, its last one `⋯` when
@@ -373,6 +480,23 @@ fn scroll_rows(below: Vec<Below>, scroll: usize, width: usize) -> (Vec<Line<'sta
     (lines, max_scroll)
 }
 
+/// The rows of the next of `phases` opened phases, its rule among them,
+/// when `left` rows are left for them all.
+fn opened_room(left: usize, phases: usize) -> usize {
+    (left / phases).max(1)
+}
+
+/// Whether `left` rows give every opened phase its rule and every
+/// running lane and call in it a row.
+fn opened_fits(opened: &[Opened], mut left: usize) -> bool {
+    opened.iter().enumerate().all(|(i, phase)| {
+        let room = opened_room(left, opened.len() - i);
+        let fits = left > 0 && running_rows_fit(&phase.rows, room - 1);
+        left = left.saturating_sub(1 + fit_rows(&phase.rows, room - 1).len());
+        fits
+    })
+}
+
 /// What the pane, stations or timeline, tells the keys: how far its rows
 /// can scroll sideways, and what they can select.
 pub struct Drawn {
@@ -411,10 +535,24 @@ pub fn draw_track(
         .sum::<usize>();
     let crumb_width: usize = breadcrumb.iter().map(|s| display_width(&s.content)).sum();
     let head = 1 + 3 * rows.len();
+    let mut hangers: Vec<Vec<Spans>> = rows
+        .iter()
+        .map(|row| hanger_rows(row, width, &styles))
+        .collect();
+    let hanging: usize = hangers.iter().map(Vec::len).sum();
+    let with_hangers = head + usize::from(running.is_some()) + hanging;
+    let folded = hanging > 0
+        && (with_hangers > height || !opened_fits(&track.opened, height - with_hangers));
+    if folded {
+        hangers.iter_mut().for_each(Vec::clear);
+    }
     // Now shares the breadcrumb's row when a row of its own would
-    // cost a running call its own, and only right of the breadcrumb.
-    let own_now_row = running
-        .is_some_and(|(row, x)| row > 0 || head + 1 + wanted <= height || crumb_width + 2 > x + 1);
+    // cost a running call its own, or what hangs from the phases has
+    // folded, and only right of the breadcrumb.
+    let own_now_row = running.is_some_and(|(row, x)| {
+        let room = hanging > 0 || head + 1 + wanted <= height;
+        row > 0 || (room && !folded) || crumb_width + 2 > x + 1
+    });
     let mut lines: Vec<Line<'static>> = vec![Line::from(breadcrumb)];
     let now_at = |x: usize| -> Spans {
         let x = x.min(width.saturating_sub(display_width(now_text)));
@@ -452,14 +590,16 @@ pub fn draw_track(
             // The last station's own padding never counts as text.
             lines.push(indent(window(line, 0, width + 1)));
         }
+        for line in std::mem::take(&mut hangers[i]) {
+            lines.push(indent(window(line, 0, width)));
+        }
     }
     let name_end = if area.width >= 185 { 46 } else { 40 };
     let mut below: Vec<Below> = Vec::new();
     let mut left = height.saturating_sub(lines.len());
     let phases = track.opened.len();
     for (i, opened) in track.opened.iter().enumerate() {
-        let later: usize = phases - i - 1;
-        let room = (left / (later + 1)).max(1);
+        let room = opened_room(left, phases - i);
         let notch = running
             .filter(|(row, _)| i == 0 && *row + 1 == rows.len())
             .map(|(_, x)| x);
@@ -504,7 +644,6 @@ pub fn draw_track(
 mod tests {
     use super::*;
     use crate::theme::ThemeName;
-    use oscilloscope_core::model::StatusKind;
     use oscilloscope_core::track::Phase;
 
     /// The names of `track_rows`'s rows for `names`, six cells wide
@@ -542,6 +681,7 @@ mod tests {
                     status: StatusKind::Pending,
                     time_s: None,
                     tokens: None,
+                    hangers: [].into(),
                 })
                 .collect(),
             opened: Vec::new(),
@@ -645,6 +785,175 @@ mod tests {
         let buffer = terminal.backend().buffer();
         let first: String = (0..30).map(|x| buffer[(x, 0)].symbol()).collect();
         assert_eq!(first, " run             ▾ Now 17:48⋯ ");
+    }
+
+    fn took_else(name: &str) -> Hanger {
+        Hanger::Else {
+            name: name.to_string(),
+            times: vec![None],
+        }
+    }
+
+    fn failed(name: &str, handled: bool) -> Hanger {
+        Hanger::Failed {
+            name: name.to_string(),
+            handled,
+            times: vec![None],
+        }
+    }
+
+    fn routine(count: usize) -> Hanger {
+        Hanger::Routine {
+            times: vec![None; count],
+        }
+    }
+
+    /// The rows below stations with these names and hangers.
+    fn hanging(phases: &[(&str, &[Hanger])], width: usize) -> Vec<String> {
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let styles = Styles::new(&theme, theme.border);
+        let names: Vec<&str> = phases.iter().map(|(name, _)| *name).collect();
+        let mut track = track_of(&names, false, false);
+        for (phase, (_, hangers)) in track.phases.iter_mut().zip(phases) {
+            phase.hangers = (*hangers).into();
+        }
+        track_rows(&track, width, &styles, &theme)
+            .iter()
+            .flat_map(|row| hanger_rows(row, width, &styles))
+            .map(|spans| spans.into_iter().map(|(text, _)| text).collect())
+            .collect()
+    }
+
+    /// A station whose name has six letters puts the next one 12 cells
+    /// on, as many as `└ +1 routine` takes; one with seven leaves a
+    /// blank between them.
+    #[test]
+    fn hangers_share_a_row_unless_they_would_touch() {
+        let ran_then = [routine(1)];
+        assert_eq!(
+            hanging(&[("aaaaaa", &ran_then), ("bbbb", &ran_then)], 80),
+            ["│           └ +1 routine", "└ +1 routine"]
+        );
+        assert_eq!(
+            hanging(&[("aaaaaaa", &ran_then), ("bbbb", &ran_then)], 80),
+            ["└ +1 routine └ +1 routine"]
+        );
+    }
+
+    /// The bar of one further down is in the way of the next, which
+    /// goes as high as it can all the same.
+    #[test]
+    fn a_hanger_further_down_keeps_a_bar_up_to_its_station() {
+        let long = [took_else("a_long_name")];
+        let ran_then = [routine(1)];
+        assert_eq!(
+            hanging(
+                &[("aaaa", &ran_then), ("bbbb", &long), ("cccc", &ran_then)],
+                80
+            ),
+            [
+                "│         │         └ +1 routine",
+                "│         └ ◆ a_long_name → else",
+                "└ +1 routine",
+            ]
+        );
+        assert_eq!(
+            hanging(
+                &[
+                    ("aaaaaaaa", &ran_then),
+                    ("bbbb", &long),
+                    ("cccc", &ran_then)
+                ],
+                80
+            ),
+            [
+                "└ +1 routine  │         └ +1 routine",
+                "              └ ◆ a_long_name → else",
+            ]
+        );
+    }
+
+    /// None is left out for being too many for one row.
+    #[test]
+    fn hangers_too_wide_for_one_row_go_on_below() {
+        let many = [failed("one", false), failed("two", true), took_else("gate")];
+        assert_eq!(
+            hanging(&[("aaaa", &[routine(2)]), ("bbbb", &many)], 40),
+            [
+                "│         └ ✗ one failed  ✗ two failed",
+                "│           ◆ gate → else",
+                "└ +2 routine",
+            ]
+        );
+    }
+
+    /// Each row of a wrapped track has its own below it.
+    #[test]
+    fn a_wrapped_track_hangs_them_below_their_own_row() {
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let mut track = track_of(&["aaaa", "bbbb"], false, true);
+        track.phases[0].hangers = [took_else("x")].into();
+        track.phases[1].hangers = [routine(1)].into();
+        assert_eq!(
+            drawn(&track, 18, 20, &theme),
+            [
+                " run",
+                " · aaaa",
+                " not run",
+                "",
+                " └ ◆ x → else",
+                " · bbbb",
+                " not run",
+                "",
+                " └ +1 routine",
+            ]
+        );
+    }
+
+    /// The rows drawn of `track`, without the blank ones at the end.
+    fn drawn(track: &Track, width: u16, height: u16, theme: &Theme) -> Vec<String> {
+        let backend = ratatui::backend::TestBackend::new(width, height);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal
+            .draw(|f| {
+                let crumb = vec![Span::raw(" run")];
+                draw_track(f, f.area(), track, crumb, "▾ Now", 0, theme.border, theme);
+            })
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        let mut rows: Vec<String> = (0..height)
+            .map(|y| (0..width).map(|x| buffer[(x, y)].symbol()).collect())
+            .map(|row: String| row.trim_end().to_string())
+            .collect();
+        while rows.last().is_some_and(String::is_empty) {
+            rows.pop();
+        }
+        rows
+    }
+
+    /// A failure that was handled is in the warning colour, one that
+    /// wasn't in the failure's own.
+    #[test]
+    fn a_failures_colour_says_whether_it_was_handled() {
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let styles = Styles::new(&theme, theme.border);
+        let glyph = |hanger: Hanger| {
+            let (text, style) = hanger_spans(&hanger, &styles, &theme).remove(0);
+            (text, style.fg)
+        };
+        assert_eq!(
+            glyph(failed("a", true)),
+            ("✗ ".to_string(), Some(theme.warning))
+        );
+        assert_eq!(
+            glyph(failed("a", false)),
+            ("✗ ".to_string(), Some(theme.status_failed))
+        );
+        let warning = Hanger::Warning {
+            message: "slow".to_string(),
+            times: vec![None],
+        };
+        assert_eq!(glyph(warning), ("▲ ".to_string(), Some(theme.warning)));
     }
 
     #[test]

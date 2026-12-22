@@ -2,15 +2,14 @@
 //! issue #941): the phases of the level shown, and the calls that ran
 //! side by side in them, against the run's own time.
 
-use crate::decisions::{DecisionWords, MomentKind, decision_words, phase_moments};
+use crate::diff::parse_instant;
+use crate::hangers::{Hanger, SeenAt, phase_hangers, status_with_containers};
 use crate::model::{StatusKind, subtree_span_s};
-use crate::observe::duration_seconds;
-use crate::rail::Ctx;
 use crate::render::Row;
 use crate::track::{
-    PhaseRows, TrackCtx, call_name, is_ahead, is_leaf, is_live, phase_rows, started_at, subtree,
-    time_of,
+    TrackCtx, call_name, is_ahead, is_leaf, is_live, level_steps, started_at, subtree, time_of,
 };
+use std::rc::Rc;
 
 /// From a start to an end, in seconds since the run's start.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -35,8 +34,10 @@ pub struct TimelinePhase {
     pub time_s: Option<f64>,
     /// `None` for a phase that hasn't started.
     pub span: Option<Span>,
-    pub moments: Vec<(f64, MomentKind)>,
-    pub words: Vec<DecisionWords>,
+    /// What failed, warned and was decided in it, so far when it runs.
+    pub hangers: Rc<[Hanger]>,
+    /// When, each with its place in `hangers`.
+    pub marks: Vec<(f64, usize)>,
     /// The most calls that ran at one time.
     pub at_once: usize,
     /// In order of their start; empty when no two of them overlapped.
@@ -58,24 +59,27 @@ impl TimelineCall {
     }
 }
 
-pub(crate) fn build_timeline(host: &str, ctx: Ctx<'_>) -> Timeline {
-    let ctx = &TrackCtx::new(ctx);
+pub(crate) fn build_timeline(host: &str, ctx: &TrackCtx<'_>) -> Timeline {
     let run_ended = ctx.header.status != crate::model::RunStatus::Running;
     let run_start = ctx.header.run_start_ts.as_deref().unwrap_or(ctx.now);
+    let run_start = parse_instant(run_start);
     let run_end = ctx
         .header
         .run_end_ts
         .as_deref()
         .filter(|_| run_ended)
         .unwrap_or(ctx.now);
-    let since_start = |ts: &str| duration_seconds(run_start, ts).map(|s| s.max(0.0));
+    let since_start = |ts: &str| {
+        let since = parse_instant(ts)?.signed_duration_since(run_start?);
+        Some((since.num_microseconds()? as f64 / 1e6).max(0.0))
+    };
     let length_s = since_start(run_end).unwrap_or(0.0);
-    let phases = phase_rows(host, ctx);
-    let moments = phase_moments(host, &phases, ctx);
+    let (steps, phases) = level_steps(host, ctx);
+    let hangers = phase_hangers(host, &steps, &phases, ctx);
     let phases = phases
-        .iter()
-        .zip(moments)
-        .map(|(PhaseRows { row, .. }, moments)| {
+        .into_iter()
+        .zip(hangers)
+        .map(|(row, hangers)| {
             let mut calls: Vec<TimelineCall> = subtree(&row.path, ctx)
                 .iter()
                 .filter(|r| is_leaf(r))
@@ -86,7 +90,7 @@ pub(crate) fn build_timeline(host: &str, ctx: Ctx<'_>) -> Timeline {
                         path: call.path.clone(),
                         name: name.name,
                         lane: name.lane,
-                        status: call.status.kind,
+                        status: status_with_containers(call, ctx),
                         span,
                     })
                 })
@@ -102,11 +106,8 @@ pub(crate) fn build_timeline(host: &str, ctx: Ctx<'_>) -> Timeline {
                 status: row.status.kind,
                 time_s: time_of(row, ctx),
                 span: span_of(row, length_s, &since_start, ctx),
-                words: decision_words(&moments),
-                moments: moments
-                    .iter()
-                    .filter_map(|m| Some((since_start(m.ts.as_deref()?)?, m.kind)))
-                    .collect(),
+                marks: marks_of(&hangers, &since_start),
+                hangers,
                 at_once,
                 calls,
             }
@@ -117,6 +118,16 @@ pub(crate) fn build_timeline(host: &str, ctx: Ctx<'_>) -> Timeline {
         run_ended,
         phases,
     }
+}
+
+fn marks_of(hangers: &[Hanger], since_start: &dyn Fn(&str) -> Option<f64>) -> Vec<(f64, usize)> {
+    let at_s = |ts: &SeenAt| since_start(ts.as_deref()?);
+    hangers
+        .iter()
+        .enumerate()
+        .flat_map(|(nth, hanger)| hanger.times().iter().map(move |ts| (nth, ts)))
+        .filter_map(|(nth, ts)| Some((at_s(ts)?, nth)))
+        .collect()
 }
 
 /// When a step ran, `None` when it hasn't started. One without times of
@@ -135,7 +146,7 @@ fn span_of(
             subtree(&row.path, ctx)
                 .iter()
                 .filter_map(|r| started_at(r, ctx))
-                .min_by_key(|ts| crate::diff::parse_instant(ts))
+                .min_by_key(|ts| parse_instant(ts))
         })
         .and_then(|ts| since_start(&ts))?
         .min(length_s);
@@ -475,16 +486,19 @@ effects:
             true,
             &Default::default(),
         );
-        crate::rail::build_level_timeline(
+        let (_, timeline) = crate::rail::build_level_views(
             &rendered.unfolded_rows,
             &crate::model::flatten_state(state),
             &plan,
             &rendered.header,
             Some(state),
+            &chrono::FixedOffset::east_opt(0).unwrap(),
             &model,
             now,
             "prime",
-        )
+            true,
+        );
+        timeline.unwrap()
     }
 
     #[test]

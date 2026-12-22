@@ -120,8 +120,7 @@ fn build(dir_name: &str, events_text: &str) -> (RenderState, Vec<LogLine>) {
 /// just the same `RunModel::event_status`, which neither can change
 /// either way, since nothing in `RunModel` reads `label` or `ev:
 /// "pass"` at all; `parse_event` itself already drops `ev: "pass"`
-/// through its catch-all unrecognized-`ev` branch, the same one
-/// `decision_event_ignored.rs` already proves for `ev: "decision"`.
+/// through its catch-all unrecognized-`ev` branch.
 #[test]
 fn a_label_key_and_a_pass_line_draw_the_same_rows_and_log_as_without_them() {
     let plain_events = load_events(FIXTURE);
