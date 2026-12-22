@@ -672,7 +672,7 @@ mod tests {
                     status: StatusKind::Pending,
                     time_s: None,
                     tokens: None,
-                    hangers: Vec::new(),
+                    hangers: [].into(),
                 })
                 .collect(),
             opened: Vec::new(),
@@ -800,7 +800,7 @@ mod tests {
         let names: Vec<&str> = phases.iter().map(|(name, _)| *name).collect();
         let mut track = track_of(&names, false, false);
         for (phase, (_, hangers)) in track.phases.iter_mut().zip(phases) {
-            phase.hangers = hangers.to_vec();
+            phase.hangers = (*hangers).into();
         }
         track_rows(&track, width, &styles, &theme)
             .iter()
@@ -873,8 +873,8 @@ mod tests {
     fn a_wrapped_track_hangs_them_below_their_own_row() {
         let theme = Theme::for_name(ThemeName::CatppuccinMocha);
         let mut track = track_of(&["aaaa", "bbbb"], false, true);
-        track.phases[0].hangers = vec![took_else("x")];
-        track.phases[1].hangers = vec![Hanger::Routine(1)];
+        track.phases[0].hangers = [took_else("x")].into();
+        track.phases[1].hangers = [Hanger::Routine(1)].into();
         assert_eq!(
             drawn(&track, 18, 20, &theme),
             [
