@@ -534,23 +534,40 @@ fn plan_failure_notice(err: &str) -> String {
 
 /// [`plan_failure_notice`]'s counterpart for a plan that compiled
 /// without the steps of one or more `use: path:` children (issue
-/// #943): `None` when every child compiled.
+/// #943): `None` when every child compiled. Several children are all
+/// named ahead of the first one's reason, of which only the first line
+/// is given, so that the status line's cut takes the reason's end
+/// rather than a name.
 fn uncompiled_uses_notice(plan: &PlanTree) -> Option<String> {
-    let uses: Vec<String> = plan
-        .uncompiled_uses()
+    let uses = plan.uncompiled_uses();
+    let first = uses.first()?;
+    let mut children: Vec<&str> = Vec::new();
+    for uncompiled in uses {
+        if !children.contains(&uncompiled.child.as_str()) {
+            children.push(&uncompiled.child);
+        }
+    }
+    if children.len() > 1 {
+        return Some(format!(
+            "couldn't compile use children {} ({}: {})",
+            children.join(", "),
+            first.child,
+            first.reason.lines().next().unwrap_or_default()
+        ));
+    }
+    let steps: Vec<String> = uses
         .iter()
         .map(|uncompiled| {
             let path = &uncompiled.path;
             let step = path.strip_prefix("prime.").unwrap_or(path);
-            format!("{} ({})", step.replace('.', " › "), uncompiled.reason)
+            step.replace('.', " › ")
         })
         .collect();
-    if uses.is_empty() {
-        return None;
-    }
     Some(format!(
-        "couldn't compile a plan for {}; the steps inside show as they start",
-        uses.join(", ")
+        "couldn't compile a plan for {} ({}: {}); the steps inside show as they start",
+        steps.join(", "),
+        first.child,
+        first.reason
     ))
 }
 
@@ -7768,6 +7785,35 @@ mod tests {
                 && !notice.contains("ship")
                 && notice.ends_with("; the steps inside show as they start"),
             "{notice}"
+        );
+    }
+
+    #[test]
+    fn the_notice_names_every_use_child_that_doesnt_compile_ahead_of_the_first_ones_reason() {
+        let dir = tempfile::tempdir().unwrap();
+        let doc = dir.path().join("main.yml");
+        std::fs::write(
+            &doc,
+            "effects:\n  - {name: one, type: use, path: a.yml}\n  - {name: two, type: use, path: b.yml}\n  - {name: again, type: use, path: a.yml}\n",
+        )
+        .unwrap();
+        for child in ["a.yml", "b.yml"] {
+            std::fs::write(
+                dir.path().join(child),
+                "effects:\n  - name: compile\n    type: tool\n",
+            )
+            .unwrap();
+        }
+        let program =
+            oscilloscope_core::plan::compile(&doc, None, &indexmap::IndexMap::new()).unwrap();
+        let plan = PlanTree::from_program(&program);
+        let reason = &plan.uncompiled_uses()[0].reason;
+        assert!(reason.lines().count() > 1, "{reason}");
+        assert_eq!(
+            uncompiled_uses_notice(&plan).as_deref(),
+            Some(
+                "couldn't compile use children a.yml, b.yml (a.yml: Orchestration validation failed:)"
+            )
         );
     }
 

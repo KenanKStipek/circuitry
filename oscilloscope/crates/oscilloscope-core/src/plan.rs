@@ -470,6 +470,8 @@ struct TrieNode {
 pub struct UncompiledUse {
     /// The `use` step's own plan path.
     pub path: String,
+    /// The child document, as the step's own `path:` writes it.
+    pub child: String,
     /// Why, in the compiler's own words.
     pub reason: String,
 }
@@ -1689,7 +1691,8 @@ fn try_graft_use(child_rel: &str, use_path: &EffectPath, trie: &mut TrieNode, ct
         Err(err) => {
             ctx.uncompiled_uses.push(UncompiledUse {
                 path: display_path(use_path),
-                reason: format!("{child_rel}: {err}"),
+                child: child_rel.to_string(),
+                reason: err.to_string(),
             });
             return;
         }
@@ -2999,7 +3002,7 @@ effects:
         assert_eq!(uses.len(), 2, "{uses:?}");
         assert_eq!(uses[0].path, "prime.broken");
         assert!(
-            uses[0].reason.starts_with("broken.yml: ") && uses[0].reason.contains("provider"),
+            uses[0].child == "broken.yml" && uses[0].reason.contains("provider"),
             "{uses:?}"
         );
         assert_eq!(uses[1].path, "prime.outer.inner");
