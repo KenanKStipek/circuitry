@@ -465,8 +465,38 @@ pub fn format_plain_line(run: &DiscoveredRun, name: Option<&str>) -> String {
 /// `None` to skip the third source entirely (`OSI_PROCESS_SCAN=0`'s
 /// own "no process scan, no current-directory source"); `scanner`
 /// answering an empty scan already does the same for the second.
-#[allow(clippy::too_many_arguments)]
+/// A run the registry has an outcome for is left out
+/// ([`leave_out_finished`]).
 pub fn discover_runs(
+    registry_dir: Option<&Path>,
+    liveness: &dyn Liveness,
+    scanner: &dyn ProcessScanner,
+    process_cwd: &dyn ProcessCwd,
+    cwd: Option<&Path>,
+    now: SystemTime,
+) -> Vec<DiscoveredRun> {
+    let mut runs = runs_from_sources(registry_dir, liveness, scanner, process_cwd, cwd, now);
+    if let Some(dir) = registry_dir {
+        leave_out_finished(&mut runs, &crate::registry::read_finished_entries(dir));
+    }
+    runs
+}
+
+/// A run counts as running only until its `run_end`: one the registry
+/// already has an outcome for isn't found again by the process that is
+/// still exiting or by its last state file.
+pub fn leave_out_finished(runs: &mut Vec<DiscoveredRun>, finished: &[RegistryEntry]) {
+    runs.retain(|run| {
+        !finished.iter().any(|entry| {
+            run.run_id.as_deref() == Some(&entry.run_id)
+                || run.live_state.as_deref() == Some(Path::new(&entry.live_state))
+        })
+    });
+}
+
+/// [`discover_runs`] before the finished runs are left out, for a caller
+/// that reads those itself.
+pub fn runs_from_sources(
     registry_dir: Option<&Path>,
     liveness: &dyn Liveness,
     scanner: &dyn ProcessScanner,
@@ -538,17 +568,6 @@ pub fn discover_runs(
             run.label = discovered_label(run.events.as_deref(), run.live_state.as_deref());
         }
     }
-
-    // A run counts as running only until its `run_end`: one the
-    // registry already has an outcome for isn't found again by the
-    // process that is still exiting or by its last state file.
-    let finished = registry_dir.map(crate::registry::read_finished_entries);
-    let over: Vec<PathBuf> = finished
-        .unwrap_or_default()
-        .into_iter()
-        .map(|entry| PathBuf::from(entry.live_state))
-        .collect();
-    runs.retain(|run| run.live_state.as_ref().is_none_or(|p| !over.contains(p)));
 
     runs.sort_by(|a, b| match (&a.started_at, &b.started_at) {
         (Some(a), Some(b)) => a.cmp(b),

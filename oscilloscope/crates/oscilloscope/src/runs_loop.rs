@@ -379,9 +379,18 @@ fn label_documents(slots: &mut [RunSlot]) {
 /// the current directory (§7.2), the sources [`print_discovered_runs`]
 /// prints.
 pub fn discover_running() -> Vec<DiscoveredRun> {
+    let mut runs = runs_from_sources();
+    if let Some(dir) = registry_io::resolve_runs_dir() {
+        let finished = registry::read_finished_entries(&dir);
+        oscilloscope_core::discovery::leave_out_finished(&mut runs, &finished);
+    }
+    runs
+}
+
+fn runs_from_sources() -> Vec<DiscoveredRun> {
     let scan_enabled = process_scan_enabled();
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    oscilloscope_core::discovery::discover_runs(
+    oscilloscope_core::discovery::runs_from_sources(
         registry_io::resolve_runs_dir().as_deref(),
         &registry::RealLiveness,
         if scan_enabled {
@@ -405,6 +414,9 @@ struct Runs {
     unread: std::collections::VecDeque<(DiscoveredRun, Option<RunEnd>)>,
     records: Vec<HistoryRecord>,
     records_read_at: Option<std::time::SystemTime>,
+    /// The runs above the earlier ones when those were last worked out;
+    /// `None` once the records have changed since.
+    shown: Option<std::collections::HashSet<String>>,
     screen: RunsScreen,
     built: Instant,
 }
@@ -418,6 +430,7 @@ impl Runs {
             unread: Default::default(),
             records: Vec::new(),
             records_read_at: None,
+            shown: None,
             screen: RunsScreen::default(),
             built: Instant::now(),
         }
@@ -434,20 +447,21 @@ impl Runs {
     /// is no longer found running, so its end is read, and registered,
     /// before the finished ones are listed.
     fn refresh(&mut self, now: &str) {
-        self.list(discover_running(), now);
+        self.list(runs_from_sources(), now);
     }
 
-    fn list(&mut self, running: Vec<DiscoveredRun>, now: &str) {
+    fn list(&mut self, mut running: Vec<DiscoveredRun>, now: &str) {
         self.tick();
         let finished = self
             .runs_dir
             .as_deref()
-            .map(registry::read_finished_entries);
+            .map(registry::read_finished_entries)
+            .unwrap_or_default();
+        oscilloscope_core::discovery::leave_out_finished(&mut running, &finished);
         let mut found: Vec<_> = running.into_iter().map(|run| (run, None)).collect();
         self.unread.clear();
-        for entry in finished.unwrap_or_default() {
+        for entry in finished {
             let end = entry.end.clone();
-            found.retain(|(run, _)| run.run_id.as_deref() != Some(&entry.run_id));
             let run = DiscoveredRun::from(entry);
             if self.slots.iter().any(|slot| slot.is_for(&run)) {
                 found.push((run, end));
@@ -463,6 +477,7 @@ impl Runs {
             self.records_read_at = changed_at;
             let records = dir.map(oscilloscope_core::history::read_all_records);
             self.records = records.unwrap_or_default();
+            self.shown = None;
         }
         self.build(now, true);
     }
@@ -514,14 +529,16 @@ impl Runs {
                 })
             })
             .collect();
-        let earlier = if all {
-            let unread = self.unread.iter().filter_map(|(run, _)| run.run_id.clone());
-            let shown = blocks.iter().map(|block| block.key.clone());
-            let shown = shown.chain(unread).collect();
-            let is_dir = |dir: &str| Path::new(dir).is_dir();
-            runs::earlier_runs(&self.records, &shown, &is_dir)
-        } else {
+        let unread = self.unread.iter().filter_map(|(run, _)| run.run_id.clone());
+        let shown = blocks.iter().map(|block| block.key.clone());
+        let shown: std::collections::HashSet<String> = shown.chain(unread).collect();
+        let earlier = if self.shown.as_ref() == Some(&shown) {
             std::mem::take(&mut self.screen.earlier)
+        } else {
+            let is_dir = |dir: &str| Path::new(dir).is_dir();
+            let earlier = runs::earlier_runs(&self.records, &shown, &is_dir);
+            self.shown = Some(shown);
+            earlier
         };
         self.screen = RunsScreen::new(blocks, earlier);
     }
@@ -587,7 +604,8 @@ impl Runs {
         }
         let earlier = self.screen.earlier.get(cursor - current.len());
         let earlier = earlier.ok_or(None)?;
-        if earlier.openable {
+        let run_dir = earlier.run_dir.as_deref();
+        if run_dir.is_some_and(|dir| Path::new(dir).is_dir()) {
             Ok(OpenRun::Earlier(earlier.clone()))
         } else {
             Err(gone(&earlier.name))
@@ -1021,5 +1039,44 @@ mod tests {
             assert_eq!(runs.finished_ids(None).len(), count);
             assert_eq!(runs.finished_ids(Some(0)), [id(0)]);
         }
+    }
+
+    #[test]
+    fn earlier_runs_are_worked_out_again_only_when_the_runs_above_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut runs = runs_in(dir.path());
+        let run_dir = dir.path().join("old");
+        std::fs::create_dir(&run_dir).unwrap();
+        let record = serde_json::json!({
+            "v": 1,
+            "run_id": "old",
+            "document": "/none/demo.yml",
+            "run_dir": run_dir,
+            "started_at": "2026-01-01T00:00:00Z",
+            "ended_at": "2026-01-01T00:01:00Z",
+            "outcome": "ok",
+            "wall_s": 60.0,
+            "resumed": false,
+            "effects_run": 1,
+            "tokens_sent": 1,
+            "tokens_received": 1,
+            "cost_usd": null,
+            "steps": {},
+            "phases": {},
+        });
+        runs.records = vec![serde_json::from_value(record).unwrap()];
+        runs.list(Vec::new(), NOW);
+        assert!(runs.screen.earlier[0].openable);
+        assert!(matches!(runs.at(0), Ok(OpenRun::Earlier(_))));
+
+        std::fs::remove_dir(&run_dir).unwrap();
+        runs.list(Vec::new(), NOW);
+        assert!(runs.screen.earlier[0].openable);
+        // Opening it looks for the directory itself.
+        assert!(matches!(runs.at(0), Err(Some(_))));
+
+        write_finished_entry(&dir.path().join("runs"), "new", "2026-01-01T00:02:00Z");
+        runs.list(Vec::new(), NOW);
+        assert!(!runs.screen.earlier[0].openable);
     }
 }
