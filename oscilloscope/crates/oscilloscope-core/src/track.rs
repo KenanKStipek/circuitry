@@ -1042,7 +1042,7 @@ fn prompt_doing(row: &Row, node: Option<&NodeMeta>, ctx: &TrackCtx<'_>) -> Vec<S
     }
 }
 
-fn last_line(text: &str) -> Option<String> {
+pub(crate) fn last_line(text: &str) -> Option<String> {
     text.lines()
         .rev()
         .map(str::trim)
@@ -1076,7 +1076,7 @@ fn tool_doing(row: &Row, node: Option<&NodeMeta>) -> Option<String> {
         .or_else(|| exit.map(|code| format!("exit {code}")))
 }
 
-fn rendered_command(node: &NodeMeta) -> Option<String> {
+pub(crate) fn rendered_command(node: &NodeMeta) -> Option<String> {
     let params = node.meta.get("params_rendered")?;
     let command = params.get("command")?.as_str()?.to_string();
     let args = params.get("args").and_then(serde_json::Value::as_array);

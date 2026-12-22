@@ -309,7 +309,7 @@ stdout (a pipe, a file, `CI` set), keeps the plain stream unchanged.
 osi has four screens, switched with `0`-`3`: the Tape (`0`, the
 default for both `osi <doc>` and `osi watch`), Signal (`1`, when the
 tokens were used and by which phase, below), Flow (`2`, the rail as control flow, below) and
-the Store (`3`, where the run's tokens went, below). Selection,
+the Store (`3`, what each step has stored, below). Selection,
 follow, folding, filters and collapsed rows live on `keys::App`
 outside the `screen` field, so switching never touches them; each of
 the four screens draws its own self-contained header band, status
@@ -432,19 +432,16 @@ the Tape's own rows in the order it draws them, phases included, and
 turn follow off unless the move lands the selection right back on the
 row follow would have picked itself -- `f` toggles follow by
 hand. `T` cycles the colour theme; `?` opens Help, listing exactly
-this screen's own keys. `Tab`, `z`, `s` and `l` are not Tape keys at
-all, nor any other screen's; `v`, `e`, `/` and `←`/`→` are not Tape
-keys either, but each still works on at least one of the Signal or
-the Flow (never the Store). The Signal, the Flow and the Store each
-have their own keys entirely (below). Below 60×24, every screen --
+this screen's own keys. `Tab` moves into the detail pane and back, `/`
+filters the rows and `e` keeps the errors only. The Signal, the Flow and
+the Store each have their own keys (below). Below 60×24, every screen --
 not only the Tape -- shows the too-small notice instead.
 
 The selection is one, shared across all four screens: switching
 with `0`-`3` keeps the same effect selected, wherever it names a
-row each screen actually has (the Store's own table cursor lands on
-the nearest ancestor with tokens of its own when the effect itself
-has none; the Signal selects the row of its ledger the effect is
-in, the innermost one shown). Once a run has ended,
+row each screen actually has (the Store's cursor lands on the folded
+group that holds it; the Signal selects the row of its ledger the
+effect is in, the innermost one shown). Once a run has ended,
 the selection starts on the run's own most notable row (a handled
 failure, or else the last one), and the detail pane shows the run
 summary for as long as it stays there; moving the selection shows
@@ -641,7 +638,7 @@ exactly its own keys and the globals every key bar shares.
 | Ctrl-C | checked before any dialog, never merely dismissing one: cancels at once with no confirm while something's running, quits at once with nothing running, and in `osi watch` always just detaches |
 
 The token rule is the same everywhere a count shows up (the header, the
-rail, the Selected pane and the Store's own tiles and table): a
+rail, the Selected pane and an All tile's area diagram): a
 node's own `tokens_sent_total`/`tokens_received_total` when present,
 falling back to `tokens_sent`/`tokens_received` otherwise — the same pair
 both `cof`'s and electricity's own `runtime.last_run.totals` are built
@@ -707,109 +704,57 @@ time:
  ←→ Scroll  ↑↓ Lane  enter In  esc Out  [/] Pass  f Follow  t Timeline  0-3 Screens                      ? Help  q Quit 
 ```
 
-### The Store (`3`): where the run's tokens went
+### The Store (`3`): what the run has stored
 
-An area diagram of filled tiles, one per store (a leaf step) that has
-used tokens so far, drawn self-contained the same way the Tape, the
-Signal and the Flow are: a decision, loop, `dynamic` or `use` step is
-always a container, a darker surface holding its own children's
-tiles (in the `terminal` theme a leaf tile fills with
-bright black instead, and a container marks its own bounds with a
-guide line along its left edge, since no second ANSI colour reads as
-a safe fill against every terminal's own background); a loop pass
-folds into its own single token-bearing step when
-it has exactly one (`drafts › iter_0` reads as `iter_0 › draft`),
-staying a plain container, named `iter_N`, once it has more than one.
-Nothing is drawn for a store, or a whole container, that has not used
-any tokens at all; a running container's own title carries `●` and
-the accent colour until the run itself ends. Children sort in plan
-order, not alphabetically by path. A tile's own text drops lines from
-the bottom as it runs out of room: `name · N t` on one line where it
-fits, else `name` then `N t` on their own two, then the deviation from
-usual (absent without history), then sent and received. A container
-too small for its own children collapses to its own title and
-`<n>/<m> with tokens`; too-small top-level stores fold together into
-one trailing `… N more · T t` tile.
+A list on the left has every value the run has stored so far, by phase
+and step, with when it was written and how big it is. The running phase
+is open down to its lanes; a finished one is one row. From 150 columns,
+and under 100, a last column says what each value holds: a failed step's
+error, and for a group how many values are in it, how many steps failed
+and, while it is folded, their names.
 
-Below the diagram, the Largest Stores table ranks every leaf by
-tokens descending, ties in plan order: each row's own full path from
-the run's root (`drafts › iter_1 › draft`, cut on the right with
-`⋯`), the fixed-scale bar, tokens, share of the run's tokens so far
-and deviation, with a cursor. Readings shows the table's own first
-row (Largest), how many stores have used tokens so far, the ratio of
-sent to received tokens, and the running loop's -- or the last one
-that ran's -- own `name · n of m passes have tokens`, absent with no
-loop in the document at all. A running agent session gets a tile
-from its own live totals the same way a running prompt's estimate
-does; every share here counts a running step's own live tokens too,
-so it never reads above 100%.
+The selected entry is on the right: what wrote it, when, how long it
+took, its type and size, the reference a document uses for it
+(`{{prime.build.repos.iter_0.plan_files.value}}`) and the whole value,
+JSON indented. Under 100 columns it is below the list, with only its
+name, its reference and the value. While osi follows, it is always the
+newest value.
 
-`↑↓`/`j`/`k`/`PageUp`/`PageDown`/`Home`/`End`/`g`/`G` move the
-table's own cursor -- the one shared selection every screen reads,
-so it stays on the same effect switching to another screen and back,
-resolved to the nearest ancestor with tokens of its own when the
-effect itself has none; `enter` opens the selected store's own step
-full-screen, the same shared toggle the other three screens already
-use, and `esc` closes it. `i`/`o`/`$`, `Tab`, `z`, `v`, `e`, `/` and
-`←`/`→` are not Store keys at all.
+The list ends with Files and Calls Out. Files has each file an agent
+wrote or edited in this run, with its last write and the step that made
+it, as the agents' transcripts have them; shell commands can write files
+osi doesn't see. Calls Out has each call to an HTTP service, a database
+or an MCP server: its method and address, `✗` for a failed one, and, once
+selected, the request and the reply.
+
+A list with more rows than its pane folds what it needs to: Files and
+Calls Out into one row (always one row under 100 columns), then the
+finished phases, the lanes the cursor isn't in, and what the cursor's
+lane stored before its running step. `⏎` on such a row opens it.
+
+`/` searches: the list keeps the entries whose key or value has the
+text, in any case, in the groups they are in, and `esc` ends the search.
 
 | Key | Action |
 |---|---|
-| `↑↓` / `j`/`k`/`PageUp`/`PageDown`/`Home`/`End`/`g`/`G` | select a row in the Largest Stores table |
-| `⏎` | open the selected store's own step full-screen, and back |
+| `↑↓` / `j`/`k`/`PageUp`/`PageDown`/`Home`/`End`/`g`/`G` | select a row, or scroll the value once inside it |
+| `⏎` | open or fold a group; open a value's own step full-screen, and back |
+| `Tab` | into the value to scroll it, and back (`esc` too) |
+| `y` | copy the reference to the terminal's clipboard |
+| `/` | search keys and values: type the text, then `⏎`; an empty text or `esc` ends the search |
+| `f` | follow the newest value, or stop following |
 | `0`-`3` | switch screens (Tape, Signal, Flow, Store) |
 | `?` | help |
 | `c` | cancel, with a confirm (the same as a confirmed `q`) |
 | `q` | quit -- asks first if a run is going; with nothing running, quits at once; in `osi watch` on a still-going run, detaches at once with a distinct ending (`■ detached (the run is still going)`, exit 0) |
 | Ctrl-C | checked before any dialog, never merely dismissing one: cancels at once with no confirm while something's running, quits at once with nothing running, and in `osi watch` always just detaches |
 
-At 100 columns and up, and 30 rows and up, the chart sits above the
-table (about 62% of the lower band's own width) beside Readings;
-below 30 rows, still 100 columns and up, Readings drops and the table
-keeps three rows instead of four; 80-99 columns is one pane, no
-Readings, the table at the pane's own full width, still three rows;
-below 80 columns the Store isn't offered, bouncing back to the Tape
-on its own if the terminal shrinks below it while the Store is on
-screen. The title drops `Tokens by Store` below 120 columns.
+`y` uses the terminal's own OSC 52 sequence, so it works over SSH; some
+terminals need it allowed in their settings (tmux: `set-clipboard on`).
 
-A `TestBackend` capture (`crates/oscilloscope/src/tui.rs`'s own golden
-tests, `design/frames/store--normal--120x30.mock`'s cell-exact twin,
-checked cell by cell rather than through `insta`) of `design/
-fixtures/run2`, replayed to 3.62 s after its own start, the cursor on
-`gate › reply`:
+Below 80 columns the Store isn't offered: osi goes back to the Tape.
 
-```
- osi  demo.yml · ochre-desert · ● Running 3.6s                                                        STORE    12:50:50 
-╭─ Store · Tokens by Store · Area = Tokens Used So Far ────────────────────────────────────────────────────────────────╮
-│  kind · 215 t                 gate · 389 t                                        ● drafts · 261 t                   │
-│  +6% vs usual                  reply · 389 t                                       iter_0 › draft · 130 t            │
-│  ↑212 ↓3                       +47% vs usual                                       -16% vs usual                     │
-│                                ↑348 ↓41                                            ↑118 ↓12                          │
-│                                                                                                                      │
-│                                                                                                                      │
-│                                                                                                                      │
-│                                                                                                                      │
-│                                                                                    iter_1 › draft · 131 t            │
-│                                                                                    -14% vs usual                     │
-│                                                                                    ↑118 ↓13                          │
-│                                                                                                                      │
-│                                                                                                                      │
-│                                                                                                                      │
-│                                                                                                                      │
-│                                                                                                                      │
-│──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────│
-│ Totals ↑796 ↓69 · 865 t  +12% Usual  6/14 Effects  ETA 12:50:52  Cost —                                              │
-╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-╭─ Largest Stores · ▰ = 50 t ────────────────────────────────────────────╮╭─ Readings ─────────────────────────────────╮
-│   STORE                               TOKENS SHARE VS USUAL            ││ Largest gate › reply 389 t · 45%           │
-│ ❯ gate › reply               ▰▰▰▰▰▰▰▰  389 t   45%     +47%            ││ Stores  4 with tokens so far               │
-│   kind                       ▰▰▰▰▱▱▱▱  215 t   25%      +6%            ││ Ratio   11.5 : 1 sent to received          │
-│   drafts › iter_1 › draft    ▰▰▰▱▱▱▱▱  131 t   15%     -14%            ││ Loop    drafts · 2 of 3 passes have tokens │
-│   drafts › iter_0 › draft    ▰▰▰▱▱▱▱▱  130 t   15%     -16%            ││                                            │
-╰────────────────────────────────────────────────────────────────────────╯╰────────────────────────────────────────────╯
- ✓ drafts › dogs › draft finished · ↑118 ↓13 · 0.6s ago                                                                 
- ↑↓ Select  enter Open  0-3 Screens                                                                      ? Help  q Quit 
-```
+`design/frames/store--build--187x61.png` shows it.
 
 Raw mode and the alternate screen are entered once and restored on every
 exit path — a normal end, osi's own error, a panic (a panic hook), and a
@@ -848,8 +793,8 @@ cargo test --workspace
 oscilloscope/
   Cargo.toml                 # workspace; path deps on ../electricity/crates/{electricity-compiler,electricity-bytecode}
   crates/
-    oscilloscope-core/       # no terminal code, so a future GUI can reuse it (render.rs: the TUI's own render model, store.rs: the Store screen's own area-diagram layout, table and Readings)
-    oscilloscope/            # the `osi` binary: clap CLI, the plain stream, and the ratatui/crossterm TUI (tui.rs, keys.rs, terminal.rs)
+    oscilloscope-core/       # no terminal code, so a future GUI can reuse it (render.rs: the TUI's own render model, data_store.rs: the Store's list and selected value, store.rs: an All tile's area diagram)
+    oscilloscope/            # the `osi` binary: clap CLI, the plain stream, and the ratatui/crossterm TUI (tui.rs, keys.rs, terminal.rs, store_view.rs: the Store, transcript_files.rs: the files its agents wrote)
 ```
 
 ## Read more

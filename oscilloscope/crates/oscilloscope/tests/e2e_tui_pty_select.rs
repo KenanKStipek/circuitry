@@ -247,18 +247,14 @@ fn background_codes(raw: &str) -> std::collections::HashSet<String> {
     codes
 }
 
-/// A document with one scripted prompt -- tokens for the Store
-/// screen's own leaf tile -- followed by a long-running tool step,
+/// A document with one scripted prompt -- a value for the Store --
+/// followed by a long-running tool step,
 /// so the run stays live through this test's own navigation;
 /// document-level `adapter`/`model`, paired with [`scripted_config`]'s
 /// own replies file, the same shape `e2e_tui_pty.rs`'s own Store test
 /// uses.
 const SELECT_THEME_DOC: &str = "adapter: scripted\nmodel: scripted-model\neffects:\n  - name: ask\n    type: prompt\n    template: \"hi\"\n  - name: slow\n    type: tool\n    provider: shell\n    params:\n      command: sleep\n      args: [\"60\"]\n      allowed_commands: [\"sleep\"]\n";
 
-// 400 tokens, not a handful: the area diagram's own token unit (50
-// t/cell with no history) would round a tiny leaf's rect down to
-// zero width, which `fill_rect` then skips outright -- no fill for
-// this test's own background checks to find.
 const SELECT_THEME_REPLIES: &str =
     "prime.ask:\n  - text: \"hi there\"\n    tokens_sent: 200\n    tokens_received: 200\n";
 
@@ -272,11 +268,8 @@ const SELECT_THEME_REPLIES: &str =
 /// carried across the hop rather than resetting to `terminal` and
 /// re-advancing from there -- every wait's own returned screen is
 /// asserted on, not merely discarded, so a banner that never appears
-/// actually fails the test. Before any switch, the Store's own
-/// finished-prompt leaf tile is checked for a bright-black fill (SGR
-/// `100`), the only ANSI colour `terminal` paints it with (issue
-/// #714); after the first switch, the header band is checked for a
-/// truecolour background (`48;2;`), which `terminal` never emits.
+/// actually fails the test. After the first switch the Store is
+/// checked for a background colour it didn't have in `terminal`.
 #[test]
 fn t_cycles_the_theme_across_select_a_run_and_its_store() {
     if !e2e_enabled() {
@@ -339,8 +332,8 @@ fn t_cycles_the_theme_across_select_a_run_and_its_store() {
     // The finished prompt's own tokens land in the run's live state,
     // polled on its own tick -- a plain event wait only proves the
     // *next* step started, not that the live-state poll already
-    // caught up with the one before it (`pressing_3_during_a_live_
-    // run_opens_the_store_screen`'s own same `SIGNAL_DELAY`).
+    // caught up with the one before it (`e2e_tui_pty.rs`'s own same
+    // `SIGNAL_DELAY`).
     std::thread::sleep(SIGNAL_DELAY);
 
     let (master, slave_path) = open_pty();
@@ -367,36 +360,23 @@ fn t_cycles_the_theme_across_select_a_run_and_its_store() {
         "expected enter to attach to the cursor's own run ({cursor_doc}):\n{screen}"
     );
 
-    // Open the Store, still `terminal`: the finished prompt's own
-    // leaf tile must carry a bright-black fill, the only way its
-    // area reads against the pane in this theme.
+    // Open the Store, still `terminal`.
     send_bytes(&mut master, b"3");
     let screen = wait_for_screen_texts(
         &captured_buf,
-        &["STORE", "ask · 400 t"],
+        &["STORE", "hi there"],
         Duration::from_secs(10),
     );
     assert!(
-        screen.contains("STORE") && screen.contains("ask · 400 t"),
-        "expected the Store screen with the finished prompt's own tile:\n{screen}"
+        screen.contains("STORE") && screen.contains("hi there"),
+        "expected the Store screen with the finished prompt's value:\n{screen}"
     );
-    // This pty's own `TERM=xterm-256color` (`spawn_osi_on_pty`'s own
-    // env, no `COLORTERM`) resolves to [`theme::ColorMode::Indexed256`],
-    // so even `Color::DarkGray` leaves crossterm as an indexed SGR
-    // background (`48;5;8`, ANSI colour 8, "bright black"), never the
-    // plain `100` a truecolour-capable terminal would use for the same
-    // named colour.
     let whole = captured_buf.lock().unwrap().clone();
     let before_switch = background_codes(&String::from_utf8_lossy(complete_frames(&whole)));
-    assert!(
-        before_switch.iter().any(|c| c.contains("48;5;8")),
-        "expected the Store's leaf tile to carry a bright-black (indexed \
-         ANSI colour 8) background while the theme is still terminal, got: \
-         {before_switch:?}"
-    );
 
-    // terminal -> dracula, on the Store: a theme other than `terminal`
-    // also downgrades to indexed-256 in this environment, so the
+    // terminal -> dracula, on the Store: with `TERM=xterm-256color`
+    // and no `COLORTERM` a theme other than `terminal` downgrades to
+    // indexed-256, so the
     // switch is checked by a *new* background colour appearing, not a
     // truecolour one specifically.
     send_bytes(&mut master, b"T");

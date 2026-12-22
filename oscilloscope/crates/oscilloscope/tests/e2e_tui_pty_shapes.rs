@@ -5,7 +5,7 @@
 //! and end between two reads of the state): Totals never go down
 //! and read 7.1 kt once both prompts have finished, a finished
 //! prompt whose own node has since left the state keeps its last
-//! known counts and clock time, the Store lists both after the run,
+//! known counts and clock time, the Store holds what each pass declared,
 //! the effects counter never shows a total below its count and ends
 //! at 20/20, `finally:` reads Ahead until it starts, the `while`
 //! loop never lists a pass that hasn't started and reads as a
@@ -307,20 +307,17 @@ fn check(engine: Option<&str>) {
         );
     }
 
-    // The Store lists both finished prompts, with their own real
-    // tokens, after the run.
+    // The Store holds the one value each pass declared, both under
+    // the finished loop's own folded row.
     let mut master = master;
     send_bytes(&mut master, b"3");
     wait_for_screen(&captured_buf, Duration::from_secs(10), |screen| {
         screen.contains("STORE")
+            && screen.contains("12 Values")
+            && screen
+                .lines()
+                .any(|l| l.contains("passes") && l.contains("2 values \u{b7} pass 1, pass 2"))
     });
-    {
-        let screen = screen();
-        assert!(
-            screen.contains("3.5 kt") && screen.contains("3.6 kt"),
-            "the Store must list both finished prompts, with their own real tokens, after the run; screen:\n{screen}"
-        );
-    }
     send_bytes(&mut master, b"q");
     let status = wait_with_timeout(child, Duration::from_secs(20));
     assert!(status.success(), "osi should exit 0, got {status:?}");

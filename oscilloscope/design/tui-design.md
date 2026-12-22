@@ -603,8 +603,8 @@ opened and folded the lanes of a band.
 *`frames/store--build--120x30.mock` · [png](frames/store--build--120x30.png)*
 
 The Store is the run's data store: what each step has stored, which files the run wrote and which services it called. Where
-the tokens went is the Signal's (§2.2). `store--build`, `store--verify` and `store--ended` are this section's frames;
-`store--normal` shows the area diagram osi draws today.
+the tokens went is the Signal's (§2.2). `store--build`, `store--verify` and `store--ended` are this section's
+frames.
 
 The list is on the left and the selected entry on the right, so the list stays still while values of any length are read.
 The list has three sections, **State**, **Files** and **Calls Out**; the last two stay at the bottom. The title counts them:
@@ -1090,7 +1090,7 @@ Gruvbox, Latte, Tokyo Night, One Dark all have token files).
 | Role | Mocha | Used for | `theme.rs` today |
 | --- | --- | --- | --- |
 | `bg.base` | `#1e1e2e` | panes | `background` |
-| `bg.inset` | `#181825` | header and key bar bands, container tiles in the area diagram osi draws today | *new* (`inset`) |
+| `bg.inset` | `#181825` | header and key bar bands, container tiles in an All tile's area diagram | *new* (`inset`) |
 | `bg.surface` | `#313244` | leaf tiles in that diagram, overlays | *new* (`surface`) |
 | `fg.default` | `#cdd6f4` | body text | `text` |
 | `fg.muted` | `#a6adc8` | what a step did, labels, the ■ glyph | *new* (`muted`) |
@@ -1229,7 +1229,6 @@ plain-text goldens for the new screens at their sizes once the widgets exist.
 | `flow--check--187x61` | the same run in `check`: three branches, two of them with a row per repository and its calls |
 | `flow--verify--187x61` | the same run in `verify`: one agent running alone, and the `ahead` table |
 | `flow--timeline--187x61` | the same run after it ended, against time (`t`) |
-| `store--normal--120x30`, `--80x24` | tokens by store at 3.6 s |
 | `store--build--187x61`, `--120x30`, `--80x24` | `design/fixtures/lanes`: the values stored by phase and step, the newest one whole beside them; below them at `--80x24` |
 | `store--verify--187x61` | the same run in `verify`: `check` opened down to its failed step, with its error |
 | `store--ended--187x61` | the same run after it ended: a JSON list whole |
@@ -1242,8 +1241,7 @@ plain-text goldens for the new screens at their sizes once the widgets exist.
 | `all--signal--180x48` | the same six on Signal |
 | `all--combined-signal--180x48` | every run on one trace |
 
-The `tape--*` frames not from `design/fixtures/lanes`, `store--normal`, `select--*` and `all--*` show the osi that
-ships today.
+The `tape--*` frames not from `design/fixtures/lanes`, `select--*` and `all--*` show the osi that ships today.
 
 Naming: `<screen>--<state>--<cols>x<rows>`. Screen is the key map's word; state is `normal` or the named state;
 hyphens join words inside a slot. TUI Studio documents use `osi-<frame>.tui`.

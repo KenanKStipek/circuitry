@@ -49,7 +49,7 @@ pub enum Dialog {
 
 /// What the main loop should do after a key, beyond the `App` state
 /// `handle_key` already updated in place.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
     /// Nothing this key does needs the main loop's own attention.
     None,
@@ -78,10 +78,52 @@ pub enum Action {
     /// <doc>`/`osi watch` run's own `esc` (already unbound at this
     /// level) is unaffected.
     BackToSelect,
+    /// `y` on the Store: this reference to the terminal's clipboard.
+    Copy(String),
 }
+
+/// A move up or down a list or a text.
+enum Move {
+    By(isize),
+    First,
+    Last,
+}
+
+fn vertical_move(code: KeyCode, page: isize) -> Option<Move> {
+    Some(match code {
+        KeyCode::Up | KeyCode::Char('k') => Move::By(-1),
+        KeyCode::Down | KeyCode::Char('j') => Move::By(1),
+        KeyCode::PageUp => Move::By(-page),
+        KeyCode::PageDown => Move::By(page),
+        KeyCode::Home | KeyCode::Char('g') => Move::First,
+        KeyCode::End | KeyCode::Char('G') => Move::Last,
+        _ => return None,
+    })
+}
+
+/// How long the status line says what `y` copied.
+const COPIED_SHOWN: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// How long one warning holds the status line.
 const WARNING_SHOWN: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// What `/` on the Store has asked for.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StoreSearch {
+    pub text: String,
+    /// The groups opened or folded while it lasts, whose own state
+    /// comes back when it ends.
+    pub groups: oscilloscope_core::data_store::GroupsByHand,
+}
+
+impl StoreSearch {
+    fn new(text: String) -> Self {
+        StoreSearch {
+            text,
+            groups: Default::default(),
+        }
+    }
+}
 
 /// What each running agent's transcript said, with the file's length
 /// when it was read.
@@ -138,6 +180,21 @@ pub struct App {
     warnings: std::collections::VecDeque<String>,
     /// When the front of `warnings` was first shown.
     warning_since: Option<std::time::Instant>,
+    /// The reference `y` last copied on the Store, and when.
+    copied: Option<(String, std::time::Instant)>,
+    /// The groups of the Store opened or folded by hand.
+    pub store_groups: oscilloscope_core::data_store::GroupsByHand,
+    pub store_search: Option<StoreSearch>,
+    /// What has been read of the run's transcripts, for the Store's Files.
+    pub store_transcripts: crate::transcript_files::TranscriptFiles,
+    /// The first row of the Store's list on the screen.
+    pub store_list_top: usize,
+    /// The first line of the Store's value on the screen while the
+    /// keys are in it; `None` while they are in the list.
+    pub store_value_scroll: Option<usize>,
+    pub store_value_lines: crate::store_view::ValueLines,
+    /// The Store as it was last drawn.
+    pub store_drawn: crate::store_view::Drawn,
     /// Set when `q` was confirmed while the engine was still running
     /// (§6.3): the main loop sends the same cancelling signal `c`
     /// would, same as always, but also remembers to leave on its own
@@ -380,6 +437,14 @@ impl App {
             plan_notice: None,
             warnings: Default::default(),
             warning_since: None,
+            copied: None,
+            store_groups: Default::default(),
+            store_search: None,
+            store_transcripts: Default::default(),
+            store_list_top: 0,
+            store_value_scroll: None,
+            store_value_lines: Default::default(),
+            store_drawn: Default::default(),
             quit_when_finished: false,
             tree_scroll: 0,
             state_scroll: 0,
@@ -463,7 +528,14 @@ impl App {
     /// Starts and ends the time each queued warning is shown for --
     /// true when the status line changed.
     pub fn advance_warnings(&mut self, now: std::time::Instant) -> bool {
-        match self.warning_since {
+        let copied_over = self
+            .copied
+            .as_ref()
+            .is_some_and(|(_, since)| now.saturating_duration_since(*since) >= COPIED_SHOWN);
+        if copied_over {
+            self.copied = None;
+        }
+        let changed = match self.warning_since {
             None if self.warnings.is_empty() => false,
             None => {
                 self.warning_since = Some(now);
@@ -475,7 +547,17 @@ impl App {
                 true
             }
             Some(_) => false,
-        }
+        };
+        changed || copied_over
+    }
+
+    /// Has the Store's status line say that `reference` was copied.
+    pub fn say_copied(&mut self, reference: String) {
+        self.copied = Some((reference, std::time::Instant::now()));
+    }
+
+    pub fn copied_reference(&self) -> Option<&str> {
+        self.copied.as_ref().map(|(text, _)| text.as_str())
     }
 
     /// What the status line of every screen says in place of its own
@@ -498,6 +580,11 @@ impl App {
     /// #933).
     pub fn reset_for_new_run(&mut self) {
         self.plan_notice = None;
+        self.store_groups.clear();
+        self.store_search = None;
+        self.store_transcripts = Default::default();
+        self.store_list_top = 0;
+        self.store_value_scroll = None;
         self.follow = true;
         self.selected_path = None;
         self.tape_run_end_fired = false;
@@ -698,11 +785,9 @@ impl App {
     /// details carry a `prompt_sent`: `v` opens that first when
     /// there is one, since it's usually the more useful of the two
     /// to read in full, and the value otherwise.
-    /// `store_rows` is the Store screen's own Largest Stores table,
-    /// in its own rank order (issue #695) -- empty for every caller
-    /// that doesn't care about it (every screen but Store never
-    /// reads it at all). It is one frame stale at worst, the same
-    /// way `rows`/`state_rows` already are.
+    /// `store` is the Store screen as last built, `None` on every
+    /// other screen. It is one frame stale at worst, the same way
+    /// `rows`/`state_rows` are.
     pub fn handle_key(
         &mut self,
         key: KeyEvent,
@@ -710,7 +795,7 @@ impl App {
         state_rows: &[&StateRow],
         running: bool,
         has_prompt_sent: bool,
-        store_rows: &[String],
+        store: Option<&oscilloscope_core::data_store::DataStoreScreen>,
     ) -> Action {
         // Raw mode turns a real Ctrl-C into `Char('c')`
         // with the CONTROL modifier, not a distinct key code — caught
@@ -788,7 +873,12 @@ impl App {
                 match key.code {
                     KeyCode::Enter => {
                         let text = buf.clone();
-                        self.filter = if text.is_empty() { None } else { Some(text) };
+                        let text = Some(text).filter(|t| !t.is_empty());
+                        if self.screen == Screen::Store {
+                            self.store_search = text.map(StoreSearch::new);
+                        } else {
+                            self.filter = text;
+                        }
                         self.dialog = Dialog::None;
                     }
                     KeyCode::Esc => {
@@ -805,7 +895,7 @@ impl App {
                 Action::None
             }
             Dialog::None => {
-                self.handle_key_normal(key, rows, state_rows, running, has_prompt_sent, store_rows)
+                self.handle_key_normal(key, rows, state_rows, running, has_prompt_sent, store)
             }
         }
     }
@@ -817,11 +907,11 @@ impl App {
         state_rows: &[&StateRow],
         running: bool,
         has_prompt_sent: bool,
-        store_rows: &[String],
+        store: Option<&oscilloscope_core::data_store::DataStoreScreen>,
     ) -> Action {
         // Issue #704 rule 4: while the full-screen step is open, its
         // own keys take over first, before any screen's own bindings
-        // below (including the Store's own table navigation just
+        // below (including the Store's own list and value keys just
         // below) -- `[`/`]` step to the previous/next effect in plan
         // order (skipping rows that have not started), ↑↓/PgUp/PgDn/
         // Home/End scroll its content, `esc` closes it. `0`-`3`, `?`,
@@ -891,13 +981,14 @@ impl App {
                 _ => {}
             }
         }
-        // Issue #695: the Store screen's own keys (↑↓ and aliases to
-        // select a table row, `⏎` to open it) take over first, before
-        // any of the generic panes' own bindings below -- `0`-`3`
-        // (screen switching), `?`, `c`/`q` and Ctrl-C still fall
-        // through to the match below unchanged.
-        if self.screen == Screen::Store && self.handle_store_key(key, store_rows) {
-            return Action::None;
+        // The Store screen's own keys (`handle_store_key`) take over
+        // first, before any of the generic panes' own bindings below
+        // -- `0`-`3` (screen switching), `?`, `c`/`q` and Ctrl-C still
+        // fall through to the match below unchanged.
+        if let (Screen::Store, Some(store)) = (self.screen, store) {
+            if let Some(action) = self.handle_store_key(key, store) {
+                return action;
+            }
         }
         // Issue #716: `esc` with the Tape's own detail pane focused
         // returns focus to the list -- it never leaves the screen,
@@ -1160,13 +1251,12 @@ impl App {
             // there is only one selection to unfold it for.
             KeyCode::Char('m') => self.step_meta_unfolded = !self.step_meta_unfolded,
             KeyCode::Char('f') => self.follow = !self.follow,
-            // Issue #695: `e`/`/` act on the Tape's own rows alone
-            // (§4); gone from the Store, which has no rows of its own
-            // to filter or restrict to errors.
+            // `e`/`/` act on the orchestration tree's rows, which the
+            // Store's list isn't made of.
             KeyCode::Char('e') if self.screen != Screen::Store => {
                 self.errors_only = !self.errors_only;
             }
-            KeyCode::Char('/') if self.screen != Screen::Store => {
+            KeyCode::Char('/') => {
                 self.dialog = Dialog::FilterInput(self.filter.clone().unwrap_or_default());
             }
             // Gone from the Tape the same way `z` is above -- its own
@@ -1216,126 +1306,126 @@ impl App {
         }
     }
 
-    /// The Store screen's own keys (issue #695), tried before any of
-    /// the generic panes' own bindings; `true` means the key was
-    /// consumed here and `handle_key_normal`'s own match below must
-    /// not also act on it.
-    fn handle_store_key(&mut self, key: KeyEvent, rows: &[String]) -> bool {
-        /// The table's own usual visible row count (DESIGN.md §2.4),
-        /// since the Store has no viewport of its own cached from a
-        /// real draw the way the Tree/State/Details panes do.
-        const STORE_PAGE_SIZE: i32 = 4;
+    /// What the Store lists, and where its cursor is.
+    pub fn store_view(&self) -> oscilloscope_core::data_store::StoreView<'_> {
+        let search = self.store_search.as_ref();
+        oscilloscope_core::data_store::StoreView {
+            selected: self.selected_path.as_deref(),
+            follow: self.follow,
+            by_hand: Some(search.map_or(&self.store_groups, |s| &s.groups)),
+            search: search.map(|s| s.text.as_str()),
+        }
+    }
+
+    /// Turns following off with the cursor left on what the Store
+    /// shows, which is the newest value and not `selected_path`.
+    fn stop_following_on_the_store(
+        &mut self,
+        screen: &oscilloscope_core::data_store::DataStoreScreen,
+    ) {
+        if let (true, Some(entry)) = (self.follow, &screen.selected) {
+            self.select_tree_path(Some(entry.path.clone()));
+        }
+        self.follow = false;
+    }
+
+    /// The Store screen's own keys (issue #956), tried before any of
+    /// the generic panes' own bindings; `None` for a key it has no use
+    /// for, which `handle_key_normal`'s own match below then reads.
+    fn handle_store_key(
+        &mut self,
+        key: KeyEvent,
+        screen: &oscilloscope_core::data_store::DataStoreScreen,
+    ) -> Option<Action> {
+        if key.code == KeyCode::Char('f') {
+            if self.follow {
+                self.stop_following_on_the_store(screen);
+            } else {
+                self.follow = true;
+            }
+            return Some(Action::None);
+        }
+        if self.tape_fullscreen_step {
+            if key.code == KeyCode::Enter {
+                self.tape_fullscreen_step = false;
+                return Some(Action::None);
+            }
+            return None;
+        }
+        let page = |height: usize| height.saturating_sub(1).max(1) as isize;
+        if key.code == KeyCode::Char('y') {
+            let list = screen.list(self.store_drawn.fold)?;
+            let reference = screen.entry(list)?.reference.clone()?;
+            return Some(Action::Copy(reference));
+        }
+        if let Some(scroll) = self.store_value_scroll {
+            let page = page(self.store_drawn.value_height);
+            let max = self.store_drawn.value_max_scroll.unwrap_or(0);
+            self.store_value_scroll = match key.code {
+                KeyCode::Tab | KeyCode::Esc => None,
+                code => Some(match vertical_move(code, page)? {
+                    Move::By(by) => scroll.saturating_add_signed(by).min(max),
+                    Move::First => 0,
+                    Move::Last => max,
+                }),
+            };
+            return Some(Action::None);
+        }
         match key.code {
-            // Issue #704 rule 2: the Store's own cursor is the shared
-            // selection now, so a manual move here must turn follow
-            // off the same way every other screen's own movement
-            // already does -- otherwise the very next tick's own
-            // follow update (main.rs) overwrites it right back to
-            // whatever is running, undoing the move before it is
-            // ever seen.
-            KeyCode::Up | KeyCode::Char('k') => {
-                self.move_store_selection(rows, -1);
-                self.follow = false;
-                true
+            KeyCode::Char('/') => {
+                let text = self.store_search.as_ref().map(|s| s.text.clone());
+                self.dialog = Dialog::FilterInput(text.unwrap_or_default());
             }
-            KeyCode::Down | KeyCode::Char('j') => {
-                self.move_store_selection(rows, 1);
-                self.follow = false;
-                true
-            }
-            KeyCode::PageUp => {
-                self.move_store_selection(rows, -STORE_PAGE_SIZE);
-                self.follow = false;
-                true
-            }
-            KeyCode::PageDown => {
-                self.move_store_selection(rows, STORE_PAGE_SIZE);
-                self.follow = false;
-                true
-            }
-            KeyCode::Home | KeyCode::Char('g') => {
-                if let Some(first) = rows.first() {
-                    self.select_tree_path(Some(first.clone()));
-                }
-                self.follow = false;
-                true
-            }
-            KeyCode::End | KeyCode::Char('G') => {
-                if let Some(last) = rows.last() {
-                    self.select_tree_path(Some(last.clone()));
-                }
-                self.follow = false;
-                true
-            }
-            // `⏎` opens the selected store's own step full-screen
-            // (DESIGN.md §2.4), the same toggle the Tape/Signal/Flow
-            // already share -- gated on the table actually having a
-            // row to open at all, never on `store_cursor_index`
-            // resolving a path (it falls back to the first row on
-            // screen the same way `move_store_selection` already
-            // does, so `enter` opens whatever is actually drawn as
-            // the cursor, not nothing). Consumed here either way so
-            // it never falls through to the generic pane's own
-            // quick-steps expand below.
+            KeyCode::Esc if self.store_search.is_some() => self.store_search = None,
             KeyCode::Enter => {
-                if !rows.is_empty() {
-                    self.tape_fullscreen_step = !self.tape_fullscreen_step;
+                let list = screen.list(self.store_drawn.fold)?;
+                let row = list.cursor.and_then(|at| list.rows.get(at));
+                match row.map(|row| (&row.path, row.open)) {
+                    Some((Some(path), Some(open))) => {
+                        match &mut self.store_search {
+                            Some(search) => search.groups.insert(path.clone(), !open),
+                            None => self.store_groups.insert(path.clone(), !open),
+                        };
+                    }
+                    // The step, and below the value, stays the one
+                    // being read, whatever is stored meanwhile.
+                    _ if screen.step.is_some() => {
+                        self.stop_following_on_the_store(screen);
+                        self.tape_fullscreen_step = true;
+                    }
+                    _ => {}
                 }
-                true
             }
-            _ => false,
-        }
-    }
-
-    /// Issue #704 rule 2: the shared `selected_path`'s own index in
-    /// the table's own order, resolved the same way `store::
-    /// store_cursor_path` resolves a cursor for drawing -- itself
-    /// when it names a row the table already has, else the nearest
-    /// ancestor that is one, else the nearest row in plan order
-    /// (`self.flow_rows`, the run's own plan-ordered rows, never the
-    /// table's own tokens-descending order). `None` only when
-    /// nothing at all resolves, which `move_store_selection` and the
-    /// `enter` handler both fall back from to the first row on
-    /// screen, the same way `store::build_store`'s own cursor does.
-    fn store_cursor_index(&self, rows: &[String]) -> Option<usize> {
-        let selected_path = self.selected_path.as_deref()?;
-        let mut candidate = selected_path;
-        loop {
-            if let Some(idx) = rows.iter().position(|r| r == candidate) {
-                return Some(idx);
+            KeyCode::Tab => {
+                if self.store_drawn.value_max_scroll.is_some() {
+                    self.stop_following_on_the_store(screen);
+                    self.store_value_scroll = Some(0);
+                }
             }
-            match candidate.rsplit_once('.') {
-                Some((parent, _)) => candidate = parent,
-                None => break,
+            code => {
+                let to = vertical_move(code, page(self.store_drawn.list_height))?;
+                let list = screen.list(self.store_drawn.fold)?;
+                let rows: Vec<(usize, &String)> = list
+                    .rows
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(at, row)| Some((at, row.path.as_ref()?)))
+                    .collect();
+                let last = rows.len().checked_sub(1)?;
+                let cursor = rows
+                    .iter()
+                    .position(|(at, _)| Some(*at) == list.cursor)
+                    .unwrap_or(0);
+                let next = match to {
+                    Move::By(by) => cursor.saturating_add_signed(by).min(last),
+                    Move::First => 0,
+                    Move::Last => last,
+                };
+                self.select_tree_path(Some(rows[next].1.clone()));
+                self.follow = false;
             }
         }
-        let plan_order: Vec<String> = self.flow_rows.iter().map(|r| r.path.clone()).collect();
-        if let Some(path) =
-            oscilloscope_core::store::nearest_path_in_plan_order(selected_path, rows, &plan_order)
-        {
-            return rows.iter().position(|r| *r == path);
-        }
-        None
-    }
-
-    /// `↑`/`↓` select rows in the table's own order (DESIGN.md §2.4:
-    /// tokens descending, ties in plan order) -- `rows` is already in
-    /// that order (`store::build_store_table`'s own output), so
-    /// moving the selection one step always matches moving to the row
-    /// actually next to it on screen.
-    fn move_store_selection(&mut self, rows: &[String], delta: i32) {
-        if rows.is_empty() {
-            return;
-        }
-        // The Store screen's own cursor always resolves to some row
-        // (the same fallback-to-first-row `store::build_store` itself
-        // uses once nothing in `self.selected_path`'s own lineage has
-        // tokens at all) -- arrow keys move from THAT position, or a
-        // first press while unresolved would just resync to the row
-        // already on screen instead of actually moving.
-        let current = self.store_cursor_index(rows).unwrap_or(0);
-        let next = (current as i32 + delta).clamp(0, rows.len() as i32 - 1) as usize;
-        self.select_tree_path(Some(rows[next].clone()));
+        Some(Action::None)
     }
 
     /// Issue #678's own addition for the Tape: a manual move turns
@@ -2235,9 +2325,12 @@ mod tests {
         app.flow_scroll = 7;
         app.flow_manual_scroll = true;
         app.plan_notice = Some("couldn't compile a plan".to_string());
+        app.store_transcripts.file_calls("the_old_run.jsonl");
+        assert_ne!(app.store_transcripts, Default::default());
 
         app.reset_for_new_run();
 
+        assert_eq!(app.store_transcripts, Default::default());
         assert!(app.follow);
         assert_eq!(app.plan_notice, None);
         assert_eq!(app.selected_path, None);
@@ -2329,14 +2422,14 @@ mod tests {
         ];
         let visible: Vec<&Row> = rows.iter().collect();
         let mut app = App::new(false);
-        app.handle_key(key(KeyCode::Down), &visible, &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Down), &visible, &[], true, false, None);
         assert_eq!(app.selected_path.as_deref(), Some("prime.a"));
-        app.handle_key(key(KeyCode::Down), &visible, &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Down), &visible, &[], true, false, None);
         assert_eq!(app.selected_path.as_deref(), Some("prime.b"));
         // Already at the end: another Down must not go out of bounds.
-        app.handle_key(key(KeyCode::Down), &visible, &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Down), &visible, &[], true, false, None);
         assert_eq!(app.selected_path.as_deref(), Some("prime.b"));
-        app.handle_key(key(KeyCode::Up), &visible, &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Up), &visible, &[], true, false, None);
         assert_eq!(app.selected_path.as_deref(), Some("prime.a"));
     }
 
@@ -2444,9 +2537,9 @@ mod tests {
         let visible: Vec<&Row> = rows.iter().collect();
         let mut app = App::new(false);
         assert!(app.follow, "issue #527: follow is on when the TUI starts");
-        app.handle_key(key(KeyCode::Char('f')), &visible, &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Char('f')), &visible, &[], true, false, None);
         assert!(!app.follow);
-        app.handle_key(key(KeyCode::Char('f')), &visible, &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Char('f')), &visible, &[], true, false, None);
         assert!(app.follow);
     }
 
@@ -2501,9 +2594,9 @@ mod tests {
     fn enter_on_the_tape_toggles_the_fullscreen_step_view() {
         let mut app = App::new(false);
         assert_eq!(app.screen, Screen::Tape, "the Tape is the default screen");
-        app.handle_key(key(KeyCode::Enter), &[], &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Enter), &[], &[], true, false, None);
         assert!(app.tape_fullscreen_step);
-        app.handle_key(key(KeyCode::Enter), &[], &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Enter), &[], &[], true, false, None);
         assert!(!app.tape_fullscreen_step);
     }
 
@@ -2513,7 +2606,7 @@ mod tests {
         let visible: Vec<&Row> = rows.iter().collect();
         let mut app = App::new(false);
         app.selected_path = Some("prime.a".to_string());
-        app.handle_key(key(KeyCode::Enter), &visible, &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Enter), &visible, &[], true, false, None);
         assert!(app.tape_expanded_quick_steps.is_empty());
     }
 
@@ -2536,10 +2629,10 @@ mod tests {
         let rows = [row("prime.a", 1, StatusKind::Done)];
         let visible: Vec<&Row> = rows.iter().collect();
         let mut app = App::new(false);
-        app.handle_key(key(KeyCode::Char('/')), &visible, &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Char('/')), &visible, &[], true, false, None);
         assert!(matches!(app.dialog, Dialog::FilterInput(_)));
-        app.handle_key(key(KeyCode::Char('a')), &visible, &[], true, false, &[]);
-        app.handle_key(key(KeyCode::Enter), &visible, &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Char('a')), &visible, &[], true, false, None);
+        app.handle_key(key(KeyCode::Enter), &visible, &[], true, false, None);
         assert_eq!(app.filter.as_deref(), Some("a"));
         assert_eq!(app.dialog, Dialog::None);
     }
@@ -2562,13 +2655,13 @@ mod tests {
         let rows = [row("prime.a", 1, StatusKind::Running)];
         let visible: Vec<&Row> = rows.iter().collect();
         let mut app = App::new(false);
-        let action = app.handle_key(key(KeyCode::Char('c')), &visible, &[], true, false, &[]);
+        let action = app.handle_key(key(KeyCode::Char('c')), &visible, &[], true, false, None);
         assert_eq!(action, Action::None);
         assert!(matches!(
             app.dialog,
             Dialog::ConfirmCancel { quit_after: false }
         ));
-        let action = app.handle_key(key(KeyCode::Char('y')), &visible, &[], true, false, &[]);
+        let action = app.handle_key(key(KeyCode::Char('y')), &visible, &[], true, false, None);
         assert_eq!(action, Action::Cancel);
         assert_eq!(app.dialog, Dialog::None);
     }
@@ -2578,8 +2671,8 @@ mod tests {
         let rows = [row("prime.a", 1, StatusKind::Running)];
         let visible: Vec<&Row> = rows.iter().collect();
         let mut app = App::new(false);
-        app.handle_key(key(KeyCode::Char('c')), &visible, &[], true, false, &[]);
-        let action = app.handle_key(key(KeyCode::Char('n')), &visible, &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Char('c')), &visible, &[], true, false, None);
+        let action = app.handle_key(key(KeyCode::Char('n')), &visible, &[], true, false, None);
         assert_eq!(action, Action::None);
         assert_eq!(app.dialog, Dialog::None);
     }
@@ -2589,13 +2682,13 @@ mod tests {
         let rows = [row("prime.a", 1, StatusKind::Running)];
         let visible: Vec<&Row> = rows.iter().collect();
         let mut app = App::new(false);
-        let action = app.handle_key(key(KeyCode::Char('q')), &visible, &[], true, false, &[]);
+        let action = app.handle_key(key(KeyCode::Char('q')), &visible, &[], true, false, None);
         assert_eq!(action, Action::None);
         assert!(matches!(
             app.dialog,
             Dialog::ConfirmCancel { quit_after: true }
         ));
-        let action = app.handle_key(key(KeyCode::Char('y')), &visible, &[], true, false, &[]);
+        let action = app.handle_key(key(KeyCode::Char('y')), &visible, &[], true, false, None);
         assert_eq!(action, Action::Cancel);
         assert!(app.quit_when_finished);
     }
@@ -2605,8 +2698,8 @@ mod tests {
         let rows = [row("prime.a", 1, StatusKind::Running)];
         let visible: Vec<&Row> = rows.iter().collect();
         let mut app = App::new(false);
-        app.handle_key(key(KeyCode::Char('c')), &visible, &[], true, false, &[]);
-        app.handle_key(key(KeyCode::Char('y')), &visible, &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Char('c')), &visible, &[], true, false, None);
+        app.handle_key(key(KeyCode::Char('y')), &visible, &[], true, false, None);
         assert!(!app.quit_when_finished);
     }
 
@@ -2615,7 +2708,7 @@ mod tests {
         let rows = [row("prime.a", 1, StatusKind::Done)];
         let visible: Vec<&Row> = rows.iter().collect();
         let mut app = App::new(false);
-        let action = app.handle_key(key(KeyCode::Char('q')), &visible, &[], false, false, &[]);
+        let action = app.handle_key(key(KeyCode::Char('q')), &visible, &[], false, false, None);
         assert_eq!(action, Action::Quit);
         assert_eq!(app.dialog, Dialog::None);
     }
@@ -2625,7 +2718,7 @@ mod tests {
         let rows = [row("prime.a", 1, StatusKind::Running)];
         let visible: Vec<&Row> = rows.iter().collect();
         let mut app = App::new(true);
-        let action = app.handle_key(key(KeyCode::Char('q')), &visible, &[], true, false, &[]);
+        let action = app.handle_key(key(KeyCode::Char('q')), &visible, &[], true, false, None);
         assert_eq!(action, Action::Quit);
         assert_eq!(app.dialog, Dialog::None);
     }
@@ -2641,7 +2734,7 @@ mod tests {
             &[],
             true,
             false,
-            &[],
+            None,
         );
         assert_eq!(action, Action::CtrlC);
         assert_eq!(app.dialog, Dialog::None, "Ctrl-C never opens a confirm");
@@ -2658,7 +2751,7 @@ mod tests {
             &[],
             false,
             false,
-            &[],
+            None,
         );
         assert_eq!(action, Action::CtrlC);
     }
@@ -2668,7 +2761,7 @@ mod tests {
         let rows = [row("prime.a", 1, StatusKind::Running)];
         let visible: Vec<&Row> = rows.iter().collect();
         let mut app = App::new(false);
-        app.handle_key(key(KeyCode::Char('c')), &visible, &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Char('c')), &visible, &[], true, false, None);
         assert!(matches!(
             app.dialog,
             Dialog::ConfirmCancel { quit_after: false }
@@ -2679,7 +2772,7 @@ mod tests {
             &[],
             true,
             false,
-            &[],
+            None,
         );
         assert_eq!(action, Action::CtrlC);
         assert_eq!(app.dialog, Dialog::None);
@@ -2690,8 +2783,8 @@ mod tests {
         let rows = [row("prime.a", 1, StatusKind::Done)];
         let visible: Vec<&Row> = rows.iter().collect();
         let mut app = App::new(false);
-        app.handle_key(key(KeyCode::Char('/')), &visible, &[], false, false, &[]);
-        let action = app.handle_key(key(KeyCode::Char('c')), &visible, &[], false, false, &[]);
+        app.handle_key(key(KeyCode::Char('/')), &visible, &[], false, false, None);
+        let action = app.handle_key(key(KeyCode::Char('c')), &visible, &[], false, false, None);
         assert_eq!(action, Action::None);
         assert_eq!(app.dialog, Dialog::FilterInput("c".to_string()));
     }
@@ -2702,7 +2795,7 @@ mod tests {
         let visible: Vec<&Row> = rows.iter().collect();
         let mut app = App::new(true);
         app.opened_from_select = true;
-        let action = app.handle_key(key(KeyCode::Esc), &visible, &[], false, false, &[]);
+        let action = app.handle_key(key(KeyCode::Esc), &visible, &[], false, false, None);
         assert_eq!(action, Action::BackToSelect);
     }
 
@@ -2711,7 +2804,7 @@ mod tests {
         let rows = [row("prime.a", 1, StatusKind::Done)];
         let visible: Vec<&Row> = rows.iter().collect();
         let mut app = App::new(true);
-        let action = app.handle_key(key(KeyCode::Esc), &visible, &[], false, false, &[]);
+        let action = app.handle_key(key(KeyCode::Esc), &visible, &[], false, false, None);
         assert_eq!(action, Action::None);
     }
 
@@ -2720,9 +2813,9 @@ mod tests {
         let rows = [row("prime.a", 1, StatusKind::Done)];
         let visible: Vec<&Row> = rows.iter().collect();
         let mut app = App::new(false);
-        app.handle_key(key(KeyCode::Char('?')), &visible, &[], false, false, &[]);
+        app.handle_key(key(KeyCode::Char('?')), &visible, &[], false, false, None);
         assert_eq!(app.dialog, Dialog::Help);
-        app.handle_key(key(KeyCode::Char('x')), &visible, &[], false, false, &[]);
+        app.handle_key(key(KeyCode::Char('x')), &visible, &[], false, false, None);
         assert_eq!(app.dialog, Dialog::None);
     }
 
@@ -2731,16 +2824,16 @@ mod tests {
         let rows = [row("prime.a", 1, StatusKind::Done)];
         let visible: Vec<&Row> = rows.iter().collect();
         let mut app = App::new(false);
-        app.handle_key(key(KeyCode::Char('?')), &visible, &[], false, false, &[]);
+        app.handle_key(key(KeyCode::Char('?')), &visible, &[], false, false, None);
         assert_eq!(app.help_page, 0);
-        app.handle_key(key(KeyCode::Right), &visible, &[], false, false, &[]);
+        app.handle_key(key(KeyCode::Right), &visible, &[], false, false, None);
         assert_eq!(
             app.dialog,
             Dialog::Help,
             "→ must leave Help open, unlike every other key"
         );
         assert_eq!(app.help_page, 1);
-        app.handle_key(key(KeyCode::Left), &visible, &[], false, false, &[]);
+        app.handle_key(key(KeyCode::Left), &visible, &[], false, false, None);
         assert_eq!(app.dialog, Dialog::Help);
         assert_eq!(app.help_page, 0);
     }
@@ -2755,12 +2848,12 @@ mod tests {
         let rows = [row("prime.a", 1, StatusKind::Done)];
         let visible: Vec<&Row> = rows.iter().collect();
         let mut app = App::new(false);
-        app.handle_key(key(KeyCode::Char('?')), &visible, &[], false, false, &[]);
+        app.handle_key(key(KeyCode::Char('?')), &visible, &[], false, false, None);
         assert_eq!(app.help_page, 0);
-        app.handle_key(key(KeyCode::Left), &visible, &[], false, false, &[]);
+        app.handle_key(key(KeyCode::Left), &visible, &[], false, false, None);
         assert_eq!(app.dialog, Dialog::Help);
         assert_eq!(app.help_page, -1);
-        app.handle_key(key(KeyCode::Right), &visible, &[], false, false, &[]);
+        app.handle_key(key(KeyCode::Right), &visible, &[], false, false, None);
         assert_eq!(app.help_page, 0);
     }
 
@@ -2769,12 +2862,12 @@ mod tests {
         let rows = [row("prime.a", 1, StatusKind::Done)];
         let visible: Vec<&Row> = rows.iter().collect();
         let mut app = App::new(false);
-        app.handle_key(key(KeyCode::Char('?')), &visible, &[], false, false, &[]);
-        app.handle_key(key(KeyCode::Right), &visible, &[], false, false, &[]);
+        app.handle_key(key(KeyCode::Char('?')), &visible, &[], false, false, None);
+        app.handle_key(key(KeyCode::Right), &visible, &[], false, false, None);
         assert_eq!(app.help_page, 1);
-        app.handle_key(key(KeyCode::Char('x')), &visible, &[], false, false, &[]);
+        app.handle_key(key(KeyCode::Char('x')), &visible, &[], false, false, None);
         assert_eq!(app.dialog, Dialog::None);
-        app.handle_key(key(KeyCode::Char('?')), &visible, &[], false, false, &[]);
+        app.handle_key(key(KeyCode::Char('?')), &visible, &[], false, false, None);
         assert_eq!(app.dialog, Dialog::Help);
         assert_eq!(
             app.help_page,
@@ -2788,9 +2881,9 @@ mod tests {
         let rows = [row("prime.a", 1, StatusKind::Done)];
         let visible: Vec<&Row> = rows.iter().collect();
         let mut app = App::new(false);
-        app.handle_key(key(KeyCode::Char('?')), &visible, &[], false, false, &[]);
+        app.handle_key(key(KeyCode::Char('?')), &visible, &[], false, false, None);
         assert_eq!(app.dialog, Dialog::Help);
-        let action = app.handle_key(key(KeyCode::Char('T')), &visible, &[], false, false, &[]);
+        let action = app.handle_key(key(KeyCode::Char('T')), &visible, &[], false, false, None);
         assert_eq!(action, Action::CycleTheme);
         assert_eq!(
             app.dialog,
@@ -2805,9 +2898,9 @@ mod tests {
         let visible: Vec<&Row> = rows.iter().collect();
         let mut app = App::new(false);
         app.screen = Screen::Signal;
-        app.handle_key(key(KeyCode::Char('v')), &visible, &[], false, false, &[]);
+        app.handle_key(key(KeyCode::Char('v')), &visible, &[], false, false, None);
         assert!(matches!(app.dialog, Dialog::FullValue(_)));
-        app.handle_key(key(KeyCode::Esc), &visible, &[], false, false, &[]);
+        app.handle_key(key(KeyCode::Esc), &visible, &[], false, false, None);
         assert_eq!(app.dialog, Dialog::None);
     }
 
@@ -2817,7 +2910,7 @@ mod tests {
         let visible: Vec<&Row> = rows.iter().collect();
         let mut app = App::new(false);
         app.screen = Screen::Signal;
-        app.handle_key(key(KeyCode::Char('v')), &visible, &[], false, false, &[]);
+        app.handle_key(key(KeyCode::Char('v')), &visible, &[], false, false, None);
         assert_eq!(app.dialog, Dialog::FullValue(FullValueField::Value));
     }
 
@@ -2829,7 +2922,7 @@ mod tests {
         let visible: Vec<&Row> = rows.iter().collect();
         let mut app = App::new(false);
         app.screen = Screen::Signal;
-        app.handle_key(key(KeyCode::Char('v')), &visible, &[], false, true, &[]);
+        app.handle_key(key(KeyCode::Char('v')), &visible, &[], false, true, None);
         assert_eq!(app.dialog, Dialog::FullValue(FullValueField::PromptSent));
     }
 
@@ -2839,14 +2932,14 @@ mod tests {
         let visible: Vec<&Row> = rows.iter().collect();
         let mut app = App::new(false);
         app.screen = Screen::Signal;
-        app.handle_key(key(KeyCode::Char('v')), &visible, &[], false, true, &[]);
+        app.handle_key(key(KeyCode::Char('v')), &visible, &[], false, true, None);
         assert_eq!(app.dialog, Dialog::FullValue(FullValueField::PromptSent));
-        app.handle_key(key(KeyCode::Char('v')), &visible, &[], false, true, &[]);
+        app.handle_key(key(KeyCode::Char('v')), &visible, &[], false, true, None);
         assert_eq!(app.dialog, Dialog::FullValue(FullValueField::Value));
-        app.handle_key(key(KeyCode::Char('v')), &visible, &[], false, true, &[]);
+        app.handle_key(key(KeyCode::Char('v')), &visible, &[], false, true, None);
         assert_eq!(app.dialog, Dialog::FullValue(FullValueField::PromptSent));
         // A key other than `v` still closes it, same as any overlay.
-        app.handle_key(key(KeyCode::Esc), &visible, &[], false, true, &[]);
+        app.handle_key(key(KeyCode::Esc), &visible, &[], false, true, None);
         assert_eq!(app.dialog, Dialog::None);
     }
 
@@ -2867,11 +2960,11 @@ mod tests {
             "prime.drafts.iter_0".to_string(),
             "prime.drafts.iter_1".to_string(),
         ];
-        app.handle_key(key(KeyCode::Down), &visible, &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Down), &visible, &[], true, false, None);
         assert_eq!(app.selected_path.as_deref(), Some("prime.drafts.iter_0"));
-        app.handle_key(key(KeyCode::Down), &visible, &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Down), &visible, &[], true, false, None);
         assert_eq!(app.selected_path.as_deref(), Some("prime.drafts.iter_1"));
-        app.handle_key(key(KeyCode::Up), &visible, &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Up), &visible, &[], true, false, None);
         assert_eq!(app.selected_path.as_deref(), Some("prime.drafts.iter_0"));
     }
 
@@ -2900,10 +2993,10 @@ mod tests {
         // Another screen's selection, which following hides.
         app.selected_path = Some("prime.drafts".to_string());
         assert!(app.follow);
-        app.handle_key(key(KeyCode::Down), &visible, &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Down), &visible, &[], true, false, None);
         assert_eq!(app.selected_path.as_deref(), Some("prime.drafts.iter_1"));
         assert!(!app.follow, "moved off the running pass: follow turns off");
-        app.handle_key(key(KeyCode::Up), &visible, &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Up), &visible, &[], true, false, None);
         assert_eq!(app.selected_path.as_deref(), Some("prime.drafts.iter_0"));
         assert!(
             app.follow,
@@ -2927,10 +3020,10 @@ mod tests {
             .to_vec();
         app.flow_followed_row = Some("prime.check.b".to_string());
         app.flow_followed_call = Some("prime.check.b.lint".to_string());
-        app.handle_key(key(KeyCode::Down), &[], &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Down), &[], &[], true, false, None);
         assert_eq!(app.selected_path.as_deref(), Some("prime.check.b.test"));
         assert!(!app.follow);
-        app.handle_key(key(KeyCode::Up), &[], &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Up), &[], &[], true, false, None);
         assert_eq!(app.selected_path.as_deref(), Some("prime.check.b.lint"));
         assert!(app.follow);
     }
@@ -2946,7 +3039,7 @@ mod tests {
         app.screen = Screen::Flow;
         app.flow_land_back_armed = true;
         app.flow_exit_target = Some(("prime".to_string(), "prime.wrap".to_string()));
-        app.handle_key(key(KeyCode::Esc), &[], &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Esc), &[], &[], true, false, None);
         assert!(!app.flow_land_back_armed);
     }
 
@@ -2966,7 +3059,7 @@ mod tests {
             row("prime.b", 1, StatusKind::Done),
         ];
         app.selected_path = Some("prime.a".to_string());
-        app.handle_key(key(KeyCode::Char(']')), &[], &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Char(']')), &[], &[], true, false, None);
         assert_eq!(app.selected_path.as_deref(), Some("prime.b"));
         assert!(!app.flow_land_back_armed);
     }
@@ -2989,11 +3082,11 @@ mod tests {
             "prime.drafts.iter_0".to_string(),
             "prime.drafts.iter_1".to_string(),
         ];
-        app.handle_key(key(KeyCode::Char('j')), &visible, &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Char('j')), &visible, &[], true, false, None);
         assert_eq!(app.selected_path.as_deref(), Some("prime.drafts.iter_0"));
-        app.handle_key(key(KeyCode::Char('j')), &visible, &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Char('j')), &visible, &[], true, false, None);
         assert_eq!(app.selected_path.as_deref(), Some("prime.drafts.iter_1"));
-        app.handle_key(key(KeyCode::Char('k')), &visible, &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Char('k')), &visible, &[], true, false, None);
         assert_eq!(app.selected_path.as_deref(), Some("prime.drafts.iter_0"));
     }
 
@@ -3016,7 +3109,7 @@ mod tests {
             KeyCode::Char('g'),
             KeyCode::Char('G'),
         ] {
-            app.handle_key(key(code), &visible, &[], true, false, &[]);
+            app.handle_key(key(code), &visible, &[], true, false, None);
             assert_eq!(app.selected_path, None, "{code:?}");
             assert!(app.follow, "{code:?}");
         }
@@ -3030,11 +3123,11 @@ mod tests {
         app.screen = Screen::Flow;
         app.flow_scroll = 20;
         app.selected_path = Some("prime.fetch".to_string());
-        app.handle_key(key(KeyCode::Char('t')), &[], &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Char('t')), &[], &[], true, false, None);
         assert!(app.flow_timeline && app.follow);
         assert_eq!(app.flow_scroll, 0);
         assert_eq!(app.selected_path.as_deref(), Some("prime.fetch"));
-        app.handle_key(key(KeyCode::Char('t')), &[], &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Char('t')), &[], &[], true, false, None);
         assert!(!app.flow_timeline && app.follow);
         assert!(!app.tape_tokens_view);
     }
@@ -3044,7 +3137,7 @@ mod tests {
         let mut app = App::new(false);
         app.screen = Screen::Flow;
         assert!(app.follow);
-        app.handle_key(key(KeyCode::Right), &[], &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Right), &[], &[], true, false, None);
         assert!(!app.follow);
         assert_eq!(app.flow_scroll, 10);
         // Issue #704 rule 3: follow is already off, so the very next
@@ -3052,7 +3145,7 @@ mod tests {
         // further -- a no-op here with no station to move to
         // (`flow_phase_stations` empty), but the rail must not keep
         // scrolling either.
-        app.handle_key(key(KeyCode::Left), &[], &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Left), &[], &[], true, false, None);
         assert_eq!(app.flow_scroll, 10);
     }
 
@@ -3070,18 +3163,18 @@ mod tests {
             "prime.b".to_string(),
             "prime.c".to_string(),
         ];
-        app.handle_key(key(KeyCode::Right), &[], &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Right), &[], &[], true, false, None);
         assert_eq!(app.selected_path.as_deref(), Some("prime.a"));
         assert_eq!(app.flow_scroll, 0, "the rail itself never scrolls here");
-        app.handle_key(key(KeyCode::Right), &[], &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Right), &[], &[], true, false, None);
         assert_eq!(app.selected_path.as_deref(), Some("prime.b"));
-        app.handle_key(key(KeyCode::Left), &[], &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Left), &[], &[], true, false, None);
         assert_eq!(app.selected_path.as_deref(), Some("prime.a"));
 
         // Following, but the run itself has ended (`running` false):
         // still moves stations, never scrolls.
         app.follow = true;
-        app.handle_key(key(KeyCode::Right), &[], &[], false, false, &[]);
+        app.handle_key(key(KeyCode::Right), &[], &[], false, false, None);
         assert_eq!(app.selected_path.as_deref(), Some("prime.b"));
         assert_eq!(app.flow_scroll, 0);
     }
@@ -3104,26 +3197,26 @@ mod tests {
         app.flow_rows[0].kind = oscilloscope_core::render::RowKind::Root;
         app.selected_path = Some("prime.a".to_string());
 
-        app.handle_key(key(KeyCode::Char(']')), &[], &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Char(']')), &[], &[], true, false, None);
         assert_eq!(
             app.selected_path.as_deref(),
             Some("prime.c"),
             "prime.b hasn't started, so ] skips it"
         );
-        app.handle_key(key(KeyCode::Char('[')), &[], &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Char('[')), &[], &[], true, false, None);
         assert_eq!(app.selected_path.as_deref(), Some("prime.a"));
 
         // ↑↓/PgUp/PgDn scroll the content, never the selection, while
         // the full-screen step is open.
-        app.handle_key(key(KeyCode::Down), &[], &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Down), &[], &[], true, false, None);
         assert_eq!(app.details_scroll, 1);
         assert_eq!(app.selected_path.as_deref(), Some("prime.a"));
-        app.handle_key(key(KeyCode::PageDown), &[], &[], true, false, &[]);
+        app.handle_key(key(KeyCode::PageDown), &[], &[], true, false, None);
         assert_eq!(app.details_scroll, 1 + app.details_viewport.max(1));
-        app.handle_key(key(KeyCode::Home), &[], &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Home), &[], &[], true, false, None);
         assert_eq!(app.details_scroll, 0);
 
-        app.handle_key(key(KeyCode::Esc), &[], &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Esc), &[], &[], true, false, None);
         assert!(!app.tape_fullscreen_step);
     }
 
@@ -3141,7 +3234,7 @@ mod tests {
         ];
         app.selected_path = Some("prime.a".to_string());
         assert!(app.follow);
-        app.handle_key(key(KeyCode::Char(']')), &[], &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Char(']')), &[], &[], true, false, None);
         assert_eq!(app.selected_path.as_deref(), Some("prime.b"));
         assert!(!app.follow);
     }
@@ -3168,9 +3261,9 @@ mod tests {
             "prime.fan.iter_0".to_string(),
             "prime.fan.iter_1".to_string(),
         ];
-        app.handle_key(key(KeyCode::Down), &visible, &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Down), &visible, &[], true, false, None);
         assert_eq!(app.selected_path.as_deref(), Some("prime.fan.iter_0"));
-        app.handle_key(key(KeyCode::Down), &visible, &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Down), &visible, &[], true, false, None);
         assert_eq!(app.selected_path.as_deref(), Some("prime.fan.iter_1"));
     }
 
@@ -3180,7 +3273,7 @@ mod tests {
         app.screen = Screen::Flow;
         app.flow_has_selection = true;
         assert!(!app.tape_fullscreen_step);
-        app.handle_key(key(KeyCode::Enter), &[], &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Enter), &[], &[], true, false, None);
         assert!(app.tape_fullscreen_step);
     }
 
@@ -3193,7 +3286,7 @@ mod tests {
         let mut app = App::new(false);
         app.screen = Screen::Flow;
         assert!(!app.flow_has_selection);
-        app.handle_key(key(KeyCode::Enter), &[], &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Enter), &[], &[], true, false, None);
         assert!(!app.tape_fullscreen_step);
     }
 
@@ -3206,18 +3299,18 @@ mod tests {
         let mut app = App::new(false);
         app.tree_viewport = 3;
         app.select_tree_path(Some("prime.r0".to_string()));
-        app.handle_key(key(KeyCode::PageDown), &visible, &[], true, false, &[]);
+        app.handle_key(key(KeyCode::PageDown), &visible, &[], true, false, None);
         assert_eq!(app.selected_path.as_deref(), Some("prime.r3"));
         assert!(!app.follow);
-        app.handle_key(key(KeyCode::PageUp), &visible, &[], true, false, &[]);
+        app.handle_key(key(KeyCode::PageUp), &visible, &[], true, false, None);
         assert_eq!(app.selected_path.as_deref(), Some("prime.r0"));
-        app.handle_key(key(KeyCode::End), &visible, &[], true, false, &[]);
+        app.handle_key(key(KeyCode::End), &visible, &[], true, false, None);
         assert_eq!(app.selected_path.as_deref(), Some("prime.r9"));
-        app.handle_key(key(KeyCode::Char('g')), &visible, &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Char('g')), &visible, &[], true, false, None);
         assert_eq!(app.selected_path.as_deref(), Some("prime.r0"));
-        app.handle_key(key(KeyCode::Char('G')), &visible, &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Char('G')), &visible, &[], true, false, None);
         assert_eq!(app.selected_path.as_deref(), Some("prime.r9"));
-        app.handle_key(key(KeyCode::Home), &visible, &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Home), &visible, &[], true, false, None);
         assert_eq!(app.selected_path.as_deref(), Some("prime.r0"));
     }
 
@@ -3231,7 +3324,7 @@ mod tests {
         let mut app = App::new(false);
         app.select_tree_path(Some("prime.a".to_string()));
         app.details_scroll = 5;
-        app.handle_key(key(KeyCode::Down), &visible, &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Down), &visible, &[], true, false, None);
         assert_eq!(app.selected_path.as_deref(), Some("prime.b"));
         assert_eq!(app.details_scroll, 0);
     }
@@ -3267,7 +3360,7 @@ mod tests {
             &state_visible,
             true,
             false,
-            &[],
+            None,
         );
         assert_eq!(app.state_selected_path.as_deref(), Some("a"));
         assert_eq!(
@@ -3281,7 +3374,7 @@ mod tests {
             &state_visible,
             true,
             false,
-            &[],
+            None,
         );
         assert_eq!(app.state_selected_path.as_deref(), Some("b"));
     }
@@ -3294,10 +3387,10 @@ mod tests {
         app.pane = Pane::Details;
         app.details_viewport = 4;
         app.select_tree_path(Some("prime.a".to_string()));
-        app.handle_key(key(KeyCode::PageDown), &visible, &[], true, false, &[]);
+        app.handle_key(key(KeyCode::PageDown), &visible, &[], true, false, None);
         assert_eq!(app.details_scroll, 4);
         assert_eq!(app.selected_path.as_deref(), Some("prime.a"));
-        app.handle_key(key(KeyCode::Home), &visible, &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Home), &visible, &[], true, false, None);
         assert_eq!(app.details_scroll, 0);
     }
 
@@ -3305,7 +3398,7 @@ mod tests {
     fn shift_t_returns_the_cycle_theme_action() {
         let mut app = App::new(false);
         assert_eq!(
-            app.handle_key(key(KeyCode::Char('T')), &[], &[], true, false, &[]),
+            app.handle_key(key(KeyCode::Char('T')), &[], &[], true, false, None),
             Action::CycleTheme
         );
     }
@@ -3317,7 +3410,7 @@ mod tests {
             let mut app = App::new(false);
             app.screen = screen;
             assert_eq!(
-                app.handle_key(key(KeyCode::Char('T')), &[], &[], true, false, &[]),
+                app.handle_key(key(KeyCode::Char('T')), &[], &[], true, false, None),
                 Action::CycleTheme,
                 "T should cycle the theme on {screen:?}"
             );
@@ -3325,7 +3418,7 @@ mod tests {
         let mut app = App::new(false);
         app.tape_fullscreen_step = true;
         assert_eq!(
-            app.handle_key(key(KeyCode::Char('T')), &[], &[], true, false, &[]),
+            app.handle_key(key(KeyCode::Char('T')), &[], &[], true, false, None),
             Action::CycleTheme,
             "T should cycle the theme with the full-screen step open"
         );
@@ -3335,7 +3428,7 @@ mod tests {
     fn esc_closes_the_help_overlay() {
         let mut app = App::new(false);
         app.dialog = Dialog::Help;
-        app.handle_key(key(KeyCode::Esc), &[], &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Esc), &[], &[], true, false, None);
         assert_eq!(app.dialog, Dialog::None);
     }
 
@@ -3344,11 +3437,11 @@ mod tests {
         let mut app = App::new(false);
         app.screen = Screen::Tape;
         assert_eq!(
-            app.handle_key(key(KeyCode::Char('t')), &[], &[], true, false, &[]),
+            app.handle_key(key(KeyCode::Char('t')), &[], &[], true, false, None),
             Action::None
         );
         assert!(app.tape_tokens_view);
-        app.handle_key(key(KeyCode::Char('t')), &[], &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Char('t')), &[], &[], true, false, None);
         assert!(!app.tape_tokens_view);
     }
 
@@ -3357,7 +3450,7 @@ mod tests {
         let mut app = App::new(false);
         app.screen = Screen::Tape;
         assert!(!app.tape_previews_on);
-        app.handle_key(key(KeyCode::Char('p')), &[], &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Char('p')), &[], &[], true, false, None);
         assert!(app.tape_previews_on);
     }
 
@@ -3366,9 +3459,9 @@ mod tests {
         let mut app = App::new(false);
         app.screen = Screen::Tape;
         assert!(!app.tape_fullscreen_step);
-        app.handle_key(key(KeyCode::Enter), &[], &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Enter), &[], &[], true, false, None);
         assert!(app.tape_fullscreen_step);
-        app.handle_key(key(KeyCode::Esc), &[], &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Esc), &[], &[], true, false, None);
         assert!(!app.tape_fullscreen_step);
     }
 
@@ -3376,20 +3469,20 @@ mod tests {
     fn zero_and_two_switch_screens() {
         let mut app = App::new(false);
         assert_eq!(app.screen, Screen::Tape);
-        app.handle_key(key(KeyCode::Char('2')), &[], &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Char('2')), &[], &[], true, false, None);
         assert_eq!(app.screen, Screen::Flow);
-        app.handle_key(key(KeyCode::Char('0')), &[], &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Char('0')), &[], &[], true, false, None);
         assert_eq!(app.screen, Screen::Tape);
     }
 
     #[test]
     fn one_switches_to_signal_and_three_switches_to_cost() {
         let mut app = App::new(false);
-        app.handle_key(key(KeyCode::Char('2')), &[], &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Char('2')), &[], &[], true, false, None);
         assert_eq!(app.screen, Screen::Flow);
-        app.handle_key(key(KeyCode::Char('1')), &[], &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Char('1')), &[], &[], true, false, None);
         assert_eq!(app.screen, Screen::Signal);
-        app.handle_key(key(KeyCode::Char('3')), &[], &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Char('3')), &[], &[], true, false, None);
         assert_eq!(app.screen, Screen::Store);
     }
 
@@ -3403,7 +3496,7 @@ mod tests {
         app.fold_enabled = false;
         app.filter = Some("needle".to_string());
         app.collapsed.insert("prime.a".to_string());
-        app.handle_key(key(KeyCode::Char('2')), &visible, &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Char('2')), &visible, &[], true, false, None);
         assert_eq!(app.screen, Screen::Flow);
         assert_eq!(app.selected_path.as_deref(), Some("prime.a"));
         assert!(!app.follow);
@@ -3428,7 +3521,7 @@ mod tests {
         let mut app = App::new(false);
         app.pane = Pane::State;
         app.state_selected_path = Some("fan".to_string());
-        app.handle_key(key(KeyCode::Left), &[], &state_rows, true, false, &[]);
+        app.handle_key(key(KeyCode::Left), &[], &state_rows, true, false, None);
         assert!(app.state_collapsed.contains("fan"));
         assert!(
             app.collapsed.is_empty(),
@@ -3440,7 +3533,7 @@ mod tests {
             1,
             "a collapsed row's own children are hidden"
         );
-        app.handle_key(key(KeyCode::Right), &[], &state_rows, true, false, &[]);
+        app.handle_key(key(KeyCode::Right), &[], &state_rows, true, false, None);
         assert!(!app.state_collapsed.contains("fan"));
         let visible = visible_state_rows(&rows, &app);
         assert_eq!(visible.len(), 2);
@@ -3452,134 +3545,358 @@ mod tests {
         app
     }
 
-    #[test]
-    fn up_down_select_table_rows_in_order_and_clamp_at_the_ends() {
-        let mut app = store_app();
-        let rows = vec!["prime.a".to_string(), "prime.b".to_string()];
-        // The screen's own cursor already shows `prime.a` (`store::
-        // build_store`'s own fallback-to-first-row, issue #704 rule
-        // 2) before any key at all, so the first ↓ moves past it.
-        app.handle_key(key(KeyCode::Down), &[], &[], true, false, &rows);
-        assert_eq!(app.selected_path.as_deref(), Some("prime.b"));
-        app.handle_key(key(KeyCode::Down), &[], &[], true, false, &rows);
-        assert_eq!(
-            app.selected_path.as_deref(),
-            Some("prime.b"),
-            "clamped at the end"
-        );
-        app.handle_key(key(KeyCode::Up), &[], &[], true, false, &rows);
-        assert_eq!(app.selected_path.as_deref(), Some("prime.a"));
-        app.handle_key(key(KeyCode::Up), &[], &[], true, false, &rows);
-        assert_eq!(
-            app.selected_path.as_deref(),
-            Some("prime.a"),
-            "clamped at the start"
-        );
+    /// A Store of `rows` (a path and, for a group, whether it is open;
+    /// no path for a row that only counts), the cursor on `cursor`.
+    fn store_of(
+        rows: &[(Option<&str>, Option<bool>)],
+        cursor: usize,
+    ) -> oscilloscope_core::data_store::DataStoreScreen {
+        use oscilloscope_core::data_store::{
+            Body, DataStoreScreen, Mark, Sections, SelectedEntry, StoreList, StoreRow,
+        };
+        let path = rows[cursor].0.unwrap().to_string();
+        let list = StoreList {
+            state_rows: rows.len(),
+            file_rows: 0,
+            sections: Sections::Apart,
+            rows: rows
+                .iter()
+                .map(|(path, open)| StoreRow {
+                    path: path.map(str::to_string),
+                    depth: 0,
+                    name: String::new(),
+                    mark: Mark::Stored,
+                    written: None,
+                    size: None,
+                    value: Vec::new(),
+                    open: *open,
+                })
+                .collect(),
+            cursor: Some(cursor),
+        };
+        DataStoreScreen {
+            lists: vec![list],
+            files: Vec::new(),
+            files_in_all: 0,
+            search: None,
+            merged_entry: None,
+            values: 0,
+            size: 0,
+            calls_out: 0,
+            plan_calls_out: false,
+            following: true,
+            selected: Some(SelectedEntry {
+                reference: Some(format!("{{{{{path}.value}}}}")),
+                names: vec![path.clone()],
+                path,
+                by: None,
+                written: None,
+                took_s: None,
+                failed: false,
+                holds: String::new(),
+                only_in_expressions: false,
+                usable_after: None,
+                body: Body::Text("a value".to_string()),
+            }),
+            step: None,
+            last_finished: None,
+            head: oscilloscope_core::screens::TapeHead::Normal,
+        }
+    }
+
+    fn press_store(
+        app: &mut App,
+        code: KeyCode,
+        screen: &oscilloscope_core::data_store::DataStoreScreen,
+    ) -> Action {
+        app.handle_key(key(code), &[], &[], true, false, Some(screen))
     }
 
     #[test]
-    fn j_k_pgup_pgdn_home_end_g_gg_are_aliases_for_store_selection() {
-        let mut app = store_app();
-        let rows = vec![
-            "prime.a".to_string(),
-            "prime.b".to_string(),
-            "prime.c".to_string(),
+    fn store_moves_go_from_the_cursor_over_the_rows_that_hold_a_value() {
+        let rows = [
+            (Some("prime.a"), Some(false)),
+            (Some("prime.b"), None),
+            (None, None),
+            (Some("prime.c"), None),
         ];
-        // Same reasoning as the plain ↑↓ test above: the first `j`
-        // moves past the screen's own already-shown first row.
-        app.handle_key(key(KeyCode::Char('j')), &[], &[], true, false, &rows);
-        assert_eq!(app.selected_path.as_deref(), Some("prime.b"));
-        app.handle_key(key(KeyCode::Char('G')), &[], &[], true, false, &rows);
-        assert_eq!(app.selected_path.as_deref(), Some("prime.c"));
-        app.handle_key(key(KeyCode::Char('g')), &[], &[], true, false, &rows);
-        assert_eq!(app.selected_path.as_deref(), Some("prime.a"));
-        app.handle_key(key(KeyCode::End), &[], &[], true, false, &rows);
-        assert_eq!(app.selected_path.as_deref(), Some("prime.c"));
-        app.handle_key(key(KeyCode::Home), &[], &[], true, false, &rows);
-        assert_eq!(app.selected_path.as_deref(), Some("prime.a"));
-        app.handle_key(key(KeyCode::PageDown), &[], &[], true, false, &rows);
-        assert_eq!(app.selected_path.as_deref(), Some("prime.c"));
-        app.handle_key(key(KeyCode::Char('k')), &[], &[], true, false, &rows);
-        assert_eq!(app.selected_path.as_deref(), Some("prime.b"));
-        app.handle_key(key(KeyCode::PageUp), &[], &[], true, false, &rows);
-        assert_eq!(app.selected_path.as_deref(), Some("prime.a"));
-    }
-
-    #[test]
-    fn enter_only_opens_full_screen_with_a_row_selected() {
-        let mut app = store_app();
-        let rows: Vec<String> = Vec::new();
-        app.handle_key(key(KeyCode::Enter), &[], &[], true, false, &rows);
-        assert!(
-            !app.tape_fullscreen_step,
-            "enter does nothing with no row selected"
-        );
-        let rows = vec!["prime.a".to_string()];
-        app.selected_path = Some("prime.a".to_string());
-        app.handle_key(key(KeyCode::Enter), &[], &[], true, false, &rows);
-        assert!(app.tape_fullscreen_step);
-        app.handle_key(key(KeyCode::Esc), &[], &[], true, false, &rows);
-        assert!(!app.tape_fullscreen_step);
-    }
-
-    /// Issue #704 rule 2: the selected effect has no tokens of its
-    /// own, and no ancestor does either -- the table's own cursor
-    /// draws on the first row anyway (`store::build_store`'s own
-    /// fallback), and `enter` must open that same row, never do
-    /// nothing just because `self.selected_path` itself isn't the
-    /// table's first entry.
-    #[test]
-    fn enter_opens_the_first_row_even_when_the_selection_has_no_tokens_anywhere_in_its_lineage() {
-        let mut app = store_app();
-        let rows = vec!["prime.a".to_string(), "prime.b".to_string()];
-        app.selected_path = Some("prime.other.leaf".to_string());
-        app.handle_key(key(KeyCode::Enter), &[], &[], true, false, &rows);
-        assert!(app.tape_fullscreen_step);
-    }
-
-    #[test]
-    fn switching_screens_resets_the_shared_fullscreen_toggle_for_the_store_too() {
-        let mut app = store_app();
-        app.selected_path = Some("prime.a".to_string());
-        let rows = vec!["prime.a".to_string()];
-        app.handle_key(key(KeyCode::Enter), &[], &[], true, false, &rows);
-        assert!(app.tape_fullscreen_step);
-        app.handle_key(key(KeyCode::Char('0')), &[], &[], true, false, &rows);
-        assert_eq!(app.screen, Screen::Tape);
-        assert!(!app.tape_fullscreen_step);
-    }
-
-    #[test]
-    fn store_keys_do_nothing_outside_the_store_screen() {
-        let mut app = App::new(false);
-        assert_eq!(app.screen, Screen::Tape);
-        let rows = vec!["prime.a".to_string()];
-        app.handle_key(key(KeyCode::Down), &[], &[], true, false, &rows);
-        assert_eq!(app.selected_path, None);
-    }
-
-    #[test]
-    fn i_o_dollar_tab_z_v_e_slash_and_arrows_do_nothing_on_the_store() {
-        let mut app = store_app();
-        let rows = vec!["prime.a".to_string()];
-        for code in [
-            KeyCode::Char('i'),
-            KeyCode::Char('o'),
-            KeyCode::Char('$'),
-            KeyCode::Tab,
-            KeyCode::Char('z'),
-            KeyCode::Char('v'),
-            KeyCode::Char('e'),
-            KeyCode::Char('/'),
-            KeyCode::Left,
-            KeyCode::Right,
+        for (code, from, to) in [
+            (KeyCode::Down, 1, "prime.c"),
+            (KeyCode::Char('j'), 0, "prime.b"),
+            (KeyCode::Down, 3, "prime.c"),
+            (KeyCode::Up, 3, "prime.b"),
+            (KeyCode::Char('k'), 0, "prime.a"),
+            (KeyCode::PageDown, 0, "prime.c"),
+            (KeyCode::PageUp, 3, "prime.a"),
+            (KeyCode::Home, 3, "prime.a"),
+            (KeyCode::Char('g'), 3, "prime.a"),
+            (KeyCode::End, 0, "prime.c"),
+            (KeyCode::Char('G'), 0, "prime.c"),
         ] {
-            app.handle_key(key(code), &[], &[], true, false, &rows);
+            let mut app = store_app();
+            app.store_drawn.list_height = 9;
+            press_store(&mut app, code, &store_of(&rows, from));
+            assert_eq!(
+                app.selected_path.as_deref(),
+                Some(to),
+                "{code:?} from {from}"
+            );
+            assert!(!app.follow, "{code:?} stops following");
+        }
+    }
+
+    #[test]
+    fn enter_folds_and_opens_a_group_and_f_follows_again() {
+        let mut app = store_app();
+        let rows = |open| store_of(&[(Some("prime.a"), Some(open))], 0);
+        press_store(&mut app, KeyCode::Enter, &rows(false));
+        assert_eq!(app.store_groups.get("prime.a"), Some(&true));
+        press_store(&mut app, KeyCode::Enter, &rows(true));
+        assert_eq!(app.store_groups.get("prime.a"), Some(&false));
+        assert!(!app.tape_fullscreen_step, "a group has no step to open");
+        press_store(&mut app, KeyCode::Down, &rows(true));
+        assert!(!app.follow);
+        press_store(&mut app, KeyCode::Char('f'), &rows(true));
+        assert!(app.follow);
+    }
+
+    /// A running Store of two stored values, the newest `prime.b`.
+    fn store_with_steps() -> oscilloscope_core::data_store::DataStoreScreen {
+        let value = |second: u32| {
+            let time = format!("2026-01-01T00:00:0{second}Z");
+            serde_json::json!({
+                "value": "a value",
+                "meta": {"created_at": time, "completed_at": time, "provider": "shell"},
+            })
+        };
+        let state = serde_json::json!({"prime": {
+            "value": null,
+            "meta": {"completed_at": null},
+            "a": value(1),
+            "b": value(2),
+        }});
+        let plan = oscilloscope_core::plan::PlanTree::empty();
+        let mut model = oscilloscope_core::model::RunModel::new();
+        let now = "2026-01-01T00:00:03Z";
+        let rendered = oscilloscope_core::render::build(
+            "do.yml",
+            "cof",
+            &plan,
+            &mut model,
+            Some(&state),
+            oscilloscope_core::model::ProcessState::Running,
+            3.0,
+            now,
+            &[],
+        );
+        oscilloscope_core::data_store::build_data_store(
+            &rendered.unfolded_rows,
+            &rendered.header,
+            &oscilloscope_core::model::flatten_state(&state),
+            &plan,
+            &model,
+            Some(&state),
+            now,
+            &Default::default(),
+            oscilloscope_core::data_store::StoreView {
+                follow: true,
+                ..Default::default()
+            },
+        )
+    }
+
+    /// While osi follows, `selected_path` is the Tape's running row, not
+    /// what the Store shows.
+    #[test]
+    fn what_the_store_shows_stays_when_f_or_enter_turns_following_off() {
+        let screen = store_with_steps();
+        assert_eq!(screen.selected.as_ref().unwrap().path, "prime.b");
+        for (code, scroll, step_open) in [
+            (KeyCode::Char('f'), None, false),
+            (KeyCode::Char('f'), Some(2), false),
+            (KeyCode::Char('f'), None, true),
+            (KeyCode::Enter, None, false),
+        ] {
+            let mut app = store_app();
+            app.selected_path = Some("prime.running".to_string());
+            app.store_value_scroll = scroll;
+            app.tape_fullscreen_step = step_open;
+            press_store(&mut app, code, &screen);
+            assert!(!app.follow, "{code:?}");
+            assert_eq!(app.selected_path.as_deref(), Some("prime.b"), "{code:?}");
+            assert_eq!(app.store_value_scroll, scroll, "{code:?}");
+            assert_eq!(
+                app.tape_fullscreen_step,
+                step_open || code == KeyCode::Enter,
+                "{code:?}"
+            );
+        }
+        let mut app = store_app();
+        press_store(
+            &mut app,
+            KeyCode::Enter,
+            &store_of(&[(Some("input.a"), None)], 0),
+        );
+        assert!(app.follow, "an input has no step to open");
+    }
+
+    #[test]
+    fn tab_goes_into_the_value_and_back() {
+        let screen = store_of(&[(Some("prime.a"), None), (Some("prime.b"), None)], 0);
+        let mut app = store_app();
+        press_store(&mut app, KeyCode::Tab, &screen);
+        assert_eq!(app.store_value_scroll, None, "nothing to scroll was drawn");
+        app.store_drawn.value_max_scroll = Some(7);
+        app.store_drawn.value_height = 5;
+        press_store(&mut app, KeyCode::Tab, &screen);
+        assert_eq!(app.store_value_scroll, Some(0));
+        assert_eq!(app.selected_path.as_deref(), Some("prime.a"));
+        assert!(!app.follow, "the value being read stays");
+        for (code, at) in [
+            (KeyCode::Down, 1),
+            (KeyCode::PageDown, 5),
+            (KeyCode::PageDown, 7),
+            (KeyCode::Up, 6),
+            (KeyCode::PageUp, 2),
+            (KeyCode::End, 7),
+            (KeyCode::Home, 0),
+        ] {
+            press_store(&mut app, code, &screen);
+            assert_eq!(app.store_value_scroll, Some(at), "{code:?}");
+        }
+        assert_eq!(app.selected_path.as_deref(), Some("prime.a"));
+        for back in [KeyCode::Tab, KeyCode::Esc] {
+            app.store_value_scroll = Some(3);
+            press_store(&mut app, back, &screen);
+            assert_eq!(app.store_value_scroll, None, "{back:?}");
+        }
+    }
+
+    fn search_the_store(app: &mut App, text: &str) {
+        let screen = store_of(&[(Some("prime.a"), None)], 0);
+        press_store(app, KeyCode::Char('/'), &screen);
+        for ch in text.chars() {
+            press_store(app, KeyCode::Char(ch), &screen);
+        }
+        press_store(app, KeyCode::Enter, &screen);
+    }
+
+    #[test]
+    fn a_store_search_starts_on_enter_and_ends_on_esc() {
+        let screen = store_of(&[(Some("prime.a"), None)], 0);
+        let mut app = store_app();
+        press_store(&mut app, KeyCode::Char('/'), &screen);
+        press_store(&mut app, KeyCode::Char('q'), &screen);
+        assert_eq!(app.dialog, Dialog::FilterInput("q".to_string()));
+        assert_eq!(app.store_view().search, None, "nothing is searched yet");
+        press_store(&mut app, KeyCode::Enter, &screen);
+        assert_eq!(app.dialog, Dialog::None);
+        assert_eq!(app.store_view().search, Some("q"));
+        assert_eq!(app.filter, None, "the other screens' filter is its own");
+
+        // The box opens again with the text in it, and `esc` there keeps
+        // the search.
+        press_store(&mut app, KeyCode::Char('/'), &screen);
+        assert_eq!(app.dialog, Dialog::FilterInput("q".to_string()));
+        press_store(&mut app, KeyCode::Esc, &screen);
+        assert_eq!(app.store_view().search, Some("q"));
+
+        press_store(&mut app, KeyCode::Esc, &screen);
+        assert_eq!(app.store_view().search, None);
+
+        // An emptied box ends it too.
+        search_the_store(&mut app, "x");
+        press_store(&mut app, KeyCode::Char('/'), &screen);
+        press_store(&mut app, KeyCode::Backspace, &screen);
+        press_store(&mut app, KeyCode::Enter, &screen);
+        assert_eq!(app.store_search, None);
+    }
+
+    #[test]
+    fn esc_leaves_the_value_before_it_ends_the_search() {
+        let screen = store_of(&[(Some("prime.a"), None)], 0);
+        let mut app = store_app();
+        search_the_store(&mut app, "a");
+        app.store_value_scroll = Some(2);
+        press_store(&mut app, KeyCode::Esc, &screen);
+        assert_eq!(app.store_value_scroll, None);
+        assert_eq!(app.store_view().search, Some("a"));
+        press_store(&mut app, KeyCode::Esc, &screen);
+        assert_eq!(app.store_view().search, None);
+    }
+
+    #[test]
+    fn a_group_opened_during_a_search_is_as_it_was_when_the_search_ends() {
+        let mut app = store_app();
+        let group = |open| store_of(&[(Some("prime.a"), Some(open))], 0);
+        press_store(&mut app, KeyCode::Enter, &group(false));
+        search_the_store(&mut app, "x");
+        assert!(app.store_view().by_hand.unwrap().is_empty());
+        press_store(&mut app, KeyCode::Enter, &group(true));
+        let folded = app.store_view().by_hand.unwrap().get("prime.a");
+        assert_eq!(folded, Some(&false));
+        press_store(&mut app, KeyCode::Esc, &group(false));
+        let opened = app.store_view().by_hand.unwrap().get("prime.a");
+        assert_eq!(opened, Some(&true));
+    }
+
+    /// The row that stands for several entries is in a folded list only,
+    /// and has no one value to refer to or step to open.
+    #[test]
+    fn enter_opens_a_merged_row_and_y_copies_nothing_from_it() {
+        use oscilloscope_core::data_store::SelectedEntry;
+        let mut screen = store_of(&[(Some("input"), Some(false)), (Some("prime.b"), None)], 0);
+        let folded = store_of(&[(Some("input+"), Some(false)), (Some("prime.b"), None)], 0);
+        screen.merged_entry = folded.selected.map(|entry| SelectedEntry {
+            reference: None,
+            ..entry
+        });
+        screen.lists.extend(folded.lists);
+        let mut app = store_app();
+        let copied = |app: &mut App| press_store(app, KeyCode::Char('y'), &screen);
+        assert_eq!(
+            copied(&mut app),
+            Action::Copy("{{input.value}}".to_string())
+        );
+        app.store_drawn.fold = 1;
+        assert_eq!(copied(&mut app), Action::None);
+        press_store(&mut app, KeyCode::Enter, &screen);
+        assert_eq!(app.store_groups.get("input+"), Some(&true));
+        assert!(!app.tape_fullscreen_step);
+    }
+
+    #[test]
+    fn y_copies_the_reference_from_the_list_and_from_the_value() {
+        let screen = store_of(&[(Some("prime.a"), None)], 0);
+        let mut app = store_app();
+        for scroll in [None, Some(2)] {
+            app.store_value_scroll = scroll;
+            assert_eq!(
+                press_store(&mut app, KeyCode::Char('y'), &screen),
+                Action::Copy("{{prime.a.value}}".to_string())
+            );
+        }
+        let now = std::time::Instant::now();
+        app.say_copied("{{prime.a.value}}".to_string());
+        assert_eq!(app.copied_reference(), Some("{{prime.a.value}}"));
+        assert!(!app.advance_warnings(now));
+        assert!(app.advance_warnings(now + COPIED_SHOWN * 2));
+        assert_eq!(app.copied_reference(), None);
+    }
+
+    #[test]
+    fn keys_of_other_screens_do_nothing_on_the_store() {
+        let screen = store_of(&[(Some("prime.a"), None)], 0);
+        let mut app = store_app();
+        for code in "io$zve/".chars().map(KeyCode::Char) {
+            press_store(&mut app, code, &screen);
+        }
+        for code in [KeyCode::Left, KeyCode::Right, KeyCode::Enter] {
+            press_store(&mut app, code, &screen);
         }
         assert_eq!(app.selected_path, None);
         assert_eq!(app.pane, Pane::Tree);
-        assert!(app.fold_enabled);
-        assert!(!app.errors_only);
+        assert!(app.fold_enabled && !app.errors_only && !app.tape_fullscreen_step);
         assert_eq!(app.filter, None);
         assert_eq!(app.dialog, Dialog::None);
     }
@@ -3650,7 +3967,7 @@ mod tests {
         let mut app = App::new(false);
         app.screen = Screen::Tape;
         app.tape_fullscreen_step = true;
-        app.handle_key(key(KeyCode::Char('1')), &[], &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Char('1')), &[], &[], true, false, None);
         assert_eq!(app.screen, Screen::Signal);
         assert!(
             !app.tape_fullscreen_step,
@@ -3666,7 +3983,7 @@ mod tests {
         let mut app = App::new(false);
         app.screen = Screen::Flow;
         app.details_scroll = 7;
-        app.handle_key(key(KeyCode::Char('0')), &[], &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Char('0')), &[], &[], true, false, None);
         assert_eq!(app.screen, Screen::Tape);
         assert_eq!(app.details_scroll, 0);
     }
@@ -4071,18 +4388,18 @@ mod tests {
         let visible: Vec<&Row> = rows.iter().collect();
         let mut app = App::new(false);
         app.tape_detail_visible = true;
-        app.handle_key(key(KeyCode::Down), &visible, &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Down), &visible, &[], true, false, None);
         assert_eq!(app.selected_path.as_deref(), Some("prime.a"));
         assert_eq!(app.pane, Pane::Tree);
-        app.handle_key(key(KeyCode::Tab), &visible, &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Tab), &visible, &[], true, false, None);
         assert_eq!(app.pane, Pane::Details);
-        app.handle_key(key(KeyCode::Down), &visible, &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Down), &visible, &[], true, false, None);
         // The list's own selection never moves while the pane has focus.
         assert_eq!(app.selected_path.as_deref(), Some("prime.a"));
         assert_eq!(app.details_scroll, 1);
-        app.handle_key(key(KeyCode::Tab), &visible, &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Tab), &visible, &[], true, false, None);
         assert_eq!(app.pane, Pane::Tree);
-        app.handle_key(key(KeyCode::Down), &visible, &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Down), &visible, &[], true, false, None);
         // `↓` now moves the list again, not the pane's own scroll,
         // and the new selection resets the scroll it gave back.
         assert_eq!(app.selected_path.as_deref(), Some("prime.b"));
@@ -4093,7 +4410,7 @@ mod tests {
     fn tab_does_nothing_below_100_columns_where_the_detail_pane_never_draws() {
         let mut app = App::new(false);
         app.tape_detail_visible = false;
-        app.handle_key(key(KeyCode::Tab), &[], &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Tab), &[], &[], true, false, None);
         assert_eq!(app.pane, Pane::Tree);
     }
 
@@ -4101,7 +4418,7 @@ mod tests {
     fn esc_with_the_tape_detail_pane_focused_returns_to_the_list_without_leaving_the_screen() {
         let mut app = App::new(false);
         app.pane = Pane::Details;
-        let action = app.handle_key(key(KeyCode::Esc), &[], &[], true, false, &[]);
+        let action = app.handle_key(key(KeyCode::Esc), &[], &[], true, false, None);
         assert_eq!(app.pane, Pane::Tree);
         assert_eq!(action, Action::None);
     }
@@ -4110,7 +4427,7 @@ mod tests {
     fn tab_does_nothing_on_a_screen_with_no_detail_pane_focus_of_its_own() {
         let mut app = App::new(false);
         app.screen = Screen::Store;
-        app.handle_key(key(KeyCode::Tab), &[], &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Tab), &[], &[], true, false, None);
         assert_eq!(app.pane, Pane::Tree);
     }
 
@@ -4118,7 +4435,7 @@ mod tests {
     fn tab_does_nothing_while_the_full_screen_step_is_open() {
         let mut app = App::new(false);
         app.tape_fullscreen_step = true;
-        app.handle_key(key(KeyCode::Tab), &[], &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Tab), &[], &[], true, false, None);
         assert_eq!(app.pane, Pane::Tree);
     }
 
@@ -4126,7 +4443,7 @@ mod tests {
     fn switching_screens_drops_the_tape_detail_pane_focus() {
         let mut app = App::new(false);
         app.pane = Pane::Details;
-        app.handle_key(key(KeyCode::Char('1')), &[], &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Char('1')), &[], &[], true, false, None);
         assert_eq!(app.pane, Pane::Tree);
     }
 
@@ -4161,10 +4478,10 @@ mod tests {
         app.screen = Screen::Tape;
         app.tape_phases.insert("prime.wrapup".to_string());
         app.selected_path = Some("prime.wrapup".to_string());
-        app.handle_key(key(KeyCode::Enter), &[], &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Enter), &[], &[], true, false, None);
         assert!(app.tape_opened.contains("prime.wrapup"));
         assert!(!app.tape_fullscreen_step);
-        app.handle_key(key(KeyCode::Enter), &[], &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Enter), &[], &[], true, false, None);
         assert!(app.tape_opened.is_empty());
     }
 }

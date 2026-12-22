@@ -2,18 +2,16 @@
 //! (`tests/fixtures/agent_live_pi`, `agent_live_claude_code`,
 //! `agent_live_pi_cancelled`) rather than hand-copied JSON, fed
 //! through the real `render::build`/`screens::build_tape`/
-//! `screens::build_signal`/`store::build_store` pipeline the way
+//! `screens::build_signal` pipeline the way
 //! `tui.rs` itself drives it, one snapshot at a time so the model's
 //! own bookkeeping (retries, the Signal trace) builds up exactly as
 //! it would during a real run.
 
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use oscilloscope_core::model::{ProcessState, RunModel, flatten_state};
-use oscilloscope_core::render::{self, RowKind};
+use oscilloscope_core::render;
 use oscilloscope_core::screens::{TapeItem, build_signal, build_tape};
-use oscilloscope_core::store::build_store;
 use serde_json::Value;
 
 /// `agent_live_pi`'s own recorded clock range (`t=0.393`..`10.528`
@@ -243,12 +241,11 @@ fn a_running_agents_tape_share_never_exceeds_100_percent() {
     assert_eq!(share, 100);
 }
 
-/// An interrupted run's own Store share must agree with
-/// the Tape's for the identical step -- both read `top_agent`'s own
-/// stale leftover `meta.live` tokens as the denominator's exact
-/// figure, never `0`, from the real recorded cancelled fixture.
+/// An interrupted run's share counts `top_agent`'s own stale leftover
+/// `meta.live` tokens in the denominator, never `0`, from the real
+/// recorded cancelled fixture.
 #[test]
-fn an_interrupted_runs_store_share_agrees_with_the_tapes() {
+fn an_interrupted_runs_share_counts_its_leftover_live_tokens() {
     let (model, rendered, state) = replay_through(
         "agent_live_pi_cancelled",
         2,
@@ -262,7 +259,6 @@ fn an_interrupted_runs_store_share_agrees_with_the_tapes() {
     );
     let flat = flatten_state(&state);
     let plan = oscilloscope_core::plan::PlanTree::empty();
-    let kinds: BTreeMap<String, RowKind> = BTreeMap::new();
 
     let tape = build_tape(
         &rendered.rows,
@@ -278,29 +274,6 @@ fn an_interrupted_runs_store_share_agrees_with_the_tapes() {
     );
     let tape_share = tape.selected_share_pct.expect("a Tape share for top_agent");
 
-    let store = build_store(
-        &rendered.rows,
-        &rendered.header,
-        &flat,
-        &kinds,
-        &plan,
-        &model,
-        Some(&state),
-        "prime",
-        CANCELLED_STALE_NOW,
-        None,
-    );
-    let store_row = store
-        .table
-        .iter()
-        .find(|r| r.path == "prime.top_agent")
-        .expect("top_agent's own Store table row");
-    let store_share = store_row.share_pct.round() as u64;
-
-    assert_eq!(
-        tape_share, store_share,
-        "the Tape and the Store must agree on the same step's own share"
-    );
     assert_eq!(tape_share, 100);
 }
 
