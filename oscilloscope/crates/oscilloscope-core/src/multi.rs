@@ -654,23 +654,25 @@ pub fn build_tile(
     // three screens have no chart of their own to size).
     let mut largest_sent = 0u64;
     let mut largest_received = 0u64;
+    // Without the record of the run, which no tile draws.
+    let tape_items = || {
+        let mut tape = crate::screens::build_tape_items(
+            &rendered.rows,
+            &rendered.unfolded_rows,
+            &rendered.header,
+            &flat,
+            plan,
+            model,
+            state,
+            None,
+            false,
+            now,
+        );
+        simplify_tile_pending_loop_text(&mut tape.items);
+        tape
+    };
     let screen = match screen_kind {
-        Screen::Tape => {
-            let mut tape = crate::screens::build_tape_items(
-                &rendered.rows,
-                &rendered.unfolded_rows,
-                &rendered.header,
-                &flat,
-                plan,
-                model,
-                state,
-                None,
-                false,
-                now,
-            );
-            simplify_tile_pending_loop_text(&mut tape.items);
-            TileScreen::Tape(tape)
-        }
+        Screen::Tape => TileScreen::Tape(tape_items()),
         Screen::Signal => {
             let mut signal = crate::screens::build_signal(
                 &rendered.rows,
@@ -698,20 +700,7 @@ pub fn build_tile(
             // built the same way a Tape tile's own screen is, then
             // read back out of its `items` rather than re-deriving
             // any of that here.
-            let mut tape_for_now_pane = crate::screens::build_tape_items(
-                &rendered.rows,
-                &rendered.unfolded_rows,
-                &rendered.header,
-                &flat,
-                plan,
-                model,
-                state,
-                None,
-                false,
-                now,
-            );
-            simplify_tile_pending_loop_text(&mut tape_for_now_pane.items);
-            let (slots_text, running, ahead) = tile_now_pane_rows(&tape_for_now_pane.items);
+            let (slots_text, running, ahead) = tile_now_pane_rows(&tape_items().items);
             signal.tile_now_slots_text = slots_text;
             signal.tile_now_running = running;
             signal.tile_now_ahead = ahead;
@@ -1417,6 +1406,37 @@ mod tests {
             steps,
             phases: BTreeMap::new(),
         }
+    }
+
+    /// `build_tape` finds a phase and a running call in the same run.
+    #[test]
+    fn a_tile_builds_no_record_of_the_run() {
+        let plan = PlanTree::empty();
+        let state = serde_json::json!({"prime": {
+            "value": null,
+            "meta": {"created_at": "2026-01-01T00:00:00Z", "completed_at": null},
+            "alpha": {"value": null, "meta": {
+                "created_at": "2026-01-01T00:00:01Z", "completed_at": null, "provider": "shell",
+            }},
+        }});
+        let now = "2026-01-01T00:00:05Z";
+        let mut model = RunModel::new();
+        let render = build_tile(
+            "alpha.yml",
+            "cof",
+            &plan,
+            &mut model,
+            Some(&state),
+            Screen::Tape,
+            &chrono::FixedOffset::east_opt(0).unwrap(),
+            now,
+            None,
+        );
+        let TileScreen::Tape(tile) = &render.screen else {
+            panic!("expected a Tape tile");
+        };
+        assert_eq!(tile.running, 1);
+        assert_eq!(tile.record, crate::record::Record::default());
     }
 
     /// Issue #712: with three finished runs of the document in
