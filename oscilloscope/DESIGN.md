@@ -2729,8 +2729,9 @@ a phase, from its own row or a lane's, and opens the step full-screen
 on a row that is a single call. The open step is the call itself, by
 its own path, so it stays when another call starts under its row, and
 `[`/`]` move it to any step that has started. `enter` or `esc` closes
-it. The key bar names whichever of the two `enter` does. The Help
-overlay lists these keys, the shared ones and the screen's symbols.
+it; on a loop, `enter` opens a pass. The key bar names whichever of the
+two `enter` does. The Help overlay lists these keys, the shared ones and
+the screen's symbols.
 
 **Sizes** (`spending_view::Sizes`). The chart has 16 rows from 40 rows
 up, 6 from 30 and 4 below that. The steps inside lanes and the rule
