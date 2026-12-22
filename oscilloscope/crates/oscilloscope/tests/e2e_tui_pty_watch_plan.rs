@@ -1,7 +1,8 @@
 //! PTY tests for issue #933: `osi watch --plan` compiles the plan
 //! with the watched run's own inputs, and a plan it can't compile is
 //! said on the status line, never written to the terminal under the
-//! TUI. Gated like the other engine PTY suites:
+//! TUI. A run that starts in the same directory gets its own plan.
+//! Gated like the other engine PTY suites:
 //! `OSI_E2E_COF=1`/`OSI_E2E_ELECTRICITY=1`.
 
 mod support;
@@ -61,7 +62,14 @@ effects:
     params: {command: echo, args: [\"hi\"]}
 ";
 
-fn spawn_engine(engine: &str, work: &Path, doc: &Path, run_dir: &Path, home: &TestHome) -> Child {
+fn spawn_engine(
+    engine: &str,
+    work: &Path,
+    doc: &Path,
+    input: &str,
+    run_dir: &Path,
+    home: &TestHome,
+) -> Child {
     let config = write_doc(work, "config.json", ELECTRICITY_CONFIG);
     let mut cmd = if engine == "cof" {
         let mut cmd = Command::new("cof");
@@ -77,7 +85,7 @@ fn spawn_engine(engine: &str, work: &Path, doc: &Path, run_dir: &Path, home: &Te
         cmd
     };
     cmd.arg("-e")
-        .arg("name=World")
+        .arg(input)
         .arg("--live-state")
         .arg(run_dir.join("state.live.json"))
         .arg("--out")
@@ -124,7 +132,14 @@ fn later_step_waits(engine: &str) {
             doc.as_os_str(),
         ],
     );
-    let engine_child = spawn_engine(engine, work.path(), &doc, run_dir.path(), &home);
+    let engine_child = spawn_engine(
+        engine,
+        work.path(),
+        &doc,
+        "name=World",
+        run_dir.path(),
+        &home,
+    );
 
     wait_for_screen(&captured_buf, Duration::from_secs(30), |s| {
         s.contains("TAPE")
@@ -181,7 +196,14 @@ fn plan_failure_is_said_on_the_status_line(engine: &str) {
     let doc = write_doc(work.path(), "quick.yml", QUICK_DOC);
     let plan = write_doc(work.path(), "plan.yml", PLAN_NEEDING_AN_INPUT);
     let engine_status = wait_with_timeout(
-        spawn_engine(engine, work.path(), &doc, run_dir.path(), &home),
+        spawn_engine(
+            engine,
+            work.path(),
+            &doc,
+            "name=World",
+            run_dir.path(),
+            &home,
+        ),
         Duration::from_secs(30),
     );
     assert!(engine_status.success(), "the engine should exit 0");
@@ -255,6 +277,130 @@ fn a_plan_osi_watch_cant_compile_is_said_on_the_status_line_on_electricity() {
         return;
     }
     plan_failure_is_said_on_the_status_line("electricity");
+}
+
+/// A document whose loop runs once per item of its own `items` input.
+const EACH_DOC: &str = "\
+interface:
+  inputs:
+    items: {type: array, required: true}
+effects:
+  - name: per_item
+    type: loop
+    each: {in: input.items, as: item}
+    body:
+      - name: say
+        type: tool
+        provider: shell
+        params: {command: echo, args: [\"hi\"]}
+";
+
+/// What the document gains between its two runs: `hold` keeps the
+/// second run going, so `publish` is still to come.
+const EACH_DOC_ADDED_STEPS: &str = "  - name: hold
+    type: tool
+    provider: shell
+    params: {command: sleep, args: [\"60\"], allowed_commands: [sleep]}
+  - name: publish
+    type: tool
+    provider: shell
+    params: {command: echo, args: [\"bye\"]}
+";
+
+/// One `osi watch --plan` over two runs of one document in one
+/// directory: the Flow shows the first run's two passes, then the
+/// second run's four. The document gains two steps between the runs,
+/// and the one the second run hasn't reached is drawn as waiting,
+/// which only a plan compiled for that run can say.
+fn each_run_has_its_own_plan(engine: &str) {
+    let home = TestHome::new();
+    let work = tempfile::tempdir().unwrap();
+    let run_dir = tempfile::tempdir().unwrap();
+    let doc = write_doc(work.path(), "each.yml", EACH_DOC);
+    let first = wait_with_timeout(
+        spawn_engine(
+            engine,
+            work.path(),
+            &doc,
+            "items=[1, 2]",
+            run_dir.path(),
+            &home,
+        ),
+        Duration::from_secs(30),
+    );
+    assert!(first.success(), "the first run should exit 0");
+
+    let (master, slave_path) = open_pty();
+    resize_pty(&slave_path, 160, 45);
+    let mut master = master;
+    let captured_buf = support::drain_continuously(master.try_clone().expect("dup the pty master"));
+    let osi = spawn_osi_on_pty(
+        &home,
+        &slave_path,
+        &[
+            OsStr::new("watch"),
+            run_dir.path().as_os_str(),
+            OsStr::new("--plan"),
+            doc.as_os_str(),
+        ],
+    );
+    wait_for_screen(&captured_buf, Duration::from_secs(30), |s| {
+        s.contains("TAPE") && s.contains("per_item")
+    });
+    send_bytes(&mut master, b"2");
+    let first_flow = wait_for_screen(&captured_buf, Duration::from_secs(20), |s| {
+        s.contains("FLOW") && s.contains("per_item") && s.contains("2 passes")
+    });
+    assert!(!first_flow.contains("publish"), "screen:\n{first_flow}");
+
+    write_doc(
+        work.path(),
+        "each.yml",
+        &format!("{EACH_DOC}{EACH_DOC_ADDED_STEPS}"),
+    );
+    let second = spawn_engine(
+        engine,
+        work.path(),
+        &doc,
+        "items=[1, 2, 3, 4]",
+        run_dir.path(),
+        &home,
+    );
+    let second_flow = wait_for_screen(&captured_buf, Duration::from_secs(30), |s| {
+        s.contains("FLOW")
+            && s.contains("4 passes")
+            && s.lines()
+                .any(|l| l.contains("● hold") && l.contains("· publish"))
+    });
+    assert!(!second_flow.contains("2 passes"), "screen:\n{second_flow}");
+
+    send_bytes(&mut master, b"q");
+    let status = wait_with_timeout(osi, Duration::from_secs(20));
+    assert!(status.success(), "osi watch should exit 0, got {status:?}");
+    // A SIGTERM: the engine ends its own `sleep` step as it exits.
+    unsafe {
+        libc::kill(second.id() as i32, libc::SIGTERM);
+    }
+    wait_with_timeout(second, Duration::from_secs(20));
+    assert_no_leftover_process(work.path());
+}
+
+#[test]
+fn osi_watch_compiles_each_runs_own_plan() {
+    if !e2e_enabled() {
+        eprintln!("skipping: OSI_E2E_COF not set or cof not on PATH");
+        return;
+    }
+    each_run_has_its_own_plan("cof");
+}
+
+#[test]
+fn osi_watch_compiles_each_runs_own_plan_on_electricity() {
+    if !e2e_electricity_enabled() {
+        eprintln!("skipping: OSI_E2E_ELECTRICITY not set or electricity not on PATH");
+        return;
+    }
+    each_run_has_its_own_plan("electricity");
 }
 
 /// Bare `osi` attaches to the one live run it discovers, launched by

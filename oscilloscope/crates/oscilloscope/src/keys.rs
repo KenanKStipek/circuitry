@@ -537,7 +537,10 @@ impl App {
     /// `tape_run_end_target` are the previous run's own one-shot
     /// jump-to-end state (`Self::tape_select_run_end_once`) -- left
     /// set, the new run's own end would never fire it at all.
+    /// `plan_notice` is about the previous run's own plan (issue
+    /// #933).
     pub fn reset_for_new_run(&mut self) {
+        self.plan_notice = None;
         self.follow = true;
         self.selected_path = None;
         self.tape_run_end_fired = false;
@@ -2472,10 +2475,12 @@ mod tests {
         app.signal_cursor_col = Some(12);
         app.flow_scroll = 7;
         app.flow_manual_scroll = true;
+        app.plan_notice = Some("couldn't compile a plan".to_string());
 
         app.reset_for_new_run();
 
         assert!(app.follow);
+        assert_eq!(app.plan_notice, None);
         assert_eq!(app.selected_path, None);
         assert!(!app.tape_run_end_fired);
         assert_eq!(app.tape_run_end_target, None);
