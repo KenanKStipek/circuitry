@@ -8876,7 +8876,7 @@ mod tests {
 
         fn press(&mut self, code: event::KeyCode) -> String {
             let key = event::KeyEvent::from(code);
-            self.app.handle_key(key, &[], &[], true, false, &[]);
+            self.app.handle_key(key, &[], &[], true, false, None);
             self.screen()
         }
     }

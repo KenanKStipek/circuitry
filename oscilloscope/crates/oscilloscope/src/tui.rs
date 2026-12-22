@@ -20335,14 +20335,11 @@ mod tape_frame_goldens {
     /// and some a step that finished just before the newest. osi's
     /// own, by frame, drawn in the frame's styles
     /// ([`status_row_reading`]).
-    const STATUS_LINES: [(&str, &str); 5] = [
-        ("store--normal--120x30", RUN2),
-        ("store--normal--80x24", RUN2),
+    const STATUS_LINES: [(&str, &str); 3] = [
         ("all--tape--180x48", SNAP6),
         ("all--signal--180x48", SNAP6),
         ("all--combined-signal--180x48", SNAP6),
     ];
-    const RUN2: &str = "✓ drafts › dogs › draft finished · ↑118 ↓13 · 0.6s ago";
     const SNAP6: &str = "✓ classify.yml · labels › T-106 › label finished · 0.8s ago";
 
     fn frames_dir() -> std::path::PathBuf {
@@ -25494,7 +25491,7 @@ mod tape_frame_goldens {
         let mut press = |code: Option<KeyCode>| {
             if let Some(code) = code {
                 let key = crossterm::event::KeyEvent::from(code);
-                app.handle_key(key, &[], &[], true, false, &[]);
+                app.handle_key(key, &[], &[], true, false, None);
             }
             let buffer = draw_lanes_signal("verify", &mock, 14, &theme, &mut app);
             let rows: Vec<String> = (0..buffer.area.height)

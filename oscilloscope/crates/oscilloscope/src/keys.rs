@@ -3919,15 +3919,15 @@ mod tests {
     #[test]
     fn up_and_down_move_over_the_signals_ledger_and_stop_following() {
         let mut app = signal_app("prime.b", Enter::Nothing);
-        app.handle_key(key(KeyCode::Down), &[], &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Down), &[], &[], true, false, None);
         assert_eq!(app.selected_path.as_deref(), Some("prime.b.0"));
         assert!(!app.follow);
 
         app.signal_selected = Some("prime.a".to_string());
-        app.handle_key(key(KeyCode::Up), &[], &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Up), &[], &[], true, false, None);
         assert_eq!(app.selected_path.as_deref(), Some("prime.a"));
         app.signal_selected = Some("prime.c".to_string());
-        app.handle_key(key(KeyCode::Char('j')), &[], &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Char('j')), &[], &[], true, false, None);
         assert_eq!(app.selected_path.as_deref(), Some("prime.c"));
     }
 
@@ -3935,10 +3935,10 @@ mod tests {
     fn enter_folds_and_opens_a_phase_of_the_signals_ledger() {
         let phase = "prime.b".to_string();
         let mut app = signal_app("prime.b", Enter::Fold(phase.clone(), true));
-        app.handle_key(key(KeyCode::Enter), &[], &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Enter), &[], &[], true, false, None);
         assert_eq!(app.signal_opened.get(&phase), Some(&false));
         app.signal_enter = Enter::Fold(phase.clone(), false);
-        app.handle_key(key(KeyCode::Enter), &[], &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Enter), &[], &[], true, false, None);
         assert_eq!(app.signal_opened.get(&phase), Some(&true));
         assert!(app.follow && !app.tape_fullscreen_step);
     }
@@ -3948,17 +3948,17 @@ mod tests {
     fn enter_opens_the_signals_single_call_and_esc_closes_it() {
         let call = "prime.a.ask".to_string();
         let mut app = signal_app("prime.a", Enter::OpenStep(call));
-        app.handle_key(key(KeyCode::Enter), &[], &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Enter), &[], &[], true, false, None);
         assert!(app.tape_fullscreen_step && !app.follow);
         assert_eq!(app.selected_path.as_deref(), Some("prime.a.ask"));
-        app.handle_key(key(KeyCode::Esc), &[], &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Esc), &[], &[], true, false, None);
         assert!(!app.tape_fullscreen_step);
     }
 
     #[test]
     fn enter_does_nothing_on_a_row_of_the_signal_without_calls() {
         let mut app = signal_app("prime.c", Enter::Nothing);
-        app.handle_key(key(KeyCode::Enter), &[], &[], true, false, &[]);
+        app.handle_key(key(KeyCode::Enter), &[], &[], true, false, None);
         assert!(!app.tape_fullscreen_step && app.signal_opened.is_empty());
     }
 
