@@ -4173,17 +4173,46 @@ enum DetailView {
     FullScreen,
 }
 
+/// A phase's usual time, its range and `runs N of M`.
+fn phase_usual_spans(
+    usual: &oscilloscope_core::phase::PhaseUsual,
+    ctx: &DrawCtx,
+) -> Vec<Span<'static>> {
+    use oscilloscope_core::format::{format_about_usual_time, format_usual_range};
+    let default = Style::default().fg(ctx.theme.text);
+    let muted = Style::default().fg(ctx.theme.fg_muted);
+    let about = usual.usual_s.map(format_about_usual_time);
+    let mut spans: Vec<_> = about
+        .map(|t| Span::styled(t, default))
+        .into_iter()
+        .collect();
+    let range = usual.range_s.map(format_usual_range);
+    for part in range.into_iter().chain([usual.runs_text()]) {
+        if !spans.is_empty() {
+            spans.push(Span::styled(" · ", muted));
+        }
+        spans.push(Span::styled(part, muted));
+    }
+    spans
+}
+
+/// A phase's `Cost`; `None` when it has no tokens to pay for.
+fn phase_cost_text(phase: &oscilloscope_core::record::RecordPhase) -> Option<String> {
+    phase.tokens?;
+    let cost = phase.cost;
+    let text =
+        (cost.usd).map(|usd| oscilloscope_core::format::format_cost(usd, cost.is_lower_bound));
+    Some(text.unwrap_or_else(|| "—".to_string()))
+}
+
 /// The pane of a selected phase that isn't one single call.
 fn tape_phase_detail_lines(
     phase: &oscilloscope_core::record::RecordPhase,
     width: usize,
     ctx: &DrawCtx,
 ) -> Vec<Line<'static>> {
-    use oscilloscope_core::format::{
-        format_about_usual_time, format_cost, format_duration, format_tokens, format_usual_range,
-    };
+    use oscilloscope_core::format::{format_duration, format_tokens};
     let default = Style::default().fg(ctx.theme.text);
-    let muted = Style::default().fg(ctx.theme.fg_muted);
     let text = |text: String| vec![Span::styled(text, default)];
     let (glyph, word, style) = tape_status_glyph_word_style(phase.status, ctx.theme);
     let status = Span::styled(format!("{glyph} {word}"), style);
@@ -4192,26 +4221,12 @@ fn tape_phase_detail_lines(
         fields.push(("Time", text(format_duration(s))));
     }
     if let Some(usual) = &phase.usual {
-        let about = usual.usual_s.map(format_about_usual_time);
-        let mut value: Vec<_> = about.into_iter().flat_map(&text).collect();
-        for part in [
-            usual.range_s.map(format_usual_range),
-            Some(usual.runs_text()),
-        ] {
-            let Some(part) = part else { continue };
-            if !value.is_empty() {
-                value.push(Span::styled(" · ", muted));
-            }
-            value.push(Span::styled(part, muted));
-        }
-        fields.push(("Usual", value));
+        fields.push(("Usual", phase_usual_spans(usual, ctx)));
     }
     if let Some(tokens) = phase.tokens {
         fields.push(("Tokens", text(format_tokens(tokens))));
-        let cost = phase.cost;
-        let cost = cost.usd.map(|usd| format_cost(usd, cost.is_lower_bound));
-        fields.push(("Cost", text(cost.unwrap_or_else(|| "—".to_string()))));
     }
+    fields.extend(phase_cost_text(phase).map(|cost| ("Cost", text(cost))));
     let description = phase.description.as_deref();
     let mut lines = detail_description_lines(description, width.saturating_sub(1), width, ctx);
     let key_width = detail_field_key_width(&fields);
@@ -4281,6 +4296,10 @@ fn tape_normal_detail_lines_and_end(
         );
     };
     let detail = screen.selected_detail.clone().unwrap_or_default();
+    // A phase that is one call: the call's pane has the phase's own
+    // figures too.
+    let one_call_phase = (screen.record.phases.iter())
+        .find(|phase| phase.own_call.is_some() && phase.path == step.path);
     let mut lines = Vec::new();
 
     // Issue #716: the selected effect's own `description:`, wrapped
@@ -4338,6 +4357,12 @@ fn tape_normal_detail_lines_and_end(
             ],
         },
     ));
+    // The live words of a running prompt leave its whole time out.
+    let phase_time = one_call_phase.and_then(|phase| phase.time_s);
+    if let Some(s) = phase_time.filter(|_| phase_status_text.is_some()) {
+        let time = oscilloscope_core::format::format_duration(s);
+        fields.push(("Time", vec![Span::styled(time, default)]));
+    }
 
     let type_text = match step.provider_or_model.as_deref() {
         Some(m) if m != step.kind_label => format!("{} · {m}", step.kind_label),
@@ -4435,23 +4460,35 @@ fn tape_normal_detail_lines_and_end(
         }
     }
 
+    let phase_usual = one_call_phase.and_then(|phase| phase.usual.as_ref());
+    let mut usual_spans = phase_usual
+        .map(|usual| phase_usual_spans(usual, ctx))
+        .unwrap_or_default();
     if let Some((usual, count)) = screen.selected_usual {
         let dev = step
             .tokens
             .filter(|_| usual > 0)
             .map(|t| ((t as f64 - usual as f64) / usual as f64) * 100.0);
-        let mut spans = vec![Span::styled(
+        if !usual_spans.is_empty() {
+            usual_spans.push(Span::styled(" · ", muted));
+        }
+        usual_spans.push(Span::styled(
             format!("{} ", oscilloscope_core::format::format_tokens(usual)),
             default,
-        )];
+        ));
         if let Some(d) = dev {
-            spans.push(Span::styled(
+            usual_spans.push(Span::styled(
                 format!("{d:+.0}% "),
                 tape_deviation_style(d, ctx.theme).add_modifier(Modifier::BOLD),
             ));
         }
-        spans.push(Span::styled(format!("· median of {count} runs"), muted));
-        fields.push(("Usual", spans));
+        // The phase's part has said how many runs already.
+        if phase_usual.is_none() {
+            usual_spans.push(Span::styled(format!("· median of {count} runs"), muted));
+        }
+    }
+    if !usual_spans.is_empty() {
+        fields.push(("Usual", usual_spans));
     }
 
     if let Some(pct) = screen.selected_share_pct {
@@ -4479,6 +4516,10 @@ fn tape_normal_detail_lines_and_end(
         agent_fields.retain(|(key, _)| *key != "Said" || view == DetailView::FullScreen);
         fields.extend(agent_fields);
         context_bar = bar;
+    }
+    if !fields.iter().any(|(key, _)| *key == "Cost") {
+        let cost = one_call_phase.and_then(phase_cost_text);
+        fields.extend(cost.map(|cost| ("Cost", vec![Span::styled(cost, default)])));
     }
 
     let key_width = detail_key_width_for_step(step);
@@ -27759,7 +27800,9 @@ mod tape_frame_goldens {
             no_animation: true,
         };
         let transcript = screen.selected.as_ref().and_then(|step| {
-            let path = flat.get(&step.path)?.meta["live"]["transcript"].as_str()?;
+            let meta = &flat.get(&step.path)?.meta;
+            let path = (meta["live"]["transcript"].as_str())
+                .or_else(|| meta["raw"]["transcript"].as_str())?;
             let file = std::path::Path::new(path).file_name()?;
             let lines = oscilloscope_core::observe::tail_transcript_lines(
                 &dir.join("transcripts").join(file),
@@ -27803,11 +27846,21 @@ mod tape_frame_goldens {
         selected: &str,
         keys: &[crossterm::event::KeyCode],
     ) -> (App, String) {
-        let plan = demo_plan();
-        let (_history_dir, history) = demo_history();
         let run_dir = fixtures_dir().join(run);
         let state = load_json(&run_dir.join("state.live.json"));
         let events = load_events(&run_dir.join("events.jsonl"));
+        ended_tape_of((120, 30), &state, &events, selected, keys)
+    }
+
+    fn ended_tape_of(
+        (width, height): (u16, u16),
+        state: &serde_json::Value,
+        events: &[serde_json::Value],
+        selected: &str,
+        keys: &[crossterm::event::KeyCode],
+    ) -> (App, String) {
+        let plan = demo_plan();
+        let (_history_dir, history) = demo_history();
         let now = state["runtime"]["last_run"]["completed_at"]
             .as_str()
             .unwrap();
@@ -27822,14 +27875,14 @@ mod tape_frame_goldens {
         let mut app = App::new(false);
         app.selected_path = Some(selected.to_string());
         app.tape_run_end_target = Some(selected.to_string());
-        let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         let mut keys = keys.iter();
         loop {
             let (rendered, screen) = build_tape_screen(
                 &plan,
                 &history,
-                &state,
-                &events,
+                state,
+                events,
                 oscilloscope_core::model::ProcessState::exited(false),
                 now,
                 "cof",
@@ -27844,7 +27897,7 @@ mod tape_frame_goldens {
                         None,
                         &[],
                         &mut app,
-                        Some(&state),
+                        Some(state),
                         &ctx,
                         0,
                         now,
@@ -27864,10 +27917,10 @@ mod tape_frame_goldens {
         }
         let buffer = terminal.backend().buffer();
         let line = |y| {
-            let cells = (0..120).map(|x| buffer[(x, y)].symbol());
+            let cells = (0..width).map(|x| buffer[(x, y)].symbol());
             cells.collect::<String>()
         };
-        let text = (0..30).map(line).collect::<Vec<_>>().join("\n");
+        let text = (0..height).map(line).collect::<Vec<_>>().join("\n");
         (app, text)
     }
 
@@ -27993,6 +28046,195 @@ mod tape_frame_goldens {
         // An agent running alone and its tool calls in the record are
         // #956's part C: here the agent is the Now row.
         assert_lanes_tape_frame("187x61", ("verify", None), 49..53, &[(54..55, 0..118)]);
+    }
+
+    /// What the detail pane of [`draw_lanes_tape`] shows, one line per
+    /// row, with single spaces.
+    fn lanes_pane(which: &str, selected: &str, size: (u16, u16), focused: bool) -> Vec<String> {
+        let buffer = draw_lanes_tape(which, Some(selected), size, |app| {
+            if focused {
+                app.pane = Pane::Details;
+            }
+        });
+        let row = |y| {
+            let cells = (0..size.0).map(|x| buffer[(x, y)].symbol());
+            cells.collect::<String>()
+        };
+        let left = row(1).chars().position(|c| c == '╮').unwrap() + 1;
+        let words = |line: String| {
+            let line: String = line.chars().skip(left).collect();
+            let line = line.trim_matches(['│', ' ']);
+            line.split_whitespace().collect::<Vec<_>>().join(" ")
+        };
+        (1..size.1 - 2).map(|y| words(row(y))).collect()
+    }
+
+    #[test]
+    fn a_selected_phases_pane_has_its_own_figures() {
+        let pane = lanes_pane("build", "prime.build", (187, 61), false);
+        assert!(pane[0].contains("build · Selected"), "{pane:#?}");
+        let shown = [
+            "Edits the planned files in each repository, then compiles and",
+            "tests it.",
+            "",
+            "Status ● Running",
+            "Time 13.9s",
+            "Usual ~46s · 40s–53s · runs 10 of 10",
+            "Tokens 193 kt",
+            "Cost ≥$0.20",
+            "",
+        ];
+        assert_eq!(pane[1..=shown.len()], shown);
+        let pane = lanes_pane("verify", "prime.fix", (120, 30), false);
+        let shown = [
+            "Status ✓ Done",
+            "Time 16.1s",
+            "Usual ~17s · 14s–20s · runs 4 of 10",
+            "Tokens 129 kt",
+            "Cost $0.13",
+        ];
+        assert_eq!(pane[4..4 + shown.len()], shown);
+    }
+
+    #[test]
+    fn a_low_agents_pane_has_the_latest_calls_and_with_the_focus_all_of_them() {
+        let agent = "prime.verify.walk_through";
+        let pane = lanes_pane("verify", agent, (120, 26), false);
+        let rule = pane
+            .iter()
+            .position(|l| l.starts_with("── Transcript · 4 calls"));
+        let rule = rule.unwrap_or_else(|| panic!("{pane:#?}"));
+        let shown = [
+            "… 2 earlier calls",
+            "17:49:24 › bash task order --window",
+            "09:00-11:00 ✓ 2.8s",
+            "17:49:29 › bash task order --change",
+            "14:00-16:00 running 1.0s",
+        ];
+        assert_eq!(pane[rule + 1..rule + 1 + shown.len()], shown);
+        assert!(!pane.iter().any(|l| l.contains(" above")), "{pane:#?}");
+        // It opens on the latest, with the rest above.
+        let pane = lanes_pane("verify", agent, (120, 26), true);
+        assert!(pane[0].contains(" above"), "{pane:#?}");
+        assert!(!pane.iter().any(|l| l.contains("earlier")), "{pane:#?}");
+        for call in ["bash task serve", "read plan.md", "running 1.0s"] {
+            assert!(pane.iter().any(|l| l.contains(call)), "{call}: {pane:#?}");
+        }
+    }
+
+    #[test]
+    fn a_finished_agents_pane_has_what_it_cost_and_every_call() {
+        let pane = lanes_pane("ended", "prime.plan.write_plan", (187, 61), false);
+        assert!(
+            pane[0].contains("plan › write_plan · Selected"),
+            "{pane:#?}"
+        );
+        let at = |start: &str| {
+            let at = pane.iter().position(|l| l.starts_with(start));
+            at.unwrap_or_else(|| panic!("{start:?} is missing: {pane:#?}"))
+        };
+        let fields = [
+            "Status ✓ Done · 20.3s",
+            "Type agent",
+            "Tokens ↑217k ↓1.1k · 218 kt",
+            "Cached 174 kt",
+            "Usual 224 kt -3%",
+            "Share 11%",
+            "Asked Plan this change",
+            "Turn 7",
+            "Tools bash ×1 · grep ×1 · read ×3 · write ×1",
+            "Context 43k",
+            "Files 1 changed · +2 −0",
+            "Cost $0.20",
+            "── Transcript · 6 calls",
+        ];
+        assert!(fields.iter().map(|f| at(f)).is_sorted(), "{pane:#?}");
+        let calls = &pane[at("── Transcript") + 1..][..6];
+        assert!(calls.iter().all(|l| l.contains(" › ") && l.contains(" ✓ ")));
+    }
+
+    /// The pane has the call's own fields and sections, and the figures
+    /// of the phase it makes up.
+    #[test]
+    fn a_phase_that_is_one_call_has_its_usual_time_and_its_cost() {
+        use crossterm::event::KeyCode::{Down, Up};
+        let (app, text) = ended_tape_after("run2", "prime.gate", &[Up]);
+        assert_eq!(app.selected_path.as_deref(), Some("prime.tests"));
+        assert!(text.contains("Usual  ~3s · 3s · runs 3 of 3"), "{text}");
+        assert!(text.contains("Command  sleep 3"), "{text}");
+        assert!(!text.contains("Cost  —"), "{text}");
+        let (app, text) = ended_tape_after("run2", "prime.flaky", &[Down]);
+        assert_eq!(app.selected_path.as_deref(), Some("prime.summary"));
+        for part in ["· runs 3 of 3", "Cost  —", "── Prompt Sent", "── Reply"] {
+            assert!(text.contains(part), "{part:?} is missing:\n{text}");
+        }
+    }
+
+    #[test]
+    fn the_run_started_pane_has_the_runs_name_file_start_and_engine() {
+        let pane = lanes_pane("ended", "prime", (187, 61), false);
+        assert!(pane[0].contains("Run Started · Selected"), "{pane:#?}");
+        let shown = [
+            "Name change",
+            "File change.yml",
+            "Description Plans a change across two repositories, makes it file",
+            "by file, checks it, and ships it.",
+            "Started 17:47:25",
+            "Engine cof 0.1.0",
+            "",
+        ];
+        assert_eq!(pane[1..=shown.len()], shown);
+    }
+
+    /// The state's own exit code comes before the one in the error's text.
+    #[test]
+    fn an_ended_runs_pane_has_a_handled_failures_exit_code_from_the_state() {
+        let run_dir = fixtures_dir().join("run2");
+        let mut state = load_json(&run_dir.join("state.live.json"));
+        let events = load_events(&run_dir.join("events.jsonl"));
+        state["prime"]["flaky"]["meta"]["exit_code"] = 7.into();
+        let (_, text) = ended_tape_of((120, 40), &state, &events, "prime.flaky", &[]);
+        for part in ["── Handled Failure · flaky", "exit 7 ·", "No such file or"] {
+            assert!(text.contains(part), "{part:?} is missing:\n{text}");
+        }
+    }
+
+    /// At 80 columns there is no pane: `enter` opens a step in place of
+    /// the list, and a phase with steps opens and folds as ever.
+    #[test]
+    fn enter_at_80_columns_opens_a_step_in_place_of_the_list() {
+        use crossterm::event::KeyCode::{Down, Enter, Esc, Up};
+        let run_dir = fixtures_dir().join("run2");
+        let state = load_json(&run_dir.join("state.live.json"));
+        let events = load_events(&run_dir.join("events.jsonl"));
+        // Off the row the run's end selected, which has the run's pane.
+        let after = |keys: &[_]| {
+            let keys = [&[Down][..], keys].concat();
+            ended_tape_of((80, 24), &state, &events, "prime.flaky", &keys)
+        };
+        let (_, text) = after(&[]);
+        assert!(text.contains("╭─ Tape"), "{text}");
+        assert!(!text.contains("Prompt Sent"), "{text}");
+        let (_, text) = after(&[Enter]);
+        assert!(text.contains("╭─ summary · Selected"), "{text}");
+        assert!(!text.contains("╭─ Tape"), "{text}");
+        for part in ["Status", "── Prompt Sent", "── Reply"] {
+            assert!(text.contains(part), "{part:?} is missing:\n{text}");
+        }
+        for back in [Enter, Esc] {
+            let (app, text) = after(&[Enter, back]);
+            assert!(text.contains("╭─ Tape"), "{text}");
+            assert_eq!(app.selected_path.as_deref(), Some("prime.summary"));
+        }
+        let mut keys = vec![Up];
+        while after(&keys).0.selected_path.as_deref() != Some("prime.drafts") {
+            keys.push(Up);
+            assert!(keys.len() < 20, "prime.drafts has no row");
+        }
+        keys.push(Enter);
+        let (app, text) = after(&keys);
+        assert!(text.contains("╭─ Tape"), "{text}");
+        assert!(app.tape_opened.contains("prime.drafts"));
     }
 
     #[test]
