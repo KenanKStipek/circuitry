@@ -6122,6 +6122,62 @@ mod tests {
         assert_eq!(intervals[0].cost_usd, Some(0.012));
     }
 
+    /// The state's figures for a finished call replace what its `end`
+    /// line gave: its cost doesn't count twice, and its tokens count.
+    #[test]
+    fn seen_cost_takes_a_calls_figures_from_state_in_place_of_its_end_lines() {
+        let mut model = RunModel::new();
+        let calls = [("prime.priced", Some(0.5)), ("prime.unpriced", None)];
+        for (id, (path, cost_usd)) in (1..).zip(calls) {
+            model.observe_event(&Event::Start {
+                ts: "2026-01-01T00:00:00Z".to_string(),
+                id: Some(id),
+                path: path.to_string(),
+                label: None,
+            });
+            model.observe_event(&Event::End {
+                ts: "2026-01-01T00:00:05Z".to_string(),
+                id: Some(id),
+                path: path.to_string(),
+                ok: true,
+                ms: Some(5000),
+                error: None,
+                tokens_sent: None,
+                tokens_received: None,
+                tokens_cached_in: None,
+                tokens_cache_write: None,
+                cost_usd,
+            });
+        }
+        let by_events = SeenCost {
+            usd: 0.5,
+            ..Default::default()
+        };
+        assert_eq!(model.seen_cost(), by_events);
+
+        let node = |cost_usd: Option<f64>| {
+            json!({"value": "ok", "meta": {
+                "created_at": "2026-01-01T00:00:00Z",
+                "completed_at": "2026-01-01T00:00:05Z",
+                "error": null,
+                "tokens_sent": 90,
+                "tokens_received": 10,
+                "cost_usd": cost_usd
+            }})
+        };
+        let state = json!({"prime": {"value": null, "meta": {"completed_at": null},
+            "priced": node(Some(0.75)), "unpriced": node(None)
+        }});
+        model.observe(&state, &PlanTree::empty(), ProcessState::Running);
+        model.observe(&state, &PlanTree::empty(), ProcessState::Running);
+        let with_state = SeenCost {
+            usd: 0.75,
+            priced_tokens: 100,
+            unpriced_tokens: 100,
+        };
+        assert_eq!(model.seen_cost(), with_state);
+    }
+
     /// Issue #872: state can show an id-paired pass already finished
     /// before the matching `end` line has been read at all -- there
     /// is no unfilled interval yet for the usual backfill above to

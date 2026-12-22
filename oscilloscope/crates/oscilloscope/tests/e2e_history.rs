@@ -595,3 +595,71 @@ fn a_record_names_the_steps_of_a_use_child_found_from_the_working_directory_on_e
     }
     use_childs_steps_are_named("electricity", "docs");
 }
+
+/// A record's phases on a real engine: each says whether it did work,
+/// which an `if` whose branch didn't run did not.
+fn phases_say_whether_they_did_work(engine: &str) {
+    let home = TestHome::new();
+    let history_dir = tempfile::tempdir().unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let phase = |name: &str, condition: &str| {
+        format!(
+            "  - name: {name}\n    type: if\n    if: {{mode: cel, expr: \"{condition}\"}}\n    then:\n      - name: work\n        type: tool\n        provider: json\n        params: {{mode: parse, input: \"1\"}}\n"
+        )
+    };
+    let doc = write_doc(
+        work.path(),
+        "do.yml",
+        &format!(
+            "effects:\n  - name: check\n    type: tool\n    provider: json\n    params: {{mode: parse, input: \"1\"}}\n{}{}",
+            phase("fix", "1 > 2"),
+            phase("ship", "2 > 1"),
+        ),
+    );
+    let config = write_doc(work.path(), "config.json", ELECTRICITY_CONFIG);
+    let child = osi_command(&home)
+        .arg("--engine")
+        .arg(engine)
+        .arg(&doc)
+        .arg(&config)
+        .arg("--out-dir")
+        .arg(work.path().join("run"))
+        .arg("--log")
+        .env("OSI_HISTORY_DIR", history_dir.path())
+        .current_dir(work.path())
+        .spawn()
+        .expect("spawn osi");
+    let (status, stdout) = wait_with_timeout_capturing_stdout(child, Duration::from_secs(30));
+    assert!(status.success(), "stdout:\n{stdout}");
+
+    let document = std::fs::canonicalize(&doc)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let records = history::read_records(history_dir.path(), &document);
+    assert_eq!(records.len(), 1, "expected one record, got {records:?}");
+    let did_work: Vec<(&str, bool)> = records[0]
+        .phases
+        .iter()
+        .map(|(name, phase)| (name.as_str(), phase.did_work))
+        .collect();
+    assert_eq!(did_work, [("check", true), ("fix", false), ("ship", true)]);
+}
+
+#[test]
+fn a_records_phases_say_whether_they_did_work() {
+    if !e2e_enabled() {
+        eprintln!("skipping: OSI_E2E_COF not set or cof not on PATH");
+        return;
+    }
+    phases_say_whether_they_did_work("cof");
+}
+
+#[test]
+fn a_records_phases_say_whether_they_did_work_on_electricity() {
+    if !e2e_electricity_enabled() {
+        eprintln!("skipping: OSI_E2E_ELECTRICITY not set or electricity not on PATH");
+        return;
+    }
+    phases_say_whether_they_did_work("electricity");
+}
