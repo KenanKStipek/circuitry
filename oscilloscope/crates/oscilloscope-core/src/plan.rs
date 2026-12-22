@@ -71,8 +71,8 @@ fn plan_check_options(
 /// [`stand_in_inputs`] value. An input's value is only ever checked
 /// against its declared type here, never compiled into the program,
 /// so the stand-ins can't change the child's steps. The run's own
-/// inputs are not the child's, and are not passed: one that shares a
-/// name but not a type would fail the child.
+/// inputs are not passed: the engine gives a child its rendered
+/// `use.inputs` and nothing else.
 ///
 /// The stand-ins go in as a whole `input` namespace, not one entry
 /// each, so an input named `prime` or `_token` is met too.
@@ -2835,19 +2835,18 @@ mod tests {
     }
 
     /// Writes each `(name, text)` document and compiles the first one's
-    /// plan with `inputs`, the way a run of it would.
-    fn plan_of_documents(documents: &[(&str, &str)], inputs: &[&str]) -> PlanTree {
+    /// plan, the way a run of it would.
+    fn plan_of_documents(documents: &[(&str, &str)]) -> PlanTree {
         let dir = tempfile::tempdir().unwrap();
         for (name, text) in documents {
             let file = dir.path().join(name);
             std::fs::create_dir_all(file.parent().unwrap()).unwrap();
             std::fs::write(file, text).unwrap();
         }
-        let inputs: Vec<String> = inputs.iter().map(|entry| entry.to_string()).collect();
         let program = compile(
             &dir.path().join(documents[0].0),
             None,
-            &parse_inputs(&inputs).unwrap(),
+            &indexmap::IndexMap::new(),
         )
         .expect("the root document compiles");
         PlanTree::from_program(&program)
@@ -2887,10 +2886,7 @@ effects:
             ("_token", "{type: string, required: true}"),
         ] {
             let part = part_declaring(name, spec);
-            let plan = plan_of_documents(
-                &[("main.yml", USES_A_PART), ("parts/build.yml", &part)],
-                &[],
-            );
+            let plan = plan_of_documents(&[("main.yml", USES_A_PART), ("parts/build.yml", &part)]);
             assert_eq!(
                 plan.leaf_paths(),
                 ["prime.build", "prime.build.compile", "prime.build.test"],
@@ -2904,10 +2900,7 @@ effects:
     #[test]
     fn a_use_childs_non_boolean_required_is_the_reason_it_doesnt_compile() {
         let part = part_declaring("target", "{type: integer, required: 1}");
-        let plan = plan_of_documents(
-            &[("main.yml", USES_A_PART), ("parts/build.yml", &part)],
-            &[],
-        );
+        let plan = plan_of_documents(&[("main.yml", USES_A_PART), ("parts/build.yml", &part)]);
         let uses = plan.uncompiled_uses();
         assert_eq!(uses.len(), 1, "{uses:?}");
         assert!(
@@ -2933,14 +2926,11 @@ effects:
     params: {command: echo}
 ";
         let inner = part_declaring("options", "{type: object, required: true}");
-        let plan = plan_of_documents(
-            &[
-                ("main.yml", USES_A_PART),
-                ("parts/build.yml", outer),
-                ("parts/inner.yml", &inner),
-            ],
-            &[],
-        );
+        let plan = plan_of_documents(&[
+            ("main.yml", USES_A_PART),
+            ("parts/build.yml", outer),
+            ("parts/inner.yml", &inner),
+        ]);
         assert_eq!(
             plan.leaf_paths(),
             [
@@ -2951,17 +2941,6 @@ effects:
                 "prime.build.ship",
             ]
         );
-        assert_eq!(plan.uncompiled_uses(), []);
-    }
-
-    #[test]
-    fn a_runs_own_input_is_never_taken_for_a_use_childs_of_the_same_name() {
-        let part = part_declaring("target", "{type: integer, required: true}");
-        let plan = plan_of_documents(
-            &[("main.yml", USES_A_PART), ("parts/build.yml", &part)],
-            &["target=linux"],
-        );
-        assert!(plan.match_path("prime.build.test").is_some());
         assert_eq!(plan.uncompiled_uses(), []);
     }
 
@@ -2978,14 +2957,11 @@ effects:
 ";
         let broken = "effects:\n  - name: greet\n    type: tool\n";
         let outer = "effects:\n  - name: gone\n    type: use\n    path: gone.yml\n";
-        let plan = plan_of_documents(
-            &[
-                ("main.yml", root),
-                ("broken.yml", broken),
-                ("outer.yml", outer),
-            ],
-            &[],
-        );
+        let plan = plan_of_documents(&[
+            ("main.yml", root),
+            ("broken.yml", broken),
+            ("outer.yml", outer),
+        ]);
         assert_eq!(
             plan.leaf_paths(),
             ["prime.broken", "prime.outer", "prime.outer.gone"]
