@@ -9,6 +9,7 @@ use crate::render::Row;
 use crate::track::{
     TrackCtx, call_name, is_ahead, is_leaf, is_live, level_steps, started_at, subtree, time_of,
 };
+use std::cell::RefCell;
 use std::rc::Rc;
 
 /// From a start to an end, in seconds since the run's start.
@@ -24,6 +25,37 @@ pub struct Timeline {
     pub length_s: f64,
     pub run_ended: bool,
     pub phases: Vec<TimelinePhase>,
+    /// The scale last drawn with, and each phase's rows of calls on it.
+    packed: RefCell<Option<(Scale, PackedCalls)>>,
+}
+
+/// Each phase's calls, in rows.
+pub type PackedCalls = Rc<[Vec<CallRow>]>;
+
+impl Timeline {
+    pub fn new(length_s: f64, run_ended: bool, phases: Vec<TimelinePhase>) -> Self {
+        Timeline {
+            length_s,
+            run_ended,
+            phases,
+            packed: RefCell::default(),
+        }
+    }
+
+    /// Each phase's calls in rows ([`pack_calls`]), packed again only
+    /// for another scale.
+    pub fn call_rows(&self, scale: Scale) -> PackedCalls {
+        let mut packed = self.packed.borrow_mut();
+        match &*packed {
+            Some((packed_for, rows)) if *packed_for == scale => rows.clone(),
+            _ => {
+                let phases = self.phases.iter();
+                let rows: PackedCalls = phases.map(|p| pack_calls(&p.calls, scale)).collect();
+                *packed = Some((scale, rows.clone()));
+                rows
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -113,11 +145,7 @@ pub(crate) fn build_timeline(host: &str, ctx: &TrackCtx<'_>) -> Timeline {
             }
         })
         .collect();
-    Timeline {
-        length_s,
-        run_ended,
-        phases,
-    }
+    Timeline::new(length_s, run_ended, phases)
 }
 
 fn marks_of(hangers: &[Hanger], since_start: &dyn Fn(&str) -> Option<f64>) -> Vec<(f64, usize)> {
@@ -287,29 +315,28 @@ pub fn pack_calls(calls: &[TimelineCall], scale: Scale) -> Vec<CallRow> {
     rows
 }
 
-/// Takes rows away until `room` are left: over all the phases, the one
-/// whose calls took the least time first, the lower of two alike.
-pub fn fold_call_rows(phases: &mut [Vec<CallRow>], room: usize) {
+/// The rows of each phase that are drawn when there is `room` for so
+/// many: over all the phases, the one whose calls took the least time
+/// goes first, the lower of two alike.
+pub fn fold_call_rows(phases: &[Vec<CallRow>], room: usize) -> Vec<Vec<&CallRow>> {
     let mut order: Vec<(usize, usize)> = phases
         .iter()
         .enumerate()
         .flat_map(|(phase, rows)| (0..rows.len()).map(move |row| (phase, row)))
         .collect();
-    let over = order.len().saturating_sub(room);
     order.sort_by(|&(p, r), &(q, s)| {
-        phases[p][r]
+        phases[q][s]
             .time_s
-            .total_cmp(&phases[q][s].time_s)
-            .then((q, s).cmp(&(p, r)))
+            .total_cmp(&phases[p][r].time_s)
+            .then((p, r).cmp(&(q, s)))
     });
-    let folded: std::collections::HashSet<(usize, usize)> = order.into_iter().take(over).collect();
-    for (phase, rows) in phases.iter_mut().enumerate() {
-        let mut row = 0;
-        rows.retain(|_| {
-            row += 1;
-            !folded.contains(&(phase, row - 1))
-        });
+    order.truncate(room);
+    order.sort_unstable();
+    let mut shown: Vec<Vec<&CallRow>> = vec![Vec::new(); phases.len()];
+    for (phase, row) in order {
+        shown[phase].push(&phases[phase][row]);
     }
+    shown
 }
 
 /// Where the words beside a span go, `span` being its first and last
@@ -428,19 +455,38 @@ mod tests {
             time_s,
         };
         let times = |room: usize| -> Vec<Vec<f64>> {
-            let mut phases = vec![
+            let phases = [
                 vec![row(9.0), row(2.0), row(5.0)],
                 Vec::new(),
                 vec![row(8.0), row(1.0), row(2.0)],
             ];
-            fold_call_rows(&mut phases, room);
-            let of = |rows: &Vec<CallRow>| rows.iter().map(|r| r.time_s).collect();
-            phases.iter().map(of).collect()
+            let of = |rows: &Vec<&CallRow>| rows.iter().map(|r| r.time_s).collect();
+            fold_call_rows(&phases, room).iter().map(of).collect()
         };
         assert_eq!(times(6), [vec![9.0, 2.0, 5.0], vec![], vec![8.0, 1.0, 2.0]]);
         assert_eq!(times(4), [vec![9.0, 2.0, 5.0], vec![], vec![8.0]]);
         assert_eq!(times(2), [vec![9.0], vec![], vec![8.0]]);
         assert_eq!(times(0), [vec![], vec![], Vec::<f64>::new()]);
+    }
+
+    #[test]
+    fn calls_are_packed_again_only_for_another_scale() {
+        let phase = TimelinePhase {
+            path: "prime.fan".to_string(),
+            name: "fan".to_string(),
+            status: StatusKind::Done,
+            time_s: Some(9.0),
+            span: None,
+            hangers: [].into(),
+            marks: Vec::new(),
+            at_once: 2,
+            calls: vec![call(0.0, 5.0), call(5.0, 9.0)],
+        };
+        let timeline = Timeline::new(9.0, false, vec![phase]);
+        let wide = timeline.call_rows(Scale::new(9.0, 90));
+        assert!(Rc::ptr_eq(&wide, &timeline.call_rows(Scale::new(9.0, 90))));
+        let narrow = timeline.call_rows(Scale::new(9.0, 2));
+        assert_eq!((wide[0].len(), narrow[0].len()), (1, 2));
     }
 
     #[test]

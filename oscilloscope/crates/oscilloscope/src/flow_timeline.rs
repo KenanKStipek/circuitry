@@ -13,7 +13,7 @@ use oscilloscope_core::names::{display_width, pad_display_width, truncate_displa
 use oscilloscope_core::rail::{EdgeStyle, edge_style};
 use oscilloscope_core::render::RowKind;
 use oscilloscope_core::timeline::{
-    CallRow, Scale, Timeline, TimelineCall, TimelinePhase, fold_call_rows, pack_calls, words_place,
+    CallRow, Scale, Timeline, TimelineCall, TimelinePhase, fold_call_rows, words_place,
 };
 use ratatui::layout::Rect;
 use ratatui::style::Style;
@@ -398,11 +398,8 @@ pub fn draw_timeline(
     let room = height.saturating_sub(HEAD_ROWS);
     let from = first_phase(timeline, view, room);
     let phases: Vec<&TimelinePhase> = timeline.phases.iter().skip(from).take(room).collect();
-    let mut packed: Vec<Vec<CallRow>> = phases
-        .iter()
-        .map(|phase| pack_calls(&phase.calls, scale))
-        .collect();
-    fold_call_rows(&mut packed, room - phases.len());
+    let packed = timeline.call_rows(scale);
+    let packed = fold_call_rows(&packed[from..from + phases.len()], room - phases.len());
 
     let name_width = timeline
         .phases
@@ -448,7 +445,7 @@ pub fn draw_timeline(
 mod tests {
     use super::*;
     use crate::theme::ThemeName;
-    use oscilloscope_core::timeline::Span as Time;
+    use oscilloscope_core::timeline::{Span as Time, pack_calls};
 
     fn call(name: &str, start_s: f64, end_s: f64) -> TimelineCall {
         TimelineCall {
@@ -475,11 +472,7 @@ mod tests {
     }
 
     fn timeline(phases: Vec<TimelinePhase>) -> Timeline {
-        Timeline {
-            length_s: 68.0,
-            run_ended: true,
-            phases,
-        }
+        Timeline::new(68.0, true, phases)
     }
 
     const NOTHING: View<'static> = View {

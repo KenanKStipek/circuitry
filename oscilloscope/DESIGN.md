@@ -4701,7 +4701,8 @@ template on one line, one space between words, newlines included (`Does this…`
 
 **The timeline (issue #941).** `t` (`App::flow_timeline`) draws the level against time in place of the
 track and the opened phase. `oscilloscope_core::timeline` is the model and `flow_timeline` in the binary
-draws it; its phases are the track's own (`track::level_steps`). It is built only while it is shown.
+draws it; its phases are the track's own (`track::level_steps`). `rail::build_level_views` builds it only
+while it is shown, along with the track and from the same index of the rows (`track::TrackCtx`).
 
 - **Scale.** `timeline::Scale` is linear, from the run's start to now or its end, over the cells right of the
   names: 50 cells of names from a pane 185 wide, 40 from 98, else 30. A moment's cell is its
@@ -4720,7 +4721,8 @@ draws it; its phases are the track's own (`track::level_steps`). It is built onl
 - **Calls.** `timeline::pack_calls` packs by cells: a bar's last cell is two before the cell its call ends in,
   so that the cell before that one is blank, and never before its first. A running call's bar reaches
   now. `timeline::fold_call_rows` takes away the rows with the least time under their bars, over all
-  phases, the lower of two alike first.
+  phases, the lower of two alike first. `Timeline::call_rows` keeps the packed rows until the timeline is
+  built again or the pane's width changes, so a redraw doesn't pack.
 - **Keys.** `↑↓` goes from a row of calls to the next and selects the call the row is named after, unless the
   row holds the selected or followed one. `←→` selects a phase, or, while following a running run, moves
   the cut names of the calls sideways in their column; the bars stay where they are.
