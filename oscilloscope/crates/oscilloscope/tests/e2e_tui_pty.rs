@@ -564,7 +564,7 @@ fn the_now_band_sits_at_the_lists_own_vertical_centre_during_a_live_run() {
 /// none of them is a bare sleep, and none shares a cap with any
 /// other.
 #[test]
-fn a_launched_run_appears_in_the_registry_while_live_and_is_gone_after_it_exits() {
+fn a_launched_run_is_in_the_registry_while_live_and_keeps_its_entry_with_its_end() {
     if !e2e_enabled() {
         eprintln!("skipping: OSI_E2E_COF not set or cof not on PATH");
         return;
@@ -703,11 +703,12 @@ fn a_launched_run_appears_in_the_registry_while_live_and_is_gone_after_it_exits(
     assert!(status.success(), "osi should exit 0, got {status:?}");
 
     std::thread::sleep(Duration::from_millis(200));
-    let remaining = registry_json_entries(&runs_dir).len();
-    assert_eq!(
-        remaining, 0,
-        "expected the registry entry to be gone once the run ended"
-    );
+    let entries = registry_json_entries(&runs_dir);
+    assert_eq!(entries.len(), 1, "the ended run keeps its entry");
+    let entry: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&entries[0]).unwrap()).unwrap();
+    assert_eq!(entry["ok"], true);
+    assert!(entry["ended_at"].is_string(), "{entry}");
 
     assert_no_leftover_process(work.path());
 }
@@ -3024,19 +3025,6 @@ fn osi_watch_writes_its_own_registry_entry_and_removes_it_on_detach() {
 
     assert_no_leftover_process(work.path());
 }
-
-// Issue #698 (design v1 part 5): the Select screen's own PTY tests
-// (two live runs listed, exactly one attaching straight away, no
-// live runs showing the empty Select's Recent Runs table, and the
-// `esc` round trip back to Select) live in their own file,
-// `e2e_tui_pty_select.rs` -- every one of them reads `discover_runs`'s
-// own machine-wide `ps` scan, which would also see any `cof`/
-// `electricity` process another test in *this* file's own thread
-// pool happens to have live at the same moment (`cargo test` runs
-// each test binary in turn, but a single binary's own `#[test]`
-// functions run concurrently across threads by default); kept to a
-// file with nothing else in it, serialised among themselves with a
-// shared lock, they see a clean process table instead.
 
 /// A fake engine standing in for a real `cof`/`electricity`, used
 /// only by the two regression tests below (#494): parses out the one

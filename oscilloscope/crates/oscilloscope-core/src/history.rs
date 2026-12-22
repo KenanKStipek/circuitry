@@ -1788,7 +1788,7 @@ mod tests {
             }}},
             "prime": {"value": true, "meta": {"completed_at": ended, "error": null}},
         });
-        let header = draw_tile(&plan, &mut RunModel::new(), Some(&state), ended, &stats);
+        let header = draw_header(&plan, &mut RunModel::new(), Some(&state), ended, &stats);
         let pct = header.usual_dev_pct.unwrap();
         assert_eq!(crate::format::format_usual_deviation(pct), "+6%");
     }
@@ -1867,7 +1867,7 @@ mod tests {
             }
             let before_b = resumed_state_before_b();
             let state = state.unwrap_or(&before_b);
-            let header = draw_tile(&plan, &mut model, Some(state), now, &stats);
+            let header = draw_header(&plan, &mut model, Some(state), now, &stats);
             header.history_eta_ts.unwrap()
         };
         // Every saved step reads as it was saved until the run's first
@@ -1898,7 +1898,7 @@ mod tests {
         let mut eta = |state: &Value, now: &str| {
             model.state_changed();
             let plan = PlanTree::empty();
-            let header = draw_tile(&plan, &mut model, Some(state), now, &stats);
+            let header = draw_header(&plan, &mut model, Some(state), now, &stats);
             header.history_eta_ts.unwrap()
         };
         assert_eq!(
@@ -2658,28 +2658,31 @@ mod tests {
         usual_dev_pct(header, added_at_once(header, model, plan).usage, false)
     }
 
-    /// The Tape's tile of a run of `plan`, drawn at `now`.
-    fn draw_tile(
+    /// The header of a run of `plan`, drawn at `now`.
+    fn draw_header(
         plan: &PlanTree,
         model: &mut RunModel,
         state: Option<&Value>,
         now: &str,
         stats: &DocumentStats,
     ) -> crate::render::Header {
-        let utc = chrono::FixedOffset::east_opt(0).unwrap();
-        let tape = crate::screens::Screen::Tape;
-        crate::multi::build_tile(
+        let running = crate::model::ProcessState::Running;
+        let folds = Default::default();
+        let mut rendered = crate::render::build_folded(
             "do.yml",
             "",
             plan,
             model,
             state,
-            tape,
-            &utc,
+            running,
+            0.0,
             now,
-            Some(stats),
-        )
-        .header
+            &[],
+            true,
+            &folds,
+        );
+        apply_history_to_header(&mut rendered.header, stats, state, model, plan, now);
+        rendered.header
     }
 
     /// A stream of `progress` lines and reports leaves the figures as
@@ -2700,10 +2703,10 @@ mod tests {
             ..Default::default()
         };
         model.observe_event(&event_start(3, "prime.b", "2026-01-01T00:00:02Z"));
-        let first = draw_tile(&plan, &mut model, None, "2026-01-01T00:00:10Z", &stats);
+        let first = draw_header(&plan, &mut model, None, "2026-01-01T00:00:10Z", &stats);
         assert_eq!(first.usual_dev_pct, Some(50.0));
         assert!(Arc::ptr_eq(&first.history_step_usual, &stats.per_step));
-        let later = draw_tile(&plan, &mut model, None, "2026-01-01T00:02:00Z", &stats);
+        let later = draw_header(&plan, &mut model, None, "2026-01-01T00:02:00Z", &stats);
         assert_ne!(later.history_eta_ts, first.history_eta_ts);
 
         // No ETA, which this run has, to tell a kept one from a new one.
@@ -2731,7 +2734,7 @@ mod tests {
                 data: None,
                 data_truncated: false,
             });
-            let header = draw_tile(&plan, &mut model, None, "2026-01-01T00:00:10Z", &stats);
+            let header = draw_header(&plan, &mut model, None, "2026-01-01T00:00:10Z", &stats);
             assert_eq!(header.history_eta_ts, None, "worked out again");
             assert_eq!(header.usual_dev_pct, Some(50.0));
         }
@@ -2742,7 +2745,7 @@ mod tests {
         assert_eq!(read(&stats), 2);
 
         model.observe_event(&event_start(4, "prime.b", "2026-01-01T00:00:04Z"));
-        let next = draw_tile(&plan, &mut model, None, "2026-01-01T00:00:10Z", &stats);
+        let next = draw_header(&plan, &mut model, None, "2026-01-01T00:00:10Z", &stats);
         assert_eq!(
             next.history_eta_ts.as_deref(),
             Some("2026-01-01T00:01:04+00:00")
@@ -2780,7 +2783,7 @@ mod tests {
                 model.state_changed();
             }
             let now = "2026-01-01T00:00:30Z";
-            let header = draw_tile(&plan, &mut model, Some(state), now, &stats);
+            let header = draw_header(&plan, &mut model, Some(state), now, &stats);
             assert!(model.step_intervals().is_empty());
             header.history_eta_ts.unwrap()
         };
@@ -2820,7 +2823,7 @@ mod tests {
         state["prime"]["tries"] = tries;
         let mut model = RunModel::new();
         let now = "2026-01-01T00:10:25Z";
-        let header = draw_tile(&plan, &mut model, Some(&state), now, &stats);
+        let header = draw_header(&plan, &mut model, Some(&state), now, &stats);
         assert_eq!(
             header.history_eta_ts.as_deref(),
             Some("2026-01-01T00:11:05+00:00")
@@ -2861,12 +2864,12 @@ mod tests {
                 tokens_cache_write: None,
                 cost_usd: None,
             });
-            draw_tile(&plan, &mut model, None, now, &stats);
+            draw_header(&plan, &mut model, None, now, &stats);
             let state = json!({"prime": {"a": {"value": "x", "meta": {
                 "created_at": start_ts, "completed_at": start_ts,
                 "tokens_sent": 100 + step, "tokens_received": 0,
             }}}});
-            draw_tile(&plan, &mut model, Some(&state), now, &stats);
+            draw_header(&plan, &mut model, Some(&state), now, &stats);
         }
         let figures = stats.run_figures.borrow();
         let steps = &figures.as_ref().unwrap().finished_steps;
@@ -2890,7 +2893,7 @@ mod tests {
                 "created_at": ts, "completed_at": ts, "prompt_sent": "p",
                 "tokens_sent": tokens_sent, "tokens_received": tokens_received,
             }}}});
-            draw_tile(&plan, model, Some(&state), ts, &DocumentStats::default());
+            draw_header(&plan, model, Some(&state), ts, &DocumentStats::default());
         };
         model.observe_event(&event_start(3, "prime.a", ts));
         see(&mut model, None, 20);
@@ -2914,9 +2917,9 @@ mod tests {
             ..Default::default()
         };
         let now = "2026-01-01T00:00:10Z";
-        let first = draw_tile(&plan, &mut model, None, now, &stats);
+        let first = draw_header(&plan, &mut model, None, now, &stats);
         assert_eq!(first.usual_dev_pct, Some(50.0));
-        let next = draw_tile(&plan, &mut RunModel::new(), None, now, &stats);
+        let next = draw_header(&plan, &mut RunModel::new(), None, now, &stats);
         assert_eq!(next.usual_dev_pct, None);
     }
 

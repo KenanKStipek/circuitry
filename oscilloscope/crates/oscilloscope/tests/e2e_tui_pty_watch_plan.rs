@@ -440,7 +440,7 @@ fn osi_watch_compiles_each_runs_own_plan_on_electricity() {
     each_run_has_its_own_plan("electricity");
 }
 
-/// Bare `osi` attaches to the one live run it discovers, launched by
+/// A live run opened from Runs, which bare `osi` opens, launched by
 /// `osi <doc> -e name=World --log`: the plan compiles from the
 /// registry's own document and the run's own inputs, so `later` is
 /// drawn as waiting.
@@ -479,6 +479,15 @@ fn attached_run_has_its_plan(engine: &str) {
     let mut master = master;
     let captured_buf = support::drain_continuously(master.try_clone().expect("dup the pty master"));
     let attached = AutoKill::new(spawn_osi_on_pty(&home, &slave_path, &[]));
+
+    wait_for_screen(&captured_buf, Duration::from_secs(30), |s| {
+        s.contains("● 1 Running")
+    });
+    send_bytes(&mut master, b"\r");
+    wait_for_screen(&captured_buf, Duration::from_secs(20), |s| {
+        s.contains("FLOW")
+    });
+    send_bytes(&mut master, b"0");
 
     wait_for_screen(&captured_buf, Duration::from_secs(30), |s| {
         s.contains("TAPE")

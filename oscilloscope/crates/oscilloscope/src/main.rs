@@ -4601,8 +4601,8 @@ fn do_watch(args: WatchArgs) -> ExitCode {
 /// doc comment: never more than one, for the whole process).
 /// `Exited`'s own second field is `finish_watch`'s plain-text output,
 /// buffered rather than written straight to stdout whenever
-/// `manage_terminal` is false (issue #698): the Select loop's own
-/// alternate screen is still up at that point, so `run_select`
+/// `manage_terminal` is false (issue #698): Runs' own
+/// alternate screen is still up at that point, so `run_runs`
 /// prints this only once its `TerminalGuard` has actually dropped --
 /// empty for `do_watch`'s own path, which writes it directly instead
 /// (nothing left to defer to, since it calls `std::process::exit`
@@ -4763,23 +4763,23 @@ fn run_tui_watch(
             );
             print_warnings(history.finish_writing());
             let _ = writeln!(out, "exit {code}");
-            // No TUI ever started here, Select screen included
-            // (issue #698: a Select-opened run that can't even open
-            // a terminal has nowhere left to show Select on either) --
+            // No TUI ever started here, Runs included
+            // (issue #698: a run opened from it that can't even open
+            // a terminal has nowhere left to show Runs on either) --
             // `registry`'s own `Drop` removes its entry once whichever
             // caller owns it returns (`do_watch` when `manage_terminal`,
-            // `attach_discovered_run`/`attach_recent_run` otherwise),
+            // `attach_discovered_run`/`attach_earlier_run` otherwise),
             // since this branch, unlike the tail below, never calls
             // `std::process::exit` on any path.
             return WatchOutcome::Exited(ExitCode::from(code as u8), Vec::new());
         }
     };
     if !manage_terminal {
-        // This `Terminal` is fresh (built on the Select loop's own,
+        // This `Terminal` is fresh (built on Runs' own,
         // already-active `TerminalGuard` above), but the real screen
-        // underneath it may still carry whatever Select itself last
-        // drew there -- cleared for the same reason `run_select_
-        // screen`'s own fresh `Terminal` is, so the first frame drawn
+        // underneath it may still carry whatever Runs itself last
+        // drew there -- cleared for the same reason `run_runs_leg`'s
+        // own fresh `Terminal` is, so the first frame drawn
         // below doesn't leave that behind under the new content.
         let _ = terminal.clear();
     }
@@ -5535,15 +5535,15 @@ fn run_tui_watch(
         flush_history_notices(history);
     }
 
-    // Issue #698: `manage_terminal` false means the Select loop's own
+    // Issue #698: `manage_terminal` false means Runs' own
     // alternate screen is still up at this point (its `TerminalGuard`
-    // is `run_select`'s own, not this function's) -- `finish_watch`'s
+    // is `run_runs`'s own, not this function's) -- `finish_watch`'s
     // own summary and `exit {code}` line are buffered here instead of
     // written straight to stdout, so they never land, broken across
     // lines by raw mode's own disabled carriage return, over whatever
-    // Select or the next attach draws. A `back_to_runs` return
-    // discards the buffer (Select redraws the whole screen anyway);
-    // `run_select`'s own tail prints it, once its `TerminalGuard` has
+    // Runs or the next attach draws. A `back_to_runs` return
+    // discards the buffer (Runs redraws the whole screen anyway);
+    // `run_runs`'s own tail prints it, once its `TerminalGuard` has
     // actually dropped, only on the final `Exited` return below.
     let (code, pending_output): (u8, Vec<u8>) = if manage_terminal {
         let stdout = std::io::stdout();
@@ -5605,8 +5605,8 @@ fn run_tui_watch(
         return WatchOutcome::BackToRuns(event_rx, theme_name);
     }
     if !manage_terminal {
-        // The Select loop owns the real `TerminalGuard` and the
-        // process's own exit either way (`run_select`'s own tail) --
+        // `run_runs` owns the real `TerminalGuard` and the
+        // process's own exit either way (its own tail) --
         // this attach never owned either.
         return WatchOutcome::Exited(ExitCode::from(code), pending_output);
     }

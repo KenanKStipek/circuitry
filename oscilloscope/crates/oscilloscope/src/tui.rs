@@ -8988,36 +8988,20 @@ fn draw_signal_chart(
     let step_rows_available = (inner.y + inner.height)
         .saturating_sub(step_rows_y)
         .saturating_sub(if is_tile { 2 } else { 1 });
-    if title_override.is_some() {
-        draw_signal_tile_finished_labels(
-            frame,
-            Rect {
-                x: inner.x,
-                y: step_rows_y,
-                width: inner.width,
-                height: step_rows_available,
-            },
-            data_x,
-            start_col,
-            &screen.tile_finished_labels,
-            ctx,
-        );
-    } else {
-        draw_signal_step_rows(
-            frame,
-            Rect {
-                x: inner.x,
-                y: step_rows_y,
-                width: inner.width,
-                height: step_rows_available,
-            },
-            data_x,
-            start_col,
-            data_width,
-            screen,
-            ctx,
-        );
-    }
+    draw_signal_step_rows(
+        frame,
+        Rect {
+            x: inner.x,
+            y: step_rows_y,
+            width: inner.width,
+            height: step_rows_available,
+        },
+        data_x,
+        start_col,
+        data_width,
+        screen,
+        ctx,
+    );
     let totals_y = inner.y + inner.height - 1;
     // Issue #862: the single-run chart no longer reserves a row for
     // the separator rule above Totals -- its own row (one of the
@@ -9594,74 +9578,6 @@ struct SignalVisibleStepRow<'a> {
     row: &'a oscilloscope_core::screens::SignalStepRow,
     orig_index: usize,
     visible_col: usize,
-}
-
-/// A Signal tile's own two rows under the chart (issue #698): its
-/// two most recent finished-prompt label groups, oldest first, each
-/// `✓ name [+N] · T t` in `fg.muted` -- never a single-run Signal's
-/// own time-positioned step rows, which a tile has no room for.
-fn draw_signal_tile_finished_labels(
-    frame: &mut Frame,
-    area: Rect,
-    data_x: u16,
-    start_col: usize,
-    groups: &[oscilloscope_core::multi::SignalFinishedLabelGroup],
-    ctx: &DrawCtx,
-) {
-    if area.height == 0 {
-        return;
-    }
-    let style = Style::default().fg(ctx.theme.fg_muted);
-    let right_edge = area.x + area.width;
-    for row in 0..area.height as usize {
-        let y = area.y + row as u16;
-        let Some(g) = groups.get(row) else {
-            continue;
-        };
-        // Scrolled off the window's own left edge entirely: a
-        // label is a plain point-in-time mark, the same as the
-        // single-run Signal's own finished-prompt step row -- it
-        // just isn't there any more, never clamped to column 0 the
-        // way `col.saturating_sub(start_col)` alone would for a
-        // group to the left of the window.
-        if g.col < start_col {
-            continue;
-        }
-        let extra_text = if g.extra > 0 {
-            format!(" +{}", g.extra)
-        } else {
-            String::new()
-        };
-        let tokens_text = format!(
-            " \u{b7} {}",
-            oscilloscope_core::format::format_tokens(g.tokens)
-        );
-        let label_x = data_x + (g.col - start_col) as u16;
-        if label_x >= right_edge {
-            continue;
-        }
-        let budget = (right_edge - label_x) as usize;
-        // The frame's own form is `\u{2713} name [+N] \u{b7} T t` --
-        // a budget too narrow for all of it drops the ` \u{b7} T t`
-        // part first (the trace above already carries the exact
-        // figure), then cuts the name itself with `\u22ef`, never
-        // mid-token-count with no mark at all.
-        let head = format!("\u{2713} {}{extra_text}", g.label);
-        let clipped = if head.chars().count() + tokens_text.chars().count() <= budget {
-            format!("{head}{tokens_text}")
-        } else {
-            truncate_text(&head, budget)
-        };
-        let width = clipped.chars().count() as u16;
-        frame.buffer_mut().set_string(label_x, y, &clipped, style);
-        let fill_from = label_x + width;
-        if fill_from < right_edge {
-            let fill = (right_edge - fill_from) as usize;
-            frame
-                .buffer_mut()
-                .set_string(fill_from, y, " ".repeat(fill), style);
-        }
-    }
 }
 
 /// Whether a step row's own span overlaps the trace's visible
@@ -21888,74 +21804,6 @@ mod tape_frame_goldens {
             !seconds_row.contains("3601s"),
             "a mark must never read as a bare second count: {seconds_row:?}"
         );
-    }
-
-    /// A group scrolled off the window's own left edge is never
-    /// drawn at column 0 -- it just isn't there any more, the same
-    /// as a single-run Signal's own point-in-time step rows.
-    #[test]
-    fn signal_tile_finished_label_scrolled_off_the_left_is_not_drawn_at_column_0() {
-        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &frame_zone(),
-            no_animation: true,
-        };
-        let groups = [oscilloscope_core::multi::SignalFinishedLabelGroup {
-            label: "plan".to_string(),
-            extra: 0,
-            tokens: 100,
-            col: 3,
-        }];
-        let backend = TestBackend::new(40, 2);
-        let mut terminal = Terminal::new(backend).unwrap();
-        let area = Rect::new(0, 0, 40, 2);
-        terminal
-            .draw(|f| draw_signal_tile_finished_labels(f, area, 0, 10, &groups, &ctx))
-            .unwrap();
-        let row: String = buffer_row_cells(terminal.backend().buffer(), 0, 0..40)
-            .iter()
-            .map(|c| c.ch)
-            .collect();
-        assert!(
-            row.trim().is_empty(),
-            "a group whose column scrolled off the left should draw nothing:\n{row:?}"
-        );
-    }
-
-    /// Too narrow a budget drops the ` · T t` part before cutting the
-    /// name itself with `⋯`, never mid-token-count with no mark.
-    #[test]
-    fn signal_tile_finished_label_drops_tokens_before_cutting_the_name() {
-        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &frame_zone(),
-            no_animation: true,
-        };
-        let groups = [oscilloscope_core::multi::SignalFinishedLabelGroup {
-            label: "a_very_long_finished_prompt_name".to_string(),
-            extra: 0,
-            tokens: 4_646,
-            col: 0,
-        }];
-        let backend = TestBackend::new(20, 1);
-        let mut terminal = Terminal::new(backend).unwrap();
-        let area = Rect::new(0, 0, 20, 1);
-        terminal
-            .draw(|f| draw_signal_tile_finished_labels(f, area, 0, 0, &groups, &ctx))
-            .unwrap();
-        let row: String = buffer_row_cells(terminal.backend().buffer(), 0, 0..20)
-            .iter()
-            .map(|c| c.ch)
-            .collect();
-        assert!(
-            !row.contains("4,646"),
-            "the tokens should drop first:\n{row:?}"
-        );
-        assert!(row.contains('⋯'), "the name should still be cut:\n{row:?}");
     }
 
     fn load_events(path: &std::path::Path) -> Vec<serde_json::Value> {

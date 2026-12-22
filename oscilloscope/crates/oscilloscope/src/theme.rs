@@ -163,7 +163,7 @@ pub struct Theme {
 }
 
 impl Theme {
-    /// The All screen's own six run roles (`run.1`..`run.6`, issue
+    /// The Combined Signal's own six run roles (`run.1`..`run.6`, issue
     /// #698): the frames' assignment, read off roles this theme
     /// already carries elsewhere -- a categorical palette
     /// (tui-design.md §9.5) is a change to this one list, not to

@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use oscilloscope_core::history;
 use oscilloscope_core::plan::PlanTree;
 use support::{
-    AutoKill, ELECTRICITY_CONFIG, SCRIPTED_CONFIG, SELECT_SLOW_DOC, TestHome, drain_continuously,
+    AutoKill, ELECTRICITY_CONFIG, SCRIPTED_CONFIG, SLOW_DOC, TestHome, drain_continuously,
     e2e_electricity_enabled, e2e_enabled, open_pty, osi_command, osi_electricity_command,
     scripted_config, send_bytes, spawn_osi_on_pty, wait_for_screen_text, wait_for_step_start,
     wait_with_timeout, wait_with_timeout_capturing_stdout,
@@ -607,7 +607,7 @@ fn a_record_names_the_steps_of_a_use_child_found_from_the_working_directory_on_e
 fn a_run_is_recorded_while_osi_stays_open(engine: &str, config: &str, watch: bool) {
     let home = TestHome::new();
     let work = tempfile::tempdir().unwrap();
-    let doc = write_doc(work.path(), "a.yml", &SELECT_SLOW_DOC.replace("60", "4"));
+    let doc = write_doc(work.path(), "a.yml", &SLOW_DOC.replace("60", "4"));
     let config = write_doc(work.path(), "config.json", config);
     let run_dir = work.path().join("run");
     let run_args = [

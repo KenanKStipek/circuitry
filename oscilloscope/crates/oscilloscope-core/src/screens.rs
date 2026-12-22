@@ -4634,19 +4634,6 @@ pub struct SignalScreen {
     pub ahead_eta_ts: Option<String>,
     pub step_rows: Vec<SignalStepRow>,
     pub burst_labels: Vec<SignalBurstLabel>,
-    /// A tile's own two most recent finished-prompt label groups
-    /// (issue #698): empty for a single-run Signal, which draws
-    /// `step_rows` under the chart instead.
-    pub tile_finished_labels: Vec<crate::multi::SignalFinishedLabelGroup>,
-    /// A tile's own Now pane title suffix, running rows then rows
-    /// ahead -- the same text the Tape's own list already shows for
-    /// each, never this screen's own `now_pane` (whose breadcrumbs
-    /// and `waiting`/`loop_summary`/`Last Burst`/`Next Signal`
-    /// sections a tile has no room for). Empty for a single-run
-    /// Signal, which draws `now_pane` instead.
-    pub tile_now_slots_text: Option<String>,
-    pub tile_now_running: Vec<crate::multi::TileNowRow>,
-    pub tile_now_ahead: Vec<crate::multi::TileNowRow>,
     /// The faint plan-ahead list trailing the *last* step row: the
     /// current loop's own next pass, then every top-level row still
     /// ahead, then `■ End` -- `None` once nothing is ahead any more
@@ -6089,10 +6076,6 @@ pub fn build_signal(
         ahead_eta_ts,
         step_rows,
         burst_labels,
-        tile_finished_labels: Vec::new(),
-        tile_now_slots_text: None,
-        tile_now_running: Vec::new(),
-        tile_now_ahead: Vec::new(),
         ahead_suffix,
         now_pane,
         readings: SignalReadings {

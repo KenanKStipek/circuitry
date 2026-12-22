@@ -1246,8 +1246,8 @@ mod tests {
         let first = build_combined_signal(&inputs, anchor, 0, 0, now, None);
         assert_eq!(first.sent_axis_top, 2_000);
 
-        // Fed back as the floor (the way `keys::AllState`'s own
-        // `combined_sent_top` carries it from one redraw to the
+        // Fed back as the floor (the way `keys::CombinedState`'s own
+        // `sent_top` carries it from one redraw to the
         // next), the same data keeps the same top rather than
         // recomputing a smaller one from scratch.
         let second = build_combined_signal(&inputs, anchor, first.sent_axis_top, 0, now, None);

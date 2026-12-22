@@ -1597,7 +1597,7 @@ pub fn spawn_osi_on_pty_with_env(
         pythonpath.push(existing);
     }
     cmd.env("PYTHONPATH", &pythonpath);
-    // A machine-wide `ps` scan would otherwise let a Select/All pty
+    // A machine-wide `ps` scan would otherwise let a Runs pty
     // test see, and open or signal, an orchestration this test
     // never started -- off by default for every pty test spawned
     // here. The one test that exercises the scan itself
@@ -1657,18 +1657,18 @@ pub fn spawn_osi_on_pty_with_env(
 
 /// A long-running document (a `sleep` tool, allow-listed) so a run
 /// launched from it stays live long enough for a second `osi` to
-/// find it on Select -- 60s, not the 5s a quick probe would use: a
+/// find it on Runs -- 60s, not the 5s a quick probe would use: a
 /// shared, busy machine's own scheduling delays can stretch the gap
 /// between launching this run and a caller actually checking it is
 /// still live well past a few seconds (`terminate_launcher` ends it
 /// well before this ever elapses in practice).
-pub const SELECT_SLOW_DOC: &str = "effects:\n  - name: slow\n    type: tool\n    provider: shell\n    params:\n      command: sleep\n      args: [\"60\"]\n      allowed_commands: [\"sleep\"]\n";
+pub const SLOW_DOC: &str = "effects:\n  - name: slow\n    type: tool\n    provider: shell\n    params:\n      command: sleep\n      args: [\"60\"]\n      allowed_commands: [\"sleep\"]\n";
 
 /// Launches `osi <doc> <config> --out-dir <out> --log` in the
 /// background (issue #698: a plain, non-TTY run needs no pty of its
 /// own, and writes the same registry entry a TUI launch would) --
 /// its own stdout/stderr are discarded, never read, since the point
-/// of a Select test is bare `osi`'s own Select screen, not this
+/// of such a test is bare `osi`'s own Runs screen, not this
 /// launcher's own log lines.
 pub fn launch_osi_log(
     home: &TestHome,
@@ -1716,11 +1716,11 @@ pub fn terminate_launcher(mut child: Child) {
 
 /// Ends its own child on drop, including while unwinding from a
 /// failed assertion (this crate's own test profile doesn't set
-/// `panic = "abort"`): every background `osi`/`cof` a Select or All
+/// `panic = "abort"`): every background `osi`/`cof` a Runs
 /// pty test spawns is wrapped in one from the moment it's spawned,
 /// so a panic partway through a test can never leave it running
 /// underneath a *later* test, once that file's own lock is released
-/// -- exactly how `e2e_tui_pty_select.rs`'s own early flakiness
+/// -- exactly how early flakiness
 /// traced back to a stray, still-running `sleep` left behind by an
 /// earlier panic, long before this guard existed. [`Self::into_inner`]
 /// hands the child back, bare, for a caller that means to wait on it

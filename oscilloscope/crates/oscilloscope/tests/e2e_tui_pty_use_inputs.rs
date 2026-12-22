@@ -98,7 +98,7 @@ fn own_run(engine: &str) {
 }
 
 /// One run watched twice: `osi watch --plan` on its directory, then
-/// bare `osi`, which attaches to the one live run it finds.
+/// opened from Runs, which bare `osi` opens.
 fn watched_and_attached_run(engine: &str) {
     let home = TestHome::new();
     let work = tempfile::tempdir().unwrap();
@@ -139,6 +139,16 @@ fn watched_and_attached_run(engine: &str) {
         let captured_buf =
             support::drain_continuously(master.try_clone().expect("dup the pty master"));
         let osi = AutoKill::new(spawn_osi_on_pty(&home, &slave_path, args));
+        if args.is_empty() {
+            wait_for_screen(&captured_buf, Duration::from_secs(30), |s| {
+                s.contains("● 1 Running")
+            });
+            send_bytes(&mut master, b"\r");
+            wait_for_screen(&captured_buf, Duration::from_secs(20), |s| {
+                s.contains("FLOW")
+            });
+            send_bytes(&mut master, b"0");
+        }
         child_steps_are_on_the_tape_and_the_flow(&captured_buf, &mut master);
         send_bytes(&mut master, b"q");
         let status = wait_with_timeout(osi.into_inner(), Duration::from_secs(30));
