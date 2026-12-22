@@ -4038,7 +4038,9 @@ is selected:
   lines (`wrap_each_line`: only a line wider than the pane wraps). A
   tool whose value is what it printed has Output and no Produced
   (`produced_value`). Every wrap counts terminal cells, so wide
-  characters aren't cut off.
+  characters aren't cut off. The pane's lines are kept between draws
+  (`TapeDetailLines`) until the Tape is built again or the selection,
+  size, view or theme changes.
 - A phase: `tape_phase_detail_lines`. Its description, Status, Time,
   Usual (its usual time, the range over the past runs and `runs N of
   M`), Tokens and Cost. A phase that is one call has that call's pane
