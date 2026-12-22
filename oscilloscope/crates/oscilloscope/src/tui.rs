@@ -2855,6 +2855,7 @@ mod detail_renderer_tests {
             engine: "cof 0.1.0".to_string(),
         }];
         let mut app = crate::keys::App::new(false);
+        app.screen = oscilloscope_core::screens::Screen::Tape;
         app.selected_path = Some("prime".to_string());
         let mut terminal = ratatui::Terminal::new(TestBackend::new(60, 12)).unwrap();
         terminal
@@ -3035,6 +3036,7 @@ mod detail_renderer_tests {
         let screen = long_reply_tape_screen();
         let header = test_run_header(None, None);
         let mut app = crate::keys::App::new(false);
+        app.screen = oscilloscope_core::screens::Screen::Tape;
         app.selected_path = Some("prime.ask".to_string());
         let backend = ratatui::backend::TestBackend::new(60, 10);
         let mut terminal = ratatui::Terminal::new(backend).unwrap();
@@ -9592,8 +9594,8 @@ fn draw_flow(
         return;
     }
     // §4: below 80 columns only the Tape is offered.
-    if full_area.width < 80 {
-        app.screen = oscilloscope_core::screens::Screen::Tape;
+    if full_area.width < crate::keys::SCREENS_MIN_WIDTH {
+        app.fit_screen_to(full_area.width);
         return;
     }
     app.flow_has_selection = screen.selected_pass.is_some()
@@ -10812,6 +10814,7 @@ mod golden_tests {
 
     fn app_on_the_prompt() -> App {
         let mut app = App::new(false);
+        app.screen = oscilloscope_core::screens::Screen::Tape;
         app.selected_path = Some("prime.ask".to_string());
         app
     }
@@ -11663,6 +11666,7 @@ mod golden_tests {
             no_animation: true,
         };
         let mut app = App::new(false);
+        app.screen = oscilloscope_core::screens::Screen::Tape;
         app.selected_path = selected.map(str::to_string);
         app.follow = false;
         let backend = TestBackend::new(120, 30);
@@ -12083,6 +12087,7 @@ mod golden_tests {
             now,
         );
         let mut app = crate::keys::App::new(false);
+        app.screen = oscilloscope_core::screens::Screen::Tape;
         app.selected_path = Some("prime.each_tree".to_string());
         app.tape_fullscreen_step = true;
         let mut terminal = Terminal::new(TestBackend::new(80, 40)).unwrap();
@@ -12175,6 +12180,7 @@ mod golden_tests {
             description: None,
         };
         let mut app = crate::keys::App::new(false);
+        app.screen = oscilloscope_core::screens::Screen::Tape;
         app.tape_fullscreen_step = true;
         app.step_meta_unfolded = true;
         app.details_scroll = usize::MAX;
@@ -12222,6 +12228,7 @@ mod golden_tests {
             no_animation: true,
         };
         let mut app = crate::keys::App::new(false);
+        app.screen = oscilloscope_core::screens::Screen::Tape;
         app.selected_path = Some("prime.top_agent".to_string());
         app.tape_fullscreen_step = true;
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
@@ -14800,6 +14807,7 @@ mod tape_frame_goldens {
             log: Vec::new(),
         };
         let mut app = crate::keys::App::new(false);
+        app.screen = oscilloscope_core::screens::Screen::Tape;
         let plan = oscilloscope_core::plan::PlanTree::empty();
         let model = oscilloscope_core::model::RunModel::new();
         let flat = std::collections::BTreeMap::new();
@@ -17655,6 +17663,7 @@ mod tape_frame_goldens {
             read(of).map(std::rc::Rc::new)
         });
         let mut app = App::new(false);
+        app.screen = oscilloscope_core::screens::Screen::Tape;
         app.selected_path = selected.map(str::to_string);
         change(&mut app);
         let mut terminal = Terminal::new(TestBackend::new(size.0, size.1)).unwrap();
@@ -17715,6 +17724,7 @@ mod tape_frame_goldens {
             no_animation: true,
         };
         let mut app = App::new(false);
+        app.screen = oscilloscope_core::screens::Screen::Tape;
         app.selected_path = Some(selected.to_string());
         app.tape_run_end_target = Some(selected.to_string());
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
@@ -19899,6 +19909,7 @@ effects:
         };
         let draw_at = |page: crate::keys::HelpPage| {
             let mut app = crate::keys::App::new(false);
+            app.screen = oscilloscope_core::screens::Screen::Tape;
             app.selected_path = Some("prime.gate.reply".to_string());
             app.dialog = Dialog::Help;
             app.help_page = page;
@@ -19996,6 +20007,7 @@ effects:
         };
         let draw_at = |page: crate::keys::HelpPage| {
             let mut app = crate::keys::App::new(false);
+            app.screen = oscilloscope_core::screens::Screen::Tape;
             app.selected_path = Some("prime.gate.reply".to_string());
             app.dialog = Dialog::Help;
             app.help_page = page;
@@ -20097,6 +20109,7 @@ effects:
         };
         let pages = render_help_pages(
             |app, terminal| {
+                app.screen = oscilloscope_core::screens::Screen::Tape;
                 app.selected_path = Some("prime.gate.reply".to_string());
                 terminal
                     .draw(|f| {
@@ -20656,6 +20669,7 @@ effects:
         for width in [60u16, 72, 73, 74, 80, 120, 187] {
             let pages = render_help_pages(
                 |app, terminal| {
+                    app.screen = oscilloscope_core::screens::Screen::Tape;
                     terminal
                         .draw(|f| {
                             draw(

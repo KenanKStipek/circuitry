@@ -101,6 +101,10 @@ fn vertical_move(code: KeyCode, page: isize) -> Option<Move> {
     })
 }
 
+/// The narrowest terminal that offers the Signal, the Flow and the
+/// Store (`design/tui-design.md` §5); below it a run has its Tape only.
+pub const SCREENS_MIN_WIDTH: u16 = 80;
+
 /// How long the status line says what `y` copied.
 const COPIED_SHOWN: std::time::Duration = std::time::Duration::from_secs(3);
 
@@ -234,8 +238,12 @@ pub struct App {
     /// all switch here now. Selection, follow, folding, filters and
     /// collapsed rows
     /// all live outside this field, so switching screens never
-    /// touches them.
+    /// touches them. A run opens on its Flow ([`Screen::default`]).
     pub screen: Screen,
+    /// The Tape is on display in the Flow's place, the terminal being
+    /// narrower than [`SCREENS_MIN_WIDTH`]: the Flow comes back once it
+    /// is wide enough, unless `0`-`3` chose a screen meanwhile.
+    pub tape_in_flows_place: bool,
     /// Which of the two independent selections (`selected_path`,
     /// `state_selected_path`) the details pane shows (#610): whichever
     /// one last actually changed, not whatever `pane` happens to be
@@ -456,6 +464,7 @@ impl App {
             tape_expanded_quick_steps: std::collections::BTreeSet::new(),
             details_source: Pane::Tree,
             screen: Screen::default(),
+            tape_in_flows_place: false,
             flow_scroll: 0,
             flow_timeline: false,
             flow_manual_scroll: false,
@@ -516,6 +525,21 @@ impl App {
             }
             self.tape_run_end_fired = true;
             self.tape_run_end_target = target;
+        }
+    }
+
+    /// Puts the screen a terminal of `columns` can show on display:
+    /// below [`SCREENS_MIN_WIDTH`] the Tape, whichever was, and from
+    /// there up the Flow again where the Tape stood in for it.
+    pub fn fit_screen_to(&mut self, columns: u16) {
+        if columns < SCREENS_MIN_WIDTH {
+            if self.screen == Screen::Flow {
+                self.tape_in_flows_place = true;
+            }
+            self.screen = Screen::Tape;
+        } else if self.tape_in_flows_place {
+            self.tape_in_flows_place = false;
+            self.screen = Screen::Flow;
         }
     }
 
@@ -1006,7 +1030,10 @@ impl App {
         // Store/Flow/Signal guards above a plain match arm would
         // otherwise need to repeat the same `opened_from_runs`
         // check themselves.
-        if key.code == KeyCode::Esc && self.opened_from_runs {
+        // On the Flow inside a phase or a call, `esc` goes one level
+        // out first (its own arm below).
+        let inside_a_level = self.screen == Screen::Flow && self.flow_exit_target.is_some();
+        if key.code == KeyCode::Esc && self.opened_from_runs && !inside_a_level {
             return Action::BackToRuns;
         }
         match key.code {
@@ -1228,6 +1255,7 @@ impl App {
                         self.pane = Pane::Tree;
                     }
                     self.screen = screen;
+                    self.tape_in_flows_place = false;
                 }
             }
             // Issue #678: `T` cycles the theme; `t` is the Tape's token
@@ -2186,6 +2214,7 @@ mod tests {
         ];
         let visible: Vec<&Row> = rows.iter().collect();
         let mut app = App::new(false);
+        app.screen = Screen::Tape;
         app.handle_key(key(KeyCode::Down), &visible, &[], true, false, None);
         assert_eq!(app.selected_path.as_deref(), Some("prime.a"));
         app.handle_key(key(KeyCode::Down), &visible, &[], true, false, None);
@@ -2343,6 +2372,7 @@ mod tests {
     #[test]
     fn reconcile_folding_does_nothing_while_the_fullscreen_step_is_open() {
         let mut app = App::new(false);
+        app.screen = Screen::Tape;
         app.selected_path = Some("prime.a.b".to_string());
         app.tape_fullscreen_step = true;
         let folded_rows = [row("prime.a", 1, StatusKind::Done)];
@@ -2357,7 +2387,7 @@ mod tests {
     #[test]
     fn enter_on_the_tape_toggles_the_fullscreen_step_view() {
         let mut app = App::new(false);
-        assert_eq!(app.screen, Screen::Tape, "the Tape is the default screen");
+        app.screen = Screen::Tape;
         app.handle_key(key(KeyCode::Enter), &[], &[], true, false, None);
         assert!(app.tape_fullscreen_step);
         app.handle_key(key(KeyCode::Enter), &[], &[], true, false, None);
@@ -2369,6 +2399,7 @@ mod tests {
         let rows = [row("prime.a", 1, StatusKind::Done)];
         let visible: Vec<&Row> = rows.iter().collect();
         let mut app = App::new(false);
+        app.screen = Screen::Tape;
         app.selected_path = Some("prime.a".to_string());
         app.handle_key(key(KeyCode::Enter), &visible, &[], true, false, None);
         assert!(app.tape_expanded_quick_steps.is_empty());
@@ -2560,6 +2591,22 @@ mod tests {
         let mut app = App::new(true);
         app.opened_from_runs = true;
         let action = app.handle_key(key(KeyCode::Esc), &visible, &[], false, false, None);
+        assert_eq!(action, Action::BackToRuns);
+    }
+
+    #[test]
+    fn esc_inside_a_phase_goes_out_to_the_runs_own_level_before_it_goes_to_runs() {
+        let mut app = App::new(true);
+        app.opened_from_runs = true;
+        app.flow_level = Some("prime.wrap".to_string());
+        app.flow_exit_target = Some(("prime".to_string(), "prime.wrap".to_string()));
+        let action = app.handle_key(key(KeyCode::Esc), &[], &[], false, false, None);
+        assert_eq!(action, Action::None);
+        assert_eq!(app.flow_level.as_deref(), Some("prime"));
+
+        // The next build of the Flow finds no level outside the run's.
+        app.flow_exit_target = None;
+        let action = app.handle_key(key(KeyCode::Esc), &[], &[], false, false, None);
         assert_eq!(action, Action::BackToRuns);
     }
 
@@ -2951,6 +2998,7 @@ mod tests {
     #[test]
     fn fullscreen_step_moves_between_started_effects_and_arrows_scroll_instead() {
         let mut app = App::new(false);
+        app.screen = Screen::Tape;
         app.tape_fullscreen_step = true;
         app.flow_rows = vec![
             row("prime", 0, StatusKind::Running),
@@ -2991,6 +3039,7 @@ mod tests {
     #[test]
     fn fullscreen_step_turns_follow_off() {
         let mut app = App::new(false);
+        app.screen = Screen::Tape;
         app.tape_fullscreen_step = true;
         app.flow_rows = vec![
             row("prime.a", 1, StatusKind::Done),
@@ -3061,6 +3110,7 @@ mod tests {
             .collect();
         let visible: Vec<&Row> = rows.iter().collect();
         let mut app = App::new(false);
+        app.screen = Screen::Tape;
         app.tree_viewport = 3;
         app.select_tree_path(Some("prime.r0".to_string()));
         app.handle_key(key(KeyCode::PageDown), &visible, &[], true, false, None);
@@ -3086,6 +3136,7 @@ mod tests {
         ];
         let visible: Vec<&Row> = rows.iter().collect();
         let mut app = App::new(false);
+        app.screen = Screen::Tape;
         app.select_tree_path(Some("prime.a".to_string()));
         app.details_scroll = 5;
         app.handle_key(key(KeyCode::Down), &visible, &[], true, false, None);
@@ -3116,6 +3167,7 @@ mod tests {
         let state_rows = [state_row("a"), state_row("b")];
         let state_visible: Vec<&StateRow> = state_rows.iter().collect();
         let mut app = App::new(false);
+        app.screen = Screen::Tape;
         app.pane = Pane::State;
         app.select_tree_path(Some("prime.a".to_string()));
         app.handle_key(
@@ -3148,6 +3200,7 @@ mod tests {
         let rows = [row("prime.a", 1, StatusKind::Done)];
         let visible: Vec<&Row> = rows.iter().collect();
         let mut app = App::new(false);
+        app.screen = Screen::Tape;
         app.pane = Pane::Details;
         app.details_viewport = 4;
         app.select_tree_path(Some("prime.a".to_string()));
@@ -3230,8 +3283,42 @@ mod tests {
     }
 
     #[test]
+    fn a_run_opens_on_its_flow_launched_or_watched() {
+        for watching in [false, true] {
+            assert_eq!(App::new(watching).screen, Screen::Flow);
+        }
+    }
+
+    #[test]
+    fn below_80_columns_the_tape_stands_in_for_the_flow() {
+        let mut app = App::new(false);
+        app.fit_screen_to(79);
+        assert_eq!(app.screen, Screen::Tape);
+        app.fit_screen_to(60);
+        assert_eq!(app.screen, Screen::Tape);
+        app.fit_screen_to(80);
+        assert_eq!(app.screen, Screen::Flow);
+    }
+
+    #[test]
+    fn a_tape_chosen_with_0_stays_when_the_terminal_widens() {
+        let mut app = App::new(false);
+        app.handle_key(key(KeyCode::Char('0')), &[], &[], true, false, None);
+        app.fit_screen_to(70);
+        app.fit_screen_to(120);
+        assert_eq!(app.screen, Screen::Tape, "chosen before it narrowed");
+
+        let mut app = App::new(false);
+        app.fit_screen_to(70);
+        app.handle_key(key(KeyCode::Char('0')), &[], &[], true, false, None);
+        app.fit_screen_to(120);
+        assert_eq!(app.screen, Screen::Tape, "chosen while it was narrow");
+    }
+
+    #[test]
     fn zero_and_two_switch_screens() {
         let mut app = App::new(false);
+        app.handle_key(key(KeyCode::Char('0')), &[], &[], true, false, None);
         assert_eq!(app.screen, Screen::Tape);
         app.handle_key(key(KeyCode::Char('2')), &[], &[], true, false, None);
         assert_eq!(app.screen, Screen::Flow);
@@ -3255,6 +3342,7 @@ mod tests {
         let rows = [row("prime.a", 1, StatusKind::Done)];
         let visible: Vec<&Row> = rows.iter().collect();
         let mut app = App::new(false);
+        app.screen = Screen::Tape;
         app.select_tree_path(Some("prime.a".to_string()));
         app.follow = false;
         app.fold_enabled = false;
@@ -3283,6 +3371,7 @@ mod tests {
         ];
         let state_rows: Vec<&StateRow> = rows.iter().collect();
         let mut app = App::new(false);
+        app.screen = Screen::Tape;
         app.pane = Pane::State;
         app.state_selected_path = Some("fan".to_string());
         app.handle_key(key(KeyCode::Left), &[], &state_rows, true, false, None);
@@ -3860,6 +3949,7 @@ mod tests {
         ];
         let visible: Vec<&Row> = rows.iter().collect();
         let mut app = App::new(false);
+        app.screen = Screen::Tape;
         app.tape_detail_visible = true;
         app.handle_key(key(KeyCode::Down), &visible, &[], true, false, None);
         assert_eq!(app.selected_path.as_deref(), Some("prime.a"));
@@ -3882,6 +3972,7 @@ mod tests {
     #[test]
     fn tab_does_nothing_below_100_columns_where_the_detail_pane_never_draws() {
         let mut app = App::new(false);
+        app.screen = Screen::Tape;
         app.tape_detail_visible = false;
         app.handle_key(key(KeyCode::Tab), &[], &[], true, false, None);
         assert_eq!(app.pane, Pane::Tree);
@@ -3890,6 +3981,7 @@ mod tests {
     #[test]
     fn esc_with_the_tape_detail_pane_focused_returns_to_the_list_without_leaving_the_screen() {
         let mut app = App::new(false);
+        app.screen = Screen::Tape;
         app.pane = Pane::Details;
         let action = app.handle_key(key(KeyCode::Esc), &[], &[], true, false, None);
         assert_eq!(app.pane, Pane::Tree);
@@ -3907,6 +3999,7 @@ mod tests {
     #[test]
     fn tab_does_nothing_while_the_full_screen_step_is_open() {
         let mut app = App::new(false);
+        app.screen = Screen::Tape;
         app.tape_fullscreen_step = true;
         app.handle_key(key(KeyCode::Tab), &[], &[], true, false, None);
         assert_eq!(app.pane, Pane::Tree);
@@ -3915,6 +4008,7 @@ mod tests {
     #[test]
     fn switching_screens_drops_the_tape_detail_pane_focus() {
         let mut app = App::new(false);
+        app.screen = Screen::Tape;
         app.pane = Pane::Details;
         app.handle_key(key(KeyCode::Char('1')), &[], &[], true, false, None);
         assert_eq!(app.pane, Pane::Tree);
@@ -3923,6 +4017,7 @@ mod tests {
     #[test]
     fn selecting_a_new_row_resets_the_tape_detail_pane_bottom_tracking() {
         let mut app = App::new(false);
+        app.screen = Screen::Tape;
         app.tape_detail_bottom = 3;
         app.select_tree_path(Some("prime.a".to_string()));
         assert_eq!(app.tape_detail_bottom, usize::MAX);

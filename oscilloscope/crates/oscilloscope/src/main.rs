@@ -3097,6 +3097,11 @@ fn run_tui(
         }
 
         if needs_rebuild {
+            // The width decides which screen there is a model to build
+            // for, so a finished run needs no second rebuild for it.
+            if let Ok(size) = terminal.size() {
+                app.fit_screen_to(size.width);
+            }
             let process = match exit_status {
                 None => ProcessState::Running,
                 // DESIGN.md §2.1 rule 7: `likely_failed` is the real
@@ -4519,7 +4524,7 @@ fn do_watch(args: WatchArgs) -> ExitCode {
             None,
             false,
             true,
-            oscilloscope_core::screens::Screen::Tape,
+            oscilloscope_core::screens::Screen::default(),
         ) {
             WatchOutcome::Exited(code, _) => code,
             // `opened_from_runs` is false here, so `run_tui_watch`
@@ -5137,6 +5142,11 @@ fn run_tui_watch(
         }
 
         if needs_rebuild {
+            // The width decides which screen there is a model to build
+            // for, so a finished run needs no second rebuild for it.
+            if let Ok(size) = terminal.size() {
+                app.fit_screen_to(size.width);
+            }
             let process = if ended {
                 // DESIGN.md §2.1 rule 7: `osi watch` owns no process
                 // of its own, so `run_end`'s own `ok` stands in for a
@@ -6292,6 +6302,7 @@ mod tests {
     fn apply_tape_filter_jump_moves_the_selection_to_the_first_match() {
         let screen = keys::tape_screen_of_wrapup();
         let mut app = App::new(false);
+        app.screen = oscilloscope_core::screens::Screen::Tape;
         app.filter = Some("notify".to_string());
         apply_tape_filter_jump(&mut app, Some(&screen));
         assert_eq!(app.selected_path.as_deref(), Some("prime.wrapup.notify"));
@@ -8159,6 +8170,7 @@ mod tests {
     #[test]
     fn details_selection_path_follows_whichever_selection_changed_last() {
         let mut app = App::new(false);
+        app.screen = oscilloscope_core::screens::Screen::Tape;
         assert_eq!(details_selection_path(&app), None);
 
         app.select_tree_path(Some("prime.a".to_string()));
