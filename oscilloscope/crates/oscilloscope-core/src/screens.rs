@@ -3800,10 +3800,9 @@ pub fn build_tape(
     screen
 }
 
-/// [`build_tape`] with an empty [`TapeScreen::record`], for a tile,
-/// which draws only the rest.
+/// [`build_tape`] with an empty [`TapeScreen::record`].
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn build_tape_items(
+fn build_tape_items(
     rows: &[Row],
     // Issue #704 rule 4: `[`/`]` steps to any effect in plan order,
     // folded or not (`App::fullscreen_step`'s own candidates are

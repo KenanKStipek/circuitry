@@ -443,7 +443,7 @@ osi compiles the document with `electricity_compiler::check_for_run(path, &Check
 - Turn each plan path into a pattern. A `Pass(L)` segment matches `iter_<n>`, and `n` becomes the pass index for that loop.
 - Transparent ops add no segment, so their children match in the parent's scope. One concrete path can then match several plan ops: `then`/`else` reusing a name, or an unnamed `if`. osi keeps them as one merged row, with a list of candidate plan ops.
 - `finally` ops share the container's scope.
-- **`use` with `path`:** osi compiles the child file (with a cycle guard) and grafts its root's children under the `use` node, stripping the child's `prime`. The child's inputs come from its parent as the run renders them, which a plan can't know, so each input the child declares without a `default:`, required or not, is compiled with a stand-in of its declared type (`""`, `0`, `false`, `[]`, `{}`; `""` when it declares none): the value is checked, never compiled into the steps (issue #943). Every plan osi compiles does this: a run's own, `osi watch --plan`, a run attached from Select, and the All screen's tiles. The child is looked for where the engines look: an absolute path as it is, then relative to the run's working directory (osi's own when osi starts the run; skipped when osi only watches a run, whose working directory it doesn't know), then relative to the parent document's directory. A child osi finds nowhere is left out with nothing said, since the run may still find it. A child osi finds that doesn't compile is left out too, and the status line on a run's own screens says so (§6.3h); an All tile says nothing.
+- **`use` with `path`:** osi compiles the child file (with a cycle guard) and grafts its root's children under the `use` node, stripping the child's `prime`. The child's inputs come from its parent as the run renders them, which a plan can't know, so each input the child declares without a `default:`, required or not, is compiled with a stand-in of its declared type (`""`, `0`, `false`, `[]`, `{}`; `""` when it declares none): the value is checked, never compiled into the steps (issue #943). Every plan osi compiles does this: a run's own, `osi watch --plan`, and each run on Runs. The child is looked for where the engines look: an absolute path as it is, then relative to the run's working directory (osi's own when osi starts the run; skipped when osi only watches a run, whose working directory it doesn't know), then relative to the parent document's directory. A child osi finds nowhere is left out with nothing said, since the run may still find it. A child osi finds that doesn't compile is left out too, and the status line on a run's own screens says so (§6.3h); Runs says nothing.
 - **`use` with `inline`, and reflector `generated.iter_N`:** these have no static plan. Their rows are created as paths are first seen. The type is guessed from the shape of `meta`, the same rule the reference's SQL plugins use -- except for `meta.adapter`: the root and a `dynamic` always write the scope's effective `adapter`/`model` into their own node too, and a model-mode `if`/loop writes them alongside its own `condition_result`/`branch` or `progress_total` as the record of a real model call (a `use` writes neither). So a node's own `progress_total`/`each_in_path` (`Loop`), `branch`/`condition_result` (`If`), or `flow`/`mode` (a bare container) all win over `meta.adapter`, whether or not the node has children of its own in the flattened state -- only once none of those match does `meta.adapter` mean `Prompt` (issue #616). `meta.provider` (`Tool`) and `meta.orchestration`/`resolved_path` (`Use`, a leaf that still counts even though it has children of its own) are unaffected -- neither engine writes those to a container.
 
 **Asks for the M0-G lanes:**
@@ -2313,9 +2313,8 @@ the file's name). Starts are compared as instants, since the state
 and the events write them differently, and names are measured in the
 cells they take. A phase that is one call has that call's result and preview on
 its own row (`RecordPhase::own_call`). `TapeScreen::items`, the rows in
-finish order, stay for the All screen's own Tape tile and the rule under
-the record. A tile draws no record, so
-`screens::build_tape_items` leaves it empty for one.
+finish order, give the rule under the record its clock and the run's
+own pane its start.
 
 `record::hand_out_rows` says which steps have a row when they don't all
 fit: every step of a phase opened with `enter` (`App::tape_opened`), the
@@ -3080,8 +3079,7 @@ second stays pending.
 design document's own prose never states, read off the frames
 themselves instead, so a later frame change could change them. The
 Tape's rows are in start order while the run goes and once it has ended,
-and its prompt previews are off until `p`; a Tape tile on the All screen
-lists an ended run's rows in plan order. The Help overlay (§3.7's glyph/
+and its prompt previews are off until `p`. The Help overlay (§3.7's glyph/
 line/colour Key, §4's own keyboard shortcuts) sizes its own popup to
 its content, capped at the screen, and splits onto as many pages as
 a small terminal needs (issue #738, also settling #684's own
@@ -3489,18 +3487,13 @@ alone has none of those yet; its history record still gets
 *Goldens* (`tui::runs_five_187x61_matches_the_frame`, `_120x30`,
 `_80x24`, and `runs_one_running_187x61_matches_the_frame`), replayed
 from the `lanes/` fixture and compared row by row, text and style.
-`assert_runs_frame` allows only these cells to differ:
+`assert_runs_frame` allows only the key bar's `t Timeline` to differ:
+the runs on one clock (§2.5) are not drawn, and `runs--clock--187x61`
+has no golden.
 
-- the usual times under a phase (#966): a full track's stations are
-  compared without the padding those times add, and the two rows under
-  them only up to the running phase's own figure;
-- the failed steps hung from their phase, `└ ✗ coverage repo-b failed,
-  handled` (#967): the frame's row is left out, and the rows below it
-  stand one higher;
-- the items that name a step on the status line (#965): compared up to
-  the run's name, then from the step's own name on;
-- the key bar's `t Timeline`: the runs on one clock (§2.5) are not
-  drawn, and `runs--clock--187x61` has no golden.
+*A run's block* is the Flow's track without the rows below an agent
+that runs alone, so `Track::move_lone_agent_into_its_row` gives that
+agent's own row its turn, tool and context.
 
 *Tests.* `runs.rs`, `runs_screen.rs`, `runs_loop.rs`, `keys.rs`,
 `registry.rs` and `registry_io.rs` have unit tests of their own.
@@ -4247,7 +4240,7 @@ empty; before that, the prompt sent's own last non-empty line, the same `tape_pr
 row already uses. `RunModel::observe_event`'s own `Report` arm records every `report` line's path and message
 (`ReportSighting`), which is what a report's row in the record reads;
 `RunModel::latest_report_under` finds the newest one whose path sits at or under a given
-container, and the All screen's Tape tile draws it as one `TapeItem::Caption` row, a `▸` line right above that
+container, and `TapeScreen::items` has it as one `TapeItem::Caption`, right above that
 container's own running children, replaced the instant a later report arrives and dropped the instant the
 container itself leaves the Now tree. A pass label (`tape_pass_label`) reads the loop's own `pass` event line
 first, then `meta.pass_labels` for a loop osi attached to mid-run; a step label reads its own `start` line's
