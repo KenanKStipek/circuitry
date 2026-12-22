@@ -519,13 +519,13 @@ fn agent_headline_detail(row: &Row, ctx: &Ctx<'_>) -> (Headline, Detail) {
             } else {
                 live.turns.map(|t| format!("turn {t}"))
             };
+            let quiet = live.quiet_s(ctx.now).map(crate::model::agent_quiet_text);
             let tool = live.current_tool.as_ref().map(|t| t.name.clone());
-            let headline_text = match (turn, tool) {
-                (Some(turn), Some(tool)) => format!("{turn} · {tool}"),
-                (Some(turn), None) => turn,
-                (None, Some(tool)) => tool,
-                (None, None) => String::new(),
-            };
+            let headline_text = [turn, quiet, tool]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(" · ");
             let headline = if headline_text.is_empty() {
                 Headline::Duration(row.duration_s.unwrap_or(0.0))
             } else {
@@ -2974,6 +2974,38 @@ mod tests {
         let (headline, detail) = tool_headline_detail(&agent_row("prime.fixer"), &ctx);
         assert_eq!(headline, Headline::AgentTurn("turn 4 · bash".to_string()));
         assert_eq!(detail, Detail::AgentActivity("ctx 41k".to_string()));
+    }
+
+    /// Issue #952: a running agent in a long model turn says how long
+    /// it has been quiet, on its card too.
+    #[test]
+    fn agent_headline_says_how_long_a_running_agent_has_been_quiet() {
+        let flat = flat_from(
+            serde_json::json!({"prime": {"value": null, "meta": {"completed_at": null},
+                "fixer": {"value": null, "meta": {"created_at": "2026-01-01T00:00:00Z", "completed_at": null,
+                    "provider": "agent",
+                    "live": {"engine": "pi", "turns": 4, "updated_at": "2026-01-01T00:00:01Z",
+                        "current_tool": {"name": "bash", "started_at": "2026-01-01T00:00:00Z"},
+                        "context_tokens": 41000}}}
+            }}),
+        );
+        let plan = PlanTree::empty();
+        let header = minimal_header();
+        let model = crate::model::RunModel::new();
+        let ctx = Ctx {
+            flat: &flat,
+            plan: &plan,
+            unfolded_rows: &[],
+            header: &header,
+            state: None,
+            model: &model,
+            now: "2026-01-01T00:00:42Z",
+        };
+        let (headline, _detail) = tool_headline_detail(&agent_row("prime.fixer"), &ctx);
+        assert_eq!(
+            headline,
+            Headline::AgentTurn("turn 4 · quiet 41s · bash".to_string())
+        );
     }
 
     /// Once files have changed, that takes the detail slot over

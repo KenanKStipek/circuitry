@@ -5150,18 +5150,16 @@ fn tape_normal_detail_lines_and_prompt_end(
     }
 
     if let oscilloscope_core::screens::FocusDetail::Agent {
-        stale,
+        stopped,
+        quiet_s,
         live,
         note,
         raw_tool_calls,
         ..
     } = &step.detail
     {
-        if *stale {
-            lines.push(tape_detail_line(
-                vec![Span::styled("stopped", muted)],
-                width,
-            ));
+        if let Some(text) = agent_idle_text(*stopped, *quiet_s) {
+            lines.push(tape_detail_line(vec![Span::styled(text, muted)], width));
         }
         let running = matches!(
             step.status.kind,
@@ -9319,7 +9317,7 @@ fn draw_tape(
             full_area.width < 80,
             app.dialog != Dialog::None,
             app.tape_now_out_of_view,
-            app.plan_notice.as_deref(),
+            app.status_notice(),
             ctx,
             now,
         );
@@ -9382,7 +9380,7 @@ fn draw_tape(
         full_area.width < 80,
         app.dialog != Dialog::None,
         app.tape_now_out_of_view,
-        app.plan_notice.as_deref(),
+        app.status_notice(),
         ctx,
         now,
     );
@@ -9444,7 +9442,7 @@ fn draw_signal(
         sections[2],
         screen,
         header,
-        app.plan_notice.as_deref(),
+        app.status_notice(),
         ctx,
         now,
     );
@@ -13399,18 +13397,16 @@ fn focused_step_full_lines(
     }
 
     if let FocusDetail::Agent {
-        stale,
+        stopped,
+        quiet_s,
         live,
         note,
         raw_tool_calls,
         ..
     } = &step.detail
     {
-        if *stale {
-            lines.push(tape_detail_line(
-                vec![Span::styled("stopped", muted)],
-                width,
-            ));
+        if let Some(text) = agent_idle_text(*stopped, *quiet_s) {
+            lines.push(tape_detail_line(vec![Span::styled(text, muted)], width));
         }
         let running = matches!(
             step.status.kind,
@@ -13444,6 +13440,16 @@ fn focused_step_full_lines(
     lines.extend(focused_meta_lines(step, width, ctx, meta_unfolded));
 
     lines
+}
+
+/// The line an agent's pane leads its transcript with when nothing is
+/// coming from the session: `stopped` once it can't be running,
+/// `quiet 41s` while it can (issue #952).
+fn agent_idle_text(stopped: bool, quiet_s: Option<f64>) -> Option<String> {
+    if stopped {
+        return Some("stopped".to_string());
+    }
+    quiet_s.map(oscilloscope_core::model::agent_quiet_text)
 }
 
 /// One Agent block field line (issue #703's rule 3): an eight-cell
@@ -15615,7 +15621,7 @@ fn draw_store(
         sections[2],
         screen,
         header,
-        app.plan_notice.as_deref(),
+        app.status_notice(),
         ctx,
         now,
     );
@@ -16100,9 +16106,10 @@ fn draw_flow_selected_pane(
     let title = if start_selected {
         "Start · Selected".to_string()
     } else if let Some(pass) = &screen.selected_pass {
-        match &pass.lane_title {
-            Some(lane_title) => format!("{lane_title} · Selected"),
-            None => format!("Pass {} · {} · Selected", pass.index, pass.label),
+        match (&pass.lane_title, &pass.label) {
+            (Some(lane_title), _) => format!("{lane_title} · Selected"),
+            (None, Some(label)) => format!("Pass {} · {label} · Selected", pass.index),
+            (None, None) => format!("Pass {} · Selected", pass.index),
         }
     } else if let Some(step) = &screen.selected_step {
         format!("{} · Selected", step.breadcrumb)
@@ -16191,6 +16198,23 @@ fn pad_line_to_width(line: Line<'static>, width: usize, fallback_fg: Color) -> L
     Line::from(spans)
 }
 
+/// The longest step name the pass pane's key column shows whole; a
+/// longer one is cut with `⋯`.
+const PASS_STEP_NAME_MAX: usize = 16;
+
+/// One key of the pass pane, padded to `column` cells. A key that
+/// fills the column still keeps two cells before its value.
+fn pass_pane_key(key: &str, column: usize, ctx: &DrawCtx) -> Span<'static> {
+    use oscilloscope_core::names::{display_width, truncate_display_width};
+    let key = truncate_display_width(key, PASS_STEP_NAME_MAX);
+    let used = display_width(&key);
+    let gap = if used < column { column - used } else { 2 };
+    Span::styled(
+        format!("{key}{}", " ".repeat(gap)),
+        Style::default().fg(ctx.theme.fg_muted),
+    )
+}
+
 /// `Pass N · label · Selected`'s own body (DESIGN.md §2.3): Status
 /// (the pass's own currently active step, with its elapsed time and
 /// slot), one row per named step the pass ran with its tokens and
@@ -16203,18 +16227,20 @@ fn selected_pass_lines(
 ) -> Vec<Line<'static>> {
     // Below the three-pane threshold (DESIGN.md's own §5, 100×30),
     // the pane's own label column narrows and "vs usual" drops --
-    // the same cramping the Tape's own rows take at this width.
-    let label_width = if wide { 9 } else { 7 };
+    // the same cramping the Tape's own rows take at this width. A
+    // step name too long for the column widens it (issue #947).
+    let label_width = pass
+        .steps
+        .iter()
+        .map(|s| oscilloscope_core::names::display_width(&s.label).min(PASS_STEP_NAME_MAX) + 2)
+        .fold(if wide { 9 } else { 7 }, usize::max);
     let mut lines = Vec::new();
     use oscilloscope_core::render::RowKind;
     let glyph = tape_glyph(RowKind::Unknown, pass.active_status.kind);
     let glyph_style = tape_glyph_style(RowKind::Unknown, pass.active_status.kind, ctx.theme);
     let status_word = tape_status_kind_word(pass.active_status.kind);
     let mut status_spans = vec![
-        Span::styled(
-            format!("{:<label_width$}", "Status"),
-            Style::default().fg(ctx.theme.fg_muted),
-        ),
+        pass_pane_key("Status", label_width, ctx),
         Span::styled(format!("{glyph} {status_word}  "), glyph_style),
     ];
     let mut detail = pass.active_label.clone();
@@ -16230,10 +16256,7 @@ fn selected_pass_lines(
     status_spans.push(Span::styled(detail, Style::default().fg(ctx.theme.text)));
     lines.push(Line::from(status_spans));
     for step in &pass.steps {
-        let label_span = Span::styled(
-            format!("{:<label_width$}", step.label),
-            Style::default().fg(ctx.theme.fg_muted),
-        );
+        let label_span = pass_pane_key(&step.label, label_width, ctx);
         if let Some(count) = &step.loop_count_text {
             // DESIGN.md §6.3g: a loop step of a selected lane
             // reads its own pass count, exactly as a running loop's
@@ -16304,12 +16327,14 @@ fn selected_pass_lines(
                     format!("{pct:+.0}% "),
                     tape_deviation_style(pct, ctx.theme),
                 ));
-                if wide {
+                let vs_usual = format!(
+                    "vs usual {}",
+                    oscilloscope_core::format::format_tokens(usual)
+                );
+                let used: usize = spans.iter().map(|s| s.content.chars().count()).sum();
+                if wide && used + vs_usual.chars().count() <= content_width {
                     spans.push(Span::styled(
-                        format!(
-                            "vs usual {}",
-                            oscilloscope_core::format::format_tokens(usual)
-                        ),
+                        vs_usual,
                         Style::default().fg(ctx.theme.fg_muted),
                     ));
                 }
@@ -16320,10 +16345,7 @@ fn selected_pass_lines(
     if let Some(step) = pass.steps.last() {
         if let Some(produced) = &step.produced {
             lines.push(Line::from(vec![
-                Span::styled(
-                    format!("{:<label_width$}", "Produced"),
-                    Style::default().fg(ctx.theme.fg_muted),
-                ),
+                pass_pane_key("Produced", label_width, ctx),
                 Span::styled(produced.clone(), Style::default().fg(ctx.theme.text)),
             ]));
         }
@@ -16391,11 +16413,15 @@ fn flow_selected_step_lines(
     // asked:/doing:/produced: shape, which only Prompt/Tool/Plain
     // steps still use below.
     if let FocusDetail::Agent {
-        stale, live, note, ..
+        stopped,
+        quiet_s,
+        live,
+        note,
+        ..
     } = &step.detail
     {
-        if *stale {
-            lines.push(Line::styled("stopped", dim));
+        if let Some(text) = agent_idle_text(*stopped, *quiet_s) {
+            lines.push(Line::styled(text, dim));
         }
         let note_reserved = usize::from(live.is_none() && running);
         let error_reserved = usize::from(step.error.is_some());
@@ -18386,7 +18412,7 @@ mod flow_layout_tests {
         };
         let pass = oscilloscope_core::screens::SelectedPass {
             index: 0,
-            label: "iter_0".to_string(),
+            label: Some("iter_0".to_string()),
             lane_title: None,
             active_label: "Draft".to_string(),
             active_status: oscilloscope_core::model::RowStatus {
@@ -18435,7 +18461,7 @@ mod flow_layout_tests {
         };
         let pass = oscilloscope_core::screens::SelectedPass {
             index: 0,
-            label: "iter_0".to_string(),
+            label: Some("iter_0".to_string()),
             lane_title: None,
             active_label: "Draft".to_string(),
             active_status: oscilloscope_core::model::RowStatus {
@@ -19169,7 +19195,7 @@ fn draw_flow(
         sections[2],
         screen,
         header,
-        app.plan_notice.as_deref(),
+        app.status_notice(),
         ctx,
         now,
     );
@@ -19489,7 +19515,7 @@ mod golden_tests {
     /// field this module itself never reads stays at its own default.
     fn agent_focused_step(
         live: Option<oscilloscope_core::model::AgentLive>,
-        stale: bool,
+        stopped: bool,
         current_tool_elapsed_s: Option<f64>,
         status_kind: StatusKind,
     ) -> oscilloscope_core::screens::FocusedStep {
@@ -19506,7 +19532,8 @@ mod golden_tests {
             detail: FocusDetail::Agent {
                 asked: None,
                 live: live.map(Box::new),
-                stale,
+                stopped,
+                quiet_s: None,
                 current_tool_elapsed_s,
                 note: AGENT_LIVE_DATA_NOTE,
                 raw_transcript: None,
@@ -20648,7 +20675,7 @@ mod golden_tests {
             "current_tool": {"name": "bash", "started_at": "2026-01-01T11:46:50Z"}
         }))
         .unwrap();
-        let step = agent_focused_step(Some(live), true, None, StatusKind::Running);
+        let step = agent_focused_step(Some(live), true, None, StatusKind::Cancelled);
         let lines = agent_block_lines(&step, None, &ctx, "2026-01-01T11:52:54Z", None);
         let text = lines
             .iter()
@@ -20658,6 +20685,52 @@ mod golden_tests {
         assert!(text.contains("bash"), "{text}");
         assert!(!text.contains("24.0s"), "{text}");
         assert!(!text.contains("running"), "{text}");
+    }
+
+    /// Issue #952: the pane's own line for an agent nothing is coming
+    /// from, the same in the Tape's pane, the full-screen step and the
+    /// Flow's Selected pane.
+    #[test]
+    fn a_quiet_agents_pane_says_how_long_and_a_stopped_ones_says_stopped() {
+        let theme = crate::theme::Theme::for_name(crate::theme::ThemeName::Terminal);
+        let zone = test_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: false,
+        };
+        let live = oscilloscope_core::model::AgentLive::from_value(&json!({
+            "engine": "pi", "turns": 12
+        }))
+        .unwrap();
+        let now = "2026-01-01T11:52:54Z";
+        let text = |lines: Vec<Line<'static>>| {
+            lines
+                .iter()
+                .map(|l| l.to_string())
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let mut step = agent_focused_step(Some(live.clone()), false, None, StatusKind::Running);
+        if let oscilloscope_core::screens::FocusDetail::Agent { quiet_s, .. } = &mut step.detail {
+            *quiet_s = Some(41.0);
+        }
+        let stopped = agent_focused_step(Some(live), true, None, StatusKind::Cancelled);
+        for (step, word, other) in [
+            (&step, "quiet 41s", "stopped"),
+            (&stopped, "stopped", "quiet"),
+        ] {
+            for pane in [
+                text(focused_step_full_lines(step, None, now, false, 80, &ctx)),
+                text(flow_selected_step_lines(
+                    step, None, &ctx, now, None, 60, false,
+                )),
+            ] {
+                assert!(pane.contains(word), "{pane}");
+                assert!(!pane.contains(other), "{pane}");
+            }
+        }
     }
 
     /// Issue #641: two tool calls genuinely running at once (neither
@@ -29529,6 +29602,16 @@ mod tape_frame_goldens {
         ));
         // The frame files leave these rows' last blank unstyled.
         skipped.extend([(0, edge..mock.width), (key_bar, edge..mock.width)]);
+        // The frames' pass pane titles a pass `pass 1` and runs a key
+        // into its value; §2.3 titles it by the pass's item and gives
+        // the keys a column of their own (issue #947). Its title and
+        // first three rows are left out until the frames show that.
+        if let Some(y) =
+            (0..mock.height).find(|&y| want_row(y).contains("Pass 1 · pass 1 · Selected"))
+        {
+            let right = want_row(y).chars().position(|c| c == '╮').unwrap_or(1) as u16;
+            skipped.extend((y..y + 4).map(|y| (y, 1..right)));
+        }
         let cells: Vec<(u16, u16)> = skipped
             .into_iter()
             .flat_map(|(y, columns)| columns.map(move |x| (x, y)))
@@ -29843,6 +29926,82 @@ effects:
                 .find(|r| r.contains(name))
                 .unwrap_or_else(|| panic!("no{name}lane: {rows:#?}"));
             assert!(lane.contains(time), "{lane}");
+        }
+    }
+
+    /// Issue #947: a long step name never runs into its value, and
+    /// the pane's title names the pass once.
+    #[test]
+    fn the_pass_pane_keeps_two_cells_after_every_key_and_names_the_pass_once() {
+        let long = "a_step_name_of_thirty_letters_";
+        assert_eq!(long.len(), 30);
+        let plan = plan_of(&format!(
+            r#"
+effects:
+  - name: names
+    type: tool
+    provider: json
+    params: {{mode: parse, input: "[1, 2]"}}
+  - name: repos
+    type: loop
+    flow: tree
+    max_concurrency: 2
+    each: {{in: "prime.names.value", as: repo}}
+    body:
+      - name: plan_files
+        type: prompt
+        provider: ollama
+        model: m
+        template: "hi"
+      - name: {long}
+        type: prompt
+        provider: ollama
+        model: m
+        template: "hi"
+"#
+        ));
+        let at = |s: u64| format!("2026-01-01T00:00:{s:02}Z");
+        let done = |from: u64, to: u64| {
+            serde_json::json!({"value": "planned", "meta": {
+                "created_at": at(from), "completed_at": at(to), "provider": "ollama",
+                "tokens_sent": 29_900, "tokens_received": 162,
+            }})
+        };
+        let state = |labels: serde_json::Value| {
+            serde_json::json!({"prime": {
+                "value": null,
+                "meta": {"created_at": at(0)},
+                "names": {"value": [1, 2], "meta": {
+                    "created_at": at(0), "completed_at": at(0), "provider": "json",
+                }},
+                "repos": {
+                    "value": null,
+                    "meta": {"created_at": at(0), "mode": "each", "pass_labels": labels},
+                    "iter_0": {"plan_files": done(0, 20), long: done(20, 45)},
+                },
+            }})
+        };
+        for size in [(80, 60), (120, 60), (187, 61)] {
+            for (labels, title) in [
+                (serde_json::json!([]), "─ Pass 1 · Selected ─"),
+                (serde_json::json!(["pass 1"]), "─ Pass 1 · Selected ─"),
+                (
+                    serde_json::json!(["repo-a"]),
+                    "─ Pass 1 · repo-a · Selected ─",
+                ),
+            ] {
+                let mut app = App::new(false);
+                app.selected_path = Some("prime.repos.iter_0".to_string());
+                let rows = flow_screen_rows(&plan, &state(labels), &at(46), &mut app, size);
+                assert!(rows.iter().any(|r| r.contains(title)), "{title}: {rows:#?}");
+                for key in ["Status", "Plan_files", "A_step_name_of_⋯", "Produced"] {
+                    let row = rows
+                        .iter()
+                        .find(|r| r.starts_with(&format!("│ {key}")))
+                        .unwrap_or_else(|| panic!("no {key} row: {rows:#?}"));
+                    assert!(row.starts_with(&format!("│ {key}  ")), "{size:?} {row}");
+                }
+            }
         }
     }
 

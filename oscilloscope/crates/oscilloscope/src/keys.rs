@@ -92,6 +92,9 @@ pub enum Action {
     BackToSelect,
 }
 
+/// How long one warning holds the status line.
+const WARNING_SHOWN: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// The TUI's whole navigation/dialog state (DESIGN.md §6.3). `running`
 /// is the caller's own signal of whether the engine osi started (or,
 /// for `osi watch`, the watched run) is still going — it decides
@@ -131,6 +134,12 @@ pub struct App {
     /// couldn't be compiled: the status line says so (DESIGN.md
     /// §6.3h). `None` with a plan, or with no document at all.
     pub plan_notice: Option<String>,
+    /// Permission and similar warnings raised while the TUI is up
+    /// (issue #940), oldest first: each has the status line for
+    /// [`WARNING_SHOWN`], ahead of [`Self::plan_notice`].
+    warnings: std::collections::VecDeque<String>,
+    /// When the front of `warnings` was first shown.
+    warning_since: Option<std::time::Instant>,
     /// Set when `q` was confirmed while the engine was still running
     /// (§6.3): the main loop sends the same cancelling signal `c`
     /// would, same as always, but also remembers to leave on its own
@@ -422,6 +431,8 @@ impl App {
             is_watch,
             opened_from_select: false,
             plan_notice: None,
+            warnings: Default::default(),
+            warning_since: None,
             quit_when_finished: false,
             tree_scroll: 0,
             state_scroll: 0,
@@ -491,6 +502,39 @@ impl App {
             self.tape_run_end_fired = true;
             self.tape_run_end_target = target;
         }
+    }
+
+    /// Queues `warning` (as stderr would read it) for the status line.
+    pub fn warn(&mut self, warning: &str) {
+        let text = warning.strip_prefix("osi: ").unwrap_or(warning);
+        self.warnings.push_back(text.to_string());
+    }
+
+    /// Starts and ends the time each queued warning is shown for --
+    /// true when the status line changed.
+    pub fn advance_warnings(&mut self, now: std::time::Instant) -> bool {
+        match self.warning_since {
+            None if self.warnings.is_empty() => false,
+            None => {
+                self.warning_since = Some(now);
+                true
+            }
+            Some(since) if now.duration_since(since) >= WARNING_SHOWN => {
+                self.warnings.pop_front();
+                self.warning_since = (!self.warnings.is_empty()).then_some(now);
+                true
+            }
+            Some(_) => false,
+        }
+    }
+
+    /// What the status line of every screen says in place of its own
+    /// text: a warning, else why this run has no plan.
+    pub fn status_notice(&self) -> Option<&str> {
+        self.warnings
+            .front()
+            .map(String::as_str)
+            .or(self.plan_notice.as_deref())
     }
 
     /// A new run started in the directory this watch is on (issue
@@ -2300,6 +2344,31 @@ pub fn visible_state_rows<'a>(rows: &'a [StateRow], app: &App) -> Vec<&'a StateR
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Issue #940: each warning holds the status line in turn, then
+    /// gives it back to the run's own plan notice.
+    #[test]
+    fn warnings_hold_the_status_line_one_after_the_other() {
+        let mut app = App::new(true);
+        let start = std::time::Instant::now();
+        assert!(!app.advance_warnings(start));
+        app.plan_notice = Some("no plan".to_string());
+        app.warn("osi: run registry directory /r is group-accessible");
+        app.warn("osi: history directory /h is group-accessible");
+        assert!(app.advance_warnings(start));
+        assert_eq!(
+            app.status_notice(),
+            Some("run registry directory /r is group-accessible")
+        );
+        assert!(!app.advance_warnings(start + WARNING_SHOWN / 2));
+        assert!(app.advance_warnings(start + WARNING_SHOWN));
+        assert_eq!(
+            app.status_notice(),
+            Some("history directory /h is group-accessible")
+        );
+        assert!(app.advance_warnings(start + WARNING_SHOWN * 2));
+        assert_eq!(app.status_notice(), Some("no plan"));
+    }
 
     /// Issue #870: a new run starting in the directory a watch is on
     /// returns the selection to following Now and lets the run-end
