@@ -1069,9 +1069,28 @@ fn run_glance(
 /// rewritten-in-place line, would both show a bare `eprintln!` as a
 /// stray line over whatever's actually drawn.
 fn flush_history_notices(history: &history_io::HistoryHandle) {
+    print_warnings(history.finish_writing());
     for notice in history.take_notices() {
         let _ = writeln!(std::io::stderr(), "{notice}");
     }
+}
+
+/// The warnings a history write or an open runs directory left
+/// (issue #940), on stderr: only for a caller with no TUI on screen.
+fn print_warnings(warnings: impl IntoIterator<Item = String>) {
+    for warning in warnings {
+        let _ = writeln!(std::io::stderr(), "{warning}");
+    }
+}
+
+/// The same warnings while the TUI is up: on the status line, never on
+/// stderr, which would land on the drawn frame. True when the line
+/// changed.
+fn show_warnings(app: &mut App, warnings: impl IntoIterator<Item = String>) -> bool {
+    for warning in warnings {
+        app.warn(&warning);
+    }
+    app.advance_warnings(Instant::now())
 }
 
 /// `osi watch`'s own document name (issue #626): the watched run's
@@ -1441,6 +1460,7 @@ fn do_run(args: RunArgs) -> ExitCode {
         &spec.live_state_path(),
         false,
     );
+    print_warnings(registry.take_warning());
 
     let engine = build_engine(args.engine, &mut signals);
     // A Ctrl-C landing during the probe
@@ -1745,6 +1765,7 @@ fn finish_run(
     // write), a dry run, a validate-only run, or one with no
     // `document_hash`.
     history.write(Some(engine_name), final_state.as_ref(), model, plan);
+    print_warnings(history.finish_writing());
 
     // The run's own summary line is computed exactly once, here,
     // after every other line this run will ever produce has already
@@ -3450,6 +3471,12 @@ fn run_tui(
             }
         }
 
+        // Issue #953: this run's record, when another process had the
+        // history file locked as it ended.
+        history.write_waiting();
+        if show_warnings(&mut app, history.take_warnings()) {
+            needs_draw = true;
+        }
         if needs_draw && last_draw.elapsed() >= REDRAW_INTERVAL {
             let details = details_selection_path(&app).map(|p| {
                 oscilloscope_core::render::details_for(&p, &plan, &model, current_state.as_ref())
@@ -3535,6 +3562,10 @@ fn run_tui(
                     );
                     push_story_line(&mut story, line.clone());
                 }
+                // Issue #953: recorded now, not once osi quits. The
+                // run's end is the same one `finish_run` reads.
+                model.backfill_from_final_state(out_state.as_ref(), &plan);
+                history.write(Some(&engine_name), out_state.as_ref(), &model, &plan);
                 if let Some(state) = out_state.or(last_live) {
                     current_state = Some(state);
                 }
@@ -3938,6 +3969,8 @@ fn observe_tick_watch(
     Option<serde_json::Value>,
     bool,
 ) {
+    // A record another process's lock has kept out of the history.
+    history.write_waiting();
     let state = live_poller.poll();
     let raw_events = events_tailer.poll();
     let restarted = events_tailer.restart_pending();
@@ -3983,6 +4016,7 @@ fn observe_tick_watch(
         // `--glance` paths, which never redraw at all.
         model.backfill_from_final_state(backfill_source, &plan.tree);
         history.write(model.run_start_engine(), backfill_source, model, &plan.tree);
+        history.start_new_run();
         *model = RunModel::new();
         *differ = Differ::new();
     }
@@ -4255,6 +4289,7 @@ fn supervise_plain_watch(
             &last_state,
             history,
         );
+        print_warnings(history.take_warnings());
         if switched {
             registry.reset_for_new_run();
             warned_no_events = false;
@@ -4426,6 +4461,7 @@ fn do_watch(args: WatchArgs) -> ExitCode {
         &live_state_path,
         true,
     );
+    print_warnings(registry.take_warning());
 
     // Issue #626: `--glance` wins over both the TUI and `--log`,
     // same as `osi <doc>`.
@@ -4520,6 +4556,7 @@ fn do_watch(args: WatchArgs) -> ExitCode {
         false,
         &history,
     );
+    print_warnings(history.finish_writing());
     let _ = writeln!(out, "exit {code}");
     ExitCode::from(code as u8)
 }
@@ -4621,6 +4658,7 @@ fn run_tui_watch(
     // never a bare `osi` or a Select attach's own Tape default.
     app.screen = starting_screen;
     app.plan_notice = watch_plan.notice.clone();
+    show_warnings(&mut app, registry.take_warning());
 
     let color_mode = theme::ColorMode::from_env();
     let mut resolved_theme = theme::resolve(theme_name, color_mode);
@@ -4704,6 +4742,7 @@ fn run_tui_watch(
                 false,
                 history,
             );
+            print_warnings(history.finish_writing());
             let _ = writeln!(out, "exit {code}");
             // No TUI ever started here, Select screen included
             // (issue #698: a Select-opened run that can't even open
@@ -5031,6 +5070,24 @@ fn run_tui_watch(
                         );
                         push_story_line(&mut story, line.clone());
                     }
+                    // Issue #953: recorded now, not once osi quits
+                    // -- never from a `state.json` an earlier run
+                    // left in this directory.
+                    let ended_state = [&out_state, &last_live, &last_state]
+                        .into_iter()
+                        .flatten()
+                        .find(|state| {
+                            oscilloscope_core::model::run_ended(state)
+                                && live_state_run_id(state)
+                                    .is_none_or(|id| current_run_id.as_ref() == Some(&id))
+                        });
+                    model.backfill_from_final_state(ended_state, &watch_plan.tree);
+                    history.write(
+                        model.run_start_engine(),
+                        ended_state,
+                        &model,
+                        &watch_plan.tree,
+                    );
                     if let Some(state) = out_state.or(last_live) {
                         last_state = Some(state);
                     }
@@ -5393,6 +5450,9 @@ fn run_tui_watch(
             }
         }
 
+        if show_warnings(&mut app, history.take_warnings()) {
+            needs_draw = true;
+        }
         if needs_draw && last_draw.elapsed() >= REDRAW_INTERVAL {
             let details = details_selection_path(&app).map(|p| {
                 oscilloscope_core::render::details_for(
@@ -5450,7 +5510,9 @@ fn run_tui_watch(
         drop(terminal);
     }
     drop(_guard);
-    flush_history_notices(history);
+    if manage_terminal {
+        flush_history_notices(history);
+    }
 
     // Issue #698: `manage_terminal` false means the Select loop's own
     // alternate screen is still up at this point (its `TerminalGuard`
@@ -5479,6 +5541,7 @@ fn run_tui_watch(
             detached_while_live,
             history,
         );
+        print_warnings(history.finish_writing());
         let _ = writeln!(out, "exit {code}");
         let _ = out.flush();
         (code, Vec::new())
@@ -5498,6 +5561,15 @@ fn run_tui_watch(
             detached_while_live,
             history,
         );
+        // The Select loop's screen is still up here too, so nothing
+        // goes to stderr either (issue #940).
+        for line in history
+            .finish_writing()
+            .into_iter()
+            .chain(history.take_notices())
+        {
+            let _ = writeln!(buf, "{line}");
+        }
         let _ = writeln!(buf, "exit {code}");
         (code, buf)
     };

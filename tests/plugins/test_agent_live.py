@@ -8,12 +8,15 @@ authoritative end-of-turn parse. ``--live-state`` end-to-end tests are in
 
 from __future__ import annotations
 
+import itertools
 import json
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from circuitry import agent_live
 from circuitry.agent_live import LivePublisher, LiveTracker, diff_stats, tool_target
 
 
@@ -399,6 +402,157 @@ def test_live_tracker_dedupes_claude_message_id_and_skips_subagent_usage(
         assert final["tokens_cache_write"] == 5
     finally:
         tracker.close()
+
+
+def _pi_message_end(**usage: int) -> str:
+    return json.dumps({"type": "message_end", "message": {"role": "assistant", "usage": usage}})
+
+
+def _turn_tracker(tmp_path: Path, engine: str, monkeypatch: pytest.MonkeyPatch) -> LiveTracker:
+    """A tracker whose clock moves one second each time it is read."""
+    ticks = itertools.count()
+    start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+    def next_second() -> str:
+        return (start + timedelta(seconds=next(ticks))).isoformat()
+
+    monkeypatch.setattr(agent_live, "_now_iso", next_second)
+    return LiveTracker(
+        engine=engine,
+        model="",
+        attempt=1,
+        transcript_path=tmp_path / "t.log",
+        publish=lambda _snapshot: None,
+    )
+
+
+def test_pi_turns_record_their_start_and_cached_input(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A pi turn starts at its ``turn_start``, or at the assistant's own
+    ``message_start`` when none came; cached input is cache reads only (#955)."""
+    tracker = _turn_tracker(tmp_path, "pi", monkeypatch)
+    message_start = '{"type": "message_start", "message": {"role": "%s"}}'
+    try:
+        empty = tracker._snapshot()
+        assert empty["turn_tokens"] == []
+        assert "turn_started_at" not in empty
+        assert "turn_cached_tokens" not in empty
+
+        tracker.handle_line('{"type": "turn_start"}')
+        opened = tracker._open_turn_started_at
+        assert opened is not None
+        tracker.handle_line(message_start % "user")
+        tracker.handle_line(message_start % "assistant")
+        assert tracker._open_turn_started_at == opened
+        tracker.handle_line(_pi_message_end(input=3, cacheRead=40, cacheWrite=7))
+
+        # No ``turn_start`` this time, and a user message starts no turn.
+        tracker.handle_line(message_start % "user")
+        assert tracker._open_turn_started_at is None
+        tracker.handle_line(message_start % "assistant")
+        second = tracker._open_turn_started_at
+        tracker.handle_line(_pi_message_end(input=2, cacheRead=50, cacheWrite=0))
+
+        snapshot = tracker._snapshot()
+        raw = tracker.raw_extra()
+    finally:
+        tracker.close()
+    assert second is not None and opened < second
+    for record in (snapshot, raw):
+        assert record["turn_tokens"] == [50, 52]
+        assert record["turn_started_at"] == [opened, second]
+        assert record["turn_cached_tokens"] == [40, 50]
+        keys = list(record)
+        at = keys.index("turn_tokens")
+        assert keys[at : at + 4] == [
+            "turn_tokens", "turn_started_at", "turn_cached_tokens", "files_changed",
+        ]
+
+
+def test_turn_start_and_cached_input_are_absent_when_a_turn_lacks_them(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tracker = _turn_tracker(tmp_path, "pi", monkeypatch)
+    try:
+        tracker.handle_line('{"type": "turn_start"}')
+        tracker.handle_line(_pi_message_end(input=3, cacheRead=4))
+        tracker.handle_line(_pi_message_end(input=5))
+        raw = tracker.raw_extra()
+    finally:
+        tracker.close()
+    assert raw["turn_tokens"] == [7, 5]
+    assert "turn_started_at" not in raw
+    assert "turn_cached_tokens" not in raw
+
+
+def test_a_turn_a_failed_cli_call_left_open_does_not_date_the_next_call(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tracker = _turn_tracker(tmp_path, "pi", monkeypatch)
+    try:
+        tracker.handle_line('{"type": "turn_start"}')
+        tracker.start_turn(phase="repair", session_id=None)
+        tracker.handle_line(_pi_message_end(input=3))
+        assert "turn_started_at" not in tracker.raw_extra()
+    finally:
+        tracker.close()
+
+
+def test_turn_lists_keep_the_same_last_turns(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tracker = _turn_tracker(tmp_path, "pi", monkeypatch)
+    cap = agent_live.MAX_TURN_TOKENS
+    try:
+        for n in range(cap + 3):
+            # The three oldest turns have no start: once they are dropped,
+            # every kept turn has one.
+            if n >= 3:
+                tracker.handle_line('{"type": "turn_start"}')
+            tracker.handle_line(_pi_message_end(input=1, cacheRead=n))
+        raw = tracker.raw_extra()
+    finally:
+        tracker.close()
+    assert raw["turn_cached_tokens"] == list(range(3, cap + 3))
+    assert raw["turn_tokens"] == [n + 1 for n in range(3, cap + 3)]
+    assert len(raw["turn_started_at"]) == cap
+    assert raw["turn_started_at"] == sorted(raw["turn_started_at"])
+
+
+def test_claude_turns_start_at_the_first_line_of_their_message(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A second line of the same message, or a subagent's message, adds no
+    entry and moves none (#955)."""
+    tracker = _turn_tracker(tmp_path, "claude_code", monkeypatch)
+
+    def line(message_id: str, cache_read: int, parent: str | None = None) -> str:
+        usage = {
+            "input_tokens": 1,
+            "cache_read_input_tokens": cache_read,
+            "cache_creation_input_tokens": 9,
+        }
+        return json.dumps({
+            "type": "assistant",
+            "parent_tool_use_id": parent,
+            "message": {"id": message_id, "usage": usage, "content": []},
+        })
+
+    try:
+        tracker.handle_line(line("m1", 100))
+        first = tracker.raw_extra()["turn_started_at"]
+        tracker.handle_line(line("m1", 100))
+        tracker.handle_line(line("sub", 5000, parent="t1"))
+        assert tracker.raw_extra()["turn_started_at"] == first
+        tracker.handle_line(line("m2", 109))
+        raw = tracker.raw_extra()
+    finally:
+        tracker.close()
+    assert len(first) == 1
+    assert raw["turn_tokens"] == [110, 119]
+    assert raw["turn_cached_tokens"] == [100, 109]
+    assert raw["turn_started_at"][0] == first[0] < raw["turn_started_at"][1]
 
 
 def test_live_tracker_matches_tool_ends_by_id_not_fifo_claude(tmp_path: Path) -> None:
