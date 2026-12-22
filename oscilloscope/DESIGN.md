@@ -2924,9 +2924,8 @@ columns the Store bounces to the Tape.
 its four neighbours), on the lanes fixture's `build`, `verify` and
 `ended` moments. Not compared: the title from its count of files on, the
 `Files` rows, in the two smaller `build` frames the list down to its
-Files row (the frames fold the finished phases into one row there), the
-status line, which its frame names by the items the step is in, and the
-last cell of the header and key bar.
+Files row (the frames fold the finished phases into one row there), and
+the last cell of the header and key bar.
 
 **An All tile's area diagram** (`store.rs`, `tui.rs`'s
 `draw_all_store_tile`, issue #695) shows a run's tokens by store, one
