@@ -849,4 +849,73 @@ mod tests {
         assert!(finished[0].end.as_ref().unwrap().ok);
         assert!(slot.settled);
     }
+
+    struct OneProcess(String);
+    impl oscilloscope_core::discovery::ProcessScanner for OneProcess {
+        fn scan(&self) -> Vec<(u32, String)> {
+            vec![(1, self.0.clone())]
+        }
+    }
+
+    struct NoCwd;
+    impl oscilloscope_core::discovery::ProcessCwd for NoCwd {
+        fn cwd_of(&self, _pid: u32) -> Option<PathBuf> {
+            None
+        }
+    }
+
+    fn runs_in(dir: &Path) -> Runs {
+        Runs {
+            runs_dir: Some(dir.join("runs")),
+            history_dir: None,
+            ..Runs::new(true)
+        }
+    }
+
+    const NOW: &str = "2026-01-01T01:00:00Z";
+
+    /// A process with a relative `--live-state`, whose directory isn't
+    /// known off Linux, and the same run found in the current directory
+    /// are one row, so the cursor has one row for each key.
+    #[test]
+    fn down_reaches_every_run_past_one_with_a_relative_live_state() {
+        let dir = tempfile::tempdir().unwrap();
+        for run_id in ["r1", "r2", "r3"] {
+            let run_dir = dir.path().join(run_id);
+            std::fs::create_dir(&run_dir).unwrap();
+            let state = format!("{{\"_run_id\":\"{run_id}\"}}");
+            std::fs::write(run_dir.join("state.live.json"), state).unwrap();
+        }
+        let up = std::env::current_dir().unwrap().components().count() - 1;
+        let relative = "../".repeat(up) + dir.path().to_str().unwrap().trim_start_matches('/');
+        let found = oscilloscope_core::discovery::discover_runs(
+            None,
+            &registry::RealLiveness,
+            &OneProcess(format!(
+                "cof run doc.yml --live-state {relative}/r1/state.live.json"
+            )),
+            &NoCwd,
+            Some(dir.path()),
+            std::time::SystemTime::now(),
+        );
+        let mut runs = runs_in(dir.path());
+        update(&mut runs.slots, &found);
+        runs.build(NOW, true);
+
+        let keys = reachable(&runs.screen, 160);
+        let mut state = keys::RunsState::default();
+        state.follow(&keys);
+        let mut visited = vec![state.key.clone().unwrap()];
+        for _ in 1..keys.len() {
+            state.handle_key(
+                crossterm::event::KeyCode::Down,
+                crossterm::event::KeyModifiers::NONE,
+                keys.len(),
+            );
+            state.follow(&keys);
+            visited.push(state.key.clone().unwrap());
+        }
+        visited.sort();
+        assert_eq!(visited, ["r1", "r2", "r3"]);
+    }
 }

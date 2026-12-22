@@ -455,7 +455,10 @@ pub fn format_plain_line(run: &DiscoveredRun, name: Option<&str>) -> String {
 
 /// Merges the registry, a process scan and a `state.live.json` scan
 /// of the current directory into one deduplicated list: a run found
-/// twice counts once (pid, then its `--live-state` path), and the
+/// twice counts once (by pid, `--live-state` path or run id: off
+/// Linux a process's relative path stays relative, while the
+/// current directory's scan finds the same file by its absolute
+/// one), and the
 /// result is ordered by `started_at` (oldest -- i.e. earliest launch
 /// -- first), runs with no known `started_at` (a bare scan match, or
 /// the cwd source) ordered after every run that has one. `cwd` is
@@ -504,6 +507,9 @@ pub fn discover_runs(
             discovered.events.as_deref(),
             discovered.live_state.as_deref(),
         );
+        if is_listed(&runs, discovered.run_id.as_deref()) {
+            continue;
+        }
         // `label` stays `None` here -- the backfill loop below, the
         // one place every source's own `events`/`live_state` is ever
         // read for a label, reads it exactly once there instead.
@@ -514,7 +520,9 @@ pub fn discover_runs(
         .map(|cwd| scan_live_state_in_cwd(cwd, now))
         .unwrap_or_default()
     {
-        if runs.iter().any(|r| r.live_state == discovered.live_state) {
+        if runs.iter().any(|r| r.live_state == discovered.live_state)
+            || is_listed(&runs, discovered.run_id.as_deref())
+        {
             continue;
         }
         runs.push(discovered);
@@ -549,6 +557,10 @@ pub fn discover_runs(
         (None, None) => std::cmp::Ordering::Equal,
     });
     runs
+}
+
+fn is_listed(runs: &[DiscoveredRun], run_id: Option<&str>) -> bool {
+    run_id.is_some() && runs.iter().any(|run| run.run_id.as_deref() == run_id)
 }
 
 #[cfg(test)]
@@ -1058,6 +1070,38 @@ mod tests {
         );
         assert_eq!(runs.len(), 1);
         assert_eq!(runs[0].pid, Some(1));
+    }
+
+    /// `path` as a process started in this test's own directory would
+    /// be given it.
+    fn relative_to_current_dir(path: &Path) -> PathBuf {
+        let up = std::env::current_dir().unwrap().components().count() - 1;
+        let up: PathBuf = std::iter::repeat_n("..", up).collect();
+        up.join(path.strip_prefix("/").unwrap())
+    }
+
+    #[test]
+    fn discover_runs_lists_a_run_with_a_relative_live_state_once() {
+        let cwd = tempfile::tempdir().unwrap();
+        let run_dir = cwd.path().join("run");
+        std::fs::create_dir(&run_dir).unwrap();
+        std::fs::write(run_dir.join("state.live.json"), r#"{"_run_id":"r1"}"#).unwrap();
+        let live_state = relative_to_current_dir(&run_dir.join("state.live.json"));
+        let scan = FixedScan(vec![(
+            1,
+            format!("cof run doc.yml --live-state {}", live_state.display()),
+        )]);
+        let runs = discover_runs(
+            None,
+            &AllAlive,
+            &scan,
+            &NoCwd,
+            Some(cwd.path()),
+            std::time::SystemTime::now(),
+        );
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0].pid, Some(1));
+        assert_eq!(runs[0].run_id.as_deref(), Some("r1"));
     }
 
     #[test]
