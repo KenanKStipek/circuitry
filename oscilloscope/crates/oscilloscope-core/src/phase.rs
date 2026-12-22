@@ -11,7 +11,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::diff::parse_instant;
-use crate::history::{HistoryRecord, NEWEST_RUNS_FOR_STATS, P50_MIN_RUNS, newest_ok};
+use crate::history::{
+    HistoryRecord, NEWEST_RUNS_FOR_STATS, P50_MIN_RUNS, newest_whole_ok, starts_ahead_of_run,
+};
 use crate::model::{NodeMeta, RunModel, flatten_state};
 use crate::observe::duration_seconds;
 use crate::plan::{PlanEntryKind, PlanTree};
@@ -140,12 +142,21 @@ fn did_work(ran: &BTreeSet<String>, plan: &PlanTree, flat: &BTreeMap<String, Nod
 /// Every step of the run's own level that ran, for the run's history
 /// record. Reads the final state beside the model's own intervals, so
 /// a phase past [`crate::model::MAX_STEP_INTERVALS`] is still there.
+/// Of a resumed run (issue #936), only the phases it ran whole: none
+/// that started ahead of the run, and none with a node in `saved_paths`,
+/// the ones the state still holds from the run before it.
 pub(crate) fn record_phases(
     model: &RunModel,
     plan: &PlanTree,
     state: &Value,
     run_start_ts: &str,
+    saved_paths: &[String],
 ) -> BTreeMap<String, PhaseRecord> {
+    let reused: HashSet<&str> = saved_paths
+        .iter()
+        .filter_map(|path| path.strip_prefix("prime."))
+        .map(phase_of)
+        .collect();
     let flat = flatten_state(state);
     let mut spans: BTreeMap<String, (f64, f64)> = BTreeMap::new();
     let mut ran: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
@@ -164,6 +175,10 @@ pub(crate) fn record_phases(
         let Some(relative) = path.strip_prefix("prime.") else {
             continue;
         };
+        let name = phase_of(relative);
+        if reused.contains(name) || starts_ahead_of_run(run_start_ts, start_ts) {
+            continue;
+        }
         let offsets = (
             duration_seconds(run_start_ts, start_ts),
             duration_seconds(run_start_ts, end_ts),
@@ -171,7 +186,6 @@ pub(crate) fn record_phases(
         let (Some(start_s), Some(end_s)) = offsets else {
             continue;
         };
-        let name = phase_of(relative);
         let span = spans.entry(name.to_string()).or_insert((start_s, end_s));
         *span = (span.0.min(start_s), span.1.max(end_s));
         ran.entry(name.to_string())
@@ -225,11 +239,11 @@ fn phases_from_steps(record: &HistoryRecord, plan: &PlanTree) -> BTreeMap<String
 }
 
 /// Each phase's figures over the newest 20 successful runs in
-/// `records`, whatever version of the document they ran, in plan
-/// order; with no plan, in the order the newest run started them.
+/// `records` that ran the whole document, whatever version of it, in
+/// plan order; with no plan, in the order the newest run started them.
 /// Empty with fewer than three such runs.
 pub fn phase_usuals(records: &[HistoryRecord], plan: &PlanTree) -> Vec<PhaseUsual> {
-    let pool: Vec<BTreeMap<String, PhaseRecord>> = newest_ok(records, NEWEST_RUNS_FOR_STATS)
+    let pool: Vec<BTreeMap<String, PhaseRecord>> = newest_whole_ok(records, NEWEST_RUNS_FOR_STATS)
         .into_iter()
         .map(|record| {
             if record.phases.is_empty() {
@@ -295,7 +309,20 @@ pub fn run_eta(phases: &[PhaseUsual], model: &RunModel, plan: &PlanTree) -> RunE
         .filter(|(_, ts)| ts.is_some())
         .map(|(path, _)| path.as_str())
         .collect();
-    let last_started = started.iter().rposition(Option::is_some);
+    // The run's own order: a phase a resumed run reuses can come after
+    // one it has yet to run.
+    let ran_here: Vec<bool> = phases
+        .iter()
+        .zip(&started)
+        .map(|(phase, ts)| ts.is_some() && !model.phase_reused(&phase.name))
+        .collect();
+    let ran_here_paths: HashSet<&str> = paths
+        .iter()
+        .zip(&ran_here)
+        .filter(|(_, ran)| **ran)
+        .map(|(path, _)| path.as_str())
+        .collect();
+    let last_started = ran_here.iter().rposition(|ran| *ran);
 
     let mut running = Vec::new();
     let mut waiting_s = 0.0;
@@ -310,10 +337,15 @@ pub fn run_eta(phases: &[PhaseUsual], model: &RunModel, plan: &PlanTree) -> RunE
         // The run went past it, or took the other branch.
         let path = paths[index].as_str();
         let passed = if plan.has_plan() {
-            plan.later_siblings(path)
+            let went_past = plan
+                .later_siblings(path)
                 .iter()
-                .chain(plan.branch_alternates(path))
-                .any(|other| started_paths.contains(other.as_str()))
+                .any(|other| ran_here_paths.contains(other.as_str()));
+            went_past
+                || plan
+                    .branch_alternates(path)
+                    .iter()
+                    .any(|other| started_paths.contains(other.as_str()))
         } else {
             last_started.is_some_and(|last| index < last)
         };
@@ -381,6 +413,7 @@ mod tests {
             ended_at: ts,
             outcome: Outcome::Ok,
             wall_s: 1.0,
+            resumed: false,
             effects_run: 1,
             tokens_sent: 0,
             tokens_received: 0,

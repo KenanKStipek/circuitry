@@ -1,0 +1,126 @@
+name: change
+description: Plans a change across two repositories, makes it file by file, checks it, and ships it.
+interface:
+  inputs:
+    request: {type: string, default: "Give every order a delivery window."}
+    reuse_checkout: {type: boolean, default: false, description: "Keep the last run's checkout."}
+    checks_found: {type: boolean, default: true, description: "The checks found something to fix."}
+    repos:
+      type: array
+      default:
+        - name: repo-a
+          clean: true
+          files:
+            - src/orders/repository.cs
+            - src/orders/window.cs
+            - src/orders/guard.cs
+            - src/orders/mapper.cs
+            - src/api/orders_controller.cs
+            - src/api/contracts/order.cs
+            - src/shared/clock.cs
+            - tests/orders/rules_test.cs
+            - tests/orders/window_test.cs
+            - tests/api/orders_test.cs
+        - name: repo-b
+          clean: false
+          files:
+            - ui/cart/controller.ts
+            - ui/cart/summary.ts
+            - ui/cart/window_picker.ts
+            - ui/orders/list.ts
+            - ui/orders/detail.ts
+            - ui/orders/status.ts
+            - ui/shared/dates.ts
+            - ui/shared/api_client.ts
+            - ui/shared/strings.ts
+            - tests/cart/controller.test.ts
+            - tests/cart/window_picker.test.ts
+            - tests/orders/detail.test.ts
+effects:
+  - type: use
+    name: intake
+    path: parts/intake.yml
+    description: Reads the request and writes it down as a short brief.
+    inputs:
+      request: {from: input.request}
+
+  - type: if
+    name: needs_plan
+    if:
+      mode: model
+      template: "Does this request touch more than one file? {{input.request}}"
+    then:
+      - type: report
+        message: "Planning before any file changes."
+
+  - type: use
+    name: plan
+    path: parts/plan.yml
+    description: One agent reads both repositories and writes the plan.
+    inputs:
+      request: {from: input.request}
+
+  - type: if
+    name: reuse_checkout
+    if: {mode: cel, expr: "state.input.reuse_checkout"}
+    then:
+      - type: report
+        message: "Keeping the last run's checkout."
+
+  - type: use
+    name: setup
+    path: parts/setup.yml
+    description: Checks both repositories out and restores their packages.
+
+  - type: use
+    name: build
+    path: parts/build.yml
+    description: Edits the planned files in each repository, then compiles and tests it.
+    inputs:
+      repos: {from: input.repos}
+
+  - type: use
+    name: check
+    path: parts/check.yml
+    description: Reads every changed file again while the checks run.
+    inputs:
+      repos: {from: input.repos}
+
+  - type: use
+    name: fix
+    path: parts/fix.yml
+    description: One agent fixes what the checks found; does nothing when they found nothing.
+    inputs:
+      checks_found: {from: input.checks_found}
+
+  - type: use
+    name: verify
+    path: parts/verify.yml
+    description: One agent walks through the change the way a user would.
+
+  - type: if
+    name: hold_release
+    if: {mode: cel, expr: "size(state.input.repos) > 4"}
+    then:
+      - type: report
+        level: warning
+        message: "Too many repositories to ship at once."
+
+  - type: use
+    name: ship
+    path: parts/ship.yml
+    description: Writes the release note, then pushes and tags both repositories.
+    inputs:
+      request: {from: input.request}
+
+finally:
+  - type: use
+    name: release
+    path: parts/release.yml
+    description: Gives the checkouts back.
+  - type: use
+    name: report
+    path: parts/report.yml
+    description: Says what the run did and saves its summary.
+    inputs:
+      repos: {from: input.repos}

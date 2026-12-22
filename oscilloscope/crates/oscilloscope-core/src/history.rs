@@ -144,6 +144,14 @@ pub struct HistoryRecord {
     pub ended_at: String,
     pub outcome: Outcome,
     pub wall_s: f64,
+    /// This run reused steps an earlier run had finished (`--resume
+    /// state`, issue #936), so its own wall time, tokens and step
+    /// offsets are those of part of the document: [`compute_stats`]
+    /// leaves it out of every whole-run figure. `false` for a record
+    /// written before this field existed (format `v` 1, same as
+    /// `config`/`run_dir`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub resumed: bool,
     pub effects_run: u64,
     pub tokens_sent: u64,
     pub tokens_received: u64,
@@ -266,15 +274,72 @@ fn resolve_interval_with_key(
     })
 }
 
+/// An event's `ts` is cut to the millisecond, so a step started in
+/// the run's first millisecond can read as started up to one ahead of
+/// it. A saved node (issue #936) is older than that: the run that made
+/// it had ended before this one was launched.
+const EVENT_TS_PRECISION_S: f64 = 0.001;
+
+/// Whether an interval that started at `start_ts` came with a resumed
+/// run's saved state, rather than from the run itself.
+pub(crate) fn starts_ahead_of_run(run_start_ts: &str, start_ts: &str) -> bool {
+    duration_seconds(run_start_ts, start_ts).is_some_and(|start_s| start_s <= -EVENT_TS_PRECISION_S)
+}
+
+/// The paths of the nodes `state` still holds from the run whose
+/// saved state this one started from (issue #936). Empty for a run
+/// that reused nothing.
+fn saved_node_paths(state: &Value, run_start_ts: &str) -> Vec<String> {
+    crate::model::flatten_state(state)
+        .into_iter()
+        .filter(|(path, node)| {
+            path.as_str() != "prime"
+                && node
+                    .created_at
+                    .as_deref()
+                    .and_then(|created_at| duration_seconds(run_start_ts, created_at))
+                    .is_some_and(|start_s| start_s < 0.0)
+        })
+        .map(|(path, _)| path)
+        .collect()
+}
+
+/// The keys of the steps a resumed run took from its saved state,
+/// whole or in part: a container with a saved node inside it is one,
+/// and so is a loop body's step with a saved pass. `(other)` stands
+/// for no one step, so it is never among them.
+fn reused_step_keys(saved_paths: &[String], plan: &PlanTree) -> BTreeSet<String> {
+    let mut keys = BTreeSet::new();
+    for saved_path in saved_paths {
+        let mut path = saved_path.as_str();
+        while path != "prime" {
+            keys.extend(display_key(path, plan));
+            keys.extend(display_key_literal(path, plan));
+            path = path.rsplit_once('.').map_or("prime", |(parent, _)| parent);
+        }
+    }
+    keys.remove(OTHER_STEP);
+    keys
+}
+
+/// Only what this run ran: an interval that starts ahead of the run
+/// came with a resumed run's saved state, and is left out. So is every
+/// step in [`reused_step_keys`]: the part of it this run ran says
+/// nothing about how long the whole step takes.
 fn build_steps(
     model: &RunModel,
     plan: &PlanTree,
     run_start_ts: &str,
+    saved_paths: &[String],
     max_steps: usize,
 ) -> BTreeMap<String, StepRecord> {
+    let reused = reused_step_keys(saved_paths, plan);
     let mut by_key: BTreeMap<String, Vec<ResolvedInterval>> = BTreeMap::new();
     let mut literal_keys_seen: HashMap<String, BTreeSet<String>> = HashMap::new();
     for interval in model.step_intervals() {
+        if starts_ahead_of_run(run_start_ts, &interval.start_ts) {
+            continue;
+        }
         let stripped_key = display_key(&interval.path, plan);
         if let Some(key) = stripped_key.clone() {
             if let Some(resolved) = resolve_interval_with_key(interval, key, run_start_ts) {
@@ -313,6 +378,9 @@ fn build_steps(
 
     let mut steps: BTreeMap<String, StepRecord> = BTreeMap::new();
     for (key, intervals) in by_key {
+        if reused.contains(&key) {
+            continue;
+        }
         let ranges: Vec<(f64, f64)> = intervals.iter().map(|i| (i.start_s, i.end_s)).collect();
         let start_s = intervals
             .iter()
@@ -534,8 +602,10 @@ pub fn build_record(
         .and_then(|t| t.get("cost_usd"))
         .and_then(Value::as_f64);
 
-    let steps = build_steps(model, plan, &started_at, MAX_STEPS_PER_RECORD);
-    let phases = record_phases(model, plan, state, &started_at);
+    let saved_paths = saved_node_paths(state, &started_at);
+    let steps = build_steps(model, plan, &started_at, &saved_paths, MAX_STEPS_PER_RECORD);
+    let phases = record_phases(model, plan, state, &started_at, &saved_paths);
+    let resumed = !saved_paths.is_empty();
 
     let mut record = HistoryRecord {
         v: FORMAT_VERSION,
@@ -550,6 +620,7 @@ pub fn build_record(
         ended_at: completed_at.to_string(),
         outcome,
         wall_s,
+        resumed,
         effects_run,
         tokens_sent,
         tokens_received,
@@ -565,7 +636,7 @@ pub fn build_record(
         max_steps = max_steps * 3 / 4;
         record.steps = match max_steps {
             0 => BTreeMap::new(),
-            _ => build_steps(model, plan, &record.started_at, max_steps),
+            _ => build_steps(model, plan, &record.started_at, &saved_paths, max_steps),
         };
     }
     Some(record)
@@ -1019,7 +1090,8 @@ pub struct StepStats {
 
 #[derive(Debug, Clone, Default)]
 pub struct DocumentStats {
-    /// How many ok runs share the *current* document hash, whatever
+    /// How many ok runs share the *current* document hash, a resumed
+    /// run ([`HistoryRecord::resumed`]) not counted, whatever
     /// their count -- shown as `history: N of 3 runs` (issue #649)
     /// while below the threshold `whole_run` itself needs.
     pub same_hash_ok_count: usize,
@@ -1030,7 +1102,8 @@ pub struct DocumentStats {
     /// Shared with the header of every frame, never copied into it.
     pub per_step: Arc<BTreeMap<String, StepStats>>,
     /// Each phase's usual time and how often it did work, in plan
-    /// order, over the same runs `per_step` pools.
+    /// order, over the newest runs of any version that ran the whole
+    /// document.
     pub phases: Arc<Vec<PhaseUsual>>,
     run_figures: RefCell<Option<RunFigures>>,
 }
@@ -1113,11 +1186,22 @@ impl FinishedSteps {
 /// The newest `limit` successful runs of `records`, newest first --
 /// ties (an absent or unparseable `started_at`) sort last, never crash
 /// the sort.
-pub(crate) fn newest_ok(records: &[HistoryRecord], limit: usize) -> Vec<&HistoryRecord> {
-    let mut sorted: Vec<&HistoryRecord> = records
-        .iter()
-        .filter(|r| r.outcome == Outcome::Ok)
-        .collect();
+fn newest_ok(records: &[HistoryRecord], limit: usize) -> Vec<&HistoryRecord> {
+    newest(records.iter().filter(|r| r.outcome == Outcome::Ok), limit)
+}
+
+/// [`newest_ok`], of the runs that ran the whole document: never a
+/// resumed one that reused steps (issue #936).
+pub(crate) fn newest_whole_ok(records: &[HistoryRecord], limit: usize) -> Vec<&HistoryRecord> {
+    let whole_ok = |r: &&HistoryRecord| r.outcome == Outcome::Ok && !r.resumed;
+    newest(records.iter().filter(whole_ok), limit)
+}
+
+fn newest<'a>(
+    records: impl Iterator<Item = &'a HistoryRecord>,
+    limit: usize,
+) -> Vec<&'a HistoryRecord> {
+    let mut sorted: Vec<&HistoryRecord> = records.collect();
     sorted.sort_by(|a, b| {
         let ta = parse_instant(&a.started_at);
         let tb = parse_instant(&b.started_at);
@@ -1138,9 +1222,13 @@ pub fn compute_stats(
     current_hash: Option<&str>,
     plan: &PlanTree,
 ) -> DocumentStats {
+    // A resumed run (issue #936) says how long and how large each step
+    // it ran was, never how long the whole run is or where in it a
+    // step comes.
+    let whole_ok = newest_whole_ok(records, NEWEST_RUNS_FOR_STATS);
     let newest_ok = newest_ok(records, NEWEST_RUNS_FOR_STATS);
 
-    let same_hash: Vec<&HistoryRecord> = newest_ok
+    let same_hash: Vec<&HistoryRecord> = whole_ok
         .iter()
         .copied()
         .filter(|r| current_hash.is_some() && r.document_hash.as_deref() == current_hash)
@@ -1165,7 +1253,7 @@ pub fn compute_stats(
     };
 
     let mut keys: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
-    for r in &newest_ok {
+    for r in newest_ok.iter().chain(&whole_ok) {
         keys.extend(r.steps.keys().cloned());
     }
     let mut per_step = BTreeMap::new();
@@ -1177,11 +1265,11 @@ pub fn compute_stats(
         // Pooled across every ok run of this path, any hash
         // (DESIGN.md's "earlier versions" pooling) -- shown
         // generically for a step.
-        let start_s: Vec<f64> = newest_ok
+        let start_s: Vec<f64> = whole_ok
             .iter()
             .filter_map(|r| r.steps.get(key).map(|s| s.start_s))
             .collect();
-        let end_s: Vec<f64> = newest_ok
+        let end_s: Vec<f64> = whole_ok
             .iter()
             .filter_map(|r| r.steps.get(key).map(|s| s.end_s))
             .collect();
@@ -1382,6 +1470,7 @@ mod tests {
             ended_at: started_at.to_string(),
             outcome,
             wall_s,
+            resumed: false,
             effects_run: 1,
             tokens_sent: 0,
             tokens_received: 0,
@@ -1672,6 +1761,299 @@ mod tests {
         assert_eq!(stats.same_hash_ok_count, 20);
         let whole_run = stats.whole_run.unwrap();
         assert_eq!(whole_run.p50_s, 100.0);
+    }
+
+    /// The state of a resumed run (issue #936), a minute after the
+    /// run that saved it: `a` and `d` are the earlier run's, `b` is
+    /// this run's own.
+    fn resumed_state(b_completed_at: Option<&str>) -> Value {
+        serde_json::json!({
+            "prime": {"value": null, "meta": {"created_at": "2026-01-01T00:01:00.1Z", "completed_at": null, "error": null},
+                "a": {"value": 1, "meta": {"created_at": "2026-01-01T00:00:00Z", "completed_at": "2026-01-01T00:00:10Z"}},
+                "b": {"value": null, "meta": {"created_at": "2026-01-01T00:01:01Z", "completed_at": b_completed_at}},
+                "d": {"value": 1, "meta": {"created_at": "2026-01-01T00:00:20Z", "completed_at": "2026-01-01T00:00:30Z"}}
+            },
+            "runtime": {"last_run": {"run_id": "resumed", "started_at": "2026-01-01T00:01:00Z",
+                "completed_at": null, "document_hash": "h1"}}
+        })
+    }
+
+    /// A resumed run's ETA takes the steps it reuses as done, and
+    /// counts the ones it has yet to run again, saved or not. Which
+    /// those are can change with an event alone.
+    #[test]
+    fn a_resumed_runs_eta_counts_the_saved_steps_it_runs_again() {
+        let plan = compile_doc(
+            "effects:\n  - {type: tool, name: a, provider: shell, params: {command: \"true\"}}\n  - {type: tool, name: b, provider: shell, params: {command: \"true\"}}\n  - {type: tool, name: d, provider: shell, params: {command: \"true\"}}\n",
+        );
+        let usual = |name: &str, usual_s: f64| PhaseUsual {
+            name: name.to_string(),
+            usual_s: Some(usual_s),
+            worked_runs: 3,
+            runs: 3,
+        };
+        let stats = DocumentStats {
+            phases: Arc::new(vec![usual("a", 10.0), usual("b", 80.0), usual("d", 10.0)]),
+            ..Default::default()
+        };
+        let mut model = RunModel::new();
+        let mut eta = |event: Option<crate::observe::Event>, state: Option<&Value>, now: &str| {
+            if let Some(event) = event {
+                model.observe_event(&event);
+            }
+            if state.is_some() {
+                model.state_changed();
+            }
+            let mut before_b = resumed_state(None);
+            before_b["prime"].as_object_mut().unwrap().remove("b");
+            let state = state.unwrap_or(&before_b);
+            let header = draw_tile(&plan, &mut model, Some(state), now, &stats);
+            header.history_eta_ts.unwrap()
+        };
+        // Every saved step reads as it was saved until the run's first
+        // step starts.
+        assert_eq!(
+            eta(None, None, "2026-01-01T00:01:00.5Z"),
+            "2026-01-01T00:02:21+00:00"
+        );
+        let start_b = event_start(1, "prime.b", "2026-01-01T00:01:01Z");
+        assert_eq!(
+            eta(Some(start_b), None, "2026-01-01T00:01:05Z"),
+            "2026-01-01T00:02:31+00:00"
+        );
+        let b_finished = resumed_state(Some("2026-01-01T00:02:21Z"));
+        assert_eq!(
+            eta(None, Some(&b_finished), "2026-01-01T00:02:21Z"),
+            "2026-01-01T00:02:31+00:00"
+        );
+    }
+
+    fn event_start(id: i64, path: &str, ts: &str) -> crate::observe::Event {
+        crate::observe::Event::Start {
+            ts: ts.to_string(),
+            id: Some(id),
+            path: path.to_string(),
+            label: None,
+        }
+    }
+
+    fn event_end(id: i64, path: &str, ts: &str) -> crate::observe::Event {
+        crate::observe::Event::End {
+            ts: ts.to_string(),
+            id: Some(id),
+            path: path.to_string(),
+            ok: true,
+            ms: Some(1000),
+            error: None,
+            tokens_sent: None,
+            tokens_received: None,
+            tokens_cached_in: None,
+            tokens_cache_write: None,
+            cost_usd: None,
+        }
+    }
+
+    /// The final state of the resumed run [`resumed_state`] shows
+    /// running: `b` and `d` ran in it, and `a`, unless `reran_a`, is
+    /// still the earlier run's.
+    fn resumed_final_state(reran_a: bool) -> Value {
+        let mut state = resumed_state(Some("2026-01-01T00:01:05Z"));
+        let done = "2026-01-01T00:01:07Z";
+        state["prime"]["meta"]["completed_at"] = done.into();
+        state["runtime"]["last_run"]["completed_at"] = done.into();
+        state["prime"]["d"] = serde_json::json!({"value": 2, "meta": {
+            "created_at": "2026-01-01T00:01:05.5Z", "completed_at": done,
+            "tokens_sent": 7, "tokens_received": 1, "prompt_sent": "p"}});
+        if reran_a {
+            state["prime"]["a"]["meta"] = serde_json::json!({
+                "created_at": "2026-01-01T00:01:00.2Z", "completed_at": "2026-01-01T00:01:00.9Z"});
+        }
+        state
+    }
+
+    fn resumed_record(model: &RunModel, state: &Value, plan: &PlanTree) -> HistoryRecord {
+        build_record("/doc.yml", None, None, Some("cof"), state, model, plan).expect("a record")
+    }
+
+    /// Issue #936: the saved `a` and `d` finished in an earlier run,
+    /// so neither is a step of this one until it runs again.
+    #[test]
+    fn a_resumed_runs_record_holds_only_the_steps_it_ran() {
+        let plan = PlanTree::empty();
+        let mut model = RunModel::new();
+        let running = crate::model::ProcessState::Running;
+        model.observe(&resumed_state(None), &plan, running.clone());
+        model.observe(&resumed_final_state(false), &plan, running);
+        let record = resumed_record(&model, &resumed_final_state(false), &plan);
+        let steps: Vec<(&str, f64, u64)> = record
+            .steps
+            .iter()
+            .map(|(key, s)| (key.as_str(), s.start_s, s.passes))
+            .collect();
+        assert_eq!(steps, [("b", 1.0, 1), ("d", 5.5, 1)]);
+        let phases: Vec<(&str, f64, f64)> = record
+            .phases
+            .iter()
+            .map(|(name, phase)| (name.as_str(), phase.start_s, phase.end_s))
+            .collect();
+        assert_eq!(phases, [("b", 1.0, 5.0), ("d", 5.5, 7.0)]);
+    }
+
+    /// A step this run ran only the rest of is no measure of the whole
+    /// one: a `dynamic`, a `use` and a chain loop with a saved node
+    /// inside stay out of the record, and so does the total of a loop
+    /// body's step with a saved pass. The steps and passes this run ran
+    /// whole stay in.
+    #[test]
+    fn a_resumed_runs_record_leaves_out_the_steps_it_ran_only_part_of() {
+        let yaml = "effects:
+  - name: box
+    type: dynamic
+    effects:
+      - {name: x, type: tool, provider: json, params: {mode: parse, input: '1'}}
+      - {name: y, type: tool, provider: json, params: {mode: parse, input: '1'}}
+  - {name: gen, type: use, inline: 'effects: []'}
+  - name: each
+    type: loop
+    each: {in: input.list, as: n}
+    body:
+      - {name: p, type: tool, provider: json, params: {mode: parse, input: '1'}}
+      - {name: q, type: tool, provider: json, params: {mode: parse, input: '1'}}
+  - name: whole
+    type: dynamic
+    effects:
+      - {name: z, type: tool, provider: json, params: {mode: parse, input: '1'}}
+";
+        let dir = tempfile::tempdir().unwrap();
+        let doc = dir.path().join("do.yml");
+        std::fs::write(&doc, yaml).unwrap();
+        let program = crate::plan::compile(&doc, None, &indexmap::IndexMap::new())
+            .unwrap_or_else(|e| panic!("doesn't compile: {e}"));
+        let plan = PlanTree::from_program(&program);
+
+        let ran = |from_s: u32, to_s: u32| {
+            serde_json::json!({"value": 1, "meta": {
+                "created_at": format!("2026-01-01T00:01:{from_s:02}Z"),
+                "completed_at": format!("2026-01-01T00:01:{to_s:02}Z")}})
+        };
+        let saved = || {
+            serde_json::json!({"value": 1, "meta": {
+                "created_at": "2026-01-01T00:00:01Z", "completed_at": "2026-01-01T00:00:09Z"}})
+        };
+        let mut prime = ran(1, 20);
+        prime["box"] = ran(1, 3);
+        prime["box"]["x"] = saved();
+        prime["box"]["y"] = ran(1, 3);
+        prime["gen"] = ran(3, 5);
+        prime["gen"]["v"] = saved();
+        prime["gen"]["w"] = ran(3, 5);
+        prime["each"] = ran(5, 12);
+        prime["each"]["iter_0"] = serde_json::json!({"p": saved(), "q": ran(5, 7)});
+        prime["each"]["iter_1"] = serde_json::json!({"p": ran(7, 9), "q": ran(9, 12)});
+        prime["whole"] = ran(12, 20);
+        prime["whole"]["z"] = ran(12, 20);
+        let state = serde_json::json!({"prime": prime, "runtime": {"last_run": {
+            "run_id": "resumed", "document_hash": "h1", "started_at": "2026-01-01T00:01:00Z",
+            "completed_at": "2026-01-01T00:01:20Z"}}});
+        let mut model = RunModel::new();
+        model.observe(&state, &plan, crate::model::ProcessState::exited(false));
+        let record = resumed_record(&model, &state, &plan);
+        assert!(record.resumed);
+        let steps: Vec<(&str, f64)> = record
+            .steps
+            .iter()
+            .map(|(key, s)| (key.as_str(), s.busy_s))
+            .collect();
+        assert_eq!(
+            steps,
+            [
+                (OTHER_STEP, 2.0),
+                ("box.y", 2.0),
+                ("each.iter_*.q", 5.0),
+                ("each.iter_0.q", 2.0),
+                ("each.iter_1.p", 2.0),
+                ("each.iter_1.q", 3.0),
+                ("whole", 8.0),
+                ("whole.z", 8.0),
+            ]
+        );
+        assert_eq!(record.phases.keys().collect::<Vec<_>>(), ["whole"]);
+    }
+
+    /// The events are ahead of the state read with them: `d` has
+    /// started and ended again while the state still holds the
+    /// earlier run's `d`, whose tokens aren't this pass's own.
+    #[test]
+    fn a_step_run_again_never_takes_the_saved_nodes_tokens() {
+        let plan = PlanTree::empty();
+        let mut model = RunModel::new();
+        model.observe_event(&event_start(1, "prime.d", "2026-01-01T00:01:05.500Z"));
+        model.observe_event(&event_end(1, "prime.d", "2026-01-01T00:01:07.000Z"));
+        let mut lagging = resumed_state(Some("2026-01-01T00:01:05Z"));
+        lagging["prime"]["d"]["meta"]["prompt_sent"] = "p".into();
+        lagging["prime"]["d"]["meta"]["tokens_sent"] = 500.into();
+        lagging["prime"]["d"]["meta"]["tokens_received"] = 50.into();
+        let running = crate::model::ProcessState::Running;
+        model.observe(&lagging, &plan, running.clone());
+        model.observe(&resumed_final_state(false), &plan, running);
+        let record = resumed_record(&model, &resumed_final_state(false), &plan);
+        let d = &record.steps["d"];
+        assert_eq!(
+            (d.passes, d.tokens_sent, d.tokens_received),
+            (1, Some(7), Some(1))
+        );
+    }
+
+    /// A resumed run took as long as the part of the document it ran:
+    /// its steps' own times count, its wall time and offsets don't. A
+    /// resumed run that reused nothing ran the whole document.
+    #[test]
+    fn a_resumed_runs_wall_time_never_counts_toward_the_whole_runs_usual_time() {
+        let plan = PlanTree::empty();
+        let records = |reran_a: bool| -> Vec<HistoryRecord> {
+            let state = resumed_final_state(reran_a);
+            let mut model = RunModel::new();
+            model.observe(&state, &plan, crate::model::ProcessState::exited(false));
+            let record = resumed_record(&model, &state, &plan);
+            vec![record; 3]
+        };
+        let stats = compute_stats(&records(false), Some("h1"), &plan);
+        assert_eq!(stats.same_hash_ok_count, 0);
+        assert_eq!(stats.whole_run, None);
+        assert!(stats.phases.is_empty());
+        let b = stats.per_step["b"];
+        assert_eq!((b.count, b.busy_p50_s), (3, Some(4.0)));
+        assert_eq!((b.start_p50_s, b.end_p50_s), (None, None));
+
+        let stats = compute_stats(&records(true), Some("h1"), &plan);
+        assert_eq!(stats.whole_run.map(|r| r.p50_s), Some(7.0));
+        let phases: Vec<(&str, usize)> = stats
+            .phases
+            .iter()
+            .map(|phase| (phase.name.as_str(), phase.runs))
+            .collect();
+        assert_eq!(phases, [("a", 3), ("b", 3), ("d", 3)]);
+    }
+
+    /// An event's `ts` is cut to the millisecond, so a run's first
+    /// step can read as started just ahead of the run itself.
+    #[test]
+    fn a_step_started_in_the_runs_first_millisecond_is_recorded() {
+        let plan = PlanTree::empty();
+        let mut model = RunModel::new();
+        model.observe_event(&event_start(1, "prime.a", "2026-01-01T00:00:00.250Z"));
+        model.observe_event(&event_end(1, "prime.a", "2026-01-01T00:00:01.000Z"));
+        let state = serde_json::json!({
+            "runtime": {"last_run": {"run_id": "r1", "document_hash": "h1",
+                "started_at": "2026-01-01T00:00:00.250900Z", "completed_at": "2026-01-01T00:00:01.1Z"}},
+            "prime": {"value": 1, "meta": {"completed_at": "2026-01-01T00:00:01.1Z", "error": null},
+                "a": {"value": 1, "meta": {"created_at": "2026-01-01T00:00:00.250950Z",
+                    "completed_at": "2026-01-01T00:00:01.000100Z"}}}
+        });
+        let record = resumed_record(&model, &state, &plan);
+        assert!(record.steps.contains_key("a"));
+        let line = serde_json::to_string(&record).unwrap();
+        assert!(!line.contains("resumed"), "{line}");
     }
 
     #[test]
@@ -2210,15 +2592,6 @@ mod tests {
         .header
     }
 
-    fn start_event(id: i64, path: &str, ts: &str) -> crate::observe::Event {
-        crate::observe::Event::Start {
-            ts: ts.to_string(),
-            id: Some(id),
-            path: path.to_string(),
-            label: None,
-        }
-    }
-
     /// A stream of `progress` lines and reports leaves the figures as
     /// they are, and the ETA still moves with the time; a phase that
     /// starts has it worked out again.
@@ -2236,7 +2609,7 @@ mod tests {
             phases: Arc::new(vec![usual]),
             ..Default::default()
         };
-        model.observe_event(&start_event(3, "prime.b", "2026-01-01T00:00:02Z"));
+        model.observe_event(&event_start(3, "prime.b", "2026-01-01T00:00:02Z"));
         let first = draw_tile(&plan, &mut model, None, "2026-01-01T00:00:10Z", &stats);
         assert_eq!(first.usual_dev_pct, Some(50.0));
         assert!(Arc::ptr_eq(&first.history_step_usual, &stats.per_step));
@@ -2278,7 +2651,7 @@ mod tests {
         };
         assert_eq!(read(&stats), 2);
 
-        model.observe_event(&start_event(4, "prime.b", "2026-01-01T00:00:04Z"));
+        model.observe_event(&event_start(4, "prime.b", "2026-01-01T00:00:04Z"));
         let next = draw_tile(&plan, &mut model, None, "2026-01-01T00:00:10Z", &stats);
         assert_eq!(
             next.history_eta_ts.as_deref(),
@@ -2327,6 +2700,43 @@ mod tests {
         assert_eq!(eta_at_30s(&started, true), "2026-01-01T00:01:10+00:00");
     }
 
+    /// A container the saved run stopped in the middle of started, for a
+    /// resumed run (issue #936), with the first step this run runs in it.
+    #[test]
+    fn a_container_a_resumed_run_goes_on_with_started_in_this_run() {
+        let plan = compile_doc(
+            "effects:\n  - type: loop\n    name: tries\n    each: {in: input.items, as: item}\n    body:\n      - {type: tool, name: b, provider: shell, params: {command: \"true\"}}\n",
+        );
+        let usual = PhaseUsual {
+            name: "tries".to_string(),
+            usual_s: Some(60.0),
+            worked_runs: 3,
+            runs: 3,
+        };
+        let stats = DocumentStats {
+            phases: Arc::new(vec![usual]),
+            ..Default::default()
+        };
+        let node = |created_at: &str, completed_at: Option<&str>| json!({"value": null, "meta": {"created_at": created_at, "completed_at": completed_at}});
+        let mut state = json!({
+            "prime": node("2026-01-01T00:10:00.1Z", None),
+            "runtime": {"last_run": {"run_id": "r1", "started_at": "2026-01-01T00:10:00Z"}},
+        });
+        let mut tries = node("2026-01-01T00:00:00Z", None);
+        tries["iter_0"] = json!({
+            "b": node("2026-01-01T00:00:01Z", Some("2026-01-01T00:00:30Z"))
+        });
+        tries["iter_1"] = json!({"b": node("2026-01-01T00:10:05Z", None)});
+        state["prime"]["tries"] = tries;
+        let mut model = RunModel::new();
+        let now = "2026-01-01T00:10:25Z";
+        let header = draw_tile(&plan, &mut model, Some(&state), now, &stats);
+        assert_eq!(
+            header.history_eta_ts.as_deref(),
+            Some("2026-01-01T00:11:05+00:00")
+        );
+    }
+
     /// A run drawn after each of its steps reads each once when it
     /// finishes and once when the state brings its tokens, however many
     /// have finished before it, and comes to the sum of a run drawn
@@ -2344,7 +2754,7 @@ mod tests {
         for step in 0..STEPS {
             let start_ts = format!("2026-01-01T00:{:02}:{:02}Z", step / 60, step % 60);
             let id = step as i64;
-            model.observe_event(&start_event(id, "prime.a", &start_ts));
+            model.observe_event(&event_start(id, "prime.a", &start_ts));
             // Every fourth step's `end` line has its tokens; the others
             // get them from the state, a draw later.
             let on_the_end_line = (step % 4 == 0).then_some(100 + step);
