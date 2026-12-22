@@ -15529,25 +15529,6 @@ mod tape_frame_goldens {
         blanks
     }
 
-    /// Where a Flow frame's Story names the failed check by its state
-    /// path. §2.3 has it named by its items, as the Tape's row is, so
-    /// `buffer` is checked for that name here and not against the frame.
-    fn story_failure_cells(buffer: &ratatui::buffer::Buffer, mock: &MockFrame) -> Vec<(u16, u16)> {
-        let mut cells = Vec::new();
-        for y in 0..mock.height {
-            let want: Vec<char> = mock.cells[y as usize].iter().map(|c| c.0).collect();
-            let path: Vec<char> = "✗ prime.".chars().collect();
-            let Some(at) = want.windows(path.len()).position(|w| w == path) else {
-                continue;
-            };
-            let (from, to) = (at as u16 + 2, mock.width - 1);
-            let got: String = (from..to).map(|x| buffer[(x, y)].symbol()).collect();
-            assert!(got.starts_with("repo-b › coverage  "), "row {y}: {got:?}");
-            cells.extend((from..to).map(|x| (x, y)));
-        }
-        cells
-    }
-
     #[test]
     fn the_flows_story_names_the_failed_check_by_its_items() {
         for which in ["verify", "ended"] {
@@ -15609,9 +15590,7 @@ mod tape_frame_goldens {
             let got: String = (0..mock.width).map(|x| buffer[(x, y)].symbol()).collect();
             assert_eq!(got, want, "{name}: row {y}");
         }
-        let mut allowed = unstyled_blanks(&mock, &theme);
-        allowed.extend(story_failure_cells(buffer, &mock));
-        assert_matches_mock(buffer, &mock, name, &allowed);
+        assert_matches_mock(buffer, &mock, name, &unstyled_blanks(&mock, &theme));
     }
 
     /// The whole screen of the finished run.
@@ -15655,9 +15634,7 @@ mod tape_frame_goldens {
             })
             .unwrap();
         let buffer = terminal.backend().buffer();
-        let mut allowed = unstyled_blanks(&mock, &theme);
-        allowed.extend(story_failure_cells(buffer, &mock));
-        assert_matches_mock(buffer, &mock, name, &allowed);
+        assert_matches_mock(buffer, &mock, name, &unstyled_blanks(&mock, &theme));
     }
 
     /// What hangs from the phases takes rows only while every running
