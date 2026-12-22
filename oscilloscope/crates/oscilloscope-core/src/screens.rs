@@ -4799,11 +4799,24 @@ fn signal_loop_pass_tokens(loop_path: &str, flat: &BTreeMap<String, NodeMeta>) -
     (with_tokens.iter().sum(), with_tokens.len() as u64)
 }
 
-#[allow(clippy::too_many_arguments)]
 /// The newest finished (or handled-failed) row, by its own finish
 /// time (DESIGN.md §3.2: "the newest finished step") -- shared by
-/// every screen's status line.
+/// every screen's status line, and worked out once for each new state
+/// ([`RunModel::last_finished`]).
 pub(crate) fn last_finished_row(
+    rows: &[Row],
+    flat: &BTreeMap<String, NodeMeta>,
+    plan: &PlanTree,
+    model: &RunModel,
+    state: Option<&Value>,
+    run_start: Option<&str>,
+) -> Option<SignalLastFinished> {
+    model.last_finished(rows.len(), plan, || {
+        find_last_finished_row(rows, flat, plan, model, state, run_start)
+    })
+}
+
+fn find_last_finished_row(
     rows: &[Row],
     flat: &BTreeMap<String, NodeMeta>,
     plan: &PlanTree,
@@ -13111,6 +13124,50 @@ mod tests {
         )
         .expect("a newest step");
         assert_eq!(last_finished.name.fit(80, 0, 0).text, "store finished");
+    }
+
+    #[test]
+    fn last_finished_row_is_worked_out_once_for_each_state_event_and_folding() {
+        let plan = PlanTree::empty();
+        let started = "2026-10-08T11:05:00Z";
+        let flat = BTreeMap::from([(
+            "prime.store".to_string(),
+            tape_node(started, Some("2026-10-08T11:05:01Z")),
+        )]);
+        let row = |status| tape_row("prime.store", 1, "store", RowKind::Tool, status);
+        let is_found = |model: &RunModel, status| {
+            last_finished_row(&[row(status)], &flat, &plan, model, None, Some(started)).is_some()
+        };
+        let observe = |model: &mut RunModel| {
+            model.observe(&json!({}), &plan, crate::model::ProcessState::Running);
+        };
+        let mut model = RunModel::new();
+        assert!(!is_found(&model, StatusKind::Running));
+        // A redraw, with or without the rows built again.
+        assert!(!is_found(&model, StatusKind::Done));
+        observe(&mut model);
+        assert!(!is_found(&model, StatusKind::Done));
+
+        // The rows on the screen are the last state's until they are
+        // built again.
+        model.note_new_state();
+        assert!(!is_found(&model, StatusKind::Done));
+        observe(&mut model);
+        assert!(is_found(&model, StatusKind::Done));
+
+        model.observe_event(&crate::observe::Event::Start {
+            ts: started.to_string(),
+            id: None,
+            path: "prime.store".to_string(),
+            label: None,
+        });
+        observe(&mut model);
+        assert!(!is_found(&model, StatusKind::Running));
+
+        model.note_folding(true, &BTreeSet::new());
+        assert!(is_found(&model, StatusKind::Done));
+        model.note_folding(true, &BTreeSet::new());
+        assert!(is_found(&model, StatusKind::Running));
     }
 
     /// Issue #698's own status line across runs breaks a tied finish

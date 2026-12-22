@@ -4607,8 +4607,8 @@ yet to run again, names nothing. The names are rendered once for each state
 track is built once for each redraw, in time proportional to its rows.
 
 Every screen's status line names the newest finished step by the same rule (`step_name::step_name`):
-its phase, its passes' names and itself. `StepName::fit` shortens the name to the line's width,
-from the middle.
+its phase, its passes' names and itself. The step is worked out once for each new state or event,
+not on each redraw (`RunModel::last_finished`). `StepName::fit` makes every cut a narrow line needs.
 
 **Too little room.** `track::fit_rows` gives every lane its row first, then the running calls,
 taking from the lane with the most when they don't all fit, and shares what is left among the

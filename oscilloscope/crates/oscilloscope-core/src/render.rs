@@ -647,6 +647,7 @@ pub fn build_folded(
     fold_enabled: bool,
     expanded_quick_steps: &std::collections::BTreeSet<String>,
 ) -> RenderState {
+    model.note_folding(fold_enabled, expanded_quick_steps);
     let mut built = build(
         document, engine, plan, model, state, process, elapsed_s, now, log,
     );
