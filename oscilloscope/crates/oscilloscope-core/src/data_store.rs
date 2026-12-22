@@ -280,12 +280,23 @@ fn spaced_json(value: &Value) -> String {
     String::from_utf8(out).unwrap_or_default()
 }
 
+/// `text` without the escapes a command colours its output with.
+fn plain(text: &str) -> std::borrow::Cow<'_, str> {
+    match text.contains('\u{1b}') {
+        true => crate::engine::strip_ansi_escapes(text).into(),
+        false => text.into(),
+    }
+}
+
 fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn value_line(value: &Value, is_output: bool) -> String {
     let line = match value {
+        Value::String(text) if text.contains('\u{1b}') => {
+            return value_line(&Value::String(plain(text).into()), is_output);
+        }
         Value::String(text) if is_output && !crate::summary::is_json_shaped(value) => {
             crate::track::last_line(text).unwrap_or_default()
         }
@@ -296,6 +307,7 @@ fn value_line(value: &Value, is_output: bool) -> String {
 
 /// A step's error with its command by name, not by its place on disk.
 fn error_text(error: &str) -> String {
+    let error = &*plain(error);
     let command = error
         .find(" failed (exit ")
         .map(|end| &error[..end])
@@ -308,6 +320,7 @@ fn error_text(error: &str) -> String {
 
 /// The error on one line: what the command said, when it said something.
 fn error_line(error: &str) -> String {
+    let error = &*plain(error);
     let said = error
         .split_once(" failed (exit ")
         .and_then(|(_, rest)| rest.split_once(')'))
@@ -859,7 +872,7 @@ fn holds(value: &Value) -> String {
 fn body_of(value: &Value) -> Body {
     match value {
         Value::Null => Body::Nothing,
-        Value::String(text) => Body::Text(text.clone()),
+        Value::String(text) => Body::Text(plain(text).into()),
         other => Body::Json(other.clone()),
     }
 }
@@ -1160,32 +1173,44 @@ pub fn json_lines(value: &Value, width: usize) -> Vec<JsonLine> {
     out
 }
 
-fn inline_json(value: &Value, out: &mut JsonLine) {
-    let mark = |text: &str| (JsonTone::Punctuation, text.to_string());
+/// `value` on the line in `out`, which has `left` cells; `None` as soon
+/// as it is longer than that, and `out` is then a part of it.
+fn inline_json(value: &Value, left: &mut usize, out: &mut JsonLine) -> Option<()> {
+    fn put(tone: JsonTone, text: String, left: &mut usize, out: &mut JsonLine) -> Option<()> {
+        *left = left.checked_sub(text.chars().count())?;
+        out.push((tone, text));
+        Some(())
+    }
+    let mark = |text: &str, left: &mut usize, out: &mut JsonLine| {
+        put(JsonTone::Punctuation, text.to_string(), left, out)
+    };
     match value {
         Value::Array(items) => {
-            out.push(mark("["));
+            mark("[", left, out)?;
             for (i, item) in items.iter().enumerate() {
                 if i > 0 {
-                    out.push(mark(", "));
+                    mark(", ", left, out)?;
                 }
-                inline_json(item, out);
+                inline_json(item, left, out)?;
             }
-            out.push(mark("]"));
+            mark("]", left, out)
         }
         Value::Object(map) => {
-            out.push(mark("{"));
+            mark("{", left, out)?;
             for (i, (key, item)) in map.iter().enumerate() {
                 if i > 0 {
-                    out.push(mark(", "));
+                    mark(", ", left, out)?;
                 }
-                out.push((JsonTone::Key, spaced_json(&Value::from(key.as_str()))));
-                out.push(mark(": "));
-                inline_json(item, out);
+                let key = spaced_json(&Value::from(key.as_str()));
+                put(JsonTone::Key, key, left, out)?;
+                mark(": ", left, out)?;
+                inline_json(item, left, out)?;
             }
-            out.push(mark("}"));
+            mark("}", left, out)
         }
-        other => out.push((JsonTone::Value, spaced_json(other))),
+        // A text has a cell or more for each of its characters.
+        Value::String(text) if text.chars().nth(*left).is_some() => None,
+        other => put(JsonTone::Value, spaced_json(other), left, out),
     }
 }
 
@@ -1206,14 +1231,14 @@ fn push_json(
         Value::Object(map) => ("{", "}", map.len()),
         _ => ("", "", 0),
     };
-    // A value as JSON is never shorter than two cells an item.
-    let may_fit = len * 2 <= width;
+    // One with nothing to indent is on its line whatever its length.
+    let mut left = match len {
+        0 => usize::MAX,
+        _ => width.saturating_sub(cells(&line) + comma.len()),
+    };
     let mut short = line.clone();
-    if may_fit {
-        inline_json(value, &mut short);
+    if inline_json(value, &mut left, &mut short).is_some() {
         short.push(mark(comma.to_string()));
-    }
-    if len == 0 || (may_fit && cells(&short) <= width) {
         out.push(short);
         return;
     }
@@ -1682,6 +1707,29 @@ mod tests {
                 "}",
             ]
         );
+    }
+
+    /// Every container in a value is tried on one line, so a try costs
+    /// no more than that line.
+    #[test]
+    fn a_part_of_a_json_value_is_measured_only_up_to_the_width() {
+        for long in [json!(vec![7; 10_000]), json!([["x".repeat(10_000)]])] {
+            let (mut left, mut line) = (40, JsonLine::new());
+            assert_eq!(inline_json(&long, &mut left, &mut line), None);
+            let cells: usize = line.iter().map(|(_, text)| text.len()).sum();
+            assert!(cells <= 40, "{cells} cells were written");
+        }
+    }
+
+    #[test]
+    fn a_commands_colours_are_left_out_of_its_value_and_its_error() {
+        let red = "\u{1b}[31mred\u{1b}[0m text";
+        assert_eq!(body_of(&json!(red)), Body::Text("red text".to_string()));
+        assert_eq!(value_line(&json!(red), true), "red text");
+        assert_eq!(value_line(&json!(red), false), "red text");
+        let error = format!("/bin/make failed (exit 1): {red}");
+        assert_eq!(error_line(&error), "red text");
+        assert_eq!(error_text(&error), "make failed (exit 1): red text");
     }
 
     /// 2,000 stored values are listed well within a redraw interval.

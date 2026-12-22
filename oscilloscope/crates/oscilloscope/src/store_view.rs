@@ -29,6 +29,7 @@ const SIZE: usize = 8;
 /// The cells of a label (`By`, `Refer`) in the selected entry.
 const LABEL: usize = 9;
 
+#[derive(Debug, Clone, Copy, PartialEq)]
 struct Styles {
     text: Style,
     title: Style,
@@ -352,6 +353,44 @@ fn wrap_text(text: &str, width: usize) -> Vec<String> {
     out
 }
 
+/// The selected value's lines as last laid out. The screen is drawn ten
+/// times a second while a run goes on, and a value can be megabytes.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct ValueLines {
+    of: Option<ValueKey>,
+    lines: Vec<Spans>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct ValueKey {
+    path: String,
+    failed: bool,
+    body: Body,
+    width: usize,
+    styles: Styles,
+}
+
+impl ValueLines {
+    fn of(&mut self, entry: &SelectedEntry, width: usize, styles: &Styles) -> &[Spans] {
+        let is_same = self.of.as_ref().is_some_and(|of| {
+            (of.width, of.failed, &of.styles) == (width, entry.failed, styles)
+                && of.path == entry.path
+                && of.body == entry.body
+        });
+        if !is_same {
+            self.lines = body_lines(entry, width, styles);
+            self.of = Some(ValueKey {
+                path: entry.path.clone(),
+                failed: entry.failed,
+                body: entry.body.clone(),
+                width,
+                styles: *styles,
+            });
+        }
+        &self.lines
+    }
+}
+
 /// The value, whole, over lines of `width` cells.
 fn body_lines(entry: &SelectedEntry, width: usize, styles: &Styles) -> Vec<Spans> {
     match &entry.body {
@@ -509,7 +548,7 @@ fn path_line(names: &[String], width: usize, styles: &Styles) -> Line<'static> {
 fn draw_body(
     frame: &mut Frame,
     area: Rect,
-    lines: Vec<Spans>,
+    lines: &[Spans],
     scroll: Option<usize>,
     styles: &Styles,
 ) -> usize {
@@ -526,13 +565,11 @@ fn draw_body(
     let from = scroll.unwrap_or(0).min(max);
     let left = total - from;
     let shown = if left > height { height - 1 } else { left };
-    let mut out: Vec<Line> = lines
-        .into_iter()
-        .skip(from)
-        .take(shown)
+    let mut out: Vec<Line> = lines[from..from + shown]
+        .iter()
         .map(|spans| {
             let mut line = vec![Span::raw(" ")];
-            line.extend(spans);
+            line.extend(spans.iter().cloned());
             Line::from(line)
         })
         .collect();
@@ -572,6 +609,7 @@ pub fn draw_store_view(
     screen: &DataStoreScreen,
     list_top: usize,
     value_scroll: Option<usize>,
+    value_lines: &mut ValueLines,
     now: &str,
     zone: &dyn ClockZone,
     theme: &Theme,
@@ -708,7 +746,7 @@ pub fn draw_store_view(
                 .set_string(area.x + list_width as u16, y, "│", styles.pane);
         }
     }
-    let body = body_lines(entry, pane_width.saturating_sub(2), &styles);
+    let body = value_lines.of(entry, pane_width.saturating_sub(2), &styles);
     let in_value = |name: String| {
         let style = if value_scroll.is_some() {
             styles.accent
@@ -793,17 +831,50 @@ mod tests {
         assert_eq!(window_top(9, None, 3, 5), 0);
     }
 
+    #[test]
+    fn a_value_is_laid_out_again_only_when_something_it_depends_on_changes() {
+        let theme = |name| Styles::new(&Theme::for_name(name));
+        let dark = theme(crate::theme::ThemeName::CatppuccinMocha);
+        let terminal = theme(crate::theme::ThemeName::Terminal);
+        let entry = |path: &str, text: &str, failed| SelectedEntry {
+            path: path.to_string(),
+            names: Vec::new(),
+            by: None,
+            written: None,
+            took_s: None,
+            failed,
+            holds: String::new(),
+            reference: None,
+            usable_after: None,
+            body: Body::Text(text.to_string()),
+        };
+        let mut kept = ValueLines::default();
+        let first = entry("prime.a", "one two", false);
+        let at = kept.of(&first, 5, &dark).as_ptr();
+        assert_eq!(kept.of(&first.clone(), 5, &dark).as_ptr(), at);
+        for (entry, width, styles) in [
+            (entry("prime.a", "one two", false), 9, dark),
+            (entry("prime.a", "one two three", false), 9, dark),
+            (entry("prime.b", "one two three", false), 9, dark),
+            (entry("prime.b", "one two three", true), 9, dark),
+            (entry("prime.b", "one two three", true), 9, terminal),
+        ] {
+            let lines = kept.of(&entry, width, &styles).to_vec();
+            assert_eq!(lines, body_lines(&entry, width, &styles));
+        }
+    }
+
     /// The body of ten lines in five rows, scrolled by `scroll`.
     fn body(scroll: Option<usize>) -> (String, usize) {
         use ratatui::{Terminal, backend::TestBackend};
         let styles = Styles::new(&Theme::for_name(crate::theme::ThemeName::Terminal));
-        let lines = (0..10)
+        let lines: Vec<Spans> = (0..10)
             .map(|i| vec![Span::raw(format!("line {i}"))])
             .collect();
         let mut terminal = Terminal::new(TestBackend::new(40, 5)).unwrap();
         let mut max = 0;
         terminal
-            .draw(|f| max = draw_body(f, f.area(), lines, scroll, &styles))
+            .draw(|f| max = draw_body(f, f.area(), &lines, scroll, &styles))
             .unwrap();
         (terminal.backend().to_string(), max)
     }

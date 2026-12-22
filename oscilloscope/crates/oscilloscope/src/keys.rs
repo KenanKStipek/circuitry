@@ -173,6 +173,7 @@ pub struct App {
     /// The first line of the Store's value on the screen while the
     /// keys are in it; `None` while they are in the list.
     pub store_value_scroll: Option<usize>,
+    pub store_value_lines: crate::store_view::ValueLines,
     /// The Store as it was last drawn.
     pub store_drawn: crate::store_view::Drawn,
     /// Set when `q` was confirmed while the engine was still running
@@ -472,6 +473,7 @@ impl App {
             store_groups: Default::default(),
             store_list_top: 0,
             store_value_scroll: None,
+            store_value_lines: Default::default(),
             store_drawn: Default::default(),
             quit_when_finished: false,
             tree_scroll: 0,

@@ -15372,6 +15372,7 @@ fn draw_store(
         screen,
         app.store_list_top,
         app.store_value_scroll,
+        &mut app.store_value_lines,
         now,
         ctx.zone,
         ctx.theme,

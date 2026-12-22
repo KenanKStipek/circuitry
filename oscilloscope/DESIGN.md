@@ -2916,8 +2916,10 @@ between them. A phase not reached has no row.
 pane, and below it under that. Beside an entry the list has its `VALUE`
 column from 148 columns; above one it always does. The entry has its
 path, `By`, `Written`, `Holds` and `Refer`, then the value whole: text
-wrapped, JSON indented by two with short parts on one line and an
-object's keys in alphabetical order. Below the list it has only its
+wrapped and without a command's colour codes, JSON indented by two with
+short parts on one line and an object's keys in alphabetical order. Its
+lines are laid out again only when the value, the width or the theme
+changes (`store_view::ValueLines`). Below the list it has only its
 name, its reference and the value. A reference is never cut: a long one
 breaks at a dot. A failed step's entry has its error, and refers to
 `.meta.error`.
