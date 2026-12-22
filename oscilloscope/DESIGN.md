@@ -2766,8 +2766,10 @@ ended, the phase that used the most. It is the selection every screen
 shares (`App::selected_path`): a step selected elsewhere selects the
 innermost row over it. `enter` (`spending_view::Enter`) folds or opens
 a phase, from its own row or a lane's, and opens the step full-screen
-on a row that is a single call; the open step stays while the run
-moves on. The key bar names whichever of the two it does. The Help
+on a row that is a single call. The open step is the call itself, by
+its own path, so it stays when another call starts under its row, and
+`[`/`]` move it to any step that has started. `enter` or `esc` closes
+it. The key bar names whichever of the two `enter` does. The Help
 overlay lists these keys, the shared ones and the screen's symbols.
 
 **Sizes** (`spending_view::Sizes`). The chart has 16 rows from 40 rows

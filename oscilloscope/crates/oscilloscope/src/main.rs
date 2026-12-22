@@ -2474,7 +2474,9 @@ fn open_tool_target(
 }
 
 /// The Signal's model, built only while it is on display. While
-/// following it selects by itself, as it does on the run's own row.
+/// following it selects by itself, as it does on the run's own row. An
+/// open step is the shared selection; without one to show, the step
+/// closes, so that the keys act on the ledger that is drawn instead.
 fn build_signal_screen_if_active(
     app: &mut App,
     render_state: &oscilloscope_core::render::RenderState,
@@ -2497,12 +2499,18 @@ fn build_signal_screen_if_active(
         model,
         now,
     };
-    let selected = details_selection_path(app).filter(|_| !app.follow);
+    let selected = details_selection_path(app);
     let mut screen = oscilloscope_core::spending_screen::SpendingScreen::build(
         &source,
         &render_state.rows,
-        selected.as_deref(),
+        selected.as_deref().filter(|_| !app.follow),
     );
+    if app.tape_fullscreen_step {
+        if let Some(path) = &selected {
+            screen.show_step(&source, path);
+        }
+        app.tape_fullscreen_step = screen.open_step.is_some();
+    }
     screen.spending.add_tool_targets(&mut |transcript| {
         open_tool_target(transcript, &mut app.flow_tool_targets)
     });
@@ -2527,7 +2535,7 @@ fn focused_agent_transcript_path(
     let step = match app.screen {
         Screen::Tape => tape_screen.and_then(|t| t.selected.as_ref()),
         Screen::Flow => flow_screen.and_then(|f| f.selected_step.as_ref()),
-        Screen::Signal => signal_screen.and_then(|t| t.selected.as_ref()),
+        Screen::Signal => signal_screen.and_then(|t| t.open_step.as_ref()),
         Screen::Store => store_screen.and_then(|t| t.selected.as_ref()),
     }?;
     match &step.detail {
@@ -8752,6 +8760,173 @@ mod tests {
         );
     }
 
+    /// A run on the Signal: each state osi reads, each key and what is
+    /// then drawn, as in `run_tui`'s loop.
+    struct SignalRun {
+        app: App,
+        model: RunModel,
+        state: serde_json::Value,
+    }
+
+    impl SignalRun {
+        const NOW: &'static str = "2026-01-01T00:00:09Z";
+
+        /// The prompt `build` runs in its pass `index`.
+        fn start_pass(&mut self, index: u64) {
+            self.state["prime"]["build"][format!("iter_{index}")] = serde_json::json!({
+                "value": null, "meta": {"created_at": "2026-01-01T00:00:02Z"},
+                "ask": {"value": null, "meta": {"created_at": "2026-01-01T00:00:02Z",
+                    "adapter": "openai", "prompt_sent": "Which files?"}},
+            });
+        }
+
+        fn new() -> Self {
+            let mut app = App::new(false);
+            app.screen = oscilloscope_core::screens::Screen::Signal;
+            let state = serde_json::json!({
+                "runtime": {"last_run": {"started_at": "2026-01-01T00:00:00Z"}},
+                "prime": {"value": null, "meta": {"created_at": "2026-01-01T00:00:00Z"},
+                    "build": {"value": null, "meta": {"created_at": "2026-01-01T00:00:01Z",
+                        "progress": {"done": 0, "total": 3}}}}
+            });
+            let model = RunModel::new();
+            let mut run = SignalRun { app, model, state };
+            run.start_pass(0);
+            run
+        }
+
+        fn screen(&mut self) -> String {
+            let plan = PlanTree::empty();
+            let rendered = oscilloscope_core::render::build_folded(
+                "do-thing.yml",
+                "cof",
+                &plan,
+                &mut self.model,
+                Some(&self.state),
+                ProcessState::Running,
+                9.0,
+                Self::NOW,
+                &[],
+                true,
+                &Default::default(),
+            );
+            self.app.reconcile_folding(&rendered.rows);
+            self.app.flow_rows = rendered.unfolded_rows.clone();
+            let screen = build_signal_screen_if_active(
+                &mut self.app,
+                &rendered,
+                &plan,
+                &self.model,
+                Some(&self.state),
+                Self::NOW,
+            );
+            let ctx = tui::DrawCtx {
+                theme: &theme::Theme::for_name(theme::ThemeName::CatppuccinMocha),
+                theme_banner: None,
+                zone: &LocalZone,
+                no_animation: true,
+            };
+            let backend = ratatui::backend::TestBackend::new(120, 30);
+            let mut terminal = ratatui::Terminal::new(backend).unwrap();
+            let (app, state) = (&mut self.app, Some(&self.state));
+            let screen = screen.as_ref();
+            terminal
+                .draw(|f| {
+                    tui::draw(
+                        f,
+                        &rendered,
+                        None,
+                        &[],
+                        app,
+                        state,
+                        &ctx,
+                        0,
+                        Self::NOW,
+                        None,
+                        None,
+                        None,
+                        screen,
+                        None,
+                    )
+                })
+                .unwrap();
+            let cells = terminal.backend().buffer().content().iter();
+            cells.map(|cell| cell.symbol()).collect()
+        }
+
+        fn press(&mut self, code: event::KeyCode) -> String {
+            let key = event::KeyEvent::from(code);
+            self.app.handle_key(key, &[], &[], true, false, &[]);
+            self.screen()
+        }
+    }
+
+    const LEDGER_HEAD: &str = "CALLS";
+
+    #[test]
+    fn the_signals_open_step_stays_when_another_call_starts_under_its_row() {
+        let mut run = SignalRun::new();
+        assert!(run.screen().contains(LEDGER_HEAD));
+        let opened = run.press(event::KeyCode::Enter);
+        assert!(opened.contains("ask · Selected"), "{opened}");
+        assert!(!opened.contains(LEDGER_HEAD));
+        run.start_pass(1);
+        let later = run.screen();
+        assert!(later.contains("ask · Selected"), "{later}");
+        assert_eq!(
+            run.app.selected_path.as_deref(),
+            Some("prime.build.iter_0.ask")
+        );
+    }
+
+    #[test]
+    fn enter_opens_the_signals_step_and_closes_it() {
+        let mut run = SignalRun::new();
+        run.screen();
+        assert!(!run.press(event::KeyCode::Enter).contains(LEDGER_HEAD));
+        assert!(run.press(event::KeyCode::Enter).contains(LEDGER_HEAD));
+        assert!(!run.press(event::KeyCode::Enter).contains(LEDGER_HEAD));
+        assert!(run.press(event::KeyCode::Esc).contains(LEDGER_HEAD));
+    }
+
+    /// `[` and `]` go to every step that has started, whether or not it
+    /// is a row's only call.
+    #[test]
+    fn the_signals_open_step_moves_to_a_loop_and_to_a_loops_call() {
+        let mut run = SignalRun::new();
+        run.screen();
+        run.press(event::KeyCode::Enter);
+        run.start_pass(1);
+        run.screen();
+        for (code, path, title) in [
+            (']', "prime.build.iter_1.ask", "ask · Selected"),
+            ('[', "prime.build", "build · Selected"),
+        ] {
+            let mut at_path = false;
+            for _ in 0..5 {
+                let screen = run.press(event::KeyCode::Char(code));
+                assert!(!screen.contains(LEDGER_HEAD), "{screen}");
+                at_path = run.app.selected_path.as_deref() == Some(path);
+                if at_path {
+                    assert!(screen.contains(title), "{screen}");
+                    break;
+                }
+            }
+            assert!(at_path, "`{code}` gets to {path}");
+        }
+    }
+
+    /// The keys must not stay with a step that isn't drawn.
+    #[test]
+    fn the_signals_open_step_closes_when_its_step_is_gone() {
+        let mut run = SignalRun::new();
+        run.screen();
+        run.press(event::KeyCode::Enter);
+        run.app.selected_path = Some("prime.elsewhere".to_string());
+        assert!(run.screen().contains(LEDGER_HEAD));
+        assert!(!run.app.tape_fullscreen_step);
+    }
+
     fn agent_running_state_for_transcript_path_test() -> serde_json::Value {
         // Issue #704 rule 2: the Store only lists a step as a store
         // at all once it has tokens of its own -- a running agent's
@@ -8833,11 +9008,12 @@ mod tests {
             model: &model,
             now: "2026-01-01T00:00:01Z",
         };
-        let signal_screen = oscilloscope_core::spending_screen::SpendingScreen::build(
+        let mut signal_screen = oscilloscope_core::spending_screen::SpendingScreen::build(
             &source,
             &rendered.rows,
             Some("prime.fix"),
         );
+        signal_screen.show_step(&source, "prime.fix");
         let kinds: std::collections::BTreeMap<String, oscilloscope_core::render::RowKind> =
             rendered
                 .unfolded_rows

@@ -183,7 +183,8 @@ pub struct Drawn {
 pub enum Enter {
     #[default]
     Nothing,
-    OpenStep,
+    /// Opens the step at this path full-screen.
+    OpenStep(String),
     /// Opens or folds the phase at this path: `true` when it is open.
     Fold(String, bool),
 }
@@ -299,9 +300,10 @@ pub fn draw(
         LedgerLine::Under(_, row) => Some(*row),
         _ => None,
     });
-    let enter = match (row, selected_phase) {
-        (Some(row), _) if row.only_call.is_some() => Enter::OpenStep,
-        (Some(_), Some(phase)) if !phase.row.children.is_empty() => {
+    let only_call = row.and_then(|row| row.only_call.clone());
+    let enter = match (only_call, row, selected_phase) {
+        (Some(call), ..) => Enter::OpenStep(call),
+        (None, Some(_), Some(phase)) if !phase.row.children.is_empty() => {
             let is_open = lines.iter().any(|line| match line {
                 LedgerLine::Under(_, row) => phase.row.children.contains(row),
                 _ => false,
@@ -984,7 +986,7 @@ mod tests {
             },
             now_ts: String::new(),
             selected_row: None,
-            selected: None,
+            open_step: None,
             last_finished: None,
             head: TapeHead::Normal,
         }
@@ -1153,7 +1155,7 @@ mod tests {
         screen.selected_row = Some("prime.plan".to_string());
         let none = BTreeMap::new();
         let drawn = draw_at((120, 30), &screen, 0.0, &none).0;
-        assert_eq!(drawn.enter, Enter::OpenStep);
+        assert_eq!(drawn.enter, Enter::OpenStep("prime.plan.ask".to_string()));
         screen.selected_row = Some("prime.ship".to_string());
         let drawn = draw_at((120, 30), &screen, 0.0, &none).0;
         assert_eq!(drawn.enter, Enter::Nothing);

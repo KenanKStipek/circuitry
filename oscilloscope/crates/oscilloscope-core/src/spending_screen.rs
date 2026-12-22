@@ -18,8 +18,8 @@ pub struct SpendingScreen {
     pub now_ts: String,
     /// The path of the ledger's selected row, which may be folded away.
     pub selected_row: Option<String>,
-    /// The step `enter` opens: the selected row's only call.
-    pub selected: Option<FocusedStep>,
+    /// The step shown full-screen in place of the chart and the ledger.
+    pub open_step: Option<FocusedStep>,
     pub last_finished: Option<SignalLastFinished>,
     pub head: TapeHead,
 }
@@ -38,20 +38,6 @@ impl SpendingScreen {
         let row = selected_path
             .and_then(|path| spending.row_holding(path))
             .or_else(|| spending.default_row());
-        let selected = row.and_then(|row| {
-            let call = row.only_call.as_deref()?;
-            let row = source.rows.iter().find(|row| row.path == call)?;
-            Some(build_focused_step(
-                row,
-                source.flat,
-                source.plan,
-                source.model,
-                source.state,
-                source.now,
-                header.run_end_ts.as_deref(),
-                header,
-            ))
-        });
         let run_start_ts = header.run_start_ts.as_deref();
         SpendingScreen {
             now_ts: header
@@ -59,11 +45,31 @@ impl SpendingScreen {
                 .clone()
                 .unwrap_or_else(|| source.now.to_string()),
             selected_row: row.map(|row| row.path.clone()),
-            selected,
+            open_step: None,
             last_finished: last_finished_row(folded_rows, source.flat, source.plan, run_start_ts),
             head: build_run_head(run_start_ts, header, folded_rows, source.flat),
             spending,
         }
+    }
+
+    /// Shows the step at `path` full-screen. The path is the shared
+    /// selection and not a row's only call: that row can get a second
+    /// call while the step is open, and `[` and `]` move to steps the
+    /// ledger has no row for.
+    pub fn show_step(&mut self, source: &SpendingSource<'_>, path: &str) {
+        let row = source.rows.iter().find(|row| row.path == path);
+        self.open_step = row.map(|row| {
+            build_focused_step(
+                row,
+                source.flat,
+                source.plan,
+                source.model,
+                source.state,
+                source.now,
+                source.header.run_end_ts.as_deref(),
+                source.header,
+            )
+        });
     }
 }
 

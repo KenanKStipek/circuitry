@@ -9522,13 +9522,13 @@ fn draw_signal(
         ctx,
         now,
     );
-    if app.tape_fullscreen_step && screen.selected.is_some() {
+    if app.tape_fullscreen_step && screen.open_step.is_some() {
         let keys = fullscreen_step_key_bar_items(true);
         draw_key_bar(frame, sections[3], &keys, ctx);
         draw_focused_step_detail(
             frame,
             sections[1],
-            screen.selected.as_ref(),
+            screen.open_step.as_ref(),
             transcript_view,
             now,
             app,
@@ -9593,7 +9593,7 @@ fn signal_key_bar_items(
     let mut items = vec![("↑↓", "Select")];
     match enter {
         Enter::Nothing => {}
-        Enter::OpenStep => items.push(("enter", "Open")),
+        Enter::OpenStep(_) => items.push(("enter", "Open")),
         Enter::Fold(..) => items.push(("enter", "Fold")),
     }
     if width >= 100 {
@@ -19785,7 +19785,7 @@ mod golden_tests {
             now: "t1",
         };
         let screen = oscilloscope_core::spending_screen::SpendingScreen {
-            selected: Some(step),
+            open_step: Some(step),
             ..oscilloscope_core::spending_screen::SpendingScreen::build(
                 &source,
                 &rendered.rows,

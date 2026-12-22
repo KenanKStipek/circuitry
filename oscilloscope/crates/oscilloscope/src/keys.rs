@@ -511,13 +511,17 @@ impl App {
 
     /// `enter` on the Signal. An open step stays while the run moves on.
     fn signal_enter(&mut self) {
+        if self.tape_fullscreen_step {
+            self.tape_fullscreen_step = false;
+            return;
+        }
         match self.signal_enter.clone() {
             Enter::Nothing => {}
             Enter::Fold(phase, is_open) => {
                 self.signal_opened.insert(phase, !is_open);
             }
-            Enter::OpenStep => {
-                self.select_tree_path(self.signal_selected.clone());
+            Enter::OpenStep(call) => {
+                self.select_tree_path(Some(call));
                 self.follow = false;
                 self.tape_fullscreen_step = true;
             }
@@ -1055,9 +1059,10 @@ impl App {
             KeyCode::Enter if self.screen == Screen::Flow && self.flow_has_selection => {
                 self.tape_fullscreen_step = !self.tape_fullscreen_step;
             }
-            // Issue #678 (design v1 §4): ⏎ on the Tape, or on Signal,
-            // opens the selected row's own step full-screen -- `esc`
-            // or ⏎ again returns to the list.
+            // Issue #678 (design v1 §4): ⏎ on the Tape opens the
+            // selected row's own step full-screen -- `esc` or ⏎ again
+            // returns to the list. The Signal does the same on a row
+            // that is a single call (`signal_enter`).
             KeyCode::Enter if self.screen == Screen::Tape => {
                 self.tape_fullscreen_step = !self.tape_fullscreen_step;
             }
@@ -3534,10 +3539,11 @@ mod tests {
     /// The opened step stays selected when the run moves on.
     #[test]
     fn enter_opens_the_signals_single_call_and_esc_closes_it() {
-        let mut app = signal_app("prime.a", Enter::OpenStep);
+        let call = "prime.a.ask".to_string();
+        let mut app = signal_app("prime.a", Enter::OpenStep(call));
         app.handle_key(key(KeyCode::Enter), &[], &[], true, false, &[]);
         assert!(app.tape_fullscreen_step && !app.follow);
-        assert_eq!(app.selected_path.as_deref(), Some("prime.a"));
+        assert_eq!(app.selected_path.as_deref(), Some("prime.a.ask"));
         app.handle_key(key(KeyCode::Esc), &[], &[], true, false, &[]);
         assert!(!app.tape_fullscreen_step);
     }
