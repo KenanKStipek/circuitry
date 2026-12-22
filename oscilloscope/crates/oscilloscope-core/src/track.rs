@@ -20,7 +20,8 @@ pub struct Phase {
     pub time_s: Option<f64>,
     /// Sent and received by every call under it, once finished.
     pub tokens: Option<u64>,
-    /// What failed, warned and was decided in it, once finished.
+    /// What failed, warned and was decided in it, once finished: a
+    /// running phase shows its calls instead.
     pub hangers: std::rc::Rc<[Hanger]>,
 }
 
@@ -213,7 +214,9 @@ pub(crate) fn build_track(host: &str, edges: Option<(Station, Station)>, ctx: Ct
         .copied()
         .filter(|r| r.kind != RowKind::Report && !is_only_a_decision(r, ctx))
         .collect();
-    let hangers = crate::hangers::phase_hangers(host, &all_steps, &steps, run_ended, ctx);
+    let hangers = crate::hangers::phase_hangers(host, &all_steps, &steps, ctx);
+    let shows_hangers =
+        |status: StatusKind| !is_live(status) && (run_ended || status != StatusKind::Pending);
     let phases = steps
         .iter()
         .zip(hangers)
@@ -226,7 +229,11 @@ pub(crate) fn build_track(host: &str, edges: Option<(Station, Station)>, ctx: Ct
             tokens: (edge_style(r.status.kind) == EdgeStyle::Past)
                 .then(|| crate::rail::finished_subtree_tokens(&r.path, ctx))
                 .flatten(),
-            hangers,
+            hangers: if shows_hangers(r.status.kind) {
+                hangers
+            } else {
+                Default::default()
+            },
         })
         .collect();
     let opened = steps

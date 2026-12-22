@@ -13,30 +13,36 @@ use crate::model::{RunStatus, StatusKind};
 use crate::plan::{Flow, PlanEntryKind, normalize_pass_segments};
 use crate::render::{Row, RowKind};
 use crate::sightings::{Said, SaidAt, Sighting};
-use crate::track::{TrackCtx, children, is_live, later_steps, pass_index};
+use crate::track::{TrackCtx, children, later_steps, pass_index};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 
-/// One of the things hanging from a phase, `times` for the same step
-/// saying the same thing more than once.
+/// When something was seen; `None` when neither the state nor an event
+/// says.
+pub type SeenAt = Option<String>;
+
+/// One of the things hanging from a phase, with a time for each time
+/// the same step said the same thing, oldest first.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Hanger {
     Failed {
         name: String,
         /// The failure stopped at a step that carried on.
         handled: bool,
-        times: usize,
+        times: Vec<SeenAt>,
     },
     Warning {
         message: String,
-        times: usize,
+        times: Vec<SeenAt>,
     },
     Else {
         name: String,
-        times: usize,
+        times: Vec<SeenAt>,
     },
-    /// How many `if`s took `then`.
-    Routine(usize),
+    /// Every `if` that took `then`, counted together.
+    Routine {
+        times: Vec<SeenAt>,
+    },
 }
 
 impl Hanger {
@@ -45,17 +51,18 @@ impl Hanger {
             Hanger::Failed { .. } => Some('✗'),
             Hanger::Warning { .. } => Some('▲'),
             Hanger::Else { .. } => Some('◆'),
-            Hanger::Routine(_) => None,
+            Hanger::Routine { .. } => None,
         }
     }
 
     /// The text after the glyph.
     pub fn words(&self) -> String {
-        let (text, times) = match self {
-            Hanger::Failed { name, times, .. } => (format!("{name} failed"), *times),
-            Hanger::Warning { message, times } => (message.clone(), *times),
-            Hanger::Else { name, times } => (format!("{name} → else"), *times),
-            Hanger::Routine(count) => return format!("+{count} routine"),
+        let times = self.times().len();
+        let text = match self {
+            Hanger::Failed { name, .. } => format!("{name} failed"),
+            Hanger::Warning { message, .. } => message.clone(),
+            Hanger::Else { name, .. } => format!("{name} → else"),
+            Hanger::Routine { .. } => return format!("+{times} routine"),
         };
         if times > 1 {
             format!("{text} ×{times}")
@@ -64,12 +71,21 @@ impl Hanger {
         }
     }
 
-    fn times_mut(&mut self) -> &mut usize {
+    pub fn times(&self) -> &[SeenAt] {
         match self {
             Hanger::Failed { times, .. }
             | Hanger::Warning { times, .. }
             | Hanger::Else { times, .. }
-            | Hanger::Routine(times) => times,
+            | Hanger::Routine { times } => times,
+        }
+    }
+
+    fn times_mut(&mut self) -> &mut Vec<SeenAt> {
+        match self {
+            Hanger::Failed { times, .. }
+            | Hanger::Warning { times, .. }
+            | Hanger::Else { times, .. }
+            | Hanger::Routine { times } => times,
         }
     }
 }
@@ -115,11 +131,12 @@ struct Hung {
 }
 
 impl Hung {
-    fn add(&mut self, step: &str, hanger: Hanger) {
+    fn add(&mut self, step: &str, mut hanger: Hanger) {
         let handled = matches!(hanger, Hanger::Failed { handled: true, .. });
         let key = (normalize_pass_segments(step), handled, hanger.words());
         if let Some(&at) = self.seen.get(&key) {
-            *self.hangers[at].times_mut() += 1;
+            let times = std::mem::take(hanger.times_mut());
+            self.hangers[at].times_mut().extend(times);
         } else {
             self.seen.insert(key, self.hangers.len());
             self.hangers.push(hanger);
@@ -151,14 +168,13 @@ impl KeptHangers {
 }
 
 /// The hangers of each of `phases`, the steps of the level `host` that
-/// are phases, among all its `steps`. A phase that is still running
-/// or waiting has none. Worked out once for each new event or state,
-/// however often it is drawn.
+/// are phases, among all its `steps`, with what a running one has had
+/// so far. Worked out once for each new event or state, however often
+/// it is drawn.
 pub(crate) fn phase_hangers(
     host: &str,
     steps: &[&Row],
     phases: &[&Row],
-    run_ended: bool,
     ctx: &TrackCtx<'_>,
 ) -> Vec<Rc<[Hanger]>> {
     if phases.is_empty() {
@@ -169,7 +185,7 @@ pub(crate) fn phase_hangers(
             return kept.each.clone();
         }
     }
-    let each: Vec<Rc<[Hanger]>> = find_hangers(host, steps, phases, run_ended, ctx)
+    let each: Vec<Rc<[Hanger]>> = find_hangers(host, steps, phases, ctx)
         .into_iter()
         .map(Rc::from)
         .collect();
@@ -188,7 +204,6 @@ fn find_hangers(
     host: &str,
     steps: &[&Row],
     phases: &[&Row],
-    run_ended: bool,
     ctx: &TrackCtx<'_>,
 ) -> Vec<Vec<Hanger>> {
     let mut by_step = HashMap::new();
@@ -204,20 +219,16 @@ fn find_hangers(
         by_step,
         whole: phases[0].path == host,
     };
-    let shows: Vec<bool> = phases
-        .iter()
-        .map(|p| !is_live(p.status.kind) && (run_ended || p.status.kind != StatusKind::Pending))
-        .collect();
     let mut hung: Vec<Hung> = phases.iter().map(|_| Hung::default()).collect();
     for (row, handled) in failed_steps(ctx) {
-        if let Some(at) = owners.of_step(&row.path).filter(|&at| shows[at]) {
+        if let Some(at) = owners.of_step(&row.path) {
             let name = failed_step_name(row, ctx);
             hung[at].add(
                 &row.path,
                 Hanger::Failed {
                     name,
                     handled,
-                    times: 1,
+                    times: vec![failed_at(row, ctx)],
                 },
             );
         }
@@ -227,12 +238,13 @@ fn find_hangers(
             continue;
         };
         let at = owners.of_event(heard.path, heard.sighting.after.as_deref());
-        if let Some(at) = at.filter(|&at| shows[at]) {
+        if let Some(at) = at {
             let message = message.clone();
-            hung[at].add(heard.path, Hanger::Warning { message, times: 1 });
+            let times = vec![heard.sighting.ts.clone()];
+            hung[at].add(heard.path, Hanger::Warning { message, times });
         }
     }
-    let mut routine = vec![0; phases.len()];
+    let mut routine: Vec<Vec<SeenAt>> = vec![Vec::new(); phases.len()];
     let mut names = IfNames::default();
     for heard in in_order(ctx.model.sightings().decisions(), host) {
         let (name, named) = names.of(&heard, ctx);
@@ -241,20 +253,29 @@ fn find_hangers(
             continue;
         }
         let at = owners.of_event(heard.path, heard.sighting.after.as_deref());
-        let Some(at) = at.filter(|&at| shows[at]) else {
+        let Some(at) = at else {
             continue;
         };
+        let times = vec![heard.sighting.ts.clone()];
         if *heard.said == Said::Else {
-            hung[at].add(heard.path, Hanger::Else { name, times: 1 });
+            hung[at].add(heard.path, Hanger::Else { name, times });
         } else {
-            routine[at] += 1;
+            routine[at].extend(times);
         }
     }
     hung.into_iter()
         .zip(routine)
-        .map(|(mut phase, routine)| {
-            if routine > 0 {
-                phase.hangers.push(Hanger::Routine(routine));
+        .map(|(mut phase, times)| {
+            for hanger in &mut phase.hangers {
+                if let Hanger::Failed { times, .. } = hanger {
+                    times.sort_by_cached_key(|ts| {
+                        let at = ts.as_deref().and_then(crate::diff::parse_instant);
+                        (at.is_none(), at)
+                    });
+                }
+            }
+            if !times.is_empty() {
+                phase.hangers.push(Hanger::Routine { times });
             }
             phase.hangers
         })
@@ -304,6 +325,16 @@ fn failed_steps<'a>(ctx: &TrackCtx<'a>) -> Vec<(&'a Row, bool)> {
     }
     out.reverse();
     out
+}
+
+fn failed_at(row: &Row, ctx: &TrackCtx<'_>) -> SeenAt {
+    let node = ctx.flat.get(&row.path);
+    node.and_then(|n| n.completed_at.clone())
+        .or_else(|| {
+            let kept = ctx.model.last_step_interval(&row.path)?;
+            Some(kept.end_ts.clone())
+        })
+        .or_else(|| node?.created_at.clone())
 }
 
 /// A failed step's name, as a call's row has it: the pass's label when
@@ -740,6 +771,68 @@ mod tests {
         assert_eq!(texts(&track, "work"), [""; 0]);
     }
 
+    /// `event` with its time `s` seconds in.
+    fn at(s: u32, mut event: Value) -> Value {
+        event["ts"] = json!(format!("2026-01-01T00:00:{s:02}Z"));
+        event
+    }
+
+    /// Every phase has when each thing happened in it, the running one
+    /// too; the track leaves the running one's out.
+    #[test]
+    fn each_hanger_keeps_its_times_and_a_running_phase_has_its_own() {
+        let steps = format!(
+            "- type: loop\n  name: each\n  each: {{in: input.items, as: n}}\n  body:\n    - {}\n    - {}\n    - {}",
+            if_of("gate", "false"),
+            if_of("tidy", "true"),
+            tool("lint", "on_error: continue, "),
+        );
+        let ts = |s: u32| format!("2026-01-01T00:00:{s:02}Z");
+        let pass = |end: u32| {
+            json!({
+                "gate": done(json!({"branch": "else"})),
+                "tidy": done(json!({"branch": "then"})),
+                "lint": done(json!({"error": "exit 1", "completed_at": ts(end)})),
+            })
+        };
+        // The second pass, run beside the first, failed before it.
+        let each = json!({"iter_0": pass(9), "iter_1": pass(7)});
+        let work = holding(running(), json!({"each": holding(running(), each)}));
+        let state = json!({"prime": {"meta": {"created_at": AT}, "work": work}});
+        let path = |n: usize, name: &str| format!("prime.work.each.iter_{n}.{name}");
+        let mut model = crate::model::RunModel::new();
+        for event in [
+            at(1, decision(&path(0, "gate"), "else")),
+            at(2, decision(&path(0, "tidy"), "then")),
+            at(3, report("prime.work", "warning", "slow")),
+            at(4, decision(&path(1, "gate"), "else")),
+            at(5, decision(&path(1, "tidy"), "then")),
+        ] {
+            model.observe_event(&crate::observe::parse_event(&event).unwrap());
+        }
+        let track = track_with(&work_of(&steps), &state, &mut model);
+        assert_eq!(texts(&track, "work"), [""; 0]);
+        let kept = model.hangers.borrow();
+        let work = &kept.as_ref().unwrap().each[0];
+        let got: Vec<(String, Vec<SeenAt>)> = work
+            .iter()
+            .map(|h| (h.words(), h.times().to_vec()))
+            .collect();
+        let want = |words: &str, times: &[u32]| {
+            let times: Vec<SeenAt> = times.iter().map(|&s| Some(ts(s))).collect();
+            (words.to_string(), times)
+        };
+        assert_eq!(
+            got,
+            [
+                want("lint failed ×2", &[7, 9]),
+                want("slow", &[3]),
+                want("gate → else ×2", &[1, 4]),
+                want("+2 routine", &[2, 5]),
+            ]
+        );
+    }
+
     fn run_start(run_id: &str) -> Value {
         json!({"v": 1, "ts": AT, "ev": "run_start", "run_id": run_id})
     }
@@ -848,7 +941,7 @@ mod tests {
         let first = hangers(&gate("else"), None);
         assert!(Rc::ptr_eq(&first, &hangers(&gate("else"), None)));
         let new_state = hangers(&gate("then"), None);
-        assert_eq!(new_state[..], [Hanger::Routine(1)]);
+        assert_eq!(new_state[0].words(), "+1 routine");
         let new_event = hangers(&gate("then"), Some(report("prime.work", "warning", "slow")));
         assert_eq!(new_event.len(), 2);
         assert!(Rc::ptr_eq(&new_event, &hangers(&gate("then"), None)));

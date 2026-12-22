@@ -217,7 +217,7 @@ fn hanger_spans(hanger: &Hanger, styles: &Styles, theme: &Theme) -> Spans {
         Hanger::Failed { handled: true, .. } => (failure(StatusKind::FailedHandled), styles.text),
         Hanger::Warning { .. } => (Style::default().fg(theme.warning), styles.text),
         Hanger::Else { .. } => (styles.secondary, styles.muted),
-        Hanger::Routine(_) => (styles.dim, styles.dim),
+        Hanger::Routine { .. } => (styles.dim, styles.dim),
     };
     let glyph = hanger.glyph().map(|g| (format!("{g} "), glyph_style));
     glyph
@@ -781,7 +781,7 @@ mod tests {
     fn took_else(name: &str) -> Hanger {
         Hanger::Else {
             name: name.to_string(),
-            times: 1,
+            times: vec![None],
         }
     }
 
@@ -789,7 +789,13 @@ mod tests {
         Hanger::Failed {
             name: name.to_string(),
             handled,
-            times: 1,
+            times: vec![None],
+        }
+    }
+
+    fn routine(count: usize) -> Hanger {
+        Hanger::Routine {
+            times: vec![None; count],
         }
     }
 
@@ -814,13 +820,13 @@ mod tests {
     /// blank between them.
     #[test]
     fn hangers_share_a_row_unless_they_would_touch() {
-        let routine = [Hanger::Routine(1)];
+        let ran_then = [routine(1)];
         assert_eq!(
-            hanging(&[("aaaaaa", &routine), ("bbbb", &routine)], 80),
+            hanging(&[("aaaaaa", &ran_then), ("bbbb", &ran_then)], 80),
             ["│           └ +1 routine", "└ +1 routine"]
         );
         assert_eq!(
-            hanging(&[("aaaaaaa", &routine), ("bbbb", &routine)], 80),
+            hanging(&[("aaaaaaa", &ran_then), ("bbbb", &ran_then)], 80),
             ["└ +1 routine └ +1 routine"]
         );
     }
@@ -830,10 +836,10 @@ mod tests {
     #[test]
     fn a_hanger_further_down_keeps_a_bar_up_to_its_station() {
         let long = [took_else("a_long_name")];
-        let routine = [Hanger::Routine(1)];
+        let ran_then = [routine(1)];
         assert_eq!(
             hanging(
-                &[("aaaa", &routine), ("bbbb", &long), ("cccc", &routine)],
+                &[("aaaa", &ran_then), ("bbbb", &long), ("cccc", &ran_then)],
                 80
             ),
             [
@@ -844,7 +850,11 @@ mod tests {
         );
         assert_eq!(
             hanging(
-                &[("aaaaaaaa", &routine), ("bbbb", &long), ("cccc", &routine)],
+                &[
+                    ("aaaaaaaa", &ran_then),
+                    ("bbbb", &long),
+                    ("cccc", &ran_then)
+                ],
                 80
             ),
             [
@@ -859,7 +869,7 @@ mod tests {
     fn hangers_too_wide_for_one_row_go_on_below() {
         let many = [failed("one", false), failed("two", true), took_else("gate")];
         assert_eq!(
-            hanging(&[("aaaa", &[Hanger::Routine(2)]), ("bbbb", &many)], 40),
+            hanging(&[("aaaa", &[routine(2)]), ("bbbb", &many)], 40),
             [
                 "│         └ ✗ one failed  ✗ two failed",
                 "│           ◆ gate → else",
@@ -874,7 +884,7 @@ mod tests {
         let theme = Theme::for_name(ThemeName::CatppuccinMocha);
         let mut track = track_of(&["aaaa", "bbbb"], false, true);
         track.phases[0].hangers = [took_else("x")].into();
-        track.phases[1].hangers = [Hanger::Routine(1)].into();
+        track.phases[1].hangers = [routine(1)].into();
         assert_eq!(
             drawn(&track, 18, 20, &theme),
             [
@@ -932,7 +942,7 @@ mod tests {
         );
         let warning = Hanger::Warning {
             message: "slow".to_string(),
-            times: 1,
+            times: vec![None],
         };
         assert_eq!(glyph(warning), ("▲ ".to_string(), Some(theme.warning)));
     }
