@@ -107,7 +107,12 @@ pub struct DataStoreScreen {
 enum EntryKind {
     Value,
     Decision,
-    Failed { handled: bool },
+    Failed {
+        handled: bool,
+        /// A container that failed itself and holds entries: it folds
+        /// like any group.
+        holds: bool,
+    },
     Running,
     Group,
 }
@@ -175,8 +180,10 @@ impl Entry {
     /// A decision inside a phase keeps its branch in sight; one that
     /// is a phase itself folds like any other.
     fn folds(&self, depth: usize) -> bool {
-        self.kind == EntryKind::Group
-            || (self.kind == EntryKind::Decision && depth == 0 && !self.children.is_empty())
+        matches!(
+            self.kind,
+            EntryKind::Group | EntryKind::Failed { holds: true, .. }
+        ) || (self.kind == EntryKind::Decision && depth == 0 && !self.children.is_empty())
     }
 
     fn is_open(&self, depth: usize, by_hand: &GroupsByHand) -> bool {
@@ -184,9 +191,13 @@ impl Entry {
     }
 
     /// The value written last. A decision ends with its branch, whose
-    /// own last value is the news.
+    /// own last value is the news; a failed container's own error is.
     fn newest(&self) -> Option<&Entry> {
-        let stored = self.kind != EntryKind::Group && self.children.is_empty();
+        let stored = match self.kind {
+            EntryKind::Group => false,
+            EntryKind::Failed { holds: true, .. } => true,
+            _ => self.children.is_empty(),
+        };
         let own = (stored && self.written.is_some()).then_some(self);
         self.children
             .iter()
@@ -427,7 +438,8 @@ impl<'a> Builder<'a> {
         let (kind, size, line) = if Self::is_failed(row) {
             let handled = row.status.kind == StatusKind::FailedHandled;
             let error = node.error.as_deref().unwrap_or("failed");
-            (EntryKind::Failed { handled }, 0, error_line(error))
+            let holds = false;
+            (EntryKind::Failed { handled, holds }, 0, error_line(error))
         } else if running {
             let doing = crate::track::call(row, String::new(), &self.ctx).doing;
             let mut line = "nothing stored yet".to_string();
@@ -470,6 +482,7 @@ impl<'a> Builder<'a> {
             kind: match failed {
                 true => EntryKind::Failed {
                     handled: row.status.kind == StatusKind::FailedHandled,
+                    holds: false,
                 },
                 false => EntryKind::Decision,
             },
@@ -533,19 +546,27 @@ impl<'a> Builder<'a> {
                     .collect();
             }
         }
-        if group.children.is_empty() && group.at_work.is_none() {
-            if !Self::is_failed(row) {
-                return None;
-            }
+        if Self::is_failed(row) && !Self::failed_inside(step, &group.children) {
             let error = node.error.as_deref().unwrap_or("failed");
             group.kind = EntryKind::Failed {
                 handled: row.status.kind == StatusKind::FailedHandled,
+                holds: !group.children.is_empty(),
             };
             group.line = error_line(error);
             group.written = node.completed_at.clone();
             return Some(group);
         }
+        if group.children.is_empty() && group.at_work.is_none() {
+            return None;
+        }
         Some(self.sharing_a_row(group, step))
+    }
+
+    /// Whether an entry inside a failed container has the failure that
+    /// ended it. A handled one ends nothing.
+    fn failed_inside(step: &Step<'a>, children: &[Entry]) -> bool {
+        let ended_it = |s: &Step<'a>| s.row.status.kind == StatusKind::Failed;
+        step.steps.iter().any(ended_it) && children.iter().any(|c| c.sum().failed > 0)
     }
 
     /// A container that holds one thing shares its row with it, and a
@@ -572,7 +593,10 @@ impl<'a> Builder<'a> {
         only.running |= group.running;
         if step.row.kind != RowKind::Pass {
             only.name = format!("{} › {}", group.name, only.name);
-        } else if only.kind != EntryKind::Group {
+        } else if !matches!(
+            only.kind,
+            EntryKind::Group | EntryKind::Failed { holds: true, .. }
+        ) {
             only.name = group.name;
         } else {
             only.name = format!("{} › {}", group.name, only.name);
@@ -683,7 +707,7 @@ fn row_of(entry: &Entry, depth: usize, by_hand: &GroupsByHand) -> StoreRow {
     let folds = entry.folds(depth);
     let sum = entry.sum();
     let mark = match entry.kind {
-        EntryKind::Failed { handled } => Mark::Failed { handled },
+        EntryKind::Failed { handled, .. } => Mark::Failed { handled },
         _ if entry.running => Mark::Running,
         EntryKind::Decision => Mark::Decision,
         EntryKind::Group if open => Mark::Opened,
@@ -712,8 +736,9 @@ fn row_of(entry: &Entry, depth: usize, by_hand: &GroupsByHand) -> StoreRow {
         if !value.is_empty() {
             value.push((Tone::Quiet, " · ".to_string()));
         }
-        if sum.failed > 0 {
-            value.push((Tone::Failed, format!("✗ {} failed ", sum.failed)));
+        let inside = sum.failed - entry.own_sum().failed;
+        if inside > 0 {
+            value.push((Tone::Failed, format!("✗ {inside} failed ")));
             value.push((Tone::Quiet, "· ".to_string()));
         }
         let tone = if entry.running {
@@ -732,7 +757,8 @@ fn row_of(entry: &Entry, depth: usize, by_hand: &GroupsByHand) -> StoreRow {
         }
     }
     let has_size = match entry.kind {
-        EntryKind::Failed { .. } | EntryKind::Running => false,
+        EntryKind::Failed { holds, .. } => holds,
+        EntryKind::Running => false,
         EntryKind::Decision => entry.size > 0,
         _ => true,
     };
@@ -746,7 +772,11 @@ fn row_of(entry: &Entry, depth: usize, by_hand: &GroupsByHand) -> StoreRow {
             true => sum.written,
             false => entry.written.clone(),
         },
-        size: has_size.then_some(if summed { sum.size } else { entry.size }),
+        size: has_size.then_some(match entry.kind {
+            EntryKind::Failed { .. } => sum.size,
+            _ if summed => sum.size,
+            _ => entry.size,
+        }),
         value,
         open: folds.then_some(open),
     }
@@ -933,9 +963,12 @@ fn select(entry: &Entry, ctx: &TrackCtx<'_>) -> SelectedEntry {
     }
     let value = node.map(|n| n.value).filter(|v| !v.is_null());
     match entry.kind {
-        EntryKind::Failed { .. } => {
+        EntryKind::Failed { holds, .. } => {
             let error = node.and_then(|n| n.error.as_deref()).unwrap_or("failed");
-            out.holds = "nothing: the step failed".to_string();
+            out.holds = match holds {
+                true => counted,
+                false => "nothing: the step failed".to_string(),
+            };
             out.body = Body::Text(error_text(error));
             out.reference = Some(format!("{{{{{path}.meta.error}}}}"));
         }
@@ -1450,42 +1483,146 @@ mod tests {
         assert_eq!(input.usable_after, None);
     }
 
+    /// The plan of `d.yml`, whose `files` are written beside it.
+    fn plan_of(files: &[(&str, &str)]) -> crate::plan::PlanTree {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, text) in files {
+            std::fs::write(dir.path().join(name), text).unwrap();
+        }
+        let doc = dir.path().join("d.yml");
+        let program = crate::plan::compile(&doc, None, &indexmap::IndexMap::new());
+        crate::plan::PlanTree::from_program(&program.unwrap())
+    }
+
+    /// A `use` of a child that declares two outputs.
+    fn use_with_outputs() -> crate::plan::PlanTree {
+        let child = "name: c\ninterface:\n  outputs:\n    total: prime.sum.value\n    kind: prime.sum.value\neffects:\n  - {type: prompt, name: sum, template: hi}\n";
+        let doc = "name: d\neffects:\n  - {type: use, name: count, path: c.yml}\n";
+        plan_of(&[("c.yml", child), ("d.yml", doc)])
+    }
+
+    const TIME: &str = "2026-12-22T01:47:26.000000+00:00";
+
+    fn done() -> Value {
+        json!({"created_at": TIME, "completed_at": TIME})
+    }
+
+    fn failed(error: &str) -> Value {
+        json!({"created_at": TIME, "completed_at": TIME, "error": error})
+    }
+
     #[test]
     fn a_use_child_with_outputs_holds_only_those_once_it_has_ended() {
-        let dir = tempfile::tempdir().unwrap();
-        let child = "name: c\ninterface:\n  outputs:\n    total: {from: prime.sum.value}\n    kind: {from: prime.sum.value}\neffects:\n  - {type: prompt, name: sum, template: hi}\n";
-        std::fs::write(dir.path().join("c.yml"), child).unwrap();
-        let doc = "name: d\neffects:\n  - {type: use, name: count, path: c.yml}\n";
-        std::fs::write(dir.path().join("d.yml"), doc).unwrap();
-        let program =
-            crate::plan::compile(&dir.path().join("d.yml"), None, &indexmap::IndexMap::new());
-        let plan = crate::plan::PlanTree::from_program(&program.unwrap());
-        let time = "2026-12-22T01:47:26.000000+00:00";
-        let done = json!({"created_at": time, "completed_at": time});
+        let plan = use_with_outputs();
+        let outputs = json!({"kind": "small", "total": [1, 2]});
+        for count in [json!({"value": outputs, "meta": done()})] {
+            let state = json!({"prime": {
+                "value": null,
+                "meta": {"created_at": TIME, "completed_at": null},
+                "count": count,
+            }});
+            let by_hand = [("prime.count", true)];
+            let total = Some("prime.count.value.total");
+            let shown = screen(&plan, &state, TIME, total, &by_hand);
+            assert_eq!(
+                text(&shown),
+                [
+                    " ▾ count | 11 B | 2 values",
+                    "     kind | 5 B | small",
+                    "❯    total | 6 B | 2 items",
+                ]
+            );
+            assert_eq!(
+                shown.selected.unwrap().reference.as_deref(),
+                Some("{{prime.count.value.total}}")
+            );
+        }
+    }
+
+    #[test]
+    fn a_running_use_lists_its_childs_steps() {
         let state = json!({"prime": {
             "value": null,
-            "meta": {"created_at": time, "completed_at": null},
-            "count": {"value": {"kind": "small", "total": [1, 2]}, "meta": done},
+            "meta": {"created_at": TIME, "completed_at": null},
+            "count": {
+                "value": null,
+                "meta": {"created_at": TIME, "completed_at": null},
+                "sum": {"value": "3", "meta": done()},
+            },
         }});
-        let by_hand = [("prime.count", true)];
-        let shown = screen(
-            &plan,
-            &state,
-            time,
-            Some("prime.count.value.total"),
-            &by_hand,
+        let shown = screen(&use_with_outputs(), &state, TIME, None, &[]);
+        assert!(text(&shown)[0].contains("sum | 1 B | 3"), "{shown:#?}");
+    }
+
+    #[test]
+    fn a_container_that_failed_itself_shows_its_error_and_what_it_holds() {
+        let expect = "expect failed: value.total == '4'";
+        let state = json!({"prime": {
+            "value": false,
+            "meta": failed("prime.count failed"),
+            "count": {"value": {"kind": "small", "total": [1, 2]}, "meta": failed(expect)},
+        }});
+        let shown = screen(&use_with_outputs(), &state, TIME, None, &[]);
+        assert_eq!(
+            text(&shown),
+            [format!(
+                "❯✗ count | 11 B | {expect} · 2 values · kind, total"
+            )],
+            "following stops on the failure"
         );
+        let entry = shown.selected.unwrap();
+        assert!(entry.failed);
+        assert_eq!(entry.holds, "2 values · 11 B");
+        assert_eq!(entry.body, Body::Text(expect.to_string()));
+        assert_eq!(entry.written.as_deref(), Some(TIME));
+        assert_eq!(
+            entry.reference.as_deref(),
+            Some("{{prime.count.meta.error}}")
+        );
+        let opened = [("prime.count", true)];
+        let shown = screen(&use_with_outputs(), &state, TIME, None, &opened);
         assert_eq!(
             text(&shown),
             [
-                " ▾ count | 11 B | 2 values",
+                &format!("❯✗ count | 11 B | {expect}"),
                 "     kind | 5 B | small",
-                "❯    total | 6 B | 2 items",
+                "     total | 6 B | 2 items",
             ]
         );
-        assert_eq!(
-            shown.selected.unwrap().reference.as_deref(),
-            Some("{{prime.count.value.total}}")
+    }
+
+    #[test]
+    fn a_loop_whose_condition_failed_shows_its_error_over_its_passes() {
+        let doc = "name: d\neffects:\n  - type: loop\n    name: again\n    max_passes: 3\n    while: {mode: cel, expr: 'state.prime.again.last.say.value.size() > 0'}\n    body:\n      - {type: prompt, name: say, on_error: continue, template: hi}\n";
+        let plan = plan_of(&[("d.yml", doc)]);
+        let pass = |say: Value| json!({"say": say});
+        let state = |second: Value| {
+            json!({"prime": {
+                "value": false,
+                "meta": failed("prime.again failed"),
+                "again": {
+                    "value": {"iterations": 2, "termination": {"reason": "error"}},
+                    "meta": failed("no such key: size"),
+                    "iter_0": pass(json!({"value": "hello", "meta": done()})),
+                    "iter_1": pass(second),
+                },
+            }})
+        };
+        let stored = state(json!({"value": "again", "meta": done()}));
+        let shown = screen(&plan, &stored, TIME, Some("prime.again"), &[]);
+        let row = text(&shown).remove(0);
+        assert!(
+            row.starts_with("❯✗ again | 10 B | no such key: size · 2 values"),
+            "{row}"
+        );
+        assert!(shown.selected.unwrap().failed);
+        // A failure the document handles isn't the one that ended it.
+        let handled = state(json!({"value": null, "meta": failed("no reply")}));
+        let shown = screen(&plan, &handled, TIME, Some("prime.again"), &[]);
+        let row = text(&shown).remove(0);
+        assert!(
+            row.starts_with("❯✗ again | 5 B | no such key: size · ✗ 1 failed · 1 value"),
+            "{row}"
         );
     }
 
