@@ -183,6 +183,15 @@ Two inputs feed these rules: the plan (§5), and a sequence of observations. An 
    - `runtime.last_run.completed_at` set means the run **ended**: **ok** if `prime.meta.error` is `null`, **cancelled** if it starts with `"Interrupted"` (a confirmed `q`, a Ctrl-C cancel, or a forwarded SIGINT/SIGTERM/SIGHUP always reach this branch, §4.1), otherwise **failed**.
    - The process exited with no ended state: **failed** only when the exit code is exactly 1 *and* there is a pre-execution failure reason (`cof`'s own stdout JSON, or a `run_end` event's error) -- the shape of a document invalid enough that nothing ever ran (§4.1). Otherwise **aborted** (a second signal, SIGKILL, a crash: no final write). `osi watch`, which owns no process of its own, reads `--events`' own `run_end.ok == false` in place of the exit code.
 
+8. A run started from a saved state (`--state saved.json --resume state`, issue #936) holds nodes an earlier run created: their `created_at` is earlier than this run's own start (`runtime.last_run.started_at`, or the `run_start` line's `ts` when the state carries no such time for this run). `RunModel::observe` works out once per state which of those nodes wait, and `RunModel::flatten_run_state` leaves them out; the Flow, the Tape, the Signal screen, the details pane, the `v` overlay and the header's counts all read that one map:
+   - A node this run started is its own, not a saved one: its `created_at` is at or after the run's start. When the events say this run started a step whose node in the state is still the saved one, that node drops out, and the step reads from its events until the state catches up.
+   - A saved node ahead of the first step this run starts reads as it was saved: the run reuses it. Until that first step starts, every saved node does.
+   - A saved node after that step in the same chain (a `finally:` step comes after everything in its `try` body), or inside a container after it, reads as if it were absent, so rule 1 applies and it waits until this run starts it.
+   - The branches of a tree container have no order between them: a finished branch stays finished, since the run reuses each one on its own. A tree loop runs every pass again, so once it starts its saved passes drop out: they have no rows of their own, and count as queued until this run starts them.
+   - The steps of a `use: inline` child aren't in the plan, and neither are those of a `use: path:` child osi couldn't compile (the `use` stays one leaf there too), so they have no order between them: while the `use` runs, a saved one reads as it was saved until this run starts it again, and they are listed after the planned steps beside them, by `created_at`. When the `use` itself waits, its saved steps drop out with it.
+   - Rows follow the plan's order, not `created_at`, for as long as the state holds a saved node.
+   - Without a plan there is no order to apply, and a saved node reads as it was saved until the events say this run started it. The Store shows what the state holds, a waiting step's saved value included.
+
 ### 2.2 Why a node was skipped
 
 | Reason | How to tell |
@@ -1660,7 +1669,7 @@ back out of `runtime.last_run.orchestration_path` as given -- neither
 engine guarantees that one is absolute), `document_hash`, `engine`
 (from `run_start`'s own `engine` field when `--events` carried one,
 else `null`), `started_at`/`ended_at`, `outcome`, `wall_s`,
-`effects_run`, tokens, cost, and `steps`: a map from each plan-known
+`resumed`, `effects_run`, tokens, cost, and `steps`: a map from each plan-known
 path's own display key (loop passes written `iter_*`, a path the plan
 doesn't know by name folded into one `(other)` entry) to its own
 `start_s`/`end_s`/`busy_s`/`passes`/tokens/cost/`ok`. Only
@@ -1680,6 +1689,26 @@ so "Recent Runs" (a later part of the same design) can still open a
 finished run read-only (`osi watch <run_dir>`) long after any
 registry entry for it (§6.3e below) is gone. Both are `None` for a
 run with neither, or for any record that predates them.
+
+**A resumed run** (§2.1 rule 8, issue #936) records only what it ran
+itself. `build_steps` leaves out every interval that starts ahead of
+the run's own `started_at`, so a reused step isn't in the record, and
+a saved step that runs again is there once, with its own time and
+tokens. (An event's `ts` is cut to the millisecond, so an interval
+less than one ahead still counts as the run's.) When the final state
+still holds a node created ahead of the run, the record also carries
+`resumed: true` (format `v` 1, left out when `false`), and
+`compute_stats` keeps that record out of `whole_run`,
+`same_hash_ok_count`, `anchor_remaining_after_p50_s` and every step's
+usual start and end: it ran part of the document, so its wall time and
+offsets say nothing about a whole run. The busy times, tokens and cost
+of the steps it ran whole still count toward `per_step`. A step it ran
+only part of isn't in the record: a container (a `dynamic`, a chain
+loop, a `use`) under which the final state holds a saved node, and the
+total of a loop body's step when one of its passes is a saved one (the
+passes this run ran keep their own entries).
+`eta_input_from_state` skips saved nodes the same way, so a resumed
+run's own ETA never anchors on a step it didn't run.
 
 **Where `busy_s`/`passes` come from** (`RunModel::step_intervals`, a
 bounded log, issue #649's own "keyed by event id"): an id-paired
@@ -4658,6 +4687,7 @@ neither does any screen about a child whose file osi doesn't find (§5).
 - **A pending decision apart from its own branch rows (issue #797).** `oscilloscope-core/src/rail.rs` unit-tests `build_level` directly against all three narrower shapes, each built from hand-made `Row`s rather than a real run: a decision still pending, with a real step on both its own branches, spliced ahead of a plain sibling that already ran -- the decision's own `then`/`else` rows must not draw again, as plain stations, after that sibling; that same shape with the decision's own branch holding nothing but another unnamed `if` -- neither decision may draw after a later sibling that has nothing to do with either of them; and a decision whose own branch already ran but whose row carries no timestamp, sorting it after a later sibling -- the decision must place once the walk reaches that branch's own row, with the branch's real row inside its own taken lane rather than drawn again as a plain station.
 - **A watched run's plan, and a plan osi can't compile (issue #933).** `oscilloscope-core/src/plan.rs` unit-tests `watched_run_inputs`: a run's own string and integer inputs compile a document that requires both, a state with no `input` compiles nothing, and an `-e` entry is laid over the run's own value. `oscilloscope/src/tui.rs`'s `the_status_line_says_why_there_is_no_plan` draws the Flow with `App::plan_notice` set and checks the status line reads the notice while the header row is the same as without it. `oscilloscope/tests/e2e_tui_pty_watch_plan.rs`, on `cof` and on electricity: `osi watch --plan` started while the run has written nothing yet draws the required-input document's later step as waiting on the Tape and on the Flow; bare `osi` attached to a run that `osi <doc> -e … --log` launched does the same; a `--plan` whose required input the run never had shows the notice on the status line, with the header row ending on its clock and nothing about the plan written ahead of the TUI's alternate screen; and one `osi watch` over two runs of a document in one directory shows two loop passes on the Flow, then the second run's four, with a step the document gained between the runs drawn as waiting. `oscilloscope/src/main.rs` unit-tests the switch itself: a run whose plan can't compile followed by one whose plan can clears the notice, a `run_start` read ahead of its run's first state drops the replaced run's tree, and a `state.json` an earlier run left gives way to the watched run's plan.
 - **Flow station widths and a finished container's station (issue #934).** `oscilloscope/src/tui.rs`'s `a_level_with_room_for_every_station_shows_each_whole_name` paints a run level of `Start`, eleven steps and `End` at 220 columns: every name whole, each station's duration and tokens starting under its glyph; `a_level_short_of_room_cuts_only_its_longest_names` paints it at 176 columns (the longest names cut with `⋯` to eleven cells, a nine-character name whole) and at 160 (every station ten cells). `oscilloscope-core/src/rail.rs`'s `a_finished_container_station_reads_its_duration_and_tokens` covers a finished `use`, `dynamic` and `try`, one with no tokens, and a finished `use` whose own steps have left the state, its tokens included. `a_wide_character_command_stays_inside_its_station` paints a command of two-cell characters and checks nothing of it is drawn past its station.
+- **A resumed run's steps in plan order (issue #936).** `oscilloscope-core/src/render.rs` unit-tests §2.1 rule 8 on a chain with a `finally:` step, ahead of the run's first step and after it, inside a nested container, on a tree container's branches, on the passes of a chain loop and of a tree loop, and on the steps of a `use: inline` child and of a `use: path:` one; that the state pane keeps a waiting saved node; and the rows of a run with no saved node. `oscilloscope/src/tui.rs` covers the `v` overlay of a waiting step, and `oscilloscope-core/src/history.rs` what a resumed run records, that a step it ran only part of is left out, which usual figures it counts toward, and its ETA. `oscilloscope/tests/e2e_tui_pty_resume.rs`, on `cof` and on electricity: a run whose second step failed is run again from its own state under `osi watch --plan`, and the Tape's rows and counts and the Flow's rail show the first step finished and the `finally:` step waiting, last, while the second step runs and while the third does, and the status line names the newest step this run finished or reused, never the waiting one.
 
 ---
 

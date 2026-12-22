@@ -435,6 +435,7 @@ mod tests {
             ended_at: ended_at.to_string(),
             outcome,
             wall_s: 5.0,
+            resumed: false,
             effects_run: 3,
             tokens_sent: 100,
             tokens_received: 15,
