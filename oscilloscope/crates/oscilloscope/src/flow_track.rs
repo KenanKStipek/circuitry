@@ -115,6 +115,13 @@ fn track_rows(track: &Track, width: usize, styles: &Styles, theme: &Theme) -> Ve
                     running: true,
                     ..base
                 },
+                EdgeStyle::Ahead if track.run_ended => Stop {
+                    join: styles.dim,
+                    glyph_style: styles.dim,
+                    name_style: styles.dim,
+                    line_style: styles.dim,
+                    ..stop(glyph, &phase.name, ["not run".to_string(), String::new()])
+                },
                 EdgeStyle::Ahead => Stop {
                     join: styles.dim,
                     glyph_style: styles.dim,
@@ -129,10 +136,9 @@ fn track_rows(track: &Track, width: usize, styles: &Styles, theme: &Theme) -> Ve
         stops.iter().map(|s| s.width + 1).sum::<usize>() + 3 * stops.len().saturating_sub(1)
     };
     if let Some((start, end)) = &track.edges {
-        let ended = stops.iter().all(|s| s.glyph != '·' && !s.running);
         let edges = [
             edge_stop(start, styles, true),
-            edge_stop(end, styles, ended),
+            edge_stop(end, styles, track.run_ended),
         ];
         if total(&stops) + total(&edges) + 3 <= width + 1 {
             let [start, end] = edges;
@@ -467,6 +473,15 @@ mod tests {
     /// each, at the run's own level or a level inside it.
     fn rows_at(names: &[&str], run_level: bool, width: usize) -> Vec<Vec<String>> {
         let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let track = track_of(names, run_level, false);
+        track_rows(&track, width, &Styles::new(&theme, theme.border), &theme)
+            .into_iter()
+            .map(|row| row.into_iter().map(|s| s.name).collect())
+            .collect()
+    }
+
+    /// Waiting phases with these names.
+    fn track_of(names: &[&str], run_level: bool, run_ended: bool) -> Track {
         let edge = |name: &str| Station {
             path: String::new(),
             selectable: false,
@@ -477,8 +492,9 @@ mod tests {
             headline: Headline::Text(String::new()),
             detail: Detail::Text(String::new()),
         };
-        let track = Track {
+        Track {
             edges: run_level.then(|| (edge("Start"), edge("End"))),
+            run_ended,
             phases: names
                 .iter()
                 .map(|name| Phase {
@@ -491,11 +507,7 @@ mod tests {
                 })
                 .collect(),
             opened: Vec::new(),
-        };
-        track_rows(&track, width, &Styles::new(&theme, theme.border), &theme)
-            .into_iter()
-            .map(|row| row.into_iter().map(|s| s.name).collect())
-            .collect()
+        }
     }
 
     /// `■ Start  ── · aaaa  ── · bbbb  ── · cccc  ── ■ End` is 46 cells,
@@ -528,5 +540,37 @@ mod tests {
             rows_at(&["aaaa", "a_name_wider_than_the_pane", "bbbb"], true, 20),
             [["aaaa"], ["a_name_wider_than_the_pane"], ["bbbb"]]
         );
+    }
+
+    /// A run can end past a branch it didn't take, or fail half way:
+    /// `End` is reached all the same.
+    #[test]
+    fn a_phase_that_never_ran_reads_not_run_once_the_run_has_ended() {
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let styles = Styles::new(&theme, theme.border);
+        let mut track = track_of(&["fetch", "a_else"], true, false);
+        track.phases[0].status = StatusKind::Done;
+        let last_two = |track: &Track| {
+            let mut row = track_rows(track, 80, &styles, &theme).remove(0);
+            let end = row.pop().unwrap();
+            (row.pop().unwrap(), end)
+        };
+        let (phase, end) = last_two(&track);
+        assert_eq!(
+            (phase.name.as_str(), phase.lines[0].as_str()),
+            ("a_else", "")
+        );
+        assert_eq!(
+            (phase.name_style, end.name_style),
+            (styles.muted, styles.muted)
+        );
+        track.run_ended = true;
+        let (phase, end) = last_two(&track);
+        assert_eq!((phase.glyph, phase.lines[0].as_str()), ('·', "not run"));
+        assert_eq!(
+            (phase.name_style, phase.line_style),
+            (styles.dim, styles.dim)
+        );
+        assert_eq!((end.name.as_str(), end.name_style), ("End", styles.text));
     }
 }

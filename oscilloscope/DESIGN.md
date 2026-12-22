@@ -4539,7 +4539,9 @@ finished the tokens of every call under it. A name is never cut: a station is as
 line (`flow_track::track_rows`). When the phases don't fit in one row, `Start` and `End` go first, and then the
 track wraps onto a second row of stations and more. `Start` and `End` are drawn at the run's own
 level only. `▾ Now` stands above the running phase, on the breadcrumb's row when a row of its own
-would leave a running call without one.
+would leave a running call without one. Once the run has ended (`Track::run_ended`, from the
+header's own status), a phase that never ran, such as one in a branch not taken, is faint and reads
+`not run` where its time would be, and `End` is lit whichever phases ran.
 
 **The opened phase.** A rule names each running phase, how many calls run in it and, when the
 phase comes down to one loop or `dynamic` (`track::open_phase` passes through containers with one

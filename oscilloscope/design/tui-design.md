@@ -421,6 +421,9 @@ row when decisions are folded away (below).
 | finished | the time it took, `46.9s` | its tokens, `692 kt`; empty when it used none |
 | running | its time so far, `13.9s` | `of ~46s`, its usual time |
 | waiting | its usual time, `~17s` | `runs 4 of 10` when it did work in fewer than all of them |
+| never ran, and the run has ended | `not run`, the whole station faint | empty |
+
+`■ End` is faint until the run has ended, however it ended, whether or not every phase ran.
 
 A phase's time, here, in its usual time and in the ETA, is its wall time: from its start to its end, or to now while it
 runs. It is not the time its calls were busy, which adds up calls that ran side by side.

@@ -24,6 +24,8 @@ pub struct Phase {
 pub struct Track {
     /// `Start` and `End`, only on the run's own level.
     pub edges: Option<(Station, Station)>,
+    /// A phase still waiting then never ran.
+    pub run_ended: bool,
     pub phases: Vec<Phase>,
     /// One for each phase running, in plan order.
     pub opened: Vec<Opened>,
@@ -197,6 +199,7 @@ pub(crate) fn build_track(host: &str, edges: Option<(Station, Station)>, ctx: &C
         .collect();
     Track {
         edges,
+        run_ended: ctx.header.status != crate::model::RunStatus::Running,
         phases,
         opened,
     }
