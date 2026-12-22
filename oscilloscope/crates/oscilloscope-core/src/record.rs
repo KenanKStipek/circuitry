@@ -704,7 +704,8 @@ fn cut_start(text: &str, width: usize) -> String {
 /// The lanes, each with ` › ` after it, and `name`, in `width` cells
 /// together. A path's folders go first, then the lanes between the first
 /// and the last, then the start of a file's name or the end of another
-/// name. Lanes that leave the name no room lose their end, never all.
+/// name. Lanes lose their end, never all, when they leave a file's name
+/// fewer than 2 cells, or another name fewer than 8 and than it needs.
 pub fn fit_name(lanes: &[String], name: &str, width: usize) -> (String, String) {
     let lead: String = lanes.iter().map(|lane| format!("{lane} › ")).collect();
     let len = display_width;
@@ -727,7 +728,8 @@ pub fn fit_name(lanes: &[String], name: &str, width: usize) -> (String, String) 
         _ => lead,
     };
     let room = width.saturating_sub(len(&lead));
-    if room >= 2 {
+    let least = file.map_or(len(name).min(8), |_| 2);
+    if room >= least {
         return (lead, cut(room));
     }
     let name = cut((width / 2).min(8));
@@ -962,6 +964,24 @@ mod tests {
     fn a_lane_wider_than_the_row_loses_its_end() {
         let of = |width| fit(&["Every page of the shop"], "edit", width);
         assert_eq!(of(24), "Every page of th⋯ › edit");
+    }
+
+    /// 37 cells is a name's room on a row of 80 columns.
+    #[test]
+    fn a_long_lane_leaves_a_name_its_first_eight_cells() {
+        let of = |lane: &str, name: &str| fit(&[lane], name, 37);
+        let lane = "Every page of the shop, in order";
+        assert_eq!(of(lane, "compile"), "Every page of the shop, in⋯ › compile");
+        assert_eq!(of(lane, "test"), "Every page of the shop, in or⋯ › test");
+        assert_eq!(
+            of(lane, "write_tests"),
+            "Every page of the shop, i⋯ › write_t⋯"
+        );
+        let lane = "Every page of the shop, in";
+        assert_eq!(
+            of(lane, "write_tests"),
+            "Every page of the shop, in › write_t⋯"
+        );
     }
 
     #[test]
