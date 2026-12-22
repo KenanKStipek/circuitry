@@ -2335,21 +2335,23 @@ came back, since the end is what the column cuts.
 When the only running call is an agent with a live record
 (`Track::lone_agent`), `Record::lone_agent` has its row and its tool
 calls. `record::add_transcript` reads them from the agent's transcript,
-through the same cache as the Flow (`App::running_transcripts`). Two or more
-finished reads and searches in a row are one `CallRow::Reads`; a failed
-or stopped one keeps its own row. `RecordAgent::latest_calls` gives the
-last eight rows and the text that counts the earlier calls. The phases
-and the agent's row come first, then the failures and warnings (and the
-steps of an opened phase and the selected one), then the agent's calls,
-then the other finished steps. `record::call_room` leaves the calls two
-rows at least, the count's and the latest call's; when the room is
-short, their first rows go into the count. When the phase is the agent, its turn and context are the phase row's
-result. Without a result column they take the place of the agent's
-tokens and cost, as a Now row's text does (`Columns::doing`), and what
-it said is on the Now row only. The open call is the Now row, and `↑↓` reach the agent on its
-row in the record. Between two calls, and when the transcript can't be
-read, Now has the agent itself. A stopped agent is not running, so it
-has its row and no calls.
+through the same cache as the Flow (`App::running_transcripts`). Two or
+more finished reads and searches in a row are one `CallRow::Reads`; a
+failed or stopped one keeps its own row. `RecordAgent::latest_calls`
+gives the last eight rows and the text that counts the calls without a
+row: the earlier ones, and the open ones a low list has no room for on
+Now. The phases and the agent's row come first, then the failures and
+warnings (and the steps of an opened phase and the selected one), then
+the agent's calls, then the other finished steps. `record::call_room`
+leaves the calls two rows at least, the count's and the latest call's;
+when the room is short, their first rows go into the count. When the
+phase is the agent, its turn and context are the phase row's result.
+Without a result column they take the place of the agent's tokens and
+cost, as a Now row's text does (`Columns::doing`), and what it said is
+on the Now row only. The open call is the Now row, and `↑↓` reach the
+agent on its row in the record. Between two calls, and when the
+transcript can't be read, Now has the agent itself. A stopped agent is
+not running, so it has its row and no calls.
 
 An agent's transcript can hold the lines of earlier runs: a resumed run
 writes to the file of the run it resumes, and nothing empties a file the
