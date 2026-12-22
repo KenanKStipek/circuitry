@@ -70,7 +70,7 @@ model and the metadata around each step. Four screens look at one run; a fifth, 
 │ 17:48:01 ● repo-a › src/shared/clock.cs          0.4s   thinking 0.1s    ││                                          │
 │ ahead    check ~24s · fix ~17s in 4 of 10 · verify ~30s · 3 more         ││                                          │
 │──────────────────────────────────────────────────────────────────────────││                                          │
-│ Totals ≈↑408k ↓3.4k · 411 kt  -35% Usual  ETA 17:49:29  Cost ≥$0.40      ││                                          │
+│ Totals ≈↑408k ↓3.4k · 411 kt  -2% Usual  ETA 17:49:29  Cost ≥$0.40       ││                                          │
 ╰──────────────────────────────────────────────────────────────────────────╯╰──────────────────────────────────────────╯
  ✓ build › repo-a › edit_files › src/orders/mapper.cs › edit finished · ↑28.5k ↓238 · 0.4s ago
  ↑↓ Select  enter Open  tab Focus  p Previews  t Usual  f Follow  0-3 Screens                            ? Help  q Quit
@@ -196,7 +196,7 @@ time, tokens and reply are in osi's model today. New to the Tape:
 and `t` are above; `f` goes back to following, and is on the key bar only while the run goes on.
 
 **Sizes.** 187×61 has every column and the pane; its Totals row is as wide as the list, 118 columns, and gives up the
-counts in brackets and the cached share. 120×30 loses `result`, and the Totals row the ETA's `if` part and `Effects`
+counts in brackets. 120×30 loses `result`, and the Totals row the cached share, the ETA's `if` part and `Effects`
 too. At 80×24 (below) the pane goes as well, `enter` opens a step's details in its place, and `p` is in Help only.
 
 ```text
@@ -220,7 +220,7 @@ too. At 80×24 (below) the pane goes as well, `enter` opens a step's details in 
 │          + 3 more running · 2 Flow                                           │
 │ ahead    check ~24s · fix ~17s in 4 of 10 · verify ~30s · ship <1s · 2 more  │
 │──────────────────────────────────────────────────────────────────────────────│
-│ Totals ≈↑408k ↓3.4k · 411 kt  -35% Usual  ETA 17:49:29  Cost ≥$0.40          │
+│ Totals ≈↑408k ↓3.4k · 411 kt  -2% Usual  ETA 17:49:29  Cost ≥$0.40           │
 ╰──────────────────────────────────────────────────────────────────────────────╯
  ✓ build › ⋯ › src/orders/mapper.cs › edit finished · ↑28.5k ↓238 · 0.4s ago
  ↑↓ Select  enter Open  t Usual  f Follow  0-3 Screens           ? Help  q Quit
@@ -256,7 +256,7 @@ too. At 80×24 (below) the pane goes as well, `enter` opens a step's details in 
 │   · report                                                      —                  runs 10 of 10                     │
 │   Spent  1 agent 218 kt 53% $0.20 · 16 prompts 193 kt 47% ≥$0.20                                                     │
 │   Ahead  ~1.3 Mt, ~$1.35 · +147 kt, +$0.16 if fix runs · ends at ~1.8 Mt, ~$1.75                                     │
-│ Totals ≈↑408k (318 kt cached) ↓3.4k · 411 kt  -35% Usual  20/50 Effects  ETA 17:49:29, +17s if fix runs  Cost ≥$0.40 │
+│ Totals ≈↑408k (318 kt cached) ↓3.4k · 411 kt  -2% Usual  20/50 Effects  ETA 17:49:29, +17s if fix runs  Cost ≥$0.40  │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
  ✓ build › repo-a › edit_files › src/orders/mapper.cs › edit finished · ↑28.5k ↓238 · 0.4s ago
  ↑↓ Select  enter Fold  tab Calls  ←→ Scrub  +/- Zoom  n Now  0-3 Screens                                ? Help  q Quit
@@ -382,12 +382,12 @@ following the running phase. No frame shows a zoomed or scrubbed chart, or Bigge
 │    ╠═ ● ui/orders/detail.ts                 1.6s  prompt · thinking 1.4s                                             │
 │    ╚═ + 1 more running · 2 more done · 6 waiting                                                                     │
 │──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────│
-│ Totals ≈↑408k (318 kt cached) ↓3.4k · 411 kt  -35% Usual  20/50 Effects  ETA 17:49:29, +17s if fix runs  Cost ≥$0.40 │
+│ Totals ≈↑408k (318 kt cached) ↓3.4k · 411 kt  -2% Usual  20/50 Effects  ETA 17:49:29, +17s if fix runs  Cost ≥$0.40  │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-╭─ Pass 1 · pass 1 · Selected ───────────────────────────────╮╭─ Story · Decisions and Failures ───────────────────────╮
-│ Status   ● Running  edit_files · 9.7s · slot 1             ││ 17:47:46 ◆ reuse_checkout → else                       │
-│ Plan_files✓ Done  ↑29.9k (23.6 kt cached) ↓162 · 30.1 kt  -││ 17:47:48 ⟳ repos · 2 passes · 2 wide                   │
-│ Edit_files⟳ pass 4 of 10                                   ││ 17:47:51 ◆ clean_first → else                          │
+╭─ Pass 1 · repo-a · Selected ───────────────────────────────╮╭─ Story · Decisions and Failures ───────────────────────╮
+│ Status      ● Running  edit_files · 9.7s · slot 1          ││ 17:47:46 ◆ reuse_checkout → else                       │
+│ Plan_files  ✓ Done  ↑29.9k (23.6 kt cached) ↓162 · 30.1 kt ││ 17:47:48 ⟳ repos · 2 passes · 2 wide                   │
+│ Edit_files  ⟳ pass 4 of 10                                 ││ 17:47:51 ◆ clean_first → else                          │
 │                                                            ││ 17:47:51 ⟳ iter_1 › edit_files · 12 passes · 4 wide    │
 │                                                            ││ 17:47:51 ◆ clean_first → then                          │
 │                                                            ││ 17:47:52 ⟳ iter_0 › edit_files · 10 passes · 4 wide    │
@@ -597,7 +597,7 @@ opened and folded the lanes of a band.
 │                                                         │                                                            │
 │   Files 1 · plan.md   Calls Out none                    │                                                            │
 │─────────────────────────────────────────────────────────┴────────────────────────────────────────────────────────────│
-│ Totals ≈↑408k (318 kt cached) ↓3.4k · 411 kt  -35% Usual  20/50 Effects  ETA 17:49:29, +17s if fix runs  Cost ≥$0.40 │
+│ Totals ≈↑408k (318 kt cached) ↓3.4k · 411 kt  -2% Usual  20/50 Effects  ETA 17:49:29, +17s if fix runs  Cost ≥$0.40  │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
  ✓ build › repo-a › edit_files › src/orders/mapper.cs › edit finished · ↑28.5k ↓238 · 0.4s ago
  ↑↓ Select  enter Open  tab Value  y Copy Reference  f Follow  0-3 Screens                               ? Help  q Quit
@@ -689,11 +689,11 @@ it. `/` is in Help only, and so is `y` at 80 columns.
  osi  Runs · ● 3 Running · ✓ 1 Ended · ✗ 1 Failed                                                       RUNS    17:49:30
 ╭─ Runs ───────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
 │     RUN                DOCUMENT      TIME   TOKENS  USUAL    COST  EFFECTS    ENDS                                   │
-│ ❯ ● Delivery windows   change.yml   2m04s   1.7 Mt    -9%  ≥$1.79    90/98    ETA   17:49:46 · ~16s left             │
+│ ❯ ● Delivery windows   change.yml   2m04s   1.7 Mt    +0%  ≥$1.79    90/98    ETA   17:49:46 · ~16s left             │
 │     ✓✓✓✓✓✓●··· 7/10 verify 15.4s of ~30s   next ship <1s · release <1s · report <1s                                  │
 │     ╚═ ● walk_through               15.4s  agent · turn 4 · bash task order --change 14:00-16:00 · ctx 30k           │
 │                                                                                                                      │
-│   ● Cart totals        change.yml   1m13s   911 kt   -13%  ≥$0.94    49/78    ETA   17:50:22 · ~52s left             │
+│   ● Cart totals        change.yml   1m13s   911 kt    +3%  ≥$0.94    49/78    ETA   17:50:22 · ~52s left             │
 │     ✓✓✓✓●····· 5/10 check 3.7s of ~24s   next fix ~17s in 4 of 10 · verify ~30s · ship <1s · release <1s · 1 more    │
 │     ╠═ ● inspect › repo-a            3.7s  ● files 0 of 10 · 3 running · longest src/orders/repository.cs 3.7s       │
 │     ╠═ ● inspect › repo-b            3.7s  ● files 0 of 12 · 3 running · longest ui/cart/controller.ts 3.7s          │
@@ -701,15 +701,15 @@ it. `/` is in Help only, and so is `y` at 80 columns.
 │     ╠═ ● checks › repo-b             3.7s  ● each_check 1 of 4 · 2 running · longest lint 3.7s · rules loaded        │
 │     ╚═ ● typed                       3.7s  tool · checking repo-b                                                    │
 │                                                                                                                      │
-│   ● Order status       change.yml   36.1s   411 kt   -35%  ≥$0.40    20/50    ETA   17:50:57 · ~1m left              │
+│   ● Order status       change.yml   36.1s   411 kt    -2%  ≥$0.40    20/50    ETA   17:50:57 · ~1m left              │
 │     ✓✓✓●······ 4/10 build 13.9s of ~46s   next check ~24s · fix ~17s in 4 of 10 · verify ~30s · ship <1s · 2 more    │
 │     ╠═ ● repo-a                     13.9s  ● edit_files 3 of 10 · 4 running · longest src/orders/guard.cs 9.7s       │
 │     ╚═ ● repo-b                     13.9s  ● edit_files 2 of 12 · 4 running · longest ui/cart/controller.ts 10.1s    │
 │                                                                                                                      │
-│   ✓ Holiday hours      change.yml   2m21s   1.9 Mt     0%   $1.91  102/102    ended 17:48:52 · 38s ago · ok          │
+│   ✓ Holiday hours      change.yml   2m21s   1.9 Mt    +6%   $1.91  102/102    ended 17:48:52 · 38s ago · ok          │
 │     ✓✓✓✓✓✓✓✓✓✓ 10/10   ✗ check › coverage repo-b failed, handled                                                     │
 │                                                                                                                      │
-│   ✗ Refund rules       change.yml   1m21s   1.2 Mt   -13%   $1.26    83/93    ended 17:48:16 · 1m14s ago · failed    │
+│   ✗ Refund rules       change.yml   1m21s   1.2 Mt    +3%   $1.26    83/93    ended 17:48:16 · 1m14s ago · failed    │
 │     ✓✓✓✓✗····· 5/10 check 12.3s  ✗ coverage: repo-b is under its floor                                               │
 │ ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
 │ Totals ≈↑6.2M ↓41.8k · 6.2 Mt  across 5 runs  first ends 17:49:46  last ends 17:50:57  Cost ≥$6.30                   │
@@ -898,7 +898,7 @@ line: keys in the accent colour, labels in Title Case, `? Help  q Quit` at the r
 Pinned above the bottom border of the main pane on every screen, never dependent on the selection. In full:
 
 ```text
-Totals ≈↑408k (318 kt cached) ↓3.4k · 411 kt  -35% Usual  20/50 Effects  ETA 17:49:29, +17s if fix runs (4 of 10)  Cost ≥$0.40
+Totals ≈↑408k (318 kt cached) ↓3.4k · 411 kt  -2% Usual  20/50 Effects  ETA 17:49:29, +17s if fix runs (4 of 10)  Cost ≥$0.40
 ```
 
 The total is the pane's one bold figure; the deviation is coloured by §3.6. The ETA is one figure on every screen
@@ -908,7 +908,7 @@ end time. On Runs the row is for all runs of its first two groups (§2.5).
 
 **When the row is too narrow,** the counts in brackets go first, then the cached share, then the `if` parts one at a
 time, the last one first, then `Effects`. At 187 columns every screen keeps the `if` part; the Tape's row, 118 columns
-wide beside its detail pane, does so without the counts and the cached share.
+wide beside its detail pane, does so without the counts.
 
 **Cost** is the sum over the run's calls (`meta.cost_usd`, `meta.live.cost_usd` for a running agent), on every screen
 by the same rule. While the run goes on it reads `Cost ≥$0.40`: a running call's price can still grow, and a prompt
@@ -1053,7 +1053,7 @@ Store (the value); the Flow and Runs have one list with a cursor.
 | --- | --- |
 | 120×30 and up | The primary layout: main pane with its detail pane beside or below it. |
 | Flow at 120×30 | Keeps the track with its two lines, a row for every lane and the most rows for running calls. Folds: `■ Start` and `■ End`; the decisions; `▾ Now` onto the breadcrumb's row; calls past the pane into `+ N more` rows; the ETA's counts in brackets. A lane's steps are cut at the edge. |
-| Tape | 150 columns and up: every column and the detail pane. 100–149: no `result` column. 80–99: no detail pane either. 60–79: no `started` column. Fewer rows show fewer steps, then fewer running calls; phase rows stay (§2.1). The Totals row gives up the counts in brackets and the cached share at 187 columns, the ETA's `if` part and `Effects` too from 120 down (§3.3). |
+| Tape | 150 columns and up: every column and the detail pane. 100–149: no `result` column. 80–99: no detail pane either. 60–79: no `started` column. Fewer rows show fewer steps, then fewer running calls; phase rows stay (§2.1). The Totals row gives up the counts in brackets at 187 columns, the cached share, the ETA's `if` part and `Effects` too from 120 down (§3.3). |
 | Runs | 187×61: the track with its two lines, a row per lane, the last report of a finished run, and the earlier runs. 120×30: the track as one row, lanes as rows, no earlier runs. 80×24: two or three rows a run; the document, `USUAL`, `EFFECTS` and the column heads go. 60–79 columns: a run's tokens go as well. |
 | 100–119 columns | The same layout; long titles and labels shorten. |
 | 80–99 columns | One pane: the Tape without its detail pane (`enter` opens a step's details in its place), the Signal, Flow and Store as in their own rows below. |

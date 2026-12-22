@@ -9,9 +9,10 @@
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use oscilloscope_core::history::{self, DocumentStats, EtaOutput, HistoryRecord};
+use oscilloscope_core::history::{self, DocumentStats, HistoryRecord};
 use oscilloscope_core::model::RunModel;
 use oscilloscope_core::plan::PlanTree;
 use oscilloscope_core::render::Header;
@@ -108,6 +109,14 @@ fn resolve_watch_document_path(
     Some(None)
 }
 
+/// [`HistoryHandle`]'s statistics, and what they were worked out for: a
+/// watch can learn the document's plan only after its first redraw.
+struct CachedStats {
+    document_hash: Option<String>,
+    plan_id: u64,
+    stats: Rc<DocumentStats>,
+}
+
 /// Run history's own state for one `osi`/`osi watch` invocation
 /// (issue #649): resolves the document lazily for a watch (once the
 /// first live-state write names it), reads a document's history
@@ -140,7 +149,7 @@ pub struct HistoryHandle {
     /// registry entry for it is long gone.
     run_dir: Option<String>,
     records: RefCell<Option<Vec<HistoryRecord>>>,
-    stats: RefCell<Option<(Option<String>, DocumentStats)>>,
+    stats: RefCell<Option<CachedStats>>,
     /// A notice [`Self::ensure_document`] has, but hasn't printed yet
     /// -- `ensure_document` itself runs on every redraw inside the
     /// TUI's own raw-mode, alternate-screen loop, where a bare
@@ -254,63 +263,51 @@ impl HistoryHandle {
         }
     }
 
-    fn stats_for(&self, current_hash: Option<&str>) -> Option<DocumentStats> {
+    fn cached_stats(
+        &self,
+        current_hash: Option<&str>,
+        plan: &PlanTree,
+    ) -> Option<Rc<DocumentStats>> {
         let dir = self.dir.as_ref()?;
-        let document = self.document.borrow().clone()?;
+        let document = self.document.borrow();
+        let document = document.as_ref()?;
         if self.records.borrow().is_none() {
-            *self.records.borrow_mut() = Some(history::read_records(dir, &document));
+            *self.records.borrow_mut() = Some(history::read_records(dir, document));
         }
-        let needs_recompute = self
-            .stats
+        let up_to_date = self.stats.borrow().as_ref().is_some_and(|cached| {
+            cached.document_hash.as_deref() == current_hash && cached.plan_id == plan.id()
+        });
+        if !up_to_date {
+            let records = self.records.borrow();
+            *self.stats.borrow_mut() = Some(CachedStats {
+                document_hash: current_hash.map(str::to_string),
+                plan_id: plan.id(),
+                stats: Rc::new(history::compute_stats(
+                    records.as_ref().unwrap(),
+                    current_hash,
+                    plan,
+                )),
+            });
+        }
+        self.stats
             .borrow()
             .as_ref()
-            .is_none_or(|(hash, _)| hash.as_deref() != current_hash);
-        if needs_recompute {
-            let records = self.records.borrow();
-            let stats = history::compute_stats(records.as_ref().unwrap(), current_hash);
-            *self.stats.borrow_mut() = Some((current_hash.map(str::to_string), stats));
-        }
-        self.stats.borrow().as_ref().map(|(_, stats)| stats.clone())
+            .map(|cached| Rc::clone(&cached.stats))
     }
 
-    /// The whole-run ETA for this frame (issue #649), plus the
-    /// statistics it came from (the now pane's own per-step usual
-    /// time needs [`DocumentStats::per_step`] too) -- `None` under
-    /// the same conditions [`HistoryHandle::eta`] documents.
-    pub fn eta_with_stats(
+    /// What this document's past runs say (issue #649) -- `None` with
+    /// no state yet, history off, or a watch whose document isn't
+    /// known.
+    pub fn stats(
         &self,
         state: Option<&serde_json::Value>,
         plan: &PlanTree,
-        run_start_ts: Option<&str>,
-        now: &str,
-    ) -> Option<(EtaOutput, DocumentStats)> {
+    ) -> Option<Rc<DocumentStats>> {
         self.ensure_document(state);
-        let state = state?;
-        // `last_run.started_at` when it's in hand, same anchor the
-        // recorded runs' own offsets come from (`build_record`) --
-        // `header.run_start_ts` can resolve earlier (cof sets it
-        // before preflight runs), which would otherwise offset this
-        // run's own figures from every recorded one by however long
-        // that takes.
-        // Before the run has even started (issue #678's Starting
-        // state: no `run_start` event yet either), the ETA is "if it
-        // started right now" -- `now` itself, rather than bailing
-        // out with no anchor at all to measure elapsed time from.
-        let eta_start_ts = state
-            .pointer("/runtime/last_run/started_at")
-            .and_then(serde_json::Value::as_str)
-            .or(run_start_ts)
-            .unwrap_or(now);
-        let current_hash = state
+        let current_hash = state?
             .pointer("/runtime/last_run/document_hash")
             .and_then(serde_json::Value::as_str);
-        let stats = self.stats_for(current_hash)?;
-        let anchor_now = history::eta_anchor_now(state, now);
-        let elapsed_s =
-            oscilloscope_core::observe::duration_seconds(eta_start_ts, anchor_now).unwrap_or(0.0);
-        let input = history::eta_input_from_state(state, plan, eta_start_ts, elapsed_s);
-        let eta = history::compute_eta(&stats, &input);
-        Some((eta, stats))
+        self.cached_stats(current_hash, plan)
     }
 
     /// Writes one record for this run, once it has truly ended
@@ -364,7 +361,7 @@ impl HistoryHandle {
         // The ended run stays on screen after this (issue #953), with
         // the usual times of the runs before it: read them now, while
         // its own record isn't among them.
-        self.stats_for(record.document_hash.as_deref());
+        self.cached_stats(record.document_hash.as_deref(), plan);
         if !self.warned_insecure_dir.replace(true) {
             self.warnings
                 .borrow_mut()
@@ -437,26 +434,21 @@ impl HistoryHandle {
     }
 }
 
-/// Applies [`HistoryHandle::eta`]'s own result onto `header` (issue
-/// #649) -- the one place `header.history_eta_ts`/`history_eta_past_
-/// usual` are ever set to anything but their own "no history"
-/// defaults, called right after every real `render::build`/`build_
-/// folded` in the TUI and `--glance` loops. A no-op (the header keeps
-/// reading `loop ETA ~`, or nothing) when [`HistoryHandle::eta`]
-/// itself returns `None`.
-pub fn apply_history_eta(
+/// Writes everything history has to say about this run onto `header`
+/// (issue #649), right after every real `render::build`/`build_folded`
+/// in the TUI and `--glance` loops. A no-op (the header keeps reading
+/// `loop ETA ~`, or nothing) when [`HistoryHandle::stats`] has none.
+pub fn apply_history(
     history: &HistoryHandle,
     header: &mut Header,
     state: Option<&serde_json::Value>,
+    model: &RunModel,
     plan: &PlanTree,
     now: &str,
 ) {
-    let Some((eta, stats)) =
-        history.eta_with_stats(state, plan, header.run_start_ts.as_deref(), now)
-    else {
-        return;
-    };
-    history::apply_eta_to_header(header, &eta, &stats, state, now);
+    if let Some(stats) = history.stats(state, plan) {
+        history::apply_history_to_header(header, &stats, state, model, plan, now);
+    }
 }
 
 #[cfg(test)]
@@ -491,7 +483,13 @@ mod tests {
         };
         write();
         assert_eq!(history::read_records(dir.path(), &document).len(), 1);
-        assert_eq!(handle.stats_for(Some("h1")).unwrap().same_hash_ok_count, 0);
+        assert_eq!(
+            handle
+                .cached_stats(Some("h1"), &PlanTree::empty())
+                .unwrap()
+                .same_hash_ok_count,
+            0
+        );
 
         let file = history::history_file_path(dir.path(), &document);
         std::fs::remove_file(&file).unwrap();
@@ -501,7 +499,13 @@ mod tests {
         handle.start_new_run();
         write();
         handle.start_new_run();
-        assert_eq!(handle.stats_for(Some("h1")).unwrap().same_hash_ok_count, 1);
+        assert_eq!(
+            handle
+                .cached_stats(Some("h1"), &PlanTree::empty())
+                .unwrap()
+                .same_hash_ok_count,
+            1
+        );
     }
 
     /// A finished run's state, for a test that writes its record.
@@ -562,14 +566,26 @@ mod tests {
         assert!(!handle.write_waiting(), "still waiting for the lock");
         // Another run takes the directory over before the lock is free.
         handle.start_new_run();
-        assert_eq!(handle.stats_for(Some("h1")).unwrap().same_hash_ok_count, 0);
+        assert_eq!(
+            handle
+                .cached_stats(Some("h1"), &PlanTree::empty())
+                .unwrap()
+                .same_hash_ok_count,
+            0
+        );
         assert_eq!(run_ids(), Vec::<String>::new());
         assert_eq!(handle.take_warnings(), Vec::<String>::new());
 
         drop(lock);
         assert!(handle.write_waiting(), "nothing left to write");
         assert_eq!(run_ids(), ["run-1"]);
-        assert_eq!(handle.stats_for(Some("h1")).unwrap().same_hash_ok_count, 1);
+        assert_eq!(
+            handle
+                .cached_stats(Some("h1"), &PlanTree::empty())
+                .unwrap()
+                .same_hash_ok_count,
+            1
+        );
 
         write("run-2");
         write("run-2");
@@ -674,12 +690,12 @@ mod tests {
     /// over a temp directory holding one ok record of the current
     /// document hash, and a state shaped like a live run's (not a
     /// hand-set header, unlike `tui.rs`'s own overview goldens, which
-    /// never go through `apply_history_eta` at all and so never
+    /// never go through `apply_history` at all and so never
     /// caught this). One ok run is below `history::P50_MIN_RUNS`, so
     /// there's no whole-run ETA yet, but the count itself must still
     /// come through as `1`, not `0`.
     #[test]
-    fn apply_history_eta_reports_the_real_count_below_the_eta_threshold() {
+    fn apply_history_reports_the_real_count_below_the_eta_threshold() {
         let history_dir = tempfile::tempdir().unwrap();
         let document = "/tmp/does-not-need-to-exist.yml".to_string();
         let record = HistoryRecord {
@@ -701,6 +717,7 @@ mod tests {
             tokens_received: 0,
             cost_usd: None,
             steps: Default::default(),
+            phases: Default::default(),
         };
         history::append_record(history_dir.path(), &document, &record).unwrap();
 
@@ -730,15 +747,36 @@ mod tests {
         );
         assert_eq!(rendered.header.history_same_hash_count, None);
 
-        apply_history_eta(
+        apply_history(
             &handle,
             &mut rendered.header,
             Some(&state),
+            &model,
             &plan,
             "2026-01-01T01:00:30Z",
         );
 
         assert_eq!(rendered.header.history_same_hash_count, Some(1));
+    }
+
+    /// Every frame reads the same statistics; another plan, which a watch
+    /// can learn mid-run, has its own.
+    #[test]
+    fn the_statistics_are_shared_until_the_plan_changes() {
+        let history_dir = tempfile::tempdir().unwrap();
+        let handle = HistoryHandle::for_run(
+            Some(history_dir.path().to_path_buf()),
+            "/doc.yml".to_string(),
+            None,
+            None,
+        );
+        let state = serde_json::json!({"runtime": {"last_run": {"document_hash": "h1"}}});
+        let plan = PlanTree::empty();
+        let first = handle.stats(Some(&state), &plan).unwrap();
+        let again = handle.stats(Some(&state), &plan).unwrap();
+        assert!(Rc::ptr_eq(&first, &again));
+        let other = handle.stats(Some(&state), &PlanTree::empty()).unwrap();
+        assert!(!Rc::ptr_eq(&first, &other));
     }
 
     #[test]
