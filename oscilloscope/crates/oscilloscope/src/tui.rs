@@ -9317,7 +9317,7 @@ fn draw_tape(
             full_area.width < 80,
             app.dialog != Dialog::None,
             app.tape_now_out_of_view,
-            app.plan_notice.as_deref(),
+            app.status_notice(),
             ctx,
             now,
         );
@@ -9380,7 +9380,7 @@ fn draw_tape(
         full_area.width < 80,
         app.dialog != Dialog::None,
         app.tape_now_out_of_view,
-        app.plan_notice.as_deref(),
+        app.status_notice(),
         ctx,
         now,
     );
@@ -9442,7 +9442,7 @@ fn draw_signal(
         sections[2],
         screen,
         header,
-        app.plan_notice.as_deref(),
+        app.status_notice(),
         ctx,
         now,
     );
@@ -15680,7 +15680,7 @@ fn draw_store(
         sections[2],
         screen,
         header,
-        app.plan_notice.as_deref(),
+        app.status_notice(),
         ctx,
         now,
     );
@@ -21162,7 +21162,7 @@ fn draw_flow(
         sections[2],
         screen,
         header,
-        app.plan_notice.as_deref(),
+        app.status_notice(),
         ctx,
         now,
     );

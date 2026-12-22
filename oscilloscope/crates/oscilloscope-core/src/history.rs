@@ -583,26 +583,28 @@ pub fn resolve_history_dir(
 pub fn ensure_history_dir(dir: &Path) -> std::io::Result<()> {
     use std::os::unix::fs::DirBuilderExt;
     if dir.exists() {
-        let mode = std::fs::metadata(dir)?.permissions().mode();
-        if mode & 0o077 != 0 {
-            // `let _ = writeln!(stderr())`, not `eprintln!`: a
-            // caller can reach this right after a lost terminal,
-            // where `eprintln!`'s own panic on a write failure would
-            // turn a plain warning into a crash.
-            let _ = writeln!(
-                std::io::stderr(),
-                "osi: history directory {} is group- or world-accessible (mode {:o}); \
-                 it can hold document paths and step names",
-                dir.display(),
-                mode & 0o777
-            );
-        }
         return Ok(());
     }
     std::fs::DirBuilder::new()
         .mode(0o700)
         .recursive(true)
         .create(dir)
+}
+
+/// What to say about a history directory that already exists group- or
+/// world-accessible -- `None` when it doesn't exist yet, or is
+/// private. The caller decides where it goes: stderr, or the status
+/// line while the TUI is up (issue #940).
+pub fn insecure_history_dir_warning(dir: &Path) -> Option<String> {
+    let mode = std::fs::metadata(dir).ok()?.permissions().mode();
+    (mode & 0o077 != 0).then(|| {
+        format!(
+            "osi: history directory {} is group- or world-accessible (mode {:o}); \
+             it can hold document paths and step names",
+            dir.display(),
+            mode & 0o777
+        )
+    })
 }
 
 /// The history file for `document_path` -- the SHA-256 hex digest of

@@ -1788,6 +1788,14 @@ bare `eprintln!` would land as a stray line over the drawn frame;
 `flush_history_notices` prints anything queued once that loop (or
 `--glance`'s own rewritten-in-place line) is done.
 
+A warning (issue #940) -- a history or run registry directory that is
+group- or world-accessible, or a record that couldn't be written -- is
+queued the same way and never printed by the code that finds it. With
+the TUI up, `show_warnings` puts it on the status line of whichever
+screen is open (`App::status_notice`), each for ten seconds, ahead of a
+plan notice (§6.3h). `--log`, `--glance`, plain output, and anything
+found before the TUI has the terminal keep printing it on stderr.
+
 ### 6.3d The Time screen (issue #650, superseded by #688)
 
 Screen `1` is the Signal now (§6.3e); this section is kept as the

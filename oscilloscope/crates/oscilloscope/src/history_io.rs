@@ -7,7 +7,6 @@
 //! decides *when* those functions run and with which paths.
 
 use std::cell::RefCell;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use oscilloscope_core::history::{self, DocumentStats, EtaOutput, HistoryRecord};
@@ -143,6 +142,11 @@ pub struct HistoryHandle {
     /// terminal is back to normal (or, for `--glance`, once its own
     /// loop ends) and prints them there instead.
     pending_notices: RefCell<Vec<String>>,
+    /// What went wrong, or is unsafe, about the last [`Self::write`]
+    /// -- taken with [`Self::take_warnings`] and shown on the status
+    /// line while the TUI is up, else on stderr (issue #940).
+    warnings: RefCell<Vec<String>>,
+    warned_insecure_dir: std::cell::Cell<bool>,
 }
 
 impl HistoryHandle {
@@ -167,6 +171,8 @@ impl HistoryHandle {
             records: RefCell::new(None),
             stats: RefCell::new(None),
             pending_notices: RefCell::new(Vec::new()),
+            warnings: RefCell::new(Vec::new()),
+            warned_insecure_dir: std::cell::Cell::new(false),
         }
     }
 
@@ -191,6 +197,8 @@ impl HistoryHandle {
             records: RefCell::new(None),
             stats: RefCell::new(None),
             pending_notices: RefCell::new(Vec::new()),
+            warnings: RefCell::new(Vec::new()),
+            warned_insecure_dir: std::cell::Cell::new(false),
         }
     }
 
@@ -199,6 +207,11 @@ impl HistoryHandle {
     /// [`Self::pending_notices`]'s own doc comment).
     pub fn take_notices(&self) -> Vec<String> {
         std::mem::take(&mut self.pending_notices.borrow_mut())
+    }
+
+    /// Every warning queued so far, removing them.
+    pub fn take_warnings(&self) -> Vec<String> {
+        std::mem::take(&mut self.warnings.borrow_mut())
     }
 
     fn ensure_document(&self, state: Option<&serde_json::Value>) {
@@ -323,13 +336,15 @@ impl HistoryHandle {
         ) else {
             return;
         };
+        if !self.warned_insecure_dir.replace(true) {
+            self.warnings
+                .borrow_mut()
+                .extend(history::insecure_history_dir_warning(dir));
+        }
         if let Err(err) = history::append_record(dir, &document, &record) {
-            // `let _ = writeln!(stderr())`, not `eprintln!`: this can
-            // run right after a lost terminal (`main.rs`'s own
-            // `lost_terminal`), where `eprintln!`'s own panic on a
-            // write failure would turn a history write failure into
-            // a crash.
-            let _ = writeln!(std::io::stderr(), "osi: couldn't write run history: {err}");
+            self.warnings
+                .borrow_mut()
+                .push(format!("osi: couldn't write run history: {err}"));
             return;
         }
         // The cached `records`/`stats` were read before this run's
@@ -367,6 +382,60 @@ pub fn apply_history_eta(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Issue #940: `write` never prints; a history directory open to
+    /// others, and a record that can't be written, are left for the
+    /// caller to show, the first of them once.
+    #[test]
+    fn write_queues_its_warnings_for_the_caller() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let open_dir = |mode| {
+            std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(mode)).unwrap()
+        };
+        let handle = HistoryHandle::for_run(
+            Some(dir.path().to_path_buf()),
+            "/tmp/does-not-need-to-exist.yml".to_string(),
+            None,
+            None,
+        );
+        let ended = |run_id: &str| {
+            serde_json::json!({
+                "prime": {"meta": {"created_at": "2026-01-01T01:00:00Z"}},
+                "runtime": {"last_run": {
+                    "run_id": run_id,
+                    "started_at": "2026-01-01T01:00:00Z",
+                    "completed_at": "2026-01-01T01:01:00Z",
+                    "ok": true,
+                    "document_hash": "h1",
+                }},
+            })
+        };
+        let write = |run_id| {
+            handle.write(
+                Some("cof"),
+                Some(&ended(run_id)),
+                &RunModel::new(),
+                &PlanTree::empty(),
+            );
+            handle.take_warnings()
+        };
+        open_dir(0o755);
+        let warnings = write("run-1");
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].contains("group- or world-accessible (mode 755)"));
+        assert_eq!(write("run-2"), Vec::<String>::new());
+
+        // No file yet and a directory that can't take one.
+        for entry in std::fs::read_dir(dir.path()).unwrap() {
+            std::fs::remove_file(entry.unwrap().path()).unwrap();
+        }
+        open_dir(0o500);
+        let warnings = write("run-3");
+        open_dir(0o700);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].contains("couldn't write run history"));
+    }
 
     /// Issue #649's "history: N of 3 runs": a real `HistoryHandle`
     /// over a temp directory holding one ok record of the current

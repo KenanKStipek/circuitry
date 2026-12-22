@@ -20,16 +20,18 @@
 
 mod support;
 
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::Duration;
 
 use support::{
-    AutoKill, SCRIPTED_CONFIG, SELECT_SLOW_DOC, SIGNAL_DELAY, TestHome, assert_no_leftover_process,
-    complete_frames, drain_continuously, e2e_enabled, engine_pid_for_doc, launch_osi_log, open_pty,
-    osi_command, registry_json_entries, scripted_config, send_bytes, spawn_osi_on_pty,
-    wait_for_registry_entries, wait_for_screen_text, wait_for_screen_texts, wait_for_step_start,
-    wait_with_timeout, wait_with_timeout_capturing_stdout, write_doc,
+    AutoKill, ELECTRICITY_CONFIG, SCRIPTED_CONFIG, SELECT_SLOW_DOC, SIGNAL_DELAY, TestHome,
+    assert_no_leftover_process, complete_frames, drain_continuously, e2e_electricity_enabled,
+    e2e_enabled, engine_pid_for_doc, launch_osi_log, open_pty, osi_command, registry_json_entries,
+    scripted_config, send_bytes, spawn_osi_on_pty, wait_for_registry_entries, wait_for_screen_text,
+    wait_for_screen_texts, wait_for_step_start, wait_with_timeout,
+    wait_with_timeout_capturing_stdout, write_doc,
 };
 
 /// Serialises every test in this file against every other (see the
@@ -532,6 +534,85 @@ fn bare_osi_attaches_at_once_with_exactly_one_live_run() {
     // See the two-run test's own comment: the needle has to be
     // `out`, not `work`.
     assert_no_leftover_process(out.path());
+}
+
+/// Issue #940: a run registry directory open to others is named on the
+/// status line of a run attached from Select, and nothing is written
+/// to stderr, which would land on the drawn frame.
+fn an_open_state_directory_warns_on_the_status_line(engine: &str, config: &str) {
+    let _guard = SELECT_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let home = TestHome::new();
+    let runs_dir = home.path().join("runs");
+    std::fs::create_dir(&runs_dir).unwrap();
+    std::fs::set_permissions(&runs_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let doc = write_doc(work.path(), "a.yml", SELECT_SLOW_DOC);
+    let config = write_doc(work.path(), "config.json", config);
+    let out = tempfile::tempdir().unwrap();
+    let mut launcher = AutoKill::new(
+        osi_command(&home)
+            .current_dir(work.path())
+            .arg(&doc)
+            .arg(&config)
+            .args(["--engine", engine, "--log", "--out-dir"])
+            .arg(out.path())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("spawn osi --log"),
+    );
+    wait_for_step_start(
+        &out.path().join("events.jsonl"),
+        "prime.slow",
+        Duration::from_secs(20),
+    );
+    wait_for_registry_entries(&runs_dir, 1, Duration::from_secs(10));
+    launcher.set_engine_pid(engine_pid_for_doc(&runs_dir, out.path()));
+
+    let (mut master, slave_path) = open_pty();
+    let captured_buf = drain_continuously(master.try_clone().expect("dup the pty master"));
+    let select_child = AutoKill::new(spawn_osi_on_pty(&home, &slave_path, &[]));
+
+    let screen = wait_for_screen_texts(
+        &captured_buf,
+        &["TAPE", "▸ run registry directory"],
+        Duration::from_secs(20),
+    );
+    assert!(
+        line_with(&screen, "TAPE").contains("a.yml"),
+        "expected a clean header row:\n{screen}"
+    );
+    send_bytes(&mut master, b"q");
+    let status = wait_with_timeout(select_child.into_inner(), Duration::from_secs(30));
+    assert!(status.success(), "got {status:?}");
+
+    let written = String::from_utf8_lossy(&captured_buf.lock().unwrap()).into_owned();
+    assert!(
+        !written.contains("osi: run registry directory"),
+        "nothing goes to stderr while the TUI is up"
+    );
+    drop(launcher);
+    assert_no_leftover_process(out.path());
+}
+
+#[test]
+fn an_open_state_directory_warns_on_the_status_line_on_cof() {
+    if !e2e_enabled() {
+        eprintln!("skipping: OSI_E2E_COF not set or cof not on PATH");
+        return;
+    }
+    an_open_state_directory_warns_on_the_status_line("cof", SCRIPTED_CONFIG);
+}
+
+#[test]
+fn an_open_state_directory_warns_on_the_status_line_on_electricity() {
+    if !e2e_electricity_enabled() {
+        eprintln!("skipping: OSI_E2E_ELECTRICITY not set or electricity not on PATH");
+        return;
+    }
+    an_open_state_directory_warns_on_the_status_line("electricity", ELECTRICITY_CONFIG);
 }
 
 /// With no live run registered, bare `osi` on a TTY shows the
