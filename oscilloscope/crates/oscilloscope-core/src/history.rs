@@ -1036,22 +1036,78 @@ pub struct DocumentStats {
 }
 
 /// What a run's figures against its document's history come from. They
-/// change with what osi observes of the run, not with the time, so one
-/// observation works them out once however often it is drawn.
+/// change with what osi observes of the run, not with the time, so
+/// however often it is drawn the ETA is worked out once per
+/// [`RunModel::revision`], and each finished step is added once.
 #[derive(Debug, Clone)]
 struct RunFigures {
-    /// [`RunModel::revision`] and [`PlanTree::id`].
+    /// [`RunModel::id`] and [`PlanTree::id`].
     of: (u64, u64),
+    /// The [`RunModel::revision`] `eta` was worked out at.
+    revision: u64,
     eta: RunEta,
-    finished_steps: StepsUsage,
+    finished_steps: FinishedSteps,
 }
 
-/// The finished steps that have a usual figure: the tokens they used,
-/// and the sum of those figures.
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// Tokens used, against the usual tokens of the same steps.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 struct StepsUsage {
     used: u64,
     usual: u64,
+}
+
+/// The sum over the finished steps that have a usual figure, and how
+/// much of the model's logs is in it. Both logs only grow.
+#[derive(Debug, Clone, Default)]
+struct FinishedSteps {
+    usage: StepsUsage,
+    /// How many of [`RunModel::step_intervals`].
+    intervals_added: usize,
+    /// How many of [`RunModel::backfilled_intervals`].
+    backfills_added: usize,
+    /// How many intervals were read to get here.
+    #[cfg(test)]
+    intervals_read: usize,
+}
+
+impl FinishedSteps {
+    /// Adds what has finished, or got its tokens, since the last call.
+    fn add_new(&mut self, header: &crate::render::Header, model: &RunModel, plan: &PlanTree) {
+        let intervals = model.step_intervals();
+        let backfilled = model.backfilled_intervals();
+        // One past `intervals_added` has its tokens when it is added
+        // below; one before it had none then, so added nothing.
+        for &index in &backfilled[self.backfills_added..] {
+            if index < self.intervals_added {
+                self.add(&intervals[index], header, plan);
+            }
+        }
+        for interval in &intervals[self.intervals_added..] {
+            self.add(interval, header, plan);
+        }
+        self.backfills_added = backfilled.len();
+        self.intervals_added = intervals.len();
+    }
+
+    fn add(
+        &mut self,
+        interval: &crate::model::StepInterval,
+        header: &crate::render::Header,
+        plan: &PlanTree,
+    ) {
+        #[cfg(test)]
+        {
+            self.intervals_read += 1;
+        }
+        if interval.tokens_sent.is_none() && interval.tokens_received.is_none() {
+            return;
+        }
+        if let Some(usual) = step_usual_tokens(&interval.path, plan, header) {
+            self.usage.used +=
+                interval.tokens_sent.unwrap_or(0) + interval.tokens_received.unwrap_or(0);
+            self.usage.usual += usual;
+        }
+    }
 }
 
 /// The newest `limit` successful runs of `records`, newest first --
@@ -1226,15 +1282,21 @@ pub fn apply_history_to_header(
     header.history_phases = Arc::clone(&stats.phases);
 
     let mut run_figures = stats.run_figures.borrow_mut();
-    let of = (model.revision(), plan.id());
-    let figures = match run_figures.take() {
-        Some(figures) if figures.of == of => figures,
-        _ => RunFigures {
-            of,
-            eta: run_eta(&stats.phases, model, plan),
-            finished_steps: finished_steps_usage(header, model, plan),
-        },
-    };
+    let of = (model.id(), plan.id());
+    if run_figures.as_ref().is_some_and(|figures| figures.of != of) {
+        *run_figures = None;
+    }
+    let figures = run_figures.get_or_insert_with(|| RunFigures {
+        of,
+        revision: model.revision(),
+        eta: run_eta(&stats.phases, model, plan),
+        finished_steps: FinishedSteps::default(),
+    });
+    if figures.revision != model.revision() {
+        figures.revision = model.revision();
+        figures.eta = run_eta(&stats.phases, model, plan);
+    }
+    figures.finished_steps.add_new(header, model, plan);
 
     let ended = state.is_some_and(crate::model::run_ended) || model.run_ended_by_events();
     let knows_a_phase = stats.phases.iter().any(|phase| phase.usual_s.is_some());
@@ -1250,8 +1312,7 @@ pub fn apply_history_to_header(
         Some(state) => matches!(ended_outcome(state), crate::model::EndedOutcome::Ok),
         None => model.run_end_ok() == Some(true),
     };
-    header.usual_dev_pct = usual_dev_pct(header, figures.finished_steps, succeeded);
-    *run_figures = Some(figures);
+    header.usual_dev_pct = usual_dev_pct(header, figures.finished_steps.usage, succeeded);
 }
 
 /// The run's deviation from its usual tokens, in percent. While it
@@ -1272,24 +1333,6 @@ fn usual_dev_pct(
         usual,
     });
     (usual > 0).then(|| (used as f64 - usual as f64) / usual as f64 * 100.0)
-}
-
-fn finished_steps_usage(
-    header: &crate::render::Header,
-    model: &RunModel,
-    plan: &PlanTree,
-) -> StepsUsage {
-    let mut sum = StepsUsage { used: 0, usual: 0 };
-    for iv in model.step_intervals() {
-        if iv.tokens_sent.is_none() && iv.tokens_received.is_none() {
-            continue;
-        }
-        if let Some(usual) = step_usual_tokens(&iv.path, plan, header) {
-            sum.used += iv.tokens_sent.unwrap_or(0) + iv.tokens_received.unwrap_or(0);
-            sum.usual += usual;
-        }
-    }
-    sum
 }
 
 /// A step's usual tokens, unless all history has for it is what it
@@ -2124,19 +2167,63 @@ mod tests {
         (header, model, plan)
     }
 
+    /// The sum of a run drawn for the first time.
+    fn added_at_once(
+        header: &crate::render::Header,
+        model: &RunModel,
+        plan: &PlanTree,
+    ) -> FinishedSteps {
+        let mut steps = FinishedSteps::default();
+        steps.add_new(header, model, plan);
+        steps
+    }
+
     fn steps_dev_pct(
         header: &crate::render::Header,
         model: &RunModel,
         plan: &PlanTree,
     ) -> Option<f64> {
-        usual_dev_pct(header, finished_steps_usage(header, model, plan), false)
+        usual_dev_pct(header, added_at_once(header, model, plan).usage, false)
     }
 
-    /// A tile drawn again with nothing new observed keeps the figures it
-    /// has, and its ETA still moves with the time; the next observation
-    /// works them out again.
+    /// The Tape's tile of a run of `plan`, drawn at `now`.
+    fn draw_tile(
+        plan: &PlanTree,
+        model: &mut RunModel,
+        state: Option<&Value>,
+        now: &str,
+        stats: &DocumentStats,
+    ) -> crate::render::Header {
+        let utc = chrono::FixedOffset::east_opt(0).unwrap();
+        let tape = crate::screens::Screen::Tape;
+        crate::multi::build_tile(
+            "do.yml",
+            "",
+            plan,
+            model,
+            state,
+            tape,
+            &utc,
+            now,
+            Some(stats),
+        )
+        .header
+    }
+
+    fn start_event(id: i64, path: &str, ts: &str) -> crate::observe::Event {
+        crate::observe::Event::Start {
+            ts: ts.to_string(),
+            id: Some(id),
+            path: path.to_string(),
+            label: None,
+        }
+    }
+
+    /// A stream of `progress` lines and reports leaves the figures as
+    /// they are, and the ETA still moves with the time; a phase that
+    /// starts has it worked out again.
     #[test]
-    fn a_tile_works_its_history_figures_out_once_per_observation() {
+    fn progress_and_reports_leave_the_history_figures_alone() {
         let (header, mut model, plan) = header_and_model_with_one_known_step();
         let usual = PhaseUsual {
             name: "b".to_string(),
@@ -2149,45 +2236,119 @@ mod tests {
             phases: Arc::new(vec![usual]),
             ..Default::default()
         };
-        let state = json!({"prime": {"b": {"value": null, "meta": {
-            "created_at": "2026-01-01T00:00:00Z", "completed_at": null
-        }}}});
-        let draw = |model: &mut RunModel, state: &Value, now: &str| {
-            let utc = chrono::FixedOffset::east_opt(0).unwrap();
-            let tape = crate::screens::Screen::Tape;
-            crate::multi::build_tile(
-                "do.yml",
-                "",
-                &plan,
-                model,
-                Some(state),
-                tape,
-                &utc,
-                now,
-                Some(&stats),
-            )
-            .header
-        };
-        let first = draw(&mut model, &state, "2026-01-01T00:00:10Z");
+        model.observe_event(&start_event(3, "prime.b", "2026-01-01T00:00:02Z"));
+        let first = draw_tile(&plan, &mut model, None, "2026-01-01T00:00:10Z", &stats);
         assert_eq!(first.usual_dev_pct, Some(50.0));
         assert!(Arc::ptr_eq(&first.history_step_usual, &stats.per_step));
+        let later = draw_tile(&plan, &mut model, None, "2026-01-01T00:02:00Z", &stats);
+        assert_ne!(later.history_eta_ts, first.history_eta_ts);
 
-        // Figures no run would give, to tell kept ones from new ones.
-        let kept = StepsUsage { used: 3, usual: 1 };
-        stats
-            .run_figures
-            .borrow_mut()
-            .as_mut()
-            .unwrap()
-            .finished_steps = kept;
-        let again = draw(&mut model, &state, "2026-01-01T00:02:00Z");
-        assert_eq!(again.usual_dev_pct, Some(200.0));
-        assert_ne!(again.history_eta_ts, first.history_eta_ts);
+        // No ETA, which this run has, to tell a kept one from a new one.
+        let keep = |stats: &DocumentStats| {
+            stats.run_figures.borrow_mut().as_mut().unwrap().eta = RunEta::default();
+        };
+        keep(&stats);
+        for ms in 0..50 {
+            model.observe_event(&crate::observe::Event::Progress {
+                ts: "2026-01-01T00:00:03Z".to_string(),
+                id: Some(3),
+                path: "prime.b".to_string(),
+                ms: Some(ms),
+                tokens_received_estimate: Some(10 * ms),
+                chars_received: Some(40 * ms),
+                tokens_sent: None,
+                tokens_sent_estimate: None,
+                first_token_ms: None,
+            });
+            model.observe_event(&crate::observe::Event::Report {
+                ts: "2026-01-01T00:00:03Z".to_string(),
+                path: "prime.note".to_string(),
+                level: crate::observe::ReportLevel::Info,
+                message: "still going".to_string(),
+                data: None,
+                data_truncated: false,
+            });
+            let header = draw_tile(&plan, &mut model, None, "2026-01-01T00:00:10Z", &stats);
+            assert_eq!(header.history_eta_ts, None, "worked out again");
+            assert_eq!(header.usual_dev_pct, Some(50.0));
+        }
+        let read = |stats: &DocumentStats| {
+            let figures = stats.run_figures.borrow();
+            figures.as_ref().unwrap().finished_steps.intervals_read
+        };
+        assert_eq!(read(&stats), 2);
 
-        let mut finished = state.clone();
-        finished["prime"]["b"]["meta"]["completed_at"] = json!("2026-01-01T00:02:00Z");
-        let next = draw(&mut model, &finished, "2026-01-01T00:02:01Z");
-        assert_eq!(next.usual_dev_pct, Some(50.0));
+        model.observe_event(&start_event(4, "prime.b", "2026-01-01T00:00:04Z"));
+        let next = draw_tile(&plan, &mut model, None, "2026-01-01T00:00:10Z", &stats);
+        assert_eq!(
+            next.history_eta_ts.as_deref(),
+            Some("2026-01-01T00:01:04+00:00")
+        );
+    }
+
+    /// A run drawn after each of its steps reads each once when it
+    /// finishes and once when the state brings its tokens, however many
+    /// have finished before it, and comes to the sum of a run drawn
+    /// once at its end.
+    #[test]
+    fn a_long_run_adds_each_finished_step_once() {
+        const STEPS: u64 = 200;
+        let (header, _, plan) = header_and_model_with_one_known_step();
+        let stats = DocumentStats {
+            per_step: Arc::clone(&header.history_step_usual),
+            ..Default::default()
+        };
+        let mut model = RunModel::new();
+        let now = "2026-01-01T01:00:00Z";
+        for step in 0..STEPS {
+            let start_ts = format!("2026-01-01T00:{:02}:{:02}Z", step / 60, step % 60);
+            let id = step as i64;
+            model.observe_event(&start_event(id, "prime.a", &start_ts));
+            // Every fourth step's `end` line has its tokens; the others
+            // get them from the state, a draw later.
+            let on_the_end_line = (step % 4 == 0).then_some(100 + step);
+            model.observe_event(&crate::observe::Event::End {
+                ts: start_ts.clone(),
+                id: Some(id),
+                path: "prime.a".to_string(),
+                ok: true,
+                ms: None,
+                error: None,
+                tokens_sent: on_the_end_line,
+                tokens_received: on_the_end_line.map(|_| 0),
+                tokens_cached_in: None,
+                tokens_cache_write: None,
+                cost_usd: None,
+            });
+            draw_tile(&plan, &mut model, None, now, &stats);
+            let state = json!({"prime": {"a": {"value": "x", "meta": {
+                "created_at": start_ts, "completed_at": start_ts,
+                "tokens_sent": 100 + step, "tokens_received": 0,
+            }}}});
+            draw_tile(&plan, &mut model, Some(&state), now, &stats);
+        }
+        let figures = stats.run_figures.borrow();
+        let steps = &figures.as_ref().unwrap().finished_steps;
+        let used = (0..STEPS).map(|step| 100 + step).sum();
+        let usual = 100 * STEPS;
+        assert_eq!(steps.usage, StepsUsage { used, usual });
+        assert_eq!(steps.usage, added_at_once(&header, &model, &plan).usage);
+        assert_eq!(steps.intervals_read as u64, STEPS + STEPS * 3 / 4);
+    }
+
+    /// Two runs watched one after the other never share a sum.
+    #[test]
+    fn another_runs_model_starts_its_own_sum() {
+        let (header, mut model, plan) = header_and_model_with_one_known_step();
+        let stats = DocumentStats {
+            per_step: Arc::clone(&header.history_step_usual),
+            ..Default::default()
+        };
+        let now = "2026-01-01T00:00:10Z";
+        let first = draw_tile(&plan, &mut model, None, now, &stats);
+        assert_eq!(first.usual_dev_pct, Some(50.0));
+        let next = draw_tile(&plan, &mut RunModel::new(), None, now, &stats);
+        assert_eq!(next.usual_dev_pct, None);
     }
 
     /// Issue #951: a finished step with no usual figure is on neither
@@ -2250,12 +2411,12 @@ mod tests {
         let (mut header, model, plan) = header_and_model_with_one_known_step();
         header.history_usual_total_tokens = Some(18_300);
         assert_eq!(
-            usual_dev_pct(&header, finished_steps_usage(&header, &model, &plan), true),
+            usual_dev_pct(&header, added_at_once(&header, &model, &plan).usage, true),
             Some(-50.0)
         );
         header.history_usual_total_tokens = None;
         assert_eq!(
-            usual_dev_pct(&header, finished_steps_usage(&header, &model, &plan), true),
+            usual_dev_pct(&header, added_at_once(&header, &model, &plan).usage, true),
             Some(50.0)
         );
     }

@@ -1354,6 +1354,8 @@ fn phase_nodes(flat: &BTreeMap<String, NodeMeta>) -> BTreeMap<String, PhaseNode>
 /// without `--events` simply never calls `observe_event`, so every
 /// status still comes from `observe`'s own state-only rules.
 pub struct RunModel {
+    /// [`Self::id`].
+    id: u64,
     /// [`Self::revision`].
     revision: u64,
     phase_nodes: BTreeMap<String, PhaseNode>,
@@ -1484,6 +1486,8 @@ pub struct RunModel {
     /// in again -- `recorded_state_intervals` for the state-sourced
     /// half, `id` uniqueness for the events-sourced half.
     step_intervals: Vec<StepInterval>,
+    /// [`Self::backfilled_intervals`].
+    backfilled_intervals: Vec<usize>,
     /// Every token ever folded into [`Self::seen_token_totals`] so
     /// far (issue #872) -- updated wherever an interval's own
     /// tokens become known, in [`Self::push_step_interval`] (a
@@ -1930,6 +1934,7 @@ pub struct ProgressSample {
 impl RunModel {
     pub fn new() -> Self {
         RunModel {
+            id: next_id(),
             revision: next_id(),
             phase_nodes: BTreeMap::new(),
             last_created_at: BTreeMap::new(),
@@ -1959,6 +1964,7 @@ impl RunModel {
             start_ts_by_id: BTreeMap::new(),
             paths_with_id_events: BTreeSet::new(),
             step_intervals: Vec::new(),
+            backfilled_intervals: Vec::new(),
             seen_tokens_sent_total: 0,
             seen_tokens_received_total: 0,
             seen_cost: SeenCost::default(),
@@ -1985,10 +1991,13 @@ impl RunModel {
         }
     }
 
-    /// Changes when the run's phases or [`Self::step_intervals`] may
-    /// have, never on a redraw of the same state. No two models share
-    /// one, so figures worked out at a revision hold while it is the
-    /// model's.
+    /// No two models share one.
+    pub(crate) fn id(&self) -> u64 {
+        self.id
+    }
+
+    /// Changes when one of the run's phases may have started or ended,
+    /// or the run has: what the ETA is worked out from.
     pub fn revision(&self) -> u64 {
         self.revision
     }
@@ -2010,7 +2019,16 @@ impl RunModel {
     /// Feeds one parsed `--events` line in (DESIGN.md §2.1's "With
     /// events (exact)" table, §3's ordering/abort rules).
     pub fn observe_event(&mut self, event: &Event) {
-        self.revision = next_id();
+        let moves_a_phase = match event {
+            Event::Start { path, .. } | Event::End { path, .. } => path
+                .strip_prefix("prime.")
+                .is_some_and(|name| !name.contains('.')),
+            Event::RunEnd { .. } => true,
+            _ => false,
+        };
+        if moves_a_phase {
+            self.revision = next_id();
+        }
         match event {
             Event::Dispatch {
                 path,
@@ -2592,7 +2610,6 @@ impl RunModel {
     /// #780) can find it in one lookup, never a scan of the whole
     /// log.
     fn push_step_interval(&mut self, interval: StepInterval) {
-        self.revision = next_id();
         let has_tokens = interval.tokens_sent.is_some() && interval.tokens_received.is_some();
         // Issue #872: counted here, before the cap check below, so a
         // pass dropped once the log is full still grows Totals --
@@ -2775,14 +2792,17 @@ impl RunModel {
                 .get_mut(path)
                 .and_then(Vec::pop)
             {
-                self.revision = next_id();
                 let interval = &mut self.step_intervals[index];
+                let had_tokens = interval.tokens_received.is_some();
                 self.seen_cost.remove(interval);
                 interval.tokens_sent = tokens_sent;
                 interval.tokens_received = tokens_received;
                 interval.cost_usd = cost_usd;
                 interval.tokens_cached_in = tokens_cached_in;
                 self.seen_cost.add(interval);
+                if !had_tokens && (tokens_sent.is_some() || tokens_received.is_some()) {
+                    self.backfilled_intervals.push(index);
+                }
                 if tokens_sent.is_some() {
                     self.note_interval_with_tokens(path, index);
                 }
@@ -2879,6 +2899,14 @@ impl RunModel {
     /// clock minute and in total, with no per-path timing.
     pub fn step_intervals(&self) -> &[StepInterval] {
         &self.step_intervals
+    }
+
+    /// The indices in [`Self::step_intervals`] of the intervals that
+    /// got their tokens after they were pushed, in the order they got
+    /// them, each once: a tool's `end` line has none, so in most runs
+    /// that is nearly every step. Only ever grows.
+    pub(crate) fn backfilled_intervals(&self) -> &[usize] {
+        &self.backfilled_intervals
     }
 
     /// Every token osi has ever actually seen, summed over every
