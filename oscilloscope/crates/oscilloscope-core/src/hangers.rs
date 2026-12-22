@@ -6,14 +6,16 @@
 //! `--events`, else from its node in the state. An unnamed `if` has
 //! no node, so only its `decision` lines tell. So do the lines of an
 //! `if` whose node has left the state with its `use`.
+//! [`crate::sightings`] keeps them all as they arrive.
 
-use crate::diff::parse_instant;
 use crate::level::is_under;
-use crate::model::StatusKind;
+use crate::model::{RunStatus, StatusKind};
 use crate::plan::{Flow, PlanEntryKind, normalize_pass_segments};
 use crate::render::{Row, RowKind};
+use crate::sightings::{Said, SaidAt, Sighting};
 use crate::track::{TrackCtx, children, is_live, later_steps, pass_index};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::rc::Rc;
 
 /// One of the things hanging from a phase, `times` for the same step
 /// saying the same thing more than once.
@@ -125,19 +127,70 @@ impl Hung {
     }
 }
 
+/// What [`phase_hangers`] last worked out, and what from. A plan can
+/// arrive after the state, and the process can exit without a change
+/// to either.
+#[derive(Debug, Clone)]
+pub(crate) struct KeptHangers {
+    changes: u64,
+    run: RunStatus,
+    plan_paths: usize,
+    host: String,
+    phases: Vec<String>,
+    each: Vec<Rc<[Hanger]>>,
+}
+
+impl KeptHangers {
+    fn holds_for(&self, host: &str, phases: &[&Row], ctx: &TrackCtx<'_>) -> bool {
+        self.changes == ctx.model.changes()
+            && self.run == ctx.header.status
+            && self.plan_paths == ctx.plan.all_paths().len()
+            && self.host == host
+            && self.phases.iter().eq(phases.iter().map(|p| &p.path))
+    }
+}
+
 /// The hangers of each of `phases`, the steps of the level `host` that
 /// are phases, among all its `steps`. A phase that is still running
-/// or waiting has none.
+/// or waiting has none. Worked out once for each new event or state,
+/// however often it is drawn.
 pub(crate) fn phase_hangers(
     host: &str,
     steps: &[&Row],
     phases: &[&Row],
     run_ended: bool,
     ctx: &TrackCtx<'_>,
-) -> Vec<Vec<Hanger>> {
+) -> Vec<Rc<[Hanger]>> {
     if phases.is_empty() {
         return Vec::new();
     }
+    if let Some(kept) = ctx.model.hangers.borrow().as_ref() {
+        if kept.holds_for(host, phases, ctx) {
+            return kept.each.clone();
+        }
+    }
+    let each: Vec<Rc<[Hanger]>> = find_hangers(host, steps, phases, run_ended, ctx)
+        .into_iter()
+        .map(Rc::from)
+        .collect();
+    *ctx.model.hangers.borrow_mut() = Some(KeptHangers {
+        changes: ctx.model.changes(),
+        run: ctx.header.status,
+        plan_paths: ctx.plan.all_paths().len(),
+        host: host.to_string(),
+        phases: phases.iter().map(|p| p.path.clone()).collect(),
+        each: each.clone(),
+    });
+    each
+}
+
+fn find_hangers(
+    host: &str,
+    steps: &[&Row],
+    phases: &[&Row],
+    run_ended: bool,
+    ctx: &TrackCtx<'_>,
+) -> Vec<Vec<Hanger>> {
     let mut by_step = HashMap::new();
     let mut before = 0;
     for step in steps {
@@ -169,30 +222,30 @@ pub(crate) fn phase_hangers(
             );
         }
     }
-    for warning in warnings(ctx) {
-        let at = owners.of_event(&warning.path, warning.after.as_deref());
+    for heard in in_order(ctx.model.sightings().warnings(), host) {
+        let Said::Warning(message) = heard.said else {
+            continue;
+        };
+        let at = owners.of_event(heard.path, heard.sighting.after.as_deref());
         if let Some(at) = at.filter(|&at| shows[at]) {
-            let message = warning
-                .message
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ");
-            hung[at].add(&warning.path, Hanger::Warning { message, times: 1 });
+            let message = message.clone();
+            hung[at].add(heard.path, Hanger::Warning { message, times: 1 });
         }
     }
     let mut routine = vec![0; phases.len()];
-    for decision in decisions(ctx) {
+    let mut names = IfNames::default();
+    for heard in in_order(ctx.model.sightings().decisions(), host) {
+        let (name, named) = names.of(&heard, ctx);
         // A level that is itself a named `if` was decided outside it.
-        if decision.named && decision.path == host && !owners.whole {
+        if named && heard.path == host && !owners.whole {
             continue;
         }
-        let at = owners.of_event(&decision.path, decision.after.as_deref());
+        let at = owners.of_event(heard.path, heard.sighting.after.as_deref());
         let Some(at) = at.filter(|&at| shows[at]) else {
             continue;
         };
-        if decision.took_else {
-            let name = decision.name;
-            hung[at].add(&decision.path, Hanger::Else { name, times: 1 });
+        if *heard.said == Said::Else {
+            hung[at].add(heard.path, Hanger::Else { name, times: 1 });
         } else {
             routine[at] += 1;
         }
@@ -271,88 +324,54 @@ fn failed_step_name(row: &Row, ctx: &TrackCtx<'_>) -> String {
     }
 }
 
-struct Warned {
-    path: String,
-    message: String,
-    after: Option<String>,
+struct Heard<'a> {
+    said: &'a Said,
+    path: &'a str,
+    place: usize,
+    sighting: &'a Sighting,
 }
 
-/// Every warning of the run: those on `--events`, then those only the
-/// state has, which only a named `report` leaves there.
-fn warnings(ctx: &TrackCtx<'_>) -> Vec<Warned> {
-    let from_events = ctx.model.warnings().iter().map(|w| Warned {
-        path: w.path.clone(),
-        message: w.message.clone(),
-        after: w.after.clone(),
-    });
-    let from_state = ctx
-        .unfolded_rows
+/// What was said in the level `host`, in the order it was.
+fn in_order<'a>(all: &'a SaidAt, host: &str) -> Vec<Heard<'a>> {
+    let mut out: Vec<Heard> = all
         .iter()
-        .filter(|r| r.kind == RowKind::Report && ctx.model.report_at(&r.path).is_none())
-        .filter_map(|r| {
-            let value = ctx.flat.get(&r.path)?.value;
-            (value.get("level")?.as_str()? == "warning").then_some(())?;
-            Some(Warned {
-                path: r.path.clone(),
-                message: value.get("message")?.as_str()?.to_string(),
-                after: None,
+        .flat_map(|((_, said), times)| {
+            times.iter().map(move |((path, place), sighting)| Heard {
+                said,
+                path,
+                place: *place,
+                sighting,
             })
-        });
-    from_events.chain(from_state).collect()
+        })
+        .filter(|heard| is_under(host, heard.path))
+        .collect();
+    out.sort_by_key(|h| (h.sighting.at.is_none(), h.sighting.at, h.sighting.read));
+    out
 }
 
-struct Decided {
-    path: String,
-    name: String,
-    named: bool,
-    took_else: bool,
-    after: Option<String>,
+/// The names of `if`s, and whether each is its own. A loop can have
+/// decided one thousands of times: its name is looked up once.
+#[derive(Default)]
+struct IfNames {
+    unnamed: HashMap<(String, usize, usize), String>,
 }
 
-/// Every `if` the run decided, in the order it did.
-fn decisions(ctx: &TrackCtx<'_>) -> Vec<Decided> {
-    let mut by_path: BTreeMap<&str, Vec<&crate::model::DecisionSighting>> = BTreeMap::new();
-    for decision in ctx.model.decisions() {
-        by_path.entry(&decision.path).or_default().push(decision);
-    }
-    let mut out: Vec<(Option<&str>, Decided)> = Vec::new();
-    for (path, decided) in &by_path {
-        for (nth, decision) in decided.iter().enumerate() {
-            let own_name = named_if(path, nth, ctx);
-            let named = own_name.is_some();
-            let name = own_name.unwrap_or_else(|| unnamed_if(path, nth, decided.len(), ctx));
-            out.push((
-                Some(&decision.ts),
-                Decided {
-                    path: path.to_string(),
-                    name,
-                    named,
-                    took_else: decision.took_else,
-                    after: decision.after.clone(),
-                },
-            ));
+impl IfNames {
+    fn of(&mut self, heard: &Heard<'_>, ctx: &TrackCtx<'_>) -> (String, bool) {
+        if heard.sighting.from_state {
+            return (step_label(heard.path, ctx), true);
         }
-    }
-    for (path, node) in ctx.flat {
-        let Some(branch) = node.branch.as_deref() else {
-            continue;
-        };
-        if by_path.contains_key(path.as_str()) {
-            continue;
+        if let Some(name) = named_if(heard.path, heard.place, ctx) {
+            return (name, true);
         }
-        out.push((
-            node.created_at.as_deref(),
-            Decided {
-                path: path.clone(),
-                name: step_label(path, ctx),
-                named: true,
-                took_else: branch == "else",
-                after: None,
-            },
-        ));
+        let decided = ctx.model.sightings().decided_at(heard.path);
+        let key = (normalize_pass_segments(heard.path), heard.place, decided);
+        let name = self
+            .unnamed
+            .entry(key)
+            .or_insert_with(|| unnamed_if(heard.path, heard.place, decided, ctx));
+        (name.clone(), false)
     }
-    out.sort_by_cached_key(|(ts, _)| ts.and_then(parse_instant));
-    out.into_iter().map(|(_, decided)| decided).collect()
 }
 
 fn step_label(path: &str, ctx: &TrackCtx<'_>) -> String {
@@ -606,7 +625,7 @@ mod tests {
     fn a_failure_is_handled_when_it_or_what_it_is_in_carries_on() {
         let handled = |steps: &str, work: Value, after: Value| {
             let track = track_from(&work_of(steps), &state_of(work, after), &[]);
-            match track.phases[0].hangers.as_slice() {
+            match &*track.phases[0].hangers {
                 [Hanger::Failed { name, handled, .. }] => (name.clone(), *handled),
                 other => panic!("one failure, not {other:?}"),
             }
@@ -719,6 +738,120 @@ mod tests {
         );
         let track = track_from(&document, &state, &[]);
         assert_eq!(texts(&track, "work"), [""; 0]);
+    }
+
+    fn run_start(run_id: &str) -> Value {
+        json!({"v": 1, "ts": AT, "ev": "run_start", "run_id": run_id})
+    }
+
+    /// A resumed run's engine decides again what it runs again, after a
+    /// `run_start` of its own: each takes the place of the one before,
+    /// in its order at that path, and what it doesn't say again stays.
+    #[test]
+    fn a_resumed_run_deciding_again_counts_nothing_twice() {
+        let steps = [
+            format!("- {}", if_of("gate", "false")),
+            "- type: dynamic\n  name: part\n  effects:".to_string(),
+            format!("    - {}", if_of("", "state.input.n > 4")),
+            format!("    - {}", if_of("", "state.input.n > 9")),
+        ];
+        let document = work_of(&steps.join("\n"));
+        let work = holding(
+            done(json!({})),
+            json!({"gate": done(json!({"branch": "else"})), "part": done(json!({}))}),
+        );
+        let state = state_of(work, running());
+        let first = [
+            run_start("a"),
+            decision("prime.work.gate", "else"),
+            report("prime.work", "warning", "slow"),
+            report("prime.work", "warning", "slow"),
+            decision("prime.work.part", "else"),
+            decision("prime.work.part", "then"),
+        ];
+        let want = [
+            "▲ slow ×2",
+            "◆ gate → else",
+            "◆ state.input.n>4 → else",
+            "+1 routine",
+        ];
+        let track = track_from(&document, &state, &first);
+        assert_eq!(texts(&track, "work"), want);
+        let mut twice = first.to_vec();
+        twice.push(run_start("b"));
+        twice.extend_from_slice(&first[1..]);
+        let track = track_from(&document, &state, &twice);
+        assert_eq!(texts(&track, "work"), want);
+        // Only the first warning and the first of `part` said again,
+        // and that one took the other branch this time.
+        let mut again = first.to_vec();
+        again.extend([
+            run_start("b"),
+            report("prime.work", "warning", "slow"),
+            decision("prime.work.part", "then"),
+        ]);
+        let track = track_from(&document, &state, &again);
+        assert_eq!(
+            texts(&track, "work"),
+            ["▲ slow ×2", "◆ gate → else", "+2 routine"]
+        );
+    }
+
+    /// The saved state of a resumed run already has the branch and the
+    /// warning its engine then sends again.
+    #[test]
+    fn what_the_state_said_first_counts_once_with_its_event() {
+        let document = work_of(&format!(
+            "- {}\n- {{type: report, name: note, level: warning, message: low disk}}",
+            if_of("gate", "false")
+        ));
+        let plan = crate::track::tests::plan_of(&document);
+        let mut note = done(json!({}));
+        note["value"] = json!({"message": "low disk", "level": "warning", "data": null});
+        let work = holding(
+            done(json!({})),
+            json!({"gate": done(json!({"branch": "else"})), "note": note}),
+        );
+        let state = state_of(work, running());
+        let mut model = crate::model::RunModel::new();
+        let want = ["▲ low disk", "◆ gate → else"];
+        let track = crate::track::tests::track_of_plan(&plan, &state, &mut model);
+        assert_eq!(texts(&track, "work"), want);
+        for event in [
+            decision("prime.work.gate", "else"),
+            report("prime.work.note", "warning", "low disk"),
+        ] {
+            model.observe_event(&crate::observe::parse_event(&event).unwrap());
+            let track = crate::track::tests::track_of_plan(&plan, &state, &mut model);
+            assert_eq!(texts(&track, "work"), want);
+        }
+    }
+
+    /// A redraw reads what the last event or state left: the same
+    /// list, not another one made from the same things.
+    #[test]
+    fn the_hangers_are_worked_out_again_only_for_a_new_event_or_state() {
+        let document = work_of(&format!("- {}", if_of("gate", "false")));
+        let plan = crate::track::tests::plan_of(&document);
+        let gate = |branch: &str| {
+            let gate = json!({"gate": done(json!({"branch": branch}))});
+            state_of(holding(done(json!({})), gate), running())
+        };
+        let mut model = crate::model::RunModel::new();
+        let mut hangers = |state: &Value, event: Option<Value>| {
+            if let Some(event) = event {
+                model.observe_event(&crate::observe::parse_event(&event).unwrap());
+            }
+            let track = crate::track::tests::track_of_plan(&plan, state, &mut model);
+            track.phases[0].hangers.clone()
+        };
+        let first = hangers(&gate("else"), None);
+        assert!(Rc::ptr_eq(&first, &hangers(&gate("else"), None)));
+        let new_state = hangers(&gate("then"), None);
+        assert_eq!(new_state[..], [Hanger::Routine(1)]);
+        let new_event = hangers(&gate("then"), Some(report("prime.work", "warning", "slow")));
+        assert_eq!(new_event.len(), 2);
+        assert!(Rc::ptr_eq(&new_event, &hangers(&gate("then"), None)));
     }
 
     /// Both engines' runs of the same document, from their events and

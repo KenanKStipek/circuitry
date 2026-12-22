@@ -21,7 +21,7 @@ pub struct Phase {
     /// Sent and received by every call under it, once finished.
     pub tokens: Option<u64>,
     /// What failed, warned and was decided in it, once finished.
-    pub hangers: Vec<Hanger>,
+    pub hangers: std::rc::Rc<[Hanger]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -1108,7 +1108,7 @@ pub(crate) mod tests {
     const NOW: &str = "2026-01-01T00:01:00Z";
     const FIRST: &str = "2026-01-01T00:00:00Z";
 
-    fn plan_of(document: &str) -> crate::plan::PlanTree {
+    pub(crate) fn plan_of(document: &str) -> crate::plan::PlanTree {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("main.yml");
         std::fs::write(&file, document).unwrap();
