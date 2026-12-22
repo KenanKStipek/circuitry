@@ -296,7 +296,9 @@ impl ToolPlugin for FfmpegPlugin {
                     completed.exit_code,
                     py_strip(&completed.stderr)
                 ),
-                cause: ErrorCause::None,
+                cause: ErrorCause::ProcessExit {
+                    exit_code: completed.exit_code,
+                },
             });
         }
 

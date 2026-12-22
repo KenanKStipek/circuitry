@@ -1,0 +1,6 @@
+{
+  "spec_case": "issue #963 (a process's non-zero exit code on a failed step)",
+  "description": "A process killed by the effect's own timeout did not fail by its exit code: `meta.exit_code` stays null on the node and on each `meta.attempts` entry.",
+  "engines": ["python", "electricity"],
+  "expect": "success"
+}

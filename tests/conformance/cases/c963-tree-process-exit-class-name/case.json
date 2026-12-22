@@ -1,0 +1,6 @@
+{
+  "spec_case": "issue #963 (a process's non-zero exit code on a failed step)",
+  "description": "Two processes exiting non-zero in one tree: each step records its own code, and the tree's `N effects failed in parallel` text names both failures `RuntimeError`.",
+  "engines": ["python", "electricity"],
+  "expect": "success"
+}
