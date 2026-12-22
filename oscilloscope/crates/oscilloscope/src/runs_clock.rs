@@ -546,3 +546,232 @@ impl Clock<'_> {
         self.draw_times(canvas, y + rows + 1);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::keys::RunsState;
+    use crate::runs_screen::draw_runs_list;
+    use crate::theme::{Theme, ThemeName};
+    use crate::tui::DrawCtx;
+    use oscilloscope_core::clock::{ClockPhase, RunClock};
+    use oscilloscope_core::model::{ProcessState, RunModel, StatusKind};
+    use oscilloscope_core::phase::{PhaseUsual, RarerPhase};
+    use oscilloscope_core::plan::PlanTree;
+    use oscilloscope_core::render::RowKind;
+    use oscilloscope_core::runs::{RunBlock, RunState, RunsScreen};
+    use oscilloscope_core::track::{Phase, Track};
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+    use ratatui::layout::Rect;
+
+    /// `2026-01-01T00:00:00Z`, when every run here starts.
+    const START_S: f64 = 1_767_225_600.0;
+
+    fn ts(after_s: f64) -> String {
+        let at = chrono::DateTime::from_timestamp_millis(((START_S + after_s) * 1000.0) as i64);
+        at.unwrap().to_rfc3339()
+    }
+
+    /// A run in its only phase, `phase`, that usually takes 100 s.
+    fn run(name: &str, state: RunState, phase: &str) -> RunBlock {
+        let mut header = oscilloscope_core::render::build(
+            "run.yml",
+            "cof",
+            &PlanTree::empty(),
+            &mut RunModel::new(),
+            None,
+            ProcessState::Running,
+            0.0,
+            &ts(0.0),
+            &[],
+        )
+        .header;
+        header.history_eta_ts = Some(ts(100.0));
+        header.history_phases = std::sync::Arc::new(vec![PhaseUsual {
+            name: phase.to_string(),
+            usual_s: Some(100.0),
+            range_s: None,
+            usual_tokens: None,
+            usual_cost_usd: None,
+            worked_runs: 10,
+            runs: 10,
+        }]);
+        let status = match state {
+            RunState::Running => StatusKind::Running,
+            RunState::Ended => StatusKind::Done,
+            RunState::Failed => StatusKind::Failed,
+        };
+        let running = state == RunState::Running;
+        let track = Track {
+            phases: vec![Phase {
+                path: format!("prime.{phase}"),
+                name: phase.to_string(),
+                kind: RowKind::Tool,
+                status,
+                time_s: Some(1.0),
+                tokens: None,
+                usual: None,
+                description: None,
+                hangers: Vec::new().into(),
+            }],
+            ..Track::default()
+        };
+        let ended_s = if running { 100.0 } else { 40.0 };
+        RunBlock {
+            key: name.to_string(),
+            name: name.to_string(),
+            document: "run.yml".to_string(),
+            state,
+            header,
+            started_at: Some(ts(0.0)),
+            ended_at: (!running).then(|| ts(ended_s)),
+            track,
+            failed: Vec::new(),
+            said: None,
+            last_finished: None,
+            clock: Some(RunClock {
+                start_s: START_S,
+                phases: vec![ClockPhase {
+                    name: phase.to_string(),
+                    status,
+                    start_s: START_S,
+                    ran_until_s: Some(START_S + if running { 1.0 } else { ended_s }),
+                    end_s: START_S + ended_s,
+                }],
+                input: Vec::new(),
+            }),
+        }
+    }
+
+    /// The pane's rows `now_s` after the runs' start.
+    fn rows(runs: Vec<RunBlock>, now_s: f64, cursor: usize, size: (u16, u16)) -> Vec<Vec<char>> {
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let zone = chrono::FixedOffset::east_opt(0).unwrap();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let state = RunsState {
+            clock: true,
+            cursor,
+            ..RunsState::default()
+        };
+        let screen = RunsScreen::new(runs, Vec::new());
+        let (width, height) = size;
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        let area = Rect::new(0, 0, width, height);
+        terminal
+            .draw(|f| draw_runs_list(f, area, &screen, &state, &ts(now_s), &ctx))
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        let cell = |x, y| buffer[(x, y)].symbol().chars().next().unwrap();
+        let row = |y| (0..width).map(|x| cell(x, y)).collect();
+        (0..height).map(row).collect()
+    }
+
+    fn text(row: &[char]) -> String {
+        row.iter().collect()
+    }
+
+    /// The row of the axis, and those of the first run: its lane, and its
+    /// input's first.
+    const AXIS: usize = 2;
+    const LANE: usize = 3;
+    const BELOW_LANE: usize = 4;
+
+    #[test]
+    fn a_phases_name_is_left_of_the_now_line_or_right_of_it_and_never_under_it() {
+        // Its name and the blanks beside it are wider than half its lane.
+        let name = "acceptance of every region";
+        let mut seen = [false; 3];
+        for now_s in 1..100 {
+            let run = run("Refunds", RunState::Running, name);
+            let rows = rows(vec![run], f64::from(now_s), 0, (100, 20));
+            let now = rows[AXIS].iter().position(|c| *c == '┃').unwrap();
+            let lane = &rows[LANE];
+            assert_eq!(lane[now], '┃', "{}", text(lane));
+            let (left, right) = (text(&lane[..now]), text(&lane[now + 1..]));
+            let named = [left.contains(name), right.contains(name)];
+            if named == [false, false] {
+                let lane = text(lane);
+                assert!(
+                    !lane.contains("accept") && !lane.contains("region"),
+                    "{lane}"
+                );
+                let beside = text(&rows[BELOW_LANE]);
+                assert!(beside.contains("acceptance"), "{beside}");
+            }
+            assert_ne!(named, [true, true], "{}", text(lane));
+            let at = named.iter().position(|named| *named).unwrap_or(2);
+            seen[at] = true;
+        }
+        assert_eq!(seen, [true; 3], "left, right, only in the left column");
+    }
+
+    #[test]
+    fn a_phase_that_rarely_runs_is_named_right_of_now_and_has_no_lane() {
+        let mut run = run("Refunds", RunState::Running, "check");
+        run.header.history_eta_rarer = vec![RarerPhase {
+            name: "fix".to_string(),
+            usual_s: 17.0,
+            worked_runs: 4,
+            runs: 10,
+        }];
+        let rows = rows(vec![run], 20.0, 0, (100, 20));
+        let now = rows[AXIS].iter().position(|c| *c == '┃').unwrap();
+        assert!(!text(&rows[LANE]).contains("fix"), "{}", text(&rows[LANE]));
+        let below = text(&rows[BELOW_LANE][now..]);
+        assert!(below.starts_with("┃ +17s if fix runs (4 of 10)"), "{below}");
+    }
+
+    #[test]
+    fn the_now_line_goes_through_every_lane_and_the_chart_and_goes_with_the_last_running_run() {
+        let runs = |last| {
+            vec![
+                run("Refunds", RunState::Ended, "check"),
+                run("Orders", last, "check"),
+            ]
+        };
+        let drawn = rows(runs(RunState::Running), 60.0, 0, (100, 30));
+        let now = drawn[AXIS].iter().position(|c| *c == '┃').unwrap();
+        let axes: Vec<usize> = (0..drawn.len())
+            .filter(|y| text(&drawn[*y]).contains('┬'))
+            .collect();
+        assert_eq!(axes.len(), 2, "above the lanes and below the chart");
+        for (y, row) in drawn.iter().enumerate().take(axes[1] + 1).skip(AXIS) {
+            if !text(row).contains("all runs") {
+                assert_eq!(row[now], '┃', "row {y}: {}", text(row));
+            }
+        }
+        for row in rows(runs(RunState::Failed), 60.0, 0, (100, 30)) {
+            assert!(!row.contains(&'┃'), "{}", text(&row));
+        }
+    }
+
+    #[test]
+    fn of_twenty_runs_the_selected_one_shows_at_80x24_with_the_others_counted() {
+        for selected in 0..20 {
+            let runs = (0..20).map(|nth| {
+                let state = if nth < 8 {
+                    RunState::Running
+                } else {
+                    RunState::Ended
+                };
+                run(&format!("Run {nth:02}"), state, "check")
+            });
+            // Inside the pane's border, over the status line and the keys.
+            let rows = rows(runs.collect(), 60.0, selected, (78, 19));
+            let rows: Vec<String> = rows.iter().map(|row| text(row)).collect();
+            let screen = rows.join("\n");
+            let shown = rows.iter().filter(|row| row.contains("Run ")).count();
+            let picked = rows.iter().filter(|row| row.contains('❯'));
+            assert_eq!(picked.count(), 1, "{selected}:\n{screen}");
+            let more = format!("+ {} more", 20 - shown);
+            assert!(screen.contains(&more), "{selected}: {more:?} in\n{screen}");
+            assert!(screen.contains("all runs"), "{selected}:\n{screen}");
+            assert!(rows[18].contains("Totals"), "{selected}:\n{screen}");
+        }
+    }
+}
