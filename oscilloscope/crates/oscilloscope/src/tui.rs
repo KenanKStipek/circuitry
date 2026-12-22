@@ -8907,7 +8907,15 @@ fn draw_signal_pane(
         height: 1,
         ..inner
     };
-    draw_totals_row(frame, totals, header, false, None, Some(border), ctx);
+    draw_totals_row(
+        frame,
+        totals,
+        header,
+        TotalsRowForm::Full,
+        None,
+        Some(border),
+        ctx,
+    );
 }
 
 fn signal_key_bar_items(
@@ -25621,10 +25629,10 @@ mod tape_frame_goldens {
             &moment.rendered.rows,
             app.selected_path.as_deref(),
         );
-        screen.spending.add_tool_targets(&mut |transcript| {
+        screen.spending.add_open_targets(&mut |transcript| {
             let name = transcript.rsplit('/').next()?;
             let of_moment = lanes_fixture_dir().join("cof").join(which);
-            crate::open_tool_target(
+            crate::running_agent_transcript(
                 of_moment.join("transcripts").join(name).to_str()?,
                 &mut Default::default(),
             )
@@ -25779,17 +25787,6 @@ mod tape_frame_goldens {
         assert!(below.starts_with("│ ╠═ ✓ repo-a"), "{below}");
         let (selected, _) = press(Some(KeyCode::Down));
         assert!(selected.starts_with("│ ❯ ╠═ ✓ repo-a"), "{selected}");
-    }
-
-    /// Where the running phase's own figures start on the frame's
-    /// track: right of it every column depends on usual times.
-    fn screen_running_end(mock: &MockFrame, frame_y: u16) -> u16 {
-        let text = |y: u16| -> Vec<char> { mock.cells[y as usize].iter().map(|c| c.0).collect() };
-        let stations = (frame_y.saturating_sub(2)..=frame_y)
-            .find(|&y| text(y).iter().collect::<String>().contains(" ── "))
-            .unwrap();
-        let running = text(stations).iter().position(|&c| c == '●').unwrap() as u16;
-        running + if frame_y == stations + 2 { 0 } else { 6 }
     }
 
     #[test]

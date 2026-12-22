@@ -2,6 +2,7 @@
 //! input was used, which phase used it, and what is still to come.
 
 use std::collections::{BTreeMap, HashMap};
+use std::rc::Rc;
 
 use serde_json::Value;
 
@@ -11,6 +12,7 @@ use crate::phase::{PhaseStage, PhaseUsual, phase_owners, phase_stages, planned_p
 use crate::plan::{ConditionInfo, ConditionMode, LeafEffectKind, PlanEntryKind, PlanTree};
 use crate::render::{Header, Row, RowKind, row_kind_for};
 use crate::track::{OpenRow, is_live};
+use crate::transcript::TranscriptView;
 
 /// Input used evenly over a stretch of the run, in seconds from its
 /// start.
@@ -259,10 +261,13 @@ pub struct Spending {
 
 impl Spending {
     /// Puts the target of each running agent's open tool after the
-    /// tool's name, as [`crate::track::add_tool_targets`] does.
-    pub fn add_tool_targets(&mut self, target_of: &mut dyn FnMut(&str) -> Option<String>) {
+    /// tool's name, as [`crate::track::add_transcripts`] does.
+    pub fn add_open_targets(
+        &mut self,
+        view_of: &mut dyn FnMut(&str) -> Option<Rc<TranscriptView>>,
+    ) {
         for row in self.phases.iter_mut().filter_map(|p| p.doing.as_mut()) {
-            crate::track::add_tool_target(row, target_of);
+            crate::track::add_open_targets(row, view_of);
         }
     }
 

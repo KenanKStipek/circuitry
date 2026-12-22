@@ -885,7 +885,7 @@ fn lane_step(row: &Row, ctx: &TrackCtx<'_>) -> Option<LaneStep> {
 
 /// What the running call at `path` is doing, for a row of its own.
 pub(crate) fn running_call_row(path: &str, ctx: Ctx<'_>) -> Option<OpenRow> {
-    let ctx = TrackCtx::new(ctx);
+    let ctx = TrackCtx::new(ctx, "prime");
     let row = &ctx.ctx.unfolded_rows[*ctx.positions.get(path)?];
     let name = path.rsplit('.').next().unwrap_or(path).to_string();
     is_live(row.status.kind).then(|| call(row, name, &ctx))
@@ -1650,6 +1650,8 @@ pub(crate) mod tests {
             name: name.to_string(),
             usual_s: Some(17.0),
             range_s: Some((14.0, 20.0)),
+            usual_tokens: None,
+            usual_cost_usd: None,
             worked_runs: 4,
             runs: 10,
         };

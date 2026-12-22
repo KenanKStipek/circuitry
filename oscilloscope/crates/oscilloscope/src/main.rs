@@ -2523,9 +2523,13 @@ fn build_signal_screen_if_active(
         }
         app.tape_fullscreen_step = screen.open_step.is_some();
     }
-    screen.spending.add_tool_targets(&mut |transcript| {
-        open_tool_target(transcript, &mut app.flow_tool_targets)
+    let mut running = HashSet::new();
+    screen.spending.add_open_targets(&mut |transcript| {
+        running.insert(transcript.to_string());
+        running_agent_transcript(transcript, &mut app.flow_transcripts)
     });
+    app.flow_transcripts
+        .retain(|path, _| running.contains(path));
     Some(screen)
 }
 

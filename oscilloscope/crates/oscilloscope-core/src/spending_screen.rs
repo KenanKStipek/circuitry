@@ -50,7 +50,14 @@ impl SpendingScreen {
                 .unwrap_or_else(|| source.now.to_string()),
             selected_row: row.map(|row| row.path.clone()),
             open_step: None,
-            last_finished: last_finished_row(folded_rows, source.flat, source.plan, run_start_ts),
+            last_finished: last_finished_row(
+                folded_rows,
+                source.flat,
+                source.plan,
+                source.model,
+                source.state,
+                run_start_ts,
+            ),
             head: build_run_head(run_start_ts, header, folded_rows, source.flat),
             spending,
             drawn_ledger: RefCell::default(),
@@ -394,6 +401,7 @@ mod tests {
             usual: Some(PhaseUsual {
                 name: name.to_string(),
                 usual_s: None,
+                range_s: None,
                 usual_tokens,
                 usual_cost_usd: None,
                 worked_runs: 3,

@@ -9638,9 +9638,9 @@ mod tests {
         observe(&mut model);
         assert!(!is_found(&model, StatusKind::Running));
 
-        model.note_folding(true, &BTreeSet::new());
+        model.note_folding(true, &std::collections::BTreeSet::new());
         assert!(is_found(&model, StatusKind::Done));
-        model.note_folding(true, &BTreeSet::new());
+        model.note_folding(true, &std::collections::BTreeSet::new());
         assert!(is_found(&model, StatusKind::Running));
     }
 
