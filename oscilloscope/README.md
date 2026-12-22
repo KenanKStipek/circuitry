@@ -351,54 +351,47 @@ osi's own design document (`oscilloscope/design/tui-design.md`) is the
 intent this screen implements; this section is what has actually
 shipped of it.
 
-One time axis: finished rows in the order they finished, each
-prompt followed by its own faint preview line when previews are on
-(`p`); the Now band; the rows currently running, bold, with how long
-they've run; a slots rule while a loop is dispatching passes
-concurrently; the rows still ahead, faint,
-with what they'll do and (once there are three or more finished runs of
-the same document) `usually N t` from history; Run End. Every row's
-token column is a fixed-scale bar (`▰ = 50 t`, or finer once a run's
-own usual steps are small enough); `t` swaps it for each row's own
-deviation from its usual figure instead. The detail pane shows the
+The record of the whole run: a row for every phase that has started, in
+start order, with its wall time and the tokens and cost of its calls,
+and under it rows for its steps -- calls, the branch a decision took
+(`◆`) and reports (`▸`). A step's name has the loop passes it is in
+(`repo-a › src/orders/window.cs`). The columns are `started`, `step`,
+`time`, `tokens`, `cost` and, from 150 columns, `result`: what a step
+said or did, and what a phase was made of. The longest time, the most
+tokens and the highest cost shown are bold.
+
+Phases always have their rows. When the steps don't all fit, failures
+and warnings get theirs first, then the longest calls, then decisions
+and reports, and a phase counts the rest: `+ 3 more · longest 0.4s`.
+`enter` on a phase gives all of its steps a row, and folds them again.
+
+Below the record are the `━━ Now` rule with the running phase, a row per
+running call with what it is doing, and one `ahead` line with the
+phases to come and their usual times. A Totals row (tokens, the run's
+own deviation from usual, effects done, ETA, cost) is pinned above the
+list's own bottom border. `p` puts a line under each prompt with the
+start of what it was sent, or the end of its reply while it runs; `t`
+swaps the tokens for each row's difference from its usual, once there
+are three finished runs of the same document. The detail pane shows the
 selected row's status, type, tokens, its usual tokens and how this run
 compares, its share of the run's tokens so far, and the prompt sent and
-the reply in full; `enter` opens the same content full-screen. A
-Totals row (tokens, the run's own deviation from usual, effects done,
-ETA, cost) is pinned above the list's own bottom border. While the
-run is starting or live, the Now area sits at the list's own vertical
-middle, finished rows above it and the plan below, each padded with
-blank rows when its own side is short; moving the selection off Now
-scrolls only as far as the selection needs, and following Now again
-re-centres it. Once the run has ended or failed, the list fills from
-the top as before.
+the reply in full.
 
-A running prompt's own row reads its own live figures while a
-streaming adapter answers, elapsed time and (on a retry) attempt
-first: `0.6s · ↓≈41 t · 68 t/s` (the received count marked `≈` until
-the provider reports an exact one, the rate once there's been enough
-of a second delta to measure one), `1.2s · waiting for the first
-token` before the first delta, `1.0s · attempt 2 · waiting for the
-first token` once a retry is under way; a non-streaming adapter keeps
-only the elapsed time and attempt. The token bar and the Totals row draw this running estimate in
-the faint style and add it to the exact total, settling to the normal
-style the moment the prompt finishes. The detail pane's own Live
+A running prompt's own row reads what it is doing and what it has
+received so far: `thinking 2.0s`, then `writing · 246 t`. The Totals
+row draws the running estimate in the faint style and adds it to the
+exact total, settling to the normal style the moment the prompt
+finishes. The detail pane's own Live
 block shows First Token, Received, Sent and Attempt for a running
 prompt (`no live figures from this adapter` for a non-streaming one)
 in place of the Tokens line, which has nothing exact to show yet.
 `osi watch` on `--events` alone drives the same figures from the
 latest `progress` line, with no live state to read at all.
 
-A running agent tool's own row reads the same way: elapsed time,
-the turn (`repair` during the repair turn, `attempt N` on a retry),
-the current tool with its own elapsed, and context usage --
-`1m12s · turn 4 · bash 12.0s · ctx 41k`. During a long model turn, when
-the session has published nothing for more than a few seconds, it also
-says for how long: `4m10s · turn 12 · quiet 41s`. An agent an
-interrupted run left behind reads `stopped` in place of the tool and
-context. A finished agent's own row reads its turns, tool
-calls and files changed instead -- `14.1s · 3 turns · 12 tools · 2
-files +3 −1`.
+A running agent tool's own row reads its turn, the current tool and its
+context usage: `turn 4 · bash · ctx 41k`. A finished agent's own row
+reads its turns, tool calls and files changed instead -- `3 turns · 12
+tools · 2 files +3 −1`.
 The detail pane, the full-screen step (shared by the Signal and the
 Store) and the Flow screen's own Selected pane all show the same
 Agent block for one: Asked, Turn, Tool, Tools, Context, Files,
@@ -411,29 +404,24 @@ pane's own height allows, with a leading `…` once either the read
 window or that height cut the list short.
 
 A running agent session's own tokens count everywhere too: the Tape
-row gets the same token column a prompt's does (faint while running,
-solid once finished), the Totals row and every share add the
+row has them as a prompt's does, the Totals row and every share add the
 session's own live totals in, and the run summary's own Largest
 names it once it's the biggest step. A stale leftover from an
 interrupted session still shows its last known figures, just no
 longer faint.
 
-At 100 columns and up the detail pane shows beside the list, and
-preview rows are on by default (`p` toggles; off at 24–29 rows, to
-leave more height for the Now band, on again at 30 and up). At
-80–99 columns the detail pane drops, previews are always off, and
-`enter` opens the step's details over the list instead. At 60–79 columns the list drops its
-clock column too, keeping only the glyph, the name and a fixed-width
-token column, and the title, the status line and the Totals row all
-shorten to their own bare figures. Below 60×24, a plain too-small
+From 150 columns the list has every column; at 100–149 it has no
+`result` column. The detail pane shows beside it from 100 columns up.
+At 80–99 columns the detail pane drops, and `enter` on a step opens its
+details over the list instead. At 60–79 columns the list drops its
+`started` column too. Below 60×24, a plain too-small
 screen names the minimum each dimension needs against what the
 terminal has, and points at `osi --log`.
 
 `↑↓`/`j`/`k`, `PageUp`/`PageDown`, `Home`/`End` and `g`/`G` move over
-the Tape's own rows in the order it draws them (finish order, then
-what's running, then what's ahead), not the plan's own tree order,
-and turn follow off unless the move lands the selection right back
-on the row follow would have picked itself -- `f` toggles follow by
+the Tape's own rows in the order it draws them, phases included, and
+turn follow off unless the move lands the selection right back on the
+row follow would have picked itself -- `f` toggles follow by
 hand. `T` cycles the colour theme; `?` opens Help, listing exactly
 this screen's own keys. `Tab`, `z`, `s` and `l` are not Tape keys at
 all, nor any other screen's; `v`, `e`, `/` and `←`/`→` are not Tape
@@ -484,9 +472,8 @@ terminal, only that one final line is ever printed.
 The trace is one column per 100 ms since the run's own start: tokens
 sent to the model rise above a fixed axis, tokens received fall
 below it, both in the run's own fixed unit (`600 t`/`80 t` by
-default, or derived from history's own usual largest step the same
-way the Tape's own bar unit is — 1.5x it, rounded up to the nearest
-of a doubling series, never sliding once the run has started). A
+default, or 1.5x history's own usual largest step, rounded up to the
+nearest of a doubling series, never sliding once the run has started). A
 `✓` on the axis marks a finished prompt, a `◆` a decision; the Now
 sweep (`┃`) is bold, the axis ahead of it dashed. Seconds marks run
 along the bottom; the Now sweep's own label replaces the marks it
