@@ -22,6 +22,7 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 mod exit_trace;
+mod flow_track;
 mod highlight;
 mod history_io;
 mod icon;
@@ -2337,26 +2338,12 @@ fn build_flow_screen_if_active(
     // post-run.
     let still_running = render_state.header.status == RunStatus::Running;
     let nothing_selected = selected_path.as_deref() == root_path;
-    // Issue #863: the rail pane itself draws one container's own
-    // level at a time, `oscilloscope_core::level::choose_level`'s
-    // own choice while following -- once the run has ended,
-    // following shows the run's own level instead of staying wherever
-    // `choose_level`'s own freeze left it, so the finished run's
-    // whole shape is what a follower actually sees. With follow off,
-    // the level never changes by itself: it stays exactly where a
-    // manual `enter`/`esc` last left it.
+    // While following, the Flow keeps the run's own level, however
+    // deep the work is. With follow off the level stays where
+    // `enter` or `esc` last left it.
     let root_path = root_path.unwrap_or_default();
     let level = if app.follow {
-        if still_running {
-            oscilloscope_core::level::choose_level(
-                &render_state.unfolded_rows,
-                app.flow_followed_level.as_deref(),
-                plan,
-            )
-            .unwrap_or_else(|| root_path.to_string())
-        } else {
-            root_path.to_string()
-        }
+        root_path.to_string()
     } else {
         app.flow_level
             .clone()
@@ -2379,12 +2366,23 @@ fn build_flow_screen_if_active(
             // step that happens to be running in some other pass.
             None
         } else {
-            // Issue #703's rule 5: following lands on whichever step is
-            // actually running, not only on the default pass -- `None`
-            // (the default-pass fallback below) only when the running
-            // step is itself inside a loop pass, or nothing is running.
-            oscilloscope_core::screens::default_follow_path(&render_state.unfolded_rows)
-                .map(str::to_string)
+            // Following selects the first running row below the
+            // rule, else whichever step is running.
+            oscilloscope_core::track::followed_row(&oscilloscope_core::rail::build_level_track(
+                &render_state.unfolded_rows,
+                &flat,
+                plan,
+                &render_state.header,
+                state,
+                &LocalZone,
+                model,
+                now,
+                &level,
+            ))
+            .or_else(|| {
+                oscilloscope_core::screens::default_follow_path(&render_state.unfolded_rows)
+            })
+            .map(str::to_string)
         }
     } else {
         selected_path

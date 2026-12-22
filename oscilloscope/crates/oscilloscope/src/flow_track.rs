@@ -1,0 +1,457 @@
+//! Draws the Flow's track and the running phase below it
+//! (`design/tui-design.md` §2.3, issue #941) from
+//! [`oscilloscope_core::track`].
+
+use crate::theme::Theme;
+use crate::tui::{tape_glyph, tape_glyph_style};
+use oscilloscope_core::format::{format_duration, format_tokens};
+use oscilloscope_core::names::{display_width, pad_display_width, truncate_display_width};
+use oscilloscope_core::rail::{Detail, EdgeStyle, Headline, Station, edge_style};
+use oscilloscope_core::render::RowKind;
+use oscilloscope_core::track::{Doing, OpenRow, Opened, Shown, Track, fit_rows, rows_wanted};
+use ratatui::layout::Rect;
+use ratatui::style::{Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::Paragraph;
+
+/// The cells a row's time takes, right-aligned after its name.
+const TIME_WIDTH: usize = 8;
+const JOIN: &str = "── ";
+
+struct Styles {
+    text: Style,
+    muted: Style,
+    dim: Style,
+    border: Style,
+    accent: Style,
+    secondary: Style,
+}
+
+impl Styles {
+    fn new(theme: &Theme, border: ratatui::style::Color) -> Self {
+        let fg = |color| Style::default().fg(color);
+        Styles {
+            text: fg(theme.text),
+            muted: fg(theme.fg_muted),
+            dim: fg(theme.dim),
+            border: fg(border),
+            accent: fg(theme.accent_primary).add_modifier(Modifier::BOLD),
+            secondary: fg(theme.accent_secondary).add_modifier(Modifier::BOLD),
+        }
+    }
+}
+
+/// One station: its glyph and whole name over two lines of figures.
+struct Stop {
+    glyph: char,
+    name: String,
+    lines: [String; 2],
+    width: usize,
+    join: Style,
+    glyph_style: Style,
+    name_style: Style,
+    line_style: Style,
+    running: bool,
+}
+
+fn stop(glyph: char, name: &str, lines: [String; 2]) -> Stop {
+    let width = (2 + display_width(name))
+        .max(display_width(&lines[0]))
+        .max(display_width(&lines[1]));
+    Stop {
+        glyph,
+        name: name.to_string(),
+        lines,
+        width,
+        join: Style::default(),
+        glyph_style: Style::default(),
+        name_style: Style::default(),
+        line_style: Style::default(),
+        running: false,
+    }
+}
+
+fn edge_stop(station: &Station, styles: &Styles, reached: bool) -> Stop {
+    let headline = match &station.headline {
+        Headline::Clock(text) | Headline::Text(text) => text.clone(),
+        _ => String::new(),
+    };
+    let detail = match &station.detail {
+        Detail::Engine(text) | Detail::Text(text) => text.clone(),
+        _ => String::new(),
+    };
+    Stop {
+        join: if reached { styles.muted } else { styles.dim },
+        glyph_style: styles.muted,
+        name_style: if reached { styles.text } else { styles.muted },
+        line_style: styles.muted,
+        ..stop('■', &station.name, [headline, detail])
+    }
+}
+
+/// The track's rows of stations, each no wider than `width`.
+fn track_rows(track: &Track, width: usize, styles: &Styles, theme: &Theme) -> Vec<Vec<Stop>> {
+    let mut stops: Vec<Stop> = track
+        .phases
+        .iter()
+        .map(|phase| {
+            let time = phase.time_s.map(format_duration).unwrap_or_default();
+            let tokens = phase.tokens.map(format_tokens).unwrap_or_default();
+            let glyph = tape_glyph(RowKind::Unknown, phase.status);
+            let base = stop(glyph, &phase.name, [time, tokens]);
+            match edge_style(phase.status) {
+                EdgeStyle::Past => Stop {
+                    join: styles.muted,
+                    glyph_style: tape_glyph_style(RowKind::Unknown, phase.status, theme),
+                    name_style: styles.text,
+                    line_style: styles.muted,
+                    ..base
+                },
+                EdgeStyle::Live => Stop {
+                    join: styles.accent,
+                    glyph_style: styles.accent,
+                    name_style: styles.accent,
+                    line_style: styles.text,
+                    running: true,
+                    ..base
+                },
+                EdgeStyle::Ahead => Stop {
+                    join: styles.dim,
+                    glyph_style: styles.dim,
+                    name_style: styles.muted,
+                    line_style: styles.muted,
+                    ..base
+                },
+            }
+        })
+        .collect();
+    let total = |stops: &[Stop]| {
+        stops.iter().map(|s| s.width + 1).sum::<usize>() + 3 * stops.len().saturating_sub(1)
+    };
+    if let Some((start, end)) = &track.edges {
+        let ended = stops.iter().all(|s| s.glyph != '·' && !s.running);
+        let edges = [
+            edge_stop(start, styles, true),
+            edge_stop(end, styles, ended),
+        ];
+        if total(&stops) + total(&edges) + 3 <= width + 1 {
+            let [start, end] = edges;
+            stops.insert(0, start);
+            stops.push(end);
+        }
+    }
+    let mut rows: Vec<Vec<Stop>> = vec![Vec::new()];
+    for next in stops {
+        let row = rows.last_mut().expect("starts with one row");
+        if !row.is_empty() && total(row) + 3 + next.width > width {
+            rows.push(vec![next]);
+        } else {
+            row.push(next);
+        }
+    }
+    rows
+}
+
+/// Where each station of a row starts.
+fn starts(row: &[Stop]) -> Vec<usize> {
+    let mut x = 0;
+    row.iter()
+        .map(|s| {
+            let at = x;
+            x += s.width + 1 + 3;
+            at
+        })
+        .collect()
+}
+
+type Spans = Vec<(String, Style)>;
+
+fn station_lines(row: &[Stop]) -> [Spans; 3] {
+    let mut out: [Spans; 3] = Default::default();
+    for (i, s) in row.iter().enumerate() {
+        if i > 0 {
+            out[0].push((JOIN.to_string(), s.join));
+            out[1].push(("   ".to_string(), s.join));
+            out[2].push(("   ".to_string(), s.join));
+        }
+        out[0].push((format!("{} ", s.glyph), s.glyph_style));
+        out[0].push((pad_display_width(&s.name, s.width - 1), s.name_style));
+        for (line, text) in s.lines.iter().enumerate() {
+            out[line + 1].push((pad_display_width(text, s.width + 1), s.line_style));
+        }
+    }
+    out
+}
+
+/// The cells `from..from + width` of `spans`, its last one `⋯` when
+/// more follows.
+fn window(spans: Spans, from: usize, width: usize) -> Line<'static> {
+    let total: usize = spans.iter().map(|(t, _)| display_width(t)).sum();
+    let cut = total > from + width && width > 0;
+    let end = from + width - usize::from(cut);
+    let (mut x, mut out) = (0, Vec::new());
+    for (text, style) in spans {
+        let mut kept = String::new();
+        for c in text.chars() {
+            let w = display_width(c.encode_utf8(&mut [0; 4]));
+            if x >= from && x + w <= end {
+                kept.push(c);
+            }
+            x += w;
+        }
+        if !kept.is_empty() {
+            out.push(Span::styled(kept, style));
+        }
+        if cut && x > end {
+            out.push(Span::styled("⋯", style));
+            break;
+        }
+    }
+    Line::from(out)
+}
+
+fn rule(opened: &Opened, notch: Option<usize>, width: usize, styles: &Styles) -> Spans {
+    let mut out: Spans = vec![
+        ("╶─ ".to_string(), styles.border),
+        (format!("{}  ", opened.name), styles.accent),
+    ];
+    let mut text = String::new();
+    if let Some((kind, section)) = &opened.section {
+        if *kind == RowKind::Loop {
+            text.push_str("⟳ ");
+        }
+        text.push_str(section);
+        text.push_str(" · ");
+    }
+    text.push_str(&format!("{} running ", opened.running_calls));
+    out.push((text, styles.muted));
+    let used: usize = out.iter().map(|(t, _)| display_width(t)).sum();
+    let end = width.saturating_sub(1);
+    match notch.filter(|&x| x >= used && x < end) {
+        Some(x) => {
+            out.push(("─".repeat(x - used), styles.border));
+            out.push(("┴".to_string(), styles.accent));
+            out.push(("─".repeat(end - x - 1), styles.border));
+        }
+        None => out.push(("─".repeat(end.saturating_sub(used)), styles.border)),
+    }
+    out.push(("╴".to_string(), styles.border));
+    out
+}
+
+fn doing_spans(row: &OpenRow, styles: &Styles, theme: &Theme) -> Spans {
+    let mut out = Spans::new();
+    match &row.doing {
+        Doing::Section(text) => {
+            out.push(("⟳ ".to_string(), styles.secondary));
+            out.push((text.clone(), styles.muted));
+        }
+        Doing::Steps(steps) => {
+            for (i, step) in steps.iter().enumerate() {
+                let edge = edge_style(step.status);
+                if i > 0 {
+                    out.push((" ─ ".to_string(), styles.dim));
+                }
+                if step.kind == RowKind::If {
+                    out.push(("◆ ".to_string(), styles.secondary));
+                    out.push((step.name.clone(), styles.muted));
+                    continue;
+                }
+                let glyph = format!("{} ", tape_glyph(RowKind::Unknown, step.status));
+                let (glyph_style, name_style) = match edge {
+                    EdgeStyle::Live => (styles.accent, styles.accent),
+                    EdgeStyle::Ahead => (styles.dim, styles.muted),
+                    EdgeStyle::Past => (
+                        tape_glyph_style(RowKind::Unknown, step.status, theme),
+                        styles.text,
+                    ),
+                };
+                out.push((glyph, glyph_style));
+                out.push((step.name.clone(), name_style));
+                if let (EdgeStyle::Live, Some(count)) = (edge, &step.count) {
+                    out.push((format!(" {count}"), styles.text));
+                }
+            }
+        }
+        Doing::Call(kind, parts) => {
+            let live = edge_style(row.status) == EdgeStyle::Live;
+            let (kind_style, text) = if live {
+                (styles.accent, styles.text)
+            } else {
+                (styles.muted, styles.muted)
+            };
+            out.push((kind.to_string(), kind_style));
+            if !parts.is_empty() {
+                out.push((" · ".to_string(), styles.dim));
+                out.push((parts.join(" · "), text));
+            }
+        }
+    }
+    out
+}
+
+fn row_spans(joint: &str, row: &OpenRow, name_end: usize, styles: &Styles, theme: &Theme) -> Spans {
+    let edge = edge_style(row.status);
+    let call = matches!(row.doing, Doing::Call(..));
+    let glyph_kind = match &row.doing {
+        Doing::Section(text) if text.starts_with("pass ") => RowKind::Loop,
+        _ => RowKind::Unknown,
+    };
+    let (glyph_style, name_style, time_style) = match edge {
+        EdgeStyle::Live if call => (styles.accent, styles.text, styles.text),
+        EdgeStyle::Live => (styles.accent, styles.accent, styles.text),
+        EdgeStyle::Past => (
+            tape_glyph_style(glyph_kind, row.status, theme),
+            styles.text,
+            styles.muted,
+        ),
+        EdgeStyle::Ahead => (styles.dim, styles.muted, styles.muted),
+    };
+    let room = name_end.saturating_sub(display_width(joint) + 2);
+    let name = if display_width(&row.name) > room {
+        let kept = truncate_display_width(&row.name, room.saturating_sub(1));
+        format!("{}⋯", kept.trim_end_matches(['⋯', '…']))
+    } else {
+        row.name.clone()
+    };
+    let time = row.time_s.map(format_duration).unwrap_or_default();
+    let mut out = vec![
+        (joint.to_string(), styles.border),
+        (
+            format!("{} ", tape_glyph(glyph_kind, row.status)),
+            glyph_style,
+        ),
+        (pad_display_width(&name, room), name_style),
+        (format!("{time:>TIME_WIDTH$}  "), time_style),
+    ];
+    out.extend(doing_spans(row, styles, theme));
+    out
+}
+
+/// What the pane tells the keys: how far the rows below the rule can
+/// scroll sideways.
+pub struct Drawn {
+    pub max_scroll: usize,
+}
+
+/// The breadcrumb, `▾ Now`, the track and the opened phase, in `area`.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_track(
+    frame: &mut ratatui::Frame,
+    area: Rect,
+    track: &Track,
+    breadcrumb: Vec<Span<'static>>,
+    now_text: &str,
+    scroll: usize,
+    border: ratatui::style::Color,
+    theme: &Theme,
+) -> Drawn {
+    let styles = Styles::new(theme, border);
+    let width = (area.width as usize).saturating_sub(2);
+    let height = area.height as usize;
+    let rows = track_rows(track, width, &styles, theme);
+    let running = rows.iter().enumerate().find_map(|(i, row)| {
+        let at = row.iter().position(|s| s.running)?;
+        Some((i, starts(row)[at]))
+    });
+    let wanted: usize = track
+        .opened
+        .iter()
+        .map(|o| 1 + rows_wanted(&o.rows))
+        .sum::<usize>();
+    let crumb_width: usize = breadcrumb.iter().map(|s| display_width(&s.content)).sum();
+    let head = 1 + 3 * rows.len();
+    // Now shares the breadcrumb's row when a row of its own would
+    // cost a running call its own, and only right of the breadcrumb.
+    let own_now_row = running
+        .is_some_and(|(row, x)| row > 0 || head + 1 + wanted <= height || crumb_width + 2 > x + 1);
+    let mut lines: Vec<Line<'static>> = vec![Line::from(breadcrumb)];
+    let now_at = |x: usize| -> Spans {
+        let x = x.min(width.saturating_sub(display_width(now_text)));
+        vec![
+            (" ".repeat(x), styles.border),
+            (now_text.to_string(), styles.accent),
+        ]
+    };
+    let indent = |line: Line<'static>| {
+        let mut spans = vec![Span::raw(" ")];
+        spans.extend(line.spans);
+        Line::from(spans)
+    };
+    if let (Some((_, x)), false) = (running, own_now_row) {
+        lines[0].spans.push(Span::styled(
+            " ".repeat((x + 1).saturating_sub(crumb_width)),
+            styles.border,
+        ));
+        lines[0]
+            .spans
+            .push(Span::styled(now_text.to_string(), styles.accent));
+    }
+    for (i, row) in rows.iter().enumerate() {
+        if let (Some((at, x)), true) = (running, own_now_row) {
+            if at == i {
+                lines.push(indent(window(now_at(x), 0, width)));
+            }
+        }
+        for line in station_lines(row) {
+            // The last station's own padding never counts as text.
+            lines.push(indent(window(line, 0, width + 1)));
+        }
+    }
+    let name_end = if area.width >= 185 { 46 } else { 40 };
+    let mut max_scroll = 0;
+    let mut left = height.saturating_sub(lines.len());
+    let phases = track.opened.len();
+    for (i, opened) in track.opened.iter().enumerate() {
+        let later: usize = phases - i - 1;
+        let room = (left / (later + 1)).max(1);
+        let notch = running
+            .filter(|(row, _)| i == 0 && *row + 1 == rows.len())
+            .map(|(_, x)| x);
+        if left == 0 {
+            break;
+        }
+        lines.push(indent(window(
+            rule(opened, notch, width, &styles),
+            0,
+            width,
+        )));
+        let shown = fit_rows(&opened.rows, room - 1);
+        left = left.saturating_sub(1 + shown.len());
+        for row in shown {
+            let spans = match row.what {
+                Shown::Row(r) => row_spans(&row.joint, r, name_end, &styles, theme),
+                Shown::More(text) => vec![(row.joint, styles.border), (text, styles.muted)],
+            };
+            let total: usize = spans.iter().map(|(t, _)| display_width(t)).sum();
+            max_scroll = max_scroll.max(total.saturating_sub(width));
+            lines.push(indent(window(spans, scroll.min(max_scroll), width)));
+        }
+    }
+    lines.truncate(height);
+    frame.render_widget(Paragraph::new(lines), area);
+    Drawn { max_scroll }
+}
+
+/// The rows below the rule in the order they are drawn.
+pub fn opened_paths(track: &Track) -> Vec<String> {
+    fn walk(rows: &[OpenRow], out: &mut Vec<String>) {
+        for row in rows {
+            out.push(row.path.clone());
+            walk(&row.children, out);
+        }
+    }
+    let mut out = Vec::new();
+    for opened in &track.opened {
+        walk(&opened.rows, &mut out);
+    }
+    out
+}
+
+/// The stations `←→` select, `Start` first on the run's own level.
+pub fn station_paths(track: &Track) -> Vec<String> {
+    let start = track.edges.iter().map(|(start, _)| start.path.clone());
+    start
+        .chain(track.phases.iter().map(|p| p.path.clone()))
+        .collect()
+}
