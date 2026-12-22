@@ -1685,8 +1685,9 @@ pub fn build_data_store(
     };
     // A path no row of the whole list has: a merged row's is that of
     // the first entry in it, and a mark.
+    let nothing_found = needle.is_some() && entries.is_empty() && section_rows.is_empty();
     let chosen = view.selected.filter(|_| !view.follow).and_then(|path| {
-        if is_section_row(path) || (path == SECTIONS_PATH && needle.is_none()) {
+        if is_section_row(path) || (path == SECTIONS_PATH && !nothing_found) {
             return Some(path);
         }
         let path = path.trim_end_matches(MERGED);
@@ -2891,6 +2892,38 @@ mod tests {
             (shown.files, shown.files_in_all),
             (vec!["notes.md".to_string()], 2)
         );
+    }
+
+    #[test]
+    fn the_sections_row_can_be_selected_and_opened_during_a_search() {
+        let (plan, state) = calls_out_run();
+        let opened = GroupsByHand::from([(SECTIONS_PATH.to_string(), true)]);
+        let find = |text, by_hand| {
+            let view = StoreView {
+                selected: Some(SECTIONS_PATH),
+                follow: false,
+                by_hand,
+                ..search(text)
+            };
+            screen_of(&plan, &state, TIME, &FileCalls::new(), view)
+        };
+        // The reply of `ask`, which is also a value of the state.
+        let shown = find("found", None);
+        let list = &shown.lists[1];
+        assert_eq!((list.sections, list.state_rows), (Sections::OneRow, 1));
+        assert_eq!(list.cursor, Some(list.state_rows));
+        let entry = shown.selected.unwrap();
+        assert_eq!(entry.path, SECTIONS_PATH);
+        assert_eq!(entry.holds, "0 files · 1 call");
+
+        let shown = find("found", Some(&opened));
+        let list = &shown.lists[1];
+        assert_eq!(list.sections, Sections::Opened);
+        assert_eq!(list.cursor, Some(list.state_rows));
+        assert_eq!(list.rows.last().unwrap().name, "docs › find");
+
+        let none = find("no such text", None);
+        assert_eq!((none.lists[1].cursor, none.selected), (None, None));
     }
 
     /// 2,000 stored values, half of them in a running loop's passes,
