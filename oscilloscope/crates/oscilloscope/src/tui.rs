@@ -23972,7 +23972,8 @@ mod tape_frame_goldens {
 
     /// These frames' status lines still name a pass `iter_N` (§3.2),
     /// and some a step that finished just before the newest. osi's
-    /// own, by frame.
+    /// own, by frame, drawn in the frame's styles
+    /// ([`status_row_reading`]).
     const STATUS_LINES: [(&str, &str); 14] = [
         ("tape--normal--120x30", RUN2),
         ("tape--usual--120x30", RUN2),
@@ -24423,6 +24424,41 @@ mod tape_frame_goldens {
         })
     }
 
+    /// A frame's status row with `text` for its own, in its own
+    /// styles: the glyph's cells and the fill after the text are the
+    /// frame's, and the words after `finished` take the style that the
+    /// frame's have.
+    fn status_row_reading(row: &[(char, MockCellStyle)], text: &str) -> Vec<(char, MockCellStyle)> {
+        const GLYPH_CELLS: usize = 3;
+        let words_end = |text: &str| {
+            let at = text.find(" finished").expect("a finished step") + " finished".len();
+            text[..at].chars().count()
+        };
+        let frame_text: String = row.iter().map(|cell| cell.0).collect();
+        let frame_words_end = words_end(&frame_text);
+        let frame_end = frame_text.trim_end().chars().count();
+        let style_of = |cells: std::ops::Range<usize>| {
+            let mut styles = row[cells].iter().filter(|cell| cell.0 != ' ').map(|c| c.1);
+            let first = styles.next().expect("some text");
+            assert!(styles.all(|style| style == first), "{frame_text:?}");
+            first
+        };
+        let words = style_of(GLYPH_CELLS..frame_words_end);
+        let faint = style_of(frame_words_end..frame_end);
+        // Every text starts with a blank and the glyph.
+        let text = format!(" {text}");
+        let text_words_end = words_end(&text);
+        let mut want = row.to_vec();
+        want[GLYPH_CELLS..frame_end].fill(row[row.len() - 1]);
+        for (x, ch) in text.chars().enumerate() {
+            want[x].0 = ch;
+            if x >= GLYPH_CELLS {
+                want[x].1 = if x < text_words_end { words } else { faint };
+            }
+        }
+        want
+    }
+
     /// Compares `buffer` against `mock` cell for cell, panicking with
     /// every mismatch found (not just the first) so a real divergence
     /// is reported all at once.
@@ -24439,24 +24475,22 @@ mod tape_frame_goldens {
     ) {
         assert_eq!(buffer.area.width, mock.width, "{name}: width");
         assert_eq!(buffer.area.height, mock.height, "{name}: height");
-        let status_line = STATUS_LINES.iter().find(|(frame, _)| *frame == name);
-        if let Some((_, want)) = status_line {
-            let got: String = (0..mock.width)
-                .map(|x| buffer[(x, mock.height - 2)].symbol().to_string())
-                .collect();
-            assert_eq!(got.trim(), *want, "{name}: status line");
-        }
+        let status_row = mock.height as usize - 2;
+        let status_line = STATUS_LINES
+            .iter()
+            .find(|(frame, _)| *frame == name)
+            .map(|(_, text)| status_row_reading(&mock.cells[status_row], text));
         let mut mismatches = Vec::new();
         for y in 0..mock.height {
-            if y == mock.height - 2 && status_line.is_some() {
-                continue;
-            }
+            let row = match &status_line {
+                Some(row) if y as usize == status_row => row,
+                _ => &mock.cells[y as usize],
+            };
             for x in 0..mock.width {
                 if allowed_cells.contains(&(x, y)) {
                     continue;
                 }
-                let expected = &mock.cells[y as usize][x as usize];
-                if let Some(how) = cell_mismatch(&buffer[(x, y)], expected) {
+                if let Some(how) = cell_mismatch(&buffer[(x, y)], &row[x as usize]) {
                     mismatches.push(format!("({x},{y}): {how}"));
                 }
             }
