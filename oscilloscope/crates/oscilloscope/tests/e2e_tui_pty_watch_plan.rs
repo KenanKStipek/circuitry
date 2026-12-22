@@ -62,6 +62,20 @@ effects:
     params: {command: echo, args: [\"hi\"]}
 ";
 
+/// A document that compiles, with a `use` child that doesn't (issue
+/// #943): its one tool names no `provider`.
+const PLAN_WITH_A_BROKEN_USE: &str = "\
+effects:
+  - name: only
+    type: tool
+    provider: shell
+    params: {command: echo, args: [\"hi\"]}
+  - name: part
+    type: use
+    path: broken.yml
+";
+const BROKEN_PART: &str = "effects:\n  - name: nameless_tool\n    type: tool\n";
+
 fn spawn_engine(
     engine: &str,
     work: &Path,
@@ -186,15 +200,16 @@ fn osi_watch_compiles_the_plan_with_the_runs_own_inputs_on_electricity() {
     later_step_waits("electricity");
 }
 
-/// A plan osi can't compile is said on the status line; nothing of it
-/// reaches the terminal outside the TUI's own frames, and the header
-/// row reads only the header.
-fn plan_failure_is_said_on_the_status_line(engine: &str) {
+/// A plan osi can't compile is said on the status line with its
+/// `reason`; nothing of it reaches the terminal outside the TUI's own
+/// frames, and the header row reads only the header.
+fn plan_failure_is_said_on_the_status_line(engine: &str, plan_doc: &str, reason: &str) {
     let home = TestHome::new();
     let work = tempfile::tempdir().unwrap();
     let run_dir = tempfile::tempdir().unwrap();
     let doc = write_doc(work.path(), "quick.yml", QUICK_DOC);
-    let plan = write_doc(work.path(), "plan.yml", PLAN_NEEDING_AN_INPUT);
+    let plan = write_doc(work.path(), "plan.yml", plan_doc);
+    write_doc(work.path(), "broken.yml", BROKEN_PART);
     let engine_status = wait_with_timeout(
         spawn_engine(
             engine,
@@ -232,7 +247,7 @@ fn plan_failure_is_said_on_the_status_line(engine: &str) {
     });
     let rows: Vec<&str> = screen.lines().collect();
     assert!(
-        rows[43].contains("missing_input"),
+        rows[43].contains(reason),
         "the status line says why: {:?}",
         rows[43]
     );
@@ -267,7 +282,7 @@ fn a_plan_osi_watch_cant_compile_is_said_on_the_status_line() {
         eprintln!("skipping: OSI_E2E_COF not set or cof not on PATH");
         return;
     }
-    plan_failure_is_said_on_the_status_line("cof");
+    plan_failure_is_said_on_the_status_line("cof", PLAN_NEEDING_AN_INPUT, "missing_input");
 }
 
 #[test]
@@ -276,7 +291,29 @@ fn a_plan_osi_watch_cant_compile_is_said_on_the_status_line_on_electricity() {
         eprintln!("skipping: OSI_E2E_ELECTRICITY not set or electricity not on PATH");
         return;
     }
-    plan_failure_is_said_on_the_status_line("electricity");
+    plan_failure_is_said_on_the_status_line("electricity", PLAN_NEEDING_AN_INPUT, "missing_input");
+}
+
+#[test]
+fn a_use_child_osi_watch_cant_compile_is_said_on_the_status_line() {
+    if !e2e_enabled() {
+        eprintln!("skipping: OSI_E2E_COF not set or cof not on PATH");
+        return;
+    }
+    plan_failure_is_said_on_the_status_line("cof", PLAN_WITH_A_BROKEN_USE, "for part (broken.yml:");
+}
+
+#[test]
+fn a_use_child_osi_watch_cant_compile_is_said_on_the_status_line_on_electricity() {
+    if !e2e_electricity_enabled() {
+        eprintln!("skipping: OSI_E2E_ELECTRICITY not set or electricity not on PATH");
+        return;
+    }
+    plan_failure_is_said_on_the_status_line(
+        "electricity",
+        PLAN_WITH_A_BROKEN_USE,
+        "for part (broken.yml:",
+    );
 }
 
 /// A document whose loop runs once per item of its own `items` input.

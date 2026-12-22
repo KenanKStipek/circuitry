@@ -434,7 +434,7 @@ osi compiles the document with `electricity_compiler::check_for_run(path, &Check
 - Turn each plan path into a pattern. A `Pass(L)` segment matches `iter_<n>`, and `n` becomes the pass index for that loop.
 - Transparent ops add no segment, so their children match in the parent's scope. One concrete path can then match several plan ops: `then`/`else` reusing a name, or an unnamed `if`. osi keeps them as one merged row, with a list of candidate plan ops.
 - `finally` ops share the container's scope.
-- **`use` with `path`:** osi compiles the child file (with a cycle guard) and grafts its root's children under the `use` node, stripping the child's `prime`.
+- **`use` with `path`:** osi compiles the child file (with a cycle guard) and grafts its root's children under the `use` node, stripping the child's `prime`. The child's inputs come from its parent as the run renders them, which a plan can't know, so each input the child declares without a `default:`, required or not, is compiled with a stand-in of its declared type (`""`, `0`, `false`, `[]`, `{}`; `""` when it declares none): the value is checked, never compiled into the steps (issue #943). Every plan osi compiles does this: a run's own, `osi watch --plan`, a run attached from Select, and the All screen's tiles. The child is looked for where the engines look: an absolute path as it is, then relative to the run's working directory (osi's own when osi starts the run; skipped when osi only watches a run, whose working directory it doesn't know), then relative to the parent document's directory. A child osi finds nowhere is left out with nothing said, since the run may still find it. A child osi finds that doesn't compile is left out too, and the status line on a run's own screens says so (§6.3h); an All tile says nothing.
 - **`use` with `inline`, and reflector `generated.iter_N`:** these have no static plan. Their rows are created as paths are first seen. The type is guessed from the shape of `meta`, the same rule the reference's SQL plugins use -- except for `meta.adapter`: the root and a `dynamic` always write the scope's effective `adapter`/`model` into their own node too, and a model-mode `if`/loop writes them alongside its own `condition_result`/`branch` or `progress_total` as the record of a real model call (a `use` writes neither). So a node's own `progress_total`/`each_in_path` (`Loop`), `branch`/`condition_result` (`If`), or `flow`/`mode` (a bare container) all win over `meta.adapter`, whether or not the node has children of its own in the flattened state -- only once none of those match does `meta.adapter` mean `Prompt` (issue #616). `meta.provider` (`Tool`) and `meta.orchestration`/`resolved_path` (`Use`, a leaf that still counts even though it has children of its own) are unaffected -- neither engine writes those to a container.
 
 **Asks for the M0-G lanes:**
@@ -4677,6 +4677,14 @@ lists what the run decided, not what osi could read. Plain `--log` output, `--gl
 plain stream a TUI that can't start falls back to print the same text on stderr, prefixed
 `osi:`, since nothing draws over them. While the TUI owns the terminal, the notice never goes to
 stderr, where it would land on the frame and garble the header row.
+
+A plan that compiled without the steps of a `use: path:` child, because the child doesn't compile,
+is said the same way on a run's own screens (issue #943): `▸ couldn't compile a plan for build
+(parts/build.yml: <reason>); the steps inside show as they start`. When several children don't
+compile, every one is named ahead of the first one's reason, of which only the first line is given:
+`▸ couldn't compile use children a.yml, b.yml (a.yml: <reason>)`, so the cut takes the reason's end
+rather than a name. The rest of the plan is drawn as usual. The All screen's tiles say nothing, and
+neither does any screen about a child whose file osi doesn't find (§5).
 
 ### 6.4 Tests
 
