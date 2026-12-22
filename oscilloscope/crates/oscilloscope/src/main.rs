@@ -6422,6 +6422,56 @@ mod all_run_slot_tests {
     }
 
     #[test]
+    fn update_run_names_the_newest_finished_step_by_the_plan_it_puts_in_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let document = |file: &str, label: &str| {
+            let doc = dir.path().join(file);
+            let text = format!(
+                "effects:\n  - type: loop\n    name: topics\n    each: {{in: input.topics, as: topic}}\n    label: \"{label}\"\n    body:\n      - {{type: prompt, name: draft, template: hi}}\n"
+            );
+            std::fs::write(&doc, text).unwrap();
+            Some(doc.to_str().unwrap().to_string())
+        };
+        let run = oscilloscope_core::discovery::DiscoveredRun {
+            run_id: None,
+            orchestration: document("first.yml", "a {{topic}}"),
+            config: None,
+            engine: None,
+            pid: None,
+            launcher: None,
+            run_dir: Some(dir.path().to_path_buf()),
+            events: None,
+            live_state: None,
+            started_at: None,
+            label: None,
+        };
+        let changed = oscilloscope_core::discovery::DiscoveredRun {
+            orchestration: document("second.yml", "the {{topic}}"),
+            ..run.clone()
+        };
+        let mut slot = AllRunSlot::new(run, None);
+        slot.last_state = Some(serde_json::json!({
+            "input": {"topics": ["roof"]},
+            "prime": {"value": null, "meta": {"created_at": "2026-01-01T00:00:00Z"}, "topics": {
+                "value": null, "meta": {"created_at": "2026-01-01T00:00:00Z"},
+                "iter_0": {"draft": {"value": "x", "meta": {
+                    "created_at": "2026-01-01T00:00:00Z",
+                    "completed_at": "2026-01-01T00:00:01Z",
+                }}},
+            }},
+        }));
+        let newest = |slot: &mut AllRunSlot| {
+            let screen = oscilloscope_core::screens::Screen::Tape;
+            let tile = slot.build(screen, "2026-01-01T00:00:02Z", 0);
+            let last = tile.render.last_finished.expect("a finished step");
+            last.name.fit(80, 0, 0).text
+        };
+        assert_eq!(newest(&mut slot), "topics › a roof › draft finished");
+        slot.update_run(changed, None);
+        assert_eq!(newest(&mut slot), "topics › the roof › draft finished");
+    }
+
+    #[test]
     fn disambiguate_tile_document_labels_adds_the_parent_directory_only_on_a_real_collision() {
         let run = |orchestration: &str| oscilloscope_core::discovery::DiscoveredRun {
             run_id: None,
@@ -6559,6 +6609,9 @@ impl AllRunSlot {
             self.document_label = document_label;
             self.config_label = config_label;
             self.plan = plan;
+            // The names kept from the last state were read with the
+            // plan this one replaces.
+            self.model.note_new_state();
             self.history = Self::build_history_handle(&run, history_dir);
         }
         self.run = run;
