@@ -1,6 +1,5 @@
-//! The Store screen's own area diagram, "Largest Stores" table and
-//! Readings (design v1 part 4, issue #695), replacing the old Cost
-//! screen's treemap/chart/table (DESIGN.md §6.3b, now superseded).
+//! The area diagram of a run's tokens by store that an All tile draws
+//! (issue #695). The Store screen itself is `data_store.rs`'s.
 //! Pure data and pure integer geometry, the same `oscilloscope`-only
 //! drawing split `treemap.rs`/`layout.rs` already followed: `tui.rs`
 //! only ever paints the rectangles and text this module already
@@ -15,15 +14,15 @@
 //! nothing. Nothing is drawn for a store, or a whole container, that
 //! has not used any tokens at all.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use serde_json::Value;
 
 use crate::model::{NodeMeta, RunModel, node_tokens};
 use crate::render::RowKind;
 
-/// A container kind in the Store's area diagram (DESIGN.md §6.3e,
-/// issue #695): a decision, a loop, a parallel `dynamic` or a
+/// A container kind in the area diagram (DESIGN.md §6.3e, issue
+/// #695): a decision, a loop, a parallel `dynamic` or a
 /// `use`. Everything else (a tool, a prompt, a loop
 /// pass before it is known to fold, `try`/`finally`) is never a
 /// container of its own here -- a `try`/`finally` body has no tile
@@ -888,271 +887,16 @@ fn layout_node(node: &StoreNode, rect: StoreRect, depth: u16) -> Vec<StoreTile> 
 // The "Largest Stores" table and Readings (DESIGN.md §2.4).
 // ---------------------------------------------------------------
 
-/// One row of the "Largest Stores" table (DESIGN.md §2.4): the
-/// store's own full path from the run's root, cut on the right with
-/// `⋯` by a caller that knows how wide the table pane actually is --
-/// this struct always carries the full, uncut label.
-#[derive(Debug, Clone, PartialEq)]
-pub struct StoreTableRow {
-    pub path: String,
-    /// `drafts › iter_1 › draft` -- the full breadcrumb from the
-    /// run's own root (issue #695: "a flat table needs it").
-    pub label: String,
-    pub tokens_sent: u64,
-    pub tokens_received: u64,
-    /// Share of the run's tokens so far, 0-100 (the Tape's own
-    /// rounding, `format::format_share_pct`).
-    pub share_pct: f64,
-    pub deviation_pct: Option<f64>,
-}
-
-impl StoreTableRow {
-    pub fn tokens(&self) -> u64 {
-        self.tokens_sent + self.tokens_received
-    }
-}
-
-/// Collects every leaf of `nodes` into one flat list, with its own
-/// full breadcrumb relative to `root_path` (DESIGN.md: "drafts ›
-/// iter_1 › draft").
-fn flatten_leaves(nodes: &[StoreNode], root_path: &str, out: &mut Vec<StoreTableRow>) {
-    for node in nodes {
-        match node {
-            StoreNode::Leaf(leaf) => {
-                out.push(StoreTableRow {
-                    path: leaf.path.clone(),
-                    label: crate::format::path_breadcrumb_relative_to(&leaf.path, root_path),
-                    tokens_sent: leaf.tokens_sent,
-                    tokens_received: leaf.tokens_received,
-                    share_pct: 0.0,
-                    deviation_pct: leaf.deviation_pct,
-                });
-            }
-            StoreNode::Container(c) => flatten_leaves(&c.children, root_path, out),
-        }
-    }
-}
-
-/// The "Largest Stores" table (DESIGN.md §2.4, issue #695): every
-/// store with tokens, ranked by tokens descending, ties broken in
-/// plan order (the tree's own child order, which
-/// `build_store_tree` already preserves) -- share is of the run's
-/// own tokens so far.
-pub fn build_store_table(
-    nodes: &[StoreNode],
-    root_path: &str,
-    run_tokens: u64,
-) -> Vec<StoreTableRow> {
-    let mut rows = Vec::new();
-    flatten_leaves(nodes, root_path, &mut rows);
-    let plan_order: BTreeMap<String, usize> = rows
-        .iter()
-        .enumerate()
-        .map(|(i, r)| (r.path.clone(), i))
-        .collect();
-    rows.sort_by(|a, b| {
-        b.tokens()
-            .cmp(&a.tokens())
-            .then_with(|| plan_order[&a.path].cmp(&plan_order[&b.path]))
-    });
-    for row in &mut rows {
-        row.share_pct = if run_tokens > 0 {
-            // Issue #702's rule 4: never above 100%, even if a
-            // caller's own denominator and this leaf's own figure
-            // were read a redraw apart and briefly disagree.
-            (row.tokens() as f64 / run_tokens as f64 * 100.0).min(100.0)
-        } else {
-            0.0
-        };
-    }
-    rows
-}
-
-/// Readings (DESIGN.md §2.4, issue #695): Largest, Stores with
-/// tokens, Ratio sent to received, and the running (or last-run)
-/// loop's own progress.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct StoreReadings {
-    /// The table's own first row: its label and total tokens.
-    pub largest: Option<(String, u64, f64)>,
-    /// How many leaves have used tokens so far.
-    pub stores_with_tokens: usize,
-    /// Sent to received, to one decimal (the Signal's own rounding)
-    /// -- `None` with nothing received yet.
-    pub ratio: Option<f64>,
-    /// The running loop, else the last one that ran: its own label,
-    /// how many of its passes have tokens, and the plan's own total
-    /// pass count -- absent with no loop in the document at all.
-    pub loop_progress: Option<(String, usize, u64)>,
-}
-
-/// How many distinct loop passes (`iter_0`, `iter_1`, ...) directly
-/// under `path` have used tokens anywhere in their own subtree, read
-/// straight from state rather than from the already-filtered Store
-/// tree -- a running loop whose passes have no tokens yet still has
-/// a container there in state even though [`build_store_tree`] draws
-/// no tile for it at all (nothing to show), so counting from the
-/// tree itself would always read `0 of m` as "no loop running"
-/// rather than "none of its passes have tokens yet".
-fn passes_with_tokens(path: &str, flat: &BTreeMap<String, NodeMeta>, model: &RunModel) -> usize {
-    let mut children: BTreeSet<String> = direct_children_of(path, flat)
-        .into_iter()
-        .filter(|child| is_pass_segment(child))
-        .collect();
-    // A pass whose only state node (a `use` with `outputs:`) has
-    // dropped its own children keeps no trace in `flat` of what its
-    // tokens were -- `step_intervals` still has the leaf steps osi
-    // observed before it collapsed (issue #857's Store Loop
-    // reading follow-up). One pass over the whole log groups every
-    // interval under `path` by its own pass segment as it goes, both
-    // to discover a pass like that at all and to know whether it has
-    // tokens -- never a second full scan of the log per candidate
-    // pass (issue #857's own indexed-lookups follow-up).
-    let prefix = format!("{path}.");
-    let mut has_tokens: BTreeSet<String> = BTreeSet::new();
-    for interval in model.step_intervals() {
-        let Some(rest) = interval.path.strip_prefix(prefix.as_str()) else {
-            continue;
-        };
-        let Some(seg) = rest.split('.').next() else {
-            continue;
-        };
-        let child = format!("{path}.{seg}");
-        if !is_pass_segment(&child) {
-            continue;
-        }
-        children.insert(child.clone());
-        if interval.tokens_sent.unwrap_or(0) > 0 || interval.tokens_received.unwrap_or(0) > 0 {
-            has_tokens.insert(child);
-        }
-    }
-    children
-        .into_iter()
-        .filter(|child| {
-            let (sent, received) = crate::model::subtree_tokens(child, flat);
-            sent > 0 || received > 0 || has_tokens.contains(child)
-        })
-        .count()
-}
-
-/// Readings' own Loop line (issue #695): the running loop, else the
-/// most recently run one (any status but `Pending`, so a loop that
-/// ended `FailedHandled` still gets a figure) --
-/// `plan::resolve_each_len`/`Row::loop_progress` supplies
-/// the planned pass count `m`.
-/// A loop's own total tokens, summed from the already-built table
-/// (state plus `step_intervals`' remembered rows alike, issue
-/// #857) rather than from `flat` alone, which a `use` child that
-/// declared `outputs:` may have nothing left for at all.
-fn loop_total_tokens(path: &str, table: &[StoreTableRow]) -> u64 {
-    let prefix = format!("{path}.");
-    table
-        .iter()
-        .filter(|r| r.path == path || r.path.starts_with(prefix.as_str()))
-        .map(StoreTableRow::tokens)
-        .sum()
-}
-
-pub fn build_store_readings(
-    table: &[StoreTableRow],
-    flat: &BTreeMap<String, NodeMeta>,
-    header: &crate::render::Header,
-    rows: &[crate::render::Row],
-    plan: &crate::plan::PlanTree,
-    model: &RunModel,
-) -> StoreReadings {
-    let largest = table
-        .first()
-        .map(|r| (r.label.clone(), r.tokens(), r.share_pct));
-    let stores_with_tokens = table.len();
-    let ratio = (header.tokens_received > 0)
-        .then(|| (header.tokens_sent as f64 / header.tokens_received as f64 * 10.0).round() / 10.0);
-
-    let loop_rows: Vec<&crate::render::Row> =
-        rows.iter().filter(|r| r.kind == RowKind::Loop).collect();
-    let running_loop = loop_rows
-        .iter()
-        .find(|r| r.status.kind == crate::model::StatusKind::Running);
-    // Issue #857: with no loop running, the one Readings
-    // names is the one with the most tokens, not merely the last
-    // non-`Pending` one in plan order (a token-free `each` loop
-    // that happens to come later would otherwise win).
-    let chosen = running_loop.copied().or_else(|| {
-        loop_rows
-            .iter()
-            .filter(|r| r.status.kind != crate::model::StatusKind::Pending)
-            .copied()
-            .max_by_key(|r| loop_total_tokens(&r.path, table))
-    });
-    let loop_progress = chosen.and_then(|row| {
-        let node = flat.get(&row.path);
-        let is_each = plan.loop_is_each(&row.path) || node.is_some_and(NodeMeta::is_each_loop);
-        // A `while` loop's own `progress.total` is its
-        // `max_iterations` bound, not a known pass count (issue
-        // #857): once it has finished, its exact `value.
-        // iterations` is the real pass count it ran, preferred over
-        // that bound.
-        let total = (!is_each)
-            .then(|| node.filter(|n| n.completed_at.is_some()))
-            .flatten()
-            .and_then(|n| n.value.get("iterations"))
-            .and_then(Value::as_u64)
-            .or_else(|| row.loop_progress.as_ref().and_then(|p| p.total))?;
-        let with_tokens = passes_with_tokens(&row.path, flat, model);
-        Some((row.label.clone(), with_tokens, total))
-    });
-
-    StoreReadings {
-        largest,
-        stores_with_tokens,
-        ratio,
-        loop_progress,
-    }
-}
-
-/// Screen 3's own model (issue #695, design v1 part 4, replacing
-/// Cost): the area diagram's tree, the "Largest Stores" table and
-/// Readings, built from exactly the same inputs the Tape's/Signal's/
-/// Flow's own models already have -- no engine change.
+/// A run's stores and their tokens, as an All tile draws them.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct StoreScreen {
     pub tree: Vec<StoreNode>,
-    pub table: Vec<StoreTableRow>,
-    pub readings: StoreReadings,
-    /// The Help overlay's own token legend reads this the same way
-    /// the Tape's/Signal's do -- the table's own bar unit (`▰ = 50
-    /// t`).
+    /// The tokens one `▰` stands for.
     pub unit: u64,
-    /// §3.2's status line and the Starting/Ended/Failed head rule,
-    /// shared chrome with the Tape/Signal/Flow.
-    pub last_finished: Option<crate::screens::SignalLastFinished>,
-    pub head: crate::screens::TapeHead,
-    /// The table's own cursor (issue #704 rule 2): the one shared
-    /// `App::selected_path` itself when it names a store with tokens
-    /// of its own, else the nearest ancestor that is one, else (with
-    /// nothing in the whole run holding tokens yet) the table's own
-    /// first row -- `None` only with an empty table.
-    pub cursor_path: Option<String>,
-    /// `cursor_path` resolved to the same [`crate::screens::
-    /// FocusedStep`] the Tape's, Signal's and Flow's own full-screen
-    /// step views already build theirs from -- `None` only alongside
-    /// `cursor_path` itself.
-    pub selected: Option<crate::screens::FocusedStep>,
-    /// Issue #704 rule 4: the shared selection's own exact path,
-    /// resolved the same way the Tape's and Signal's own full-screen
-    /// step is -- never climbed to an ancestor the way `selected`
-    /// (the table's own cursor, for the row/tile to highlight) is.
-    /// `[`/`]` always lands on a real row with a step of its own
-    /// (`App::fullscreen_step`'s own candidates), so the full-screen
-    /// view reads this, not `selected`, or stepping through a store
-    /// with no tokens of its own would show its nearest ancestor's
-    /// content instead of the very effect just stepped to.
-    pub raw_selected: Option<crate::screens::FocusedStep>,
 }
 
 #[allow(clippy::too_many_arguments)]
 pub fn build_store(
-    rows: &[crate::render::Row],
     header: &crate::render::Header,
     flat: &BTreeMap<String, NodeMeta>,
     kinds: &BTreeMap<String, RowKind>,
@@ -1161,197 +905,24 @@ pub fn build_store(
     state: Option<&Value>,
     root_path: &str,
     now: &str,
-    selected_path: Option<&str>,
 ) -> StoreScreen {
     let run_ended = header.status != crate::model::RunStatus::Running;
-    let tree = build_store_tree(
-        root_path, flat, kinds, plan, header, model, now, run_ended, state,
-    );
-    // Issue #702's rule 4 ("a share never exceeds 100%"): a running
-    // step's own live estimate (an agent's own `meta.live` tokens
-    // included) must count in this denominator too, or a leaf tile's
-    // own live-figure numerator can outrun it -- the exact `19000%`
-    // this issue's own bug report found on the Largest Stores table.
-    // `header.tokens_sent`/`_received` already prefer `run_totals`
-    // over summing `flat` and fold in a cancelled run's own leftover
-    // `meta.live` (an agent session that never finished an attempt,
-    // so `run_totals` itself reads `0`/`0`) -- re-deriving the same
-    // figure from `state` here instead would drop that leftover and
-    // disagree with the Tape's own share for the same step.
-    let run_tokens = header.tokens_sent
-        + header.tokens_received
-        + header.tokens_sent_live_estimate
-        + header.tokens_received_live_estimate;
-    let mut table = build_store_table(&tree, root_path, run_tokens);
-    // Issue #857: a `use` child that declared `outputs:`
-    // drops its own prompts from state once it completes, so the
-    // tree above -- built from live state alone -- has nothing left
-    // to find for them. Every one osi has ever actually seen still
-    // gets a row here, from the durable record `RunModel::step_
-    // intervals` keeps even after the state node itself is gone;
-    // the most recent interval wins for a path recorded more than
-    // once (a retry, or an unnamed loop's own reused path).
-    let existing: std::collections::BTreeSet<String> =
-        table.iter().map(|r| r.path.clone()).collect();
-    let mut remembered_paths: std::collections::BTreeSet<String> =
-        std::collections::BTreeSet::new();
-    for interval in model.step_intervals().iter().rev() {
-        if existing.contains(&interval.path) || !remembered_paths.insert(interval.path.clone()) {
-            continue;
-        }
-        let Some(sent) = interval.tokens_sent else {
-            continue;
-        };
-        let received = interval.tokens_received.unwrap_or(0);
-        if sent == 0 && received == 0 {
-            continue;
-        }
-        let share_pct = if run_tokens > 0 {
-            ((sent + received) as f64 / run_tokens as f64 * 100.0).min(100.0)
-        } else {
-            0.0
-        };
-        table.push(StoreTableRow {
-            path: interval.path.clone(),
-            label: crate::format::path_breadcrumb_relative_to(&interval.path, root_path),
-            tokens_sent: sent,
-            tokens_received: received,
-            share_pct,
-            deviation_pct: None,
-        });
-    }
-    table.sort_by_key(|a| std::cmp::Reverse(a.tokens()));
-    let readings = build_store_readings(&table, flat, header, rows, plan, model);
     let largest_usual_step = header
         .history_step_usual
         .values()
         .filter_map(|s| s.tokens_p50)
         .max();
-    let unit = crate::screens::tape_unit(largest_usual_step);
-    let run_start = header.run_start_ts.as_deref();
-    let plan_order: Vec<String> = rows.iter().map(|r| r.path.clone()).collect();
-    let cursor_path = store_cursor_path(selected_path, &table, &plan_order)
-        .or_else(|| {
-            plan_order
-                .iter()
-                .find(|p| table.iter().any(|r| &r.path == *p))
-                .cloned()
-        })
-        .or_else(|| table.first().map(|r| r.path.clone()));
-    let selected = cursor_path
-        .as_deref()
-        .and_then(|path| rows.iter().find(|r| r.path == path))
-        .map(|row| {
-            crate::screens::build_focused_step(
-                row,
-                flat,
-                plan,
-                model,
-                state,
-                now,
-                header.run_end_ts.as_deref(),
-                header,
-            )
-        });
-    let raw_selected = selected_path
-        .and_then(|path| rows.iter().find(|r| r.path == path))
-        .map(|row| {
-            crate::screens::build_focused_step(
-                row,
-                flat,
-                plan,
-                model,
-                state,
-                now,
-                header.run_end_ts.as_deref(),
-                header,
-            )
-        });
     StoreScreen {
-        tree,
-        table,
-        readings,
-        unit,
-        last_finished: crate::screens::last_finished_row(rows, flat, plan, run_start),
-        head: crate::screens::build_run_head(run_start, header, rows, flat),
-        cursor_path,
-        selected,
-        raw_selected,
+        tree: build_store_tree(
+            root_path, flat, kinds, plan, header, model, now, run_ended, state,
+        ),
+        unit: crate::screens::tape_unit(largest_usual_step),
     }
-}
-
-/// Issue #704 rule 2: the Store's own table cursor for `selected_path`
-/// -- itself, when it names a row the table already has (a store
-/// with tokens of its own); else the nearest ancestor that is one;
-/// else the nearest token-bearing leaf in plan order (`plan_order`,
-/// the run's own rows, is what gives "nearest" a real meaning --
-/// never the table's own tokens-descending order, which would pick
-/// the biggest store in the run instead of the closest one). `None`
-/// only when `selected_path` is absent from `plan_order` entirely
-/// (an inferred decision's own synthetic station has no row of its
-/// own) and the table is empty, which `build_store`'s own caller
-/// falls back from to the table's first row.
-pub fn store_cursor_path(
-    selected_path: Option<&str>,
-    table: &[StoreTableRow],
-    plan_order: &[String],
-) -> Option<String> {
-    let selected_path = selected_path?;
-    let mut candidate = selected_path;
-    loop {
-        if table.iter().any(|r| r.path == candidate) {
-            return Some(candidate.to_string());
-        }
-        match candidate.rsplit_once('.') {
-            Some((parent, _)) => candidate = parent,
-            None => break,
-        }
-    }
-    nearest_token_bearing_path(selected_path, table, plan_order)
-}
-
-/// `store_cursor_path`'s own plan-order fallback: the table's own
-/// path closest to `selected_path` by position in `plan_order`
-/// (ties broken toward the earlier one) -- `None` when `selected_
-/// path` isn't in `plan_order` at all, or no table row is either.
-pub fn nearest_token_bearing_path(
-    selected_path: &str,
-    table: &[StoreTableRow],
-    plan_order: &[String],
-) -> Option<String> {
-    let table_paths: Vec<String> = table.iter().map(|r| r.path.clone()).collect();
-    nearest_path_in_plan_order(selected_path, &table_paths, plan_order)
-}
-
-/// The path in `candidates` closest to `selected_path` by position
-/// in `plan_order` (ties broken toward the earlier one) -- shared by
-/// [`nearest_token_bearing_path`] and the Store's own `enter`/`
-/// ↑↓` key handling, which has no [`StoreTableRow`] of its own to
-/// read tokens off, only the table's own path list. `None` when
-/// `selected_path` isn't in `plan_order` at all, or no candidate is
-/// either.
-pub fn nearest_path_in_plan_order(
-    selected_path: &str,
-    candidates: &[String],
-    plan_order: &[String],
-) -> Option<String> {
-    let idx = plan_order.iter().position(|p| p == selected_path)?;
-    candidates
-        .iter()
-        .filter_map(|path| {
-            plan_order
-                .iter()
-                .position(|p| p == path)
-                .map(|pos| (pos.abs_diff(idx), pos, path.clone()))
-        })
-        .min_by_key(|(dist, pos, _)| (*dist, *pos))
-        .map(|(_, _, path)| path)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::StatusKind;
 
     fn leaf(path: &str, label: &str, tokens: u64) -> StoreNode {
         StoreNode::Leaf(StoreLeaf {
@@ -1376,60 +947,6 @@ mod tests {
             children_with_tokens,
             children_planned: children_with_tokens,
         })
-    }
-
-    fn table_row(path: &str, tokens: u64) -> StoreTableRow {
-        StoreTableRow {
-            path: path.to_string(),
-            label: path.to_string(),
-            tokens_sent: tokens,
-            tokens_received: 0,
-            share_pct: 0.0,
-            deviation_pct: None,
-        }
-    }
-
-    /// Issue #704 rule 2: a selected effect with no tokens of its
-    /// own resolves to the nearest ancestor that has some, never to
-    /// nothing at all just because the leaf itself never held any.
-    #[test]
-    fn store_cursor_path_climbs_to_the_nearest_ancestor_with_tokens() {
-        let table = vec![table_row("prime.gate", 10)];
-        let plan_order = vec!["prime.gate".to_string(), "prime.gate.reply".to_string()];
-        assert_eq!(
-            store_cursor_path(Some("prime.gate.reply"), &table, &plan_order),
-            Some("prime.gate".to_string())
-        );
-        // Already in the table: itself, not an ancestor.
-        assert_eq!(
-            store_cursor_path(Some("prime.gate"), &table, &plan_order),
-            Some("prime.gate".to_string())
-        );
-        // Neither itself nor an ancestor is in `plan_order` at all:
-        // no cursor.
-        assert_eq!(
-            store_cursor_path(Some("prime.other.leaf"), &table, &plan_order),
-            None
-        );
-        assert_eq!(store_cursor_path(None, &table, &plan_order), None);
-    }
-
-    /// Issue #704 rule 2: with no ancestor in the table either,
-    /// "nearest" means plan order, never the table's own
-    /// tokens-descending order -- the bigger, farther store must
-    /// lose to the smaller, closer one.
-    #[test]
-    fn store_cursor_path_falls_back_to_the_nearest_leaf_in_plan_order() {
-        let table = vec![table_row("prime.big", 900), table_row("prime.small", 5)];
-        let plan_order = vec![
-            "prime.small".to_string(),
-            "prime.mid".to_string(),
-            "prime.big".to_string(),
-        ];
-        assert_eq!(
-            store_cursor_path(Some("prime.mid"), &table, &plan_order),
-            Some("prime.small".to_string())
-        );
     }
 
     /// The frames' own geometry (issue #695): at 120x30 `kind`
@@ -2275,270 +1792,6 @@ mod tests {
         assert!(leaf.tokens_received_unknown);
     }
 
-    #[test]
-    fn table_orders_by_tokens_desc_ties_in_plan_order_and_rounds_share() {
-        let tree = vec![
-            leaf("prime.a", "a", 100),
-            leaf("prime.b", "b", 300),
-            leaf("prime.c", "c", 100),
-        ];
-        let table = build_store_table(&tree, "prime", 500);
-        assert_eq!(
-            table.iter().map(|r| r.path.as_str()).collect::<Vec<_>>(),
-            vec!["prime.b", "prime.a", "prime.c"]
-        );
-        assert_eq!(table[0].share_pct.round() as i64, 60);
-    }
-
-    #[test]
-    fn table_row_deviation_is_none_without_history() {
-        let tree = vec![leaf("prime.kind", "kind", 215)];
-        let table = build_store_table(&tree, "prime", 215);
-        assert_eq!(table[0].deviation_pct, None);
-    }
-
-    #[test]
-    fn table_labels_cut_the_breadcrumb_relative_to_the_root() {
-        let tree = vec![container(
-            "prime.drafts",
-            "drafts",
-            false,
-            vec![leaf(
-                "prime.drafts.iter_1.draft",
-                "iter_1 \u{203a} draft",
-                50,
-            )],
-        )];
-        let table = build_store_table(&tree, "prime", 50);
-        assert_eq!(table[0].label, "drafts \u{203a} iter_1 \u{203a} draft");
-    }
-
-    #[test]
-    fn readings_report_the_running_loops_progress() {
-        let tree = vec![container(
-            "prime.drafts",
-            "drafts",
-            true,
-            vec![
-                leaf("prime.drafts.iter_0.draft", "iter_0 \u{203a} draft", 130),
-                leaf("prime.drafts.iter_1.draft", "iter_1 \u{203a} draft", 131),
-            ],
-        )];
-        let rows = vec![crate::render::Row {
-            path: "prime.drafts".to_string(),
-            depth: 1,
-            label: "drafts".to_string(),
-            kind: RowKind::Loop,
-            status: crate::model::RowStatus {
-                kind: StatusKind::Running,
-                skip_reason: None,
-                retrying: false,
-            },
-            duration_s: None,
-            loop_progress: Some(crate::render::LoopProgress {
-                done: 2,
-                total: Some(3),
-                eta_s: None,
-            }),
-            dim: None,
-            has_children: true,
-        }];
-        let flat_state = serde_json::json!({
-            "prime": {"value": null, "meta": {"completed_at": null},
-                "drafts": {"value": null, "meta": {"created_at": "t0", "completed_at": null},
-                    "iter_0": {"draft": {"value": "y", "meta": {
-                        "created_at": "t0", "completed_at": "t1",
-                        "tokens_sent_total": 100, "tokens_received_total": 30
-                    }}},
-                    "iter_1": {"draft": {"value": "y", "meta": {
-                        "created_at": "t0", "completed_at": "t1",
-                        "tokens_sent_total": 100, "tokens_received_total": 31
-                    }}}
-                }
-            }
-        });
-        let flat: BTreeMap<String, NodeMeta> = crate::model::flatten_state(&flat_state);
-        let header = empty_header();
-        let table = build_store_table(&tree, "prime", 261);
-        let plan = crate::plan::PlanTree::empty();
-        let model = RunModel::new();
-        let readings = build_store_readings(&table, &flat, &header, &rows, &plan, &model);
-        assert_eq!(readings.loop_progress, Some(("drafts".to_string(), 2, 3)));
-    }
-
-    /// Issue #695: a running loop whose passes have no tokens yet
-    /// still gets a Loop line (`drafts · 0 of 3 passes have tokens`)
-    /// -- read from state, not from the tree [`build_store_tree`]
-    /// draws no container for at all while nothing in it has tokens.
-    #[test]
-    fn readings_report_zero_of_m_for_a_running_loop_with_no_tokens_yet() {
-        let tree: Vec<StoreNode> = Vec::new();
-        let flat_state = serde_json::json!({
-            "prime": {"value": null, "meta": {"completed_at": null},
-                "drafts": {"value": null, "meta": {"created_at": "t0", "completed_at": null}}
-            }
-        });
-        let flat: BTreeMap<String, NodeMeta> = crate::model::flatten_state(&flat_state);
-        let rows = vec![crate::render::Row {
-            path: "prime.drafts".to_string(),
-            depth: 1,
-            label: "drafts".to_string(),
-            kind: RowKind::Loop,
-            status: crate::model::RowStatus {
-                kind: StatusKind::Running,
-                skip_reason: None,
-                retrying: false,
-            },
-            duration_s: None,
-            loop_progress: Some(crate::render::LoopProgress {
-                done: 0,
-                total: Some(3),
-                eta_s: None,
-            }),
-            dim: None,
-            has_children: true,
-        }];
-        let header = empty_header();
-        let table = build_store_table(&tree, "prime", 0);
-        let plan = crate::plan::PlanTree::empty();
-        let model = RunModel::new();
-        let readings = build_store_readings(&table, &flat, &header, &rows, &plan, &model);
-        assert_eq!(readings.loop_progress, Some(("drafts".to_string(), 0, 3)));
-    }
-
-    /// Issue #704 rule 4: the full-screen step reads the exact
-    /// selected effect (`raw_selected`), never the ancestor `[`/`]`
-    /// substitutes for the table's own cursor/highlight (`selected`)
-    /// when the effect has no tokens of its own -- stepping to a
-    /// token-less tool must show that tool's own step, not whichever
-    /// store it happens to be nested under.
-    #[test]
-    fn raw_selected_is_the_exact_effect_never_the_cursors_own_nearest_ancestor() {
-        let plan = crate::plan::PlanTree::empty();
-        let mut model = RunModel::new();
-        let state = serde_json::json!({"prime": {"value": null, "meta": {"completed_at": null},
-            "ask": {"value": "ok", "meta": {
-                "created_at": "2026-01-01T00:00:00Z", "completed_at": "2026-01-01T00:00:01Z",
-                "adapter": "scripted", "model": "m",
-                "tokens_sent_total": 20, "tokens_received_total": 15
-            }},
-            "check": {"value": null, "meta": {
-                "created_at": "2026-01-01T00:00:01Z", "completed_at": "2026-01-01T00:00:02Z"
-            }}
-        }});
-        let rendered = crate::render::build(
-            "do.yml",
-            "cof",
-            &plan,
-            &mut model,
-            Some(&state),
-            crate::model::ProcessState::exited(false),
-            2.0,
-            "2026-01-01T00:00:02Z",
-            &[],
-        );
-        let flat = crate::model::flatten_state(&state);
-        let kinds: BTreeMap<String, RowKind> = BTreeMap::new();
-        let screen = build_store(
-            &rendered.rows,
-            &rendered.header,
-            &flat,
-            &kinds,
-            &plan,
-            &model,
-            Some(&state),
-            "prime",
-            "2026-01-01T00:00:02Z",
-            Some("prime.check"),
-        );
-        assert_ne!(
-            screen.selected.as_ref().map(|s| s.path.as_str()),
-            Some("prime.check"),
-            "a token-less step's own cursor climbs to an ancestor, the same as ever"
-        );
-        assert_eq!(
-            screen.raw_selected.as_ref().map(|s| s.path.as_str()),
-            Some("prime.check"),
-            "but the full-screen step still reads the exact one"
-        );
-    }
-
-    #[test]
-    fn readings_absent_without_any_loop() {
-        let tree = vec![leaf("prime.kind", "kind", 10)];
-        let flat: BTreeMap<String, NodeMeta> = BTreeMap::new();
-        let header = empty_header();
-        let table = build_store_table(&tree, "prime", 10);
-        let plan = crate::plan::PlanTree::empty();
-        let model = RunModel::new();
-        let readings = build_store_readings(&table, &flat, &header, &[], &plan, &model);
-        assert_eq!(readings.loop_progress, None);
-    }
-
-    /// Issue #702's rule 4: the Largest Stores table's own share
-    /// never exceeds 100% while an agent session is running, even
-    /// though its own live tokens aren't in `runtime.last_run.
-    /// totals` yet -- the exact `19000%` this issue's own bug report
-    /// found once the denominator didn't count a running step's own
-    /// live estimate at all.
-    #[test]
-    fn the_store_table_share_never_exceeds_100_percent_while_an_agent_runs() {
-        let plan = crate::plan::PlanTree::empty();
-        let mut model = RunModel::new();
-        let state = serde_json::json!({"prime": {"value": null, "meta": {"completed_at": null},
-            "ask": {"value": "ok", "meta": {
-                "created_at": "2026-01-01T00:00:00Z", "completed_at": "2026-01-01T00:00:01Z",
-                "adapter": "scripted", "model": "m",
-                "tokens_sent_total": 20, "tokens_received_total": 15
-            }},
-            "fixer": {"value": null, "meta": {
-                "created_at": "2026-01-01T00:00:01Z", "completed_at": null, "provider": "agent",
-                "live": {"engine": "pi", "updated_at": "2026-01-01T00:00:14Z",
-                    "tokens_sent": 6650, "tokens_received": 0}
-            }}
-        }});
-        let rendered = crate::render::build(
-            "do.yml",
-            "cof",
-            &plan,
-            &mut model,
-            Some(&state),
-            crate::model::ProcessState::Running,
-            14.0,
-            "2026-01-01T00:00:14Z",
-            &[],
-        );
-        let flat = crate::model::flatten_state(&state);
-        let kinds: BTreeMap<String, RowKind> = BTreeMap::new();
-        let screen = build_store(
-            &rendered.rows,
-            &rendered.header,
-            &flat,
-            &kinds,
-            &plan,
-            &model,
-            Some(&state),
-            "prime",
-            "2026-01-01T00:00:14Z",
-            None,
-        );
-        assert!(!screen.table.is_empty());
-        for row in &screen.table {
-            assert!(
-                row.share_pct <= 100.0,
-                "{}: share {} exceeds 100%",
-                row.label,
-                row.share_pct
-            );
-        }
-        let fixer = screen
-            .table
-            .iter()
-            .find(|r| r.label.contains("fixer"))
-            .expect("a fixer row in the table");
-        assert!(fixer.share_pct > 99.0 && fixer.share_pct <= 100.0);
-    }
-
     /// Issue #695: `build_store` over 2,000 flat, token-bearing
     /// leaves stays well under the redraw interval, the same bound
     /// `render::build`'s own 2,000-node test polices -- catches an
@@ -2592,7 +1845,6 @@ mod tests {
         let model = RunModel::new();
         let start = std::time::Instant::now();
         let screen = build_store(
-            &[],
             &header,
             &flat,
             &kinds,
@@ -2601,11 +1853,9 @@ mod tests {
             Some(&state),
             "prime",
             "t2001",
-            None,
         );
         let elapsed = start.elapsed();
         assert_eq!(screen.tree.len(), 2000);
-        assert_eq!(screen.table.len(), 2000);
         assert!(
             elapsed < std::time::Duration::from_millis(500),
             "building the Store from 2,000 leaves took {elapsed:?}"

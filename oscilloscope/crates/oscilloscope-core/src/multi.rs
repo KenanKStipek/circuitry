@@ -569,6 +569,8 @@ pub fn run_role_index(run_position: usize) -> usize {
 /// screen's own shared `0`-`3` picked for every tile at once
 /// (issue #698, §2.6: "`0`-`3` switch the screen of every tile at
 /// once").
+// One per tile, a handful in all.
+#[allow(clippy::large_enum_variant)]
 pub enum TileScreen {
     Tape(crate::screens::TapeScreen),
     Signal(crate::screens::SignalScreen),
@@ -750,7 +752,6 @@ pub fn build_tile(
                 .map(|r| (r.path.clone(), r.kind))
                 .collect();
             TileScreen::Store(crate::store::build_store(
-                &rendered.unfolded_rows,
                 &rendered.header,
                 &flat,
                 &kinds,
@@ -759,7 +760,6 @@ pub fn build_tile(
                 state,
                 "prime",
                 now,
-                None,
             ))
         }
     };
