@@ -752,10 +752,14 @@ const MIN_PHASE_NAME_WIDTH: usize = 12;
 /// runs. With none running it is the phase the run failed or stopped in,
 /// and without one the count of the phases that have ended. A second
 /// running phase that doesn't fit is only its glyph. A name too long to
-/// leave the glyphs and the times their room is cut.
+/// leave the glyphs and the times their room is cut. A level with no
+/// phases yet has nothing here.
 pub(crate) fn one_row_track(track: &Track, room: usize, theme: &Theme) -> Spans {
     let styles = Styles::new(theme, theme.border);
     let phases = &track.phases;
+    if phases.is_empty() {
+        return Spans::new();
+    }
     let at = |wanted: &dyn Fn(StatusKind) -> bool| -> Vec<usize> {
         let phases = phases.iter().enumerate();
         let phases = phases.filter(|(_, phase)| wanted(phase.status));
@@ -1232,6 +1236,8 @@ mod tests {
         assert_eq!(one_row(&track_with(&all, true), 60), "✓✓ 2/2");
         let skipped = [("plan", Done, 2.0), ("ship", Skipped, 0.0)];
         assert_eq!(one_row(&track_with(&skipped, true), 60), "✓· 1/2");
+        // A level whose phases aren't written yet has none to count.
+        assert_eq!(one_row(&track_with(&[], false), 60), "");
     }
 
     #[test]

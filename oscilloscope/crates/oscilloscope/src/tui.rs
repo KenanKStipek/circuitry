@@ -28609,6 +28609,15 @@ mod tape_frame_goldens {
         assert!(row.contains("⋯ 1.2s "), "{row}");
     }
 
+    #[test]
+    fn a_level_with_no_phases_yet_has_only_its_breadcrumb() {
+        let mut build = build_lanes_flow_screen("build", None);
+        build.1.track.phases.clear();
+        build.1.track.opened.clear();
+        let row = &drawn_flow_rows(build, (80, 24))[2];
+        assert_eq!(row.trim_matches('│').trim(), "run", "{row}");
+    }
+
     /// The other screens but the Tape need 80 columns.
     #[test]
     fn the_flow_gives_way_to_the_tape_below_80_columns() {

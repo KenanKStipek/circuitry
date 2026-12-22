@@ -4662,7 +4662,7 @@ place, name, time and usual time (`✓✓✓●······ 4/10 build 13.9s of 
 
 - A second running phase follows after ` · ` when it fits; if not, it is only its glyph. With none
   running, the phase the run failed or stopped in has the words, and without one it is the count of the
-  phases that have ended (`10/10`).
+  phases that have ended (`10/10`). A level with no phases yet has only its breadcrumb.
 - A name too long for the row is cut with `⋯`, so the glyphs, the times and the breadcrumb keep their
   room. It keeps at least `MIN_PHASE_NAME_WIDTH` cells.
 - When the glyphs don't fit even so, those around the running phase stay, with `⋯` for the others. The
