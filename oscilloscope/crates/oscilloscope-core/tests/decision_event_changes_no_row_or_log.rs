@@ -3,9 +3,8 @@
 //! predates the engines emitting it, so inserting the `decision` line
 //! either engine would now write right after `prime.gate`'s own
 //! `start` -- before the chosen branch starts, the order `--events`
-//! documents --
-//! must draw and log exactly as the fixture's own recorded transcript
-//! does without it.
+//! documents -- must draw and log exactly as the fixture's own
+//! recorded transcript does without it.
 
 use std::path::{Path, PathBuf};
 
@@ -108,8 +107,8 @@ fn build(dir_name: &str, events_text: &str) -> (RenderState, Vec<LogLine>) {
 
 /// A transcript with a `decision` line draws the same rows, state
 /// rows and log as the same transcript without it (issue #628) -- not
-/// just the same `RunModel::event_status`: the model keeps the line in
-/// `RunModel::decisions` and changes nothing else.
+/// just the same `RunModel::event_status`: the model keeps the line
+/// for the Flow's phases and changes nothing else.
 #[test]
 fn a_decision_line_draws_the_same_rows_and_log_as_without_it() {
     let plain_events = load_events(FIXTURE);
