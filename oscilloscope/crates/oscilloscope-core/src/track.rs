@@ -903,6 +903,14 @@ fn lane_step(row: &Row, ctx: &TrackCtx<'_>) -> Option<LaneStep> {
     })
 }
 
+/// What the running call at `path` is doing, for a row of its own.
+pub(crate) fn running_call_row(path: &str, ctx: Ctx<'_>) -> Option<OpenRow> {
+    let ctx = TrackCtx::new(ctx, "prime");
+    let row = &ctx.ctx.unfolded_rows[*ctx.positions.get(path)?];
+    let name = path.rsplit('.').next().unwrap_or(path).to_string();
+    is_live(row.status.kind).then(|| call(row, name, &ctx))
+}
+
 pub(crate) fn call(row: &Row, name: String, ctx: &TrackCtx<'_>) -> OpenRow {
     let node = ctx.flat.get(&row.path);
     let doing = if is_ahead(row.status.kind) {
@@ -934,17 +942,8 @@ pub fn add_transcripts(
     now: &str,
     view_of: &mut dyn FnMut(&str) -> Option<Rc<TranscriptView>>,
 ) {
-    fn walk(rows: &mut [OpenRow], view_of: &mut dyn FnMut(&str) -> Option<Rc<TranscriptView>>) {
-        for row in rows {
-            walk(&mut row.children, view_of);
-            let view = row.transcript.as_deref().and_then(&mut *view_of);
-            if let (Some(view), Doing::Call(_, parts)) = (view, &mut row.doing) {
-                add_open_target(parts, &view);
-            }
-        }
-    }
-    for opened in &mut track.opened {
-        walk(&mut opened.rows, view_of);
+    for row in track.opened.iter_mut().flat_map(|opened| &mut opened.rows) {
+        add_open_targets(row, view_of);
     }
     let Some(agent) = &mut track.lone_agent else {
         return;
@@ -979,6 +978,21 @@ pub fn add_transcripts(
             target: call.target.as_deref().and_then(on_one_line),
         })
         .collect();
+}
+
+/// Adds the target of the open tool of the agent on `row`, and of each
+/// one below it.
+pub(crate) fn add_open_targets(
+    row: &mut OpenRow,
+    view_of: &mut dyn FnMut(&str) -> Option<Rc<TranscriptView>>,
+) {
+    for child in &mut row.children {
+        add_open_targets(child, view_of);
+    }
+    let view = row.transcript.as_deref().and_then(&mut *view_of);
+    if let (Some(view), Doing::Call(_, parts)) = (view, &mut row.doing) {
+        add_open_target(parts, &view);
+    }
 }
 
 /// The tool is the part before the context, if there is one.
@@ -1048,7 +1062,7 @@ fn prompt_doing(row: &Row, node: Option<&NodeMeta>, ctx: &TrackCtx<'_>) -> Vec<S
     }
 }
 
-fn last_line(text: &str) -> Option<String> {
+pub(crate) fn last_line(text: &str) -> Option<String> {
     text.lines()
         .rev()
         .map(str::trim)
@@ -1082,7 +1096,7 @@ fn tool_doing(row: &Row, node: Option<&NodeMeta>) -> Option<String> {
         .or_else(|| exit.map(|code| format!("exit {code}")))
 }
 
-fn rendered_command(node: &NodeMeta) -> Option<String> {
+pub(crate) fn rendered_command(node: &NodeMeta) -> Option<String> {
     let params = node.meta.get("params_rendered")?;
     let command = params.get("command")?.as_str()?.to_string();
     let args = params.get("args").and_then(serde_json::Value::as_array);
@@ -1662,6 +1676,8 @@ pub(crate) mod tests {
             name: name.to_string(),
             usual_s: Some(17.0),
             range_s: Some((14.0, 20.0)),
+            usual_tokens: None,
+            usual_cost_usd: None,
             worked_runs: 4,
             runs: 10,
         };

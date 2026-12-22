@@ -84,6 +84,8 @@ fn usual() -> Vec<PhaseUsual> {
         name: name.to_string(),
         usual_s: Some(usual_s),
         range_s: None,
+        usual_tokens: None,
+        usual_cost_usd: None,
         worked_runs,
         runs: 10,
     };

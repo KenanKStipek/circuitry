@@ -131,6 +131,8 @@ impl std::error::Error for EngineError {}
 pub(crate) fn strip_ansi_escapes(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
+    // Looked for to the end of `text` once, not for every escape.
+    let mut terminator_ahead = true;
     while let Some(c) = chars.next() {
         if c != '\u{1b}' {
             out.push(c);
@@ -157,21 +159,31 @@ pub(crate) fn strip_ansi_escapes(text: &str) -> String {
             // `title` too, not just the two control bytes around
             // it) -- swallowed up to its own terminator, either a
             // bare BEL or the two-byte ST (`ESC \`), whichever comes
-            // first; a stream missing its own terminator altogether
-            // runs to the end of `text` with nothing surviving
-            // either.
-            Some(']') | Some('P') | Some('^') | Some('_') => {
+            // first. One that never closes has only the rest of its
+            // own line, up to any next escape: what follows is text.
+            Some(&kind @ (']' | 'P' | '^' | '_')) => {
                 chars.next();
-                loop {
-                    match chars.next() {
-                        None => break,
-                        Some('\u{7}') => break,
-                        Some('\u{1b}') if chars.peek() == Some(&'\\') => {
-                            chars.next();
-                            break;
+                let body = chars.clone();
+                let closed = terminator_ahead
+                    && loop {
+                        match chars.next() {
+                            None => {
+                                terminator_ahead = false;
+                                break false;
+                            }
+                            Some('\u{7}') => break true,
+                            Some('\u{1b}') if chars.peek() == Some(&'\\') => {
+                                chars.next();
+                                break true;
+                            }
+                            // A title holds no escape; a DCS may.
+                            Some('\u{1b}') if kind == ']' => break false,
+                            Some(_) => continue,
                         }
-                        Some(_) => continue,
-                    }
+                    };
+                if !closed {
+                    chars = body;
+                    while chars.next_if(|c| !matches!(c, '\n' | '\u{1b}')).is_some() {}
                 }
             }
             // Every other two-byte escape (cursor save/restore,

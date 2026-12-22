@@ -6,8 +6,8 @@ document is the intent and §6.3 describes what ships today. §8 lists the diffe
 
 Figures: `frames/<screen>--<state>--<cols>x<rows>.mock` (plain text, every state) and `.png` (the same frames).
 `gallery.html` shows the pages in three colour themes with keyboard navigation; `gallery-states.html`
-every state and size. Neither gallery has the Flow: its frames are in `frames/` alone. Regenerating them is
-Appendix B.
+every state and size. Neither gallery has the Flow or the Signal: their frames are in `frames/` alone.
+Regenerating them is Appendix B.
 
 ---
 
@@ -263,7 +263,7 @@ too. At 80×24 (below) the pane goes as well, `enter` opens a step's details in 
 
 The Signal is the spending screen. It answers three questions over the whole run: when the tokens were used, which phase
 and which call used them, and what is still to come. `signal--build`, `signal--verify` and `signal--finished` are this
-section's frames; `signal--normal`, `signal--long` and `signal--ended` show the trace osi draws today.
+section's frames.
 
 From top to bottom: the chart with the phases under it, the ledger by phase, the sums `Spent` and `Ahead`, the Totals row,
 and the **Biggest Calls** pane (`signal--build--187x61`). At one terminal size the chart and Biggest Calls keep their
@@ -603,8 +603,8 @@ opened and folded the lanes of a band.
 *`frames/store--build--120x30.mock` · [png](frames/store--build--120x30.png)*
 
 The Store is the run's data store: what each step has stored, which files the run wrote and which services it called. Where
-the tokens went is the Signal's (§2.2). `store--build`, `store--verify` and `store--ended` are this section's frames;
-`store--normal` shows the area diagram osi draws today.
+the tokens went is the Signal's (§2.2). `store--build`, `store--verify` and `store--ended` are this section's
+frames.
 
 The list is on the left and the selected entry on the right, so the list stays still while values of any length are read.
 The list has three sections, **State**, **Files** and **Calls Out**; the last two stay at the bottom. The title counts them:
@@ -970,8 +970,7 @@ reply, a few hundred characters each -- never the whole text; the pane says the 
   largest remainder counts. A phase with no usual time adds nothing, and when no phase has one the ETA reads `—`. A
   waiting phase that did work in fewer than half of the runs, but in at least one, is named after the time on the Totals
   row, `+17s if fix runs (4 of 10)`; anywhere else the ETA is the time alone.
-- **The single-run Signal's axis is linear**, input tokens per minute from 0 to a round top (§2.2). The Signal osi draws
-  today has a logarithmic one. The Combined Signal's is linear too, with one round top for the largest stacked
+- **The single-run Signal's axis is linear**, input tokens per minute from 0 to a round top (§2.2). The Combined Signal's is linear too, with one round top for the largest stacked
   column, shared by every run: it starts at 800 sent and 80 received and only grows.
 
 ### 3.6 Deviation colours
@@ -1082,7 +1081,7 @@ Gruvbox, Latte, Tokyo Night, One Dark all have token files).
 | Role | Mocha | Used for | `theme.rs` today |
 | --- | --- | --- | --- |
 | `bg.base` | `#1e1e2e` | panes | `background` |
-| `bg.inset` | `#181825` | header and key bar bands, container tiles in the area diagram osi draws today | *new* (`inset`) |
+| `bg.inset` | `#181825` | header and key bar bands | *new* (`inset`) |
 | `bg.surface` | `#313244` | leaf tiles in that diagram, overlays | *new* (`surface`) |
 | `fg.default` | `#cdd6f4` | body text | `text` |
 | `fg.muted` | `#a6adc8` | what a step did, labels, the ■ glyph | *new* (`muted`) |
@@ -1214,9 +1213,6 @@ plain-text goldens for the new screens at their sizes once the widgets exist.
 | `tape--build--187x61`, `--120x30`, `--80x24` | `design/fixtures/lanes`: the record so far in `build`, eight prompts running |
 | `tape--verify--187x61` | the same run in `verify`: one agent running alone, its tool calls under its row |
 | `tape--ended--187x61` | the same run after it ended: ten phases, one handled failure |
-| `signal--normal--120x30`, `--80x24` | the trace at 3.6 s |
-| `signal--long--187x61`, `--120x30`, `--80x24` | `design/fixtures/long`: a dozen prompts (50 to 19,500 t) and sleep tools in one loop of four passes, the run strip 232 s in |
-| `signal--ended--187x61` | the same run after it ended |
 | `signal--build--187x61`, `--120x30`, `--80x24` | `design/fixtures/lanes`: input per minute over the run, the ledger by phase with `build` open, the biggest calls |
 | `signal--verify--187x61` | the same run in `verify`: one agent running alone, `build` opened in the rows to spare |
 | `signal--finished--187x61` | the same run after it ended: no `Ahead`, the cost without `≥` |
@@ -1224,7 +1220,6 @@ plain-text goldens for the new screens at their sizes once the widgets exist.
 | `flow--check--187x61` | the same run in `check`: three branches, two of them with a row per repository and its calls |
 | `flow--verify--187x61` | the same run in `verify`: one agent running alone, and the `ahead` table |
 | `flow--timeline--187x61` | the same run after it ended, against time (`t`) |
-| `store--normal--120x30`, `--80x24` | tokens by store at 3.6 s |
 | `store--build--187x61`, `--120x30`, `--80x24` | `design/fixtures/lanes`: the values stored by phase and step, the newest one whole beside them; below them at `--80x24` |
 | `store--verify--187x61` | the same run in `verify`: `check` opened down to its failed step, with its error |
 | `store--ended--187x61` | the same run after it ended: a JSON list whole |
@@ -1233,8 +1228,7 @@ plain-text goldens for the new screens at their sizes once the widgets exist.
 | `runs--clock--187x61` | the five runs as lanes against time (`t`), with their input per minute |
 | `all--combined-signal--180x48` | six running orchestrations on one trace |
 
-The `tape--*` frames not from `design/fixtures/lanes`, `signal--normal`, `signal--long`, `signal--ended`,
-`store--normal` and `all--combined-signal` show the osi that ships today.
+The `tape--*` frames not from `design/fixtures/lanes` and `all--combined-signal` show the osi that ships today.
 
 Naming: `<screen>--<state>--<cols>x<rows>`. Screen is the key map's word; state is `normal` or the named state;
 hyphens join words inside a slot. TUI Studio documents use `osi-<frame>.tui`.

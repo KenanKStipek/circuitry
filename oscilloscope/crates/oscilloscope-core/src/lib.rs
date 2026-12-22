@@ -11,6 +11,7 @@
 pub mod changes;
 pub mod combined;
 pub mod config_discovery;
+pub mod data_store;
 pub mod diff;
 pub mod discovery;
 pub mod engine;
@@ -36,8 +37,9 @@ pub mod render;
 pub mod runs;
 pub mod screens;
 pub(crate) mod sightings;
+pub mod spending;
+pub mod spending_screen;
 pub mod step_name;
-pub mod store;
 pub mod summary;
 pub mod supervise;
 pub mod timeline;

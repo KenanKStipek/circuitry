@@ -2,18 +2,17 @@
 //! (`tests/fixtures/agent_live_pi`, `agent_live_claude_code`,
 //! `agent_live_pi_cancelled`) rather than hand-copied JSON, fed
 //! through the real `render::build`/`screens::build_tape`/
-//! `screens::build_signal`/`store::build_store` pipeline the way
+//! `SpendingSource::build` pipeline the way
 //! `tui.rs` itself drives it, one snapshot at a time so the model's
-//! own bookkeeping (retries, the Signal trace) builds up exactly as
-//! it would during a real run.
+//! own bookkeeping (retries, an agent's sightings) builds up exactly
+//! as it would during a real run.
 
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use oscilloscope_core::model::{ProcessState, RunModel, flatten_state};
-use oscilloscope_core::render::{self, RowKind};
-use oscilloscope_core::screens::{TapeItem, build_signal, build_tape};
-use oscilloscope_core::store::build_store;
+use oscilloscope_core::render;
+use oscilloscope_core::screens::{TapeItem, build_tape};
+use oscilloscope_core::spending::SpendingSource;
 use serde_json::Value;
 
 /// `agent_live_pi`'s own recorded clock range (`t=0.393`..`10.528`
@@ -243,12 +242,11 @@ fn a_running_agents_tape_share_never_exceeds_100_percent() {
     assert_eq!(share, 100);
 }
 
-/// An interrupted run's own Store share must agree with
-/// the Tape's for the identical step -- both read `top_agent`'s own
-/// stale leftover `meta.live` tokens as the denominator's exact
-/// figure, never `0`, from the real recorded cancelled fixture.
+/// An interrupted run's share counts `top_agent`'s own stale leftover
+/// `meta.live` tokens in the denominator, never `0`, from the real
+/// recorded cancelled fixture.
 #[test]
-fn an_interrupted_runs_store_share_agrees_with_the_tapes() {
+fn an_interrupted_runs_share_counts_its_leftover_live_tokens() {
     let (model, rendered, state) = replay_through(
         "agent_live_pi_cancelled",
         2,
@@ -262,7 +260,6 @@ fn an_interrupted_runs_store_share_agrees_with_the_tapes() {
     );
     let flat = flatten_state(&state);
     let plan = oscilloscope_core::plan::PlanTree::empty();
-    let kinds: BTreeMap<String, RowKind> = BTreeMap::new();
 
     let tape = build_tape(
         &rendered.rows,
@@ -278,38 +275,13 @@ fn an_interrupted_runs_store_share_agrees_with_the_tapes() {
     );
     let tape_share = tape.selected_share_pct.expect("a Tape share for top_agent");
 
-    let store = build_store(
-        &rendered.rows,
-        &rendered.header,
-        &flat,
-        &kinds,
-        &plan,
-        &model,
-        Some(&state),
-        "prime",
-        CANCELLED_STALE_NOW,
-        None,
-    );
-    let store_row = store
-        .table
-        .iter()
-        .find(|r| r.path == "prime.top_agent")
-        .expect("top_agent's own Store table row");
-    let store_share = store_row.share_pct.round() as u64;
-
-    assert_eq!(
-        tape_share, store_share,
-        "the Tape and the Store must agree on the same step's own share"
-    );
     assert_eq!(tape_share, 100);
 }
 
-/// Rule 4: the Signal's own columns for `top_agent`'s real recorded
-/// run sum to its final tokens exactly, and once the run has ended,
-/// its own Readings (following Now, not scrubbed) read the same
-/// figure the Totals row does.
+/// Rule 4: the Signal's figures for `top_agent`'s real recorded run
+/// come to its final tokens exactly, the figure the Totals row shows.
 #[test]
-fn signal_columns_sum_to_the_agents_final_tokens_and_readings_match_totals() {
+fn the_signals_figures_come_to_the_agents_final_tokens() {
     let (model, rendered, state) = replay_through(
         "agent_live_pi",
         10,
@@ -322,32 +294,24 @@ fn signal_columns_sum_to_the_agents_final_tokens_and_readings_match_totals() {
         PI_ENDED_NOW,
     );
     let flat = flatten_state(&state);
-    let plan = oscilloscope_core::plan::PlanTree::empty();
-    let signal = build_signal(
-        &rendered.rows,
-        &rendered.rows,
-        &rendered.header,
-        &flat,
-        &plan,
-        &model,
-        Some(&state),
-        100,
-        None,
-        None,
-        PI_ENDED_NOW,
-        true,
-        &Default::default(),
-    );
-    let (sent, received) = signal
-        .buckets
-        .iter()
-        .fold((0u64, 0u64), |(s, r), b| (s + b.sent, r + b.received));
+    let spending = SpendingSource {
+        rows: &rendered.rows,
+        flat: &flat,
+        plan: &oscilloscope_core::plan::PlanTree::empty(),
+        header: &rendered.header,
+        state: Some(&state),
+        model: &model,
+        now: PI_ENDED_NOW,
+    }
+    .build();
+    let sent: f64 = spending.spans.iter().map(|s| s.new + s.cached).sum();
+    let received = spending.tokens() - sent as u64;
     // top_agent and fan.iter_0.tree_agent both reach 11550/130 in
-    // this fixture; the trace plots both.
-    assert_eq!(sent, 23100);
+    // this fixture; the chart draws both.
+    assert_eq!(sent, 23100.0);
     assert_eq!(received, 260);
-    assert_eq!(signal.readings.sent, rendered.header.tokens_sent);
-    assert_eq!(signal.readings.received, rendered.header.tokens_received);
+    assert_eq!(sent as u64, rendered.header.tokens_sent);
+    assert_eq!(received, rendered.header.tokens_received);
 }
 
 /// Rule 2: the run summary's own Largest names an agent session,

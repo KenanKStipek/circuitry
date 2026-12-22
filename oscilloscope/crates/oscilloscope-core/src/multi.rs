@@ -8,9 +8,7 @@
 /// whole steps from whatever `floor` already is (never sliding back
 /// down, and never skipping a step on the way up). Starting at `n =
 /// 1` (10, 20, ...), not `n = 2`, so the received axis's own 80 t
-/// no-history start is itself a member -- a single-run axis's own
-/// doubling series is unrelated, starting wherever its own history
-/// (or lack of it) does.
+/// starting top is itself a member.
 fn round_top_series_min(floor: u64, need: u64) -> u64 {
     const STEPS: [f64; 6] = [1.0, 2.0, 2.5, 4.0, 5.0, 8.0];
     if need <= floor {
@@ -38,8 +36,8 @@ fn round_top_series_min(floor: u64, need: u64) -> u64 {
 /// largest stacked 100 ms column (finished tokens plus a running
 /// prompt's own live estimate) across every run, at or above 1.5× that
 /// largest column, growing only. `floor` is the previous frame's own
-/// top (the single-run Signal's own no-history starting axis, 600
-/// sent or 80 received, for a first computation -- so the scale is
+/// top ([`shared_signal_axis_starting_top`] of 600 sent or 80
+/// received for a first computation -- so the scale is
 /// never 0 even before any column exists), so the scale only ever
 /// grows across a live run's own redraws.
 pub fn shared_signal_axis_top(largest_column: u64, floor: u64) -> u64 {
@@ -49,15 +47,13 @@ pub fn shared_signal_axis_top(largest_column: u64, floor: u64) -> u64 {
 
 /// The shared scale's own starting floor, before any column exists
 /// anywhere (so the scale is never 0): the smallest value in the
-/// shared scale's own series at or above the single-run Signal's
-/// own no-history starting axis (600 sent, 80 received) -- 800 and
-/// 80 respectively.
+/// shared scale's own series at or above `no_history_start` (600
+/// sent, 80 received) -- 800 and 80 respectively.
 pub fn shared_signal_axis_starting_top(no_history_start: u64) -> u64 {
     round_top_series_min(0, no_history_start)
 }
 
-/// The Signal axis label (issue #698, shared by a single run's own
-/// axis and the shared/Combined Signal scale alike, issue #715): one
+/// The Combined Signal's axis label: one
 /// decimal place in `k` from 1,000 up (`5.0k`, `8.0k`), the plain
 /// token figure below it (`400 t`).
 pub fn format_shared_axis_label(n: u64) -> String {
