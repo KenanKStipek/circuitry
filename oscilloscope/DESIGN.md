@@ -4642,6 +4642,9 @@ rule points up at the phase when the phase is on the track's last row. Below the
   its context size. The state has no target for an open tool, so
   `TranscriptView::open_target` reads it from the agent's transcript, only while a tool is open. A
   finished call shows its tokens, or a tool's last line of output, or `exit N`.
+  An agent whose session has published nothing for more than five seconds while its step may be
+  running reads `turn 12 · quiet 41s`, with how long in place of the tool (`track::agent_doing`, issue
+  #952). One an interrupted run left behind reads `stopped · turn 4`.
 
 The passes of a loop whose body is one call are calls themselves, one row each. Calls come in one
 order: the running ones in plan order, then the finished ones, latest first, then the waiting ones.

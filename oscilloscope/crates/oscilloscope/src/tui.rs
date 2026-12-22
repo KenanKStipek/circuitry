@@ -16570,7 +16570,9 @@ fn flow_selected_step_lines(
         ..
     } = &step.detail
     {
-        if let Some(text) = agent_idle_text(*stopped, *quiet_s) {
+        // The rows of an agent that runs alone say it themselves.
+        let idle_text = agent_idle_text(*stopped, *quiet_s).filter(|_| lone_agent.is_none());
+        if let Some(text) = idle_text {
             lines.push(Line::styled(text, dim));
         }
         let note_reserved = usize::from(live.is_none() && running);
@@ -29826,6 +29828,36 @@ mod tape_frame_goldens {
     #[test]
     fn flow_build_120x30_matches_the_frame() {
         assert_lanes_frame("flow--build--120x30", ("build", None), 0..0);
+    }
+
+    #[test]
+    fn a_quiet_lone_agents_pane_says_so_once() {
+        let (_, screen, now) = build_lanes_flow_screen("verify", None);
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let zone = frame_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let mut agent = screen.track.lone_agent.unwrap();
+        agent.doing = vec!["turn 4".to_string(), "quiet 41s".to_string()];
+        let mut step = screen.selected_step.unwrap();
+        if let oscilloscope_core::screens::FocusDetail::Agent { quiet_s, .. } = &mut step.detail {
+            *quiet_s = Some(41.0);
+        }
+        let lines =
+            flow_selected_step_lines(&step, Some(&agent), None, &ctx, &now, None, 90, false);
+        let quiet: Vec<String> = lines
+            .iter()
+            .map(|line| line.to_string())
+            .filter(|line| line.contains("quiet"))
+            .collect();
+        assert_eq!(
+            quiet,
+            ["doing    turn 4 · quiet 41s · 4 tool calls: 3 bash, 1 read"]
+        );
     }
 
     /// While following, the agent is selected: its rows are in the pane

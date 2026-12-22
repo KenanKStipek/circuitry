@@ -3,7 +3,10 @@
 //! row per lane and one per call.
 
 use crate::level::is_under;
-use crate::model::{AgentLive, NodeMeta, StatusKind, prompt_live_figures, subtree_span_s};
+use crate::model::{
+    AgentLive, AgentLiveCurrentTool, NodeMeta, StatusKind, agent_quiet_text, prompt_live_figures,
+    subtree_span_s,
+};
 use crate::phase::PhaseUsual;
 use crate::rail::{Ctx, EdgeStyle, Station, edge_style};
 use crate::render::{Row, RowKind};
@@ -130,7 +133,7 @@ pub struct OpenRow {
     /// A pass's call can be folded into the lane's last row; a
     /// lane, or a branch that is a call, keeps its row.
     foldable: bool,
-    /// The transcript of a running agent with a tool open.
+    /// The transcript of a running agent whose text names its open tool.
     transcript: Option<String>,
     pub children: Vec<OpenRow>,
 }
@@ -327,7 +330,7 @@ fn take_lone_agent(opened: &mut [Opened], ctx: &TrackCtx<'_>) -> Option<LoneAgen
         said: None,
         calls: Vec::new(),
         transcript: live.transcript.clone(),
-        tool_open: live.current_tool.is_some(),
+        tool_open: tool_named(live, ctx.now).is_some(),
     })
 }
 
@@ -753,7 +756,7 @@ fn call(row: &Row, name: String, ctx: &TrackCtx<'_>) -> OpenRow {
     if let (true, Doing::Call("agent", _)) = (is_live(row.status.kind), &out.doing) {
         out.transcript = node
             .and_then(|n| n.live.as_ref())
-            .filter(|live| live.current_tool.is_some())
+            .filter(|live| tool_named(live, ctx.now).is_some())
             .and_then(|live| live.transcript.clone());
     }
     out
@@ -931,9 +934,24 @@ fn rendered_command(node: &NodeMeta) -> Option<String> {
     )
 }
 
+/// An agent's open tool, unless its session has been quiet: how long it
+/// has been is said in the tool's place.
+fn tool_named<'a>(live: &'a AgentLive, now: &str) -> Option<&'a AgentLiveCurrentTool> {
+    let tool = live.current_tool.as_ref();
+    tool.filter(|_| live.quiet_s(now).is_none())
+}
+
+/// What an agent is at, or what it came to. One that an interrupted run
+/// left behind has a live record and never ended.
 fn agent_doing(row: &Row, node: Option<&NodeMeta>, ctx: &TrackCtx<'_>) -> Vec<String> {
+    let live = node.and_then(|n| n.live.as_ref());
+    let turn = live.and_then(|l| l.turns).map(|n| format!("turn {n}"));
+    let interrupted = matches!(row.status.kind, StatusKind::Cancelled | StatusKind::Aborted);
+    if interrupted && live.is_some() {
+        return std::iter::once("stopped".to_string()).chain(turn).collect();
+    }
     let mut out = Vec::new();
-    if !is_live(row.status.kind) {
+    if !row.status.kind.may_be_running() {
         let turns = node
             .and_then(|n| n.meta.pointer("/raw/turns"))
             .and_then(serde_json::Value::as_u64);
@@ -941,9 +959,10 @@ fn agent_doing(row: &Row, node: Option<&NodeMeta>, ctx: &TrackCtx<'_>) -> Vec<St
         out.extend(finished_tokens(&row.path, ctx));
         return out;
     }
-    if let Some(live) = node.and_then(|n| n.live.as_ref()) {
-        out.extend(live.turns.map(|n| format!("turn {n}")));
-        out.extend(live.current_tool.as_ref().map(|t| t.name.clone()));
+    out.extend(turn);
+    if let Some(live) = live {
+        out.extend(live.quiet_s(ctx.now).map(agent_quiet_text));
+        out.extend(tool_named(live, ctx.now).map(|t| t.name.clone()));
         out.extend(
             live.context_tokens
                 .map(|n| format!("ctx {}k", (n + 500) / 1000)),
@@ -1305,6 +1324,23 @@ mod tests {
         }}}})
     }
 
+    /// The same agent beside a running tool.
+    const AGENT_AND_TOOL: &str = "name: main\neffects:\n  - type: dynamic\n    name: both\n    flow: tree\n    effects:\n      - {name: walk, type: tool, provider: agent, params: {engine: pi, prompt: hi}}\n      - {name: build, type: tool, provider: shell, params: {command: make}}\n";
+
+    fn agent_and_tool_state(live: Value) -> Value {
+        let mut state = agent_state(live);
+        let walk = state["prime"]["walk"].take();
+        state["prime"].as_object_mut().unwrap().remove("walk");
+        state["prime"]["both"] = json!({
+            "value": null, "meta": {"created_at": FIRST, "completed_at": null},
+            "walk": walk,
+            "build": {"value": null, "meta": {
+                "created_at": FIRST, "completed_at": null, "provider": "shell",
+            }},
+        });
+        state
+    }
+
     fn view_of(transcript: &[Value]) -> Option<Rc<TranscriptView>> {
         let view = crate::transcript::build_transcript_view(transcript, false);
         Some(Rc::new(view))
@@ -1345,18 +1381,7 @@ mod tests {
         add_transcripts(&mut alone, NOW, &mut read);
         assert_eq!(alone.lone_agent.as_ref().unwrap().doing, with_target);
 
-        let two = "name: main\neffects:\n  - type: dynamic\n    name: both\n    flow: tree\n    effects:\n      - {name: walk, type: tool, provider: agent, params: {engine: pi, prompt: hi}}\n      - {name: build, type: tool, provider: shell, params: {command: make}}\n";
-        let mut state = agent_state(live);
-        let walk = state["prime"]["walk"].take();
-        state["prime"].as_object_mut().unwrap().remove("walk");
-        state["prime"]["both"] = json!({
-            "value": null, "meta": {"created_at": FIRST, "completed_at": null},
-            "walk": walk,
-            "build": {"value": null, "meta": {
-                "created_at": FIRST, "completed_at": null, "provider": "shell",
-            }},
-        });
-        let mut beside = track_of(two, &state);
+        let mut beside = track_of(AGENT_AND_TOOL, &agent_and_tool_state(live));
         assert_eq!(
             (beside.opened[0].running_calls, &beside.lone_agent),
             (2, &None)
@@ -1949,6 +1974,74 @@ mod tests {
         });
         let track = track_with(document, &state, &mut model);
         assert_eq!(pass(track).as_deref(), Some("pass 2 of ≤3"));
+    }
+
+    /// Past a few seconds without a word from its session, a running
+    /// agent's text says how long, whether it runs alone or not, and the
+    /// transcript's open target has no tool to follow.
+    #[test]
+    fn a_quiet_agents_text_says_for_how_long_in_place_of_its_tool() {
+        let live = |updated_at: &str| {
+            json!({
+                "engine": "pi", "turns": 12, "context_tokens": 29_600, "transcript": "walk.jsonl",
+                "updated_at": updated_at, "current_tool": {"name": "bash", "started_at": FIRST},
+            })
+        };
+        let mut read = |_: &str| view_of(&[tool_start(1, "task order")]);
+        for (updated_at, second) in [
+            ("2026-01-01T00:00:55Z", "bash task order"),
+            ("2026-01-01T00:00:19Z", "quiet 41s"),
+        ] {
+            let wanted = ["turn 12", second, "ctx 30k"].map(str::to_string);
+            let mut alone = track_of(AGENT, &agent_state(live(updated_at)));
+            add_transcripts(&mut alone, NOW, &mut read);
+            assert_eq!(alone.lone_agent.unwrap().doing, wanted);
+            let mut beside = track_of(AGENT_AND_TOOL, &agent_and_tool_state(live(updated_at)));
+            add_transcripts(&mut beside, NOW, &mut read);
+            let walk = beside.opened[0].rows.iter().find(|r| r.name == "walk");
+            assert_eq!(walk.unwrap().doing, Doing::Call("agent", wanted.to_vec()));
+        }
+    }
+
+    /// The run has ended, so however fresh its record, the agent can't
+    /// be running.
+    #[test]
+    fn an_agent_an_interrupted_run_left_behind_reads_stopped() {
+        let state = agent_state(json!({
+            "turns": 4, "context_tokens": 29_600, "updated_at": NOW,
+            "current_tool": {"name": "bash", "started_at": FIRST},
+        }));
+        let plan = plan_of(AGENT);
+        let flat = crate::model::flatten_state(&state);
+        let mut model = crate::model::RunModel::new();
+        for interrupted in [true, false] {
+            let rendered = crate::render::build_folded(
+                "main.yml",
+                "watch",
+                &plan,
+                &mut model,
+                Some(&state),
+                crate::model::ProcessState::exited(interrupted),
+                0.0,
+                NOW,
+                &[],
+                true,
+                &Default::default(),
+            );
+            let ctx = TrackCtx::new(Ctx {
+                flat: &flat,
+                plan: &plan,
+                unfolded_rows: &rendered.unfolded_rows,
+                header: &rendered.header,
+                state: Some(&state),
+                model: &model,
+                now: NOW,
+            });
+            let walk = ctx.unfolded_rows.iter().find(|r| r.path == "prime.walk");
+            let walk = call(walk.unwrap(), "walk".to_string(), &ctx);
+            let wanted = ["stopped", "turn 4"].map(str::to_string);
+            assert_eq!(walk.doing, Doing::Call("agent", wanted.to_vec()));
+        }
     }
 
     /// Between two tool calls the text has no tool.
