@@ -6,8 +6,8 @@ document is the intent and §6.3 describes what ships today. §8 lists the diffe
 
 Figures: `frames/<screen>--<state>--<cols>x<rows>.mock` (plain text, every state) and `.png` (the same frames).
 `gallery.html` shows the pages in three colour themes with keyboard navigation; `gallery-states.html`
-every state and size. Neither gallery has the Flow: its frames are in `frames/` alone. Regenerating them is
-Appendix B.
+every state and size. Neither gallery has the Flow or the Signal: their frames are in `frames/` alone.
+Regenerating them is Appendix B.
 
 ---
 
@@ -265,7 +265,7 @@ too. At 80×24 (below) the pane goes as well, `enter` opens a step's details in 
 
 The Signal is the spending screen. It answers three questions over the whole run: when the tokens were used, which phase
 and which call used them, and what is still to come. `signal--build`, `signal--verify` and `signal--finished` are this
-section's frames; `signal--normal`, `signal--long` and `signal--ended` show the trace osi draws today.
+section's frames.
 
 From top to bottom: the chart with the phases under it, the ledger by phase, the sums `Spent` and `Ahead`, the Totals row,
 and the **Biggest Calls** pane (`signal--build--187x61`). At one terminal size the chart and Biggest Calls keep their
@@ -1224,9 +1224,6 @@ plain-text goldens for the new screens at their sizes once the widgets exist.
 | `tape--build--187x61`, `--120x30`, `--80x24` | `design/fixtures/lanes`: the record so far in `build`, eight prompts running |
 | `tape--verify--187x61` | the same run in `verify`: one agent running alone, its tool calls under its row |
 | `tape--ended--187x61` | the same run after it ended: ten phases, one handled failure |
-| `signal--normal--120x30`, `--80x24` | the trace at 3.6 s |
-| `signal--long--187x61`, `--120x30`, `--80x24` | `design/fixtures/long`: a dozen prompts (50 to 19,500 t) and sleep tools in one loop of four passes, the run strip 232 s in |
-| `signal--ended--187x61` | the same run after it ended |
 | `signal--build--187x61`, `--120x30`, `--80x24` | `design/fixtures/lanes`: input per minute over the run, the ledger by phase with `build` open, the biggest calls |
 | `signal--verify--187x61` | the same run in `verify`: one agent running alone, `build` opened in the rows to spare |
 | `signal--finished--187x61` | the same run after it ended: no `Ahead`, the cost without `≥` |
@@ -1247,8 +1244,8 @@ plain-text goldens for the new screens at their sizes once the widgets exist.
 | `all--signal--180x48` | the same six on Signal |
 | `all--combined-signal--180x48` | every run on one trace |
 
-The `tape--*` frames not from `design/fixtures/lanes`, `signal--normal`, `signal--long`, `signal--ended`,
-`store--normal`, `select--*` and `all--*` show the osi that ships today.
+The `tape--*` frames not from `design/fixtures/lanes`, `store--normal`, `select--*` and `all--*` show the osi that
+ships today.
 
 Naming: `<screen>--<state>--<cols>x<rows>`. Screen is the key map's word; state is `normal` or the named state;
 hyphens join words inside a slot. TUI Studio documents use `osi-<frame>.tui`.
