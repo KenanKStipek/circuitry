@@ -3067,7 +3067,7 @@ allow-listed, the same `gate › reply`-vs-`drafts.iter_1.draft`
 reason as the Tape's own goldens above -- every other cell matches
 exactly, no further allow-list needed.
 
-Four `flow--*` frames (`flow--build` at 187×61 and 120×30,
+Five `flow--*` frames (`flow--build` at 187×61, 120×30 and 80×24,
 `flow--check` and `flow--verify` at 187×61) are goldens over the whole
 screen too, in `tui::tape_frame_goldens::flow_build_187x61_matches_
 the_frame` and its siblings (`assert_lanes_frame`), from the recorded
