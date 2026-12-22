@@ -31169,13 +31169,11 @@ mod tape_frame_goldens {
     }
 
     #[test]
-    #[ignore = "a waiting pass has no label before it starts: its name is drawn as `pass N`"]
     fn flow_build_187x61_matches_the_frame() {
         assert_lanes_frame("flow--build--187x61", ("build", None), 7..9, 0..0, &[]);
     }
 
     #[test]
-    #[ignore = "a waiting pass has no label before it starts: its name is drawn as `pass N`"]
     fn flow_check_187x61_matches_the_frame() {
         assert_lanes_frame("flow--check--187x61", ("check", None), 7..10, 0..0, &[]);
     }

@@ -25,6 +25,7 @@ pub mod model;
 pub mod multi;
 pub mod names;
 pub mod observe;
+mod pass_name;
 pub mod plan;
 pub mod rail;
 pub mod registry;

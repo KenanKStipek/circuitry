@@ -3071,8 +3071,11 @@ pub(crate) fn pass_display_name(loop_path: &str, index: u64, ctx: &Ctx<'_>) -> S
     if let Some(label) = pass_label(loop_path, index, ctx.flat) {
         return label;
     }
-    match pass_each_value(loop_path, index, ctx.plan, ctx.state) {
-        Some(item) => item,
+    let waiting = ctx
+        .state
+        .and_then(|state| crate::pass_name::waiting_pass_name(loop_path, index, ctx.plan, state));
+    match waiting {
+        Some(name) => name,
         None => format!("pass {}", index + 1),
     }
 }
