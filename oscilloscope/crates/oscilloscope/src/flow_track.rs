@@ -92,8 +92,15 @@ fn edge_stop(station: &Station, styles: &Styles, reached: bool) -> Stop {
     }
 }
 
-/// The track's rows of stations, each no wider than `width`.
-fn track_rows(track: &Track, width: usize, styles: &Styles, theme: &Theme) -> Vec<Vec<Stop>> {
+/// The track's rows of stations, each no wider than `width`; `Start` and
+/// `End` stand on it only where `edges` says so and there is room.
+fn track_rows(
+    track: &Track,
+    edges: bool,
+    width: usize,
+    styles: &Styles,
+    theme: &Theme,
+) -> Vec<Vec<Stop>> {
     let mut stops: Vec<Stop> = track
         .phases
         .iter()
@@ -141,7 +148,7 @@ fn track_rows(track: &Track, width: usize, styles: &Styles, theme: &Theme) -> Ve
     let total = |stops: &[Stop]| {
         stops.iter().map(|s| s.width + 1).sum::<usize>() + 3 * stops.len().saturating_sub(1)
     };
-    if let Some((start, end)) = &track.edges {
+    if let Some((start, end)) = track.edges.as_ref().filter(|_| edges) {
         let edges = [
             edge_stop(start, styles, true),
             edge_stop(end, styles, track.run_ended),
@@ -421,8 +428,8 @@ fn opened_rows(
     below
 }
 
-/// A run's track on Runs, without the breadcrumb and `▾ Now`, and with
-/// `opened` rows for its running phases below it (none for 0).
+/// A run's track on Runs, without the breadcrumb, `▾ Now`, `Start` and
+/// `End`, and with `opened` rows for its running phases below it (none for 0).
 pub(crate) fn run_lines(
     track: &Track,
     width: usize,
@@ -431,7 +438,7 @@ pub(crate) fn run_lines(
     styles: &Styles,
     theme: &Theme,
 ) -> Vec<Line<'static>> {
-    let rows = track_rows(track, width, styles, theme);
+    let rows = track_rows(track, false, width, styles, theme);
     let mut lines = Vec::new();
     for row in &rows {
         for line in station_lines(row) {
@@ -462,7 +469,7 @@ pub fn draw_track(
     let styles = Styles::new(theme, border);
     let width = (area.width as usize).saturating_sub(2);
     let height = area.height as usize;
-    let rows = track_rows(track, width, &styles, theme);
+    let rows = track_rows(track, true, width, &styles, theme);
     let running = rows.iter().enumerate().find_map(|(i, row)| {
         let at = row.iter().position(|s| s.running)?;
         Some((i, starts(row)[at]))
@@ -553,10 +560,16 @@ mod tests {
     fn rows_at(names: &[&str], run_level: bool, width: usize) -> Vec<Vec<String>> {
         let theme = Theme::for_name(ThemeName::CatppuccinMocha);
         let track = track_of(names, run_level, false);
-        track_rows(&track, width, &Styles::new(&theme, theme.border), &theme)
-            .into_iter()
-            .map(|row| row.into_iter().map(|s| s.name).collect())
-            .collect()
+        track_rows(
+            &track,
+            true,
+            width,
+            &Styles::new(&theme, theme.border),
+            &theme,
+        )
+        .into_iter()
+        .map(|row| row.into_iter().map(|s| s.name).collect())
+        .collect()
     }
 
     /// Waiting phases with these names.
@@ -630,7 +643,7 @@ mod tests {
         let mut track = track_of(&["fetch", "a_else"], true, false);
         track.phases[0].status = StatusKind::Done;
         let last_two = |track: &Track| {
-            let mut row = track_rows(track, 80, &styles, &theme).remove(0);
+            let mut row = track_rows(track, true, 80, &styles, &theme).remove(0);
             let end = row.pop().unwrap();
             (row.pop().unwrap(), end)
         };

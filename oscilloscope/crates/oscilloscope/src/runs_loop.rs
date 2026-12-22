@@ -5,7 +5,9 @@ use super::*;
 use oscilloscope_core::discovery::DiscoveredRun;
 use oscilloscope_core::history::HistoryRecord;
 use oscilloscope_core::registry::{self, RegistryEntry, RunEnd};
-use oscilloscope_core::runs::{self, EarlierRun, RunBlock, RunIdentity, RunState, RunsScreen};
+use oscilloscope_core::runs::{
+    self, EarlierRun, NamedRun, RunBlock, RunIdentity, RunState, RunsScreen,
+};
 
 /// How often the runs are looked for again (§7.2).
 pub const REFRESH_INTERVAL: Duration = Duration::from_secs(2);
@@ -461,21 +463,20 @@ impl Runs {
                 slot.build_block(now, &self.records);
             }
         }
-        let ids: Vec<_> = self
-            .slots
-            .iter()
-            .map(|slot| (slot.label(), slot.run_id()))
-            .collect();
-        let generated = oscilloscope_core::names::disambiguated_names(&ids);
+        let named = self.slots.iter().map(|slot| NamedRun {
+            label: slot.label(),
+            document: slot.run.orchestration.as_deref(),
+            run_id: slot.run_id(),
+        });
+        let names = runs::run_names(&named.collect::<Vec<_>>());
         let blocks: Vec<RunBlock> = self
             .slots
             .iter()
-            .zip(generated)
-            .filter_map(|(slot, generated)| {
-                let document = slot.document_label.clone();
+            .zip(names)
+            .filter_map(|(slot, name)| {
                 Some(RunBlock {
-                    name: runs::run_label(slot.label(), &document, generated.as_deref()),
-                    document,
+                    name,
+                    document: slot.document_label.clone(),
                     ..slot.block.clone()?
                 })
             })

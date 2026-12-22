@@ -143,9 +143,24 @@ fn bold(style: Style) -> Style {
     style.add_modifier(Modifier::BOLD)
 }
 
+/// A failed step's name and its error, without the command a shell step
+/// ran: `coverage: repo-b is under its floor`.
+fn failure_text(name: &str, error: &str) -> String {
+    let words: Vec<&str> = error.split_whitespace().collect();
+    let error = words.join(" ");
+    let after_exit = error.split_once(" failed (exit ");
+    let after_exit = after_exit.and_then(|(_, rest)| rest.split_once("): "));
+    let said = after_exit.map_or(error.as_str(), |(_, said)| said);
+    if said.starts_with(&format!("{name}: ")) {
+        said.to_string()
+    } else {
+        format!("{name}: {said}")
+    }
+}
+
 /// `38s`, `2m05s`: an age in whole seconds.
 fn age(from: &str, now: &str) -> Option<String> {
-    let seconds = seconds_between(from, now)?.max(0.0).floor();
+    let seconds = seconds_between(from, now)?.max(0.0).round();
     Some(if seconds < 60.0 {
         format!("{seconds}s")
     } else {
@@ -259,7 +274,7 @@ impl View<'_> {
         );
         row.right(self.columns.cost, &cost, styles.text);
         if let Some(end) = self.columns.effects {
-            let effects = crate::tui::totals_row_effects_text(header, header.effects_planned);
+            let effects = crate::tui::totals_row_effects_text(header, header.effects_planned_full);
             row.right(end, &effects, styles.text);
         }
         row.at(self.columns.ends, "", styles.text);
@@ -402,7 +417,8 @@ impl View<'_> {
             let style = match edge_style(phase.status) {
                 EdgeStyle::Live => styles.accent,
                 EdgeStyle::Ahead => styles.dim,
-                EdgeStyle::Past => tape_glyph_style(RowKind::Unknown, phase.status, self.theme()),
+                EdgeStyle::Past => tape_glyph_style(RowKind::Unknown, phase.status, self.theme())
+                    .remove_modifier(Modifier::BOLD),
             };
             out.push((glyph.to_string(), style));
         }
@@ -449,16 +465,17 @@ impl View<'_> {
         self.below(shown.unwrap_or_else(|| self.place_spans(&run.track, run)))
     }
 
-    /// What a call is at, without its last `dropped` parts.
-    fn call_spans(&self, call: &OpenRow, dropped: usize, kind: bool) -> Vec<Spans> {
-        let Doing::Call(name, parts) = &call.doing else {
+    /// What a call is and what it is at: `agent · turn 4 · bash ls`.
+    fn call_spans(&self, call: &OpenRow) -> Vec<Spans> {
+        let Doing::Call(kind, parts) = &call.doing else {
             return vec![doing_spans(call, &self.styles, self.theme())];
         };
-        let kind = kind.then(|| vec![(name.to_string(), self.styles.accent)]);
-        let kept = parts.len().saturating_sub(dropped);
-        let parts = parts.iter().take(kept);
-        kind.into_iter()
-            .chain(parts.map(|part| vec![(part.clone(), self.styles.text)]))
+        std::iter::once(vec![(kind.to_string(), self.styles.accent)])
+            .chain(
+                parts
+                    .iter()
+                    .map(|part| vec![(part.clone(), self.styles.text)]),
+            )
             .collect()
     }
 
@@ -498,19 +515,22 @@ impl View<'_> {
             return self.joined(fixed);
         };
         fixed.push(self.longest_spans(call));
-        let parts = match &call.doing {
-            Doing::Call(_, parts) => parts.len(),
-            _ => 0,
+        let parts: &[String] = match &call.doing {
+            Doing::Call(_, parts) => parts,
+            _ => &[],
         };
-        let row = |dropped: usize| {
+        let row = |kept: usize| {
             let mut row = fixed.clone();
-            row.extend(self.call_spans(call, dropped, false));
+            if kept > 0 {
+                row.push(vec![(parts[..kept].join(" · "), self.styles.text)]);
+            }
             self.joined(row)
         };
-        (0..=parts)
+        (0..=parts.len())
+            .rev()
             .map(row)
             .find(|row| spans_width(row) <= room)
-            .unwrap_or_else(|| row(parts))
+            .unwrap_or_else(|| row(0))
     }
 
     fn lane_line(&self, lane: &LaneRow, last: bool, name_end: usize) -> Line<'static> {
@@ -526,7 +546,7 @@ impl View<'_> {
         row.push((format!("{:>8}  ", time.unwrap_or_default()), styles.text));
         let room = self.room().saturating_sub(spans_width(&row));
         if matches!(lane.row.doing, Doing::Call(..)) {
-            row.extend(self.joined(self.call_spans(lane.row, 0, true)));
+            row.extend(self.joined(self.call_spans(lane.row)));
             return self.below(row);
         }
         let passes = lane.passes.map(|(name, count)| {
@@ -550,7 +570,7 @@ impl View<'_> {
                     (call.name.clone(), self.styles.accent),
                     (format!(" {time}  "), self.styles.text),
                 ];
-                row.extend(self.joined(self.call_spans(call, 0, true)));
+                row.extend(self.joined(self.call_spans(call)));
                 row
             }
             _ => self.running_spans(None, calls.len(), longest(&calls), self.room()),
@@ -604,10 +624,7 @@ impl View<'_> {
             self.theme().status_failed
         };
         let text = match (&step.error, step.handled) {
-            (Some(error), false) => {
-                let words: Vec<&str> = error.split_whitespace().collect();
-                format!("{}: {}", step.name, words.join(" "))
-            }
+            (Some(error), false) => failure_text(&step.name, error),
             (None, false) => step.place.clone(),
             (_, true) => format!("{} failed, handled", step.place),
         };
@@ -1228,8 +1245,25 @@ mod tests {
     }
 
     #[test]
+    fn a_failure_names_its_step_once_and_leaves_the_command_out() {
+        let shell = "/x/task failed (exit 1): coverage: repo-b is\nunder its floor";
+        assert_eq!(
+            failure_text("coverage", shell),
+            "coverage: repo-b is under its floor"
+        );
+        assert_eq!(
+            failure_text("lint", shell),
+            "lint: coverage: repo-b is under its floor"
+        );
+        assert_eq!(
+            failure_text("save", "/x/task failed (exit 1)"),
+            "save: /x/task failed (exit 1)"
+        );
+    }
+
+    #[test]
     fn an_age_is_in_whole_seconds() {
-        let now = "2026-01-01T00:02:05.900Z";
+        let now = "2026-01-01T00:02:05.400Z";
         assert_eq!(age("2026-01-01T00:01:27Z", now).as_deref(), Some("38s"));
         assert_eq!(age("2026-01-01T00:00:00Z", now).as_deref(), Some("2m05s"));
     }

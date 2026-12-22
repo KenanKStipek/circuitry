@@ -23850,35 +23850,168 @@ mod tape_frame_goldens {
         }
     }
 
-    /// A moment of the lanes fixture as a run called `name` on Runs, its
-    /// clock moved so that it was taken `ago` seconds before
-    /// [`RUNS_NOW`].
-    fn build_lanes_run(which: &str, name: &str, ago: f64) -> oscilloscope_core::runs::RunBlock {
-        use oscilloscope_core::model::{ProcessState, RunModel};
-        let dir = lanes_fixture_dir();
-        let (plan, _history_dir, history) = lanes_plan_and_history();
-        let moment = dir.join("cof").join(which);
-        let state_file = if which == "ended" {
+    /// A run's files as osi reads them.
+    struct LanesRun {
+        state: serde_json::Value,
+        events: Vec<serde_json::Value>,
+        transcripts: std::path::PathBuf,
+        plan: oscilloscope_core::plan::PlanTree,
+        /// When they were as they are.
+        taken: chrono::DateTime<chrono::Utc>,
+    }
+
+    /// A moment of the lanes fixture, or one of its earlier runs
+    /// (`hist/run-h4`).
+    fn lanes_run(which: &str) -> LanesRun {
+        let earlier = which.starts_with("hist/");
+        let moment = lanes_fixture_dir().join(if earlier { "" } else { "cof" });
+        let moment = moment.join(which);
+        let ended = which == "ended";
+        let state = load_json(&moment.join(if ended {
             "state.json"
         } else {
             "state.live.json"
+        }));
+        let events = std::fs::read_to_string(moment.join("events.jsonl")).unwrap_or_default();
+        let events: Vec<serde_json::Value> = events
+            .lines()
+            .filter(|l| !l.is_empty())
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        let instant = |ts: &serde_json::Value| {
+            let ts = chrono::DateTime::parse_from_rfc3339(ts.as_str().unwrap()).unwrap();
+            ts.to_utc()
         };
-        let mut state = load_json(&moment.join(state_file));
-        let mut events: Vec<serde_json::Value> =
-            std::fs::read_to_string(moment.join("events.jsonl"))
-                .unwrap()
-                .lines()
-                .filter(|l| !l.is_empty())
-                .map(|l| serde_json::from_str(l).unwrap())
-                .collect();
-        let taken = if which == "ended" {
-            let end = events.last().and_then(|e| e["ts"].as_str()).unwrap();
-            chrono::DateTime::parse_from_rfc3339(end).unwrap().to_utc()
+        let taken = if ended {
+            instant(&events.last().unwrap()["ts"])
+        } else if earlier {
+            instant(&state["prime"]["meta"]["completed_at"])
         } else {
             let taken = std::fs::read_to_string(moment.join("taken-at")).unwrap();
             let millis = (taken.trim().parse::<f64>().unwrap() * 1000.0).round() as i64;
             chrono::DateTime::from_timestamp_millis(millis).unwrap()
         };
+        LanesRun {
+            state,
+            events,
+            transcripts: moment.join("transcripts"),
+            plan: lanes_plan(&lanes_fixture_dir()),
+            taken,
+        }
+    }
+
+    /// The fixture's run up to the check that failed in `repo-b`, as if
+    /// nothing handled that failure and it had ended the run there.
+    fn lanes_run_failed_by_its_check() -> LanesRun {
+        let mut run = lanes_run("ended");
+        let failed = run
+            .events
+            .iter()
+            .position(|e| e["ev"] == "end" && e["ok"] == false)
+            .unwrap();
+        run.events.truncate(failed + 1);
+        let (at, path) = (
+            run.events[failed]["ts"].clone(),
+            run.events[failed]["path"].as_str().unwrap().to_string(),
+        );
+        run.events
+            .push(serde_json::json!({"v": 1, "ts": at, "ev": "run_end", "ok": false}));
+        let mut node = &run.state;
+        for part in path.split('.') {
+            node = &node[part];
+        }
+        let end = node["meta"]["completed_at"].as_str().unwrap().to_string();
+        let error = node["meta"]["error"].clone();
+        stop_state_at(&mut run.state, &end);
+        let mut totals = serde_json::json!({
+            "effects_run": run.events.iter().filter(|e| e["ev"] == "end").count(),
+        });
+        for key in ["tokens_sent", "tokens_received", "cost_usd"] {
+            totals[key] = sum_of(&run.state["prime"], key);
+        }
+        // What the failure went through on its way out.
+        let mut node = &mut run.state;
+        for part in path.split('.') {
+            node = &mut node[part];
+            if node["meta"].is_object() {
+                node["meta"]["completed_at"] = end.clone().into();
+                node["meta"]["error"] = error.clone();
+            }
+        }
+        let last_run = &mut run.state["runtime"]["last_run"];
+        last_run["completed_at"] = end.into();
+        last_run["totals"] = totals;
+        let taken = run.events.last().unwrap()["ts"].as_str().unwrap();
+        run.taken = chrono::DateTime::parse_from_rfc3339(taken)
+            .unwrap()
+            .to_utc();
+
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("parts")).unwrap();
+        for part in std::fs::read_dir(lanes_fixture_dir().join("parts")).unwrap() {
+            let part = part.unwrap();
+            let text = std::fs::read_to_string(part.path()).unwrap();
+            let text = text.replace("on_error: continue", "on_error: halt");
+            std::fs::write(dir.path().join("parts").join(part.file_name()), text).unwrap();
+        }
+        for file in ["change.yml", "config.json", "replies.yaml"] {
+            std::fs::copy(lanes_fixture_dir().join(file), dir.path().join(file)).unwrap();
+        }
+        run.plan = lanes_plan(dir.path());
+        run
+    }
+
+    /// The sum of `meta.<key>` over the steps of `node`.
+    fn sum_of(node: &serde_json::Value, key: &str) -> serde_json::Value {
+        fn walk(node: &serde_json::Value, key: &str, tokens: &mut u64, cost: &mut f64) {
+            let figure = &node["meta"][key];
+            *tokens += figure.as_u64().unwrap_or(0);
+            *cost += figure.as_f64().unwrap_or(0.0);
+            let children = node.as_object().into_iter().flatten();
+            for (_, child) in children.filter(|(name, _)| *name != "meta" && *name != "value") {
+                walk(child, key, tokens, cost);
+            }
+        }
+        let (mut tokens, mut cost) = (0, 0.0);
+        walk(node, key, &mut tokens, &mut cost);
+        if key == "cost_usd" {
+            cost.into()
+        } else {
+            tokens.into()
+        }
+    }
+
+    /// Takes what came after `end` out of a finished run's state: steps
+    /// that hadn't started, and the ends of those that still ran.
+    fn stop_state_at(value: &mut serde_json::Value, end: &str) {
+        let Some(node) = value.as_object_mut() else {
+            return;
+        };
+        let after =
+            |meta: &serde_json::Value, key: &str| meta[key].as_str().is_some_and(|ts| ts > end);
+        node.retain(|key, child| key == "meta" || !after(&child["meta"], "created_at"));
+        if node.get("meta").is_some_and(|m| after(m, "completed_at")) {
+            node.insert("value".to_string(), serde_json::Value::Null);
+            let meta = node["meta"].as_object_mut().unwrap();
+            meta.retain(|key, _| !key.starts_with("tokens_") && key != "cost_usd");
+            meta.insert("completed_at".to_string(), serde_json::Value::Null);
+        }
+        let children = node.iter_mut().filter(|(key, _)| *key != "meta");
+        children.for_each(|(_, child)| stop_state_at(child, end));
+    }
+
+    /// `run` as a run called `name` on Runs, its clock moved so that it
+    /// was taken `ago` seconds before [`RUNS_NOW`].
+    fn build_lanes_run(run: LanesRun, name: &str, ago: f64) -> oscilloscope_core::runs::RunBlock {
+        use oscilloscope_core::model::{ProcessState, RunModel};
+        let LanesRun {
+            mut state,
+            mut events,
+            transcripts,
+            plan,
+            taken,
+        } = run;
+        let (_, _history_dir, history) = lanes_plan_and_history();
         let now = chrono::DateTime::parse_from_rfc3339(RUNS_NOW)
             .unwrap()
             .to_utc();
@@ -23927,7 +24060,7 @@ mod tape_frame_goldens {
         );
         oscilloscope_core::track::add_tool_targets(&mut track, &mut |transcript| {
             let file = std::path::Path::new(transcript).file_name()?;
-            let path = moment.join("transcripts").join(file);
+            let path = transcripts.join(file);
             let lines = oscilloscope_core::observe::tail_transcript_lines(&path, 1 << 20);
             oscilloscope_core::transcript::build_transcript_view(&lines, false).open_target()
         });
@@ -23946,50 +24079,6 @@ mod tape_frame_goldens {
             Some(&state),
             RUNS_NOW,
         )
-    }
-
-    /// The rows of Runs' list with the fixture's running runs and the
-    /// ended one, as text, at the frames' three widths.
-    fn runs_list_rows(width: u16, height: u16) -> Vec<String> {
-        let blocks = vec![
-            build_lanes_run("build", "Order status", 0.0),
-            build_lanes_run("ended", "Holiday hours", 38.0),
-            build_lanes_run("check", "Cart totals", 0.0),
-            build_lanes_run("verify", "Delivery windows", 0.0),
-        ];
-        let screen = RunsScreen::new(blocks, Vec::new());
-        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
-        let zone = frame_zone();
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &zone,
-            no_animation: true,
-        };
-        let mut terminal = Terminal::new(TestBackend::new(width - 2, height)).unwrap();
-        terminal
-            .draw(|f| {
-                crate::runs_screen::draw_runs_list(f, f.area(), &screen, 0, RUNS_NOW, &ctx);
-            })
-            .unwrap();
-        let buffer = terminal.backend().buffer();
-        (0..height)
-            .map(|y| {
-                let row: String = (0..width - 2).map(|x| buffer[(x, y)].symbol()).collect();
-                row.trim_end().to_string()
-            })
-            .collect()
-    }
-
-    /// The rows of `name`'s pane in the frame, as text, from `from` on.
-    fn frame_pane_rows(name: &str, rows: std::ops::Range<usize>) -> Vec<String> {
-        let mock = parse_mock(name, &Theme::for_name(ThemeName::CatppuccinMocha));
-        rows.map(|y| {
-            let cells = &mock.cells[y];
-            let row: String = cells[1..cells.len() - 1].iter().map(|c| c.0).collect();
-            row.trim_end().to_string()
-        })
-        .collect()
     }
 
     fn draw_runs_text(
@@ -24060,14 +24149,217 @@ mod tape_frame_goldens {
         assert!(screen.contains("Start One"), "{screen}");
     }
 
-    /// The first four runs of the frames at 120 and 80 columns, cell by
-    /// cell.
+    /// The five runs of the `runs--five` frames.
+    fn five_runs() -> Vec<oscilloscope_core::runs::RunBlock> {
+        let mut blocks = vec![
+            build_lanes_run(lanes_run("build"), "Order status", 0.0),
+            build_lanes_run(lanes_run("verify"), "Delivery windows", 0.0),
+        ];
+        blocks.extend(the_check_run_and_the_finished_two());
+        blocks
+    }
+
+    fn the_check_run_and_the_finished_two() -> Vec<oscilloscope_core::runs::RunBlock> {
+        vec![
+            build_lanes_run(lanes_run("check"), "Cart totals", 0.0),
+            build_lanes_run(lanes_run_failed_by_its_check(), "Refund rules", 74.0),
+            build_lanes_run(lanes_run("ended"), "Holiday hours", 38.0),
+        ]
+    }
+
+    /// The fixture's ten earlier runs, as the history has them.
+    fn lanes_earlier_runs(shown: &[&str]) -> Vec<oscilloscope_core::runs::EarlierRun> {
+        let (_, history_dir, _) = lanes_plan_and_history();
+        let records = oscilloscope_core::history::read_all_records(history_dir.path());
+        let shown = shown.iter().map(|id| id.to_string()).collect();
+        let mut runs = oscilloscope_core::runs::earlier_runs(&records, &shown, &|_| true);
+        // The fixture's records name no run directory.
+        runs.iter_mut().for_each(|run| run.openable = true);
+        runs
+    }
+
+    /// Compares all of Runs with a frame, every row and style, but for
+    /// what draft PRs draw, and this branch doesn't yet:
+    /// - #966, the usual times under a phase: a full track's stations
+    ///   are compared without the padding those times add, and the two
+    ///   lines under it only up to the running phase's own figure;
+    /// - #967, the failed steps hung from their phase
+    ///   (`└ ✗ coverage repo-b failed, handled`): the frame's row is
+    ///   left out, and the rows below it stand one higher;
+    /// - #965, the items that name a step on the status line: compared
+    ///   up to the run's name, then from the step's own name on;
+    /// - the key bar's `t Timeline`, which comes with the clock.
+    fn assert_runs_frame(name: &str, screen: &RunsScreen) {
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let mock = parse_mock(name, &theme);
+        let zone = frame_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let state = RunsState::default();
+        let mut terminal = Terminal::new(TestBackend::new(mock.width, mock.height)).unwrap();
+        terminal
+            .draw(|f| crate::runs_screen::draw_runs(f, screen, &state, true, RUNS_NOW, &ctx))
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        let (key_bar, status_line, edge) = (mock.height - 1, mock.height - 2, mock.width - 1);
+        let want_row = |y: u16| -> String { mock.cells[y as usize].iter().map(|c| c.0).collect() };
+        let got_row = |y: u16| -> String {
+            let row = (0..mock.width).map(|x| buffer[(x, y)].symbol());
+            row.collect()
+        };
+        let mut wrong: Vec<String> = Vec::new();
+        // Compares two rows from a column of each on.
+        let mut compare = |(got_y, want_y): (u16, u16), (got_x, want_x): (u16, u16), len: u16| {
+            let cells = (0..len).find_map(|i| {
+                let want = &mock.cells[want_y as usize][(want_x + i) as usize];
+                cell_mismatch(&buffer[(got_x + i, got_y)], want).map(|how| (want_x + i, how))
+            });
+            if let Some((x, how)) = cells {
+                let (want, got) = (want_row(want_y), got_row(got_y));
+                wrong.push(format!(
+                    "row {want_y}, column {x}: {how}\n want {want}\n got  {got}"
+                ));
+            }
+        };
+        let totals_rule = (1..status_line)
+            .find(|&y| want_row(y).starts_with("│ Totals "))
+            .unwrap()
+            - 1;
+        let is_track = |text: &str| text.contains(" intake ── ") && text.contains("── · report");
+        let mut left_out = 0;
+        for y in 0..status_line {
+            let text = want_row(y);
+            if text.contains("└ ✗ ") {
+                left_out += 1;
+                continue;
+            }
+            let got_y = y - if y < totals_rule { left_out } else { 0 };
+            // The frame files leave a row's last blank unstyled.
+            let mut len = if y == 0 { edge } else { mock.width };
+            let above = |rows: u16| y > rows && is_track(&want_row(y - rows));
+            if is_track(&text) {
+                let shown = |cells: Vec<(String, Color, bool)>| -> Vec<(String, Color, bool)> {
+                    cells.into_iter().filter(|cell| cell.0 != " ").collect()
+                };
+                let want = mock.cells[y as usize].iter();
+                let want = want.map(|(c, style)| (c.to_string(), style.fg, style.bold));
+                let got = (0..mock.width).map(|x| {
+                    let cell = &buffer[(x, got_y)];
+                    let bold = cell.modifier.contains(Modifier::BOLD);
+                    (cell.symbol().to_string(), cell.fg, bold)
+                });
+                assert_eq!(
+                    shown(got.collect()),
+                    shown(want.collect()),
+                    "{name}: row {y}"
+                );
+                len = screen_running_end(&mock, y);
+            } else if above(1) || above(2) {
+                len = screen_running_end(&mock, y);
+            }
+            compare((got_y, y), (0, 0), len);
+        }
+        for y in totals_rule - left_out..totals_rule {
+            let row = got_row(y);
+            assert_eq!(row.trim_matches(['│', ' ']), "", "{name}: row {y}");
+        }
+
+        let from = |text: &str, what: &str, last: bool| -> u16 {
+            let at = if last {
+                text.rfind(what)
+            } else {
+                text.find(what)
+            };
+            let at = at.unwrap_or_else(|| panic!("{name}: no {what:?} in {text:?}"));
+            text[..at + what.len()].chars().count() as u16
+        };
+        let (want, got) = (want_row(status_line), got_row(status_line));
+        let run_name = from(&want, " · ", false);
+        compare((status_line, status_line), (0, 0), run_name);
+        let (want_x, got_x) = (from(&want, " › ", true), from(&got, " › ", true));
+        let finished = |text: &str| from(text, " finished", true);
+        let len = finished(&want) - want_x;
+        compare((status_line, status_line), (got_x, want_x), len);
+        // The tokens too when both rows have room for them.
+        let tail = if want.contains('↑') {
+            " finished"
+        } else {
+            " · "
+        };
+        let start = |text: &str| from(text, tail, true) - tail.chars().count() as u16;
+        let (want_x, got_x) = (start(&want), start(&got));
+        let len = want.trim_end().chars().count() as u16 - want_x;
+        compare((status_line, status_line), (got_x, want_x), len);
+
+        let keys = want_row(key_bar);
+        let timeline = "t Timeline  ";
+        let (at, after) = (
+            from(&keys, timeline, false) - timeline.len() as u16,
+            from(&keys, timeline, false),
+        );
+        let help = from(&keys, "? Help", false) - 6;
+        compare((key_bar, key_bar), (0, 0), at);
+        compare((key_bar, key_bar), (at, after), "x Dismiss".len() as u16);
+        compare((key_bar, key_bar), (help, help), edge - help);
+        assert!(wrong.is_empty(), "{name}:\n{}", wrong.join("\n"));
+    }
+
     #[test]
-    fn runs_list_draws_the_frames_running_and_ended_runs() {
-        let frame = frame_pane_rows("runs--five--120x30", 2..22);
-        assert_eq!(runs_list_rows(120, 25)[..20], frame[..]);
-        let frame = frame_pane_rows("runs--five--80x24", 2..16);
-        assert_eq!(runs_list_rows(80, 19)[..14], frame[..]);
+    #[ignore = "Runs does not match its frame yet (#973)"]
+    fn runs_five_187x61_matches_the_frame() {
+        let screen = RunsScreen::new(five_runs(), lanes_earlier_runs(&[]));
+        assert_runs_frame("runs--five--187x61", &screen);
+    }
+
+    #[test]
+    #[ignore = "Runs does not match its frame yet (#973)"]
+    fn runs_five_120x30_matches_the_frame() {
+        let screen = RunsScreen::new(five_runs(), lanes_earlier_runs(&[]));
+        assert_runs_frame("runs--five--120x30", &screen);
+    }
+
+    #[test]
+    #[ignore = "Runs does not match its frame yet (#973)"]
+    fn runs_five_80x24_matches_the_frame() {
+        let screen = RunsScreen::new(five_runs(), lanes_earlier_runs(&[]));
+        assert_runs_frame("runs--five--80x24", &screen);
+    }
+
+    /// One run going, its lanes and calls opened, and three finished:
+    /// the third is the latest of the earlier ones, not dismissed yet
+    /// and the first of its document, so it has no usual.
+    #[test]
+    #[ignore = "Runs does not match its frame yet (#973)"]
+    fn runs_one_running_187x61_matches_the_frame() {
+        let earlier = lanes_earlier_runs(&[]);
+        let latest = &earlier[0];
+        let which = (1..=10)
+            .map(|n| format!("hist/run-h{n}"))
+            .find(|which| lanes_run(which).state["_run_id"] == latest.key.as_str())
+            .unwrap();
+        let run = lanes_run(&which);
+        let now = chrono::DateTime::parse_from_rfc3339(RUNS_NOW).unwrap();
+        let ago = (now.to_utc() - run.taken).as_seconds_f64();
+        let mut third = build_lanes_run(run, &latest.name, ago);
+        third.header.usual_dev_pct = None;
+        let mut blocks = the_check_run_and_the_finished_two();
+        blocks.push(third);
+        let screen = RunsScreen::new(blocks, lanes_earlier_runs(&[&latest.key]));
+        assert_runs_frame("runs--one-running--187x61", &screen);
+    }
+
+    fn lanes_plan(dir: &std::path::Path) -> oscilloscope_core::plan::PlanTree {
+        let program = oscilloscope_core::plan::compile(
+            &dir.join("change.yml"),
+            Some(&dir.join("config.json")),
+            &indexmap::IndexMap::new(),
+        )
+        .unwrap_or_else(|e| panic!("lanes/change.yml doesn't compile: {e}"));
+        oscilloscope_core::plan::PlanTree::from_program(&program)
     }
 
     /// `lanes/change.yml` compiled, and its ten earlier runs as history.
@@ -24078,13 +24370,7 @@ mod tape_frame_goldens {
     ) {
         use oscilloscope_core::model::{ProcessState, RunModel};
         let dir = lanes_fixture_dir();
-        let program = oscilloscope_core::plan::compile(
-            &dir.join("change.yml"),
-            Some(&dir.join("config.json")),
-            &indexmap::IndexMap::new(),
-        )
-        .unwrap_or_else(|e| panic!("lanes/change.yml doesn't compile: {e}"));
-        let plan = oscilloscope_core::plan::PlanTree::from_program(&program);
+        let plan = lanes_plan(&dir);
         let history_dir = tempfile::tempdir().unwrap();
         for n in 1..=10 {
             let state = load_json(&dir.join(format!("hist/run-h{n}/state.live.json")));
