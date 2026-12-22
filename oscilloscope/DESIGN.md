@@ -287,7 +287,7 @@ What the format leaves out, and why:
   - A container's `start` comes before any child's `start`.
   - Every child's `end` comes before the container's `end` (measured: true for the hooks today).
   - Tree branches may interleave.
-  - `run_start` is the first line. When `run_end` is written, it is the last line, written after the final live-state write. So when osi sees `run_end`, the final snapshot is already on disk.
+  - `run_start` is the first line. When `run_end` is written, it is the last line, written after the final live-state write. So when osi sees `run_end`, the final snapshot is already on disk. `--out` is written after both, so a watch reads its `state.json` only when it holds this run's own ended state, and otherwise takes the final live state, which is equal to it; for a run with no live state it waits for `--out` while the engine is alive, at most two seconds (issue #970).
 - **Flushing.** The file is opened and truncated before the first effect. Each event is written with **one `write()` of one whole line, under one lock, and flushed at once**. There is no buffering across events, so a reader tailing the file never sees a torn line, except at EOF while a write is in progress. Readers keep any trailing partial line until its `\n` arrives.
 - **Failures.** A failure to write is logged once and then ignored. It never fails the run, the same as the live mirror.
 - **Abort.** No `run_end` is written after `os._exit` (second signal). osi treats EOF with no `run_end` plus a dead process as aborted.
