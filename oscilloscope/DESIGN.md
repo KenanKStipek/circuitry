@@ -3033,7 +3033,8 @@ run in `design/fixtures/lanes/` with its ten earlier runs as history.
 Each names the cells it leaves out, which osi doesn't draw (issue
 #941): usual times and the ETA they give, decisions under their
 phase, a lone agent's rows and `ahead`, and `t Timeline` in the key
-bar.
+bar; and (issue #956) a running run's cost and the items that name a
+step on the status line.
 
 Engine parity for the rail follows the same pattern issue #635's
 own acceptance item set for the tree (`oscilloscope-core/tests/

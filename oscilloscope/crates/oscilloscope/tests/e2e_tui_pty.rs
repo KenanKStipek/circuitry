@@ -1381,7 +1381,14 @@ fn flow_levels_walk_a_while_loops_own_passes_and_back_out_to_the_run() {
     // the running pass opened below it.
     wait_for_screen_texts(
         &captured_buf,
-        &["■ Start", "● rounds", "■ End", "pass 1 of ≤5", "╚═ ● slow"],
+        &[
+            "■ Start",
+            "● rounds",
+            "■ End",
+            "pass 1 of ≤5",
+            "╠═ ● slow",
+            "╚═ ✓ quick",
+        ],
         Duration::from_secs(10),
     );
 
@@ -1397,7 +1404,13 @@ fn flow_levels_walk_a_while_loops_own_passes_and_back_out_to_the_run() {
     );
     wait_for_screen_texts(
         &captured_buf,
-        &["■ Start", "pass 2 of ≤5", "╚═ ● slow", "Following"],
+        &[
+            "■ Start",
+            "pass 2 of ≤5",
+            "╠═ ● slow",
+            "╚═ ✓ quick",
+            "Following",
+        ],
         Duration::from_secs(10),
     );
 
@@ -1534,7 +1547,14 @@ fn flow_levels_walk_a_while_loops_own_passes_and_back_out_to_the_run_on_electric
     send_bytes(&mut master, b"2");
     wait_for_screen_texts(
         &captured_buf,
-        &["■ Start", "● rounds", "■ End", "pass 1 of ≤5", "╚═ ● slow"],
+        &[
+            "■ Start",
+            "● rounds",
+            "■ End",
+            "pass 1 of ≤5",
+            "╠═ ● slow",
+            "╚═ ✓ quick",
+        ],
         Duration::from_secs(10),
     );
 
@@ -1547,7 +1567,13 @@ fn flow_levels_walk_a_while_loops_own_passes_and_back_out_to_the_run_on_electric
     );
     wait_for_screen_texts(
         &captured_buf,
-        &["■ Start", "pass 2 of ≤5", "╚═ ● slow", "Following"],
+        &[
+            "■ Start",
+            "pass 2 of ≤5",
+            "╠═ ● slow",
+            "╚═ ✓ quick",
+            "Following",
+        ],
         Duration::from_secs(10),
     );
 

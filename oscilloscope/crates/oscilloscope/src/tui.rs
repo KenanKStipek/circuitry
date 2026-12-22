@@ -29327,6 +29327,9 @@ mod tape_frame_goldens {
     /// #941): right of a waiting phase the track is compared without
     /// its padding, and `of ~`/`~`/`runs` figures not at all, nor the
     /// ETA they give. The key bar is compared without `t Timeline`.
+    /// Nor does it draw what issue #956 adds: a running run's cost on
+    /// the Totals row, and the items that name a step on the status
+    /// line, which is compared from the step's own name on.
     fn assert_lanes_frame(
         name: &str,
         (which, selected): (&str, Option<&str>),
@@ -29478,9 +29481,17 @@ mod tape_frame_goldens {
             "{name}: key bar"
         );
         assert!(got_row(totals).contains(" Cost —"), "{name}: Totals row");
+        let status_line = mock.height - 2;
+        let step = |t: String| t.rsplit(" › ").next().unwrap_or_default().to_string();
+        assert_eq!(
+            step(got_row(status_line)).trim_end(),
+            step(want_row(status_line)).trim_end(),
+            "{name}: status line"
+        );
         let mut skipped: Vec<(u16, std::ops::Range<u16>)> =
             (2..totals - 1).map(|y| (y, 1..edge)).collect();
         skipped.push((totals, totals_eta_column(&want_row(totals))..edge));
+        skipped.push((status_line, 3..mock.width));
         skipped.push((
             key_bar,
             column(&keys, "t Timeline")..column(&keys, "? Help"),
@@ -31210,6 +31221,8 @@ effects:
         for name in ["flow--build--120x30", "flow--check--187x61"] {
             symbols.extend(symbols_in_mock(name, &theme));
         }
+        // Osi doesn't draw a running run's cost (issue #956).
+        symbols.remove(&'≥');
         // The selected call's own pane has `▸` before its reply.
         symbols.remove(&'▸');
         let key_text = lines_text(&flatten_help_blocks(&flow_help_key_rows(&ctx, 50, 72)));
