@@ -272,7 +272,7 @@ branch on.
 
 `turn_started_at` and `turn_cached_tokens` always have one entry for each
 entry of `turn_tokens`, and never a `null`: when the CLI didn't report the
-value for one of those turns, or no turn has ended yet, the key is absent.
+value for one of those turns, or `turn_tokens` is empty, the key is absent.
 
 Without `params['transcript']`, the transcript stays a file in the system's
 temporary directory; it never goes into state itself, and nothing removes
