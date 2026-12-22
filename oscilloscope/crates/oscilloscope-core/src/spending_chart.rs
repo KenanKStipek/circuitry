@@ -133,6 +133,9 @@ impl ChartView {
     /// Puts the cursor in the middle, as far as the run reaches, and
     /// the chart stands still from there.
     fn zoom_to(&mut self, step: Option<usize>, size: ChartSize) {
+        if step == self.zoom {
+            return;
+        }
         self.zoom = step;
         self.first = None;
         self.first = self.cursor_s.map(|_| self.window(size).first);

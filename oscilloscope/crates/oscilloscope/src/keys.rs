@@ -617,29 +617,27 @@ impl App {
         }
     }
 
-    /// `tab`, and the keys of the Signal's chart. Zooming fits the
-    /// scale to the columns' new rates.
+    /// `tab`, and the keys of the Signal's chart. A new zoom step fits
+    /// the scale to the columns' new rates.
     fn handle_signal_chart_key(&mut self, code: KeyCode) {
         let view = &mut self.signal_view;
         let size = self.signal_chart;
+        let step = view.chart.zoom_step(size);
         match code {
             KeyCode::Tab => view.on_calls = !view.on_calls,
             KeyCode::Left => view.chart.move_cursor(-1, size),
             KeyCode::Right => view.chart.move_cursor(1, size),
             KeyCode::Home => view.chart.to_start(),
-            KeyCode::Char('+' | '=') => {
-                view.chart.zoom_in(size);
-                view.scale_top = 0.0;
-            }
-            KeyCode::Char('-') => {
-                view.chart.zoom_out(size);
-                view.scale_top = 0.0;
-            }
+            KeyCode::Char('+' | '=') => view.chart.zoom_in(size),
+            KeyCode::Char('-') => view.chart.zoom_out(size),
             KeyCode::End | KeyCode::Char('n') => {
                 view.chart.back_to_now();
                 self.follow = true;
             }
             _ => {}
+        }
+        if view.chart.zoom_step(size) != step {
+            view.scale_top = 0.0;
         }
     }
 
@@ -3781,8 +3779,9 @@ mod tests {
 
     #[test]
     fn the_signals_chart_keys_move_its_cursor_and_zoom() {
+        use oscilloscope_core::spending_chart::{ChartSize, ZOOM_STEPS};
         let mut app = signal_app("prime.b", Enter::Nothing);
-        app.signal_chart = oscilloscope_core::spending_chart::ChartSize {
+        app.signal_chart = ChartSize {
             length_s: 250.0,
             width: 100,
             ended: false,
@@ -3802,6 +3801,23 @@ mod tests {
         assert_eq!(press(&mut app, KeyCode::Char('+')), (Some(0), Some(5)));
         assert_eq!(app.signal_view.scale_top, 0.0);
         assert_eq!(press(&mut app, KeyCode::Char('-')), (Some(0), None));
+        // Past the last step at either end the chart stays as it is.
+        press(&mut app, KeyCode::Right);
+        for code in [KeyCode::Char('-'), KeyCode::Char('+')] {
+            for _ in ZOOM_STEPS {
+                press(&mut app, code);
+            }
+            app.signal_view.scale_top = 4e6;
+            for _ in 0..3 {
+                press(&mut app, KeyCode::Right);
+            }
+            let view = app.signal_view.clone();
+            press(&mut app, code);
+            assert_eq!(app.signal_view, view, "{code:?}");
+        }
+        for _ in ZOOM_STEPS {
+            press(&mut app, KeyCode::Char('-'));
+        }
         for now in [KeyCode::Char('n'), KeyCode::End] {
             press(&mut app, KeyCode::Home);
             app.follow = false;
