@@ -1774,9 +1774,7 @@ fn an_unnamed_ifs_decision_without_evidence_draws_before_a_later_resolved_one() 
     assert_no_leftover_process(work.path());
 }
 
-/// §4: at 80×24 the Flow's own Story pane drops, and every loop's
-/// own lanes fold into their own band regardless of lane count,
-/// picked up on the TUI's own next redraw with no key needed; below
+/// §4: at 80×24 the Flow's own Story pane drops, picked up on the TUI's own next redraw with no key needed; below
 /// 80 columns the Flow isn't offered at all, bouncing to the Tape
 /// the same way the Signal does.
 #[test]

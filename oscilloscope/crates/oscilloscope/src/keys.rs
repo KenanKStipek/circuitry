@@ -1168,8 +1168,8 @@ impl App {
                     self.tape_expanded_quick_steps.insert(path);
                 }
             }
-            // Issue #863: `enter` on a container station or a band
-            // lane shows that container's own level -- checked ahead
+            // Issue #863: `enter` on a container phase or a lane
+            // shows that container's own level -- checked ahead
             // of the plain full-screen toggle just below, which still
             // wins on a step, a decision or a parallel section's own
             // host (`flow_enter_target` is `None` there).

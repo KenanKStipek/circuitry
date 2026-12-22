@@ -6196,12 +6196,11 @@ pub struct SelectedPassStep {
 pub struct SelectedPass {
     pub index: usize,
     pub label: String,
-    /// A selected band lane's own title (DESIGN.md §6.3g: "the pane
-    /// today's code draws for a selected pass, for that branch") --
-    /// the branch's own name, standing in for `Pass N · label` whole,
+    /// A selected lane's own title (DESIGN.md §6.3g) -- the
+    /// branch's own name, standing in for `Pass N · label` whole,
     /// never combined with it. `None` for an actual loop pass, whose
     /// title keeps reading `Pass N · label` as it always has.
-    pub band_lane_title: Option<String>,
+    pub lane_title: Option<String>,
     pub active_label: String,
     pub active_status: RowStatus,
     pub active_elapsed_s: Option<f64>,
@@ -6316,7 +6315,7 @@ fn loop_story_lines(
             // nothing about width" -- only a tree-flowed loop's own
             // line ever reads a width at all; `loop_wide` itself
             // still reads `Some(1)` for a chain loop (callers that
-            // draw an actual band need that), which the Story line
+            // draw a lane per slot need that), which the Story line
             // never repeats back as if it meant something.
             let is_tree = matches!(
                 plan.loop_flow_and_concurrency(&r.path),
@@ -6464,7 +6463,7 @@ fn build_selected_pass(
     Some(SelectedPass {
         index: (pass_index + 1) as usize,
         label,
-        band_lane_title: None,
+        lane_title: None,
         active_label: active.map(|r| r.label.clone()).unwrap_or_default(),
         active_status: active.map(|r| r.status.clone()).unwrap_or(RowStatus {
             kind: StatusKind::Pending,
@@ -6477,7 +6476,7 @@ fn build_selected_pass(
     })
 }
 
-/// [`build_selected_pass`]'s and [`build_selected_band_lane`]'s
+/// [`build_selected_pass`]'s and [`build_selected_lane`]'s
 /// shared per-step list: a prompt reads its own tokens and produced
 /// text, as it always has; a loop reads its own pass count instead
 /// (DESIGN.md §6.3g: `⟳ pass 1 of 3`) -- neither has the other's.
@@ -6530,15 +6529,13 @@ fn selected_pass_steps(
         .collect()
 }
 
-/// A selected band lane's own pane (DESIGN.md §6.3g: "the pane
-/// today's code draws for a selected pass, for that branch") --
-/// `lane_path` is the branch's or pass's own row, directly (never an
+/// A selected lane's own pane (DESIGN.md §6.3g) -- `lane_path` is the branch's or pass's own row, directly (never an
 /// `iter_N` path parsed back into a loop and an index, the way
 /// [`build_selected_pass`] reads an actual loop pass); `lane_name` is
-/// whatever the band's own lane already reads (the branch's plan
+/// whatever the lane's own row already reads (the branch's plan
 /// name, or a tree loop's own `pass N`), standing in for the title's
 /// whole `Pass N · label` rather than extending it.
-fn build_selected_band_lane(
+fn build_selected_lane(
     lane_path: &str,
     lane_name: &str,
     rows: &[Row],
@@ -6572,7 +6569,7 @@ fn build_selected_band_lane(
     Some(SelectedPass {
         index: 0,
         label: lane_name.to_string(),
-        band_lane_title: Some(lane_name.to_string()),
+        lane_title: Some(lane_name.to_string()),
         active_label: active.map(|r| r.label.clone()).unwrap_or_default(),
         active_status: active.map(|r| r.status.clone()).unwrap_or(RowStatus {
             kind: StatusKind::Pending,
@@ -6668,19 +6665,18 @@ pub fn build_flow(
         }
         Some(_) => None,
     };
-    // A selected band lane (DESIGN.md §6.3g: "the pane today's code
-    // draws for a selected pass, for that branch") takes the same
+    // A selected lane (DESIGN.md §6.3g) takes the same
     // slot `selected_pass` already has -- checked before the plain
     // `selected_step`/`selected_decision` fallback below, the same
     // way an actual loop pass already does.
-    let selected_band_lane = selected_path
+    let selected_lane = selected_path
         .and_then(|p| crate::track::find_lane(&track, p))
         .map(|lane| lane.name.clone());
     let selected_pass = pass_path
         .and_then(|p| build_selected_pass(&p, rows, flat, plan, header, state))
         .or_else(|| {
-            let (p, name) = selected_path.zip(selected_band_lane)?;
-            build_selected_band_lane(p, &name, rows, flat, plan, header)
+            let (p, name) = selected_path.zip(selected_lane)?;
+            build_selected_lane(p, &name, rows, flat, plan, header)
         });
     let mut selected_decision = None;
     let mut selected_step = None;

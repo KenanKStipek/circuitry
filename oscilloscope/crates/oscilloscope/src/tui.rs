@@ -16101,7 +16101,7 @@ fn draw_flow_selected_pane(
     let title = if start_selected {
         "Start · Selected".to_string()
     } else if let Some(pass) = &screen.selected_pass {
-        match &pass.band_lane_title {
+        match &pass.lane_title {
             Some(lane_title) => format!("{lane_title} · Selected"),
             None => format!("Pass {} · {} · Selected", pass.index, pass.label),
         }
@@ -16236,7 +16236,7 @@ fn selected_pass_lines(
             Style::default().fg(ctx.theme.fg_muted),
         );
         if let Some(count) = &step.loop_count_text {
-            // DESIGN.md §6.3g: a loop step of a selected band lane
+            // DESIGN.md §6.3g: a loop step of a selected lane
             // reads its own pass count, exactly as a running loop's
             // own station already does -- never the prompt-shaped
             // status word and token block the rest of this loop body
@@ -18388,7 +18388,7 @@ mod flow_layout_tests {
         let pass = oscilloscope_core::screens::SelectedPass {
             index: 0,
             label: "iter_0".to_string(),
-            band_lane_title: None,
+            lane_title: None,
             active_label: "Draft".to_string(),
             active_status: oscilloscope_core::model::RowStatus {
                 kind: StatusKind::Done,
@@ -18437,7 +18437,7 @@ mod flow_layout_tests {
         let pass = oscilloscope_core::screens::SelectedPass {
             index: 0,
             label: "iter_0".to_string(),
-            band_lane_title: None,
+            lane_title: None,
             active_label: "Draft".to_string(),
             active_status: oscilloscope_core::model::RowStatus {
                 kind: StatusKind::Done,
@@ -19031,7 +19031,7 @@ fn draw_flow_rail_pane(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn draw_flow_level_rail_pane(
+fn draw_flow_track_pane(
     frame: &mut Frame,
     area: Rect,
     screen: &oscilloscope_core::screens::FlowScreen,
@@ -19239,7 +19239,7 @@ fn draw_flow(
         .direction(Direction::Vertical)
         .constraints([Constraint::Min(5), Constraint::Length(panes_height)])
         .split(body);
-    draw_flow_level_rail_pane(
+    draw_flow_track_pane(
         frame,
         rows_split[0],
         screen,
@@ -29104,12 +29104,15 @@ mod tape_frame_goldens {
         (rendered, flow_screen, now)
     }
 
-    /// Compares the Flow pane with a frame: `later` are the frame's
-    /// own rows that decisions, the lone agent's rows and `ahead`
-    /// will fill. The pane is drawn without the first kind's height,
-    /// so every other row keeps its place. Usual times aren't drawn
-    /// yet: right of a waiting phase the track is compared without
-    /// its padding, and `of ~`/`~`/`runs` figures not at all.
+    /// Compares the whole screen with a frame. Inside the Flow pane
+    /// `decision_rows` are the frame's rows of decisions under their
+    /// phase and `blank_rows` those of a lone agent and `ahead`; the
+    /// pane is drawn again without the first kind's height, so every
+    /// other row keeps its place. Usual times aren't drawn yet: right
+    /// of a waiting phase the track is compared without its padding,
+    /// and `of ~`/`~`/`runs` figures not at all, nor the ETA they
+    /// give. The key bar is compared without `t Timeline`. `allowed`
+    /// are the cells outside the pane that differ.
     fn assert_lanes_frame(
         name: &str,
         (which, selected): (&str, Option<&str>),
@@ -29138,7 +29141,7 @@ mod tape_frame_goldens {
         terminal
             .draw(|f| {
                 let area = f.area();
-                draw_flow_level_rail_pane(
+                draw_flow_track_pane(
                     f,
                     area,
                     &screen,
@@ -29191,12 +29194,7 @@ mod tape_frame_goldens {
                 assert_eq!(squeeze(&row_of(y)), squeeze(&text), "{name}: row {frame_y}");
             }
             for x in 0..mock.width {
-                if x >= fixed
-                    || allowed
-                        .iter()
-                        .any(|(r, cols)| *r == frame_y && cols.contains(&x))
-                    || (is(" Totals ") && x >= totals_eta_column(&text))
-                {
+                if x >= fixed || (is(" Totals ") && x >= totals_eta_column(&text)) {
                     continue;
                 }
                 let (ch, style) = &want[x as usize];
@@ -29216,6 +29214,72 @@ mod tape_frame_goldens {
             }
         }
         assert!(wrong.is_empty(), "{name}: rows {wrong:?} differ");
+
+        let mut app = App::new(false);
+        app.follow = selected.is_none();
+        app.screen = oscilloscope_core::screens::Screen::Flow;
+        let mut whole = Terminal::new(TestBackend::new(mock.width, mock.height)).unwrap();
+        whole
+            .draw(|f| {
+                draw(
+                    f,
+                    &rendered,
+                    None,
+                    &[],
+                    &mut app,
+                    None,
+                    &ctx,
+                    0,
+                    &now,
+                    None,
+                    None,
+                    Some(&screen),
+                    None,
+                    None,
+                )
+            })
+            .unwrap();
+        let buffer = whole.backend().buffer();
+        let want_row = |y: u16| -> String { mock.cells[y as usize].iter().map(|c| c.0).collect() };
+        let got_row = |y: u16| -> String {
+            (0..mock.width)
+                .map(|x| buffer[(x, y)].symbol().to_string())
+                .collect()
+        };
+        let words = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ");
+        let column = |t: &str, what: &str| -> u16 {
+            let at = t
+                .find(what)
+                .unwrap_or_else(|| panic!("{name}: no {what:?} in {t:?}"));
+            t[..at].chars().count() as u16
+        };
+        let edge = mock.width - 1;
+        let totals = (1..pane)
+            .find(|&y| want_row(y).starts_with("│ Totals "))
+            .unwrap_or_else(|| panic!("{name}: no Totals row"));
+        let key_bar = mock.height - 1;
+        let keys = want_row(key_bar);
+        assert_eq!(
+            words(&got_row(key_bar)),
+            words(&keys.replace("t Timeline", "")),
+            "{name}: key bar"
+        );
+        assert!(got_row(totals).contains(" Cost —"), "{name}: Totals row");
+        let mut skipped: Vec<(u16, std::ops::Range<u16>)> =
+            (2..totals - 1).map(|y| (y, 1..edge)).collect();
+        skipped.push((totals, totals_eta_column(&want_row(totals))..edge));
+        skipped.push((
+            key_bar,
+            column(&keys, "t Timeline")..column(&keys, "? Help"),
+        ));
+        // The frame files leave these rows' last blank unstyled.
+        skipped.extend([(0, edge..mock.width), (key_bar, edge..mock.width)]);
+        skipped.extend_from_slice(allowed);
+        let cells: Vec<(u16, u16)> = skipped
+            .into_iter()
+            .flat_map(|(y, columns)| columns.map(move |x| (x, y)))
+            .collect();
+        assert_matches_mock(buffer, &mock, name, &cells);
     }
 
     #[test]
@@ -29223,9 +29287,20 @@ mod tape_frame_goldens {
         assert_lanes_frame("flow--build--187x61", ("build", None), 7..9, 0..0, &[]);
     }
 
+    /// The Selected pane is the followed lane's, `inspect`; the frame
+    /// has the first running pass, which is inside that lane.
     #[test]
     fn flow_check_187x61_matches_the_frame() {
-        assert_lanes_frame("flow--check--187x61", ("check", None), 7..10, 0..0, &[]);
+        assert_lanes_frame(
+            "flow--check--187x61",
+            ("check", None),
+            7..10,
+            0..0,
+            &[(36, 3..30), (37, 1..95), (38, 1..95)],
+        );
+        let (_, screen, _) = build_lanes_flow_screen("check", None);
+        let pass = screen.selected_pass.expect("the followed lane's own pane");
+        assert_eq!(pass.lane_title.as_deref(), Some("inspect"));
     }
 
     /// The agent's own row and the rows under it, and `ahead`, are

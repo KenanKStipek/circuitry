@@ -1537,8 +1537,8 @@ fn ahead_template_item(item: &RailItem, loop_path: &str, index: u64, ctx: &Ctx<'
 
 /// Rewrites a template fork's own path the same way a template
 /// station's is (`ahead_template_item`'s own `iter_ahead_{index}`),
-/// so two ahead passes' own forks never collide on the same
-/// `app.flow_lanes_open` fold state or `find_station` lookup --
+/// so two ahead passes' own forks never collide in a
+/// `find_station` lookup --
 /// falls back to a trailing suffix on the rare path with no
 /// `iter_<N>` segment of its own to replace at all.
 fn ahead_fork_path(fork_path: &str, index: u64) -> String {
@@ -2097,8 +2097,8 @@ pub fn build_level_track(
     crate::track::build_track(host, edges, &ctx)
 }
 
-/// [`band_lane_name`]'s own resolution, shared with [`waiting_pass_lane`]
-/// for a pass that has no row of its own yet.
+/// What a pass's lane or call is named: its label, else, before it
+/// has started, what [`crate::pass_name`] can tell, else `pass N`.
 pub(crate) fn pass_display_name(loop_path: &str, index: u64, ctx: &Ctx<'_>) -> String {
     if let Some(label) = pass_label(loop_path, index, ctx.flat) {
         return label;

@@ -80,8 +80,8 @@ fn is_a_parallel_floor(row: &Row, plan: &PlanTree) -> bool {
 /// the walk never descends into one of these by itself, since its
 /// own several branches or passes can each be live at once, and the
 /// level is then the container that *holds* the parallel section,
-/// never the section itself (DESIGN.md: "the host is still drawn as
-/// a station, with its branches as a lane band right after it"). A
+/// never the section itself (DESIGN.md §6.3g: the host is a phase, and its
+/// branches are lanes below it). A
 /// named lane going in by itself (`enter`) is a different, later
 /// step this function never takes on its own.
 pub(crate) fn is_parallel_section(row: &Row, plan: &PlanTree) -> bool {
@@ -254,7 +254,7 @@ pub fn exit_level(rows: &[Row], level: &str, plan: &PlanTree) -> Option<(String,
                 == 1;
             if is_only_child {
                 // A section reached from the run through nothing but
-                // single-step containers is drawn, station and band, on
+                // single-step containers is drawn, phase and lanes, on
                 // the run's own level, which keeps `■ Start`/`■ End`.
                 if only_steps_up_to(rows, grandparent, &root) {
                     return Some((root, select));
@@ -568,7 +568,7 @@ pub(crate) fn loop_breadcrumb_segment(
 }
 
 /// [`loop_breadcrumb_segment`]'s own count, without the loop's own
-/// label -- for a selected band lane's own per-step row (DESIGN.md
+/// label -- for a selected lane's own per-step row (DESIGN.md
 /// §6.3g), whose left-hand column already names the step.
 pub(crate) fn loop_progress_count_text(
     row: &Row,
@@ -1135,10 +1135,10 @@ effects:
     {
         let rows = parallel_fan_rows();
         let plan = tree_dynamic_plan();
-        // `prep` is `prime`'s only step, so `prime`'s own rail draws
-        // `prep`'s own station and band directly -- the climb stops
+        // `prep` is `prime`'s only step, so `prime`'s own track draws
+        // `prep`'s own phase and lanes directly -- the climb stops
         // at `prep`'s own path rather than `prime`'s, since that is
-        // where the station and band this lane belongs to are drawn.
+        // where the phase and lanes this lane belongs to are drawn.
         assert_eq!(
             exit_level(&rows, "prime.prep.a", &plan),
             Some(("prime".to_string(), "prime.prep.a".to_string()))
@@ -1337,8 +1337,8 @@ effects:
             ),
         ];
         // `wrap` is the run's only step and `prep`, a parallel
-        // section, is `wrap`'s only step: `prime`'s rail draws
-        // `prep`'s station and band in `wrap`'s place, so going out
+        // section, is `wrap`'s only step: `prime`'s track draws
+        // `prep`'s phase and lanes in `wrap`'s place, so going out
         // of one of its lanes lands on the run's own level with that
         // lane still selected, never on `wrap`, whose own path
         // nothing is drawn at.
