@@ -1880,9 +1880,9 @@ fn tape_tool_what(
 }
 
 /// A tool's own exit code, read out of its error text (`"/bin/ls
-/// failed (exit 1): ..."`) rather than `meta.exit_code` -- a run
-/// recorded before issue #963 has `null` there on exactly the
-/// failures that carry one in the message (issue #678's Ended/Failed
+/// failed (exit 1): ..."`) rather than `meta.exit_code` -- the shell
+/// adapter leaves that field `null` on exactly the failures that
+/// carry one in the message instead (issue #678's Ended/Failed
 /// states: a handled failure's own row, `exit 1 · handled ·
 /// on_error: continue`). `None` when the text has no such substring.
 fn tape_exit_code(error: &str) -> Option<&str> {
