@@ -8,9 +8,10 @@ use oscilloscope_core::format;
 use oscilloscope_core::model::StatusKind;
 use oscilloscope_core::names::{display_width, truncate_display_width_left_marked};
 use oscilloscope_core::record::{
-    self, Preview, Record, RecordPhase, RecordStep, StepCost, StepKind,
+    self, CallRow, Preview, Record, RecordAgent, RecordPhase, RecordStep, StepCost, StepKind,
 };
 use oscilloscope_core::screens::{TapeHead, TapeItem, TapeScreen};
+use oscilloscope_core::track::AgentCall;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use std::collections::HashSet;
@@ -174,12 +175,24 @@ pub(crate) fn lines(
         (half * record.now.len() / now_heights.max(1)).max(2)
     };
     let now_shown = record::now_rows(&record.now, rows.selected, most_now);
+    let agent = record.lone_agent.as_ref();
     let mut below = vec![rule(screen, record, header, width, ctx)];
     let mut now_paths = Vec::new();
     for &at in &now_shown {
         let step = &record.now[at];
+        if let Some(agent) = agent {
+            // The agent's own row is in the record.
+            match agent.open_calls.as_slice() {
+                [] => below.push(rows.now_row(step, false)),
+                open => {
+                    let from = open.len().saturating_sub(half.max(1));
+                    below.extend(open[from..].iter().map(|call| rows.open_call_row(call)));
+                }
+            }
+            continue;
+        }
         now_paths.push(step.path.clone());
-        below.push(rows.now_row(step));
+        below.push(rows.now_row(step, true));
         below.extend(step.preview.as_ref().map(|p| rows.preview(p, 2)));
     }
     let others = record.now.len() - now_shown.len();
@@ -200,14 +213,20 @@ pub(crate) fn lines(
         own.map_or(1, RecordStep::rows)
     });
     let phase_rows = phase_rows.sum::<usize>();
-    let step_room = room.saturating_sub(phase_rows);
+    let own_row = agent.is_some_and(|agent| agent.after_steps.is_some());
+    let free = room.saturating_sub(phase_rows + usize::from(own_row));
+    let (earlier_calls, calls) = agent.map_or((None, [].as_slice()), |a| a.latest_calls(free));
+    let step_room = free.saturating_sub(calls.len() + usize::from(earlier_calls.is_some()));
     let shown = record::hand_out_rows(record, &app.tape_opened, rows.selected, step_room);
     let steps = |p: usize| {
         let steps = record.phases[p].steps.iter().enumerate();
         let of = &shown[p];
-        steps.filter(move |(at, _)| of.contains(at)).map(|(_, s)| s)
+        steps.filter(move |(at, _)| of.contains(at))
     };
-    let all_steps = || (0..record.phases.len()).flat_map(steps);
+    let all_steps = || {
+        let steps = (0..record.phases.len()).flat_map(steps);
+        steps.map(|(_, step)| step)
+    };
     rows.most = Most {
         time_s: all_steps().filter_map(|s| s.time_s).fold(0.0, f64::max),
         tokens: all_steps().filter_map(|s| s.tokens).max().unwrap_or(0),
@@ -222,12 +241,34 @@ pub(crate) fn lines(
         }
         above.push((
             (!runs_below).then(|| phase.path.clone()),
-            rows.phase_row(phase, &shown[p], !runs_below),
+            rows.phase_row(
+                phase,
+                &shown[p],
+                agent.filter(|a| a.phase == p),
+                !runs_below,
+            ),
         ));
         let own = phase.own_call.as_ref().filter(|_| !runs_below);
         let own = own.and_then(|c| c.preview.as_ref());
         above.extend(own.map(|p| (None, rows.preview(p, 2))));
-        for step in steps(p) {
+        let agent = agent.filter(|agent| agent.phase == p);
+        let agent_rows = || {
+            let own = agent.filter(|agent| agent.after_steps.is_some());
+            let own = own.map(|a| (Some(a.step.path.clone()), rows.agent_row(&a.step)));
+            let indent = if own.is_some() { 4 } else { 2 };
+            let earlier = earlier_calls.as_deref();
+            let earlier = earlier.map(|text| (None, rows.earlier_calls_row(text, indent)));
+            let calls = calls.iter().map(|c| (None, rows.call_row(c, indent)));
+            own.into_iter()
+                .chain(earlier)
+                .chain(calls.collect::<Vec<_>>())
+        };
+        let mut agent_at = agent.map(|agent| agent.after_steps.unwrap_or(0));
+        for (at, step) in steps(p) {
+            if agent_at.is_some_and(|agent_at| at >= agent_at) {
+                agent_at = None;
+                above.extend(agent_rows());
+            }
             // A decision's report has the decision's path.
             let is_first = listed.insert(&step.path);
             above.push((
@@ -236,6 +277,9 @@ pub(crate) fn lines(
             ));
             let preview = step.preview.as_ref();
             above.extend(preview.map(|p| (None, rows.preview(p, 4))));
+        }
+        if agent_at.is_some() {
+            above.extend(agent_rows());
         }
     }
 
@@ -429,6 +473,7 @@ impl Rows<'_> {
         &self,
         phase: &RecordPhase,
         shown: &HashSet<usize>,
+        agent: Option<&RecordAgent>,
         selectable: bool,
     ) -> Line<'static> {
         let mut cells = Cells::new(self.columns.width);
@@ -458,6 +503,8 @@ impl Rows<'_> {
             match &phase.own_call {
                 Some(call) if !live => self.result(&mut cells, x, call),
                 _ => {
+                    let agent = agent.filter(|agent| agent.after_steps.is_none());
+                    let made_of = agent.map_or(&phase.made_of, |a| &a.step.result);
                     let usual = phase.usual_s().filter(|_| live);
                     let mut x = x;
                     if let Some(s) = usual {
@@ -466,11 +513,11 @@ impl Rows<'_> {
                             &format!("of {}", format::format_about_usual_time(s)),
                             self.text(),
                         );
-                        if !phase.made_of.is_empty() {
+                        if !made_of.is_empty() {
                             x = cells.put(x, " · ", self.muted());
                         }
                     }
-                    let x = cells.put(x, &phase.made_of, self.muted());
+                    let x = cells.put(x, made_of, self.muted());
                     if phase.failed > 0 {
                         let ended_run = phase.status == StatusKind::Failed;
                         let theme = self.theme();
@@ -565,7 +612,88 @@ impl Rows<'_> {
         cells.put(x, &record::cut_to(&step.result, room(x)), said);
     }
 
-    fn now_row(&self, step: &RecordStep) -> Line<'static> {
+    /// An agent running alone, under its phase.
+    fn agent_row(&self, step: &RecordStep) -> Line<'static> {
+        let mut cells = Cells::new(self.columns.width);
+        let glyph = ('●', self.accent());
+        let x = self.lead(&mut cells, step.started.as_deref(), glyph, 2);
+        self.name(&mut cells, x, self.columns.name_end(), step, self.accent());
+        let figures = (step.time_s, step.tokens, step.cost);
+        self.figures(&mut cells, figures, token_deviation(step), [self.text(); 3]);
+        if let Some(x) = self.columns.result {
+            let result = record::cut_to(&step.result, (self.columns.width - 1).saturating_sub(x));
+            let turn = result.find(" · ").unwrap_or(result.len());
+            let x = cells.put(x, &result[..turn], self.text());
+            cells.put(x, &result[turn..], self.muted());
+        }
+        cells.line(self.background(&step.path, true))
+    }
+
+    fn earlier_calls_row(&self, text: &str, indent: usize) -> Line<'static> {
+        let mut cells = Cells::new(self.columns.width);
+        cells.put(self.columns.glyph + indent, text, self.faint());
+        cells.line(None)
+    }
+
+    /// The tool and its target, up to the time.
+    fn call_name(&self, cells: &mut Cells, x: usize, call: &AgentCall, styles: [Style; 2]) {
+        let end = self.columns.name_end();
+        let tool = record::cut_to(&call.tool, end.saturating_sub(x));
+        let x = cells.put(x, &tool, styles[0]) + 2;
+        let target = call.target.as_deref().unwrap_or_default();
+        let (_, target) = record::fit_name(&[], target, end.saturating_sub(x));
+        cells.put(x, &target, styles[1]);
+    }
+
+    fn call_row(&self, row: &CallRow, indent: usize) -> Line<'static> {
+        let c = &self.columns;
+        let mut cells = Cells::new(c.width);
+        let time_s = match row {
+            CallRow::Call(call) => {
+                let glyph = self.glyph(call.status);
+                let x = self.lead(&mut cells, call.start_ts.as_deref(), glyph, indent);
+                self.call_name(&mut cells, x, call, [self.text(), self.muted()]);
+                if let (Some(x), Some(said)) = (c.result, &call.said) {
+                    let room = (c.width - 1).saturating_sub(x);
+                    cells.put(x, &record::cut_to(said, room), self.muted());
+                }
+                call.time_s
+            }
+            CallRow::Reads {
+                count,
+                started,
+                time_s,
+            } => {
+                let glyph = ('+', self.faint());
+                let x = self.lead(&mut cells, started.as_deref(), glyph, indent);
+                let text = format!("{count} reads and searches");
+                let text = record::cut_to(&text, c.name_end().saturating_sub(x));
+                cells.put(x, &text, self.muted());
+                *time_s
+            }
+        };
+        let time = time_s.map(format::format_duration).unwrap_or_default();
+        cells.put_right(c.time, &time, self.muted());
+        cells.line(None)
+    }
+
+    /// The open call of an agent running alone, on the Now band.
+    fn open_call_row(&self, call: &AgentCall) -> Line<'static> {
+        let c = &self.columns;
+        let mut cells = Cells::new(c.width);
+        let glyph = ('●', self.accent());
+        let x = self.lead(&mut cells, call.start_ts.as_deref(), glyph, 0);
+        self.call_name(&mut cells, x, call, [self.accent(), self.text()]);
+        let time = call.time_s.map(format::format_duration).unwrap_or_default();
+        cells.put_right(c.time, &time, self.text());
+        let said_at = c.result.unwrap_or(c.time + 3);
+        let room = (c.width - 1).saturating_sub(said_at);
+        let said = call.said.as_deref().unwrap_or_default();
+        cells.put(said_at, &record::cut_to(said, room), self.muted());
+        cells.line(None)
+    }
+
+    fn now_row(&self, step: &RecordStep, selectable: bool) -> Line<'static> {
         let c = &self.columns;
         let mut cells = Cells::new(c.width);
         let x = self.lead(&mut cells, step.started.as_deref(), ('●', self.accent()), 0);
@@ -579,7 +707,7 @@ impl Rows<'_> {
             let figures = (None, step.tokens, step.cost);
             self.figures(&mut cells, figures, None, [self.text(); 3]);
         }
-        cells.line(self.background(&step.path, true))
+        cells.line(self.background(&step.path, selectable))
     }
 
     /// The start of the text sent, or the end of the reply so far.
@@ -746,5 +874,333 @@ mod tests {
             rule.trim_end_matches("━"),
             "━━ Now 00:00:05 · 5.0s · draft · 1 running "
         );
+    }
+
+    const AGENT: &str = "name: main\neffects:\n\
+        \x20 - {type: tool, name: walk, provider: agent, params: {engine: pi, prompt: hi}}\n";
+
+    /// The agent in a phase, after a tool.
+    const AGENT_IN_PHASE: &str = "name: main\neffects:\n\
+        \x20 - type: dynamic\n    name: verify\n    flow: tree\n    effects:\n\
+        \x20     - {type: tool, name: build, provider: shell, params: {command: make}}\n\
+        \x20     - {type: tool, name: walk, provider: agent, params: {engine: pi, prompt: hi}}\n";
+
+    fn walk_live(updated_at: &str) -> serde_json::Value {
+        serde_json::json!({
+            "engine": "pi", "turns": 4, "tool_calls": 3, "context_tokens": 29_600,
+            "transcript": "walk.jsonl", "updated_at": format!("2026-01-01T00:{updated_at}Z"),
+            "current_tool": {"name": "bash", "started_at": "2026-01-01T00:00:50Z"},
+        })
+    }
+
+    fn walk_step(live: serde_json::Value) -> serde_json::Value {
+        serde_json::json!({"value": null, "meta": {
+            "created_at": "2026-01-01T00:00:10Z", "completed_at": null,
+            "provider": "agent", "live": live,
+        }})
+    }
+
+    fn agent_state(live: serde_json::Value) -> serde_json::Value {
+        serde_json::json!({"prime": {
+            "value": null, "meta": {"created_at": "2026-01-01T00:00:00Z", "completed_at": null},
+            "walk": walk_step(live),
+        }})
+    }
+
+    /// `build` has finished, or runs beside the agent.
+    fn phase_state(live: serde_json::Value, build_ended: bool) -> serde_json::Value {
+        let ended = build_ended.then_some("2026-01-01T00:00:09Z");
+        serde_json::json!({"prime": {
+            "value": null, "meta": {"created_at": "2026-01-01T00:00:00Z", "completed_at": null},
+            "verify": {
+                "value": null,
+                "meta": {"created_at": "2026-01-01T00:00:05Z", "completed_at": null},
+                "build": {"value": "", "meta": {
+                    "created_at": "2026-01-01T00:00:05Z", "completed_at": ended,
+                    "provider": "shell",
+                }},
+                "walk": walk_step(live),
+            },
+        }})
+    }
+
+    fn call(
+        id: u64,
+        tool: &str,
+        target: &str,
+        start: &str,
+        ms: Option<u64>,
+    ) -> Vec<serde_json::Value> {
+        let t = format!("2026-01-01T00:{start}Z");
+        let mut lines = vec![
+            serde_json::json!({"t": t, "type": "reply", "text": format!("Trying {target}.")}),
+            serde_json::json!(
+                {"t": t, "type": "tool_start", "id": id, "tool": tool, "target": target}
+            ),
+        ];
+        lines.extend(ms.map(
+            |ms| serde_json::json!({"t": t, "type": "tool_end", "id": id, "ok": true, "ms": ms}),
+        ));
+        lines
+    }
+
+    /// Two finished calls and one that is open.
+    fn walk_transcript() -> Vec<serde_json::Value> {
+        let mut lines = call(1, "bash", "task serve", "00:12", Some(2200));
+        lines.extend(call(2, "edit", "src/shop.ts", "00:20", Some(1000)));
+        lines.extend(call(3, "bash", "task order", "00:50", None));
+        lines
+    }
+
+    /// The rows of the Tape at 00:01:00, each with single spaces, and
+    /// the paths `↑↓` move over.
+    fn agent_rows(
+        document: &str,
+        state: &serde_json::Value,
+        transcript: &[serde_json::Value],
+        (process, height): (oscilloscope_core::model::ProcessState, usize),
+    ) -> (Vec<String>, Vec<String>) {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("main.yml");
+        std::fs::write(&file, document).unwrap();
+        let program =
+            oscilloscope_core::plan::compile(&file, None, &indexmap::IndexMap::new()).unwrap();
+        let plan = oscilloscope_core::plan::PlanTree::from_program(&program);
+        let now = "2026-01-01T00:01:00Z";
+        let mut model = oscilloscope_core::model::RunModel::new();
+        let rendered = oscilloscope_core::render::build(
+            "main.yml",
+            "cof",
+            &plan,
+            &mut model,
+            Some(state),
+            process,
+            0.0,
+            now,
+            &[],
+        );
+        let mut screen = oscilloscope_core::screens::build_tape(
+            &rendered.rows,
+            &rendered.unfolded_rows,
+            &rendered.header,
+            &oscilloscope_core::model::flatten_state(state),
+            &plan,
+            &model,
+            Some(state),
+            None,
+            false,
+            now,
+        );
+        let view = oscilloscope_core::transcript::build_transcript_view(transcript, false);
+        record::add_transcript(&mut screen.record, now, &mut |path| {
+            assert_eq!(path, "walk.jsonl");
+            (!transcript.is_empty()).then(|| std::rc::Rc::new(view.clone()))
+        });
+        let ctx = DrawCtx {
+            theme: &Theme::for_name(crate::theme::ThemeName::Terminal),
+            theme_banner: None,
+            zone: &chrono::FixedOffset::east_opt(0).unwrap(),
+            no_animation: false,
+        };
+        let mut app = App::new(false);
+        let size = (140, height);
+        let lines = lines(
+            &screen,
+            &rendered.header,
+            &mut app,
+            size,
+            (false, true),
+            &ctx,
+        );
+        let text = |line: &Line| {
+            let line = line.to_string();
+            line.split_whitespace().collect::<Vec<_>>().join(" ")
+        };
+        let rows = lines.iter().skip(1).map(text).collect();
+        (rows, app.tape_row_paths)
+    }
+
+    const RUNNING: oscilloscope_core::model::ProcessState =
+        oscilloscope_core::model::ProcessState::Running;
+
+    /// The rows from the agent's own to the last, without the rule.
+    fn from_agent(rows: &[String]) -> Vec<&str> {
+        let at = rows.iter().position(|row| row.contains("● walk"));
+        let rows = rows[at.unwrap_or_else(|| panic!("{rows:#?}"))..].iter();
+        rows.map(String::as_str)
+            .filter(|row| !row.starts_with("━━"))
+            .collect()
+    }
+
+    #[test]
+    fn a_lone_agent_has_its_finished_calls_under_it_and_its_open_one_on_now() {
+        let state = phase_state(walk_live("00:59"), true);
+        let (rows, paths) = agent_rows(AGENT_IN_PHASE, &state, &walk_transcript(), (RUNNING, 30));
+        assert!(rows[1].starts_with("00:00:05 ✓ build 4.0s"), "{rows:#?}");
+        let calls = [
+            "00:00:10 ● walk 50.0s turn 4 · ctx 30k",
+            "00:00:12 ✓ bash task serve 2.2s Trying task serve.",
+            "00:00:20 ✓ edit src/shop.ts 1.0s Trying src/shop.ts.",
+            "00:00:50 ● bash task order 10.0s Trying task order.",
+        ];
+        assert_eq!(from_agent(&rows), calls);
+        // The selection goes from the step before it to the agent.
+        let selectable = [
+            "prime",
+            "prime.verify",
+            "prime.verify.build",
+            "prime.verify.walk",
+        ];
+        assert_eq!(paths, selectable);
+    }
+
+    #[test]
+    fn a_phase_that_is_the_agent_says_what_it_is_at_on_its_own_row() {
+        let state = agent_state(walk_live("00:59"));
+        let (rows, paths) = agent_rows(AGENT, &state, &walk_transcript(), (RUNNING, 30));
+        let calls = [
+            "00:00:10 ● walk 50.0s turn 4 · ctx 30k",
+            "00:00:12 ✓ bash task serve 2.2s Trying task serve.",
+            "00:00:20 ✓ edit src/shop.ts 1.0s Trying src/shop.ts.",
+            "00:00:50 ● bash task order 10.0s Trying task order.",
+        ];
+        assert_eq!(from_agent(&rows), calls);
+        assert_eq!(paths, ["prime", "prime.walk"]);
+    }
+
+    #[test]
+    fn between_two_calls_now_has_the_agents_own_row() {
+        let mut live = walk_live("00:59");
+        live["current_tool"] = serde_json::Value::Null;
+        let state = phase_state(live, true);
+        let transcript = &walk_transcript()[..6];
+        let (rows, paths) = agent_rows(AGENT_IN_PHASE, &state, transcript, (RUNNING, 30));
+        let calls = [
+            "00:00:10 ● walk 50.0s turn 4 · ctx 30k",
+            "00:00:12 ✓ bash task serve 2.2s Trying task serve.",
+            "00:00:20 ✓ edit src/shop.ts 1.0s Trying src/shop.ts.",
+            "00:00:10 ● walk 50.0s turn 4 · ctx 30k",
+        ];
+        assert_eq!(from_agent(&rows), calls);
+        let agent = paths.iter().filter(|path| *path == "prime.verify.walk");
+        assert_eq!(agent.count(), 1, "{paths:?}");
+    }
+
+    #[test]
+    fn without_a_transcript_now_has_the_agent_and_names_its_tool() {
+        let state = phase_state(walk_live("00:59"), true);
+        let (rows, _) = agent_rows(AGENT_IN_PHASE, &state, &[], (RUNNING, 30));
+        let own = [
+            "00:00:10 ● walk 50.0s turn 4 · ctx 30k",
+            "00:00:10 ● walk 50.0s turn 4 · bash · ctx 30k",
+        ];
+        assert_eq!(from_agent(&rows), own);
+    }
+
+    #[test]
+    fn a_quiet_agent_says_for_how_long_and_its_open_call_stays_on_now() {
+        let state = phase_state(walk_live("00:19"), true);
+        let (rows, _) = agent_rows(AGENT_IN_PHASE, &state, &walk_transcript(), (RUNNING, 30));
+        let rows = from_agent(&rows);
+        assert_eq!(
+            rows[0],
+            "00:00:10 ● walk 50.0s turn 4 · quiet 41s · ctx 30k"
+        );
+        assert_eq!(
+            rows[3],
+            "00:00:50 ● bash task order 10.0s Trying task order."
+        );
+    }
+
+    #[test]
+    fn a_stopped_agent_has_its_row_and_none_of_its_calls() {
+        let state = phase_state(walk_live("00:59"), true);
+        let stopped = oscilloscope_core::model::ProcessState::exited(true);
+        let (rows, _) = agent_rows(AGENT_IN_PHASE, &state, &walk_transcript(), (stopped, 30));
+        let text = rows.join("\n");
+        assert!(text.contains("walk"), "{text}");
+        assert!(text.contains("stopped · turn 4"), "{text}");
+        assert!(!text.contains("task"), "{text}");
+    }
+
+    #[test]
+    fn an_agent_beside_another_call_has_only_its_now_row() {
+        let state = phase_state(walk_live("00:59"), false);
+        let (rows, paths) = agent_rows(AGENT_IN_PHASE, &state, &walk_transcript(), (RUNNING, 30));
+        let own = ["00:00:10 ● walk 50.0s turn 4 · bash · ctx 30k"];
+        assert_eq!(from_agent(&rows), own);
+        assert_eq!(paths.last().unwrap(), "prime.verify.walk");
+    }
+
+    #[test]
+    fn two_agents_have_only_their_now_rows() {
+        let document = AGENT_IN_PHASE.replace(
+            "name: build, provider: shell, params: {command: make}",
+            "name: build, provider: agent, params: {engine: pi, prompt: hi}",
+        );
+        let mut state = phase_state(walk_live("00:59"), false);
+        let mut build = walk_step(walk_live("00:59"));
+        build["meta"]["created_at"] = "2026-01-01T00:00:05Z".into();
+        state["prime"]["verify"]["build"] = build;
+        let (rows, _) = agent_rows(&document, &state, &walk_transcript(), (RUNNING, 30));
+        let text = rows.join("\n");
+        assert!(!text.contains("task"), "{text}");
+        assert_eq!(text.matches("● build").count(), 1, "{text}");
+        assert_eq!(text.matches("● walk").count(), 1, "{text}");
+    }
+
+    /// The run it resumes left its agent's calls in the same file, the
+    /// last one still open.
+    #[test]
+    fn a_resumed_runs_agent_has_only_the_calls_it_made_itself() {
+        let state = phase_state(walk_live("00:59"), true);
+        let mut transcript = call(1, "bash", "task old", "00:02", Some(900));
+        transcript.extend(call(2, "bash", "task older", "00:04", None));
+        let (rows, _) = agent_rows(AGENT_IN_PHASE, &state, &transcript, (RUNNING, 30));
+        assert!(!rows.join("\n").contains("task old"), "{rows:#?}");
+        assert_eq!(from_agent(&rows).len(), 2, "{rows:#?}");
+        transcript.extend(walk_transcript());
+        let (rows, _) = agent_rows(AGENT_IN_PHASE, &state, &transcript, (RUNNING, 30));
+        assert!(!rows.join("\n").contains("task old"), "{rows:#?}");
+        assert!(!rows.join("\n").contains("earlier"), "{rows:#?}");
+        assert_eq!(from_agent(&rows).len(), 4, "{rows:#?}");
+    }
+
+    /// The attempt before was cut off in the middle of its call.
+    #[test]
+    fn a_call_an_earlier_attempt_left_open_is_not_on_now() {
+        let state = phase_state(walk_live("00:59"), true);
+        let mut transcript = call(4, "bash", "task cut", "00:11", None);
+        transcript.extend(walk_transcript());
+        let (rows, _) = agent_rows(AGENT_IN_PHASE, &state, &transcript, (RUNNING, 30));
+        let rows = from_agent(&rows);
+        assert_eq!(rows[1], "00:00:11 · bash task cut Trying task cut.");
+        assert_eq!(rows.len(), 5, "{rows:#?}");
+    }
+
+    #[test]
+    fn a_low_list_gives_up_the_agents_first_calls_and_no_phase() {
+        let state = phase_state(walk_live("00:59"), true);
+        let mut transcript = Vec::new();
+        for id in 1..=6 {
+            let start = format!("00:{}", 11 + id);
+            transcript.extend(call(id, "bash", &format!("task {id}"), &start, Some(500)));
+        }
+        transcript.extend(call(7, "read", "plan.md", "00:20", Some(500)));
+        transcript.extend(call(8, "grep", "window", "00:21", Some(700)));
+        let (rows, _) = agent_rows(AGENT_IN_PHASE, &state, &transcript, (RUNNING, 8));
+        assert_eq!(rows.len(), 7, "{rows:#?}");
+        assert!(
+            rows[0].starts_with("00:00:05 ● verify + 1 step"),
+            "{rows:#?}"
+        );
+        let calls = [
+            "00:00:10 ● walk 50.0s turn 4 · ctx 30k",
+            "… 5 earlier calls",
+            "00:00:17 ✓ bash task 6 0.5s Trying task 6.",
+            "00:00:20 + 2 reads and searches 1.2s",
+            "00:00:10 ● walk 50.0s turn 4 · bash · ctx 30k",
+        ];
+        assert_eq!(from_agent(&rows), calls);
     }
 }

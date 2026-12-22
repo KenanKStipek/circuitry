@@ -27962,7 +27962,7 @@ mod tape_frame_goldens {
             .or_else(|| App::follow_target(&rendered.rows).filter(|_| !ended))
             .map(str::to_string);
         let selected = selected.as_deref();
-        let screen = oscilloscope_core::screens::build_tape(
+        let mut screen = oscilloscope_core::screens::build_tape(
             &rendered.rows,
             &rendered.unfolded_rows,
             &rendered.header,
@@ -27982,10 +27982,7 @@ mod tape_frame_goldens {
             zone: &zone,
             no_animation: true,
         };
-        let transcript = screen.selected.as_ref().and_then(|step| {
-            let meta = &flat.get(&step.path)?.meta;
-            let path = (meta["live"]["transcript"].as_str())
-                .or_else(|| meta["raw"]["transcript"].as_str())?;
+        let read = |path: &str| {
             let file = std::path::Path::new(path).file_name()?;
             let lines = oscilloscope_core::observe::tail_transcript_lines(
                 &dir.join("transcripts").join(file),
@@ -27994,6 +27991,15 @@ mod tape_frame_goldens {
             Some(oscilloscope_core::transcript::build_transcript_view(
                 &lines, false,
             ))
+        };
+        let transcript = screen.selected.as_ref().and_then(|step| {
+            let meta = &flat.get(&step.path)?.meta;
+            let path = (meta["live"]["transcript"].as_str())
+                .or_else(|| meta["raw"]["transcript"].as_str())?;
+            read(path)
+        });
+        oscilloscope_core::record::add_transcript(&mut screen.record, &now, &mut |path| {
+            read(path).map(std::rc::Rc::new)
         });
         let mut app = App::new(false);
         app.selected_path = selected.map(str::to_string);
@@ -28151,34 +28157,21 @@ mod tape_frame_goldens {
         }
     }
 
-    /// Compares the whole Tape with a frame, but for `allowed`: rows
-    /// and columns another part of the design draws. The rows `undrawn`
-    /// osi doesn't draw yet: the screen is drawn without their height,
-    /// so the others keep theirs.
-    fn assert_lanes_tape_frame(
-        size: &str,
-        (which, selected): (&str, Option<&str>),
-        undrawn: std::ops::Range<u16>,
-        allowed: &[(std::ops::Range<u16>, std::ops::Range<u16>)],
-    ) {
+    /// Compares the whole Tape with a frame.
+    fn assert_lanes_tape_frame(size: &str, which: &str) {
         let name = format!("tape--{which}--{size}");
         let mock = parse_mock(&name, &Theme::for_name(ThemeName::CatppuccinMocha));
-        let drawn_height = mock.height - undrawn.len() as u16;
-        let buffer = draw_lanes_tape(which, selected, (mock.width, drawn_height), |_| {});
+        let buffer = draw_lanes_tape(which, None, (mock.width, mock.height), |_| {});
         let mut wrong = Vec::new();
-        let frame_rows = (0..mock.height).filter(|y| !undrawn.contains(y));
-        for (y, frame_y) in frame_rows.enumerate() {
-            let (y, row) = (y as u16, &mock.cells[frame_y as usize]);
+        for y in 0..mock.height {
+            let row = &mock.cells[y as usize];
             let want: String = row.iter().map(|c| c.0).collect();
             let got: String = (0..mock.width).map(|x| buffer[(x, y)].symbol()).collect();
             // The frame files leave these rows' last blank unstyled.
-            let is_unstyled = frame_y == 0 || frame_y == mock.height - 1;
+            let is_unstyled = y == 0 || y == mock.height - 1;
             let columns = mock.width - u16::from(is_unstyled);
             let differs = (0..columns).zip(row).find_map(|(x, want)| {
-                let is_allowed = allowed
-                    .iter()
-                    .any(|(rows, columns)| rows.contains(&frame_y) && columns.contains(&x));
-                let how = cell_mismatch(&buffer[(x, y)], want).filter(|_| !is_allowed)?;
+                let how = cell_mismatch(&buffer[(x, y)], want)?;
                 Some(format!("({x},{y}): {how}"))
             });
             if let Some(how) = differs {
@@ -28214,24 +28207,22 @@ mod tape_frame_goldens {
 
     #[test]
     fn tape_build_187x61_matches_the_frame() {
-        assert_lanes_tape_frame("187x61", ("build", None), 0..0, &[]);
+        assert_lanes_tape_frame("187x61", "build");
     }
 
     #[test]
     fn tape_build_120x30_matches_the_frame() {
-        assert_lanes_tape_frame("120x30", ("build", None), 0..0, &[]);
+        assert_lanes_tape_frame("120x30", "build");
     }
 
     #[test]
     fn tape_build_80x24_matches_the_frame() {
-        assert_lanes_tape_frame("80x24", ("build", None), 0..0, &[]);
+        assert_lanes_tape_frame("80x24", "build");
     }
 
     #[test]
     fn tape_verify_187x61_matches_the_frame() {
-        // The lone agent's block (§2.1, "One agent running alone") isn't
-        // drawn: its row and calls are left out, and it is the Now row.
-        assert_lanes_tape_frame("187x61", ("verify", None), 49..53, &[(54..55, 0..118)]);
+        assert_lanes_tape_frame("187x61", "verify");
     }
 
     /// What the detail pane of [`draw_lanes_tape`] shows, one line per
@@ -28483,7 +28474,7 @@ mod tape_frame_goldens {
 
     #[test]
     fn tape_ended_187x61_matches_the_frame() {
-        assert_lanes_tape_frame("187x61", ("ended", None), 0..0, &[]);
+        assert_lanes_tape_frame("187x61", "ended");
     }
 
     /// The blanks between the key bar's two halves, which the frame

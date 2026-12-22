@@ -2272,7 +2272,7 @@ fn build_tape_if_active(
     }
     let empty = serde_json::Value::Null;
     let flat = model.flatten_run_state(state.unwrap_or(&empty));
-    Some(oscilloscope_core::screens::build_tape(
+    let mut screen = oscilloscope_core::screens::build_tape(
         &render_state.rows,
         &render_state.unfolded_rows,
         &render_state.header,
@@ -2283,7 +2283,15 @@ fn build_tape_if_active(
         app.selected_path.as_deref(),
         app.tape_previews_on,
         now,
-    ))
+    );
+    let mut running = HashSet::new();
+    oscilloscope_core::record::add_transcript(&mut screen.record, now, &mut |transcript| {
+        running.insert(transcript.to_string());
+        running_agent_transcript(transcript, &mut app.running_transcripts)
+    });
+    app.running_transcripts
+        .retain(|path, _| running.contains(path));
+    Some(screen)
 }
 
 /// Screen 3's own model (issue #695, design v1 part 4, replacing
@@ -2391,9 +2399,9 @@ fn build_flow_screen_if_active(
     let mut running = HashSet::new();
     oscilloscope_core::track::add_transcripts(&mut track, now, &mut |transcript| {
         running.insert(transcript.to_string());
-        running_agent_transcript(transcript, &mut app.flow_transcripts)
+        running_agent_transcript(transcript, &mut app.running_transcripts)
     });
-    app.flow_transcripts
+    app.running_transcripts
         .retain(|path, _| running.contains(path));
     let flow_selected_path = if following_live || nothing_selected {
         if !following_live
@@ -2477,8 +2485,10 @@ fn running_agent_transcript(
         }
     }
     let lines = tail_transcript_lines(path, TRANSCRIPT_TAIL_BYTES);
+    let truncated =
+        oscilloscope_core::observe::transcript_tail_truncated(path, TRANSCRIPT_TAIL_BYTES);
     let view = Rc::new(oscilloscope_core::transcript::build_transcript_view(
-        &lines, false,
+        &lines, truncated,
     ));
     read.insert(transcript.to_string(), (len, Rc::clone(&view)));
     Some(view)
