@@ -590,6 +590,9 @@ struct WatchPlan {
     settled: bool,
     /// The `_run_id` of the state the plan was compiled from.
     run_id: Option<String>,
+    /// The run the plan started over for: a state of another run (one
+    /// the replaced run left on disk) is not compiled.
+    waiting_for: Option<String>,
     /// Set when the compile failed: [`plan_failure_notice`]'s text.
     notice: Option<String>,
 }
@@ -601,6 +604,7 @@ impl WatchPlan {
             source,
             settled: false,
             run_id: None,
+            waiting_for: None,
             notice: None,
         }
     }
@@ -618,9 +622,12 @@ impl WatchPlan {
     }
 
     /// Drops the tree and the notice of the run this plan was compiled
-    /// for; the next state read compiles the plan of its own run.
-    fn start_over(&mut self) {
+    /// for. The plan then compiles from the first state of `run_id`
+    /// read (any state, when the run id isn't known), so a state the
+    /// replaced run left on disk is never compiled again.
+    fn start_over(&mut self, run_id: Option<&str>) {
         *self = WatchPlan::new(self.source.take());
+        self.waiting_for = run_id.map(str::to_string);
     }
 
     /// Whether the plan was compiled from a run other than `run_id`:
@@ -642,12 +649,18 @@ impl WatchPlan {
         let (Some(source), Some(state)) = (&self.source, state) else {
             return false;
         };
+        let state_run_id = live_state_run_id(state);
+        if let (Some(waiting_for), Some(state_run_id)) = (&self.waiting_for, &state_run_id) {
+            if waiting_for != state_run_id {
+                return false;
+            }
+        }
         match source.compile(state) {
             Ok(tree) => self.tree = tree,
             Err(err) => self.notice = Some(plan_failure_notice(&err)),
         }
         self.settled = true;
-        self.run_id = live_state_run_id(state);
+        self.run_id = state_run_id;
         true
     }
 
@@ -3905,7 +3918,7 @@ fn observe_tick_watch(
         *differ = Differ::new();
     }
     if switched || plan.is_of_another_run(current_run_id.as_deref()) {
-        plan.start_over();
+        plan.start_over(current_run_id.as_deref());
     }
     if let Some(state) = &state {
         differ.note_preview(state);
@@ -7726,6 +7739,91 @@ mod tests {
             !plan.tree.has_plan(),
             "run-b's plan waits for run-b's own state, never run-a's"
         );
+    }
+
+    /// A watch that starts after the next run's `run_start` reached
+    /// `events.jsonl`, while the replaced run's live state is still on
+    /// disk, waits for the new run's own state: it compiles neither
+    /// the replaced run's state again nor on every tick.
+    #[test]
+    fn a_replaced_runs_state_still_on_disk_is_compiled_once_only() {
+        let (dir, source) = watched_dir(NEEDS_NAME);
+        let live = dir.path().join("state.live.json");
+        std::fs::write(&live, r#"{"_run_id": "run-a", "input": {}, "prime": {}}"#).unwrap();
+        std::fs::write(
+            dir.path().join("events.jsonl"),
+            "{\"v\":1,\"seq\":0,\"ts\":\"t\",\"ev\":\"run_start\",\"run_id\":\"run-b\"}\n",
+        )
+        .unwrap();
+        let mut plan = WatchPlan::start(Some(source), &live, dir.path());
+        assert!(
+            plan.notice.is_some(),
+            "compiled from run-a's state, the one on disk"
+        );
+
+        let mut live_poller = LiveStatePoller::new(&live);
+        let mut events_tailer = EventsTailer::new(dir.path().join("events.jsonl"));
+        let mut differ = Differ::new();
+        let mut model = RunModel::new();
+        let mut current_run_id = None;
+        let mut last_run_start_id = None;
+        let mut superseded = HashSet::new();
+        let history = history_io::HistoryHandle::for_watch(None, None, None, None);
+        // Each watch loop settles the plan from the last state read,
+        // which stays run-a's until run-b writes one.
+        let mut last_state: Option<serde_json::Value> = None;
+        for _ in 0..3 {
+            let (_, state, _) = observe_tick_watch(
+                &mut live_poller,
+                &mut events_tailer,
+                &mut differ,
+                &mut model,
+                &mut plan,
+                dir.path(),
+                &mut current_run_id,
+                &mut last_run_start_id,
+                &mut superseded,
+                &last_state,
+                &history,
+            );
+            if state.is_some() {
+                last_state = state;
+            }
+            assert!(
+                !plan.settle(last_state.as_ref()),
+                "run-a's state is not compiled for run-b"
+            );
+            assert_eq!(plan.notice, None);
+            assert!(!plan.tree.has_plan());
+        }
+
+        std::fs::write(
+            &live,
+            r#"{"_run_id": "run-b", "input": {"name": "World"}, "prime": {}}"#,
+        )
+        .unwrap();
+        let (_, state, _) = observe_tick_watch(
+            &mut live_poller,
+            &mut events_tailer,
+            &mut differ,
+            &mut model,
+            &mut plan,
+            dir.path(),
+            &mut current_run_id,
+            &mut last_run_start_id,
+            &mut superseded,
+            &last_state,
+            &history,
+        );
+        if state.is_some() {
+            last_state = state;
+        }
+        assert!(
+            plan.settle(last_state.as_ref()),
+            "run-b's own state compiles"
+        );
+        assert!(plan.tree.match_path("prime.greet").is_some());
+        assert!(!plan.settle(last_state.as_ref()), "and only once");
     }
 
     #[test]
