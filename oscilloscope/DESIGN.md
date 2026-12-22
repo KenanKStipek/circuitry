@@ -3401,11 +3401,11 @@ thirds of it, until it is scrolled.
 
 *What gives way* (`fold`) on a smaller terminal: the chart of all runs
 down to four rows, which it keeps while the blank rows between the runs
-go, the rest of that chart, a running run's input into one row, the finished runs to their
-head rows, and last whole runs from the end of the list into `+ N more`,
-with the selected one always in view. Every run's input has the same
-scale, a round top (`round_top`) over the highest column of any of them;
-the chart of all runs has its own.
+go, the rest of that chart, a running run's input into one row, the
+finished runs to their head rows, and last whole runs from the end of
+the list into `+ N more`, with the selected one always in view. Every
+run's input has the same scale, a round top (`round_top`) over the
+highest column of any of them; the chart of all runs has its own.
 
 **Browsing every effect after a run, with one selection across
 screens** (issue #704, beyond anything `design/tui-design.md` itself
