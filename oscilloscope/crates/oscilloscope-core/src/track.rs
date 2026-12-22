@@ -529,6 +529,7 @@ fn transcript_of(node: &crate::model::NodeMeta) -> Option<StepTranscript> {
     Some(StepTranscript {
         path: node.live.as_ref()?.transcript.clone()?,
         started: node.created_at.clone(),
+        finished: node.completed_at.clone(),
     })
 }
 

@@ -348,7 +348,7 @@ pub fn read_step_transcript(
     let path = Path::new(&transcript.path);
     let lines = tail_transcript_lines(path, max_bytes);
     let truncated = transcript_tail_truncated(path, max_bytes);
-    crate::transcript::step_transcript_view(&lines, truncated, transcript.started.as_deref())
+    crate::transcript::step_transcript_view(&lines, truncated, transcript)
 }
 
 /// One parsed `--events` line (DESIGN.md §3). `v`/`seq` aren't carried

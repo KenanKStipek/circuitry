@@ -27913,8 +27913,8 @@ mod tape_frame_goldens {
                 &moment.join("transcripts").join(file),
                 oscilloscope_core::observe::TRANSCRIPT_TAIL_BYTES,
             );
-            let started = transcript.started.as_deref();
-            let view = oscilloscope_core::transcript::step_transcript_view(&lines, false, started);
+            let view =
+                oscilloscope_core::transcript::step_transcript_view(&lines, false, transcript);
             Some(std::rc::Rc::new(view))
         });
         let selected = selected
@@ -27995,25 +27995,29 @@ mod tape_frame_goldens {
             zone: &zone,
             no_animation: true,
         };
-        let read = |path: &str, started: Option<&str>| {
-            let file = std::path::Path::new(path).file_name()?;
+        let read = |of: &oscilloscope_core::transcript::StepTranscript| {
+            let file = std::path::Path::new(&of.path).file_name()?;
             let mut read = lines.to_vec();
             read.extend(oscilloscope_core::observe::tail_transcript_lines(
                 &dir.join("transcripts").join(file),
                 oscilloscope_core::observe::TRANSCRIPT_TAIL_BYTES,
             ));
             Some(oscilloscope_core::transcript::step_transcript_view(
-                &read, false, started,
+                &read, false, of,
             ))
         };
         let transcript = screen.selected.as_ref().and_then(|step| {
             let meta = &flat.get(&step.path)?.meta;
             let path = (meta["live"]["transcript"].as_str())
                 .or_else(|| meta["raw"]["transcript"].as_str())?;
-            read(path, step.since_ts.as_deref())
+            read(&oscilloscope_core::transcript::StepTranscript {
+                path: path.to_string(),
+                started: step.since_ts.clone(),
+                finished: step.finished_ts.clone(),
+            })
         });
         oscilloscope_core::record::add_transcript(&mut screen.record, &now, &mut |of| {
-            read(&of.path, of.started.as_deref()).map(std::rc::Rc::new)
+            read(of).map(std::rc::Rc::new)
         });
         let mut app = App::new(false);
         app.selected_path = selected.map(str::to_string);

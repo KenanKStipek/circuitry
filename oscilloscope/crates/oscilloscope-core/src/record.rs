@@ -1276,6 +1276,7 @@ mod tests {
                     transcript: Some(StepTranscript {
                         path: "walk.jsonl".to_string(),
                         started: None,
+                        finished: None,
                     }),
                     ..agent_with(&[], None)
                 }),

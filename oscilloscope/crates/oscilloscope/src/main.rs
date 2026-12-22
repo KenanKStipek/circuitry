@@ -2609,6 +2609,7 @@ fn focused_agent_transcript(
     Some(StepTranscript {
         path,
         started: step.since_ts.clone(),
+        finished: step.finished_ts.clone(),
     })
 }
 
@@ -8967,6 +8968,7 @@ mod tests {
         let expected = Some(StepTranscript {
             path: "/tmp/agent-live-path-test.jsonl".to_string(),
             started: Some("2026-01-01T00:00:00Z".to_string()),
+            finished: None,
         });
         assert_eq!(
             focused_agent_transcript(
@@ -9158,6 +9160,52 @@ mod tests {
         app.tape_fullscreen_step = true;
         let whole = pane(&app, &tape);
         assert_eq!((whole.calls.len(), whole.truncated), (CALLS, false));
+    }
+
+    /// Another run wrote to the file after the step had finished.
+    #[test]
+    fn a_finished_agents_pane_has_none_of_a_later_runs_lines() {
+        let dir = tempfile::tempdir().unwrap();
+        let transcript = dir.path().join("walk.jsonl");
+        let reply =
+            |t: &str, text: &str| serde_json::json!({"t": t, "type": "reply", "text": text});
+        let own = reply("2026-01-01T00:00:02Z", "Done.");
+        let later = reply("2026-01-01T00:05:00Z", "Again.");
+        std::fs::write(&transcript, format!("{own}\n{later}\n")).unwrap();
+
+        let (created, completed) = ("2026-01-01T00:00:01Z", "2026-01-01T00:00:03Z");
+        let state = serde_json::json!({"prime": {
+            "value": null, "meta": {"created_at": created, "completed_at": completed},
+            "walk": {"value": "Done.", "meta": {
+                "created_at": created, "completed_at": completed, "provider": "agent",
+                "raw": {"transcript": transcript},
+            }},
+        }});
+        let plan = PlanTree::empty();
+        let mut model = RunModel::new();
+        let rendered = oscilloscope_core::render::build(
+            "main.yml",
+            "cof",
+            &plan,
+            &mut model,
+            Some(&state),
+            ProcessState::exited(false),
+            0.0,
+            completed,
+            &[],
+        );
+        let mut app = App::new(false);
+        app.screen = oscilloscope_core::screens::Screen::Tape;
+        app.selected_path = Some("prime.walk".to_string());
+        let tape =
+            build_tape_if_active(&mut app, &rendered, &plan, &model, Some(&state), completed);
+        for fullscreen in [false, true] {
+            app.tape_fullscreen_step = fullscreen;
+            let mut cache = TranscriptTailCache::default();
+            let view =
+                tail_focused_transcript(&app, tape.as_ref(), None, None, None, &mut cache).unwrap();
+            assert_eq!(view.last_reply.as_deref(), Some("Done."));
+        }
     }
 
     /// Issue #635: "it keeps at most 2,000 lines" -- pushing well

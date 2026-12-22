@@ -1026,7 +1026,7 @@ mod tests {
         record::add_transcript(&mut screen.record, now, &mut |of| {
             assert_eq!(of.path, "walk.jsonl");
             let view = oscilloscope_core::transcript::step_transcript_view;
-            let view = || view(transcript, false, of.started.as_deref());
+            let view = || view(transcript, false, of);
             (!transcript.is_empty()).then(|| std::rc::Rc::new(view()))
         });
         let ctx = DrawCtx {
