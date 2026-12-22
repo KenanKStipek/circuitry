@@ -16111,9 +16111,8 @@ fn draw_dialog_overlay(
             // whole point of asking to see it in full.
             // The node the details pane is showing (#610: a state-pane
             // selection such as a named report), not the tree's own.
-            let full = details
-                .map(|d| d.path.as_str())
-                .and_then(|p| oscilloscope_core::render::full_value(p, *field, raw_state));
+            let full =
+                details.and_then(|d| oscilloscope_core::render::full_value(d, *field, raw_state));
             let text = vec![Line::from(full.unwrap_or_default())];
             draw_overlay(
                 frame,
@@ -24062,6 +24061,96 @@ mod golden_tests {
             "prime.a",
         );
         insta::assert_snapshot!(text);
+    }
+
+    /// Issue #936: a resumed run's saved step that waits to run again
+    /// shows no value of the earlier run, in the details pane or in
+    /// the `v` overlay; a saved step the run reuses shows its own.
+    #[test]
+    fn the_full_value_overlay_of_a_resumed_run_leaves_out_a_waiting_steps_saved_value() {
+        let dir = tempfile::tempdir().unwrap();
+        let doc = dir.path().join("do.yml");
+        std::fs::write(
+            &doc,
+            "effects:
+  - {name: a, type: tool, provider: json, params: {mode: parse, input: '1'}}
+  - {name: b, type: tool, provider: json, params: {mode: parse, input: '1'}}
+finally:
+  - {name: d, type: tool, provider: json, params: {mode: parse, input: '1'}}
+",
+        )
+        .unwrap();
+        let program =
+            oscilloscope_core::plan::compile(&doc, None, &indexmap::IndexMap::new()).unwrap();
+        let plan = PlanTree::from_program(&program);
+        let mut model = RunModel::new();
+        let state = json!({
+            "prime": {"value": null, "meta": {"created_at": "2026-01-01T00:01:00.5Z", "completed_at": null},
+                "a": {"value": "REUSED-VALUE", "meta": {"created_at": "2026-01-01T00:00:01Z", "completed_at": "2026-01-01T00:00:02Z"}},
+                "b": {"value": null, "meta": {"created_at": "2026-01-01T00:01:01Z", "completed_at": null}},
+                "d": {"value": "SAVED-VALUE", "meta": {"created_at": "2026-01-01T00:00:03Z", "completed_at": "2026-01-01T00:00:04Z"}}
+            },
+            "runtime": {"last_run": {"run_id": "r2", "started_at": "2026-01-01T00:01:00Z", "completed_at": null}}
+        });
+        let rendered = render::build_folded(
+            "do.yml",
+            "cof",
+            &plan,
+            &mut model,
+            Some(&state),
+            ProcessState::Running,
+            1.0,
+            "2026-01-01T00:01:02Z",
+            &[],
+            true,
+            &std::collections::BTreeSet::new(),
+        );
+        let test_theme = crate::theme::Theme::for_name(crate::theme::ThemeName::Terminal);
+        let test_ctx = DrawCtx {
+            theme: &test_theme,
+            theme_banner: None,
+            zone: &test_zone(),
+            no_animation: false,
+        };
+        let overlay = |path: &str| {
+            let details = render::details_for(path, &plan, &model, Some(&state));
+            let mut app = App::new(false);
+            app.screen = oscilloscope_core::screens::Screen::Flow;
+            app.selected_path = Some(path.to_string());
+            app.follow = false;
+            app.dialog = Dialog::FullValue(oscilloscope_core::render::FullValueField::Value);
+            let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
+            terminal
+                .draw(|f| {
+                    draw(
+                        f,
+                        &rendered,
+                        Some(&details),
+                        &[],
+                        &mut app,
+                        Some(&state),
+                        &test_ctx,
+                        0,
+                        "2026-01-01T00:01:02Z",
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
+                    )
+                })
+                .unwrap();
+            let buffer = terminal.backend().buffer().clone();
+            (0..buffer.area.height)
+                .flat_map(|y| (0..buffer.area.width).map(move |x| (x, y)))
+                .map(|at| buffer[at].symbol().to_string())
+                .collect::<String>()
+        };
+        let reused = overlay("prime.a");
+        assert!(reused.contains("REUSED-VALUE"), "{reused}");
+        let waiting = overlay("prime.d");
+        assert!(waiting.contains("full value"), "{waiting}");
+        assert!(!waiting.contains("SAVED-VALUE"), "{waiting}");
     }
 
     #[test]
