@@ -1034,11 +1034,10 @@ fn build_token_bar(
     // even with no `--events` to confirm it -- this reads `flat`
     // alone, no `rows`/`--events` involved at all, so it also catches
     // a step `rows` doesn't yet classify as `Running` for some other
-    // reason. Never double-counts a path the loop above already
-    // counted; never counts a node whose own `meta.live` has gone
-    // stale (an interrupted run's own leftover, DESIGN.md), since a
-    // stale summary's `updated_at` has stopped moving and so is never
-    // within 5 seconds of a `now` sampled well afterwards.
+    // reason. A row that may still be running counts however long its
+    // agent has been quiet (issue #952). Never double-counts a path
+    // the loop above already counted; never counts an interrupted
+    // run's own leftover (DESIGN.md), whose step can't be running.
     for (path, node) in flat {
         if counted_agent_paths.contains(path.as_str()) {
             continue;
@@ -1046,7 +1045,15 @@ fn build_token_bar(
         if node.completed_at.is_some() {
             continue;
         }
-        if node.live.as_ref().is_some_and(|live| live.is_recent(now)) {
+        let may_be_running = || {
+            rows.iter()
+                .any(|row| row.path == *path && row.status.kind.may_be_running())
+        };
+        if node
+            .live
+            .as_ref()
+            .is_some_and(|live| live.is_recent(now) || may_be_running())
+        {
             agents_running += 1;
         }
     }
@@ -6085,7 +6092,30 @@ mod tests {
     /// gone stale, even though the node itself still has no
     /// `completed_at`.
     #[test]
-    fn a_stale_meta_live_heartbeat_does_not_count_as_an_agent_in_flight() {
+    fn an_ended_runs_leftover_meta_live_does_not_count_as_an_agent_in_flight() {
+        let plan = PlanTree::empty();
+        let mut model = RunModel::new();
+        let state = json!({"prime": {"value": null, "meta": {"completed_at": null},
+            "agent1": {"value": null, "meta": {"created_at": "2026-10-08T11:46:43Z", "completed_at": null,
+                "live": {"updated_at": "2026-10-08T11:46:50Z"}}}
+        }});
+        let rendered = build(
+            "do-thing.yml",
+            "cof",
+            &plan,
+            &mut model,
+            Some(&state),
+            ProcessState::exited(true),
+            1.0,
+            "2026-10-08T11:52:55Z",
+            &[],
+        );
+        assert_eq!(rendered.token_bar.agents_running, 0);
+    }
+
+    /// Issue #952: an agent in a long model turn is still in flight.
+    #[test]
+    fn a_quiet_agent_in_a_running_run_counts_as_an_agent_in_flight() {
         let plan = PlanTree::empty();
         let mut model = RunModel::new();
         let state = json!({"prime": {"value": null, "meta": {"completed_at": null},
@@ -6103,7 +6133,7 @@ mod tests {
             "2026-10-08T11:52:55Z",
             &[],
         );
-        assert_eq!(rendered.token_bar.agents_running, 0);
+        assert_eq!(rendered.token_bar.agents_running, 1);
     }
 
     fn named_loop_with_one_prompt_program() -> electricity_bytecode::Program {

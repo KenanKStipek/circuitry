@@ -456,8 +456,8 @@ pub enum FocusDetail {
     /// A `tool` step whose own `provider` is `"agent"` (DESIGN.md's
     /// token-bar rule). `live` carries `meta.live` (issue #637) for as
     /// long as the agent tool is tracking the session -- running, or
-    /// an interrupted run's own stale leftover (`AgentLive::is_recent`
-    /// tells the two apart); it is `None` once the step has finished
+    /// an interrupted run's own leftover (`stopped` tells the two
+    /// apart); it is `None` once the step has finished
     /// normally, at which point the generic [`FocusedStep::tokens`],
     /// [`FocusedStep::cost_usd`] and [`FocusedStep::value`] already
     /// carry its totals the same way any other tool step's do, and
@@ -472,18 +472,19 @@ pub enum FocusDetail {
         /// never set at all.
         asked: Option<String>,
         live: Option<Box<crate::model::AgentLive>>,
-        /// `live.is_some()` and its own `updated_at` is no longer
-        /// within 5 seconds of `now` (`AgentLive::is_recent`) -- an
-        /// interrupted run's own leftover `meta.live`, never removed
-        /// because nothing was left running to remove it
-        /// (`docs/plugins/agent.md`: "a watcher shows it as
-        /// stopped"). Computed once here, from the same `now` this
-        /// step was built with, so a front end never needs its own
-        /// wall clock to tell a stale summary from a live one.
-        stale: bool,
+        /// `live.is_some()` on a step that can't be running any more
+        /// (`StatusKind::may_be_running`) -- an interrupted run's own
+        /// leftover `meta.live`, never removed because nothing was
+        /// left running to remove it (`docs/plugins/agent.md`: "a
+        /// watcher shows it as stopped").
+        stopped: bool,
+        /// How long a still-running session has published nothing
+        /// (`AgentLive::quiet_s`, issue #952), from the same `now`
+        /// this step was built with -- `None` once it is `stopped`.
+        quiet_s: Option<f64>,
         /// How long `live.current_tool` has been running, from its
         /// own `started_at` to `now` (issue #647) -- `None` while
-        /// `stale` (nothing is actually running any more to time) or
+        /// `stopped` (nothing is actually running any more to time) or
         /// with no `current_tool`/unparsable `started_at` at all.
         current_tool_elapsed_s: Option<f64>,
         note: &'static str,
@@ -789,12 +790,17 @@ pub(crate) fn build_focused_step(
     let agent = is_agent_row(row, flat, plan);
     let detail = if agent {
         let live = node.and_then(|n| n.live.clone()).map(Box::new);
-        let stale = live.as_deref().is_some_and(|l| !l.is_recent(now));
+        let running = row.status.kind.may_be_running();
+        let stopped = live.is_some() && !running;
+        let quiet_s = live
+            .as_deref()
+            .filter(|_| running)
+            .and_then(|l| l.quiet_s(now));
         // Issue #647: only while the session is actually running is
-        // its current tool call actually running too -- once stale,
+        // its current tool call actually running too -- once stopped,
         // `current_tool` is whatever was last in flight when the
         // session was interrupted, not something still ticking.
-        let current_tool_elapsed_s = (!stale)
+        let current_tool_elapsed_s = (!stopped)
             .then(|| live.as_deref().and_then(|l| l.current_tool.as_ref()))
             .flatten()
             .and_then(|t| duration_seconds(&t.started_at, now));
@@ -802,7 +808,8 @@ pub(crate) fn build_focused_step(
         FocusDetail::Agent {
             asked: node.and_then(|n| agent_asked_text(n.meta)),
             live,
-            stale,
+            stopped,
+            quiet_s,
             current_tool_elapsed_s,
             note: AGENT_LIVE_DATA_NOTE,
             raw_transcript: raw.transcript,
@@ -1529,13 +1536,16 @@ pub(crate) fn tape_unit(largest_usual: Option<u64>) -> u64 {
 /// whole `what` string once the pane is too narrow for all of it)
 /// drops exactly this list's own tail first, never reordering
 /// anything itself. Before the very first `meta.live` write (no
-/// `live` at all), the elapsed time alone. A stale leftover
-/// (`AgentLive::is_recent` false, issue #637: an interrupted run's
-/// own leftover) reads `stopped` in place of the tool and context
+/// `live` at all), the elapsed time alone. A session that has
+/// published nothing for a while says so right after its turn
+/// (`quiet 41s`, issue #952). An agent that can't be running
+/// (`may_be_running` false, issue #637: an interrupted run's own
+/// leftover) reads `stopped` in place of the tool and context
 /// figures, which nothing is still producing.
 fn tape_running_agent_what(
     duration_s: Option<f64>,
     live: &crate::model::AgentLive,
+    may_be_running: bool,
     now: &str,
 ) -> String {
     let mut what = duration_s
@@ -1555,7 +1565,7 @@ fn tape_running_agent_what(
             None => format!("attempt {attempt}"),
         });
     }
-    if !live.is_recent(now) {
+    if !may_be_running {
         what.push_str(" · stopped");
         if let Some(turn_word) = turn_word {
             what.push_str(&format!(" · {turn_word}"));
@@ -1564,6 +1574,9 @@ fn tape_running_agent_what(
     }
     if let Some(turn_word) = turn_word {
         what.push_str(&format!(" · {turn_word}"));
+    }
+    if let Some(quiet_s) = live.quiet_s(now) {
+        what.push_str(&format!(" · {}", crate::model::agent_quiet_text(quiet_s)));
     }
     if let Some(current) = &live.current_tool {
         match crate::observe::duration_seconds(&current.started_at, now) {
@@ -2617,20 +2630,19 @@ fn tape_row_content(
                     row.status.kind,
                     StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued
                 );
-                // Issue #637's own stale leftover (`stopped · turn
+                // Issue #637's own leftover (`stopped · turn
                 // 4`) must also show for an interrupted run: once
                 // Ctrl-C/SIGTERM lands, the status moves straight to
                 // `Cancelled`/`Aborted` with no `completed_at` ever
                 // written, but `meta.live` is still the node's last
-                // word, so it reads the same as a stale leftover
-                // caught mid-run.
+                // word.
                 let has_leftover_live =
                     matches!(row.status.kind, StatusKind::Cancelled | StatusKind::Aborted)
                         && node.is_some_and(|n| n.live.is_some());
                 if is_running || has_leftover_live {
                     match node.and_then(|n| n.live.clone()) {
                         Some(live) => (
-                            tape_running_agent_what(row.duration_s, &live, now),
+                            tape_running_agent_what(row.duration_s, &live, is_running, now),
                             None,
                             tokens,
                         ),
@@ -9211,18 +9223,17 @@ mod tests {
         assert_eq!(what, "1m12s · turn 1 · attempt 2");
     }
 
-    /// A stale leftover (`AgentLive::is_recent` false, issue #637: an
-    /// interrupted run's own leftover) reads `stopped` in place of
-    /// the tool and context figures.
+    /// Issue #952: a running agent whose record is 41 seconds old is
+    /// in a long model turn, not stopped.
     #[test]
-    fn tape_row_content_shows_stopped_for_a_stale_agent_leftover() {
+    fn tape_row_content_shows_how_long_a_running_agent_has_been_quiet() {
         let flat = flat_from(
             json!({"prime": {"value": null, "meta": {"completed_at": null},
                 "fixer": {"value": null, "meta": {
                     "created_at": "2026-01-01T11:51:42Z", "completed_at": null, "provider": "agent",
                     "live": {
-                        "engine": "pi", "turns": 4, "updated_at": "2026-01-01T11:40:00Z",
-                        "current_tool": {"name": "bash", "started_at": "2026-01-01T11:39:00Z"},
+                        "engine": "pi", "turns": 4, "updated_at": "2026-01-01T11:52:13Z",
+                        "current_tool": {"name": "bash", "started_at": "2026-01-01T11:52:12Z"},
                         "context_tokens": 41000
                     }
                 }}
@@ -9240,10 +9251,10 @@ mod tests {
             false,
             "2026-01-01T11:52:54Z",
         );
-        assert_eq!(what, "1m12s · stopped · turn 4");
+        assert_eq!(what, "1m12s · turn 4 · quiet 41s · bash 42.0s · ctx 41k");
     }
 
-    /// The same stale leftover also shows for an interrupted run: once
+    /// The leftover of an interrupted run reads `stopped`: once
     /// Ctrl-C/SIGTERM lands, the status moves straight to `Cancelled`
     /// with no `completed_at` ever written, but the node keeps the
     /// same `meta.live` a still-running session would have had.
@@ -9265,17 +9276,13 @@ mod tests {
         let model = RunModel::new();
         let mut row = running_agent_row();
         row.status.kind = StatusKind::Cancelled;
-        let (what, _preview, _tokens) = tape_row_content(
-            &row,
-            &flat,
-            &plan,
-            &model,
-            None,
-            false,
-            false,
-            "2026-01-01T11:52:54Z",
-        );
-        assert_eq!(what, "1m12s · stopped · turn 4");
+        // Stopped from the moment the run ends, however recent the
+        // record still is.
+        for now in ["2026-01-01T11:40:01Z", "2026-01-01T11:52:54Z"] {
+            let (what, _preview, _tokens) =
+                tape_row_content(&row, &flat, &plan, &model, None, false, false, now);
+            assert_eq!(what, "1m12s · stopped · turn 4");
+        }
     }
 
     /// `tape_running_agent_what`'s own " · "-separated pieces are in
@@ -9293,7 +9300,7 @@ mod tests {
             "context_tokens": 41000, "context_window": 200000
         }))
         .unwrap();
-        let full = tape_running_agent_what(Some(72.0), &live, "2026-01-01T11:52:54Z");
+        let full = tape_running_agent_what(Some(72.0), &live, true, "2026-01-01T11:52:54Z");
         assert_eq!(full, "1m12s · turn 4 · bash 12.0s · ctx 41k/200k");
         let no_context = tape_running_agent_what(
             Some(72.0),
@@ -9302,6 +9309,7 @@ mod tests {
                 "current_tool": {"name": "bash", "started_at": "2026-01-01T11:52:42Z"}
             }))
             .unwrap(),
+            true,
             "2026-01-01T11:52:54Z",
         );
         assert!(full.starts_with(&no_context), "{full:?} vs {no_context:?}");
@@ -9311,6 +9319,7 @@ mod tests {
                 "engine": "pi", "turns": 4, "updated_at": "2026-01-01T11:52:54Z"
             }))
             .unwrap(),
+            true,
             "2026-01-01T11:52:54Z",
         );
         assert!(
@@ -9323,6 +9332,7 @@ mod tests {
                 "updated_at": "2026-01-01T11:52:54Z"
             }))
             .unwrap(),
+            true,
             "2026-01-01T11:52:54Z",
         );
         assert!(
@@ -9999,7 +10009,7 @@ mod tests {
     /// once stale, which is what tells `agent_live_lines` to show
     /// `last: <tool>` instead.
     #[test]
-    fn a_stale_leftover_current_tool_gets_no_elapsed() {
+    fn a_stopped_agents_current_tool_gets_no_elapsed() {
         let plan = PlanTree::empty();
         let flat = flat_from(
             json!({"prime": {"value": null, "meta": {"completed_at": null},
@@ -10018,7 +10028,7 @@ mod tests {
             label: "fix".to_string(),
             kind: RowKind::Tool,
             status: RowStatus {
-                kind: StatusKind::Running,
+                kind: StatusKind::Cancelled,
                 skip_reason: None,
                 retrying: false,
             },
@@ -10028,8 +10038,7 @@ mod tests {
             has_children: false,
         };
         let model = RunModel::new();
-        // Long after the heartbeat -- `is_recent` reads this leftover
-        // as stale, the same as a stopped run viewed much later.
+        // The run was interrupted with the tool call in flight.
         let step = build_focused_step(
             &row,
             &flat,
@@ -10042,11 +10051,11 @@ mod tests {
         );
         match step.detail {
             FocusDetail::Agent {
-                stale,
+                stopped,
                 current_tool_elapsed_s,
                 ..
             } => {
-                assert!(stale);
+                assert!(stopped);
                 assert_eq!(current_tool_elapsed_s, None);
             }
             other => panic!("expected Agent, got {other:?}"),
@@ -10099,11 +10108,11 @@ mod tests {
         );
         match step.detail {
             FocusDetail::Agent {
-                stale,
+                stopped,
                 current_tool_elapsed_s,
                 ..
             } => {
-                assert!(!stale);
+                assert!(!stopped);
                 assert!((current_tool_elapsed_s.unwrap() - 24.0).abs() < 1e-9);
             }
             other => panic!("expected Agent, got {other:?}"),
@@ -10406,13 +10415,13 @@ mod tests {
         match step.detail {
             FocusDetail::Agent {
                 live: Some(live),
-                stale,
+                stopped,
                 ..
             } => {
                 assert_eq!(live.engine, Some("pi".to_string()));
                 assert_eq!(live.turns, Some(14));
                 assert!(live.is_recent("2026-10-08T11:52:55Z"));
-                assert!(!stale);
+                assert!(!stopped);
             }
             other => panic!("expected a populated Agent detail, got {other:?}"),
         }
@@ -10420,10 +10429,9 @@ mod tests {
 
     /// An interrupted run's own leftover `meta.live` (no
     /// `completed_at`, no further heartbeat) still fills `live` --
-    /// the front end, not this builder, decides running vs stopped
-    /// from `AgentLive::is_recent` -- but it must read as stale here.
+    /// the step's own status is what says it stopped.
     #[test]
-    fn an_interrupted_agents_leftover_live_summary_reads_as_stale() {
+    fn an_interrupted_agents_leftover_live_summary_reads_as_stopped() {
         let plan = PlanTree::empty();
         let model = RunModel::new();
         let flat = flat_from(
@@ -10436,7 +10444,8 @@ mod tests {
                 }}
             }}),
         );
-        let row = agent_row("prime.agent1");
+        let mut row = agent_row("prime.agent1");
+        row.status.kind = StatusKind::Cancelled;
         let step = build_focused_step(
             &row,
             &flat,
@@ -10450,14 +10459,37 @@ mod tests {
         match step.detail {
             FocusDetail::Agent {
                 live: Some(live),
-                stale,
+                stopped,
+                quiet_s,
                 ..
             } => {
                 assert!(!live.is_recent("2026-10-08T11:52:55Z"));
-                assert!(stale);
+                assert!(stopped);
+                assert_eq!(quiet_s, None);
             }
             other => panic!("expected a populated Agent detail, got {other:?}"),
         }
+
+        // The same record on a step that is still running is quiet.
+        row.status.kind = StatusKind::Running;
+        let step = build_focused_step(
+            &row,
+            &flat,
+            &plan,
+            &model,
+            None,
+            "2026-10-08T11:47:31Z",
+            None,
+            &base_header(),
+        );
+        assert!(matches!(
+            step.detail,
+            FocusDetail::Agent {
+                stopped: false,
+                quiet_s: Some(41.0),
+                ..
+            }
+        ));
     }
 
     /// A finished agent step has no `meta.live` left at all (removed

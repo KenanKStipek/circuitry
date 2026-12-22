@@ -2331,9 +2331,15 @@ ct⋯`) the way a prompt row's own reply preview still cuts by
 character -- only once a single remaining piece still doesn't fit
 on its own does this fall back to cutting it by character too.
 Before the agent tool's very first `meta.live` write, the elapsed
-time alone; a stale leftover (`AgentLive::is_recent` false, #637's
-interrupted-run case, including one an interrupted run itself left
-behind) reads `stopped` in place of the tool and context figures.
+time alone. The agent tool writes only when something happens in the
+session, so a long model turn leaves the record untouched: past a few
+seconds the row says so right after its turn (`turn 12 · quiet 41s`,
+issue #952). `stopped`, in place of the tool and context figures, is
+only for a step that can't be running (`StatusKind::may_be_running`
+false: it ended, or the run ended or was interrupted, #637). The pane,
+the Flow's card and Selected pane, the Signal's Now pane and the All
+tiles follow the same rule, and a quiet agent still counts in the
+header's `N agents`.
 A finished agent's own row (`screens::tape_finished_agent_what`)
 reads its turns, tool calls and files/lines changed from
 `meta.raw`, same cut-from-the-right rule; a failed session keeps

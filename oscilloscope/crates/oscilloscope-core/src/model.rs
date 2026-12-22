@@ -176,15 +176,32 @@ impl AgentLive {
     /// `--events` to confirm it. Once the process that would keep
     /// writing it is gone (an interrupted run's leftover `meta.live`),
     /// `updated_at` stops moving and this reads `false` within a few
-    /// seconds -- the same leftover summary then reads as stopped,
-    /// never as running, with no need to know anything about the
-    /// run's own process state.
+    /// seconds. It reads `false` during a long model turn too: the
+    /// agent tool writes only when something happens in the session,
+    /// so this alone never means the agent stopped
+    /// ([`StatusKind::may_be_running`] decides that).
     pub fn is_recent(&self, now: &str) -> bool {
         let Some(updated_at) = self.updated_at.as_deref() else {
             return false;
         };
         crate::observe::duration_seconds(updated_at, now).is_some_and(|secs| secs.abs() <= 5.0)
     }
+
+    /// How long ago this record was last written, once that is more
+    /// than the few seconds [`Self::is_recent`] allows (issue #952) --
+    /// `None` while it is recent, or with no readable `updated_at`.
+    pub fn quiet_s(&self, now: &str) -> Option<f64> {
+        let updated_at = self.updated_at.as_deref()?;
+        crate::observe::duration_seconds(updated_at, now).filter(|&secs| secs > 5.0)
+    }
+}
+
+/// `quiet 41s`, for a running agent's row, pane and Flow card alike.
+pub fn agent_quiet_text(quiet_s: f64) -> String {
+    if quiet_s < 60.0 {
+        return format!("quiet {}s", quiet_s.max(0.0).floor());
+    }
+    format!("quiet {}", crate::format::format_duration(quiet_s))
 }
 
 /// A streamed prompt effect's own `meta.live` (issue #674's own
@@ -1165,6 +1182,16 @@ pub enum StatusKind {
     Skipped,
     Cancelled,
     Aborted,
+}
+
+impl StatusKind {
+    /// A step that hasn't ended, in a run that hasn't either.
+    pub fn may_be_running(self) -> bool {
+        matches!(
+            self,
+            StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued
+        )
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -3679,6 +3706,21 @@ mod tests {
             ..Default::default()
         };
         assert!(!live.is_recent("2026-10-08T11:52:55Z"));
+    }
+
+    /// Issue #952: past the recent window a record has a quiet time,
+    /// whole seconds under a minute.
+    #[test]
+    fn quiet_s_starts_after_the_recent_window_and_reads_in_whole_seconds() {
+        let live = AgentLive {
+            updated_at: Some("2026-10-08T11:52:50Z".to_string()),
+            ..AgentLive::default()
+        };
+        assert_eq!(live.quiet_s("2026-10-08T11:52:55Z"), None);
+        assert_eq!(live.quiet_s("2026-10-08T11:53:31Z"), Some(41.0));
+        assert_eq!(AgentLive::default().quiet_s("2026-10-08T11:53:31Z"), None);
+        assert_eq!(agent_quiet_text(41.7), "quiet 41s");
+        assert_eq!(agent_quiet_text(65.0), "quiet 1m05s");
     }
 
     #[test]

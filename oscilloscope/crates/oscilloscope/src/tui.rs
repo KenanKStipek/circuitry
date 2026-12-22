@@ -5150,18 +5150,16 @@ fn tape_normal_detail_lines_and_prompt_end(
     }
 
     if let oscilloscope_core::screens::FocusDetail::Agent {
-        stale,
+        stopped,
+        quiet_s,
         live,
         note,
         raw_tool_calls,
         ..
     } = &step.detail
     {
-        if *stale {
-            lines.push(tape_detail_line(
-                vec![Span::styled("stopped", muted)],
-                width,
-            ));
+        if let Some(text) = agent_idle_text(*stopped, *quiet_s) {
+            lines.push(tape_detail_line(vec![Span::styled(text, muted)], width));
         }
         let running = matches!(
             step.status.kind,
@@ -13399,18 +13397,16 @@ fn focused_step_full_lines(
     }
 
     if let FocusDetail::Agent {
-        stale,
+        stopped,
+        quiet_s,
         live,
         note,
         raw_tool_calls,
         ..
     } = &step.detail
     {
-        if *stale {
-            lines.push(tape_detail_line(
-                vec![Span::styled("stopped", muted)],
-                width,
-            ));
+        if let Some(text) = agent_idle_text(*stopped, *quiet_s) {
+            lines.push(tape_detail_line(vec![Span::styled(text, muted)], width));
         }
         let running = matches!(
             step.status.kind,
@@ -13444,6 +13440,16 @@ fn focused_step_full_lines(
     lines.extend(focused_meta_lines(step, width, ctx, meta_unfolded));
 
     lines
+}
+
+/// The line an agent's pane leads its transcript with when nothing is
+/// coming from the session: `stopped` once it can't be running,
+/// `quiet 41s` while it can (issue #952).
+fn agent_idle_text(stopped: bool, quiet_s: Option<f64>) -> Option<String> {
+    if stopped {
+        return Some("stopped".to_string());
+    }
+    quiet_s.map(oscilloscope_core::model::agent_quiet_text)
 }
 
 /// One Agent block field line (issue #703's rule 3): an eight-cell
@@ -16451,11 +16457,15 @@ fn flow_selected_step_lines(
     // asked:/doing:/produced: shape, which only Prompt/Tool/Plain
     // steps still use below.
     if let FocusDetail::Agent {
-        stale, live, note, ..
+        stopped,
+        quiet_s,
+        live,
+        note,
+        ..
     } = &step.detail
     {
-        if *stale {
-            lines.push(Line::styled("stopped", dim));
+        if let Some(text) = agent_idle_text(*stopped, *quiet_s) {
+            lines.push(Line::styled(text, dim));
         }
         let note_reserved = usize::from(live.is_none() && running);
         let error_reserved = usize::from(step.error.is_some());
@@ -21473,7 +21483,7 @@ mod golden_tests {
     /// field this module itself never reads stays at its own default.
     fn agent_focused_step(
         live: Option<oscilloscope_core::model::AgentLive>,
-        stale: bool,
+        stopped: bool,
         current_tool_elapsed_s: Option<f64>,
         status_kind: StatusKind,
     ) -> oscilloscope_core::screens::FocusedStep {
@@ -21490,7 +21500,8 @@ mod golden_tests {
             detail: FocusDetail::Agent {
                 asked: None,
                 live: live.map(Box::new),
-                stale,
+                stopped,
+                quiet_s: None,
                 current_tool_elapsed_s,
                 note: AGENT_LIVE_DATA_NOTE,
                 raw_transcript: None,
@@ -22632,7 +22643,7 @@ mod golden_tests {
             "current_tool": {"name": "bash", "started_at": "2026-01-01T11:46:50Z"}
         }))
         .unwrap();
-        let step = agent_focused_step(Some(live), true, None, StatusKind::Running);
+        let step = agent_focused_step(Some(live), true, None, StatusKind::Cancelled);
         let lines = agent_block_lines(&step, None, &ctx, "2026-01-01T11:52:54Z", None);
         let text = lines
             .iter()
@@ -22642,6 +22653,52 @@ mod golden_tests {
         assert!(text.contains("bash"), "{text}");
         assert!(!text.contains("24.0s"), "{text}");
         assert!(!text.contains("running"), "{text}");
+    }
+
+    /// Issue #952: the pane's own line for an agent nothing is coming
+    /// from, the same in the Tape's pane, the full-screen step and the
+    /// Flow's Selected pane.
+    #[test]
+    fn a_quiet_agents_pane_says_how_long_and_a_stopped_ones_says_stopped() {
+        let theme = crate::theme::Theme::for_name(crate::theme::ThemeName::Terminal);
+        let zone = test_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: false,
+        };
+        let live = oscilloscope_core::model::AgentLive::from_value(&json!({
+            "engine": "pi", "turns": 12
+        }))
+        .unwrap();
+        let now = "2026-01-01T11:52:54Z";
+        let text = |lines: Vec<Line<'static>>| {
+            lines
+                .iter()
+                .map(|l| l.to_string())
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let mut step = agent_focused_step(Some(live.clone()), false, None, StatusKind::Running);
+        if let oscilloscope_core::screens::FocusDetail::Agent { quiet_s, .. } = &mut step.detail {
+            *quiet_s = Some(41.0);
+        }
+        let stopped = agent_focused_step(Some(live), true, None, StatusKind::Cancelled);
+        for (step, word, other) in [
+            (&step, "quiet 41s", "stopped"),
+            (&stopped, "stopped", "quiet"),
+        ] {
+            for pane in [
+                text(focused_step_full_lines(step, None, now, false, 80, &ctx)),
+                text(flow_selected_step_lines(
+                    step, None, &ctx, now, None, 60, false,
+                )),
+            ] {
+                assert!(pane.contains(word), "{pane}");
+                assert!(!pane.contains(other), "{pane}");
+            }
+        }
     }
 
     /// Issue #641: two tool calls genuinely running at once (neither
