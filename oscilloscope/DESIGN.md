@@ -1751,10 +1751,10 @@ reports is a decision, not a phase.
 nearest second: now, plus what is left of the running phase's usual time
 (nothing once it is over it; with several running, the largest
 remainder), plus the usual time of every waiting phase that did work in
-at least half of the pool's runs. A waiting phase that did work in fewer, but in at least one, is
-named after the time on the Totals row instead: `ETA 17:49:29, +17s if
-fix runs (4 of 10)`. A phase the run went past, or on the branch it
-didn't take, isn't waiting. An ended run shows its end time, so the
+at least half of the pool's runs. A waiting phase that did work in
+fewer, but in at least one, is named after the time on the Totals row
+instead: `ETA 17:49:29, +17s if fix runs (4 of 10)`. A phase the run
+went past, or on the branch it didn't take, isn't waiting. An ended run shows its end time, so the
 `tape--ended--120x30` and `tape--failed--120x30` frames, which were drawn
 with `ETA —`, now show `12:50:52` and `12:48:49`, their runs' end times.
 With no usual time for any phase there is no ETA: the row reads `ETA —`,

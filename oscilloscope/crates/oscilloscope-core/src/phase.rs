@@ -517,9 +517,10 @@ mod tests {
         }});
         let now = "2026-10-08T17:48:02Z";
         let eta = run_eta(&phases, Some(&state), &RunModel::new(), &plan, now);
+        let utc = chrono::FixedOffset::east_opt(0).unwrap();
         assert_eq!(
-            eta.eta_ts(now).as_deref(),
-            Some("2026-10-08T17:49:29+00:00"),
+            crate::format::format_clock_time(&eta.eta_ts(now).unwrap(), &utc).as_deref(),
+            Some("17:49:29"),
             "{eta:?}"
         );
         let [fix] = &eta.rarer[..] else {
