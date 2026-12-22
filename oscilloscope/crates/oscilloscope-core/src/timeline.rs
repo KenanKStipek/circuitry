@@ -64,7 +64,8 @@ pub struct TimelinePhase {
     pub name: String,
     pub status: StatusKind,
     pub time_s: Option<f64>,
-    /// `None` for a phase that hasn't started.
+    /// `None` for a phase that hasn't started, and for one a resumed run
+    /// has from before its own start.
     pub span: Option<Span>,
     /// What failed, warned and was decided in it, so far when it runs.
     pub hangers: Rc<[Hanger]>,
@@ -103,9 +104,9 @@ pub(crate) fn build_timeline(host: &str, ctx: &TrackCtx<'_>) -> Timeline {
         .unwrap_or(ctx.now);
     let since_start = |ts: &str| {
         let since = parse_instant(ts)?.signed_duration_since(run_start?);
-        Some((since.num_microseconds()? as f64 / 1e6).max(0.0))
+        Some(since.num_microseconds()? as f64 / 1e6)
     };
-    let length_s = since_start(run_end).unwrap_or(0.0);
+    let length_s = since_start(run_end).unwrap_or(0.0).max(0.0);
     let (steps, phases) = level_steps(host, ctx);
     let hangers = phase_hangers(host, &steps, &phases, ctx);
     let phases = phases
@@ -155,11 +156,14 @@ fn marks_of(hangers: &[Hanger], since_start: &dyn Fn(&str) -> Option<f64>) -> Ve
         .enumerate()
         .flat_map(|(nth, hanger)| hanger.times().iter().map(move |ts| (nth, ts)))
         .filter_map(|(nth, ts)| Some((at_s(ts)?, nth)))
+        // A resumed run's own time begins with its start.
+        .filter(|&(at_s, _)| at_s >= 0.0)
         .collect()
 }
 
-/// When a step ran, `None` when it hasn't started. One without times of
-/// its own ran from the first of its steps to the last.
+/// When a step ran, `None` when it hasn't started, or had finished before
+/// this run, a resumed one, did. One without times of its own ran from
+/// the first of its steps to the last.
 fn span_of(
     row: &Row,
     length_s: f64,
@@ -176,8 +180,7 @@ fn span_of(
                 .filter_map(|r| started_at(r, ctx))
                 .min_by_key(|ts| parse_instant(ts))
         })
-        .and_then(|ts| since_start(&ts))?
-        .min(length_s);
+        .and_then(|ts| since_start(&ts))?;
     let end_s = if is_live(row.status.kind) {
         length_s
     } else {
@@ -190,6 +193,10 @@ fn span_of(
             // Cut off with the run.
             .unwrap_or(length_s)
     };
+    if end_s < 0.0 {
+        return None;
+    }
+    let start_s = start_s.clamp(0.0, length_s);
     Some(Span {
         start_s,
         end_s: end_s.clamp(start_s, length_s),
@@ -503,22 +510,51 @@ mod tests {
     const DOCUMENT: &str = "name: main
 effects:
   - {type: tool, name: fetch, provider: shell, params: {command: \"true\", allowed_commands: [\"true\"]}}
+  - {type: report, name: note, level: warning, message: low disk}
+  - {type: if, name: gate, if: {mode: cel, expr: \"1 > 2\"}, then: [{type: report, message: going on}]}
+  - {type: if, if: {mode: cel, expr: \"2 > 3\"}, then: [{type: report, message: going on}]}
   - type: dynamic
     name: fan
     flow: tree
+    on_error: continue
     effects:
       - {type: tool, name: one, provider: shell, params: {command: \"true\", allowed_commands: [\"true\"]}}
       - {type: tool, name: two, provider: shell, params: {command: \"true\", allowed_commands: [\"true\"]}}
   - {type: tool, name: last, provider: shell, params: {command: \"true\", allowed_commands: [\"true\"]}}
 ";
 
-    fn timeline_of(state: &Value, now: &str) -> Timeline {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("main.yml");
-        std::fs::write(&file, DOCUMENT).unwrap();
-        let program = crate::plan::compile(&file, None, &indexmap::IndexMap::new()).unwrap();
-        let plan = crate::plan::PlanTree::from_program(&program);
+    fn at(second: u32) -> String {
+        format!("2026-01-01T00:00:{second:02}Z")
+    }
+
+    /// A node from one second to another, or still running.
+    fn ran(from: u32, to: Option<u32>, more: Value) -> Value {
+        let mut node =
+            json!({"value": null, "meta": {"created_at": at(from), "completed_at": to.map(at)}});
+        let meta = node["meta"].as_object_mut().unwrap();
+        meta.extend(more.as_object().unwrap().clone());
+        node
+    }
+
+    fn run_of(steps: Value) -> Value {
+        let mut state = json!({"prime": {"meta": {"created_at": at(0), "completed_at": null}}});
+        let prime = state["prime"].as_object_mut().unwrap();
+        prime.extend(steps.as_object().unwrap().clone());
+        state
+    }
+
+    fn fan_of(from: u32, to: Option<u32>, more: Value, one: Value, two: Value) -> Value {
+        let mut fan = ran(from, to, more);
+        (fan["one"], fan["two"]) = (one, two);
+        fan
+    }
+
+    fn views_of(state: &Value, events: &[Value], now: &str) -> (crate::track::Track, Timeline) {
+        let plan = crate::track::tests::plan_of(DOCUMENT);
         let mut model = crate::model::RunModel::new();
+        for event in events {
+            model.observe_event(&crate::observe::parse_event(event).unwrap());
+        }
         let rendered = crate::render::build_folded(
             "main.yml",
             "watch",
@@ -532,7 +568,7 @@ effects:
             true,
             &Default::default(),
         );
-        let (_, timeline) = crate::rail::build_level_views(
+        let (track, timeline) = crate::rail::build_level_views(
             &rendered.unfolded_rows,
             &crate::model::flatten_state(state),
             &plan,
@@ -544,12 +580,57 @@ effects:
             "prime",
             true,
         );
-        timeline.unwrap()
+        (track, timeline.unwrap())
+    }
+
+    fn timeline_of(state: &Value, now: &str) -> Timeline {
+        views_of(state, &[], now).1
+    }
+
+    /// The marks of the phase `name`: when, and what they stand for.
+    fn marks(timeline: &Timeline, name: &str) -> Vec<(f64, String)> {
+        let phase = timeline.phases.iter().find(|p| p.name == name).unwrap();
+        let text = |nth: usize| match &phase.hangers[nth] {
+            Hanger::Failed { name, handled, .. } => format!("{name} failed, handled: {handled}"),
+            hanger => hanger.words(),
+        };
+        phase.marks.iter().map(|&(s, nth)| (s, text(nth))).collect()
+    }
+
+    /// The run resumed at second 20: `fetch` is from before, and so are
+    /// `one` and `gate`; `fan` goes on.
+    #[test]
+    fn what_a_resumed_run_has_from_before_is_not_on_its_scale() {
+        let state = run_of(json!({
+            "fetch": ran(0, Some(3), json!({"provider": "shell"})),
+            "gate": ran(4, Some(4), json!({"branch": "else"})),
+            "fan": fan_of(5, Some(26), json!({}),
+                ran(5, Some(9), json!({"provider": "shell"})),
+                ran(21, Some(26), json!({"provider": "shell"}))),
+            "last": ran(26, None, json!({"provider": "shell"})),
+        }));
+        let resumed = json!({"v": 1, "ts": at(20), "ev": "run_start", "run_id": "r2"});
+        let (_, timeline) = views_of(&state, &[resumed], &at(30));
+        assert_eq!(timeline.length_s, 10.0);
+        let phases: Vec<_> = timeline
+            .phases
+            .iter()
+            .map(|p| (p.name.as_str(), p.time_s, p.span, p.at_once))
+            .collect();
+        let span = |start_s: f64, end_s: f64| Some(Span { start_s, end_s });
+        assert_eq!(
+            phases,
+            [
+                ("fetch", Some(3.0), None, 0),
+                ("fan", Some(21.0), span(0.0, 6.0), 1),
+                ("last", Some(4.0), span(6.0, 10.0), 1),
+            ]
+        );
+        assert_eq!(marks(&timeline, "fetch"), []);
     }
 
     #[test]
     fn only_a_phase_whose_calls_overlapped_has_them_and_a_waiting_one_no_span() {
-        let at = |second: u32| format!("2026-01-01T00:00:{second:02}Z");
         let tool = |from: u32, to: Option<u32>| json!({"value": null, "meta": {"created_at": at(from), "completed_at": to.map(at), "provider": "shell"}});
         let state = json!({"prime": {
             "meta": {"created_at": at(0), "completed_at": null},

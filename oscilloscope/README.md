@@ -588,7 +588,8 @@ says which level is shown (`run › rounds 2 of ≤6`).
   every row, those with the least time in them are left out first.
 
 There `↑↓` selects a call and `←→` a phase; while osi follows a running
-run, `←→` moves long names sideways.
+run, `←→` moves long names sideways. In a resumed run, a phase that had
+finished before it began has only its name and its time.
 
 The Selected pane (bottom left, or bottom right at 100 columns and up)
 shows whichever pass, station or decision is selected: a pass as

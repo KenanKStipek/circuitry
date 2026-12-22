@@ -4711,6 +4711,9 @@ while it is shown, along with the track and from the same index of the rows (`tr
 - **Phases.** Every phase has a line. When there are more phases than rows, the ones drawn include the
   selected one, else the followed or running one. Where two marks share a cell, an unhandled failure
   is drawn over a handled one, then a warning, then a decision.
+- **A resumed run.** The scale begins with this run's own start (`run_start`). A phase that finished before it
+  has no span, marks or words, like one that is waiting, and its line still reads its time; a call that did
+  isn't among the calls. A phase that goes on in this run has its span from the scale's first cell.
 - **Marks and words.** Both come from the phase's hangers (above), a running phase's so far among them, so a
   phase reads the same words here and below its station. An unnamed `if` has no node, but both engines write
   a `decision` line for it: it has a `◆` at the line's time, and reads its condition when it took `else`
