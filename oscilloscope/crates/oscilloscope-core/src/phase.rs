@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
+use chrono::SubsecRound;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -56,10 +57,12 @@ pub struct RunEta {
 }
 
 impl RunEta {
-    /// The ETA as a clock time.
+    /// The ETA as a clock time, to the nearest second: a clock time is
+    /// drawn without its fraction, which would show it up to a second
+    /// early.
     pub fn eta_ts(&self, now: &str) -> Option<String> {
         let left = chrono::Duration::milliseconds((self.remaining_s? * 1000.0).round() as i64);
-        Some((parse_instant(now)? + left).to_rfc3339())
+        Some((parse_instant(now)? + left).round_subsecs(0).to_rfc3339())
     }
 }
 
@@ -514,10 +517,9 @@ mod tests {
         }});
         let now = "2026-10-08T17:48:02Z";
         let eta = run_eta(&phases, Some(&state), &RunModel::new(), &plan, now);
-        assert!(
-            eta.eta_ts(now)
-                .unwrap()
-                .starts_with("2026-10-08T17:49:28.97"),
+        assert_eq!(
+            eta.eta_ts(now).as_deref(),
+            Some("2026-10-08T17:49:29+00:00"),
             "{eta:?}"
         );
         let [fix] = &eta.rarer[..] else {

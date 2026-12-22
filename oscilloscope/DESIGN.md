@@ -1747,11 +1747,11 @@ to show (just no whole-run one, until 3 runs of the new version exist).
 did work) and `worked_runs` of `runs`. An `if` that holds nothing but
 reports is a decision, not a phase.
 
-**The ETA** (`phase::run_eta`) is one clock time on every screen: now,
-plus what is left of the running phase's usual time (nothing once it is
-over it; with several running, the largest remainder), plus the usual
-time of every waiting phase that did work in at least half of the pool's
-runs. A waiting phase that did work in fewer, but in at least one, is
+**The ETA** (`phase::run_eta`) is one clock time on every screen, to the
+nearest second: now, plus what is left of the running phase's usual time
+(nothing once it is over it; with several running, the largest
+remainder), plus the usual time of every waiting phase that did work in
+at least half of the pool's runs. A waiting phase that did work in fewer, but in at least one, is
 named after the time on the Totals row instead: `ETA 17:49:29, +17s if
 fix runs (4 of 10)`. A phase the run went past, or on the branch it
 didn't take, isn't waiting. An ended run shows its end time, so the
