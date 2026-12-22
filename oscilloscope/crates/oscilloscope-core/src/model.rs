@@ -3147,8 +3147,9 @@ impl RunModel {
     /// have no earlier step: the run reuses each finished one on its
     /// own. A tree loop's passes all run again once the loop starts.
     /// A saved node whose step events say this run has started is
-    /// left out too: the state read here is older than that start.
-    /// With no plan there is no order to go by, and every node stays.
+    /// left out too, plan or no plan: the state read here is older
+    /// than that start. With no plan there is no order to go by, and
+    /// every other node stays.
     fn note_saved_nodes(
         &mut self,
         state: &Value,
@@ -3172,7 +3173,7 @@ impl RunModel {
             .map(|(path, _)| path)
             .collect();
         self.has_saved_nodes = !saved.is_empty();
-        if saved.is_empty() || !plan.has_plan() {
+        if saved.is_empty() {
             return;
         }
         let mut started: BTreeSet<&str> = self.started_at.keys().map(String::as_str).collect();
@@ -3210,7 +3211,7 @@ impl RunModel {
         };
         let waiting: BTreeSet<String> = saved
             .into_iter()
-            .filter(|path| started.contains(path.as_str()) || runs_again(path))
+            .filter(|path| started.contains(path.as_str()) || (plan.has_plan() && runs_again(path)))
             .cloned()
             .collect();
         self.waiting_saved_nodes = waiting;

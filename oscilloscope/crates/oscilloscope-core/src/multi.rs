@@ -1405,6 +1405,7 @@ mod tests {
             ended_at: started_at.to_string(),
             outcome: crate::history::Outcome::Ok,
             wall_s,
+            resumed: false,
             effects_run: 1,
             tokens_sent: 100,
             tokens_received: 50,
