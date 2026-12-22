@@ -1088,7 +1088,10 @@ are equivalent; `on_error: fail` (the default) re-raises either way,
 - **`meta.exit_code`** means a process exit code, and only that. For the
   plugins that wrap a binary/subprocess (`ffmpeg`, `shell`, `git`, `gh`,
   `ripgrep`, and the rest of that family) it's that process's exit code,
-  and a non-zero exit fails the step unless `allow_nonzero: true`. Every
+  and a non-zero exit fails the step unless `allow_nonzero: true`. A step
+  that failed this way records the code too, with `meta.stdout` and
+  `meta.stderr` left null; a step that failed without an exit code (a
+  timeout, a binary that isn't there, a cancelled step) leaves it null. Every
   other plugin — including the HTTP-family, `mcp_client`, and the
   soft-outcome ones below — always leaves it `None`: it is never an HTTP
   status or a soft 0/1/2 flag.
@@ -1102,9 +1105,8 @@ are equivalent; `on_error: fail` (the default) re-raises either way,
   keeps it out of state. Empty or invalid stdout fails the effect, naming the exit code and
   quoting the first 200 characters of stdout; `meta.stdout`, `meta.stderr` and `meta.exit_code`
   still record the real values, also under `on_error: continue` — the same fields a *successful*
-  run of the same tool always records. (A non-zero exit without `allow_nonzero` has no such
-  values to record either way: it fails before a result exists, and `meta.stdout`/`stderr`/
-  `exit_code` stay null.) Deeply nested stdout fails the same way, never as
+  run of the same tool always records. (A non-zero exit without `allow_nonzero` fails before
+  stdout is parsed: it records `meta.exit_code`, and `meta.stdout`/`stderr` stay null.) Deeply nested stdout fails the same way, never as
   an uncaught recursion error. With `allow_nonzero: true` a non-zero exit's stdout is parsed
   the same way and `meta.exit_code` keeps the code. `parse: ""` is the same as omitting it
   (off) — a template that renders empty doesn't fail the effect. Any other `parse` value fails
@@ -1816,8 +1818,9 @@ Then each effect type's own extra keys, in this order:
   shape the complete record keeps under the node.
 - **`tool`:** `expect` (this attempt's own `meta.expect`, or `null` when the check didn't run),
   then `exit_code` and `status_code`, each only for a provider that sets it on the node at all
-  (every tool sets `exit_code`, `null` for a non-process plugin; only the HTTP-family providers
-  ever set `status_code`).
+  (every tool sets `exit_code`: the code its process exited with, also when that failed the
+  attempt, and `null` for a non-process plugin or an attempt that ended without an exit code,
+  such as a timeout; only the HTTP-family providers ever set `status_code`).
 - **`prompt`:** `fallback_attempts` — that attempt's own provider tries (the
   `provider`/`provider_fallbacks` chain tried within this one attempt), each entry carrying its
   own `error_code`/`http_status` the same way the top-level field does — then `tokens_sent` and

@@ -187,7 +187,7 @@ time, tokens and reply are in osi's model today. New to the Tape:
 | cost of a step | `meta.cost_usd`; `meta.live.cost_usd` for a running agent |
 | item names | `meta.pass_labels`, else the loop's item, by the Flow's rule |
 | result | `meta.stdout`, the step's `value`, and an agent's `meta.raw` (`turns`, `tool_calls`, `files_changed`, `lines_added`, `lines_removed`) |
-| a failure's exit code | `meta.exit_code`; **missing** on a failed step in the fixture, where the code is only in the text of `meta.error` |
+| a failure's exit code | `meta.exit_code`; `null` on a failed step in the fixture, recorded before the engines set it (#963); there the code is only in the text of `meta.error` |
 | an agent's tool calls | the transcript, which osi already reads into calls with target, outcome and time |
 | what the agent said before a call | the same transcript; osi keeps only the last reply, so each reply **has to be kept** with the call after it |
 
@@ -1028,7 +1028,7 @@ carry one); no colour at all leaves bold, dim and the glyphs, which is why every
 | Usual tokens and time per step; usual total and wall time | Tape, Signal, Store, totals, ETA | run history (`history.rs` records `tokens_sent`/`tokens_received` and timing per step) | a median-of-tokens query beside the p50/p90 times; whether a phase did work (§2.3); the ETA from the phases' usual times (§3.5) in place of the whole run's (#649) |
 | Engine, version, pid | header, Run Started | `run_start` (`engine`, `pid`, `orchestration`) | none |
 | Config file | the registry | known to osi when it launched the run | **not in `run_start`**: add `config`; the registry below carries it for attached runs |
-| Exit code of a failed tool | Tape result | `meta.exit_code` | **empty** on a failed step in the `lanes/` fixture; the code is only in the text of `meta.error` |
+| Exit code of a failed tool | Tape result | `meta.exit_code` | none; `null` on a failed step in the `lanes/` fixture, recorded before the engines set it (#963) |
 | What an agent said before each tool call | Tape, under a running agent | the transcript (`reply`, then `tool_start`) | osi keeps only the last reply |
 | Phase track, lanes and ETA of every run | Runs | the Flow's model (§2.3) | built today for the open run only |
 | Time and cached part of an agent's turn | the Runs clock | the transcript has the times | **not in the state** |
