@@ -2554,7 +2554,7 @@ mod tests {
     }
 
     #[test]
-    fn esc_returns_to_select_only_when_opened_from_runs() {
+    fn esc_returns_to_runs_only_when_opened_from_there() {
         let rows = [row("prime.a", 1, StatusKind::Done)];
         let visible: Vec<&Row> = rows.iter().collect();
         let mut app = App::new(true);
