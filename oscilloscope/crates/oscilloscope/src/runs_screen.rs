@@ -2,8 +2,13 @@
 //! (`design/tui-design.md` §2.5), from [`oscilloscope_core::runs`].
 
 use crate::flow_track::{Spans, Styles, doing_spans, run_lines, window};
+use crate::keys::RunsState;
 use crate::theme::Theme;
-use crate::tui::{DrawCtx, tape_deviation_style, tape_glyph, tape_glyph_style};
+use crate::tui::{
+    DrawCtx, HELP_OVERLAY_HEIGHT, HELP_OVERLAY_WIDTH, MIN_HEIGHT, MIN_WIDTH, draw_key_bar,
+    draw_too_small, fill_border_rows, help_cell, help_row, tape_block_title, tape_deviation_style,
+    tape_glyph, tape_glyph_style, tape_help_row,
+};
 use oscilloscope_core::diff::parse_instant;
 use oscilloscope_core::format;
 use oscilloscope_core::history::Outcome;
@@ -20,7 +25,7 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::Paragraph;
+use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 
 /// Where a run's own rows start in the pane.
 const INDENT: usize = 5;
@@ -728,6 +733,266 @@ pub fn selectable(screen: &RunsScreen, width: u16) -> usize {
     }
 }
 
+/// Every run osi knows of (`tui-design.md` §2.5), the whole screen.
+pub fn draw_runs(
+    frame: &mut Frame,
+    screen: &RunsScreen,
+    state: &RunsState,
+    scan_enabled: bool,
+    now: &str,
+    ctx: &DrawCtx,
+) {
+    let area = frame.area();
+    if let Some(bg) = ctx.theme.background {
+        let background = Style::default().bg(bg).fg(ctx.theme.text);
+        frame.render_widget(Block::default().style(background), area);
+    }
+    if area.width < MIN_WIDTH || area.height < MIN_HEIGHT {
+        draw_too_small(frame, area, ctx);
+        return;
+    }
+    let row = |y: u16| Rect {
+        y: area.y + y,
+        height: 1,
+        ..area
+    };
+    draw_header_band(frame, row(0), screen, now, ctx);
+    let pane = Rect {
+        height: area.height - 3,
+        ..row(1)
+    };
+    let border = ctx.theme.border_focused;
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_set(ratatui::symbols::border::ROUNDED)
+        .title(tape_block_title("Runs", border, ctx))
+        .border_style(Style::default().fg(border));
+    let inner = block.inner(pane);
+    frame.render_widget(block, pane);
+    if screen.keys().is_empty() {
+        frame.render_widget(Paragraph::new(no_runs_lines(scan_enabled, ctx)), inner);
+    } else {
+        draw_runs_list(frame, inner, screen, state.cursor, now, ctx);
+    }
+    let status = row(area.height - 2);
+    let says = |text: &str| Line::styled(format!(" {text}"), Style::default().fg(ctx.theme.text));
+    if let Some(note) = &state.note {
+        frame.render_widget(Paragraph::new(says(note)), status);
+    } else if screen.newest_finished().is_some() {
+        draw_runs_status_line(frame, status, screen, now, ctx);
+    } else if screen.running.is_empty() {
+        let text = "nothing running · looking again every 2s";
+        frame.render_widget(Paragraph::new(says(text)), status);
+    }
+    draw_key_bar(
+        frame,
+        row(area.height - 1),
+        &[
+            ("↑↓", "Select"),
+            ("enter", "Open"),
+            ("x", "Dismiss"),
+            ("?", "Help"),
+            ("q", "Quit"),
+        ],
+        ctx,
+    );
+    if state.help_open {
+        draw_runs_help(frame, ctx);
+    }
+}
+
+fn status_style(kind: StatusKind, theme: &Theme) -> Style {
+    let fg = |color| Style::default().fg(color);
+    match kind {
+        StatusKind::Running => bold(fg(theme.accent_primary)),
+        StatusKind::Failed => fg(theme.status_failed),
+        _ => fg(theme.status_done),
+    }
+}
+
+/// `osi  Runs · ● 3 Running · ✓ 1 Ended · ✗ 1 Failed`, the counts alone
+/// where their words don't fit.
+fn draw_header_band(frame: &mut Frame, area: Rect, screen: &RunsScreen, now: &str, ctx: &DrawCtx) {
+    let theme = ctx.theme;
+    let fg = |color| Style::default().fg(color);
+    let left = |words: bool| -> Spans {
+        let mut out: Spans = vec![
+            (" osi  ".to_string(), bold(fg(theme.accent_primary))),
+            ("Runs".to_string(), fg(theme.text)),
+        ];
+        let mut item = |text: String, style: Style| {
+            out.push((" · ".to_string(), fg(theme.dim)));
+            out.push((text, style));
+        };
+        if screen.running.is_empty() {
+            item("◌ Nothing Running".to_string(), bold(fg(theme.fg_muted)));
+        }
+        for (glyph, count, word, kind) in header_counts(screen) {
+            if count > 0 {
+                let word = if words {
+                    format!(" {word}")
+                } else {
+                    String::new()
+                };
+                item(format!("{glyph} {count}{word}"), status_style(kind, theme));
+            }
+        }
+        out
+    };
+    let mut right = Spans::new();
+    if let Some(name) = ctx.theme_banner {
+        right.push((format!("theme: {name}  "), fg(theme.dim)));
+    }
+    let chip = fg(theme.on_accent).bg(theme.accent_secondary);
+    right.push(("  RUNS  ".to_string(), chip));
+    let clock = format::format_clock_time(now, ctx.zone).unwrap_or_default();
+    right.push((format!("  {clock} "), fg(theme.statusbar_fg)));
+    let room = (area.width as usize).saturating_sub(spans_width(&right));
+    let mut spans = left(true);
+    if spans_width(&spans) >= room {
+        spans = left(false);
+    }
+    let gap = room.saturating_sub(spans_width(&spans));
+    spans.push((" ".repeat(gap), Style::default()));
+    spans.extend(right);
+    let line: Vec<Span> = spans
+        .into_iter()
+        .map(|(text, style)| Span::styled(text, style))
+        .collect();
+    let base = fg(theme.statusbar_fg).bg(theme.statusbar_bg);
+    frame.render_widget(Paragraph::new(Line::from(line)).style(base), area);
+}
+
+/// No run at all: where osi looked, and the ways to start one.
+fn no_runs_lines(scan_enabled: bool, ctx: &DrawCtx) -> Vec<Line<'static>> {
+    let text = Style::default().fg(ctx.theme.text);
+    let muted = Style::default().fg(ctx.theme.fg_muted);
+    let looked = if scan_enabled {
+        "registry · process scan · live state in cwd · history"
+    } else {
+        "registry · history"
+    };
+    let mut lines = vec![
+        Line::from(vec![
+            Span::styled(" Looked ", muted),
+            Span::styled(looked, text),
+        ]),
+        Line::from(vec![
+            Span::styled(" Found  ", muted),
+            Span::styled("0 runs", text),
+        ]),
+        Line::default(),
+        Line::styled(" Start One", bold(text)),
+    ];
+    for (command, does) in [
+        ("osi demo.yml config.json", "run a document and attach"),
+        ("osi watch ./run", "attach to a run directory"),
+        ("osi --engine electricity …", "run on the Rust engine"),
+    ] {
+        lines.push(Line::styled(format!(" {command:<29}{does}"), muted));
+    }
+    lines
+}
+
+/// Runs' `?`.
+fn draw_runs_help(frame: &mut Frame, ctx: &DrawCtx) {
+    let area = frame.area();
+    let popup = Rect {
+        x: area.x + 2,
+        y: area.y + 5,
+        width: HELP_OVERLAY_WIDTH.min(area.width.saturating_sub(2)),
+        height: HELP_OVERLAY_HEIGHT.min(area.height.saturating_sub(5)),
+    };
+    let theme = ctx.theme;
+    let surface = Style::default().bg(theme.bg_surface);
+    let border = theme.border_focused;
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_set(ratatui::symbols::border::ROUNDED)
+        .title(tape_block_title("Help · Runs", border, ctx))
+        .border_style(surface.fg(border))
+        .style(surface);
+    let inner = block.inner(popup);
+    frame.render_widget(Clear, popup);
+    frame.render_widget(block, popup);
+    fill_border_rows(frame, inner, border);
+    let content = Rect {
+        x: inner.x + 1,
+        width: inner.width.saturating_sub(1),
+        ..inner
+    };
+    let width = content.width;
+    let text = Style::default().fg(theme.text);
+    let muted = Style::default().fg(theme.fg_muted);
+    let mut rows: Vec<Vec<Line>> = [
+        ("↑ ↓", "select a run", "enter", "open its Flow"),
+        ("j k", "same as ↑ ↓", "esc", "from a run: back here"),
+        ("Home End", "first / last run", "g G", "same as Home/End"),
+        ("x", "dismiss a finished run", "X", "dismiss all finished"),
+        ("u", "Combined Signal", "T", "colour theme"),
+        ("?", "this help", "q", "quit; the runs go on"),
+    ]
+    .iter()
+    .map(|(k1, d1, k2, d2)| tape_help_row(k1, d1, k2, d2, ctx, width))
+    .collect();
+    rows.push(vec![Line::default()]);
+    rows.push(vec![Line::styled("Key", muted)]);
+    for (symbol, style, means, symbol2, style2, means2) in [
+        (
+            "●",
+            status_style(StatusKind::Running, theme),
+            "running",
+            "✓",
+            status_style(StatusKind::Done, theme),
+            "ended, or a phase done",
+        ),
+        (
+            "✗",
+            status_style(StatusKind::Failed, theme),
+            "failed",
+            "·",
+            Style::default().fg(theme.dim),
+            "a phase ahead",
+        ),
+        (
+            "╠═ ╚═",
+            text,
+            "side by side, a row each",
+            "╶ ╴",
+            muted,
+            "a heading",
+        ),
+        (
+            "↑ ↓",
+            text,
+            "sent · received",
+            "USUAL",
+            muted,
+            "against earlier runs",
+        ),
+        ("≈ ~", text, "an estimate", "≥", text, "at least"),
+        (
+            "❯",
+            status_style(StatusKind::Running, theme),
+            "the selected run",
+            "›",
+            muted,
+            "path separator",
+        ),
+        ("⋯", muted, "a name cut short", "", muted, ""),
+    ] {
+        rows.push(help_row(
+            help_cell(symbol, style),
+            help_cell(means, text),
+            help_cell(symbol2, style2),
+            help_cell(means2, text),
+            width,
+        ));
+    }
+    let lines = rows.concat();
+    frame.render_widget(Paragraph::new(lines).style(surface), content);
+}
+
 /// Runs' list and its Totals row, inside the pane's border.
 pub fn draw_runs_list(
     frame: &mut Frame,
@@ -848,7 +1113,7 @@ fn totals_spans(view: &View, screen: &RunsScreen) -> Spans {
 /// `Order status · build › repo-a › edit finished · ↑28.5k ↓238 · 0.4s
 /// ago`: the tokens go first when it doesn't fit, then the middle of the
 /// step's place.
-pub fn draw_runs_status_line(
+fn draw_runs_status_line(
     frame: &mut Frame,
     area: Rect,
     screen: &RunsScreen,
@@ -903,7 +1168,7 @@ pub fn draw_runs_status_line(
 }
 
 /// The header band's counts of the running and the undismissed runs.
-pub fn header_counts(screen: &RunsScreen) -> [(char, usize, &'static str, StatusKind); 3] {
+fn header_counts(screen: &RunsScreen) -> [(char, usize, &'static str, StatusKind); 3] {
     let count = |state| screen.count(state);
     [
         (

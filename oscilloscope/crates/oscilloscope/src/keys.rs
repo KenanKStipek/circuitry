@@ -86,10 +86,10 @@ pub enum Action {
     CycleTheme,
     /// `esc` on a run opened from the Select screen (issue #698,
     /// §2.5: "`esc` from the run comes back here") -- never fires
-    /// unless `App::opened_from_select` is set, so a plain `osi
+    /// unless `App::opened_from_runs` is set, so a plain `osi
     /// <doc>`/`osi watch` run's own `esc` (already unbound at this
     /// level) is unaffected.
-    BackToSelect,
+    BackToRuns,
 }
 
 /// How long one warning holds the status line.
@@ -126,10 +126,10 @@ pub struct App {
     /// — it only ever detaches.
     pub is_watch: bool,
     /// Set when this run was attached from the Select screen (issue
-    /// #698): `esc` then returns there (`Action::BackToSelect`)
+    /// #698): `esc` then returns there (`Action::BackToRuns`)
     /// instead of doing nothing, the one difference from a plain
     /// `osi watch`'s own key handling.
-    pub opened_from_select: bool,
+    pub opened_from_runs: bool,
     /// Why this run has no plan (issue #933), when its document
     /// couldn't be compiled: the status line says so (DESIGN.md
     /// §6.3h). `None` with a plan, or with no document at all.
@@ -429,7 +429,7 @@ impl App {
             dialog: Dialog::None,
             help_page: HelpPage::default(),
             is_watch,
-            opened_from_select: false,
+            opened_from_runs: false,
             plan_notice: None,
             warnings: Default::default(),
             warning_since: None,
@@ -1087,10 +1087,10 @@ impl App {
         // bindings below -- checked here rather than added as a
         // `KeyCode::Esc` arm further down, since every screen's own
         // Store/Flow/Signal guards above a plain match arm would
-        // otherwise need to repeat the same `opened_from_select`
+        // otherwise need to repeat the same `opened_from_runs`
         // check themselves.
-        if key.code == KeyCode::Esc && self.opened_from_select {
-            return Action::BackToSelect;
+        if key.code == KeyCode::Esc && self.opened_from_runs {
+            return Action::BackToRuns;
         }
         match key.code {
             // Issue #716: `Tab` moves focus between the Tape's own
@@ -1882,350 +1882,114 @@ fn matches_or_has_match(rows: &[Row], row: &Row, pred: &dyn Fn(&Row) -> bool) ->
     rows.iter().any(|r| r.path.starts_with(&prefix) && pred(r))
 }
 
-/// The Select screen's own key/cursor state (issue #698, §2.5/§4):
-/// `cursor` indexes `Row::All` + every running row when something's
-/// running, or [`oscilloscope_core::select::RecentRow`] otherwise --
-/// the same index space [`crate::main`]'s own loop already built the
-/// two lists in, never mixed across a refresh that switches between
-/// them. Pure: [`Self::handle_key`] takes every list-shaped fact it
-/// needs as a plain argument, so a test drives it with no real
-/// terminal and no real [`oscilloscope_core::discovery::DiscoveredRun`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SelectState {
+/// Runs' own keys and cursor (`tui-design.md` §2.5). The cursor stays on
+/// its run, by the run's key, when the rows move.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct RunsState {
     pub cursor: usize,
+    pub key: Option<String>,
     pub help_open: bool,
+    /// Why the last key did nothing, on the status line until the next.
+    pub note: Option<String>,
 }
 
-impl SelectState {
-    pub fn new(cursor: usize) -> Self {
-        SelectState {
-            cursor,
-            help_open: false,
-        }
-    }
-}
-
-/// What [`SelectState::handle_key`] decided, for `main.rs`'s own loop
-/// to act on -- `AttachRun`/`AttachRecent` carry the chosen row's
-/// index into whichever list is current, never the row itself (this
-/// module holds neither list, only the cursor into one).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SelectKeyOutcome {
+pub enum RunsKeyOutcome {
     None,
     Quit(u8),
-    AttachRun(usize),
-    AttachRecent(usize),
-    /// `enter` on row 0 (`All`, issue #698's own All screen):
-    /// `runs_empty` is never true when this fires -- the empty
-    /// Select has no such row at all.
-    OpenAll,
-    /// `T` (issue #714): cycle the theme, on this screen too.
-    CycleTheme,
-}
-
-impl SelectState {
-    /// One key's worth of the Select screen's own behaviour (issue
-    /// #698 §4): `↑↓`/`j`/`k`/`Home`/`End`/
-    /// `g`/`G` move and clamp `cursor` at `[0, max_index]`; `enter`
-    /// attaches (ignored on `All`, row 0, and on a Recent Runs row
-    /// that isn't `openable`); `q` quits at once with exit 0; a raw
-    /// Ctrl-C (`Char('c')` with the `CONTROL` modifier -- the same
-    /// reason `App::handle_key`'s own doc comment gives: raw mode
-    /// turns a real Ctrl-C into this, never a distinct key code)
-    /// quits with exit 130, checked before `help_open` gets a look at
-    /// it, same as everywhere else this repository handles it; any
-    /// other key while `help_open` merely closes it. `0`-`3` and a
-    /// plain `c` do nothing here (Select attaches nothing of its own
-    /// to switch a screen or cancel).
-    pub fn handle_key(
-        &mut self,
-        code: KeyCode,
-        modifiers: KeyModifiers,
-        runs_empty: bool,
-        max_index: usize,
-        cursor_recent_openable: bool,
-    ) -> SelectKeyOutcome {
-        if code == KeyCode::Char('c') && modifiers.contains(KeyModifiers::CONTROL) {
-            self.help_open = false;
-            return SelectKeyOutcome::Quit(130);
-        }
-        // Issue #714: `T` cycles the theme even with Help open,
-        // without closing it -- checked before the "any other key
-        // closes Help" fallback below, the same way Ctrl-C is.
-        if code == KeyCode::Char('T') {
-            return SelectKeyOutcome::CycleTheme;
-        }
-        if self.help_open {
-            self.help_open = false;
-            return SelectKeyOutcome::None;
-        }
-        match code {
-            KeyCode::Char('q') => SelectKeyOutcome::Quit(0),
-            KeyCode::Char('?') => {
-                self.help_open = true;
-                SelectKeyOutcome::None
-            }
-            KeyCode::Up | KeyCode::Char('k') => {
-                self.cursor = self.cursor.saturating_sub(1);
-                SelectKeyOutcome::None
-            }
-            KeyCode::Down | KeyCode::Char('j') => {
-                self.cursor = (self.cursor + 1).min(max_index);
-                SelectKeyOutcome::None
-            }
-            KeyCode::Home | KeyCode::Char('g') => {
-                self.cursor = 0;
-                SelectKeyOutcome::None
-            }
-            KeyCode::End | KeyCode::Char('G') => {
-                self.cursor = max_index;
-                SelectKeyOutcome::None
-            }
-            KeyCode::Enter => {
-                if runs_empty {
-                    if cursor_recent_openable {
-                        SelectKeyOutcome::AttachRecent(self.cursor)
-                    } else {
-                        SelectKeyOutcome::None
-                    }
-                } else if self.cursor > 0 {
-                    SelectKeyOutcome::AttachRun(self.cursor - 1)
-                } else {
-                    // Row 0 is `All`: `enter` opens the All screen
-                    // (issue #698).
-                    SelectKeyOutcome::OpenAll
-                }
-            }
-            // `0`-`3` and `c` do nothing here (§5: no run attached to
-            // switch a screen or cancel); `esc` likewise has nowhere
-            // on this screen to go back to.
-            _ => SelectKeyOutcome::None,
-        }
-    }
-}
-
-/// The All screen's own key/focus state (issue #698, §2.6/§4):
-/// `screen` is shared by every tile at once (`0`-`3`); `focus`
-/// indexes the *current page's* own real tiles, `[0, page_run_
-/// count)` -- never the grid's own slot count, which also counts a
-/// trailing `… n more` tile that nothing can focus. Pure, like
-/// [`SelectState`]: a caller resolves `focus` to an absolute run
-/// index (`page_offset + focus`) and page transitions on its own,
-/// so a test drives every key with no real grid or terminal
-/// involved.
-#[derive(Debug, Clone, PartialEq)]
-pub struct AllState {
-    pub screen: oscilloscope_core::screens::Screen,
-    pub focus: usize,
-    pub page: usize,
-    pub help_open: bool,
-    /// The shared Signal scale across every run (never 0, and only
-    /// ever growing) -- kept here, rather than local to one leg of
-    /// the All loop, so it survives `esc` from an opened run back
-    /// into a fresh grid instead of collapsing back to its starting
-    /// floor.
-    pub shared_sent_top: u64,
-    pub shared_received_top: u64,
-    /// The Combined Signal's own shared scale (issue #698's `u`) --
-    /// kept here rather than local to one leg of the Combined loop,
-    /// so it survives `enter`/`esc` round trips through an opened
-    /// run the same way the grid's own tiles' shared scale does.
-    pub combined_sent_top: u64,
-    pub combined_received_top: u64,
-    /// Set when `u` bounced straight back here because the
-    /// terminal was too small for the Combined Signal's own layout
-    /// -- shown once on the grid's own status line, then cleared,
-    /// the same shape the Signal screen's own bounce to the Tape
-    /// below 80 columns already has, just with a note where that
-    /// one needs none (a resize can put a user back on the Tape
-    /// with no explanation needed; here `u` looked like it did
-    /// nothing at all otherwise).
-    pub combined_too_small_note: Option<String>,
-}
-
-impl AllState {
-    pub fn new() -> Self {
-        AllState {
-            screen: oscilloscope_core::screens::Screen::Tape,
-            focus: 0,
-            page: 0,
-            help_open: false,
-            shared_sent_top: oscilloscope_core::multi::shared_signal_axis_starting_top(600),
-            shared_received_top: oscilloscope_core::multi::shared_signal_axis_starting_top(80),
-            combined_sent_top: oscilloscope_core::multi::shared_signal_axis_starting_top(600),
-            combined_received_top: oscilloscope_core::multi::shared_signal_axis_starting_top(80),
-            combined_too_small_note: None,
-        }
-    }
-}
-
-impl Default for AllState {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-/// What [`AllState::handle_key`] decided.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AllKeyOutcome {
-    None,
-    Quit(u8),
-    /// `enter` on the focused tile -- the caller resolves this
-    /// page-relative index to an absolute run index.
-    Open(usize),
-    /// `esc`: back to Select.
-    BackToSelect,
+    Open,
+    Dismiss,
+    DismissAll,
     /// `u`: the Combined Signal.
     Combined,
-    /// `T` (issue #714): cycle the theme, on this screen too.
     CycleTheme,
 }
 
-impl AllState {
-    /// One key's worth of the All screen's own behaviour (issue
-    /// #698, §2.6/§4): `0`-`3` set `screen`; `←→↑↓` move `focus`
-    /// within the current page's own `columns` x rows grid, wrapping
-    /// at the page's own edges (never crossing a page -- that's
-    /// `PageUp`/`PageDown`'s own job); `enter` opens
-    /// the focused tile; `u` opens the Combined Signal;
-    /// `esc` goes back to Select; `q` quits at once
-    /// (watching only, never a confirm); a raw Ctrl-C quits with
-    /// exit 130, checked first, same reasoning as everywhere else
-    /// this repository handles it. `page_run_count` is how many real
-    /// tiles the *current* page actually has (at most `columns *
-    /// rows`, fewer on a last page that doesn't fill it, or one
-    /// fewer still while a `… n more` tile takes the last slot).
+impl RunsState {
+    /// Puts the cursor back on its run among `keys`, the runs it can
+    /// reach. A run that is gone leaves the cursor where it was.
+    pub fn follow(&mut self, keys: &[&str]) {
+        let found = self
+            .key
+            .as_deref()
+            .and_then(|key| keys.iter().position(|k| *k == key));
+        self.cursor = found
+            .unwrap_or(self.cursor)
+            .min(keys.len().saturating_sub(1));
+        self.key = keys.get(self.cursor).map(|key| (*key).to_string());
+    }
+
+    /// `run_count` is how many runs the cursor can reach. Ctrl-C and `T`
+    /// act with Help open too; any other key closes it.
     pub fn handle_key(
         &mut self,
         code: KeyCode,
         modifiers: KeyModifiers,
-        columns: usize,
-        page_run_count: usize,
-        page_count: usize,
-    ) -> AllKeyOutcome {
+        run_count: usize,
+    ) -> RunsKeyOutcome {
         if code == KeyCode::Char('c') && modifiers.contains(KeyModifiers::CONTROL) {
-            self.help_open = false;
-            return AllKeyOutcome::Quit(130);
+            return RunsKeyOutcome::Quit(130);
         }
-        // Issue #714: `T` cycles the theme even with Help open,
-        // without closing it -- same placement as `SelectState`'s
-        // own.
         if code == KeyCode::Char('T') {
-            return AllKeyOutcome::CycleTheme;
+            return RunsKeyOutcome::CycleTheme;
         }
+        self.note = None;
         if self.help_open {
             self.help_open = false;
-            return AllKeyOutcome::None;
+            return RunsKeyOutcome::None;
         }
-        let columns = columns.max(1);
-        let max_focus = page_run_count.saturating_sub(1);
-        match code {
-            KeyCode::Char('q') => AllKeyOutcome::Quit(0),
+        let last = run_count.saturating_sub(1);
+        let to = match code {
+            KeyCode::Char('q') => return RunsKeyOutcome::Quit(0),
             KeyCode::Char('?') => {
                 self.help_open = true;
-                AllKeyOutcome::None
+                return RunsKeyOutcome::None;
             }
-            KeyCode::Esc => AllKeyOutcome::BackToSelect,
-            KeyCode::Char('0') => {
-                self.screen = oscilloscope_core::screens::Screen::Tape;
-                AllKeyOutcome::None
+            KeyCode::Enter if run_count > 0 => return RunsKeyOutcome::Open,
+            KeyCode::Char('x') => {
+                // The row below takes the dismissed run's place.
+                self.key = None;
+                return RunsKeyOutcome::Dismiss;
             }
-            KeyCode::Char('1') => {
-                self.screen = oscilloscope_core::screens::Screen::Signal;
-                AllKeyOutcome::None
-            }
-            KeyCode::Char('2') => {
-                self.screen = oscilloscope_core::screens::Screen::Flow;
-                AllKeyOutcome::None
-            }
-            KeyCode::Char('3') => {
-                self.screen = oscilloscope_core::screens::Screen::Store;
-                AllKeyOutcome::None
-            }
-            KeyCode::PageDown => {
-                if page_count > 0 {
-                    self.page = (self.page + 1) % page_count;
-                    self.focus = 0;
-                }
-                AllKeyOutcome::None
-            }
-            KeyCode::PageUp => {
-                if page_count > 0 {
-                    self.page = (self.page + page_count - 1) % page_count;
-                    self.focus = 0;
-                }
-                AllKeyOutcome::None
-            }
-            KeyCode::Left => {
-                if page_run_count > 0 {
-                    let col = self.focus % columns;
-                    let row = self.focus / columns;
-                    let new_col = if col == 0 { columns - 1 } else { col - 1 };
-                    self.focus = (row * columns + new_col).min(max_focus);
-                }
-                AllKeyOutcome::None
-            }
-            KeyCode::Right => {
-                if page_run_count > 0 {
-                    let col = self.focus % columns;
-                    let row = self.focus / columns;
-                    let new_col = (col + 1) % columns;
-                    self.focus = (row * columns + new_col).min(max_focus);
-                }
-                AllKeyOutcome::None
-            }
-            KeyCode::Up => {
-                if page_run_count > 0 {
-                    let rows = page_run_count.div_ceil(columns).max(1);
-                    let col = self.focus % columns;
-                    let row = self.focus / columns;
-                    let new_row = if row == 0 { rows - 1 } else { row - 1 };
-                    self.focus = (new_row * columns + col).min(max_focus);
-                }
-                AllKeyOutcome::None
-            }
-            KeyCode::Down => {
-                if page_run_count > 0 {
-                    let rows = page_run_count.div_ceil(columns).max(1);
-                    let col = self.focus % columns;
-                    let row = self.focus / columns;
-                    let new_row = (row + 1) % rows;
-                    self.focus = (new_row * columns + col).min(max_focus);
-                }
-                AllKeyOutcome::None
-            }
-            KeyCode::Enter => {
-                if page_run_count > 0 {
-                    AllKeyOutcome::Open(self.focus.min(max_focus))
-                } else {
-                    AllKeyOutcome::None
-                }
-            }
-            // `c` is never offered here (`c` cancels only a run
-            // this osi launched, and the focused run's own
-            // ownership is a question for the attached single-run
-            // screen, not this one).
-            KeyCode::Char('u') => AllKeyOutcome::Combined,
-            _ => AllKeyOutcome::None,
-        }
+            KeyCode::Char('X') => return RunsKeyOutcome::DismissAll,
+            KeyCode::Char('u') => return RunsKeyOutcome::Combined,
+            KeyCode::Up | KeyCode::Char('k') => self.cursor.saturating_sub(1),
+            KeyCode::Down | KeyCode::Char('j') => (self.cursor + 1).min(last),
+            KeyCode::Home | KeyCode::Char('g') => 0,
+            KeyCode::End | KeyCode::Char('G') => last,
+            _ => return RunsKeyOutcome::None,
+        };
+        self.cursor = to;
+        self.key = None;
+        RunsKeyOutcome::None
     }
 }
 
 /// The Combined Signal's own cursor state (issue #698, §2.6/§4):
 /// `←→` scrub a column cursor, `n` returns it to Now, `↑↓` move the
 /// Per Run table's own cursor, `enter` opens the selected run.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CombinedState {
     /// `None` while following Now (`n` returns to it) -- a
     /// scrubbed column once `←→` has moved it away.
     pub scrub_col: Option<usize>,
     pub cursor_run: usize,
     pub help_open: bool,
+    /// The shared scale, which only ever grows: it survives opening a
+    /// run and coming back.
+    pub sent_top: u64,
+    pub received_top: u64,
 }
 
 impl CombinedState {
     pub fn new() -> Self {
-        CombinedState::default()
+        CombinedState {
+            scrub_col: None,
+            cursor_run: 0,
+            help_open: false,
+            sent_top: oscilloscope_core::multi::shared_signal_axis_starting_top(600),
+            received_top: oscilloscope_core::multi::shared_signal_axis_starting_top(80),
+        }
     }
 }
 
@@ -2233,8 +1997,8 @@ impl CombinedState {
 pub enum CombinedKeyOutcome {
     None,
     Quit(u8),
-    /// `esc`: back to the tiles.
-    BackToTiles,
+    /// `esc`: back to Runs.
+    BackToRuns,
     /// `enter` on the Per Run table's own cursor.
     Open(usize),
     /// `T` (issue #714): cycle the theme, on this screen too.
@@ -2247,7 +2011,7 @@ impl CombinedState {
     /// max_col]`, starting from `now_col` the first time; `n`
     /// returns to Now (clears the scrub); `↑↓` move the Per Run
     /// cursor within `run_count`, wrapping at its own edges; `enter`
-    /// opens the selected run; `esc` returns to the tiles; `q` quits
+    /// opens the selected run; `esc` returns to Runs; `q` quits
     /// at once (watching only, never a confirm); a raw Ctrl-C quits
     /// with exit 130, checked first, same reasoning as everywhere
     /// else this repository handles it.
@@ -2264,7 +2028,7 @@ impl CombinedState {
             return CombinedKeyOutcome::Quit(130);
         }
         // Issue #714: `T` cycles the theme even with Help open,
-        // without closing it -- same placement as `SelectState`'s
+        // without closing it -- same placement as `RunsState`'s
         // own.
         if code == KeyCode::Char('T') {
             return CombinedKeyOutcome::CycleTheme;
@@ -2279,7 +2043,7 @@ impl CombinedState {
                 self.help_open = true;
                 CombinedKeyOutcome::None
             }
-            KeyCode::Esc => CombinedKeyOutcome::BackToTiles,
+            KeyCode::Esc => CombinedKeyOutcome::BackToRuns,
             KeyCode::Left => {
                 let current = self.scrub_col.unwrap_or(now_col);
                 self.scrub_col = Some(current.saturating_sub(1));
@@ -2846,17 +2610,17 @@ mod tests {
     }
 
     #[test]
-    fn esc_returns_to_select_only_when_opened_from_select() {
+    fn esc_returns_to_select_only_when_opened_from_runs() {
         let rows = [row("prime.a", 1, StatusKind::Done)];
         let visible: Vec<&Row> = rows.iter().collect();
         let mut app = App::new(true);
-        app.opened_from_select = true;
+        app.opened_from_runs = true;
         let action = app.handle_key(key(KeyCode::Esc), &visible, &[], false, false, &[]);
-        assert_eq!(action, Action::BackToSelect);
+        assert_eq!(action, Action::BackToRuns);
     }
 
     #[test]
-    fn esc_does_nothing_when_not_opened_from_select() {
+    fn esc_does_nothing_when_not_opened_from_runs() {
         let rows = [row("prime.a", 1, StatusKind::Done)];
         let visible: Vec<&Row> = rows.iter().collect();
         let mut app = App::new(true);
@@ -4046,245 +3810,8 @@ mod tests {
         assert_eq!(app.details_scroll, 0);
     }
 
-    fn select_key(code: KeyCode) -> (KeyCode, KeyModifiers) {
-        (code, KeyModifiers::NONE)
-    }
-
-    #[test]
-    fn select_cursor_clamps_at_both_ends() {
-        let mut state = SelectState::new(1);
-        let (code, modifiers) = select_key(KeyCode::Up);
-        state.handle_key(code, modifiers, false, 2, false);
-        assert_eq!(state.cursor, 0);
-        let (code, modifiers) = select_key(KeyCode::Up);
-        state.handle_key(code, modifiers, false, 2, false);
-        assert_eq!(state.cursor, 0, "cursor must not go below 0");
-        let (code, modifiers) = select_key(KeyCode::End);
-        state.handle_key(code, modifiers, false, 2, false);
-        assert_eq!(state.cursor, 2);
-        let (code, modifiers) = select_key(KeyCode::Down);
-        state.handle_key(code, modifiers, false, 2, false);
-        assert_eq!(state.cursor, 2, "cursor must not go past max_index");
-    }
-
-    #[test]
-    fn select_enter_on_all_opens_the_all_screen() {
-        let mut state = SelectState::new(0);
-        let (code, modifiers) = select_key(KeyCode::Enter);
-        assert_eq!(
-            state.handle_key(code, modifiers, false, 2, false),
-            SelectKeyOutcome::OpenAll
-        );
-    }
-
-    #[test]
-    fn select_enter_on_a_run_row_attaches_it() {
-        let mut state = SelectState::new(1);
-        let (code, modifiers) = select_key(KeyCode::Enter);
-        assert_eq!(
-            state.handle_key(code, modifiers, false, 2, false),
-            SelectKeyOutcome::AttachRun(0)
-        );
-    }
-
-    #[test]
-    fn select_enter_on_an_open_recent_row_attaches_it() {
-        let mut state = SelectState::new(0);
-        let (code, modifiers) = select_key(KeyCode::Enter);
-        assert_eq!(
-            state.handle_key(code, modifiers, true, 0, true),
-            SelectKeyOutcome::AttachRecent(0)
-        );
-    }
-
-    #[test]
-    fn select_enter_on_a_recent_row_that_cannot_be_opened_is_inert() {
-        let mut state = SelectState::new(0);
-        let (code, modifiers) = select_key(KeyCode::Enter);
-        assert_eq!(
-            state.handle_key(code, modifiers, true, 0, false),
-            SelectKeyOutcome::None
-        );
-    }
-
-    #[test]
-    fn select_q_quits_at_once_with_exit_0() {
-        let mut state = SelectState::new(1);
-        let (code, modifiers) = select_key(KeyCode::Char('q'));
-        assert_eq!(
-            state.handle_key(code, modifiers, false, 2, false),
-            SelectKeyOutcome::Quit(0)
-        );
-    }
-
-    #[test]
-    fn select_ctrl_c_quits_with_exit_130_even_with_help_open() {
-        let mut state = SelectState::new(1);
-        state.help_open = true;
-        assert_eq!(
-            state.handle_key(KeyCode::Char('c'), KeyModifiers::CONTROL, false, 2, false),
-            SelectKeyOutcome::Quit(130)
-        );
-        assert!(!state.help_open, "Ctrl-C must not merely dismiss Help");
-    }
-
-    #[test]
-    fn select_capital_t_cycles_the_theme_even_with_help_open() {
-        let mut state = SelectState::new(1);
-        state.help_open = true;
-        let (code, modifiers) = select_key(KeyCode::Char('T'));
-        assert_eq!(
-            state.handle_key(code, modifiers, false, 2, false),
-            SelectKeyOutcome::CycleTheme
-        );
-        assert!(
-            state.help_open,
-            "T must leave Help open, unlike every other key"
-        );
-    }
-
-    #[test]
-    fn select_a_plain_c_and_number_keys_do_nothing() {
-        let mut state = SelectState::new(1);
-        for code in [
-            KeyCode::Char('c'),
-            KeyCode::Char('0'),
-            KeyCode::Char('1'),
-            KeyCode::Char('2'),
-            KeyCode::Char('3'),
-        ] {
-            assert_eq!(
-                state.handle_key(code, KeyModifiers::NONE, false, 2, false),
-                SelectKeyOutcome::None
-            );
-        }
-        assert_eq!(
-            state.cursor, 1,
-            "none of these keys may move the cursor either"
-        );
-    }
-
-    #[test]
-    fn select_any_other_key_closes_help_without_acting_on_it() {
-        let mut state = SelectState::new(1);
-        state.help_open = true;
-        assert_eq!(
-            state.handle_key(KeyCode::Enter, KeyModifiers::NONE, false, 2, false),
-            SelectKeyOutcome::None
-        );
-        assert!(!state.help_open);
-        assert_eq!(
-            state.cursor, 1,
-            "the key that closed Help must not also act"
-        );
-    }
-
     fn all_key(code: KeyCode) -> (KeyCode, KeyModifiers) {
         (code, KeyModifiers::NONE)
-    }
-
-    #[test]
-    fn all_0_to_3_set_the_shared_screen() {
-        let mut state = AllState::new();
-        for (ch, expected) in [
-            ('1', oscilloscope_core::screens::Screen::Signal),
-            ('2', oscilloscope_core::screens::Screen::Flow),
-            ('3', oscilloscope_core::screens::Screen::Store),
-            ('0', oscilloscope_core::screens::Screen::Tape),
-        ] {
-            let (code, modifiers) = all_key(KeyCode::Char(ch));
-            state.handle_key(code, modifiers, 3, 6, 1);
-            assert_eq!(state.screen, expected);
-        }
-    }
-
-    #[test]
-    fn all_right_wraps_within_the_row() {
-        let mut state = AllState::new();
-        state.focus = 2; // last column of a 3-wide row
-        let (code, modifiers) = all_key(KeyCode::Right);
-        state.handle_key(code, modifiers, 3, 6, 1);
-        assert_eq!(state.focus, 0, "wraps to the first column of the same row");
-    }
-
-    #[test]
-    fn all_left_wraps_within_the_row() {
-        let mut state = AllState::new();
-        state.focus = 0;
-        let (code, modifiers) = all_key(KeyCode::Left);
-        state.handle_key(code, modifiers, 3, 6, 1);
-        assert_eq!(state.focus, 2, "wraps to the last column of the same row");
-    }
-
-    #[test]
-    fn all_down_moves_a_full_row_and_wraps() {
-        let mut state = AllState::new();
-        state.focus = 1; // row 0, col 1
-        let (code, modifiers) = all_key(KeyCode::Down);
-        state.handle_key(code, modifiers, 3, 6, 1);
-        assert_eq!(state.focus, 4, "row 1, same column");
-        state.handle_key(code, modifiers, 3, 6, 1);
-        assert_eq!(state.focus, 1, "wraps back to row 0");
-    }
-
-    #[test]
-    fn all_up_moves_a_full_row_and_wraps() {
-        let mut state = AllState::new();
-        state.focus = 1; // row 0, col 1
-        let (code, modifiers) = all_key(KeyCode::Up);
-        state.handle_key(code, modifiers, 3, 6, 1);
-        assert_eq!(state.focus, 4, "wraps up to the last row, same column");
-    }
-
-    #[test]
-    fn all_enter_opens_the_focused_tile() {
-        let mut state = AllState::new();
-        state.focus = 2;
-        let (code, modifiers) = all_key(KeyCode::Enter);
-        assert_eq!(
-            state.handle_key(code, modifiers, 3, 6, 1),
-            AllKeyOutcome::Open(2)
-        );
-    }
-
-    #[test]
-    fn all_enter_does_nothing_with_no_tiles_on_the_page() {
-        let mut state = AllState::new();
-        let (code, modifiers) = all_key(KeyCode::Enter);
-        assert_eq!(
-            state.handle_key(code, modifiers, 3, 0, 1),
-            AllKeyOutcome::None
-        );
-    }
-
-    #[test]
-    fn all_esc_goes_back_to_select() {
-        let mut state = AllState::new();
-        let (code, modifiers) = all_key(KeyCode::Esc);
-        assert_eq!(
-            state.handle_key(code, modifiers, 3, 6, 1),
-            AllKeyOutcome::BackToSelect
-        );
-    }
-
-    #[test]
-    fn all_q_quits_at_once_with_no_confirm() {
-        let mut state = AllState::new();
-        let (code, modifiers) = all_key(KeyCode::Char('q'));
-        assert_eq!(
-            state.handle_key(code, modifiers, 3, 6, 1),
-            AllKeyOutcome::Quit(0)
-        );
-    }
-
-    #[test]
-    fn all_u_opens_the_combined_signal() {
-        let mut state = AllState::new();
-        let (code, modifiers) = all_key(KeyCode::Char('u'));
-        assert_eq!(
-            state.handle_key(code, modifiers, 3, 6, 1),
-            AllKeyOutcome::Combined
-        );
     }
 
     #[test]
@@ -4350,7 +3877,7 @@ mod tests {
         let (code, modifiers) = all_key(KeyCode::Esc);
         assert_eq!(
             state.handle_key(code, modifiers, 6, 27, 150),
-            CombinedKeyOutcome::BackToTiles
+            CombinedKeyOutcome::BackToRuns
         );
     }
 
@@ -4361,60 +3888,6 @@ mod tests {
         assert_eq!(
             state.handle_key(code, modifiers, 6, 27, 150),
             CombinedKeyOutcome::Quit(0)
-        );
-    }
-
-    #[test]
-    fn all_page_down_and_up_turn_the_page_and_reset_focus() {
-        let mut state = AllState::new();
-        state.focus = 4;
-        let (code, modifiers) = all_key(KeyCode::PageDown);
-        state.handle_key(code, modifiers, 3, 6, 3);
-        assert_eq!(state.page, 1);
-        assert_eq!(state.focus, 0);
-        let (code, modifiers) = all_key(KeyCode::PageUp);
-        state.handle_key(code, modifiers, 3, 6, 3);
-        assert_eq!(state.page, 0);
-        let (code, modifiers) = all_key(KeyCode::PageUp);
-        state.handle_key(code, modifiers, 3, 6, 3);
-        assert_eq!(state.page, 2, "wraps to the last page");
-    }
-
-    #[test]
-    fn all_ctrl_c_quits_with_exit_130_even_with_help_open() {
-        let mut state = AllState::new();
-        state.help_open = true;
-        assert_eq!(
-            state.handle_key(KeyCode::Char('c'), KeyModifiers::CONTROL, 3, 6, 1),
-            AllKeyOutcome::Quit(130)
-        );
-        assert!(!state.help_open);
-    }
-
-    #[test]
-    fn all_any_key_closes_help_without_acting_on_it() {
-        let mut state = AllState::new();
-        state.help_open = true;
-        let (code, modifiers) = all_key(KeyCode::Enter);
-        assert_eq!(
-            state.handle_key(code, modifiers, 3, 6, 1),
-            AllKeyOutcome::None
-        );
-        assert!(!state.help_open);
-    }
-
-    #[test]
-    fn all_capital_t_cycles_the_theme_even_with_help_open() {
-        let mut state = AllState::new();
-        state.help_open = true;
-        let (code, modifiers) = all_key(KeyCode::Char('T'));
-        assert_eq!(
-            state.handle_key(code, modifiers, 3, 6, 1),
-            AllKeyOutcome::CycleTheme
-        );
-        assert!(
-            state.help_open,
-            "T must leave Help open, unlike every other key"
         );
     }
 
@@ -4577,5 +4050,82 @@ mod tests {
             Some("prime.wrapup.cleanup")
         );
         assert_eq!(tape_row_matching_filter(&screen, "nonexistent"), None);
+    }
+
+    #[test]
+    fn runs_cursor_stays_on_its_run_when_the_rows_move() {
+        let mut state = RunsState::default();
+        state.follow(&["a", "b", "c"]);
+        state.handle_key(KeyCode::Down, KeyModifiers::NONE, 3);
+        state.follow(&["a", "b", "c"]);
+        assert_eq!(state.cursor, 1);
+        // `b` ended: it moved below `c`.
+        state.follow(&["a", "c", "b"]);
+        assert_eq!(state.cursor, 2);
+        // `b` is gone: the last row there is.
+        state.follow(&["a", "c"]);
+        assert_eq!(state.cursor, 1);
+        state.follow(&["c", "a"]);
+        assert_eq!(state.cursor, 0, "it is on `c` now");
+    }
+
+    #[test]
+    fn runs_dismissing_leaves_the_cursor_on_the_row_that_moves_up() {
+        let mut state = RunsState::default();
+        state.follow(&["a", "b", "c"]);
+        let outcome = state.handle_key(KeyCode::Char('x'), KeyModifiers::NONE, 3);
+        assert_eq!(outcome, RunsKeyOutcome::Dismiss);
+        // `a` is an earlier run from now on.
+        state.follow(&["b", "c", "a"]);
+        assert_eq!(state.cursor, 0);
+    }
+
+    #[test]
+    fn runs_cursor_clamps_at_both_ends() {
+        let mut state = RunsState::default();
+        let mut press = |code| {
+            state.handle_key(code, KeyModifiers::NONE, 3);
+            state.cursor
+        };
+        assert_eq!(press(KeyCode::Up), 0);
+        assert_eq!(press(KeyCode::Char('G')), 2);
+        assert_eq!(press(KeyCode::Down), 2);
+        assert_eq!(press(KeyCode::Char('g')), 0);
+    }
+
+    #[test]
+    fn runs_keys_say_what_they_do() {
+        let mut state = RunsState::default();
+        let none = KeyModifiers::NONE;
+        for (code, runs, wanted) in [
+            (KeyCode::Enter, 1, RunsKeyOutcome::Open),
+            (KeyCode::Enter, 0, RunsKeyOutcome::None),
+            (KeyCode::Char('X'), 1, RunsKeyOutcome::DismissAll),
+            (KeyCode::Char('u'), 1, RunsKeyOutcome::Combined),
+            (KeyCode::Char('q'), 1, RunsKeyOutcome::Quit(0)),
+            (KeyCode::Char('c'), 1, RunsKeyOutcome::None),
+            (KeyCode::Char('0'), 1, RunsKeyOutcome::None),
+            (KeyCode::Char('t'), 1, RunsKeyOutcome::None),
+            (KeyCode::Esc, 1, RunsKeyOutcome::None),
+        ] {
+            assert_eq!(state.handle_key(code, none, runs), wanted, "{code:?}");
+        }
+    }
+
+    #[test]
+    fn runs_help_closes_on_any_key_but_the_theme_one() {
+        let mut state = RunsState::default();
+        let none = KeyModifiers::NONE;
+        state.handle_key(KeyCode::Char('?'), none, 1);
+        assert!(state.help_open);
+        let theme = state.handle_key(KeyCode::Char('T'), none, 1);
+        assert_eq!(theme, RunsKeyOutcome::CycleTheme);
+        assert!(state.help_open);
+        let closed = state.handle_key(KeyCode::Char('q'), none, 1);
+        assert_eq!(closed, RunsKeyOutcome::None);
+        assert!(!state.help_open);
+        state.handle_key(KeyCode::Char('?'), none, 1);
+        let quit = state.handle_key(KeyCode::Char('c'), KeyModifiers::CONTROL, 1);
+        assert_eq!(quit, RunsKeyOutcome::Quit(130));
     }
 }

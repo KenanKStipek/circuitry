@@ -423,7 +423,6 @@ fn opened_rows(
 
 /// A run's track on Runs, without the breadcrumb and `▾ Now`, and with
 /// `opened` rows for its running phases below it (none for 0).
-#[allow(dead_code)]
 pub(crate) fn run_lines(
     track: &Track,
     width: usize,

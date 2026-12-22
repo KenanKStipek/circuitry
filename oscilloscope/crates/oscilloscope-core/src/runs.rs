@@ -230,6 +230,30 @@ pub fn file_name(path: &str) -> String {
     name.map_or_else(|| path.to_string(), |n| n.to_string_lossy().into_owned())
 }
 
+/// Each run's DOCUMENT: the file's name, with its directory's in front
+/// where another of the runs has a different file of that name. `—` for
+/// a run whose document isn't known yet.
+pub fn document_labels(documents: &[Option<&str>]) -> Vec<String> {
+    let label = |document: &&str| {
+        let name = file_name(document);
+        let mut others = documents.iter().flatten();
+        if !others.any(|other| other != document && file_name(other) == name) {
+            return name;
+        }
+        let directory = std::path::Path::new(document).parent();
+        match directory.and_then(|dir| dir.file_name()) {
+            Some(directory) => format!("{}/{name}", directory.to_string_lossy()),
+            None => name,
+        }
+    };
+    let labels = documents
+        .iter()
+        .map(|document| document.as_ref().map(label));
+    labels
+        .map(|label| label.unwrap_or_else(|| "—".to_string()))
+        .collect()
+}
+
 /// The RUN column: the label, else the document without its extension
 /// and the generated name, `change · misty-spruce`.
 pub fn run_label(label: Option<&str>, document: &str, generated: Option<&str>) -> String {
@@ -554,5 +578,25 @@ mod tests {
         );
         assert_eq!(name(None, Some("misty-spruce")), "change · misty-spruce");
         assert_eq!(name(None, None), "change");
+    }
+
+    #[test]
+    fn a_document_has_its_directory_only_where_another_file_has_its_name() {
+        let documents = [
+            Some("/a/triage.yml"),
+            Some("/b/triage.yml"),
+            Some("/b/triage.yml"),
+            Some("/c/digest.yml"),
+            None,
+        ];
+        let labels = document_labels(&documents);
+        let wanted = [
+            "a/triage.yml",
+            "b/triage.yml",
+            "b/triage.yml",
+            "digest.yml",
+            "—",
+        ];
+        assert_eq!(labels, wanted);
     }
 }

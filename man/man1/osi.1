@@ -22,10 +22,10 @@ osi watch <dir | state.live.json> [\-\-plan doc.yml]
 With no orchestration, on a TTY with no \-\-log: finds the orchestrations
 already running on this machine (the run
 registry, a process scan, and any state.live.json in the current directory)
-and attaches to the only one, or shows
-a Select screen to choose among several, or a Recent Runs table from history
-with none. Without a TTY, or with
-\-\-log, it instead prints one line per running orchestration and exits 0.
+and shows them on one screen, Runs, with
+the runs that finished until they are dismissed and earlier ones from the
+history. Without a TTY, or with \-\-log, it instead prints one line per
+running orchestration and exits 0.
 .PP
 osi man [watch] shows this page or osi\-watch(1) through man on a terminal, or
 prints its roff when piped or given \-\-roff.
@@ -109,7 +109,7 @@ Print version
 .TP
 [\fIORCHESTRATION\fR]
 The orchestration document to run (YAML or JSON). With none, on a TTY with no
-\fB\-\-log\fR osi opens the Select screen instead; without a TTY, or with
+\fB\-\-log\fR osi opens Runs, every run, instead; without a TTY, or with
 \fB\-\-log\fR, it lists the orchestrations already running on this machine and
 exits 0
 .TP
