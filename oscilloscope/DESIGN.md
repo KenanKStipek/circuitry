@@ -4583,7 +4583,8 @@ by `hangers::phase_hangers`), in this order: its failed steps (`✗ coverage fai
 (`▲` and the message of a `report` with `level: warning`), its `if`s that took `else`
 (`◆ clean_first → else`), and how many took `then` (`+1 routine`). The same step saying the same
 thing again, in another pass, is one text with `×2`; nothing but an `if` that took `then` is ever
-only counted. A running phase and one that never ran carry none.
+only counted. Each keeps when it happened, every time it did (`Hanger::times`). `phase_hangers` gives
+a running phase what it has had so far; the track draws none for it, nor for one that never ran.
 
 - A *failed step* is the innermost one: a container that failed with a step in it isn't one more. It
   was handled when its own `on_error`, or that of a container it is in, let the run carry on, and its
