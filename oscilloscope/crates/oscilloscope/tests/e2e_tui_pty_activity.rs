@@ -245,8 +245,8 @@ fn check_streaming_labelled_pass(engine: Option<&str>) {
         .find("Prompt Sent")
         .expect("a Prompt Sent section in the pane");
     assert!(
-        reply_at < prompt_sent_at,
-        "a finished prompt's pane must show Reply above Prompt Sent:\n{selected}"
+        prompt_sent_at < reply_at,
+        "a finished prompt's pane must show Prompt Sent above Reply:\n{selected}"
     );
 
     send_bytes(&mut master, b"q");
@@ -360,8 +360,8 @@ fn check_kept_row(engine: Option<&str>) {
         .find("Prompt Sent")
         .expect("a Prompt Sent section in the pane");
     assert!(
-        reply_at < prompt_sent_at,
-        "the kept row's pane must show Reply above Prompt Sent:\n{selected}"
+        prompt_sent_at < reply_at,
+        "the kept row's pane must show Prompt Sent above Reply:\n{selected}"
     );
 
     send_bytes(&mut master, b"q");

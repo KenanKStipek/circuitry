@@ -1463,12 +1463,11 @@ pub struct TapeEndedDetail {
     pub usual_total_s: Option<f64>,
     pub effects_done: u64,
     pub effects_planned: Option<u64>,
-    pub handled_count: usize,
     /// `gate → then`, the first decision taken.
     pub decision_text: Option<String>,
     pub largest_label: Option<String>,
     pub largest_tokens: Option<u64>,
-    pub handled_failure: Option<TapeHandledFailureDetail>,
+    pub handled_failures: Vec<TapeHandledFailureDetail>,
     /// The run's own summary value (§2.1): the last finished leaf's
     /// own display value.
     pub summary: Option<String>,
@@ -3194,7 +3193,6 @@ fn build_tape_starting_detail(
 /// [`TapeEndedDetail`] (issue #678's §2.1 Ended state).
 fn build_tape_ended_detail(
     ok: bool,
-    handled_failure: Option<(String, String)>,
     items: &[TapeItem],
     rows: &[Row],
     flat: &BTreeMap<String, NodeMeta>,
@@ -3214,42 +3212,34 @@ fn build_tape_ended_detail(
         }
         _ => None,
     });
-    let handled_count = rows
+    let handled_failures = rows
         .iter()
         .filter(|r| r.status.kind == StatusKind::FailedHandled)
-        .count();
-    let handled_failure_detail = handled_failure.and_then(|(label, error)| {
-        let row = rows.iter().find(|r| r.label == label)?;
-        let node = flat.get(&row.path);
-        let provider = node
-            .and_then(|n| n.meta.get("provider"))
-            .and_then(Value::as_str)
-            .unwrap_or("tool");
-        let command = tape_tool_what(row, node, plan, None);
-        let what = format!(
-            "{} · {provider} · {}",
-            row.kind.label(),
-            command
+        .map(|row| {
+            let node = flat.get(&row.path);
+            let provider = node
+                .and_then(|n| n.meta.get("provider"))
+                .and_then(Value::as_str)
+                .unwrap_or("tool");
+            let command = tape_tool_what(row, node, plan, None);
+            let command = command
                 .rsplit_once("· ")
                 .map(|(_, c)| c.trim())
-                .unwrap_or(&command)
-        );
-        let exit = tape_exit_code(&error)
-            .map(|c| format!("exit {c} · "))
-            .unwrap_or_default();
-        let mode = tape_on_error_word(plan, &row.path);
-        let mode_text = if mode.is_empty() {
-            String::new()
-        } else {
-            format!("on_error: {mode} · ")
-        };
-        Some(TapeHandledFailureDetail {
-            label,
-            what,
-            exit_on_error: format!("{exit}{mode_text}the run went on"),
-            error,
+                .unwrap_or(&command);
+            let mode = tape_on_error_word(plan, &row.path);
+            let (exit, _) = crate::record::failure(node);
+            let how = exit
+                .into_iter()
+                .chain((!mode.is_empty()).then(|| format!("on_error: {mode}")))
+                .chain(["the run went on".to_string()]);
+            TapeHandledFailureDetail {
+                label: row.label.clone(),
+                what: format!("{} · {provider} · {command}", row.kind.label()),
+                exit_on_error: how.collect::<Vec<_>>().join(" · "),
+                error: node.and_then(|n| n.error.clone()).unwrap_or_default(),
+            }
         })
-    });
+        .collect();
     let summary = rows
         .iter()
         .rev()
@@ -3270,11 +3260,10 @@ fn build_tape_ended_detail(
         usual_total_s: header.history_usual_total_s,
         effects_done: header.effects_done,
         effects_planned: header.effects_planned,
-        handled_count,
         decision_text,
         largest_label: largest.as_ref().map(|(l, _)| l.clone()),
         largest_tokens: largest.map(|(_, t)| t),
-        handled_failure: handled_failure_detail,
+        handled_failures,
         summary,
     }
 }
@@ -4409,18 +4398,8 @@ pub(crate) fn build_tape_items(
     let starting_detail = matches!(head, TapeHead::Starting)
         .then(|| build_tape_starting_detail(rows, flat, plan, header, state));
     let ended_detail = match &head {
-        TapeHead::Ended {
-            ok,
-            handled_failure,
-            ..
-        } => Some(build_tape_ended_detail(
-            *ok,
-            handled_failure.clone(),
-            &items,
-            rows,
-            flat,
-            plan,
-            header,
+        TapeHead::Ended { ok, .. } => Some(build_tape_ended_detail(
+            *ok, &items, rows, flat, plan, header,
         )),
         _ => None,
     };
