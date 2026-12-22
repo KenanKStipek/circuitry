@@ -1,11 +1,7 @@
 //! The one summary function behind every row's reply/value words
 //! (issue #739): wherever a front end shows a step's own reply or
 //! value as a short line, it reads through [`json_value_summary`]
-//! rather than a value's raw JSON. An agent step's own "what it did"
-//! rule (files/turns/tool calls, from `meta.raw`) stays with
-//! `screens::tape_finished_agent_what`, which needs the node's whole
-//! `meta`, not just its value -- but falls through to this module's
-//! rules once it has nothing of its own to show.
+//! rather than a value's raw JSON.
 //!
 //! Key order: an object's "first keys" read alphabetically, since
 //! `serde_json::Value`'s map (`serde_json::Map`) is a `BTreeMap`

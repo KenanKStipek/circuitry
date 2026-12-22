@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use oscilloscope_core::model::{ProcessState, RunModel, flatten_state};
 use oscilloscope_core::plan::PlanTree;
 use oscilloscope_core::render;
-use oscilloscope_core::screens::{TapeHead, TapeItem, TapeScreen, build_tape};
+use oscilloscope_core::screens::{TapeHead, TapeScreen, build_tape};
 use serde_json::Value;
 
 fn fixtures_dir() -> PathBuf {
@@ -72,26 +72,10 @@ fn build_case_tape(dir_name: &str) -> TapeScreen {
 /// everything else -- labels, statuses, counts, what-text, tokens --
 /// to compare for real.
 fn normalize(mut tape: TapeScreen) -> TapeScreen {
-    for item in &mut tape.items {
-        match item {
-            TapeItem::RunStarted { ts, .. } => *ts = None,
-            TapeItem::Row(row) => row.ts = None,
-            TapeItem::Caption { .. } => {}
-            TapeItem::NowBand { ts, elapsed_s } => {
-                *ts = None;
-                *elapsed_s = 0.0;
-            }
-            TapeItem::RunEnd {
-                usual_wall_s,
-                eta_ts,
-                ..
-            } => {
-                *usual_wall_s = None;
-                *eta_ts = None;
-            }
-            TapeItem::HeadRule => {}
-        }
+    if let Some(run) = &mut tape.run_started {
+        run.ts = None;
     }
+    tape.clock = None;
     // The order goes by the times too.
     tape.record.ranked.clear();
     for phase in &mut tape.record.phases {

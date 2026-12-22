@@ -1192,153 +1192,21 @@ pub enum TapeHead {
     },
 }
 
-/// One row's own token column (§3.5/§3.6): carries the raw figures a
-/// front end needs for *either* the fixed-scale bar or, after `t`,
-/// the deviation view -- which one is drawn is a front end's own
-/// choice, never baked in here, so toggling `t` never rebuilds the
-/// screen.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct TapeTokens {
-    /// This row's own tokens sent/received, once known (a finished
-    /// or running prompt/tool) -- `None` for a row ahead with
-    /// nothing of its own yet.
-    pub sent: Option<u64>,
-    pub received: Option<u64>,
-    /// History's own median for this exact row (§3.5's "usually"),
-    /// pooled across loop passes the same way `StepStats` already is
-    /// -- `None` below the 3-run threshold.
-    pub usual: Option<u64>,
-    /// Set on the run's single largest finished step -- the one bold
-    /// figure in the column (§3.5).
-    pub is_largest: bool,
-    /// A loop row's own sparkline: one entry per pass that has a
-    /// token figure of its own yet, oldest first.
-    pub loop_pass_tokens: Vec<u64>,
-    /// `sent`/`received` are a running prompt's own live estimate,
-    /// not its final figure (issue #675) -- the bar and the count
-    /// draw in the faint "live" style, settling once the row's own
-    /// `sent`/`received` next read the finished, exact pair instead.
-    pub live: bool,
-}
-
-impl TapeTokens {
-    pub fn total(&self) -> Option<u64> {
-        match (self.sent, self.received) {
-            (None, None) => None,
-            (sent, received) => Some(sent.unwrap_or(0) + received.unwrap_or(0)),
-        }
-    }
-}
-
-/// A row's own "what it did or will do" (§3.4) -- already formatted
-/// text, so a front end never has to know a leaf's own kind to draw
-/// it; `render::details_for`'s own field order feeds every variant.
 #[derive(Debug, Clone, PartialEq)]
-pub struct TapeRow {
-    pub path: String,
-    /// The step name, its loop prefix dropped when a loop row of its
-    /// own already carries it (§3.4: `iter_0 › draft`, never
-    /// `drafts.iter_0 › draft`).
-    pub label: String,
-    pub kind: RowKind,
-    pub status: RowStatus,
-    /// The event clock, shown on every row except one ahead (§3.4's
-    /// anatomy: "the event clock… the status glyph…").
+pub struct TapeRunStarted {
     pub ts: Option<String>,
-    /// What this row did, is doing, or will do -- `↑212 ↓3 · Bug.`,
-    /// `3.0s · sleep 3`, `kind != ""`, `3 passes · 2 wide · 0 done`,
-    /// `prompt · queued`, `skipped · not reached · prompt`.
-    pub what: String,
-    /// Issue #703's rules 1/2: `true` only for a running or finished
-    /// agent's own `what`, a list of discrete figures (a turn, a
-    /// tool, a token count) each worth dropping whole from the
-    /// right rather than trimming into -- never a prompt row's own
-    /// reply preview, which a front end should still cut by
-    /// character instead.
-    pub what_is_agent_text: bool,
-    /// The faint preview line under a prompt row, when previews are
-    /// on -- the text actually sent once finished, the plan's own
-    /// unrendered template while still ahead.
-    pub preview: Option<String>,
-    /// Issue #864: `true` only while `preview` is the tail of a
-    /// running reply so far -- a front end cuts that one from the
-    /// left, to keep its own end, the opposite of every other
-    /// preview's cut (`truncate_text`'s own right cut, which keeps
-    /// the start).
-    pub preview_is_reply_tail: bool,
-    /// Bold: the running rows below the Now band (§3.4).
-    pub bold: bool,
-    /// Levels deep in the Now area's own tree (issue #737), two
-    /// cells each -- always `0` outside the tree (every finished row
-    /// and every row ahead).
-    pub indent: usize,
-    pub tokens: TapeTokens,
-    /// Every real step name a [`RowKind::QuickSteps`] row folds
-    /// together (issue #872) -- empty for every other kind. The one
-    /// place a folded member's own name survives once the fold
-    /// drops its own `Row`, so `/` can still find the summary row
-    /// that took its place by typing it.
-    pub folded_labels: Vec<String>,
+    pub engine: String,
 }
 
-/// Whether `row` matches `filter` (issue #872: the Tape's own `/`,
-/// substring, case-insensitive, same as the Flow's own filter) --
-/// directly, by its own `path` or `label`, or, for a [`RowKind::
-/// QuickSteps`] row, by any one of the real steps it folds together
-/// ([`TapeRow::folded_labels`]), the one place a folded member's own
-/// name still survives once the fold drops its own `Row` in place of
-/// it.
-pub fn tape_row_matches_filter(row: &TapeRow, filter: &str) -> bool {
-    let filter = filter.to_lowercase();
-    row.path.to_lowercase().contains(&filter)
-        || row.label.to_lowercase().contains(&filter)
-        || row
-            .folded_labels
-            .iter()
-            .any(|l| l.to_lowercase().contains(&filter))
-}
-
-/// A non-row line in the Tape's own list (§2.1): the bookends, the
-/// Now band and the slots rule.
 #[derive(Debug, Clone, PartialEq)]
-pub enum TapeItem {
-    RunStarted {
-        ts: Option<String>,
-        document: String,
-        engine: String,
-    },
-    /// Issue #864: the latest `report` made under a running
-    /// container, shown as a `▸` line above that container's own
-    /// running rows in the Now area -- replaced the moment a later
-    /// report in the same container arrives, gone once the container
-    /// itself is no longer running.
-    Caption {
-        message: String,
-        level: crate::observe::ReportLevel,
-        indent: usize,
-    },
-    Row(TapeRow),
-    NowBand {
-        ts: Option<String>,
-        elapsed_s: f64,
-    },
-    /// The Starting/Ended/Failed head rule (§2.1), drawn as a full-
-    /// width rule in the head's own colour (read straight off
-    /// [`TapeScreen::head`], never carried here) -- replaces the Now
-    /// band in every state but `Normal`, where it is never pushed.
-    HeadRule,
-    RunEnd {
-        usual_total_tokens: Option<u64>,
-        usual_wall_s: Option<f64>,
-        eta_ts: Option<String>,
-    },
+pub struct TapeClock {
+    pub ts: String,
+    pub elapsed_s: f64,
 }
 
-/// Screen 0's own model (issue #678, replacing the old Overview): the
-/// Tape's list, top to bottom, plus the counts and head rule its own
-/// title and top border need, and the selected row's own detail (the
-/// same [`FocusedStep`] the Flow screen already builds
-/// theirs from).
+/// Screen 0's own model: the Tape's record, what its Now rule reads,
+/// and the selected step's detail (the same [`FocusedStep`] the Flow
+/// screen builds its own from).
 #[derive(Debug, Clone, PartialEq)]
 pub struct TapeScreen {
     /// The list of §2.1: phases, their steps, Now and ahead.
@@ -1346,10 +1214,10 @@ pub struct TapeScreen {
     /// Tokens per bar cell, derived from history (§3.5) -- `50`
     /// without enough of it.
     pub unit: u64,
-    pub items: Vec<TapeItem>,
-    pub done: u64,
-    pub running: u64,
-    pub ahead: u64,
+    /// The run's start, for its own row and pane: `None` in [`TapeHead::Starting`].
+    pub run_started: Option<TapeRunStarted>,
+    /// The Now rule's clock: `None` outside [`TapeHead::Normal`].
+    pub clock: Option<TapeClock>,
     /// §3.2's status line, as [`crate::spending_screen::SpendingScreen::last_finished`].
     pub last_finished: Option<SignalLastFinished>,
     pub head: TapeHead,
@@ -1523,136 +1391,6 @@ pub(crate) fn tape_unit(largest_usual: Option<u64>) -> u64 {
         .unwrap_or(500)
 }
 
-/// A running agent row's own "what" text (issue #703's rule 1): the
-/// elapsed time, the current turn (`repair` in place of it during
-/// the repair turn, an `attempt N` segment added on a retry), the
-/// current tool with its own elapsed, and context usage -- in that
-/// order, so the row's own cut-from-the-right rule (applied to the
-/// whole `what` string once the pane is too narrow for all of it)
-/// drops exactly this list's own tail first, never reordering
-/// anything itself. Before the very first `meta.live` write (no
-/// `live` at all), the elapsed time alone. A session that has
-/// published nothing for a while says so right after its turn
-/// (`quiet 41s`, issue #952). An agent that can't be running
-/// (`may_be_running` false, issue #637: an interrupted run's own
-/// leftover) reads `stopped` in place of the tool and context
-/// figures, which nothing is still producing.
-fn tape_running_agent_what(
-    duration_s: Option<f64>,
-    live: &crate::model::AgentLive,
-    may_be_running: bool,
-    now: &str,
-) -> String {
-    let mut what = duration_s
-        .map(crate::format::format_duration)
-        .unwrap_or_default();
-    // `attempt N` follows the turn word, the same order the shared
-    // Agent block's own Turn field reads (`4 · attempt 2`), never
-    // ahead of it.
-    let mut turn_word = if live.phase.as_deref() == Some("repair") {
-        Some("repair".to_string())
-    } else {
-        live.turns.map(|t| format!("turn {t}"))
-    };
-    if let Some(attempt) = live.attempt.filter(|&a| a > 1) {
-        turn_word = Some(match turn_word {
-            Some(turn_word) => format!("{turn_word} · attempt {attempt}"),
-            None => format!("attempt {attempt}"),
-        });
-    }
-    if !may_be_running {
-        what.push_str(" · stopped");
-        if let Some(turn_word) = turn_word {
-            what.push_str(&format!(" · {turn_word}"));
-        }
-        return what;
-    }
-    if let Some(turn_word) = turn_word {
-        what.push_str(&format!(" · {turn_word}"));
-    }
-    if let Some(quiet_s) = live.quiet_s(now) {
-        what.push_str(&format!(" · {}", crate::model::agent_quiet_text(quiet_s)));
-    }
-    if let Some(current) = &live.current_tool {
-        match crate::observe::duration_seconds(&current.started_at, now) {
-            Some(elapsed) => what.push_str(&format!(
-                " · {} {}",
-                current.name,
-                crate::format::format_duration(elapsed)
-            )),
-            None => what.push_str(&format!(" · {}", current.name)),
-        }
-    }
-    if let Some(context_tokens) = live.context_tokens {
-        match live.context_window {
-            Some(window) => what.push_str(&format!(
-                " · ctx {}/{}",
-                crate::format::format_tokens_k(context_tokens),
-                crate::format::format_tokens_k(window)
-            )),
-            None => what.push_str(&format!(
-                " · ctx {}",
-                crate::format::format_tokens_k(context_tokens)
-            )),
-        }
-    }
-    what
-}
-
-/// A finished agent row's own "what" text (issue #739's rule 1):
-/// elapsed time first, as every tool row's own duration already
-/// leads, then files changed (with `+N −M` alongside it), turns and
-/// tool calls, cut from the right in that order, from `meta.raw` --
-/// a failed session never reaches this at all, `tape_row_content`'s
-/// own Failed/Failed-handled branches keep today's error text for one
-/// of those. Once the agent tool left none of those three (`raw` has
-/// no files changed, no turns and no tool calls), the duration alone
-/// falls through to the one shared summary function on the node's
-/// own value instead.
-fn tape_finished_agent_what(
-    duration_s: Option<f64>,
-    raw: &AgentRawSummary,
-    value: &Value,
-) -> String {
-    let mut what = duration_s
-        .map(crate::format::format_duration)
-        .unwrap_or_default();
-    if let Some(files) = raw.files_changed {
-        what.push_str(&format!(
-            " · {files} file{}",
-            if files == 1 { "" } else { "s" }
-        ));
-        if raw.lines_added.is_some() || raw.lines_removed.is_some() {
-            what.push_str(&format!(
-                " +{} −{}",
-                raw.lines_added.unwrap_or(0),
-                raw.lines_removed.unwrap_or(0)
-            ));
-        }
-    }
-    if let Some(turns) = raw.turns {
-        what.push_str(&format!(
-            " · {turns} turn{}",
-            if turns == 1 { "" } else { "s" }
-        ));
-    }
-    if let Some(calls) = raw.tool_calls {
-        what.push_str(&format!(
-            " · {calls} tool{}",
-            if calls == 1 { "" } else { "s" }
-        ));
-    }
-    if raw.files_changed.is_none() && raw.turns.is_none() && raw.tool_calls.is_none() {
-        if let Some(words) = (!value.is_null())
-            .then(|| crate::summary::json_value_summary(value, 24))
-            .filter(|v| !v.is_empty())
-        {
-            what.push_str(&format!(" · {words}"));
-        }
-    }
-    what
-}
-
 /// A tool step's own full command and args, rendered -- `None` for
 /// anything but a tool leaf, or one whose own `start` event carries
 /// no rendered params yet (a loop pass's own tool child,
@@ -1766,78 +1504,6 @@ fn tape_http_response_text(node: Option<&NodeMeta>) -> Option<String> {
     })
 }
 
-/// An `http` tool row's own "what" text once finished or running
-/// (issue #864): `<elapsed> · POST host/path` while it runs;
-/// `<duration> · POST host/path · 200 · <summary>` once it has
-/// finished -- the summary is whatever [`crate::summary::
-/// json_value_summary`] would show for the reply (nothing for an
-/// empty one). Falls back to a kept row's own text
-/// ([`tape_tool_what`]'s own rule) once the node has left the
-/// state.
-fn tape_http_tool_what(
-    row: &Row,
-    node: Option<&NodeMeta>,
-    plan: &PlanTree,
-    kept: Option<&crate::model::KeptRowText>,
-) -> String {
-    let call = tool_http_call(&row.path, node, plan)
-        .or_else(|| kept.map(|k| k.row_tail.clone()).filter(|v| !v.is_empty()));
-    let running = matches!(
-        row.status.kind,
-        StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued
-    );
-    match (row.duration_s, call) {
-        (Some(d), Some(call)) if running => {
-            format!("{} · {call}", crate::format::format_duration(d))
-        }
-        (Some(d), Some(call)) => {
-            let mut what = format!("{} · {call}", crate::format::format_duration(d));
-            if let Some(status) = node
-                .and_then(|n| n.meta.get("status_code"))
-                .and_then(Value::as_i64)
-            {
-                what.push_str(&format!(" · {status}"));
-            }
-            if let Some(summary) = node
-                .filter(|n| !n.value.is_null())
-                .map(|n| crate::summary::json_value_summary(n.value, 24))
-                .filter(|v| !v.is_empty())
-            {
-                what.push_str(&format!(" · {summary}"));
-            }
-            what
-        }
-        (Some(d), None) => crate::format::format_duration(d),
-        (None, _) if running => "starting".to_string(),
-        (None, Some(call)) => call,
-        (None, None) => String::new(),
-    }
-}
-
-/// The call and the status in front of whatever failure text an
-/// `http` tool's row already has today (issue #864), `"GET
-/// host/path · 404 · "` -- empty for every other provider, or an
-/// `http` call this can't read at all.
-pub(crate) fn tape_http_call_status_prefix(
-    row: &Row,
-    node: Option<&NodeMeta>,
-    plan: &PlanTree,
-) -> String {
-    if !is_http_tool_row(row, node, plan) {
-        return String::new();
-    }
-    let Some(call) = tool_http_call(&row.path, node, plan) else {
-        return String::new();
-    };
-    match node
-        .and_then(|n| n.meta.get("status_code"))
-        .and_then(Value::as_i64)
-    {
-        Some(status) => format!("{call} · {status} · "),
-        None => format!("{call} · "),
-    }
-}
-
 /// A tool row's own "what" text once finished or running: `3.0s ·
 /// sleep 3` -- duration, then the rendered command and its args,
 /// straight from `meta.params_rendered` (the same field `render::
@@ -1901,20 +1567,6 @@ fn tape_on_error_word(plan: &PlanTree, path: &str) -> &'static str {
     }
 }
 
-/// A finished prompt's own "what" text: `↑212 ↓3 · Bug.` -- sent,
-/// received, then the reply's own first words (§3.4).
-fn tape_prompt_what(sent: u64, received: u64, reply_first_words: Option<&str>) -> String {
-    let arrows = format!(
-        "↑{} ↓{}",
-        crate::format::format_tokens_arrow(sent),
-        crate::format::format_tokens_arrow(received)
-    );
-    match reply_first_words {
-        Some(words) if !words.is_empty() => format!("{arrows} · {words}"),
-        _ => arrows,
-    }
-}
-
 /// A running prompt's own "what" text (issue #675): the elapsed
 /// time and, on a retry, its own attempt number, first -- the
 /// row's own `what` column is cut from the right the moment the
@@ -1964,53 +1616,7 @@ fn tape_running_reply_preview_line(tail: &str) -> String {
     tail.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn tape_running_prompt_what(
-    duration_s: Option<f64>,
-    live: &crate::model::PromptLiveFigures,
-) -> String {
-    // This attempt's own elapsed (`live.elapsed_s`, since its own
-    // `started_at`) wins over the row's own `duration_s` (since the
-    // first attempt's `created_at`, never reset by a retry) -- the
-    // figure right after it (`waiting Ns` before the first token, or
-    // the received count and rate) is always this attempt's own, so
-    // the elapsed next to it must read the same attempt's clock, not
-    // one that also counts an earlier attempt's own backoff.
-    let elapsed_s = live.elapsed_s.or(duration_s);
-    let elapsed = elapsed_s
-        .map(crate::format::format_duration)
-        .unwrap_or_default();
-    let attempt_suffix = live
-        .attempt
-        .filter(|&a| a > 0)
-        .map(|attempt| format!(" · attempt {}", attempt + 1))
-        .unwrap_or_default();
-    if !live.streaming {
-        return elapsed + &attempt_suffix;
-    }
-    // Issue #864: `pi`/`claude_code` publish `phase`, so a running
-    // prompt through either reads what the model is actually doing
-    // instead of only the elapsed time -- every other streaming
-    // adapter has no `phase` at all (#868 tracks giving them one),
-    // so this whole branch reads exactly the wording issue #675
-    // already shipped for them.
-    let mut what = tape_running_prompt_phase_text(live, &elapsed, &attempt_suffix);
-    if !live.waiting_for_first_token {
-        if let Some((n, is_estimate)) = live.tokens_received_or_estimate() {
-            let marker = if is_estimate { "≈" } else { "" };
-            let rate = live
-                .tokens_per_second
-                .map(|r| format!(" · {}/s", crate::format::format_tokens(r.round() as u64)))
-                .unwrap_or_default();
-            what.push_str(&format!(
-                " · ↓{marker}{}{rate}",
-                crate::format::format_tokens(n)
-            ));
-        }
-    }
-    what
-}
-
-/// The phase-aware part of [`tape_running_prompt_what`] (issue
+/// A running prompt's phase, in the pane's Status line (issue
 /// #864): `waiting Ns` before the first token -- whenever
 /// `first_token_at` is still absent, whether or not the adapter has
 /// published a `phase` yet -- `thinking Ns` while `phase` is
@@ -2086,47 +1692,6 @@ pub fn tape_prompt_pane_status_phase_text(
     Some(first.to_uppercase().collect::<String>() + chars.as_str())
 }
 
-/// A running prompt's own token column (issue #675): sent/received
-/// read exact-or-estimate the same way the row text does, marked
-/// `live` so the bar and the figure draw in the faint style until
-/// the row's own tokens next read the finished, exact pair instead.
-fn tape_running_prompt_tokens(live: &crate::model::PromptLiveFigures) -> TapeTokens {
-    let sent = live.tokens_sent_or_estimate();
-    let received = live.tokens_received_or_estimate();
-    TapeTokens {
-        sent: sent.map(|(n, _)| n),
-        received: received.map(|(n, _)| n),
-        live: sent.is_some() || received.is_some(),
-        ..Default::default()
-    }
-}
-
-/// A `tool`/`use`/`yield`/`dynamic`/`try`-`finally` row's own token
-/// column (issue #702's rule 3): `step_tokens_so_far`'s own figures,
-/// or `TapeTokens::default()` (no column at all) for the ordinary
-/// case of a step with nothing to show -- `step_tokens_so_far` itself
-/// can't tell "never spent any tokens" apart from "spent exactly
-/// zero" (both read `Some(0)`/`Some(0)` once finished, `node_tokens`'s
-/// own missing-field default), so this is the one place that treats
-/// a `0` total the same as having nothing at all.
-fn tape_row_tool_tokens(
-    node: Option<&NodeMeta>,
-    path: &str,
-    model: &RunModel,
-    now: &str,
-) -> TapeTokens {
-    let figures = crate::model::step_tokens_so_far(node, path, model, now);
-    match figures.total() {
-        None | Some(0) => TapeTokens::default(),
-        Some(_) => TapeTokens {
-            sent: figures.tokens_sent,
-            received: figures.tokens_received,
-            live: figures.live,
-            ..Default::default()
-        },
-    }
-}
-
 /// A row's own "usually" tokens (§3.5), tried first by its exact
 /// loop pass (`drafts.iter_2.draft`'s own three recorded figures,
 /// never summed with its sibling passes) and, failing that, by the
@@ -2173,64 +1738,6 @@ fn tape_row_is_under_a_queued_pass(path: &str) -> bool {
     })
 }
 
-/// An `if`'s own condition text (§2.1: `gate → then` followed by its
-/// condition, dim) -- `None` for anything but a named `if` the plan
-/// actually has a condition for.
-fn tape_condition_text(plan: &PlanTree, path: &str) -> Option<String> {
-    let entry = plan.match_path(path)?.entries.first()?;
-    match &entry.kind {
-        crate::plan::PlanEntryKind::If { condition, .. } => {
-            condition.as_ref().map(|c| shorten_condition_text(&c.text))
-        }
-        _ => None,
-    }
-}
-
-/// A CEL condition's own `state.<path>.value` noise, dropped for the
-/// Tape's row (§2.1: `gate → then` reads `kind != ""`, never
-/// `state.prime.kind.value != ""`) -- the Flow screen still shows the
-/// expression verbatim, so this is the Tape's own transform, not a
-/// change to `ConditionInfo::text` itself.
-fn shorten_condition_text(text: &str) -> String {
-    text.replace("state.prime.", "").replace(".value", "")
-}
-
-/// A pending loop's own " · each topic · 3 passes" suffix (§2.1's
-/// Starting state: `drafts` reads `loop · each topic · 3 pass⋯`
-/// before any event at all) -- empty once either half is unknown
-/// (an unnamed loop has no `each_as` of its own to read; a `while`
-/// loop, or one whose `each.in` doesn't resolve against `state` yet,
-/// has no total).
-fn tape_loop_each_text(
-    plan: &PlanTree,
-    path: &str,
-    flat: &BTreeMap<String, NodeMeta>,
-    state: Option<&Value>,
-) -> String {
-    let each_as = plan.match_path(path).and_then(|m| {
-        m.entries.iter().find_map(|e| match &e.kind {
-            crate::plan::PlanEntryKind::Loop {
-                each_as: Some(a), ..
-            } => Some(a.as_str()),
-            _ => None,
-        })
-    });
-    let Some(each_as) = each_as else {
-        return String::new();
-    };
-    let total = flat
-        .get(path)
-        .and_then(|n| n.progress_total)
-        .or_else(|| state.and_then(|root| plan.resolve_each_len(path, root)));
-    match total {
-        Some(total) => format!(
-            " \u{b7} each {each_as} \u{b7} {}",
-            crate::format::format_pass_count(total)
-        ),
-        None => format!(" · each {each_as}"),
-    }
-}
-
 /// A prompt row's own preview line (§2.1: the faint `› …` line under
 /// a prompt), truncated to a plain budget -- a front end still clips
 /// it further to the pane's own width, same as any other row text,
@@ -2249,450 +1756,49 @@ pub(crate) fn tape_preview_line(text: &str) -> String {
     format!("› {body}{ellipsis}")
 }
 
-/// The line under a prompt's row in the Tape's record.
+/// The line under a prompt's row in the Tape's record: the template
+/// of a prompt ahead, the reply so far (or the prompt's last line,
+/// before any) of a running one, the prompt sent of a finished one.
 pub(crate) fn tape_step_preview(
     row: &Row,
     ctx: &crate::rail::Ctx<'_>,
 ) -> Option<crate::record::Preview> {
-    let (_, text, _) = tape_row_content(
-        row, ctx.flat, ctx.plan, ctx.model, ctx.state, true, false, ctx.now,
-    );
-    Some(crate::record::Preview {
-        text: text?,
-        is_reply_tail: tape_row_preview_is_reply_tail(row, ctx.flat, ctx.model, ctx.now),
-    })
-}
-
-/// Whether `row`'s own `preview` is the tail of a running reply so
-/// far (issue #864): the one case a front end cuts from the left,
-/// to keep the reply's own end, rather than from the right the way
-/// every other preview still is. Re-derives the same condition
-/// [`tape_running_prompt_preview`] itself uses, rather than thread
-/// a flag back out of [`tape_row_content`]'s own tuple, which the
-/// tests calling it directly never asked for.
-fn tape_row_preview_is_reply_tail(
-    row: &Row,
-    flat: &BTreeMap<String, NodeMeta>,
-    model: &RunModel,
-    now: &str,
-) -> bool {
     if !matches!(row.kind, RowKind::Prompt | RowKind::Reflector) {
-        return false;
+        return None;
     }
-    let is_running = matches!(
-        row.status.kind,
-        StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued
-    );
-    if !is_running {
-        return false;
-    }
-    let node = flat.get(&row.path);
-    crate::model::prompt_live_figures(node, &row.path, model, now)
-        .and_then(|live| live.text_tail)
-        .is_some_and(|t| !t.is_empty())
-}
-
-/// Whether a row's own `what` ([`tape_row_content`]) is the running
-/// or finished agent shape (issue #703's rules 1/2) -- mirrors that
-/// function's own dispatch exactly (an ahead/skipped/failed/failed-
-/// handled row reads differently, even for an agent), so a front
-/// end knows to cut this row's own `what` by dropping whole `·`-
-/// separated pieces from the right, never by character the way a
-/// prompt row's own reply preview still is.
-fn tape_row_what_is_agent_text(
-    row: &Row,
-    flat: &BTreeMap<String, NodeMeta>,
-    plan: &PlanTree,
-) -> bool {
-    let is_tool_kind = matches!(
-        row.kind,
-        RowKind::Tool | RowKind::Use | RowKind::Yield | RowKind::Dynamic | RowKind::TryFinally
-    );
-    if !is_tool_kind {
-        return false;
-    }
-    let pending = row.status.kind == StatusKind::Pending;
-    let skipped = matches!(row.status.kind, StatusKind::Skipped);
-    if pending
-        || skipped
-        || row.status.kind == StatusKind::Failed
-        || row.status.kind == StatusKind::FailedHandled
-    {
-        return false;
-    }
-    is_agent_row(row, flat, plan)
-}
-
-/// Builds one row's own `(what, preview, tokens)` (§3.4/§3.5).
-/// `queued` is §3.4's " · queued" suffix for a row ahead that is a
-/// loop pass waiting on a busy loop's own concurrency.
-#[allow(clippy::too_many_arguments)]
-fn tape_row_content(
-    row: &Row,
-    flat: &BTreeMap<String, NodeMeta>,
-    plan: &PlanTree,
-    model: &RunModel,
-    state: Option<&Value>,
-    previews_on: bool,
-    queued: bool,
-    now: &str,
-) -> (String, Option<String>, TapeTokens) {
-    let node = flat.get(&row.path);
-    let pending = row.status.kind == StatusKind::Pending;
-    let skipped = matches!(row.status.kind, StatusKind::Skipped);
-    let queued_suffix = if queued { " · queued" } else { "" };
-
-    match row.kind {
-        RowKind::Prompt | RowKind::Reflector => {
-            if pending {
-                let preview = previews_on
-                    .then(|| plan.prompt_template(&row.path))
-                    .flatten()
-                    .map(|t| tape_preview_line(&t));
-                (
-                    format!("prompt{queued_suffix}"),
-                    preview,
-                    TapeTokens::default(),
-                )
-            } else if skipped {
-                (
-                    "skipped · not reached · prompt".to_string(),
-                    None,
-                    TapeTokens::default(),
-                )
-            } else {
-                let is_running = matches!(
-                    row.status.kind,
-                    StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued
-                );
-                let preview = if previews_on {
-                    node.and_then(|n| n.meta.get("prompt_sent"))
-                        .and_then(Value::as_str)
-                        .map(tape_preview_line)
-                } else {
-                    None
-                }
-                // A kept row's own line under it
-                // (the prompt's last line sent) is part of what it
-                // keeps, not the live-preview feature `previews_on`
-                // (off outside `TapeHead::Normal`, and the `p` key)
-                // gates for an ordinary row -- the one trace of the
-                // prompt sent that survives its node leaving the
-                // state must show regardless of either.
-                .or_else(|| {
-                    node.is_none()
-                        .then(|| model.kept_row_text(&row.path))
-                        .flatten()
-                        .and_then(|k| k.preview_line.clone())
+    let node = ctx.flat.get(&row.path);
+    let whole = |text| crate::record::Preview {
+        text,
+        is_reply_tail: false,
+    };
+    match row.status.kind {
+        StatusKind::Skipped => return None,
+        StatusKind::Pending => {
+            let template = ctx.plan.prompt_template(&row.path)?;
+            return Some(whole(tape_preview_line(&template)));
+        }
+        StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued => {
+            if let Some(live) =
+                crate::model::prompt_live_figures(node, &row.path, ctx.model, ctx.now)
+            {
+                return Some(crate::record::Preview {
+                    text: tape_running_prompt_preview(&live, node)?,
+                    is_reply_tail: live.text_tail.is_some_and(|t| !t.is_empty()),
                 });
-                if is_running {
-                    match crate::model::prompt_live_figures(node, &row.path, model, now) {
-                        Some(live) => {
-                            let what = tape_running_prompt_what(row.duration_s, &live);
-                            let tokens = tape_running_prompt_tokens(&live);
-                            let preview = if previews_on {
-                                tape_running_prompt_preview(&live, node)
-                            } else {
-                                None
-                            };
-                            (what, preview, tokens)
-                        }
-                        // No live figures at all (malformed or
-                        // missing `meta.live`, never a crash) -- the
-                        // elapsed time alone, the same shape a
-                        // non-streaming tool's own running row reads.
-                        None => (
-                            row.duration_s
-                                .map(crate::format::format_duration)
-                                .unwrap_or_default(),
-                            preview,
-                            TapeTokens::default(),
-                        ),
-                    }
-                } else {
-                    // Issue #857: a finished prompt whose own node
-                    // has since left the state (a `use` child that
-                    // declared `outputs:`) still keeps the last counts
-                    // osi actually saw, rather than reading as if it had
-                    // never run at all; one whose counts were truly never
-                    // seen shows —, never a token bar claiming zero.
-                    let seen = node
-                        .and_then(|n| {
-                            let (sent, received) = crate::model::node_tokens_if_reported(n.meta);
-                            match (sent, received) {
-                                (None, None) => None,
-                                (sent, received) => {
-                                    Some((sent.unwrap_or(0), received.unwrap_or(0)))
-                                }
-                            }
-                        })
-                        .or_else(|| model.last_seen_tokens(&row.path));
-                    let Some((sent, received)) = seen else {
-                        return ("—".to_string(), preview, TapeTokens::default());
-                    };
-                    let reply_words = node
-                        .filter(|n| !n.value.is_null())
-                        .map(|n| crate::summary::json_value_summary(n.value, 24))
-                        .filter(|v| !v.is_empty())
-                        // A kept row's own reply
-                        // first words, read back the same way its
-                        // preview line above is.
-                        .or_else(|| {
-                            node.is_none()
-                                .then(|| model.kept_row_text(&row.path))
-                                .flatten()
-                                .map(|k| k.row_tail.clone())
-                                .filter(|v| !v.is_empty())
-                        });
-                    let what = tape_prompt_what(sent, received, reply_words.as_deref());
-                    let tokens = TapeTokens {
-                        sent: Some(sent),
-                        received: Some(received),
-                        ..Default::default()
-                    };
-                    (what, preview, tokens)
-                }
             }
         }
-        RowKind::If => {
-            let branch = node.and_then(|n| n.branch.clone());
-            let condition = tape_condition_text(plan, &row.path);
-            let condition_suffix = condition
-                .as_deref()
-                .map(|c| format!(" · {c}"))
-                .unwrap_or_default();
-            match branch {
-                Some(_) => (condition.unwrap_or_default(), None, TapeTokens::default()),
-                None if pending => (format!("if{condition_suffix}"), None, TapeTokens::default()),
-                None if skipped => (
-                    format!("skipped · not reached · if{condition_suffix}"),
-                    None,
-                    TapeTokens::default(),
-                ),
-                None => ("if".to_string(), None, TapeTokens::default()),
-            }
-        }
-        RowKind::Loop => {
-            if skipped {
-                (
-                    "skipped · not reached · loop".to_string(),
-                    None,
-                    TapeTokens::default(),
-                )
-            } else if pending {
-                let each = tape_loop_each_text(plan, &row.path, flat, state);
-                (format!("loop{each}"), None, TapeTokens::default())
-            } else if row.loop_progress.and_then(|p| p.total).is_none() {
-                // A loop already dispatched (it has a start time,
-                // or `pending` above would have caught it) whose own
-                // `each` hasn't resolved a pass count yet has no
-                // `done`/`total` to show at all -- `? passes · 0
-                // wide · 0 done` would read as a real count of zero,
-                // not "not known yet" (issue #737).
-                // A chain loop's own width is always 1, even before
-                // its own total resolves (issue #857).
-                let wide = match plan.loop_flow_and_concurrency(&row.path) {
-                    Some((Flow::Chain, _)) => Some(1),
-                    _ => model.running_or_queued_bound(&row.path),
-                };
-                let what = match wide {
-                    Some(w) => format!("starting · {w} wide"),
-                    None => "starting".to_string(),
-                };
-                (what, None, TapeTokens::default())
-            } else {
-                let done = row.loop_progress.map(|p| p.done).unwrap_or(0);
-                let total = row.loop_progress.and_then(|p| p.total).unwrap_or(0);
-                // A `while` loop's own total is its `max_iterations`
-                // bound, not a pass count it knows up front (issue
-                // #857): it reads as the pass it is on,
-                // of up to that bound, never a wide/done count that
-                // implies passes beyond the current one are already
-                // queued to run. The plan may have no loop entry at
-                // all for this path; the node's own `meta.mode` is
-                // the fallback.
-                let is_each = plan.loop_is_each(&row.path)
-                    || flat.get(&row.path).is_some_and(NodeMeta::is_each_loop);
-                // A finished `while` loop's own `value.iterations` is
-                // the exact pass count it actually ran -- once it has
-                // one, the loop reads the same way a finished `each`
-                // loop does; "pass N of up to M" is only for a loop
-                // still running, whose own next pass is still
-                // undecided.
-                let finished_while_total = (!is_each)
-                    .then(|| node.filter(|n| n.completed_at.is_some()))
-                    .flatten()
-                    .and_then(|n| n.value.get("iterations"))
-                    .and_then(Value::as_u64);
-                let what = if is_each || finished_while_total.is_some() {
-                    let total = finished_while_total.unwrap_or(total);
-                    let passes = crate::format::format_pass_count(total);
-                    match model.loop_wide(plan, &row.path, total, is_each) {
-                        Some(slots) => format!("{passes} · {slots} wide · {done} done"),
-                        None => format!("{passes} · {done} done"),
-                    }
-                } else {
-                    let busy = u64::from(matches!(
-                        row.status.kind,
-                        StatusKind::Running
-                            | StatusKind::LikelyRunning
-                            | StatusKind::RunningOrQueued
-                    ));
-                    let current = (done + busy).clamp(1, total.max(1));
-                    format!("pass {current} of up to {total}")
-                };
-                // The sparkline: one bar per pass index that has a
-                // token figure of its own so far, oldest first -- one
-                // pass over `flat`, grouped by index, rather than a
-                // fresh O(flat.len()) scan per index (issue #678: a
-                // 2,000-pass loop must still redraw well under the
-                // redraw interval).
-                let prefix = format!("{}.iter_", row.path);
-                let mut per_pass: std::collections::BTreeMap<u64, (u64, u64)> =
-                    std::collections::BTreeMap::new();
-                for (path, node) in flat {
-                    let Some(rest) = path.strip_prefix(&prefix) else {
-                        continue;
-                    };
-                    let Some(Ok(idx)) = rest.split('.').next().map(str::parse) else {
-                        continue;
-                    };
-                    let (sent, received) = crate::model::node_tokens(node.meta);
-                    let entry = per_pass.entry(idx).or_insert((0, 0));
-                    entry.0 += sent;
-                    entry.1 += received;
-                }
-                let tokens = TapeTokens {
-                    loop_pass_tokens: per_pass
-                        .values()
-                        .filter(|(s, r)| s + r > 0)
-                        .map(|(s, r)| s + r)
-                        .collect(),
-                    ..Default::default()
-                };
-                (what, None, tokens)
-            }
-        }
-        RowKind::Tool | RowKind::Use | RowKind::Yield | RowKind::Dynamic | RowKind::TryFinally => {
-            // Issue #702's rule 3: any step that has used tokens so
-            // far gets the same token column a prompt row already
-            // does, an agent session included -- almost always
-            // `TapeTokens::default()` for an ordinary tool (its own
-            // `tokens_sent`/`tokens_received` are never set at all),
-            // computed once here rather than in every branch below.
-            let tokens = tape_row_tool_tokens(node, &row.path, model, now);
-            if pending {
-                // §2.1's Starting state: a tool ahead reads its own
-                // static command, when every part of it is a plain
-                // literal (issue #678), not just its bare kind --
-                // issue #864's own `http` shape reads `tool ·
-                // http`, the call (plan-literal only) following it.
-                let entry = (row.kind == RowKind::Tool)
-                    .then(|| plan.match_path(&row.path))
-                    .flatten()
-                    .and_then(|m| m.entries.first());
-                let what = if entry.is_some_and(|e| e.provider.as_deref() == Some("http")) {
-                    let call_suffix = entry
-                        .and_then(|e| e.http_call.clone())
-                        .map(|c| format!(" · {c}"))
-                        .unwrap_or_default();
-                    format!("{} · http{call_suffix}{queued_suffix}", row.kind.label())
-                } else {
-                    match entry.and_then(|e| e.tool_command.clone()) {
-                        Some(command) => {
-                            format!("{} · {command}{queued_suffix}", row.kind.label())
-                        }
-                        None => format!("{}{queued_suffix}", row.kind.label()),
-                    }
-                };
-                (what, None, TapeTokens::default())
-            } else if skipped {
-                (
-                    format!("skipped · not reached · {}", row.kind.label()),
-                    None,
-                    TapeTokens::default(),
-                )
-            } else if row.status.kind == StatusKind::Failed {
-                let error = node.and_then(|n| n.error.clone()).unwrap_or_default();
-                let call_status = tape_http_call_status_prefix(row, node, plan);
-                (format!("{call_status}✗ {error}"), None, tokens)
-            } else if row.status.kind == StatusKind::FailedHandled {
-                let call_status = tape_http_call_status_prefix(row, node, plan);
-                let exit = (crate::record::failure(node).0)
-                    .map(|exit| format!("{exit} · "))
-                    .unwrap_or_default();
-                let mode = tape_on_error_word(plan, &row.path);
-                let mode_text = if mode.is_empty() {
-                    String::new()
-                } else {
-                    format!(" · on_error: {mode}")
-                };
-                (
-                    format!("{call_status}{exit}handled{mode_text}"),
-                    None,
-                    tokens,
-                )
-            } else if is_agent_row(row, flat, plan) {
-                let is_running = matches!(
-                    row.status.kind,
-                    StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued
-                );
-                // Issue #637's own leftover (`stopped · turn
-                // 4`) must also show for an interrupted run: once
-                // Ctrl-C/SIGTERM lands, the status moves straight to
-                // `Cancelled`/`Aborted` with no `completed_at` ever
-                // written, but `meta.live` is still the node's last
-                // word.
-                let has_leftover_live =
-                    matches!(row.status.kind, StatusKind::Cancelled | StatusKind::Aborted)
-                        && node.is_some_and(|n| n.live.is_some());
-                if is_running || has_leftover_live {
-                    match node.and_then(|n| n.live.clone()) {
-                        Some(live) => (
-                            tape_running_agent_what(row.duration_s, &live, is_running, now),
-                            None,
-                            tokens,
-                        ),
-                        // Issue #703: before the agent tool's very
-                        // first `meta.live` write, the elapsed time
-                        // alone -- the same shape a non-streaming
-                        // tool's own running row reads.
-                        None => (
-                            row.duration_s
-                                .map(crate::format::format_duration)
-                                .unwrap_or_default(),
-                            None,
-                            tokens,
-                        ),
-                    }
-                } else {
-                    let raw = node.map(|n| agent_raw_summary(n.meta)).unwrap_or_default();
-                    let value = node.map(|n| n.value).unwrap_or(&Value::Null);
-                    (
-                        tape_finished_agent_what(row.duration_s, &raw, value),
-                        None,
-                        tokens,
-                    )
-                }
-            } else {
-                let kept = node
-                    .is_none()
-                    .then(|| model.kept_row_text(&row.path))
-                    .flatten();
-                let what = if is_http_tool_row(row, node, plan) {
-                    tape_http_tool_what(row, node, plan, kept)
-                } else {
-                    tape_tool_what(row, node, plan, kept)
-                };
-                (what, None, tokens)
-            }
-        }
-        RowKind::Root
-        | RowKind::Pass
-        | RowKind::QuickSteps
-        | RowKind::Report
-        | RowKind::Unknown => (String::new(), None, TapeTokens::default()),
+        _ => {}
     }
+    let sent = node
+        .and_then(|n| n.meta.get("prompt_sent"))
+        .and_then(Value::as_str)
+        .map(tape_preview_line);
+    // A step whose node left the state keeps its line.
+    let kept = || {
+        let kept = node.is_none().then(|| ctx.model.kept_row_text(&row.path));
+        kept.flatten()?.preview_line.clone()
+    };
+    sent.or_else(kept).map(whole)
 }
 
 /// A step's own full label for the Tape's list (§3.4): an `if`'s own
@@ -2880,45 +1986,6 @@ pub(crate) fn tape_breadcrumb(
     model: &RunModel,
 ) -> String {
     tape_breadcrumb_segments(path, flat, plan, model).join(" › ")
-}
-
-/// [`tape_breadcrumb_segments`] relative to `ancestor` (the tree row
-/// `path` hangs under in the Now area) -- every leading segment the
-/// two share dropped, so a line nested under `iter_0 › files` reads
-/// `iter_2 › build › compile`, never repeating what its own
-/// ancestor row already said.
-pub(crate) fn tape_breadcrumb_relative(
-    path: &str,
-    ancestor: Option<&str>,
-    flat: &BTreeMap<String, NodeMeta>,
-    plan: &PlanTree,
-    model: &RunModel,
-) -> String {
-    let own = tape_breadcrumb_segments(path, flat, plan, model);
-    let Some(ancestor) = ancestor else {
-        return own.join(" › ");
-    };
-    let ancestor_segs = tape_breadcrumb_segments(ancestor, flat, plan, model);
-    let common = own
-        .iter()
-        .zip(ancestor_segs.iter())
-        .take_while(|(a, b)| a == b)
-        .count();
-    let start = common.min(own.len().saturating_sub(1));
-    own[start..].join(" › ")
-}
-
-/// §3.5's unit rule applied to the run's own largest *actual* step
-/// so far, for the bold figure, and separately its largest *usual*
-/// step, for the bar's own scale.
-fn tape_largest_tokens(items: &[TapeItem]) -> Option<u64> {
-    items
-        .iter()
-        .filter_map(|item| match item {
-            TapeItem::Row(row) => row.tokens.total(),
-            _ => None,
-        })
-        .max()
 }
 
 /// [`TapeSelectedDetail`]: a selected prompt row's own sent/received
@@ -3184,13 +2251,51 @@ fn build_tape_starting_detail(
     }
 }
 
-/// [`TapeEndedDetail`] (issue #678's §2.1 Ended state).
-fn build_tape_ended_detail(
-    ok: bool,
-    items: &[TapeItem],
+/// The step that used the most tokens, by name; its path when another
+/// step has the same name.
+fn largest_step(
     rows: &[Row],
     flat: &BTreeMap<String, NodeMeta>,
     plan: &PlanTree,
+    model: &RunModel,
+    now: &str,
+) -> Option<(String, u64)> {
+    let not_a_step = [
+        RowKind::Root,
+        RowKind::Pass,
+        RowKind::Report,
+        RowKind::Unknown,
+        RowKind::QuickSteps,
+    ];
+    let steps = || rows.iter().filter(|r| !not_a_step.contains(&r.kind));
+    let mut largest: Option<(&Row, u64)> = None;
+    for row in steps() {
+        let tokens = crate::model::step_tokens_so_far(flat.get(&row.path), &row.path, model, now);
+        let seen = || (model.last_seen_tokens(&row.path)).map(|(sent, received)| sent + received);
+        let total = tokens.total().or_else(seen).unwrap_or(0);
+        if total > largest.map_or(0, |(_, most)| most) {
+            largest = Some((row, total));
+        }
+    }
+    let (row, total) = largest?;
+    let name = |r: &Row| tape_breadcrumb(&r.path, flat, plan, model);
+    let label = name(row);
+    if steps().any(|r| r.path != row.path && name(r) == label) {
+        let path = row.path.strip_prefix("prime.").unwrap_or(&row.path);
+        return Some((path.replace('.', " › "), total));
+    }
+    Some((label, total))
+}
+
+/// [`TapeEndedDetail`] (issue #678's §2.1 Ended state).
+#[allow(clippy::too_many_arguments)]
+fn build_tape_ended_detail(
+    ok: bool,
+    rows: &[Row],
+    flat: &BTreeMap<String, NodeMeta>,
+    plan: &PlanTree,
+    model: &RunModel,
+    now: &str,
     header: &crate::render::Header,
 ) -> TapeEndedDetail {
     let usual_total_tokens = header.history_usual_total_tokens;
@@ -3200,12 +2305,7 @@ fn build_tape_ended_detail(
         .find(|r| r.kind == RowKind::If)
         .filter(|r| flat.get(&r.path).is_some_and(|n| n.branch.is_some()))
         .map(|r| tape_row_label(r, flat, plan));
-    let largest = items.iter().find_map(|item| match item {
-        TapeItem::Row(row) if row.tokens.is_largest => {
-            Some((row.label.clone(), row.tokens.total().unwrap_or(0)))
-        }
-        _ => None,
-    });
+    let largest = largest_step(rows, flat, plan, model, now);
     let handled_failures = rows
         .iter()
         .filter(|r| r.status.kind == StatusKind::FailedHandled)
@@ -3402,26 +2502,6 @@ pub(crate) fn build_run_head(
     }
 }
 
-/// A loop row the status inference (`infer_absent`'s own chain/tree
-/// heuristics) has already called `LikelyRunning`/`RunningOrQueued`
-/// -- the next thing a running chain or a running tree container
-/// will probably reach -- but that has no node of its own yet, so
-/// nothing about it (its pass count, its width, even that it has
-/// truly begun) is actually known. The Tape must still read it as a
-/// row ahead (issue #737): a real start time, once the loop actually
-/// writes its own node, is what moves it into the running rows.
-fn tape_loop_not_yet_started(row: &Row, flat: &BTreeMap<String, NodeMeta>) -> bool {
-    row.kind == RowKind::Loop
-        && matches!(
-            row.status.kind,
-            StatusKind::LikelyRunning | StatusKind::RunningOrQueued
-        )
-        && flat
-            .get(&row.path)
-            .and_then(|n| n.created_at.as_deref())
-            .is_none()
-}
-
 /// A loop's own real busy/done passes (issue #737): `meta["progress"]`
 /// (`core/loop.py`'s tree flow) is mutated the instant a pass
 /// finishes but deliberately not published until the next branch's
@@ -3483,284 +2563,6 @@ fn tape_loop_pass_counts(rows: &[Row], loop_path: &str) -> (u64, u64) {
     (done, busy)
 }
 
-/// Issue #864: the running pass `path` hangs under, directly inside
-/// `loop_path` (`prime.rounds.items` + `prime.rounds.items.iter_3.
-/// roof.ask` -> `prime.rounds.items.iter_3`) -- the same path an
-/// unnamed report made in that pass's own body is seen at
-/// (`docs/orchestration-reference.md`'s report path fallback), so
-/// [`crate::model::RunModel::latest_report_under`] finds it keyed
-/// exactly this way. Falls back to `loop_path` itself when `path`
-/// isn't actually nested under it at all (never happens for a real
-/// `tree_parent` match, kept only so this never panics on a bad
-/// caller).
-fn tape_report_container(path: &str, loop_path: &str) -> String {
-    let prefix = format!("{loop_path}.");
-    match path.strip_prefix(&prefix) {
-        Some(rest) => format!("{loop_path}.{}", rest.split('.').next().unwrap_or(rest)),
-        None => loop_path.to_string(),
-    }
-}
-
-/// The Now area's own tree (issue #737): every running leaf and
-/// every running loop, grouped under
-/// its own nearest running Loop ancestor (`None` for a top-level
-/// one), each group in start order, each loop followed immediately
-/// by its own children, indented one level deeper. A plain container
-/// (`dynamic`, `use`, `try`/`finally`, a loop pass) is never a line
-/// of its own here -- it has no counts or sparkline worth a row, so
-/// it contributes at most a breadcrumb segment
-/// ([`tape_breadcrumb_relative`]) to whichever running leaf or loop
-/// actually sits where it would have.
-#[allow(clippy::too_many_arguments)]
-fn build_tape_now_tree(
-    bucket2: &[&Row],
-    running_loops: &[&Row],
-    running_use_children: &[&Row],
-    rows: &[Row],
-    flat: &BTreeMap<String, NodeMeta>,
-    plan: &PlanTree,
-    model: &RunModel,
-    state: Option<&Value>,
-    previews_on: bool,
-    header: &Header,
-    now: &str,
-    elapsed_offset: &dyn Fn(&str) -> Option<f64>,
-) -> Vec<TapeItem> {
-    let mut nodes: Vec<&Row> = Vec::with_capacity(bucket2.len() + running_loops.len());
-    nodes.extend(bucket2.iter().copied());
-    nodes.extend(running_loops.iter().copied());
-
-    // The nearest running Loop ancestor of `path` -- the longest
-    // loop path that is a strict prefix of it, `None` for a
-    // top-level node (no running loop encloses it at all).
-    let tree_parent = |path: &str| -> Option<&str> {
-        running_loops
-            .iter()
-            .filter(|l| path.starts_with(&format!("{}.", l.path)))
-            .max_by_key(|l| l.path.len())
-            .map(|l| l.path.as_str())
-    };
-    let start_key = |row: &Row| -> (f64, String) {
-        let ts = flat
-            .get(&row.path)
-            .and_then(|n| n.created_at.as_deref())
-            .and_then(elapsed_offset)
-            .unwrap_or(f64::INFINITY);
-        (ts, row.path.clone())
-    };
-
-    let mut children: BTreeMap<Option<String>, Vec<&Row>> = BTreeMap::new();
-    for row in &nodes {
-        children
-            .entry(tree_parent(&row.path).map(str::to_string))
-            .or_default()
-            .push(row);
-    }
-    for siblings in children.values_mut() {
-        siblings.sort_by(|a, b| start_key(a).partial_cmp(&start_key(b)).unwrap());
-    }
-
-    fn walk<'a>(
-        parent: &Option<String>,
-        depth: usize,
-        children: &BTreeMap<Option<String>, Vec<&'a Row>>,
-        out: &mut Vec<(usize, &'a Row)>,
-    ) {
-        if let Some(kids) = children.get(parent) {
-            for row in kids {
-                out.push((depth, row));
-                walk(&Some(row.path.clone()), depth + 1, children, out);
-            }
-        }
-    }
-    let mut ordered: Vec<(usize, &Row)> = Vec::new();
-    walk(&None, 0, &children, &mut ordered);
-
-    // The nearest running `use` child ancestor of `path` with no
-    // running loop between it and `path` -- the use-child analogue
-    // of `tree_parent`'s own loop-pass container, for a row with no
-    // loop ancestor at all to caption it (issue #864: a top-level
-    // `use` child's own latest report, the same as a loop pass's).
-    let nearest_running_use_child = |path: &str| -> Option<&str> {
-        running_use_children
-            .iter()
-            .filter(|u| path.starts_with(&format!("{}.", u.path)))
-            .max_by_key(|u| u.path.len())
-            .map(|u| u.path.as_str())
-    };
-
-    let mut items = Vec::with_capacity(ordered.len());
-    let mut last_report_container: Option<String> = None;
-    for (depth, row) in ordered {
-        let ancestor = tree_parent(&row.path);
-        match ancestor {
-            Some(loop_path) => {
-                let container = tape_report_container(&row.path, loop_path);
-                if last_report_container.as_deref() != Some(container.as_str()) {
-                    if let Some(report) = model.latest_report_under(&container) {
-                        items.push(TapeItem::Caption {
-                            message: report.message.clone(),
-                            level: report.level,
-                            indent: depth,
-                        });
-                    }
-                    last_report_container = Some(container);
-                }
-            }
-            None => {
-                if let Some(use_path) = nearest_running_use_child(&row.path) {
-                    if last_report_container.as_deref() != Some(use_path) {
-                        if let Some(report) = model.latest_report_under(use_path) {
-                            items.push(TapeItem::Caption {
-                                message: report.message.clone(),
-                                level: report.level,
-                                indent: depth,
-                            });
-                        }
-                        last_report_container = Some(use_path.to_string());
-                    }
-                } else {
-                    last_report_container = None;
-                }
-            }
-        }
-        let label = tape_breadcrumb_relative(&row.path, ancestor, flat, plan, model);
-        let ts = flat
-            .get(&row.path)
-            .and_then(|n| n.created_at.clone())
-            .or_else(|| model.event_started_at(&row.path).map(str::to_string));
-        let (what, preview, mut tokens) =
-            tape_row_content(row, flat, plan, model, state, previews_on, false, now);
-        let what = if row.kind == RowKind::Loop
-            && !matches!(
-                row.status.kind,
-                StatusKind::Done | StatusKind::FailedHandled
-            ) {
-            let total = row.loop_progress.and_then(|p| p.total);
-            let (done, busy) = tape_loop_pass_counts(rows, &row.path);
-            // A `while` loop's own total is its `max_iterations`
-            // bound (issue #857): no "N Passes
-            // Queued" for passes it may never even reach. The plan
-            // may have no loop entry at all for this path; the
-            // node's own `meta.mode` is the fallback.
-            if plan.loop_is_each(&row.path)
-                || flat.get(&row.path).is_some_and(NodeMeta::is_each_loop)
-            {
-                let slots = model.running_or_queued_bound(&row.path).unwrap_or(busy);
-                let mut text = format!("{busy} of {slots} Slots Busy");
-                if let Some(total) = total {
-                    let queued = total.saturating_sub(done).saturating_sub(busy);
-                    if queued > 0 {
-                        let word = if queued == 1 { "Pass" } else { "Passes" };
-                        text.push_str(&format!(" · {queued} {word} Queued"));
-                    }
-                }
-                text
-            } else {
-                let current = (done + busy).clamp(1, total.unwrap_or(1).max(1));
-                match total {
-                    Some(total) => format!("pass {current} of up to {total}"),
-                    None => format!("pass {current}"),
-                }
-            }
-        } else {
-            what
-        };
-        tokens.usual = tape_row_usual_tokens(&row.path, plan, header);
-        items.push(TapeItem::Row(TapeRow {
-            path: row.path.clone(),
-            label,
-            kind: row.kind,
-            status: row.status.clone(),
-            ts,
-            what,
-            what_is_agent_text: tape_row_what_is_agent_text(row, flat, plan),
-            preview,
-            preview_is_reply_tail: tape_row_preview_is_reply_tail(row, flat, model, now),
-            bold: true,
-            indent: depth,
-            tokens,
-            folded_labels: Vec::new(),
-        }));
-    }
-    items
-}
-
-/// How many real leaf steps a [`RowKind::QuickSteps`] row's own
-/// label ("N quick steps") stands for.
-fn quick_steps_count(row: &Row) -> usize {
-    row.label
-        .split_once(' ')
-        .and_then(|(n, _)| n.parse().ok())
-        .unwrap_or(0)
-}
-
-/// The real leaf rows a [`RowKind::QuickSteps`] row folds together,
-/// in their own original order -- reconstructed from `unfolded_rows`
-/// (the pre-fold list [`crate::fold::merge_quick_steps`] itself
-/// grouped them from), since the folded row keeps only its first
-/// member's own path and the group's own size.
-fn quick_steps_members<'a>(row: &Row, unfolded_rows: &'a [Row]) -> &'a [Row] {
-    let count = quick_steps_count(row);
-    let Some(start) = unfolded_rows.iter().position(|r| r.path == row.path) else {
-        return &[];
-    };
-    let end = (start + count).min(unfolded_rows.len());
-    &unfolded_rows[start..end]
-}
-
-/// A [`RowKind::QuickSteps`] row's own breadcrumb: its parent's,
-/// then the fold's own label (`wrapup › 2 quick steps`) -- never
-/// `row.path`'s own last segment (the first folded member's own
-/// name), which would read as though only that one member existed.
-fn quick_steps_label(
-    row: &Row,
-    flat: &BTreeMap<String, NodeMeta>,
-    plan: &PlanTree,
-    model: &RunModel,
-) -> String {
-    match row.path.rsplit_once('.') {
-        Some((parent, _)) => {
-            let parent_crumb = tape_breadcrumb(parent, flat, plan, model);
-            if parent_crumb.is_empty() {
-                row.label.clone()
-            } else {
-                format!("{parent_crumb} › {}", row.label)
-            }
-        }
-        None => row.label.clone(),
-    }
-}
-
-/// A [`RowKind::QuickSteps`] row's own `what` text: the group's
-/// total duration, then its members' own names, so a step known
-/// only from `--events` still says which steps it actually was --
-/// cut with `⋯`, never silently, once the names alone would run
-/// past a reasonable budget.
-const QUICK_STEPS_NAMES_CHARS: usize = 40;
-
-fn quick_steps_what(row: &Row, members: &[Row]) -> String {
-    let duration = crate::format::format_duration(row.duration_s.unwrap_or(0.0));
-    let names = members
-        .iter()
-        .map(|r| r.label.as_str())
-        .collect::<Vec<_>>()
-        .join(" · ");
-    let count = names.chars().count();
-    let names = if count <= QUICK_STEPS_NAMES_CHARS {
-        names
-    } else {
-        format!(
-            "{}⋯",
-            names
-                .chars()
-                .take(QUICK_STEPS_NAMES_CHARS.saturating_sub(1))
-                .collect::<String>()
-        )
-    };
-    format!("{duration} · {names}")
-}
-
 #[allow(clippy::too_many_arguments)]
 pub fn build_tape(
     rows: &[Row],
@@ -3783,7 +2585,7 @@ pub fn build_tape(
         model,
         now,
     };
-    let mut screen = build_tape_items(
+    let mut screen = build_tape_without_record(
         rows,
         unfolded_rows,
         header,
@@ -3792,7 +2594,6 @@ pub fn build_tape(
         model,
         state,
         selected_path,
-        previews_on,
         now,
     );
     let previews_on = previews_on && matches!(screen.head, TapeHead::Normal);
@@ -3800,9 +2601,9 @@ pub fn build_tape(
     screen
 }
 
-/// [`build_tape`] with an empty [`TapeScreen::record`].
+/// [`build_tape`] with [`TapeScreen::record`] left empty.
 #[allow(clippy::too_many_arguments)]
-fn build_tape_items(
+fn build_tape_without_record(
     rows: &[Row],
     // Issue #704 rule 4: `[`/`]` steps to any effect in plan order,
     // folded or not (`App::fullscreen_step`'s own candidates are
@@ -3819,7 +2620,6 @@ fn build_tape_items(
     model: &RunModel,
     state: Option<&Value>,
     selected_path: Option<&str>,
-    previews_on: bool,
     now: &str,
 ) -> TapeScreen {
     // The run itself is selected under the root's own path (issue
@@ -3834,452 +2634,17 @@ fn build_tape_items(
             .or_else(|| unfolded_rows.iter().find(|r| r.path == p))
     };
     let run_start = header.run_start_ts.as_deref();
-    let elapsed_offset = |ts: &str| run_start.and_then(|s| duration_seconds(s, ts));
-
-    // Each synthetic row lands right after its own loop's last real
-    // row in `rows`'s own already-correct DFS order (`walk_rows`'s
-    // own, same order bucket1's "ended" sort relies on), not simply
-    // appended after every real row regardless of path -- otherwise
-    // an un-dispatched pass would read after `flaky`/`summary`
-    // instead of where its own loop actually sits.
-    let extra_rows = crate::render::missing_loop_pass_rows(rows, flat, plan, state);
-    let mut all_rows: Vec<&Row> = rows.iter().collect();
-    for (loop_path, extra) in &extra_rows {
-        let insert_at = all_rows
-            .iter()
-            .rposition(|r| r.path.starts_with(&format!("{loop_path}.")))
-            .map_or(all_rows.len(), |i| i + 1);
-        all_rows.insert(insert_at, extra);
-    }
-
-    let mut bucket1: Vec<&Row> = Vec::new();
-    let mut bucket2: Vec<&Row> = Vec::new();
-    let mut bucket3: Vec<&Row> = Vec::new();
-    // A running `use` child superseded by a started descendant
-    // (never a row of its own, same as `is_superseded_container`
-    // below) -- kept so the Now tree can still caption it the same
-    // way it captions a running loop pass, even though it has no
-    // row of its own to carry that caption.
-    let mut running_use_children: Vec<&Row> = Vec::new();
-    // Every loop currently running, in no particular order yet (the
-    // Now area's own tree, built below, orders and indents them) --
-    // issue #737 moved a running loop out of `bucket1` entirely: it
-    // is a line in the tree, never also a row above the band.
-    let mut running_loops: Vec<&Row> = Vec::new();
-    // Whether some OTHER row under `path` has already begun (running,
-    // finished, or failed) -- a plain container (`dynamic`, `use`,
-    // `try`/`finally`; a loop is handled separately, always its own
-    // tree row) with one of these underneath it is superseded by
-    // that descendant and never a row of its own, above the band or
-    // in the tree (issue #737: the earlier bug this generalizes,
-    // "a running dynamic sorts in among the finished rows").
-    let has_started_descendant = |path: &str| -> bool {
-        let prefix = format!("{path}.");
-        all_rows.iter().any(|r| {
-            r.path.starts_with(prefix.as_str())
-                && !matches!(r.status.kind, StatusKind::Pending | StatusKind::Skipped)
-        })
-    };
-    for row in &all_rows {
-        let row = *row;
-        // `RowKind::Pass` is a loop pass's own container row (`fold`'s
-        // "pass N of 3"), not a step of its own -- the Tape already
-        // shows that pass's children with their own `iter_N › ...`
-        // breadcrumb (`tape_row_label`), so keeping the container too
-        // would draw the same pass twice. `Report`/`Unknown` carry no
-        // row text of their own either (§3.4 has no anatomy for
-        // them). A `RowKind::QuickSteps` row does: it gets its own
-        // row below, built from the real steps it folds together
-        // (issue #857's quick-steps follow-up) -- without
-        // that, a run of steps known only from `--events` (never
-        // visible in state at all) would otherwise have no trace of
-        // its own on the Tape anywhere.
-        if matches!(
-            row.kind,
-            RowKind::Root | RowKind::Pass | RowKind::Report | RowKind::Unknown
-        ) {
-            continue;
-        }
-        let running_like = matches!(
-            row.status.kind,
-            StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued
-        );
-        // `RowKind::Use` writes its own state node like a leaf does
-        // (`is_leaf()`'s own reason to include it), but it is a
-        // container like `dynamic`/`try`/`finally` for this grouping:
-        // once its own loaded sub-document starts a child of its
-        // own, that child is the running row, never `use` as well.
-        let is_container_kind =
-            row.kind != RowKind::Loop && (!row.kind.is_leaf() || row.kind == RowKind::Use);
-        let is_active_leaf = running_like && row.kind.is_leaf() && row.kind != RowKind::Use;
-        let is_active_loop =
-            row.kind == RowKind::Loop && running_like && !tape_loop_not_yet_started(row, flat);
-        let is_superseded_container =
-            running_like && is_container_kind && has_started_descendant(&row.path);
-        // A running container with nothing yet started under it
-        // (its own node written, but no child of its own observed
-        // yet) is itself the deepest running node on its path, so it
-        // is the running row -- under the Now band, never among the
-        // finished rows above it (issue #737: "a running dynamic
-        // sorts in among the finished rows").
-        let is_active_container =
-            running_like && is_container_kind && !has_started_descendant(&row.path);
-        if is_active_leaf {
-            bucket2.push(row);
-        } else if is_active_loop {
-            // A running loop is a line in the Now area's own tree
-            // (issue #737), never also a row above the band -- kept
-            // apart from `bucket1` (which only ever holds finished-
-            // looking rows) for exactly that reason.
-            running_loops.push(row);
-        } else if is_superseded_container {
-            // A running `dynamic`/`use`/`try`/`finally` with running
-            // or already-finished work under it is never a row of
-            // its own -- it has no counts or sparkline worth
-            // showing, and the design's own single-loop frames never
-            // draw one either (only ever the design's own `✓`/`✗`
-            // once it, too, has finished).
-            if row.kind == RowKind::Use {
-                running_use_children.push(row);
-            }
-            continue;
-        } else if is_active_container {
-            bucket2.push(row);
-        } else if matches!(row.status.kind, StatusKind::Pending | StatusKind::Skipped)
-            || tape_loop_not_yet_started(row, flat)
-        {
-            // A failed run's own untaken rows (§2.1: "unreached rows
-            // as skipped") draw exactly like a row ahead -- faint,
-            // with "skipped · not reached · prompt" -- never in finish
-            // order, which is bucket1's own place for anything that
-            // actually ran, finished or not. A predicted-running loop
-            // with no node of its own yet (`tape_loop_not_yet_started`)
-            // belongs here too, not among the finished rows its own
-            // sort key would otherwise push it to the very bottom of.
-            bucket3.push(row);
-        } else {
-            bucket1.push(row);
-        }
-    }
-    // Once the run is no longer live (Ended/Failed/Cancelled/
-    // Aborted), finished rows read in plan order, not real finish
-    // order: `rows` itself is already walked depth-first in exactly
-    // that order (`walk_rows`/`child_segments`, a pass grouped with
-    // its own every leaf before the next pass's), and a real finish
-    // order over this same run scrambles a loop's own passes by
-    // whichever of two near-simultaneous steps the engine happened
-    // to write first. Only while the run is actually running does
-    // "the order they finished" (§2.1) mean anything to show.
-    let row_order: BTreeMap<&str, usize> = rows
-        .iter()
-        .enumerate()
-        .map(|(i, r)| (r.path.as_str(), i))
-        .collect();
-    let finished_order = header.status == RunStatus::Running;
-    let sort_key = |row: &&Row| -> f64 {
-        if !finished_order {
-            return *row_order.get(row.path.as_str()).unwrap_or(&usize::MAX) as f64;
-        }
-        let node = flat.get(&row.path);
-        // An `if`'s own `completed_at` is just the engine's own
-        // bookkeeping once its branch is chosen -- not infrequently
-        // a touch *after* that branch's own first effect has
-        // already finished (both inside the very same millisecond,
-        // issue #678's own `gate`/`gate.reply` golden). What a
-        // reader actually watched finish first was the decision
-        // itself, at `created_at`, always strictly before anything
-        // either branch goes on to do.
-        let ts = if row.kind == RowKind::If {
-            node.and_then(|n| n.created_at.as_deref())
-        } else {
-            node.and_then(|n| n.completed_at.as_deref())
-                .or_else(|| node.and_then(|n| n.created_at.as_deref()))
-        };
-        // A kept row (its own node already gone from state, a `use`
-        // child with declared `outputs:` chief among them) has no
-        // `node` to read a timestamp from at all -- its place among
-        // the other finished rows comes from the same durable
-        // per-step record the row's own clock time and token counts
-        // already fall back to (issue #857), never last place.
-        ts.and_then(elapsed_offset)
-            .or_else(|| {
-                model
-                    .last_step_interval(row.path.as_str())
-                    .and_then(|iv| elapsed_offset(&iv.end_ts))
-            })
-            .unwrap_or(f64::INFINITY)
-    };
-    bucket1.sort_by(|a, b| sort_key(a).total_cmp(&sort_key(b)));
-
     let head = build_run_head(run_start, header, rows, flat);
-    // §2.1's own frames: a preview line (and the title's own
-    // "Previews On/Off") is a Normal/Usual-state-only thing -- every
-    // Starting/Ended/Failed row, finished or not, reads plainly.
-    let previews_on = previews_on && matches!(head, TapeHead::Normal);
-
-    let mut items: Vec<TapeItem> = Vec::new();
-    if matches!(head, TapeHead::Starting) {
-        // §2.1: the Starting state has no Run Started row at all yet
-        // -- the head rule itself is the list's own first line.
-        items.push(TapeItem::HeadRule);
-    } else {
-        items.push(TapeItem::RunStarted {
-            ts: run_start.map(str::to_string),
-            document: header.document.clone(),
-            // `--events`' own `run_start.engine` carries the version
-            // (`cof 0.1.0`), unlike `header.engine` (the bare adapter
-            // name every other screen's chip uses) -- §2.1's own Run
-            // Started row wants the version.
-            engine: model
-                .run_start_engine()
-                .map(str::to_string)
-                .unwrap_or_else(|| header.engine.clone()),
-        });
-    }
-
-    for row in &bucket1 {
-        if row.kind == RowKind::QuickSteps {
-            let members = quick_steps_members(row, unfolded_rows);
-            let ts = members.last().and_then(|m| {
-                flat.get(&m.path)
-                    .and_then(|n| n.completed_at.clone().or_else(|| n.created_at.clone()))
-                    .or_else(|| {
-                        model
-                            .last_step_interval(&m.path)
-                            .map(|iv| iv.end_ts.clone())
-                    })
-            });
-            items.push(TapeItem::Row(TapeRow {
-                path: row.path.clone(),
-                label: quick_steps_label(row, flat, plan, model),
-                kind: row.kind,
-                status: row.status.clone(),
-                ts,
-                what: quick_steps_what(row, members),
-                what_is_agent_text: false,
-                preview: None,
-                preview_is_reply_tail: false,
-                bold: false,
-                indent: 0,
-                tokens: TapeTokens::default(),
-                folded_labels: members.iter().map(|m| m.label.clone()).collect(),
-            }));
-            continue;
-        }
-        // A loop row's own `N done` reads off `row.loop_progress.done`
-        // inside `tape_row_content` -- patched here first with the
-        // greater of the engine's own `progress.done` and the real
-        // pass-status count (`tape_loop_pass_counts`): the engine's
-        // figure can lag a pass behind while the loop is still
-        // running (issue #737), but the counted figure can itself
-        // undercount a pass whose only child finished without ever
-        // starting a row of its own kind this function tracks (a
-        // nested loop's own last pass merging away its rows) -- once
-        // the loop itself is finished, the engine's own total is
-        // always the real one whenever counting falls short of it.
-        let patched_loop;
-        let content_row: &Row = if row.kind == RowKind::Loop {
-            if let Some(lp) = row.loop_progress {
-                let (done, _busy) = tape_loop_pass_counts(rows, &row.path);
-                patched_loop = Row {
-                    loop_progress: Some(crate::render::LoopProgress {
-                        done: done.max(lp.done),
-                        ..lp
-                    }),
-                    ..(*row).clone()
-                };
-                &patched_loop
-            } else {
-                row
-            }
-        } else {
-            row
-        };
-        let (what, preview, mut tokens) = tape_row_content(
-            content_row,
-            flat,
-            plan,
-            model,
-            state,
-            previews_on,
-            false,
-            now,
-        );
-        tokens.usual = tape_row_usual_tokens(&row.path, plan, header);
-        items.push(TapeItem::Row(TapeRow {
-            path: row.path.clone(),
-            label: tape_breadcrumb(&row.path, flat, plan, model),
-            kind: row.kind,
-            status: row.status.clone(),
-            folded_labels: Vec::new(),
-            // Issue #857: a finished row's own clock time
-            // survives its node leaving the state, the same as its
-            // token counts.
-            ts: flat
-                .get(&row.path)
-                .and_then(|n| n.completed_at.clone().or_else(|| n.created_at.clone()))
-                .or_else(|| {
-                    model
-                        .last_step_interval(&row.path)
-                        .map(|iv| iv.end_ts.clone())
-                }),
-            what,
-            what_is_agent_text: tape_row_what_is_agent_text(row, flat, plan),
-            preview,
-            preview_is_reply_tail: tape_row_preview_is_reply_tail(row, flat, model, now),
-            bold: false,
-            indent: 0,
-            tokens,
-        }));
-    }
-
-    match head {
-        TapeHead::Normal => items.push(TapeItem::NowBand {
-            ts: Some(now.to_string()),
-            elapsed_s: header.elapsed_s,
-        }),
-        TapeHead::Failed { .. } | TapeHead::Ended { .. } => items.push(TapeItem::HeadRule),
-        TapeHead::Starting => {}
-    }
-
-    items.extend(build_tape_now_tree(
-        &bucket2,
-        &running_loops,
-        &running_use_children,
-        rows,
-        flat,
-        plan,
-        model,
-        state,
-        previews_on,
-        header,
-        now,
-        &elapsed_offset,
-    ));
-
-    for row in &bucket3 {
-        let queued = tape_row_is_under_a_queued_pass(&row.path)
-            && running_loops
-                .iter()
-                .any(|l| row.path.starts_with(&format!("{}.", l.path)));
-        // A loop predicted `LikelyRunning`/`RunningOrQueued` with no
-        // node of its own yet reads here exactly like any other row
-        // ahead (`tape_loop_not_yet_started`) -- its own inferred
-        // status would otherwise draw a running icon on a row this
-        // bucket already treats as not yet begun.
-        let patched_pending;
-        let content_row: &Row = if tape_loop_not_yet_started(row, flat) {
-            patched_pending = Row {
-                status: RowStatus {
-                    kind: StatusKind::Pending,
-                    skip_reason: None,
-                    retrying: false,
-                },
-                ..(*row).clone()
-            };
-            &patched_pending
-        } else {
-            row
-        };
-        let (what, preview, mut tokens) = tape_row_content(
-            content_row,
-            flat,
-            plan,
-            model,
-            state,
-            previews_on,
-            queued,
-            now,
-        );
-        // §2.1: a row ahead shows `usually N t` since it's still
-        // expected to run; a failed run's own unreached rows, truly
-        // skipped rather than merely not-yet-reached, never do.
-        if content_row.status.kind != StatusKind::Skipped {
-            tokens.usual = tape_row_usual_tokens(&row.path, plan, header);
-        }
-        items.push(TapeItem::Row(TapeRow {
-            path: row.path.clone(),
-            label: tape_breadcrumb(&row.path, flat, plan, model),
-            kind: row.kind,
-            status: content_row.status.clone(),
-            folded_labels: Vec::new(),
-            ts: None,
-            what,
-            what_is_agent_text: tape_row_what_is_agent_text(row, flat, plan),
-            preview,
-            preview_is_reply_tail: tape_row_preview_is_reply_tail(row, flat, model, now),
-            bold: false,
-            indent: 0,
-            tokens,
-        }));
-    }
-
-    if matches!(head, TapeHead::Starting | TapeHead::Normal) {
-        items.push(TapeItem::RunEnd {
-            usual_total_tokens: header.history_usual_total_tokens,
-            usual_wall_s: header.history_usual_total_s,
-            eta_ts: header.history_eta_ts.clone(),
-        });
-    }
-
-    // No two finished or ahead rows ever read the same (issue #737):
-    // never the tree's own rows here, which already read apart from
-    // one another -- each one relative to its own ancestor loop row,
-    // and two different loops' own same-numbered pass (`groups.
-    // iter_0.files`'s own `iter_0` and `groups.iter_1.files`'s own
-    // `iter_0`) are never siblings of each other, only of their own
-    // loop's own other passes, which a loop's own body never repeats
-    // a name within. A colliding finished/ahead row falls back to
-    // its own full, absolute breadcrumb, which only ever repeats if
-    // that is ALSO ambiguous -- then the row's own dotted path,
-    // always unique.
-    {
-        let mut counts: BTreeMap<String, usize> = BTreeMap::new();
-        for item in &items {
-            if let TapeItem::Row(row) = item {
-                if !row.bold {
-                    *counts.entry(row.label.clone()).or_insert(0) += 1;
-                }
-            }
-        }
-        for item in &mut items {
-            if let TapeItem::Row(row) = item {
-                if !row.bold && counts.get(&row.label).copied().unwrap_or(0) > 1 {
-                    row.label = tape_breadcrumb(&row.path, flat, plan, model);
-                }
-            }
-        }
-        let mut counts: BTreeMap<String, usize> = BTreeMap::new();
-        for item in &items {
-            if let TapeItem::Row(row) = item {
-                if !row.bold {
-                    *counts.entry(row.label.clone()).or_insert(0) += 1;
-                }
-            }
-        }
-        for item in &mut items {
-            if let TapeItem::Row(row) = item {
-                if !row.bold && counts.get(&row.label).copied().unwrap_or(0) > 1 {
-                    row.label = row
-                        .path
-                        .strip_prefix("prime.")
-                        .unwrap_or(&row.path)
-                        .replace('.', " › ");
-                }
-            }
-        }
-    }
-
-    let largest = tape_largest_tokens(&items);
-    for item in &mut items {
-        if let TapeItem::Row(row) = item {
-            if let Some(total) = row.tokens.total() {
-                if Some(total) == largest && largest.is_some() {
-                    row.tokens.is_largest = true;
-                }
-            }
-        }
-    }
+    let run_started = (!matches!(head, TapeHead::Starting)).then(|| TapeRunStarted {
+        ts: run_start.map(str::to_string),
+        engine: model
+            .run_start_engine()
+            .map_or_else(|| header.engine.clone(), str::to_string),
+    });
+    let clock = matches!(head, TapeHead::Normal).then(|| TapeClock {
+        ts: now.to_string(),
+        elapsed_s: header.elapsed_s,
+    });
 
     // §9's own §2: the unit is derived from the usual
     // largest step across every plan-known step history has a
@@ -4294,35 +2659,6 @@ fn build_tape_items(
         .filter_map(|s| s.tokens_p50)
         .max();
     let unit = tape_unit(largest_usual_step);
-
-    // §2.1's Tape title counts a finished decision too (`gate →
-    // then`), not leaves alone -- only a loop container's own row is
-    // excluded, since its passes are each already counted on their
-    // own.
-    // A `RowKind::QuickSteps` row counts every real step it folds
-    // together, not just the one summary row it draws as (issue
-    // #857's quick-steps follow-up).
-    let done = bucket1
-        .iter()
-        .filter(|r| {
-            r.kind != RowKind::Loop
-                && matches!(r.status.kind, StatusKind::Done | StatusKind::FailedHandled)
-        })
-        .map(|r| {
-            if r.kind == RowKind::QuickSteps {
-                quick_steps_count(r) as u64
-            } else {
-                1
-            }
-        })
-        .sum::<u64>();
-    let running = bucket2.len() as u64;
-    // Every row ahead counts, container and leaf alike (a failed
-    // run's own untaken decision and loop read "skipped" too, same
-    // as their own leaves) -- unlike `done`, which excludes a loop's
-    // own container row since its passes are already counted on
-    // their own.
-    let ahead = bucket3.len() as u64;
 
     let selected = selected_path.and_then(find_selected_row).map(|row| {
         build_focused_step(
@@ -4394,7 +2730,7 @@ fn build_tape_items(
         .then(|| build_tape_starting_detail(rows, flat, plan, header, state));
     let ended_detail = match &head {
         TapeHead::Ended { ok, .. } => Some(build_tape_ended_detail(
-            *ok, &items, rows, flat, plan, header,
+            *ok, rows, flat, plan, model, now, header,
         )),
         _ => None,
     };
@@ -4417,10 +2753,8 @@ fn build_tape_items(
     TapeScreen {
         record: Default::default(),
         unit,
-        items,
-        done,
-        running,
-        ahead,
+        run_started,
+        clock,
         last_finished: last_finished_row(
             rows,
             flat,
@@ -5191,36 +3525,6 @@ mod tests {
         assert!(line.ends_with("ä ⋯"));
     }
 
-    /// Issue #872: `/` must still find a quick-steps summary row by
-    /// typing one of its own folded members' names, not only the
-    /// summary's own first-member path or "N quick steps" label,
-    /// which is all a plain substring match against the row itself
-    /// would ever see.
-    #[test]
-    fn tape_row_matches_filter_finds_a_folded_members_own_name() {
-        let row = TapeRow {
-            path: "prime.wrapup.cleanup".to_string(),
-            label: "2 quick steps".to_string(),
-            kind: RowKind::QuickSteps,
-            status: RowStatus {
-                kind: StatusKind::Done,
-                skip_reason: None,
-                retrying: false,
-            },
-            ts: None,
-            what: "2.0s".to_string(),
-            what_is_agent_text: false,
-            preview: None,
-            preview_is_reply_tail: false,
-            bold: false,
-            indent: 0,
-            tokens: TapeTokens::default(),
-            folded_labels: vec!["cleanup".to_string(), "notify".to_string()],
-        };
-        assert!(tape_row_matches_filter(&row, "notify"));
-        assert!(!tape_row_matches_filter(&row, "nonexistent"));
-    }
-
     /// A tool with no `params_rendered` yet (a loop pass's own tool
     /// child, concurrently started with its siblings, before its own
     /// `start` event has landed) still shows the plan's own static
@@ -5337,162 +3641,6 @@ mod tests {
             has_children: false,
         };
         assert_eq!(tape_tool_what(&row, None, &plan, None), "starting");
-    }
-
-    /// Issue #864: the Waiting row for an `http` tool whose
-    /// own `url` is templated (no plan-literal call to show yet)
-    /// reads the bare `tool \u{b7} http`, never a call it doesn't
-    /// know yet.
-    #[test]
-    fn tape_row_content_shows_http_waiting_with_no_call_for_a_templated_url() {
-        static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let tmp = std::env::temp_dir().join(format!(
-            "osi-screens-test-http-pending-{}-{call}",
-            std::process::id()
-        ));
-        std::fs::create_dir_all(&tmp).unwrap();
-        let path = tmp.join("doc.yml");
-        std::fs::write(
-            &path,
-            "effects:\n  - name: decide\n    type: tool\n    provider: http\n    params:\n      url: \"{{ steps.pick.value }}\"\n",
-        )
-        .unwrap();
-        let program = crate::plan::compile(&path, None, &indexmap::IndexMap::new())
-            .expect("document compiles");
-        std::fs::remove_dir_all(&tmp).ok();
-        let plan = PlanTree::from_program(&program);
-        let flat: BTreeMap<String, NodeMeta> = BTreeMap::new();
-        let model = RunModel::new();
-        let row = tape_row(
-            "prime.decide",
-            1,
-            "decide",
-            RowKind::Tool,
-            StatusKind::Pending,
-        );
-        let (what, _preview, _tokens) = tape_row_content(
-            &row,
-            &flat,
-            &plan,
-            &model,
-            None,
-            false,
-            false,
-            "2026-10-08T11:46:44Z",
-        );
-        assert_eq!(what, "tool \u{b7} http");
-    }
-
-    /// Issue #864: while an `http` call runs, the row reads
-    /// the elapsed time and the call alone -- no status or summary
-    /// yet, the call still going.
-    #[test]
-    fn tape_http_tool_what_shows_elapsed_and_call_while_running() {
-        let plan = PlanTree::empty();
-        let mut node = tape_node("2026-01-01T00:00:00Z", None);
-        node.meta = crate::model::test_value(json!({
-            "provider": "http",
-            "params_rendered": {"url": "http://host/v1/decide", "method": "POST"},
-        }));
-        let mut row = tape_row(
-            "prime.decide",
-            1,
-            "decide",
-            RowKind::Tool,
-            StatusKind::Running,
-        );
-        row.duration_s = Some(2.5);
-        assert_eq!(
-            tape_http_tool_what(&row, Some(&node), &plan, None),
-            "2.5s \u{b7} POST host/v1/decide"
-        );
-    }
-
-    /// Issue #864: once an `http` call has finished, its row
-    /// adds the status and the reply's own summary -- a JSON reply
-    /// summarised the way `json_value_summary` already reads any
-    /// other object (its own keys, alphabetically).
-    #[test]
-    fn tape_http_tool_what_shows_duration_call_status_and_json_summary_once_finished() {
-        let plan = PlanTree::empty();
-        let mut node = tape_node("2026-01-01T00:00:00Z", Some("2026-01-01T00:00:03Z"));
-        node.meta = crate::model::test_value(json!({
-            "provider": "http",
-            "params_rendered": {"url": "http://host/v1/decide", "method": "POST"},
-            "raw": {"url": "http://host/v1/decide"},
-            "status_code": 200,
-        }));
-        node.value = crate::model::test_value(json!({"choice": "roof", "confidence": 0.93}));
-        let mut row = tape_row("prime.decide", 1, "decide", RowKind::Tool, StatusKind::Done);
-        row.duration_s = Some(3.0);
-        assert_eq!(
-            tape_http_tool_what(&row, Some(&node), &plan, None),
-            "3.0s \u{b7} POST host/v1/decide \u{b7} 200 \u{b7} choice roof \u{b7} confidence 0.93"
-        );
-    }
-
-    /// A text reply's own summary is its first words, same as a
-    /// prompt's reply.
-    #[test]
-    fn tape_http_tool_what_shows_the_first_words_of_a_text_reply() {
-        let plan = PlanTree::empty();
-        let mut node = tape_node("2026-01-01T00:00:00Z", Some("2026-01-01T00:00:01Z"));
-        node.meta = crate::model::test_value(json!({
-            "provider": "http",
-            "params_rendered": {"url": "http://host/items/42", "method": "GET"},
-            "raw": {"url": "http://host/items/42"},
-            "status_code": 200,
-        }));
-        node.value =
-            crate::model::test_value(Value::String("forty-two items in stock".to_string()));
-        let mut row = tape_row("prime.fetch", 1, "fetch", RowKind::Tool, StatusKind::Done);
-        row.duration_s = Some(0.2);
-        assert_eq!(
-            tape_http_tool_what(&row, Some(&node), &plan, None),
-            "0.2s \u{b7} GET host/items/42 \u{b7} 200 \u{b7} forty-two items in stock"
-        );
-    }
-
-    /// An empty reply adds no summary at all -- just the duration,
-    /// the call and the status.
-    #[test]
-    fn tape_http_tool_what_shows_no_summary_for_an_empty_reply() {
-        let plan = PlanTree::empty();
-        let mut node = tape_node("2026-01-01T00:00:00Z", Some("2026-01-01T00:00:01Z"));
-        node.meta = crate::model::test_value(json!({
-            "provider": "http",
-            "params_rendered": {"url": "http://host/ping", "method": "GET"},
-            "raw": {"url": "http://host/ping"},
-            "status_code": 204,
-        }));
-        node.value = crate::model::test_value(Value::String(String::new()));
-        let mut row = tape_row("prime.ping", 1, "ping", RowKind::Tool, StatusKind::Done);
-        row.duration_s = Some(0.1);
-        assert_eq!(
-            tape_http_tool_what(&row, Some(&node), &plan, None),
-            "0.1s \u{b7} GET host/ping \u{b7} 204"
-        );
-    }
-
-    /// Issue #864: a failed `http` call's row-text prefix
-    /// carries the call and a 5xx status, in front of whatever
-    /// failure text the row already has today.
-    #[test]
-    fn tape_http_call_status_prefix_reads_the_call_and_a_5xx_status() {
-        let plan = PlanTree::empty();
-        let mut node = tape_node("2026-01-01T00:00:00Z", Some("2026-01-01T00:00:01Z"));
-        node.meta = crate::model::test_value(json!({
-            "provider": "http",
-            "params_rendered": {"url": "http://host/boom", "method": "GET"},
-            "raw": {"url": "http://host/boom"},
-            "status_code": 500,
-        }));
-        let row = tape_row("prime.boom", 1, "boom", RowKind::Tool, StatusKind::Failed);
-        assert_eq!(
-            tape_http_call_status_prefix(&row, Some(&node), &plan),
-            "GET host/boom \u{b7} 500 \u{b7} "
-        );
     }
 
     /// Issue #704 rule 4's own Meta section: `meta.error` is already
@@ -5799,468 +3947,6 @@ mod tests {
         }
     }
 
-    /// A demo.yml-shaped moment (§2.1): two finished leaves, a
-    /// two-slot tree loop with one finished pass and one still
-    /// running, and one pass ahead. Checks the ordering
-    /// rule (finished rows above the Now band, in finish order;
-    /// running leaves below it; a dispatched loop stays above even
-    /// though it hasn't finished) and the slots rule's own figures.
-    #[test]
-    fn build_tape_orders_rows_around_the_now_band_and_computes_the_slots_rule() {
-        let mut rows = vec![
-            tape_row("prime.kind", 1, "kind", RowKind::Prompt, StatusKind::Done),
-            tape_row(
-                "prime.drafts",
-                1,
-                "drafts",
-                RowKind::Loop,
-                StatusKind::Running,
-            ),
-            tape_row(
-                "prime.drafts.iter_0.draft",
-                3,
-                "iter_0 › draft",
-                RowKind::Prompt,
-                StatusKind::Done,
-            ),
-            tape_row(
-                "prime.drafts.iter_0.pause",
-                3,
-                "iter_0 › pause",
-                RowKind::Tool,
-                StatusKind::Running,
-            ),
-            tape_row(
-                "prime.drafts.iter_1.draft",
-                3,
-                "iter_1 › draft",
-                RowKind::Prompt,
-                StatusKind::Pending,
-            ),
-        ];
-        rows[1].loop_progress = Some(crate::render::LoopProgress {
-            done: 0,
-            total: Some(2),
-            eta_s: None,
-        });
-        let mut flat = BTreeMap::new();
-        flat.insert(
-            "prime.kind".to_string(),
-            tape_node("2026-01-01T00:00:00Z", Some("2026-01-01T00:00:01Z")),
-        );
-        flat.insert(
-            "prime.drafts".to_string(),
-            tape_node("2026-01-01T00:00:02Z", None),
-        );
-        flat.insert(
-            "prime.drafts.iter_0.draft".to_string(),
-            tape_node("2026-01-01T00:00:02Z", Some("2026-01-01T00:00:02Z")),
-        );
-        flat.insert(
-            "prime.drafts.iter_0.pause".to_string(),
-            tape_node("2026-01-01T00:00:02Z", None),
-        );
-
-        let mut header = base_header();
-        header.run_start_ts = Some("2026-01-01T00:00:00Z".to_string());
-        header.status = RunStatus::Running;
-
-        let plan = PlanTree::empty();
-        let model = RunModel::new();
-        let tape = build_tape(
-            &rows,
-            &rows,
-            &header,
-            &flat,
-            &plan,
-            &model,
-            None,
-            None,
-            true,
-            "2026-01-01T00:00:02Z",
-        );
-
-        // Finished rows (kind, the loop's own finished pass) sit
-        // above the Now band, in finish order; the running loop and
-        // its running pause are the Now area's own tree, the loop
-        // first and its pause indented under it; the pending sibling
-        // pass is ahead.
-        let order: Vec<String> = tape
-            .items
-            .iter()
-            .map(|item| match item {
-                TapeItem::RunStarted { .. } => "start".to_string(),
-                TapeItem::Row(r) => r.path.clone(),
-                TapeItem::Caption { .. } => "caption".to_string(),
-                TapeItem::NowBand { .. } => "now".to_string(),
-                TapeItem::RunEnd { .. } => "end".to_string(),
-                TapeItem::HeadRule => "head_rule".to_string(),
-            })
-            .collect();
-        assert_eq!(
-            order,
-            vec![
-                "start",
-                "prime.kind",
-                "prime.drafts.iter_0.draft",
-                "now",
-                "prime.drafts",
-                "prime.drafts.iter_0.pause",
-                "prime.drafts.iter_1.draft",
-                "end",
-            ]
-        );
-        match &tape.items[4] {
-            TapeItem::Row(r) => {
-                assert_eq!(r.label, "drafts");
-                assert_eq!(r.indent, 0);
-                // No separate slots rule any more (issue #737's
-                // layout decision): a running loop's own counts sit
-                // in its own `what` column instead. With no plan at
-                // all (`PlanTree::empty()`), osi can't tell this loop
-                // is an `each` one, so it reads like a `while` loop
-                // (issue #857): the pass it is on, never a
-                // wide/queued count it can't actually back up.
-                assert_eq!(r.what, "pass 1 of up to 2");
-            }
-            other => panic!("expected the drafts loop's own tree row, got {other:?}"),
-        }
-        match &tape.items[5] {
-            TapeItem::Row(r) => {
-                assert_eq!(r.label, "iter_0 › pause");
-                assert_eq!(r.indent, 1);
-            }
-            other => panic!("expected the pause row nested under drafts, got {other:?}"),
-        }
-        assert_eq!(tape.done, 2); // `kind` and the loop's own finished pass, `iter_0 › draft`
-        assert_eq!(tape.running, 1);
-        assert_eq!(tape.ahead, 1);
-    }
-
-    /// The latest report made under a running
-    /// loop's own pass shows as a `▸` caption right above that
-    /// pass's own running rows in the Now area.
-    #[test]
-    fn build_tape_shows_a_reports_own_caption_above_its_running_pass() {
-        let mut rows = vec![
-            tape_row(
-                "prime.drafts",
-                1,
-                "drafts",
-                RowKind::Loop,
-                StatusKind::Running,
-            ),
-            tape_row(
-                "prime.drafts.iter_0.draft",
-                2,
-                "iter_0 › draft",
-                RowKind::Prompt,
-                StatusKind::Running,
-            ),
-        ];
-        rows[0].loop_progress = Some(crate::render::LoopProgress {
-            done: 0,
-            total: Some(2),
-            eta_s: None,
-        });
-        let mut flat = BTreeMap::new();
-        flat.insert(
-            "prime.drafts".to_string(),
-            tape_node("2026-01-01T00:00:00Z", None),
-        );
-        flat.insert(
-            "prime.drafts.iter_0.draft".to_string(),
-            tape_node("2026-01-01T00:00:00Z", None),
-        );
-        let mut header = base_header();
-        header.run_start_ts = Some("2026-01-01T00:00:00Z".to_string());
-        header.status = RunStatus::Running;
-        let plan = PlanTree::empty();
-        let mut model = RunModel::new();
-        model.observe_event(&crate::observe::Event::Report {
-            ts: "2026-01-01T00:00:00Z".to_string(),
-            path: "prime.drafts.iter_0".to_string(),
-            level: crate::observe::ReportLevel::Info,
-            message: "drawing the roof".to_string(),
-            data: None,
-            data_truncated: false,
-        });
-        let tape = build_tape(
-            &rows,
-            &rows,
-            &header,
-            &flat,
-            &plan,
-            &model,
-            None,
-            None,
-            true,
-            "2026-01-01T00:00:00Z",
-        );
-        let order: Vec<String> = tape
-            .items
-            .iter()
-            .map(|item| match item {
-                TapeItem::RunStarted { .. } => "start".to_string(),
-                TapeItem::Row(r) => r.path.clone(),
-                TapeItem::Caption { message, .. } => format!("caption:{message}"),
-                TapeItem::NowBand { .. } => "now".to_string(),
-                TapeItem::RunEnd { .. } => "end".to_string(),
-                TapeItem::HeadRule => "head_rule".to_string(),
-            })
-            .collect();
-        assert_eq!(
-            order,
-            vec![
-                "start",
-                "now",
-                "prime.drafts",
-                "caption:drawing the roof",
-                "prime.drafts.iter_0.draft",
-                "end",
-            ]
-        );
-    }
-
-    /// A caption shows only the latest report under its own
-    /// container -- an earlier one is replaced the instant a later
-    /// one arrives, never shown alongside it.
-    #[test]
-    fn build_tape_caption_is_replaced_by_a_later_report_under_the_same_pass() {
-        let mut rows = vec![
-            tape_row(
-                "prime.drafts",
-                1,
-                "drafts",
-                RowKind::Loop,
-                StatusKind::Running,
-            ),
-            tape_row(
-                "prime.drafts.iter_0.draft",
-                2,
-                "iter_0 › draft",
-                RowKind::Prompt,
-                StatusKind::Running,
-            ),
-        ];
-        rows[0].loop_progress = Some(crate::render::LoopProgress {
-            done: 0,
-            total: Some(2),
-            eta_s: None,
-        });
-        let mut flat = BTreeMap::new();
-        flat.insert(
-            "prime.drafts".to_string(),
-            tape_node("2026-01-01T00:00:00Z", None),
-        );
-        flat.insert(
-            "prime.drafts.iter_0.draft".to_string(),
-            tape_node("2026-01-01T00:00:00Z", None),
-        );
-        let mut header = base_header();
-        header.run_start_ts = Some("2026-01-01T00:00:00Z".to_string());
-        header.status = RunStatus::Running;
-        let plan = PlanTree::empty();
-        let mut model = RunModel::new();
-        model.observe_event(&crate::observe::Event::Report {
-            ts: "2026-01-01T00:00:00Z".to_string(),
-            path: "prime.drafts.iter_0".to_string(),
-            level: crate::observe::ReportLevel::Info,
-            message: "drawing the roof".to_string(),
-            data: None,
-            data_truncated: false,
-        });
-        model.observe_event(&crate::observe::Event::Report {
-            ts: "2026-01-01T00:00:01Z".to_string(),
-            path: "prime.drafts.iter_0".to_string(),
-            level: crate::observe::ReportLevel::Info,
-            message: "framing the roof".to_string(),
-            data: None,
-            data_truncated: false,
-        });
-        let tape = build_tape(
-            &rows,
-            &rows,
-            &header,
-            &flat,
-            &plan,
-            &model,
-            None,
-            None,
-            true,
-            "2026-01-01T00:00:01Z",
-        );
-        let order: Vec<String> = tape
-            .items
-            .iter()
-            .map(|item| match item {
-                TapeItem::RunStarted { .. } => "start".to_string(),
-                TapeItem::Row(r) => r.path.clone(),
-                TapeItem::Caption { message, .. } => format!("caption:{message}"),
-                TapeItem::NowBand { .. } => "now".to_string(),
-                TapeItem::RunEnd { .. } => "end".to_string(),
-                TapeItem::HeadRule => "head_rule".to_string(),
-            })
-            .collect();
-        assert!(
-            order.contains(&"caption:framing the roof".to_string()),
-            "{order:?}"
-        );
-        assert!(
-            !order.contains(&"caption:drawing the roof".to_string()),
-            "{order:?}"
-        );
-    }
-
-    /// A running `use` child with no loop ancestor of its own gets
-    /// a caption the same way a running loop pass does -- its own
-    /// path is the report's container, since (unlike a loop) it has
-    /// no passes of its own to tell apart.
-    #[test]
-    fn build_tape_shows_a_reports_own_caption_above_a_running_use_child() {
-        let rows = vec![
-            tape_row("prime.setup", 1, "setup", RowKind::Use, StatusKind::Running),
-            tape_row(
-                "prime.setup.draft",
-                2,
-                "draft",
-                RowKind::Prompt,
-                StatusKind::Running,
-            ),
-        ];
-        let mut flat = BTreeMap::new();
-        flat.insert(
-            "prime.setup".to_string(),
-            tape_node("2026-01-01T00:00:00Z", None),
-        );
-        flat.insert(
-            "prime.setup.draft".to_string(),
-            tape_node("2026-01-01T00:00:00Z", None),
-        );
-        let mut header = base_header();
-        header.run_start_ts = Some("2026-01-01T00:00:00Z".to_string());
-        header.status = RunStatus::Running;
-        let plan = PlanTree::empty();
-        let mut model = RunModel::new();
-        model.observe_event(&crate::observe::Event::Report {
-            ts: "2026-01-01T00:00:00Z".to_string(),
-            path: "prime.setup".to_string(),
-            level: crate::observe::ReportLevel::Info,
-            message: "priming the draft".to_string(),
-            data: None,
-            data_truncated: false,
-        });
-        let tape = build_tape(
-            &rows,
-            &rows,
-            &header,
-            &flat,
-            &plan,
-            &model,
-            None,
-            None,
-            true,
-            "2026-01-01T00:00:00Z",
-        );
-        let order: Vec<String> = tape
-            .items
-            .iter()
-            .map(|item| match item {
-                TapeItem::RunStarted { .. } => "start".to_string(),
-                TapeItem::Row(r) => r.path.clone(),
-                TapeItem::Caption { message, .. } => format!("caption:{message}"),
-                TapeItem::NowBand { .. } => "now".to_string(),
-                TapeItem::RunEnd { .. } => "end".to_string(),
-                TapeItem::HeadRule => "head_rule".to_string(),
-            })
-            .collect();
-        assert_eq!(
-            order,
-            vec![
-                "start",
-                "now",
-                "caption:priming the draft",
-                "prime.setup.draft",
-                "end",
-            ]
-        );
-    }
-
-    /// Issue #857: a kept row (its own node already gone from state --
-    /// a `use` child with declared `outputs:`) still takes its real
-    /// place among the other finished rows while the run is going,
-    /// ordered by when it actually finished (the durable per-step
-    /// record `RunModel` kept for it), never pushed to the very end
-    /// just because `flat` has nothing left to read a timestamp off.
-    #[test]
-    fn build_tape_orders_a_kept_row_by_when_it_actually_finished() {
-        let rows = vec![
-            tape_row("prime.a", 1, "a", RowKind::Prompt, StatusKind::Done),
-            tape_row("prime.b", 1, "b", RowKind::Prompt, StatusKind::Done),
-            tape_row("prime.c", 1, "c", RowKind::Prompt, StatusKind::Done),
-        ];
-        let mut flat = BTreeMap::new();
-        flat.insert(
-            "prime.a".to_string(),
-            tape_node("2026-01-01T00:00:00Z", Some("2026-01-01T00:00:01Z")),
-        );
-        flat.insert(
-            "prime.c".to_string(),
-            tape_node("2026-01-01T00:00:00Z", Some("2026-01-01T00:00:04Z")),
-        );
-        // `prime.b` has already left `flat` by the time this frame
-        // builds -- only `model`'s own durable record (built here the
-        // same way a real run populates it, by observing it finish
-        // before it's dropped) still knows when it ended.
-        let mut model = RunModel::new();
-        let plan = PlanTree::empty();
-        model.observe(
-            &json!({"prime": {"value": null, "meta": {"completed_at": null},
-                "b": {"value": null, "meta": {"created_at": "2026-01-01T00:00:00Z", "completed_at": null, "error": null}}
-            }}),
-            &plan,
-            ProcessState::Running,
-        );
-        model.observe(
-            &json!({"prime": {"value": null, "meta": {"completed_at": null},
-                "b": {"value": "ok", "meta": {"created_at": "2026-01-01T00:00:00Z", "completed_at": "2026-01-01T00:00:02Z", "error": null}}
-            }}),
-            &plan,
-            ProcessState::Running,
-        );
-        assert_eq!(
-            model
-                .last_step_interval("prime.b")
-                .map(|iv| iv.end_ts.as_str()),
-            Some("2026-01-01T00:00:02Z")
-        );
-
-        let mut header = base_header();
-        header.run_start_ts = Some("2026-01-01T00:00:00Z".to_string());
-        header.status = RunStatus::Running;
-        let tape = build_tape(
-            &rows,
-            &rows,
-            &header,
-            &flat,
-            &plan,
-            &model,
-            None,
-            None,
-            true,
-            "2026-01-01T00:00:05Z",
-        );
-        let order: Vec<String> = tape
-            .items
-            .iter()
-            .filter_map(|item| match item {
-                TapeItem::Row(r) => Some(r.path.clone()),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(order, vec!["prime.a", "prime.b", "prime.c"]);
-    }
-
     /// Issue #737: `tape_loop_pass_counts` reads a pass's own busy/
     /// done straight off its own rows' already-derived status,
     /// never off the engine's own `meta.progress.done` (which a
@@ -6338,223 +4024,6 @@ mod tests {
             ),
         ];
         assert_eq!(tape_loop_pass_counts(&rows, "prime.drafts"), (1, 1));
-    }
-
-    /// Issue #737: a loop the status inference already calls
-    /// `LikelyRunning` (the next thing a running chain will reach)
-    /// but that has no node of its own yet reads as a row ahead, not
-    /// a finished-looking row sorted to the very bottom, and its own
-    /// text is `starting` rather than a `? passes` that looks like a
-    /// real, if odd, count.
-    #[test]
-    fn an_unstarted_predicted_loop_reads_as_a_row_ahead_and_starting() {
-        let rows = vec![
-            tape_row("prime.first", 1, "first", RowKind::Tool, StatusKind::Done),
-            tape_row(
-                "prime.drafts",
-                1,
-                "drafts",
-                RowKind::Loop,
-                StatusKind::LikelyRunning,
-            ),
-        ];
-        let flat = BTreeMap::new(); // no node at all for `prime.drafts`
-        let mut header = base_header();
-        header.run_start_ts = Some("2026-01-01T00:00:00Z".to_string());
-        header.status = RunStatus::Running;
-        let plan = PlanTree::empty();
-        let model = RunModel::new();
-        let tape = build_tape(
-            &rows,
-            &rows,
-            &header,
-            &flat,
-            &plan,
-            &model,
-            None,
-            None,
-            true,
-            "2026-01-01T00:00:01Z",
-        );
-        let drafts = tape
-            .items
-            .iter()
-            .find_map(|item| match item {
-                TapeItem::Row(r) if r.path == "prime.drafts" => Some(r),
-                _ => None,
-            })
-            .expect("drafts has a row");
-        assert_eq!(drafts.status.kind, StatusKind::Pending);
-        assert_eq!(drafts.what, "loop"); // §2.1's plain row-ahead text, the same as any other not-yet-started loop
-        assert!(!drafts.bold);
-    }
-
-    /// Issue #737: two rows whose own tree-relative label would read
-    /// the same (two different loops' own same-numbered pass, each
-    /// under its own files loop) fall back to their own full
-    /// breadcrumb, which differs because the outer loop's own pass
-    /// differs too.
-    #[test]
-    fn colliding_tree_labels_fall_back_to_their_own_full_breadcrumb() {
-        let tmp = std::env::temp_dir().join(format!(
-            "osi-screens-test-colliding-labels-{}",
-            std::process::id()
-        ));
-        std::fs::create_dir_all(&tmp).unwrap();
-        let path = tmp.join("doc.yml");
-        std::fs::write(
-            &path,
-            "interface:\n  inputs:\n    groups: {type: array, default: [\"a\", \"b\"]}\n    files: {type: array, default: [1, 2]}\neffects:\n  - name: groups\n    type: loop\n    flow: tree\n    max_concurrency: 2\n    each: {in: input.groups, as: g}\n    body:\n      - name: files\n        type: loop\n        flow: tree\n        max_concurrency: 2\n        each: {in: input.files, as: f}\n        body:\n          - name: compile\n            type: tool\n            provider: shell\n            params: {command: sleep, args: [\"1\"], allowed_commands: [\"sleep\"]}\n",
-        )
-        .unwrap();
-        let program = crate::plan::compile(&path, None, &indexmap::IndexMap::new())
-            .expect("document compiles");
-        std::fs::remove_dir_all(&tmp).ok();
-        let plan = PlanTree::from_program(&program);
-        let a = tape_row(
-            "prime.groups.iter_0.files.iter_0.compile",
-            4,
-            "compile",
-            RowKind::Tool,
-            StatusKind::Running,
-        );
-        let b = tape_row(
-            "prime.groups.iter_1.files.iter_0.compile",
-            4,
-            "compile",
-            RowKind::Tool,
-            StatusKind::Running,
-        );
-        let flat = BTreeMap::new();
-        let model = RunModel::new();
-        assert_eq!(
-            tape_breadcrumb_relative(
-                &a.path,
-                Some("prime.groups.iter_0.files"),
-                &flat,
-                &plan,
-                &model
-            ),
-            tape_breadcrumb_relative(
-                &b.path,
-                Some("prime.groups.iter_1.files"),
-                &flat,
-                &plan,
-                &model
-            ),
-            "both read 'iter_0 › compile' relative to their own files loop"
-        );
-        assert_ne!(
-            tape_breadcrumb(&a.path, &flat, &plan, &model),
-            tape_breadcrumb(&b.path, &flat, &plan, &model),
-            "their own full breadcrumbs differ by the outer loop's own pass"
-        );
-
-        // The same, through `build_tape`'s own pipeline: both finished
-        // (never in the tree, which this fallback doesn't concern),
-        // their own `TapeRow::label` still reads apart.
-        let rows = vec![
-            tape_row(
-                "prime.groups.iter_0.files.iter_0.compile",
-                4,
-                "compile",
-                RowKind::Tool,
-                StatusKind::Done,
-            ),
-            tape_row(
-                "prime.groups.iter_1.files.iter_0.compile",
-                4,
-                "compile",
-                RowKind::Tool,
-                StatusKind::Done,
-            ),
-        ];
-        let mut flat = BTreeMap::new();
-        flat.insert(
-            "prime.groups.iter_0.files.iter_0.compile".to_string(),
-            tape_node("2026-01-01T00:00:00Z", Some("2026-01-01T00:00:01Z")),
-        );
-        flat.insert(
-            "prime.groups.iter_1.files.iter_0.compile".to_string(),
-            tape_node("2026-01-01T00:00:00Z", Some("2026-01-01T00:00:01Z")),
-        );
-        let mut header = base_header();
-        header.run_start_ts = Some("2026-01-01T00:00:00Z".to_string());
-        header.status = RunStatus::Ok;
-        let model = RunModel::new();
-        let tape = build_tape(
-            &rows,
-            &rows,
-            &header,
-            &flat,
-            &plan,
-            &model,
-            None,
-            None,
-            true,
-            "2026-01-01T00:00:01Z",
-        );
-        let labels: Vec<&str> = tape
-            .items
-            .iter()
-            .filter_map(|it| match it {
-                TapeItem::Row(r) => Some(r.label.as_str()),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(labels.len(), 2, "{labels:?}");
-        assert_ne!(
-            labels[0], labels[1],
-            "build_tape's own two finished rows must still read apart: {labels:?}"
-        );
-    }
-
-    /// Issue #737: a running row with no `created_at` of its
-    /// own yet (the live state hasn't caught up) still shows a real
-    /// start time, read from `--events`' own `start` line for that
-    /// path.
-    #[test]
-    fn a_running_tree_rows_start_time_falls_back_to_the_events_start_line() {
-        let rows = vec![tape_row(
-            "prime.watcher",
-            1,
-            "watcher",
-            RowKind::Tool,
-            StatusKind::Running,
-        )];
-        let flat = BTreeMap::new(); // no node at all yet for `prime.watcher`
-        let mut model = RunModel::new();
-        model.observe_event(&crate::observe::Event::Start {
-            ts: "2026-01-01T00:00:00.5Z".to_string(),
-            id: Some(1),
-            path: "prime.watcher".to_string(),
-            label: None,
-        });
-        let mut header = base_header();
-        header.run_start_ts = Some("2026-01-01T00:00:00Z".to_string());
-        header.status = RunStatus::Running;
-        let plan = PlanTree::empty();
-        let tape = build_tape(
-            &rows,
-            &rows,
-            &header,
-            &flat,
-            &plan,
-            &model,
-            None,
-            None,
-            true,
-            "2026-01-01T00:00:01Z",
-        );
-        let watcher = tape
-            .items
-            .iter()
-            .find_map(|item| match item {
-                TapeItem::Row(r) if r.path == "prime.watcher" => Some(r),
-                _ => None,
-            })
-            .expect("watcher has a row");
-        assert_eq!(watcher.ts.as_deref(), Some("2026-01-01T00:00:00.5Z"));
     }
 
     /// Issue #704 rule 4: `[`/`]` names any effect in plan order,
@@ -6715,39 +4184,6 @@ mod tests {
         assert!(!tape_row_is_under_a_queued_pass("prime.summary"));
     }
 
-    /// Issue #938: a finished loop of one pass reads `1 pass` on its
-    /// Tape row, whether or not its width is known.
-    #[test]
-    fn a_loop_that_ran_once_reads_1_pass_on_its_tape_row() {
-        let mut row = tape_row("prime.fan", 1, "fan", RowKind::Loop, StatusKind::Done);
-        row.loop_progress = Some(crate::render::LoopProgress {
-            done: 1,
-            total: Some(1),
-            eta_s: None,
-        });
-        let mut node = tape_node("2026-01-01T00:00:00Z", Some("2026-01-01T00:00:01Z"));
-        node.meta = crate::model::test_value(json!({"mode": "each"}));
-        let flat = BTreeMap::from([("prime.fan".to_string(), node)]);
-        let what = |plan: &PlanTree| {
-            tape_row_content(
-                &row,
-                &flat,
-                plan,
-                &RunModel::new(),
-                None,
-                false,
-                false,
-                "2026-01-01T00:00:01Z",
-            )
-            .0
-        };
-        assert_eq!(
-            what(&tree_loop_with_prompt_plan()),
-            "1 pass · 2 wide · 1 done"
-        );
-        assert_eq!(what(&PlanTree::empty()), "1 pass · 1 done");
-    }
-
     /// Issue #938: the Story's line for a loop of one pass, with and
     /// without a width.
     #[test]
@@ -6772,266 +4208,110 @@ mod tests {
         assert_eq!(text(&PlanTree::empty()), "⟳ fan · 1 pass");
     }
 
-    /// A queued ahead prompt's own preview line (§2.1) reads the
-    /// plan's unrendered template -- it has no `meta.prompt_sent` of
-    /// its own yet, since it hasn't run.
+    /// The line under a prompt's row, from its template to the reply
+    /// so far: only the reply is cut from the left.
     #[test]
-    fn build_tape_previews_a_queued_prompts_own_template() {
-        let plan = tree_loop_with_prompt_plan();
-        let row = tape_row(
+    fn a_prompts_preview_follows_it_from_ahead_to_finished() {
+        let header = base_header();
+        let preview = |row: &Row, state: Value, plan: &PlanTree| {
+            let mut model = RunModel::new();
+            model.observe(&state, plan, ProcessState::Running);
+            let flat = flat_from(state);
+            let ctx = crate::rail::Ctx {
+                unfolded_rows: &[],
+                flat: &flat,
+                plan,
+                model: &model,
+                state: None,
+                header: &header,
+                now: "2026-10-08T11:46:51Z",
+            };
+            tape_step_preview(row, &ctx).map(|p| (p.text, p.is_reply_tail))
+        };
+        let ask = |live: Value| {
+            json!({"prime": {"value": null, "meta": {"completed_at": null},
+                "ask": {"value": null, "meta": {"created_at": "2026-10-08T11:46:43Z",
+                    "completed_at": null, "adapter": "pi", "model": "staged",
+                    "prompt_sent": "Draw the roof.\n\nBe brief.",
+                    "live": pi_live_value(live)}}}})
+        };
+        let none = PlanTree::empty();
+
+        let ahead = tape_row(
             "prime.fan.iter_0.ask",
             2,
-            "iter_0 › ask",
+            "ask",
             RowKind::Prompt,
             StatusKind::Pending,
         );
-        let flat = BTreeMap::new();
-        let model = RunModel::new();
-        let (what, preview, _tokens) = tape_row_content(
-            &row,
-            &flat,
-            &plan,
-            &model,
-            None,
-            true,
-            false,
-            "2026-10-08T11:52:55Z",
+        let plan = tree_loop_with_prompt_plan();
+        let not_started = json!({"prime": {"value": null, "meta": {"completed_at": null}}});
+        assert_eq!(
+            preview(&ahead, not_started, &plan),
+            Some(("› hi".to_string(), false))
         );
-        assert_eq!(what, "prompt");
-        assert_eq!(preview.as_deref(), Some("› hi"));
+
+        let mut row = running_prompt_row();
+        assert_eq!(
+            preview(&row, ask(json!({})), &none),
+            Some(("› Be brief.".to_string(), false))
+        );
+        let writing = ask(json!({"first_token_at": "2026-10-08T11:46:44Z",
+            "phase": "writing", "text_tail": "The roof is red."}));
+        assert_eq!(
+            preview(&row, writing.clone(), &none),
+            Some(("The roof is red.".to_string(), true))
+        );
+
+        row.status.kind = StatusKind::Done;
+        assert_eq!(
+            preview(&row, writing, &none),
+            Some(("› Draw the roof. Be brief.".to_string(), false))
+        );
+    }
+
+    /// The Ended pane's largest step is named as its row is, by its
+    /// path when another step has the same name.
+    #[test]
+    fn the_largest_step_is_told_from_another_of_its_name() {
+        let step = |sent: u64| {
+            json!({"value": "ok", "meta": {"created_at": "2026-10-08T11:46:43Z",
+                "completed_at": "2026-10-08T11:46:49Z", "adapter": "pi",
+                "prompt_sent": "hi", "tokens_sent": sent, "tokens_received": 1}})
+        };
+        let row = |path: &str| {
+            let label = path.rsplit('.').next().unwrap();
+            tape_row(path, 1, label, RowKind::Prompt, StatusKind::Done)
+        };
+        let plan = PlanTree::empty();
+        let largest = |rows: &[Row], state: Value| {
+            largest_step(
+                rows,
+                &flat_from(state),
+                &plan,
+                &RunModel::new(),
+                "2026-10-08T11:46:51Z",
+            )
+        };
+        let state = json!({"prime": {"value": null, "meta": {},
+            "ask": step(10), "draft": step(20)}});
+        assert_eq!(
+            largest(&[row("prime.ask"), row("prime.draft")], state),
+            Some(("draft".to_string(), 21))
+        );
+        let state = json!({"prime": {"value": null, "meta": {},
+            "a": {"value": null, "meta": {}, "ask": step(30)},
+            "b": {"value": null, "meta": {}, "ask": step(20)}}});
+        assert_eq!(
+            largest(&[row("prime.a.ask"), row("prime.b.ask")], state),
+            Some(("a › ask".to_string(), 31))
+        );
     }
 
     fn running_prompt_row() -> Row {
         let mut row = tape_row("prime.ask", 1, "ask", RowKind::Prompt, StatusKind::Running);
         row.duration_s = Some(1.0);
         row
-    }
-
-    /// Issue #872: a finished prompt whose adapter never reported
-    /// any token counts at all -- never even a zero -- shows `—`,
-    /// not a bar claiming it sent and received nothing.
-    #[test]
-    fn tape_row_content_shows_an_em_dash_for_a_finished_prompt_with_no_reported_counts() {
-        let state = json!({"prime": {"value": null, "meta": {"completed_at": null},
-            "ask": {"value": "ok", "meta": {"created_at": "2026-10-08T11:46:43Z",
-                "completed_at": "2026-10-08T11:46:49Z",
-                "adapter": "ollama", "model": "m", "prompt_chars": 40}}
-        }});
-        let plan = PlanTree::empty();
-        let mut model = RunModel::new();
-        model.observe(&state, &plan, ProcessState::Running);
-
-        // The `ask` node then leaves state entirely (its `use` parent
-        // completing with `outputs:`), the same shape issue #857
-        // covers -- `tape_row_content` then has only `model`'s own
-        // kept figures to fall back on.
-        let flat = flat_from(json!({"prime": {"value": "ok", "meta": {
-            "completed_at": "2026-10-08T11:46:49Z"
-        }}}));
-        let mut row = tape_row("prime.ask", 1, "ask", RowKind::Prompt, StatusKind::Done);
-        row.duration_s = Some(6.0);
-        let (what, _preview, tokens) = tape_row_content(
-            &row,
-            &flat,
-            &plan,
-            &model,
-            None,
-            false,
-            false,
-            "2026-10-08T11:46:51Z",
-        );
-        assert_eq!(what, "—");
-        assert_eq!(tokens, TapeTokens::default());
-    }
-
-    /// §2.1's running-prompt anatomy: before the first delta, the
-    /// row reads `waiting <elapsed>`, not a bogus `↑0 ↓0`.
-    #[test]
-    fn tape_row_content_shows_waiting_for_the_first_token() {
-        let flat = flat_from(
-            json!({"prime": {"value": null, "meta": {"completed_at": null},
-                "ask": {"value": null, "meta": {"created_at": "2026-10-08T11:46:43Z", "completed_at": null,
-                    "adapter": "ollama", "model": "m", "prompt_chars": 40,
-                    "live": {"v": 1, "attempt": 0, "adapter": "ollama", "model": "m",
-                        "started_at": "2026-10-08T11:46:43Z", "updated_at": "2026-10-08T11:46:44Z",
-                        "streaming": true, "first_token_at": null,
-                        "tokens_sent": null, "tokens_sent_estimate": 10, "tokens_received": null,
-                        "tokens_received_estimate": null, "chars_received": 0,
-                        "tokens_per_second": null}}}
-            }}),
-        );
-        let plan = PlanTree::empty();
-        let model = RunModel::new();
-        let (what, _preview, tokens) = tape_row_content(
-            &running_prompt_row(),
-            &flat,
-            &plan,
-            &model,
-            None,
-            false,
-            false,
-            "2026-10-08T11:46:44.2Z",
-        );
-        assert_eq!(what, "waiting 1.2s");
-        assert!(tokens.live);
-    }
-
-    /// Mid-stream with estimates only (the Ollama shape): the row
-    /// reads the received estimate marked `≈` and the rate.
-    #[test]
-    fn tape_row_content_shows_a_mid_stream_estimate_and_rate() {
-        let flat = flat_from(
-            json!({"prime": {"value": null, "meta": {"completed_at": null},
-                "ask": {"value": null, "meta": {"created_at": "2026-10-08T11:46:43Z", "completed_at": null,
-                    "adapter": "ollama", "model": "m", "prompt_chars": 40,
-                    "live": {"v": 1, "attempt": 0, "adapter": "ollama", "model": "m",
-                        "started_at": "2026-10-08T11:46:43Z", "updated_at": "2026-10-08T11:46:44Z",
-                        "streaming": true, "first_token_at": "2026-10-08T11:46:43.6Z",
-                        "tokens_sent": null, "tokens_sent_estimate": 10, "tokens_received": null,
-                        "tokens_received_estimate": 41, "chars_received": 160,
-                        "tokens_per_second": 68.0}}}
-            }}),
-        );
-        let plan = PlanTree::empty();
-        let model = RunModel::new();
-        let (what, _preview, tokens) = tape_row_content(
-            &running_prompt_row(),
-            &flat,
-            &plan,
-            &model,
-            None,
-            false,
-            false,
-            "2026-10-08T11:46:44Z",
-        );
-        assert_eq!(what, "1.0s · ↓≈41 t · 68 t/s");
-        assert_eq!(tokens.received, Some(41));
-        assert!(tokens.live);
-    }
-
-    /// Mid-stream with exact input tokens (the Anthropic shape:
-    /// `tokens_sent` set at `message_start`) -- the token column's
-    /// own sent figure is exact, never `≈`, while received stays an
-    /// estimate.
-    #[test]
-    fn tape_row_content_shows_an_exact_sent_count_mid_stream() {
-        let flat = flat_from(
-            json!({"prime": {"value": null, "meta": {"completed_at": null},
-                "ask": {"value": null, "meta": {"created_at": "2026-10-08T11:46:43Z", "completed_at": null,
-                    "adapter": "anthropic", "model": "m", "prompt_chars": 1400,
-                    "live": {"v": 1, "attempt": 0, "adapter": "anthropic", "model": "m",
-                        "started_at": "2026-10-08T11:46:43Z", "updated_at": "2026-10-08T11:46:44Z",
-                        "streaming": true, "first_token_at": "2026-10-08T11:46:43.7Z",
-                        "tokens_sent": 348, "tokens_sent_estimate": 350, "tokens_received": null,
-                        "tokens_received_estimate": 5, "chars_received": 20,
-                        "tokens_per_second": null}}}
-            }}),
-        );
-        let plan = PlanTree::empty();
-        let model = RunModel::new();
-        let (_what, _preview, tokens) = tape_row_content(
-            &running_prompt_row(),
-            &flat,
-            &plan,
-            &model,
-            None,
-            false,
-            false,
-            "2026-10-08T11:46:44Z",
-        );
-        assert_eq!(tokens.sent, Some(348));
-        assert_eq!(tokens.received, Some(5));
-    }
-
-    /// A non-streaming adapter's own running row keeps today's bare
-    /// elapsed-time shape -- `streaming: false` means only the sent
-    /// estimate and the clock are live, so there is nothing else to
-    /// show.
-    #[test]
-    fn tape_row_content_shows_only_elapsed_for_a_non_streaming_adapter() {
-        let flat = flat_from(
-            json!({"prime": {"value": null, "meta": {"completed_at": null},
-                "ask": {"value": null, "meta": {"created_at": "2026-10-08T11:46:43Z", "completed_at": null,
-                    "adapter": "litellm", "model": "m", "prompt_chars": 40,
-                    "live": {"v": 1, "attempt": 0, "adapter": "litellm", "model": "m",
-                        "started_at": "2026-10-08T11:46:43Z", "updated_at": "2026-10-08T11:46:44Z",
-                        "streaming": false, "first_token_at": null,
-                        "tokens_sent": null, "tokens_sent_estimate": 10, "tokens_received": null,
-                        "tokens_received_estimate": null, "chars_received": null,
-                        "tokens_per_second": null}}}
-            }}),
-        );
-        let plan = PlanTree::empty();
-        let model = RunModel::new();
-        let (what, _preview, _tokens) = tape_row_content(
-            &running_prompt_row(),
-            &flat,
-            &plan,
-            &model,
-            None,
-            false,
-            false,
-            "2026-10-08T11:46:44Z",
-        );
-        assert_eq!(what, "1.0s");
-    }
-
-    /// A second attempt after a retry appends its own number.
-    #[test]
-    fn tape_row_content_appends_the_attempt_number_on_a_retry() {
-        let flat = flat_from(
-            json!({"prime": {"value": null, "meta": {"completed_at": null},
-                "ask": {"value": null, "meta": {"created_at": "2026-10-08T11:46:43Z", "completed_at": null,
-                    "adapter": "ollama", "model": "m", "prompt_chars": 40,
-                    "live": {"v": 1, "attempt": 1, "adapter": "ollama", "model": "m",
-                        "started_at": "2026-10-08T11:46:50Z", "updated_at": "2026-10-08T11:46:51Z",
-                        "streaming": true, "first_token_at": null,
-                        "tokens_sent": null, "tokens_sent_estimate": 10, "tokens_received": null,
-                        "tokens_received_estimate": null, "chars_received": 0,
-                        "tokens_per_second": null}}}
-            }}),
-        );
-        let plan = PlanTree::empty();
-        let model = RunModel::new();
-        let (what, _preview, _tokens) = tape_row_content(
-            &running_prompt_row(),
-            &flat,
-            &plan,
-            &model,
-            None,
-            false,
-            false,
-            "2026-10-08T11:46:51Z",
-        );
-        assert_eq!(what, "waiting 1.0s · attempt 2");
-    }
-
-    /// A node whose `meta.live` is malformed (or missing entirely)
-    /// shows as today, never a crash -- the elapsed time alone, since
-    /// there is nothing live to read.
-    #[test]
-    fn tape_row_content_falls_back_to_elapsed_with_no_live_data_at_all() {
-        let flat = flat_from(
-            json!({"prime": {"value": null, "meta": {"completed_at": null},
-                "ask": {"value": null, "meta": {"created_at": "2026-10-08T11:46:43Z", "completed_at": null,
-                    "adapter": "ollama", "model": "m", "prompt_chars": 40,
-                    "live": "not an object"}}
-            }}),
-        );
-        let plan = PlanTree::empty();
-        let model = RunModel::new();
-        let (what, _preview, tokens) = tape_row_content(
-            &running_prompt_row(),
-            &flat,
-            &plan,
-            &model,
-            None,
-            false,
-            false,
-            "2026-10-08T11:46:44Z",
-        );
-        assert_eq!(what, "1.0s");
-        assert_eq!(tokens, TapeTokens::default());
     }
 
     fn pi_live_value(extra: Value) -> Value {
@@ -7047,166 +4327,6 @@ mod tests {
             live.as_object_mut().unwrap().insert(k.clone(), v.clone());
         }
         live
-    }
-
-    /// Issue #884/#864: `pi`'s own `phase: "thinking"` reads
-    /// `thinking Ns` on the row, the engine's own `phase_started_at`
-    /// plus any `thinking_ms` already spent in an earlier thinking
-    /// stretch -- not the bare elapsed time issue #675 shipped
-    /// before `phase` existed.
-    #[test]
-    fn tape_row_content_shows_the_thinking_phase() {
-        let flat = flat_from(
-            json!({"prime": {"value": null, "meta": {"completed_at": null},
-                "ask": {"value": null, "meta": {"created_at": "2026-10-08T11:46:43Z", "completed_at": null,
-                    "adapter": "pi", "model": "staged", "prompt_chars": 40,
-                    "live": pi_live_value(json!({
-                        "first_token_at": "2026-10-08T11:46:44Z", "phase": "thinking", "phase_started_at": "2026-10-08T11:46:44Z", "thinking_chars": 12, "thinking_ms": 0
-                    }))
-                }}
-            }}),
-        );
-        let plan = PlanTree::empty();
-        let model = RunModel::new();
-        let (what, _preview, _tokens) = tape_row_content(
-            &running_prompt_row(),
-            &flat,
-            &plan,
-            &model,
-            None,
-            false,
-            false,
-            "2026-10-08T11:46:49Z",
-        );
-        assert_eq!(what, "thinking 5.0s");
-    }
-
-    /// Once `phase` reads `"writing"` with no thinking time at all
-    /// (`thinking_ms` zero), the row reads `writing Ns` alone --
-    /// never a bogus `· thought 0.0s`.
-    #[test]
-    fn tape_row_content_shows_the_writing_phase_with_thinking_ms_zero() {
-        let flat = flat_from(
-            json!({"prime": {"value": null, "meta": {"completed_at": null},
-                "ask": {"value": null, "meta": {"created_at": "2026-10-08T11:46:43Z", "completed_at": null,
-                    "adapter": "pi", "model": "staged", "prompt_chars": 40,
-                    "live": pi_live_value(json!({
-                        "first_token_at": "2026-10-08T11:46:44Z", "phase": "writing",
-                        "phase_started_at": "2026-10-08T11:46:44Z", "thinking_ms": 0, "text_tail": "The roof is red."
-                    }))
-                }}
-            }}),
-        );
-        let plan = PlanTree::empty();
-        let model = RunModel::new();
-        let (what, _preview, _tokens) = tape_row_content(
-            &running_prompt_row(),
-            &flat,
-            &plan,
-            &model,
-            None,
-            false,
-            false,
-            "2026-10-08T11:46:49Z",
-        );
-        assert_eq!(what, "writing 5.0s");
-    }
-
-    /// The same, with `thinking_ms` absent entirely rather than
-    /// present and zero.
-    #[test]
-    fn tape_row_content_shows_the_writing_phase_with_thinking_ms_absent() {
-        let flat = flat_from(
-            json!({"prime": {"value": null, "meta": {"completed_at": null},
-                "ask": {"value": null, "meta": {"created_at": "2026-10-08T11:46:43Z", "completed_at": null,
-                    "adapter": "pi", "model": "staged", "prompt_chars": 40,
-                    "live": pi_live_value(json!({
-                        "first_token_at": "2026-10-08T11:46:44Z", "phase": "writing",
-                        "phase_started_at": "2026-10-08T11:46:44Z", "text_tail": "The roof is red."
-                    }))
-                }}
-            }}),
-        );
-        let plan = PlanTree::empty();
-        let model = RunModel::new();
-        let (what, _preview, _tokens) = tape_row_content(
-            &running_prompt_row(),
-            &flat,
-            &plan,
-            &model,
-            None,
-            false,
-            false,
-            "2026-10-08T11:46:49Z",
-        );
-        assert_eq!(what, "writing 5.0s");
-    }
-
-    /// An engine that publishes `phase` without either
-    /// `phase_started_at` or `thinking_ms` gives the row only the
-    /// bare phase word, no times at all -- never a crash reading a
-    /// key that isn't there.
-    #[test]
-    fn tape_row_content_shows_the_bare_phase_word_with_neither_timing_key() {
-        let flat = flat_from(
-            json!({"prime": {"value": null, "meta": {"completed_at": null},
-                "ask": {"value": null, "meta": {"created_at": "2026-10-08T11:46:43Z", "completed_at": null,
-                    "adapter": "pi", "model": "staged", "prompt_chars": 40,
-                    "live": pi_live_value(json!({
-                        "first_token_at": "2026-10-08T11:46:44Z", "phase": "writing"
-                    }))
-                }}
-            }}),
-        );
-        let plan = PlanTree::empty();
-        let model = RunModel::new();
-        let (what, _preview, _tokens) = tape_row_content(
-            &running_prompt_row(),
-            &flat,
-            &plan,
-            &model,
-            None,
-            false,
-            false,
-            "2026-10-08T11:46:49Z",
-        );
-        assert_eq!(what, "writing");
-    }
-
-    /// Once `phase` reads `"writing"`, the row reads `writing Ns ·
-    /// thought Ms` -- `Ns` the time since the engine's own
-    /// `phase_started_at`, `Ms` `thinking_ms`, the time already
-    /// spent thinking before this writing stretch began.
-    #[test]
-    fn tape_row_content_shows_the_writing_phase_with_a_thought_time() {
-        let plan = PlanTree::empty();
-        let mut model = RunModel::new();
-        let writing = json!({"prime": {"value": null, "meta": {"completed_at": null},
-            "ask": {"value": null, "meta": {"created_at": "2026-10-08T11:46:43Z", "completed_at": null,
-                "adapter": "pi", "model": "staged", "prompt_chars": 40,
-                "live": pi_live_value(json!({
-                    "first_token_at": "2026-10-08T11:46:44Z", "updated_at": "2026-10-08T11:46:49Z",
-                    "phase": "writing", "phase_started_at": "2026-10-08T11:46:49Z", "thinking_ms": 5000, "text_tail": "The roof is red."
-                }))
-            }}
-        }});
-        model.observe(&writing, &plan, ProcessState::Running);
-        let flat = flat_from(writing);
-        let (what, preview, _tokens) = tape_row_content(
-            &running_prompt_row(),
-            &flat,
-            &plan,
-            &model,
-            None,
-            true,
-            false,
-            "2026-10-08T11:46:51Z",
-        );
-        assert_eq!(what, "writing 2.0s · thought 5.0s");
-        // The left cut to the row's real drawn width, and the ⋯ that
-        // marks it, are a front end's own job -- this only collapses
-        // whitespace.
-        assert_eq!(preview.as_deref(), Some("The roof is red."));
     }
 
     /// The detail pane's own `Status` field
@@ -7293,466 +4413,6 @@ mod tests {
             crate::model::prompt_live_figures(flat.get("prime.ask"), "prime.ask", &model, now)
                 .unwrap();
         assert_eq!(tape_prompt_pane_status_phase_text(&live, Some(6.0)), None);
-    }
-
-    /// A running prompt's own preview is the
-    /// one kind a front end cuts from the left -- true only once
-    /// there is reply text to show, never while still waiting for
-    /// the first token, and never for a row that isn't a running
-    /// prompt at all.
-    #[test]
-    fn tape_row_preview_is_reply_tail_is_true_once_the_reply_has_started() {
-        let plan = PlanTree::empty();
-        let mut model = RunModel::new();
-        let writing = json!({"prime": {"value": null, "meta": {"completed_at": null},
-            "ask": {"value": null, "meta": {"created_at": "2026-10-08T11:46:43Z", "completed_at": null,
-                "adapter": "pi", "model": "staged", "prompt_chars": 40,
-                "live": pi_live_value(json!({
-                    "first_token_at": "2026-10-08T11:46:44Z", "phase": "writing",
-                    "text_tail": "The roof is red."
-                }))
-            }}
-        }});
-        model.observe(&writing, &plan, ProcessState::Running);
-        let flat = flat_from(writing);
-        let now = "2026-10-08T11:46:51Z";
-        assert!(tape_row_preview_is_reply_tail(
-            &running_prompt_row(),
-            &flat,
-            &model,
-            now
-        ));
-    }
-
-    #[test]
-    fn tape_row_preview_is_reply_tail_is_false_while_still_waiting_for_the_first_token() {
-        let flat = flat_from(
-            json!({"prime": {"value": null, "meta": {"completed_at": null},
-                "ask": {"value": null, "meta": {"created_at": "2026-10-08T11:46:43Z", "completed_at": null,
-                    "adapter": "pi", "model": "staged", "prompt_chars": 40,
-                    "live": pi_live_value(json!({}))
-                }}
-            }}),
-        );
-        let model = RunModel::new();
-        let now = "2026-10-08T11:46:44Z";
-        assert!(!tape_row_preview_is_reply_tail(
-            &running_prompt_row(),
-            &flat,
-            &model,
-            now
-        ));
-    }
-
-    #[test]
-    fn tape_row_preview_is_reply_tail_is_false_for_a_row_that_is_not_running() {
-        let flat = flat_from(
-            json!({"prime": {"value": null, "meta": {"completed_at": "2026-10-08T11:46:49Z"},
-                "ask": {"value": "ok", "meta": {"created_at": "2026-10-08T11:46:43Z",
-                    "completed_at": "2026-10-08T11:46:49Z",
-                    "adapter": "pi", "model": "staged", "prompt_chars": 40}}
-            }}),
-        );
-        let model = RunModel::new();
-        let now = "2026-10-08T11:46:51Z";
-        let mut row = running_prompt_row();
-        row.status = RowStatus {
-            kind: StatusKind::Done,
-            skip_reason: None,
-            retrying: false,
-        };
-        assert!(!tape_row_preview_is_reply_tail(&row, &flat, &model, now));
-    }
-
-    /// Before any reply text at all, the preview
-    /// line is the prompt's own last line, not its first.
-    #[test]
-    fn tape_row_content_previews_the_prompts_own_last_line_before_any_reply() {
-        let flat = flat_from(
-            json!({"prime": {"value": null, "meta": {"completed_at": null},
-                "ask": {"value": null, "meta": {"created_at": "2026-10-08T11:46:43Z", "completed_at": null,
-                    "adapter": "pi", "model": "staged", "prompt_chars": 40,
-                    "prompt_sent": "Draw the roof.\n\nBe brief.",
-                    "live": pi_live_value(json!({}))
-                }}
-            }}),
-        );
-        let plan = PlanTree::empty();
-        let model = RunModel::new();
-        let (_what, preview, _tokens) = tape_row_content(
-            &running_prompt_row(),
-            &flat,
-            &plan,
-            &model,
-            None,
-            true,
-            false,
-            "2026-10-08T11:46:44Z",
-        );
-        assert_eq!(preview.as_deref(), Some("› Be brief."));
-    }
-
-    fn running_agent_row() -> Row {
-        let mut row = tape_row(
-            "prime.fixer",
-            1,
-            "fixer",
-            RowKind::Tool,
-            StatusKind::Running,
-        );
-        row.duration_s = Some(72.0);
-        row
-    }
-
-    /// Issue #703's rule 1: an agent row's own running text, elapsed
-    /// then turn then current tool (with its own elapsed) then
-    /// context, in that order.
-    #[test]
-    fn tape_row_content_shows_the_running_agent_summary() {
-        let flat = flat_from(
-            json!({"prime": {"value": null, "meta": {"completed_at": null},
-                "fixer": {"value": null, "meta": {
-                    "created_at": "2026-01-01T11:51:42Z", "completed_at": null, "provider": "agent",
-                    "live": {
-                        "engine": "pi", "turns": 4, "updated_at": "2026-01-01T11:52:54Z",
-                        "current_tool": {"name": "bash", "started_at": "2026-01-01T11:52:42Z"},
-                        "context_tokens": 41000, "context_window": 200000
-                    }
-                }}
-            }}),
-        );
-        let plan = PlanTree::empty();
-        let model = RunModel::new();
-        let (what, _preview, _tokens) = tape_row_content(
-            &running_agent_row(),
-            &flat,
-            &plan,
-            &model,
-            None,
-            false,
-            false,
-            "2026-01-01T11:52:54Z",
-        );
-        assert_eq!(what, "1m12s · turn 4 · bash 12.0s · ctx 41k/200k");
-    }
-
-    /// Before the agent tool's very first `meta.live` write, the
-    /// elapsed time alone -- the same shape a non-streaming tool's
-    /// own running row reads.
-    #[test]
-    fn tape_row_content_shows_only_elapsed_for_an_agent_with_no_live_data_yet() {
-        let flat = flat_from(
-            json!({"prime": {"value": null, "meta": {"completed_at": null},
-                "fixer": {"value": null, "meta": {
-                    "created_at": "2026-01-01T11:51:42Z", "completed_at": null, "provider": "agent"
-                }}
-            }}),
-        );
-        let plan = PlanTree::empty();
-        let model = RunModel::new();
-        let (what, _preview, _tokens) = tape_row_content(
-            &running_agent_row(),
-            &flat,
-            &plan,
-            &model,
-            None,
-            false,
-            false,
-            "2026-01-01T11:52:54Z",
-        );
-        assert_eq!(what, "1m12s");
-    }
-
-    /// `repair` replaces `turn N` while `phase` is `repair`.
-    #[test]
-    fn tape_row_content_shows_repair_in_place_of_the_turn_number() {
-        let flat = flat_from(
-            json!({"prime": {"value": null, "meta": {"completed_at": null},
-                "fixer": {"value": null, "meta": {
-                    "created_at": "2026-01-01T11:51:42Z", "completed_at": null, "provider": "agent",
-                    "live": {
-                        "engine": "pi", "turns": 4, "phase": "repair",
-                        "updated_at": "2026-01-01T11:52:54Z"
-                    }
-                }}
-            }}),
-        );
-        let plan = PlanTree::empty();
-        let model = RunModel::new();
-        let (what, _preview, _tokens) = tape_row_content(
-            &running_agent_row(),
-            &flat,
-            &plan,
-            &model,
-            None,
-            false,
-            false,
-            "2026-01-01T11:52:54Z",
-        );
-        assert_eq!(what, "1m12s · repair");
-    }
-
-    /// `attempt N` follows on a retry.
-    #[test]
-    fn tape_row_content_shows_the_attempt_number_on_a_retried_agent() {
-        let flat = flat_from(
-            json!({"prime": {"value": null, "meta": {"completed_at": null},
-                "fixer": {"value": null, "meta": {
-                    "created_at": "2026-01-01T11:51:42Z", "completed_at": null, "provider": "agent",
-                    "live": {
-                        "engine": "pi", "turns": 1, "attempt": 2,
-                        "updated_at": "2026-01-01T11:52:54Z"
-                    }
-                }}
-            }}),
-        );
-        let plan = PlanTree::empty();
-        let model = RunModel::new();
-        let (what, _preview, _tokens) = tape_row_content(
-            &running_agent_row(),
-            &flat,
-            &plan,
-            &model,
-            None,
-            false,
-            false,
-            "2026-01-01T11:52:54Z",
-        );
-        assert_eq!(what, "1m12s · turn 1 · attempt 2");
-    }
-
-    /// Issue #952: a running agent whose record is 41 seconds old is
-    /// in a long model turn, not stopped.
-    #[test]
-    fn tape_row_content_shows_how_long_a_running_agent_has_been_quiet() {
-        let flat = flat_from(
-            json!({"prime": {"value": null, "meta": {"completed_at": null},
-                "fixer": {"value": null, "meta": {
-                    "created_at": "2026-01-01T11:51:42Z", "completed_at": null, "provider": "agent",
-                    "live": {
-                        "engine": "pi", "turns": 4, "updated_at": "2026-01-01T11:52:13Z",
-                        "current_tool": {"name": "bash", "started_at": "2026-01-01T11:52:12Z"},
-                        "context_tokens": 41000
-                    }
-                }}
-            }}),
-        );
-        let plan = PlanTree::empty();
-        let model = RunModel::new();
-        let (what, _preview, _tokens) = tape_row_content(
-            &running_agent_row(),
-            &flat,
-            &plan,
-            &model,
-            None,
-            false,
-            false,
-            "2026-01-01T11:52:54Z",
-        );
-        assert_eq!(what, "1m12s · turn 4 · quiet 41s · bash 42.0s · ctx 41k");
-    }
-
-    /// The leftover of an interrupted run reads `stopped`: once
-    /// Ctrl-C/SIGTERM lands, the status moves straight to `Cancelled`
-    /// with no `completed_at` ever written, but the node keeps the
-    /// same `meta.live` a still-running session would have had.
-    #[test]
-    fn tape_row_content_shows_stopped_for_a_cancelled_agent_leftover() {
-        let flat = flat_from(
-            json!({"prime": {"value": null, "meta": {"completed_at": null},
-                "fixer": {"value": null, "meta": {
-                    "created_at": "2026-01-01T11:51:42Z", "completed_at": null, "provider": "agent",
-                    "live": {
-                        "engine": "pi", "turns": 4, "updated_at": "2026-01-01T11:40:00Z",
-                        "current_tool": {"name": "bash", "started_at": "2026-01-01T11:39:00Z"},
-                        "context_tokens": 41000
-                    }
-                }}
-            }}),
-        );
-        let plan = PlanTree::empty();
-        let model = RunModel::new();
-        let mut row = running_agent_row();
-        row.status.kind = StatusKind::Cancelled;
-        // Stopped from the moment the run ends, however recent the
-        // record still is.
-        for now in ["2026-01-01T11:40:01Z", "2026-01-01T11:52:54Z"] {
-            let (what, _preview, _tokens) =
-                tape_row_content(&row, &flat, &plan, &model, None, false, false, now);
-            assert_eq!(what, "1m12s · stopped · turn 4");
-        }
-    }
-
-    /// `tape_running_agent_what`'s own " · "-separated pieces are in
-    /// cut-from-the-right order -- context, then the tool, then the
-    /// turn, never reordered -- since each shorter string is simply
-    /// the longest prefix of the one before it.
-    #[test]
-    fn tape_row_content_running_agent_cuts_from_the_right_at_narrow_widths() {
-        let live = crate::model::AgentLive::from_value(&json!({
-            "engine": "pi", "turns": 4, "updated_at": "2026-01-01T11:52:54Z",
-            "current_tool": {"name": "bash", "started_at": "2026-01-01T11:52:42Z"},
-            "context_tokens": 41000, "context_window": 200000
-        }))
-        .unwrap();
-        let full = tape_running_agent_what(Some(72.0), &live, true, "2026-01-01T11:52:54Z");
-        assert_eq!(full, "1m12s · turn 4 · bash 12.0s · ctx 41k/200k");
-        let no_context = tape_running_agent_what(
-            Some(72.0),
-            &crate::model::AgentLive::from_value(&json!({
-                "engine": "pi", "turns": 4, "updated_at": "2026-01-01T11:52:54Z",
-                "current_tool": {"name": "bash", "started_at": "2026-01-01T11:52:42Z"}
-            }))
-            .unwrap(),
-            true,
-            "2026-01-01T11:52:54Z",
-        );
-        assert!(full.starts_with(&no_context), "{full:?} vs {no_context:?}");
-        let no_tool = tape_running_agent_what(
-            Some(72.0),
-            &crate::model::AgentLive::from_value(&json!({
-                "engine": "pi", "turns": 4, "updated_at": "2026-01-01T11:52:54Z"
-            }))
-            .unwrap(),
-            true,
-            "2026-01-01T11:52:54Z",
-        );
-        assert!(
-            no_context.starts_with(&no_tool),
-            "{no_context:?} vs {no_tool:?}"
-        );
-        let elapsed_only = tape_running_agent_what(
-            Some(72.0),
-            &crate::model::AgentLive::from_value(&json!({
-                "updated_at": "2026-01-01T11:52:54Z"
-            }))
-            .unwrap(),
-            true,
-            "2026-01-01T11:52:54Z",
-        );
-        assert!(
-            no_tool.starts_with(&elapsed_only),
-            "{no_tool:?} vs {elapsed_only:?}"
-        );
-        assert_eq!(elapsed_only, "1m12s");
-    }
-
-    /// Issue #703's rule 2: a finished agent row's own text, from
-    /// `meta.raw`, cut from the right.
-    #[test]
-    fn tape_row_content_shows_the_finished_agent_summary() {
-        let flat = flat_from(
-            json!({"prime": {"value": null, "meta": {"completed_at": null},
-                "fixer": {"value": "ok", "meta": {
-                    "created_at": "2026-01-01T11:51:42Z", "completed_at": "2026-01-01T11:51:56.1Z",
-                    "provider": "agent",
-                    "raw": {"turns": 3, "tool_calls": 12, "files_changed": 2, "lines_added": 3, "lines_removed": 1}
-                }}
-            }}),
-        );
-        let plan = PlanTree::empty();
-        let model = RunModel::new();
-        let mut row = tape_row("prime.fixer", 1, "fixer", RowKind::Tool, StatusKind::Done);
-        row.duration_s = Some(14.1);
-        let (what, _preview, _tokens) = tape_row_content(
-            &row,
-            &flat,
-            &plan,
-            &model,
-            None,
-            false,
-            false,
-            "2026-01-01T11:52:00Z",
-        );
-        assert_eq!(what, "14.1s · 2 files +3 −1 · 3 turns · 12 tools");
-    }
-
-    /// A failed agent keeps today's error text, never the finished
-    /// summary.
-    #[test]
-    fn tape_row_content_a_failed_agent_keeps_the_error_text() {
-        let flat = flat_from(
-            json!({"prime": {"value": null, "meta": {"completed_at": null},
-                "fixer": {"value": null, "meta": {
-                    "created_at": "2026-01-01T11:51:42Z", "completed_at": "2026-01-01T11:51:56Z",
-                    "provider": "agent", "error": "the session failed"
-                }}
-            }}),
-        );
-        let plan = PlanTree::empty();
-        let model = RunModel::new();
-        let mut row = tape_row("prime.fixer", 1, "fixer", RowKind::Tool, StatusKind::Failed);
-        row.duration_s = Some(14.1);
-        let (what, _preview, _tokens) = tape_row_content(
-            &row,
-            &flat,
-            &plan,
-            &model,
-            None,
-            false,
-            false,
-            "2026-01-01T11:52:00Z",
-        );
-        assert_eq!(what, "✗ the session failed");
-    }
-
-    /// Issue #739: a finished prompt whose reply is JSON reads a
-    /// short summary, never the raw JSON.
-    #[test]
-    fn tape_row_content_summarises_a_json_reply_instead_of_showing_raw_json() {
-        let flat = flat_from(
-            json!({"prime": {"value": null, "meta": {"completed_at": null},
-                "edit": {"value": {"edits": [{"replace": "  const x = 1;"}]}, "meta": {
-                    "created_at": "2026-01-01T11:51:42Z", "completed_at": "2026-01-01T11:51:56Z",
-                    "tokens_sent": 31100, "tokens_received": 2300
-                }}
-            }}),
-        );
-        let plan = PlanTree::empty();
-        let model = RunModel::new();
-        let row = tape_row("prime.edit", 1, "edit", RowKind::Prompt, StatusKind::Done);
-        let (what, _preview, _tokens) = tape_row_content(
-            &row,
-            &flat,
-            &plan,
-            &model,
-            None,
-            false,
-            false,
-            "2026-01-01T11:52:00Z",
-        );
-        assert_eq!(what, "↑31.1k ↓2.3k · edits 1 item");
-    }
-
-    /// Issue #739's rule 1 fallthrough: an agent step whose `meta.raw`
-    /// has none of turns, tool calls or files changed falls through
-    /// to the shared summary on its own value, rather than reading
-    /// only the bare duration.
-    #[test]
-    fn tape_row_content_agent_with_nothing_recorded_falls_through_to_the_value_summary() {
-        let flat = flat_from(
-            json!({"prime": {"value": null, "meta": {"completed_at": null},
-                "fixer": {"value": {"summary": "Fixed the bug. More detail."}, "meta": {
-                    "created_at": "2026-01-01T11:51:42Z", "completed_at": "2026-01-01T11:51:56.1Z",
-                    "provider": "agent"
-                }}
-            }}),
-        );
-        let plan = PlanTree::empty();
-        let model = RunModel::new();
-        let mut row = tape_row("prime.fixer", 1, "fixer", RowKind::Tool, StatusKind::Done);
-        row.duration_s = Some(14.1);
-        let (what, _preview, _tokens) = tape_row_content(
-            &row,
-            &flat,
-            &plan,
-            &model,
-            None,
-            false,
-            false,
-            "2026-01-01T11:52:00Z",
-        );
-        assert_eq!(what, "14.1s · Fixed the bug.");
     }
 
     #[test]

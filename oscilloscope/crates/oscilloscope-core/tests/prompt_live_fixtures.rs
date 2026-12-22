@@ -126,9 +126,7 @@ fn prompt_live_stream_electricity_fixture_settles_to_the_exact_totals() {
 }
 
 /// `prompt_live_figures` reads the same real `meta.live` the same
-/// way regardless of which engine wrote it -- the row text it drives
-/// (`tape_running_prompt_what`'s own inputs) must actually need no
-/// per-engine special casing.
+/// way regardless of which engine wrote it.
 #[test]
 fn prompt_live_figures_reads_both_engines_mid_stream_snapshots_the_same_way() {
     for name in ["prompt_live_stream_cof", "prompt_live_stream_electricity"] {

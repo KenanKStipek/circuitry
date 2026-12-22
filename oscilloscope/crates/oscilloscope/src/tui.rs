@@ -2802,10 +2802,8 @@ mod detail_renderer_tests {
             record: Default::default(),
             last_finished: None,
             unit: 50,
-            items: Vec::new(),
-            done: 0,
-            running: 0,
-            ahead: 0,
+            run_started: None,
+            clock: None,
             head: TapeHead::Normal,
             selected_breadcrumb: Some(step.breadcrumb.clone()),
             selected: Some(step),
@@ -2849,11 +2847,10 @@ mod detail_renderer_tests {
         let mut screen = long_reply_tape_screen();
         screen.selected = None;
         screen.selected_breadcrumb = None;
-        screen.items = vec![oscilloscope_core::screens::TapeItem::RunStarted {
+        screen.run_started = Some(oscilloscope_core::screens::TapeRunStarted {
             ts: Some("2026-01-01T00:00:00Z".to_string()),
-            document: header.document.clone(),
             engine: "cof 0.1.0".to_string(),
-        }];
+        });
         let mut app = crate::keys::App::new(false);
         app.screen = oscilloscope_core::screens::Screen::Tape;
         app.selected_path = Some("prime".to_string());
@@ -4334,16 +4331,8 @@ fn draw_tape_detail(
         || app.tape_run_end_target.as_deref() == app.selected_path.as_deref();
     // The run itself, selected under the root's own path (issue
     // #908): its start clock and engine.
-    let run_started = screen
-        .items
-        .iter()
-        .find_map(|item| match item {
-            oscilloscope_core::screens::TapeItem::RunStarted { ts, engine, .. } => {
-                Some((ts.as_deref(), engine.as_str()))
-            }
-            _ => None,
-        })
-        .filter(|_| app.selected_path.as_deref() == Some("prime"));
+    let run_started =
+        (screen.run_started.as_ref()).filter(|_| app.selected_path.as_deref() == Some("prime"));
     let title = match &screen.head {
         _ if run_started.is_some() => "Run Started · Selected".to_string(),
         TapeHead::Starting => "Run · Starting".to_string(),
@@ -4405,10 +4394,11 @@ fn draw_tape_detail(
     let build_pane = || {
         let mut follows = None;
         let lines = match &screen.head {
-            _ if run_started.is_some() => {
-                let (ts, engine) = run_started.unwrap_or_default();
-                run_started_pane_lines(header, ts, engine, width, ctx)
-            }
+            _ if run_started.is_some() => run_started
+                .map(|run| {
+                    run_started_pane_lines(header, run.ts.as_deref(), &run.engine, width, ctx)
+                })
+                .unwrap_or_default(),
             TapeHead::Starting => screen
                 .starting_detail
                 .as_ref()
@@ -8767,10 +8757,8 @@ mod golden_tests {
             record: Default::default(),
             last_finished: None,
             unit: 50,
-            items: Vec::new(),
-            done: 0,
-            running: 0,
-            ahead: 0,
+            run_started: None,
+            clock: None,
             head: TapeHead::Normal,
             selected_breadcrumb: Some(step.breadcrumb.clone()),
             selected: Some(step),
@@ -9395,10 +9383,8 @@ mod golden_tests {
             record: Default::default(),
             last_finished: None,
             unit: 50,
-            items: Vec::new(),
-            done: 0,
-            running: 0,
-            ahead: 0,
+            run_started: None,
+            clock: None,
             head: TapeHead::Normal,
             selected_breadcrumb: Some(step.breadcrumb.clone()),
             selected: Some(step),
@@ -11021,9 +11007,8 @@ mod golden_tests {
     /// Issue #703's rule 1 and rule 3, against the recorded `agent_
     /// live_pi_cancelled` fixture: an interrupted run's own leftover
     /// `meta.live` (no `completed_at`, `AgentLive::is_recent` long
-    /// since false) reads `stopped` on the Tape row and leaves its
-    /// transcript's own unfinished call `stopped` too, never still
-    /// "running".
+    /// since false) leaves its transcript's unfinished call `stopped`,
+    /// never still "running".
     #[test]
     fn agent_block_lines_matches_the_recorded_agent_live_pi_cancelled_fixtures_stale_leftover() {
         let theme = crate::theme::Theme::for_name(crate::theme::ThemeName::Terminal);
@@ -11053,18 +11038,6 @@ mod golden_tests {
             .clone()
             .expect("the Tape selected top_agent");
         assert_eq!(tape_step.status.kind, StatusKind::Cancelled);
-
-        let row_what = tape_screen
-            .items
-            .iter()
-            .find_map(|item| match item {
-                oscilloscope_core::screens::TapeItem::Row(row) if row.path == "prime.top_agent" => {
-                    Some(row.what.clone())
-                }
-                _ => None,
-            })
-            .expect("top_agent has its own row");
-        assert!(row_what.contains("stopped \u{b7} turn 1"), "{row_what}");
 
         let view = agent_fixture_transcript_view("agent_live_pi_cancelled");
         let tape_text = agent_block_lines_text(&agent_block_lines(
@@ -13822,50 +13795,6 @@ mod tape_frame_goldens {
         assert_eq!(rows[0], "step time tokens cost");
         assert_eq!(rows[2], "✓ tests 3.0s");
         assert_eq!(rows[10], "● cats › pause 0.6s sleep 1");
-    }
-
-    /// §3.5: below three finished runs of the document, the run's
-    /// end has no usual total -- no shipped frame exercises this (every one
-    /// has `demo.yml`'s own three `hist/run-h*` runs to go on), so
-    /// this builds the same run with a brand new, empty history
-    /// directory instead of `demo_history`'s populated one.
-    #[test]
-    fn run_end_reads_no_history_yet_without_three_finished_runs() {
-        let plan = demo_plan();
-        let empty_history_dir = tempfile::tempdir().unwrap();
-        let history = crate::history_io::HistoryHandle::for_run(
-            Some(empty_history_dir.path().to_path_buf()),
-            "demo.yml".to_string(),
-            None,
-            None,
-        );
-        let now = RUN2_FROZEN_NOW;
-        let (state, events) = run2_frozen_at_3_62s();
-        let (_rendered, tape_screen) = build_tape_screen(
-            &plan,
-            &history,
-            &state,
-            &events,
-            oscilloscope_core::model::ProcessState::Running,
-            now,
-            "cof 0.1.0",
-            Some("prime.gate.reply"),
-            true,
-        );
-        let run_end = tape_screen
-            .items
-            .iter()
-            .find_map(|item| match item {
-                oscilloscope_core::screens::TapeItem::RunEnd {
-                    usual_total_tokens, ..
-                } => Some(*usual_total_tokens),
-                _ => None,
-            })
-            .expect("a Normal-head Tape always carries a Run End item");
-        assert_eq!(
-            run_end, None,
-            "an empty history directory gives no usual total"
-        );
     }
 
     #[allow(clippy::too_many_arguments)]

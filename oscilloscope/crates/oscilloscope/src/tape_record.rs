@@ -11,7 +11,7 @@ use oscilloscope_core::record::{
     self, AheadPhase, CallRow, Preview, Record, RecordAgent, RecordPhase, RecordStep, StepCost,
     StepKind,
 };
-use oscilloscope_core::screens::{TapeHead, TapeItem, TapeScreen};
+use oscilloscope_core::screens::{TapeHead, TapeScreen};
 use oscilloscope_core::track::AgentCall;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -339,14 +339,11 @@ fn rule(
     width: usize,
     ctx: &DrawCtx,
 ) -> Line<'static> {
-    let now = screen.items.iter().find_map(|item| match item {
-        TapeItem::NowBand { ts, elapsed_s } => Some((ts.as_deref(), *elapsed_s)),
-        _ => None,
-    });
-    let Some((ts, elapsed_s)) = now else {
+    let Some(clock) = &screen.clock else {
         return tape_head_rule_line(screen, header, width, ctx);
     };
-    let clock = ts.and_then(|ts| format::format_clock_time(ts, ctx.zone));
+    let elapsed_s = clock.elapsed_s;
+    let clock = format::format_clock_time(&clock.ts, ctx.zone);
     let mut parts = vec![
         format!("Now {}", clock.unwrap_or_default()),
         format::format_duration(elapsed_s),

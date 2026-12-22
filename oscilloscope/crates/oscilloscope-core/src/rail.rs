@@ -576,8 +576,7 @@ fn tool_headline_detail(row: &Row, ctx: &Ctx<'_>) -> (Headline, Detail) {
             // §2.1's Starting state: a tool ahead reads its own static
             // command, when every part of it is a plain literal
             // (issue #678), not just the runtime's own (empty, since
-            // it hasn't run yet) `params_rendered` -- same source as
-            // the Tape's own `tape_row_content`.
+            // it hasn't run yet) `params_rendered`.
             let command = ctx
                 .plan
                 .match_path(&row.path)
