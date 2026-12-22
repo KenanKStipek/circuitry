@@ -19,9 +19,11 @@ use std::io::{IsTerminal, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 mod exit_trace;
+mod flow_timeline;
 mod flow_track;
 mod highlight;
 mod history_io;
@@ -2373,7 +2375,7 @@ fn build_flow_screen_if_active(
     };
     app.flow_level = Some(level.clone());
     let following_live = app.follow && still_running;
-    let mut track = oscilloscope_core::rail::build_level_track(
+    let (mut track, timeline) = oscilloscope_core::rail::build_level_views(
         &render_state.unfolded_rows,
         &flat,
         plan,
@@ -2383,10 +2385,15 @@ fn build_flow_screen_if_active(
         model,
         now,
         &level,
+        app.flow_timeline,
     );
-    oscilloscope_core::track::add_tool_targets(&mut track, &mut |transcript| {
-        open_tool_target(transcript, &mut app.flow_tool_targets)
+    let mut running = HashSet::new();
+    oscilloscope_core::track::add_transcripts(&mut track, now, &mut |transcript| {
+        running.insert(transcript.to_string());
+        running_agent_transcript(transcript, &mut app.flow_transcripts)
     });
+    app.flow_transcripts
+        .retain(|path, _| running.contains(path));
     let flow_selected_path = if following_live || nothing_selected {
         if !following_live
             && oscilloscope_core::level::innermost_pass(&render_state.unfolded_rows, &level)
@@ -2427,7 +2434,7 @@ fn build_flow_screen_if_active(
         oscilloscope_core::level::adjacent_pass(&render_state.unfolded_rows, &level, false, plan);
     app.flow_pass_next =
         oscilloscope_core::level::adjacent_pass(&render_state.unfolded_rows, &level, true, plan);
-    let screen = oscilloscope_core::screens::build_flow(
+    let mut screen = oscilloscope_core::screens::build_flow(
         &render_state.unfolded_rows,
         &render_state.rows,
         &flat,
@@ -2443,6 +2450,7 @@ fn build_flow_screen_if_active(
         &level,
         track,
     );
+    screen.timeline = timeline;
     app.flow_followed_row = if still_running && level == root_path {
         oscilloscope_core::track::followed_row(&screen.track).map(str::to_string)
     } else {
@@ -2454,23 +2462,25 @@ fn build_flow_screen_if_active(
     Some(screen)
 }
 
-/// The target of the tool an agent has open, off the end of its
-/// transcript, read again only once the file has grown.
-fn open_tool_target(
+/// What the end of a running agent's transcript says, read again only
+/// once the file has grown.
+fn running_agent_transcript(
     transcript: &str,
-    read: &mut std::collections::HashMap<String, (u64, Option<String>)>,
-) -> Option<String> {
+    read: &mut keys::RunningTranscripts,
+) -> Option<Rc<oscilloscope_core::transcript::TranscriptView>> {
     let path = Path::new(transcript);
     let len = std::fs::metadata(path).ok()?.len();
-    if let Some((read_len, target)) = read.get(transcript) {
+    if let Some((read_len, view)) = read.get(transcript) {
         if *read_len == len {
-            return target.clone();
+            return Some(Rc::clone(view));
         }
     }
     let lines = tail_transcript_lines(path, TRANSCRIPT_TAIL_BYTES);
-    let target = oscilloscope_core::transcript::build_transcript_view(&lines, false).open_target();
-    read.insert(transcript.to_string(), (len, target.clone()));
-    target
+    let view = Rc::new(oscilloscope_core::transcript::build_transcript_view(
+        &lines, false,
+    ));
+    read.insert(transcript.to_string(), (len, Rc::clone(&view)));
+    Some(view)
 }
 
 /// Issue #862's own fit-to-run zoom: the column width that fits
@@ -6423,6 +6433,56 @@ mod all_run_slot_tests {
     }
 
     #[test]
+    fn update_run_names_the_newest_finished_step_by_the_plan_it_puts_in_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let document = |file: &str, label: &str| {
+            let doc = dir.path().join(file);
+            let text = format!(
+                "effects:\n  - type: loop\n    name: topics\n    each: {{in: input.topics, as: topic}}\n    label: \"{label}\"\n    body:\n      - {{type: prompt, name: draft, template: hi}}\n"
+            );
+            std::fs::write(&doc, text).unwrap();
+            Some(doc.to_str().unwrap().to_string())
+        };
+        let run = oscilloscope_core::discovery::DiscoveredRun {
+            run_id: None,
+            orchestration: document("first.yml", "a {{topic}}"),
+            config: None,
+            engine: None,
+            pid: None,
+            launcher: None,
+            run_dir: Some(dir.path().to_path_buf()),
+            events: None,
+            live_state: None,
+            started_at: None,
+            label: None,
+        };
+        let changed = oscilloscope_core::discovery::DiscoveredRun {
+            orchestration: document("second.yml", "the {{topic}}"),
+            ..run.clone()
+        };
+        let mut slot = AllRunSlot::new(run, None);
+        slot.last_state = Some(serde_json::json!({
+            "input": {"topics": ["roof"]},
+            "prime": {"value": null, "meta": {"created_at": "2026-01-01T00:00:00Z"}, "topics": {
+                "value": null, "meta": {"created_at": "2026-01-01T00:00:00Z"},
+                "iter_0": {"draft": {"value": "x", "meta": {
+                    "created_at": "2026-01-01T00:00:00Z",
+                    "completed_at": "2026-01-01T00:00:01Z",
+                }}},
+            }},
+        }));
+        let newest = |slot: &mut AllRunSlot| {
+            let screen = oscilloscope_core::screens::Screen::Tape;
+            let tile = slot.build(screen, "2026-01-01T00:00:02Z", 0);
+            let last = tile.render.last_finished.expect("a finished step");
+            last.name.fit(80, 0, 0).text
+        };
+        assert_eq!(newest(&mut slot), "topics › a roof › draft finished");
+        slot.update_run(changed, None);
+        assert_eq!(newest(&mut slot), "topics › the roof › draft finished");
+    }
+
+    #[test]
     fn disambiguate_tile_document_labels_adds_the_parent_directory_only_on_a_real_collision() {
         let run = |orchestration: &str| oscilloscope_core::discovery::DiscoveredRun {
             run_id: None,
@@ -6560,6 +6620,9 @@ impl AllRunSlot {
             self.document_label = document_label;
             self.config_label = config_label;
             self.plan = plan;
+            // The names kept from the last state were read with the
+            // plan this one replaces.
+            self.model.note_new_state();
             self.history = Self::build_history_handle(&run, history_dir);
         }
         self.run = run;
@@ -7213,6 +7276,7 @@ fn run_combined_signal_leg(
                         flat,
                         plan: &s.plan,
                         model: &s.model,
+                        state: s.last_state.as_ref(),
                         header: &d.rendered.header,
                     },
                 )

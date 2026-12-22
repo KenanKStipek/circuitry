@@ -1813,21 +1813,24 @@ figure. One that rounds to zero reads `+0%`, never `-0%`.
 **The run's cost** (`Header::cost`) is `runtime.last_run.totals.cost_usd`
 once the engine has written it, else the sum over the calls osi has seen
 finish (`RunModel::seen_cost`), which still counts a call whose node has
-left the state, plus what each running agent session reports it has cost
-so far (`meta.live.cost_usd`). While the run goes on it reads
+left the state, plus in both cases what each agent session that hasn't
+finished reports it has cost so far (`meta.live.cost_usd`): the engine's
+total counts finished calls alone. While the run goes on it reads
 `Cost ≥$0.40`, whatever runs at the moment. Once the run has ended it
 reads `Cost $1.91`, or `Cost ≥$1.79 · 4% unpriced` when calls that
 reported no cost, or zero, used 1% or more of the finished calls' tokens;
 the share follows a running run's cost by the same rule. A run whose
-engine died before its last write keeps the `≥`. Below a cent it reads
+engine died before its last write keeps the `≥`, and so does one that
+ended while an agent session ran, a cancelled one for instance. Below a cent it reads
 `Cost <$0.01`, or `Cost ≥<$0.01`, and `Cost —` while no call has reported
 a cost above zero.
 
 As the Totals row narrows it drops the rarer phases' counts, then the
 cached input, then those phases from the last, then the effects, then
-the unpriced share; no figure loses a digit. Below 80 columns it keeps
-the total, the deviation, the effects and the time, and the effects go
-first when even those don't fit.
+the unpriced share; no figure loses a digit. Below 80 columns, and in
+any narrower pane none of those forms fits, such as a Signal tile, it
+keeps the total, the deviation, the effects and the time, and the effects
+go first when even those don't fit.
 
 **When it's read and written:** `history_io::HistoryHandle` resolves
 the document lazily for `osi watch` (the first live-state write that
@@ -2298,8 +2301,10 @@ Tape tile's `usually 1,324 t` Run End both read it from there, not a
 Overview as screen 0. Its list is the record of the whole run (issue
 #956), `TapeScreen::record`, a `record::Record` that `tui.rs` hands to
 `tape_record::lines` to draw. `record::build_record` takes the phases,
-their order, wall times and usual times from the Flow's own track
-(`track::build_track`), so the two screens never disagree, and gives
+their order and wall times from the Flow's own track
+(`track::build_track`), and their usual times from
+`Header::history_phases` as the track does, so the two screens never
+disagree, and gives
 each phase its steps: calls, the branch an `if` took and reports, in
 start order. A container has no row; its passes are in its steps' names
 (`record::fit_name` leaves out the folders first when a name is too
@@ -2308,8 +2313,8 @@ the file's name). Starts are compared as instants, since the state
 and the events write them differently, and names are measured in the
 cells they take. A phase that is one call has that call's result and preview on
 its own row (`RecordPhase::own_call`). `TapeScreen::items`, the rows in
-finish order, stay for the All screen's own Tape tile, the rule under
-the record and the status line. A tile draws no record, so
+finish order, stay for the All screen's own Tape tile and the rule under
+the record. A tile draws no record, so
 `screens::build_tape_items` leaves it empty for one.
 
 `record::hand_out_rows` says which steps have a row when they don't all
@@ -3059,11 +3064,10 @@ Four `flow--*` frames (`flow--build` at 187×61 and 120×30,
 screen too, in `tui::tape_frame_goldens::flow_build_187x61_matches_
 the_frame` and its siblings (`assert_lanes_frame`), from the recorded
 run in `design/fixtures/lanes/` with its ten earlier runs as history.
-Each names the cells it leaves out, which osi doesn't draw (issue
-#941): usual times and the ETA they give, decisions under their
-phase, a lone agent's rows and `ahead`, and `t Timeline` in the key
-bar; and (issue #956) a running run's cost and the items that name a
-step on the status line.
+`flow--timeline--187x61`, the same run once it has ended, is one as well
+(`flow_timeline_187x61_matches_the_frame`). They leave out only blanks
+that the frame files leave unstyled: the header's and the key bar's last
+column, and the key bar's between its two halves.
 
 Engine parity for the rail follows the same pattern issue #635's
 own acceptance item set for the tree (`oscilloscope-core/tests/
@@ -4559,6 +4563,49 @@ would leave a running call without one. Once the run has ended (`Track::run_ende
 header's own status), a phase that never ran, such as one in a branch not taken, is faint and reads
 `not run` where its time would be, and `End` is lit whichever phases ran.
 
+**Usual times.** `Phase::usual` is the phase's entry in `Header::history_phases` (`phase.rs`), so only
+a phase at the run's own level has one, from the third successful run on. A running phase's second
+line reads `of ~46s`; a waiting one's first line is its usual time, and its second reads `runs 4 of 10`
+when it did work in fewer than all of the runs. One that did work in none has no time. A skipped
+phase, and any phase once the run has ended, has neither (`flow_track::usual_lines`).
+
+**What hangs from a phase.** A finished phase carries what happened in it (`Phase::hangers`, made
+by `hangers::phase_hangers`), in this order: its failed steps (`✗ coverage failed`), its warnings
+(`▲` and the message of a `report` with `level: warning`), its `if`s that took `else`
+(`◆ clean_first → else`), and how many took `then` (`+1 routine`). The same step saying the same
+thing again, in another pass, is one text with `×2`; nothing but an `if` that took `then` is ever
+only counted. Each keeps when it happened, every time it did (`Hanger::times`). `phase_hangers` gives
+a running phase what it has had so far, which the timeline shows; the track draws none for it, nor
+for one that never ran.
+
+- A *failed step* is the innermost one: a container that failed with a step in it isn't one more. It
+  was handled when its own `on_error`, or that of a container it is in, let the run carry on, and its
+  `✗` is then in the warning colour. It is named as a call's row is, and by its own
+  name in a pass without a label.
+- An `if` that is no phase of its own, a `report`, and an event without a path of its own belong to the
+  phase before them, or to the first. An unnamed `if` or `report` at the level itself has only the
+  level's path in its event: it belongs to the phase of this level that had started last by then,
+  not to what a branch running beside it had started.
+- *Where a decision comes from:* the `decision` lines of `--events`, for every `if` they name. A
+  named `if` they say nothing of is read from its node, `meta.branch`: a run watched from its state
+  alone has only those. An unnamed `if` leaves no node, so without events it isn't there. It reads
+  its condition, or plain `if` when several share a container and the lines can't be told apart. A
+  `while` loop's own `decision` lines are not read.
+- *Where a warning comes from:* the `report` lines, and for a named `report` without one its node.
+- *How they are kept:* `RunModel` keeps each decision and warning as its event or state arrives
+  (`sightings.rs`), by the step's path without pass numbers and what it said, at most 50,000 of
+  either. An event takes the place of what the step's node said. After another `run_start`, what a
+  resumed run says again takes the place of what it said before, in order at each path, so it
+  counts once. What hangs from the phases is worked out once for each new event or state
+  (`RunModel::hangers`), and a redraw reads that.
+
+`flow_track::hanger_rows` draws them below the row of stations they belong to, from the last station
+to the first, each as high as it goes with a blank cell between it and what is right of it, and a
+`│` above it up to its station. A phase with more than fits up to the pane's edge goes on in the row
+below; a single text wider than that ends in `⋯`. They are drawn all or none: when they would leave a
+running lane or call without a row (`track::running_rows_fit`), or don't fit in the pane, they all
+fold away, and `▾ Now` stands on the breadcrumb's row.
+
 **The opened phase.** A rule names each running phase, how many calls run in it and, when the
 phase comes down to one loop or `dynamic` (`track::open_phase` passes through containers with one
 step), that section: `⟳ repos · 2 at once`, or `pass 2 of 3` for a sequential loop. `┴` on the
@@ -4573,9 +4620,12 @@ rule points up at the phase when the phase is on the track's last row. Below the
   A prompt reads `thinking 2.0s` or `writing · 210 t`; a tool the last line of its output, or its
   command before it has written any; an agent its turn, its open tool with the tool's target, and
   its context size. The state has no target for an open tool, so
-  `TranscriptView::open_target` reads it from the agent's transcript, only while a tool is open and
-  again only once the file has grown. A finished call shows its tokens, or a tool's last line of
-  output, or `exit N`.
+  `TranscriptView::open_target` reads it from the agent's transcript, only while a tool is open. A
+  finished call shows its tokens, or a tool's last line of output, or `exit N`.
+  An agent whose session has published nothing for more than five seconds while its step may be
+  running reads `turn 12 · quiet 41s`, with how long in place of the tool (`track::agent_doing`, issue
+  #952). One an interrupted run left behind reads `stopped · turn 4` where its row is drawn: on the
+Tape, and on the Flow while a phase is open (once the whole run has stopped, no phase is).
 
 The passes of a loop whose body is one call are calls themselves, one row each. Calls come in one
 order: the running ones in plan order, then the finished ones, latest first, then the waiting ones.
@@ -4586,6 +4636,29 @@ yet to run again, names nothing. The names are rendered once for each state
 (`RunModel::waiting_pass_name`, `note_new_state`), and only for the earliest 500 passes waiting
 (`track::MOST_PANE_ROWS`, more rows than any terminal has): the later ones never get a row. The
 track is built once for each redraw, in time proportional to its rows.
+
+**One agent running alone.** When the only running call is an agent with a live record, `build_track`
+moves what it is at from its row to `Track::lone_agent`, and the row names its engine and model. The
+rows below it are `doing`, `said` and `calls`, its last eight tool calls, latest first.
+`track::add_transcripts` fills in the last two and the open tool's target; each running agent's
+transcript is parsed again only once the file has grown (`running_agent_transcript`). When the agent
+is selected and the Selected pane is high enough for all of those rows below the step's description,
+name and type, whatever its width, the pane shows them and the track leaves them out
+(`tui::lone_agent_in_pane`). In a lower pane, as at 80×24, or while `■ Start` is selected and the pane
+shows the run, they stay on the track. A line of an
+agent's pane wider than the pane ends in `⋯`.
+
+**Ahead.** With one call running, whatever its kind, the `ahead` table is below it: each waiting
+phase's usual time, its range, `runs N of M` and its `description:` (`Track::ahead`,
+`flow_track::ahead_rows`). A phase with no history has no figures, and one with no `description:` ends
+there. The table gives up its rows from the end, then its rule, before the agent gives up any. The
+opened phase's finished and waiting calls only get the rows it leaves, and when they get some they
+are drawn in the phase's own `╠═`/`╚═` rows, between the running call and the table, so the
+phase's joints stay whole.
+
+Every screen's status line names the newest finished step by the same rule (`step_name::step_name`):
+its phase, its passes' names and itself. The step is worked out once for each new state or event,
+not on each redraw (`RunModel::last_finished`). `StepName::fit` makes every cut a narrow line needs.
 
 **Too little room.** `track::fit_rows` gives every lane its row first, then the running calls,
 taking from the lane with the most when they don't all fit, and shares what is left among the
@@ -4642,6 +4715,41 @@ whose steps give no such time shows none, never `0.0s`.
 unnamed `if`'s name draw a CEL expression with no whitespace (`kind!=""`). A model-mode condition is prose: its whole
 template on one line, one space between words, newlines included (`Does this…`,
 `rail::condense_condition`).
+
+**The timeline (issue #941).** `t` (`App::flow_timeline`) draws the level against time in place of the
+track and the opened phase. `oscilloscope_core::timeline` is the model and `flow_timeline` in the binary
+draws it; its phases are the track's own (`track::level_steps`). `rail::build_level_views` builds it only
+while it is shown, along with the track and from the same index of the rows (`track::TrackCtx`).
+
+- **Scale.** `timeline::Scale` is linear, from the run's start to now or its end, over the cells right of the
+  names: 50 cells of names from a pane 185 wide, 40 from 98, else 30. A moment's cell is its
+  time divided by the time per cell, rounded down, and never past the last cell. `Scale::ticks` takes
+  the smallest listed step that is at least twelve cells.
+- **Phases.** Every phase has a line. When there are more phases than rows, the ones drawn include the
+  selected one, else the followed or running one. Where two marks share a cell, an unhandled failure
+  is drawn over a handled one, then a warning, then a decision.
+- **A resumed run.** The scale begins with this run's own start (`run_start`). A phase that finished before it
+  has no span, marks or words, like one that is waiting, and its line still reads its time; a call that did
+  isn't among the calls. A phase that goes on in this run has its span from the scale's first cell.
+- **Marks and words.** Both come from the phase's hangers (above), a running phase's so far among them, so a
+  phase reads the same words here and below its station. An unnamed `if` has no node, but both engines write
+  a `decision` line for it: it has a `◆` at the line's time, and reads its condition when it took `else`
+  and is one of `+N routine` when it took `then`. A run watched without events has neither.
+  `TimelinePhase::marks` has one mark for each time of each hanger, the `if`s
+  that took `then` too. `timeline::words_place` picks the side of the span for the words. When they
+  fit on neither side, as in a run of one phase, they have the line under the phase's, before any call has a
+  row, and are cut beside the span only when there is no line to spare. A call's bar is in
+  the colour of a handled failure when a container it is in carried on, as its `✗` is.
+- **Calls.** A call has the name its row on the track has (`track::call_name`), and in front of it the lane it
+  runs in. `timeline::pack_calls` packs by cells: a bar's last cell is two before the cell its call ends in,
+  so that the cell before that one is blank, and never before its first. A running call's bar reaches
+  now. `timeline::fold_call_rows` takes away the rows with the least time under their bars, over all
+  phases, the lower of two alike first. `Timeline::call_rows` keeps the packed rows until the timeline is
+  built again or the pane's width changes, so a redraw doesn't pack.
+- **Keys.** `↑↓` goes from a row of calls to the next and selects the call the row is named after, unless the
+  row holds the selected or followed one. While osi follows a lane, which has no row here, they start from
+  that lane's first call with a row (`flow_track::Drawn::followed`). `←→` selects a phase, or, while following a running run, moves
+  the cut names of the calls sideways in their column; the bars stay where they are.
 
 ### 6.3h A watched run's plan (issue #933)
 

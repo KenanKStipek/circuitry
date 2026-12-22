@@ -1832,6 +1832,7 @@ mod tests {
         let usual = |name: &str, usual_s: f64| PhaseUsual {
             name: name.to_string(),
             usual_s: Some(usual_s),
+            range_s: Some((usual_s, usual_s)),
             worked_runs: 3,
             runs: 3,
         };
@@ -2691,6 +2692,7 @@ mod tests {
         let usual = PhaseUsual {
             name: "b".to_string(),
             usual_s: Some(60.0),
+            range_s: Some((60.0, 60.0)),
             worked_runs: 3,
             runs: 3,
         };
@@ -2760,6 +2762,7 @@ mod tests {
         let usual = PhaseUsual {
             name: "tries".to_string(),
             usual_s: Some(60.0),
+            range_s: Some((60.0, 60.0)),
             worked_runs: 3,
             runs: 3,
         };
@@ -2800,6 +2803,7 @@ mod tests {
         let usual = PhaseUsual {
             name: "tries".to_string(),
             usual_s: Some(60.0),
+            range_s: Some((60.0, 60.0)),
             worked_runs: 3,
             runs: 3,
         };

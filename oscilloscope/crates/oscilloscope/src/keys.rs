@@ -7,6 +7,7 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use oscilloscope_core::render::{FullValueField, Row, StateRow};
 use oscilloscope_core::screens::Screen;
+use std::collections::HashMap;
 
 /// The Signal chart's own data columns are always a few narrower
 /// than the terminal (its own border and the token axis's gutter);
@@ -94,6 +95,16 @@ pub enum Action {
 
 /// How long one warning holds the status line.
 const WARNING_SHOWN: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// What each running agent's transcript said, with the file's length
+/// when it was read.
+pub type RunningTranscripts = HashMap<
+    String,
+    (
+        u64,
+        std::rc::Rc<oscilloscope_core::transcript::TranscriptView>,
+    ),
+>;
 
 /// The TUI's whole navigation/dialog state (DESIGN.md §6.3). `running`
 /// is the caller's own signal of whether the engine osi started (or,
@@ -200,6 +211,8 @@ pub struct App {
     /// on once a manual scroll lands Now back in view, the same way
     /// the Tape's own selection rule already does for a row.
     pub flow_scroll: usize,
+    /// The Flow shows its timeline in place of the stations (`t`).
+    pub flow_timeline: bool,
     /// Set by the `←→` Flow key handlers alongside turning `follow`
     /// off, consumed by `tui::flow_resolve_scroll` on the very next
     /// draw: that draw may land `follow` back on if it finds Now back
@@ -232,9 +245,7 @@ pub struct App {
     /// left it at, which nothing redraws away on its own. `None` only
     /// before the first draw.
     pub flow_level: Option<String>,
-    /// Each running agent's open tool target, with its transcript's
-    /// length when it was read.
-    pub flow_tool_targets: std::collections::HashMap<String, (u64, Option<String>)>,
+    pub flow_transcripts: RunningTranscripts,
     /// Issue #863: `enter`'s own target, `oscilloscope_core::level::
     /// enter_level`'s output against the currently selected station
     /// or opened row -- `None` on a step, a decision or a parallel
@@ -249,6 +260,9 @@ pub struct App {
     /// The row following selects (`track::followed_row`), at the run's
     /// own level of a running run; `None` anywhere else.
     pub flow_followed_row: Option<String>,
+    /// The call that stands for it on the timeline, as drawn
+    /// (`flow_track::Drawn::followed`).
+    pub flow_followed_call: Option<String>,
     /// `esc`'s own target, `oscilloscope_core::level::exit_level`'s
     /// output against the rail's current level -- the level that
     /// holds it, and the station or lane to select there; `None` at
@@ -440,11 +454,12 @@ impl App {
             details_source: Pane::Tree,
             screen: Screen::default(),
             flow_scroll: 0,
+            flow_timeline: false,
             flow_manual_scroll: false,
             flow_land_back_armed: false,
             flow_rows: Vec::new(),
             flow_level: None,
-            flow_tool_targets: Default::default(),
+            flow_transcripts: Default::default(),
             flow_enter_target: None,
             flow_exit_target: None,
             flow_pass_prev: None,
@@ -452,6 +467,7 @@ impl App {
             flow_phase_stations: Vec::new(),
             flow_opened_rows: Vec::new(),
             flow_followed_row: None,
+            flow_followed_call: None,
             signal_cursor_col: None,
             signal_drawn_col: None,
             signal_window_start: None,
@@ -701,6 +717,13 @@ impl App {
     /// against the rail's own width, the only place that knows it.
     const FLOW_SCROLL_STEP: usize = 10;
 
+    /// What following selects, as `↑↓` know it: on the timeline, the
+    /// call that stands for a followed lane.
+    fn followed_on_the_flow(&self) -> Option<&str> {
+        let row = self.flow_followed_row.as_deref()?;
+        Some(self.flow_followed_call.as_deref().unwrap_or(row))
+    }
+
     /// ↑↓ on the Flow screen: moves the selection over the rows
     /// opened below the track (`self.flow_opened_rows`, refreshed
     /// every redraw against the level the rail just drew) -- never a
@@ -711,14 +734,11 @@ impl App {
         if self.flow_opened_rows.is_empty() {
             return;
         }
-        let from = if self.follow && self.flow_followed_row.is_some() {
-            &self.flow_followed_row
-        } else {
-            &self.selected_path
-        };
-        let idx = from
-            .as_deref()
-            .and_then(|p| self.flow_opened_rows.iter().position(|q| q.as_str() == p));
+        let from = self
+            .followed_on_the_flow()
+            .filter(|_| self.follow)
+            .or(self.selected_path.as_deref());
+        let idx = from.and_then(|p| self.flow_opened_rows.iter().position(|q| q.as_str() == p));
         let next = match idx {
             Some(i) => (i as i32 + delta).clamp(0, self.flow_opened_rows.len() as i32 - 1) as usize,
             None if delta >= 0 => 0,
@@ -1320,12 +1340,18 @@ impl App {
                     self.screen = screen;
                 }
             }
-            // Issue #678: `T` cycles the theme (moved from `t`,
-            // which the Tape now uses for its own token column);
-            // `t`/`p` below are no-ops on every other screen.
+            // Issue #678: `T` cycles the theme; `t` is the Tape's token
+            // column and the Flow's timeline. `p` below is a no-op on
+            // every other screen.
             KeyCode::Char('T') => return Action::CycleTheme,
             KeyCode::Char('t') if self.screen == Screen::Tape => {
                 self.tape_tokens_view = !self.tape_tokens_view;
+            }
+            // Issue #941: `t` switches between the Flow's stations and
+            // its timeline. Each scrolls by cells of its own rows.
+            KeyCode::Char('t') if self.screen == Screen::Flow => {
+                self.flow_timeline = !self.flow_timeline;
+                self.flow_scroll = 0;
             }
             KeyCode::Char('p') if self.screen == Screen::Tape => {
                 self.tape_previews_on = !self.tape_previews_on;
@@ -1525,7 +1551,8 @@ impl App {
                 self.tape_followed_row.is_some() && self.tape_followed_row == self.selected_path
             }
             Screen::Flow => {
-                self.flow_followed_row.is_some() && self.flow_followed_row == self.selected_path
+                let followed = self.followed_on_the_flow();
+                followed.is_some() && followed == self.selected_path.as_deref()
             }
             _ => false,
         }
@@ -2344,6 +2371,7 @@ pub(crate) fn tape_screen_of_wrapup() -> oscilloscope_core::screens::TapeScreen 
             phases: vec![wrapup],
             ..Default::default()
         },
+        last_finished: None,
         unit: 50,
         items: Vec::new(),
         done: 2,
@@ -3085,6 +3113,26 @@ mod tests {
         );
     }
 
+    /// On the timeline a followed lane has no row: `↓` goes on from the
+    /// call that stands for it, and `↑` back to that call follows again.
+    #[test]
+    fn flow_down_goes_on_from_the_followed_lanes_call_on_the_timeline() {
+        let mut app = App::new(false);
+        app.screen = Screen::Flow;
+        app.flow_timeline = true;
+        app.flow_opened_rows = ["a.lint", "b.lint", "b.test"]
+            .map(|call| format!("prime.check.{call}"))
+            .to_vec();
+        app.flow_followed_row = Some("prime.check.b".to_string());
+        app.flow_followed_call = Some("prime.check.b.lint".to_string());
+        app.handle_key(key(KeyCode::Down), &[], &[], true, false, &[]);
+        assert_eq!(app.selected_path.as_deref(), Some("prime.check.b.test"));
+        assert!(!app.follow);
+        app.handle_key(key(KeyCode::Up), &[], &[], true, false, &[]);
+        assert_eq!(app.selected_path.as_deref(), Some("prime.check.b.lint"));
+        assert!(app.follow);
+    }
+
     /// `esc` (and `enter`, `[`, `]`) turn `follow` off deliberately,
     /// unlike `↑↓`'s own land-back rule -- a later redraw that finds
     /// the row they landed on is also the one `↑↓` would follow must
@@ -3170,6 +3218,23 @@ mod tests {
             assert_eq!(app.selected_path, None, "{code:?}");
             assert!(app.follow, "{code:?}");
         }
+    }
+
+    /// Issue #941: `t` goes to the timeline and back, wherever the
+    /// Flow is, and leaves following and the selection as they are.
+    #[test]
+    fn t_on_the_flow_toggles_the_timeline_and_keeps_follow() {
+        let mut app = App::new(false);
+        app.screen = Screen::Flow;
+        app.flow_scroll = 20;
+        app.selected_path = Some("prime.fetch".to_string());
+        app.handle_key(key(KeyCode::Char('t')), &[], &[], true, false, &[]);
+        assert!(app.flow_timeline && app.follow);
+        assert_eq!(app.flow_scroll, 0);
+        assert_eq!(app.selected_path.as_deref(), Some("prime.fetch"));
+        app.handle_key(key(KeyCode::Char('t')), &[], &[], true, false, &[]);
+        assert!(!app.flow_timeline && app.follow);
+        assert!(!app.tape_tokens_view);
     }
 
     #[test]

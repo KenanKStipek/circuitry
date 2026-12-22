@@ -1,0 +1,12 @@
+name: c963-process-timeout-exit-code-null
+effects:
+  - type: tool
+    name: result
+    provider: shell
+    timeout_ms: 300
+    retries: {max_attempts: 2, backoff_ms: 0}
+    on_error: continue
+    params:
+      command: fake
+      allowed_commands: [fake]
+      args: ["--sleep"]

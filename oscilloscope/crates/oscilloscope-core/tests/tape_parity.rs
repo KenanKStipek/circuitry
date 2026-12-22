@@ -102,6 +102,9 @@ fn normalize(mut tape: TapeScreen) -> TapeScreen {
             step.time_s = None;
         }
     }
+    if let Some(last) = &mut tape.last_finished {
+        last.ts = None;
+    }
     if let TapeHead::Ended { duration_s, .. } = &mut tape.head {
         *duration_s = 0.0;
     }

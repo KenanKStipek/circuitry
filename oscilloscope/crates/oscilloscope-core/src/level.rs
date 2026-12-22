@@ -455,6 +455,7 @@ pub fn pass_neighbours(
     (prev, next)
 }
 
+/// Whether `path` is `container` or in it.
 pub fn is_under(container: &str, path: &str) -> bool {
     path == container || path.starts_with(&format!("{container}."))
 }

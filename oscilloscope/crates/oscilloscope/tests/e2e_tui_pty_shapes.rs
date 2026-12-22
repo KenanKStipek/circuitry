@@ -257,12 +257,16 @@ fn check(engine: Option<&str>) {
         );
     }
 
-    // No row exists for a pass of the `while` loop that
-    // never ran, at any sampled point.
-    if let Some(bad) = samples
-        .iter()
-        .find(|s| (3..7).any(|n| s.contains(&format!("pass {n} › "))))
-    {
+    // No pass of the `while` loop that never ran is named, at any
+    // sampled point. The `items` loop has a pass 3 of its own.
+    let names_an_unrun_pass = |s: &&String| {
+        (3..7).any(|n| {
+            ["ask", "settle"]
+                .iter()
+                .any(|step| s.contains(&format!("pass {n} › {step}")))
+        })
+    };
+    if let Some(bad) = samples.iter().find(names_an_unrun_pass) {
         panic!("no row for a while-loop pass that never ran should ever appear:\n{bad}");
     }
 

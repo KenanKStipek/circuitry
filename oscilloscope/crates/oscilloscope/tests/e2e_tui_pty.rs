@@ -1245,6 +1245,112 @@ fn doc_while_with_held_second_pass(release_1: &Path, release_2: &Path) -> String
     )
 }
 
+/// `t` shows the Flow's timeline and `t` again its stations, while
+/// the run goes on; `↓` there selects the next call. Two passes run at once,
+/// each holding until the test ends the run.
+fn t_toggles_the_flows_timeline(config_text: &str, engine: &[&str]) {
+    let home = TestHome::new();
+    let work = tempfile::tempdir().unwrap();
+    let out_dir = tempfile::tempdir().unwrap();
+    let doc = write_doc(
+        work.path(),
+        "do.yml",
+        "interface:\n  inputs:\n    items: {type: array, default: [\"a\", \"b\"]}\neffects:\n  - type: loop\n    name: fan\n    each:\n      in: input.items\n    flow: tree\n    max_concurrency: 2\n    body:\n      - name: slow\n        type: tool\n        provider: shell\n        params:\n          command: tail\n          args: [\"-f\", \"/dev/null\"]\n          allowed_commands: [\"tail\"]\n",
+    );
+    let config = write_doc(work.path(), "config.json", config_text);
+
+    let (master, slave_path) = open_pty();
+    let mut master = master;
+    let captured_buf = drain_continuously(master.try_clone().expect("dup the pty master"));
+    let mut args = vec![doc.as_os_str(), config.as_os_str()];
+    args.extend(engine.iter().map(OsStr::new));
+    args.extend([OsStr::new("--out-dir"), out_dir.path().as_os_str()]);
+    let child = spawn_osi_on_pty(&home, &slave_path, &args);
+
+    wait_for_pattern(&captured_buf, b"\x1b[?1049h", Duration::from_secs(20));
+    for pass in ["prime.fan.iter_0.slow", "prime.fan.iter_1.slow"] {
+        wait_for_step_start(
+            &out_dir.path().join("events.jsonl"),
+            pass,
+            Duration::from_secs(20),
+        );
+    }
+
+    let stations = |screen: &str| {
+        [
+            "\u{25be} Now",
+            "t Timeline",
+            "\u{2191}\u{2193} Lane",
+            "Following",
+        ]
+        .iter()
+        .all(|text| screen.contains(text))
+            && !screen.contains("per column")
+    };
+    send_bytes(&mut master, b"2");
+    wait_for_screen(&captured_buf, Duration::from_secs(10), stations);
+
+    // The two passes overlap, so each has a row of its own.
+    send_bytes(&mut master, b"t");
+    wait_for_screen(&captured_buf, Duration::from_secs(10), |screen| {
+        [
+            "run \u{203a} timeline",
+            "per column",
+            "2 at once \u{b7} 2 rows",
+            "\u{2560}\u{2550} a ",
+            "\u{255a}\u{2550} b ",
+            "t Stations",
+            "\u{2191}\u{2193} Call",
+            "Following",
+        ]
+        .iter()
+        .all(|text| screen.contains(text))
+            && !screen.contains("\u{25be} Now")
+    });
+
+    // `↓` goes on from the followed call to the one below it.
+    send_bytes(&mut master, b"\x1b[B");
+    wait_for_screen(&captured_buf, Duration::from_secs(10), |screen| {
+        screen.contains("iter_1 \u{203a} slow \u{b7} Selected")
+            && screen.contains("run \u{203a} timeline")
+            && !screen.contains("Following")
+    });
+    send_bytes(&mut master, b"f");
+    wait_for_screen_texts(
+        &captured_buf,
+        &["Following", "run \u{203a} timeline"],
+        Duration::from_secs(10),
+    );
+
+    send_bytes(&mut master, b"t");
+    wait_for_screen(&captured_buf, Duration::from_secs(10), stations);
+
+    send_bytes(&mut master, b"q");
+    wait_for_screen_text(&captured_buf, "cancel the run", Duration::from_secs(10));
+    send_bytes(&mut master, b"y");
+    let status = wait_with_timeout(child, Duration::from_secs(60));
+    assert_eq!(status.code(), Some(130), "osi's exit after a cancel");
+    assert_no_leftover_process(work.path());
+}
+
+#[test]
+fn t_toggles_the_flows_timeline_on_cof() {
+    if !e2e_enabled() {
+        eprintln!("skipping: OSI_E2E_COF not set or cof not on PATH");
+        return;
+    }
+    t_toggles_the_flows_timeline(SCRIPTED_CONFIG, &[]);
+}
+
+#[test]
+fn t_toggles_the_flows_timeline_on_electricity() {
+    if !e2e_electricity_enabled() {
+        eprintln!("skipping: OSI_E2E_ELECTRICITY not set or electricity not on PATH");
+        return;
+    }
+    t_toggles_the_flows_timeline(ELECTRICITY_CONFIG, &["--engine", "electricity"]);
+}
+
 /// Issue #863's own levels, on a sequential `while` loop of two
 /// passes (a quick step, then one that holds until the test
 /// releases it), followed by one more step: while the passes run,

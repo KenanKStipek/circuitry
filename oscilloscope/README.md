@@ -322,7 +322,8 @@ word itself animating in place of a separate icon while the run is
 live (a static word with `--no-animation`), the screen's own chip
 (`TAPE`/`SIGNAL`/`FLOW`/`STORE`) and the clock on the right; below the
 screen's own panel, a status line (the run's own latest report once
-one has arrived, else the newest finished step); a key bar naming
+one has arrived, else the newest finished step, named by its phase,
+the items its loops are at and itself); a key bar naming
 that screen's own keys; and a Totals row (tokens sent/received and
 the total, the run's own deviation from its usual tokens once
 history has one, effects done of planned, the ETA and the run's own
@@ -538,6 +539,12 @@ When the phases don't fit in one row, `Start` and `End` go first and the
 track then wraps onto a second row. `▾ Now` stands over the running
 phase.
 
+A finished phase shows what happened in it below its station (`└`): the
+steps that failed (`✗`, in the warning colour when the run carried on),
+its warnings (`▲`), the `if`s that took `else` (`◆ clean_first → else`),
+and how many took `then` (`+1 routine`). When the running calls need the
+rows, all of these fold away; the Story keeps every one.
+
 Below the track the running phase is opened under a rule with its name
 and how many calls run in it (`build  ⟳ repos · 2 at once · 8 running`):
 
@@ -557,6 +564,23 @@ item. `enter` on a phase or lane made of other steps shows
 those steps as a track of their own, `esc` goes back out, and `[`/`]`
 step through a sequential loop's passes. A breadcrumb above the track
 says which level is shown (`run › rounds 2 of ≤6`).
+
+`t` shows the same run against time, and `t` again goes back:
+
+- the first row says how much time a column is (`1.1s per column`), over
+  a row of ticks;
+- every phase has a line with its name, its time and its span, where `◆`
+  marks a decision, `✗` a failure and `▲` a warning. Beside the span
+  stand the failures and warnings by name, each `if` that took its
+  `else`, and how many other decisions there were (`+2 routine`);
+- calls that ran side by side have bars below their phase, and share a
+  row where they fit (`8 at once · 9 rows`). A bar is green, or in the
+  colour of a handled or unhandled failure. When there isn't room for
+  every row, those with the least time in them are left out first.
+
+There `↑↓` selects a call and `←→` a phase; while osi follows a running
+run, `←→` moves long names sideways. In a resumed run, a phase that had
+finished before it began has only its name and its time.
 
 The Selected pane (bottom left, or bottom right at 100 columns and up)
 shows whichever pass, station or decision is selected: a pass as
@@ -677,8 +701,8 @@ time:
 │                                                            ││ 17:47:51 ◆ clean_first → then                          │
 │                                                            ││ 17:47:52 ⟳ iter_0 › edit_files · 10 passes · 4 wide    │
 ╰────────────────────────────────────────────────────────────╯╰────────────────────────────────────────────────────────╯
- ✓ iter_3 › edit finished · ↑28.5k ↓238 · 0.4s ago                                                                      
- ←→ Scroll  ↑↓ Lane  enter In  esc Out  [/] Pass  f Follow  0-3 Screens                                  ? Help  q Quit 
+ ✓ build › repo-a › edit_files › src/orders/mapper.cs › edit finished · ↑28.5k ↓238 · 0.4s ago                          
+ ←→ Scroll  ↑↓ Lane  enter In  esc Out  [/] Pass  f Follow  t Timeline  0-3 Screens                      ? Help  q Quit 
 ```
 
 ### The Store (`3`): where the run's tokens went
@@ -781,7 +805,7 @@ fixtures/run2`, replayed to 3.62 s after its own start, the cursor on
 │   drafts › iter_1 › draft    ▰▰▰▱▱▱▱▱  131 t   15%     -14%            ││ Loop    drafts · 2 of 3 passes have tokens │
 │   drafts › iter_0 › draft    ▰▰▰▱▱▱▱▱  130 t   15%     -16%            ││                                            │
 ╰────────────────────────────────────────────────────────────────────────╯╰────────────────────────────────────────────╯
- ✓ iter_1 › draft finished · ↑118 ↓13 · 0.6s ago                                                                        
+ ✓ drafts › dogs › draft finished · ↑118 ↓13 · 0.6s ago                                                                 
  ↑↓ Select  enter Open  0-3 Screens                                                                      ? Help  q Quit 
 ```
 

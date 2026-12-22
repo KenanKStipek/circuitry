@@ -1349,6 +1349,8 @@ pub struct TapeScreen {
     pub done: u64,
     pub running: u64,
     pub ahead: u64,
+    /// §3.2's status line, as [`SignalScreen::last_finished`].
+    pub last_finished: Option<SignalLastFinished>,
     pub head: TapeHead,
     pub selected: Option<FocusedStep>,
     /// The selected row's own tape-style breadcrumb (`gate › reply`,
@@ -2793,7 +2795,7 @@ fn tape_step_label(model: &RunModel, path: &str, node: Option<&NodeMeta>) -> Opt
 /// leaves the state) winning over the loop node's own `meta.
 /// pass_labels` list, the late-attach fallback when osi never saw
 /// that pass's own `pass` line at all.
-fn tape_pass_label(
+pub(crate) fn tape_pass_label(
     model: &RunModel,
     loop_path: &str,
     iteration: u64,
@@ -4445,6 +4447,14 @@ pub(crate) fn build_tape_items(
         done,
         running,
         ahead,
+        last_finished: last_finished_row(
+            rows,
+            flat,
+            plan,
+            model,
+            state,
+            header.run_start_ts.as_deref(),
+        ),
         head,
         selected,
         selected_breadcrumb,
@@ -4742,7 +4752,7 @@ pub struct SignalScreen {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct SignalLastFinished {
-    pub label: String,
+    pub name: crate::step_name::StepName,
     pub kind: RowKind,
     pub status: StatusKind,
     pub tokens: Option<(u64, u64)>,
@@ -4822,14 +4832,29 @@ fn signal_loop_pass_tokens(loop_path: &str, flat: &BTreeMap<String, NodeMeta>) -
     (with_tokens.iter().sum(), with_tokens.len() as u64)
 }
 
-#[allow(clippy::too_many_arguments)]
 /// The newest finished (or handled-failed) row, by its own finish
 /// time (DESIGN.md §3.2: "the newest finished step") -- shared by
-/// the Signal's and the Flow's own status lines.
+/// every screen's status line, and worked out once for each new state
+/// ([`RunModel::last_finished`]).
 pub(crate) fn last_finished_row(
     rows: &[Row],
     flat: &BTreeMap<String, NodeMeta>,
     plan: &PlanTree,
+    model: &RunModel,
+    state: Option<&Value>,
+    run_start: Option<&str>,
+) -> Option<SignalLastFinished> {
+    model.last_finished(rows.len(), plan, || {
+        find_last_finished_row(rows, flat, plan, model, state, run_start)
+    })
+}
+
+fn find_last_finished_row(
+    rows: &[Row],
+    flat: &BTreeMap<String, NodeMeta>,
+    plan: &PlanTree,
+    model: &RunModel,
+    state: Option<&Value>,
     run_start: Option<&str>,
 ) -> Option<SignalLastFinished> {
     let elapsed_offset = |ts: &str| run_start.and_then(|s| duration_seconds(s, ts));
@@ -4847,7 +4872,9 @@ pub(crate) fn last_finished_row(
     // keeps the *last* of equally-maximum elements, so this folds
     // by hand instead, replacing the running best only on a strict
     // improvement.
+    // The run's own root ends last of all and is no step.
     rows.iter()
+        .filter(|r| r.kind != RowKind::Root)
         .filter(|r| matches!(r.status.kind, StatusKind::Done | StatusKind::FailedHandled))
         .filter_map(|r| Some((r, elapsed_offset(finish_ts(&r)?)?)))
         .fold(None, |best: Option<(&Row, f64)>, (row, t)| match best {
@@ -4858,7 +4885,7 @@ pub(crate) fn last_finished_row(
             let node = flat.get(&row.path);
             let tokens = node.map(|n| crate::model::node_tokens(n.meta));
             SignalLastFinished {
-                label: tape_row_label(row, flat, plan),
+                name: crate::step_name::step_name(row, flat, plan, model, state),
                 kind: row.kind,
                 status: row.status.kind,
                 tokens: tokens.filter(|(s, r)| s + r > 0),
@@ -6170,7 +6197,7 @@ pub fn build_signal(
         },
         unit,
         selected,
-        last_finished: last_finished_row(rows, flat, plan, run_start),
+        last_finished: last_finished_row(rows, flat, plan, model, state, run_start),
         head: build_run_head(run_start, header, rows, flat),
     }
 }
@@ -6265,6 +6292,8 @@ pub struct FlowScreen {
     pub level: String,
     /// The level's phases, and the running one opened below them.
     pub track: crate::track::Track,
+    /// The level against time, only while the Flow shows it (`t`).
+    pub timeline: Option<crate::timeline::Timeline>,
     /// The breadcrumb above the rail (`oscilloscope_core::level::
     /// breadcrumb`): every loop strictly between the run's own root
     /// and `level`.
@@ -6798,12 +6827,20 @@ pub fn build_flow(
             }
         }
     }
-    let last_finished = last_finished_row(folded_rows, flat, plan, header.run_start_ts.as_deref());
+    let last_finished = last_finished_row(
+        folded_rows,
+        flat,
+        plan,
+        model,
+        state,
+        header.run_start_ts.as_deref(),
+    );
     let head = build_run_head(header.run_start_ts.as_deref(), header, folded_rows, flat);
     FlowScreen {
         rail,
         level: level.to_string(),
         track,
+        timeline: None,
         breadcrumb,
         level_neighbours,
         unit,
@@ -13041,9 +13078,83 @@ mod tests {
         );
         let last_finished = screen.last_finished.expect("a newest finished step");
         assert_eq!(
-            last_finished.label, "a",
+            last_finished.name.fit(80, 0, 0).text,
+            "a finished",
             "must read folded_rows' own newest step, not the unfolded list's later 'z': {last_finished:?}"
         );
+    }
+
+    #[test]
+    fn last_finished_row_is_never_the_runs_own_root() {
+        let rows = vec![
+            tape_row("prime", 0, "prime", RowKind::Root, StatusKind::Done),
+            tape_row("prime.store", 1, "store", RowKind::Tool, StatusKind::Done),
+        ];
+        let started = "2026-10-08T11:05:00Z";
+        let flat = BTreeMap::from([
+            (
+                "prime".to_string(),
+                tape_node(started, Some("2026-10-08T11:05:02Z")),
+            ),
+            (
+                "prime.store".to_string(),
+                tape_node(started, Some("2026-10-08T11:05:01Z")),
+            ),
+        ]);
+        let last_finished = last_finished_row(
+            &rows,
+            &flat,
+            &PlanTree::empty(),
+            &RunModel::new(),
+            None,
+            Some(started),
+        )
+        .expect("a newest step");
+        assert_eq!(last_finished.name.fit(80, 0, 0).text, "store finished");
+    }
+
+    #[test]
+    fn last_finished_row_is_worked_out_once_for_each_state_event_and_folding() {
+        let plan = PlanTree::empty();
+        let started = "2026-10-08T11:05:00Z";
+        let flat = BTreeMap::from([(
+            "prime.store".to_string(),
+            tape_node(started, Some("2026-10-08T11:05:01Z")),
+        )]);
+        let row = |status| tape_row("prime.store", 1, "store", RowKind::Tool, status);
+        let is_found = |model: &RunModel, status| {
+            last_finished_row(&[row(status)], &flat, &plan, model, None, Some(started)).is_some()
+        };
+        let observe = |model: &mut RunModel| {
+            model.observe(&json!({}), &plan, crate::model::ProcessState::Running);
+        };
+        let mut model = RunModel::new();
+        assert!(!is_found(&model, StatusKind::Running));
+        // A redraw, with or without the rows built again.
+        assert!(!is_found(&model, StatusKind::Done));
+        observe(&mut model);
+        assert!(!is_found(&model, StatusKind::Done));
+
+        // The rows on the screen are the last state's until they are
+        // built again.
+        model.note_new_state();
+        assert!(!is_found(&model, StatusKind::Done));
+        observe(&mut model);
+        assert!(is_found(&model, StatusKind::Done));
+
+        model.observe_event(&crate::observe::Event::Start {
+            ts: started.to_string(),
+            id: None,
+            path: "prime.store".to_string(),
+            label: None,
+        });
+        observe(&mut model);
+        assert!(!is_found(&model, StatusKind::Running));
+
+        model.note_folding(true, &BTreeSet::new());
+        assert!(is_found(&model, StatusKind::Done));
+        model.note_folding(true, &BTreeSet::new());
+        assert!(is_found(&model, StatusKind::Running));
     }
 
     /// Issue #698's own status line across runs breaks a tied finish
@@ -13066,10 +13177,18 @@ mod tests {
             "prime.label".to_string(),
             tape_node("2026-10-08T11:05:00Z", Some("2026-10-08T11:05:01Z")),
         );
-        let last_finished = last_finished_row(&rows, &flat, &plan, Some("2026-10-08T11:04:00Z"))
-            .expect("a newest step");
+        let last_finished = last_finished_row(
+            &rows,
+            &flat,
+            &plan,
+            &RunModel::new(),
+            None,
+            Some("2026-10-08T11:04:00Z"),
+        )
+        .expect("a newest step");
         assert_eq!(
-            last_finished.label, "store",
+            last_finished.name.fit(80, 0, 0).text,
+            "store finished",
             "the earlier row in plan order wins an exact tie"
         );
     }

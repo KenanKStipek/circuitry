@@ -265,8 +265,8 @@ fn counted(n: usize, what: &str) -> Option<String> {
 }
 
 pub(crate) fn build_record(ctx: Ctx<'_>, previews_on: bool) -> Record {
-    let track = crate::track::build_track("prime", None, ctx);
-    let ctx = &TrackCtx::new(ctx);
+    let ctx = &TrackCtx::new(ctx, "prime");
+    let track = crate::track::build_track(None, ctx);
     let kept_costs = kept_costs(ctx);
     let run_ended = track.run_ended;
     let mut now = Vec::new();
