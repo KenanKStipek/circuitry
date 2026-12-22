@@ -14256,8 +14256,12 @@ mod tape_frame_goldens {
     use crate::keys::RunsState;
     use oscilloscope_core::runs::RunsScreen;
 
-    /// The instant the Runs frames share. They show whole seconds, and
-    /// the clock's input depends on the part of one.
+    /// The instant the Runs frames share: 17:49:30 in their own zone,
+    /// about when the fixture's `verify` moment was taken (`.088`). The
+    /// frames don't state the milliseconds. `runs--clock` fixes them: an
+    /// earlier or a later one puts a turn's input over other columns, and
+    /// at `.090` and at `.092` one cell of the chart of all runs is an
+    /// eighth higher than in the frame.
     const RUNS_NOW: &str = "2026-12-22T01:49:30.091Z";
 
     /// `value` with every timestamp in it moved by `offset`.
@@ -14312,6 +14316,9 @@ mod tape_frame_goldens {
             let ts = chrono::DateTime::parse_from_rfc3339(ts.as_str().unwrap()).unwrap();
             ts.to_utc()
         };
+        // A finished run's age on Runs counts from its end. The `taken-at`
+        // of `ended` is when its files were copied, 5 ms after that, which
+        // is enough to change a cell of `runs--clock`.
         let taken = if ended || earlier {
             instant(&state["prime"]["meta"]["completed_at"])
         } else {
