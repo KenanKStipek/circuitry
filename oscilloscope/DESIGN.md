@@ -1154,6 +1154,11 @@ has returned on a path that owns the whole terminal lifecycle itself
 spawning it any earlier risks that thread's own first read racing
 `enter`'s flush above for the same queued key. A run opened from Runs'
 list reuses the reader Runs already started.
+The reader also undoes crossterm's Alt+key (`keys::take_esc_read_with`,
+issue #984): a terminal sends the same bytes for `esc` and then `q` as
+for Alt+q, so the two read at once would reach the screen as one key,
+which closes an overlay and ends there. osi binds no Alt key, so the
+screen gets `esc` and then the key.
 Every full-screen `Terminal` (`terminal::FullScreenTerminal`, issue
 #881) draws through a writer that collects everything ratatui's
 backend writes rather than sending it straight to `Stdout` (a line writer
