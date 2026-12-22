@@ -2094,7 +2094,7 @@ pub fn build_level_track(
         .first()
         .filter(|root| root.path == host)
         .map(|_| (start_station(header, zone), end_station(header)));
-    crate::track::build_track(host, edges, &ctx)
+    crate::track::build_track(host, edges, ctx)
 }
 
 /// What a pass's lane or call is named: its label, else, before it
@@ -2103,9 +2103,10 @@ pub(crate) fn pass_display_name(loop_path: &str, index: u64, ctx: &Ctx<'_>) -> S
     if let Some(label) = pass_label(loop_path, index, ctx.flat) {
         return label;
     }
-    let waiting = ctx
-        .state
-        .and_then(|state| crate::pass_name::waiting_pass_name(loop_path, index, ctx.plan, state));
+    let waiting = ctx.state.and_then(|state| {
+        ctx.model
+            .waiting_pass_name(loop_path, index, ctx.plan, state)
+    });
     match waiting {
         Some(name) => name,
         None => format!("pass {}", index + 1),
@@ -3578,6 +3579,7 @@ mod tests {
                 None,
                 "2026-01-01T00:00:00Z",
                 "prime",
+                crate::track::Track::default(),
             );
             let decision = screen
                 .selected_decision

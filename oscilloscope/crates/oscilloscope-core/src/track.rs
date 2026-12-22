@@ -6,6 +6,7 @@ use crate::level::is_under;
 use crate::model::{NodeMeta, StatusKind, prompt_live_figures, subtree_span_s};
 use crate::rail::{Ctx, EdgeStyle, Station, edge_style};
 use crate::render::{Row, RowKind};
+use std::collections::HashMap;
 
 /// One step of the level shown.
 #[derive(Debug, Clone, PartialEq)]
@@ -95,6 +96,31 @@ pub enum Shown<'a> {
     More(String),
 }
 
+/// What a track is built from, with where each path's row is: a loop
+/// can have thousands of passes, each looked up on its own.
+struct TrackCtx<'a> {
+    ctx: Ctx<'a>,
+    positions: HashMap<&'a str, usize>,
+}
+
+impl<'a> std::ops::Deref for TrackCtx<'a> {
+    type Target = Ctx<'a>;
+
+    fn deref(&self) -> &Ctx<'a> {
+        &self.ctx
+    }
+}
+
+impl<'a> TrackCtx<'a> {
+    fn new(ctx: Ctx<'a>) -> Self {
+        let mut positions = HashMap::with_capacity(ctx.unfolded_rows.len());
+        for (at, row) in ctx.unfolded_rows.iter().enumerate() {
+            positions.entry(row.path.as_str()).or_insert(at);
+        }
+        TrackCtx { ctx, positions }
+    }
+}
+
 pub(crate) fn is_live(status: StatusKind) -> bool {
     edge_style(status) == EdgeStyle::Live
 }
@@ -105,12 +131,13 @@ fn is_ahead(status: StatusKind) -> bool {
 
 /// The steps of `path` in plan order: rows come in the order they
 /// started, which parallel branches needn't share with the plan.
-fn children<'a>(path: &str, ctx: &Ctx<'a>) -> Vec<&'a Row> {
-    let Some(at) = ctx.unfolded_rows.iter().position(|r| r.path == path) else {
+fn children<'a>(path: &str, ctx: &TrackCtx<'a>) -> Vec<&'a Row> {
+    let Some(&at) = ctx.positions.get(path) else {
         return Vec::new();
     };
-    let depth = ctx.unfolded_rows[at].depth;
-    let mut steps: Vec<&Row> = ctx.unfolded_rows[at + 1..]
+    let rows = ctx.unfolded_rows;
+    let depth = rows[at].depth;
+    let mut steps: Vec<&Row> = rows[at + 1..]
         .iter()
         .take_while(|r| r.depth > depth)
         .filter(|r| r.depth == depth + 1)
@@ -120,12 +147,12 @@ fn children<'a>(path: &str, ctx: &Ctx<'a>) -> Vec<&'a Row> {
 }
 
 /// The plan's steps after `path` in its container.
-fn later_steps<'a>(path: &str, ctx: &Ctx<'a>) -> &'a [String] {
+fn later_steps<'a>(path: &str, ctx: &TrackCtx<'a>) -> &'a [String] {
     ctx.plan
         .later_siblings(&crate::plan::normalize_pass_segments(path))
 }
 
-fn time_of(row: &Row, ctx: &Ctx<'_>) -> Option<f64> {
+fn time_of(row: &Row, ctx: &TrackCtx<'_>) -> Option<f64> {
     if is_ahead(row.status.kind) {
         return None;
     }
@@ -154,7 +181,7 @@ fn is_leaf(row: &Row) -> bool {
 
 /// An `if` whose branches hold nothing but `report`s decides
 /// something and does nothing: it is no phase.
-fn is_only_a_decision(row: &Row, ctx: &Ctx<'_>) -> bool {
+fn is_only_a_decision(row: &Row, ctx: &TrackCtx<'_>) -> bool {
     row.kind == RowKind::If
         && !ctx
             .plan
@@ -166,8 +193,9 @@ fn is_only_a_decision(row: &Row, ctx: &Ctx<'_>) -> bool {
             .all(|r| r.kind == RowKind::Report)
 }
 
-pub(crate) fn build_track(host: &str, edges: Option<(Station, Station)>, ctx: &Ctx<'_>) -> Track {
-    let Some(host_row) = ctx.unfolded_rows.iter().find(|r| r.path == host) else {
+pub(crate) fn build_track(host: &str, edges: Option<(Station, Station)>, ctx: Ctx<'_>) -> Track {
+    let ctx = &TrackCtx::new(ctx);
+    let Some(host_row) = ctx.positions.get(host).map(|&at| &ctx.unfolded_rows[at]) else {
         return Track::default();
     };
     let steps = if crate::level::is_parallel_section(host_row, ctx.plan) {
@@ -205,7 +233,7 @@ pub(crate) fn build_track(host: &str, edges: Option<(Station, Station)>, ctx: &C
     }
 }
 
-fn open_phase(phase: &Row, ctx: &Ctx<'_>) -> Opened {
+fn open_phase(phase: &Row, ctx: &TrackCtx<'_>) -> Opened {
     let mut at = phase;
     loop {
         if at.kind == RowKind::Loop || crate::level::is_parallel_section(at, ctx.plan) {
@@ -250,7 +278,7 @@ fn at_once(rows: &[OpenRow]) -> String {
     format!("{live} at once")
 }
 
-fn pass_text(row: &Row, ctx: &Ctx<'_>) -> String {
+fn pass_text(row: &Row, ctx: &TrackCtx<'_>) -> String {
     format!(
         "pass {}",
         crate::level::loop_progress_count_text(row, ctx.flat, ctx.plan)
@@ -270,7 +298,7 @@ fn running_calls(rows: &[OpenRow]) -> usize {
 /// The running steps of `path`, opened. `pass` is the label of the
 /// sequential loop's pass they belong to: it has no row of its own,
 /// so its calls carry it.
-fn running_rows(path: &str, pass: Option<&str>, ctx: &Ctx<'_>) -> Vec<OpenRow> {
+fn running_rows(path: &str, pass: Option<&str>, ctx: &TrackCtx<'_>) -> Vec<OpenRow> {
     let steps = children(path, ctx);
     let only = steps.len() == 1 && later_steps(&steps[0].path, ctx).is_empty();
     steps
@@ -304,7 +332,7 @@ fn running_rows(path: &str, pass: Option<&str>, ctx: &Ctx<'_>) -> Vec<OpenRow> {
         .collect()
 }
 
-fn running_pass_rows(row: &Row, ctx: &Ctx<'_>) -> Vec<OpenRow> {
+fn running_pass_rows(row: &Row, ctx: &TrackCtx<'_>) -> Vec<OpenRow> {
     children(&row.path, ctx)
         .into_iter()
         .filter(|pass| is_live(pass.status.kind))
@@ -325,7 +353,7 @@ fn lane_row(
     name: String,
     doing: Doing,
     children: Vec<OpenRow>,
-    ctx: &Ctx<'_>,
+    ctx: &TrackCtx<'_>,
 ) -> OpenRow {
     OpenRow {
         path: row.path.clone(),
@@ -342,7 +370,7 @@ fn lane_row(
 }
 
 /// A parallel section's lanes, or its passes' calls.
-fn lanes(section: &Row, ctx: &Ctx<'_>) -> Vec<OpenRow> {
+fn lanes(section: &Row, ctx: &TrackCtx<'_>) -> Vec<OpenRow> {
     let present = children(&section.path, ctx);
     if section.kind != RowKind::Loop {
         return present
@@ -372,25 +400,21 @@ fn lanes(section: &Row, ctx: &Ctx<'_>) -> Vec<OpenRow> {
         present.len() as u64,
         ctx,
     );
-    let sample = out.first().cloned();
+    // Every pass runs the same body, so a pass that hasn't started has
+    // the shape of one that has.
+    let waiting = out.first().filter(|s| s.foldable).and_then(|sample| {
+        let rest = sample.path.strip_prefix(&section.path)?.strip_prefix('.')?;
+        let step = rest.split_once('.')?.1.to_string();
+        let doing = waiting_call(&sample.path, sample.kind, ctx);
+        Some((step, sample.kind, doing))
+    });
     let seen: std::collections::HashSet<u64> =
         present.iter().filter_map(|r| pass_index(&r.path)).collect();
     for index in (0..total).filter(|i| !seen.contains(i)) {
         let pass = format!("{}.iter_{index}", section.path);
-        // Every pass runs the same body, so a pass that hasn't
-        // started has the shape of one that has.
-        let call_step = sample.as_ref().filter(|s| s.foldable).and_then(|s| {
-            let rest = s.path.strip_prefix(&section.path)?.strip_prefix('.')?;
-            Some((rest.split_once('.')?.1.to_string(), s.kind))
-        });
-        let (path, kind) = match call_step {
-            Some((step, kind)) => (format!("{pass}.{step}"), kind),
-            None => (pass, RowKind::Pass),
-        };
-        let doing = if kind == RowKind::Pass {
-            Doing::Steps(Vec::new())
-        } else {
-            waiting_call(&path, kind, ctx)
+        let (path, kind, doing) = match &waiting {
+            Some((step, kind, doing)) => (format!("{pass}.{step}"), *kind, doing.clone()),
+            None => (pass, RowKind::Pass, Doing::Steps(Vec::new())),
         };
         out.push(OpenRow {
             path,
@@ -420,7 +444,7 @@ fn in_call_order(rows: Vec<OpenRow>) -> Vec<OpenRow> {
     live.into_iter().chain(done).chain(waiting).collect()
 }
 
-fn lane(row: &Row, name: String, ctx: &Ctx<'_>) -> OpenRow {
+fn lane(row: &Row, name: String, ctx: &TrackCtx<'_>) -> OpenRow {
     if is_leaf(row) {
         return call(row, name, ctx);
     }
@@ -484,7 +508,7 @@ fn lane(row: &Row, name: String, ctx: &Ctx<'_>) -> OpenRow {
     lane_row(row, name, Doing::Steps(steps), inner, ctx)
 }
 
-fn lane_step(row: &Row, ctx: &Ctx<'_>) -> Option<LaneStep> {
+fn lane_step(row: &Row, ctx: &TrackCtx<'_>) -> Option<LaneStep> {
     let mut name = row.label.clone();
     if row.kind == RowKind::Report {
         return None;
@@ -508,7 +532,7 @@ fn lane_step(row: &Row, ctx: &Ctx<'_>) -> Option<LaneStep> {
     })
 }
 
-fn call(row: &Row, name: String, ctx: &Ctx<'_>) -> OpenRow {
+fn call(row: &Row, name: String, ctx: &TrackCtx<'_>) -> OpenRow {
     let node = ctx.flat.get(&row.path);
     let doing = if is_ahead(row.status.kind) {
         waiting_call(&row.path, row.kind, ctx)
@@ -550,7 +574,7 @@ pub fn add_tool_targets(track: &mut Track, target_of: &mut dyn FnMut(&str) -> Op
     }
 }
 
-fn waiting_call(path: &str, kind: RowKind, ctx: &Ctx<'_>) -> Doing {
+fn waiting_call(path: &str, kind: RowKind, ctx: &TrackCtx<'_>) -> Doing {
     if kind != RowKind::Tool {
         return Doing::Call("prompt", Vec::new());
     }
@@ -579,11 +603,11 @@ fn waiting_call(path: &str, kind: RowKind, ctx: &Ctx<'_>) -> Doing {
     Doing::Call("tool", command.into_iter().collect())
 }
 
-fn finished_tokens(path: &str, ctx: &Ctx<'_>) -> Option<String> {
+fn finished_tokens(path: &str, ctx: &TrackCtx<'_>) -> Option<String> {
     crate::rail::row_tokens(path, ctx.flat, ctx.model).map(crate::format::format_tokens)
 }
 
-fn prompt_doing(row: &Row, node: Option<&NodeMeta>, ctx: &Ctx<'_>) -> Vec<String> {
+fn prompt_doing(row: &Row, node: Option<&NodeMeta>, ctx: &TrackCtx<'_>) -> Vec<String> {
     if !is_live(row.status.kind) {
         return finished_tokens(&row.path, ctx).into_iter().collect();
     }
@@ -658,7 +682,7 @@ fn rendered_command(node: &NodeMeta) -> Option<String> {
     )
 }
 
-fn agent_doing(row: &Row, node: Option<&NodeMeta>, ctx: &Ctx<'_>) -> Vec<String> {
+fn agent_doing(row: &Row, node: Option<&NodeMeta>, ctx: &TrackCtx<'_>) -> Vec<String> {
     let mut out = Vec::new();
     if !is_live(row.status.kind) {
         let turns = node
@@ -875,13 +899,17 @@ mod tests {
     const NOW: &str = "2026-01-01T00:01:00Z";
     const FIRST: &str = "2026-01-01T00:00:00Z";
 
-    /// The track of `document` at the run's own level, as `state` has it.
-    fn track_of(document: &str, state: &Value) -> Track {
+    fn plan_of(document: &str) -> crate::plan::PlanTree {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("main.yml");
         std::fs::write(&file, document).unwrap();
         let program = crate::plan::compile(&file, None, &indexmap::IndexMap::new()).unwrap();
-        let plan = crate::plan::PlanTree::from_program(&program);
+        crate::plan::PlanTree::from_program(&program)
+    }
+
+    /// The track of `document` at the run's own level, as `state` has it.
+    fn track_of(document: &str, state: &Value) -> Track {
+        let plan = plan_of(document);
         let mut model = crate::model::RunModel::new();
         let rendered = crate::render::build_folded(
             "main.yml",
@@ -1023,6 +1051,90 @@ mod tests {
                 Shown::More(text) => format!("{}{text}", r.joint),
             })
             .collect()
+    }
+
+    /// Drawing a loop of thousands of passes again takes time in
+    /// proportion to them, whether they have started or not: looking
+    /// each one up by scanning every row, or rendering each one's name
+    /// again, takes far longer than this.
+    #[test]
+    fn a_tree_loop_of_5000_passes_is_built_in_near_linear_time() {
+        const PASSES: u64 = 5000;
+        let plan = plan_of(
+            "name: main\ninterface:\n  inputs:\n    topics: {type: array}\neffects:\n  - type: loop\n    name: drafts\n    flow: tree\n    max_concurrency: 4\n    each: {in: input.topics, as: topic}\n    label: \"{{topic.name}}\"\n    body:\n      - {type: tool, name: write, provider: shell, params: {command: \"true\", allowed_commands: [\"true\"]}}\n",
+        );
+        let row = |path: String, depth: usize, kind: RowKind| Row {
+            label: path.rsplit('.').next().unwrap().to_string(),
+            path,
+            depth,
+            kind,
+            status: crate::model::RowStatus {
+                kind: StatusKind::Running,
+                skip_reason: None,
+                retrying: false,
+            },
+            duration_s: None,
+            loop_progress: (kind == RowKind::Loop).then_some(crate::render::LoopProgress {
+                done: 0,
+                total: Some(PASSES),
+                eta_s: None,
+            }),
+            dim: None,
+            has_children: kind != RowKind::Tool,
+        };
+        let topics: Vec<Value> = (0..PASSES)
+            .map(|i| json!({"name": format!("t{i}")}))
+            .collect();
+        let state = json!({"input": {"topics": topics}, "prime": {}});
+        let flat = crate::model::flatten_state(&state);
+        let mut model = crate::model::RunModel::new();
+        let process = crate::model::ProcessState::Running;
+        let header = crate::render::build(
+            "main.yml",
+            "watch",
+            &plan,
+            &mut model,
+            None,
+            process,
+            0.0,
+            NOW,
+            &[],
+        )
+        .header;
+        for (started, bound_ms) in [(1, 30), (PASSES, 300)] {
+            let mut rows = vec![
+                row("prime".to_string(), 0, RowKind::Root),
+                row("prime.drafts".to_string(), 1, RowKind::Loop),
+            ];
+            for index in 0..started {
+                let pass = format!("prime.drafts.iter_{index}");
+                rows.push(row(pass.clone(), 2, RowKind::Pass));
+                rows.push(row(format!("{pass}.write"), 3, RowKind::Tool));
+            }
+            let build = || {
+                let ctx = Ctx {
+                    flat: &flat,
+                    plan: &plan,
+                    unfolded_rows: &rows,
+                    header: &header,
+                    state: Some(&state),
+                    model: &model,
+                    now: NOW,
+                };
+                let from = std::time::Instant::now();
+                (build_track("prime", None, ctx), from.elapsed())
+            };
+            let (first, _) = build();
+            let calls = &first.opened[0].rows;
+            assert_eq!(calls.len(), 5000);
+            assert_eq!(calls[4999].name, "t4999");
+            let fastest = (0..5).map(|_| build().1).min().unwrap();
+            eprintln!("{PASSES} passes, {started} started: {fastest:?}");
+            assert!(
+                fastest.as_millis() < bound_ms,
+                "the fastest of five builds with {started} passes started took {fastest:?}"
+            );
+        }
     }
 
     /// The pass or call that runs is followed, not the branch it is in.

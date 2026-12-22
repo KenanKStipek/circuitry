@@ -4562,7 +4562,10 @@ rule points up at the phase when the phase is on the track's last row. Below the
 The passes of a loop whose body is one call are calls themselves, one row each: the running ones
 in plan order, then the finished ones, latest first, then the waiting ones. A pass that hasn't started is
 named by the loop's `label:`, else by its item (`pass_name::waiting_pass_name`), and reads
-`pass N` when neither can be told before it starts.
+`pass N` when neither can be told before it starts. A step an earlier run saved, and this one has
+yet to run again, names nothing. The names are rendered once for each state
+(`RunModel::waiting_pass_name`, `note_new_state`), and the track is built once for each redraw, in
+time proportional to its rows.
 
 **Too little room.** `track::fit_rows` gives every lane its row first, then the running calls,
 taking from the lane with the most when they don't all fit, and shares what is left among the

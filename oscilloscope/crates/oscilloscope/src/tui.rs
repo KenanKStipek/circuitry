@@ -20822,6 +20822,21 @@ mod golden_tests {
                 .first()
                 .map(|r| r.path.as_str())
                 .unwrap_or_default(),
+            oscilloscope_core::rail::build_level_track(
+                &rendered.unfolded_rows,
+                &flat,
+                &plan,
+                &rendered.header,
+                Some(state),
+                &zone,
+                &model,
+                now,
+                rendered
+                    .unfolded_rows
+                    .first()
+                    .map(|r| r.path.as_str())
+                    .unwrap_or_default(),
+            ),
         );
         let flow_step = flow_screen
             .selected_step
@@ -22532,6 +22547,21 @@ finally:
                 .first()
                 .map(|r| r.path.as_str())
                 .unwrap_or_default(),
+            oscilloscope_core::rail::build_level_track(
+                &rendered.unfolded_rows,
+                &oscilloscope_core::model::flatten_state(&state),
+                &plan,
+                &rendered.header,
+                Some(&state),
+                &test_zone(),
+                &model,
+                "2026-01-01T00:00:00Z",
+                rendered
+                    .unfolded_rows
+                    .first()
+                    .map(|r| r.path.as_str())
+                    .unwrap_or_default(),
+            ),
         );
         // 34 tall, not 30: issue #678's shared chrome reserves 4 of
         // those rows (header band, Totals, status line, key bar)
@@ -22868,6 +22898,21 @@ finally:
                 .first()
                 .map(|r| r.path.as_str())
                 .unwrap_or_default(),
+            oscilloscope_core::rail::build_level_track(
+                &rendered.unfolded_rows,
+                &oscilloscope_core::model::flatten_state(state.unwrap_or(&Value::Null)),
+                plan,
+                &rendered.header,
+                state,
+                &test_zone(),
+                model,
+                "2026-01-01T00:00:00Z",
+                rendered
+                    .unfolded_rows
+                    .first()
+                    .map(|r| r.path.as_str())
+                    .unwrap_or_default(),
+            ),
         );
         let mut app = App::new(engine == "watch");
         app.screen = oscilloscope_core::screens::Screen::Flow;
@@ -28966,6 +29011,21 @@ mod tape_frame_goldens {
                 .first()
                 .map(|r| r.path.as_str())
                 .unwrap_or_default(),
+            oscilloscope_core::rail::build_level_track(
+                &rendered.unfolded_rows,
+                &flat,
+                plan,
+                &rendered.header,
+                Some(state),
+                &frame_zone(),
+                &model,
+                now,
+                rendered
+                    .unfolded_rows
+                    .first()
+                    .map(|r| r.path.as_str())
+                    .unwrap_or_default(),
+            ),
         );
         (rendered, flow_screen)
     }
@@ -29022,6 +29082,17 @@ mod tape_frame_goldens {
             rendered.header.run_end_ts.as_deref(),
             &now,
             host,
+            oscilloscope_core::rail::build_level_track(
+                &rendered.unfolded_rows,
+                &flat,
+                &plan,
+                &rendered.header,
+                Some(&state),
+                &frame_zone(),
+                &model,
+                &now,
+                host,
+            ),
         );
         (rendered, flow_screen, now)
     }
@@ -29175,6 +29246,9 @@ mod tape_frame_goldens {
             &now,
             "prime",
         );
+        let selected = selected
+            .or_else(|| oscilloscope_core::track::followed_row(&track))
+            .map(str::to_string);
         let flow_screen = oscilloscope_core::screens::build_flow(
             &rendered.unfolded_rows,
             &rendered.rows,
@@ -29184,11 +29258,12 @@ mod tape_frame_goldens {
             &rendered.header,
             Some(&state),
             &story,
-            selected.or_else(|| oscilloscope_core::track::followed_row(&track)),
+            selected.as_deref(),
             &frame_zone(),
             rendered.header.run_end_ts.as_deref(),
             &now,
             "prime",
+            track,
         );
         (rendered, flow_screen, now)
     }
@@ -32499,6 +32574,21 @@ effects:
                 .first()
                 .map(|r| r.path.as_str())
                 .unwrap_or_default(),
+            oscilloscope_core::rail::build_level_track(
+                &rendered.unfolded_rows,
+                &flat,
+                &plan,
+                &rendered.header,
+                Some(&state),
+                &frame_zone(),
+                &model,
+                now,
+                rendered
+                    .unfolded_rows
+                    .first()
+                    .map(|r| r.path.as_str())
+                    .unwrap_or_default(),
+            ),
         );
         assert_eq!(
             flow_screen.selected_step.as_ref().map(|s| s.path.as_str()),

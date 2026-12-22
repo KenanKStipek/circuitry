@@ -6607,6 +6607,8 @@ fn level_neighbours(
 /// rule all read it instead, so the three screens never disagree
 /// over something folding changed (a breadcrumb's own quick steps,
 /// say) just because the Flow alone read the unfolded list.
+/// `track` is [`crate::rail::build_level_track`]'s for `level`; a tile,
+/// which draws only the rail, passes an empty one.
 #[allow(clippy::too_many_arguments)]
 pub fn build_flow(
     rows: &[Row],
@@ -6622,11 +6624,10 @@ pub fn build_flow(
     run_ended_at: Option<&str>,
     now: &str,
     level: &str,
+    track: crate::track::Track,
 ) -> FlowScreen {
     let mut rail = crate::rail::build_rail(rows, flat, plan, header, state, zone, model, now);
     crate::rail::cap_running_lanes(&mut rail.items, &|path| model.running_or_queued_bound(path));
-    let track =
-        crate::rail::build_level_track(rows, flat, plan, header, state, zone, model, now, level);
     let breadcrumb = crate::level::breadcrumb(rows, flat, plan, level);
     let root_path = rows.first().map(|r| r.path.as_str()).unwrap_or_default();
     let level_neighbours = level_neighbours(rows, flat, plan, state, level, root_path);
@@ -9949,6 +9950,7 @@ mod tests {
                 Some("2026-01-01T11:46:54Z"),
                 now,
                 "prime",
+                crate::track::Track::default(),
             );
             screen
                 .selected_step
@@ -10129,6 +10131,7 @@ mod tests {
             None,
             "2026-10-08T11:00:10Z",
             "prime",
+            crate::track::Track::default(),
         );
         assert!(screen.selected_step.is_none());
         let decision = screen.selected_decision.expect("a decision selection");
@@ -10192,6 +10195,7 @@ mod tests {
             None,
             "2026-10-08T11:00:10Z",
             "prime",
+            crate::track::Track::default(),
         );
         let pass = screen.selected_pass.expect("the pass is selectable");
         let step = pass.steps.last().expect("the ask step");
@@ -10307,6 +10311,7 @@ mod tests {
             None,
             "2026-10-08T11:00:10Z",
             "prime",
+            crate::track::Track::default(),
         );
         assert!(screen.selected_step.is_none());
         let decision = screen.selected_decision.expect("a decision selection");
@@ -13012,6 +13017,7 @@ mod tests {
             None,
             "2026-10-08T11:06:02Z",
             "prime",
+            crate::track::Track::default(),
         );
         let last_finished = screen.last_finished.expect("a newest finished step");
         assert_eq!(

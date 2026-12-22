@@ -733,6 +733,7 @@ pub fn build_tile(
                 // A tile draws only `rail`, the whole plan, so the
                 // run's own level stands in for the followed one.
                 root_path.unwrap_or_default(),
+                crate::track::Track::default(),
             ))
         }
         Screen::Store => {

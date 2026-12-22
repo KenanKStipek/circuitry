@@ -2351,6 +2351,20 @@ fn build_flow_screen_if_active(
     };
     app.flow_level = Some(level.clone());
     let following_live = app.follow && still_running;
+    let mut track = oscilloscope_core::rail::build_level_track(
+        &render_state.unfolded_rows,
+        &flat,
+        plan,
+        &render_state.header,
+        state,
+        &LocalZone,
+        model,
+        now,
+        &level,
+    );
+    oscilloscope_core::track::add_tool_targets(&mut track, &mut |transcript| {
+        open_tool_target(transcript, &mut app.flow_tool_targets)
+    });
     let flow_selected_path = if following_live || nothing_selected {
         if !following_live
             && oscilloscope_core::level::innermost_pass(&render_state.unfolded_rows, &level)
@@ -2365,21 +2379,11 @@ fn build_flow_screen_if_active(
         } else {
             // Following selects the first running pass or call below
             // the rule, else whichever step is running.
-            oscilloscope_core::track::followed_row(&oscilloscope_core::rail::build_level_track(
-                &render_state.unfolded_rows,
-                &flat,
-                plan,
-                &render_state.header,
-                state,
-                &LocalZone,
-                model,
-                now,
-                &level,
-            ))
-            .or_else(|| {
-                oscilloscope_core::screens::default_follow_path(&render_state.unfolded_rows)
-            })
-            .map(str::to_string)
+            oscilloscope_core::track::followed_row(&track)
+                .or_else(|| {
+                    oscilloscope_core::screens::default_follow_path(&render_state.unfolded_rows)
+                })
+                .map(str::to_string)
         }
     } else {
         selected_path
@@ -2401,7 +2405,7 @@ fn build_flow_screen_if_active(
         oscilloscope_core::level::adjacent_pass(&render_state.unfolded_rows, &level, false, plan);
     app.flow_pass_next =
         oscilloscope_core::level::adjacent_pass(&render_state.unfolded_rows, &level, true, plan);
-    let mut screen = oscilloscope_core::screens::build_flow(
+    let screen = oscilloscope_core::screens::build_flow(
         &render_state.unfolded_rows,
         &render_state.rows,
         &flat,
@@ -2415,10 +2419,8 @@ fn build_flow_screen_if_active(
         render_state.header.run_end_ts.as_deref(),
         now,
         &level,
+        track,
     );
-    oscilloscope_core::track::add_tool_targets(&mut screen.track, &mut |transcript| {
-        open_tool_target(transcript, &mut app.flow_tool_targets)
-    });
     app.flow_followed_row = if still_running && level == root_path {
         oscilloscope_core::track::followed_row(&screen.track).map(str::to_string)
     } else {
@@ -3774,6 +3776,7 @@ fn observe_tick(
         }
     }
     if let Some(state) = &state {
+        model.note_new_state();
         lines.extend(differ.diff(state, plan));
     }
     // Ages every held `End` line one tick, whether or not this tick's
@@ -4009,6 +4012,7 @@ fn observe_tick_watch(
         }
     }
     if let Some(state) = &state {
+        model.note_new_state();
         lines.extend(differ.diff(state, &plan.tree));
     }
     lines.extend(differ.settle_pending_ends(Instant::now()));
@@ -4078,6 +4082,7 @@ fn drain_until_ended(
         .ok()
         .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
     if let Some(state) = &final_state {
+        model.note_new_state();
         lines.extend(differ.diff(state, plan));
     }
     // A held `End` line (#545) still waiting on its node's state must
@@ -4163,6 +4168,7 @@ fn drain_until_ended_watch(
         .ok()
         .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
     if let Some(state) = &final_state {
+        model.note_new_state();
         lines.extend(differ.diff(state, &plan.tree));
     }
     lines.extend(differ.flush_pending_ends());
@@ -8716,6 +8722,7 @@ mod tests {
                 .first()
                 .map(|r| r.path.as_str())
                 .unwrap_or_default(),
+            oscilloscope_core::track::Track::default(),
         );
         let signal_screen = oscilloscope_core::screens::build_signal(
             &rendered.rows,

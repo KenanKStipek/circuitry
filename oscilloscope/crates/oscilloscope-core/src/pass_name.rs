@@ -7,6 +7,7 @@
 //! has the step, and `input` the run's input or, inside a `use`, what
 //! the `use` was given.
 
+use crate::model::RunModel;
 use crate::plan::{PlanEntry, PlanEntryKind, PlanTree, UseInput};
 use electricity_value::{Dict, Value as TemplateValue};
 use serde_json::Value;
@@ -14,6 +15,7 @@ use serde_json::Value;
 struct Scopes<'a> {
     plan: &'a PlanTree,
     state: &'a Value,
+    model: &'a RunModel,
 }
 
 /// The name of pass `index` of the loop at `loop_path`: its `label:`,
@@ -24,8 +26,9 @@ pub(crate) fn waiting_pass_name(
     index: u64,
     plan: &PlanTree,
     state: &Value,
+    model: &RunModel,
 ) -> Option<String> {
-    let scopes = Scopes { plan, state };
+    let scopes = Scopes { plan, state, model };
     let entry = scopes.loop_entry(loop_path)?;
     let item = scopes.item(loop_path, index)?;
     entry
@@ -110,6 +113,7 @@ impl<'a> Scopes<'a> {
             ("prime", Some(name)) => scopes
                 .iter()
                 .find(|scope| self.at(scope).is_some_and(|v| v.get(name).is_some()))
+                .filter(|scope| !self.model.is_waiting_saved_node(&format!("{scope}.{name}")))
                 .and_then(|scope| descend(self.at(scope)?, rest)),
             ("input", Some(name)) if in_use => {
                 let use_path = scopes.last()?;
@@ -246,7 +250,8 @@ mod tests {
                 "list": {"value": [{"path": "x"}, {"path": "y"}]},
             }}}},
         });
-        let name = |path: &str, index| waiting_pass_name(path, index, &plan, &state);
+        let name =
+            |path: &str, index| waiting_pass_name(path, index, &plan, &state, &RunModel::new());
         assert_eq!(name("prime.build.repos", 1).as_deref(), Some("b"));
         assert_eq!(name("prime.build.repos", 2), None);
         let pass = "prime.build.repos.iter_1";
@@ -273,10 +278,54 @@ mod tests {
         );
         let plan = plan(&[("main.yml", &main)]);
         let state = json!({"input": {"topics": ["roof", {"name": "wall"}]}});
+        let model = RunModel::new();
         assert_eq!(
-            waiting_pass_name("prime.drafts", 0, &plan, &state).as_deref(),
+            waiting_pass_name("prime.drafts", 0, &plan, &state, &model).as_deref(),
             Some("roof")
         );
-        assert_eq!(waiting_pass_name("prime.drafts", 1, &plan, &state), None);
+        assert_eq!(
+            waiting_pass_name("prime.drafts", 1, &plan, &state, &model),
+            None
+        );
+    }
+
+    /// A name is rendered once for a state, and what an earlier run
+    /// saved names nothing until this run has made it again.
+    #[test]
+    fn a_waiting_pass_is_named_from_this_runs_own_newest_state() {
+        let main = format!(
+            "name: main\neffects:\n      - {{type: prompt, name: list, template: hi}}\n      - type: loop\n        name: drafts\n        each: {{in: prime.list.value, as: topic}}{}",
+            body("")
+        );
+        let plan = plan(&[("main.yml", &main)]);
+        let state = |topic: &str, listed_at: &str| {
+            json!({
+                "runtime": {"last_run": {"started_at": "2026-01-02T00:00:00Z"}},
+                "prime": {
+                    "meta": {"created_at": "2026-01-02T00:00:00Z"},
+                    "list": {"value": [topic], "meta": {"created_at": listed_at, "completed_at": listed_at}},
+                },
+            })
+        };
+        let (old, new) = (
+            state("old", "2026-01-01T00:00:00Z"),
+            state("new", "2026-01-02T00:00:05Z"),
+        );
+        let mut model = RunModel::new();
+        let running = crate::model::ProcessState::Running;
+        let name =
+            |model: &RunModel, state| model.waiting_pass_name("prime.drafts", 0, &plan, state);
+        assert_eq!(name(&model, &old).as_deref(), Some("old"));
+        assert_eq!(name(&model, &new).as_deref(), Some("old"));
+        model.note_new_state();
+        assert_eq!(name(&model, &new).as_deref(), Some("new"));
+        model.observe_event(&crate::observe::Event::Start {
+            ts: "2026-01-02T00:00:01Z".to_string(),
+            id: None,
+            path: "prime.list".to_string(),
+            label: None,
+        });
+        model.observe(&old, &plan, running);
+        assert_eq!(name(&model, &old), None);
     }
 }

@@ -2,7 +2,7 @@
 //! loop progress, run totals, and `$ref`/`last` alias handling. O-1
 //! work.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
 use serde_json::Value;
 
@@ -1542,6 +1542,9 @@ pub struct RunModel {
     /// this cache alone, no observable state of the model itself ever
     /// changes because of it.
     interval_offset_cache: std::cell::RefCell<IntervalOffsetCache>,
+    /// [`RunModel::waiting_pass_name`]'s answers, by loop and pass,
+    /// until the next state.
+    waiting_pass_names: std::cell::RefCell<HashMap<String, HashMap<u64, Option<String>>>>,
     /// The latest `progress` line seen for each path (issue #675's
     /// events-only attach) -- cleared at the path's next `start`
     /// (a retry, or an unnamed loop's next pass reusing it), so a
@@ -1881,6 +1884,7 @@ impl RunModel {
             overflowed_minute_counts: BTreeMap::new(),
             overflowed_total_passes: 0,
             interval_offset_cache: std::cell::RefCell::new((None, Vec::new())),
+            waiting_pass_names: Default::default(),
             progress: BTreeMap::new(),
             agent_live_last_totals: BTreeMap::new(),
             agent_live_last_seen_at: BTreeMap::new(),
@@ -3177,10 +3181,23 @@ impl RunModel {
         flat: &BTreeMap<String, NodeMeta>,
         plan: &PlanTree,
     ) {
+        let waiting = self.find_saved_nodes(state, flat, plan);
+        if self.waiting_saved_nodes != waiting {
+            self.waiting_pass_names.get_mut().clear();
+        }
+        self.waiting_saved_nodes = waiting;
+    }
+
+    /// Notes whether there are saved nodes; the ones still to run again.
+    fn find_saved_nodes(
+        &mut self,
+        state: &Value,
+        flat: &BTreeMap<String, NodeMeta>,
+        plan: &PlanTree,
+    ) -> BTreeSet<String> {
         self.has_saved_nodes = false;
-        self.waiting_saved_nodes.clear();
         let Some(run_start) = self.run_start_instant(state) else {
-            return;
+            return BTreeSet::new();
         };
         let created_ahead = |node: &NodeMeta| {
             node.created_at
@@ -3195,7 +3212,7 @@ impl RunModel {
             .collect();
         self.has_saved_nodes = !saved.is_empty();
         if saved.is_empty() {
-            return;
+            return BTreeSet::new();
         }
         let mut started: BTreeSet<&str> = self.started_at.keys().map(String::as_str).collect();
         started.extend(
@@ -3230,12 +3247,54 @@ impl RunModel {
             }
             false
         };
-        let waiting: BTreeSet<String> = saved
+        saved
             .into_iter()
             .filter(|path| started.contains(path.as_str()) || (plan.has_plan() && runs_again(path)))
             .cloned()
-            .collect();
-        self.waiting_saved_nodes = waiting;
+            .collect()
+    }
+
+    /// A state other than the last one is about to be shown: the names
+    /// read from the last one no longer hold.
+    pub fn note_new_state(&mut self) {
+        self.waiting_pass_names.get_mut().clear();
+    }
+
+    /// Whether `path` holds what an earlier run left there and this
+    /// run has yet to run again.
+    pub(crate) fn is_waiting_saved_node(&self, path: &str) -> bool {
+        self.waiting_saved_nodes.contains(path)
+    }
+
+    /// [`crate::pass_name::waiting_pass_name`], rendered once for each
+    /// state ([`Self::note_new_state`]) however often it is drawn.
+    pub(crate) fn waiting_pass_name(
+        &self,
+        loop_path: &str,
+        index: u64,
+        plan: &PlanTree,
+        state: &Value,
+    ) -> Option<String> {
+        // A watched run's plan can arrive after its state.
+        if !plan.has_plan() {
+            return None;
+        }
+        let known = |names: &HashMap<u64, Option<String>>| names.get(&index).cloned();
+        if let Some(name) = self
+            .waiting_pass_names
+            .borrow()
+            .get(loop_path)
+            .and_then(known)
+        {
+            return name;
+        }
+        let name = crate::pass_name::waiting_pass_name(loop_path, index, plan, state, self);
+        self.waiting_pass_names
+            .borrow_mut()
+            .entry(loop_path.to_string())
+            .or_default()
+            .insert(index, name.clone());
+        name
     }
 
     /// [`flatten_state`], without the nodes a resumed run took over
