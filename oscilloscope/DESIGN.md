@@ -2755,7 +2755,11 @@ that was read again from cache. An agent has a row of its own, with its
 context from the first turn to the last. The prompts at one step of a
 loop share a row, with their count and their average. The passes of an
 unnamed loop write one path, so their calls are `pass 1` and up, in the
-order they started.
+order they started. Passes that run at once share one running row, which
+is the first of them to have started: it keeps its number until that
+pass finishes, and is then the next one still running. The state keeps
+one node per path, so that row's figures are those of the pass that
+wrote last. A pass that an interrupt cut off has no row, but counts.
 
 - **What opens** (`biggest_calls::call_lines`): rows to spare open the
   shared rows to their largest prompt and a count of the others, the

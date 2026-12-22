@@ -98,18 +98,32 @@ fn cached_share<'a>(calls: impl IntoIterator<Item = &'a &'a Call>) -> Option<f64
     (sent > 0).then(|| cached as f64 / sent as f64)
 }
 
-/// How many calls at its own path started before each call, or `None`
-/// for a call whose path no other one has.
-fn earlier_at_its_path(calls: &[Call]) -> Vec<Option<usize>> {
+/// How many calls at its own path started before each call, with the
+/// passes that have no call of their own, or `None` for a call whose
+/// path no other one has.
+fn earlier_at_its_path(source: &SpendingSource<'_>, calls: &[Call]) -> Vec<Option<usize>> {
     let mut by_path: HashMap<&str, Vec<usize>> = HashMap::new();
     for (at, call) in calls.iter().enumerate() {
         by_path.entry(&call.path).or_default().push(at);
     }
     let mut earlier = vec![None; calls.len()];
-    for mut same in by_path.into_values().filter(|same| same.len() > 1) {
-        same.sort_by(|&a, &b| calls[a].start_s.total_cmp(&calls[b].start_s));
+    for (path, mut same) in by_path {
+        let mut others_s = source.open_starts_s(path);
+        for running in same
+            .iter()
+            .map(|&at| &calls[at])
+            .filter(|call| call.running)
+        {
+            let own = others_s.iter().position(|&s| s == running.own_start_s);
+            own.map(|own| others_s.swap_remove(own));
+        }
+        if same.len() + others_s.len() == 1 {
+            continue;
+        }
+        same.sort_by(|&a, &b| calls[a].own_start_s.total_cmp(&calls[b].own_start_s));
         for (n, at) in same.into_iter().enumerate() {
-            earlier[at] = Some(n);
+            let is_earlier = |start_s: &&f64| **start_s < calls[at].own_start_s;
+            earlier[at] = Some(n + others_s.iter().filter(is_earlier).count());
         }
     }
     earlier
@@ -122,7 +136,7 @@ pub(crate) fn biggest_calls(
     owners: &BTreeMap<String, String>,
     statuses: &HashMap<&str, StatusKind>,
 ) -> Vec<BiggestCall> {
-    let earlier = earlier_at_its_path(calls);
+    let earlier = earlier_at_its_path(source, calls);
     let mut groups: Vec<Vec<(&Call, Option<usize>)>> = Vec::new();
     let mut group_of: HashMap<String, usize> = HashMap::new();
     for (call, earlier) in calls.iter().zip(earlier) {
@@ -346,6 +360,7 @@ pub fn call_on<'a>(calls: &'a [BiggestCall], line: &CallLine) -> Option<(&'a str
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::observe::Event;
     use crate::plan::PlanTree;
     use std::time::Duration;
 
@@ -414,6 +429,7 @@ mod tests {
                 path: path.to_string(),
                 kind,
                 running: false,
+                own_start_s: start_s,
                 start_s,
                 end_s: 9.0,
                 sent,
@@ -510,6 +526,191 @@ mod tests {
         let as_started = [&shared, &first, &second, &third].map(Clone::clone);
         assert_eq!(on(20), as_started);
         assert_eq!(on(40), [shared, second, first, third]);
+    }
+
+    const ASK: &str = "prime.ask";
+
+    fn at(second: u64) -> String {
+        format!("2026-01-01T00:00:{second:02}Z")
+    }
+
+    /// An unnamed loop over one prompt, `prime.ask` in every pass.
+    struct UnnamedLoop {
+        plan: PlanTree,
+        model: crate::model::RunModel,
+        ask: serde_json::Value,
+    }
+
+    impl UnnamedLoop {
+        fn new(flow: &str) -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let file = dir.path().join("main.yml");
+            let document = format!(
+                "name: main\ninterface:\n  inputs:\n    files: {{type: array}}\neffects:\n  - type: loop\n    flow: {flow}\n    each: {{in: input.files, as: file}}\n    body:\n      - {{type: prompt, name: ask, template: hi}}\n"
+            );
+            std::fs::write(&file, document).unwrap();
+            let program = crate::plan::compile(&file, None, &indexmap::IndexMap::new()).unwrap();
+            let mut model = crate::model::RunModel::new();
+            model.observe_event(&Event::RunStart {
+                ts: at(0),
+                run_id: "run-1".to_string(),
+                pid: None,
+                engine: None,
+                config: None,
+                label: None,
+            });
+            UnnamedLoop {
+                plan: PlanTree::from_program(&program),
+                model,
+                ask: serde_json::Value::Null,
+            }
+        }
+
+        fn start(&mut self, id: i64, second: u64) {
+            self.model.observe_event(&Event::Start {
+                ts: at(second),
+                id: Some(id),
+                path: ASK.to_string(),
+                label: None,
+            });
+            self.ask = serde_json::json!({"created_at": at(second), "adapter": "openai"});
+        }
+
+        fn end(&mut self, id: i64, second: u64, sent: u64) {
+            self.model.observe_event(&Event::End {
+                ts: at(second),
+                id: Some(id),
+                path: ASK.to_string(),
+                ok: true,
+                ms: None,
+                error: None,
+                tokens_sent: Some(sent),
+                tokens_received: Some(0),
+                tokens_cached_in: None,
+                tokens_cache_write: None,
+                cost_usd: None,
+            });
+            self.ask["completed_at"] = at(second).into();
+            self.ask["tokens_sent"] = sent.into();
+        }
+
+        /// The id, the pass and the tokens of every call, `None` for
+        /// the running one's.
+        fn calls(&mut self, now: u64) -> Vec<(String, String, Option<u64>)> {
+            let state = serde_json::json!({
+                "input": {"files": [1, 2, 3]},
+                "prime": {
+                    "value": null,
+                    "meta": {"created_at": at(0)},
+                    "ask": {"value": null, "meta": self.ask},
+                },
+            });
+            let now = at(now);
+            let screen = crate::render::build_folded(
+                "main.yml",
+                "watch",
+                &self.plan,
+                &mut self.model,
+                Some(&state),
+                crate::model::ProcessState::Running,
+                0.0,
+                &now,
+                &[],
+                true,
+                &Default::default(),
+            );
+            let source = SpendingSource {
+                rows: &screen.unfolded_rows,
+                flat: &crate::model::flatten_state(&state),
+                plan: &self.plan,
+                header: &screen.header,
+                state: Some(&state),
+                model: &self.model,
+                now: &now,
+            };
+            let rows = source.build().calls;
+            assert_eq!(rows.len(), 1);
+            let singles = rows.into_iter().flat_map(|row| row.calls);
+            singles
+                .map(|call| {
+                    let sent = (call.spend.running == 0).then_some(call.spend.tokens);
+                    (call.id, call.passes, sent)
+                })
+                .collect()
+        }
+    }
+
+    fn numbered(id: &str, pass: &str, sent: Option<u64>) -> (String, String, Option<u64>) {
+        (id.to_string(), pass.to_string(), sent)
+    }
+
+    /// The state has the last pass's node, which an earlier pass with as
+    /// many tokens sent looks like.
+    #[test]
+    fn passes_with_the_same_tokens_are_numbered_by_their_own_start() {
+        let mut run = UnnamedLoop::new("chain");
+        run.start(1, 0);
+        run.end(1, 4, 100);
+        run.start(2, 5);
+        run.end(2, 9, 50);
+        let first = numbered("prime.ask", "pass 1", Some(100));
+        let second = numbered("prime.ask#1", "pass 2", Some(50));
+        assert_eq!(run.calls(9), [first.clone(), second.clone()]);
+        run.start(3, 10);
+        let running = numbered("prime.ask#2", "pass 3", None);
+        assert_eq!(run.calls(11), [first.clone(), second.clone(), running]);
+        run.end(3, 14, 100);
+        let third = numbered("prime.ask#2", "pass 3", Some(100));
+        assert_eq!(run.calls(14), [first, third, second]);
+    }
+
+    #[test]
+    fn passes_that_run_at_once_keep_their_numbers_as_others_start_and_finish() {
+        let mut run = UnnamedLoop::new("tree");
+        run.start(1, 0);
+        assert_eq!(run.calls(0), [numbered("prime.ask", "", None)]);
+        run.start(2, 1);
+        run.start(3, 2);
+        assert_eq!(run.calls(3), [numbered("prime.ask", "pass 1", None)]);
+        run.end(2, 4, 50);
+        let second = numbered("prime.ask#1", "pass 2", Some(50));
+        let first_running = numbered("prime.ask", "pass 1", None);
+        assert_eq!(run.calls(4), [second.clone(), first_running]);
+        run.end(1, 5, 30);
+        let first = numbered("prime.ask", "pass 1", Some(30));
+        let third_running = numbered("prime.ask#2", "pass 3", None);
+        assert_eq!(run.calls(5), [second.clone(), first.clone(), third_running]);
+        run.end(3, 6, 40);
+        let third = numbered("prime.ask#2", "pass 3", Some(40));
+        assert_eq!(run.calls(6), [second, third, first]);
+    }
+
+    #[test]
+    fn the_last_pass_to_start_can_finish_first() {
+        let mut run = UnnamedLoop::new("tree");
+        run.start(1, 0);
+        run.start(2, 1);
+        run.end(2, 2, 50);
+        let second = numbered("prime.ask#1", "pass 2", Some(50));
+        let first = numbered("prime.ask", "pass 1", None);
+        assert_eq!(run.calls(3), [second, first]);
+    }
+
+    #[test]
+    fn a_pass_an_interrupt_cut_off_still_counts() {
+        let mut run = UnnamedLoop::new("tree");
+        run.start(1, 0);
+        run.start(2, 1);
+        run.start(3, 2);
+        run.end(2, 4, 50);
+        run.model.observe_event(&Event::RunEnd {
+            ts: at(5),
+            ok: false,
+            error: Some("Interrupted".to_string()),
+            signal: None,
+        });
+        let second = numbered("prime.ask#1", "pass 2", Some(50));
+        assert_eq!(run.calls(5), [second]);
     }
 
     #[test]
