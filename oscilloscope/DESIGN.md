@@ -1212,9 +1212,9 @@ redraw stays well under `REDRAW_INTERVAL`
 (`render::tests::redraw_from_a_2000_node_state_stays_well_under_the_
 redraw_interval`). That measurement times `render::build` alone, which
 leaves out the ratatui draw itself and the Store's own further pass;
-`data_store::tests::a_store_of_2000_values_is_built_well_under_the_
-redraw_interval` times building the Store's list over the same scale
-separately.
+`data_store::tests::a_store_of_2000_values_and_files_is_built_well_
+under_the_redraw_interval` times building the Store's list over the same
+scale separately, with 2,000 written files in it.
 
 The actual *draw* is a separate cap from the rebuild above
 (`REDRAW_INTERVAL`, 100ms, the same tick the icon's own trace moves by):
@@ -2919,7 +2919,8 @@ is on screen, and only what was added since the last read
 `multiedit` call counts; a refused one doesn't. A transcript the
 document names is added to by every run, so a call belongs to a step
 only when it ended between the step's `created_at` and its
-`completed_at` (`data_store::written_files`). A file is one row however
+`completed_at` (`data_store::written_files`). A call whose time doesn't
+parse is left out. A file is one row however
 often it was written and whatever the writer's `cwd`: rows are told
 apart by the full path, and named as the last write has it, from that
 agent's `cwd`. A row has that write's time and step. The size is `—`: osi doesn't read the file. A

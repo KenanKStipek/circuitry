@@ -2,6 +2,7 @@
 //! the run has stored, as a tree by phase and step, and the selected
 //! entry with its value whole.
 
+use crate::diff::parse_instant;
 use crate::format::{format_bytes, format_tokens};
 use crate::model::{NodeMeta, StatusKind};
 use crate::plan::normalize_pass_segments;
@@ -1244,12 +1245,14 @@ struct WrittenFile {
     name: String,
     edited: bool,
     at: String,
+    instant: chrono::DateTime<chrono::FixedOffset>,
     step: String,
 }
 
 /// The files the agents wrote or edited, the last one last. A file is
 /// one row however often and from wherever it was written, with its last
-/// write.
+/// write. A call whose time can't be read has no place among them and is
+/// left out.
 fn written_files(calls: &FileCalls, flat: &BTreeMap<String, NodeMeta<'_>>) -> Vec<WrittenFile> {
     let mut files: BTreeMap<String, WrittenFile> = BTreeMap::new();
     for (step, calls) in calls {
@@ -1257,22 +1260,20 @@ fn written_files(calls: &FileCalls, flat: &BTreeMap<String, NodeMeta<'_>>) -> Ve
             continue;
         };
         // Steps and runs can share a transcript, which is only added to.
-        let is_its_own = |at: &str| {
-            let after = |from: &Option<String>, to: &str| {
-                let gap = from
-                    .as_deref()
-                    .and_then(|f| crate::observe::duration_seconds(f, to));
-                gap.is_none_or(|s| s >= 0.0)
-            };
-            let ended = node.completed_at.as_deref();
-            after(&node.created_at, at) && ended.is_none_or(|end| after(&Some(at.into()), end))
-        };
+        let started = node.created_at.as_deref().and_then(parse_instant);
+        let ended = node.completed_at.as_deref().and_then(parse_instant);
         let params = node.meta.get("params_rendered");
         let cwd = params
             .and_then(|p| p.get("cwd")?.as_str())
             .unwrap_or("")
             .trim_end_matches('/');
-        for call in calls.iter().filter(|c| is_its_own(&c.at)) {
+        for call in calls {
+            let Some(instant) = parse_instant(&call.at) else {
+                continue;
+            };
+            if started.is_some_and(|t| instant < t) || ended.is_some_and(|t| instant > t) {
+                continue;
+            }
             let within = call.target.strip_prefix(cwd);
             let name = within
                 .and_then(|rest| rest.strip_prefix('/'))
@@ -1288,21 +1289,17 @@ fn written_files(calls: &FileCalls, flat: &BTreeMap<String, NodeMeta<'_>>) -> Ve
                 name: one_line(name),
                 edited: call.edited,
                 at: call.at.clone(),
+                instant,
                 step: step.clone(),
             };
-            let is_older = files.get(&path).is_some_and(|known| {
-                crate::observe::duration_seconds(&known.at, &file.at).is_some_and(|s| s < 0.0)
-            });
-            if !is_older {
+            let known = files.get(&path);
+            if known.is_none_or(|known| known.instant <= instant) {
                 files.insert(path, file);
             }
         }
     }
     let mut files: Vec<WrittenFile> = files.into_values().collect();
-    files.sort_by(|a, b| {
-        let gap = crate::observe::duration_seconds(&b.at, &a.at).unwrap_or(0.0);
-        gap.total_cmp(&0.0)
-    });
+    files.sort_by_key(|f| f.instant);
     files
 }
 
@@ -1314,9 +1311,12 @@ fn written_by_step(file: &WrittenFile, ctx: &TrackCtx<'_>) -> String {
     let mut at = names.len();
     while let Some((outer, _)) = within.rsplit_once('.') {
         at = at.saturating_sub(1);
-        let kind = ctx.unfolded_rows.iter().find(|r| r.path == outer);
-        let is_unnamed =
-            kind.is_some_and(|r| matches!(r.kind, RowKind::If | RowKind::Loop | RowKind::Dynamic));
+        let is_unnamed = ctx.positions.get(outer).is_some_and(|&at| {
+            matches!(
+                ctx.unfolded_rows[at].kind,
+                RowKind::If | RowKind::Loop | RowKind::Dynamic
+            )
+        });
         // The phase is named whatever its kind.
         if is_unnamed && at > 1 {
             names.remove(at - 1);
@@ -1341,7 +1341,8 @@ fn file_row(file: &WrittenFile, ctx: &TrackCtx<'_>) -> StoreRow {
 }
 
 fn select_file(file: &WrittenFile, ctx: &TrackCtx<'_>) -> SelectedEntry {
-    let row = ctx.unfolded_rows.iter().find(|r| r.path == file.step);
+    let row = ctx.positions.get(file.step.as_str());
+    let row = row.map(|&at| &ctx.unfolded_rows[at]);
     let by = row.zip(ctx.flat.get(&file.step));
     SelectedEntry {
         by: by.map(|(row, node)| written_by(row, node, ctx)),
@@ -2646,6 +2647,28 @@ mod tests {
         assert_eq!(shown.step.unwrap().path, "prime.repos.iter_0.edit");
     }
 
+    #[test]
+    fn a_write_whose_time_cannot_be_read_is_left_out() {
+        let (plan, state) = two_agents();
+        let untimed = |target: &str, at: &str| FileCall {
+            at: at.to_string(),
+            ..file_call(target, true, 0)
+        };
+        let calls = FileCalls::from([(
+            "prime.repos.iter_0.edit".to_string(),
+            vec![
+                file_call("/w/a/late.md", false, 30),
+                untimed("/w/a/untimed.md", "yesterday"),
+                file_call("/w/a/early.md", false, 20),
+                untimed("/w/a/late.md", ""),
+            ],
+        )]);
+        let shown = screen_of(&plan, &state, TIME, &calls, StoreView::default());
+        assert_eq!(shown.files, ["early.md", "late.md"]);
+        let list = &shown.lists[0];
+        assert_eq!(list.rows[list.state_rows + 1].written, Some(at(30)));
+    }
+
     /// A finished run of one call to each kind of provider, a failed one
     /// and one that never left the machine.
     fn calls_out_run() -> (crate::plan::PlanTree, Value) {
@@ -2934,10 +2957,11 @@ mod tests {
         assert_eq!((none.lists[1].cursor, none.selected), (None, None));
     }
 
-    /// 2,000 stored values, half of them in a running loop's passes,
-    /// are listed well within a redraw interval.
+    /// 2,000 stored values, half of them in a running loop's passes, and
+    /// a file written by each of their steps are listed well within a
+    /// redraw interval.
     #[test]
-    fn a_store_of_2000_values_is_built_well_under_the_redraw_interval() {
+    fn a_store_of_2000_values_and_files_is_built_well_under_the_redraw_interval() {
         let step = |value: String, second: usize| {
             json!({"value": value, "meta": {
                 "created_at": "2026-01-01T00:00:00Z",
@@ -2990,6 +3014,20 @@ mod tests {
             &[],
         );
         let flat = flatten_state(&state);
+        let file_calls: FileCalls = (0..2000)
+            .map(|i| {
+                let step = match i {
+                    0..1000 => format!("prime.n{i}"),
+                    _ => format!("prime.each.iter_{}.say", i - 1000),
+                };
+                let call = FileCall {
+                    target: format!("/w/file_{i}.txt"),
+                    edited: false,
+                    at: format!("2026-01-01T00:{:02}:{:02}Z", i / 60, i % 60),
+                };
+                (step, vec![call])
+            })
+            .collect();
         let build = || {
             let start = std::time::Instant::now();
             let screen = build_data_store(
@@ -3000,7 +3038,7 @@ mod tests {
                 &model,
                 Some(&state),
                 now,
-                &FileCalls::new(),
+                &file_calls,
                 StoreView {
                     follow: true,
                     ..Default::default()
@@ -3011,7 +3049,7 @@ mod tests {
         // The fastest of a few: the tests beside this one take the
         // processor too.
         let (elapsed, screen) = (0..5).map(|_| build()).min_by_key(|(t, _)| *t).unwrap();
-        assert_eq!(screen.values, 2000);
+        assert_eq!((screen.values, screen.files_in_all), (2000, 2000));
         let at = |name: &str| {
             screen.lists[0]
                 .rows
@@ -3025,7 +3063,7 @@ mod tests {
         );
         assert!(
             elapsed < std::time::Duration::from_millis(100),
-            "listing 2,000 values took {elapsed:?}"
+            "listing 2,000 values and files took {elapsed:?}"
         );
     }
 }
