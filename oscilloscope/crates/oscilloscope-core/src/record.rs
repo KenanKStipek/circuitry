@@ -933,13 +933,13 @@ mod tests {
 
     #[test]
     fn a_name_keeps_its_first_and_last_lane() {
-        let two = |width| fit(&["repo-b", "round 2"], "src/cart/list.ts", width);
-        assert_eq!(two(40), "repo-b › round 2 › src/cart/list.ts");
-        assert_eq!(two(30), "repo-b › round 2 › ⋯/list.ts");
-        assert_eq!(two(24), "repo-b › round 2 › ⋯t.ts");
-        let three = |width| fit(&["repo-b", "round 2", "cart"], "src/list.ts", width);
-        assert_eq!(three(36), "repo-b › round 2 › cart › ⋯/list.ts");
-        assert_eq!(three(34), "repo-b › ⋯ › cart › ⋯/list.ts");
+        let two = |width| fit(&["repo-b", "pass 2"], "src/cart/list.ts", width);
+        assert_eq!(two(39), "repo-b › pass 2 › src/cart/list.ts");
+        assert_eq!(two(29), "repo-b › pass 2 › ⋯/list.ts");
+        assert_eq!(two(23), "repo-b › pass 2 › ⋯t.ts");
+        let three = |width| fit(&["repo-b", "pass 2", "cart"], "src/list.ts", width);
+        assert_eq!(three(35), "repo-b › pass 2 › cart › ⋯/list.ts");
+        assert_eq!(three(33), "repo-b › ⋯ › cart › ⋯/list.ts");
         assert_eq!(three(26), "repo-b › ⋯ › cart › ⋯st.ts");
     }
 
