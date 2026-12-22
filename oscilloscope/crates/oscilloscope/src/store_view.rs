@@ -4,7 +4,8 @@
 
 use crate::theme::Theme;
 use oscilloscope_core::data_store::{
-    Body, DataStoreScreen, FRESH_S, JsonTone, Mark, SelectedEntry, StoreRow, Tone, json_lines,
+    Body, DataStoreScreen, FRESH_S, JsonTone, Mark, SHELL_NOTE, Sections, SelectedEntry, StoreList,
+    StoreRow, Tone, json_lines,
 };
 use oscilloscope_core::format::{ClockZone, format_bytes, format_clock_time, format_duration};
 use oscilloscope_core::names::{display_width, pad_display_width, truncate_display_width};
@@ -167,7 +168,7 @@ fn list_row(
         styles.accent,
     )];
     let (glyph, glyph_style) = match row.mark {
-        Mark::Stored => (' ', styles.text),
+        Mark::Stored | Mark::File => (' ', styles.text),
         Mark::Running => ('●', styles.accent),
         Mark::Failed { .. } => ('✗', styles.warning),
         Mark::Decision => ('◆', styles.secondary),
@@ -198,7 +199,7 @@ fn list_row(
     let mut spans = padded(spans, columns.written);
     let size = match (row.size, row.mark) {
         (Some(size), _) => format_bytes(size),
-        (None, Mark::Failed { .. }) => "—".to_string(),
+        (None, Mark::Failed { .. } | Mark::File) => "—".to_string(),
         _ => String::new(),
     };
     spans.push(Span::styled(format!("{size:>SIZE$}"), styles.dim));
@@ -248,48 +249,99 @@ fn window_top(top: usize, cursor: Option<usize>, rows: usize, height: usize) -> 
     }
 }
 
-/// The two sections at the list's bottom, one row when `short`.
-fn lower_sections(
+/// The files and the calls out on one row, its first cells the
+/// cursor's.
+fn one_row_sections(
     screen: &DataStoreScreen,
-    short: bool,
+    under_cursor: bool,
     width: usize,
+    selection: ratatui::style::Color,
     s: &Styles,
-) -> Vec<Line<'static>> {
-    let calls = match screen.calls_out {
-        0 => "none".to_string(),
-        n => n.to_string(),
+) -> Line<'static> {
+    let named = |count: usize, names: &str| match (count, names) {
+        (0, _) => "none".to_string(),
+        (_, "") => count.to_string(),
+        _ => format!("{count} · {names}"),
     };
+    let calls = named(calls_listed(screen), "");
     let head = |name: &str| Span::styled(name.to_string(), s.title);
-    if short {
-        let spans = vec![
-            Span::raw("   "),
-            Span::styled("Files ", s.muted),
-            Span::styled("not listed yet", s.text),
-            Span::styled("   Calls Out ", s.muted),
-            Span::styled(calls, s.text),
-        ];
-        return vec![Line::from(cut(spans, width - 1))];
+    let after = format!("   Calls Out {calls}");
+    let room = width.saturating_sub(4 + "Files ".len() + display_width(&after));
+    let files = named(screen.files.len(), &screen.files.join(", "));
+    let mut spans = vec![Span::styled(
+        if under_cursor { "❯ " } else { "  " },
+        s.accent,
+    )];
+    spans.push(head("Files "));
+    spans.push(Span::styled(truncate_display_width(&files, room), s.muted));
+    spans.push(Span::styled("   ", s.muted));
+    spans.push(head("Calls Out "));
+    spans.push(Span::styled(calls, s.muted));
+    let mut spans = padded(cut(spans, width - 2), width - 2);
+    if under_cursor {
+        for span in &mut spans {
+            span.style = span.style.bg(selection);
+        }
     }
+    spans.insert(0, Span::raw(" "));
+    Line::from(spans)
+}
+
+/// How many calls out the list has rows for.
+fn calls_listed(screen: &DataStoreScreen) -> usize {
+    screen.lists.first().map_or(0, |list| {
+        list.rows
+            .len()
+            .saturating_sub(list.state_rows + list.file_rows)
+    })
+}
+
+/// The files and the calls out, each under its heading. `row` draws the
+/// list's row at an index.
+fn sections_apart(
+    screen: &DataStoreScreen,
+    list: &StoreList,
+    width: usize,
+    ended: bool,
+    s: &Styles,
+    row: &dyn Fn(usize) -> Line<'static>,
+) -> Vec<Line<'static>> {
     let quiet = |text: &str| Line::from(Span::styled(format!("     {text}"), s.dim));
-    let note = match (screen.calls_out, screen.plan_calls_out) {
-        (0, false) => "the plan has no HTTP, database or service step",
-        (0, true) => "no step has called out yet",
-        _ => "what they returned is under State",
+    let rule = |name: &str, count: usize| {
+        let count = match count {
+            0 => "none".to_string(),
+            n => n.to_string(),
+        };
+        let title = vec![
+            Span::styled(name.to_string(), s.title),
+            Span::styled(format!(" · {count}"), s.muted),
+        ];
+        section_rule(title, width, s)
     };
-    vec![
-        section_rule(vec![head("Files")], width, s),
-        quiet("the files the agents wrote are not listed yet"),
-        quiet("shell commands can write files osi doesn't see"),
-        section_rule(
-            vec![
-                head("Calls Out"),
-                Span::styled(format!(" · {calls}"), s.muted),
-            ],
-            width,
-            s,
-        ),
-        quiet(note),
-    ]
+    let calls_at = list.state_rows + list.file_rows;
+    let calls = list.rows.len() - calls_at;
+    let mut lines = vec![rule("Files", list.file_rows)];
+    if list.file_rows == 0 {
+        lines.push(quiet(match screen.files_in_all {
+            0 => "no write or edit by an agent found",
+            _ => "no file matches the search",
+        }));
+    }
+    lines.extend((list.state_rows..calls_at).map(row));
+    lines.push(quiet(SHELL_NOTE));
+    lines.push(rule("Calls Out", calls));
+    lines.extend((calls_at..list.rows.len()).map(row));
+    if calls == 0 {
+        lines.push(quiet(
+            match (screen.calls_out, screen.plan_calls_out, ended) {
+                (0, false, _) => "the plan has no HTTP, database or service step",
+                (0, true, false) => "no step has called out yet",
+                (0, true, true) => "no step called out",
+                _ => "no call matches the search",
+            },
+        ));
+    }
+    lines
 }
 
 /// A reference over lines of `first` and then `rest` cells, broken at
@@ -395,6 +447,7 @@ impl ValueLines {
 fn body_lines(entry: &SelectedEntry, width: usize, styles: &Styles) -> Vec<Spans> {
     match &entry.body {
         Body::Nothing => Vec::new(),
+        Body::Call { request, reply } => call_lines(entry, request, reply, width, styles),
         Body::Text(text) => {
             let style = if entry.failed {
                 styles.warning
@@ -421,6 +474,36 @@ fn body_lines(entry: &SelectedEntry, width: usize, styles: &Styles) -> Vec<Spans
             })
             .collect(),
     }
+}
+
+/// What a call out sent, then what came back.
+fn call_lines(
+    entry: &SelectedEntry,
+    request: &serde_json::Value,
+    reply: &Body,
+    width: usize,
+    styles: &Styles,
+) -> Vec<Spans> {
+    let part = |body: Body, failed: bool| {
+        let entry = SelectedEntry {
+            body,
+            failed,
+            ..entry.clone()
+        };
+        body_lines(&entry, width, styles)
+    };
+    let mut lines = match request {
+        serde_json::Value::Null => vec![vec![Span::styled("not recorded", styles.dim)]],
+        request => part(Body::Json(request.clone()), false),
+    };
+    let reply = part(reply.clone(), entry.failed);
+    if !reply.is_empty() {
+        let name = if entry.failed { "Error" } else { "Reply" };
+        lines.push(Vec::new());
+        lines.push(vec![Span::styled(name, styles.title)]);
+        lines.extend(reply);
+    }
+    lines
 }
 
 /// One line of JSON over as many lines as it needs, each as far in as
@@ -601,6 +684,8 @@ fn draw_body(
 pub struct Drawn {
     pub list_top: usize,
     pub list_height: usize,
+    /// Which of the screen's lists was drawn.
+    pub fold: usize,
     pub value_height: usize,
     /// `None` when the entry has no value to go into.
     pub value_max_scroll: Option<usize>,
@@ -680,24 +765,67 @@ pub fn draw_store_view(
         lines.push(section_rule(title, list_width, &styles));
     }
     let list_room = height.saturating_sub(below + lines.len() + 1);
-    let long = lower_sections(screen, false, list_width, &styles);
-    let lower = if beside && screen.rows.len() + long.len() < list_room {
-        long
-    } else {
-        lower_sections(screen, true, list_width, &styles)
+    // Files and calls out with their headings and notes.
+    let apart = |list: &StoreList| {
+        let own = list.rows.len() - list.state_rows;
+        let calls = own - list.file_rows;
+        own + 3 + usize::from(list.file_rows == 0) + usize::from(calls == 0)
+    };
+    let fits = |list: &StoreList| match list.sections {
+        Sections::Apart => beside && list.state_rows + apart(list) < list_room,
+        _ => list.state_rows < list_room,
+    };
+    let last = screen.lists.len() - 1;
+    let fold = screen.lists.iter().position(fits).unwrap_or(last);
+    let list = &screen.lists[fold];
+    let selection = theme.selection_bg;
+    let row = |i: usize| {
+        let under_cursor = list.cursor == Some(i);
+        let row = &list.rows[i];
+        list_row(row, under_cursor, &columns, &styles, selection, now, zone)
+    };
+    let lower = match list.sections {
+        Sections::Apart => sections_apart(screen, list, list_width, ended, &styles, &row),
+        Sections::OneRow => {
+            let under_cursor = list.cursor == Some(list.state_rows);
+            vec![one_row_sections(
+                screen,
+                under_cursor,
+                list_width,
+                selection,
+                &styles,
+            )]
+        }
+        Sections::Opened => Vec::new(),
+    };
+    let scrolled = match list.sections {
+        Sections::Opened => list.rows.len(),
+        _ => list.state_rows,
     };
     let list_height = list_room.saturating_sub(lower.len());
-    let top = window_top(list_top, screen.cursor, screen.rows.len(), list_height);
-    let after = screen.rows.len().saturating_sub(top + list_height);
+    let cursor = list.cursor.filter(|at| *at < scrolled);
+    let top = window_top(list_top, cursor, scrolled, list_height);
+    let after = scrolled.saturating_sub(top + list_height);
     let mut hidden = String::new();
+    if let Some(search) = &screen.search {
+        let found = match list.rows.is_empty() || screen.selected.is_none() {
+            true => "nothing has",
+            false => "with",
+        };
+        hidden.push_str(&format!(" · {found} \"{search}\""));
+    }
     for (count, side) in [(top, "above"), (after, "below")] {
         if count > 0 {
             hidden.push_str(&format!(" · {count} {side}"));
         }
     }
+    let key_width = columns.written - WRITTEN;
     let mut head = format!(
         "{}{:>WRITTEN$}{:>SIZE$}",
-        pad_display_width(&format!("     KEY{hidden}"), columns.written - WRITTEN),
+        pad_display_width(
+            &truncate_display_width(&format!("     KEY{hidden}"), key_width - 1),
+            key_width
+        ),
         "WRITTEN",
         "SIZE"
     );
@@ -705,20 +833,7 @@ pub fn draw_store_view(
         head.push_str("  VALUE");
     }
     lines.push(Line::from(Span::styled(head, styles.dim)));
-    let rows = screen.rows.iter().enumerate().skip(top).take(list_height);
-    for (i, row) in rows {
-        let under_cursor = screen.cursor == Some(i);
-        let selection = theme.selection_bg;
-        lines.push(list_row(
-            row,
-            under_cursor,
-            &columns,
-            &styles,
-            selection,
-            now,
-            zone,
-        ));
-    }
+    lines.extend((top..scrolled.min(top + list_height)).map(row));
     let lower_at = height.saturating_sub(below + lower.len());
     lines.resize(lower_at, Line::default());
     lines.extend(lower);
@@ -734,11 +849,9 @@ pub fn draw_store_view(
     let mut drawn = Drawn {
         list_top: top,
         list_height,
+        fold,
         value_height: 0,
         value_max_scroll: None,
-    };
-    let Some(entry) = entry else {
-        return drawn;
     };
     let (x, pane_width) = if beside {
         (list_width + 1, width - list_width - 1)
@@ -752,6 +865,9 @@ pub fn draw_store_view(
                 .set_string(area.x + list_width as u16, y, "│", styles.pane);
         }
     }
+    let Some(entry) = screen.entry(list) else {
+        return drawn;
+    };
     let body = value_lines.of(entry, pane_width.saturating_sub(2), &styles);
     let in_value = |name: String| {
         let style = if value_scroll.is_some() {
@@ -761,19 +877,25 @@ pub fn draw_store_view(
         };
         section_rule(vec![Span::styled(name, style)], pane_width, &styles)
     };
-    let mut about =
-        if beside {
-            entry_lines(entry, pane_width, &styles, now, zone)
-        } else {
-            let names = &entry.names[entry.names.len().saturating_sub(2)..];
-            let mut lines = vec![in_value(names.join(" › "))];
-            lines.extend(reference.into_iter().map(|part| {
-                Line::from(vec![Span::raw(" "), Span::styled(part, styles.reference)])
-            }));
-            lines
-        };
+    let mut about = if beside {
+        entry_lines(entry, pane_width, &styles, now, zone)
+    } else {
+        let names = &entry.names[entry.names.len().saturating_sub(2)..];
+        let mut lines = vec![in_value(names.join(" › "))];
+        // The row for several entries has none: `reference` is that
+        // of the first of them.
+        let own = reference.into_iter().filter(|_| entry.reference.is_some());
+        lines.extend(
+            own.map(|part| Line::from(vec![Span::raw(" "), Span::styled(part, styles.reference)])),
+        );
+        lines
+    };
     if beside && !body.is_empty() {
-        let name = if entry.failed { "Error" } else { "Value" };
+        let name = match (&entry.body, entry.failed) {
+            (Body::Call { .. }, _) => "Request",
+            (_, true) => "Error",
+            _ => "Value",
+        };
         about.push(in_value(name.to_string()));
     }
     let top = if beside {
@@ -904,6 +1026,77 @@ mod tests {
 
     fn one_space(text: &str) -> String {
         text.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+
+    /// A running Store of two stored values, with the cursor on the row
+    /// that stands for both, in 80 cells by `height`.
+    fn two_values_on_one_row(height: u16) -> String {
+        use oscilloscope_core::{data_store, model, plan, render};
+        use ratatui::{Terminal, backend::TestBackend};
+        let time = "2026-01-01T00:00:01Z";
+        let value = serde_json::json!({
+            "value": "a value",
+            "meta": {"created_at": time, "completed_at": time, "provider": "shell"},
+        });
+        let running = serde_json::json!({"created_at": time, "completed_at": null});
+        let state = serde_json::json!({"prime": {
+            "value": null,
+            "meta": running,
+            "a": value,
+            "b": value,
+            "c": {"value": null, "meta": running},
+        }});
+        let plan = plan::PlanTree::empty();
+        let mut run = model::RunModel::new();
+        let now = "2026-01-01T00:00:30Z";
+        let process = model::ProcessState::Running;
+        let rendered = render::build(
+            "do.yml",
+            "cof",
+            &plan,
+            &mut run,
+            Some(&state),
+            process,
+            29.0,
+            now,
+            &[],
+        );
+        let screen = data_store::build_data_store(
+            &rendered.unfolded_rows,
+            &rendered.header,
+            &model::flatten_state(&state),
+            &plan,
+            &run,
+            Some(&state),
+            now,
+            &Default::default(),
+            data_store::StoreView {
+                selected: Some("prime.a+"),
+                ..Default::default()
+            },
+        );
+        let theme = Theme::for_name(crate::theme::ThemeName::Terminal);
+        let utc = chrono::FixedOffset::east_opt(0).unwrap();
+        let mut terminal = Terminal::new(TestBackend::new(80, height)).unwrap();
+        terminal
+            .draw(|f| {
+                let mut lines = ValueLines::default();
+                let area = f.area();
+                draw_store_view(f, area, &screen, 0, None, &mut lines, now, &utc, &theme);
+            })
+            .unwrap();
+        terminal.backend().to_string()
+    }
+
+    #[test]
+    fn finished_phases_are_one_row_only_where_the_list_has_no_room_for_each() {
+        let roomy = two_values_on_one_row(12);
+        assert!(!roomy.contains("2 finished phases"), "{roomy}");
+        assert!(roomy.contains("Files none   Calls Out none"), "{roomy}");
+        assert!(roomy.contains("{{prime.a.value}}"), "{roomy}");
+        let short = two_values_on_one_row(8);
+        assert!(short.contains("❯ ▹ 2 finished phases"), "{short}");
+        assert!(!short.contains("{{"), "no one value to refer to:\n{short}");
     }
 
     /// The body of ten lines in five rows, scrolled by `scroll`.

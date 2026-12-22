@@ -35,6 +35,7 @@ mod store_view;
 mod tape_record;
 mod terminal;
 mod theme;
+mod transcript_files;
 mod tui;
 
 use clap::{ArgAction, Parser, ValueEnum};
@@ -2291,7 +2292,7 @@ fn build_tape_if_active(
 /// on display -- the same performance rule `build_tape_if_active`
 /// follows.
 fn build_store_screen_if_active(
-    app: &App,
+    app: &mut App,
     render_state: &oscilloscope_core::render::RenderState,
     plan: &oscilloscope_core::plan::PlanTree,
     model: &oscilloscope_core::model::RunModel,
@@ -2303,6 +2304,10 @@ fn build_store_screen_if_active(
     }
     let empty = serde_json::Value::Null;
     let flat = model.flatten_run_state(state.unwrap_or(&empty));
+    let file_calls = oscilloscope_core::data_store::agent_transcripts(&flat)
+        .into_iter()
+        .map(|(step, transcript)| (step, app.store_transcripts.file_calls(&transcript)))
+        .collect();
     Some(oscilloscope_core::data_store::build_data_store(
         &render_state.unfolded_rows,
         &render_state.header,
@@ -2311,9 +2316,8 @@ fn build_store_screen_if_active(
         model,
         state,
         now,
-        app.selected_path.as_deref(),
-        app.follow,
-        &app.store_groups,
+        &file_calls,
+        app.store_view(),
     ))
 }
 
@@ -2920,7 +2924,7 @@ fn run_tui(
         &now_str,
     );
     let mut store_screen = build_store_screen_if_active(
-        &app,
+        &mut app,
         &render_state,
         &plan,
         &model,
@@ -3190,7 +3194,7 @@ fn run_tui(
                 &now_str,
             );
             store_screen = build_store_screen_if_active(
-                &app,
+                &mut app,
                 &render_state,
                 &plan,
                 &model,
@@ -3412,7 +3416,7 @@ fn run_tui(
                             &now_str,
                         );
                         store_screen = build_store_screen_if_active(
-                            &app,
+                            &mut app,
                             &render_state,
                             &plan,
                             &model,
@@ -4846,7 +4850,7 @@ fn run_tui_watch(
         &now_str,
     );
     let mut store_screen = build_store_screen_if_active(
-        &app,
+        &mut app,
         &render_state,
         &watch_plan.tree,
         &model,
@@ -5231,7 +5235,7 @@ fn run_tui_watch(
                 &now_str,
             );
             store_screen = build_store_screen_if_active(
-                &app,
+                &mut app,
                 &render_state,
                 &watch_plan.tree,
                 &model,
@@ -5409,7 +5413,7 @@ fn run_tui_watch(
                             &now_str,
                         );
                         store_screen = build_store_screen_if_active(
-                            &app,
+                            &mut app,
                             &render_state,
                             &watch_plan.tree,
                             &model,
@@ -8920,9 +8924,11 @@ mod tests {
             &model,
             Some(&state),
             "2026-01-01T00:00:01Z",
-            Some("prime.fix"),
-            false,
             &Default::default(),
+            oscilloscope_core::data_store::StoreView {
+                selected: Some("prime.fix"),
+                ..Default::default()
+            },
         );
 
         let mut app = App::new(false);

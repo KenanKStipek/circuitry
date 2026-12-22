@@ -738,9 +738,20 @@ JSON indented. Under 100 columns it is below the list, with only its
 name, its reference and the value. While osi follows, it is always the
 newest value.
 
-The list ends with Files and Calls Out. The files the agents wrote are
-not listed yet. Calls Out counts the steps that called an HTTP service,
-a database or an MCP server; what they returned is in the list.
+The list ends with Files and Calls Out. Files has each file an agent
+wrote or edited in this run, with its last write and the step that made
+it, as the agents' transcripts have them; shell commands can write files
+osi doesn't see. Calls Out has each call to an HTTP service, a database
+or an MCP server: its method and address, `✗` for a failed one, and, once
+selected, the request and the reply.
+
+A list with more rows than its pane folds what it needs to: Files and
+Calls Out into one row (always one row under 100 columns), then the
+finished phases, the lanes the cursor isn't in, and what the cursor's
+lane stored before its running step. `⏎` on such a row opens it.
+
+`/` searches: the list keeps the entries whose key or value has the
+text, in any case, in the groups they are in, and `esc` ends the search.
 
 | Key | Action |
 |---|---|
@@ -748,6 +759,7 @@ a database or an MCP server; what they returned is in the list.
 | `⏎` | open or fold a group; open a value's own step full-screen, and back |
 | `Tab` | into the value to scroll it, and back (`esc` too) |
 | `y` | copy the reference to the terminal's clipboard |
+| `/` | search keys and values: type the text, then `⏎`; an empty text or `esc` ends the search |
 | `f` | follow the newest value, or stop following |
 | `0`-`3` | switch screens (Tape, Signal, Flow, Store) |
 | `?` | help |
@@ -800,7 +812,7 @@ oscilloscope/
   Cargo.toml                 # workspace; path deps on ../electricity/crates/{electricity-compiler,electricity-bytecode}
   crates/
     oscilloscope-core/       # no terminal code, so a future GUI can reuse it (render.rs: the TUI's own render model, data_store.rs: the Store's list and selected value, store.rs: an All tile's area diagram)
-    oscilloscope/            # the `osi` binary: clap CLI, the plain stream, and the ratatui/crossterm TUI (tui.rs, keys.rs, terminal.rs)
+    oscilloscope/            # the `osi` binary: clap CLI, the plain stream, and the ratatui/crossterm TUI (tui.rs, keys.rs, terminal.rs, store_view.rs: the Store, transcript_files.rs: the files its agents wrote)
 ```
 
 ## Read more

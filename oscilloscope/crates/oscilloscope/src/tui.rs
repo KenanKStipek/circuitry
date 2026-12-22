@@ -14144,7 +14144,8 @@ fn store_help_keys_rows(ctx: &DrawCtx, is_watch: bool, width: u16) -> Vec<Vec<Li
             "f",
             "follow the newest value",
         ),
-        ("y", "copy the reference", "PgUp PgDn", "move a page"),
+        ("y", "copy the reference", "/", "search keys and values"),
+        ("PgUp PgDn", "move a page", "esc", "end the search"),
         ("j k", "same as ↑ ↓", "esc", "out of the value"),
         ("Home End", "first / last row", "g G", "same as Home/End"),
         ("0 1 2 3", "Tape Signal Flow Store", "?", "this help"),
@@ -14676,12 +14677,18 @@ fn draw_store(
         return;
     }
     let mut title = format!(
-        "Store · {} {} · {} {} Out",
+        "Store · {} {} · {} {} · {} {} Out",
         screen.values,
         if screen.values == 1 {
             "Value"
         } else {
             "Values"
+        },
+        screen.files_in_all,
+        if screen.files_in_all == 1 {
+            "File"
+        } else {
+            "Files"
         },
         screen.calls_out,
         if screen.calls_out == 1 {
@@ -15135,7 +15142,11 @@ fn draw_dialog_overlay(
                 Line::from(format!("/{buf}")),
                 Line::from("enter = apply   esc = cancel"),
             ];
-            draw_overlay(frame, area, " filter ", text, 40, 4, ctx);
+            let title = match app.screen {
+                oscilloscope_core::screens::Screen::Store => " search keys and values ",
+                _ => " filter ",
+            };
+            draw_overlay(frame, area, title, text, 40, 4, ctx);
         }
         Dialog::None => {}
     }
@@ -29270,18 +29281,17 @@ effects:
             &model,
             Some(state),
             now,
-            selected_path,
-            false,
             &Default::default(),
+            oscilloscope_core::data_store::StoreView {
+                selected: selected_path,
+                ..Default::default()
+            },
         );
         (rendered, store_screen)
     }
 
     /// The Store at a moment of the lanes fixture, whole, against its
-    /// frame. Not compared: the count of files in the title, the list's
-    /// `Files` section, and, in the smaller frames, the list between its
-    /// head and the pane's end, which folds the finished phases (all
-    /// issue #956).
+    /// frame, the status line with it.
     fn assert_store_frame(name: &str, which: &str, selected: Option<&str>, opened: &[&str]) {
         let moment = lanes_moment(which);
         let theme = Theme::for_name(ThemeName::CatppuccinMocha);
@@ -29296,18 +29306,31 @@ effects:
         let mut app = App::new(false);
         app.screen = oscilloscope_core::screens::Screen::Store;
         app.follow = selected.is_none();
+        app.selected_path = selected.map(str::to_string);
         app.store_groups = opened.iter().map(|p| (p.to_string(), true)).collect();
+        let flat = oscilloscope_core::model::flatten_state(&moment.state);
+        // The fixture's state has its transcripts' paths without the
+        // directory they were in.
+        let dir = lanes_fixture_dir().join("cof").join(which);
+        let mut transcripts = crate::transcript_files::TranscriptFiles::default();
+        let file_calls = oscilloscope_core::data_store::agent_transcripts(&flat)
+            .into_iter()
+            .map(|(step, transcript)| {
+                let (_, name) = transcript.split_once("/transcripts/").unwrap();
+                let path = dir.join("transcripts").join(name);
+                (step, transcripts.file_calls(path.to_str().unwrap()))
+            })
+            .collect();
         let screen = oscilloscope_core::data_store::build_data_store(
             &moment.rendered.unfolded_rows,
             &moment.rendered.header,
-            &oscilloscope_core::model::flatten_state(&moment.state),
+            &flat,
             &moment.plan,
             &moment.model,
             Some(&moment.state),
             &moment.now,
-            selected,
-            app.follow,
-            &app.store_groups,
+            &file_calls,
+            app.store_view(),
         );
         let mut terminal = Terminal::new(TestBackend::new(mock.width, mock.height)).unwrap();
         terminal
@@ -29330,30 +29353,8 @@ effects:
                 )
             })
             .unwrap();
-        let row = |y: u16| -> String { mock.cells[y as usize].iter().map(|c| c.0).collect() };
-        let row_with = |what: &str| (0..mock.height).find(|&y| row(y).contains(what)).unwrap();
-        let column = |y: u16, what: &str| {
-            let text = row(y);
-            text[..text.find(what).unwrap()].chars().count() as u16
-        };
-        let mut allowed: Vec<(u16, u16)> = Vec::new();
-        let mut allow = |rows: std::ops::Range<u16>, cells: std::ops::Range<u16>| {
-            allowed.extend(rows.flat_map(|y| cells.clone().map(move |x| (x, y))));
-        };
-        let files_at = column(1, " File") - 4;
         // The frames leave the last cell of both bars unpainted.
-        let bar_end = mock.width - 1..mock.width;
-        allow(0..1, bar_end.clone());
-        allow(mock.height - 1..mock.height, bar_end);
-        allow(1..2, files_at..mock.width);
-        let rule = (2..mock.height).find(|&y| row(y).contains('┴'));
-        let list_end = rule.map_or(mock.width - 1, |y| column(y, "┴"));
-        if mock.width == 187 {
-            allow(row_with("─ Files")..row_with("─ Calls Out"), 1..list_end);
-        } else {
-            let head = row_with("KEY");
-            allow(head..row_with("Files 1") + 1, 1..list_end);
-        }
+        let allowed = [(mock.width - 1, 0), (mock.width - 1, mock.height - 1)];
         assert_matches_mock(terminal.backend().buffer(), &mock, name, &allowed);
     }
 
@@ -32048,9 +32049,11 @@ effects:
             &model,
             Some(&state),
             now,
-            Some(selected),
-            false,
             &Default::default(),
+            oscilloscope_core::data_store::StoreView {
+                selected: Some(selected),
+                ..Default::default()
+            },
         );
         assert_eq!(
             store_screen.step.as_ref().map(|s| s.path.as_str()),
