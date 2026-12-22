@@ -1349,7 +1349,7 @@ pub struct TapeScreen {
     pub done: u64,
     pub running: u64,
     pub ahead: u64,
-    /// §3.2's status line, as [`SignalScreen::last_finished`].
+    /// §3.2's status line, as [`crate::spending_screen::SpendingScreen::last_finished`].
     pub last_finished: Option<SignalLastFinished>,
     pub head: TapeHead,
     pub selected: Option<FocusedStep>,
