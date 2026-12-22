@@ -4,9 +4,10 @@
 `electricity`; nothing on screen is invented. Companion to `../DESIGN.md` §6.3: where the two differ, this
 document is the intent and §6.3 describes what ships today. §8 lists the differences.*
 
-Figures: `frames/<screen>--<state>--<cols>x<rows>.mock` (plain text, every state) and `.png` (the eight pages).
-`gallery.html` shows the eight pages in three colour themes with keyboard navigation; `gallery-states.html`
-every state and size. Regenerating them is Appendix B.
+Figures: `frames/<screen>--<state>--<cols>x<rows>.mock` (plain text, every state) and `.png` (the same frames).
+`gallery.html` shows the pages in three colour themes with keyboard navigation; `gallery-states.html`
+every state and size. Neither gallery has the Flow: its frames are in `frames/` alone. Regenerating them is
+Appendix B.
 
 ---
 
@@ -396,8 +397,7 @@ keeps only the running rows; the title shortens to
 *`frames/flow--build--120x30.mock` · [png](frames/flow--build--120x30.png)*
 
 The run's phases sit on one track, and the running phase opens below it. `flow--build`, `flow--check`, `flow--verify`
-and `flow--timeline` are this section's frames; `flow--normal`, `flow--folded`, `flow--nested` and `flow--parallel` show
-the rail and the sideways band osi draws today.
+and `flow--timeline` are this section's frames.
 
 **The level.** While following, the Flow stays at the run's own level, however deep the work is. `enter` on a
 phase or a row goes into that container, `esc` goes one level out. A level gone into by hand is drawn the same
@@ -1062,10 +1062,6 @@ plain-text goldens for the new screens at their sizes once the widgets exist.
 | `signal--normal--120x30`, `--80x24` | the trace at 3.6 s |
 | `signal--long--187x61`, `--120x30`, `--80x24` | `design/fixtures/long`: a dozen prompts (50 to 19,500 t) and sleep tools in one loop of four passes, the run strip 232 s in |
 | `signal--ended--187x61` | the same run after it ended |
-| `flow--normal--120x30`, `--80x24` | the rail following the drafts loop, the drafts band open |
-| `flow--folded--120x30` | the rail with the drafts band folded |
-| `flow--nested--187x61`, `--120x30`, `--80x24` | `design/fixtures/levels`: a `while` loop of `use` children, each an `each` loop of three items, at the level of one item's own pass |
-| `flow--parallel--187x61`, `--120x30`, `--80x24` | the same run at its four-wide tree `dynamic`, the band open (folded at `--80x24`) |
 | `flow--build--187x61`, `--120x30`, `--80x24` | `design/fixtures/lanes`: ten phases on one track, `build` opened below it, two repositories with their files four at a time |
 | `flow--check--187x61` | the same run in `check`: three branches, two of them with a row per repository and its calls |
 | `flow--verify--187x61` | the same run in `verify`: one agent running alone, and the `ahead` table |
