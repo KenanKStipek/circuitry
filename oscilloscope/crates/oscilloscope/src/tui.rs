@@ -24019,7 +24019,9 @@ mod tape_frame_goldens {
     ///   left out, and the rows below it stand one higher;
     /// - #965, the items that name a step on the status line: compared
     ///   up to the run's name, then from the step's own name on;
-    /// - the key bar's `t Timeline`, which comes with the clock.
+    /// - the key bar's `t Timeline`, which comes with the clock:
+    ///   `x Dismiss` is compared where it moves to without it, and from
+    ///   there to `? Help` the row must be blank.
     fn assert_runs_frame(name: &str, screen: &RunsScreen) {
         let theme = Theme::for_name(ThemeName::CatppuccinMocha);
         let mock = parse_mock(name, &theme);
@@ -24133,6 +24135,9 @@ mod tape_frame_goldens {
             from(&keys, timeline, false),
         );
         let help = from(&keys, "? Help", false) - 6;
+        let gap = at + "x Dismiss".len() as u16..help;
+        let gap: String = gap.map(|x| buffer[(x, key_bar)].symbol()).collect();
+        assert_eq!(gap.trim(), "", "{name}: between x Dismiss and ? Help");
         compare((key_bar, key_bar), (0, 0), at);
         compare((key_bar, key_bar), (at, after), "x Dismiss".len() as u16);
         compare((key_bar, key_bar), (help, help), edge - help);
