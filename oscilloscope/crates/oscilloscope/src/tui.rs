@@ -1203,6 +1203,22 @@ mod truncate_flow_spans_tests {
         assert_eq!(text.chars().count(), rail::STATION_WIDTH);
         assert!(text.ends_with('…'), "{text:?}");
     }
+
+    /// Issue #934: a command of two-cell characters is cut by the
+    /// cells it takes, not by how many characters it has.
+    #[test]
+    fn a_wide_character_command_is_cut_to_the_stations_cells() {
+        let command = |text: &str| vec![(text.to_string(), Style::default())];
+        // Ten characters, seventeen cells.
+        let out = truncate_flow_spans(command("ls 日本語日本語日"), rail::STATION_WIDTH);
+        assert_eq!(text_of(&out), "ls 日本語…");
+        // The fourth wide character would end one cell past the cut.
+        let out = truncate_flow_spans(command("l 日本語日本語日"), rail::STATION_WIDTH);
+        assert_eq!(text_of(&out), "l 日本語…");
+        // Exactly ten cells fits whole.
+        let fits = command("日本語日本");
+        assert_eq!(truncate_flow_spans(fits.clone(), rail::STATION_WIDTH), fits);
+    }
 }
 
 /// §2.1's head rule: `━━ <label> ━━━━...`, filled to `width` -- the Now
@@ -17284,34 +17300,44 @@ fn flow_station_name(name: &str, max: usize) -> String {
     oscilloscope_core::names::truncate_display_width(name, max)
 }
 
-/// Cuts `spans`' own combined text to `max_chars`, the same
-/// character-safe, ellipsis-at-the-end truncation a station's own
-/// name already gets (`truncate_label`) -- a headline or detail row
+/// Cuts `spans`' own combined text to `max_cells` display cells, with
+/// `…` at the end once it doesn't fit whole -- a headline or detail row
 /// (`tool · <cmd>`, a queued command, a `use` path) otherwise spills
-/// past the station's own ten cells into whatever draws next, and on
-/// a fork's last lane nothing draws there to cover it back up.
-fn truncate_flow_spans(spans: Vec<(String, Style)>, max_chars: usize) -> Vec<(String, Style)> {
-    let total: usize = spans.iter().map(|(text, _)| text.chars().count()).sum();
-    if total <= max_chars {
+/// past the station's own width into whatever draws next, and on
+/// a fork's last lane nothing draws there to cover it back up. A wide
+/// character counts two cells, and one that would straddle the cut is
+/// left out.
+fn truncate_flow_spans(spans: Vec<(String, Style)>, max_cells: usize) -> Vec<(String, Style)> {
+    use oscilloscope_core::names::display_width;
+    let total: usize = spans.iter().map(|(text, _)| display_width(text)).sum();
+    if total <= max_cells {
         return spans;
     }
-    if max_chars == 0 {
+    if max_cells == 0 {
         return vec![(String::new(), Style::default())];
     }
-    let mut budget = max_chars.saturating_sub(1);
+    let mut budget = max_cells - 1;
     let mut out = Vec::new();
     for (text, style) in spans {
-        if budget == 0 {
-            break;
-        }
-        let count = text.chars().count();
-        if count <= budget {
-            budget -= count;
+        let cells = display_width(&text);
+        if cells <= budget {
+            budget -= cells;
             out.push((text, style));
-        } else {
-            out.push((text.chars().take(budget).collect(), style));
-            budget = 0;
+            continue;
         }
+        let mut cut = String::new();
+        for ch in text.chars() {
+            let width = display_width(ch.encode_utf8(&mut [0u8; 4]));
+            if width > budget {
+                break;
+            }
+            budget -= width;
+            cut.push(ch);
+        }
+        if !cut.is_empty() {
+            out.push((cut, style));
+        }
+        break;
     }
     out.push(("…".to_string(), Style::default()));
     out
@@ -20182,6 +20208,25 @@ mod flow_layout_tests {
         );
         assert!(rows[0].contains("✓ checkou⋯──"), "{}", rows[0]);
         assert!(rows[0].contains("✓ lint "), "{}", rows[0]);
+    }
+
+    /// Issue #934: a command of two-cell characters, on a station's
+    /// third row, stops inside the station.
+    #[test]
+    fn a_wide_character_command_stays_inside_its_station() {
+        let mut items = eleven_step_run_level();
+        let LevelItem::Station(station) = &mut items[1] else {
+            panic!("a station");
+        };
+        station.detail = Detail::Command("日本語日本語日本語日本語".to_string());
+        let (rows, starts) = paint_level(&items, 160);
+        let cells: Vec<char> = rows[2].chars().collect();
+        let own: String = cells[starts[1]..starts[1] + rail::STATION_WIDTH]
+            .iter()
+            .collect();
+        assert!(own.contains('日') && own.contains('…'), "{own:?}");
+        let gap = &cells[starts[1] + rail::STATION_WIDTH..starts[2]];
+        assert!(gap.iter().all(|&c| c == ' '), "{}", rows[2]);
     }
 }
 
