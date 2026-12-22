@@ -14,7 +14,6 @@ use std::path::{Path, PathBuf};
 use oscilloscope_core::model::{ProcessState, RunModel, StatusKind};
 use oscilloscope_core::observe::{Event, parse_event};
 use oscilloscope_core::plan::PlanTree;
-use oscilloscope_core::render::RowKind;
 use serde_json::Value;
 
 fn fixtures_dir() -> PathBuf {
@@ -301,10 +300,8 @@ fn check_rules(engine_fixture_name: &str) {
     let final_state = &fixture.snapshots.last().unwrap().1;
     let flat = oscilloscope_core::model::flatten_state(final_state);
 
-    // The Tape (issue #857): `wrapup`'s own two quick steps
-    // (never seen in state at all, read only from `--events`) still
-    // get a row of their own -- naming both, never nothing -- and
-    // the Done count counts them both, not the one row they draw as.
+    // The Tape (issue #857) lists `wrapup`'s two quick steps, never
+    // seen in state at all and read only from `--events`.
     let folded_rows = oscilloscope_core::fold::fold_rows(
         last.rows.clone(),
         true,
@@ -322,85 +319,14 @@ fn check_rules(engine_fixture_name: &str) {
         false,
         "2026-01-01T00:01:00.000Z",
     );
-    let quick_steps_what = tape.items.iter().find_map(|item| match item {
-        oscilloscope_core::screens::TapeItem::Row(row) if row.kind == RowKind::QuickSteps => {
-            Some(row.what.clone())
-        }
-        _ => None,
-    });
-    let quick_steps_what = quick_steps_what
-        .unwrap_or_else(|| panic!("{engine_fixture_name}: no quick-steps row on the Tape"));
+    let steps: Vec<&str> = (tape.record.phases.iter())
+        .flat_map(|phase| phase.steps.iter().chain(&phase.own_call))
+        .map(|step| step.name.as_str())
+        .collect();
     assert!(
-        quick_steps_what.contains("tidy") && quick_steps_what.contains("note"),
-        "{engine_fixture_name}: the quick-steps row must name both steps: {quick_steps_what:?}"
+        steps.contains(&"tidy") && steps.contains(&"note"),
+        "{engine_fixture_name}: the Tape must list both quick steps: {steps:?}"
     );
-    assert_eq!(
-        tape.done, 17,
-        "{engine_fixture_name}: the Tape's own Done count must count both folded steps"
-    );
-}
-
-/// Issue #857: replayed without a plan at all (`osi watch`/attach
-/// with no `--plan`), a finished loop's own "wide" figure never
-/// guesses -- a loop that isn't an `each` one (`passes`, a `while`
-/// loop) is always 1 wide, never its own pass count; an `each` loop
-/// with no `dispatch` event of its own either (`items`, chain flow,
-/// so it never gets one) leaves "wide" out entirely rather than
-/// guess it too.
-fn check_loop_wide_without_a_plan(engine_fixture_name: &str) {
-    let fixture = load_fixture(engine_fixture_name);
-    let plan = PlanTree::empty();
-    let (model, frames) = replay(&fixture, &plan);
-    let last = frames.last().expect("at least one frame");
-    let final_state = &fixture.snapshots.last().expect("at least one snapshot").1;
-    let flat = oscilloscope_core::model::flatten_state(final_state);
-    let folded_rows = oscilloscope_core::fold::fold_rows(
-        last.rows.clone(),
-        true,
-        &std::collections::BTreeSet::new(),
-    );
-    let tape = oscilloscope_core::screens::build_tape(
-        &folded_rows,
-        &last.unfolded_rows,
-        &last.header,
-        &flat,
-        &plan,
-        &model,
-        Some(final_state),
-        None,
-        false,
-        "2026-01-01T00:01:00.000Z",
-    );
-    let what = |path: &str| {
-        tape.items.iter().find_map(|item| match item {
-            oscilloscope_core::screens::TapeItem::Row(row) if row.path == path => {
-                Some(row.what.clone())
-            }
-            _ => None,
-        })
-    };
-    let passes_what = what("prime.passes")
-        .unwrap_or_else(|| panic!("{engine_fixture_name}: no row for prime.passes"));
-    assert!(
-        passes_what.contains("1 wide") && !passes_what.contains("2 wide"),
-        "{engine_fixture_name}: a while loop with no plan entry must read 1 wide, not its own pass count: {passes_what:?}"
-    );
-    let items_what = what("prime.items")
-        .unwrap_or_else(|| panic!("{engine_fixture_name}: no row for prime.items"));
-    assert!(
-        !items_what.contains("wide"),
-        "{engine_fixture_name}: an each loop with no plan entry and no dispatch event must leave wide out, not guess it: {items_what:?}"
-    );
-}
-
-#[test]
-fn gap_shapes_cof_loop_wide_without_a_plan() {
-    check_loop_wide_without_a_plan("gap_shapes_cof");
-}
-
-#[test]
-fn gap_shapes_electricity_loop_wide_without_a_plan() {
-    check_loop_wide_without_a_plan("gap_shapes_electricity");
 }
 
 #[test]

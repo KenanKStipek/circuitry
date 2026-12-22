@@ -148,8 +148,19 @@ fn wait_until_quiet(captured_buf: &DrainedPty) {
     }
 }
 
+/// The screen after each complete frame (`CSI ? 2026 h`...`l`) that ends
+/// past the first `from` bytes of `captured`.
+fn screens_after(captured: &[u8], from: usize) -> Vec<String> {
+    const FRAME_END: &[u8] = b"\x1b[?2026l";
+    (from..captured.len())
+        .filter(|&end| captured[from..=end].ends_with(FRAME_END))
+        .map(|end| support::screen_grid(&captured[..=end], 200, 60).join("\n"))
+        .collect()
+}
+
 /// A run that ends while the terminal is 70 columns wide shows its Flow
-/// once widened to 100, and its Tape once narrowed again, no key sent.
+/// once widened to 100, and its Tape once narrowed again, no key sent,
+/// and no other frame, an empty one included, ahead of either.
 fn check_a_finished_run(engine: &str, watched: bool) {
     let home = TestHome::new();
     let work = tempfile::tempdir().unwrap();
@@ -199,16 +210,27 @@ fn check_a_finished_run(engine: &str, watched: bool) {
         // redraws for nothing else.
         let sent = unsafe { libc::kill(osi.id() as i32, libc::SIGWINCH) };
         assert_eq!(sent, 0, "SIGWINCH to osi");
-        wait_for_screen(&captured_buf, Duration::from_secs(10), |s| {
-            s.contains(shown) && !s.contains(other) && s.contains("wait")
-        });
-        let since = captured_buf.lock().unwrap()[before..].to_vec();
+        let is_right = |s: &str| s.contains(shown) && !s.contains(other) && s.contains("wait");
+        wait_for_screen(&captured_buf, Duration::from_secs(10), is_right);
+        wait_until_quiet(&captured_buf);
+        let captured = captured_buf.lock().unwrap().clone();
+        let screens = screens_after(&captured, before);
+        assert!(!screens.is_empty(), "no frame at {columns} columns");
+        for (n, screen) in screens.iter().enumerate() {
+            assert!(
+                is_right(screen),
+                "frame {} of {} at {columns} columns isn't the one with {shown:?}:\n{screen}",
+                n + 1,
+                screens.len()
+            );
+        }
+        let since = &captured[before..];
         assert!(
             !since
                 .windows(other.len())
                 .any(|bytes| bytes == other.as_bytes()),
             "expected no frame with {other:?} at {columns} columns; got:\n{:?}",
-            String::from_utf8_lossy(&since)
+            String::from_utf8_lossy(since)
         );
     }
 

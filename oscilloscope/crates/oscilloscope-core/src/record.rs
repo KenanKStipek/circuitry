@@ -595,11 +595,17 @@ fn named_report_rows(ctx: &TrackCtx<'_>) -> Vec<Row> {
     paths.sort_unstable();
     paths.dedup();
     paths.retain(|path| !ctx.positions.contains_key(path));
-    let row = |path: &str| Row {
+    let row = |path| row_without_state(path, RowKind::Report);
+    paths.into_iter().map(row).collect()
+}
+
+/// A row for a step the tree has none for.
+fn row_without_state(path: &str, kind: RowKind) -> Row {
+    Row {
         path: path.to_string(),
         depth: path.matches('.').count(),
         label: path.rsplit('.').next().unwrap_or(path).to_string(),
-        kind: RowKind::Report,
+        kind,
         status: RowStatus {
             kind: StatusKind::Done,
             skip_reason: None,
@@ -609,8 +615,7 @@ fn named_report_rows(ctx: &TrackCtx<'_>) -> Vec<Row> {
         loop_progress: None,
         dim: None,
         has_children: false,
-    };
-    paths.into_iter().map(row).collect()
+    }
 }
 
 /// What the calls that have left the state cost.
@@ -795,6 +800,29 @@ fn step_names(row: &Row, phase: &str, own: String, ctx: &TrackCtx<'_>) -> (Vec<S
             (lanes, own)
         }
     }
+}
+
+/// The name of the failed step at `path`, as its row on the Tape has it.
+pub(crate) fn failed_step(path: &str, ctx: &TrackCtx<'_>) -> crate::flow::FailedStep {
+    let phase = path
+        .match_indices('.')
+        .nth(1)
+        .map_or(path, |(at, _)| &path[..at]);
+    let own = path.rsplit('.').next().unwrap_or(path);
+    let row = ctx.positions.get(path).map(|&at| &ctx.unfolded_rows[at]);
+    let (mut lanes, name) = match row {
+        Some(row) => step_names(row, phase, row.label.clone(), ctx),
+        None => step_names(
+            &row_without_state(path, RowKind::Tool),
+            phase,
+            own.to_string(),
+            ctx,
+        ),
+    };
+    // A pass that failed itself is the last of its own lanes.
+    let is_pass = crate::track::pass_index(path).is_some();
+    let name = is_pass.then(|| lanes.pop()).flatten().unwrap_or(name);
+    crate::flow::FailedStep { lanes, name }
 }
 
 fn first_line(text: &str) -> String {
@@ -1185,19 +1213,55 @@ mod tests {
         );
     }
 
+    /// What `read` makes of a run of the first of `documents` in `state`.
+    fn of_run<T>(
+        documents: &[(&str, &str)],
+        state: &serde_json::Value,
+        read: impl FnOnce(Ctx<'_>) -> T,
+    ) -> T {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, text) in documents {
+            std::fs::write(dir.path().join(name), text).unwrap();
+        }
+        let main = documents[0].0;
+        let inputs = indexmap::IndexMap::new();
+        let program = crate::plan::compile(&dir.path().join(main), None, &inputs).unwrap();
+        let plan = crate::plan::PlanTree::from_program(&program);
+        let now = "2026-01-01T00:01:00Z";
+        let mut model = crate::model::RunModel::new();
+        let rendered = crate::render::build_folded(
+            main,
+            "watch",
+            &plan,
+            &mut model,
+            Some(state),
+            crate::model::ProcessState::Running,
+            0.0,
+            now,
+            &[],
+            true,
+            &Default::default(),
+        );
+        read(Ctx {
+            flat: &crate::model::flatten_state(state),
+            plan: &plan,
+            unfolded_rows: &rendered.unfolded_rows,
+            header: &rendered.header,
+            state: Some(state),
+            model: &model,
+            now,
+        })
+    }
+
     #[test]
     fn rows_are_in_the_order_of_their_starts_however_the_times_are_written() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("main.yml");
         let tool = |name: &str| {
             format!(
                 "  - type: tool\n    name: {name}\n    provider: shell\n    params: {{command: ls}}\n"
             )
         };
-        let document = ["third", "first", "second"].map(tool).concat();
-        std::fs::write(&file, format!("name: main\neffects:\n{document}")).unwrap();
-        let program = crate::plan::compile(&file, None, &indexmap::IndexMap::new()).unwrap();
-        let plan = crate::plan::PlanTree::from_program(&program);
+        let effects = ["third", "first", "second"].map(tool).concat();
+        let document = format!("name: main\neffects:\n{effects}");
         let node =
             |started: &str| serde_json::json!({"value": "", "meta": {"created_at": started}});
         let state = serde_json::json!({"prime": {
@@ -1206,35 +1270,88 @@ mod tests {
             "second": node("2026-01-01T00:00:01.250000+00:00"),
             "third": node("2026-01-01T00:00:01.5Z"),
         }});
-        let now = "2026-01-01T00:01:00Z";
-        let mut model = crate::model::RunModel::new();
-        let rendered = crate::render::build_folded(
-            "main.yml",
-            "watch",
-            &plan,
-            &mut model,
-            Some(&state),
-            crate::model::ProcessState::Running,
-            0.0,
-            now,
-            &[],
-            true,
-            &Default::default(),
-        );
-        let ctx = Ctx {
-            flat: &crate::model::flatten_state(&state),
-            plan: &plan,
-            unfolded_rows: &rendered.unfolded_rows,
-            header: &rendered.header,
-            state: Some(&state),
-            model: &model,
-            now,
-        };
-        let record = build_record(ctx, false);
+        let record = of_run(&[("main.yml", &document)], &state, |ctx| {
+            build_record(ctx, false)
+        });
         let phases: Vec<&str> = record.phases.iter().map(|p| p.name.as_str()).collect();
         assert_eq!(phases, ["first", "second", "third"]);
         let calls: Vec<&str> = record.now.iter().map(|c| c.name.as_str()).collect();
         assert_eq!(calls, ["first", "second", "third"]);
+    }
+
+    #[test]
+    fn a_failed_step_has_the_names_of_its_row_on_the_tape() {
+        const MAIN: &str = "\
+name: main
+effects:
+  - type: use
+    name: child
+    path: child.yml
+  - type: dynamic
+    name: both
+    flow: tree
+    effects:
+      - type: use
+        name: left
+        path: child.yml
+      - {type: tool, name: right, provider: shell, params: {command: ls}}
+  - type: dynamic
+    name: wrap
+    effects:
+      - type: if
+        if: {mode: cel, expr: 'true'}
+        then:
+          - {type: tool, name: again, provider: shell, params: {command: ls}}
+      - type: loop
+        each: {in: prime.both, as: n}
+        body:
+          - {type: tool, name: deep, provider: shell, params: {command: ls}}
+      - {type: tool, name: note, provider: shell, params: {command: ls}}
+";
+        const CHILD: &str = "\
+name: child
+effects:
+  - {type: tool, name: compile, provider: shell, params: {command: ls}}
+  - {type: tool, name: test, provider: shell, params: {command: ls}}
+";
+        // Each step's path, the lanes over it, and its name.
+        const FAILED: [(&str, &[&str], &str); 6] = [
+            ("prime.child.compile", &[], "compile"),
+            ("prime.both.left.test", &["left"], "test"),
+            ("prime.both.right", &[], "right"),
+            // In an `if` and in a loop that have no name.
+            ("prime.wrap.again", &[], "again"),
+            ("prime.wrap.deep", &[], "deep"),
+            ("prime.wrap.note", &[], "note"),
+        ];
+        let at = "2026-01-01T00:00:01Z";
+        let mut state = serde_json::json!({});
+        for (path, ..) in FAILED {
+            let mut node = &mut state;
+            for part in path.split('.') {
+                node = &mut node[part];
+                node["value"] = serde_json::Value::Null;
+                node["meta"]["created_at"] = at.into();
+            }
+            node["meta"]["completed_at"] = at.into();
+            node["meta"]["error"] = "exit 1".into();
+        }
+        let documents = [("main.yml", MAIN), ("child.yml", CHILD)];
+        of_run(&documents, &state, |ctx| {
+            let record = build_record(ctx, false);
+            let steps: Vec<&RecordStep> = record.phases.iter().flat_map(|p| &p.steps).collect();
+            let ctx = TrackCtx::new(ctx, "prime");
+            for (path, lanes, name) in FAILED {
+                let failed = failed_step(path, &ctx);
+                assert_eq!(failed.lanes, lanes, "{path}");
+                assert_eq!(failed.name, name, "{path}");
+                let row = steps.iter().find(|s| s.path == path).unwrap();
+                assert_eq!((&failed.lanes, &failed.name), (&row.lanes, &row.name));
+            }
+            // A step that has no row has the last part of its path.
+            let gone = failed_step("prime.wrap.gone", &ctx);
+            assert_eq!((gone.lanes.len(), &*gone.name), (0, "gone"));
+        });
     }
 
     #[test]

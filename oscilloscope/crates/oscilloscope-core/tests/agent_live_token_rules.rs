@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use oscilloscope_core::model::{ProcessState, RunModel, flatten_state};
 use oscilloscope_core::render;
-use oscilloscope_core::screens::{TapeItem, build_tape};
+use oscilloscope_core::screens::build_tape;
 use oscilloscope_core::spending::SpendingSource;
 use serde_json::Value;
 
@@ -102,72 +102,35 @@ fn totals_row_counts_a_running_agents_live_tokens_from_the_recorded_fixture() {
     assert_eq!(rendered.header.tokens_received_live_estimate, 40);
 }
 
-/// Rule 3: the Tape's own token column for `top_agent`'s row draws
-/// while it runs (faint, the live figures) and again once it has
-/// finished (exact, bold if largest) -- both read from the same
-/// recorded fixture, never a hand-built row.
+/// Rule 3: the Tape counts `top_agent`'s tokens while it runs (the
+/// live figures) and once it has finished (the exact ones).
 #[test]
-fn tape_token_column_draws_for_a_running_and_a_finished_agent_row() {
+fn the_tape_counts_a_running_and_a_finished_agents_tokens() {
     let plan = oscilloscope_core::plan::PlanTree::empty();
-
-    let (model, rendered, state) =
-        replay_through("agent_live_pi", 2, ProcessState::Running, PI_RUNNING_NOW);
-    let flat = flatten_state(&state);
-    let tape = build_tape(
-        &rendered.rows,
-        &rendered.rows,
-        &rendered.header,
-        &flat,
-        &plan,
-        &model,
-        Some(&state),
-        None,
-        true,
-        PI_RUNNING_NOW,
+    let tokens = |snapshot: usize, process: ProcessState, now: &str| {
+        let (model, rendered, state) = replay_through("agent_live_pi", snapshot, process, now);
+        let tape = build_tape(
+            &rendered.rows,
+            &rendered.rows,
+            &rendered.header,
+            &flatten_state(&state),
+            &plan,
+            &model,
+            Some(&state),
+            None,
+            true,
+            now,
+        );
+        let phase = (tape.record.phases.iter()).find(|p| p.path == "prime.top_agent");
+        phase.expect("top_agent's own phase").tokens
+    };
+    assert_eq!(
+        tokens(2, ProcessState::Running, PI_RUNNING_NOW),
+        Some(2100 + 40)
     );
-    let running_row = tape
-        .items
-        .iter()
-        .find_map(|item| match item {
-            TapeItem::Row(row) if row.path == "prime.top_agent" => Some(row),
-            _ => None,
-        })
-        .expect("top_agent's own row");
-    assert_eq!(running_row.tokens.sent, Some(2100));
-    assert_eq!(running_row.tokens.received, Some(40));
-    assert!(
-        running_row.tokens.live,
-        "a running agent's own bar draws faint"
-    );
-
-    let (model, rendered, state) =
-        replay_through("agent_live_pi", 10, ProcessState::Running, PI_ENDED_NOW);
-    let flat = flatten_state(&state);
-    let tape = build_tape(
-        &rendered.rows,
-        &rendered.rows,
-        &rendered.header,
-        &flat,
-        &plan,
-        &model,
-        Some(&state),
-        None,
-        true,
-        PI_ENDED_NOW,
-    );
-    let finished_row = tape
-        .items
-        .iter()
-        .find_map(|item| match item {
-            TapeItem::Row(row) if row.path == "prime.top_agent" => Some(row),
-            _ => None,
-        })
-        .expect("top_agent's own row");
-    assert_eq!(finished_row.tokens.sent, Some(11550));
-    assert_eq!(finished_row.tokens.received, Some(130));
-    assert!(
-        !finished_row.tokens.live,
-        "a finished agent's own figures are exact"
+    assert_eq!(
+        tokens(10, ProcessState::Running, PI_ENDED_NOW),
+        Some(11550 + 130)
     );
 }
 

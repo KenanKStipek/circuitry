@@ -1679,8 +1679,7 @@ pub struct KeptRowText {
     /// The row's own text after its figures: a prompt or
     /// reflector's reply first words, or a tool's own rendered
     /// command (and, for one that has it, a summary of its own
-    /// reply) -- whatever [`crate::screens::tape_row_content`]
-    /// itself would have shown there with the node still present.
+    /// reply).
     pub row_tail: String,
     /// The line under the row: a prompt or reflector's own last
     /// line sent, already a single collapsed preview line --
