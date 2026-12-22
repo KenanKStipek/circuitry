@@ -198,8 +198,7 @@ pub struct App {
     /// The groups of the Store opened or folded by hand.
     pub store_groups: oscilloscope_core::data_store::GroupsByHand,
     pub store_search: Option<StoreSearch>,
-    /// The files the agents wrote, off their transcripts.
-    pub store_file_calls: oscilloscope_core::data_store::FileCalls,
+    /// What has been read of the run's transcripts, for the Store's Files.
     pub store_transcripts: crate::transcript_files::TranscriptFiles,
     /// The first row of the Store's list on the screen.
     pub store_list_top: usize,
@@ -504,7 +503,6 @@ impl App {
             copied: None,
             store_groups: Default::default(),
             store_search: None,
-            store_file_calls: Default::default(),
             store_transcripts: Default::default(),
             store_list_top: 0,
             store_value_scroll: None,
@@ -651,6 +649,7 @@ impl App {
         self.plan_notice = None;
         self.store_groups.clear();
         self.store_search = None;
+        self.store_transcripts = Default::default();
         self.store_list_top = 0;
         self.store_value_scroll = None;
         self.follow = true;
@@ -2529,9 +2528,12 @@ mod tests {
         app.flow_scroll = 7;
         app.flow_manual_scroll = true;
         app.plan_notice = Some("couldn't compile a plan".to_string());
+        app.store_transcripts.file_calls("the_old_run.jsonl");
+        assert_ne!(app.store_transcripts, Default::default());
 
         app.reset_for_new_run();
 
+        assert_eq!(app.store_transcripts, Default::default());
         assert!(app.follow);
         assert_eq!(app.plan_notice, None);
         assert_eq!(app.selected_path, None);

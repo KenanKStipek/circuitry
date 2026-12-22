@@ -2304,7 +2304,7 @@ fn build_store_screen_if_active(
     }
     let empty = serde_json::Value::Null;
     let flat = model.flatten_run_state(state.unwrap_or(&empty));
-    app.store_file_calls = oscilloscope_core::data_store::agent_transcripts(&flat)
+    let file_calls = oscilloscope_core::data_store::agent_transcripts(&flat)
         .into_iter()
         .map(|(step, transcript)| (step, app.store_transcripts.file_calls(&transcript)))
         .collect();
@@ -2316,7 +2316,7 @@ fn build_store_screen_if_active(
         model,
         state,
         now,
-        &app.store_file_calls,
+        &file_calls,
         app.store_view(),
     ))
 }

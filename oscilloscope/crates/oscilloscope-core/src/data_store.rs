@@ -2772,6 +2772,49 @@ mod tests {
     }
 
     #[test]
+    fn a_running_call_out_has_no_reply_yet() {
+        let (plan, mut state) = calls_out_run();
+        state["prime"]["meta"] = json!({"created_at": at(1), "completed_at": null});
+        state["prime"]["post"] = json!({"value": null, "meta": {
+            "created_at": at(5), "completed_at": null, "provider": "http",
+            "params_rendered": {"method": "post", "url": "https://api.example.com/v1/jobs"},
+        }});
+        let shown = screen(&plan, &state, &at(9), Some("call:prime.post"), &[]);
+        let list = &shown.lists[0];
+        assert_eq!(
+            list_text(list).last().unwrap(),
+            "❯● POST api.example.com/v1/jobs |  | no reply yet"
+        );
+        assert_eq!(list.rows.last().unwrap().written, None);
+        assert_eq!(shown.calls_out, 5);
+        let entry = shown.selected.unwrap();
+        assert_eq!(entry.holds, "nothing yet: the call is running");
+        assert_eq!((entry.written, entry.took_s), (None, None));
+        let Body::Call { request, reply } = entry.body else {
+            panic!("{:?}", entry.body);
+        };
+        assert_eq!(request["method"], "post");
+        assert_eq!(*reply, Body::Nothing);
+    }
+
+    #[test]
+    fn a_call_out_with_no_address_is_named_by_its_step() {
+        // Neither the plan nor the state has what the step calls.
+        let plan = plan_of(&[("d.yml", "name: d\neffects: []\n")]);
+        let (_, mut state) = calls_out_run();
+        for step in ["get", "ask", "save"] {
+            state["prime"][step]["meta"]["params_rendered"] = Value::Null;
+        }
+        let shown = screen(&plan, &state, TIME, None, &[]);
+        let list = &shown.lists[0];
+        let names = list.rows[list.state_rows..].iter().map(|r| r.name.as_str());
+        assert_eq!(
+            names.take(3).collect::<Vec<_>>(),
+            ["http get", "mcp ask", "query surrealdb"]
+        );
+    }
+
+    #[test]
     fn a_list_short_of_rows_folds_one_part_after_another() {
         let plan = lanes_plan();
         for engine in ["cof", "electricity"] {
