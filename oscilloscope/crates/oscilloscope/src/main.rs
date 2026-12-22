@@ -2205,8 +2205,15 @@ fn spawn_event_reader() -> EventReader {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         loop {
-            let event = event::read();
+            let mut event = event::read();
             let stop = event.is_err();
+            if let Ok(CEvent::Key(key)) = &mut event {
+                if let Some(esc) = keys::take_esc_read_with(key) {
+                    if tx.send(Ok(CEvent::Key(esc))).is_err() {
+                        break;
+                    }
+                }
+            }
             if tx.send(event).is_err() || stop {
                 break;
             }
