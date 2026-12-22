@@ -2496,7 +2496,11 @@ fn running_agent_transcript(
             return Some(Rc::clone(view));
         }
     }
-    let view = Rc::new(read_step_transcript(transcript, TRANSCRIPT_TAIL_BYTES));
+    let view = Rc::new(read_step_transcript(
+        transcript,
+        TRANSCRIPT_TAIL_BYTES,
+        &mut None,
+    ));
     read.insert(transcript.clone(), (len, Rc::clone(&view)));
     Some(view)
 }
@@ -2608,6 +2612,8 @@ struct TranscriptTailCache {
     len: Option<u64>,
     bound: Option<u64>,
     view: Option<Rc<oscilloscope_core::transcript::TranscriptView>>,
+    /// Where a finished step's lines end in the file, once found.
+    found_end: Option<u64>,
 }
 
 /// Tails the one step's transcript this frame actually needs
@@ -2651,7 +2657,14 @@ fn tail_focused_transcript(
     {
         return cache.view.clone();
     }
-    let view = Rc::new(read_step_transcript(&transcript, bound));
+    if cache.transcript.as_ref() != Some(&transcript) {
+        cache.found_end = None;
+    }
+    let view = Rc::new(read_step_transcript(
+        &transcript,
+        bound,
+        &mut cache.found_end,
+    ));
     cache.transcript = Some(transcript);
     cache.len = len;
     cache.bound = Some(bound);
@@ -7778,6 +7791,23 @@ mod tests {
             let view =
                 tail_focused_transcript(&app, tape.as_ref(), None, None, None, &mut cache).unwrap();
             assert_eq!(view.last_reply.as_deref(), Some("Done."));
+        }
+
+        // Its end is found once the file is longer than what is read of
+        // it, and kept while the later run writes on.
+        app.tape_fullscreen_step = false;
+        let mut cache = TranscriptTailCache::default();
+        for _ in 0..2 {
+            let more = format!("{later}\n").repeat(1500);
+            let mut file = std::fs::OpenOptions::new()
+                .append(true)
+                .open(&transcript)
+                .unwrap();
+            file.write_all(more.as_bytes()).unwrap();
+            let view =
+                tail_focused_transcript(&app, tape.as_ref(), None, None, None, &mut cache).unwrap();
+            assert_eq!(view.last_reply.as_deref(), Some("Done."));
+            assert_eq!(cache.found_end, Some(format!("{own}\n").len() as u64));
         }
     }
 

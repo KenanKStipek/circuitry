@@ -14520,7 +14520,8 @@ mod tape_frame_goldens {
                 path: transcripts.join(file).to_str()?.to_string(),
                 ..transcript.clone()
             };
-            let view = oscilloscope_core::observe::read_step_transcript(&transcript, 1 << 20);
+            let view =
+                oscilloscope_core::observe::read_step_transcript(&transcript, 1 << 20, &mut None);
             Some(std::rc::Rc::new(view))
         });
         let identity = oscilloscope_core::runs::RunIdentity {

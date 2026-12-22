@@ -330,18 +330,20 @@ fn complete_lines(bytes: &[u8], start: u64) -> (usize, &[u8]) {
 
 /// Where in the file the lines of a step that ended at `finished` end:
 /// a later run can have appended any number of its own to the same
-/// file. It goes back `max_bytes` at a time.
+/// file. It goes back `max_bytes` at a time. With it, whether a later
+/// run's line follows: the step's lines end there for good.
 fn step_transcript_end(
     path: &Path,
     finished: chrono::DateTime<chrono::FixedOffset>,
     max_bytes: u64,
-) -> Option<u64> {
+) -> Option<(u64, bool)> {
     let is_later = |line: &[u8]| {
         let line = serde_json::from_slice::<Value>(line).ok()?;
         let t = line.get("t").and_then(Value::as_str);
         Some(crate::diff::parse_instant(t?)? > finished)
     };
     let mut end = std::fs::metadata(path).ok()?.len();
+    let mut later_follows = false;
     while end > 0 {
         let start = end.saturating_sub(max_bytes);
         let bytes = read_range(path, start, end)?;
@@ -357,41 +359,49 @@ fn step_transcript_end(
                 }
                 own -= line.len();
             }
-            return Some(start + (first + own) as u64);
+            later_follows |= own < lines.len();
+            return Some((start + (first + own) as u64, later_follows));
         }
+        later_follows |= oldest.is_some();
         end = match oldest {
             Some(_) if first > 0 => start + first as u64,
             _ => start,
         };
     }
-    Some(0)
+    Some((0, later_follows))
 }
 
-/// Whether [`tail_transcript_lines`]'s own window, read with the same
-/// `max_bytes`, actually reaches back to the file's real start --
-/// the Time screen's zoom pane (issue #650) dims a leading `…` when
-/// it doesn't, so a reader never mistakes the window's own edge for
-/// the session's own start. A missing or unreadable file reads as
-/// not truncated (nothing to mark as cut off either way).
+/// Whether the file is longer than its last `max_bytes`: only then can
+/// a later run's lines fill all that is read of it, so that
+/// [`read_step_transcript`] has to look for a finished step's end. A
+/// missing or unreadable file isn't.
 pub fn transcript_tail_truncated(path: &Path, max_bytes: u64) -> bool {
     std::fs::metadata(path).is_ok_and(|meta| meta.len() > max_bytes)
 }
 
 /// What the last `max_bytes` of a step's transcript say of the step:
-/// the last before its end, once it has finished.
+/// the last before its end, once it has finished. `found_end` keeps that
+/// end for the next read of the same step, however much later runs add
+/// to the file, until the file is shorter than that.
 pub fn read_step_transcript(
     transcript: &crate::transcript::StepTranscript,
     max_bytes: u64,
+    found_end: &mut Option<u64>,
 ) -> crate::transcript::TranscriptView {
     let path = Path::new(&transcript.path);
     let finished = (transcript.finished.as_deref()).and_then(crate::diff::parse_instant);
-    let end = match finished {
-        Some(finished) if transcript_tail_truncated(path, max_bytes) => {
-            step_transcript_end(path, finished, max_bytes)
-        }
-        _ => std::fs::metadata(path).ok().map(|meta| meta.len()),
+    let len = std::fs::metadata(path).map_or(0, |meta| meta.len());
+    *found_end = found_end.filter(|&end| end <= len);
+    let end = match (finished, *found_end) {
+        (Some(finished), found) if transcript_tail_truncated(path, max_bytes) => found
+            .unwrap_or_else(|| {
+                let (end, for_good) =
+                    step_transcript_end(path, finished, max_bytes).unwrap_or_default();
+                *found_end = for_good.then_some(end);
+                end
+            }),
+        _ => len,
     };
-    let end = end.unwrap_or(0);
     let lines = transcript_lines_before(path, end, max_bytes);
     crate::transcript::step_transcript_view(&lines, end > max_bytes, transcript)
 }
@@ -1399,7 +1409,7 @@ mod tests {
         std::fs::write(&path, own.clone() + &later).unwrap();
 
         let mut step = step_of_minute(&path, 1);
-        let view = read_step_transcript(&step, TRANSCRIPT_TAIL_BYTES);
+        let view = read_step_transcript(&step, TRANSCRIPT_TAIL_BYTES, &mut None);
         let targets: Vec<_> = view.calls.iter().map(|c| c.target.as_deref()).collect();
         assert_eq!(targets, [Some("own"); 3]);
         assert!(!view.truncated);
@@ -1407,16 +1417,19 @@ mod tests {
         // One line longer than a whole window is gone back over too.
         let long = calls_of_minute(6, &"x".repeat(100 * 1024), 1);
         std::fs::write(&path, own + &later + &long).unwrap();
-        assert_eq!(read_step_transcript(&step, TRANSCRIPT_TAIL_BYTES), view);
+        assert_eq!(
+            read_step_transcript(&step, TRANSCRIPT_TAIL_BYTES, &mut None),
+            view
+        );
 
         // A step that wrote nothing has no calls, and a running one is
         // read from the tail.
         let nothing = step_of_minute(&path, 3);
-        let nothing = read_step_transcript(&nothing, TRANSCRIPT_TAIL_BYTES);
+        let nothing = read_step_transcript(&nothing, TRANSCRIPT_TAIL_BYTES, &mut None);
         assert!(nothing.calls.is_empty());
         step.finished = None;
         std::fs::write(&path, &later).unwrap();
-        let running = read_step_transcript(&step, TRANSCRIPT_TAIL_BYTES);
+        let running = read_step_transcript(&step, TRANSCRIPT_TAIL_BYTES, &mut None);
         assert!(
             running.truncated
                 && running
@@ -1435,11 +1448,50 @@ mod tests {
         let own = calls_of_minute(1, "own", 900);
         std::fs::write(&path, &own).unwrap();
         let step = step_of_minute(&path, 1);
-        let alone = read_step_transcript(&step, TRANSCRIPT_TAIL_BYTES);
+        let alone = read_step_transcript(&step, TRANSCRIPT_TAIL_BYTES, &mut None);
         assert!(alone.truncated && alone.calls.len() > 100);
         for later in [1, 200, 900] {
             std::fs::write(&path, own.clone() + &calls_of_minute(5, "later", later)).unwrap();
-            assert_eq!(read_step_transcript(&step, TRANSCRIPT_TAIL_BYTES), alone);
+            assert_eq!(
+                read_step_transcript(&step, TRANSCRIPT_TAIL_BYTES, &mut None),
+                alone
+            );
         }
+    }
+
+    #[test]
+    fn a_finished_steps_end_is_searched_for_once_while_its_file_grows() {
+        use std::io::Write;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("transcript.jsonl");
+        let own = calls_of_minute(1, "own", 900);
+        std::fs::write(&path, &own).unwrap();
+        let step = step_of_minute(&path, 1);
+        let mut found_end = None;
+        let mut read = || {
+            let view = read_step_transcript(&step, TRANSCRIPT_TAIL_BYTES, &mut found_end);
+            (view, found_end)
+        };
+        let append = |lines: &str| {
+            let mut file = std::fs::OpenOptions::new().append(true).open(&path);
+            file.as_mut().unwrap().write_all(lines.as_bytes()).unwrap();
+        };
+        let (alone, end) = read();
+        assert_eq!(end, None, "the step's last line can still be on its way");
+
+        append(&calls_of_minute(5, "later", 900));
+        let own_end = Some(own.len() as u64);
+        assert_eq!(read(), (alone.clone(), own_end));
+        // Another search would stop at these, which have the step's time.
+        append(&calls_of_minute(1, "searched", 1));
+        assert_eq!(read(), (alone, own_end));
+
+        // A file written anew is searched again.
+        let anew = calls_of_minute(1, "anew", 3);
+        std::fs::write(&path, &anew).unwrap();
+        let (view, end) = read();
+        assert_eq!((view.calls.len(), end), (3, None));
+        append(&calls_of_minute(5, "later", 900));
+        assert_eq!(read(), (view, Some(anew.len() as u64)));
     }
 }
