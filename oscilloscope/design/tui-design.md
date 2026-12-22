@@ -144,9 +144,10 @@ row to be handed out, and the phases that were never reached have none.
 **Before the first event** the rule reads `━━ Starting · cof 0.1.0 launching · no events yet ━━`, over the `ahead` line.
 
 **Detail pane** (right, 69 columns at 187 and 44 at 120): the selected row's step.
-- The step's own `description:` comes first, wrapped in full. Then Status, Type, Tokens, Usual, Share, a tool's
-  Command and Exit, then the prompt sent and the reply in full, each under a titled rule with its token count (`──
-  Reply · 41 t ──`), in the lines they were written in: a line wider than the pane wraps on its own. Keys are right-aligned and a value wraps under its own column.
+- The step's own `description:` comes first, wrapped in full. Then Status, Type, Tokens, Usual, Share, a tool's Command
+  and Exit, then the prompt sent and the reply in full, each under a titled rule with its token count
+  (`── Reply · 41 t ──`), in the lines they were written in: a line wider than the pane wraps on its own. Keys are
+  right-aligned and a value wraps under its own column.
 - A running prompt has First token, Received and Sent in place of Tokens and Share, and `── Reply So Far ──`, which
   follows the end of the reply as it grows.
 - An agent has Cached after its Tokens, the part of its input read again from cache, and Asked, its prompt's first
