@@ -29,11 +29,13 @@
 //! binary, the same convention `config_discovery` and
 //! `create_run_dir` already follow.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -42,7 +44,7 @@ use sha2::{Digest, Sha256};
 use crate::diff::parse_instant;
 use crate::model::{RunModel, StepInterval, ended_outcome, run_totals};
 use crate::observe::duration_seconds;
-use crate::phase::{PhaseRecord, PhaseUsual, phase_usuals, record_phases, run_eta};
+use crate::phase::{PhaseRecord, PhaseUsual, RunEta, phase_usuals, record_phases, run_eta};
 use crate::plan::PlanTree;
 
 /// The history record's own `v` (format version) -- a line with any
@@ -1025,10 +1027,31 @@ pub struct DocumentStats {
     /// Keyed the same way [`HistoryRecord::steps`] is -- pooled
     /// across *every* ok run of this document path, any hash
     /// (DESIGN.md's "earlier versions" pooling).
-    pub per_step: BTreeMap<String, StepStats>,
+    /// Shared with the header of every frame, never copied into it.
+    pub per_step: Arc<BTreeMap<String, StepStats>>,
     /// Each phase's usual time and how often it did work, in plan
     /// order, over the same runs `per_step` pools.
-    pub phases: Vec<PhaseUsual>,
+    pub phases: Arc<Vec<PhaseUsual>>,
+    run_figures: RefCell<Option<RunFigures>>,
+}
+
+/// What a run's figures against its document's history come from. They
+/// change with what osi observes of the run, not with the time, so one
+/// observation works them out once however often it is drawn.
+#[derive(Debug, Clone)]
+struct RunFigures {
+    /// [`RunModel::revision`] and [`PlanTree::id`].
+    of: (u64, u64),
+    eta: RunEta,
+    finished_steps: StepsUsage,
+}
+
+/// The finished steps that have a usual figure: the tokens they used,
+/// and the sum of those figures.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct StepsUsage {
+    used: u64,
+    usual: u64,
 }
 
 /// The newest `limit` successful runs of `records`, newest first --
@@ -1174,8 +1197,9 @@ pub fn compute_stats(
     DocumentStats {
         same_hash_ok_count,
         whole_run,
-        per_step,
-        phases: phase_usuals(records, plan),
+        per_step: Arc::new(per_step),
+        phases: Arc::new(phase_usuals(records, plan)),
+        run_figures: RefCell::default(),
     }
 }
 
@@ -1198,8 +1222,19 @@ pub fn apply_history_to_header(
     header.history_usual_total_s = stats.whole_run.map(|r| r.p50_s);
     header.history_usual_total_tokens = stats.whole_run.and_then(|r| r.tokens_p50);
     header.history_same_hash_count = Some(stats.same_hash_ok_count);
-    header.history_step_usual = stats.per_step.clone();
-    header.history_phases = stats.phases.clone();
+    header.history_step_usual = Arc::clone(&stats.per_step);
+    header.history_phases = Arc::clone(&stats.phases);
+
+    let mut run_figures = stats.run_figures.borrow_mut();
+    let of = (model.revision(), plan.id());
+    let figures = match run_figures.take() {
+        Some(figures) if figures.of == of => figures,
+        _ => RunFigures {
+            of,
+            eta: run_eta(&stats.phases, model, plan),
+            finished_steps: finished_steps_usage(header, model, plan),
+        },
+    };
 
     let ended = state.is_some_and(crate::model::run_ended) || model.run_ended_by_events();
     let knows_a_phase = stats.phases.iter().any(|phase| phase.usual_s.is_some());
@@ -1208,15 +1243,15 @@ pub fn apply_history_to_header(
         header.history_eta_ts = header.run_end_ts.clone().filter(|_| knows_a_phase);
         header.history_eta_rarer = Vec::new();
     } else {
-        let eta = run_eta(&stats.phases, state, model, plan, now);
-        header.history_eta_ts = eta.eta_ts(now);
-        header.history_eta_rarer = eta.rarer;
+        header.history_eta_ts = figures.eta.eta_ts(now);
+        header.history_eta_rarer = figures.eta.rarer.clone();
     }
     let succeeded = match state.filter(|state| crate::model::run_ended(state)) {
         Some(state) => matches!(ended_outcome(state), crate::model::EndedOutcome::Ok),
         None => model.run_end_ok() == Some(true),
     };
-    header.usual_dev_pct = usual_dev_pct(header, model, plan, succeeded);
+    header.usual_dev_pct = usual_dev_pct(header, figures.finished_steps, succeeded);
+    *run_figures = Some(figures);
 }
 
 /// The run's deviation from its usual tokens, in percent. While it
@@ -1228,26 +1263,33 @@ pub fn apply_history_to_header(
 /// version of the document has run too few times to have a usual run.
 fn usual_dev_pct(
     header: &crate::render::Header,
-    model: &RunModel,
-    plan: &PlanTree,
+    finished_steps: StepsUsage,
     succeeded: bool,
 ) -> Option<f64> {
     let usual_run = header.history_usual_total_tokens.filter(|_| succeeded);
-    let (used, usual) = match usual_run {
-        Some(usual) => (header.tokens_sent + header.tokens_received, usual),
-        None => model
-            .step_intervals()
-            .iter()
-            .filter_map(|iv| {
-                if iv.tokens_sent.is_none() && iv.tokens_received.is_none() {
-                    return None;
-                }
-                let used = iv.tokens_sent.unwrap_or(0) + iv.tokens_received.unwrap_or(0);
-                Some((used, step_usual_tokens(&iv.path, plan, header)?))
-            })
-            .fold((0, 0), |(a, b), (used, usual)| (a + used, b + usual)),
-    };
+    let StepsUsage { used, usual } = usual_run.map_or(finished_steps, |usual| StepsUsage {
+        used: header.tokens_sent + header.tokens_received,
+        usual,
+    });
     (usual > 0).then(|| (used as f64 - usual as f64) / usual as f64 * 100.0)
+}
+
+fn finished_steps_usage(
+    header: &crate::render::Header,
+    model: &RunModel,
+    plan: &PlanTree,
+) -> StepsUsage {
+    let mut sum = StepsUsage { used: 0, usual: 0 };
+    for iv in model.step_intervals() {
+        if iv.tokens_sent.is_none() && iv.tokens_received.is_none() {
+            continue;
+        }
+        if let Some(usual) = step_usual_tokens(&iv.path, plan, header) {
+            sum.used += iv.tokens_sent.unwrap_or(0) + iv.tokens_received.unwrap_or(0);
+            sum.usual += usual;
+        }
+    }
+    sum
 }
 
 /// A step's usual tokens, unless all history has for it is what it
@@ -2072,7 +2114,7 @@ mod tests {
             &[],
         )
         .header;
-        header.history_step_usual.insert(
+        Arc::make_mut(&mut header.history_step_usual).insert(
             "a".to_string(),
             StepStats {
                 tokens_p50: Some(100),
@@ -2082,27 +2124,93 @@ mod tests {
         (header, model, plan)
     }
 
+    fn steps_dev_pct(
+        header: &crate::render::Header,
+        model: &RunModel,
+        plan: &PlanTree,
+    ) -> Option<f64> {
+        usual_dev_pct(header, finished_steps_usage(header, model, plan), false)
+    }
+
+    /// A tile drawn again with nothing new observed keeps the figures it
+    /// has, and its ETA still moves with the time; the next observation
+    /// works them out again.
+    #[test]
+    fn a_tile_works_its_history_figures_out_once_per_observation() {
+        let (header, mut model, plan) = header_and_model_with_one_known_step();
+        let usual = PhaseUsual {
+            name: "b".to_string(),
+            usual_s: Some(60.0),
+            worked_runs: 3,
+            runs: 3,
+        };
+        let stats = DocumentStats {
+            per_step: Arc::clone(&header.history_step_usual),
+            phases: Arc::new(vec![usual]),
+            ..Default::default()
+        };
+        let state = json!({"prime": {"b": {"value": null, "meta": {
+            "created_at": "2026-01-01T00:00:00Z", "completed_at": null
+        }}}});
+        let draw = |model: &mut RunModel, state: &Value, now: &str| {
+            let utc = chrono::FixedOffset::east_opt(0).unwrap();
+            let tape = crate::screens::Screen::Tape;
+            crate::multi::build_tile(
+                "do.yml",
+                "",
+                &plan,
+                model,
+                Some(state),
+                tape,
+                &utc,
+                now,
+                Some(&stats),
+            )
+            .header
+        };
+        let first = draw(&mut model, &state, "2026-01-01T00:00:10Z");
+        assert_eq!(first.usual_dev_pct, Some(50.0));
+        assert!(Arc::ptr_eq(&first.history_step_usual, &stats.per_step));
+
+        // Figures no run would give, to tell kept ones from new ones.
+        let kept = StepsUsage { used: 3, usual: 1 };
+        stats
+            .run_figures
+            .borrow_mut()
+            .as_mut()
+            .unwrap()
+            .finished_steps = kept;
+        let again = draw(&mut model, &state, "2026-01-01T00:02:00Z");
+        assert_eq!(again.usual_dev_pct, Some(200.0));
+        assert_ne!(again.history_eta_ts, first.history_eta_ts);
+
+        let mut finished = state.clone();
+        finished["prime"]["b"]["meta"]["completed_at"] = json!("2026-01-01T00:02:00Z");
+        let next = draw(&mut model, &finished, "2026-01-01T00:02:01Z");
+        assert_eq!(next.usual_dev_pct, Some(50.0));
+    }
+
     /// Issue #951: a finished step with no usual figure is on neither
     /// side of the comparison.
     #[test]
     fn usual_dev_pct_leaves_out_a_step_history_doesnt_know() {
         let (mut header, model, plan) = header_and_model_with_one_known_step();
-        assert_eq!(usual_dev_pct(&header, &model, &plan, false), Some(50.0));
+        assert_eq!(steps_dev_pct(&header, &model, &plan), Some(50.0));
         // Nor does the whole usual run stand in for the steps so far.
         header.history_usual_total_tokens = Some(18_300);
-        assert_eq!(usual_dev_pct(&header, &model, &plan, false), Some(50.0));
-        header.history_step_usual.clear();
-        assert_eq!(usual_dev_pct(&header, &model, &plan, false), None);
+        assert_eq!(steps_dev_pct(&header, &model, &plan), Some(50.0));
+        Arc::make_mut(&mut header.history_step_usual).clear();
+        assert_eq!(steps_dev_pct(&header, &model, &plan), None);
         // A step history only knows folded into `(other)`: the total
         // of many steps is no step's own usual figure.
-        header.history_step_usual.insert(
+        Arc::make_mut(&mut header.history_step_usual).insert(
             OTHER_STEP.to_string(),
             StepStats {
                 tokens_p50: Some(5),
                 ..Default::default()
             },
         );
-        assert_eq!(usual_dev_pct(&header, &model, &plan, false), None);
+        assert_eq!(steps_dev_pct(&header, &model, &plan), None);
     }
 
     /// Issue #951: only a run that succeeded compares as a whole with
@@ -2141,9 +2249,15 @@ mod tests {
     fn usual_dev_pct_falls_back_to_the_steps_without_a_usual_run() {
         let (mut header, model, plan) = header_and_model_with_one_known_step();
         header.history_usual_total_tokens = Some(18_300);
-        assert_eq!(usual_dev_pct(&header, &model, &plan, true), Some(-50.0));
+        assert_eq!(
+            usual_dev_pct(&header, finished_steps_usage(&header, &model, &plan), true),
+            Some(-50.0)
+        );
         header.history_usual_total_tokens = None;
-        assert_eq!(usual_dev_pct(&header, &model, &plan, true), Some(50.0));
+        assert_eq!(
+            usual_dev_pct(&header, finished_steps_usage(&header, &model, &plan), true),
+            Some(50.0)
+        );
     }
 
     /// Past the interval log's own cap (issue #649), a dropped

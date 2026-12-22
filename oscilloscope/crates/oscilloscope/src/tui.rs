@@ -4717,7 +4717,7 @@ mod detail_renderer_tests {
             innermost_loop_eta_ts: None,
             history_eta_ts: None,
             history_eta_rarer: Vec::new(),
-            history_phases: Vec::new(),
+            history_phases: Default::default(),
             usual_dev_pct: None,
             history_usual_total_s: None,
             history_usual_total_tokens: None,
@@ -25065,7 +25065,7 @@ mod highlight_tests {
                 innermost_loop_eta_ts: None,
                 history_eta_ts: None,
                 history_eta_rarer: Vec::new(),
-                history_phases: Vec::new(),
+                history_phases: Default::default(),
                 usual_dev_pct: None,
                 history_usual_total_s: None,
                 history_usual_total_tokens: None,
@@ -26666,7 +26666,7 @@ mod tape_frame_goldens {
                 innermost_loop_eta_ts: None,
                 history_eta_ts: None,
                 history_eta_rarer: Vec::new(),
-                history_phases: Vec::new(),
+                history_phases: Default::default(),
                 usual_dev_pct: None,
                 history_usual_total_s: None,
                 history_usual_total_tokens: None,
@@ -27108,7 +27108,7 @@ mod tape_frame_goldens {
             oscilloscope_core::screens::Screen::Tape,
             &zone,
             now,
-            history_stats.as_ref(),
+            history_stats.as_deref(),
         );
         let oscilloscope_core::multi::TileScreen::Tape(tape) = &render.screen else {
             panic!("expected a Tape tile");

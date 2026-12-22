@@ -9,6 +9,7 @@
 use std::cell::RefCell;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use oscilloscope_core::history::{self, DocumentStats, HistoryRecord};
 use oscilloscope_core::model::RunModel;
@@ -106,8 +107,8 @@ fn resolve_watch_document_path(
 /// watch can learn the document's plan only after its first redraw.
 struct CachedStats {
     document_hash: Option<String>,
-    plan_paths: Vec<String>,
-    stats: DocumentStats,
+    plan_id: u64,
+    stats: Rc<DocumentStats>,
 }
 
 /// Run history's own state for one `osi`/`osi watch` invocation
@@ -230,27 +231,36 @@ impl HistoryHandle {
         }
     }
 
-    fn cached_stats(&self, current_hash: Option<&str>, plan: &PlanTree) -> Option<DocumentStats> {
+    fn cached_stats(
+        &self,
+        current_hash: Option<&str>,
+        plan: &PlanTree,
+    ) -> Option<Rc<DocumentStats>> {
         let dir = self.dir.as_ref()?;
-        let document = self.document.borrow().clone()?;
+        let document = self.document.borrow();
+        let document = document.as_ref()?;
         if self.records.borrow().is_none() {
-            *self.records.borrow_mut() = Some(history::read_records(dir, &document));
+            *self.records.borrow_mut() = Some(history::read_records(dir, document));
         }
         let up_to_date = self.stats.borrow().as_ref().is_some_and(|cached| {
-            cached.document_hash.as_deref() == current_hash && cached.plan_paths == plan.all_paths()
+            cached.document_hash.as_deref() == current_hash && cached.plan_id == plan.id()
         });
         if !up_to_date {
             let records = self.records.borrow();
             *self.stats.borrow_mut() = Some(CachedStats {
                 document_hash: current_hash.map(str::to_string),
-                plan_paths: plan.all_paths().to_vec(),
-                stats: history::compute_stats(records.as_ref().unwrap(), current_hash, plan),
+                plan_id: plan.id(),
+                stats: Rc::new(history::compute_stats(
+                    records.as_ref().unwrap(),
+                    current_hash,
+                    plan,
+                )),
             });
         }
         self.stats
             .borrow()
             .as_ref()
-            .map(|cached| cached.stats.clone())
+            .map(|cached| Rc::clone(&cached.stats))
     }
 
     /// What this document's past runs say (issue #649) -- `None` with
@@ -260,7 +270,7 @@ impl HistoryHandle {
         &self,
         state: Option<&serde_json::Value>,
         plan: &PlanTree,
-    ) -> Option<DocumentStats> {
+    ) -> Option<Rc<DocumentStats>> {
         self.ensure_document(state);
         let current_hash = state?
             .pointer("/runtime/last_run/document_hash")
@@ -420,6 +430,26 @@ mod tests {
         );
 
         assert_eq!(rendered.header.history_same_hash_count, Some(1));
+    }
+
+    /// Every frame reads the same statistics; another plan, which a watch
+    /// can learn mid-run, has its own.
+    #[test]
+    fn the_statistics_are_shared_until_the_plan_changes() {
+        let history_dir = tempfile::tempdir().unwrap();
+        let handle = HistoryHandle::for_run(
+            Some(history_dir.path().to_path_buf()),
+            "/doc.yml".to_string(),
+            None,
+            None,
+        );
+        let state = serde_json::json!({"runtime": {"last_run": {"document_hash": "h1"}}});
+        let plan = PlanTree::empty();
+        let first = handle.stats(Some(&state), &plan).unwrap();
+        let again = handle.stats(Some(&state), &plan).unwrap();
+        assert!(Rc::ptr_eq(&first, &again));
+        let other = handle.stats(Some(&state), &PlanTree::empty()).unwrap();
+        assert!(!Rc::ptr_eq(&first, &other));
     }
 
     #[test]

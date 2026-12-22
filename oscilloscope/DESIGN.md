@@ -1760,6 +1760,10 @@ shows its end time, so the `tape--ended--120x30` and
 `tape--failed--120x30` frames, which were drawn with `ETA —`, now show
 `12:50:52` and `12:48:49`, their runs' end times. With no usual time for
 any phase there is no ETA: the row reads `ETA —`, for an ended run too.
+What is left, and the finished steps' part of `% Usual` below, are worked
+out once per observation (`RunModel::revision`), on the All screen once
+per tile; a frame that draws the same observation again only adds the
+time.
 
 **`% Usual`** (`Header::usual_dev_pct`) is one figure on every screen:
 what the finished steps that have a usual figure used, against the sum

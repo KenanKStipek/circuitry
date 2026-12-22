@@ -6491,8 +6491,8 @@ impl AllRunSlot {
         run_index: usize,
     ) -> tui::AllTile {
         let engine_label = self.run.engine.clone().unwrap_or_else(|| "cof".to_string());
-        // Issue #712: resolved fresh every redraw, the same way a
-        // single-run attach's own `apply_history` already is -- `None`
+        // Issue #712: the handle's own statistics, shared, the same way
+        // a single-run attach's own `apply_history` reads them -- `None`
         // with no history handle at all (the document isn't known
         // yet), or with history off.
         let history_stats = self
@@ -6508,7 +6508,7 @@ impl AllRunSlot {
             screen,
             &LocalZone,
             now,
-            history_stats.as_ref(),
+            history_stats.as_deref(),
         );
         tui::AllTile {
             document_label: self.document_label.clone(),

@@ -7,6 +7,7 @@
 //! its own just as well.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use serde_json::Value;
 
@@ -306,7 +307,7 @@ pub struct Header {
     pub history_eta_rarer: Vec<crate::phase::RarerPhase>,
     /// Every phase's usual time and how often it did work, in plan
     /// order. Empty below three successful runs of this document.
-    pub history_phases: Vec<crate::phase::PhaseUsual>,
+    pub history_phases: Arc<Vec<crate::phase::PhaseUsual>>,
     /// The run's deviation from its usual tokens, in percent, the same
     /// on every screen. While the run goes it covers the finished steps
     /// that have a usual figure, and is `None` before the first one;
@@ -333,7 +334,7 @@ pub struct Header {
     /// steps`] is -- pooled across every ok run of this document
     /// path, any hash ("earlier versions" pooling). Empty when
     /// history is off or there's no document yet.
-    pub history_step_usual: std::collections::BTreeMap<String, crate::history::StepStats>,
+    pub history_step_usual: Arc<BTreeMap<String, crate::history::StepStats>>,
     /// The latest report seen, once at least one has arrived (#610)
     /// -- a front end shows this in the header's own status-line
     /// slot, in place of `run_id`, for the rest of the run. `None`
@@ -1975,7 +1976,7 @@ fn build_header(
         // caller, directly on the `Header` this returns.
         history_eta_ts: None,
         history_eta_rarer: Vec::new(),
-        history_phases: Vec::new(),
+        history_phases: Default::default(),
         usual_dev_pct: None,
         history_usual_total_s: None,
         history_usual_total_tokens: None,

@@ -12,7 +12,7 @@ use serde_json::Value;
 
 use crate::diff::parse_instant;
 use crate::history::{HistoryRecord, NEWEST_RUNS_FOR_STATS, P50_MIN_RUNS, newest_ok};
-use crate::model::{NodeMeta, RunModel, flatten_state, run_ended, subtree_entries};
+use crate::model::{NodeMeta, RunModel, flatten_state};
 use crate::observe::duration_seconds;
 use crate::plan::{PlanEntryKind, PlanTree};
 use crate::render::{RowKind, row_kind_for};
@@ -47,21 +47,33 @@ pub struct RarerPhase {
     pub runs: usize,
 }
 
-/// What is left of a running run.
+/// What is left of a running run, as of what osi last observed of it.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct RunEta {
-    /// `None` when no phase has a usual time, or the run has ended.
-    pub remaining_s: Option<f64>,
-    /// In plan order; never part of `remaining_s`.
+    /// When each running phase started, and its usual time.
+    running: Vec<(String, f64)>,
+    /// The usual time of the phases still ahead. `None` when no phase
+    /// has a usual time, or the run has ended.
+    waiting_s: Option<f64>,
+    /// In plan order; never part of the ETA.
     pub rarer: Vec<RarerPhase>,
 }
 
 impl RunEta {
+    /// The largest remainder of the running phases, plus the phases
+    /// still ahead.
+    pub fn remaining_s(&self, now: &str) -> Option<f64> {
+        let running_left_s = self.running.iter().map(|(start_ts, usual_s)| {
+            usual_s - duration_seconds(start_ts, now).unwrap_or(0.0).max(0.0)
+        });
+        Some(running_left_s.fold(0.0, f64::max) + self.waiting_s?)
+    }
+
     /// The ETA as a clock time, to the nearest second: a clock time is
     /// drawn without its fraction, which would show it up to a second
     /// early.
     pub fn eta_ts(&self, now: &str) -> Option<String> {
-        let left = chrono::Duration::milliseconds((self.remaining_s? * 1000.0).round() as i64);
+        let left = chrono::Duration::milliseconds((self.remaining_s(now)? * 1000.0).round() as i64);
         Some((parse_instant(now)? + left).round_subsecs(0).to_rfc3339())
     }
 }
@@ -265,44 +277,17 @@ fn median(sorted: &[f64]) -> Option<f64> {
     Some((sorted[sorted.len() / 2 - 1] + upper) / 2.0)
 }
 
-/// When `path`, a phase of the running run, started.
-fn phase_started_at(
-    path: &str,
-    flat: &BTreeMap<String, NodeMeta>,
-    model: &RunModel,
-) -> Option<String> {
-    flat.get(path)
-        .and_then(|node| node.created_at.clone())
-        .or_else(|| model.event_started_at(path).map(str::to_string))
-        .or_else(|| {
-            subtree_entries(path, flat)
-                .filter_map(|(_, node)| node.created_at.clone())
-                .min_by_key(|ts| parse_instant(ts))
-        })
-}
-
-/// What is left of the run at `now`: the running phase's usual time
-/// less the time it has taken (the largest such remainder when several
-/// run at once), plus the usual time of every waiting phase that did
-/// work in at least half of the runs.
-pub fn run_eta(
-    phases: &[PhaseUsual],
-    state: Option<&Value>,
-    model: &RunModel,
-    plan: &PlanTree,
-    now: &str,
-) -> RunEta {
-    if state.is_some_and(run_ended) || model.run_ended_by_events() {
+/// What is left of the run: the running phases, and every waiting phase
+/// that did work in at least half of the runs. It holds until `model`
+/// observes something new; only [`RunEta::remaining_s`] needs the time.
+pub fn run_eta(phases: &[PhaseUsual], model: &RunModel, plan: &PlanTree) -> RunEta {
+    if model.run_ended_by_events() || phases.iter().all(|phase| phase.usual_s.is_none()) {
         return RunEta::default();
     }
-    if phases.iter().all(|phase| phase.usual_s.is_none()) {
-        return RunEta::default();
-    }
-    let flat = state.map(flatten_state).unwrap_or_default();
     let paths: Vec<String> = phases.iter().map(|p| format!("prime.{}", p.name)).collect();
-    let started: Vec<Option<String>> = paths
+    let started: Vec<Option<&str>> = phases
         .iter()
-        .map(|path| phase_started_at(path, &flat, model))
+        .map(|phase| model.phase_started_at(&phase.name))
         .collect();
     let started_paths: HashSet<&str> = paths
         .iter()
@@ -312,21 +297,18 @@ pub fn run_eta(
         .collect();
     let last_started = started.iter().rposition(Option::is_some);
 
-    let mut running_left_s = 0.0f64;
+    let mut running = Vec::new();
     let mut waiting_s = 0.0;
     let mut rarer = Vec::new();
     for (index, phase) in phases.iter().enumerate() {
-        let path = paths[index].as_str();
-        if let Some(start_ts) = &started[index] {
-            let ended = flat.get(path).is_some_and(|n| n.completed_at.is_some())
-                || model.path_ended_by_events(path);
-            if let (false, Some(usual_s)) = (ended, phase.usual_s) {
-                let taken_s = duration_seconds(start_ts, now).unwrap_or(0.0).max(0.0);
-                running_left_s = running_left_s.max(usual_s - taken_s);
+        if let Some(start_ts) = started[index] {
+            if let (false, Some(usual_s)) = (model.phase_ended(&phase.name), phase.usual_s) {
+                running.push((start_ts.to_string(), usual_s));
             }
             continue;
         }
         // The run went past it, or took the other branch.
+        let path = paths[index].as_str();
         let passed = if plan.has_plan() {
             plan.later_siblings(path)
                 .iter()
@@ -350,7 +332,8 @@ pub fn run_eta(
         }
     }
     RunEta {
-        remaining_s: Some(running_left_s + waiting_s),
+        running,
+        waiting_s: Some(waiting_s),
         rarer,
     }
 }
@@ -516,7 +499,9 @@ mod tests {
             }}
         }});
         let now = "2026-10-08T17:48:02Z";
-        let eta = run_eta(&phases, Some(&state), &RunModel::new(), &plan, now);
+        let mut model = RunModel::new();
+        model.observe(&state, &plan, crate::model::ProcessState::Running);
+        let eta = run_eta(&phases, &model, &plan);
         let utc = chrono::FixedOffset::east_opt(0).unwrap();
         assert_eq!(
             crate::format::format_clock_time(&eta.eta_ts(now).unwrap(), &utc).as_deref(),
@@ -643,15 +628,18 @@ mod tests {
         (model, "2026-01-01T00:00:15Z")
     }
 
-    fn remaining(phases: &[PhaseUsual], names: &[&str]) -> RunEta {
+    /// The ETA of that run, and what is left of it.
+    fn remaining(phases: &[PhaseUsual], names: &[&str]) -> (RunEta, Option<f64>) {
         let (model, now) = model_running_the_second_phase();
-        run_eta(phases, None, &model, &plan_of(names), now)
+        let eta = run_eta(phases, &model, &plan_of(names));
+        let left_s = eta.remaining_s(now);
+        (eta, left_s)
     }
 
     #[test]
     fn half_the_runs_is_enough_to_count_in_the_eta() {
         let names = ["finished", "running", "half", "rare", "never", "rarer"];
-        let eta = remaining(
+        let (eta, left_s) = remaining(
             &[
                 usual("finished", 100.0, 10, 10),
                 usual("running", 12.0, 10, 10),
@@ -662,7 +650,7 @@ mod tests {
             ],
             &names,
         );
-        assert_eq!(eta.remaining_s, Some(7.0 + 3.0));
+        assert_eq!(left_s, Some(7.0 + 3.0));
         let named: Vec<&str> = eta.rarer.iter().map(|p| p.name.as_str()).collect();
         assert_eq!(named, ["rare", "rarer"], "in plan order");
     }
@@ -672,7 +660,7 @@ mod tests {
     #[test]
     fn a_running_phase_past_its_usual_time_adds_nothing() {
         let names = ["finished", "running", "next"];
-        let eta = remaining(
+        let (_, left_s) = remaining(
             &[
                 usual("finished", 5.0, 3, 3),
                 usual("running", 2.0, 3, 3),
@@ -680,7 +668,7 @@ mod tests {
             ],
             &names,
         );
-        assert_eq!(eta.remaining_s, Some(4.0));
+        assert_eq!(left_s, Some(4.0));
     }
 
     #[test]
@@ -693,8 +681,8 @@ mod tests {
             usual("beside", 25.0, 3, 3),
         ];
         let plan = plan_of(&["finished", "running", "beside"]);
-        let eta = run_eta(&phases, None, &model, &plan, now);
-        assert_eq!(eta.remaining_s, Some(20.0));
+        let eta = run_eta(&phases, &model, &plan);
+        assert_eq!(eta.remaining_s(now), Some(20.0));
     }
 
     /// A phase the run went past without starting it isn't ahead.
@@ -706,28 +694,26 @@ mod tests {
             usual("skipped_rare", 60.0, 1, 3),
             usual("running", 12.0, 3, 3),
         ];
-        let eta = remaining(&phases, &["finished", "skipped", "skipped_rare", "running"]);
-        assert_eq!(eta.remaining_s, Some(7.0));
+        let (eta, left_s) = remaining(&phases, &["finished", "skipped", "skipped_rare", "running"]);
+        assert_eq!(left_s, Some(7.0));
         assert_eq!(eta.rarer, Vec::new());
     }
 
     #[test]
     fn there_is_no_eta_with_no_usual_time_or_no_run_left() {
-        let (model, now) = model_running_the_second_phase();
+        let (mut model, now) = model_running_the_second_phase();
         let plan = plan_of(&["finished", "running"]);
-        assert_eq!(run_eta(&[], None, &model, &plan, now).eta_ts(now), None);
+        assert_eq!(run_eta(&[], &model, &plan).eta_ts(now), None);
         let unknown = [usual("running", 0.0, 0, 10)];
-        assert_eq!(
-            run_eta(&unknown, None, &model, &plan, now),
-            RunEta::default()
-        );
-        let ended = json!({"prime": {}, "runtime": {"last_run": {
-            "started_at": "2026-01-01T00:00:00Z", "completed_at": "2026-01-01T00:00:12Z"
-        }}});
+        assert_eq!(run_eta(&unknown, &model, &plan), RunEta::default());
         let known = [usual("running", 12.0, 10, 10)];
-        assert_eq!(
-            run_eta(&known, Some(&ended), &model, &plan, now),
-            RunEta::default()
-        );
+        assert!(run_eta(&known, &model, &plan).eta_ts(now).is_some());
+        model.observe_event(&Event::RunEnd {
+            ts: now.to_string(),
+            ok: true,
+            error: None,
+            signal: None,
+        });
+        assert_eq!(run_eta(&known, &model, &plan), RunEta::default());
     }
 }

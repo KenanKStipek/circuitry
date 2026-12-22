@@ -7308,7 +7308,7 @@ mod tests {
             innermost_loop_eta_ts: Some("2026-10-08T11:58:00Z".to_string()),
             history_eta_ts: None,
             history_eta_rarer: Vec::new(),
-            history_phases: Vec::new(),
+            history_phases: Default::default(),
             usual_dev_pct: None,
             history_usual_total_s: None,
             history_usual_total_tokens: None,

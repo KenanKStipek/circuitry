@@ -1298,12 +1298,65 @@ enum EventEnd {
     Err(Option<String>),
 }
 
+/// A number no earlier call in this process returned.
+pub(crate) fn next_id() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+/// What the state last observed says of one step of the run's own level.
+#[derive(Debug, Default, PartialEq)]
+struct PhaseNode {
+    created_at: Option<String>,
+    ended: bool,
+    /// The earliest `created_at` under it, while it has none itself.
+    first_below: Option<String>,
+}
+
+fn phase_nodes(flat: &BTreeMap<String, NodeMeta>) -> BTreeMap<String, PhaseNode> {
+    let mut phases: BTreeMap<String, PhaseNode> = BTreeMap::new();
+    for (path, node) in flat {
+        let Some(relative) = path.strip_prefix("prime.") else {
+            continue;
+        };
+        let Some((name, _)) = relative.split_once('.') else {
+            let phase = PhaseNode {
+                created_at: node.created_at.clone(),
+                ended: node.completed_at.is_some(),
+                first_below: None,
+            };
+            phases.insert(relative.to_string(), phase);
+            continue;
+        };
+        // A path sorts before every path under it.
+        if !phases.contains_key(name) {
+            phases.insert(name.to_string(), PhaseNode::default());
+        }
+        let phase = phases.get_mut(name).expect("inserted above");
+        if phase.created_at.is_some() {
+            continue;
+        }
+        if let Some(ts) = &node.created_at {
+            let earlier = phase.first_below.as_deref().is_none_or(|first| {
+                crate::diff::parse_instant(ts) < crate::diff::parse_instant(first)
+            });
+            if earlier {
+                phase.first_below = Some(ts.clone());
+            }
+        }
+    }
+    phases
+}
+
 /// Tracks per-path status across a run's observations, from state alone
 /// (DESIGN.md §2.1's "From state alone (best effort)" rules) plus
 /// whatever `--events` has arrived (#419): a stream from a `cof`
 /// without `--events` simply never calls `observe_event`, so every
 /// status still comes from `observe`'s own state-only rules.
 pub struct RunModel {
+    /// [`Self::revision`].
+    revision: u64,
+    phase_nodes: BTreeMap<String, PhaseNode>,
     last_created_at: BTreeMap<String, String>,
     /// A path's own `created_at` the last time it was seen not running
     /// with an error set -- a later running sighting with the *same*
@@ -1877,6 +1930,8 @@ pub struct ProgressSample {
 impl RunModel {
     pub fn new() -> Self {
         RunModel {
+            revision: next_id(),
+            phase_nodes: BTreeMap::new(),
             last_created_at: BTreeMap::new(),
             last_failed_created_at: BTreeMap::new(),
             dispatch: BTreeMap::new(),
@@ -1930,9 +1985,32 @@ impl RunModel {
         }
     }
 
+    /// Changes when the run's phases or [`Self::step_intervals`] may
+    /// have, never on a redraw of the same state. No two models share
+    /// one, so figures worked out at a revision hold while it is the
+    /// model's.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// When the phase `name` started: its own node's time, else its
+    /// `start` event's, else the earliest under it.
+    pub(crate) fn phase_started_at(&self, name: &str) -> Option<&str> {
+        let node = self.phase_nodes.get(name);
+        node.and_then(|node| node.created_at.as_deref())
+            .or_else(|| self.event_started_at(&format!("prime.{name}")))
+            .or_else(|| node.and_then(|node| node.first_below.as_deref()))
+    }
+
+    pub(crate) fn phase_ended(&self, name: &str) -> bool {
+        self.phase_nodes.get(name).is_some_and(|node| node.ended)
+            || self.path_ended_by_events(&format!("prime.{name}"))
+    }
+
     /// Feeds one parsed `--events` line in (DESIGN.md §2.1's "With
     /// events (exact)" table, §3's ordering/abort rules).
     pub fn observe_event(&mut self, event: &Event) {
+        self.revision = next_id();
         match event {
             Event::Dispatch {
                 path,
@@ -2514,6 +2592,7 @@ impl RunModel {
     /// #780) can find it in one lookup, never a scan of the whole
     /// log.
     fn push_step_interval(&mut self, interval: StepInterval) {
+        self.revision = next_id();
         let has_tokens = interval.tokens_sent.is_some() && interval.tokens_received.is_some();
         // Issue #872: counted here, before the cap check below, so a
         // pass dropped once the log is full still grows Totals --
@@ -2696,6 +2775,7 @@ impl RunModel {
                 .get_mut(path)
                 .and_then(Vec::pop)
             {
+                self.revision = next_id();
                 let interval = &mut self.step_intervals[index];
                 self.seen_cost.remove(interval);
                 interval.tokens_sent = tokens_sent;
@@ -3181,6 +3261,11 @@ impl RunModel {
         process: ProcessState,
     ) -> BTreeMap<String, RowStatus> {
         let flat = flatten_state(state);
+        let phase_nodes = phase_nodes(&flat);
+        if phase_nodes != self.phase_nodes {
+            self.phase_nodes = phase_nodes;
+            self.revision = next_id();
+        }
         let mut rows = BTreeMap::new();
 
         for (path, node) in &flat {
