@@ -375,16 +375,23 @@ list's own bottom border. `p` puts a line under each prompt with the
 start of what it was sent, or the end of its reply while it runs; `t`
 swaps the tokens for each row's difference from its usual, once there
 are three finished runs of the same document. The detail pane shows the
-selected row's status, type, tokens, its usual tokens and how this run
-compares, its share of the run's tokens so far, and the prompt sent and
-the reply in full.
+selected row's description, status, type, tokens, its usual tokens and
+how this run compares, its share of the run's tokens so far, and the
+prompt sent and then the reply, both in full. A tool has its command,
+exit code and the last 20 lines it printed. A phase has its time, its
+usual time with the range over the past runs and in how many of them it
+did work, its tokens and its cost. Once the run has ended, the pane is
+the run's until you select a row, with the error of every handled
+failure. `tab` gives the pane the focus, so that `↑↓`, `PgUp`/`PgDn` and
+`Home`/`End` scroll it. Below 100 columns there is no pane: `enter`
+opens a step in place of the list.
 
 A running prompt's own row reads what it is doing and what it has
 received so far: `thinking 2.0s`, then `writing · 246 t`. The Totals
 row draws the running estimate in the faint style and adds it to the
 exact total, settling to the normal style the moment the prompt
-finishes. The detail pane's own Live
-block shows First Token, Received, Sent and Attempt for a running
+finishes. The detail pane follows the end of the reply so far until you
+scroll it. Its own Live block shows First token, Received, Sent and Attempt for a running
 prompt (`no live figures from this adapter` for a non-streaming one)
 in place of the Tokens line, which has nothing exact to show yet.
 `osi watch` on `--events` alone drives the same figures from the
@@ -397,13 +404,14 @@ tools · 2 files +3 −1`.
 The detail pane, the full-screen step (shared by the Signal and the
 Store) and the Flow screen's own Selected pane all show the same
 Agent block for one: Asked, Turn, Tool, Tools, Context, Files,
-Tests, Said (the transcript's own last reply) and Cost, each left
+Tests, Said (the transcript's own last reply; not in the Tape's detail
+pane, which has the calls) and Cost (`≥` while it runs), each left
 out when the engine never reported it, followed by the transcript
 tail (every tailed tool call, newest at the bottom, a running one
 with its own elapsed, an ended one with `✓`/`✗` and its own
 duration). The tail keeps only as many of the newest calls as the
-pane's own height allows, with a leading `…` once either the read
-window or that height cut the list short.
+pane's own height allows, below a row counting the earlier ones
+(`… 77 earlier calls`).
 
 A running agent session's own tokens count everywhere too: the Tape
 row has them as a prompt's does, the Totals row and every share add the

@@ -147,7 +147,7 @@ row to be handed out, and the phases that were never reached have none.
 **Detail pane** (right, 69 columns at 187 and 44 at 120): the selected row's step.
 - The step's own `description:` comes first, wrapped in full. Then Status, Type, Tokens, Usual, Share, a tool's
   Command and Exit, then the prompt sent and the reply in full, each under a titled rule with its token count (`──
-  Reply · 41 t ──`). Keys are right-aligned and a value wraps under its own column.
+  Reply · 41 t ──`), in the lines they were written in: a line wider than the pane wraps on its own. Keys are right-aligned and a value wraps under its own column.
 - A running prompt has First token, Received and Sent in place of Tokens and Share, and `── Reply So Far ──`, which
   follows the end of the reply as it grows.
 - An agent has Cached after its Tokens, the part of its input read again from cache, and Asked, its prompt's first
@@ -186,7 +186,7 @@ time, tokens and reply are in osi's model today. New to the Tape:
 | cost of a step | `meta.cost_usd`; `meta.live.cost_usd` for a running agent |
 | item names | `meta.pass_labels`, else the loop's item, by the Flow's rule |
 | result | `meta.stdout`, the step's `value`, and an agent's `meta.raw` (`turns`, `tool_calls`, `files_changed`, `lines_added`, `lines_removed`) |
-| a failure's exit code | `meta.exit_code`; **missing** on a failed step in the fixture, where the code is only in the text of `meta.error` |
+| a failure's exit code | `meta.exit_code`; in a state from an older engine only in the text of `meta.error` |
 | an agent's tool calls | the transcript, which osi already reads into calls with target, outcome and time |
 | what the agent said before a call | the same transcript; osi keeps only the last reply, so each reply **has to be kept** with the call after it |
 
@@ -532,7 +532,8 @@ is named after the time: `ETA 17:49:29, +17s if fix runs (4 of 10)`.
 - **Phases:** each has a line of its own, always: glyph, name, time, and, when calls overlapped in it, how many ran
   at once at the most and how many rows are shown for them (`8 at once · 9 rows`). On its `─` span, `◆` marks a
   decision, `✗` a failure and `▲` a warning, at the moment it happened. The words of "Decisions under their phase" stand
-  beside the span, on the right, or on the left when the right has no room. A waiting phase has no span.
+  beside the span, on the right, or on the left when the right has no room, or on the line under the phase's when
+  neither side has. A waiting phase has no span.
 - **Calls:** a phase in which calls overlapped has its calls packed into rows below its line. Cells decide, not times. A
   bar starts in the cell its call starts in and leaves the cell before the one its call ends in blank; it is at least
   one cell long. In order of their start, each call takes the first row where it starts at least one blank cell after
@@ -1144,7 +1145,7 @@ carry one); no colour at all leaves bold, dim and the glyphs, which is why every
 | Usual tokens and time per step; usual total and wall time | Tape, Signal, Runs, totals, ETA | run history (`history.rs` records `tokens_sent`/`tokens_received` and timing per step) | a median-of-tokens query beside the p50/p90 times; whether a phase did work (§2.3); the ETA from the phases' usual times (§3.5) in place of the whole run's (#649) |
 | Engine, version, pid | header, Run Started | `run_start` (`engine`, `pid`, `orchestration`) | none |
 | Config file | the registry | known to osi when it launched the run | **not in `run_start`**: add `config`; the registry below carries it for attached runs |
-| Exit code of a failed tool | Tape result | `meta.exit_code` | **empty** on a failed step in the `lanes/` fixture; the code is only in the text of `meta.error` |
+| Exit code of a failed tool | Tape result | `meta.exit_code`; in a state from an older engine only in the text of `meta.error` | none |
 | What an agent said before each tool call | Tape, under a running agent | the transcript (`reply`, then `tool_start`) | osi keeps only the last reply |
 | Phase track, lanes and ETA of every run | Runs | the Flow's model (§2.3) | built today for the open run only |
 

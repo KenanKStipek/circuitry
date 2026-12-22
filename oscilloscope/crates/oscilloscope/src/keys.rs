@@ -414,13 +414,14 @@ pub struct App {
     /// no-op while this is false, since a pane the screen never
     /// draws has nothing to focus or scroll.
     pub tape_detail_visible: bool,
-    /// Whether `tui::draw_tape_detail`'s last draw found the Tape's
-    /// own detail pane focused (`pane == Pane::Details`) -- compared
-    /// against the pane's current focus on the next draw so that
-    /// pressing `Tab` into focus is told apart from a redraw of a
-    /// pane that was already focused, since only the former opens
-    /// on the whole text's own end.
-    pub tape_detail_pane_was_focused: bool,
+    /// What the Tape's detail pane showed when it was last drawn, and
+    /// whether its keys scrolled it then: a change of either opens it
+    /// afresh.
+    pub tape_detail_drawn: Option<(Option<String>, bool)>,
+    pub tape_detail_lines: Option<crate::tui::TapeDetailLines>,
+    /// How many times the event loop has built the Tape, so what a draw
+    /// keeps lasts until the next one. At 0 no draw keeps anything.
+    pub tape_build: u64,
 }
 
 impl App {
@@ -492,7 +493,9 @@ impl App {
             tape_list_start: None,
             tape_detail_bottom: usize::MAX,
             tape_detail_visible: true,
-            tape_detail_pane_was_focused: false,
+            tape_detail_drawn: None,
+            tape_detail_lines: None,
+            tape_build: 0,
         }
     }
 
@@ -2358,7 +2361,8 @@ pub(crate) fn tape_screen_of_wrapup() -> oscilloscope_core::screens::TapeScreen 
         status: StatusKind::Done,
         started: None,
         time_s: Some(2.0),
-        usual_s: None,
+        usual: None,
+        description: None,
         tokens: None,
         cost: StepCost::default(),
         made_of: "2 tools".to_string(),

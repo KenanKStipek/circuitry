@@ -448,7 +448,7 @@ impl Rows<'_> {
         }
         // History has a phase's usual time, and its usual tokens only
         // when the phase is one call.
-        let by_time = (phase.time_s.filter(|_| !live)).and_then(|s| percent(s, phase.usual_s?));
+        let by_time = (phase.time_s.filter(|_| !live)).and_then(|s| percent(s, phase.usual_s()?));
         let deviation = (phase.own_call.as_ref())
             .and_then(token_deviation)
             .or(by_time);
@@ -458,7 +458,7 @@ impl Rows<'_> {
             match &phase.own_call {
                 Some(call) if !live => self.result(&mut cells, x, call),
                 _ => {
-                    let usual = phase.usual_s.filter(|_| live);
+                    let usual = phase.usual_s().filter(|_| live);
                     let mut x = x;
                     if let Some(s) = usual {
                         x = cells.put(
