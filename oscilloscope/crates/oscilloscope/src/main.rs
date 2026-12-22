@@ -2205,8 +2205,15 @@ fn spawn_event_reader() -> EventReader {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         loop {
-            let event = event::read();
+            let mut event = event::read();
             let stop = event.is_err();
+            if let Ok(CEvent::Key(key)) = &mut event {
+                if let Some(esc) = keys::take_esc_read_with(key) {
+                    if tx.send(Ok(CEvent::Key(esc))).is_err() {
+                        break;
+                    }
+                }
+            }
             if tx.send(event).is_err() || stop {
                 break;
             }
@@ -3851,6 +3858,34 @@ fn live_state_run_id(state: &serde_json::Value) -> Option<String> {
         .map(str::to_string)
 }
 
+/// Whether *state* is the ended state of the run *run_id* names. Both
+/// engines write `--out` after the final live state and `run_end`, so
+/// the `state.json` a watch reads at a run's end can still be missing,
+/// half written, or the one an earlier run left in the directory: the
+/// final live state, equal to it, stands in (issue #970). A state that
+/// names no run passes; one that names a run doesn't when the watch has
+/// read no run id, since nothing says it is the watched run's.
+fn is_ended_state_of_run(state: &serde_json::Value, run_id: Option<&str>) -> bool {
+    oscilloscope_core::model::run_ended(state)
+        && live_state_run_id(state).is_none_or(|id| run_id == Some(id.as_str()))
+}
+
+/// The longest a watch waits for the `--out` of a run that has ended.
+const FINAL_STATE_WAIT: Duration = Duration::from_secs(2);
+
+/// Waits for `--out` to hold the ended state of the run *run_id*
+/// names, while the engine that writes it, *engine_pid*, is alive: a
+/// run with no live state has no other final state (issue #970).
+fn wait_for_final_state(out_path: &Path, run_id: Option<&str>, engine_pid: i32) {
+    let deadline = Instant::now() + FINAL_STATE_WAIT;
+    while Instant::now() < deadline
+        && oscilloscope_core::supervise::process_alive(engine_pid)
+        && !read_state_file(out_path).is_some_and(|state| is_ended_state_of_run(&state, run_id))
+    {
+        std::thread::sleep(POLL_INTERVAL);
+    }
+}
+
 /// `osi watch`'s own run-switch detection (issue #870): a `run_start`
 /// read right after [`EventsTailer`] started over, or the live
 /// state's own `_run_id` changing, either alone enough to mean a new
@@ -4088,10 +4123,9 @@ fn observe_tick_watch(
 /// change, so a caller that only kept the diff lines and dropped the
 /// snapshot could never get it back if `out_path` then turned out to
 /// have nothing to read (`osi watch` on a target with no sibling
-/// `state.json`, DESIGN.md Q5) — `finish_run`/`finish_watch` still
-/// read only `out_path`'s own return value, exactly as before; only
-/// the TUI loops that can outlive that file's absence fall back to
-/// this one.
+/// `state.json`, DESIGN.md Q5). `finish_run` alone reads only
+/// `out_path`'s own return value: it has reaped the engine that writes
+/// that file. `finish_watch` and the TUI loops fall back to this one.
 fn drain_until_ended(
     out_path: &Path,
     live_poller: &mut LiveStatePoller,
@@ -4267,7 +4301,8 @@ fn drain_observations_watch(
 /// the switch (a new `run_start` or a changed live-state `_run_id`)
 /// before the replaced run's own pid goes away: once that pid check
 /// fires first, this loop has nothing left to watch and stops, same
-/// as for a run that simply ends with no replacement.
+/// as for a run that simply ends with no replacement. Returns the id
+/// of the run it stopped on last, for [`finish_watch`].
 #[allow(clippy::too_many_arguments)]
 fn supervise_plain_watch(
     out: &mut impl Write,
@@ -4282,7 +4317,11 @@ fn supervise_plain_watch(
     registry: &mut registry_io::RegistryHandle,
     fallback_document: &str,
     history: &history_io::HistoryHandle,
-) -> (Option<serde_json::Value>, Option<ForwardSignal>) {
+) -> (
+    Option<serde_json::Value>,
+    Option<ForwardSignal>,
+    Option<String>,
+) {
     let mut last_state: Option<serde_json::Value> = None;
     let mut current_run_id: Option<String> = None;
     let mut last_run_start_id: Option<String> = None;
@@ -4392,7 +4431,7 @@ fn supervise_plain_watch(
         }
         std::thread::sleep(POLL_INTERVAL);
     }
-    (last_state, local_signal)
+    (last_state, local_signal, current_run_id)
 }
 
 fn do_watch(args: WatchArgs) -> ExitCode {
@@ -4550,7 +4589,7 @@ fn do_watch(args: WatchArgs) -> ExitCode {
     // write, an events `run_end`, the engine's own pid (from a
     // `run_start` event) going away, or a local signal —
     // whichever comes first.
-    let (mut last_state, local_signal) = supervise_plain_watch(
+    let (mut last_state, local_signal, run_id) = supervise_plain_watch(
         &mut out,
         &mut clock,
         &mut live_poller,
@@ -4575,6 +4614,7 @@ fn do_watch(args: WatchArgs) -> ExitCode {
         &watch_plan.tree,
         &run_dir,
         &mut last_state,
+        run_id.as_deref(),
         local_signal,
         false,
         &history,
@@ -4734,7 +4774,7 @@ fn run_tui_watch(
             }
             let stdout = std::io::stdout();
             let mut out = stdout.lock();
-            let (mut last_state, local_signal) = supervise_plain_watch(
+            let (mut last_state, local_signal, run_id) = supervise_plain_watch(
                 &mut out,
                 &mut clock,
                 &mut live_poller,
@@ -4758,6 +4798,7 @@ fn run_tui_watch(
                 &watch_plan.tree,
                 &run_dir,
                 &mut last_state,
+                run_id.as_deref(),
                 local_signal,
                 false,
                 history,
@@ -5096,11 +5137,7 @@ fn run_tui_watch(
                     let ended_state = [&out_state, &last_live, &last_state]
                         .into_iter()
                         .flatten()
-                        .find(|state| {
-                            oscilloscope_core::model::run_ended(state)
-                                && live_state_run_id(state)
-                                    .is_none_or(|id| current_run_id.as_ref() == Some(&id))
-                        });
+                        .find(|state| is_ended_state_of_run(state, current_run_id.as_deref()));
                     model.backfill_from_final_state(ended_state, &watch_plan.tree);
                     history.write(
                         model.run_start_engine(),
@@ -5108,7 +5145,12 @@ fn run_tui_watch(
                         &model,
                         &watch_plan.tree,
                     );
-                    if let Some(state) = out_state.or(last_live) {
+                    // The finished screen and the run-end line are
+                    // this run's too, for the same reason.
+                    if let Some(state) = out_state
+                        .filter(|state| is_ended_state_of_run(state, current_run_id.as_deref()))
+                        .or(last_live)
+                    {
                         last_state = Some(state);
                     }
                     push_run_end_story_line(
@@ -5553,6 +5595,7 @@ fn run_tui_watch(
             &watch_plan.tree,
             &run_dir,
             &mut last_state,
+            current_run_id.as_deref(),
             local_signal,
             detached_while_live,
             history,
@@ -5573,6 +5616,7 @@ fn run_tui_watch(
             &watch_plan.tree,
             &run_dir,
             &mut last_state,
+            current_run_id.as_deref(),
             local_signal,
             detached_while_live,
             history,
@@ -6075,6 +6119,7 @@ fn finish_watch(
     plan: &PlanTree,
     run_dir: &Path,
     last_state: &mut Option<serde_json::Value>,
+    run_id: Option<&str>,
     local_signal: Option<ForwardSignal>,
     detached_while_live: bool,
     history: &history_io::HistoryHandle,
@@ -6107,17 +6152,25 @@ fn finish_watch(
     // always ends on its first quiet pass, whether that's because the
     // engine has nothing left to say or because it's still running
     // and simply hasn't written anything new yet.
-    let (lines, final_state, _) = drain_until_ended(
-        &run_dir.join("state.json"),
-        live_poller,
-        events_tailer,
-        differ,
-        model,
-        plan,
-    );
+    let out_path = run_dir.join("state.json");
+    let is_ended = |state: &serde_json::Value| is_ended_state_of_run(state, run_id);
+    if local_signal.is_none()
+        && model.run_ended_by_events()
+        && !last_state.as_ref().is_some_and(is_ended)
+    {
+        if let Some(pid) = model.run_start_pid() {
+            wait_for_final_state(&out_path, run_id, pid);
+        }
+    }
+    let (lines, out_state, last_live) =
+        drain_until_ended(&out_path, live_poller, events_tailer, differ, model, plan);
     for line in lines {
         print_line(out, clock, line.ts.as_deref(), &line.text);
     }
+    let final_state = out_state
+        .filter(is_ended)
+        .or_else(|| last_live.filter(is_ended))
+        .or_else(|| last_state.clone().filter(is_ended));
     if let Some(state) = &final_state {
         *last_state = Some(state.clone());
     }
@@ -9028,6 +9081,7 @@ mod tests {
             dir.path(),
             &mut last_state,
             None,
+            None,
             true,
             &history_io::HistoryHandle::for_watch(None, None, None, None),
         );
@@ -9037,6 +9091,133 @@ mod tests {
             text.contains("■ detached (the run is still going)"),
             "{text:?}"
         );
+    }
+
+    /// The final state both engines write of a run named *run_id* that
+    /// ended with *error*.
+    fn final_state_of(run_id: &str, error: Option<&str>) -> String {
+        let error =
+            error.map(|message| serde_json::json!({"type": "ToolError", "message": message}));
+        serde_json::json!({
+            "_run_id": run_id,
+            "prime": {"meta": {"created_at": "2026-01-01T01:00:00Z", "error": error}},
+            "runtime": {"last_run": {
+                "run_id": run_id,
+                "started_at": "2026-01-01T01:00:00Z",
+                "completed_at": "2026-01-01T01:01:00Z",
+                "document_hash": "h1",
+            }},
+        })
+        .to_string()
+    }
+
+    /// [`finish_watch_in`] for the run `run-2` of *run_dir*, which has
+    /// written its `run_end`, with this process as its engine.
+    fn finish_watch_of_run_2(run_dir: &Path) -> (u8, String, Vec<String>) {
+        let pid = std::process::id();
+        std::fs::write(
+            run_dir.join("events.jsonl"),
+            format!(
+                "{{\"v\":1,\"seq\":0,\"ts\":\"t\",\"ev\":\"run_start\",\"run_id\":\"run-2\",\"pid\":{pid}}}\n\
+                 {{\"v\":1,\"seq\":1,\"ts\":\"t\",\"ev\":\"run_end\",\"ok\":true,\"error\":null,\"signal\":null}}\n"
+            ),
+        )
+        .unwrap();
+        finish_watch_in(run_dir, Some("run-2"), None)
+    }
+
+    /// `finish_watch` in *run_dir* for a watch that has read the run id
+    /// *run_id*: the exit code, what it printed, and the run ids then in
+    /// the history.
+    fn finish_watch_in(
+        run_dir: &Path,
+        run_id: Option<&str>,
+        local_signal: Option<ForwardSignal>,
+    ) -> (u8, String, Vec<String>) {
+        let home = tempfile::tempdir().unwrap();
+        let history_dir = home.path().join("history");
+        let history = history_io::HistoryHandle::for_watch(
+            Some(history_dir.clone()),
+            Some(PathBuf::from("/tmp/does-not-need-to-exist.yml")),
+            None,
+            None,
+        );
+        let mut out: Vec<u8> = Vec::new();
+        let code = finish_watch(
+            &mut out,
+            &mut Clock::new(),
+            &mut LiveStatePoller::new(run_dir.join("state.live.json")),
+            &mut EventsTailer::new(run_dir.join("events.jsonl")),
+            &mut Differ::new(),
+            &mut RunModel::new(),
+            &PlanTree::empty(),
+            run_dir,
+            &mut None,
+            run_id,
+            local_signal,
+            false,
+            &history,
+        );
+        assert_eq!(history.finish_writing(), Vec::<String>::new());
+        let run_ids = oscilloscope_core::history::read_all_records(&history_dir)
+            .into_iter()
+            .map(|record| record.run_id)
+            .collect();
+        (code, String::from_utf8(out).unwrap(), run_ids)
+    }
+
+    /// Issue #970: an engine writes `--out` after the final live state
+    /// and `run_end`, so a watch that has seen the run end can find no
+    /// `state.json`, half of one, or an earlier run's, here a failed one:
+    /// the exit code is the followed run's too.
+    #[test]
+    fn finish_watch_records_the_run_from_its_live_state_before_out_is_written() {
+        let whole = final_state_of("run-2", None);
+        for state_json in [
+            None,
+            Some(whole[..whole.len() / 2].to_string()),
+            Some(final_state_of("run-1", Some("boom"))),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::write(dir.path().join("state.live.json"), &whole).unwrap();
+            if let Some(text) = &state_json {
+                std::fs::write(dir.path().join("state.json"), text).unwrap();
+            }
+            let (code, out, run_ids) = finish_watch_of_run_2(dir.path());
+            assert_eq!(run_ids, ["run-2"], "state.json: {state_json:?}");
+            assert!(out.ends_with("  ok\n"), "{state_json:?}: {out}");
+            assert_eq!(code, 0, "state.json: {state_json:?}");
+        }
+    }
+
+    /// Issue #970: with no `--live-state`, `--out` is the only final
+    /// state there is, and its engine still has it to write.
+    #[test]
+    fn finish_watch_waits_for_out_when_the_run_has_no_live_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let state_json = dir.path().join("state.json");
+        std::fs::write(&state_json, final_state_of("run-1", None)).unwrap();
+        let engine = std::thread::spawn(move || {
+            std::thread::sleep(POLL_INTERVAL * 2);
+            std::fs::write(&state_json, final_state_of("run-2", None)).unwrap();
+        });
+        let (code, out, run_ids) = finish_watch_of_run_2(dir.path());
+        engine.join().unwrap();
+        assert_eq!(run_ids, ["run-2"]);
+        assert!(out.ends_with("  ok\n"), "{out}");
+        assert_eq!(code, 0);
+    }
+
+    /// Issue #970: Ctrl-C on a watch that has read no run id, where an
+    /// earlier run left its `state.json`: that run isn't the watched one.
+    #[test]
+    fn finish_watch_with_no_run_id_leaves_an_earlier_runs_state_json_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("state.json"), final_state_of("run-1", None)).unwrap();
+        let (code, out, run_ids) = finish_watch_in(dir.path(), None, Some(ForwardSignal::Int));
+        assert_eq!(run_ids, Vec::<String>::new());
+        assert!(!out.ends_with("  ok\n"), "{out}");
+        assert_eq!(code, 130);
     }
 
     #[test]
