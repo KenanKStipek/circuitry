@@ -2012,8 +2012,10 @@ fn build_header(
 }
 
 /// The run's cost (issue #950): the run's own total once the engine has
-/// written one, else the sum over the calls seen to finish and what the
-/// agent sessions still running report they have cost so far.
+/// written one, else the sum over the calls seen to finish, and what the
+/// agent sessions that haven't finished report they have cost so far. The
+/// engine's total counts finished calls alone, so a run cancelled while
+/// an agent ran leaves that session's cost out, and has cost at least this.
 fn run_cost(
     state: Option<&Value>,
     flat: &BTreeMap<String, NodeMeta>,
@@ -2021,19 +2023,16 @@ fn run_cost(
     run_has_ended: bool,
 ) -> Option<RunCost> {
     let seen = model.seen_cost();
-    let usd = state
+    let unfinished: f64 = flat
+        .iter()
+        .filter(|(path, node)| node.completed_at.is_none() && !model.path_ended_by_events(path))
+        .filter_map(|(_, node)| node.live.as_ref()?.cost_usd)
+        .sum();
+    let finished = state
         .and_then(|s| s.pointer("/runtime/last_run/totals/cost_usd"))
         .and_then(Value::as_f64)
-        .unwrap_or_else(|| {
-            let running: f64 = flat
-                .iter()
-                .filter(|(path, node)| {
-                    node.completed_at.is_none() && !model.path_ended_by_events(path)
-                })
-                .filter_map(|(_, node)| node.live.as_ref()?.cost_usd)
-                .sum();
-            seen.usd + running
-        });
+        .unwrap_or(seen.usd);
+    let usd = finished + unfinished;
     if usd <= 0.0 {
         return None;
     }
@@ -2041,7 +2040,9 @@ fn run_cost(
     let unpriced_share = seen.unpriced_tokens as f64 / tokens.max(1) as f64;
     Some(RunCost {
         usd,
-        is_lower_bound: !run_has_ended || unpriced_share >= crate::format::MIN_UNPRICED_SHARE,
+        is_lower_bound: !run_has_ended
+            || unfinished > 0.0
+            || unpriced_share >= crate::format::MIN_UNPRICED_SHARE,
         unpriced_share,
     })
 }
@@ -2880,6 +2881,10 @@ mod tests {
         } else {
             ProcessState::Running
         };
+        cost_in(model, state, process)
+    }
+
+    fn cost_in(model: &mut RunModel, state: &Value, process: ProcessState) -> Option<RunCost> {
         build(
             "do.yml",
             "",
@@ -2948,6 +2953,43 @@ mod tests {
         assert_eq!(cost_of(&mut model, &running).unwrap().usd, 0.75);
         finish_call(&mut model, 2, "prime.fix", Some(0.375));
         assert_eq!(cost_of(&mut model, &running).unwrap().usd, 0.875);
+    }
+
+    /// A run that ended while an agent ran keeps that session's cost so
+    /// far, as a lower bound: cancelled, with the engine's own total,
+    /// which leaves the session out, or none; or with its engine gone
+    /// before its last write.
+    #[test]
+    fn a_run_that_ended_under_a_running_agent_keeps_its_cost_so_far() {
+        let mut state = json!({
+            "prime": {"value": null, "meta": {
+                "created_at": "2026-01-01T00:00:00Z", "completed_at": "2026-01-01T00:00:02Z",
+                "error": "Interrupted (Ctrl-C/SIGINT)"
+            },
+            "fix": {"value": null, "meta": {
+                "created_at": "2026-01-01T00:00:01Z", "completed_at": null, "provider": "agent",
+                "live": {"updated_at": "2026-01-01T00:00:01Z", "tokens_sent": 5, "cost_usd": 0.25}
+            }}},
+            "runtime": {"last_run": {
+                "started_at": "2026-01-01T00:00:00Z", "completed_at": "2026-01-01T00:00:02Z",
+                "totals": {"cost_usd": 0.5}
+            }}
+        });
+        let mut model = RunModel::new();
+        finish_call(&mut model, 1, "prime.done", Some(0.5));
+        let cost = cost_of(&mut model, &state).unwrap();
+        assert_eq!((cost.usd, cost.is_lower_bound), (0.75, true));
+
+        // No finished call had a price.
+        state["runtime"]["last_run"]["totals"]["cost_usd"] = Value::Null;
+        let cost = cost_of(&mut RunModel::new(), &state).unwrap();
+        assert_eq!((cost.usd, cost.is_lower_bound), (0.25, true));
+
+        state["prime"]["meta"]["completed_at"] = Value::Null;
+        state["runtime"]["last_run"] = json!({"started_at": "2026-01-01T00:00:00Z"});
+        let engine_gone = ProcessState::exited(false);
+        let cost = cost_in(&mut model, &state, engine_gone).unwrap();
+        assert_eq!((cost.usd, cost.is_lower_bound), (0.75, true));
     }
 
     /// Once the run has ended its cost is exact, unless calls without a
