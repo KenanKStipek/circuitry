@@ -8,7 +8,7 @@ expression: text
 "│ ■ Start ── ✗ a ── · b     ── · fan   ── ■ End                                                    │"
 "│                   not run    not run                                                             │"
 "│ cof                                                                                              │"
-"│                                                                                                  │"
+"│            └ ✗ a failed                                                                          │"
 "│                                                                                                  │"
 "│                                                                                                  │"
 "│                                                                                                  │"
