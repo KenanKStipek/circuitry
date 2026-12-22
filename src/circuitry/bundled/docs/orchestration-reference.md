@@ -1108,8 +1108,8 @@ are equivalent; `on_error: fail` (the default) re-raises either way,
   run of the same tool always records. (A non-zero exit without `allow_nonzero` fails before
   stdout is parsed: it records `meta.exit_code`, and `meta.stdout`/`stderr` stay null.) Deeply
   nested stdout fails the same way, never as an uncaught recursion error. With
-  `allow_nonzero: true` a non-zero exit's stdout is parsed the same way and `meta.exit_code` keeps the code. `parse: ""` is the same as omitting it
-  (off) — a template that renders empty doesn't fail the effect. Any other `parse` value fails
+  `allow_nonzero: true` a non-zero exit's stdout is parsed the same way and `meta.exit_code`
+  keeps the code. `parse: ""` is the same as omitting it (off) — a template that renders empty doesn't fail the effect. Any other `parse` value fails
   before the process runs.
 - **HTTP-family plugins** (`http`, `web_fetch`, `webhook`, `linear`) fail
   (`ok: false`) on a 4xx/5xx response by default, with the status recorded
