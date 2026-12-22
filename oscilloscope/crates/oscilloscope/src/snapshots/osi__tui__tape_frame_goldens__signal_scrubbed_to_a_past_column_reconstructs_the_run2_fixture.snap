@@ -30,5 +30,5 @@ expression: terminal.backend().to_string()
 "│ Next Signal gate › reply · queued · usually 265 t          ││ Ratio    11.5 : 1                                      │"
 "│                                                            ││ Peak     212 t at 12:50:47                             │"
 "╰────────────────────────────────────────────────────────────╯╰────────────────────────────────────────────────────────╯"
-" ✓ iter_1 › draft finished · ↑118 ↓13 · 0.6s ago                                                                        "
+" ✓ drafts › dogs › draft finished · ↑118 ↓13 · 0.6s ago                                                                 "
 " ←→ Scrub  +/- Zoom  n Now  enter Open  0-3 Screens                                                      ? Help  q Quit "

@@ -1076,15 +1076,18 @@ pub fn build_data_store(
     }
     let builder = Builder {
         reports,
-        ctx: TrackCtx::new(Ctx {
-            flat,
-            plan,
-            unfolded_rows: rows,
-            header,
-            state,
-            model,
-            now,
-        }),
+        ctx: TrackCtx::new(
+            Ctx {
+                flat,
+                plan,
+                unfolded_rows: rows,
+                header,
+                state,
+                model,
+                now,
+            },
+            "prime",
+        ),
     };
     let mut at = 0;
     let top = steps_from(rows, &mut at, 0, &builder.ctx);
@@ -1168,7 +1171,7 @@ pub fn build_data_store(
         selected: entry.map(|e| select(e, &builder.ctx)),
         step,
         rows: shown,
-        last_finished: crate::screens::last_finished_row(rows, flat, plan, run_start),
+        last_finished: crate::screens::last_finished_row(rows, flat, plan, model, state, run_start),
         head: crate::screens::build_run_head(run_start, header, rows, flat),
     }
 }

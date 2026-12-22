@@ -63,6 +63,25 @@ pub fn format_usual_time(secs: f64) -> String {
     format!("{}h{:02}m", minutes / 60, minutes % 60)
 }
 
+/// A usual time that stands on its own: `~24s`, or `<1s`.
+pub fn format_about_usual_time(secs: f64) -> String {
+    let text = format_usual_time(secs);
+    if text.starts_with('<') {
+        return text;
+    }
+    format!("~{text}")
+}
+
+/// The shortest and the longest of some usual times: `14s–20s`, or one
+/// figure when both round to the same.
+pub fn format_usual_range((shortest_s, longest_s): (f64, f64)) -> String {
+    let (shortest, longest) = (format_usual_time(shortest_s), format_usual_time(longest_s));
+    if shortest == longest {
+        return shortest;
+    }
+    format!("{shortest}–{longest}")
+}
+
 /// The share of a run's tokens from which calls without a price are
 /// named beside its cost.
 pub const MIN_UNPRICED_SHARE: f64 = 0.01;
