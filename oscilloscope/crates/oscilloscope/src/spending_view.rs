@@ -1294,6 +1294,32 @@ mod tests {
         assert_eq!(beside(false, 0.0, false), [false, false, false]);
     }
 
+    /// The run's rate is highest at its start, left of the zoomed chart.
+    #[test]
+    fn an_ended_runs_zoomed_chart_keeps_its_scale_while_the_cursor_moves() {
+        let terminal = Rect::new(0, 0, 187, 61);
+        let screen = screen(600.0, true, 10_000.0, Vec::new());
+        let size = chart_size(&screen.spending, terminal);
+        let mut view = SpendingView::default();
+        view.chart.to_start();
+        view.chart.zoom_in(size);
+        let draw_top = |view: &mut SpendingView| {
+            view.scale_top = draw_view((187, 61), &screen, view).0.scale_top;
+            view.scale_top
+        };
+        let top = draw_top(&mut view);
+        assert_eq!(top, 4e5);
+        while view.chart.window(size).start_s() < 1.0 {
+            view.chart.move_cursor(1, size);
+        }
+        let columns = screen.spending.columns(&view.chart.window(size));
+        assert_eq!(columns.peak(), None);
+        assert_eq!(draw_top(&mut view), top);
+        // The whole run is fitted again.
+        view.chart.zoom_out(size);
+        assert_eq!(draw_top(&mut view), 2e5);
+    }
+
     #[test]
     fn running_prompts_are_counted_beside_the_chart() {
         let none = BTreeMap::new();

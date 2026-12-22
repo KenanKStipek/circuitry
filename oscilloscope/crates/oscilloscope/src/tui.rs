@@ -18558,6 +18558,11 @@ mod tape_frame_goldens {
         app: &mut App,
     ) -> ratatui::buffer::Buffer {
         let moment = lanes_moment(which);
+        // An ended run is the same however much later it is opened.
+        let now = match which {
+            "ended" => "2026-12-23T00:00:00.000Z",
+            _ => &moment.now,
+        };
         let flat = oscilloscope_core::model::flatten_state(&moment.state);
         let source = oscilloscope_core::spending::SpendingSource {
             rows: &moment.rendered.unfolded_rows,
@@ -18566,7 +18571,7 @@ mod tape_frame_goldens {
             header: &moment.rendered.header,
             state: Some(&moment.state),
             model: &moment.model,
-            now: &moment.now,
+            now,
         };
         let mut screen = oscilloscope_core::spending_screen::SpendingScreen::build(
             &source,
@@ -18790,7 +18795,11 @@ mod tape_frame_goldens {
         let mut app = App::new(false);
         let end = signal_after("ended", size, &mut app, &[Left]);
         assert_eq!(end[18].chars().nth(184), Some('┃'));
-        assert!(label(&end).contains(" · 2m20s · "), "{}", label(&end));
+        assert!(
+            label(&end).contains("17:49:45 · 2m20s · "),
+            "{}",
+            label(&end)
+        );
     }
 
     #[test]
