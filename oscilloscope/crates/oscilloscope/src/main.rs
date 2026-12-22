@@ -3854,10 +3854,11 @@ fn live_state_run_id(state: &serde_json::Value) -> Option<String> {
 /// the `state.json` a watch reads at a run's end can still be missing,
 /// half written, or the one an earlier run left in the directory: the
 /// final live state, equal to it, stands in (issue #970). A state that
-/// names no run, or a watch that has read no run id, passes.
+/// names no run passes; one that names a run doesn't when the watch has
+/// read no run id, since nothing says it is the watched run's.
 fn is_ended_state_of_run(state: &serde_json::Value, run_id: Option<&str>) -> bool {
     oscilloscope_core::model::run_ended(state)
-        && live_state_run_id(state).is_none_or(|id| run_id.is_none_or(|watched| watched == id))
+        && live_state_run_id(state).is_none_or(|id| run_id == Some(id.as_str()))
 }
 
 /// The longest a watch waits for the `--out` of a run that has ended.
@@ -10084,9 +10085,8 @@ mod tests {
         .to_string()
     }
 
-    /// `finish_watch` for the run `run-2` of *run_dir*, which has
-    /// written its `run_end`, with this process as its engine: the exit
-    /// code, what it printed, and the run ids then in the history.
+    /// [`finish_watch_in`] for the run `run-2` of *run_dir*, which has
+    /// written its `run_end`, with this process as its engine.
     fn finish_watch_of_run_2(run_dir: &Path) -> (u8, String, Vec<String>) {
         let pid = std::process::id();
         std::fs::write(
@@ -10097,6 +10097,17 @@ mod tests {
             ),
         )
         .unwrap();
+        finish_watch_in(run_dir, Some("run-2"), None)
+    }
+
+    /// `finish_watch` in *run_dir* for a watch that has read the run id
+    /// *run_id*: the exit code, what it printed, and the run ids then in
+    /// the history.
+    fn finish_watch_in(
+        run_dir: &Path,
+        run_id: Option<&str>,
+        local_signal: Option<ForwardSignal>,
+    ) -> (u8, String, Vec<String>) {
         let home = tempfile::tempdir().unwrap();
         let history_dir = home.path().join("history");
         let history = history_io::HistoryHandle::for_watch(
@@ -10116,8 +10127,8 @@ mod tests {
             &PlanTree::empty(),
             run_dir,
             &mut None,
-            Some("run-2"),
-            None,
+            run_id,
+            local_signal,
             false,
             &history,
         );
@@ -10168,6 +10179,18 @@ mod tests {
         assert_eq!(run_ids, ["run-2"]);
         assert!(out.ends_with("  ok\n"), "{out}");
         assert_eq!(code, 0);
+    }
+
+    /// Issue #970: Ctrl-C on a watch that has read no run id, where an
+    /// earlier run left its `state.json`: that run isn't the watched one.
+    #[test]
+    fn finish_watch_with_no_run_id_leaves_an_earlier_runs_state_json_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("state.json"), final_state_of("run-1")).unwrap();
+        let (code, out, run_ids) = finish_watch_in(dir.path(), None, Some(ForwardSignal::Int));
+        assert_eq!(run_ids, Vec::<String>::new());
+        assert!(!out.ends_with("  ok\n"), "{out}");
+        assert_eq!(code, 130);
     }
 
     #[test]
