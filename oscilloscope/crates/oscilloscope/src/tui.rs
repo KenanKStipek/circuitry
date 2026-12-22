@@ -2212,7 +2212,11 @@ fn draw_tape_list(
         frame,
         row(list_height + 1),
         header,
-        narrow,
+        if narrow {
+            TotalsRowForm::Compact
+        } else {
+            TotalsRowForm::Full
+        },
         header.effects_planned_full,
         Some(border_color),
         ctx,
@@ -2275,6 +2279,17 @@ pub(crate) fn tape_head_rule_line(
     tape_rule_line(&label, outer, inner_color, bold, width)
 }
 
+/// What the Totals row may say at a screen's size
+/// (`design/tui-design.md` §5), whatever room it has.
+#[derive(Clone, Copy, PartialEq)]
+enum TotalsRowForm {
+    Full,
+    /// Without the cached input, the rarer phases and the effects.
+    Short,
+    /// The Tape's below 80 columns.
+    Compact,
+}
+
 /// The Totals row (§3.3): tokens sent/received and the run's own
 /// total, its deviation from its usual tokens once history knows one,
 /// effects done of planned, the ETA and the run's own cost -- shared by
@@ -2284,7 +2299,7 @@ fn draw_totals_row(
     frame: &mut Frame,
     area: Rect,
     header: &oscilloscope_core::render::Header,
-    compact: bool,
+    form: TotalsRowForm,
     effects_planned_override: Option<u64>,
     gutter_color: Option<Color>,
     ctx: &DrawCtx,
@@ -2334,9 +2349,12 @@ fn draw_totals_row(
             totals_row_spans(header, effects_planned, parts, gutter_color, ctx)
         }
     };
+    let compact = form == TotalsRowForm::Compact;
+    let short = form == TotalsRowForm::Short;
     let full_forms = fits.into_iter().filter(|_| !compact).map(|p| (false, p));
     let mut spans = full_forms
         .chain([(true, whole), (true, narrowest)])
+        .filter(|(_, parts)| !(short && parts.effects))
         .map(row)
         .find(|spans| row_width(spans) <= width)
         .unwrap_or_else(|| row((true, narrowest)));
@@ -3938,7 +3956,7 @@ mod detail_renderer_tests {
     fn drawn_totals_row(
         header: &oscilloscope_core::render::Header,
         width: u16,
-        compact: bool,
+        form: TotalsRowForm,
     ) -> String {
         let theme = Theme::for_name(ThemeName::CatppuccinMocha);
         let zone = test_zone();
@@ -3950,7 +3968,7 @@ mod detail_renderer_tests {
         };
         let mut terminal = Terminal::new(TestBackend::new(width, 1)).unwrap();
         terminal
-            .draw(|f| draw_totals_row(f, f.area(), header, compact, None, None, &ctx))
+            .draw(|f| draw_totals_row(f, f.area(), header, form, None, None, &ctx))
             .unwrap();
         let text = terminal.backend().to_string();
         text.trim().trim_matches('"').trim_end().to_string()
@@ -3998,32 +4016,51 @@ mod detail_renderer_tests {
         ];
         for (index, form) in forms.iter().enumerate() {
             let width = form.chars().count() as u16;
-            assert_eq!(&drawn_totals_row(&header, width, false), form);
+            assert_eq!(&drawn_totals_row(&header, width, TotalsRowForm::Full), form);
             if let Some(narrower) = forms.get(index + 1) {
-                assert_eq!(&drawn_totals_row(&header, width - 1, false), narrower);
+                assert_eq!(
+                    &drawn_totals_row(&header, width - 1, TotalsRowForm::Full),
+                    narrower
+                );
             }
         }
         let compact = format!(" Totals 25.0 Mt +12% · 3/6 · ETA {clock}");
-        assert_eq!(drawn_totals_row(&header, 60, true), compact);
+        assert_eq!(
+            drawn_totals_row(&header, 60, TotalsRowForm::Compact),
+            compact
+        );
         let bare_compact = format!(" Totals 25.0 Mt +12% · ETA {clock}");
         let width = bare_compact.chars().count() as u16;
-        assert_eq!(drawn_totals_row(&header, width, true), bare_compact);
+        assert_eq!(
+            drawn_totals_row(&header, width, TotalsRowForm::Compact),
+            bare_compact
+        );
+
+        // The short row never says more than its own parts, however wide.
+        let short = |width| drawn_totals_row(&header, width, TotalsRowForm::Short);
+        assert_eq!(short(200), forms[5]);
+        let width_of = |form: &str| form.chars().count() as u16;
+        assert_eq!(short(width_of(&forms[5]) - 1), forms[6]);
+        assert_eq!(short(width_of(&forms[6]) - 1), bare_compact);
 
         // A pane too narrow for every full form, such as the Signal's
         // beside others, has the compact ones, with no figure cut.
         let narrowest_full = forms[forms.len() - 1].chars().count() as u16;
         assert_eq!(
-            drawn_totals_row(&header, narrowest_full - 1, false),
+            drawn_totals_row(&header, narrowest_full - 1, TotalsRowForm::Full),
             compact
         );
-        assert_eq!(drawn_totals_row(&header, width, false), bare_compact);
+        assert_eq!(
+            drawn_totals_row(&header, width, TotalsRowForm::Full),
+            bare_compact
+        );
     }
 
     /// With no history there is no time, and no cost until a call
     /// reports one.
     #[test]
     fn totals_row_shows_a_dash_for_an_unknown_eta_and_cost() {
-        let text = drawn_totals_row(&totals_row_header(None), 120, false);
+        let text = drawn_totals_row(&totals_row_header(None), 120, TotalsRowForm::Full);
         assert!(text.ends_with("3/6 Effects  ETA —  Cost —"), "{text}");
     }
 
@@ -4044,7 +4081,7 @@ mod detail_renderer_tests {
         let mut terminal = Terminal::new(TestBackend::new(120, 1)).unwrap();
         terminal
             .draw(|f| {
-                draw_totals_row(f, f.area(), &header, false, None, None, &ctx);
+                draw_totals_row(f, f.area(), &header, TotalsRowForm::Full, None, None, &ctx);
             })
             .unwrap();
         let text = terminal.backend().to_string();
@@ -4069,7 +4106,7 @@ mod detail_renderer_tests {
         let mut terminal = Terminal::new(TestBackend::new(60, 1)).unwrap();
         terminal
             .draw(|f| {
-                draw_totals_row(f, f.area(), &header, false, None, None, &ctx);
+                draw_totals_row(f, f.area(), &header, TotalsRowForm::Full, None, None, &ctx);
             })
             .unwrap();
         let text = terminal.backend().to_string();
@@ -4097,7 +4134,7 @@ mod detail_renderer_tests {
             let mut terminal = Terminal::new(TestBackend::new(width, 1)).unwrap();
             terminal
                 .draw(|f| {
-                    draw_totals_row(f, f.area(), &header, false, None, None, &ctx);
+                    draw_totals_row(f, f.area(), &header, TotalsRowForm::Full, None, None, &ctx);
                 })
                 .unwrap();
             terminal.backend().to_string()
@@ -4132,7 +4169,7 @@ mod detail_renderer_tests {
         let mut terminal = Terminal::new(TestBackend::new(120, 1)).unwrap();
         terminal
             .draw(|f| {
-                draw_totals_row(f, f.area(), &header, false, None, None, &ctx);
+                draw_totals_row(f, f.area(), &header, TotalsRowForm::Full, None, None, &ctx);
             })
             .unwrap();
         let text = terminal.backend().to_string();
@@ -6987,7 +7024,7 @@ fn draw_all_tape_tile(
         frame,
         totals_area,
         header,
-        false,
+        TotalsRowForm::Full,
         header.effects_planned_full,
         Some(border_color),
         ctx,
@@ -10157,7 +10194,7 @@ fn draw_signal_chart(
             height: 1,
         },
         header,
-        false,
+        TotalsRowForm::Full,
         None,
         Some(border_color),
         ctx,
@@ -14439,7 +14476,7 @@ fn draw_store_chart(
             height: 1,
         },
         header,
-        false,
+        TotalsRowForm::Full,
         None,
         Some(border_color),
         ctx,
@@ -18274,7 +18311,7 @@ fn draw_flow_rail_pane(
             height: 1,
         },
         header,
-        false,
+        TotalsRowForm::Full,
         None,
         Some(border_color),
         ctx,
@@ -18420,7 +18457,11 @@ fn draw_flow_track_pane(
             height: 1,
         },
         header,
-        false,
+        if area.width < 100 {
+            TotalsRowForm::Short
+        } else {
+            TotalsRowForm::Full
+        },
         None,
         Some(border_color),
         ctx,
@@ -28415,8 +28456,16 @@ mod tape_frame_goldens {
     }
 
     fn drawn_flow_rows(
+        screen: (RenderState, oscilloscope_core::screens::FlowScreen, String),
+        size: (u16, u16),
+    ) -> Vec<String> {
+        drawn_flow_rows_with(screen, size, |_| {})
+    }
+
+    fn drawn_flow_rows_with(
         (rendered, screen, now): (RenderState, oscilloscope_core::screens::FlowScreen, String),
         (width, height): (u16, u16),
+        set: impl FnOnce(&mut App),
     ) -> Vec<String> {
         let theme = Theme::for_name(ThemeName::CatppuccinMocha);
         let zone = frame_zone();
@@ -28428,6 +28477,7 @@ mod tape_frame_goldens {
         };
         let mut app = App::new(false);
         app.follow = true;
+        set(&mut app);
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         terminal
             .draw(|f| {
@@ -28484,6 +28534,37 @@ mod tape_frame_goldens {
             let shown = build_screen_rows(width, height).join("\n");
             assert!(shown.contains("osi --log"), "{shown}");
             assert!(!shown.contains("build"), "{shown}");
+        }
+    }
+
+    /// Below 100 columns the Flow's Totals row leaves out the cached
+    /// input, the rarer phases and the effects, on the timeline too, even
+    /// where one of them would fit.
+    #[test]
+    fn the_flows_totals_row_is_short_below_100_columns() {
+        let totals_of = |rows: Vec<String>| {
+            let row = rows.iter().find(|row| row.starts_with("│ Totals "));
+            let row = row.unwrap_or_else(|| panic!("no Totals row: {rows:#?}"));
+            row.trim_matches('│').trim().to_string()
+        };
+        let totals = |screen, size| totals_of(drawn_flow_rows(screen, size));
+        let short = "Totals ≈↑408k ↓3.4k · 411 kt  -2% Usual  ETA 17:49:29  Cost ≥$0.40";
+        for size in [(80, 24), (99, 24), (99, 61)] {
+            let row = totals(build_lanes_flow_screen("build", None), size);
+            assert_eq!(row, short, "{size:?}");
+            let build = build_lanes_flow_screen("build", None);
+            let timeline = drawn_flow_rows_with(build, size, |app| app.flow_timeline = true);
+            assert!(timeline[2].contains("› timeline"), "{timeline:#?}");
+            assert_eq!(totals_of(timeline), short, "{size:?}");
+        }
+        let row = totals(build_lanes_flow_screen("build", None), (100, 24));
+        assert!(row.contains("20/50 Effects"), "{row}");
+
+        let host = "prime.rounds.iter_1.round.items.iter_1";
+        let nested = || build_levels_flow_screen("nested", 17.5, &format!("{host}.check"), host);
+        for (width, effects) in [(80, false), (99, false), (100, true)] {
+            let row = totals(nested(), (width, 24));
+            assert_eq!(row.contains("15/25 Effects"), effects, "{width}: {row}");
         }
     }
 
