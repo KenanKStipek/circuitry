@@ -29396,13 +29396,187 @@ mod tape_frame_goldens {
         fixtures_dir().join("lanes")
     }
 
-    /// The lanes fixture's own moment `which`, its clock held at
-    /// `taken-at`, after the ten earlier runs in its history; the
-    /// followed row is selected unless `selected` names another.
-    fn build_lanes_flow_screen(
-        which: &str,
-        selected: Option<&str>,
-    ) -> (RenderState, oscilloscope_core::screens::FlowScreen, String) {
+    /// The instant the Runs frames share.
+    const RUNS_NOW: &str = "2026-12-22T01:49:30.000Z";
+
+    /// `value` with every timestamp in it moved by `offset`.
+    fn shift_timestamps(value: &mut serde_json::Value, offset: chrono::Duration) {
+        match value {
+            serde_json::Value::String(text) if text.len() >= 20 => {
+                if let Ok(ts) = chrono::DateTime::parse_from_rfc3339(text) {
+                    *text = (ts + offset).to_rfc3339_opts(chrono::SecondsFormat::Micros, true);
+                }
+            }
+            serde_json::Value::Array(items) => {
+                items.iter_mut().for_each(|v| shift_timestamps(v, offset));
+            }
+            serde_json::Value::Object(fields) => {
+                fields
+                    .values_mut()
+                    .for_each(|v| shift_timestamps(v, offset));
+            }
+            _ => {}
+        }
+    }
+
+    /// A moment of the lanes fixture as a run called `name` on Runs, its
+    /// clock moved so that it was taken `ago` seconds before
+    /// [`RUNS_NOW`].
+    fn build_lanes_run(which: &str, name: &str, ago: f64) -> oscilloscope_core::runs::RunBlock {
+        use oscilloscope_core::model::{ProcessState, RunModel};
+        let dir = lanes_fixture_dir();
+        let (plan, _history_dir, history) = lanes_plan_and_history();
+        let moment = dir.join("cof").join(which);
+        let state_file = if which == "ended" {
+            "state.json"
+        } else {
+            "state.live.json"
+        };
+        let mut state = load_json(&moment.join(state_file));
+        let mut events: Vec<serde_json::Value> =
+            std::fs::read_to_string(moment.join("events.jsonl"))
+                .unwrap()
+                .lines()
+                .filter(|l| !l.is_empty())
+                .map(|l| serde_json::from_str(l).unwrap())
+                .collect();
+        let taken = if which == "ended" {
+            let end = events.last().and_then(|e| e["ts"].as_str()).unwrap();
+            chrono::DateTime::parse_from_rfc3339(end).unwrap().to_utc()
+        } else {
+            let taken = std::fs::read_to_string(moment.join("taken-at")).unwrap();
+            let millis = (taken.trim().parse::<f64>().unwrap() * 1000.0).round() as i64;
+            chrono::DateTime::from_timestamp_millis(millis).unwrap()
+        };
+        let now = chrono::DateTime::parse_from_rfc3339(RUNS_NOW)
+            .unwrap()
+            .to_utc();
+        let offset = now - chrono::Duration::milliseconds((ago * 1000.0) as i64) - taken;
+        shift_timestamps(&mut state, offset);
+        events.iter_mut().for_each(|e| shift_timestamps(e, offset));
+        let mut model = RunModel::new();
+        build_story_lines(&events, &state, &plan, &mut model, false);
+        let process = if oscilloscope_core::model::run_ended(&state) {
+            ProcessState::exited(false)
+        } else {
+            ProcessState::Running
+        };
+        let mut rendered = oscilloscope_core::render::build_folded(
+            "change.yml",
+            "watch",
+            &plan,
+            &mut model,
+            Some(&state),
+            process,
+            0.0,
+            RUNS_NOW,
+            &[],
+            true,
+            &Default::default(),
+        );
+        crate::history_io::apply_history(
+            &history,
+            &mut rendered.header,
+            Some(&state),
+            &model,
+            &plan,
+            RUNS_NOW,
+        );
+        let flat = model.flatten_run_state(&state);
+        let mut track = oscilloscope_core::rail::build_level_track(
+            &rendered.unfolded_rows,
+            &flat,
+            &plan,
+            &rendered.header,
+            Some(&state),
+            &frame_zone(),
+            &model,
+            RUNS_NOW,
+            "prime",
+        );
+        oscilloscope_core::track::add_tool_targets(&mut track, &mut |transcript| {
+            let file = std::path::Path::new(transcript).file_name()?;
+            let path = moment.join("transcripts").join(file);
+            let lines = oscilloscope_core::observe::tail_transcript_lines(&path, 1 << 20);
+            oscilloscope_core::transcript::build_transcript_view(&lines, false).open_target()
+        });
+        let identity = oscilloscope_core::runs::RunIdentity {
+            key: name.to_string(),
+            name: name.to_string(),
+            document: "change.yml".to_string(),
+            recorded_end: None,
+        };
+        oscilloscope_core::runs::build_block(
+            identity,
+            rendered,
+            track,
+            &plan,
+            &model,
+            Some(&state),
+            RUNS_NOW,
+        )
+    }
+
+    /// The rows of Runs' list with the fixture's running runs and the
+    /// ended one, as text, at the frames' three widths.
+    fn runs_list_rows(width: u16, height: u16) -> Vec<String> {
+        let blocks = vec![
+            build_lanes_run("build", "Order status", 0.0),
+            build_lanes_run("ended", "Holiday hours", 38.0),
+            build_lanes_run("check", "Cart totals", 0.0),
+            build_lanes_run("verify", "Delivery windows", 0.0),
+        ];
+        let screen = oscilloscope_core::runs::RunsScreen::new(blocks, Vec::new());
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let zone = frame_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let mut terminal = Terminal::new(TestBackend::new(width - 2, height)).unwrap();
+        terminal
+            .draw(|f| {
+                crate::runs_screen::draw_runs_list(f, f.area(), &screen, 0, RUNS_NOW, &ctx);
+            })
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        (0..height)
+            .map(|y| {
+                let row: String = (0..width - 2).map(|x| buffer[(x, y)].symbol()).collect();
+                row.trim_end().to_string()
+            })
+            .collect()
+    }
+
+    /// The rows of `name`'s pane in the frame, as text, from `from` on.
+    fn frame_pane_rows(name: &str, rows: std::ops::Range<usize>) -> Vec<String> {
+        let mock = parse_mock(name, &Theme::for_name(ThemeName::CatppuccinMocha));
+        rows.map(|y| {
+            let cells = &mock.cells[y];
+            let row: String = cells[1..cells.len() - 1].iter().map(|c| c.0).collect();
+            row.trim_end().to_string()
+        })
+        .collect()
+    }
+
+    /// The first four runs of the frames at 120 and 80 columns, cell by
+    /// cell.
+    #[test]
+    fn runs_list_draws_the_frames_running_and_ended_runs() {
+        let frame = frame_pane_rows("runs--five--120x30", 2..22);
+        assert_eq!(runs_list_rows(120, 25)[..20], frame[..]);
+        let frame = frame_pane_rows("runs--five--80x24", 2..16);
+        assert_eq!(runs_list_rows(80, 19)[..14], frame[..]);
+    }
+
+    /// `lanes/change.yml` compiled, and its ten earlier runs as history.
+    fn lanes_plan_and_history() -> (
+        oscilloscope_core::plan::PlanTree,
+        tempfile::TempDir,
+        crate::history_io::HistoryHandle,
+    ) {
         use oscilloscope_core::model::{ProcessState, RunModel};
         let dir = lanes_fixture_dir();
         let program = oscilloscope_core::plan::compile(
@@ -29436,6 +29610,19 @@ mod tape_frame_goldens {
             None,
             None,
         );
+        (plan, history_dir, history)
+    }
+
+    /// The lanes fixture's own moment `which`, its clock held at
+    /// `taken-at`, after the ten earlier runs in its history; the
+    /// followed row is selected unless `selected` names another.
+    fn build_lanes_flow_screen(
+        which: &str,
+        selected: Option<&str>,
+    ) -> (RenderState, oscilloscope_core::screens::FlowScreen, String) {
+        use oscilloscope_core::model::{ProcessState, RunModel};
+        let dir = lanes_fixture_dir();
+        let (plan, _history_dir, history) = lanes_plan_and_history();
         let moment = dir.join("cof").join(which);
         let state = load_json(&moment.join("state.live.json"));
         let taken: f64 = std::fs::read_to_string(moment.join("taken-at"))
