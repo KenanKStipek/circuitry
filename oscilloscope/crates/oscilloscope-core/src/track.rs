@@ -98,7 +98,7 @@ pub enum Shown<'a> {
 
 /// What a track is built from, with where each path's row is: a loop
 /// can have thousands of passes, each looked up on its own.
-struct TrackCtx<'a> {
+pub(crate) struct TrackCtx<'a> {
     ctx: Ctx<'a>,
     positions: HashMap<&'a str, usize>,
 }
@@ -112,7 +112,7 @@ impl<'a> std::ops::Deref for TrackCtx<'a> {
 }
 
 impl<'a> TrackCtx<'a> {
-    fn new(ctx: Ctx<'a>) -> Self {
+    pub(crate) fn new(ctx: Ctx<'a>) -> Self {
         let mut positions = HashMap::with_capacity(ctx.unfolded_rows.len());
         for (at, row) in ctx.unfolded_rows.iter().enumerate() {
             positions.entry(row.path.as_str()).or_insert(at);
@@ -125,13 +125,13 @@ pub(crate) fn is_live(status: StatusKind) -> bool {
     edge_style(status) == EdgeStyle::Live
 }
 
-fn is_ahead(status: StatusKind) -> bool {
+pub(crate) fn is_ahead(status: StatusKind) -> bool {
     edge_style(status) == EdgeStyle::Ahead
 }
 
 /// The steps of `path` in plan order: rows come in the order they
 /// started, which parallel branches needn't share with the plan.
-fn children<'a>(path: &str, ctx: &TrackCtx<'a>) -> Vec<&'a Row> {
+pub(crate) fn children<'a>(path: &str, ctx: &TrackCtx<'a>) -> Vec<&'a Row> {
     let Some(&at) = ctx.positions.get(path) else {
         return Vec::new();
     };
@@ -152,7 +152,7 @@ fn later_steps<'a>(path: &str, ctx: &TrackCtx<'a>) -> &'a [String] {
         .later_siblings(&crate::plan::normalize_pass_segments(path))
 }
 
-fn time_of(row: &Row, ctx: &TrackCtx<'_>) -> Option<f64> {
+pub(crate) fn time_of(row: &Row, ctx: &TrackCtx<'_>) -> Option<f64> {
     if is_ahead(row.status.kind) {
         return None;
     }
@@ -172,7 +172,7 @@ fn time_of(row: &Row, ctx: &TrackCtx<'_>) -> Option<f64> {
     crate::observe::duration_seconds(first, ctx.now)
 }
 
-fn is_leaf(row: &Row) -> bool {
+pub(crate) fn is_leaf(row: &Row) -> bool {
     matches!(
         row.kind,
         RowKind::Tool | RowKind::Prompt | RowKind::Reflector
@@ -193,20 +193,127 @@ fn is_only_a_decision(row: &Row, ctx: &TrackCtx<'_>) -> bool {
             .all(|r| r.kind == RowKind::Report)
 }
 
-pub(crate) fn build_track(host: &str, edges: Option<(Station, Station)>, ctx: Ctx<'_>) -> Track {
-    let ctx = &TrackCtx::new(ctx);
+/// The row at `path` and every row under it.
+pub(crate) fn subtree<'a>(path: &str, ctx: &TrackCtx<'a>) -> &'a [Row] {
+    let rows: &'a [Row] = ctx.unfolded_rows;
+    let Some(&at) = ctx.positions.get(path) else {
+        return &[];
+    };
+    let under = rows[at + 1..]
+        .iter()
+        .take_while(|r| r.depth > rows[at].depth)
+        .count();
+    &rows[at..=at + under]
+}
+
+/// When `row` started, from its node, else from what osi saw of it.
+pub(crate) fn started_at(row: &Row, ctx: &TrackCtx<'_>) -> Option<String> {
+    ctx.flat
+        .get(&row.path)
+        .and_then(|n| n.created_at.clone())
+        .or_else(|| {
+            let kept = ctx.model.last_step_interval(&row.path)?;
+            Some(kept.start_ts.clone())
+        })
+        .or_else(|| ctx.model.event_started_at(&row.path).map(str::to_string))
+}
+
+/// A call's name, and the lane it runs in.
+pub(crate) struct CallName {
+    pub(crate) name: String,
+    pub(crate) lane: Option<String>,
+}
+
+/// A call has its pass's label when it is the pass's only step. In a
+/// pass with more steps it has its own name: that pass is its lane, or,
+/// in a sequential loop, comes before its name (`label › step`). The
+/// lane is otherwise the innermost branch or parallel pass it is in.
+pub(crate) fn call_name(row: &Row, ctx: &TrackCtx<'_>) -> CallName {
+    let row_at = |path: &str| {
+        let &at = ctx.positions.get(path)?;
+        Some(&ctx.unfolded_rows[at])
+    };
+    let parent = |path: &str| {
+        let (parent, _) = path.rsplit_once('.')?;
+        row_at(parent)
+    };
+    let parallel = |section: &Row| crate::level::is_parallel_section(section, ctx.plan);
+    let label = |section: &Row, pass: &str| {
+        crate::rail::pass_display_name(&section.path, pass_index(pass).unwrap_or(0), ctx)
+    };
+    let mut name = row.label.clone();
+    let mut at = row;
+    if let Some((pass, section)) =
+        parent(&row.path).and_then(|pass| Some((pass, parent(&pass.path)?)))
+    {
+        if pass.kind == RowKind::Pass && section.kind == RowKind::Loop {
+            let only = children(&pass.path, ctx).len() == 1 && later_steps(&row.path, ctx).is_empty();
+            if only {
+                name = label(section, &pass.path);
+                at = section;
+            } else if !parallel(section) {
+                name = format!("{} › {name}", label(section, &pass.path));
+                at = section;
+            }
+        }
+    }
+    while let Some(section) = parent(&at.path) {
+        if parallel(section) && at.path != row.path {
+            let lane = if section.kind == RowKind::Loop {
+                label(section, &at.path)
+            } else {
+                at.label.clone()
+            };
+            return CallName {
+                name,
+                lane: Some(lane),
+            };
+        }
+        at = section;
+    }
+    CallName { name, lane: None }
+}
+
+/// A phase's own row, and the steps of its level that are no phase but
+/// belong to it: the decisions and reports that follow it (before the
+/// first phase, those too).
+pub(crate) struct PhaseRows<'a> {
+    pub(crate) row: &'a Row,
+    pub(crate) beside: Vec<&'a Row>,
+}
+
+pub(crate) fn phase_rows<'a>(host: &str, ctx: &TrackCtx<'a>) -> Vec<PhaseRows<'a>> {
     let Some(host_row) = ctx.positions.get(host).map(|&at| &ctx.unfolded_rows[at]) else {
-        return Track::default();
+        return Vec::new();
     };
     let steps = if crate::level::is_parallel_section(host_row, ctx.plan) {
         vec![host_row]
     } else {
         children(host, ctx)
     };
-    let steps: Vec<&Row> = steps
-        .into_iter()
-        .filter(|r| r.kind != RowKind::Report && !is_only_a_decision(r, ctx))
-        .collect();
+    let mut phases: Vec<PhaseRows<'a>> = Vec::new();
+    let mut before: Vec<&Row> = Vec::new();
+    for step in steps {
+        if step.kind != RowKind::Report && !is_only_a_decision(step, ctx) {
+            phases.push(PhaseRows {
+                row: step,
+                beside: std::mem::take(&mut before),
+            });
+        } else if let Some(phase) = phases.last_mut() {
+            phase.beside.push(step);
+        } else {
+            before.push(step);
+        }
+    }
+    phases
+}
+
+pub(crate) fn build_track(host: &str, edges: Option<(Station, Station)>, ctx: Ctx<'_>) -> Track {
+    let ctx = &TrackCtx::new(ctx);
+    if !ctx.positions.contains_key(host) {
+        return Track::default();
+    }
+    let steps: Vec<&Row> = phase_rows(host, ctx).into_iter().map(|p| p.row).collect();
     let phases = steps
         .iter()
         .map(|r| Phase {

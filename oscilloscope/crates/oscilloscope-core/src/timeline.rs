@@ -1,0 +1,521 @@
+//! The Flow's timeline (`design/tui-design.md` §2.3, "Timeline (`t`)",
+//! issue #941): the phases of the level shown, and the calls that ran
+//! side by side in them, against the run's own time.
+
+use crate::decisions::{DecisionWords, MomentKind, decision_words, phase_moments};
+use crate::model::{StatusKind, subtree_span_s};
+use crate::observe::duration_seconds;
+use crate::rail::Ctx;
+use crate::render::Row;
+use crate::track::{
+    PhaseRows, TrackCtx, call_name, is_ahead, is_leaf, is_live, phase_rows, started_at, subtree,
+    time_of,
+};
+
+/// From a start to an end, in seconds since the run's start.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Span {
+    pub start_s: f64,
+    pub end_s: f64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Timeline {
+    /// From the run's start to now, or to its end.
+    pub length_s: f64,
+    pub run_ended: bool,
+    pub phases: Vec<TimelinePhase>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TimelinePhase {
+    pub path: String,
+    pub name: String,
+    pub status: StatusKind,
+    pub time_s: Option<f64>,
+    /// `None` for a phase that hasn't started.
+    pub span: Option<Span>,
+    pub moments: Vec<(f64, MomentKind)>,
+    pub words: Vec<DecisionWords>,
+    /// The most calls that ran at one time.
+    pub at_once: usize,
+    /// In order of their start; empty when no two of them overlapped.
+    pub calls: Vec<TimelineCall>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TimelineCall {
+    pub path: String,
+    pub name: String,
+    pub lane: Option<String>,
+    pub status: StatusKind,
+    pub span: Span,
+}
+
+impl TimelineCall {
+    fn time_s(&self) -> f64 {
+        self.span.end_s - self.span.start_s
+    }
+}
+
+pub(crate) fn build_timeline(host: &str, ctx: Ctx<'_>) -> Timeline {
+    let ctx = &TrackCtx::new(ctx);
+    let run_ended = ctx.header.status != crate::model::RunStatus::Running;
+    let run_start = ctx.header.run_start_ts.as_deref().unwrap_or(ctx.now);
+    let run_end = ctx
+        .header
+        .run_end_ts
+        .as_deref()
+        .filter(|_| run_ended)
+        .unwrap_or(ctx.now);
+    let since_start = |ts: &str| duration_seconds(run_start, ts).map(|s| s.max(0.0));
+    let length_s = since_start(run_end).unwrap_or(0.0);
+    let phases = phase_rows(host, ctx);
+    let moments = phase_moments(host, &phases, ctx);
+    let phases = phases
+        .iter()
+        .zip(moments)
+        .map(|(PhaseRows { row, .. }, moments)| {
+            let mut calls: Vec<TimelineCall> = subtree(&row.path, ctx)
+                .iter()
+                .filter(|r| is_leaf(r))
+                .filter_map(|call| {
+                    let span = span_of(call, length_s, &since_start, ctx)?;
+                    let name = call_name(call, ctx);
+                    Some(TimelineCall {
+                        path: call.path.clone(),
+                        name: name.name,
+                        lane: name.lane,
+                        status: call.status.kind,
+                        span,
+                    })
+                })
+                .collect();
+            calls.sort_by(|a, b| a.span.start_s.total_cmp(&b.span.start_s));
+            let at_once = most_at_once(&calls);
+            if at_once < 2 {
+                calls.clear();
+            }
+            TimelinePhase {
+                path: row.path.clone(),
+                name: row.label.clone(),
+                status: row.status.kind,
+                time_s: time_of(row, ctx),
+                span: span_of(row, length_s, &since_start, ctx),
+                words: decision_words(&moments),
+                moments: moments
+                    .iter()
+                    .filter_map(|m| Some((since_start(m.ts.as_deref()?)?, m.kind)))
+                    .collect(),
+                at_once,
+                calls,
+            }
+        })
+        .collect();
+    Timeline {
+        length_s,
+        run_ended,
+        phases,
+    }
+}
+
+/// When a step ran, `None` when it hasn't started. One without times of
+/// its own ran from the first of its steps to the last.
+fn span_of(
+    row: &Row,
+    length_s: f64,
+    since_start: &dyn Fn(&str) -> Option<f64>,
+    ctx: &TrackCtx<'_>,
+) -> Option<Span> {
+    if is_ahead(row.status.kind) {
+        return None;
+    }
+    let start_s = started_at(row, ctx)
+        .or_else(|| {
+            subtree(&row.path, ctx)
+                .iter()
+                .filter_map(|r| started_at(r, ctx))
+                .min_by_key(|ts| crate::diff::parse_instant(ts))
+        })
+        .and_then(|ts| since_start(&ts))?
+        .min(length_s);
+    let end_s = if is_live(row.status.kind) {
+        length_s
+    } else {
+        ctx.flat
+            .get(&row.path)
+            .and_then(|n| n.completed_at.as_deref())
+            .or_else(|| Some(ctx.model.last_step_interval(&row.path)?.end_ts.as_str()))
+            .and_then(since_start)
+            .or_else(|| Some(start_s + subtree_span_s(&row.path, ctx.flat)?))
+            // Cut off with the run.
+            .unwrap_or(length_s)
+    };
+    Some(Span {
+        start_s,
+        end_s: end_s.clamp(start_s, length_s),
+    })
+}
+
+/// `calls` in order of their start. One that starts as another ends
+/// doesn't overlap it.
+fn most_at_once(calls: &[TimelineCall]) -> usize {
+    let mut ends: Vec<f64> = calls.iter().map(|c| c.span.end_s).collect();
+    ends.sort_by(f64::total_cmp);
+    let mut ended = 0;
+    let mut most = 0;
+    for (started, call) in calls.iter().enumerate() {
+        while ended < started && ends[ended] <= call.span.start_s {
+            ended += 1;
+        }
+        most = most.max(started + 1 - ended);
+    }
+    most
+}
+
+/// The run's length over `width` cells.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Scale {
+    pub per_cell_s: f64,
+    pub width: usize,
+}
+
+const TICK_STEPS_S: [u64; 14] = [
+    1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200,
+];
+const TICK_CELLS: f64 = 12.0;
+
+impl Scale {
+    pub fn new(length_s: f64, width: usize) -> Self {
+        let width = width.max(1);
+        Scale {
+            // A run that has only just started has no length yet.
+            per_cell_s: length_s.max(0.001) / width as f64,
+            width,
+        }
+    }
+
+    pub fn cell(&self, at_s: f64) -> usize {
+        ((at_s / self.per_cell_s) as usize).min(self.width - 1)
+    }
+
+    /// Each tick's cell and its time in seconds. A run too long for the
+    /// largest step doubles it.
+    pub fn ticks(&self) -> Vec<(usize, u64)> {
+        let apart = |step: u64| step as f64 / self.per_cell_s >= TICK_CELLS;
+        let step = TICK_STEPS_S
+            .into_iter()
+            .find(|&step| apart(step))
+            .unwrap_or_else(|| {
+                let mut step = TICK_STEPS_S[TICK_STEPS_S.len() - 1];
+                while !apart(step) {
+                    step *= 2;
+                }
+                step
+            });
+        let length_s = self.per_cell_s * self.width as f64;
+        (0..)
+            .map(|n| n * step)
+            .take_while(|&at| (at as f64) < length_s)
+            .map(|at| (self.cell(at as f64), at))
+            .collect()
+    }
+}
+
+/// A call's cells, the last one included.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Bar {
+    /// Its place in [`TimelinePhase::calls`].
+    pub call: usize,
+    pub from: usize,
+    pub to: usize,
+}
+
+/// A row of calls that ran one after the other.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CallRow {
+    pub bars: Vec<Bar>,
+    /// Its longest call, which it is named after.
+    pub longest: usize,
+    /// How long its calls took together.
+    pub time_s: f64,
+}
+
+/// `calls` in the fewest rows their cells allow, in order of their
+/// start: each in the first row where it starts at least one blank cell
+/// after the last bar's end. A bar leaves the cell before the one its
+/// call ends in blank, and is at least one cell long; a running call's
+/// reaches now.
+pub fn pack_calls(calls: &[TimelineCall], scale: Scale) -> Vec<CallRow> {
+    let mut rows: Vec<CallRow> = Vec::new();
+    for (at, call) in calls.iter().enumerate() {
+        let from = scale.cell(call.span.start_s);
+        let end = scale.cell(call.span.end_s);
+        let to = if is_live(call.status) {
+            end
+        } else {
+            end.saturating_sub(2).max(from)
+        };
+        let bar = Bar { call: at, from, to };
+        let fits = |row: &&mut CallRow| row.bars.last().is_some_and(|last| from >= last.to + 2);
+        match rows.iter_mut().find(fits) {
+            Some(row) => {
+                row.bars.push(bar);
+                row.time_s += call.time_s();
+                if call.time_s() > calls[row.longest].time_s() {
+                    row.longest = at;
+                }
+            }
+            None => rows.push(CallRow {
+                bars: vec![bar],
+                longest: at,
+                time_s: call.time_s(),
+            }),
+        }
+    }
+    rows
+}
+
+/// Takes rows away until `room` are left: over all the phases, the one
+/// whose calls took the least time first, the lower of two alike.
+pub fn fold_call_rows(phases: &mut [Vec<CallRow>], room: usize) {
+    let mut order: Vec<(usize, usize)> = phases
+        .iter()
+        .enumerate()
+        .flat_map(|(phase, rows)| (0..rows.len()).map(move |row| (phase, row)))
+        .collect();
+    let over = order.len().saturating_sub(room);
+    order.sort_by(|&(p, r), &(q, s)| {
+        phases[p][r]
+            .time_s
+            .total_cmp(&phases[q][s].time_s)
+            .then((q, s).cmp(&(p, r)))
+    });
+    let folded: std::collections::HashSet<(usize, usize)> = order.into_iter().take(over).collect();
+    for (phase, rows) in phases.iter_mut().enumerate() {
+        let mut row = 0;
+        rows.retain(|_| {
+            row += 1;
+            !folded.contains(&(phase, row - 1))
+        });
+    }
+}
+
+/// Where the words beside a span go, `span` being its first and last
+/// cell: from which cell, and how many cells there are for them. On the
+/// right after a blank cell, on the left when the right has no room, and
+/// when neither has, on the side with more of it.
+pub fn words_place(span: (usize, usize), words: usize, width: usize) -> (usize, usize) {
+    let left = span.0.saturating_sub(1);
+    let right = width.saturating_sub(span.1 + 2);
+    if words <= right || (words > left && right >= left) {
+        (span.1 + 2, right)
+    } else {
+        (left - words.min(left), left)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{Value, json};
+
+    fn call(start_s: f64, end_s: f64) -> TimelineCall {
+        TimelineCall {
+            path: String::new(),
+            name: String::new(),
+            lane: None,
+            status: StatusKind::Done,
+            span: Span { start_s, end_s },
+        }
+    }
+
+    /// Each row's bars as `from-to`, one second per cell.
+    fn packed(calls: &[TimelineCall]) -> Vec<String> {
+        pack_calls(calls, Scale::new(100.0, 100))
+            .iter()
+            .map(|row| {
+                let bars = row.bars.iter().map(|b| format!("{}-{}", b.from, b.to));
+                bars.collect::<Vec<_>>().join(" ")
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_scale_puts_the_runs_start_and_end_in_its_first_and_last_cell() {
+        let scale = Scale::new(140.608, 133);
+        assert_eq!(format!("{:.1}", scale.per_cell_s), "1.1");
+        assert_eq!(scale.cell(0.0), 0);
+        assert_eq!(scale.cell(140.608), 132);
+        assert_eq!(scale.cell(15.0), 14);
+    }
+
+    #[test]
+    fn ticks_take_the_smallest_step_that_keeps_them_twelve_cells_apart() {
+        let step = |length_s: f64| Scale::new(length_s, 120).ticks()[1].1;
+        assert_eq!(step(10.0), 1);
+        assert_eq!(step(10.1), 2);
+        assert_eq!(step(140.0), 15);
+        assert_eq!(step(151.0), 30);
+        assert_eq!(step(20.0 * 3600.0), 7200);
+        assert_eq!(step(21.0 * 3600.0), 14400);
+        let ticks = Scale::new(140.608, 133).ticks();
+        let cells: Vec<usize> = ticks.iter().map(|t| t.0).collect();
+        assert_eq!(cells, [0, 14, 28, 42, 56, 70, 85, 99, 113, 127]);
+    }
+
+    #[test]
+    fn a_run_that_has_just_started_still_has_a_scale() {
+        let scale = Scale::new(0.0, 80);
+        assert_eq!(scale.cell(0.0), 0);
+        assert_eq!(scale.ticks(), [(0, 0)]);
+    }
+
+    #[test]
+    fn calls_that_run_back_to_back_share_a_row() {
+        assert_eq!(
+            packed(&[call(0.0, 10.2), call(10.3, 20.0), call(20.0, 25.0)]),
+            ["0-8 10-18 20-23"]
+        );
+    }
+
+    /// Its one cell is the one before the next call's.
+    #[test]
+    fn a_call_too_short_to_leave_a_blank_cell_keeps_the_next_off_its_row() {
+        assert_eq!(packed(&[call(5.0, 6.1), call(6.1, 9.0)]), ["5-5", "6-7"]);
+        assert_eq!(packed(&[call(5.0, 7.0), call(7.0, 9.0)]), ["5-5 7-7"]);
+    }
+
+    /// Two at once at the most, on three rows.
+    #[test]
+    fn there_can_be_more_rows_than_calls_at_once() {
+        let calls = [call(0.0, 30.0), call(5.0, 6.1), call(6.1, 9.0)];
+        assert_eq!(most_at_once(&calls), 2);
+        assert_eq!(packed(&calls), ["0-28", "5-5", "6-7"]);
+    }
+
+    #[test]
+    fn a_running_calls_bar_reaches_now() {
+        let mut running = call(50.0, 100.0);
+        running.status = StatusKind::Running;
+        assert_eq!(packed(&[running]), ["50-99"]);
+    }
+
+    #[test]
+    fn a_row_is_named_after_its_longest_call() {
+        let calls = [call(0.0, 5.0), call(5.0, 15.0), call(15.0, 21.0)];
+        let rows = pack_calls(&calls, Scale::new(100.0, 100));
+        assert_eq!((rows.len(), rows[0].longest), (1, 1));
+        assert_eq!(rows[0].time_s, 21.0);
+    }
+
+    #[test]
+    fn the_rows_with_the_least_time_fold_first_over_all_phases() {
+        let row = |time_s: f64| CallRow {
+            bars: Vec::new(),
+            longest: 0,
+            time_s,
+        };
+        let times = |room: usize| -> Vec<Vec<f64>> {
+            let mut phases = vec![
+                vec![row(9.0), row(2.0), row(5.0)],
+                Vec::new(),
+                vec![row(8.0), row(1.0), row(2.0)],
+            ];
+            fold_call_rows(&mut phases, room);
+            let of = |rows: &Vec<CallRow>| rows.iter().map(|r| r.time_s).collect();
+            phases.iter().map(of).collect()
+        };
+        assert_eq!(times(6), [vec![9.0, 2.0, 5.0], vec![], vec![8.0, 1.0, 2.0]]);
+        assert_eq!(times(4), [vec![9.0, 2.0, 5.0], vec![], vec![8.0]]);
+        assert_eq!(times(2), [vec![9.0], vec![], vec![8.0]]);
+        assert_eq!(times(0), [vec![], vec![], Vec::<f64>::new()]);
+    }
+
+    #[test]
+    fn words_go_right_of_the_span_and_left_when_the_right_has_no_room() {
+        // Ten cells right of the span and its blank: 32-41 of 42.
+        assert_eq!(words_place((20, 30), 10, 42), (32, 10));
+        assert_eq!(words_place((20, 30), 11, 42), (8, 19));
+        // Neither side has room: the wider one takes what fits.
+        assert_eq!(words_place((20, 30), 25, 42), (0, 19));
+        assert_eq!(words_place((5, 10), 40, 42), (12, 30));
+        assert_eq!(words_place((0, 41), 10, 42), (43, 0));
+    }
+
+    const DOCUMENT: &str = "name: main
+effects:
+  - {type: tool, name: fetch, provider: shell, params: {command: \"true\", allowed_commands: [\"true\"]}}
+  - type: dynamic
+    name: fan
+    flow: tree
+    effects:
+      - {type: tool, name: one, provider: shell, params: {command: \"true\", allowed_commands: [\"true\"]}}
+      - {type: tool, name: two, provider: shell, params: {command: \"true\", allowed_commands: [\"true\"]}}
+  - {type: tool, name: last, provider: shell, params: {command: \"true\", allowed_commands: [\"true\"]}}
+";
+
+    fn timeline_of(state: &Value, now: &str) -> Timeline {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("main.yml");
+        std::fs::write(&file, DOCUMENT).unwrap();
+        let program = crate::plan::compile(&file, None, &indexmap::IndexMap::new()).unwrap();
+        let plan = crate::plan::PlanTree::from_program(&program);
+        let mut model = crate::model::RunModel::new();
+        let rendered = crate::render::build_folded(
+            "main.yml",
+            "watch",
+            &plan,
+            &mut model,
+            Some(state),
+            crate::model::ProcessState::Running,
+            0.0,
+            now,
+            &[],
+            true,
+            &Default::default(),
+        );
+        crate::rail::build_level_timeline(
+            &rendered.unfolded_rows,
+            &crate::model::flatten_state(state),
+            &plan,
+            &rendered.header,
+            Some(state),
+            &model,
+            now,
+            "prime",
+        )
+    }
+
+    #[test]
+    fn only_a_phase_whose_calls_overlapped_has_them_and_a_waiting_one_no_span() {
+        let at = |second: u32| format!("2026-01-01T00:00:{second:02}Z");
+        let tool = |from: u32, to: Option<u32>| json!({"value": null, "meta": {"created_at": at(from), "completed_at": to.map(at), "provider": "shell"}});
+        let state = json!({"prime": {
+            "meta": {"created_at": at(0), "completed_at": null},
+            "fetch": tool(0, Some(4)),
+            "fan": {"value": null, "meta": {"created_at": at(4), "completed_at": null},
+                "one": tool(5, None), "two": tool(4, Some(8))},
+        }});
+        let timeline = timeline_of(&state, &at(10));
+        assert_eq!((timeline.length_s, timeline.run_ended), (10.0, false));
+        let span = |start_s: f64, end_s: f64| Some(Span { start_s, end_s });
+        let phases: Vec<_> = timeline
+            .phases
+            .iter()
+            .map(|p| (p.name.as_str(), p.span, p.at_once, p.calls.len()))
+            .collect();
+        assert_eq!(
+            phases,
+            [
+                ("fetch", span(0.0, 4.0), 1, 0),
+                ("fan", span(4.0, 10.0), 2, 2),
+                ("last", None, 0, 0),
+            ]
+        );
+        let calls = &timeline.phases[1].calls;
+        assert_eq!((calls[0].name.as_str(), calls[0].span.end_s), ("two", 8.0));
+        assert_eq!((calls[1].name.as_str(), calls[1].span.end_s), ("one", 10.0));
+        assert_eq!(calls[0].lane, None);
+    }
+}

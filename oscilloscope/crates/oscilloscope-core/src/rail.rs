@@ -2100,6 +2100,31 @@ pub fn build_level_track(
     crate::track::build_track(host, edges, ctx)
 }
 
+/// The Flow's timeline at `host` ([`crate::timeline`]): the same phases
+/// as [`build_level_track`]'s, against the run's time.
+#[allow(clippy::too_many_arguments)]
+pub fn build_level_timeline(
+    rows: &[Row],
+    flat: &BTreeMap<String, NodeMeta>,
+    plan: &PlanTree,
+    header: &Header,
+    state: Option<&Value>,
+    model: &crate::model::RunModel,
+    now: &str,
+    host: &str,
+) -> crate::timeline::Timeline {
+    let ctx = Ctx {
+        flat,
+        plan,
+        unfolded_rows: rows,
+        header,
+        state,
+        model,
+        now,
+    };
+    crate::timeline::build_timeline(host, ctx)
+}
+
 /// What a pass's lane or call is named: its label, else, before it
 /// has started, what [`crate::pass_name`] can tell, else `pass N`.
 pub(crate) fn pass_display_name(loop_path: &str, index: u64, ctx: &Ctx<'_>) -> String {

@@ -1410,6 +1410,9 @@ pub struct RunModel {
     /// sighting at that path is still the right one to show if a
     /// caller ever looks it up by it.
     reports_by_path: BTreeMap<String, ReportSighting>,
+    /// Every `level: warning` report with its path, oldest first, at
+    /// most [`MAX_WARNINGS`].
+    warnings: Vec<(String, ReportSighting)>,
     /// Every path a report event has ever named (#610's "no plan"
     /// fallback): `osi watch` and a `use: inline:`/`ref:` child have
     /// no compiled plan to resolve a report's own path from, so
@@ -1786,6 +1789,9 @@ pub struct StepInterval {
 /// [`RunModel::step_intervals`]'s own bound (issue #649).
 pub(crate) const MAX_STEP_INTERVALS: usize = 50_000;
 
+/// More warnings than any run means to give; the first are kept.
+const MAX_WARNINGS: usize = 10_000;
+
 /// [`RunModel::push_state_interval`]'s own kept-text snapshot (issue
 /// #864): `node` is the one moment this will ever see the
 /// node in full, the same instant its figures are recorded, so a
@@ -1891,6 +1897,7 @@ impl RunModel {
             frozen_end_ts: None,
             latest_report: None,
             reports_by_path: BTreeMap::new(),
+            warnings: Vec::new(),
             report_event_paths: BTreeSet::new(),
             run_start_engine: None,
             run_start_config: None,
@@ -2150,6 +2157,11 @@ impl RunModel {
                     data_truncated: *data_truncated,
                 };
                 self.latest_report = Some(sighting.clone());
+                if *level == crate::observe::ReportLevel::Warning
+                    && self.warnings.len() < MAX_WARNINGS
+                {
+                    self.warnings.push((path.clone(), sighting.clone()));
+                }
                 self.reports_by_path.insert(path.clone(), sighting);
                 self.report_event_paths.insert(path.clone());
             }
@@ -2207,6 +2219,11 @@ impl RunModel {
     /// pane), when `--events` has carried one.
     pub fn report_at(&self, path: &str) -> Option<&ReportSighting> {
         self.reports_by_path.get(path)
+    }
+
+    /// Every `level: warning` report seen, with its path.
+    pub fn warnings(&self) -> &[(String, ReportSighting)] {
+        &self.warnings
     }
 
     /// Issue #864's own caption rule: the latest report seen at

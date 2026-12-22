@@ -11,6 +11,7 @@
 pub mod changes;
 pub mod combined;
 pub mod config_discovery;
+pub mod decisions;
 pub mod diff;
 pub mod discovery;
 pub mod engine;
@@ -35,5 +36,6 @@ pub mod select;
 pub mod store;
 pub mod summary;
 pub mod supervise;
+pub mod timeline;
 pub mod track;
 pub mod transcript;
