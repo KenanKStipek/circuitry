@@ -7322,7 +7322,7 @@ pub fn draw_all_help(frame: &mut Frame, ctx: &DrawCtx) {
         x: area.x + 2,
         y: area.y + 5,
         width: HELP_OVERLAY_WIDTH.min(area.width.saturating_sub(2)),
-        height: HELP_OVERLAY_HEIGHT.min(area.height.saturating_sub(5)),
+        height: ALL_HELP_OVERLAY_HEIGHT.min(area.height.saturating_sub(5)),
     };
     frame.render_widget(Clear, popup);
     let border = ctx.theme.border_focused;
@@ -10496,6 +10496,9 @@ fn draw_overlay_at(
 /// Key with `←→` (issue #738).
 const HELP_OVERLAY_WIDTH: u16 = 72;
 const HELP_OVERLAY_HEIGHT: u16 = 18;
+/// All's Help has one row more than the others' and one page only: it
+/// still fits under the five rows it leaves at the top of 24.
+const ALL_HELP_OVERLAY_HEIGHT: u16 = 19;
 
 /// One cell of a help row: one or more differently styled runs of
 /// text, concatenated -- a plain keyboard key or meaning is always
@@ -22830,6 +22833,28 @@ mod tape_frame_goldens {
         let screen = terminal.backend().to_string();
         assert!(screen.contains('c'), "{screen}");
         assert!(screen.contains("Inert"), "{screen}");
+    }
+
+    /// The Key ends with a line for the Signal tiles and one for the
+    /// Tape tiles' token bar.
+    #[test]
+    fn all_help_shows_its_whole_key_at_80x24() {
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &frame_zone(),
+            no_animation: true,
+        };
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        terminal.draw(|f| draw_all_help(f, &ctx)).unwrap();
+        let screen = terminal.backend().to_string();
+        assert!(
+            screen.contains("tokens sent, up · received, down"),
+            "{screen}"
+        );
+        assert!(screen.contains("▰ ▱"), "{screen}");
+        assert!(screen.contains("a bar of up to 8 cells"), "{screen}");
     }
 
     #[test]
