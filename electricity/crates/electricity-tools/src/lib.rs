@@ -171,8 +171,8 @@ impl ToolResult {
 /// `execute_tool`'s own HTTP branch wires against it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ErrorCause {
-    /// No classification -- every non-HTTP-family tool failure (a
-    /// process exit, a validation error, ...), always retryable
+    /// No classification -- every other non-HTTP-family tool failure (a
+    /// timeout, a validation error, ...), always retryable
     /// (`core/tool.py`'s own fallback: "there is no status to classify").
     None,
     /// The request never got a reply at all -- a `URLError`/timeout/
@@ -215,6 +215,14 @@ pub enum ErrorCause {
         stderr: String,
         exit_code: i32,
     },
+    /// `plugins/_subprocess.py::ProcessExitError` (issue #963): a
+    /// process-backed tool's own process exited non-zero without
+    /// `allow_nonzero`. `exec/tool.rs`'s own failure block writes
+    /// *exit_code* into `meta.exit_code` and leaves `meta.stdout`/
+    /// `meta.stderr` null. Never set for a timeout, a missing binary or a
+    /// cancelled call, which have no exit code to record. Retried like
+    /// [`ErrorCause::None`].
+    ProcessExit { exit_code: i32 },
 }
 
 /// A tool call's own raised error (as opposed to [`ToolResult::ok`]

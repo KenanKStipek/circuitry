@@ -252,16 +252,17 @@ def test_tool_runtime_killed_subprocess_while_cancelled_raises_uncompleted(
     which surfaces here as an ordinary nonzero-exit exception, not the
     `BaseException` a real signal raises on the main thread. With the run
     already cancelled (and not inside a `finally:`), this must still be
-    recognised as an interrupt: no `meta.completed_at`/`meta.error`
-    written at all, and `on_error` (even `skip`/`continue`) never gets a
+    recognised as an interrupt: no `meta.completed_at`/`meta.error`/
+    `meta.exit_code` (#963) written at all, and `on_error` (even `skip`/`continue`) never gets a
     chance to absorb it -- exactly the record a real signal killing this
     same step on the main thread would leave.
     """
     from circuitry.core.cancellation import RunCancelledBySignal, get_token
+    from circuitry.plugins._subprocess import ProcessExitError
 
     def bad_plugin(**kw: Any) -> Any:
         m = MagicMock()
-        m.execute.side_effect = RuntimeError("killed")
+        m.execute.side_effect = ProcessExitError("sleep failed (exit -15): ", exit_code=-15)
         return m
 
     monkeypatch.setattr("circuitry.plugins.factory.build_plugin", bad_plugin)
@@ -276,6 +277,7 @@ def test_tool_runtime_killed_subprocess_while_cancelled_raises_uncompleted(
     meta = store.state["killed"]["meta"]
     assert meta.get("completed_at") is None
     assert meta.get("error") is None
+    assert meta["exit_code"] is None
 
 
 def test_tool_runtime_ordinary_failure_during_its_own_finally_stays_ordinary(

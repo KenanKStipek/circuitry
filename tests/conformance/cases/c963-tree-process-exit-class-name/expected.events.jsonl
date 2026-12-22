@@ -1,0 +1,11 @@
+{"v":1,"seq":0,"ts":"2026-12-22T07:04:08.256Z","ev":"run_start","run_id":"dfa38fcd-d705-4986-9629-51ebd4a1f0e7","orchestration":"orchestration.yml","label":"c963-tree-process-exit-class-name","config":null,"engine":"cof 0.1.0","pid":58505}
+{"v":1,"seq":1,"ts":"2026-12-22T07:04:08.257Z","ev":"start","id":0,"path":"prime"}
+{"v":1,"seq":2,"ts":"2026-12-22T07:04:08.257Z","ev":"start","id":1,"path":"prime.fan"}
+{"v":1,"seq":3,"ts":"2026-12-22T07:04:08.257Z","ev":"dispatch","path":"prime.fan","branches":2,"concurrency":1}
+{"v":1,"seq":4,"ts":"2026-12-22T07:04:08.258Z","ev":"start","id":2,"path":"prime.fan.first"}
+{"v":1,"seq":5,"ts":"2026-12-22T07:04:08.347Z","ev":"end","id":2,"path":"prime.fan.first","ok":false,"ms":89,"error":"<FAKES_DIR>/fake failed (exit 1): one"}
+{"v":1,"seq":6,"ts":"2026-12-22T07:04:08.347Z","ev":"start","id":3,"path":"prime.fan.second"}
+{"v":1,"seq":7,"ts":"2026-12-22T07:04:08.373Z","ev":"end","id":3,"path":"prime.fan.second","ok":false,"ms":25,"error":"<FAKES_DIR>/fake failed (exit 2): two"}
+{"v":1,"seq":8,"ts":"2026-12-22T07:04:08.373Z","ev":"end","id":1,"path":"prime.fan","ok":false,"ms":116,"error":"2 effects failed in parallel:\n  [1] RuntimeError: fan.first: <FAKES_DIR>/fake failed (exit 1): one\n  [2] RuntimeError: fan.second: <FAKES_DIR>/fake failed (exit 2): two"}
+{"v":1,"seq":9,"ts":"2026-12-22T07:04:08.373Z","ev":"end","id":0,"path":"prime","ok":true,"ms":116}
+{"v":1,"seq":10,"ts":"2026-12-22T07:04:08.373Z","ev":"run_end","ok":true}

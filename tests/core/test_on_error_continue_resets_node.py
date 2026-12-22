@@ -14,6 +14,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+import pytest
+
 from circuitry.adapters._retry import AdapterCallError, RetryInfo
 from circuitry.adapters.base import GenerateResult
 from circuitry.core.compiler import compile_orchestration
@@ -257,12 +259,20 @@ def test_tool_continue_nulls_value_on_a_reused_node() -> None:
     assert node["meta"]["error"] is not None
 
 
-def test_tool_continue_clears_stdout_and_exit_code_from_a_prior_successful_pass() -> None:
+@pytest.mark.parametrize(
+    ("command", "exit_code"),
+    [("cat", 1), ("circuitry-no-such-binary", None)],
+    ids=["nonzero-exit", "missing-binary"],
+)
+def test_tool_continue_clears_stdout_and_exit_code_from_a_prior_successful_pass(
+    command: str, exit_code: int | None
+) -> None:
     """Uses ``shell`` rather than ``json``: the ``json`` plugin reports
     ``stdout``/``exit_code`` as ``None`` even on success, so a test built on
     it would pass whether or not the reset actually happened. ``shell echo``
     sets real values on pass 0, so clearing them on pass 1's failure is
-    actually exercised."""
+    actually exercised. A process that exits non-zero records its own code
+    (#963); a failure without one leaves null, never pass 0's code."""
     orch = {
         "effects": [
             {
@@ -282,13 +292,13 @@ def test_tool_continue_clears_stdout_and_exit_code_from_a_prior_successful_pass(
     }
     root = compile_orchestration(orch=orch, root_name="prime")
     # Pass 0: `echo hi` succeeds with real stdout/exit_code on the node.
-    # Pass 1: `cat` of a file that doesn't exist exits nonzero and raises,
-    # reusing the same node (unnamed loop).
+    # Pass 1: `cat` of a file that doesn't exist exits nonzero, and a missing
+    # binary never runs; both raise, reusing the same node (unnamed loop).
     state = {
         "input": {
             "items": [
                 {"command": "echo", "arg": "hi"},
-                {"command": "cat", "arg": "/no/such/file-297"},
+                {"command": command, "arg": "/no/such/file-297"},
             ]
         }
     }
@@ -301,7 +311,7 @@ def test_tool_continue_clears_stdout_and_exit_code_from_a_prior_successful_pass(
     assert node["value"] is None
     assert node["meta"]["error"] is not None
     assert node["meta"]["stdout"] is None
-    assert node["meta"]["exit_code"] is None
+    assert node["meta"]["exit_code"] == exit_code
 
 
 def test_use_continue_nulls_value_on_a_reused_node() -> None:
