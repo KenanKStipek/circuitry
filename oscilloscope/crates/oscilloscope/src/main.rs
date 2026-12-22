@@ -4113,10 +4113,9 @@ fn observe_tick_watch(
 /// change, so a caller that only kept the diff lines and dropped the
 /// snapshot could never get it back if `out_path` then turned out to
 /// have nothing to read (`osi watch` on a target with no sibling
-/// `state.json`, DESIGN.md Q5) — `finish_run`/`finish_watch` still
-/// read only `out_path`'s own return value, exactly as before; only
-/// the TUI loops that can outlive that file's absence fall back to
-/// this one.
+/// `state.json`, DESIGN.md Q5). `finish_run` alone reads only
+/// `out_path`'s own return value: it has reaped the engine that writes
+/// that file. `finish_watch` and the TUI loops fall back to this one.
 fn drain_until_ended(
     out_path: &Path,
     live_poller: &mut LiveStatePoller,
