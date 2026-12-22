@@ -1348,8 +1348,8 @@ folding, filters and collapsed rows all live on `keys::App` outside the
 `App::fit_screen_to` puts it on display and, when it stands in for the
 Flow, sets `App::tape_in_flows_place`. The Flow comes back once the
 terminal is wide enough, unless `0`-`3` chose a screen meanwhile. The
-event loops call it ahead of each rebuild, so the first frame already
-has the right screen.
+event loops call it ahead of each rebuild, so the first frame has the
+right screen.
 
 **`--glance`.** `osi <doc> --glance` and `osi watch <dir> --glance`
 show only the header line (`current: None` in `header_line`, so no
