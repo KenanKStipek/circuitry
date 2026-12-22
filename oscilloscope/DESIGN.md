@@ -1774,7 +1774,8 @@ once the engine has written it, else the sum over the calls osi has seen
 finish (`RunModel::seen_cost`), which still counts a call whose node has
 left the state. It reads `Cost ≥$0.40` while a prompt, a reflector or an
 agent session is running, `Cost $1.91` otherwise, and `Cost —` while no
-call has reported a cost above zero. `· 90% unpriced` follows when calls
+call has reported a cost above zero. Below a cent it reads `Cost <$0.01`,
+or `Cost ≥<$0.01` while such a call is running. `· 90% unpriced` follows when calls
 that reported none, or zero, used 1% or more of the finished calls'
 tokens.
 

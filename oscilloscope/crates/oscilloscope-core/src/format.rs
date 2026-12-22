@@ -64,13 +64,13 @@ pub fn format_usual_time(secs: f64) -> String {
 }
 
 /// A run's cost, `$1.91`, or `<$0.01` below a cent. `≥$0.40` while it
-/// is only a lower bound.
+/// is only a lower bound, `≥<$0.01` below a cent.
 pub fn format_cost(usd: f64, is_lower_bound: bool) -> String {
-    match (is_lower_bound, usd < 0.01) {
-        (true, _) => format!("≥${usd:.2}"),
-        (false, true) => "<$0.01".to_string(),
-        (false, false) => format!("${usd:.2}"),
+    let bound = if is_lower_bound { "≥" } else { "" };
+    if usd < 0.01 {
+        return format!("{bound}<$0.01");
     }
+    format!("{bound}${usd:.2}")
 }
 
 /// The share of the run's tokens its cost leaves out, `90% unpriced`:
@@ -343,6 +343,7 @@ mod tests {
         assert_eq!(format_cost(1.906, false), "$1.91");
         assert_eq!(format_cost(0.004, false), "<$0.01");
         assert_eq!(format_cost(0.4, true), "≥$0.40");
+        assert_eq!(format_cost(0.004, true), "≥<$0.01");
         assert_eq!(format_unpriced_share(0.009), None);
         assert_eq!(format_unpriced_share(0.9).as_deref(), Some("90% unpriced"));
         assert_eq!(
