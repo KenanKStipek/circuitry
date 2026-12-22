@@ -446,9 +446,9 @@ exact count before its reply, so it isn't drawn; a text beside the
 chart says how many those are. The scale is linear and starts at 0.
 Its top only grows while the run goes on, and fits the largest column
 once the run has ended or the zoom changes. Beside the chart are the
-peak with its time, and the rate over the last minute (`so far` in a
-younger run, the mean of the run once it has ended). Under it are the
-time, `Now`, and each phase's span.
+peak of the columns shown with its time, and the rate over the last
+minute (`so far` in a younger run, the mean of the run once it has
+ended). Under it are the time, `Now`, and each phase's span.
 
 The ledger under the chart has one row per phase, in plan order: a bar
 (`▰` used, `▱` still to come), its tokens, its share of the run so

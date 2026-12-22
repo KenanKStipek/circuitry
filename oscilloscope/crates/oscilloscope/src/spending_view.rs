@@ -580,6 +580,10 @@ fn draw_chart(
             vec![muted("peak  "), per_minute(rate), at],
             vec![muted("peak  "), per_minute(rate)],
         ]);
+    }
+    // Also where a zoomed chart has no input.
+    let mut inputs = spending.spans.iter().map(|span| span.new + span.cached);
+    if inputs.any(|input| input > 0.0) {
         let (name, rate, over): (_, _, &[&str]) = if spending.ended {
             (
                 "mean  ",
@@ -1168,10 +1172,23 @@ mod tests {
     }
 
     fn draw_at(
-        (width, height): (u16, u16),
+        size: (u16, u16),
         screen: &SpendingScreen,
         scale_top: f64,
         opened: &BTreeMap<String, bool>,
+    ) -> (Drawn, String) {
+        let view = SpendingView {
+            scale_top,
+            opened: opened.clone(),
+            ..Default::default()
+        };
+        draw_view(size, screen, &view)
+    }
+
+    fn draw_view(
+        (width, height): (u16, u16),
+        screen: &SpendingScreen,
+        view: &SpendingView,
     ) -> (Drawn, String) {
         let terminal = Rect::new(0, 0, width, height);
         let area = Rect::new(0, 0, width, height - 3);
@@ -1184,11 +1201,7 @@ mod tests {
             terminal,
             screen,
             &|_| "12:00:00".to_string(),
-            &SpendingView {
-                scale_top,
-                opened: opened.clone(),
-                ..Default::default()
-            },
+            view,
             &theme,
             &styles,
         );
@@ -1260,6 +1273,25 @@ mod tests {
         assert!(rate(30.0, false).contains("rate 20.0 kt/min so far"));
         assert!(rate(120.0, false).contains("rate 0 t/min over the last minute"));
         assert!(rate(120.0, true).contains("mean 5.0 kt/min over the run"));
+    }
+
+    /// The input of the run is all in its first second.
+    #[test]
+    fn a_zoomed_chart_without_input_has_the_rate_and_no_peak() {
+        let beside = |ended, tokens, zoomed| {
+            let screen = screen(120.0, ended, tokens, Vec::new());
+            let mut view = SpendingView::default();
+            if zoomed {
+                let terminal = Rect::new(0, 0, 187, 61);
+                view.chart.zoom_in(chart_size(&screen.spending, terminal));
+            }
+            let (_, text) = draw_view((187, 61), &screen, &view);
+            ["peak  ", "rate  ", "mean  "].map(|name| text.contains(name))
+        };
+        assert_eq!(beside(false, 10_000.0, false), [true, true, false]);
+        assert_eq!(beside(false, 10_000.0, true), [false, true, false]);
+        assert_eq!(beside(true, 10_000.0, true), [false, false, true]);
+        assert_eq!(beside(false, 0.0, false), [false, false, false]);
     }
 
     #[test]

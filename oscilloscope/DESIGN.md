@@ -2701,9 +2701,12 @@ only on the Totals row.
   in an ended run, and `+` and `-` fit it to the new columns. It has a
   label at each quarter with 16 rows, and at the top and the middle
   with fewer.
-- **Beside it** are the legend, `peak` and `rate`. `peak` is the first
-  of equal columns, at the middle of its time. `rate` is over the last
-  minute, `so far` in a younger run; an ended run has `mean` instead.
+- **Beside it** are the legend, `peak` and `rate`. `peak` is the
+  largest of the columns shown, the first of equal ones, at the middle
+  of its time; a zoomed chart without input has none. `rate` is over
+  the last minute, `so far` in a younger run; an ended run has `mean`,
+  over the whole run, instead. These two don't change with the part
+  of the run on the chart.
 - **The axis** has a tick at the closest round times that are twelve
   cells apart or more (`spending_screen::axis_tick_step_s`), and `Now`
   with the clock and the elapsed time under the `┃` at its right end.
