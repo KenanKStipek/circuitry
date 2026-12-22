@@ -54,6 +54,12 @@ impl Columns {
     fn name_end(&self) -> usize {
         self.time.saturating_sub(7)
     }
+
+    /// Where what a running call is doing starts: without a result
+    /// column, in place of its tokens and cost.
+    fn doing(&self) -> usize {
+        self.result.unwrap_or(self.time + 3)
+    }
 }
 
 /// One row's cells. The cell after a wide character's is empty.
@@ -497,13 +503,18 @@ impl Rows<'_> {
         let deviation = (phase.own_call.as_ref())
             .and_then(token_deviation)
             .or(by_time);
+        let is_agent = |agent: &&RecordAgent| agent.after_steps.is_none();
+        if let (None, Some(agent)) = (self.columns.result, agent.filter(is_agent)) {
+            self.agent_doing(&mut cells, &agent.step);
+            return cells.line(self.background(&phase.path, selectable));
+        }
         let figures = (phase.time_s, phase.tokens, phase.cost);
         self.figures(&mut cells, figures, deviation, [self.text(); 3]);
         if let Some(x) = self.columns.result {
             match &phase.own_call {
                 Some(call) if !live => self.result(&mut cells, x, call),
                 _ => {
-                    let agent = agent.filter(|agent| agent.after_steps.is_none());
+                    let agent = agent.filter(is_agent);
                     let made_of = agent.map_or(&phase.made_of, |a| &a.step.result);
                     let usual = phase.usual_s().filter(|_| live);
                     let mut x = x;
@@ -618,15 +629,23 @@ impl Rows<'_> {
         let glyph = ('●', self.accent());
         let x = self.lead(&mut cells, step.started.as_deref(), glyph, 2);
         self.name(&mut cells, x, self.columns.name_end(), step, self.accent());
-        let figures = (step.time_s, step.tokens, step.cost);
-        self.figures(&mut cells, figures, token_deviation(step), [self.text(); 3]);
-        if let Some(x) = self.columns.result {
-            let result = record::cut_to(&step.result, (self.columns.width - 1).saturating_sub(x));
-            let turn = result.find(" · ").unwrap_or(result.len());
-            let x = cells.put(x, &result[..turn], self.text());
-            cells.put(x, &result[turn..], self.muted());
+        if self.columns.result.is_some() {
+            let figures = (None, step.tokens, step.cost);
+            self.figures(&mut cells, figures, token_deviation(step), [self.text(); 3]);
         }
+        self.agent_doing(&mut cells, step);
         cells.line(self.background(&step.path, true))
+    }
+
+    /// Its time, its turn and its context.
+    fn agent_doing(&self, cells: &mut Cells, step: &RecordStep) {
+        let c = &self.columns;
+        let time = step.time_s.map(format::format_duration).unwrap_or_default();
+        cells.put_right(c.time, &time, self.text());
+        let doing = record::cut_to(&step.result, (c.width - 1).saturating_sub(c.doing()));
+        let turn = doing.find(" · ").unwrap_or(doing.len());
+        let x = cells.put(c.doing(), &doing[..turn], self.text());
+        cells.put(x, &doing[turn..], self.muted());
     }
 
     fn earlier_calls_row(&self, text: &str, indent: usize) -> Line<'static> {
@@ -686,10 +705,9 @@ impl Rows<'_> {
         self.call_name(&mut cells, x, call, [self.accent(), self.text()]);
         let time = call.time_s.map(format::format_duration).unwrap_or_default();
         cells.put_right(c.time, &time, self.text());
-        let said_at = c.result.unwrap_or(c.time + 3);
-        let room = (c.width - 1).saturating_sub(said_at);
+        let room = (c.width - 1).saturating_sub(c.doing());
         let said = call.said.as_deref().unwrap_or_default();
-        cells.put(said_at, &record::cut_to(said, room), self.muted());
+        cells.put(c.doing(), &record::cut_to(said, room), self.muted());
         cells.line(None)
     }
 
@@ -700,9 +718,8 @@ impl Rows<'_> {
         self.name(&mut cells, x, c.name_end(), step, self.accent());
         let time = step.time_s.map(format::format_duration).unwrap_or_default();
         cells.put_right(c.time, &time, self.text());
-        let doing_at = c.result.unwrap_or(c.time + 3);
-        let room = (c.width - 1).saturating_sub(doing_at);
-        cells.put(doing_at, &record::cut_to(&step.result, room), self.text());
+        let room = (c.width - 1).saturating_sub(c.doing());
+        cells.put(c.doing(), &record::cut_to(&step.result, room), self.text());
         if c.result.is_some() && step.kind == StepKind::Agent {
             let figures = (None, step.tokens, step.cost);
             self.figures(&mut cells, figures, None, [self.text(); 3]);
@@ -960,6 +977,17 @@ mod tests {
         transcript: &[serde_json::Value],
         (process, height): (oscilloscope_core::model::ProcessState, usize),
     ) -> (Vec<String>, Vec<String>) {
+        agent_rows_in(document, state, transcript, process, ((140, height), true))
+    }
+
+    /// [`agent_rows`] in a list of `size`, with a result column or not.
+    fn agent_rows_in(
+        document: &str,
+        state: &serde_json::Value,
+        transcript: &[serde_json::Value],
+        process: oscilloscope_core::model::ProcessState,
+        (size, with_result): ((usize, usize), bool),
+    ) -> (Vec<String>, Vec<String>) {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("main.yml");
         std::fs::write(&file, document).unwrap();
@@ -1003,13 +1031,12 @@ mod tests {
             no_animation: false,
         };
         let mut app = App::new(false);
-        let size = (140, height);
         let lines = lines(
             &screen,
             &rendered.header,
             &mut app,
             size,
-            (false, true),
+            (false, with_result),
             &ctx,
         );
         let text = |line: &Line| {
@@ -1066,6 +1093,39 @@ mod tests {
         ];
         assert_eq!(from_agent(&rows), calls);
         assert_eq!(paths, ["prime", "prime.walk"]);
+    }
+
+    /// The lists of a 120- and an 80-column terminal have no result
+    /// column.
+    #[test]
+    fn without_a_result_column_the_agents_turn_is_in_place_of_its_tokens_and_cost() {
+        let mut live = walk_live("00:59");
+        live["tokens_sent"] = 52_000.into();
+        live["cost_usd"] = 0.12.into();
+        let calls = [
+            "00:00:10 ● walk 50.0s turn 4 · ctx 30k",
+            "00:00:12 ✓ bash task serve 2.2s",
+            "00:00:20 ✓ edit src/shop.ts 1.0s",
+            "00:00:50 ● bash task order 10.0s Trying task ord⋯",
+        ];
+        for width in [74, 78] {
+            let shown = |document: &str, state: &serde_json::Value| {
+                let list = ((width, 20), false);
+                agent_rows_in(document, state, &walk_transcript(), RUNNING, list).0
+            };
+            let in_phase = shown(AGENT_IN_PHASE, &phase_state(live.clone(), true));
+            assert_eq!(from_agent(&in_phase), calls, "{width}");
+            let is_phase = shown(AGENT, &agent_state(live.clone()));
+            assert_eq!(from_agent(&is_phase), calls, "{width}");
+        }
+        let wide = agent_rows(
+            AGENT_IN_PHASE,
+            &phase_state(live, true),
+            &walk_transcript(),
+            (RUNNING, 30),
+        );
+        let row = from_agent(&wide.0)[0];
+        assert!(row.contains("$0.12 turn 4 · ctx 30k"), "{row}");
     }
 
     #[test]
