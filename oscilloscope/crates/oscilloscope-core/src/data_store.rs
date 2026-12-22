@@ -86,10 +86,10 @@ pub struct StoreList {
     pub cursor: Option<usize>,
 }
 
-/// How many foldings a list has: none; the finished phases into one row,
-/// and the files and calls out into another; the lanes the cursor isn't
-/// in; and what the cursor's lane stored before its running step.
-const FOLDS: usize = 4;
+/// How many foldings a list has: none; the files and calls out into one
+/// row; the finished phases into another; the lanes the cursor isn't in;
+/// and what the cursor's lane stored before its running step.
+const FOLDS: usize = 5;
 
 pub const SHELL_NOTE: &str = "shell commands can write files osi doesn't see";
 
@@ -1708,13 +1708,13 @@ pub fn build_data_store(
         let mut entries = entries.clone();
         let at = chosen.as_deref().unwrap_or("");
         if needle.is_none() {
-            if fold >= 1 && running {
+            if fold >= 2 && running {
                 entries = merge_finished_phases(entries, by_hand);
             }
-            if fold >= 2 {
+            if fold >= 3 {
                 fold_other_lanes(&mut entries, at);
             }
-            if fold >= 3 {
+            if fold >= 4 {
                 merge_earlier_steps(&mut entries, at, by_hand);
             }
         }
@@ -2753,34 +2753,38 @@ mod tests {
                     Sections::Apart,
                     Sections::OneRow,
                     Sections::OneRow,
+                    Sections::OneRow,
                     Sections::OneRow
                 ]
             );
-            // The finished phases, and the two sections.
+            // The two sections.
+            let (row, rest) = lists[1].split_last().unwrap();
+            assert_eq!(rest, lists[0]);
+            assert_eq!(row, " ▹ Files and Calls Out |  | ");
+            // The finished phases.
             assert_eq!(
-                lists[1][0],
+                lists[2][0],
                 " ▹ input + 3 finished phases | 1.1 kB | 11 values"
             );
-            assert_eq!(lists[1][1..lists[1].len() - 1], lists[0][6..]);
-            assert_eq!(lists[1].last().unwrap(), " ▹ Files and Calls Out |  | ");
+            assert_eq!(lists[2][1..], lists[1][6..]);
             // The lane the cursor isn't in.
-            let lane = lists[1].iter().position(|r| r.contains("● repo-b"));
+            let lane = lists[2].iter().position(|r| r.contains("● repo-b"));
             let lane = lane.unwrap();
-            assert_eq!(lists[2][..lane], lists[1][..lane]);
+            assert_eq!(lists[3][..lane], lists[2][..lane]);
             assert_eq!(
-                lists[2][lane..],
+                lists[3][lane..],
                 [
                     "   ● repo-b | 2.2 kB | 4 values · plan_files, clean_first, edit_files",
                     " ▹ Files and Calls Out |  | ",
                 ]
             );
             // What the cursor's lane stored before its running step.
-            assert_eq!(lists[3][..3], lists[2][..3]);
+            assert_eq!(lists[4][..3], lists[3][..3]);
             assert_eq!(
-                lists[3][3],
+                lists[4][3],
                 "     ▹ plan_files, clean_first | 1.1 kB | 3 values"
             );
-            assert_eq!(lists[3][4..], lists[2][6..]);
+            assert_eq!(lists[4][4..], lists[3][6..]);
             let cursor = |list: &Vec<String>| list.iter().find(|r| r.starts_with('❯')).cloned();
             for list in &lists {
                 assert_eq!(cursor(list), cursor(&lists[0]));
@@ -2794,7 +2798,7 @@ mod tests {
         let (state, now) = lanes_state("cof", "build");
         let by_hand = [("prime.setup", true), ("files+", true)];
         let shown = screen(&lanes_plan(), &state, &now, None, &by_hand);
-        let list = &shown.lists[1];
+        let list = &shown.lists[2];
         let rows = list_text(list);
         assert_eq!(rows[0], " ▹ input + 2 finished phases | 993 B | 8 values");
         assert!(rows[1].starts_with(" ▾ setup"), "{rows:#?}");
@@ -2808,7 +2812,7 @@ mod tests {
     fn a_merged_row_says_what_it_stands_for_while_the_cursor_is_on_it() {
         let (state, now) = lanes_state("cof", "build");
         let shown = screen(&lanes_plan(), &state, &now, Some("input+"), &[]);
-        let list = &shown.lists[1];
+        let list = &shown.lists[2];
         assert_eq!(list.cursor, Some(0));
         let entry = shown.entry(list).unwrap();
         assert_eq!(entry.names, ["input + 3 finished phases"]);

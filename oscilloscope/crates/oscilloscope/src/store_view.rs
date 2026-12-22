@@ -323,7 +323,7 @@ fn sections_apart(
     let mut lines = vec![rule("Files", list.file_rows)];
     if list.file_rows == 0 {
         lines.push(quiet(match screen.files_in_all {
-            0 => "no agent has written or edited a file",
+            0 => "no write or edit by an agent found",
             _ => "no file matches the search",
         }));
     }
@@ -877,17 +877,19 @@ pub fn draw_store_view(
         };
         section_rule(vec![Span::styled(name, style)], pane_width, &styles)
     };
-    let mut about =
-        if beside {
-            entry_lines(entry, pane_width, &styles, now, zone)
-        } else {
-            let names = &entry.names[entry.names.len().saturating_sub(2)..];
-            let mut lines = vec![in_value(names.join(" › "))];
-            lines.extend(reference.into_iter().map(|part| {
-                Line::from(vec![Span::raw(" "), Span::styled(part, styles.reference)])
-            }));
-            lines
-        };
+    let mut about = if beside {
+        entry_lines(entry, pane_width, &styles, now, zone)
+    } else {
+        let names = &entry.names[entry.names.len().saturating_sub(2)..];
+        let mut lines = vec![in_value(names.join(" › "))];
+        // The row for several entries has none: `reference` is that
+        // of the first of them.
+        let own = reference.into_iter().filter(|_| entry.reference.is_some());
+        lines.extend(
+            own.map(|part| Line::from(vec![Span::raw(" "), Span::styled(part, styles.reference)])),
+        );
+        lines
+    };
     if beside && !body.is_empty() {
         let name = match (&entry.body, entry.failed) {
             (Body::Call { .. }, _) => "Request",
@@ -1024,6 +1026,77 @@ mod tests {
 
     fn one_space(text: &str) -> String {
         text.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+
+    /// A running Store of two stored values, with the cursor on the row
+    /// that stands for both, in 80 cells by `height`.
+    fn two_values_on_one_row(height: u16) -> String {
+        use oscilloscope_core::{data_store, model, plan, render};
+        use ratatui::{Terminal, backend::TestBackend};
+        let time = "2026-01-01T00:00:01Z";
+        let value = serde_json::json!({
+            "value": "a value",
+            "meta": {"created_at": time, "completed_at": time, "provider": "shell"},
+        });
+        let running = serde_json::json!({"created_at": time, "completed_at": null});
+        let state = serde_json::json!({"prime": {
+            "value": null,
+            "meta": running,
+            "a": value,
+            "b": value,
+            "c": {"value": null, "meta": running},
+        }});
+        let plan = plan::PlanTree::empty();
+        let mut run = model::RunModel::new();
+        let now = "2026-01-01T00:00:30Z";
+        let process = model::ProcessState::Running;
+        let rendered = render::build(
+            "do.yml",
+            "cof",
+            &plan,
+            &mut run,
+            Some(&state),
+            process,
+            29.0,
+            now,
+            &[],
+        );
+        let screen = data_store::build_data_store(
+            &rendered.unfolded_rows,
+            &rendered.header,
+            &model::flatten_state(&state),
+            &plan,
+            &run,
+            Some(&state),
+            now,
+            &Default::default(),
+            data_store::StoreView {
+                selected: Some("prime.a+"),
+                ..Default::default()
+            },
+        );
+        let theme = Theme::for_name(crate::theme::ThemeName::Terminal);
+        let utc = chrono::FixedOffset::east_opt(0).unwrap();
+        let mut terminal = Terminal::new(TestBackend::new(80, height)).unwrap();
+        terminal
+            .draw(|f| {
+                let mut lines = ValueLines::default();
+                let area = f.area();
+                draw_store_view(f, area, &screen, 0, None, &mut lines, now, &utc, &theme);
+            })
+            .unwrap();
+        terminal.backend().to_string()
+    }
+
+    #[test]
+    fn finished_phases_are_one_row_only_where_the_list_has_no_room_for_each() {
+        let roomy = two_values_on_one_row(12);
+        assert!(!roomy.contains("2 finished phases"), "{roomy}");
+        assert!(roomy.contains("Files none   Calls Out none"), "{roomy}");
+        assert!(roomy.contains("{{prime.a.value}}"), "{roomy}");
+        let short = two_values_on_one_row(8);
+        assert!(short.contains("❯ ▹ 2 finished phases"), "{short}");
+        assert!(!short.contains("{{"), "no one value to refer to:\n{short}");
     }
 
     /// The body of ten lines in five rows, scrolled by `scroll`.
