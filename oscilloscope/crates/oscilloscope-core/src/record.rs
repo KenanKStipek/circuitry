@@ -8,9 +8,11 @@ use crate::names::{display_width, truncate_display_width};
 use crate::observe::ReportLevel;
 use crate::rail::Ctx;
 use crate::render::{Row, RowKind};
-use crate::track::{Doing, OpenRow, TrackCtx};
+use crate::track::{AgentCall, Doing, LONE_AGENT_CALLS, OpenRow, TrackCtx};
+use crate::transcript::{ToolKind, TranscriptView};
 use chrono::{DateTime, FixedOffset};
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Record {
@@ -22,6 +24,8 @@ pub struct Record {
     pub running_phase: Option<usize>,
     /// The calls running, first started first.
     pub now: Vec<RecordStep>,
+    /// The only running call, when it is an agent with a live record.
+    pub lone_agent: Option<RecordAgent>,
     pub ahead: Vec<AheadPhase>,
     pub handled_failures: usize,
     /// The phases' steps in the order they are handed rows.
@@ -97,6 +101,133 @@ pub struct Preview {
     pub text: String,
     /// The end of the reply so far, not the start of the text sent.
     pub is_reply_tail: bool,
+}
+
+/// An agent running alone: its row in the record, and its tool calls,
+/// which [`add_transcript`] reads.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RecordAgent {
+    /// Its result is its turn and its context.
+    pub step: RecordStep,
+    /// Its phase's place in [`Record::phases`].
+    pub phase: usize,
+    /// How many of the phase's steps started before it; `None` when it
+    /// is the phase, whose row is then its own.
+    pub after_steps: Option<usize>,
+    /// Its finished calls, latest last.
+    pub calls: Vec<CallRow>,
+    /// Its open calls, latest last.
+    pub open_calls: Vec<AgentCall>,
+    /// All the calls of its session; `None` when nothing counts them.
+    pub calls_made: Option<u64>,
+    /// How many its live record counts.
+    counted: Option<u64>,
+    transcript: Option<String>,
+}
+
+/// A row under an agent running alone.
+#[derive(Debug, Clone, PartialEq)]
+pub enum CallRow {
+    Call(AgentCall),
+    /// Reads and searches that followed each other.
+    Reads {
+        count: usize,
+        started: Option<String>,
+        /// What they took together.
+        time_s: Option<f64>,
+    },
+}
+
+impl RecordAgent {
+    /// The rows for its latest calls in `room` rows, and the text of the
+    /// one above them that counts the earlier ones.
+    pub fn latest_calls(&self, room: usize) -> (Option<String>, &[CallRow]) {
+        let from = |rows: usize| self.calls.len() - rows;
+        let mut rows = self.calls.len().min(LONE_AGENT_CALLS).min(room);
+        if rows == room && self.earlier_text(from(rows)).is_some() {
+            rows = rows.saturating_sub(1);
+        }
+        let earlier = self.earlier_text(from(rows)).filter(|_| room > 0);
+        (earlier, &self.calls[from(rows)..])
+    }
+
+    /// What counts the calls before the row `from`, if there are any.
+    fn earlier_text(&self, from: usize) -> Option<String> {
+        let in_row = |row: &CallRow| match row {
+            CallRow::Call(_) => 1,
+            CallRow::Reads { count, .. } => *count,
+        };
+        let shown = self.calls[from..].iter().map(in_row).sum::<usize>() + self.open_calls.len();
+        let earlier = (self.calls_made).map(|made| made.saturating_sub(shown as u64));
+        (earlier != Some(0)).then(|| crate::transcript::earlier_calls_text(earlier))
+    }
+}
+
+/// Adds the tool calls of an agent that runs alone. `view_of` reads the
+/// transcript at a path.
+pub fn add_transcript(
+    record: &mut Record,
+    now: &str,
+    view_of: &mut dyn FnMut(&str) -> Option<Rc<TranscriptView>>,
+) {
+    let Some(agent) = &mut record.lone_agent else {
+        return;
+    };
+    let Some(view) = agent.transcript.as_deref().and_then(view_of) else {
+        return;
+    };
+    // An earlier run's session can have written to the same file.
+    let started = instant(&agent.step.started);
+    let is_its_own = |start: &Option<String>| match (instant(start), started) {
+        (Some(start), Some(started)) => start >= started,
+        _ => true,
+    };
+    let own = view.calls.iter().filter(|call| is_its_own(&call.start_t));
+    let own: Vec<AgentCall> = own.map(|call| AgentCall::new(call, now)).collect();
+    let is_cut = view.truncated && own.len() == view.calls.len();
+    agent.calls_made = crate::transcript::session_call_count(own.len(), is_cut, agent.counted);
+    let (open, finished): (Vec<_>, Vec<_>) = own
+        .into_iter()
+        .partition(|c| c.status == StatusKind::Running);
+    agent.open_calls = open;
+    agent.calls = fold_reads(finished);
+}
+
+/// One row for the reads and searches that follow each other. A call
+/// that failed or was stopped keeps its own.
+fn fold_reads(calls: Vec<AgentCall>) -> Vec<CallRow> {
+    let is_read = |call: &AgentCall| {
+        call.status == StatusKind::Done && ToolKind::classify(&call.tool) == ToolKind::Read
+    };
+    let mut rows: Vec<CallRow> = Vec::new();
+    for call in calls {
+        let read = match rows.last_mut() {
+            Some(CallRow::Call(first)) if is_read(first) && is_read(&call) => CallRow::Reads {
+                count: 2,
+                started: first.start_ts.take(),
+                time_s: sum_of(first.time_s, call.time_s),
+            },
+            Some(CallRow::Reads { count, time_s, .. }) if is_read(&call) => {
+                *count += 1;
+                *time_s = sum_of(*time_s, call.time_s);
+                continue;
+            }
+            _ => {
+                rows.push(CallRow::Call(call));
+                continue;
+            }
+        };
+        rows.pop();
+        rows.push(read);
+    }
+    rows
+}
+
+fn sum_of(a: Option<f64>, b: Option<f64>) -> Option<f64> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(a + b),
+        (a, b) => a.or(b),
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -370,6 +501,31 @@ pub(crate) fn build_record(ctx: Ctx<'_>, previews_on: bool) -> Record {
     }
     phases.sort_by_cached_key(|phase| start_order(&phase.started));
     now.sort_by_cached_key(|call| start_order(&call.started));
+    let lone_agent = (track.lone_agent.as_ref()).and_then(|agent| match now.as_slice() {
+        [step] if step.path == agent.path => {
+            let phase = phases
+                .iter()
+                .position(|p| p.path == agent.path || is_under(&p.path, &agent.path))?;
+            let is_phase = phases[phase].path == agent.path;
+            let steps = phases[phase].steps.iter();
+            let started = start_order(&step.started);
+            let before = steps.filter(|s| start_order(&s.started) <= started).count();
+            Some(RecordAgent {
+                step: RecordStep {
+                    result: joined(agent.doing_without_tool()),
+                    ..step.clone()
+                },
+                phase,
+                after_steps: (!is_phase).then_some(before),
+                calls: Vec::new(),
+                open_calls: Vec::new(),
+                calls_made: Some(0),
+                counted: agent.calls_made,
+                transcript: agent.transcript.clone(),
+            })
+        }
+        _ => None,
+    });
     let handled = |s: &RecordStep| s.status == StatusKind::FailedHandled;
     Record {
         phase_count: paths.len().max(ctx.header.history_phases.len()),
@@ -391,6 +547,7 @@ pub(crate) fn build_record(ctx: Ctx<'_>, previews_on: bool) -> Record {
         ranked: rank_steps(&phases),
         phases,
         now,
+        lone_agent,
     }
 }
 
@@ -1076,5 +1233,91 @@ mod tests {
                 None
             ]
         );
+    }
+
+    fn agent_with(calls: &[(&str, StatusKind)], calls_made: Option<u64>) -> RecordAgent {
+        let call = |(at, &(tool, status)): (usize, &(&str, StatusKind))| AgentCall {
+            status,
+            start_ts: Some(format!("t{at}")),
+            time_s: Some(1.5),
+            tool: tool.to_string(),
+            target: None,
+            said: None,
+        };
+        RecordAgent {
+            step: step("walk", StepKind::Agent, StatusKind::Running, None),
+            phase: 0,
+            after_steps: None,
+            calls: fold_reads(calls.iter().enumerate().map(call).collect()),
+            open_calls: Vec::new(),
+            calls_made,
+            counted: None,
+            transcript: None,
+        }
+    }
+
+    /// `bash`, or `3 from t1` for a fold.
+    fn row_names(rows: &[CallRow]) -> Vec<String> {
+        let name = |row: &CallRow| match row {
+            CallRow::Call(call) => call.tool.clone(),
+            CallRow::Reads { count, started, .. } => {
+                format!("{count} from {}", started.as_deref().unwrap())
+            }
+        };
+        rows.iter().map(name).collect()
+    }
+
+    #[test]
+    fn reads_and_searches_that_follow_each_other_are_one_row() {
+        use StatusKind::{Cancelled, Done, Failed};
+        let calls = [
+            ("bash", Done),
+            ("Read", Done),
+            ("grep", Done),
+            ("find", Done),
+            ("edit", Done),
+            ("read", Done),
+            ("read", Failed),
+            ("grep", Done),
+            ("read", Cancelled),
+        ];
+        let agent = agent_with(&calls, Some(9));
+        assert_eq!(
+            row_names(&agent.calls),
+            ["bash", "3 from t1", "edit", "read", "read", "grep", "read"]
+        );
+        let CallRow::Reads { time_s, .. } = &agent.calls[1] else {
+            panic!("{:?}", agent.calls);
+        };
+        assert_eq!(*time_s, Some(4.5));
+    }
+
+    #[test]
+    fn the_last_eight_rows_show_under_a_count_of_the_earlier_calls() {
+        let done = StatusKind::Done;
+        let mut calls = vec![("read", done); 3];
+        calls.extend([("bash", done); 8]);
+        let shown = |calls: &[(&str, StatusKind)], made, room| {
+            let agent = agent_with(calls, made);
+            let (earlier, rows) = agent.latest_calls(room);
+            (earlier, rows.len())
+        };
+        let text = |text: &str| Some(text.to_string());
+        assert_eq!(shown(&calls[3..], Some(8), 20), (None, 8));
+        assert_eq!(
+            shown(&calls[2..], Some(9), 20),
+            (text("… 1 earlier call"), 8)
+        );
+        // A fold counts for each of its calls.
+        assert_eq!(shown(&calls, Some(11), 20), (text("… 3 earlier calls"), 8));
+        // Its transcript was read only from the middle on.
+        assert_eq!(shown(&calls, Some(77), 20), (text("… 69 earlier calls"), 8));
+        assert_eq!(shown(&calls, None, 20), (text("…"), 8));
+        // With less room the first ones go into the count.
+        assert_eq!(shown(&calls[3..], Some(8), 8), (None, 8));
+        assert_eq!(shown(&calls, Some(11), 8), (text("… 4 earlier calls"), 7));
+        assert_eq!(shown(&calls, Some(11), 1), (text("… 11 earlier calls"), 0));
+        assert_eq!(shown(&calls, Some(11), 0), (None, 0));
+        assert_eq!(shown(&[], Some(0), 20), (None, 0));
     }
 }

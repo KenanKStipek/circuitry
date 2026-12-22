@@ -24,6 +24,8 @@ pub struct ToolCall {
     pub ms: Option<u64>,
     pub lines_added: Option<u64>,
     pub lines_removed: Option<u64>,
+    /// The agent's last words between the call before this one and it.
+    pub said: Option<String>,
     /// Set once a later `tool_start`'s own `id` is not greater than
     /// this call's (a retried attempt's own ids start over at 1, same
     /// as the engine's `LiveTracker`) while this call was still
@@ -71,6 +73,28 @@ impl TranscriptView {
     pub fn open_target(&self) -> Option<String> {
         let open = self.calls.iter().rfind(|call| call.is_running())?;
         on_one_line(open.target.as_deref()?)
+    }
+}
+
+/// How many calls a session made, when `read` of them were read: those,
+/// unless its transcript was read only from the middle on. Then it is
+/// the number it `counted`, if it has one.
+pub fn session_call_count(read: usize, truncated: bool, counted: Option<u64>) -> Option<u64> {
+    let read = read as u64;
+    if truncated {
+        counted.map(|calls| calls.max(read))
+    } else {
+        Some(read)
+    }
+}
+
+/// The row above the calls listed: how many came earlier, `None` when
+/// their number isn't known.
+pub fn earlier_calls_text(earlier: Option<u64>) -> String {
+    match earlier {
+        Some(1) => "… 1 earlier call".to_string(),
+        Some(n) if n > 0 => format!("… {n} earlier calls"),
+        _ => "…".to_string(),
     }
 }
 
@@ -167,6 +191,7 @@ pub fn build_transcript_view(lines: &[Value], truncated: bool) -> TranscriptView
     let mut by_id: BTreeMap<u64, usize> = BTreeMap::new();
     let mut max_id: Option<u64> = None;
     let mut last_reply = None;
+    let mut said: Option<String> = None;
     for line in lines {
         let Some(ty) = line.get("type").and_then(Value::as_str) else {
             continue;
@@ -209,6 +234,7 @@ pub fn build_transcript_view(lines: &[Value], truncated: bool) -> TranscriptView
                     ms: None,
                     lines_added: None,
                     lines_removed: None,
+                    said: said.take(),
                     stopped: false,
                 });
                 by_id.insert(id, calls.len() - 1);
@@ -229,6 +255,7 @@ pub fn build_transcript_view(lines: &[Value], truncated: bool) -> TranscriptView
             }
             "reply" => {
                 last_reply = line.get("text").and_then(Value::as_str).map(str::to_string);
+                said.clone_from(&last_reply);
             }
             _ => {}
         }
@@ -373,6 +400,25 @@ mod tests {
         ];
         let view = build_transcript_view(&lines, false);
         assert_eq!(view.last_reply, Some("second".to_string()));
+    }
+
+    #[test]
+    fn a_reply_is_kept_with_the_call_after_it() {
+        let reply = |text: &str| json!({"type": "reply", "text": text});
+        let start = |id: u64| json!({"type": "tool_start", "id": id, "tool": "read"});
+        let lines = vec![
+            reply("One."),
+            reply("Two."),
+            start(1),
+            start(2),
+            reply("Three."),
+            start(3),
+            reply("Four."),
+        ];
+        let view = build_transcript_view(&lines, false);
+        let said: Vec<_> = view.calls.iter().map(|c| c.said.as_deref()).collect();
+        assert_eq!(said, [Some("Two."), None, Some("Three.")]);
+        assert_eq!(view.last_reply.as_deref(), Some("Four."));
     }
 
     #[test]

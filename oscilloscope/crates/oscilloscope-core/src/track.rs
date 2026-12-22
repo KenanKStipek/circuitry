@@ -11,7 +11,7 @@ use crate::model::{
 use crate::phase::PhaseUsual;
 use crate::rail::{Ctx, EdgeStyle, Station, edge_style};
 use crate::render::{Row, RowKind};
-use crate::transcript::{TranscriptView, on_one_line};
+use crate::transcript::{ToolCall, TranscriptView, on_one_line};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 
@@ -65,7 +65,7 @@ impl Track {
 }
 
 /// How many of a lone agent's tool calls are listed.
-const LONE_AGENT_CALLS: usize = 8;
+pub(crate) const LONE_AGENT_CALLS: usize = 8;
 
 /// What the rows below an agent that runs alone say.
 #[derive(Debug, Clone, PartialEq)]
@@ -79,8 +79,21 @@ pub struct LoneAgent {
     pub said: Option<String>,
     /// Its last tool calls, latest first.
     pub calls: Vec<AgentCall>,
-    transcript: Option<String>,
+    pub(crate) transcript: Option<String>,
+    /// How many tool calls its record counts.
+    pub(crate) calls_made: Option<u64>,
     tool_open: bool,
+}
+
+impl LoneAgent {
+    /// What it is doing, but for its open tool.
+    pub(crate) fn doing_without_tool(&self) -> Vec<String> {
+        let mut doing = self.doing.clone();
+        if let (true, Some(tool)) = (self.tool_open, tool_part(&doing)) {
+            doing.remove(tool);
+        }
+        doing
+    }
 }
 
 /// One tool call of an agent.
@@ -91,6 +104,31 @@ pub struct AgentCall {
     pub time_s: Option<f64>,
     pub tool: String,
     pub target: Option<String>,
+    /// What the agent said before it, on one line.
+    pub said: Option<String>,
+}
+
+impl AgentCall {
+    pub(crate) fn new(call: &ToolCall, now: &str) -> Self {
+        AgentCall {
+            status: match call.ok {
+                Some(true) => StatusKind::Done,
+                Some(false) => StatusKind::Failed,
+                None if call.stopped => StatusKind::Cancelled,
+                None => StatusKind::Running,
+            },
+            start_ts: call.start_t.clone(),
+            time_s: if call.is_running() {
+                let start_ts = call.start_t.as_deref();
+                start_ts.and_then(|ts| crate::observe::duration_seconds(ts, now))
+            } else {
+                call.ms.map(|ms| ms as f64 / 1000.0)
+            },
+            tool: call.tool.clone(),
+            target: call.target.as_deref().and_then(on_one_line),
+            said: call.said.as_deref().and_then(on_one_line),
+        }
+    }
 }
 
 /// A running phase below its rule.
@@ -481,6 +519,7 @@ fn take_lone_agent(opened: &mut [Opened], ctx: &TrackCtx<'_>) -> Option<LoneAgen
         said: None,
         calls: Vec::new(),
         transcript: live.transcript.clone(),
+        calls_made: live.tool_calls,
         tool_open: tool_named(live, ctx.now).is_some(),
     })
 }
@@ -941,32 +980,19 @@ pub fn add_transcripts(
         .iter()
         .rev()
         .take(LONE_AGENT_CALLS)
-        .map(|call| AgentCall {
-            status: match call.ok {
-                Some(true) => StatusKind::Done,
-                Some(false) => StatusKind::Failed,
-                None if call.stopped => StatusKind::Cancelled,
-                None => StatusKind::Running,
-            },
-            start_ts: call.start_t.clone(),
-            time_s: if call.is_running() {
-                let start_ts = call.start_t.as_deref();
-                start_ts.and_then(|ts| crate::observe::duration_seconds(ts, now))
-            } else {
-                call.ms.map(|ms| ms as f64 / 1000.0)
-            },
-            tool: call.tool.clone(),
-            target: call.target.as_deref().and_then(on_one_line),
-        })
+        .map(|call| AgentCall::new(call, now))
         .collect();
 }
 
-/// The tool is the part before the context, if there is one.
 fn add_open_target(parts: &mut [String], view: &TranscriptView) {
-    let tool = parts.iter_mut().rfind(|p| !p.starts_with("ctx "));
-    if let (Some(tool), Some(target)) = (tool, view.open_target()) {
-        *tool = format!("{tool} {target}");
+    if let (Some(tool), Some(target)) = (tool_part(parts), view.open_target()) {
+        parts[tool] = format!("{} {target}", parts[tool]);
     }
+}
+
+/// Where the open tool stands in the text of an agent that has one.
+fn tool_part(parts: &[String]) -> Option<usize> {
+    parts.iter().rposition(|p| !p.starts_with("ctx "))
 }
 
 fn waiting_call(path: &str, kind: RowKind, ctx: &TrackCtx<'_>) -> Doing {

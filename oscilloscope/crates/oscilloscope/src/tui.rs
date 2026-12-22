@@ -13101,12 +13101,11 @@ fn session_calls(
     live: Option<&oscilloscope_core::model::AgentLive>,
     raw_tool_calls: Option<u64>,
 ) -> Option<u64> {
-    let read = view.map_or(0, |v| v.calls.len() as u64);
-    if !view.is_some_and(|v| v.truncated) {
-        return Some(read);
-    }
-    let counted = live.and_then(|l| l.tool_calls).or(raw_tool_calls);
-    counted.map(|calls| calls.max(read))
+    oscilloscope_core::transcript::session_call_count(
+        view.map_or(0, |v| v.calls.len()),
+        view.is_some_and(|v| v.truncated),
+        live.and_then(|l| l.tool_calls).or(raw_tool_calls),
+    )
 }
 
 /// The Transcript section's own title.
@@ -13241,11 +13240,8 @@ fn agent_transcript_tail_lines(
             _ => (None, None),
         };
         let shown = (calls.len() - first) as u64;
-        let earlier = match session_calls(Some(view), live, made).map(|calls| calls - shown) {
-            Some(1) => "… 1 earlier call".to_string(),
-            Some(n) if n > 0 => format!("… {n} earlier calls"),
-            _ => "…".to_string(),
-        };
+        let earlier = session_calls(Some(view), live, made).map(|calls| calls - shown);
+        let earlier = oscilloscope_core::transcript::earlier_calls_text(earlier);
         push_line(&mut lines, earlier, dim);
     }
     lines.extend(calls.into_iter().skip(first).flatten());
@@ -21482,6 +21478,7 @@ mod golden_tests {
                 ms: None,
                 lines_added: None,
                 lines_removed: None,
+                said: None,
                 stopped: true,
             }],
             ..Default::default()
@@ -21519,6 +21516,7 @@ mod golden_tests {
                 ms: Some(2000),
                 lines_added: None,
                 lines_removed: None,
+                said: None,
                 stopped: false,
             }],
             truncated: true,
@@ -21559,6 +21557,7 @@ mod golden_tests {
             ms: Some(0),
             lines_added: None,
             lines_removed: None,
+            said: None,
             stopped: false,
         };
         let view = oscilloscope_core::transcript::TranscriptView {
