@@ -23,6 +23,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 mod exit_trace;
+mod flow_timeline;
 mod flow_track;
 mod highlight;
 mod history_io;
@@ -2373,7 +2374,7 @@ fn build_flow_screen_if_active(
     };
     app.flow_level = Some(level.clone());
     let following_live = app.follow && still_running;
-    let mut track = oscilloscope_core::rail::build_level_track(
+    let (mut track, timeline) = oscilloscope_core::rail::build_level_views(
         &render_state.unfolded_rows,
         &flat,
         plan,
@@ -2383,6 +2384,7 @@ fn build_flow_screen_if_active(
         model,
         now,
         &level,
+        app.flow_timeline,
     );
     let mut running = HashSet::new();
     oscilloscope_core::track::add_transcripts(&mut track, now, &mut |transcript| {
@@ -2431,7 +2433,7 @@ fn build_flow_screen_if_active(
         oscilloscope_core::level::adjacent_pass(&render_state.unfolded_rows, &level, false, plan);
     app.flow_pass_next =
         oscilloscope_core::level::adjacent_pass(&render_state.unfolded_rows, &level, true, plan);
-    let screen = oscilloscope_core::screens::build_flow(
+    let mut screen = oscilloscope_core::screens::build_flow(
         &render_state.unfolded_rows,
         &render_state.rows,
         &flat,
@@ -2447,6 +2449,7 @@ fn build_flow_screen_if_active(
         &level,
         track,
     );
+    screen.timeline = timeline;
     app.flow_followed_row = if still_running && level == root_path {
         oscilloscope_core::track::followed_row(&screen.track).map(str::to_string)
     } else {

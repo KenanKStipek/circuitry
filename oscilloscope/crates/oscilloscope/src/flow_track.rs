@@ -23,22 +23,22 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 /// The cells a row's time takes, right-aligned after its name.
-const TIME_WIDTH: usize = 8;
+pub(crate) const TIME_WIDTH: usize = 8;
 const JOIN: &str = "── ";
 /// The cells the names of a lone agent's fields take.
 const FIELD_WIDTH: usize = 9;
 
-struct Styles {
-    text: Style,
-    muted: Style,
-    dim: Style,
-    border: Style,
-    accent: Style,
-    secondary: Style,
+pub(crate) struct Styles {
+    pub(crate) text: Style,
+    pub(crate) muted: Style,
+    pub(crate) dim: Style,
+    pub(crate) border: Style,
+    pub(crate) accent: Style,
+    pub(crate) secondary: Style,
 }
 
 impl Styles {
-    fn new(theme: &Theme, border: ratatui::style::Color) -> Self {
+    pub(crate) fn new(theme: &Theme, border: ratatui::style::Color) -> Self {
         let fg = |color| Style::default().fg(color);
         Styles {
             text: fg(theme.text),
@@ -227,7 +227,7 @@ fn starts(row: &[Stop]) -> Vec<usize> {
         .collect()
 }
 
-type Spans = Vec<(String, Style)>;
+pub(crate) type Spans = Vec<(String, Style)>;
 
 fn station_lines(row: &[Stop], styles: &Styles) -> [Spans; 3] {
     let mut out: [Spans; 3] = Default::default();
@@ -251,16 +251,25 @@ fn station_lines(row: &[Stop], styles: &Styles) -> [Spans; 3] {
     out
 }
 
-/// One hanger's glyph and words. Only a failure's glyph says whether it
-/// was handled.
-fn hanger_spans(hanger: &Hanger, styles: &Styles, theme: &Theme) -> Spans {
+/// The style of a hanger's glyph. Only a failure's says whether it was
+/// handled.
+pub(crate) fn hanger_glyph_style(hanger: &Hanger, styles: &Styles, theme: &Theme) -> Style {
     let failure = |status| tape_glyph_style(RowKind::Unknown, status, theme);
-    let (glyph_style, words_style) = match hanger {
-        Hanger::Failed { handled: false, .. } => (failure(StatusKind::Failed), styles.text),
-        Hanger::Failed { handled: true, .. } => (failure(StatusKind::FailedHandled), styles.text),
-        Hanger::Warning { .. } => (Style::default().fg(theme.warning), styles.text),
-        Hanger::Else { .. } => (styles.secondary, styles.muted),
-        Hanger::Routine { .. } => (styles.dim, styles.dim),
+    match hanger {
+        Hanger::Failed { handled: false, .. } => failure(StatusKind::Failed),
+        Hanger::Failed { handled: true, .. } => failure(StatusKind::FailedHandled),
+        Hanger::Warning { .. } => Style::default().fg(theme.warning),
+        Hanger::Else { .. } | Hanger::Routine { .. } => styles.secondary,
+    }
+}
+
+/// One hanger's glyph, when it has one, and words.
+pub(crate) fn hanger_spans(hanger: &Hanger, styles: &Styles, theme: &Theme) -> Spans {
+    let glyph_style = hanger_glyph_style(hanger, styles, theme);
+    let words_style = match hanger {
+        Hanger::Failed { .. } | Hanger::Warning { .. } => styles.text,
+        Hanger::Else { .. } => styles.muted,
+        Hanger::Routine { .. } => styles.dim,
     };
     let glyph = hanger.glyph().map(|g| (format!("{g} "), glyph_style));
     glyph
@@ -269,7 +278,7 @@ fn hanger_spans(hanger: &Hanger, styles: &Styles, theme: &Theme) -> Spans {
         .collect()
 }
 
-fn spans_width(spans: &Spans) -> usize {
+pub(crate) fn spans_width(spans: &Spans) -> usize {
     spans.iter().map(|(text, _)| display_width(text)).sum()
 }
 
@@ -339,7 +348,7 @@ fn hanger_rows(row: &[Stop], width: usize, styles: &Styles) -> Vec<Spans> {
 
 /// The cells `from..from + width` of `spans`, its last one `⋯` when
 /// more follows.
-fn window(spans: Spans, from: usize, width: usize) -> Line<'static> {
+pub(crate) fn window(spans: Spans, from: usize, width: usize) -> Line<'static> {
     let total: usize = spans.iter().map(|(t, _)| display_width(t)).sum();
     let cut = total > from + width && width > 0;
     let end = from + width - usize::from(cut);
@@ -708,8 +717,8 @@ fn opened_fits(opened: &[Opened], mut left: usize) -> bool {
     })
 }
 
-/// What the pane tells the keys: how far the rows below the rule can
-/// scroll sideways, and what they can select.
+/// What the pane, stations or timeline, tells the keys: how far its rows
+/// can scroll sideways, and what they can select.
 pub struct Drawn {
     pub max_scroll: usize,
     /// The stations drawn, `Start` among them unless it gave way. `End`
@@ -717,6 +726,9 @@ pub struct Drawn {
     pub stations: Vec<String>,
     /// The lanes and calls that have a row, from the top.
     pub rows: Vec<String>,
+    /// The one of `rows` that stands for the followed lane on the
+    /// timeline, where a lane has no row of its own.
+    pub followed: Option<String>,
 }
 
 /// The breadcrumb, `▾ Now`, the track and the opened phase, in `area`.
@@ -885,6 +897,7 @@ pub fn draw_track(
         max_scroll,
         stations,
         rows,
+        followed: None,
     }
 }
 

@@ -3105,11 +3105,10 @@ Four `flow--*` frames (`flow--build` at 187×61 and 120×30,
 screen too, in `tui::tape_frame_goldens::flow_build_187x61_matches_
 the_frame` and its siblings (`assert_lanes_frame`), from the recorded
 run in `design/fixtures/lanes/` with its ten earlier runs as history.
-Each names the cells it leaves out, which osi doesn't draw (issue
-#941): usual times and the ETA they give, a lone agent's rows and
-`ahead`, and `t Timeline` in the key bar; and (issue #956) a running
-run's cost and the items that name a
-step on the status line.
+`flow--timeline--187x61`, the same run once it has ended, is one as well
+(`flow_timeline_187x61_matches_the_frame`). They leave out only blanks
+that the frame files leave unstyled: the header's and the key bar's last
+column, and the key bar's between its two halves.
 
 Engine parity for the rail follows the same pattern issue #635's
 own acceptance item set for the tree (`oscilloscope-core/tests/
@@ -4635,11 +4634,13 @@ by `hangers::phase_hangers`), in this order: its failed steps (`✗ coverage fai
 (`◆ clean_first → else`), and how many took `then` (`+1 routine`). The same step saying the same
 thing again, in another pass, is one text with `×2`; nothing but an `if` that took `then` is ever
 only counted. Each keeps when it happened, every time it did (`Hanger::times`). `phase_hangers` gives
-a running phase what it has had so far; the track draws none for it, nor for one that never ran.
+a running phase what it has had so far, which the timeline shows; the track draws none for it, nor
+for one that never ran.
 
 - A *failed step* is the innermost one: a container that failed with a step in it isn't one more. It
   was handled when its own `on_error`, or that of a container it is in, let the run carry on, and its
-  `✗` is then in the warning colour. It is named as a call's row is.
+  `✗` is then in the warning colour. It is named as a call's row is, and by its own
+  name in a pass without a label.
 - An `if` that is no phase of its own, a `report`, and an event without a path of its own belong to the
   phase before them, or to the first. An unnamed `if` or `report` at the level itself has only the
   level's path in its event: it belongs to the phase of this level that had started last by then,
@@ -4773,6 +4774,41 @@ whose steps give no such time shows none, never `0.0s`.
 unnamed `if`'s name draw a CEL expression with no whitespace (`kind!=""`). A model-mode condition is prose: its whole
 template on one line, one space between words, newlines included (`Does this…`,
 `rail::condense_condition`).
+
+**The timeline (issue #941).** `t` (`App::flow_timeline`) draws the level against time in place of the
+track and the opened phase. `oscilloscope_core::timeline` is the model and `flow_timeline` in the binary
+draws it; its phases are the track's own (`track::level_steps`). `rail::build_level_views` builds it only
+while it is shown, along with the track and from the same index of the rows (`track::TrackCtx`).
+
+- **Scale.** `timeline::Scale` is linear, from the run's start to now or its end, over the cells right of the
+  names: 50 cells of names from a pane 185 wide, 40 from 98, else 30. A moment's cell is its
+  time divided by the time per cell, rounded down, and never past the last cell. `Scale::ticks` takes
+  the smallest listed step that is at least twelve cells.
+- **Phases.** Every phase has a line. When there are more phases than rows, the ones drawn include the
+  selected one, else the followed or running one. Where two marks share a cell, an unhandled failure
+  is drawn over a handled one, then a warning, then a decision.
+- **A resumed run.** The scale begins with this run's own start (`run_start`). A phase that finished before it
+  has no span, marks or words, like one that is waiting, and its line still reads its time; a call that did
+  isn't among the calls. A phase that goes on in this run has its span from the scale's first cell.
+- **Marks and words.** Both come from the phase's hangers (above), a running phase's so far among them, so a
+  phase reads the same words here and below its station. An unnamed `if` has no node, but both engines write
+  a `decision` line for it: it has a `◆` at the line's time, and reads its condition when it took `else`
+  and is one of `+N routine` when it took `then`. A run watched without events has neither.
+  `TimelinePhase::marks` has one mark for each time of each hanger, the `if`s
+  that took `then` too. `timeline::words_place` picks the side of the span for the words. When they
+  fit on neither side, as in a run of one phase, they have the line under the phase's, before any call has a
+  row, and are cut beside the span only when there is no line to spare. A call's bar is in
+  the colour of a handled failure when a container it is in carried on, as its `✗` is.
+- **Calls.** A call has the name its row on the track has (`track::call_name`), and in front of it the lane it
+  runs in. `timeline::pack_calls` packs by cells: a bar's last cell is two before the cell its call ends in,
+  so that the cell before that one is blank, and never before its first. A running call's bar reaches
+  now. `timeline::fold_call_rows` takes away the rows with the least time under their bars, over all
+  phases, the lower of two alike first. `Timeline::call_rows` keeps the packed rows until the timeline is
+  built again or the pane's width changes, so a redraw doesn't pack.
+- **Keys.** `↑↓` goes from a row of calls to the next and selects the call the row is named after, unless the
+  row holds the selected or followed one. While osi follows a lane, which has no row here, they start from
+  that lane's first call with a row (`flow_track::Drawn::followed`). `←→` selects a phase, or, while following a running run, moves
+  the cut names of the calls sideways in their column; the bars stay where they are.
 
 ### 6.3h A watched run's plan (issue #933)
 

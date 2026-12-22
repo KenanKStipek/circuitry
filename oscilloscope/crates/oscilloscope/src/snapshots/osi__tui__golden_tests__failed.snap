@@ -25,4 +25,4 @@ expression: text
 "│ tool · shell                                                                                     │"
 "╰──────────────────────────────────────────────────────────────────────────────────────────────────╯"
 " ✗ run failed · a · /bin/ls failed (exit 1): ls: no                                                 "
-" ←→ Select  ↑↓ Lane  enter In  esc Out  [/] Pass  f Follow  0-3 Screens              ? Help  q Quit "
+" ←→ Select  ↑↓ Lane  enter In  esc Out  [/] Pass  f Follow  t Timeline  0-3 Screens  ? Help  q Quit "

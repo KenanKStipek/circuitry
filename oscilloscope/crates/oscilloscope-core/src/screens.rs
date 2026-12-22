@@ -6230,6 +6230,8 @@ pub struct FlowScreen {
     pub level: String,
     /// The level's phases, and the running one opened below them.
     pub track: crate::track::Track,
+    /// The level against time, only while the Flow shows it (`t`).
+    pub timeline: Option<crate::timeline::Timeline>,
     /// The breadcrumb above the rail (`oscilloscope_core::level::
     /// breadcrumb`): every loop strictly between the run's own root
     /// and `level`.
@@ -6776,6 +6778,7 @@ pub fn build_flow(
         rail,
         level: level.to_string(),
         track,
+        timeline: None,
         breadcrumb,
         level_neighbours,
         unit,

@@ -577,6 +577,23 @@ those steps as a track of their own, `esc` goes back out, and `[`/`]`
 step through a sequential loop's passes. A breadcrumb above the track
 says which level is shown (`run › rounds 2 of ≤6`).
 
+`t` shows the same run against time, and `t` again goes back:
+
+- the first row says how much time a column is (`1.1s per column`), over
+  a row of ticks;
+- every phase has a line with its name, its time and its span, where `◆`
+  marks a decision, `✗` a failure and `▲` a warning. Beside the span
+  stand the failures and warnings by name, each `if` that took its
+  `else`, and how many other decisions there were (`+2 routine`);
+- calls that ran side by side have bars below their phase, and share a
+  row where they fit (`8 at once · 9 rows`). A bar is green, or in the
+  colour of a handled or unhandled failure. When there isn't room for
+  every row, those with the least time in them are left out first.
+
+There `↑↓` selects a call and `←→` a phase; while osi follows a running
+run, `←→` moves long names sideways. In a resumed run, a phase that had
+finished before it began has only its name and its time.
+
 The Selected pane (bottom left, or bottom right at 100 columns and up)
 shows whichever pass, station or decision is selected: a pass as
 Status (its own currently active step, elapsed time and slot), one row
@@ -697,7 +714,7 @@ time:
 │                                                            ││ 17:47:52 ⟳ iter_0 › edit_files · 10 passes · 4 wide    │
 ╰────────────────────────────────────────────────────────────╯╰────────────────────────────────────────────────────────╯
  ✓ build › repo-a › edit_files › src/orders/mapper.cs › edit finished · ↑28.5k ↓238 · 0.4s ago                          
- ←→ Scroll  ↑↓ Lane  enter In  esc Out  [/] Pass  f Follow  0-3 Screens                                  ? Help  q Quit 
+ ←→ Scroll  ↑↓ Lane  enter In  esc Out  [/] Pass  f Follow  t Timeline  0-3 Screens                      ? Help  q Quit 
 ```
 
 ### The Store (`3`): where the run's tokens went

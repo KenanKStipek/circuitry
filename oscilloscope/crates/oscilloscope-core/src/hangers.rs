@@ -14,7 +14,7 @@ use crate::model::{RunStatus, StatusKind};
 use crate::plan::{Flow, PlanEntryKind, normalize_pass_segments};
 use crate::render::{Row, RowKind};
 use crate::sightings::{Said, SaidAt, Sighting};
-use crate::track::{TrackCtx, children, later_steps, pass_index};
+use crate::track::{TrackCtx, name_with_pass_label};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 
@@ -249,7 +249,7 @@ fn find_hangers(
     let mut hung: Vec<Hung> = phases.iter().map(|_| Hung::default()).collect();
     for (row, handled) in failed_steps(ctx) {
         if let Some(at) = owners.of_step(&row.path) {
-            let name = failed_step_name(row, ctx);
+            let name = name_with_pass_label(&row.path, &row.label, ctx);
             hung[at].add(
                 &row.path,
                 Hanger::Failed {
@@ -325,33 +325,53 @@ fn failed_steps<'a>(ctx: &TrackCtx<'a>) -> Vec<(&'a Row, bool)> {
         if row.kind == RowKind::Pass || explained.contains(row.path.as_str()) {
             continue;
         }
-        let mut path = row.path.as_str();
-        while let (false, Some((container, _))) = (handled, path.rsplit_once('.')) {
-            path = container;
-            let Some(&at) = ctx.positions.get(container) else {
-                continue;
-            };
-            let container = &ctx.unfolded_rows[at];
-            if container.kind == RowKind::Pass {
-                continue;
-            }
-            match container.status.kind {
-                StatusKind::Failed => {
-                    explained.insert(&container.path);
-                }
-                StatusKind::FailedHandled => {
-                    explained.insert(&container.path);
-                    handled = true;
-                }
-                // The run's own row is done only once it all is.
-                StatusKind::Done => handled = true,
-                _ => {}
-            }
+        if !handled {
+            let (failed_with_it, carried_on) = failure_reach(&row.path, ctx);
+            explained.extend(failed_with_it);
+            handled = carried_on;
         }
         out.push((row, handled));
     }
     out.reverse();
     out
+}
+
+/// The containers that failed with the step at `path`, from the inside
+/// out, and whether one of them, or one around them, carried on.
+fn failure_reach<'a>(path: &str, ctx: &TrackCtx<'a>) -> (Vec<&'a str>, bool) {
+    let mut failed: Vec<&'a str> = Vec::new();
+    let mut path = path;
+    while let Some((container, _)) = path.rsplit_once('.') {
+        path = container;
+        let Some(&at) = ctx.positions.get(container) else {
+            continue;
+        };
+        let container = &ctx.unfolded_rows[at];
+        if container.kind == RowKind::Pass {
+            continue;
+        }
+        match container.status.kind {
+            StatusKind::Failed => failed.push(&container.path),
+            StatusKind::FailedHandled => {
+                failed.push(&container.path);
+                return (failed, true);
+            }
+            // The run's own row is done only once it all is.
+            StatusKind::Done => return (failed, true),
+            _ => {}
+        }
+    }
+    (failed, false)
+}
+
+/// `row`'s status, a failure one of its containers carried on from being
+/// a handled one.
+pub(crate) fn status_with_containers(row: &Row, ctx: &TrackCtx<'_>) -> StatusKind {
+    if row.status.kind == StatusKind::Failed && failure_reach(&row.path, ctx).1 {
+        StatusKind::FailedHandled
+    } else {
+        row.status.kind
+    }
 }
 
 fn failed_at(row: &Row, ctx: &TrackCtx<'_>) -> SeenAt {
@@ -362,24 +382,6 @@ fn failed_at(row: &Row, ctx: &TrackCtx<'_>) -> SeenAt {
             Some(kept.end_ts.clone())
         })
         .or_else(|| node?.created_at.clone())
-}
-
-/// A failed step's name, as a call's row has it: the pass's label when
-/// the step is all the pass does, `label › step` when it isn't, else
-/// the step's own name.
-fn failed_step_name(row: &Row, ctx: &TrackCtx<'_>) -> String {
-    let label = row.path.rsplit_once('.').and_then(|(pass, _)| {
-        let index = pass_index(pass)?;
-        let (section, _) = pass.rsplit_once('.')?;
-        let label = crate::rail::pass_label(section, index, ctx.flat)?;
-        let alone = children(pass, ctx).len() == 1 && later_steps(&row.path, ctx).is_empty();
-        Some((label, alone))
-    });
-    match label {
-        Some((label, true)) => label,
-        Some((label, false)) => format!("{label} › {}", row.label),
-        None => row.label.clone(),
-    }
 }
 
 struct Heard<'a> {
