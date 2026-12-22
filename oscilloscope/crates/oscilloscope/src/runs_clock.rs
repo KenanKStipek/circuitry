@@ -67,8 +67,9 @@ fn per_column_text(cell_s: f64) -> String {
     }
 }
 
-/// What the end of a run's lane says.
-fn end_label(view: &View, run: &RunBlock) -> (String, Style) {
+/// What the end of a run's lane says. `marked`: a failed phase's own mark
+/// can be seen in front of it.
+fn end_label(view: &View, run: &RunBlock, marked: bool) -> (String, Style) {
     let style = view.state_style(run.state).1;
     match run.state {
         RunState::Running => {
@@ -79,11 +80,14 @@ fn end_label(view: &View, run: &RunBlock) -> (String, Style) {
         RunState::Ended => ("ok".to_string(), style),
         RunState::Failed => {
             let phases = run.clock.iter().flat_map(|clock| &clock.phases);
-            // Its phase ends in the mark.
-            let marked = phases
+            let failed = phases
                 .last()
                 .is_some_and(|p| p.status == StatusKind::Failed);
-            let text = if marked { "failed" } else { "✗ failed" };
+            let text = if marked && failed {
+                "failed"
+            } else {
+                "✗ failed"
+            };
             (text.to_string(), style)
         }
     }
@@ -92,13 +96,14 @@ fn end_label(view: &View, run: &RunBlock) -> (String, Style) {
 fn axis(view: &View, runs: &[&RunBlock]) -> Option<Axis> {
     let clocks = runs.iter().filter_map(|run| run.clock.as_ref());
     let first_s = clocks.map(|clock| clock.start_s).reduce(f64::min)?;
+    let running = runs.iter().any(|run| run.state == RunState::Running);
     let reaches = runs.iter().filter_map(|run| {
         Some(Reach {
             end_s: run.clock.as_ref()?.end_s(),
-            label: display_width(&end_label(view, run).0),
+            // The Now line can stand on the mark.
+            label: display_width(&end_label(view, run, !running).0),
         })
     });
-    let running = runs.iter().any(|run| run.state == RunState::Running);
     Some(Axis {
         first_s,
         reaches: reaches.collect(),
@@ -366,7 +371,7 @@ impl Clock<'_> {
                 self.put(canvas, cell, y, "✗", bold(self.failed()));
             }
         }
-        let (text, style) = end_label(self.view, run);
+        let (text, style) = end_label(self.view, run, self.now != Some(last.to));
         let from = label_cell(last.to, display_width(&text), self.now);
         self.put(canvas, from, y, &text, style);
     }
@@ -387,9 +392,9 @@ impl Clock<'_> {
             Some(_) => (styles.muted, bold(styles.text)),
         };
         let Piece { from, to, .. } = *piece;
-        let now = self.now.filter(|now| live && *now >= from);
+        let now = self.now.filter(|now| (from..=to).contains(now));
         for cell in from..=to {
-            let ahead = phase.ran_until_s.is_none() || now.is_some_and(|now| cell > now);
+            let ahead = phase.ran_until_s.is_none() || (live && now.is_some_and(|now| cell > now));
             let style = if ahead { styles.dim } else { line };
             let (glyph, style) = match cell {
                 _ if now == Some(cell) => continue,
@@ -814,6 +819,28 @@ mod tests {
         assert_eq!(at(&since, "✗ repo-a failed, handled"), Some(lane + 3));
         assert_eq!(at(&since, "Orders"), Some(lane + 5));
         assert_eq!(at(&without, "Orders"), Some(lane + 4));
+    }
+
+    #[test]
+    fn a_run_that_has_just_ended_leaves_the_now_line_its_column() {
+        // It ended in the column that holds now, or in the one left of it.
+        for (state, ended_s, wanted) in [
+            (RunState::Failed, 60.5, "─┃ ✗ failed"),
+            (RunState::Failed, 59.0, "─✗┃ failed"),
+            (RunState::Ended, 60.5, "─┃ ok"),
+            (RunState::Ended, 59.0, "─┤┃ ok"),
+        ] {
+            let mut ended = run("Refunds", state, "check");
+            let phase = &mut ended.clock.as_mut().unwrap().phases[0];
+            phase.end_s = START_S + ended_s;
+            phase.ran_until_s = Some(phase.end_s);
+            let runs = vec![run("Orders", RunState::Running, "check"), ended];
+            let rows = rows(runs, 61.0, 0, (100, 30));
+            assert!(text(&rows[0]).contains("2s per column"));
+            let mut lanes = rows.iter().map(|row| text(row));
+            let lane = lanes.find(|row| row.contains("Refunds")).unwrap();
+            assert!(lane.trim_end().ends_with(wanted), "{wanted}: {lane}");
+        }
     }
 
     #[test]
