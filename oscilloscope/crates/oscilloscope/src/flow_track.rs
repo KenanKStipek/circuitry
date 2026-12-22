@@ -600,8 +600,8 @@ pub struct Drawn {
 }
 
 /// The breadcrumb, `▾ Now`, the track and the opened phase, in `area`.
-/// `selected` is the step the Selected pane shows, when it has the room
-/// for a running agent's fields.
+/// With `agent_in_pane` the Selected pane has the rows of the agent that
+/// runs alone.
 #[allow(clippy::too_many_arguments)]
 pub fn draw_track(
     frame: &mut ratatui::Frame,
@@ -610,7 +610,7 @@ pub fn draw_track(
     breadcrumb: Vec<Span<'static>>,
     now_text: &str,
     scroll: usize,
-    selected: Option<&str>,
+    agent_in_pane: bool,
     border: ratatui::style::Color,
     theme: &Theme,
     zone: &dyn ClockZone,
@@ -677,9 +677,8 @@ pub fn draw_track(
     let mut left = height.saturating_sub(lines.len());
     let phases = track.opened.len();
     let lone_agent = track.lone_agent.as_ref();
-    // The Selected pane says the same of an agent that is selected.
     let agent_rows = lone_agent
-        .filter(|agent| selected != Some(agent.path.as_str()))
+        .filter(|_| !agent_in_pane)
         .map(|agent| lone_agent_rows(agent, zone, &styles, theme))
         .unwrap_or_default();
     // The agent's rows and then the table come before the rows of calls
@@ -819,7 +818,7 @@ mod tests {
         track: &Track,
         (width, height): (u16, u16),
         now: &str,
-        selected: Option<&str>,
+        agent_in_pane: bool,
     ) -> Vec<String> {
         let theme = Theme::for_name(ThemeName::CatppuccinMocha);
         let zone = chrono::FixedOffset::east_opt(0).unwrap();
@@ -831,7 +830,16 @@ mod tests {
                 let border = theme.border;
                 let area = f.area();
                 draw_track(
-                    f, area, track, breadcrumb, now, 0, selected, border, &theme, &zone,
+                    f,
+                    area,
+                    track,
+                    breadcrumb,
+                    now,
+                    0,
+                    agent_in_pane,
+                    border,
+                    &theme,
+                    &zone,
                 );
             })
             .unwrap();
@@ -985,7 +993,7 @@ effects:
             &lone_agent_track(&walk_transcript()),
             (90, 24),
             "▾ Now",
-            None,
+            false,
         );
         let column = |row: usize, text: &str| {
             let at = rows[row].find(text).unwrap();
@@ -1015,7 +1023,7 @@ effects:
 
     #[test]
     fn without_a_transcript_a_lone_agent_only_says_what_it_is_doing() {
-        let rows = drawn(&lone_agent_track(&[]), (90, 24), "▾ Now", None);
+        let rows = drawn(&lone_agent_track(&[]), (90, 24), "▾ Now", false);
         let doing = "    doing    turn 4 · bash · 2 tool calls: 2 bash";
         assert_eq!(
             below_the_rule(&rows, "verify")[..3],
@@ -1029,7 +1037,7 @@ effects:
         for phase in &mut track.phases {
             phase.usual = None;
         }
-        let rows = drawn(&track, (90, 24), "▾ Now", None);
+        let rows = drawn(&track, (90, 24), "▾ Now", false);
         let below = below_the_rule(&rows, "verify");
         assert!(below[3].starts_with(" ╶─ ahead  ──"), "{}", below[3]);
         assert_eq!(
@@ -1086,7 +1094,7 @@ effects:
             (7, &["make", "lint", "+ 1 more done · 1 waiting"], &table),
             (8, &all, &table),
         ] {
-            let rows = drawn(&track, (60, above + rows_below), "▾ Now", None);
+            let rows = drawn(&track, (60, above + rows_below), "▾ Now", false);
             let below = below_the_rule(&rows, "build");
             let wanted: Vec<&str> = calls.iter().chain(ahead).copied().collect();
             assert_eq!(below.len(), wanted.len(), "{rows_below} rows: {rows:#?}");
@@ -1101,12 +1109,12 @@ effects:
     #[test]
     fn ahead_gives_up_its_rows_before_the_agent_does() {
         let track = lone_agent_track(&walk_transcript());
-        let full = drawn(&track, (90, 24), "▾ Now", None);
+        let full = drawn(&track, (90, 24), "▾ Now", false);
         let full = below_the_rule(&full, "verify");
         // The rows above the agent's own.
         let above = 6;
         for (rows_below, shown) in [(10, 10), (9, 9), (8, 8), (7, 5), (5, 5), (4, 4), (1, 1)] {
-            let rows = drawn(&track, (90, above + rows_below), "▾ Now", None);
+            let rows = drawn(&track, (90, above + rows_below), "▾ Now", false);
             assert_eq!(
                 below_the_rule(&rows, "verify"),
                 full[..shown],
@@ -1116,9 +1124,9 @@ effects:
     }
 
     #[test]
-    fn a_selected_agent_leaves_its_rows_to_the_pane() {
+    fn an_agent_whose_rows_are_in_the_pane_has_none_below_it() {
         let track = lone_agent_track(&walk_transcript());
-        let rows = drawn(&track, (90, 24), "▾ Now", Some("prime.verify.walk"));
+        let rows = drawn(&track, (90, 24), "▾ Now", true);
         let below = below_the_rule(&rows, "verify");
         assert_eq!(below[..2], [AGENT_ROWS[0], ""]);
         assert!(below[2].contains("╶─ ahead"), "{below:?}");
@@ -1200,7 +1208,7 @@ effects:
         let mut track = track_of(&["aaaaaaaaaa", "bbbb"], false, false);
         track.phases[1].status = StatusKind::Running;
         track.opened = vec![opened("bbbb", 0, Vec::new())];
-        let first = drawn(&track, (30, 5), "▾ Now 17:48:02", None).remove(0);
+        let first = drawn(&track, (30, 5), "▾ Now 17:48:02", false).remove(0);
         assert_eq!(first, " run             ▾ Now 17:48⋯");
     }
 

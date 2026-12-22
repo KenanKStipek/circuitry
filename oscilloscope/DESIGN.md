@@ -4658,15 +4658,15 @@ moves what it is at from its row to `Track::lone_agent`, and the row names its e
 rows below it are `doing`, `said` and `calls`, its last eight tool calls, latest first.
 `track::add_transcripts` fills in the last two and the open tool's target; each running agent's
 transcript is parsed again only once the file has grown (`running_agent_transcript`). When the agent
-is selected, the Selected pane shows those rows and the track leaves them out. Where that pane is only
-two lines high (below 100 columns or 30 rows) they stay on the track.
+is selected and the Selected pane is high enough for all of those rows below the step's description,
+name and type, whatever its width, the pane shows them and the track leaves them out
+(`tui::lone_agent_in_pane`). In a lower pane, as at 80×24, they stay on the track.
 
 **Ahead.** With one call running, whatever its kind, the `ahead` table is below it: each waiting
 phase's usual time, its range, `runs N of M` and its `description:` (`Track::ahead`,
 `flow_track::ahead_rows`). A phase with no history has no figures, and one with no `description:` ends
-there. The table gives up its rows from the end, then its rule, before the agent gives up any. It has
-its rows before the opened phase's finished and waiting calls get those left over, so a low pane shows it right
-below the running call.
+there. The table gives up its rows from the end, then its rule, before the agent gives up any. The
+opened phase's finished and waiting calls only get the rows it leaves.
 
 **Too little room.** `track::fit_rows` gives every lane its row first, then the running calls,
 taking from the lane with the most when they don't all fit, and shares what is left among the
