@@ -13609,6 +13609,34 @@ fn agent_block_lines(
     lines
 }
 
+/// The Selected pane's Agent block for the only running call: the rows
+/// the Flow has under it when it isn't selected, then the fields those
+/// don't cover.
+fn lone_agent_block_lines(
+    agent: &oscilloscope_core::track::LoneAgent,
+    step: &oscilloscope_core::screens::FocusedStep,
+    transcript_view: Option<&oscilloscope_core::transcript::TranscriptView>,
+    ctx: &DrawCtx,
+) -> Vec<Line<'static>> {
+    let muted = Style::default().fg(ctx.theme.fg_muted);
+    let mut lines = crate::flow_track::lone_agent_lines(agent, ctx.zone, ctx.theme);
+    let (fields, context_window) = agent_detail_fields(step, transcript_view, ctx);
+    for (key, value) in fields {
+        let above = match key {
+            "Turn" | "Tool" | "Tools" | "Said" => true,
+            "Context" => context_window.is_none(),
+            _ => false,
+        };
+        if above {
+            continue;
+        }
+        let mut spans = vec![Span::styled(format!("{:<9}", key.to_lowercase()), muted)];
+        spans.extend(value);
+        lines.push(Line::from(spans));
+    }
+    lines
+}
+
 /// [`agent_block_lines`]'s own field pairs (issue #703's rule 3:
 /// Asked, Turn, Tool, Tools, Context, Files, Tests, Said, Cost, each
 /// left out whenever the engine didn't report it), extracted so
@@ -16213,8 +16241,10 @@ fn draw_flow_selected_pane(
     } else if let Some(decision) = &screen.selected_decision {
         decision_detail_lines(decision, ctx)
     } else if let Some(step) = &screen.selected_step {
+        let lone_agent = screen.track.lone_agent.as_ref();
         flow_selected_step_lines(
             step,
+            lone_agent.filter(|agent| wide && agent.path == step.path),
             transcript_view,
             ctx,
             now,
@@ -16456,6 +16486,7 @@ fn tape_status_kind_word(kind: StatusKind) -> &'static str {
 #[allow(clippy::too_many_arguments)]
 fn flow_selected_step_lines(
     step: &oscilloscope_core::screens::FocusedStep,
+    lone_agent: Option<&oscilloscope_core::track::LoneAgent>,
     transcript_view: Option<&oscilloscope_core::transcript::TranscriptView>,
     ctx: &DrawCtx,
     now: &str,
@@ -16476,8 +16507,15 @@ fn flow_selected_step_lines(
     );
     lines.push(Line::from(step.breadcrumb.clone()));
     let mut meta = vec![step.kind_label.to_string()];
-    if let Some(provider_or_model) = &step.provider_or_model {
-        meta.push(provider_or_model.clone());
+    match &step.detail {
+        FocusDetail::Agent {
+            live: Some(live), ..
+        } => meta.extend(oscilloscope_core::track::agent_identity(live)),
+        _ => meta.extend(
+            step.provider_or_model
+                .clone()
+                .filter(|name| name != step.kind_label),
+        ),
     }
     lines.push(Line::styled(meta.join(" · "), dim));
 
@@ -16509,13 +16547,16 @@ fn flow_selected_step_lines(
         let error_reserved = usize::from(step.error.is_some());
         let block_budget =
             max_lines.map(|max| max.saturating_sub(lines.len() + note_reserved + error_reserved));
-        lines.extend(agent_block_lines(
-            step,
-            transcript_view,
-            ctx,
-            now,
-            block_budget,
-        ));
+        match lone_agent {
+            Some(agent) => lines.extend(lone_agent_block_lines(agent, step, transcript_view, ctx)),
+            None => lines.extend(agent_block_lines(
+                step,
+                transcript_view,
+                ctx,
+                now,
+                block_budget,
+            )),
+        }
         // The fallback note only ever applies in the brief window
         // before the agent tool's very first `meta.live` write, which
         // the block above has nothing to show for at all yet.
@@ -19142,6 +19183,7 @@ fn draw_flow_track_pane(
     screen: &oscilloscope_core::screens::FlowScreen,
     header: &oscilloscope_core::render::Header,
     app: &mut App,
+    selected_step: Option<&str>,
     border_color: Color,
     ctx: &DrawCtx,
     now: &str,
@@ -19200,8 +19242,10 @@ fn draw_flow_track_pane(
         breadcrumb_spans,
         flow_now_text(header, now, ctx).trim_end(),
         app.flow_scroll,
+        selected_step,
         border_color,
         ctx.theme,
+        ctx.zone,
     );
     app.flow_scroll = app.flow_scroll.min(drawn.max_scroll);
     // What `←→` and `↑↓` select next: only what is on the screen.
@@ -19340,12 +19384,16 @@ fn draw_flow(
         .direction(Direction::Vertical)
         .constraints([Constraint::Min(5), Constraint::Length(panes_height)])
         .split(body);
+    // A pane too low for a running agent's fields leaves them to the
+    // rows under the agent.
+    let selected_step = screen.selected_step.as_ref().filter(|_| wide);
     draw_flow_track_pane(
         frame,
         rows_split[0],
         screen,
         header,
         app,
+        selected_step.map(|step| step.path.as_str()),
         ctx.theme.border_focused,
         ctx,
         now,
@@ -29467,7 +29515,7 @@ mod tape_frame_goldens {
             &now,
         );
         let flat = oscilloscope_core::model::flatten_state(&state);
-        let track = oscilloscope_core::rail::build_level_track(
+        let mut track = oscilloscope_core::rail::build_level_track(
             &rendered.unfolded_rows,
             &flat,
             &plan,
@@ -29478,6 +29526,15 @@ mod tape_frame_goldens {
             &now,
             "prime",
         );
+        oscilloscope_core::track::add_transcripts(&mut track, &now, &mut |transcript| {
+            let file = std::path::Path::new(transcript).file_name()?;
+            let lines = oscilloscope_core::observe::tail_transcript_lines(
+                &moment.join("transcripts").join(file),
+                oscilloscope_core::observe::TRANSCRIPT_TAIL_BYTES,
+            );
+            let view = oscilloscope_core::transcript::build_transcript_view(&lines, false);
+            Some(std::rc::Rc::new(view))
+        });
         let selected = selected
             .or_else(|| oscilloscope_core::track::followed_row(&track))
             .map(str::to_string);
@@ -29502,20 +29559,15 @@ mod tape_frame_goldens {
 
     /// Compares the whole screen with a frame. Inside the Flow pane
     /// `decision_rows` are the frame's rows of decisions under their
-    /// phase and `blank_rows` those of a lone agent and `ahead`; the
-    /// pane is drawn again without the first kind's height, so every
-    /// other row keeps its place; osi draws no usual times (issue
-    /// #941): right of a waiting phase the track is compared without
-    /// its padding, and `of ~`/`~`/`runs` figures not at all, nor the
-    /// ETA they give. The key bar is compared without `t Timeline`.
-    /// Nor does it draw what issue #956 adds: a running run's cost on
-    /// the Totals row, and the items that name a step on the status
-    /// line, which is compared from the step's own name on.
+    /// phase; the pane is drawn again without their height, so every
+    /// other row keeps its place. The key bar is compared without
+    /// `t Timeline`, and the status line from the step's own name on:
+    /// osi doesn't draw the items that name what the step is in yet
+    /// (issue #956).
     fn assert_lanes_frame(
         name: &str,
         (which, selected): (&str, Option<&str>),
         decision_rows: std::ops::Range<u16>,
-        blank_rows: std::ops::Range<u16>,
     ) {
         let (rendered, screen, now) = build_lanes_flow_screen(which, selected);
         let theme = Theme::for_name(ThemeName::CatppuccinMocha);
@@ -29544,6 +29596,7 @@ mod tape_frame_goldens {
                     &screen,
                     &rendered.header,
                     &mut app,
+                    screen.selected_step.as_ref().map(|step| step.path.as_str()),
                     theme.border_focused,
                     &ctx,
                     &now,
@@ -29560,40 +29613,9 @@ mod tape_frame_goldens {
         let frame_rows = (1..=pane).filter(|y| !decision_rows.contains(y));
         for (y, frame_y) in frame_rows.enumerate() {
             let y = y as u16;
-            if blank_rows.contains(&frame_y) {
-                continue;
-            }
             let want = &mock.cells[frame_y as usize];
             let text: String = want.iter().map(|c| c.0).collect();
-            let is = |s: &str| text.contains(s);
-            let station_row = is(" ── ") && is("report");
-            let figures = frame_y > 1 && {
-                let above: String = mock.cells[frame_y as usize - 1]
-                    .iter()
-                    .map(|c| c.0)
-                    .collect();
-                let above2: String = mock.cells[frame_y as usize - 2]
-                    .iter()
-                    .map(|c| c.0)
-                    .collect();
-                [above, above2]
-                    .iter()
-                    .any(|a| a.contains(" ── ") && a.contains("report"))
-            };
-            // The last column of the track no usual figure moves.
-            let fixed = if station_row || figures {
-                screen_running_end(&mock, frame_y)
-            } else {
-                mock.width
-            };
-            if station_row {
-                let squeeze = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ");
-                assert_eq!(squeeze(&row_of(y)), squeeze(&text), "{name}: row {frame_y}");
-            }
             for x in 0..mock.width {
-                if x >= fixed || (is(" Totals ") && x >= totals_eta_column(&text)) {
-                    continue;
-                }
                 let (ch, style) = &want[x as usize];
                 let cell = &buffer[(x, y)];
                 let got = cell.symbol().chars().next().unwrap_or(' ');
@@ -29661,7 +29683,6 @@ mod tape_frame_goldens {
             words(&keys.replace("t Timeline", "")),
             "{name}: key bar"
         );
-        assert!(got_row(totals).contains(" Cost —"), "{name}: Totals row");
         let status_line = mock.height - 2;
         // The glyph is three cells wide; the step's own name follows it,
         // or the names of what the step is in.
@@ -29692,7 +29713,6 @@ mod tape_frame_goldens {
         );
         let mut skipped: Vec<(u16, std::ops::Range<u16>)> =
             (2..totals - 1).map(|y| (y, 1..edge)).collect();
-        skipped.push((totals, totals_eta_column(&want_row(totals))..edge));
         // Compared above, each from its own step's name on.
         skipped.push((status_line, 3..mock.width));
         skipped.push((
@@ -29720,49 +29740,93 @@ mod tape_frame_goldens {
 
     #[test]
     fn flow_build_187x61_matches_the_frame() {
-        assert_lanes_frame("flow--build--187x61", ("build", None), 7..9, 0..0);
+        assert_lanes_frame("flow--build--187x61", ("build", None), 7..9);
     }
 
     #[test]
     fn flow_check_187x61_matches_the_frame() {
-        assert_lanes_frame("flow--check--187x61", ("check", None), 7..10, 0..0);
+        assert_lanes_frame("flow--check--187x61", ("check", None), 7..10);
     }
 
-    /// The agent's own row and the rows under it, and `ahead`, are
-    /// the lone agent's.
     #[test]
     fn flow_verify_187x61_matches_the_frame() {
         assert_lanes_frame(
             "flow--verify--187x61",
             ("verify", Some("prime.report")),
             7..12,
-            13..34,
         );
     }
 
     #[test]
     fn flow_build_120x30_matches_the_frame() {
-        assert_lanes_frame("flow--build--120x30", ("build", None), 0..0, 0..0);
+        assert_lanes_frame("flow--build--120x30", ("build", None), 0..0);
     }
 
-    /// Where the running phase's own figures start on the frame's
-    /// track: right of it every column depends on usual times.
-    fn screen_running_end(mock: &MockFrame, frame_y: u16) -> u16 {
-        let text = |y: u16| -> Vec<char> { mock.cells[y as usize].iter().map(|c| c.0).collect() };
-        let stations = (frame_y.saturating_sub(2)..=frame_y)
-            .find(|&y| text(y).iter().collect::<String>().contains(" ── "))
-            .unwrap();
-        let running = text(stations).iter().position(|&c| c == '●').unwrap() as u16;
-        running + if frame_y == stations + 2 { 0 } else { 6 }
-    }
-
-    /// The Totals row's ETA is drawn from the phases' usual times.
-    fn totals_eta_column(text: &str) -> u16 {
-        text.chars()
-            .collect::<Vec<_>>()
-            .windows(4)
-            .position(|w| w == [' ', 'E', 'T', 'A'])
-            .unwrap_or(0) as u16
+    /// While following, the agent is selected: its rows are in the pane
+    /// and `ahead` is right below it, but where the pane is too low for
+    /// them they stay under the agent.
+    #[test]
+    fn a_followed_lone_agents_rows_are_in_the_pane_below() {
+        let (rendered, screen, now) = build_lanes_flow_screen("verify", None);
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let zone = frame_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let rows_at = |width: u16, height: u16| -> Vec<String> {
+            let mut app = App::new(false);
+            app.follow = true;
+            let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+            terminal
+                .draw(|f| {
+                    let area = f.area();
+                    draw_flow(
+                        f,
+                        area,
+                        &screen,
+                        &rendered.header,
+                        &mut app,
+                        None,
+                        &ctx,
+                        0,
+                        &now,
+                    );
+                })
+                .unwrap();
+            let buffer = terminal.backend().buffer();
+            (0..height)
+                .map(|y| (0..width).map(|x| buffer[(x, y)].symbol()).collect())
+                .collect()
+        };
+        for (width, height) in [(187, 61), (120, 30)] {
+            let rows = rows_at(width, height);
+            let find = |what: &str| {
+                rows.iter()
+                    .position(|r| r.contains(what))
+                    .unwrap_or_else(|| panic!("no {what:?} in {rows:#?}"))
+            };
+            let pane = find("walk_through · Selected");
+            assert_eq!(find("╶─ ahead"), find("╚═ ● walk_through") + 2);
+            let doing = pane
+                + rows[pane..]
+                    .iter()
+                    .position(|r| r.contains("agent · pi · staged/verifier"))
+                    .unwrap()
+                + 1;
+            assert_eq!(find("doing    turn 4 · bash task order"), doing);
+            assert_eq!(find("said     The order shows its window."), doing + 1);
+            assert_eq!(find("calls    ● 17:49:29    1.0s  bash"), doing + 2);
+        }
+        let rows = rows_at(80, 24);
+        let agent = rows.iter().position(|r| r.contains("╚═ ● walk_through"));
+        let below = &rows[agent.unwrap() + 1];
+        assert!(
+            below.starts_with("│    doing    turn 4 · bash"),
+            "{rows:#?}"
+        );
     }
 
     /// Issue #933: a run osi couldn't compile a plan for says so on
