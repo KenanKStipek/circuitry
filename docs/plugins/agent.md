@@ -263,10 +263,16 @@ branch on.
 | `context_window` | The model's context window, when the CLI reported one at the end, else `null` |
 | `tool_counts` | Per tool name: `{calls, ms}` (calls made, total time spent in that tool) |
 | `turn_tokens` | Input tokens per model request over the whole session, oldest first, at most the last 512 |
+| `turn_started_at` | When each turn in `turn_tokens` started (ISO 8601, UTC), in the same order: pi's `turn_start` event, or its assistant `message_start` when there was none. Claude Code prints nothing when a turn starts, so there it is the time its message's first line arrived, after the request went out |
+| `turn_cached_tokens` | How much of each turn's input in `turn_tokens` was read from the provider's cache, in the same order. Cache reads only, like `meta.tokens_cached_in`: input written to the cache is new input |
 | `files_changed`, `lines_added`, `lines_removed` | Counted from edit/write tool calls' own arguments (line counts only, never file content); `null` until a recognised call makes one |
 | `permission_mode` | Claude Code only: the `--permission-mode` passed (`dontAsk` by default when `tools` is set), or `null` when none was passed |
 | `project_settings` | Claude Code only: `isolated` (the default) or `trusted` (`trust_project_settings: true`) |
 | `project_instructions` | Claude Code only: the path of the repository's `CLAUDE.md` appended to the prompt, or `null` |
+
+`turn_started_at` and `turn_cached_tokens` always have one entry for each
+entry of `turn_tokens`, and never a `null`: when the CLI didn't report the
+value for one of those turns, or no turn has ended yet, the key is absent.
 
 Without `params['transcript']`, the transcript stays a file in the system's
 temporary directory; it never goes into state itself, and nothing removes
@@ -302,7 +308,7 @@ only numbers, times, ids, the model name and tool names:
 | `current_tool` | `{name, started_at}` while a tool runs, else `null` |
 | `tokens_sent`, `tokens_received`, `cost_usd` | So far; `null` where the CLI doesn't report them live (Claude Code: `tokens_received` and `cost_usd`) |
 | `tokens_cached_in`, `tokens_cache_write` | Cache reads and writes so far |
-| `context_tokens`, `context_window`, `turn_tokens` | As in `meta.raw`, but `turn_tokens` only covers turns so far |
+| `context_tokens`, `context_window`, `turn_tokens`, `turn_started_at`, `turn_cached_tokens` | As in `meta.raw`, but the three `turn_` lists only cover turns so far |
 | `files_changed`, `lines_added`, `lines_removed` | As in `meta.raw` |
 | `earlier_attempts` | `{tokens_sent, tokens_received}` from attempts before this one, present from the second attempt on |
 
