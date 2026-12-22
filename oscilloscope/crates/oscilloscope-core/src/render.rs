@@ -7429,9 +7429,11 @@ mod tests {
     }
 
     /// What a run of `yaml` started at `RUN_START` draws while its
-    /// `prime` holds `nodes`.
+    /// `prime` holds `nodes`. A `use: {path: child.yml}` in it finds
+    /// [`RESUMED_CHAIN`].
     fn build_at_now(yaml: &str, nodes: Value, events: &[Event]) -> RenderState {
         let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("child.yml"), RESUMED_CHAIN).unwrap();
         let doc = dir.path().join("do.yml");
         std::fs::write(&doc, yaml).unwrap();
         let program = crate::plan::compile(&doc, None, &indexmap::IndexMap::new())
@@ -7669,6 +7671,54 @@ finally:
         gen_node["y"] = finished_at(SAVED);
         let (rows, _) = resumed_rows(yaml, json!({"a": running_now(), "gen": gen_node}), &[]);
         assert_eq!(rows, ["a Running", "gen Pending"]);
+    }
+
+    /// A `use: path:` child's steps are in the plan, so the order
+    /// inside the child counts: a saved step after the first one this
+    /// run started waits, and one ahead of it stays finished. When the
+    /// `use` itself waits, each of them does.
+    #[test]
+    fn a_resumed_path_use_childs_saved_steps_follow_the_childs_order() {
+        let yaml = "effects:
+  - {name: a, type: tool, provider: json, params: {mode: parse, input: '1'}}
+  - {name: kid, type: use, path: child.yml}
+";
+        let kid = |mut node: Value| {
+            node["a"] = finished_at(SAVED);
+            node["c"] = finished_at(SAVED);
+            node["d"] = finished_at(SAVED);
+            node
+        };
+        let mut running_kid = kid(running_now());
+        running_kid["b"] = running_now();
+        let nodes = json!({"a": finished_at(SAVED), "kid": running_kid});
+        let (rows, header) = resumed_rows(yaml, nodes, &[]);
+        assert_eq!(
+            rows,
+            [
+                "a Done",
+                "kid Running",
+                "kid.a Done",
+                "kid.b Running",
+                "kid.c Pending",
+                "kid.d Pending",
+            ]
+        );
+        assert_eq!(header.effects_done, 2);
+
+        let nodes = json!({"a": running_now(), "kid": kid(finished_at(SAVED))});
+        let (rows, _) = resumed_rows(yaml, nodes, &[]);
+        assert_eq!(
+            rows,
+            [
+                "a Running",
+                "kid Pending",
+                "kid.a Pending",
+                "kid.b Pending",
+                "kid.c Pending",
+                "kid.d Pending",
+            ]
+        );
     }
 
     /// A run that started from no saved state holds only nodes
