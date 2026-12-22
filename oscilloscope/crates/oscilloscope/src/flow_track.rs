@@ -1438,6 +1438,8 @@ effects:
             name: name.to_string(),
             usual_s: times.map(|(_, usual_s, _)| usual_s),
             range_s: times.map(|(shortest_s, _, longest_s)| (shortest_s, longest_s)),
+            usual_tokens: None,
+            usual_cost_usd: None,
             worked_runs,
             runs: 10,
         }
