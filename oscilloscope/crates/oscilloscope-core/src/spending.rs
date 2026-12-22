@@ -162,9 +162,8 @@ impl Spend {
         if waiting > 0 {
             parts.push(format!("{waiting} waiting"));
         }
-        if self.cost_usd.is_some() && self.unpriced_share() >= crate::format::MIN_UNPRICED_SHARE {
-            parts.push(format!("{:.0}% unpriced", self.unpriced_share() * 100.0));
-        }
+        let unpriced = crate::format::format_unpriced_share(self.unpriced_share());
+        parts.extend(unpriced.filter(|_| self.cost_usd.is_some()));
         parts.join(" · ")
     }
 }
@@ -1056,6 +1055,12 @@ mod tests {
         assert_eq!(
             text(&[prompt(false, Some(0.1)), prompt(false, None)], 0),
             "2 prompts · 50% unpriced"
+        );
+        // Never all of it, beside a cost.
+        let unpriced = call(CallKind::Prompt, false, 1_000_000, None);
+        assert_eq!(
+            text(&[prompt(false, Some(0.1)), unpriced], 0),
+            "2 prompts · 99% unpriced"
         );
         assert_eq!(
             text(&[call(CallKind::Agent, true, 9, None)], 0),
