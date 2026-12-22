@@ -448,15 +448,19 @@ fn t_shows_the_runs_on_one_clock(engine: &Engine) {
     assert!(zoomable(&screen), "{screen}");
     osi.press(b"++++++");
     osi.wait_for(&["0.1s per column", "Now "]);
-    osi.press(&b"\x1b[D".repeat(80));
-    // The first run starts in the axis' first column.
-    let left = |s: &str| {
-        let mut lines = s.lines();
-        !s.contains("Now ") && lines.any(|l| l.contains("✓ short") && l.contains("0 t  ├"))
-    };
-    let screen = wait_for_screen(&osi.captured, WAIT, left);
-    assert!(left(&screen), "{screen}");
+    osi.press(b"\x1b[B");
+    osi.wait_for_selected("✓ short");
+    // Keys are handled in order: once the selection has moved, the clock
+    // has scrolled as far as it goes.
+    osi.press(&[b"\x1b[D".repeat(80), b"\x1b[A".to_vec()].concat());
+    let screen = osi.wait_for_selected("● long");
+    assert!(!screen.contains("Now "), "{screen}");
+    // Its first phase can start in a later column than the run itself.
+    assert!(line_with(&screen, "✓ short").contains("├ slow"), "{screen}");
     let start = clock_times(&screen);
+    osi.press(b"\x1b[D\x1b[B");
+    let screen = osi.wait_for_selected("✓ short");
+    assert_eq!(clock_times(&screen), start, "{screen}");
     let moved = |s: &str| clock_times(s).is_some() && clock_times(s) != start;
     osi.press(b"\x1b[C");
     let screen = wait_for_screen(&osi.captured, WAIT, moved);
