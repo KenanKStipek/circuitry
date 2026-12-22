@@ -3104,9 +3104,14 @@ mod tests {
             at("each") < at("+ 200 waiting"),
             "the loop lists its passes"
         );
+        // A generous multiple of the 100ms `REDRAW_INTERVAL` in a debug
+        // build, the bound `render::build`'s own 2,000-node test uses: a
+        // shared runner can slow a wall-clock measurement without the
+        // code regressing, and this is here to catch a quadratic scan,
+        // not to pin a budget.
         assert!(
-            elapsed < std::time::Duration::from_millis(100),
-            "listing 2,000 values and files took {elapsed:?}"
+            elapsed < std::time::Duration::from_millis(500),
+            "listing 2,000 values and files took {elapsed:?}, over 5x the 100ms REDRAW_INTERVAL"
         );
     }
 }
