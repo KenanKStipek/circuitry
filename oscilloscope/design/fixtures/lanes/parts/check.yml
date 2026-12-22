@@ -1,0 +1,58 @@
+name: check
+description: Reads every changed file again while the checks run.
+interface:
+  inputs:
+    repos: {type: array}
+    checks: {type: array, default: [format, lint, links, coverage]}
+effects:
+  - type: dynamic
+    name: sweep
+    flow: tree
+    max_concurrency: 3
+    effects:
+      - type: loop
+        name: inspect
+        flow: tree
+        max_concurrency: 2
+        each: {in: input.repos, as: repo}
+        label: "{{repo.name}}"
+        body:
+          - type: loop
+            name: files
+            flow: tree
+            max_concurrency: 3
+            each: {in: repo.files, as: file}
+            label: "{{file}}"
+            body:
+              - type: prompt
+                name: read
+                provider: pi
+                model: staged/reader
+                template: |
+                  Read {{file}} in {{repo.name}} again.
+                  Say in a few sentences whether it does what the plan says.
+
+      - type: loop
+        name: checks
+        flow: tree
+        max_concurrency: 2
+        each: {in: input.repos, as: repo}
+        label: "{{repo.name}}"
+        body:
+          - type: loop
+            name: each_check
+            flow: tree
+            max_concurrency: 2
+            each: {in: input.checks, as: check}
+            label: "{{check}}"
+            body:
+              - type: tool
+                name: run_check
+                provider: shell
+                on_error: continue
+                params: {command: task, args: ["{{check}}", "{{repo.name}}"], allowed_commands: [task]}
+
+      - type: tool
+        name: typed
+        provider: shell
+        params: {command: task, args: [types], allowed_commands: [task]}

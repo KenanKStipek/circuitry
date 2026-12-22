@@ -26,20 +26,27 @@ ended--187x61`` design frames), against that directory's own already-
 committed ``do.yml``/``config.json``/``replies.yaml`` rather than a
 synthetic ``Case``, over several minutes rather than this module's own
 short per-case timeout.
+
+``--lanes-design-fixture`` re-records ``design/fixtures/lanes/`` (issue
+#941), a run shaped like a long agent workflow, on both engines, plus the
+ten history runs its usual times come from.
 """
 
 from __future__ import annotations
 
+import getpass
 import json
 import os
 import re
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -1268,6 +1275,27 @@ def write_fixture(
     (out_dir / "meta.json").write_text(json.dumps(meta, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
+LANES_FIXTURE_DIR = DESIGN_FIXTURES_DIR.parent / "lanes"
+#: One run takes a little over two minutes; a slow machine gets twice that.
+LANES_TIMEOUT_S = 300.0
+#: One history run per entry: its own pace (`STAGED_PACE`), and whether its checks found something,
+#: so `fix` had work to do.
+LANES_HISTORY = [
+    (0.92, True),
+    (1.0, False),
+    (1.08, False),
+    (0.88, True),
+    (1.15, False),
+    (0.97, False),
+    (1.04, True),
+    (0.94, False),
+    (1.21, True),
+    (1.01, False),
+]
+#: What a committed fixture must never carry: a path of the machine that recorded it. No slash is
+#: required after `/private`: an incomplete scrub once left exactly `/private<SCRUBBED>` behind.
+LEAKED_PATH = re.compile(r"/Users/|/home/[^\s\"']+|/var/folders|/private|(?<!<)/tmp/")
+
 DESIGN_LONG_FIXTURE_DIR = Path(__file__).resolve().parent.parent / "design" / "fixtures" / "long"
 #: issue #862's own long-run design fixture takes about four minutes
 #: end to end -- several times every other case's own `HARD_TIMEOUT_S`.
@@ -1355,30 +1383,31 @@ def record_design_long_fixture(engine_bin: str) -> None:
         (work / "stderr.txt").write_bytes(proc.stderr)
 
 
-def check_no_leaked_paths() -> int:
-    """A standing test, not just a recording-time scrub: fails if any
-    committed fixture still contains an absolute/temp path."""
-    # No trailing slash required on `/private`/`/var`: the scrub bug
-    # this guards against left exactly `/private<SCRUBBED>` behind,
-    # with no second slash for a `/private/`-shaped needle to ever
-    # match.
-    pattern = re.compile(r"/Users/|/home/[^\s\"']+|/var/folders|/private|(?<!<)/tmp/")
+def _report_leaked_paths(*directories: Path, names: tuple[str, ...] = ()) -> int:
+    """1, naming each file, when one under `directories` carries a path of the machine that recorded
+    it, or one of `names`; else 0."""
     failures = []
-    for path in sorted(FIXTURES_DIR.rglob("*")):
+    for path in sorted(p for directory in directories for p in directory.rglob("*")):
         if not path.is_file():
             continue
         try:
             text = path.read_text(encoding="utf-8")
         except (UnicodeDecodeError, OSError):
             continue
-        if pattern.search(text):
+        if LEAKED_PATH.search(text) or any(name in text for name in names):
             failures.append(path)
     if failures:
-        print("fixtures with a leaked path:", file=sys.stderr)
+        print("fixtures with a leaked path or name:", file=sys.stderr)
         for f in failures:
             print(f"  {f}", file=sys.stderr)
         return 1
     return 0
+
+
+def check_no_leaked_paths() -> int:
+    """A standing test, not just a recording-time scrub: fails if any committed fixture under
+    `tests/fixtures/` or `design/fixtures/lanes/` still names the machine it was recorded on."""
+    return _report_leaked_paths(FIXTURES_DIR, LANES_FIXTURE_DIR)
 
 
 def record_streaming_design_fixture(cof_bin: str) -> int:
@@ -1540,6 +1569,223 @@ def record_streaming_design_fixture(cof_bin: str) -> int:
     return 0
 
 
+def _lanes_nodes(node: object, path: str = "prime") -> dict[str, dict]:
+    """Every node below `node` that carries a `meta`, by its path."""
+    found: dict[str, dict] = {}
+    if isinstance(node, dict):
+        if isinstance(node.get("meta"), dict):
+            found[path] = node
+        for key, child in node.items():
+            if key not in ("meta", "value", "last"):
+                found.update(_lanes_nodes(child, f"{path}.{key}"))
+    return found
+
+
+def _lanes_calls(state: dict, pattern: str) -> tuple[list[dict], list[dict]]:
+    """The running and the finished calls whose path matches `pattern`, each as its `meta`."""
+    running, finished = [], []
+    for path, node in _lanes_nodes(state.get("prime")).items():
+        if re.fullmatch(pattern, path):
+            (finished if node["meta"].get("completed_at") else running).append(node["meta"])
+    return running, finished
+
+
+def _lanes_writing(calls: list[dict]) -> int:
+    """How many running prompts are some way into writing their reply."""
+    lives = [call.get("live") or {} for call in calls]
+    return sum(live.get("phase") == "writing" and len(live.get("text_tail") or "") >= 60 for live in lives)
+
+
+def _lanes_build_moment(state: dict) -> bool:
+    edits = r"prime\.build\.repos\.iter_%s\.edit_files\.iter_\d+\.edit"
+    each_repo = [_lanes_calls(state, edits % n)[0] for n in (0, 1)]
+    running, finished = _lanes_calls(state, edits % r"\d+")
+    planned = sum(len(repo["files"]) for repo in state["input"]["repos"])
+    return (
+        all(each_repo)
+        and len(running) >= 6
+        and 1 <= _lanes_writing(running) < len(running)
+        and len(finished) >= 4
+        and planned - len(running) - len(finished) >= 4
+    )
+
+
+def _lanes_check_moment(state: dict) -> bool:
+    sweep = r"prime\.check\.sweep\."
+    reads, _ = _lanes_calls(state, sweep + r"inspect\.iter_\d+\.files\.iter_\d+\.read")
+    checks, checked = _lanes_calls(state, sweep + r"checks\.iter_\d+\.each_check\.iter_\d+\.run_check")
+    typed, _ = _lanes_calls(state, sweep + "typed")
+    return bool(typed and checked) and len(reads) >= 4 and _lanes_writing(reads) >= 1 and len(checks) >= 2
+
+
+def _lanes_verify_moment(state: dict) -> bool:
+    running, _ = _lanes_calls(state, r"prime\.verify\.walk_through")
+    live = (running[0].get("live") or {}) if running else {}
+    return (live.get("turns") or 0) >= 4 and bool(live.get("current_tool"))
+
+
+LANES_MOMENTS = {
+    "build": _lanes_build_moment,
+    "check": _lanes_check_moment,
+    "verify": _lanes_verify_moment,
+}
+
+
+def _lines_up_to(text: str, key: str, taken_at: float) -> list[str]:
+    """The complete JSON lines of `text` whose own time, under `key`, is not after `taken_at`."""
+    kept = []
+    for line in text.splitlines(keepends=True):
+        if line.endswith("\n"):
+            ts = datetime.fromisoformat(json.loads(line)[key].replace("Z", "+00:00")).timestamp()
+            if ts <= taken_at:
+                kept.append(line)
+    return kept
+
+
+def _events_agree(state: dict, event_lines: list[str]) -> bool:
+    """Whether the state and the events name the same calls as running. The engine writes the two
+    separately, so a moment caught between the two writes is skipped, and the next poll tried."""
+    open_paths: dict[int, str] = {}
+    for line in event_lines:
+        event = json.loads(line)
+        if event["ev"] == "start":
+            open_paths[event["id"]] = event["path"]
+        elif event["ev"] == "end":
+            open_paths.pop(event["id"], None)
+    nodes = _lanes_nodes(state.get("prime"))
+    running = {p for p, n in nodes.items() if "live" in n["meta"] and not n["meta"].get("completed_at")}
+    with_live = {p for p in open_paths.values() if "live" in nodes.get(p, {"meta": {}})["meta"]}
+    finished = {p for p, n in nodes.items() if n["meta"].get("completed_at")}
+    return running == with_live and not finished & set(open_paths.values())
+
+
+def _record_lanes_run(
+    engine_bin: str, scratch: Path, out_dir: Path, *, pace: float, checks_found: bool, moments: bool
+) -> None:
+    """One run of `lanes/change.yml`, in its own copy of the inputs under `scratch`, written scrubbed
+    to `out_dir`: with `moments`, a directory per frozen moment and one for the ended run; without,
+    the ended run's own `state.live.json`, which is all a history run needs."""
+    home = scratch / "home"
+    home.mkdir(parents=True)
+    work = scratch / "work"
+    shutil.copytree(LANES_FIXTURE_DIR / "parts", work / "parts")
+    shutil.copytree(LANES_FIXTURE_DIR / "fakes", work / "fakes", ignore=shutil.ignore_patterns("__pycache__"))
+    for name in ("change.yml", "config.json", "replies.yaml"):
+        shutil.copy(LANES_FIXTURE_DIR / name, work / name)
+    live_state, state_path = scratch / "state.live.json", scratch / "state.json"
+    events_path = scratch / "events.jsonl"
+
+    def write_moment(name: str, state_name: str, state_text: str, event_lines: list[str], taken_at: float) -> None:
+        directory = out_dir / name
+        (directory / "transcripts").mkdir(parents=True)
+        (directory / state_name).write_text(scrub(state_text, scratch, home, work), encoding="utf-8")
+        (directory / "events.jsonl").write_text(scrub("".join(event_lines), scratch, home, work), encoding="utf-8")
+        (directory / "taken-at").write_text(f"{taken_at:.3f}\n", encoding="utf-8")
+        for transcript in sorted((work / "transcripts").glob("*.jsonl")):
+            lines = _lines_up_to(transcript.read_text(encoding="utf-8"), "t", taken_at)
+            if lines:
+                text = scrub("".join(lines), scratch, home, work)
+                (directory / "transcripts" / transcript.name).write_text(text, encoding="utf-8")
+
+    env = dict(os.environ)
+    for key in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "CYBERDINER_TOKEN", "CYBERDINER_EXPO_URL"):
+        env.pop(key, None)
+    env["HOME"] = str(home)
+    env["PATH"] = f"{work / 'fakes'}{os.pathsep}{env.get('PATH', '')}"
+    env["STAGED_PACE"] = str(pace)
+    env["STAGED_FAILURE"] = "coverage repo-b" if checks_found else ""
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    cmd = [engine_bin, "run", "change.yml", "--config", "config.json", "--quiet"]
+    cmd += ["-e", f"checks_found={str(checks_found).lower()}"]
+    cmd += ["--live-state", str(live_state), "--out", str(state_path), "--events", str(events_path)]
+
+    waiting = dict(LANES_MOMENTS) if moments else {}
+    with open(scratch / "output.txt", "wb") as output:
+        proc = subprocess.Popen(
+            cmd,
+            cwd=work,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=output,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+        try:
+            deadline = time.monotonic() + LANES_TIMEOUT_S
+            while proc.poll() is None:
+                if time.monotonic() > deadline:
+                    raise RuntimeError("the run did not end in time")
+                time.sleep(POLL_INTERVAL_S)
+                if not waiting or not live_state.exists():
+                    continue
+                with open(live_state, encoding="utf-8") as snapshot:
+                    taken_at = os.fstat(snapshot.fileno()).st_mtime
+                    text = snapshot.read()
+                state = json.loads(text)
+                name = next(iter(waiting))
+                if not waiting[name](state):
+                    continue
+                event_lines = _lines_up_to(events_path.read_text(encoding="utf-8"), "ts", taken_at)
+                if _events_agree(state, event_lines):
+                    del waiting[name]
+                    write_moment(name, "state.live.json", text, event_lines, taken_at)
+        finally:
+            if proc.poll() is None:
+                os.killpg(proc.pid, signal.SIGTERM)
+                proc.wait(timeout=10)
+    if proc.returncode != 0:
+        said = (scratch / "output.txt").read_text(encoding="utf-8", errors="replace")
+        raise RuntimeError(f"the run failed (exit {proc.returncode}): {said[-2000:]}")
+    if waiting:
+        raise RuntimeError(f"never caught: {', '.join(waiting)}")
+    text = state_path.read_text(encoding="utf-8")
+    if moments:
+        events = events_path.read_text(encoding="utf-8").splitlines(keepends=True)
+        write_moment("ended", "state.json", text, events, state_path.stat().st_mtime)
+    else:
+        out_dir.mkdir(parents=True)
+        (out_dir / "state.live.json").write_text(scrub(text, scratch, home, work), encoding="utf-8")
+
+
+def record_lanes_design_fixture(cof_bin: str, electricity_bin: str | None) -> int:
+    """Records `design/fixtures/lanes/`: ten history runs, then one run on each engine with its
+    frozen moments. The document, its parts, `config.json`, `replies.yaml` and `fakes/` are
+    committed inputs this only reads. Everything is recorded into a scratch directory, and the
+    committed runs are replaced only once every run has finished and passed the leak check."""
+    if electricity_bin is None:
+        print("record_fixtures.py: 'electricity' not found on PATH", file=sys.stderr)
+        return 1
+    with tempfile.TemporaryDirectory(prefix="osi-record-lanes-") as scratch:
+        runs, out = Path(scratch) / "runs", Path(scratch) / "out"
+        print("recording design/fixtures/lanes: ten history runs ...", file=sys.stderr)
+        # The history runs are only pauses, so they go side by side.
+        with ThreadPoolExecutor(max_workers=len(LANES_HISTORY)) as pool:
+            history = [
+                pool.submit(
+                    _record_lanes_run,
+                    cof_bin,
+                    runs / f"h{n}",
+                    out / "hist" / f"run-h{n}",
+                    pace=pace,
+                    checks_found=checks_found,
+                    moments=False,
+                )
+                for n, (pace, checks_found) in enumerate(LANES_HISTORY, start=1)
+            ]
+            for run in history:
+                run.result()
+        for engine, engine_bin in (("cof", cof_bin), ("electricity", electricity_bin)):
+            print(f"recording design/fixtures/lanes: {engine} ...", file=sys.stderr)
+            _record_lanes_run(engine_bin, runs / engine, out / engine, pace=1.0, checks_found=True, moments=True)
+        own_names = (getpass.getuser(), socket.gethostname().split(".")[0])
+        if _report_leaked_paths(out, names=own_names):
+            return 1
+        for name in ("hist", "cof", "electricity"):
+            shutil.rmtree(LANES_FIXTURE_DIR / name, ignore_errors=True)
+            shutil.copytree(out / name, LANES_FIXTURE_DIR / name)
+    return check_no_leaked_paths()
+
+
 def main() -> int:
     if "--check-no-leaked-paths" in sys.argv:
         return check_no_leaked_paths()
@@ -1565,6 +1811,11 @@ def main() -> int:
     # frames were drawn from.
     if "--streaming-design-fixture" in sys.argv:
         return record_streaming_design_fixture(cof_bin)
+
+    # `--lanes-design-fixture`: re-records only `design/fixtures/lanes/`
+    # (issue #941), about seven and a half minutes for its twelve runs.
+    if "--lanes-design-fixture" in sys.argv:
+        return record_lanes_design_fixture(cof_bin, shutil.which("electricity"))
 
     # `--agent-live-only`: re-record just AGENT_LIVE_CASES (issue
     # #637), leaving every other committed fixture untouched -- the

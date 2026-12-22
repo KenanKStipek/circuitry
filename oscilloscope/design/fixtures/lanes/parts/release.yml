@@ -1,0 +1,7 @@
+name: release
+description: Gives the checkouts back.
+effects:
+  - type: tool
+    name: give_back
+    provider: shell
+    params: {command: task, args: [give-back], allowed_commands: [task]}
