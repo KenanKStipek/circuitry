@@ -2216,6 +2216,9 @@ pub(crate) mod tests {
                 model: &model,
                 now: NOW,
             };
+            let record = crate::record::build_record(ctx, false);
+            let on_the_tape = record.phases[0].own_call.as_ref().unwrap();
+            assert_eq!(on_the_tape.result, "stopped · turn 4");
             let ctx = TrackCtx::new(ctx, "prime");
             let walk = ctx.unfolded_rows.iter().find(|r| r.path == "prime.walk");
             let walk = call(walk.unwrap(), "walk".to_string(), &ctx);

@@ -505,7 +505,13 @@ fn row_steps(
             is_lower_bound: live,
         };
         let is_http = crate::screens::is_http_tool_row(row, node, ctx.plan);
-        if call.is_failure() {
+        // An interrupted run leaves its agent's session record behind.
+        let was_stopped = kind == StepKind::Agent
+            && matches!(call.status, StatusKind::Cancelled | StatusKind::Aborted)
+            && node.is_some_and(|n| n.live.is_some());
+        if was_stopped {
+            call.result = joined(doing);
+        } else if call.is_failure() {
             let (exit, said) = failure(node);
             let said = match is_http {
                 true => http_result(row, node, Some(said), ctx),
