@@ -259,9 +259,13 @@ On a TTY, `osi <doc>` and `osi watch <dir>` show the interactive terminal UI
 stdout (a pipe, a file, `CI` set), keeps the plain stream unchanged.
 
 osi has four screens, switched with `0`-`3`: the Tape (`0`, the
-default for both `osi <doc>` and `osi watch`), Signal (`1`, when the
-tokens were used and by which phase, below), Flow (`2`, the rail as control flow, below) and
-the Store (`3`, what each step has stored, below). Selection,
+record of the whole run, below), Signal (`1`, when the tokens were used
+and by which phase, below), Flow (`2`, the run's phases and what runs
+in them, below) and the Store (`3`, what each step has stored, below).
+A run opens on its Flow, with `osi <doc>`, `osi watch` and `enter` on
+Runs alike. Below 80 columns only the Tape is offered: the run opens on
+it, and shows its Flow once the terminal is wide enough, unless you
+chose a screen with `0`-`3` meanwhile. Selection,
 follow, folding, filters and collapsed rows live on `keys::App`
 outside the `screen` field, so switching never touches them; each of
 the four screens draws its own self-contained header band, status
@@ -564,7 +568,8 @@ Sizes:
    `▾ Now` are left out, a lane shows its running step only, and the
    Totals row leaves out the cached input, the phases that may still run
    and `Effects`. The timeline (`t`) keeps its rows;
-4. below 80×24: the Flow isn't offered, same floor as the Signal's.
+4. below 80 columns: the Flow isn't offered. The Tape shows in its
+   place until the terminal is wide enough again.
 
 Follow is on when the TUI starts: the Flow shows the run's own steps and
 selects the first running pass or call below the rule. `←`/`→` scroll the rows
@@ -585,7 +590,7 @@ exactly its own keys and the globals every key bar shares.
 | `←` / `→` | following a live run: scroll the rows below the rule, turning follow off; otherwise: select a phase |
 | `↑` / `↓` / `j` / `k` | select a lane or call below the rule |
 | `⏎` | show the selected container's own steps; on a step or decision, open it full-screen, and back |
-| `esc` | one level back out |
+| `esc` | one level back out; from the run's own level, back to Runs when the run was opened there |
 | `[` / `]` | the previous / next pass of a sequential loop |
 | `f` | follow the run again, at its own level (on by default) |
 | `0`-`3` | switch screens (Tape, Signal, Flow, Store) |

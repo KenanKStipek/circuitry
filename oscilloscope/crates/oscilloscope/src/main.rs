@@ -76,6 +76,9 @@ With no orchestration, on a TTY with no --log: finds the orchestrations already 
 registry, a process scan, and any state.live.json in the current directory) and shows them on one screen, Runs, with
 the runs that finished until they are dismissed and earlier ones from the history. Without a TTY, or with --log, it instead prints one line per running orchestration and exits 0.
 
+A run opens on its Flow, its phases and what runs in them, or on its Tape in a terminal narrower than 80 columns. 0 \
+shows the Tape, 1 the Signal, 2 the Flow and 3 the Store; ? lists every key.
+
 osi man [watch] shows this page or osi-watch(1) through man on a terminal, or prints its roff when piped or given --roff.";
 
 #[derive(Parser, Debug)]
