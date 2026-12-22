@@ -580,7 +580,7 @@ def test_execution_view_snapshots(
         screen = await _open(pilot, _screen(_write(tmp_path, orch)))
         screen.show_state(state, elapsed=elapsed)
         await pilot.pause()
-        return str(capture_frame(pilot.app))
+        return str(await capture_frame(pilot))
 
     snapshot.assert_match(run_app(scenario, size=(100, 30)), name)
 

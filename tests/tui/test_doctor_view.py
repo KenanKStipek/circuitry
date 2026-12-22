@@ -124,7 +124,7 @@ def all_resolved(app: App[Any]) -> bool:
 def test_every_state_renders_its_own_row(run_app: Any, capture_frame: Any) -> None:
     async def scenario(pilot: Pilot[Any]) -> str:
         await settle(pilot, lambda: all_resolved(pilot.app))
-        return capture_frame(pilot.app)
+        return await capture_frame(pilot)
 
     frame = run_app(scenario, app=doctor_app(FakeDiagnostics()), size=(100, 40))
     assert "ollama" in frame
@@ -136,7 +136,7 @@ def test_every_state_renders_its_own_row(run_app: Any, capture_frame: Any) -> No
 def test_a_missing_binary_says_what_to_do_about_it(run_app: Any, capture_frame: Any) -> None:
     async def scenario(pilot: Pilot[Any]) -> str:
         await settle(pilot, lambda: all_resolved(pilot.app))
-        return capture_frame(pilot.app)
+        return await capture_frame(pilot)
 
     frame = run_app(scenario, app=doctor_app(FakeDiagnostics()), size=(100, 40))
     assert "Install ffmpeg and make sure it is on your PATH." in frame
@@ -145,7 +145,7 @@ def test_a_missing_binary_says_what_to_do_about_it(run_app: Any, capture_frame: 
 def test_a_missing_env_var_says_what_to_do_about_it(run_app: Any, capture_frame: Any) -> None:
     async def scenario(pilot: Pilot[Any]) -> str:
         await settle(pilot, lambda: all_resolved(pilot.app))
-        return capture_frame(pilot.app)
+        return await capture_frame(pilot)
 
     frame = run_app(scenario, app=doctor_app(FakeDiagnostics()), size=(100, 40))
     assert "Set the OPENAI_API_KEY environment variable" in frame
@@ -201,7 +201,7 @@ def test_pending_rows_say_they_are_checking(run_app: Any, capture_frame: Any) ->
 
     async def scenario(pilot: Pilot[Any]) -> str:
         await pilot.pause()
-        return capture_frame(pilot.app)
+        return await capture_frame(pilot)
 
     try:
         frame = run_app(
@@ -232,7 +232,7 @@ def test_a_check_that_raises_becomes_an_error_row(run_app: Any, capture_frame: A
 
     async def scenario(pilot: Pilot[Any]) -> str:
         await settle(pilot, lambda: all_resolved(pilot.app))
-        return capture_frame(pilot.app)
+        return await capture_frame(pilot)
 
     frame = run_app(scenario, app=doctor_app(Exploding()), size=(100, 40))
     assert "error" in frame
@@ -265,7 +265,7 @@ def test_doctor_shows_the_effective_settings_with_their_sources(
 ) -> None:
     async def scenario(pilot: Pilot[Any]) -> str:
         await settle(pilot, lambda: all_resolved(pilot.app))
-        return capture_frame(pilot.app)
+        return await capture_frame(pilot)
 
     frame = run_app(
         scenario,
@@ -281,7 +281,7 @@ def test_a_seeded_token_is_redacted_before_it_reaches_the_screen(
 ) -> None:
     async def scenario(pilot: Pilot[Any]) -> str:
         await settle(pilot, lambda: all_resolved(pilot.app))
-        return capture_frame(pilot.app)
+        return await capture_frame(pilot)
 
     frame = run_app(
         scenario,
@@ -301,7 +301,7 @@ def test_settings_view_renders_the_same_panel_on_its_own(
 
     async def scenario(pilot: Pilot[Any]) -> str:
         await pilot.pause()
-        return capture_frame(pilot.app)
+        return await capture_frame(pilot)
 
     frame = run_app(scenario, app=ViewApp(screen), size=(110, 40))
     assert "adapter" in frame
@@ -315,7 +315,7 @@ def test_settings_view_renders_the_same_panel_on_its_own(
 def test_doctor_snapshot(run_app: Any, capture_frame: Any, snapshot: Any) -> None:
     async def scenario(pilot: Pilot[Any]) -> str:
         await settle(pilot, lambda: all_resolved(pilot.app))
-        return capture_frame(pilot.app)
+        return await capture_frame(pilot)
 
     frame = run_app(
         scenario,
@@ -332,7 +332,7 @@ def test_settings_snapshot(run_app: Any, capture_frame: Any, snapshot: Any) -> N
 
     async def scenario(pilot: Pilot[Any]) -> str:
         await pilot.pause()
-        return capture_frame(pilot.app)
+        return await capture_frame(pilot)
 
     snapshot.assert_match(
         run_app(scenario, app=ViewApp(screen), size=(100, 30)), "settings-100x30"
@@ -340,15 +340,6 @@ def test_settings_snapshot(run_app: Any, capture_frame: Any, snapshot: Any) -> N
 
 
 # -- a missing/broken config degrades to a warning, never a crash (#259) -------
-
-
-def _screen_text(app: Any) -> str:
-    """Inline copy of ``conftest.screen_text`` — these two tests drive a
-    bare ``CircuitryApp`` without the ``run_app``/``capture_frame``
-    fixtures, since they need to inspect ``app.is_running`` after the pilot
-    block closes."""
-    strips = app.screen._compositor.render_strips()
-    return "\n".join(strip.text for strip in strips)
 
 
 def _lock_down_doctor_env(
@@ -371,7 +362,7 @@ def _lock_down_doctor_env(
 
 
 def test_doctor_mount_does_not_crash_on_a_stale_circuitry_config(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    capture_frame: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """The exact repro from #259: a stale/typo'd ``CIRCUITRY_CONFIG`` pointing
     at a file that does not exist used to take out the whole app via an
@@ -390,7 +381,7 @@ def test_doctor_mount_does_not_crash_on_a_stale_circuitry_config(
             await pilot.press("5")  # Doctor
             await pilot.pause()
             running = app.is_running
-            frame = _screen_text(app) if running else ""
+            frame = await capture_frame(pilot) if running else ""
             await pilot.press("q")
             await pilot.pause()
             return running, frame
@@ -404,7 +395,7 @@ def test_doctor_mount_does_not_crash_on_a_stale_circuitry_config(
 
 
 def test_settings_mount_does_not_crash_on_a_stale_circuitry_config(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    capture_frame: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     _lock_down_doctor_env(monkeypatch, tmp_path)
     monkeypatch.setenv("CIRCUITRY_CONFIG", "/tmp/does-not-exist/config.json")
@@ -416,7 +407,7 @@ def test_settings_mount_does_not_crash_on_a_stale_circuitry_config(
             await pilot.press("6")  # Settings
             await pilot.pause()
             running = app.is_running
-            return running, _screen_text(app) if running else ""
+            return running, await capture_frame(pilot) if running else ""
 
     running, frame = asyncio.run(_drive())
     assert running is True
@@ -441,7 +432,7 @@ def test_doctor_screen_shows_an_error_for_a_broken_explicit_config(
 
     async def scenario(pilot: Pilot[Any]) -> str:
         await pilot.pause()
-        return capture_frame(pilot.app)
+        return await capture_frame(pilot)
 
     frame = run_app(scenario, app=ViewApp(screen), size=(100, 30))
     assert "Error:" in frame

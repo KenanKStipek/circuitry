@@ -188,7 +188,10 @@ def test_run_tui_wraps_the_app_in_tui_logging(
 
 @pytest.mark.parametrize("level", ["info", "warning", "error"])
 def test_records_never_reach_the_frame(
-    clean_root: logging.Logger, capsys: pytest.CaptureFixture[str], level: str
+    clean_root: logging.Logger,
+    capsys: pytest.CaptureFixture[str],
+    capture_frame: Any,
+    level: str,
 ) -> None:
     pytest.importorskip("textual")
     import asyncio
@@ -202,10 +205,10 @@ def test_records_never_reach_the_frame(
         app = CircuitryApp()
         async with app.run_test(size=(80, 24)) as pilot:
             await pilot.pause()
-            before = "\n".join(s.text for s in app.screen._compositor.render_strips())
+            before = await capture_frame(pilot)
             getattr(logging.getLogger("circuitry.demo"), level)("noise from a plugin")
             await pilot.pause()
-            after = "\n".join(s.text for s in app.screen._compositor.render_strips())
+            after = await capture_frame(pilot)
         return before, after
 
     with tui_logging(clean_root):
