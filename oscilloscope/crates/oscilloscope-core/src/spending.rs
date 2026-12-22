@@ -8,7 +8,7 @@ use serde_json::Value;
 use crate::model::{NodeMeta, RunModel, StatusKind, StepInterval};
 use crate::observe::duration_seconds;
 use crate::phase::{PhaseStage, PhaseUsual, phase_owners, phase_stages, planned_phases};
-use crate::plan::PlanTree;
+use crate::plan::{ConditionInfo, ConditionMode, LeafEffectKind, PlanEntryKind, PlanTree};
 use crate::render::{Header, Row, RowKind, row_kind_for};
 use crate::track::{OpenRow, is_live};
 
@@ -581,9 +581,12 @@ impl SpendingSource<'_> {
                 at = format!("{at}.{step}");
                 continue;
             }
-            // A lane with one step is that step, and a loop inside a
-            // lane is one row.
-            if steps.is_empty() || (inside_a_lane && (passes || steps.len() == 1)) {
+            // A lane with one step is that step. A loop inside a lane is
+            // one row, and so is one whose passes are one call each.
+            if steps.is_empty()
+                || (inside_a_lane && (passes || steps.len() == 1))
+                || (passes && self.passes_are_single_calls(&at))
+            {
                 return Vec::new();
             }
             if passes {
@@ -623,6 +626,71 @@ impl SpendingSource<'_> {
                 })
                 .collect();
         }
+    }
+
+    /// Whether every pass of the loop at `path` is one prompt, agent or
+    /// model decision, beside any tools, or a single tool. The plan says
+    /// so, because a pass that has just started has one call either way.
+    fn passes_are_single_calls(&self, path: &str) -> bool {
+        let body = format!("{}.iter_*", crate::plan::normalize_pass_segments(path));
+        let is_in = |path: &str, container: &str| {
+            let rest = path.strip_prefix(container);
+            rest.is_some_and(|rest| rest.starts_with('.'))
+        };
+        let asks_model = |condition: &Option<ConditionInfo>| {
+            condition
+                .as_ref()
+                .is_some_and(|c| c.mode == ConditionMode::Model)
+        };
+        let decisions = self.plan.unnamed_if_decisions().iter();
+        let mut calls = decisions
+            .filter(|d| d.host_path == body || is_in(&d.host_path, &body))
+            .filter(|d| asks_model(&d.condition))
+            .count();
+        let mut tools = 0;
+        let paths = self.plan.all_paths();
+        for (at, path) in paths.iter().enumerate() {
+            // Both branches of an `if` can have a step at the same path.
+            if !is_in(path, &body) || self.plan.position(path) != Some(at) {
+                continue;
+            }
+            let entries = self.plan.match_path(&path.replace("iter_*", "iter_0"));
+            let entries = entries.map_or(&[][..], |m| m.entries);
+            let mut is_call = false;
+            let mut is_tool = false;
+            for entry in entries {
+                match &entry.kind {
+                    PlanEntryKind::Loop { .. } | PlanEntryKind::Dynamic { .. } => return false,
+                    // The plan doesn't have what this child runs.
+                    PlanEntryKind::Leaf(LeafEffectKind::Use)
+                        if !paths.iter().any(|other| is_in(other, path)) =>
+                    {
+                        return false;
+                    }
+                    PlanEntryKind::Leaf(LeafEffectKind::Prompt | LeafEffectKind::Reflector) => {
+                        is_call = true;
+                    }
+                    PlanEntryKind::Leaf(LeafEffectKind::Tool) => {
+                        let provider = entry.provider.as_deref().unwrap_or_default();
+                        let is_agent = provider.trim().eq_ignore_ascii_case("agent");
+                        is_call |= is_agent;
+                        is_tool |= !is_agent;
+                    }
+                    PlanEntryKind::If {
+                        named: true,
+                        condition,
+                        ..
+                    } => is_call |= asks_model(condition),
+                    _ => {}
+                }
+            }
+            if (is_call || is_tool) && self.plan.is_unnamed_loop_body_path(path) {
+                return false;
+            }
+            calls += usize::from(is_call);
+            tools += usize::from(is_tool);
+        }
+        calls == 1 || (calls == 0 && tools == 1)
     }
 
     fn pass_name(&self, loop_path: &str, index: u64) -> String {
@@ -842,6 +910,7 @@ mod tests {
     use super::*;
     use crate::model::ProcessState;
     use serde_json::json;
+    use std::time::Duration;
 
     fn span(start_s: f64, end_s: f64, new: f64, cached: f64) -> InputSpan {
         InputSpan {
@@ -998,6 +1067,86 @@ mod tests {
             text(&[prompt(false, None), prompt(false, None), running_tool], 0),
             "2 prompts done · 1 running"
         );
+    }
+
+    /// A tree loop as a run's only phase, `passes` of its passes
+    /// running, each with the prompts in `running` so far. Returns the
+    /// ledger's rows below the phase, and the time the figures took.
+    fn loop_rows(body: &str, passes: u64, running: &[&str]) -> (Vec<LedgerRow>, Duration) {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("main.yml");
+        let document = format!(
+            "name: main\ninterface:\n  inputs:\n    files: {{type: array}}\neffects:\n  - type: loop\n    name: edit\n    flow: tree\n    each: {{in: input.files, as: file}}\n    body:\n{body}"
+        );
+        std::fs::write(&file, document).unwrap();
+        let program = crate::plan::compile(&file, None, &indexmap::IndexMap::new()).unwrap();
+        let plan = PlanTree::from_program(&program);
+        let started = json!({"created_at": "2026-01-01T00:00:01Z", "adapter": "openai"});
+        let mut edit = serde_json::Map::new();
+        edit.insert("value".to_string(), Value::Null);
+        edit.insert("meta".to_string(), started.clone());
+        for index in 0..passes {
+            let mut pass = serde_json::Map::new();
+            pass.insert("value".to_string(), Value::Null);
+            pass.insert("meta".to_string(), started.clone());
+            for name in running {
+                pass.insert(name.to_string(), json!({"value": null, "meta": started}));
+            }
+            edit.insert(format!("iter_{index}"), Value::Object(pass));
+        }
+        let state = json!({
+            "input": {"files": (0..passes).collect::<Vec<_>>()},
+            "prime": {"value": null, "meta": started, "edit": edit},
+        });
+        let now = "2026-01-01T00:00:09Z";
+        let mut model = RunModel::new();
+        let rendered = crate::render::build_folded(
+            "main.yml",
+            "watch",
+            &plan,
+            &mut model,
+            Some(&state),
+            ProcessState::Running,
+            0.0,
+            now,
+            &[],
+            true,
+            &Default::default(),
+        );
+        let source = SpendingSource {
+            rows: &rendered.unfolded_rows,
+            flat: &crate::model::flatten_state(&state),
+            plan: &plan,
+            header: &rendered.header,
+            state: Some(&state),
+            model: &model,
+            now,
+        };
+        let from = std::time::Instant::now();
+        let mut spending = source.build();
+        let took = from.elapsed();
+        assert_eq!(spending.phases.len(), 1);
+        let phase = spending.phases.remove(0);
+        assert_eq!(phase.row.spend.running, passes * running.len() as u64);
+        (phase.row.children, took)
+    }
+
+    const ASK: &str = "      - {type: prompt, name: ask, template: hi}\n";
+    const CHECK: &str = "      - {type: prompt, name: check, template: hi}\n";
+    const WRITE: &str = "      - {type: tool, name: write, provider: shell, params: {command: \"true\", allowed_commands: [\"true\"]}}\n";
+
+    #[test]
+    fn a_phase_that_loops_over_single_calls_has_no_rows_below_it() {
+        let rows = |body: &str| loop_rows(body, 40, &["ask"]).0.len();
+        assert_eq!(rows(ASK), 0);
+        // A tool has no row beside a call that used tokens.
+        assert_eq!(rows(&format!("{ASK}{WRITE}")), 0);
+        // A pass that is still at the first of its two prompts.
+        assert_eq!(rows(&format!("{ASK}{CHECK}")), 40);
+        let inner = "      - type: loop\n        name: again\n        each: {in: input.files, as: other}\n        body:\n          - {type: prompt, name: ask, template: hi}\n";
+        assert_eq!(rows(&format!("{ASK}{inner}")), 40);
+        let decision = "      - type: if\n        if: {mode: model, template: \"Is it done?\"}\n        then:\n          - {type: tool, name: write, provider: shell, params: {command: \"true\", allowed_commands: [\"true\"]}}\n";
+        assert_eq!(rows(&format!("{ASK}{decision}")), 40);
     }
 
     /// The figures of `design/fixtures/lanes` at the moment `which`,
