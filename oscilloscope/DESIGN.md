@@ -4584,9 +4584,12 @@ track is built once for each redraw, in time proportional to its rows.
 taking from the lane with the most when they don't all fit, and shares what is left among the
 innermost lanes, the ones with the most running calls first. A lane's last row counts the
 calls without a row (`+ 1 more running · 3 more done · 3 waiting`). When not even the lanes fit,
-finished ones fold first and then waiting ones (`track::lanes_to_fold`), counted in one row where
-they would stand (`+ 40 more lanes done`), so the lanes that run keep theirs however long the loop.
-When those alone don't fit either, the last row counts the rest, lanes and calls apart.
+with one row for the calls of each innermost lane that has any, those that don't run fold: finished
+ones first and then waiting ones (`track::lanes_to_fold`), until every running lane and call has its
+row. Every lane that isn't running folds before any call gives up its row, so the lanes that run
+keep theirs however long the loop. The last row of their group, below the lanes still drawn there,
+counts the folded ones (`+ 40 more lanes done`). When the running lanes alone don't fit either, the
+last row of all counts the rest, lanes and calls apart.
 
 **Selection.** While following, the first running pass or call below the rule is selected, however
 deep it lies (`track::followed_row`): under a branch that holds a tree loop, the loop's first

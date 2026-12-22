@@ -455,12 +455,14 @@ a row per repository and its calls). Parallel sections open downward everywhere;
   order, and show finished, then waiting calls. What a lane doesn't show is one last row, `+ 3 more done · 2 waiting`;
   when one call is left over, it takes that row itself. In `flow--check--187x61` one row is to spare after the running
   calls, and it goes to `repo-a` under `inspect`, the first of the two lanes with three of them.
-- **Too little room** for the running calls: the lane showing the most calls gives up one at a time, ties in lane order,
-  and its last row counts those first (`+ 1 more running · 3 more done · 3 waiting`, `flow--build--120x30`).
+- **Too little room** for the running calls, with room for the lanes: the lane showing the most calls gives up one at a
+  time, ties in lane order, and its last row counts those first (`+ 1 more running · 3 more done · 3 waiting`,
+  `flow--build--120x30`).
 - **Too little room for the lanes:** finished lanes fold first, in the order they are drawn, then waiting ones, from the
-  last back, until every running lane and call has its row. One last row among the lanes counts them, `+ 40 more lanes
-  done · 12 lanes waiting`; two are the fewest that fold. When the running lanes alone don't fit, the last row of all
-  counts what is left, lanes and calls apart (`+ 1 more lane running · 2 more calls running`).
+  last back, until every running lane and call has its row: every lane that isn't running folds before any call gives
+  up its row. The last row of their group, below the lanes still drawn there, counts them, `+ 40 more lanes done · 12
+  lanes waiting`; two are the fewest that fold. When the running lanes alone don't fit, the last row of all counts
+  what is left, lanes and calls apart (`+ 1 more lane running · 2 more calls running`).
 
 **What a call is doing**, by kind:
 
