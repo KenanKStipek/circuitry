@@ -230,114 +230,136 @@ too. At 80×24 (below) the pane goes as well, `enter` opens a step's details in 
 ### 2.2 Signal (`1`)
 
 ```text
- osi  demo.yml · ochre-desert · ● Running 3.6s                                                       SIGNAL    12:50:50
-╭─ Signal · Tokens to scripted-model · Sent Above · Received Below · 100 ms per Column · Log Scale ────────────────────╮
-│  Run ▅                             ▇                                                                                 │
-│      └         1s        2s        3s        4s        5s        6s        7s        8s        9s        10s        ┘│
-│   2k                               ▁     ┃                                                                           │
-│  200 ▃                             █     ┃                                                                           │
-│      █                             █     ┃                                                                           │
-│   20 █                             █     ┃                                                                           │
-│      █                             █     ┃                                                                           │
-│    0 ✓─────────────────────────────◆─────┃╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌│
-│   20 ▔                             █     ┃                                                                           │
-│  200                               ▀     ┃                                                                           │
-│      0s        1s        2s        3s   Now 12:50:50 · 3.6s  Ahead · plan order · usually ends 12:50:52  10s         │
-│      ✓ kind 215 t · +6% · Bug.                                                                                       │
-│      ━ tests · sleep 3 · 3.0s ━━━━━                                                                                  │
-│                                    ◆ gate → then · reply 389 t +47% · drafts ×2 · 261 t                              │
-│                                    ⟳ drafts 2 Running · 1 Queued  · iter_2   · flaky   · summary   ■ End             │
-│ Totals ↑796 ↓69 · 865 t  +12% Usual  6/14 Effects  ETA 12:50:52  Cost —                                              │
+ osi  change · verdant-warbler · ● Running 36.1s                                                     SIGNAL    17:48:02
+╭─ Signal · Input per Minute · Whole Run · 0.5s per Column · ▰ Used ▱ Still to Come ───────────────────────────────────╮
+│  █ new input                           1M                                 ░░░░          ░░░░░░░                    ┃ │
+│  ░ input read again from cache                                           ░░░░░░░░░░░    ░░░░░░░ ░░░░░░░░░░░░░░░░   ┃ │
+│  peak  991 kt/min at 24.7s                 ▄▄▄             ░░░░░░        ░░░░░░░░░░░    ░░░░░░░ ░░░░░░░░░░░░░░░░   ┃ │
+│  rate  677 kt/min so far             500k  ███▃░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░   ░░░░░░░░░░░░░░░░░░░░░░░░░░  ┃ │
+│  8 running prompts not drawn yet           ████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░  ░▂▂▂▂▂▂▂░▂▃▃▃▃▃▃▃▃▃▃▃▃▃▃▂░░░┃ │
+│                                           █████▂▂▂▂▃▆▆▆▆▆▆▅▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▃▃▃▃▃▁  ▅███████▆████████████████▅▄▄┃ │
+│                                         0 ┬───────────────────┬───────────────────┬────────────────────┬───────────┃ │
+│                                           0                   10s                 20s           Now 17:48:02 · 36.1s │
+│  phases                                   ├ plan ──────────────────────────────────┤├─┤├ build ────────────────────┃ │
+│   PHASE                                 TOKENS SHARE        USUAL            COST  CALLS                             │
+│   ✓ intake                                98 t   <1%        ~98 t   +0%  no price  1 decision                        │
+│   ✓ plan                    ▰▰▰         218 kt   53%      ~224 kt   -3%     $0.20  1 agent · 7 turns                 │
+│   ✓ setup                                    —                                     3 tools                           │
+│ ❯ ● build                   ▰▰▰▱▱▱▱▱▱▱  193 kt   47%   of ~658 kt          ≥$0.20  7 prompts done · 8 running        │
+│   ╠═ ● repo-a               ▰▰          103 kt   25%                       ≥$0.11  4 prompts done · 4 running        │
+│   ╚═ ● repo-b               ▰          90.1 kt   22%                       ≥$0.09  3 prompts done · 4 running        │
+│   · check                   ▱▱▱▱▱▱▱▱▱                     ~615 kt          ~$0.62  runs 10 of 10                     │
+│   · fix                                                   ~147 kt          ~$0.16  runs 4 of 10                      │
+│   · verify                  ▱▱▱▱                          ~268 kt          ~$0.23  runs 10 of 10                     │
+│   · ship                                                   ~133 t                  runs 10 of 10                     │
+│   · release                                                     —                  runs 10 of 10                     │
+│   · report                                                      —                  runs 10 of 10                     │
+│   Spent  1 agent 218 kt 53% $0.20 · 16 prompts 193 kt 47% ≥$0.20                                                     │
+│   Ahead  ~1.3 Mt, ~$1.35 · +147 kt, +$0.16 if fix runs · ends at ~1.8 Mt, ~$1.75                                     │
+│ Totals ≈↑408k (318 kt cached) ↓3.4k · 411 kt  -35% Usual  20/50 Effects  ETA 17:49:29, +17s if fix runs  Cost ≥$0.40 │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-╭─ Now · 2 of 2 Slots Busy ──────────────────────────────────╮╭─ Readings ─────────────────────────────────────────────╮
-│ ● drafts › iter_0 › pause   0.6s · sleep 1 · slot 1        ││ Sent     796 t                                         │
-│ ● drafts › iter_1 › pause   0.6s · sleep 1 · slot 2        ││ Received 69 t                                          │
-│ · drafts › iter_2           waits for a slot               ││ Ratio    11.5 : 1                                      │
-│ ⟳ drafts  0 of 3 passes · 130 t per pass                   ││ Peak     584 t at 12:50:50                             │
-│ Last Burst  0.6s ago · ↑584 ↓66 · 3 prompts in one step    ││ Largest  gate › reply 389 t                            │
-│ Next Signal iter_2 › draft · next slot · usually 155 t     ││ Quiet    0.6s since the last burst                     │
-│                                                            ││                                                        │
-╰────────────────────────────────────────────────────────────╯╰────────────────────────────────────────────────────────╯
- ✓ gate › reply finished · ↑348 ↓41 · 0.6s ago
- ←→ Scrub  +/- Zoom  n Now  enter Open  0-3 Screens                                                      ? Help  q Quit
+ ✓ build › repo-a › edit_files › src/orders/mapper.cs › edit finished · ↑28.5k ↓238 · 0.4s ago
+ ↑↓ Select  enter Fold  tab Calls  ←→ Scrub  +/- Zoom  n Now  0-3 Screens                                ? Help  q Quit
 ```
-*`frames/signal--normal--120x30.mock` · [png](frames/signal--normal--120x30.png)*
+*`frames/signal--build--120x30.mock` · [png](frames/signal--build--120x30.png)*
 
-**The run strip.** One row of block glyphs for the whole run so far (the whole run, once it has
-ended), fitted to the chart's own width -- a column's own span is the run's length so far divided by the
-width, never finer than 100 ms, and never the detail's own zoom: the strip keeps its own resolution
-regardless of how the detail below is zoomed. Three rows, on the same logarithmic scale across them, once
-the chart's own pane reaches 40 inner rows; one below that. A column's own height is read against the first
-decade that holds the strip's own largest column, and never below the detail's own two tops (§3.5) -- not
-the same top as either one: a strip column holds sent plus received together where the detail keeps them on
-two separate scales, so the strip's own top often reads a decade coarser. A column holding a failed step is
-in the error colour. Its own axis row carries round ticks (`0`, `1s`, `2s`, ...) and the bracket `└ ... ┘`
-marking the span the detail below shows, moving with zoom and scrub; a tick whose own label the bracket or
-the pane's own edge would overlap is left out whole rather than drawn and then partly overwritten.
+The Signal is the spending screen. It answers three questions over the whole run: when the tokens were used, which phase
+and which call used them, and what is still to come. `signal--build`, `signal--verify` and `signal--finished` are this
+section's frames; `signal--normal`, `signal--long` and `signal--ended` show the trace osi draws today.
 
-**The trace.** One column per 100 ms from run start. Tokens sent to the model rise above the axis in the
-primary accent; tokens received fall below it in the success colour; the axis is logarithmic (§3.5), its
-labels (`2k`, `200`, `20`, `0`, `20`, `200`) the decades the run's own columns have reached, drawn from
-whichever of the run's own finest-grained figure and the current zoom's own largest column is bigger, so a
-column several bursts merged into at a coarse zoom never clips. A `✓` on the axis marks a finished prompt,
-`◆` a decision. The Now sweep `┃` is the accent rule; the axis ahead of it is dashed. Second marks run along
-the bottom, worked out in seconds per column so every zoom step agrees with where the trace itself lands;
-the Now label `Now 12:50:50 · 3.6s` replaces the marks it covers; `Ahead · plan order · usually ends 12:50:52`
-names what follows. The trace takes the rows its own pane has, split between sent and received in today's
-proportion once there is more than the minimum to give; the strip and the bursts-named row below (when it
-has anything to show) take their own rows first, then the step rows that will actually draw inside the
-window, oldest dropped first past the pane's own height -- never a row reserved for one that has scrolled
-out of view.
+From top to bottom: the chart with the phases under it, the ledger by phase, the sums `Spent` and `Ahead`, the Totals row,
+and the **Biggest Calls** pane (`signal--build--187x61`). At one terminal size the chart and Biggest Calls keep their
+heights for the whole run, so nothing moves while it goes on. Each fact has one place: the run's tokens, cached input and
+cost are on the Totals row, a call's turns, context and cached share in Biggest Calls, what is left in `Ahead`.
 
-**The bursts are named.** One row directly under the time axis names every burst in the window that no row
-above already names: a step inside a loop pass or a `use` child, by its own label when it has one, else its
-own bare name, its glyph and its tokens (`✓ polish 23.7 kt`), or, running, what the model is doing
-(`● polish  writing 12.0s`). A step that runs inside a labelled pass carries the label of the nearest such
-pass in front of its own (`roof › ask`), also through an unlabelled pass between them. Two labels in the
-same window that would otherwise read the same each fall back instead to the passes in which they differ,
-as each loop's own name and 1-based pass number, outermost first (`items 4 › ask`, `items 5 › ask`; in
-nested loops only the loops whose pass differs are named); two bursts whose passes also match (the same
-pass of one loop, under two different `use` children) keep reading the same. A label alone in the window
-stays as short as it already is. Widths, and the two cells kept between labels, are counted in display
-cells. A top-level prompt's own row already names its
-burst; so does a decision row's own released steps, and -- for a decision row carrying the next loop's own
-summary as its trailing suffix -- that loop's passes whose tokens land in the decision's own column (a pass
-finishing later still gets its own label here). Several unnamed bursts sharing a column collapse into the
-largest's own label with a trailing ` +N`; a later label is moved right to clear the one before it, keeping
-at least two cells free between one label's own end and the next one's own start, when there is room before
-the next burst, otherwise the smaller of the two is dropped rather than drawn on top of, or touching, the
-other.
+**The chart.** Input tokens per minute over the whole run, from its start to now, or to its end.
+- **Columns:** the run's length divided by the chart's width, stated in the title (`0.3s per Column`). A column's height is
+  the input used in its span, as a rate per minute. `█` is new input, drawn from the axis up in eighths of a cell; `░` is
+  input read again from cache, stacked on it in whole cells. A column with any new input shows at least `▁`. Received
+  tokens are not drawn: they are 0.6% of the fixture run's tokens, and the Totals row has them.
+- **Scale:** linear, from 0 to the smallest of 1, 2, 4 and 8 times a power of ten that holds the largest column. While
+  the run goes on the top only grows, also when wider columns lower the peak; once it has ended the top is fitted to the
+  whole run. It is labelled at each quarter with 16 rows, and at the top and the middle with fewer.
+- **A prompt's input** is spread evenly from its start to its end. A running prompt has no exact count before its reply, so
+  it is not drawn yet, and the text beside the chart counts those prompts (`8 running prompts not drawn yet`).
+- **An agent's input** is drawn turn by turn, while it runs too: each turn's input over the time of that turn. That needs
+  two lists the agent tool doesn't record yet (#955): when each turn started, and how much of its input came from cache. The
+  frames take a turn's time from the replies in the transcript, and count what a turn's input grew over the turn before as
+  new. Without a time per turn, the input is spread evenly over the agent's time; without a cached part per turn, each turn
+  has the cached share of the whole call. Input whose cached part isn't known at all is drawn as new.
+- **Beside it,** in the empty cells on the left: the legend, `peak` with its time (the middle of its column), and `rate`,
+  the input per minute over the last minute, `so far` while the run is younger than that. An ended run has `mean` over the
+  run instead.
+- **The axis** has the timeline's ticks (§2.3), and `Now 17:48:02 · 36.1s` under the `┃` at its right end.
+- **The phases,** under the axis: one span each, `├ build ──┤`, `│` when it is one cell long, with its name when that fits.
+  The selected phase's span has the same ground as its row in the ledger.
 
-**Step rows under the axis.** Each finished step at its column: `✓ kind 215 t · +6% · Bug.`, a tool as a bar
-across its duration (`━ tests · sleep 3 · 3.0s ━`), a decision with its branch and the steps it released, a loop as
-a bar up to Now with `2 Running · 1 Queued` and the plan ahead in faint; once finished, a loop's own row says
-what it did instead (`⟳ drafts 4 passes · 58.9 kt`, or `⟳ drafts 1 pass · 14.6 kt` for a loop that ran
-exactly once -- never "1 passes", here or anywhere else a loop's own pass count is written out). A running
-prompt's own row reads its phase (`writing`, `thinking`) and elapsed time when the engine publishes it, else
-today's wording. A row whose own text would run past the pane's right edge moves left until it ends exactly
-there, drawn whole, the same rule a burst label above it already follows -- a tool bar's own length is never
-changed by this, only where it starts; one that still cannot be drawn whole even moved all the way to the
-window's own left edge is cut with `⋯` instead.
+**The ledger.** One row per phase of the run's own level (§2.3), in plan order.
 
-**Now pane** (`Now · 2 of 2 Slots Busy`): the running steps with their slot, who waits for a slot, the loop's
-progress and per-pass tokens, `Last Burst  0.6s ago · ↑584 ↓66 · 3 prompts in one step`, `Next Signal
-iter_2 › draft · next slot · usually 155 t`. **Readings**: Sent, Received, Ratio, Peak (and when), Largest,
-Quiet (time since the last burst).
+| Column | Finished | Running | Waiting |
+| --- | --- | --- | --- |
+| bar | `▰` used | `▰` used, then `▱` up to the usual | `▱` the usual, when it did work in at least half of the runs |
+| `TOKENS` | sent and received, `218 kt`; `—` when it used none | the same so far, `193 kt` | empty |
+| `SHARE` | its part of the run so far, `53%`, `<1%` | the same | empty |
+| `USUAL` | `~224 kt` and the deviation, `-3%` | `of ~658 kt`; once over it, the deviation too | `~615 kt`; `—` when it uses none |
+| `COST` | `$0.20`; `no price` when none of its calls reported one | `≥$0.20` | its usual cost, `~$0.62` |
+| `CALLS` | `1 agent · 7 turns`, `24 prompts`, `3 tools` | `7 prompts done · 8 running` | `runs 4 of 10` |
 
-**Keys.** `←→` scrub a cursor along the axis (the step rows and the Now pane follow the cursor's column);
-`+/-` zoom the time per column through ten steps -- `50 ms, 100 ms, 200 ms, 500 ms, 1 s, 2 s, 5 s, 10 s, 30 s,
-1 min`. `-` goes to the next coarser step, or straight to fitting the whole run to the width -- reading
-`Whole Run` in the title -- once that next step's own window would already hold more than the run so far;
-once the current step's own window already holds the whole run, `-` does nothing, since `Whole Run`'s own
-column can be finer than even the finest fixed step on a short enough run. `+` from `Whole Run` goes to the
-coarsest fixed step whose own window is still smaller than the run. `Home` moves the cursor to the run's own
-start, `End` and `n` return it to Now; `enter` opens the step under the cursor full screen, its step pane. The
-pane starts with the step's own `description:`, wrapped to the pane, when the effect has one, as the Tape's
-detail pane does; a container has none.
+- **Bars** share one scale: a full bar is the largest phase, used or usual. It isn't the unit bar of §3.5. The deviation's
+  colours are §3.6's.
+- **A phase's tokens** are the sum over the prompts, agents and model decisions under it. A decision between two phases
+  counts under the phase the Flow hangs it from, so `needs_plan` is `intake`'s. A running call counts what it reports so
+  far, else osi's estimate.
+- **The running phase is open,** with the Flow's lanes: a row per lane and a row per step in it, `edit_files 3 of 10`, each
+  with its tokens, share, cost and calls. A loop whose passes are one call each is one row. A lane has no usual, because
+  the history merges a loop's passes. When the phase is one call, the row below says what that call is doing, in the Flow's
+  words (`agent · turn 4 · bash task order --change 14:00-16:00 · ctx 30k`, `signal--verify--187x61`).
+- **Finished phases** open the same way in the rows to spare, the largest first, each whole or not at all.
+- **Cost** follows §3.3's rule on every row. A phase that has a price for only a part of its tokens says so at the end of
+  `CALLS`, `24 prompts · 40% unpriced`, from 1%. The fixture's unpriced tokens never reach 1%, so no frame shows it.
 
-**At 80×24** the strip is one row plus its own axis row, the Readings pane is dropped and the Now pane
-keeps only the running rows; the title shortens to
-`Signal · Sent Above · Received Below · Log Scale`.
+**Spent and Ahead.** `Spent` is what the agents and what the prompts used, with their shares and cost. `Ahead` is what is
+usually left: the rest of the running phase's usual, plus the usual of each waiting phase that did work in at least half of
+the runs, the ETA's rule (§3.5). A rarer phase is named after it, and the last part is where the run ends:
+`~1.3 Mt, ~$1.35 · +147 kt, +$0.16 if fix runs · ends at ~1.8 Mt, ~$1.75`. An ended run has no `Ahead`.
+
+**The usual** tokens and cost of a phase are the medians over the runs of §2.3's pool in which it did work, the lower of the
+two middle ones when their number is even, as osi's other medians are. They are sums over the phase's calls in one run, each
+pass counted once. With fewer than three runs in the pool, the usual, `▱`, `runs N of M` and `Ahead` are left out.
+
+**Biggest Calls.** The calls by tokens, with `TURNS`, `CONTEXT`, `COST` and `CACHED`, the part of the input that was read
+again from cache.
+- An agent has a row of its own: its turns, and its context from the first turn to the last, `18k → 43k`. The prompts at the
+  same step of a loop share one, `build › edit_files ×22`, with their average, `28.6 kt each`.
+- Rows to spare open the shared rows, the largest first: each to its largest prompt and a count of the others
+  (`+ 21 more done, 21.1 kt to 36.9 kt`), then one prompt more each in turn. Prompts that have a row in the open ledger
+  don't open here.
+- Calls under 1% of the run share the last row, `+ 2 more, under 1% each`.
+
+**Where the values come from.**
+
+| Value | Source |
+| --- | --- |
+| tokens, cached input, cost of a call | `meta.tokens_sent`, `tokens_received`, `tokens_cached_in`, `cost_usd`; the same keys in `meta.live` for a running agent |
+| turns, context | `meta.raw.turns`, `meta.raw.turn_tokens`; the same keys in `meta.live` |
+| time and cached input of each turn | **new:** `turn_started_at` and `turn_cached_tokens`, beside `turn_tokens` (#955) |
+| usual tokens and cost of a phase | **new:** a sum per phase in each history record. A record keeps at most 500 steps and folds the others into `(other)`, so the sum can't be made from its steps |
+| lanes, `3 of 10`, `runs N of M`, tool and target | the Flow's (§2.3) |
+
+**What folds first.** The prompts opened in Biggest Calls, then the finished phases opened in the ledger. Below 40 rows the
+Biggest Calls pane goes behind `tab`, and with it the steps inside lanes and the rule above the ledger. When the phases
+still don't fit, those that never use tokens become one row, `+ 3 phases without tokens`; then the phases ahead become one
+row, then the smallest finished ones. The running phase keeps its lanes. §5 has the two smaller sizes.
+
+**Keys.** `↑↓` select a phase, a lane or a step. The selection starts on the running phase and moves on with it; on an ended
+run it starts on the phase that used the most. `enter` folds or opens a phase with lanes (`Fold` in the key bar), and opens
+the step when the row is a single call (`Open`). `tab` goes to Biggest Calls, where `↑↓` select a call and `enter` opens it,
+and back; below 40 rows the calls take the ledger's place. `←→` move a cursor along the chart: the label under the axis then
+gives that column's time and input per minute in place of `Now`. `+/-` zoom through ten steps, `50 ms, 100 ms, 200 ms,
+500 ms, 1 s, 2 s, 5 s, 10 s, 30 s, 1 min` per column. The screen opens on the whole run; `+` from there goes to the coarsest
+step whose window is shorter than the run, and `-` from a step whose next one would hold the whole run goes back to it. The
+title says which it is (`Whole Run`). `Home` moves the cursor to the run's start. `n` and `End` go back to now, and to
+following the running phase. No frame shows a zoomed or scrubbed chart, or Biggest Calls in the ledger's place.
 
 ### 2.3 Flow (`2`)
 
@@ -549,52 +571,117 @@ opened and folded the lanes of a band.
 ### 2.4 Store (`3`)
 
 ```text
- osi  demo.yml · ochre-desert · ● Running 3.6s                                                        STORE    12:50:50
-╭─ Store · Tokens by Store · Area = Tokens Used So Far ────────────────────────────────────────────────────────────────╮
-│  kind · 215 t                 gate · 389 t                                        ● drafts · 261 t                   │
-│  +6% vs usual                  reply · 389 t                                       iter_0 › draft · 130 t            │
-│  ↑212 ↓3                       +47% vs usual                                       -16% vs usual                     │
-│                                ↑348 ↓41                                            ↑118 ↓12                          │
-│                                                                                                                      │
-│                                                                                                                      │
-│                                                                                                                      │
-│                                                                                                                      │
-│                                                                                    iter_1 › draft · 131 t            │
-│                                                                                    -14% vs usual                     │
-│                                                                                    ↑118 ↓13                          │
-│                                                                                                                      │
-│                                                                                                                      │
-│                                                                                                                      │
-│                                                                                                                      │
-│                                                                                                                      │
-│──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────│
-│ Totals ↑796 ↓69 · 865 t  +12% Usual  6/14 Effects  ETA 12:50:52  Cost —                                              │
+ osi  change · verdant-warbler · ● Running 36.1s                                                      STORE    17:48:02
+╭─ Store · 21 Values · 1 File · 0 Calls Out · Following ───────────────────────────────────────────────────────────────╮
+│ ╶─ State · 21 values · 5.7 kB ────────────────────────╴ │ ⋯ › edit_files › src/orders/mapper.cs › edit               │
+│     KEY                                 WRITTEN    SIZE │                                                            │
+│   ▹ input + 3 finished phases          17:47:48  1.1 kB │ By       prompt · staged/writer · 28.8 kt                  │
+│   ● build                                        4.7 kB │ Written  17:48:01 · 0.4s ago · took 9.3s                   │
+│     ● repo-a                                     2.5 kB │ Holds    text · 479 B                                      │
+│         plan_files                     17:47:51   949 B │ Refer    │
+│       ◆ clean_first                    9.7s ago   104 B │          .edit.value}}}}                                     │
+│           clean                        9.7s ago    23 B │          a later step can use it once build has finished   │
+│       ● edit_files                               1.4 kB │                                                            │
+│ ❯         src/orders/mapper.cs         0.4s ago   479 B │ ╶─ Value ────────────────────────────────────────────────╴ │
+│           src/orders/repository.cs     2.0s ago   483 B │ Changed mapper to carry the delivery window. Step 1: the   │
+│           src/orders/window.cs         2.2s ago   479 B │ window is a start and an end in the shop's own time zone.  │
+│         + 4 running · 3 waiting                         │ Step 2: an order without a window keeps the path it has    │
+│     ● repo-b                                     2.2 kB │ today, so nothing that exists changes. Step 3: a window    │
+│         plan_files                     17:47:51  1.1 kB │ that has already begun is refused with the message the     │
+│       ◆ clean_first                    17:47:51    50 B │ plan gives. Step 4: the value is passed on as it is, never │
+│       ● edit_files                                966 B │ parsed twice. Step 5: the names follow the ones next to    │
+│           ui/cart/window_picker.ts     0.4s ago   486 B │ them in this folder. Step 6: callers that don't know about │
+│           ui/cart/summary.ts           1.6s ago   480 B │ windows need no change.                                    │
+│         + 4 running · 6 waiting                         │                                                            │
+│                                                         │                                                            │
+│                                                         │                                                            │
+│   Files 1 · plan.md   Calls Out none                    │                                                            │
+│─────────────────────────────────────────────────────────┴────────────────────────────────────────────────────────────│
+│ Totals ≈↑408k (318 kt cached) ↓3.4k · 411 kt  -35% Usual  20/50 Effects  ETA 17:49:29, +17s if fix runs  Cost ≥$0.40 │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-╭─ Largest Stores · ▰ = 50 t ────────────────────────────────────────────╮╭─ Readings ─────────────────────────────────╮
-│   STORE                               TOKENS SHARE VS USUAL            ││ Largest gate › reply 389 t · 45%           │
-│ ❯ gate › reply               ▰▰▰▰▰▰▰▰  389 t   45%     +47%            ││ Stores  4 with tokens so far               │
-│   kind                       ▰▰▰▰▱▱▱▱  215 t   25%      +6%            ││ Ratio   11.5 : 1 sent to received          │
-│   drafts › iter_1 › draft    ▰▰▰▱▱▱▱▱  131 t   15%     -14%            ││ Loop    drafts · 2 of 3 passes have tokens │
-│   drafts › iter_0 › draft    ▰▰▰▱▱▱▱▱  130 t   15%     -16%            ││                                            │
-╰────────────────────────────────────────────────────────────────────────╯╰────────────────────────────────────────────╯
- ✓ gate › reply finished · ↑348 ↓41 · 0.6s ago
- ↑↓ Select  enter Open  0-3 Screens                                                                      ? Help  q Quit
+ ✓ build › repo-a › edit_files › src/orders/mapper.cs › edit finished · ↑28.5k ↓238 · 0.4s ago
+ ↑↓ Select  enter Open  tab Value  y Copy Reference  f Follow  0-3 Screens                               ? Help  q Quit
 ```
-*`frames/store--normal--120x30.mock` · [png](frames/store--normal--120x30.png)*
+*`frames/store--build--120x30.mock` · [png](frames/store--build--120x30.png)*
 
-**Area diagram.** Each store that has used tokens is a tile whose area is its tokens so far: `kind · 215 t`,
-with its deviation and sent/received below when there is room. A container (`gate`, `drafts`) is a darker
-surface holding its children; a running container's title carries the ● and the accent colour. Tiles are
-filled surfaces with a one-cell gutter, not boxes, so area reads from the fill and hierarchy from the shade.
-Nothing is drawn for stores that have not run; a container too small for its children reads `2/3 with tokens`.
+The Store is the run's data store: what each step has stored, which files the run wrote and which services it called. Where
+the tokens went is the Signal's (§2.2). `store--build`, `store--verify` and `store--ended` are this section's frames;
+`store--normal` shows the area diagram osi draws today.
 
-**Largest Stores** table: full path (`drafts › iter_1 › draft`, since a flat table needs it), the fixed-scale
-bar, tokens, share of the run, deviation from usual, with a cursor. **Readings**: Largest, Stores with tokens,
-Ratio sent to received, the loop's progress.
+The list is on the left and the selected entry on the right, so the list stays still while values of any length are read.
+The list has three sections, **State**, **Files** and **Calls Out**; the last two stay at the bottom. The title counts them:
+`Store · 21 Values · 1 File · 0 Calls Out · Following`.
 
-**Keys.** `↑↓` select in the table (the tile highlights), `enter` opens the store's step.
+**State** is a tree by phase and step with the columns `KEY`, `WRITTEN`, `SIZE` and `VALUE`.
+- **Order:** the run's `input` first, then the phases in plan order, with the decisions between them. A phase not reached has
+  no row: it has stored nothing, and the Flow shows it.
+- **Names:** a pass is named by its label, else its item (`src/orders/mapper.cs`). A container that holds one thing shares a
+  row with it (`intake › brief`).
+- **Open and folded:** the running phase is open, down to its lanes. A finished one is one row: how many values it holds,
+  their size, the last time one was written, and what they are (`33 values · repo-a, repo-b`). A failure inside doesn't open
+  it: the row says `✗ 1 failed`, and so does each container down to the failed step (`store--verify--187x61`, opened by
+  hand).
+- **A running loop** lists its values newest first, a finished one in plan order. Its calls still at work are one quiet row,
+  `+ 4 running · 3 waiting`.
+- **Glyphs** mark exceptions only: `●` running, `✗` failed, `◆` a decision, `▹` folded and `▾` opened. A stored value is a
+  finished one, so it has none. A running agent's row reads `nothing stored yet` and what the agent is doing.
+- **`WRITTEN`** is a clock time; for ten seconds after the write it is an age in the accent colour, `0.4s ago`.
+- **`VALUE`** is one line: a text's first sentence, the last line of a tool's output, a JSON value as osi sums it up on its
+  other screens (`10 items`). A failed step shows its error.
+- **Decisions are values.** They are stored and a document can refer to them, so each has a row, `→ then` or `→ else`. Not
+  counted: a loop's own record (its passes and why it stopped), shown on the right when the loop's row is selected, and a
+  container's own value.
 
-**At 80×24** the Readings pane is dropped and the table keeps three rows.
+**The selected entry.** Its path, then:
+
+| Line | Holds |
+| --- | --- |
+| `By` | what wrote it: `prompt · staged/writer · 28.8 kt`, `shell · task coverage repo-b`, `agent · staged/planner`, `decision` |
+| `Written` | clock, age, how long the step took; `Failed` for a failed step |
+| `Holds` | its type and size: `text · 479 B`, `JSON list, 10 items · 949 B` |
+| `Refer` | the reference a document uses for it, `{{prime.build.repos.iter_0.plan_files.value}}`; `{{input.<name>}}` for an input, `.meta.error` for a failed step |
+
+The reference is never cut: a long one breaks at a dot onto a second line. While the phase runs, a line below it says from
+when a later step can use it (`a later step can use it once build has finished`). When a `use` child declares `outputs:`, a
+later step sees only those, so once it has ended the tree holds them alone, under `{{prime.<phase>.value}}`.
+
+Below a rule comes the value, whole: text wrapped, JSON indented by two, with whatever fits on one line kept on one. The
+keys of an object are in alphabetical order, as osi's parser gives them. A value longer than the pane ends in
+`+ 5 more lines · tab, then ↓`. A failed step has its error there.
+
+**Files** are the files the agents wrote or edited, with the time and the step (`edited by fix › fix_findings`). `SIZE` reads
+`—` until the lines changed in each file are recorded. One quiet line under them says what the list can't hold:
+`shell commands can write files osi doesn't see`.
+
+**Calls Out** are the steps that called an HTTP service, a database or an MCP server, with the method and address, time, size
+and status, `✗` for a failed one, and the request and the reply on the right. The fixture has none, and the section says so:
+`the plan has no HTTP, database or service step`.
+
+**Where the values come from.**
+
+| Value | Source |
+| --- | --- |
+| keys, values, decisions, errors | the state: each node's `value` and `meta.error`; `state.input` |
+| written, took | `meta.completed_at`, `meta.created_at` |
+| size | **new:** osi counts the bytes, a text as it is and anything else as JSON |
+| names of passes | `meta.pass_labels`; else the item the pass was given |
+| by | `meta.prompt_type`, `meta.model`, `meta.provider`, `meta.params_rendered` |
+| files | the `write` and `edit` calls in the agents' transcripts |
+| lines changed in each file | **new:** an agent's `meta.raw` has only the totals of its session (`files_changed`, `lines_added`, `lines_removed`) |
+| calls out | the steps whose provider is HTTP, a database or MCP: `meta.provider`; request `meta.params_rendered`, reply `value`, time as above, failure `meta.error` |
+| an HTTP call's method, address and status | `meta.params_rendered.method` and `.url` (host and path, §3.4); `meta.status_code` |
+| an MCP call's server and tool | `meta.raw.server`, `meta.raw.tool`; it has no status, so `✓` or `✗` |
+| a database call's address | SurrealDB: `meta.raw.url`, `.namespace` and `.database`. Postgres: **new**, the state has only `meta.raw.mode` and `.rowcount` |
+
+**What folds first.** The `VALUE` column, then the finished phases into one row (`▹ input + 3 finished phases`) and Files and
+Calls Out into another (`Files 1 · plan.md   Calls Out none`), which leaves the quiet line out. Then the lanes the cursor
+isn't in, and what the cursor's own lane stored before its running step. §5 has the two smaller sizes.
+
+**Keys.** While osi follows, the cursor stands on the newest value and the right side shows it. `↑↓` select an entry and turn
+following off; `f` follows again, and an ended run doesn't offer it. `enter` opens or folds a group, and opens a value's
+step. `tab` goes into the value, where `↑↓`, `PgUp` and `PgDn` scroll it, and `tab` or `esc` goes back. `y` copies the
+reference. `/` searches: the list keeps the entries whose key or value matches, with the groups they are in, and `esc` ends
+it. `/` is in Help only, and so is `y` at 80 columns.
 
 ### 2.5 Runs
 
@@ -882,11 +969,8 @@ reply, a few hundred characters each -- never the whole text; the pane says the 
   largest remainder counts. A phase with no usual time adds nothing, and when no phase has one the ETA reads `—`. A
   waiting phase that did work in fewer than half of the runs, but in at least one, is named after the time on the Totals
   row, `+17s if fix runs (4 of 10)`; anywhere else the ETA is the time alone.
-- **The single-run Signal's own token axis is logarithmic**: sent rows run from a fixed baseline of 2
-  tokens to the first of 20, 200, 2k, 20k, 200k, 2M… that holds the largest sent column of the run so far
-  (or the usual largest step, when history has one), received likewise; the top only ever grows during a
-  run. Rows are equal steps of the logarithm; a row is labelled when its own span contains an exact decade,
-  the higher decade winning a tie. A tile and the Combined Signal keep the old fixed, linear axis (sent at
+- **The single-run Signal's axis is linear**, input tokens per minute from 0 to a round top (§2.2). The Signal osi draws
+  today has a logarithmic one. A tile and the Combined Signal keep the old fixed, linear axis (sent at
   the smallest of 300, 600, 1,200, 2,400… that holds 1.5 × the usual largest step, received likewise from
   40; without history the axis starts at 600/80 and doubles once when exceeded, never sliding); the
   Combined Signal picks one round top for the largest stacked column and shares it.
@@ -915,6 +999,9 @@ reply, a few hundred characters each -- never the whole text; the pane says the 
 | `◌` | starting, nothing running | `fg.muted` |
 | `❯` | the cursor row | `accent.primary` |
 | `▰ ▱` | token bar, filled and empty | `accent.primary`, `fg.faint` |
+| `█ ░` | the Signal's chart: new input, input read again from cache | `accent.primary`, `fg.faint` |
+| `▹ ▾` | a folded and an opened group in the Store | `fg.faint` |
+| `▸` | a `report` | `status.info` |
 | `━` | the Now band and head rules | by run state |
 | `┃` | the Now sweep on a trace | `accent.primary` |
 | `›` | path separator in step names; a preview line | as the text |
@@ -923,9 +1010,9 @@ reply, a few hundred characters each -- never the whole text; the pane says the 
 
 Tokens scaled through `t`/`kt`/`Mt`/`Gt`/`Tt` (§3.5); durations `3.0s`, `5.1s`; ages `0.6s ago`; clocks
 `12:50:50` in local time, the same instant on the whole frame; percentages `+47%`, `-16%`, `45%`. Text that does
-not fit is cut with `⋯`, never wrapped in a row; panel titles are shortened before they overflow (`Signal · Sent
-Above · Received Below · Log Scale` for a single run, `· Fixed Scale` for a tile or the Combined Signal).
-Counts in chrome are `Phase 4 of 10 · 8 Running`, `3 Running · 1 Ended · 1 Failed` and `6/14 Effects`.
+not fit is cut with `⋯`, never wrapped in a row; panel titles are shortened before they overflow (the Signal's drops
+`0.3s per Column` at 80 columns). Counts in chrome are `Phase 4 of 10 · 8 Running`, `3 Running · 1 Ended · 1 Failed`
+and `6/14 Effects`.
 
 ---
 
@@ -935,9 +1022,9 @@ Counts in chrome are `Phase 4 of 10 · 8 Running`, `3 Running · 1 Ended · 1 Fa
 | --- | --- |
 | Everywhere | `0`–`3` Screens (Tape, Signal, Flow, Store) · `T` Colour theme · `?` Help · `q` Quit, confirms while a run is live · `c` Cancel the run, confirms (listed in Help) · `esc` closes the help, or goes back to where the screen was opened from |
 | Tape | `↑↓` Select a row, phases included (`↑` from the top row reaches `■ Run Started`) · `enter` Open or fold a phase, Open a step · `tab` Focus the detail pane (`↑↓`/`PgUp`/`PgDn`/`Home`/`End` scroll it, `esc` or `tab` again gives focus back; below 100 columns, where the pane never draws, neither does this key) · `p` Previews, off to begin with (Help only at 80×24) · `t` Usual, then `t` Tokens to go back · `f` Follow, while the run goes on |
-| Signal | `←→` Scrub · `+/-` Zoom (50 ms to 1 min per column, then fit the whole run) · `Home` Cursor to the run's start · `End`/`n` Now · `enter` Open the step under the cursor |
+| Signal | `↑↓` Select a phase, a lane or a step · `enter` Fold or open a phase with lanes, Open the step of a single call · `tab` Biggest Calls, and back · `←→` Scrub · `+/-` Zoom (50 ms to 1 min per column, or the whole run) · `Home` Cursor to the run's start · `End`/`n` Now, and follow the running phase |
 | Flow | `←→` Scroll while osi follows a running run, Select a station (a phase on the timeline) once it has ended or follow is off (on the run's own level, `←` from the first station selects `■ Start`; `■ End` is never selected) · `↑↓` Lane: a row below the track, a lane or a call; on the timeline Call (in the key bar from 100 columns) · `enter` In · `esc` Out · `[/]` Pass · `f` Follow · `t` Timeline, then `t` Stations to go back |
-| Store | `↑↓` Select · `enter` Open |
+| Store | `↑↓` Select, and stop following · `enter` Open or fold a group, Open a value's step · `tab` Into the value to scroll it, and back · `y` Copy the reference · `f` Follow the newest value, while the run goes on · `/` Search keys and values (in Help) |
 | Runs | `↑↓` Select · `enter` Open the run on its Flow · `t` Timeline · `x` Dismiss a finished run · `X` Dismiss them all (Help only) |
 | Runs, on the clock | `←→` Scroll · `+/-` Zoom · `↑↓` Select · `enter` Open · `t` Blocks · `x` Dismiss |
 
@@ -952,10 +1039,11 @@ and quits at once otherwise. Below 80 columns only the Tape is offered, so osi o
 land on `■ Run Started`; also
 binding its own detail pane, once `tab` has given it focus) and belong in Help; on the Signal, `Home`/`End`
 are its own keys instead (the row above), never the Tape's list jump. `/` filter and `e` errors-only act on the
-Tape's rows and belong in Help. `t` cycles the theme today; the design uses `t` for the Tape's token column,
-the Flow's timeline and the Runs clock, so theme cycling moves to `T`. `s` (state tree) and `l` (log) swapped panes on the shipped Flow; this design has
-no such panes, so they go, as does `z` (the Flow folds what doesn't fit by itself) and `v`. `Tab` is otherwise unnecessary:
-every other screen has one list with a cursor, nothing of its own to focus.
+Tape's rows and belong in Help; `/` also searches the Store (§2.4). `t` cycles the theme today; the design uses `t` for
+the Tape's token column, the Flow's timeline and the Runs clock, so theme cycling moves to `T`. `s` (state tree) and
+`l` (log) swapped panes on the shipped Flow; this design has no such panes, so they go, as does `z` (the Flow folds what
+doesn't fit by itself) and `v`. Besides the Tape, `tab` has a second part to go to on the Signal (Biggest Calls) and the
+Store (the value); the Flow and Runs have one list with a cursor.
 
 ---
 
@@ -963,15 +1051,19 @@ every other screen has one list with a cursor, nothing of its own to focus.
 
 | Size | What shows |
 | --- | --- |
-| 120×30 and up | The primary layout: main pane with its detail or Readings pane beside or below it. |
+| 120×30 and up | The primary layout: main pane with its detail pane beside or below it. |
 | Flow at 120×30 | Keeps the track with its two lines, a row for every lane and the most rows for running calls. Folds: `■ Start` and `■ End`; the decisions; `▾ Now` onto the breadcrumb's row; calls past the pane into `+ N more` rows; the ETA's counts in brackets. A lane's steps are cut at the edge. |
 | Tape | 150 columns and up: every column and the detail pane. 100–149: no `result` column. 80–99: no detail pane either. 60–79: no `started` column. Fewer rows show fewer steps, then fewer running calls; phase rows stay (§2.1). The Totals row gives up the counts in brackets and the cached share at 187 columns, the ETA's `if` part and `Effects` too from 120 down (§3.3). |
 | Runs | 187×61: the track with its two lines, a row per lane, the last report of a finished run, and the earlier runs. 120×30: the track as one row, lanes as rows, no earlier runs. 80×24: two or three rows a run; the document, `USUAL`, `EFFECTS` and the column heads go. 60–79 columns: a run's tokens go as well. |
 | 100–119 columns | The same layout; long titles and labels shorten. |
-| 80–99 columns | One pane: the Tape without its detail pane (`enter` opens a step's details in its place), Signal and Store without Readings, Flow as in the next row, without `Following` and the Story pane. |
+| 80–99 columns | One pane: the Tape without its detail pane (`enter` opens a step's details in its place), the Signal, Flow and Store as in their own rows below. |
 | Flow at 80×24 | The track folds to one row: a glyph per phase, the running one's place, name, time and usual time (`✓✓✓●······ 4/10 build 13.9s of ~46s`). What is ahead folds to one row, `ahead  check ~24s · fix ~17s in 4 of 10 · verify ~30s · ship <1s · 2 more`. The decisions, `▾ Now` and, on the Totals row, the cached share, the ETA's `if` part and `Effects` are left out, and the key bar's `↑↓` and `0-3`; a lane shows its running step only. The running calls keep the most rows. |
+| Signal at 120×30 | The chart has 6 rows in place of 16. Folds: the Biggest Calls pane, behind `tab`; the steps inside lanes; the rule above the ledger, whose key moves into the title (`▰ Used ▱ Still to Come`); the ETA's counts in brackets. |
+| Signal at 80×24 | The chart has 4 rows. Phases that never use tokens are one row, `+ 3 phases without tokens`. Left out: the phases under the axis, `Spent`, `Effects`, the cached part and the ETA's `if` part on the Totals row. `USUAL` shows a finished phase's deviation alone, `CALLS` one count. The key bar leaves out `0-3`. |
+| Store at 120×30 | List and value stay side by side. Folds: the `VALUE` column; the finished phases into one row; Files and Calls Out into one row. |
+| Store at 80×24 | The value moves below the list, under its name and its reference; the other lines about it and the sections' rules go. Folds as at 120×30, but `VALUE` stays; also the lanes the cursor isn't in, and what its own lane stored before the running step. The key bar leaves out `y`. |
 | 60–79 columns | Of a run's screens the Tape only; `0-3` are not offered. |
-| rows 24–29 | The Readings and Story panes are the first to go. |
+| rows 24–29 | The Flow's Story pane is the first to go. |
 | below 60×24 | The too-small screen: the minimum and `osi --log`. |
 
 The shipped thresholds (`tui.rs`: two-column 80×20, three-pane Flow 100×30, Cost chart 100×30) stay as the
@@ -991,8 +1083,8 @@ Gruvbox, Latte, Tokyo Night, One Dark all have token files).
 | Role | Mocha | Used for | `theme.rs` today |
 | --- | --- | --- | --- |
 | `bg.base` | `#1e1e2e` | panes | `background` |
-| `bg.inset` | `#181825` | header and key bar bands, container tiles in the Store | *new* (`inset`) |
-| `bg.surface` | `#313244` | leaf tiles in the Store, overlays | *new* (`surface`) |
+| `bg.inset` | `#181825` | header and key bar bands, container tiles in the area diagram osi draws today | *new* (`inset`) |
+| `bg.surface` | `#313244` | leaf tiles in that diagram, overlays | *new* (`surface`) |
 | `fg.default` | `#cdd6f4` | body text | `text` |
 | `fg.muted` | `#a6adc8` | what a step did, labels, the ■ glyph | *new* (`muted`) |
 | `fg.faint` | `#7f849c` | rows ahead, clocks, metadata, empty bar cells | `dim` |
@@ -1006,7 +1098,7 @@ Gruvbox, Latte, Tokyo Night, One Dark all have token files).
 | `status.success` | `#a6e3a1` | done, received tokens | `status_done`, `token_out` |
 | `status.warning` | `#f9e2af` | handled failures, +25 % deviations | `status_failed_handled`, `warning` |
 | `status.error` | `#f38ba8` | failures, +50 % deviations | `status_failed`, `error` |
-| `status.info` | `#94e2d5` | a run's colour in the Combined Signal osi ships today | *new* |
+| `status.info` | `#94e2d5` | the `▸` of a `report`; a run's colour in the Combined Signal osi ships today | *new* |
 | `statusbar.bg` / `.fg` | `#181825` / `#bac2de` | the header and key bar | *new* |
 | `keyhint.key` / `.desc` | `#89b4fa` / `#cdd6f4` | key bars and the help overlay | *new* |
 
@@ -1036,14 +1128,18 @@ carry one); no colour at all leaves bold, dim and the glyphs, which is why every
 | Token progress while a prompt streams | Signal (received grows live), Tape running row | the in-flight estimate (`render::token_bar_in_flight_line`) | **no streamed count**: a `progress` event or `meta.live.tokens_received` updated as chunks arrive |
 | Handled failure | Tape, Store | `end` with `ok:false` on a step while the run goes on; `meta.error`, `exit_code` | none |
 | Run outcome, error | Tape's end rule, Runs | `run_end` `ok`/`error` | none |
-| Cost | Totals, Store | `meta.cost_usd`, `runtime.last_run.totals.cost_usd` | engines report none in the demos; shows `—` until positive |
-| Usual tokens and time per step; usual total and wall time | Tape, Signal, Store, totals, ETA | run history (`history.rs` records `tokens_sent`/`tokens_received` and timing per step) | a median-of-tokens query beside the p50/p90 times; whether a phase did work (§2.3); the ETA from the phases' usual times (§3.5) in place of the whole run's (#649) |
+| Cost | Totals, Tape, Signal, Runs | `meta.cost_usd`, `meta.live.cost_usd`, `runtime.last_run.totals.cost_usd` | a call may report none: `unpriced` (§3.3) |
+| Time and cached input of each agent turn | Signal, the Runs clock | the transcript has the times; `turn_tokens` has each turn's input only | **`turn_started_at` and `turn_cached_tokens`** in `meta.raw` and `meta.live` (#955) |
+| Usual tokens and cost of a phase | Signal | run history, per step | **a sum per phase in each record**, each pass counted once; a record's steps are capped (§2.2) |
+| Stored values: size, reference | Store | each node's `value` and path in the state; `state.input` | osi counts the bytes |
+| Files the run wrote | Store | the `write` and `edit` calls in the agents' transcripts | **no lines changed per file**; files written by shell commands are not seen |
+| Calls out | Store | the steps whose provider is HTTP, a database or MCP; §2.4 has the keys | **a Postgres step's server**: it isn't in the state |
+| Usual tokens and time per step; usual total and wall time | Tape, Signal, Runs, totals, ETA | run history (`history.rs` records `tokens_sent`/`tokens_received` and timing per step) | a median-of-tokens query beside the p50/p90 times; whether a phase did work (§2.3); the ETA from the phases' usual times (§3.5) in place of the whole run's (#649) |
 | Engine, version, pid | header, Run Started | `run_start` (`engine`, `pid`, `orchestration`) | none |
 | Config file | the registry | known to osi when it launched the run | **not in `run_start`**: add `config`; the registry below carries it for attached runs |
 | Exit code of a failed tool | Tape result | `meta.exit_code` | **empty** on a failed step in the `lanes/` fixture; the code is only in the text of `meta.error` |
 | What an agent said before each tool call | Tape, under a running agent | the transcript (`reply`, then `tool_start`) | osi keeps only the last reply |
 | Phase track, lanes and ETA of every run | Runs | the Flow's model (§2.3) | built today for the open run only |
-| Time and cached part of an agent's turn | the Runs clock | the transcript has the times | **not in the state** |
 
 ### 7.2 Finding runs (Runs)
 
@@ -1082,8 +1178,8 @@ like that. The list refreshes every two seconds while Runs is open.
 | --- | --- | --- |
 | Screens | `0` Overview (phase strip, now pane, time, flow and cost cards), `1` Time, `2` Flow (indented tree, selected and story panes), `3` Cost (treemap, largest stores) | `0` Tape, `1` Signal, `2` Flow as a track with the running phase opened below it, `3` Store; plus Runs, in place of Select, All and the Combined Signal. osi opens on the Flow |
 | Header line | scope trace, document, ♥, state, elapsed, clock, ETA | `osi  demo.yml · ● Running 3.6s`, chip, clock; the ETA, effects and tokens live in the Totals row |
-| Where the overview's cards went | header and overview | Tape (the phases and their times), Flow (what runs now), Totals row (effects, tokens, cost, ETA), Flow's Story pane (decisions, failures), Signal's Readings (peak, quiet) |
-| Layout splits | golden section 62/38 | main pane 62–64 % wide; detail or Readings beside, Now or Story below |
+| Where the overview's cards went | header and overview | Tape (the phases and their times), Flow (what runs now), Totals row (effects, tokens, cost, ETA), Flow's Story pane (decisions, failures), beside the Signal's chart (peak, rate) |
+| Layout splits | golden section 62/38 | main pane 62–64 % wide; detail beside, Now or Story below |
 | Sizes | 100×30 three panes, 80×20 two, below that one column | §5: 120×30 primary, 80 one pane, 60 Tape only |
 | Token figure | token bar with totals and the in-flight line | time, tokens and cost columns, and the difference from usual on `t`; what a running prompt has received stands on its own row |
 | Keys | §4's second paragraph | §4's table; `t` moves from theme to the Tape's usual view, the Flow's timeline and the Runs clock, theme cycling to `T` |
@@ -1131,11 +1227,17 @@ plain-text goldens for the new screens at their sizes once the widgets exist.
 | `signal--normal--120x30`, `--80x24` | the trace at 3.6 s |
 | `signal--long--187x61`, `--120x30`, `--80x24` | `design/fixtures/long`: a dozen prompts (50 to 19,500 t) and sleep tools in one loop of four passes, the run strip 232 s in |
 | `signal--ended--187x61` | the same run after it ended |
+| `signal--build--187x61`, `--120x30`, `--80x24` | `design/fixtures/lanes`: input per minute over the run, the ledger by phase with `build` open, the biggest calls |
+| `signal--verify--187x61` | the same run in `verify`: one agent running alone, `build` opened in the rows to spare |
+| `signal--finished--187x61` | the same run after it ended: no `Ahead`, the cost without `≥` |
 | `flow--build--187x61`, `--120x30`, `--80x24` | `design/fixtures/lanes`: ten phases on one track, `build` opened below it, two repositories with their files four at a time |
 | `flow--check--187x61` | the same run in `check`: three branches, two of them with a row per repository and its calls |
 | `flow--verify--187x61` | the same run in `verify`: one agent running alone, and the `ahead` table |
 | `flow--timeline--187x61` | the same run after it ended, against time (`t`) |
 | `store--normal--120x30`, `--80x24` | tokens by store at 3.6 s |
+| `store--build--187x61`, `--120x30`, `--80x24` | `design/fixtures/lanes`: the values stored by phase and step, the newest one whole beside them; below them at `--80x24` |
+| `store--verify--187x61` | the same run in `verify`: `check` opened down to its failed step, with its error |
+| `store--ended--187x61` | the same run after it ended: a JSON list whole |
 | `runs--five--187x61`, `--120x30`, `--80x24` | five runs of the `lanes/` document on one clock: three running, one ended, one failed; at `--187x61` ten earlier ones |
 | `runs--one-running--187x61` | one run going, opened to its calls, and three finished |
 | `runs--clock--187x61` | the five runs as lanes against time (`t`), with their input per minute |
@@ -1145,7 +1247,8 @@ plain-text goldens for the new screens at their sizes once the widgets exist.
 | `all--signal--180x48` | the same six on Signal |
 | `all--combined-signal--180x48` | every run on one trace |
 
-The `tape--*` frames not from `design/fixtures/lanes`, and `select--*` and `all--*`, show the osi that ships today.
+The `tape--*` frames not from `design/fixtures/lanes`, `signal--normal`, `signal--long`, `signal--ended`,
+`store--normal`, `select--*` and `all--*` show the osi that ships today.
 
 Naming: `<screen>--<state>--<cols>x<rows>`. Screen is the key map's word; state is `normal` or the named state;
 hyphens join words inside a slot. TUI Studio documents use `osi-<frame>.tui`.

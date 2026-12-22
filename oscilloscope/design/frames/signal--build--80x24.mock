@@ -1,0 +1,38 @@
+#! tui-mockup 1
+#! size: 80x24
+#! caps: attrs=bold,dim,italic,underline,inverse colors=truecolor glyphs=unicode source=docs
+#! title: osi — signal · the run's spending, build
+#! state: normal
+#! note: data: oscilloscope/design/fixtures/lanes/cof/build (events.jsonl, state, transcripts) and lanes/hist (ten earlier runs)
+#! note: header, status line and the Totals row up to its ETA: osi's own screen of that moment, cell for cell; the ETA is the new Flow's
+#! note: needs data osi lacks: a time per agent turn and the cached part of each turn, #955 (here from the transcript and the growth of turn_tokens)
+#! note: usual tokens and cost of a phase: summed over its calls in each earlier run of the fixture; osi keeps both per step
+#! note: invented: nothing
+#! region r1 header 0,0,80,1
+#! region r2 chart 0,1,80,21 Signal
+#! region r3 keybar 0,23,80,1
+#! focus r2
+{accent.primary bold on:statusbar.bg} osi  {/}{fg.default on:statusbar.bg}change {/}{fg.faint on:statusbar.bg}· {/}{fg.default on:statusbar.bg}verdant-warbler {/}{fg.faint on:statusbar.bg}· {/}{accent.primary bold on:statusbar.bg}● Running {/}{fg.default on:statusbar.bg}36.1s           {/}{fg.on-accent on:accent.secondary}  SIGNAL  {/}{statusbar.fg on:statusbar.bg}  17:48:02{/}
+{border.focus}╭─ {/}{fg.default bold}Signal · Input per Minute · Whole Run · ▰ Used ▱ Still to Come {/}{border.focus}─────────────╮{/}
+{border.focus}│  {/}{accent.primary bold}█ {/}{fg.muted}new  ░ from cache         1M                    ░░░░░░  ░░░░  ░░░░░░░░  {/}{accent.primary bold}┃ {/}{border.focus}│{/}
+{border.focus}│  {/}{fg.muted}peak  {/}{fg.default}991 kt/min {/}{fg.muted}at 23.4s       {/}{accent.primary bold}▃        {/}{fg.muted}░░░     ░░░░░░░  ░░░░░░░░░░░░░░░ {/}{accent.primary bold}┃ {/}{border.focus}│{/}
+{border.focus}│  {/}{fg.muted}rate  {/}{fg.default}677 kt/min {/}{fg.muted}so far   500k {/}{accent.primary bold}▃█▆{/}{fg.muted}░░░░░░░░░░░░░░░░░░░░░░  ░░░░░░░░░░░░░░░░{/}{accent.primary bold}┃ {/}{border.focus}│{/}
+{border.focus}│  {/}{fg.muted}8 prompts not drawn yet        {/}{accent.primary bold}███▂▂▂▄▄▄▄▃▃▃▃▂▂▂▂▃▃▃▃▂▂▂▁ ▆▇▇▇▅▇▇▇▇▇▇▇▇▇▆▃┃ {/}{border.focus}│{/}
+{border.focus}│                               {/}{fg.muted}0 {/}{fg.faint}┬───────────┬───────────┬───────────┬──────{/}{accent.primary bold}┃ {/}{border.focus}│{/}
+{border.focus}│                                 {/}{fg.muted}0           10s         {/}{accent.primary bold}Now 17:48:02 · 36.1s {/}{border.focus}│{/}
+{border.focus}│   {/}{fg.default bold}PHASE                      TOKENS SHARE      USUAL     COST CALLS          {/}{border.focus}│{/}
+{border.focus}│   {/}{status.success}✓ {/}{fg.default}intake                     98 t   {/}{fg.muted}<1%        {/}{fg.default}+0% {/}{fg.muted}no price 1 decision     {/}{border.focus}│{/}
+{border.focus}│   {/}{status.success}✓ {/}{fg.default}plan          {/}{accent.primary}▰▰▰        {/}{fg.default}218 kt   {/}{fg.muted}53%        {/}{accent.primary bold}-3%    {/}{fg.default}$0.20 {/}{fg.muted}1 agent        {/}{border.focus}│{/}
+{border.focus}│{/}{accent.primary bold on:selection.bg} ❯ ● build         {/}{accent.primary on:selection.bg}▰▰▰{/}{fg.muted on:selection.bg}▱▱▱▱▱▱▱ {/}{fg.default on:selection.bg}193 kt   {/}{fg.muted on:selection.bg}47% {/}{fg.default on:selection.bg}of ~658 kt   ≥$0.20 8 running     {/}{border.focus} │{/}
+{border.focus}│   ╠═ {/}{accent.primary bold}● repo-a     {/}{fg.muted}▰▰         {/}{fg.default}103 kt   {/}{fg.muted}25%              {/}{fg.default}≥$0.11 4 running      {/}{border.focus}│{/}
+{border.focus}│   ╚═ {/}{accent.primary bold}● repo-b     {/}{fg.muted}▰         {/}{fg.default}90.1 kt   {/}{fg.muted}22%              {/}{fg.default}≥$0.09 4 running      {/}{border.focus}│{/}
+{border.focus}│   {/}{fg.faint}· {/}{fg.muted}check         ▱▱▱▱▱▱▱▱▱                  {/}{fg.default}~615 kt   {/}{fg.muted}~$0.62 runs 10 of 10  {/}{border.focus}│{/}
+{border.focus}│   {/}{fg.faint}· {/}{fg.muted}fix                                      {/}{fg.default}~147 kt   {/}{fg.muted}~$0.16 runs 4 of 10   {/}{border.focus}│{/}
+{border.focus}│   {/}{fg.faint}· {/}{fg.muted}verify        ▱▱▱▱                       {/}{fg.default}~268 kt   {/}{fg.muted}~$0.23 runs 10 of 10  {/}{border.focus}│{/}
+{border.focus}│   {/}{fg.faint}· {/}{fg.muted}ship                                      {/}{fg.default}~133 t          {/}{fg.muted}runs 10 of 10  {/}{border.focus}│{/}
+{border.focus}│   {/}{fg.muted}+ 3 phases without tokens                                                  {/}{border.focus}│{/}
+{border.focus}│   {/}{fg.default bold}Ahead  {/}{fg.default}~1.3 Mt, ~$1.35 {/}{fg.faint}· {/}{fg.default}+147 kt {/}{fg.muted}if fix runs {/}{fg.faint}· {/}{fg.muted}ends {/}{fg.default}~1.8 Mt, ~$1.75        {/}{border.focus}│{/}
+{border.focus}│ {/}{fg.default bold}Totals {/}{fg.faint}≈↑408k ↓3.4k · 411 kt  {/}{accent.primary bold}-35% {/}{fg.muted}Usual  ETA {/}{fg.default}17:49:29  {/}{fg.muted}Cost {/}{fg.default}≥$0.40          {/}{border.focus}│{/}
+{border.focus}╰──────────────────────────────────────────────────────────────────────────────╯{/}
+{status.success} ✓ {/}{fg.default}build › ⋯ › src/orders/mapper.cs › edit finished {/}{fg.faint}· ↑28.5k ↓238 · 0.4s ago{/}
+{accent.primary bold on:statusbar.bg} ↑↓ {/}{fg.default on:statusbar.bg}Select  {/}{accent.primary bold on:statusbar.bg}enter {/}{fg.default on:statusbar.bg}Fold  {/}{accent.primary bold on:statusbar.bg}tab {/}{fg.default on:statusbar.bg}Calls  {/}{accent.primary bold on:statusbar.bg}←→ {/}{fg.default on:statusbar.bg}Scrub  {/}{accent.primary bold on:statusbar.bg}+/- {/}{fg.default on:statusbar.bg}Zoom  {/}{accent.primary bold on:statusbar.bg}n {/}{fg.default on:statusbar.bg}Now  ⋯  {/}{accent.primary bold on:statusbar.bg}? {/}{fg.default on:statusbar.bg}Help  {/}{accent.primary bold on:statusbar.bg}q {/}{fg.default on:statusbar.bg}Quit{/}
