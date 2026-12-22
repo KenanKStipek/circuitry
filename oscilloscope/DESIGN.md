@@ -2356,7 +2356,9 @@ writes to the file of the run it resumes, and nothing empties a file the
 document names. `observe::read_step_transcript`, which every screen reads
 a transcript with, leaves out the lines older than the step's start
 (`StepTranscript::started`). A retry keeps the step's start, so the lines
-of its earlier attempts stay.
+of its earlier attempts stay. On the Tape and the Flow the detail pane
+takes the view the list has just read, so both show one state of the
+file; the full-screen step reads the whole file.
 
 **A running prompt's own live figures** (issue #675, on top of #674's
 `meta.live`). `model::PromptLive::from_value` parses a streamed
