@@ -825,7 +825,7 @@ pub fn draw_runs(
         ctx,
     );
     if state.help_open {
-        draw_runs_help(frame, ctx);
+        draw_runs_help(frame, state.clock, ctx);
     }
 }
 
@@ -923,7 +923,9 @@ fn no_runs_lines(scan_enabled: bool, ctx: &DrawCtx) -> Vec<Line<'static>> {
 }
 
 /// Runs' `?`.
-fn draw_runs_help(frame: &mut Frame, ctx: &DrawCtx) {
+/// Help of Runs. Its Key has the symbols of what is on the screen, the
+/// blocks or the clock: both don't fit.
+fn draw_runs_help(frame: &mut Frame, clock: bool, ctx: &DrawCtx) {
     let area = frame.area();
     let popup = Rect {
         x: area.x + 2,
@@ -950,39 +952,41 @@ fn draw_runs_help(frame: &mut Frame, ctx: &DrawCtx) {
         ..inner
     };
     let width = content.width;
-    let text = Style::default().fg(theme.text);
     let muted = Style::default().fg(theme.fg_muted);
     let mut rows: Vec<Vec<Line>> = [
         ("↑ ↓", "select a run", "enter", "open its Flow"),
         ("j k", "same as ↑ ↓", "esc", "from a run: back here"),
-        ("Home End", "first / last run", "g G", "same as Home/End"),
+        ("g G", "first / last run, Home End", "?", "this help"),
         ("x", "dismiss a finished run", "X", "dismiss all finished"),
         ("t", "one clock / blocks", "T", "colour theme"),
         ("← →", "on the clock: scroll", "+ -", "on the clock: zoom"),
-        ("?", "this help", "q", "quit; the runs go on"),
+        ("q", "quit; the runs go on", "", ""),
     ]
     .iter()
     .map(|(k1, d1, k2, d2)| tape_help_row(k1, d1, k2, d2, ctx, width))
     .collect();
     rows.push(vec![Line::default()]);
     rows.push(vec![Line::styled("Key", muted)]);
-    for (symbol, style, means, symbol2, style2, means2) in [
-        (
-            "●",
-            status_style(StatusKind::Running, theme),
-            "running",
-            "✓",
-            status_style(StatusKind::Done, theme),
-            "ended, or a phase done",
-        ),
-        (
-            "✗",
-            status_style(StatusKind::Failed, theme),
-            "failed",
-            "·",
-            Style::default().fg(theme.dim),
-            "a phase ahead",
-        ),
+    let key = if clock {
+        clock_help_key_rows(theme, width)
+    } else {
+        blocks_help_key_rows(theme, width)
+    };
+    rows.extend(key);
+    let lines = rows.concat();
+    frame.render_widget(Paragraph::new(lines).style(surface), content);
+}
+
+fn blocks_help_key_rows(theme: &Theme, width: u16) -> Vec<Vec<Line<'static>>> {
+    let text = Style::default().fg(theme.text);
+    let muted = Style::default().fg(theme.fg_muted);
+    let dim = Style::default().fg(theme.dim);
+    let running = status_style(StatusKind::Running, theme);
+    let done = status_style(StatusKind::Done, theme);
+    let failed = status_style(StatusKind::Failed, theme);
+    [
+        ("●", running, "running", "✓", done, "ended, or a phase done"),
+        ("✗", failed, "failed", "·", dim, "a phase ahead"),
         (
             "╠═ ╚═",
             text,
@@ -1002,24 +1006,91 @@ fn draw_runs_help(frame: &mut Frame, ctx: &DrawCtx) {
         ("≈ ~", text, "an estimate", "≥", text, "at least"),
         (
             "❯",
-            status_style(StatusKind::Running, theme),
+            running,
             "the selected run",
             "›",
             muted,
             "path separator",
         ),
         ("⋯", muted, "a name cut short", "", muted, ""),
-    ] {
-        rows.push(help_row(
+    ]
+    .into_iter()
+    .map(|(symbol, style, means, symbol2, style2, means2)| {
+        help_row(
             help_cell(symbol, style),
             help_cell(means, text),
             help_cell(symbol2, style2),
             help_cell(means2, text),
             width,
-        ));
-    }
-    let lines = rows.concat();
-    frame.render_widget(Paragraph::new(lines).style(surface), content);
+        )
+    })
+    .collect()
+}
+
+/// The symbols of the runs on one clock, each in the style it is drawn
+/// in.
+fn clock_help_key_rows(theme: &Theme, width: u16) -> Vec<Vec<Line<'static>>> {
+    let styles = Styles::new(theme, theme.border_focused);
+    let (text, muted, dim, accent) = (styles.text, styles.muted, styles.dim, styles.accent);
+    let state = |symbol: &str, kind| (symbol.to_string(), status_style(kind, theme));
+    let space = || (" ".to_string(), text);
+    let states = vec![
+        state("●", StatusKind::Running),
+        space(),
+        state("✓", StatusKind::Done),
+        space(),
+        state("✗", StatusKind::Failed),
+    ];
+    let cell = help_cell;
+    [
+        (
+            states,
+            "running · ended · failed",
+            cell("❯", accent),
+            "the selected run",
+        ),
+        (
+            cell("├──┤ │", muted),
+            "a phase that has run",
+            cell("├╌╌┤", dim),
+            "ahead, at its usual time",
+        ),
+        (
+            cell("┃", accent),
+            "now",
+            cell("┬", dim),
+            "a tick of the time axis",
+        ),
+        (
+            cell("▁▂▃▄▅▆▇█", accent),
+            "new input per minute",
+            cell("░", muted),
+            "input read again from cache",
+        ),
+        (
+            cell("↑ ↓", text),
+            "sent · received",
+            cell("≈ ~ ≥", text),
+            "an estimate · at least",
+        ),
+        (
+            cell("╶ ╴", muted),
+            "a heading",
+            cell("› ⋯", muted),
+            "in a path · cut short",
+        ),
+    ]
+    .into_iter()
+    .map(|(symbol, means, symbol2, means2)| {
+        help_row(
+            symbol,
+            cell(means, text),
+            symbol2,
+            cell(means2, text),
+            width,
+        )
+    })
+    .collect()
 }
 
 /// Runs' list and its Totals row, inside the pane's border.

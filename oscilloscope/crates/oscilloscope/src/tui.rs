@@ -17151,20 +17151,48 @@ effects:
     #[test]
     fn every_symbol_in_the_runs_frames_has_a_key_line() {
         let theme = Theme::for_name(ThemeName::CatppuccinMocha);
-        let mut symbols = std::collections::HashSet::new();
-        for size in ["187x61", "120x30", "80x24"] {
-            symbols.extend(symbols_in_mock(&format!("runs--five--{size}"), &theme));
-        }
-        let help = RunsState {
-            help_open: true,
-            ..RunsState::default()
-        };
-        let key_text = draw_runs_text(&RunsScreen::default(), &help, true, 120, 30);
-        for ch in symbols {
-            assert!(
-                key_text.contains(ch),
-                "{ch:?} is drawn in the Runs frames but its Help never mentions it:\n{key_text}"
-            );
+        let blocks = [
+            "runs--five--187x61",
+            "runs--five--120x30",
+            "runs--five--80x24",
+        ];
+        for (clock, frames) in [(false, &blocks[..]), (true, &["runs--clock--187x61"])] {
+            let mut symbols = std::collections::HashSet::new();
+            for name in frames {
+                symbols.extend(symbols_in_mock(name, &theme));
+            }
+            if clock {
+                // Box drawing, but not of a border: the lanes and the axis.
+                symbols.extend(['├', '─', '┤', '│', '┬']);
+            }
+            // In the last row of both: none is cut off at the bottom.
+            symbols.insert('⋯');
+            let help = RunsState {
+                help_open: true,
+                clock,
+                ..RunsState::default()
+            };
+            for (width, height) in [(120, 30), (80, 24)] {
+                let drawn = draw_runs_text(&RunsScreen::default(), &help, true, width, height);
+                // The Key alone, inside the popup's border: each line
+                // of `drawn` starts with a quote.
+                let rows = drawn.lines().map(|line| line.chars().skip(3));
+                let rows = rows.map(|row| row.take(72).collect::<String>());
+                let key: Vec<String> = rows
+                    .skip_while(|row| !row.starts_with("│ Key"))
+                    .skip(1)
+                    .take_while(|row| !row.starts_with('╰'))
+                    .map(|row| row.chars().skip(1).take(70).collect())
+                    .collect();
+                let key_text = key.join("\n");
+                for ch in &symbols {
+                    assert!(
+                        key_text.contains(*ch),
+                        "{ch:?} is drawn in the Runs frames but its Help at {width}x{height} \
+                         never mentions it:\n{key_text}\n{drawn}"
+                    );
+                }
+            }
         }
     }
 
