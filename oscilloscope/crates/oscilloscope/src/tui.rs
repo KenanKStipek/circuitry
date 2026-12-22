@@ -18281,6 +18281,9 @@ fn draw_flow_rail_pane(
     );
 }
 
+/// The cells a longer breadcrumb keeps beside a track of one row.
+const MIN_BREADCRUMB_WIDTH: usize = 20;
+
 #[allow(clippy::too_many_arguments)]
 fn draw_flow_track_pane(
     frame: &mut Frame,
@@ -18334,9 +18337,24 @@ fn draw_flow_track_pane(
     let timeline = screen.timeline.as_ref().filter(|_| app.flow_timeline);
     let mut breadcrumb = screen.breadcrumb.clone();
     breadcrumb.extend(timeline.map(|_| "timeline".to_string()));
+    // Below 100 columns the track is one glyph for each phase, on the
+    // breadcrumb's row (`design/tui-design.md` §5).
+    let track_row = (area.width < 100 && timeline.is_none()).then(|| {
+        let names = breadcrumb
+            .iter()
+            .map(|name| 3 + oscilloscope_core::names::display_width(name));
+        let whole = 4 + names.sum::<usize>();
+        let kept = whole.min(MIN_BREADCRUMB_WIDTH) + 3;
+        let room = (inner.width as usize).saturating_sub(kept);
+        crate::flow_track::one_row_track(&screen.track, room, ctx.theme)
+    });
+    // Two blanks between them and one at the pane's edge.
+    let beside = track_row
+        .as_ref()
+        .map_or(0, |row| crate::flow_track::spans_width(row) + 3);
     let breadcrumb_spans = flow_breadcrumb_spans(
         &breadcrumb,
-        inner.width as usize,
+        (inner.width as usize).saturating_sub(beside),
         Style::default().fg(ctx.theme.fg_muted),
         Style::default().fg(ctx.theme.dim),
         Style::default().fg(ctx.theme.text),
@@ -18361,12 +18379,19 @@ fn draw_flow_track_pane(
             ctx.theme,
         )
     } else {
+        let now = flow_now_text(header, now, ctx);
+        let head = match track_row {
+            Some(row) => crate::flow_track::Head::OneRow(row),
+            None => crate::flow_track::Head::Stations {
+                now: now.trim_end(),
+            },
+        };
         crate::flow_track::draw_track(
             frame,
             area_above_totals,
             &screen.track,
             breadcrumb_spans,
-            flow_now_text(header, now, ctx).trim_end(),
+            head,
             app.flow_scroll,
             agent_in_pane,
             border_color,
@@ -28448,6 +28473,114 @@ mod tape_frame_goldens {
     }
 
     #[test]
+    fn flow_build_80x24_matches_the_frame() {
+        assert_lanes_frame("flow--build--80x24", ("build", None));
+    }
+
+    /// The whole screen of the `lanes/` run while it builds, opened on
+    /// the Flow at this size.
+    fn build_screen_rows(width: u16, height: u16) -> Vec<String> {
+        let (rendered, screen, now) = build_lanes_flow_screen("build", None);
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let zone = frame_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let mut app = App::new(false);
+        app.follow = true;
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal
+            .draw(|f| {
+                let area = f.area();
+                draw_flow(
+                    f,
+                    area,
+                    &screen,
+                    &rendered.header,
+                    &mut app,
+                    None,
+                    &ctx,
+                    0,
+                    &now,
+                );
+            })
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        (0..height)
+            .map(|y| (0..width).map(|x| buffer[(x, y)].symbol()).collect())
+            .collect()
+    }
+
+    #[test]
+    fn the_flow_changes_its_layout_at_100_columns_and_at_30_rows() {
+        for (width, height) in [(80, 24), (80, 30), (99, 24), (99, 61)] {
+            let rows = build_screen_rows(width, height);
+            let shown = rows.join("\n");
+            let at = format!("{width}x{height}:\n{shown}");
+            assert!(
+                rows[2].starts_with("│ run  ✓✓✓●······ 4/10 build 13.9s of ~46s "),
+                "{at}"
+            );
+            assert!(
+                rows[3].starts_with("│ ahead  check ~24s · fix ~17s"),
+                "{at}"
+            );
+            assert!(rows[4].starts_with("│ ╶─ build "), "{at}");
+            for left_out in ["Following", "▾ Now", "Story", "↑↓", "+1 routine"] {
+                assert!(!shown.contains(left_out), "{left_out} at {at}");
+            }
+        }
+        for (width, height) in [(100, 24), (100, 29), (100, 30), (120, 29), (120, 30)] {
+            let rows = build_screen_rows(width, height);
+            let shown = rows.join("\n");
+            let at = format!("{width}x{height}:\n{shown}");
+            for kept in ["Following", "▾ Now", "● build ── ", "↑↓ Lane", "of ~46s"] {
+                assert!(shown.contains(kept), "no {kept} at {at}");
+            }
+            assert!(!shown.contains("4/10 build"), "{at}");
+            assert_eq!(shown.contains("Story · "), height >= 30, "{at}");
+        }
+        for (width, height) in [(80, 23), (100, 23)] {
+            let shown = build_screen_rows(width, height).join("\n");
+            assert!(shown.contains("osi --log"), "{shown}");
+            assert!(!shown.contains("build"), "{shown}");
+        }
+    }
+
+    /// The other screens but the Tape need 80 columns.
+    #[test]
+    fn the_flow_gives_way_to_the_tape_below_80_columns() {
+        let (rendered, screen, now) = build_lanes_flow_screen("build", None);
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let zone = frame_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        for (width, wanted) in [
+            (79, oscilloscope_core::screens::Screen::Tape),
+            (80, oscilloscope_core::screens::Screen::Flow),
+        ] {
+            let mut app = App::new(false);
+            app.screen = oscilloscope_core::screens::Screen::Flow;
+            let mut terminal = Terminal::new(TestBackend::new(width, 24)).unwrap();
+            terminal
+                .draw(|f| {
+                    let area = f.area();
+                    let header = &rendered.header;
+                    draw_flow(f, area, &screen, header, &mut app, None, &ctx, 0, &now);
+                })
+                .unwrap();
+            assert_eq!(app.screen, wanted, "{width} columns");
+        }
+    }
+
+    #[test]
     fn a_quiet_lone_agents_pane_says_so_once() {
         let (_, screen, now) = build_lanes_flow_screen("verify", None);
         let theme = Theme::for_name(ThemeName::CatppuccinMocha);
@@ -28528,7 +28661,11 @@ mod tape_frame_goldens {
                     .unwrap_or_else(|| panic!("no {what:?} in {rows:#?}"))
             };
             let pane = find("walk_through · Selected");
-            assert_eq!(find("╶─ ahead"), find("╚═ ● walk_through") + 2);
+            if width < 100 {
+                assert_eq!(find("│ ahead  ship <1s · release <1s · report <1s"), 3);
+            } else {
+                assert_eq!(find("╶─ ahead"), find("╚═ ● walk_through") + 2);
+            }
             let doing = pane
                 + rows[pane..]
                     .iter()
