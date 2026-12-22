@@ -379,15 +379,9 @@ pub struct App {
     /// detail isn't a loop's at all. One frame stale at worst, the
     /// same lifecycle `flow_phase_stations` already has.
     pub loop_pass_line_paths: Vec<(usize, String)>,
-    /// Issue #710's window rule: the list's own top, in the signed
-    /// coordinate `tui::tape_list_window_start` returns (negative or
-    /// past the content's own end is exactly the window's own blank
-    /// padding). `None` until the Tape has drawn its list at least
-    /// once -- with follow off and nothing to resume from yet, the
-    /// window still centres the Now area, the same as follow on.
-    /// `tui::draw_tape_list` is the only thing that ever sets this,
-    /// right after computing it, the same lifecycle `flow_scroll`
-    /// already has.
+    /// The first row the record drew when its phase rows alone don't
+    /// fit: with follow off the list stays there, moving only as far as
+    /// the selected row needs. Set by the draw.
     pub tape_list_start: Option<isize>,
     /// Issue #716: the detail pane's own bottom scroll offset as of
     /// the last draw -- compared against `details_scroll` at the
@@ -406,13 +400,6 @@ pub struct App {
     /// no-op while this is false, since a pane the screen never
     /// draws has nothing to focus or scroll.
     pub tape_detail_visible: bool,
-    /// Issue #684: whether `tui::draw_tape_list`'s last draw found
-    /// the Now band's own row outside the window it actually drew --
-    /// only ever set while `follow` is false, since the centred
-    /// window always keeps the Now band in view while following.
-    /// The status line reads this to tell the user Now is off
-    /// screen and name the key (`f`) that brings it back.
-    pub tape_now_out_of_view: bool,
     /// Whether `tui::draw_tape_detail`'s last draw found the Tape's
     /// own detail pane focused (`pane == Pane::Details`) -- compared
     /// against the pane's current focus on the next draw so that
@@ -489,7 +476,6 @@ impl App {
             tape_list_start: None,
             tape_detail_bottom: usize::MAX,
             tape_detail_visible: true,
-            tape_now_out_of_view: false,
             tape_detail_pane_was_focused: false,
         }
     }

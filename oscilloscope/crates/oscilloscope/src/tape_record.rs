@@ -249,7 +249,6 @@ pub(crate) fn lines(
         None => end,
     };
     app.tape_list_start = isize::try_from(start).ok();
-    app.tape_now_out_of_view = false;
     let head = rows.heads();
     let above = above
         .into_iter()

@@ -461,7 +461,6 @@ fn draw_tape_status_line(
     header: &oscilloscope_core::render::Header,
     narrow: bool,
     dialog_open: bool,
-    now_out_of_view: bool,
     plan_notice: Option<&str>,
     ctx: &DrawCtx,
     now: &str,
@@ -472,19 +471,6 @@ fn draw_tape_status_line(
         return;
     }
     if let Some(spans) = shared_run_chrome_status_spans(&screen.head, header, ctx) {
-        frame.render_widget(Paragraph::new(Line::from(spans)), area);
-        return;
-    }
-    // Issue #684: follow off with the Now band scrolled out of the
-    // list's own window -- said plainly, since nothing else on
-    // screen below 100 columns (no key bar room, no Now band of its
-    // own visible to look at) otherwise tells the user `f` is the
-    // way back.
-    if !dialog_open && now_out_of_view {
-        let spans = vec![Span::styled(
-            " follow is off · Now is out of view · f follows it again",
-            Style::default().fg(ctx.theme.text),
-        )];
         frame.render_widget(Paragraph::new(Line::from(spans)), area);
         return;
     }
@@ -8579,9 +8565,6 @@ fn draw_tape(
 
     let body = sections[1];
     if app.tape_fullscreen_step && screen.selected.is_some() {
-        // Issue #684: the list, and so the Now band, isn't on
-        // screen at all here -- nothing to say is out of view.
-        app.tape_now_out_of_view = false;
         draw_tape_detail(frame, body, screen, header, app, transcript_view, now, ctx);
         draw_tape_status_line(
             frame,
@@ -8590,7 +8573,6 @@ fn draw_tape(
             header,
             full_area.width < 80,
             app.dialog != Dialog::None,
-            app.tape_now_out_of_view,
             app.status_notice(),
             ctx,
             now,
@@ -8650,7 +8632,6 @@ fn draw_tape(
         header,
         full_area.width < 80,
         app.dialog != Dialog::None,
-        app.tape_now_out_of_view,
         app.status_notice(),
         ctx,
         now,

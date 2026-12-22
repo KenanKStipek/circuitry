@@ -1751,7 +1751,7 @@ pub(crate) fn is_http_tool_row(row: &Row, node: Option<&NodeMeta>, plan: &PlanTr
 /// its status and, when the reply carried one, its content type
 /// (`meta.raw.headers["content-type"]`) -- `None` while running,
 /// or for a call the engine never recorded a status for at all.
-pub(crate) fn tape_http_response_text(node: Option<&NodeMeta>) -> Option<String> {
+fn tape_http_response_text(node: Option<&NodeMeta>) -> Option<String> {
     let status = node
         .and_then(|n| n.meta.get("status_code"))
         .and_then(Value::as_i64)?;
@@ -1768,49 +1768,57 @@ pub(crate) fn tape_http_response_text(node: Option<&NodeMeta>) -> Option<String>
 /// An `http` tool row's own "what" text once finished or running
 /// (issue #864): `<elapsed> · POST host/path` while it runs;
 /// `<duration> · POST host/path · 200 · <summary>` once it has
-/// finished -- the summary is whatever [`crate::summary::
-/// json_value_summary`] would show for the reply (nothing for an
-/// empty one). Falls back to a kept row's own text
-/// ([`tape_tool_what`]'s own rule) once the node has left the
-/// state.
+/// finished ([`http_call_text`]).
 fn tape_http_tool_what(
     row: &Row,
     node: Option<&NodeMeta>,
     plan: &PlanTree,
     kept: Option<&crate::model::KeptRowText>,
 ) -> String {
-    let call = tool_http_call(&row.path, node, plan)
-        .or_else(|| kept.map(|k| k.row_tail.clone()).filter(|v| !v.is_empty()));
-    let running = matches!(
-        row.status.kind,
-        StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued
-    );
-    match (row.duration_s, call) {
-        (Some(d), Some(call)) if running => {
-            format!("{} · {call}", crate::format::format_duration(d))
-        }
-        (Some(d), Some(call)) => {
-            let mut what = format!("{} · {call}", crate::format::format_duration(d));
-            if let Some(status) = node
-                .and_then(|n| n.meta.get("status_code"))
-                .and_then(Value::as_i64)
-            {
-                what.push_str(&format!(" · {status}"));
-            }
-            if let Some(summary) = node
-                .filter(|n| !n.value.is_null())
-                .map(|n| crate::summary::json_value_summary(n.value, 24))
-                .filter(|v| !v.is_empty())
-            {
-                what.push_str(&format!(" · {summary}"));
-            }
-            what
-        }
-        (Some(d), None) => crate::format::format_duration(d),
-        (None, _) if running => "starting".to_string(),
+    let duration = row.duration_s.map(crate::format::format_duration);
+    match (duration, http_call_text(row, node, plan, kept)) {
+        (Some(d), Some(call)) => format!("{d} · {call}"),
+        (Some(d), None) => d,
+        (None, _) if is_running(row) => "starting".to_string(),
         (None, Some(call)) => call,
         (None, None) => String::new(),
     }
+}
+
+fn is_running(row: &Row) -> bool {
+    matches!(
+        row.status.kind,
+        StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued
+    )
+}
+
+/// `POST host/path`, and once the call has finished its status and
+/// [`crate::summary::json_value_summary`] of its reply (nothing for an
+/// empty one). A kept row's own text ([`tape_tool_what`]'s own rule)
+/// once the node has left the state.
+pub(crate) fn http_call_text(
+    row: &Row,
+    node: Option<&NodeMeta>,
+    plan: &PlanTree,
+    kept: Option<&crate::model::KeptRowText>,
+) -> Option<String> {
+    let mut text = tool_http_call(&row.path, node, plan)
+        .or_else(|| kept.map(|k| k.row_tail.clone()).filter(|v| !v.is_empty()))?;
+    if is_running(row) {
+        return Some(text);
+    }
+    let status = node.and_then(|n| n.meta.get("status_code")?.as_i64());
+    let summary = node
+        .filter(|n| !n.value.is_null())
+        .map(|n| crate::summary::json_value_summary(n.value, 24))
+        .filter(|v| !v.is_empty());
+    for part in [status.map(|s| s.to_string()), summary]
+        .into_iter()
+        .flatten()
+    {
+        text.push_str(&format!(" · {part}"));
+    }
+    Some(text)
 }
 
 /// The call and the status in front of whatever failure text an

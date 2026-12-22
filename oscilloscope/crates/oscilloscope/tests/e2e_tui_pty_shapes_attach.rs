@@ -176,10 +176,9 @@ fn check(engine: &str) {
     // reads after it has drawn the screen once.
     wait_for_screen(&captured_buf, Duration::from_secs(20), |s| {
         s.contains("TAPE")
-            && s.contains("iter_0 \u{203a} pass \u{203a} ask")
-            && s.contains("iter_1 \u{203a} pass \u{203a} ask")
-            && s.lines()
-                .any(|l| l.contains("\u{27f3} passes") && l.contains("2 passes"))
+            && s.contains("✓ pass 1 › ask")
+            && s.contains("✓ pass 2 › ask")
+            && s.contains("✓ passes ")
     });
     let attach_screen = {
         let whole = captured_buf.lock().unwrap().clone();
@@ -206,46 +205,30 @@ fn check(engine: &str) {
                         && v.get("tokens_sent").is_some()
                 })
         });
-    for (iter, tokens) in [
-        (0, "\u{2191}3.0k \u{2193}500"),
-        (1, "\u{2191}3.2k \u{2193}400"),
-    ] {
+    for (pass, tokens) in [(1, "3.5 kt"), (2, "3.6 kt")] {
         let row = attach_screen
             .lines()
-            .find(|l| l.contains(&format!("iter_{iter}")) && l.contains("ask"))
+            .find(|l| l.contains(&format!("✓ pass {pass} › ask")))
             .unwrap_or_else(|| {
                 panic!(
-                    "no row for pass {iter}'s own prompt right after attaching:\n{attach_screen}"
+                    "no row for pass {pass}'s own prompt right after attaching:\n{attach_screen}"
                 )
             });
         assert!(
-            !row.contains("\u{2191}0 \u{2193}0"),
-            "pass {iter}'s own prompt must never read a false zero right after attaching: {row:?}"
+            !row.contains(" 0 t "),
+            "pass {pass}'s own prompt must never read a false zero right after attaching: {row:?}"
         );
         assert!(
             row[..16].contains(':'),
-            "pass {iter}'s own prompt must carry its own clock time right after attaching: {row:?}"
+            "pass {pass}'s own prompt must carry its own clock time right after attaching: {row:?}"
         );
         if engine_has_tokens {
             assert!(
                 row.contains(tokens),
-                "pass {iter}'s own prompt must carry its real tokens right after attaching: {row:?}"
+                "pass {pass}'s own prompt must carry its real tokens right after attaching: {row:?}"
             );
         }
     }
-
-    // The `while` loop that ended before osi attached reads as a
-    // finished loop, never `pass 2 of up to 6`.
-    let loop_row = attach_screen
-        .lines()
-        .find(|l| l.contains("\u{27f3} passes"))
-        .unwrap_or_else(|| {
-            panic!("no story line for the while loop right after attaching:\n{attach_screen}")
-        });
-    assert!(
-        !loop_row.contains("of up to") && loop_row.contains("2 passes"),
-        "the while loop that ended before osi attached must read as finished: {loop_row:?}"
-    );
 
     // The engine finishes the rest of the run (`items`, `fan`,
     // `finally:`) while osi stays attached.

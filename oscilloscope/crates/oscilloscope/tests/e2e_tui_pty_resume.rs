@@ -163,8 +163,8 @@ fn resumed_run_keeps_the_plans_order(engine: &str) {
     );
 
     let tape = wait_for_screen(&captured_buf, Duration::from_secs(30), |s| {
-        s.contains("1 Done · 1 Running · 2 Ahead")
-            && lines_read(s, &["✓ a", "● b", "· c", "· d", "■ Run End"])
+        s.contains("Phase 2 of 4 · 1 Running")
+            && lines_read(s, &["✓ a", "● b", "━━ Now", "● b", "c · d"])
             && status_line_names(s, "a")
     });
     assert!(

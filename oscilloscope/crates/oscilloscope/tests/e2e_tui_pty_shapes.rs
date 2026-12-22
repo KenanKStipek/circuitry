@@ -249,10 +249,10 @@ fn check(engine: Option<&str>) {
     for s in &samples[2..] {
         let row = s
             .lines()
-            .find(|l| l.contains("iter_0") && l.contains("ask") && l.contains('✓'))
+            .find(|l| l.contains("✓ pass 1 › ask"))
             .unwrap_or_default();
         assert!(
-            row.contains("3.0k") && row.contains("500"),
+            row.contains("3.5 kt"),
             "pass 1's prompt must keep its counts after its use child completed: {row:?}"
         );
     }

@@ -52,9 +52,9 @@ fn write_documents(work: &Path) -> PathBuf {
 fn child_steps_are_on_the_tape_and_the_flow(captured_buf: &DrainedPty, master: &mut File) {
     wait_for_screen(captured_buf, Duration::from_secs(30), |s| {
         s.contains("TAPE")
-            && s.contains("1 Ahead")
-            && s.lines().any(|l| l.contains("● build › compile"))
-            && s.lines().any(|l| l.contains("· build › test"))
+            && s.contains("1 Running")
+            && s.lines().any(|l| l.contains("● build "))
+            && s.lines().any(|l| l.contains("● compile "))
     });
     send_bytes(master, b"2");
     wait_for_screen(captured_buf, Duration::from_secs(20), |s| {

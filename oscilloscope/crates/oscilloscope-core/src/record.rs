@@ -452,10 +452,17 @@ fn row_steps(
                 .filter(|&usd| usd > 0.0),
             is_lower_bound: live,
         };
-        if live {
+        let is_http = crate::screens::is_http_tool_row(row, node, ctx.plan);
+        if call.is_failure() {
+            let http = crate::screens::tape_http_call_status_prefix(row, node, ctx.plan);
+            let (exit, said) = failure(node);
+            (call.exit, call.result) = (exit, format!("{http}{said}"));
+        } else if is_http {
+            let kept = ctx.model.kept_row_text(&row.path);
+            call.result =
+                crate::screens::http_call_text(row, node, ctx.plan, kept).unwrap_or_default();
+        } else if live {
             call.result = joined(doing);
-        } else if call.is_failure() {
-            (call.exit, call.result) = failure(node);
         } else {
             call.result = result_of(kind, row, node, doing, ctx);
         }
@@ -594,11 +601,6 @@ fn result_of(
                 files,
             ];
             joined(parts.into_iter().flatten())
-        }
-        StepKind::Tool if crate::screens::is_http_tool_row(row, node, ctx.plan) => {
-            let status = crate::screens::tape_http_call_status_prefix(row, node, ctx.plan);
-            let said = crate::screens::tape_http_response_text(node).unwrap_or_default();
-            format!("{status}{said}")
         }
         StepKind::Tool => joined(doing),
         _ => node

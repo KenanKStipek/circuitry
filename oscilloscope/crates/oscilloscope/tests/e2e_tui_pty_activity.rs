@@ -122,6 +122,8 @@ fn check_streaming_labelled_pass(engine: Option<&str>) {
         Duration::from_secs(30),
     );
 
+    // Previews are off until `p`.
+    send_bytes(&mut master, b"p");
     // The running row says `thinking` followed by a time.
     let thinking = wait_for_screen(&captured, Duration::from_secs(30), |s| {
         let (row, _) = match std::panic::catch_unwind(|| running_row_and_preview(s, "draw")) {
@@ -319,6 +321,9 @@ fn check_kept_row(engine: Option<&str>) {
     args.push(out_dir_arg);
     let child = spawn_osi_on_pty(&home, &slave, &args);
 
+    // Previews are off until `p`.
+    wait_for_screen_text(&captured, "Tape \u{b7}", Duration::from_secs(20));
+    send_bytes(&mut master, b"p");
     // Wait for a screen that shows both at once: the first pass's
     // own kept row (its reply's first words, and on the line under
     // it the prompt it was asked) and a still-running row
@@ -333,10 +338,10 @@ fn check_kept_row(engine: Option<&str>) {
         kept_row_shows_its_prompt && s.contains('\u{25cf}')
     });
 
-    // `g` jumps to `■ Run Started` (issue #908); one `Down` from
-    // there is the first row, the kept one.
+    // `g` goes to the run itself; below it are the phase's row and then
+    // its first step, the kept one.
     send_bytes(&mut master, b"g");
-    send_bytes(&mut master, b"\x1b[B");
+    send_bytes(&mut master, b"\x1b[B\x1b[B");
     let selected = wait_for_screen_texts(
         &captured,
         &[
