@@ -414,6 +414,22 @@ effects:
     }
 
     #[test]
+    fn an_item_of_wide_characters_is_cut_by_its_cells() {
+        let mut state = state();
+        state["input"]["repos"][0]["files"][1] = json!("源代码/订单.cs");
+        let name = named_in(&state, &plan(), EDIT, RowKind::Prompt);
+        let fit = |width| name.fit(width, 14, 11).text;
+        // `源代码/订单.cs` is 9 characters in 14 cells.
+        assert_eq!(name.least_width(), 34);
+        assert_eq!(fit(34), "⋯ › 源代码/订单.cs › edit finished");
+        assert_eq!(fit(33), "⋯ › ⋯/订单.cs › edit finished");
+        assert_eq!(fit(27), "⋯ › ⋯/订单.cs › edit finis⋯");
+        assert_eq!(fit(11), "⋯ › ⋯/订单⋯");
+        // The one cell left beside `⋯` is too narrow for `单`.
+        assert_eq!(fit(10), "⋯ › ⋯/订⋯");
+    }
+
+    #[test]
     fn a_name_keeps_its_last_item_with_steps_between_it_and_its_own() {
         let clean = "prime.build.repos.iter_0.clean_first.clean";
         let name = named_in(&state(), &plan(), clean, RowKind::Prompt);
