@@ -239,8 +239,9 @@ full osi per run:
 
 - **Screens:** `0`-`3` set every tile's own screen at once (the same four
   screens the terminal UI section below describes, one per tile). A Tape
-  tile keeps the Tape's own order without the clock column or a detail
-  pane, folding whatever doesn't fit into `… n earlier`/`… n more`. A
+  tile has an order of its own (the finished steps, the running ones,
+  then those ahead) without the clock column or a detail pane, folding
+  whatever doesn't fit into `… n earlier`/`… n more`. A
   Signal tile is a fixed fifteen-row chart on a scale every tile shares
   (the smallest round top at or above 1.5× the largest single finished
   effect's own tokens anywhere on the grid, growing only), its own sent
@@ -321,7 +322,8 @@ word itself animating in place of a separate icon while the run is
 live (a static word with `--no-animation`), the screen's own chip
 (`TAPE`/`SIGNAL`/`FLOW`/`STORE`) and the clock on the right; below the
 screen's own panel, a status line (the run's own latest report once
-one has arrived, else the newest finished step); a key bar naming
+one has arrived, else the newest finished step, named by its phase,
+the items its loops are at and itself); a key bar naming
 that screen's own keys; and a Totals row (tokens sent/received and
 the total, the run's own deviation from its usual tokens once
 history has one, effects done of planned, the ETA and the run's own
@@ -351,89 +353,85 @@ osi's own design document (`oscilloscope/design/tui-design.md`) is the
 intent this screen implements; this section is what has actually
 shipped of it.
 
-One time axis: finished rows in the order they finished, each
-prompt followed by its own faint preview line when previews are on
-(`p`); the Now band; the rows currently running, bold, with how long
-they've run; a slots rule while a loop is dispatching passes
-concurrently; the rows still ahead, faint,
-with what they'll do and (once there are three or more finished runs of
-the same document) `usually N t` from history; Run End. Every row's
-token column is a fixed-scale bar (`▰ = 50 t`, or finer once a run's
-own usual steps are small enough); `t` swaps it for each row's own
-deviation from its usual figure instead. The detail pane shows the
-selected row's status, type, tokens, its usual tokens and how this run
-compares, its share of the run's tokens so far, and the prompt sent and
-the reply in full; `enter` opens the same content full-screen. A
-Totals row (tokens, the run's own deviation from usual, effects done,
-ETA, cost) is pinned above the list's own bottom border. While the
-run is starting or live, the Now area sits at the list's own vertical
-middle, finished rows above it and the plan below, each padded with
-blank rows when its own side is short; moving the selection off Now
-scrolls only as far as the selection needs, and following Now again
-re-centres it. Once the run has ended or failed, the list fills from
-the top as before.
+The record of the whole run: a row for every phase that has started, in
+start order, with its wall time and the tokens and cost of its calls,
+and under it rows for its steps -- calls, the branch a decision took
+(`◆`) and reports (`▸`). A step's name has the loop passes it is in
+(`repo-a › src/orders/window.cs`). The columns are `started`, `step`,
+`time`, `tokens`, `cost` and, from 150 columns, `result`: what a step
+said or did, and what a phase was made of. The longest time, the most
+tokens and the highest cost shown are bold.
 
-A running prompt's own row reads its own live figures while a
-streaming adapter answers, elapsed time and (on a retry) attempt
-first: `0.6s · ↓≈41 t · 68 t/s` (the received count marked `≈` until
-the provider reports an exact one, the rate once there's been enough
-of a second delta to measure one), `1.2s · waiting for the first
-token` before the first delta, `1.0s · attempt 2 · waiting for the
-first token` once a retry is under way; a non-streaming adapter keeps
-only the elapsed time and attempt. The token bar and the Totals row draw this running estimate in
-the faint style and add it to the exact total, settling to the normal
-style the moment the prompt finishes. The detail pane's own Live
-block shows First Token, Received, Sent and Attempt for a running
+Phases always have their rows. When the steps don't all fit, failures
+and warnings get theirs first, then the longest calls, then decisions
+and reports, and a phase counts the rest: `+ 3 more · longest 0.4s`.
+`enter` on a phase gives all of its steps a row, and folds them again.
+
+Below the record are the `━━ Now` rule with the running phase, a row per
+running call with what it is doing, and one `ahead` line with the
+phases to come and their usual times. A Totals row (tokens, the run's
+own deviation from usual, effects done, ETA, cost) is pinned above the
+list's own bottom border. `p` puts a line under each prompt with the
+start of what it was sent, or the end of its reply while it runs; `t`
+swaps the tokens for each row's difference from its usual, once there
+are three finished runs of the same document. The detail pane shows the
+selected row's description, status, type, tokens, its usual tokens and
+how this run compares, its share of the run's tokens so far, and the
+prompt sent and then the reply, both in full. A tool has its command,
+exit code and the last 20 lines it printed. A phase has its time, its
+usual time with the range over the past runs and in how many of them it
+did work, its tokens and its cost. Once the run has ended, the pane is
+the run's until you select a row, with the error of every handled
+failure. `tab` gives the pane the focus, so that `↑↓`, `PgUp`/`PgDn` and
+`Home`/`End` scroll it. Below 100 columns there is no pane: `enter`
+opens a step in place of the list.
+
+A running prompt's own row reads what it is doing and what it has
+received so far: `thinking 2.0s`, then `writing · 246 t`. The Totals
+row draws the running estimate in the faint style and adds it to the
+exact total, settling to the normal style the moment the prompt
+finishes. The detail pane follows the end of the reply so far until you
+scroll it. Its own Live block shows First token, Received, Sent and Attempt for a running
 prompt (`no live figures from this adapter` for a non-streaming one)
 in place of the Tokens line, which has nothing exact to show yet.
 `osi watch` on `--events` alone drives the same figures from the
 latest `progress` line, with no live state to read at all.
 
-A running agent tool's own row reads the same way: elapsed time,
-the turn (`repair` during the repair turn, `attempt N` on a retry),
-the current tool with its own elapsed, and context usage --
-`1m12s · turn 4 · bash 12.0s · ctx 41k`. During a long model turn, when
-the session has published nothing for more than a few seconds, it also
-says for how long: `4m10s · turn 12 · quiet 41s`. An agent an
-interrupted run left behind reads `stopped` in place of the tool and
-context. A finished agent's own row reads its turns, tool
-calls and files changed instead -- `14.1s · 3 turns · 12 tools · 2
-files +3 −1`.
+A running agent tool's own row reads its turn, the current tool and its
+context usage: `turn 4 · bash · ctx 41k`. A finished agent's own row
+reads its turns, tool calls and files changed instead -- `3 turns · 12
+tools · 2 files +3 −1`.
 The detail pane, the full-screen step (shared by the Signal and the
 Store) and the Flow screen's own Selected pane all show the same
 Agent block for one: Asked, Turn, Tool, Tools, Context, Files,
-Tests, Said (the transcript's own last reply) and Cost, each left
+Tests, Said (the transcript's own last reply; not in the Tape's detail
+pane, which has the calls) and Cost (`≥` while it runs), each left
 out when the engine never reported it, followed by the transcript
 tail (every tailed tool call, newest at the bottom, a running one
 with its own elapsed, an ended one with `✓`/`✗` and its own
 duration). The tail keeps only as many of the newest calls as the
-pane's own height allows, with a leading `…` once either the read
-window or that height cut the list short.
+pane's own height allows, below a row counting the earlier ones
+(`… 77 earlier calls`).
 
 A running agent session's own tokens count everywhere too: the Tape
-row gets the same token column a prompt's does (faint while running,
-solid once finished), the Totals row and every share add the
+row has them as a prompt's does, the Totals row and every share add the
 session's own live totals in, and the run summary's own Largest
 names it once it's the biggest step. A stale leftover from an
 interrupted session still shows its last known figures, just no
 longer faint.
 
-At 100 columns and up the detail pane shows beside the list, and
-preview rows are on by default (`p` toggles; off at 24–29 rows, to
-leave more height for the Now band, on again at 30 and up). At
-80–99 columns the detail pane drops, previews are always off, and
-`enter` opens the step's details over the list instead. At 60–79 columns the list drops its
-clock column too, keeping only the glyph, the name and a fixed-width
-token column, and the title, the status line and the Totals row all
-shorten to their own bare figures. Below 60×24, a plain too-small
+From 150 columns the list has every column; at 100–149 it has no
+`result` column. The detail pane shows beside it from 100 columns up.
+At 80–99 columns the detail pane drops, and `enter` on a step opens its
+details over the list instead. At 60–79 columns the list drops its
+`started` column too. Below 60×24, a plain too-small
 screen names the minimum each dimension needs against what the
 terminal has, and points at `osi --log`.
 
 `↑↓`/`j`/`k`, `PageUp`/`PageDown`, `Home`/`End` and `g`/`G` move over
-the Tape's own rows in the order it draws them (finish order, then
-what's running, then what's ahead), not the plan's own tree order,
-and turn follow off unless the move lands the selection right back
-on the row follow would have picked itself -- `f` toggles follow by
+the Tape's own rows in the order it draws them, phases included, and
+turn follow off unless the move lands the selection right back on the
+row follow would have picked itself -- `f` toggles follow by
 hand. `T` cycles the colour theme; `?` opens Help, listing exactly
 this screen's own keys. `Tab` moves into the detail pane and back, `/`
 filters the rows and `e` keeps the errors only. The Signal, the Flow and
@@ -481,9 +479,8 @@ terminal, only that one final line is ever printed.
 The trace is one column per 100 ms since the run's own start: tokens
 sent to the model rise above a fixed axis, tokens received fall
 below it, both in the run's own fixed unit (`600 t`/`80 t` by
-default, or derived from history's own usual largest step the same
-way the Tape's own bar unit is — 1.5x it, rounded up to the nearest
-of a doubling series, never sliding once the run has started). A
+default, or 1.5x history's own usual largest step, rounded up to the
+nearest of a doubling series, never sliding once the run has started). A
 `✓` on the axis marks a finished prompt, a `◆` a decision; the Now
 sweep (`┃`) is bold, the axis ahead of it dashed. Seconds marks run
 along the bottom; the Now sweep's own label replaces the marks it
@@ -540,19 +537,28 @@ it while Signal is on screen.
 
 ### Screen 2 (`flow`): the run's phases, and what runs now
 
-The steps of the run sit on one track, left to right in plan order:
-each phase has its glyph and whole name, the time it took (or has taken
-so far), and, once it has finished, the tokens of every call under it.
-When the phases don't fit in one row, `Start` and `End` go first and the
-track then wraps onto a second row. `▾ Now` stands over the running
-phase.
+The steps of the run sit on one track, left to right in plan order.
+From 100 columns up each phase has its glyph and whole name, the time it
+took (or has taken so far), and, once it has finished, the tokens of
+every call under it. When the phases don't fit in one row, `Start` and
+`End` go first and the track then wraps onto a second row. `▾ Now`
+stands over the running phase. At 80–99 columns the track is one row of
+glyphs (see Sizes below).
 
-Below the track the running phase is opened under a rule with its name
-and how many calls run in it (`build  ⟳ repos · 2 at once · 8 running`):
+From 100 columns up a finished phase shows what happened in it below its station (`└`): the
+steps that failed (`✗`, in the warning colour when the run carried on),
+its warnings (`▲`), the `if`s that took `else` (`◆ clean_first → else`),
+and how many took `then` (`+1 routine`). When the running calls need the
+rows, all of these fold away; the Story keeps every one.
+
+Below the track, at every size, the running phase is opened under a rule
+with its name and how many calls run in it
+(`build  ⟳ repos · 2 at once · 8 running`):
 
 - a row per **lane**, a branch or pass running side by side with others:
   its time and its own steps, with a running loop's count
-  (`✓ plan_files ─ ● edit_files 3 of 10 ─ · compile`);
+  (`✓ plan_files ─ ● edit_files 3 of 10 ─ · compile`), or only the
+  running one at 80–99 columns;
 - a row per **call** under its lane: a prompt with what it is doing
   (`thinking 2.0s`, `writing · 210 t`), a tool with the last line it
   wrote, or its command, an agent with its turn, its open tool and what
@@ -566,6 +572,23 @@ item. `enter` on a phase or lane made of other steps shows
 those steps as a track of their own, `esc` goes back out, and `[`/`]`
 step through a sequential loop's passes. A breadcrumb above the track
 says which level is shown (`run › rounds 2 of ≤6`).
+
+`t` shows the same run against time, and `t` again goes back:
+
+- the first row says how much time a column is (`1.1s per column`), over
+  a row of ticks;
+- every phase has a line with its name, its time and its span, where `◆`
+  marks a decision, `✗` a failure and `▲` a warning. Beside the span
+  stand the failures and warnings by name, each `if` that took its
+  `else`, and how many other decisions there were (`+2 routine`);
+- calls that ran side by side have bars below their phase, and share a
+  row where they fit (`8 at once · 9 rows`). A bar is green, or in the
+  colour of a handled or unhandled failure. When there isn't room for
+  every row, those with the least time in them are left out first.
+
+There `↑↓` selects a call and `←→` a phase; while osi follows a running
+run, `←→` moves long names sideways. In a resumed run, a phase that had
+finished before it began has only its name and its time.
 
 The Selected pane (bottom left, or bottom right at 100 columns and up)
 shows whichever pass, station or decision is selected: a pass as
@@ -592,7 +615,16 @@ Sizes:
    side, roughly at the golden section;
 2. 80×24 up to that: the Story pane is
    dropped -- the Selected pane takes the whole lower band;
-3. below 80×24: the Flow isn't offered, same floor as the Signal's.
+3. 80–99 columns, at any height: the track is one row beside the
+   breadcrumb, a glyph for each phase and then the running phase's
+   place, name, time and usual time
+   (`✓✓✓●······ 4/10 build 13.9s of ~46s`). The row below it has the
+   phases still waiting and counts those without room
+   (`ahead  check ~24s · fix ~17s in 4 of 10 · 2 more`). Decisions and
+   `▾ Now` are left out, a lane shows its running step only, and the
+   Totals row leaves out the cached input, the phases that may still run
+   and `Effects`. The timeline (`t`) keeps its rows;
+4. below 80×24: the Flow isn't offered, same floor as the Signal's.
 
 Follow is on when the TUI starts: the Flow shows the run's own steps and
 selects the first running pass or call below the rule. `←`/`→` scroll the rows
@@ -686,8 +718,8 @@ time:
 │                                                            ││ 17:47:51 ◆ clean_first → then                          │
 │                                                            ││ 17:47:52 ⟳ iter_0 › edit_files · 10 passes · 4 wide    │
 ╰────────────────────────────────────────────────────────────╯╰────────────────────────────────────────────────────────╯
- ✓ iter_3 › edit finished · ↑28.5k ↓238 · 0.4s ago                                                                      
- ←→ Scroll  ↑↓ Lane  enter In  esc Out  [/] Pass  f Follow  0-3 Screens                                  ? Help  q Quit 
+ ✓ build › repo-a › edit_files › src/orders/mapper.cs › edit finished · ↑28.5k ↓238 · 0.4s ago                          
+ ←→ Scroll  ↑↓ Lane  enter In  esc Out  [/] Pass  f Follow  t Timeline  0-3 Screens                      ? Help  q Quit 
 ```
 
 ### The Store (`3`): what the run has stored

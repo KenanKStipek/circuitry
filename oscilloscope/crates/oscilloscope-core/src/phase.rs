@@ -35,9 +35,17 @@ pub struct PhaseUsual {
     pub name: String,
     /// The median wall time over the runs in which it did work.
     pub usual_s: Option<f64>,
+    /// The shortest and the longest of those times.
+    pub range_s: Option<(f64, f64)>,
     /// `runs N of M`: the runs in which it did work, of those read.
     pub worked_runs: usize,
     pub runs: usize,
+}
+
+impl PhaseUsual {
+    pub fn runs_text(&self) -> String {
+        format!("runs {} of {}", self.worked_runs, self.runs)
+    }
 }
 
 /// A waiting phase that did work in fewer than half of the runs.
@@ -275,6 +283,7 @@ pub fn phase_usuals(records: &[HistoryRecord], plan: &PlanTree) -> Vec<PhaseUsua
             times.sort_by(f64::total_cmp);
             PhaseUsual {
                 usual_s: median(&times),
+                range_s: times.first().copied().zip(times.last().copied()),
                 worked_runs: times.len(),
                 runs: pool.len(),
                 name,
@@ -437,6 +446,7 @@ mod tests {
         PhaseUsual {
             name: name.to_string(),
             usual_s: (worked_runs > 0).then_some(usual_s),
+            range_s: (worked_runs > 0).then_some((usual_s, usual_s)),
             worked_runs,
             runs,
         }
@@ -516,6 +526,12 @@ mod tests {
             ("build", 10, 10)
         );
         assert!((build.usual_s.unwrap() - 45.647).abs() < 0.001);
+        assert_eq!(build.range_s, Some((40.228, 53.235)));
+        assert_eq!(
+            phases[5].range_s,
+            Some((13.827, 19.794)),
+            "only the runs in which `fix` did work"
+        );
 
         let done = |start: &str, end: &str| {
             json!({"value": "x", "meta": {
@@ -564,10 +580,12 @@ mod tests {
         .iter()
         .map(|(index, wall_s, did_work)| record(*index, &[("fix", *wall_s, *did_work)]))
         .collect();
-        assert_eq!(
-            phase_usuals(&records, &plan_of(&["fix"])),
-            vec![usual("fix", 20.0, 2, 4)]
-        );
+        let fix = PhaseUsual {
+            range_s: Some((10.0, 30.0)),
+            ..usual("fix", 20.0, 2, 4)
+        };
+        assert_eq!(fix.runs_text(), "runs 2 of 4");
+        assert_eq!(phase_usuals(&records, &plan_of(&["fix"])), vec![fix]);
     }
 
     /// Failed runs aren't in the pool, the newest 20 successful ones
@@ -579,7 +597,11 @@ mod tests {
             .map(|index| record(index, &[("a", if index < 2 { 900.0 } else { 5.0 }, true)]))
             .collect();
         records[21].outcome = Outcome::Failed;
-        assert_eq!(phase_usuals(&records, &plan), vec![usual("a", 5.0, 20, 20)]);
+        let a = PhaseUsual {
+            range_s: Some((5.0, 900.0)),
+            ..usual("a", 5.0, 20, 20)
+        };
+        assert_eq!(phase_usuals(&records, &plan), vec![a]);
         assert_eq!(phase_usuals(&records[2..4], &plan), Vec::new());
     }
 
