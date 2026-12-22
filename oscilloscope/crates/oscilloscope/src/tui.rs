@@ -29332,7 +29332,7 @@ mod tape_frame_goldens {
     /// `decision_rows` are the frame's rows of decisions under their
     /// phase and `blank_rows` those of a lone agent and `ahead`; the
     /// pane is drawn again without the first kind's height, so every
-    /// other row keeps its place. Osi draws no usual times (issue
+    /// other row keeps its place; osi draws no usual times (issue
     /// #941): right of a waiting phase the track is compared without
     /// its padding, and `of ~`/`~`/`runs` figures not at all, nor the
     /// ETA they give. The key bar is compared without `t Timeline`.
@@ -31252,7 +31252,7 @@ effects:
         for name in ["flow--build--120x30", "flow--check--187x61"] {
             symbols.extend(symbols_in_mock(name, &theme));
         }
-        // Osi doesn't draw a running run's cost (issue #956).
+        // A running run's cost isn't drawn (issue #956).
         symbols.remove(&'≥');
         // The selected call's own pane has `▸` before its reply.
         symbols.remove(&'▸');
