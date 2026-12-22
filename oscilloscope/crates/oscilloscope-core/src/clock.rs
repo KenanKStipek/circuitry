@@ -492,3 +492,502 @@ pub fn fold(runs: &[LaneRows], selected: usize, height: usize) -> Fold {
         spaced: false,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::render::RowKind;
+    use crate::timeline::{Span, TimelinePhase};
+    use crate::track::Phase;
+
+    /// A phase of a run: its status, how long it has run, and from when to
+    /// when on the run's own time.
+    struct Ran(&'static str, StatusKind, Option<f64>, Option<(f64, f64)>);
+
+    fn usual(name: &str, usual_s: f64, worked_runs: usize) -> PhaseUsual {
+        PhaseUsual {
+            name: name.to_string(),
+            usual_s: Some(usual_s),
+            range_s: None,
+            usual_tokens: None,
+            usual_cost_usd: None,
+            worked_runs,
+            runs: 10,
+        }
+    }
+
+    /// The clock of a run that started at 1000 s and is, or was, `length_s`
+    /// long.
+    fn run_clock(length_s: f64, ended: bool, phases: &[Ran], usual: &[PhaseUsual]) -> RunClock {
+        let track = Track {
+            phases: phases
+                .iter()
+                .map(|Ran(name, status, time_s, _)| Phase {
+                    path: format!("prime.{name}"),
+                    name: name.to_string(),
+                    kind: RowKind::Tool,
+                    status: *status,
+                    time_s: *time_s,
+                    tokens: None,
+                    usual: None,
+                    description: None,
+                    hangers: Vec::new().into(),
+                })
+                .collect(),
+            ..Track::default()
+        };
+        let on_timeline = phases.iter().map(|Ran(name, status, time_s, span)| {
+            let span = span.map(|(start_s, end_s)| Span { start_s, end_s });
+            TimelinePhase {
+                path: format!("prime.{name}"),
+                name: name.to_string(),
+                status: *status,
+                time_s: *time_s,
+                span,
+                hangers: Vec::new().into(),
+                marks: Vec::new(),
+                at_once: 1,
+                calls: Vec::new(),
+            }
+        });
+        let timeline = Timeline::new(length_s, ended, on_timeline.collect());
+        let ended_s = ended.then_some(1000.0 + length_s);
+        RunClock::new(1000.0, ended_s, &track, &timeline, usual, Vec::new())
+    }
+
+    /// `build` has run for 10 s and `check` for 5 s, 15 s into the run.
+    fn checking() -> RunClock {
+        run_clock(
+            15.0,
+            false,
+            &[
+                Ran("build", StatusKind::Done, Some(10.0), Some((0.0, 10.0))),
+                Ran("check", StatusKind::Running, Some(5.0), Some((10.0, 15.0))),
+                Ran("fix", StatusKind::Pending, None, None),
+                Ran("verify", StatusKind::Pending, None, None),
+                Ran("ship", StatusKind::Pending, None, None),
+            ],
+            &[
+                usual("build", 12.0, 10),
+                usual("check", 24.0, 10),
+                usual("fix", 17.0, 4),
+                usual("verify", 30.0, 5),
+            ],
+        )
+    }
+
+    /// Each phase's name, start, how far it has run, and end.
+    fn times(clock: &RunClock) -> Vec<(&str, f64, Option<f64>, f64)> {
+        let phases = clock.phases.iter();
+        phases
+            .map(|phase| {
+                let name = phase.name.as_str();
+                (name, phase.start_s, phase.ran_until_s, phase.end_s)
+            })
+            .collect()
+    }
+
+    /// Two seconds a column from the start of [`run_clock`]'s run.
+    const GRID: Grid = Grid {
+        from_s: 1000.0,
+        cell_s: 2.0,
+        width: 60,
+    };
+
+    /// Each piece's phase, first and last cell.
+    fn cells<'a>(clock: &'a RunClock, now_s: Option<f64>) -> Vec<(&'a str, i64, i64)> {
+        let pieces = clock.pieces(&GRID, now_s.map(|now_s| GRID.cell(now_s)));
+        let cells = pieces.into_iter().map(|piece| {
+            let name = clock.phases[piece.phase].name.as_str();
+            (name, piece.from, piece.to)
+        });
+        cells.collect()
+    }
+
+    #[test]
+    fn the_running_phase_ends_and_the_next_ones_follow_at_their_usual_times() {
+        let clock = checking();
+        assert_eq!(
+            times(&clock)[..2],
+            [
+                ("build", 1000.0, Some(1010.0), 1010.0),
+                ("check", 1010.0, Some(1015.0), 1034.0),
+            ]
+        );
+        assert_eq!(times(&clock)[2], ("verify", 1034.0, None, 1064.0));
+        assert_eq!(clock.end_s(), 1064.0);
+    }
+
+    #[test]
+    fn a_phase_that_worked_in_fewer_than_half_of_the_runs_or_has_no_usual_time_is_left_out() {
+        let clock = checking();
+        let names: Vec<&str> = times(&clock).iter().map(|phase| phase.0).collect();
+        // `verify` worked in just half of them; `ship` has no usual time.
+        assert_eq!(names, ["build", "check", "verify"]);
+    }
+
+    #[test]
+    fn a_phase_past_its_usual_time_ends_at_now_and_so_the_next_starts_there() {
+        let phases = [
+            Ran("check", StatusKind::Running, Some(40.0), Some((0.0, 40.0))),
+            Ran("verify", StatusKind::Pending, None, None),
+        ];
+        let usual = [usual("check", 24.0, 10), usual("verify", 30.0, 10)];
+        assert_eq!(
+            times(&run_clock(40.0, false, &phases, &usual)),
+            [
+                ("check", 1000.0, Some(1040.0), 1040.0),
+                ("verify", 1040.0, None, 1070.0),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_ended_run_has_nothing_ahead_and_no_skipped_phase_and_reaches_its_end() {
+        let phases = [
+            Ran("build", StatusKind::Done, Some(10.0), Some((0.0, 10.0))),
+            Ran("fix", StatusKind::Skipped, Some(0.0), Some((10.0, 10.0))),
+            Ran("check", StatusKind::Failed, Some(8.0), Some((10.0, 18.0))),
+            Ran("verify", StatusKind::Pending, None, None),
+        ];
+        let usual = [usual("check", 24.0, 10), usual("verify", 30.0, 10)];
+        assert_eq!(
+            times(&run_clock(20.0, true, &phases, &usual)),
+            [
+                ("build", 1000.0, Some(1010.0), 1010.0),
+                ("check", 1010.0, Some(1018.0), 1020.0),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_run_whose_files_are_gone_is_one_phase_without_a_name() {
+        let clock = run_clock(20.0, true, &[], &[]);
+        assert_eq!(times(&clock), [("", 1000.0, Some(1020.0), 1020.0)]);
+    }
+
+    #[test]
+    fn a_resumed_run_has_no_phase_from_before_its_own_start() {
+        // `build` ran in the run this one resumes.
+        let resumed = |check: Ran| {
+            let build = Ran("build", StatusKind::Done, Some(10.0), None);
+            let verify = Ran("verify", StatusKind::Pending, None, None);
+            let usual = [
+                usual("build", 12.0, 10),
+                usual("check", 24.0, 10),
+                usual("verify", 30.0, 10),
+            ];
+            run_clock(5.0, false, &[build, check, verify], &usual)
+        };
+        let clock = resumed(Ran(
+            "check",
+            StatusKind::Running,
+            Some(5.0),
+            Some((0.0, 5.0)),
+        ));
+        assert_eq!(
+            times(&clock),
+            [
+                ("check", 1000.0, Some(1005.0), 1024.0),
+                ("verify", 1024.0, None, 1054.0),
+            ]
+        );
+        // Nor is it ahead while none runs yet.
+        let clock = resumed(Ran("check", StatusKind::Pending, None, None));
+        assert_eq!(
+            times(&clock),
+            [
+                ("check", 1005.0, None, 1029.0),
+                ("verify", 1029.0, None, 1059.0),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_phase_leaves_the_cell_the_next_one_starts_in_to_it() {
+        let clock = checking();
+        assert_eq!(
+            cells(&clock, Some(1015.0)),
+            [("build", 0, 4), ("check", 5, 16), ("verify", 17, 32)]
+        );
+    }
+
+    #[test]
+    fn a_running_phase_reaches_the_now_line_past_what_its_run_was_read_at() {
+        let clock = checking();
+        // Read at 1015 s, drawn at 1050 s: what is ahead starts after it.
+        assert_eq!(
+            cells(&clock, Some(1050.0)),
+            [("build", 0, 4), ("check", 5, 25), ("verify", 26, 32)]
+        );
+        // The last phase has the cell the usual time ends in as well.
+        let phases = [Ran(
+            "check",
+            StatusKind::Running,
+            Some(5.0),
+            Some((0.0, 5.0)),
+        )];
+        let alone = run_clock(5.0, false, &phases, &[]);
+        assert_eq!(cells(&alone, Some(1005.0)), [("check", 0, 2)]);
+        assert_eq!(cells(&alone, Some(1009.0)), [("check", 0, 4)]);
+    }
+
+    #[test]
+    fn an_ended_run_stays_as_long_as_it_was_while_others_run() {
+        let phases = [Ran("check", StatusKind::Done, Some(8.0), Some((0.0, 8.0)))];
+        let clock = run_clock(8.0, true, &phases, &[]);
+        assert_eq!(cells(&clock, Some(1050.0)), [("check", 0, 4)]);
+        assert_eq!(cells(&clock, None), [("check", 0, 4)]);
+    }
+
+    #[test]
+    fn of_phases_that_start_in_one_cell_the_last_is_drawn() {
+        let phases = [
+            Ran("plan", StatusKind::Done, Some(0.4), Some((0.0, 0.4))),
+            Ran("prepare", StatusKind::Done, Some(0.4), Some((0.4, 0.8))),
+            Ran("build", StatusKind::Done, Some(9.2), Some((0.8, 10.0))),
+        ];
+        let clock = run_clock(10.0, true, &phases, &[]);
+        assert_eq!(cells(&clock, None), [("build", 0, 5)]);
+    }
+
+    #[test]
+    fn the_ticks_are_on_whole_steps_at_least_twelve_columns_apart() {
+        // 12 columns of 2 s are 24 s, so every 30 s.
+        let ticks = [(10, 1020.0), (25, 1050.0), (40, 1080.0), (55, 1110.0)];
+        assert_eq!(GRID.ticks(0.0), ticks);
+    }
+
+    #[test]
+    fn the_ticks_are_whole_hours_of_the_local_clock() {
+        let grid = Grid {
+            from_s: 0.0,
+            cell_s: 300.0,
+            width: 30,
+        };
+        let utc = [(0, 0.0), (12, 3600.0), (24, 7200.0)];
+        assert_eq!(grid.ticks(0.0), utc);
+        // 05:30 ahead of UTC.
+        assert_eq!(grid.ticks(19800.0), [(6, 1800.0), (18, 5400.0)]);
+    }
+
+    #[test]
+    fn the_input_of_all_runs_adds_up_in_the_columns_they_share() {
+        let run = |start_s: f64, length_s: f64, new: f64, cached: f64| RunClock {
+            start_s,
+            phases: Vec::new(),
+            input: vec![InputSpan {
+                start_s: 0.0,
+                end_s: length_s,
+                new,
+                cached,
+            }],
+        };
+        let runs = [run(1000.0, 4.0, 100.0, 0.0), run(1002.0, 2.0, 50.0, 10.0)];
+        let columns = Grid { width: 3, ..GRID }.input(runs.iter());
+        let rounded = |rates: &[f64]| rates.iter().map(|r| r.round()).collect::<Vec<_>>();
+        assert_eq!(rounded(&columns.new), [1500.0, 3000.0, 0.0]);
+        assert_eq!(rounded(&columns.cached), [0.0, 300.0, 0.0]);
+    }
+
+    #[test]
+    fn the_top_of_a_chart_is_the_next_round_rate() {
+        let tops = [0.5, 100.0, 101.0, 401.0, 601.0, 801.0, 4.1e6].map(round_top);
+        assert_eq!(tops, [1.0, 100.0, 200.0, 600.0, 800.0, 1000.0, 6e6]);
+    }
+
+    #[test]
+    fn what_stands_after_a_lane_moves_right_of_the_now_line() {
+        assert_eq!(label_cell(65, 8, None), 67);
+        assert_eq!(label_cell(65, 8, Some(60)), 67);
+        assert_eq!(label_cell(65, 8, Some(65)), 67);
+        assert_eq!(label_cell(65, 8, Some(70)), 72);
+        assert_eq!(label_cell(65, 8, Some(74)), 76);
+        assert_eq!(label_cell(65, 8, Some(75)), 67);
+    }
+
+    /// From 1000.3 s to `now_s` and 30 s on, with an ETA after it.
+    fn axis(now_s: f64) -> Axis {
+        Axis {
+            first_s: 1000.3,
+            reaches: vec![Reach {
+                end_s: now_s + 30.0,
+                label: 8,
+            }],
+            now_s: Some(now_s),
+        }
+    }
+
+    const WIDTH: usize = 100;
+
+    /// The first time shown and the time per column.
+    fn shown(window: &Window, axis: &Axis) -> (f64, f64) {
+        let grid = window.grid(axis, WIDTH);
+        (grid.from_s, grid.cell_s)
+    }
+
+    #[test]
+    fn the_axis_is_whole_from_the_first_start_to_what_stands_after_the_last_end() {
+        let window = Window::default();
+        assert_eq!(shown(&window, &axis(1100.0)), (1000.0, 2.0));
+        // 100 columns hold 90 s, the space after them and the ETA, and no
+        // second more.
+        assert_eq!(shown(&window, &axis(1060.0)), (1000.0, 1.0));
+        assert_eq!(shown(&window, &axis(1061.0)), (1000.0, 2.0));
+    }
+
+    #[test]
+    fn a_whole_axis_does_not_scroll_and_a_key_before_the_first_draw_does_nothing() {
+        let mut window = Window::default();
+        window.scroll(true);
+        window.zoom(true);
+        assert_eq!(window, Window::default());
+        let axis = axis(1100.0);
+        let whole = shown(&window, &axis);
+        window.scroll(true);
+        window.scroll(false);
+        window.zoom(false);
+        assert_eq!(shown(&window, &axis), whole);
+    }
+
+    #[test]
+    fn closer_in_now_stays_two_thirds_across_until_it_is_scrolled() {
+        let mut window = Window::default();
+        shown(&window, &axis(1100.0));
+        window.zoom(true);
+        assert_eq!(shown(&window, &axis(1100.0)), (1034.0, 1.0));
+        assert_eq!(shown(&window, &axis(1110.0)), (1044.0, 1.0));
+        window.scroll(false);
+        assert_eq!(shown(&window, &axis(1110.0)), (1032.0, 1.0));
+        assert_eq!(shown(&window, &axis(1120.0)), (1032.0, 1.0));
+    }
+
+    #[test]
+    fn scrolling_goes_an_eighth_of_the_screen_and_stops_at_both_ends() {
+        let axis = axis(1100.0);
+        let mut window = Window::default();
+        shown(&window, &axis);
+        window.zoom(true);
+        shown(&window, &axis);
+        window.scroll(true);
+        // The ETA's last column is the screen's.
+        assert_eq!(shown(&window, &axis), (1040.0, 1.0));
+        window.scroll(false);
+        assert_eq!(shown(&window, &axis), (1028.0, 1.0));
+        // Several keys between two draws.
+        (0..5).for_each(|_| window.scroll(false));
+        assert_eq!(shown(&window, &axis), (1000.0, 1.0));
+    }
+
+    #[test]
+    fn zooming_a_scrolled_clock_keeps_its_middle_and_ends_at_the_whole_axis() {
+        let axis = axis(1100.0);
+        let mut window = Window::default();
+        shown(&window, &axis);
+        window.zoom(true);
+        shown(&window, &axis);
+        window.scroll(true);
+        window.scroll(false);
+        assert_eq!(shown(&window, &axis), (1028.0, 1.0));
+        window.zoom(true);
+        assert_eq!(shown(&window, &axis), (1053.0, 0.5));
+        window.zoom(false);
+        assert_eq!(shown(&window, &axis), (1028.0, 1.0));
+        window.zoom(false);
+        assert_eq!(shown(&window, &axis), (1000.0, 2.0));
+        // And it follows now again.
+        window.zoom(true);
+        assert_eq!(shown(&window, &axis), (1034.0, 1.0));
+    }
+
+    const RUNNING: LaneRows = LaneRows {
+        running: true,
+        handled: false,
+    };
+    const FINISHED: LaneRows = LaneRows {
+        running: false,
+        handled: false,
+    };
+    const HANDLED: LaneRows = LaneRows {
+        running: false,
+        handled: true,
+    };
+
+    /// Two runs going and two finished, one with a handled failure: 13 rows
+    /// whole.
+    const FOUR: [LaneRows; 4] = [RUNNING, RUNNING, FINISHED, HANDLED];
+
+    #[test]
+    fn the_chart_of_all_runs_gives_way_first_then_the_blank_rows() {
+        let whole = |spaced: bool, chart: usize| Fold {
+            chart,
+            spaced,
+            rows: vec![3, 3, 3, 4],
+            from: 0,
+            more: 0,
+        };
+        assert_eq!(fold(&FOUR, 0, 40), whole(true, 20));
+        assert_eq!(fold(&FOUR, 0, 39), whole(true, 16));
+        assert_eq!(fold(&FOUR, 0, 24), whole(true, 4));
+        assert_eq!(fold(&FOUR, 0, 23), whole(false, 4));
+        assert_eq!(fold(&FOUR, 0, 20), whole(false, 4));
+        assert_eq!(fold(&FOUR, 0, 19), whole(false, 0));
+        assert_eq!(fold(&FOUR, 0, 14), whole(false, 0));
+    }
+
+    #[test]
+    fn running_runs_fold_to_one_row_of_input_then_finished_ones_to_their_head_row() {
+        let folded = |rows: [usize; 4]| Fold {
+            chart: 0,
+            spaced: false,
+            rows: rows.to_vec(),
+            from: 0,
+            more: 0,
+        };
+        assert_eq!(fold(&FOUR, 0, 13), folded([2, 2, 3, 4]));
+        assert_eq!(fold(&FOUR, 0, 12), folded([2, 2, 3, 4]));
+        assert_eq!(fold(&FOUR, 0, 11), folded([2, 2, 1, 1]));
+        assert_eq!(fold(&FOUR, 0, 7), folded([2, 2, 1, 1]));
+    }
+
+    #[test]
+    fn whole_runs_go_last_from_the_end_but_for_the_selected_one() {
+        let folded = |from: usize, rows: &[usize], more: usize| Fold {
+            chart: 0,
+            spaced: false,
+            rows: rows.to_vec(),
+            from,
+            more,
+        };
+        assert_eq!(fold(&FOUR, 0, 6), folded(0, &[2, 2], 2));
+        assert_eq!(fold(&FOUR, 1, 6), folded(0, &[2, 2], 2));
+        assert_eq!(fold(&FOUR, 3, 6), folded(1, &[2, 1, 1], 1));
+    }
+
+    #[test]
+    fn of_twenty_runs_the_selected_one_is_always_in_view_and_none_is_past_the_pane() {
+        let runs: Vec<LaneRows> = (0..20)
+            .map(|nth| [RUNNING, FINISHED, HANDLED][nth * 3 / 20])
+            .collect();
+        for height in 4..90 {
+            for selected in 0..runs.len() {
+                let folded = fold(&runs, selected, height);
+                let last = folded.from + folded.rows.len();
+                assert!(
+                    (folded.from..last).contains(&selected),
+                    "{selected} at {height} rows: {folded:?}"
+                );
+                assert_eq!(folded.more, runs.len() - folded.rows.len());
+                let blank = if folded.spaced { runs.len() } else { 0 };
+                let chart = match folded.chart {
+                    0 => 0,
+                    rows => rows + AXIS_ROWS,
+                };
+                let more = usize::from(folded.more > 0);
+                let heading = 1;
+                let taken = folded.rows.iter().sum::<usize>() + blank + more + heading + chart;
+                assert!(taken <= height, "{taken} of {height} rows: {folded:?}");
+            }
+        }
+    }
+}
