@@ -1848,6 +1848,21 @@ mod tests {
         assert_eq!(error_text(&error), "make failed (exit 1): red text");
     }
 
+    #[test]
+    fn the_text_after_an_escape_that_never_closes_is_kept() {
+        for (text, kept) in [
+            ("one\n\u{1b}]0;a title\ntwo\nthree", "one\n\ntwo\nthree"),
+            ("\u{1b}]0;a title\u{1b}[31mred\u{1b}[0m\ntwo", "red\ntwo"),
+            // The second title's end isn't the first one's.
+            ("\u{1b}]0;a\ntwo\n\u{1b}]0;b\u{7}three", "\ntwo\nthree"),
+            ("\u{1b}Pq#0\ntwo", "\ntwo"),
+            ("one\u{1b}]0;a title", "one"),
+        ] {
+            assert_eq!(body_of(&json!(text)), Body::Text(kept.to_string()));
+        }
+        assert_eq!(value_line(&json!("\u{1b}]0;a title\ntwo"), true), "two");
+    }
+
     /// 2,000 stored values, half of them in a running loop's passes,
     /// are listed well within a redraw interval.
     #[test]
