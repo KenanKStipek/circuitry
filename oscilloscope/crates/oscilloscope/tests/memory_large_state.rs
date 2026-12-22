@@ -171,6 +171,11 @@ fn write_run(dir: &Path, state_bytes: usize) -> u64 {
     let state = json!({
         "input": {"stages": (0..STAGES).map(|s| format!("s{s}")).collect::<Vec<_>>()},
         "_run_id": "memory-865",
+        "runtime": {"last_run": {
+            "run_id": "memory-865",
+            "started_at": ts(0),
+            "completed_at": ts(wrapup_at + 2),
+        }},
         "prime": {
             "value": true,
             "meta": {"created_at": ts(0), "completed_at": ts(wrapup_at + 1), "flow": "chain"},

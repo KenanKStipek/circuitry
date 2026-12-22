@@ -5142,7 +5142,10 @@ fn run_tui_watch(
                     );
                     // The finished screen and the run-end line are
                     // this run's too, for the same reason.
-                    if let Some(state) = ended_state.cloned().or(last_live) {
+                    if let Some(state) = out_state
+                        .filter(|state| is_ended_state_of_run(state, current_run_id.as_deref()))
+                        .or(last_live)
+                    {
                         last_state = Some(state);
                     }
                     push_run_end_story_line(
