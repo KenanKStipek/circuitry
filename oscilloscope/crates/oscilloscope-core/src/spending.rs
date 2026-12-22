@@ -556,6 +556,7 @@ impl SpendingSource<'_> {
             // The calls by the step they are under, in the order those
             // started.
             let mut steps: Vec<(&str, Vec<&Call>)> = Vec::new();
+            let mut index_of: HashMap<&str, usize> = HashMap::new();
             for &call in calls {
                 let Some(under) = call
                     .path
@@ -565,10 +566,11 @@ impl SpendingSource<'_> {
                     continue;
                 };
                 let step = under.split('.').next().unwrap_or(under);
-                match steps.iter_mut().find(|(name, _)| *name == step) {
-                    Some((_, of_step)) => of_step.push(call),
-                    None => steps.push((step, vec![call])),
-                }
+                let index = *index_of.entry(step).or_insert_with(|| {
+                    steps.push((step, Vec::new()));
+                    steps.len() - 1
+                });
+                steps[index].1.push(call);
             }
             let is_pass = |step: &str| step.starts_with("iter_");
             let passes = steps.iter().any(|(step, _)| is_pass(step));
@@ -1147,6 +1149,24 @@ mod tests {
         assert_eq!(rows(&format!("{ASK}{inner}")), 40);
         let decision = "      - type: if\n        if: {mode: model, template: \"Is it done?\"}\n        then:\n          - {type: tool, name: write, provider: shell, params: {command: \"true\", allowed_commands: [\"true\"]}}\n";
         assert_eq!(rows(&format!("{ASK}{decision}")), 40);
+    }
+
+    /// Ten times the passes take about ten times as long; looking each
+    /// one's row up among all the earlier rows takes over twenty times.
+    #[test]
+    fn a_loop_of_5000_passes_is_grouped_in_near_linear_time() {
+        let fastest = |passes| {
+            let build = || loop_rows(&format!("{ASK}{CHECK}"), passes, &["ask", "check"]);
+            let runs = (0..5).map(|_| build());
+            let took = runs.map(|(rows, took)| {
+                assert_eq!(rows.len() as u64, passes);
+                took.as_secs_f64()
+            });
+            took.fold(f64::MAX, f64::min)
+        };
+        let (few, many) = (fastest(500), fastest(5000));
+        eprintln!("500 passes: {few:.4}s, 5000 passes: {many:.4}s");
+        assert!(many < 16.0 * few, "{:.1} times as long", many / few);
     }
 
     /// The figures of `design/fixtures/lanes` at the moment `which`,
