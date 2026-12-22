@@ -2342,7 +2342,8 @@ came back, since the end is what the column cuts.
 When the only running call is an agent with a live record
 (`Track::lone_agent`), `Record::lone_agent` has its row and its tool
 calls. `record::add_transcript` reads them from the agent's transcript,
-through the same cache as the Flow (`App::running_transcripts`). Two or
+through the same cache as the Flow and the Signal
+(`App::running_transcripts`; Runs has one for each run). Two or
 more finished reads and searches in a row are one `CallRow::Reads`; a
 failed or stopped one keeps its own row. `RecordAgent::latest_calls`
 gives the last eight rows and the text that counts the calls without a
@@ -2366,7 +2367,10 @@ document names. `observe::read_step_transcript`, which every screen reads
 a transcript with, leaves out the lines older than the step's start
 (`StepTranscript::started`) and, once it has finished, those later than
 its end (`StepTranscript::finished`). A retry keeps the step's start, so
-the lines of its earlier attempts stay. On the Tape and the Flow the
+the lines of its earlier attempts stay. The Store's Files need the whole
+file, so `transcript_files::TranscriptFiles` reads it as it grows, and
+`data_store::written_files` keeps the calls between the same two times.
+On the Tape and the Flow the
 detail pane takes the view the list has just read, so both show one
 state of the file; the full-screen step reads the whole file.
 

@@ -25,7 +25,7 @@ impl TranscriptFiles {
     /// The finished `write` and `edit` calls in `transcript`, the first
     /// one first. An earlier run's calls are among them when the document
     /// names the transcript; `data_store::build_data_store` lists only
-    /// those from the step's own start on.
+    /// those between the step's own start and its end.
     pub fn file_calls(&mut self, transcript: &str) -> Vec<FileCall> {
         let read = self.read.entry(transcript.to_string()).or_default();
         // A transcript that can't be read leaves what was read of it.
