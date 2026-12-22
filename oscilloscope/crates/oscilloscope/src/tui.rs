@@ -16166,9 +16166,10 @@ fn draw_flow_selected_pane(
     let title = if start_selected {
         "Start · Selected".to_string()
     } else if let Some(pass) = &screen.selected_pass {
-        match &pass.band_lane_title {
-            Some(lane_title) => format!("{lane_title} · Selected"),
-            None => format!("Pass {} · {} · Selected", pass.index, pass.label),
+        match (&pass.band_lane_title, &pass.label) {
+            (Some(lane_title), _) => format!("{lane_title} · Selected"),
+            (None, Some(label)) => format!("Pass {} · {label} · Selected", pass.index),
+            (None, None) => format!("Pass {} · Selected", pass.index),
         }
     } else if let Some(step) = &screen.selected_step {
         format!("{} · Selected", step.breadcrumb)
@@ -16257,6 +16258,23 @@ fn pad_line_to_width(line: Line<'static>, width: usize, fallback_fg: Color) -> L
     Line::from(spans)
 }
 
+/// The longest step name the pass pane's key column shows whole; a
+/// longer one is cut with `⋯`.
+const PASS_STEP_NAME_MAX: usize = 16;
+
+/// One key of the pass pane, padded to `column` cells. A key that
+/// fills the column still keeps two cells before its value.
+fn pass_pane_key(key: &str, column: usize, ctx: &DrawCtx) -> Span<'static> {
+    use oscilloscope_core::names::{display_width, truncate_display_width};
+    let key = truncate_display_width(key, PASS_STEP_NAME_MAX);
+    let used = display_width(&key);
+    let gap = if used < column { column - used } else { 2 };
+    Span::styled(
+        format!("{key}{}", " ".repeat(gap)),
+        Style::default().fg(ctx.theme.fg_muted),
+    )
+}
+
 /// `Pass N · label · Selected`'s own body (DESIGN.md §2.3): Status
 /// (the pass's own currently active step, with its elapsed time and
 /// slot), one row per named step the pass ran with its tokens and
@@ -16269,18 +16287,20 @@ fn selected_pass_lines(
 ) -> Vec<Line<'static>> {
     // Below the three-pane threshold (DESIGN.md's own §5, 100×30),
     // the pane's own label column narrows and "vs usual" drops --
-    // the same cramping the Tape's own rows take at this width.
-    let label_width = if wide { 9 } else { 7 };
+    // the same cramping the Tape's own rows take at this width. A
+    // step name too long for the column widens it (issue #947).
+    let label_width = pass
+        .steps
+        .iter()
+        .map(|s| oscilloscope_core::names::display_width(&s.label).min(PASS_STEP_NAME_MAX) + 2)
+        .fold(if wide { 9 } else { 7 }, usize::max);
     let mut lines = Vec::new();
     use oscilloscope_core::render::RowKind;
     let glyph = tape_glyph(RowKind::Unknown, pass.active_status.kind);
     let glyph_style = tape_glyph_style(RowKind::Unknown, pass.active_status.kind, ctx.theme);
     let status_word = tape_status_kind_word(pass.active_status.kind);
     let mut status_spans = vec![
-        Span::styled(
-            format!("{:<label_width$}", "Status"),
-            Style::default().fg(ctx.theme.fg_muted),
-        ),
+        pass_pane_key("Status", label_width, ctx),
         Span::styled(format!("{glyph} {status_word}  "), glyph_style),
     ];
     let mut detail = pass.active_label.clone();
@@ -16296,10 +16316,7 @@ fn selected_pass_lines(
     status_spans.push(Span::styled(detail, Style::default().fg(ctx.theme.text)));
     lines.push(Line::from(status_spans));
     for step in &pass.steps {
-        let label_span = Span::styled(
-            format!("{:<label_width$}", step.label),
-            Style::default().fg(ctx.theme.fg_muted),
-        );
+        let label_span = pass_pane_key(&step.label, label_width, ctx);
         if let Some(count) = &step.loop_count_text {
             // DESIGN.md §6.3g: a loop step of a selected band lane
             // reads its own pass count, exactly as a running loop's
@@ -16370,12 +16387,14 @@ fn selected_pass_lines(
                     format!("{pct:+.0}% "),
                     tape_deviation_style(pct, ctx.theme),
                 ));
-                if wide {
+                let vs_usual = format!(
+                    "vs usual {}",
+                    oscilloscope_core::format::format_tokens(usual)
+                );
+                let used: usize = spans.iter().map(|s| s.content.chars().count()).sum();
+                if wide && used + vs_usual.chars().count() <= content_width {
                     spans.push(Span::styled(
-                        format!(
-                            "vs usual {}",
-                            oscilloscope_core::format::format_tokens(usual)
-                        ),
+                        vs_usual,
                         Style::default().fg(ctx.theme.fg_muted),
                     ));
                 }
@@ -16386,10 +16405,7 @@ fn selected_pass_lines(
     if let Some(step) = pass.steps.last() {
         if let Some(produced) = &step.produced {
             lines.push(Line::from(vec![
-                Span::styled(
-                    format!("{:<label_width$}", "Produced"),
-                    Style::default().fg(ctx.theme.fg_muted),
-                ),
+                pass_pane_key("Produced", label_width, ctx),
                 Span::styled(produced.clone(), Style::default().fg(ctx.theme.text)),
             ]));
         }
@@ -20026,7 +20042,7 @@ mod flow_layout_tests {
         };
         let pass = oscilloscope_core::screens::SelectedPass {
             index: 0,
-            label: "iter_0".to_string(),
+            label: Some("iter_0".to_string()),
             band_lane_title: None,
             active_label: "Draft".to_string(),
             active_status: oscilloscope_core::model::RowStatus {
@@ -20075,7 +20091,7 @@ mod flow_layout_tests {
         };
         let pass = oscilloscope_core::screens::SelectedPass {
             index: 0,
-            label: "iter_0".to_string(),
+            label: Some("iter_0".to_string()),
             band_lane_title: None,
             active_label: "Draft".to_string(),
             active_status: oscilloscope_core::model::RowStatus {
@@ -31458,6 +31474,82 @@ effects:
                 .find(|r| r.contains(joint))
                 .unwrap_or_else(|| panic!("no {joint} lane: {rows:#?}"));
             assert!(lane.contains(time), "{lane}");
+        }
+    }
+
+    /// Issue #947: a long step name never runs into its value, and
+    /// the pane's title names the pass once.
+    #[test]
+    fn the_pass_pane_keeps_two_cells_after_every_key_and_names_the_pass_once() {
+        let long = "a_step_name_of_thirty_letters_";
+        assert_eq!(long.len(), 30);
+        let plan = plan_of(&format!(
+            r#"
+effects:
+  - name: names
+    type: tool
+    provider: json
+    params: {{mode: parse, input: "[1, 2]"}}
+  - name: repos
+    type: loop
+    flow: tree
+    max_concurrency: 2
+    each: {{in: "prime.names.value", as: repo}}
+    body:
+      - name: plan_files
+        type: prompt
+        provider: ollama
+        model: m
+        template: "hi"
+      - name: {long}
+        type: prompt
+        provider: ollama
+        model: m
+        template: "hi"
+"#
+        ));
+        let at = |s: u64| format!("2026-01-01T00:00:{s:02}Z");
+        let done = |from: u64, to: u64| {
+            serde_json::json!({"value": "planned", "meta": {
+                "created_at": at(from), "completed_at": at(to), "provider": "ollama",
+                "tokens_sent": 29_900, "tokens_received": 162,
+            }})
+        };
+        let state = |labels: serde_json::Value| {
+            serde_json::json!({"prime": {
+                "value": null,
+                "meta": {"created_at": at(0)},
+                "names": {"value": [1, 2], "meta": {
+                    "created_at": at(0), "completed_at": at(0), "provider": "json",
+                }},
+                "repos": {
+                    "value": null,
+                    "meta": {"created_at": at(0), "mode": "each", "pass_labels": labels},
+                    "iter_0": {"plan_files": done(0, 20), long: done(20, 45)},
+                },
+            }})
+        };
+        for size in [(80, 60), (120, 60), (187, 61)] {
+            for (labels, title) in [
+                (serde_json::json!([]), "─ Pass 1 · Selected ─"),
+                (serde_json::json!(["pass 1"]), "─ Pass 1 · Selected ─"),
+                (
+                    serde_json::json!(["repo-a"]),
+                    "─ Pass 1 · repo-a · Selected ─",
+                ),
+            ] {
+                let mut app = App::new(false);
+                app.selected_path = Some("prime.repos.iter_0".to_string());
+                let rows = flow_screen_rows(&plan, &state(labels), &at(46), &mut app, size);
+                assert!(rows.iter().any(|r| r.contains(title)), "{title}: {rows:#?}");
+                for key in ["Status", "Plan_files", "A_step_name_of_⋯", "Produced"] {
+                    let row = rows
+                        .iter()
+                        .find(|r| r.starts_with(&format!("│ {key}")))
+                        .unwrap_or_else(|| panic!("no {key} row: {rows:#?}"));
+                    assert!(row.starts_with(&format!("│ {key}  ")), "{size:?} {row}");
+                }
+            }
         }
     }
 

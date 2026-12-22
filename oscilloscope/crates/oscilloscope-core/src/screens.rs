@@ -6207,7 +6207,9 @@ pub struct SelectedPassStep {
 #[derive(Debug, Clone, PartialEq)]
 pub struct SelectedPass {
     pub index: usize,
-    pub label: String,
+    /// The pass's own label, or the `each` item it ran for; `None`
+    /// with neither, and the title reads the pass number alone.
+    pub label: Option<String>,
     /// A selected band lane's own title (DESIGN.md §6.3g: "the pane
     /// today's code draws for a selected pass, for that branch") --
     /// the branch's own name, standing in for `Pass N · label` whole,
@@ -6426,6 +6428,7 @@ fn build_selected_pass(
     rows: &[Row],
     flat: &BTreeMap<String, NodeMeta>,
     plan: &PlanTree,
+    model: &RunModel,
     header: &Header,
     state: Option<&Value>,
 ) -> Option<SelectedPass> {
@@ -6433,8 +6436,9 @@ fn build_selected_pass(
     let loop_path = pass_path.rsplit_once('.').map(|(p, _)| p)?;
     let index_str = pass_path.rsplit('.').next()?.strip_prefix("iter_")?;
     let pass_index: u64 = index_str.parse().ok()?;
-    let label = crate::rail::pass_each_value(loop_path, pass_index, plan, state)
-        .unwrap_or_else(|| format!("pass {}", pass_index + 1));
+    let label = tape_pass_label(model, loop_path, pass_index, flat.get(loop_path))
+        .or_else(|| crate::rail::pass_each_value(loop_path, pass_index, plan, state))
+        .filter(|label| !label.eq_ignore_ascii_case(&format!("pass {}", pass_index + 1)));
     let children: Vec<&Row> = rows
         .iter()
         .filter(|r| r.depth == pass_row.depth + 1 && r.path.starts_with(&format!("{pass_path}.")))
@@ -6587,7 +6591,7 @@ fn build_selected_band_lane(
     let steps = selected_pass_steps(&children, flat, plan, header);
     Some(SelectedPass {
         index: 0,
-        label: lane_name.to_string(),
+        label: None,
         band_lane_title: Some(lane_name.to_string()),
         active_label: active.map(|r| r.label.clone()).unwrap_or_default(),
         active_status: active.map(|r| r.status.clone()).unwrap_or(RowStatus {
@@ -6711,7 +6715,7 @@ pub fn build_flow(
         })
     });
     let selected_pass = pass_path
-        .and_then(|p| build_selected_pass(&p, rows, flat, plan, header, state))
+        .and_then(|p| build_selected_pass(&p, rows, flat, plan, model, header, state))
         .or_else(|| {
             let (p, name) = selected_path.zip(selected_band_lane)?;
             build_selected_band_lane(p, &name, rows, flat, plan, header)

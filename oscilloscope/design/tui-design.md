@@ -478,7 +478,9 @@ height:
 **Below the rail.** A selected step keeps its own pane as before, starting with the step's own `description:`,
 wrapped to the pane, when the effect has one, as the Tape's detail pane does; a container has none. A selected
 lane gets the pass pane instead (`tests · Selected` in `flow--parallel--187x61`: Status, one line per step,
-Produced), `Pass 1 · cats · Selected` the same pane for an each loop's own lane. The **Story** pane: the run's decisions and failures as a
+Produced), `Pass 1 · cats · Selected` the same pane for an each loop's own lane. Its title reads the pass's own
+label, or else its `each` item, and `Pass 1 · Selected` with neither; its key column widens to two cells past the
+longest step name, a name over 16 cells cut with `⋯`. The **Story** pane: the run's decisions and failures as a
 short log (`■ run started · ochre-desert`, `◆ gate → then`, `⟳ drafts · 3 passes · 2 wide`) -- a sequential
 loop's own line says nothing about its width, a parallel section's keeps it.
 
