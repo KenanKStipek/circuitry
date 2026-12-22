@@ -133,7 +133,7 @@ mod tests {
             edited: false,
             at: "2026-01-01T00:00:11Z".to_string(),
         };
-        assert_eq!(read.file_calls(name), [plan.clone()]);
+        assert_eq!(read.file_calls(name), std::slice::from_ref(&plan));
         let ended = end(4, true);
         let (half, rest) = ended.split_at(20);
         file.write_all(half.as_bytes()).unwrap();
