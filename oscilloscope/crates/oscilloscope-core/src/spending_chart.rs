@@ -78,9 +78,14 @@ impl ChartView {
         self.zoom.filter(|&step| Self::shorter_than_run(step, size))
     }
 
-    /// The run's last column.
-    fn last_column(window: Window, size: ChartSize) -> usize {
-        ((size.length_s / window.column_s.max(1e-9)).ceil() as usize).saturating_sub(1)
+    /// The run's last column. On the whole run it is the chart's, which
+    /// a division by the column's length can round past.
+    fn last_column(&self, window: Window, size: ChartSize) -> usize {
+        let columns = match self.zoom_step(size) {
+            None => size.width,
+            Some(_) => (size.length_s / window.column_s).ceil() as usize,
+        };
+        columns.saturating_sub(1)
     }
 
     fn column_of(at_s: f64, window: Window) -> usize {
@@ -96,7 +101,7 @@ impl ChartView {
             column_s: ZOOM_STEPS[step].0,
             ..whole
         };
-        let latest = (Self::last_column(window, size) + 1).saturating_sub(size.width);
+        let latest = (self.last_column(window, size) + 1).saturating_sub(size.width);
         window.first = match self.cursor_s {
             None => latest,
             Some(at_s) => {
@@ -112,7 +117,7 @@ impl ChartView {
     /// The cursor's column on the chart, and the time of its middle.
     pub fn cursor(&self, size: ChartSize) -> Option<(usize, f64)> {
         let window = self.window(size);
-        let last = Self::last_column(window, size);
+        let last = self.last_column(window, size);
         let column = Self::column_of(self.cursor_s?, window).min(last);
         let middle_s = (column as f64 + 0.5) * window.column_s;
         Some((column.checked_sub(window.first)?, middle_s))
@@ -143,7 +148,7 @@ impl ChartView {
             return;
         }
         let window = self.window(size);
-        let now = Self::last_column(window, size) + usize::from(size.ended);
+        let now = self.last_column(window, size) + usize::from(size.ended);
         let from = self.cursor(size).map_or(now, |(x, _)| window.first + x);
         let to = from.saturating_add_signed(by);
         self.first = Some(window.first);
@@ -248,6 +253,21 @@ mod tests {
         assert_eq!(view.cursor(ended).map(|(x, _)| x), Some(99));
         view.move_cursor(1, ended);
         assert_eq!(view.cursor(ended), None);
+    }
+
+    #[test]
+    fn the_cursor_stays_on_the_chart_where_the_division_rounds_up() {
+        let run = ChartSize {
+            length_s: 49.0,
+            width: 44,
+            ended: true,
+        };
+        assert!(run.length_s / Window::whole(run.length_s, run.width).column_s > 44.0);
+        let mut view = ChartView::default();
+        view.move_cursor(-1, run);
+        assert_eq!(view.cursor(run).map(|(x, _)| x), Some(43));
+        view.move_cursor(1, run);
+        assert_eq!(view.cursor(run), None);
     }
 
     #[test]
