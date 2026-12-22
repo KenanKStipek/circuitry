@@ -686,7 +686,7 @@ it. `/` is in Help only, and so is `y` at 80 columns.
 ### 2.5 Runs
 
 ```text
- osi  Runs · ● 3 Running · ✓ 1 Ended · ✗ 1 Failed                                                       RUNS    17:49:30
+ osi  Runs · ● 3 Running · ✓ 1 Ended · ✗ 1 Failed                                                      RUNS    17:49:30
 ╭─ Runs ───────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
 │     RUN                DOCUMENT      TIME   TOKENS  USUAL    COST  EFFECTS    ENDS                                   │
 │ ❯ ● Delivery windows   change.yml   2m04s   1.7 Mt    +0%  ≥$1.79    90/98    ETA   17:49:46 · ~16s left             │
@@ -715,7 +715,7 @@ it. `/` is in Help only, and so is `y` at 80 columns.
 │ Totals ≈↑6.2M ↓41.8k · 6.2 Mt  across 5 runs  first ends 17:49:46  last ends 17:50:57  Cost ≥$6.30                   │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
  ✓ Order status · build › repo-a › edit_files › src/orders/mapper.cs › edit finished · ↑28.5k ↓238 · 0.4s ago
- ↑↓ Select  enter Open  t Timeline  x Dismiss                                                             ? Help  q Quit
+ ↑↓ Select  enter Open  t Timeline  x Dismiss                                                            ? Help  q Quit
 ```
 *`frames/runs--five--120x30.mock` · [png](frames/runs--five--120x30.png)*
 
@@ -816,7 +816,7 @@ earlier run's are in its history record (`HistoryRecord.label` and the fields be
 the clock `←→` scroll and `+/-` zoom.
 
 ```text
- osi  Runs · ● 3 Running · ✓ 1 Ended · ✗ 1 Failed               RUNS    17:49:30
+ osi  Runs · ● 3 Running · ✓ 1 Ended · ✗ 1 Failed              RUNS    17:49:30
 ╭─ Runs ───────────────────────────────────────────────────────────────────────╮
 │ ❯ ● Delivery windows  2m04s   1.7 Mt   ≥$1.79   ETA   17:49:46 · ~16s left   │
 │     ✓✓✓✓✓✓●··· 7/10 verify 15.4s of ~30s   next ship <1s · 2 more            │
@@ -839,7 +839,7 @@ the clock `←→` scroll and `+/-` zoom.
 │ Totals 6.2 Mt  first ends 17:49:46  last ends 17:50:57  Cost ≥$6.30          │
 ╰──────────────────────────────────────────────────────────────────────────────╯
  ✓ Order status · build › ⋯ › src/orders/mapper.cs › edit finished · 0.4s ago
- ↑↓ Select  enter Open  t Timeline  x Dismiss                     ? Help  q Quit
+ ↑↓ Select  enter Open  t Timeline  x Dismiss                    ? Help  q Quit
 ```
 *`frames/runs--five--80x24.mock` · [png](frames/runs--five--80x24.png)*
 

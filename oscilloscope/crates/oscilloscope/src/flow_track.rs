@@ -294,15 +294,14 @@ pub(crate) fn doing_spans(row: &OpenRow, styles: &Styles, theme: &Theme) -> Span
             }
         }
         Doing::Call(kind, parts) => {
-            let live = edge_style(row.status) == EdgeStyle::Live;
-            let (kind_style, text) = if live {
-                (styles.accent, styles.text)
-            } else {
-                (styles.muted, styles.muted)
+            let (kind_style, dot, text) = match edge_style(row.status) {
+                EdgeStyle::Live => (styles.accent, styles.dim, styles.text),
+                EdgeStyle::Past => (styles.muted, styles.dim, styles.muted),
+                EdgeStyle::Ahead => (styles.muted, styles.muted, styles.muted),
             };
             out.push((kind.to_string(), kind_style));
             if !parts.is_empty() {
-                out.push((" · ".to_string(), styles.dim));
+                out.push((" · ".to_string(), dot));
                 out.push((parts.join(" · "), text));
             }
         }

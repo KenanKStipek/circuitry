@@ -23923,8 +23923,10 @@ mod tape_frame_goldens {
         let end = node["meta"]["completed_at"].as_str().unwrap().to_string();
         let error = node["meta"]["error"].clone();
         stop_state_at(&mut run.state, &end);
+        // A failure ends every step that had started, its containers
+        // and the calls beside it too, and the engine counts them all.
         let mut totals = serde_json::json!({
-            "effects_run": run.events.iter().filter(|e| e["ev"] == "end").count(),
+            "effects_run": run.events.iter().filter(|e| e["ev"] == "start").count(),
         });
         for key in ["tokens_sent", "tokens_received", "cost_usd"] {
             totals[key] = sum_of(&run.state["prime"], key);
@@ -23951,7 +23953,7 @@ mod tape_frame_goldens {
         for part in std::fs::read_dir(lanes_fixture_dir().join("parts")).unwrap() {
             let part = part.unwrap();
             let text = std::fs::read_to_string(part.path()).unwrap();
-            let text = text.replace("on_error: continue", "on_error: halt");
+            let text = text.replace("on_error: continue", "on_error: fail");
             std::fs::write(dir.path().join("parts").join(part.file_name()), text).unwrap();
         }
         for file in ["change.yml", "config.json", "replies.yaml"] {

@@ -20,7 +20,7 @@ use oscilloscope_core::runs::{
     EarlierRun, FailedStep, LaneRow, RunBlock, RunState, RunsScreen, ahead, lane_rows, longest,
     place, seconds_between,
 };
-use oscilloscope_core::track::{Doing, OpenRow, Track, rows_wanted};
+use oscilloscope_core::track::{Doing, OpenRow, Track};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
@@ -158,9 +158,11 @@ fn failure_text(name: &str, error: &str) -> String {
     }
 }
 
-/// `38s`, `2m05s`: an age in whole seconds.
+/// `38s`, `2m05s`: the difference of the two clock times as shown, in
+/// whole seconds.
 fn age(from: &str, now: &str) -> Option<String> {
-    let seconds = seconds_between(from, now)?.max(0.0).round();
+    let second = |ts: &str| Some(parse_instant(ts)?.timestamp());
+    let seconds = (second(now)? - second(from)?).max(0) as f64;
     Some(if seconds < 60.0 {
         format!("{seconds}s")
     } else {
@@ -265,7 +267,7 @@ impl View<'_> {
                     &format::format_usual_deviation(pct),
                     bold(tape_deviation_style(pct, self.theme())),
                 ),
-                None => row.right(end, "—", styles.muted),
+                None => row.right(end, "—", styles.dim),
             }
         }
         let cost = header.cost.map_or_else(
@@ -691,12 +693,10 @@ fn list_rows(
         let opened = (wide && screen.running.len() == 1).then(|| {
             let groups = [screen.finished.len() * 2, screen.earlier.len()];
             let below: usize = groups.iter().filter(|n| **n > 0).map(|n| n + 2).sum();
-            let wanted = run.track.opened.iter().map(|o| 1 + rows_wanted(&o.rows));
             let track_rows = view.running_rows(run, Some(0)).len();
             height
                 .saturating_sub(below + 1 + track_rows)
                 .max(OPENED_MIN)
-                .min(wanted.sum())
         });
         out.extend(view.running_rows(run, opened));
         if i == cursor {
@@ -1262,9 +1262,12 @@ mod tests {
     }
 
     #[test]
-    fn an_age_is_in_whole_seconds() {
+    fn an_age_is_the_difference_of_the_clock_times_as_shown() {
         let now = "2026-01-01T00:02:05.400Z";
         assert_eq!(age("2026-01-01T00:01:27Z", now).as_deref(), Some("38s"));
         assert_eq!(age("2026-01-01T00:00:00Z", now).as_deref(), Some("2m05s"));
+        // 2m05.4s - 27.9s is 37.5s; the clocks read 02:05 and 01:27.
+        let from = "2026-01-01T00:01:27.900Z";
+        assert_eq!(age(from, now).as_deref(), Some("38s"));
     }
 }

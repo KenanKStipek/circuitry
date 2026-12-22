@@ -12,7 +12,7 @@ use crate::model::{NodeMeta, RunModel, RunStatus, StatusKind};
 use crate::phase::PhaseUsual;
 use crate::plan::PlanTree;
 use crate::rail::{Ctx, pass_display_name};
-use crate::render::{Header, RenderState, Row};
+use crate::render::{Header, RenderState, Row, RowKind, row_kind_for};
 use crate::screens::SignalLastFinished;
 use crate::track::{Doing, OpenRow, Track, is_live};
 
@@ -90,14 +90,13 @@ pub fn build_block(
         _ => RunState::Failed,
     };
     // A failed run's row says what failed instead.
-    let said = model
-        .latest_report()
-        .filter(|_| state_of_run != RunState::Failed);
-    let said = said
-        .map(|report| {
-            let words: Vec<&str> = report.message.split_whitespace().collect();
-            words.join(" ")
+    let said = (state_of_run != RunState::Failed)
+        .then(|| match model.latest_report() {
+            Some(report) => Some(report.message.as_str()),
+            None => report_in_state(&flat, plan),
         })
+        .flatten()
+        .map(|message| message.split_whitespace().collect::<Vec<_>>().join(" "))
         .filter(|text| !text.is_empty());
     RunBlock {
         key: identity.key,
@@ -117,6 +116,17 @@ pub fn build_block(
         track,
         header,
     }
+}
+
+/// The last report's message as the state has it, for a run without an
+/// events file.
+fn report_in_state<'a>(flat: &BTreeMap<String, NodeMeta<'a>>, plan: &PlanTree) -> Option<&'a str> {
+    let ended = flat.iter().filter_map(|(path, node)| {
+        let at = crate::diff::parse_instant(node.completed_at.as_deref()?)?;
+        (row_kind_for(path, plan, flat) == RowKind::Report).then_some((at, node.value))
+    });
+    let (_, last) = ended.max_by_key(|(at, _)| *at)?;
+    last.get("message")?.as_str()
 }
 
 /// A run of the history that isn't among the finished ones.
@@ -262,35 +272,26 @@ pub struct NamedRun<'a> {
     pub run_id: Option<&'a str>,
 }
 
-/// The RUN column. A run started with `--label` has its label, with the
-/// generated name behind it where another of `runs` has the same one.
-/// Any other has its document's file name and the generated name,
-/// `change · misty-spruce`: the engines label such a run with the
-/// document's `name:`, which is mostly the file's own.
+/// The RUN column. A run has its label, with the generated name behind
+/// it where another of `runs` has the same one (`change · misty-spruce`:
+/// the engines label a run started without `--label` with the document's
+/// `name:`). A run without a label has its document's file name and the
+/// generated name.
 pub fn run_names(runs: &[NamedRun]) -> Vec<String> {
-    let stem = |run: &NamedRun| {
-        let name = file_name(run.document?);
-        let stem = name.strip_suffix(".yml").or(name.strip_suffix(".yaml"));
-        Some(stem.unwrap_or(&name).to_string())
-    };
-    let own_label = |run: &NamedRun| {
-        run.label
-            .filter(|label| stem(run).as_deref() != Some(*label))
-            .is_some()
-    };
-    let ids: Vec<_> = runs
-        .iter()
-        .map(|run| (run.label.filter(|_| own_label(run)), run.run_id))
-        .collect();
+    let ids: Vec<_> = runs.iter().map(|run| (run.label, run.run_id)).collect();
     let distinct = crate::names::disambiguated_names(&ids);
     runs.iter()
         .zip(distinct)
         .map(|(run, distinct)| {
-            let stem = || stem(run).unwrap_or_else(|| "—".to_string());
+            if let (Some(_), Some(name)) = (run.label, &distinct) {
+                return name.clone();
+            }
+            let name = run.document.map_or_else(|| "—".to_string(), file_name);
+            let stem = name.strip_suffix(".yml").or(name.strip_suffix(".yaml"));
+            let stem = stem.unwrap_or(&name);
             match distinct {
-                Some(name) if own_label(run) => name,
-                Some(generated) => format!("{} · {generated}", stem()),
-                None => stem(),
+                Some(generated) => format!("{stem} · {generated}"),
+                None => stem.to_string(),
             }
         })
         .collect()
@@ -609,6 +610,7 @@ mod tests {
             run(None, change, Some("b")),
             // `name: change` in the document, and no `--label`.
             run(Some("change"), change, Some("c")),
+            run(Some("change"), change, Some("f")),
             run(Some("nightly"), change, Some("d")),
             run(Some("nightly"), change, Some("e")),
             run(None, change, None),
@@ -618,6 +620,7 @@ mod tests {
             "Cart totals".to_string(),
             format!("change · {}", generated("b")),
             format!("change · {}", generated("c")),
+            format!("change · {}", generated("f")),
             format!("nightly · {}", generated("d")),
             format!("nightly · {}", generated("e")),
             "change".to_string(),
