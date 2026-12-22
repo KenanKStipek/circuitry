@@ -2363,8 +2363,8 @@ fn build_flow_screen_if_active(
             // step that happens to be running in some other pass.
             None
         } else {
-            // Following selects the first running row below the
-            // rule, else whichever step is running.
+            // Following selects the first running pass or call below
+            // the rule, else whichever step is running.
             oscilloscope_core::track::followed_row(&oscilloscope_core::rail::build_level_track(
                 &render_state.unfolded_rows,
                 &flat,

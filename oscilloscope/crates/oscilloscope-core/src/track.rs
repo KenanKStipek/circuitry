@@ -676,14 +676,22 @@ fn agent_doing(row: &Row, node: Option<&NodeMeta>, ctx: &Ctx<'_>) -> Vec<String>
     out
 }
 
-/// What following selects: the first running row below the rule, a
-/// lane or the only running call.
+/// What following selects: the first running pass or call below the
+/// rule, however deep it lies, else the first running row.
 pub fn followed_row(track: &Track) -> Option<&str> {
-    track
-        .opened
-        .iter()
-        .flat_map(|o| o.rows.iter())
-        .find(|r| is_live(r.status))
+    fn work(rows: &[OpenRow]) -> Option<&OpenRow> {
+        rows.iter().filter(|r| is_live(r.status)).find_map(|r| {
+            if r.kind == RowKind::Pass || matches!(r.doing, Doing::Call(..)) {
+                Some(r)
+            } else {
+                work(&r.children)
+            }
+        })
+    }
+    let rows = || track.opened.iter().map(|o| o.rows.as_slice());
+    rows()
+        .find_map(work)
+        .or_else(|| rows().flatten().find(|r| is_live(r.status)))
         .map(|r| r.path.as_str())
 }
 
@@ -1012,6 +1020,52 @@ mod tests {
                 Shown::More(text) => format!("{}{text}", r.joint),
             })
             .collect()
+    }
+
+    /// The pass or call that runs is followed, not the branch it is in.
+    #[test]
+    fn following_selects_the_first_running_pass_or_call_at_any_depth() {
+        let follow = |rows: Vec<OpenRow>| {
+            let track = Track {
+                opened: vec![Opened {
+                    phase: "check".to_string(),
+                    name: "check".to_string(),
+                    section: None,
+                    running_calls: 0,
+                    rows,
+                }],
+                ..Track::default()
+            };
+            followed_row(&track).map(str::to_string)
+        };
+        let lane = |name: &str, kind: RowKind, status: StatusKind, children: Vec<OpenRow>| {
+            let mut lane = row(name, status, Doing::Steps(Vec::new()), children);
+            lane.kind = kind;
+            lane
+        };
+        let (done, running) = (StatusKind::Done, StatusKind::Running);
+        let passes = || {
+            vec![
+                lane("first", RowKind::Pass, done, Vec::new()),
+                lane(
+                    "second",
+                    RowKind::Pass,
+                    running,
+                    vec![lane_of("x", 1, 0, 0)],
+                ),
+            ]
+        };
+        let branch = lane("inspect", RowKind::Use, running, passes());
+        assert_eq!(follow(vec![branch]).as_deref(), Some("second"));
+        let branch = lane(
+            "lint",
+            RowKind::Use,
+            running,
+            lane_of("x", 2, 1, 0).children,
+        );
+        assert_eq!(follow(vec![branch]).as_deref(), Some("r1"));
+        let empty = lane("setup", RowKind::Use, running, Vec::new());
+        assert_eq!(follow(vec![empty]).as_deref(), Some("setup"));
     }
 
     /// Every lane has its row, and the lane with the most calls gives

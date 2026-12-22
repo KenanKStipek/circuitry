@@ -29200,14 +29200,12 @@ mod tape_frame_goldens {
     /// other row keeps its place. Usual times aren't drawn yet: right
     /// of a waiting phase the track is compared without its padding,
     /// and `of ~`/`~`/`runs` figures not at all, nor the ETA they
-    /// give. The key bar is compared without `t Timeline`. `allowed`
-    /// are the cells outside the pane that differ.
+    /// give. The key bar is compared without `t Timeline`.
     fn assert_lanes_frame(
         name: &str,
         (which, selected): (&str, Option<&str>),
         decision_rows: std::ops::Range<u16>,
         blank_rows: std::ops::Range<u16>,
-        allowed: &[(u16, std::ops::Range<u16>)],
     ) {
         let (rendered, screen, now) = build_lanes_flow_screen(which, selected);
         let theme = Theme::for_name(ThemeName::CatppuccinMocha);
@@ -29363,7 +29361,6 @@ mod tape_frame_goldens {
         ));
         // The frame files leave these rows' last blank unstyled.
         skipped.extend([(0, edge..mock.width), (key_bar, edge..mock.width)]);
-        skipped.extend_from_slice(allowed);
         let cells: Vec<(u16, u16)> = skipped
             .into_iter()
             .flat_map(|(y, columns)| columns.map(move |x| (x, y)))
@@ -29373,23 +29370,12 @@ mod tape_frame_goldens {
 
     #[test]
     fn flow_build_187x61_matches_the_frame() {
-        assert_lanes_frame("flow--build--187x61", ("build", None), 7..9, 0..0, &[]);
+        assert_lanes_frame("flow--build--187x61", ("build", None), 7..9, 0..0);
     }
 
-    /// The Selected pane is the followed lane's, `inspect`; the frame
-    /// has the first running pass, which is inside that lane.
     #[test]
     fn flow_check_187x61_matches_the_frame() {
-        assert_lanes_frame(
-            "flow--check--187x61",
-            ("check", None),
-            7..10,
-            0..0,
-            &[(36, 3..30), (37, 1..95), (38, 1..95)],
-        );
-        let (_, screen, _) = build_lanes_flow_screen("check", None);
-        let pass = screen.selected_pass.expect("the followed lane's own pane");
-        assert_eq!(pass.lane_title.as_deref(), Some("inspect"));
+        assert_lanes_frame("flow--check--187x61", ("check", None), 7..10, 0..0);
     }
 
     /// The agent's own row and the rows under it, and `ahead`, are
@@ -29401,13 +29387,12 @@ mod tape_frame_goldens {
             ("verify", Some("prime.report")),
             7..12,
             13..34,
-            &[],
         );
     }
 
     #[test]
     fn flow_build_120x30_matches_the_frame() {
-        assert_lanes_frame("flow--build--120x30", ("build", None), 0..0, 0..0, &[]);
+        assert_lanes_frame("flow--build--120x30", ("build", None), 0..0, 0..0);
     }
 
     /// Where the running phase's own figures start on the frame's

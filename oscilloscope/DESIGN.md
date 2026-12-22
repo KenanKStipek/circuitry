@@ -4568,10 +4568,11 @@ innermost lanes, the ones with the most running calls first. A lane's last row c
 calls without a row (`+ 1 more running · 3 more done · 3 waiting`). When not even the lanes fit,
 the last row counts those.
 
-**Selection.** While following, the first running row below the rule is selected
-(`track::followed_row`): a lane, or the only running call. `↑↓` start from that row, turn follow
-off, and turn it back on when they land on it again. A lane has the pass pane, titled with the
-branch's name for a branch (`SelectedPass::lane_title`); a call has its step's.
+**Selection.** While following, the first running pass or call below the rule is selected, however
+deep it lies (`track::followed_row`): under a branch that holds a tree loop, the loop's first
+running pass, not the branch. With neither running, it is the first running row. `↑↓` start from
+that row, turn follow off, and turn it back on when they land on it again. A lane has the pass pane,
+titled with the branch's name for a branch (`SelectedPass::lane_title`); a call has its step's.
 
 `enter_level`, `exit_level` and `adjacent_pass` are the three functions the level keys come down
 to, each read against the current level rather than the plain selection:

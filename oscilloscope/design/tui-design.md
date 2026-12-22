@@ -537,8 +537,9 @@ is named after the time: `ETA 17:49:29, +17s if fix runs (4 of 10)`.
   phase's line counts the rows shown: `check` in the frame packs into 13 rows, four of them are folded away, and its
   line reads `11 at once · 9 rows`.
 
-**Selection and the panes below.** While following, the first running row below the rule is selected: a lane, or the
-only running call. A selected call has its step's pane, starting with the step's own `description:`; a selected lane has
+**Selection and the panes below.** While following, the first running pass or call below the rule is selected, however
+deep it lies (in `flow--check--187x61` `repo-a`, not the branch `inspect` it is in), else the first running row. A
+selected call has its step's pane, starting with the step's own `description:`; a selected lane has
 the pass pane (`Pass 1 · Selected`: Status, one line per step, Produced); `■ Start` has the run's own pane, the same
 fields as the Tape's `Run Started`; `■ End` is never selected. The pane's title is what names the selection: the rows
 above carry no mark. The **Story** pane is the run's decisions and failures as a short log (`■ run started · change`,

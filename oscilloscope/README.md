@@ -595,7 +595,7 @@ Sizes:
 3. below 80×24: the Flow isn't offered, same floor as the Signal's.
 
 Follow is on when the TUI starts: the Flow shows the run's own steps and
-selects the first running row below the rule. `←`/`→` scroll the rows
+selects the first running pass or call below the rule. `←`/`→` scroll the rows
 below the rule sideways, turning follow off; with follow off, or once
 the run has ended, they select a phase instead, `■ Start` included.
 `↑`/`↓`/`j`/`k` select a row below the rule, a lane or a call, turning
