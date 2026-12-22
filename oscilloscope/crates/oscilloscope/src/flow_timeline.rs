@@ -125,13 +125,61 @@ fn words_spans(hangers: &[Hanger], styles: &Styles, theme: &Theme) -> Spans {
     out
 }
 
-/// A phase's `─` span with its marks, and the words beside it, from
-/// the scale's first cell.
-fn span_spans(phase: &TimelinePhase, scale: Scale, styles: &Styles, theme: &Theme) -> Spans {
-    let Some(span) = phase.span else {
+/// A phase's words, and the cells beside its span they get.
+struct Words {
+    spans: Spans,
+    at: usize,
+    room: usize,
+}
+
+impl Words {
+    fn of(phase: &TimelinePhase, scale: Scale, styles: &Styles, theme: &Theme) -> Option<Words> {
+        let (from, to) = span_cells(phase, scale)?;
+        let spans = words_spans(&phase.hangers, styles, theme);
+        let (at, room) = words_place((from, to), spans_width(&spans), scale.width);
+        (!spans.is_empty()).then_some(Words { spans, at, room })
+    }
+
+    fn fit_beside_the_span(&self) -> bool {
+        spans_width(&self.spans) <= self.room
+    }
+
+    /// For a line of their own: from the span's first cell, or as far
+    /// left of it as they need.
+    fn below(self, phase: &TimelinePhase, scale: Scale) -> Words {
+        let from = span_cells(phase, scale).map_or(0, |(from, _)| from);
+        let at = from.min(scale.width.saturating_sub(spans_width(&self.spans)));
+        Words {
+            at,
+            room: scale.width - at,
+            ..self
+        }
+    }
+
+    fn cut_to_room(self) -> Spans {
+        let shown = window(self.spans, 0, self.room).spans.into_iter();
+        shown.map(|s| (s.content.into_owned(), s.style)).collect()
+    }
+}
+
+/// The first and last cell of a phase's span.
+fn span_cells(phase: &TimelinePhase, scale: Scale) -> Option<(usize, usize)> {
+    let span = phase.span?;
+    Some((scale.cell(span.start_s), scale.cell(span.end_s)))
+}
+
+/// A phase's `─` span with its marks, and `words` beside it, from the
+/// scale's first cell.
+fn span_spans(
+    phase: &TimelinePhase,
+    words: Option<Words>,
+    scale: Scale,
+    styles: &Styles,
+    theme: &Theme,
+) -> Spans {
+    let Some((from, to)) = span_cells(phase, scale) else {
         return Spans::new();
     };
-    let (from, to) = (scale.cell(span.start_s), scale.cell(span.end_s));
     // Two marks in one cell: a failure hides a warning, and either a
     // decision.
     let rank = |hanger: &Hanger| match hanger {
@@ -155,13 +203,7 @@ fn span_spans(phase: &TimelinePhase, scale: Scale, styles: &Styles, theme: &Them
         }
         None => ("─".to_string(), styles.muted),
     });
-    let words = words_spans(&phase.hangers, styles, theme);
-    let (words_at, room) = words_place((from, to), spans_width(&words), scale.width);
-    let words: Spans = window(words, 0, room)
-        .spans
-        .into_iter()
-        .map(|s| (s.content.into_owned(), s.style))
-        .collect();
+    let (words_at, words) = words.map_or((to, Spans::new()), |w| (w.at, w.cut_to_room()));
     let mut out = Spans::new();
     if words_at < from {
         pad_to(&mut out, words_at);
@@ -417,7 +459,19 @@ pub fn draw_timeline(
     let from = first_phase(timeline, view, room);
     let phases: Vec<&TimelinePhase> = timeline.phases.iter().skip(from).take(room).collect();
     let packed = timeline.call_rows(scale);
-    let packed = fold_call_rows(&packed[from..from + phases.len()], room - phases.len());
+    let mut spare = room - phases.len();
+    // Words with no room beside their span take a row before any call.
+    let words: Vec<(Option<Words>, Option<Words>)> = phases
+        .iter()
+        .map(|phase| match Words::of(phase, scale, &styles, theme) {
+            Some(words) if !words.fit_beside_the_span() && spare > 0 => {
+                spare -= 1;
+                (None, Some(words.below(phase, scale)))
+            }
+            words => (words, None),
+        })
+        .collect();
+    let packed = fold_call_rows(&packed[from..from + phases.len()], spare);
 
     let followed = view
         .followed
@@ -432,7 +486,7 @@ pub fn draw_timeline(
         .min(names - 2 - 1 - TIME_WIDTH - GAP);
     let mut max_scroll = 0;
     let mut selectable = Vec::new();
-    for (phase, rows) in phases.iter().zip(&packed) {
+    for ((phase, rows), (beside, below)) in phases.iter().zip(&packed).zip(words) {
         let mut spans = phase_spans(
             phase,
             rows.len(),
@@ -442,8 +496,15 @@ pub fn draw_timeline(
             &styles,
             theme,
         );
-        spans.extend(span_spans(phase, scale, &styles, theme));
+        spans.extend(span_spans(phase, beside, scale, &styles, theme));
         lines.push(line(spans));
+        if let Some(words) = below {
+            let joint = if rows.is_empty() { "" } else { "║" };
+            let mut spans = vec![(joint.to_string(), styles.border)];
+            pad_to(&mut spans, names + words.at);
+            spans.extend(words.cut_to_room());
+            lines.push(line(spans));
+        }
         for (at, row) in rows.iter().enumerate() {
             let named = &phase.calls[row.longest];
             let last = at + 1 == rows.len();
@@ -702,6 +763,45 @@ mod tests {
             "{}",
             rows[4]
         );
+    }
+
+    /// A phase that fills the scale has its words on a line of its own,
+    /// above its calls, and so has one with too few cells on each side.
+    #[test]
+    fn words_with_no_room_beside_the_span_are_on_the_line_below() {
+        let failed = |name: &str| Hanger::Failed {
+            name: name.to_string(),
+            handled: false,
+            times: vec![None],
+        };
+        let mut only = phase("only", 0.0, 68.0);
+        only.hangers = [failed("coverage")].into();
+        only.marks = vec![(68.0, 0)];
+        let row = |cells: usize, text: &str| format!("{}{text}", " ".repeat(cells));
+        let (rows, _) = drawn(&timeline(vec![only.clone()]), &NOTHING, 6);
+        assert!(rows[3].ends_with(&format!("  {}✗", "─".repeat(57))));
+        assert_eq!(rows[4], row(41, "✗ coverage failed"));
+
+        only.at_once = 2;
+        only.calls = vec![call("long", 0.0, 68.0), call("short", 0.0, 9.0)];
+        let mut late = phase("late", 14.0, 60.0);
+        late.hangers = [failed("a_name_of_twenty_one")].into();
+        late.marks = vec![(60.0, 0)];
+        let both = timeline(vec![only, late]);
+        let (rows, _) = drawn(&both, &NOTHING, 9);
+        assert_eq!(rows[4], format!(" ║{}", row(39, "✗ coverage failed")));
+        assert!(rows[5].starts_with(" ╠═ long"), "{}", rows[5]);
+        assert!(rows[6].starts_with(" ╚═ short"), "{}", rows[6]);
+        assert!(rows[7].starts_with(" ✓ late"), "{}", rows[7]);
+        // Cell 11 of the scale, where its span starts.
+        assert_eq!(rows[8], row(41 + 11, "✗ a_name_of_twenty_one failed"));
+
+        // The calls' rows go first, then the lower phase's words, which
+        // are cut beside its span.
+        let (rows, list) = drawn(&both, &NOTHING, 6);
+        assert_eq!(list.rows, Vec::<String>::new());
+        assert_eq!(rows[4], row(41, "✗ coverage failed"));
+        assert!(rows[5].contains("✗ a_name_⋯ ─"), "{}", rows[5]);
     }
 
     #[test]

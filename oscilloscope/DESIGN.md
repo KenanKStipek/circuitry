@@ -4720,7 +4720,9 @@ while it is shown, along with the track and from the same index of the rows (`tr
   a `decision` line for it: it has a `◆` at the line's time, and reads its condition when it took `else`
   and is one of `+N routine` when it took `then`. A run watched without events has neither.
   `TimelinePhase::marks` has one mark for each time of each hanger, the `if`s
-  that took `then` too. `timeline::words_place` picks the side of the span for the words. A call's bar is in
+  that took `then` too. `timeline::words_place` picks the side of the span for the words. When they
+  fit on neither side, as in a run of one phase, they have the line under the phase's, before any call has a
+  row, and are cut beside the span only when there is no line to spare. A call's bar is in
   the colour of a handled failure when a container it is in carried on, as its `✗` is.
 - **Calls.** A call has the name its row on the track has (`track::call_name`), and in front of it the lane it
   runs in. `timeline::pack_calls` packs by cells: a bar's last cell is two before the cell its call ends in,
