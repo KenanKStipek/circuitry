@@ -4711,8 +4711,10 @@ draws it; its phases are the track's own (`track::level_steps`). It is built onl
   selected one, else the followed or running one. Where two marks share a cell, an unhandled failure
   is drawn over a handled one, then a warning, then a decision.
 - **Marks and words.** Both come from the phase's hangers (above), a running phase's so far among them, so a
-  phase reads the same words here and below its station, an unnamed `if`'s by its condition and
-  counted with the others. `TimelinePhase::marks` has one mark for each time of each hanger, the `if`s
+  phase reads the same words here and below its station. An unnamed `if` has no node, but both engines write
+  a `decision` line for it: it has a `◆` at the line's time, and reads its condition when it took `else`
+  and is one of `+N routine` when it took `then`. A run watched without events has neither.
+  `TimelinePhase::marks` has one mark for each time of each hanger, the `if`s
   that took `then` too. `timeline::words_place` picks the side of the span for the words. A call's bar is in
   the colour of a handled failure when a container it is in carried on, as its `✗` is.
 - **Calls.** `timeline::pack_calls` packs by cells: a bar's last cell is two before the cell its call ends in,
