@@ -2116,10 +2116,9 @@ fn tape_agent_what_text(what: &str, what_width: usize) -> String {
     format!("{truncated}⋯")
 }
 
-/// The Tape's own list pane (§2.1): Run Started, finished rows in
-/// finish order with their own preview lines, the Now band, the
-/// running rows, the slots rule while a loop runs, the rows ahead,
-/// Run End, and the Totals row pinned above the bottom border.
+/// The Tape's own list pane (§2.1): the record, the Now rule, the
+/// running calls and the phases ahead ([`crate::tape_record`]), and the
+/// Totals row pinned above the bottom border.
 #[allow(clippy::too_many_arguments)]
 fn draw_tape_list(
     frame: &mut Frame,
@@ -3633,7 +3632,7 @@ mod detail_renderer_tests {
             .collect()
     }
 
-    /// The Tape's detail pane, 60x12, with `■ Run Started` selected
+    /// The Tape's detail pane, 60x12, with the run selected
     /// (`prime`) under `header`.
     fn run_started_tape_pane_rows(header: &oscilloscope_core::render::Header) -> Vec<String> {
         let theme = Theme::for_name(ThemeName::CatppuccinMocha);
@@ -3708,10 +3707,9 @@ mod detail_renderer_tests {
         buffer_rows(terminal.backend().buffer())
     }
 
-    /// Issue #908: `■ Run Started` selected, the Tape's detail pane
+    /// Issue #908: with the run selected, the Tape's detail pane
     /// is the run's own -- its name, file and description, then the
-    /// start clock and engine the row shows (the engine's version
-    /// with it).
+    /// start clock and engine (the engine's version with it).
     #[test]
     fn the_tapes_run_started_pane_shows_the_runs_name_file_and_description() {
         let header = test_run_header(
@@ -4958,12 +4956,11 @@ fn tape_failed_detail_lines(
     lines
 }
 
-/// The run's own pane (issue #908): the Tape's `■ Run Started · Selected`
+/// The run's own pane (issue #908): the Tape's `Run Started · Selected`
 /// and the Flow's `Start · Selected` -- the run's name (when it has
 /// one), its file, its description (when it has one, wrapped), and
-/// the start clock and engine the selected row itself already shows
-/// (`ts`/`engine`: the Tape's row carries the engine's version, the
-/// Flow's station the bare engine name).
+/// the start clock and engine (`ts`/`engine`: the Tape has the engine's
+/// version, the Flow the bare engine name).
 fn run_started_pane_lines(
     header: &oscilloscope_core::render::Header,
     ts: Option<&str>,
@@ -5017,8 +5014,8 @@ fn draw_tape_detail(
     // details always have.
     let ended_row_selected = app.tape_run_end_target.is_some()
         && app.tape_run_end_target.as_deref() == app.selected_path.as_deref();
-    // `■ Run Started`, selected under the root's own path (issue
-    // #908): its start clock and engine, as the row itself shows them.
+    // The run itself, selected under the root's own path (issue
+    // #908): its start clock and engine.
     let run_started = screen
         .items
         .iter()

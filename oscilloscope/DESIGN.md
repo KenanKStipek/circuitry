@@ -653,8 +653,8 @@ is cut at its end with `⋯` by display cell; a file name is never cut
 there, and the clock on the right is never clipped. The document's
 own `description:` (`PlanTree::document_description`, carried on
 `render::Header::description`) is never on the header line; it
-shows in the run's own pane (the Tape's `■ Run Started`, the Flow's
-`■ Start`, §6.3g).
+shows in the run's own pane (the Tape's `Run Started · Selected`, the
+Flow's `■ Start`, §6.3g).
 
 A new report
 counts as its own header change for update-highlighting (`header:
@@ -2290,9 +2290,9 @@ individually, all match the design builders' own summary (`hist/
 history.json`) exactly. The whole-run figure reaches the header
 through a new `Header::history_usual_total_tokens`, set in
 `history_io::apply_history_eta` from `DocumentStats::whole_run`'s
-own `tokens_p50` -- the Tape's `+12%` Totals deviation and `usually
-1,324 t` Run End both read it from there, not a `_total` step key
-that never existed.
+own `tokens_p50` -- the Tape's `+12%` Totals deviation and a
+Tape tile's `usually 1,324 t` Run End both read it from there, not a
+`_total` step key that never existed.
 
 **The Tape** (`screens::TapeScreen`, `build_tape`) replaces the
 Overview as screen 0. Its list is the record of the whole run (issue
@@ -2303,15 +2303,20 @@ their order, wall times and usual times from the Flow's own track
 each phase its steps: calls, the branch an `if` took and reports, in
 start order. A container has no row; its passes are in its steps' names
 (`record::fit_name` leaves out the folders first when a name is too
-long). A phase that is one call has that call's result and preview on
+long, then the lanes between the first and the last, then the start of
+the file's name). Starts are compared as instants, since the state
+and the events write them differently, and names are measured in the
+cells they take. A phase that is one call has that call's result and preview on
 its own row (`RecordPhase::own_call`). `TapeScreen::items`, the rows in
 finish order, stay for the All screen's own Tape tile, the rule under
-the record and the status line.
+the record and the status line. A tile draws no record, so
+`screens::build_tape_items` leaves it empty for one.
 
 `record::hand_out_rows` says which steps have a row when they don't all
 fit: every step of a phase opened with `enter` (`App::tape_opened`), the
 selected step, then failures and warnings, the longest calls, `if`s that
 took `else`, and the other decisions and reports.
+That order is `Record::ranked`, made once with the record.
 `RecordPhase::fold_text` counts the rest. `record::now_rows` keeps the
 running calls to half of the list. Phase rows never fold: when they
 alone don't fit, the list scrolls and the Now rule and its rows stay
@@ -2583,13 +2588,13 @@ has an agent tool in it.
 moves from `t` to `T` (issue #535's own key); the Tape's own `t`
 swaps its token column for the deviation-from-usual view instead,
 and `p` toggles prompt previews (`keys::App::tape_tokens_view`/
-`tape_previews_on`). `enter` on the Tape opens the selected row's own
-step full-screen (`tape_fullscreen_step`), in place of the
+`tape_previews_on`). `enter` on the Tape opens or folds the selected
+phase's steps, and opens a selected step full-screen (`tape_fullscreen_step`), in place of the
 Overview's old "open Flow with the running step selected". Every
 movement key (`j`/`k`, the arrows, `PageUp`/`PageDown`, `Home`/`End`,
 `g`/`G`, `/`, `e`, `f`) moves over `keys::visible_rows_for_tape`'s own
-list -- the Tape's own draw order (finish order, then running, then
-rows ahead), never the plan's depth-first order `visible_rows`
+list -- the rows the Tape last drew (the run's own pane, the record in
+start order, then the running calls), never the plan's depth-first order `visible_rows`
 returns for everything else, which put a loop's later passes and the
 plan's own root in places the Tape never draws them. On the Tape
 only, a manual move that lands the selection right back on the row
@@ -3077,16 +3082,10 @@ second stays pending.
 
 **From the frames, not from the design text.** A few behaviours the
 design document's own prose never states, read off the frames
-themselves instead, so a later frame change could change them: the
-80–119 column floor keeps one row of slack at the bottom of its own
-scrollable list that 60–79 and 120 + do not, once a run has ended or
-failed (both fit `Run Started` through `Run End` in the same height;
-only 80–119 draws a trailing blank line before it) -- while a run is
-starting or live, this slack is folded into the centred window's own
-blank padding instead, the same at every width; rows read in plan
-order, not real finish order, once a run has ended (finish order would scramble a loop's
-own passes by whichever of two near-simultaneous steps the engine
-happened to write first); and prompt previews are off until `p`. The Help overlay (§3.7's glyph/
+themselves instead, so a later frame change could change them. The
+Tape's rows are in start order while the run goes and once it has ended,
+and its prompt previews are off until `p`; a Tape tile on the All screen
+lists an ended run's rows in plan order. The Help overlay (§3.7's glyph/
 line/colour Key, §4's own keyboard shortcuts) sizes its own popup to
 its content, capped at the screen, and splits onto as many pages as
 a small terminal needs (issue #738, also settling #684's own
@@ -3276,7 +3275,7 @@ The Totals row's cost figure reads `—` on every
 screen until a run reports one (`meta.cost_usd`,
 `runtime.last_run.totals.cost_usd`); the frames' scripted adapter
 never does, so every frame reads `—` too. Below three finished runs,
-the Run End row reads `ETA — · no history yet` (§3.5); the Key
+a Tape tile's Run End row reads `ETA — · no history yet` (§3.5); the Key
 page's own `usual` line states the run's own actual unit and, once
 there have been enough runs to pool, the real count pooled, not
 fixed `50 t`/`3` figures.
@@ -3614,8 +3613,8 @@ is); `esc` on the grid itself returns to Select; `q` quits at once
 everywhere on this screen (watching only, never a confirm); `u`
 opens the Combined Signal (below).
 
-**Tile content:** a Tape tile keeps the Tape's
-own order (Run Started, the finished rows, the Now band, the
+**Tile content:** a Tape tile has an
+order of its own (Run Started, the finished rows, the Now band, the
 running rows, the slots rule, the rows ahead, Run End, the Totals
 row) without the clock column or a detail pane, folding the oldest
 finished rows into `… n earlier` and the farthest rows ahead into
@@ -3984,10 +3983,9 @@ the document's own `description:` when it has one, the start clock
 and the engine -- never a step or a pass in its place. `■ End`
 (`rail::end_station`) keeps an empty path, naming nothing for
 `enter` or the Selected pane to show, and is never a station ←→
-lands on. The Tape's `■ Run Started` line is selectable the same
-way, under the same path: `↑` from the list's top row, or `Home`,
-lands on it, and the detail pane, `Run Started · Selected`, shows
-the same run's own pane.
+lands on. On the Tape the same path has no row: `↑` from the list's
+top row, or `Home`, selects it, and the detail pane, `Run Started ·
+Selected`, shows the same run's own pane.
 
 The full-screen step (`enter`, shared by every screen) now has every
 section the run recorded, each only when the node has data for it:
@@ -4211,9 +4209,9 @@ breadcrumb's first segment and as many of its own trailing segments
 ` · Selected` suffix, rather than ratatui's own hard clip with no `⋯`
 at all; when even the first segment doesn't fit alongside the step's
 own name, the first segment drops too (`⋯ › {name}`), so the step's
-own name is never the part a hard clip eats into. `■ Run Started` and
-`■ Run End` (`tui::draw_tape_list`, and the All screen's own tile
-equivalent, `tui::draw_all_tape_tile`) now pad their own name field to
+own name is never the part a hard clip eats into. A Tape tile's
+`■ Run Started` and `■ Run End` (`tui::draw_all_tape_tile`) pad their
+own name field to
 the same `name_width` every other row on screen already widens to,
 rather than the old fixed 19-cell floor.
 

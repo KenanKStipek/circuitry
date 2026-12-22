@@ -3838,7 +3838,7 @@ pub(crate) fn build_tape_items(
     previews_on: bool,
     now: &str,
 ) -> TapeScreen {
-    // `■ Run Started` is selected under the root's own path (issue
+    // The run itself is selected under the root's own path (issue
     // #908) and has a pane of its own -- the root never becomes a
     // focused step.
     let selected_path = selected_path.filter(|p| *p != "prime");

@@ -334,8 +334,8 @@ pub struct App {
     /// only toggles the fullscreen pane while this is true, for the
     /// same reason.
     pub flow_has_selection: bool,
-    /// The Tape's own previews toggle (issue #678, §4's `p`): on by
-    /// default at 120 columns and up (§9.4).
+    /// The Tape's own previews toggle (issue #678, §4's `p`): off
+    /// until pressed.
     pub tape_previews_on: bool,
     /// The phases whose steps `enter` opened on the Tape.
     pub tape_opened: std::collections::HashSet<String>,
