@@ -408,7 +408,8 @@ fn in_order<'a>(all: &'a SaidAt, host: &str) -> Vec<Heard<'a>> {
 }
 
 /// The names of `if`s, and whether each is its own. A loop can have
-/// decided one thousands of times: its name is looked up once.
+/// decided one thousands of times: an unnamed one's name is worked out
+/// once and kept, a named one is matched each time.
 #[derive(Default)]
 struct IfNames {
     unnamed: HashMap<(String, usize, usize), String>,
