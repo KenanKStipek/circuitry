@@ -2,7 +2,7 @@ name: check
 description: Reads every changed file again while the checks run.
 interface:
   inputs:
-    repos: {type: array, required: true}
+    repos: {type: array}
     checks: {type: array, default: [format, lint, links, coverage]}
 effects:
   - type: dynamic

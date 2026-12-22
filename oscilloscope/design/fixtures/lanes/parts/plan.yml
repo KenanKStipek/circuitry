@@ -2,7 +2,7 @@ name: plan
 description: One agent reads both repositories and writes the plan.
 interface:
   inputs:
-    request: {type: string, required: true}
+    request: {type: string}
 effects:
   - type: tool
     name: write_plan

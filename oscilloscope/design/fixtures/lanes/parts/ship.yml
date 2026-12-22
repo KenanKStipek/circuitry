@@ -2,7 +2,7 @@ name: ship
 description: Writes the release note, then pushes and tags both repositories.
 interface:
   inputs:
-    request: {type: string, required: true}
+    request: {type: string}
 effects:
   - type: prompt
     name: note

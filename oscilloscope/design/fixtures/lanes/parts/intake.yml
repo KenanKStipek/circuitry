@@ -2,7 +2,7 @@ name: intake
 description: Reads the request and writes it down as a short brief.
 interface:
   inputs:
-    request: {type: string, required: true}
+    request: {type: string}
 effects:
   - type: tool
     name: brief

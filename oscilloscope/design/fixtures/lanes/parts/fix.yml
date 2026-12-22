@@ -2,7 +2,7 @@ name: fix
 description: One agent fixes what the checks found; does nothing when they found nothing.
 interface:
   inputs:
-    checks_found: {type: boolean, required: true}
+    checks_found: {type: boolean}
 effects:
   - type: if
     name: anything_to_fix

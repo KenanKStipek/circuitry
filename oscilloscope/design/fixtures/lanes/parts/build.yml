@@ -2,7 +2,7 @@ name: build
 description: Edits the planned files in each repository, then compiles and tests it.
 interface:
   inputs:
-    repos: {type: array, required: true}
+    repos: {type: array}
 effects:
   - type: loop
     name: repos
