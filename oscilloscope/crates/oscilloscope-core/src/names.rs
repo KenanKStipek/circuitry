@@ -78,11 +78,10 @@ pub fn display_name(label: Option<&str>, run_id: Option<&str>) -> Option<String>
 /// gets no suffix to derive one from either: a colliding one instead gets a plain positional count, `\u{b7}2`,
 /// `\u{b7}3`, ... in the order `runs` lists them, its very first occurrence keeping the bare name unsuffixed --
 /// never a panic. A label alone is capped at [`MAX_NAME_DISPLAY_CELLS`] display cells, cut with `\u{22ef}`,
-/// before collision counting -- the "longest + 2" column-width rule ([`name_column_width`]) a caller derives
-/// from this result's own strings never has to reserve more than that for one run's own name, however long a
-/// label actually is; the tell-apart suffix itself is never further cut, since it alone still has to tell the
-/// two runs apart. `None` passes straight through unchanged, a run whose `run_start` hasn't arrived yet (no
-/// label, no run id) showing no name at all rather than colliding with anything.
+/// before collision counting, however long a label actually is; the tell-apart suffix itself is never further
+/// cut, since it alone still has to tell the two runs apart. `None` passes straight through unchanged, a run
+/// whose `run_start` hasn't arrived yet (no label, no run id) showing no name at all rather than colliding with
+/// anything.
 pub fn disambiguated_names(runs: &[(Option<&str>, Option<&str>)]) -> Vec<Option<String>> {
     let bare: Vec<Option<String>> = runs
         .iter()
@@ -167,21 +166,6 @@ pub fn disambiguated_names(runs: &[(Option<&str>, Option<&str>)]) -> Vec<Option<
             }
         })
         .collect()
-}
-
-/// The NAME column's own width wherever one is drawn (issue #717's own narrow-width rule): as wide as the
-/// longest name actually on this screen, plus 2 for a column break before the next field -- never a fixed
-/// width, so a screen whose names are all short (or none named yet) never reserves more room than it needs,
-/// leaving the rest for whichever field would otherwise be clipped. `names` is whatever a draw call is about
-/// to show, already [`disambiguated_names`]'d; a screen with no named row at all still reserves the minimum
-/// two columns, so a row that later gains a name doesn't reflow every other row around it.
-pub fn name_column_width(names: &[Option<&str>]) -> usize {
-    names
-        .iter()
-        .flatten()
-        .map(|n| display_width(n))
-        .max()
-        .map_or(2, |longest| longest + 2)
 }
 
 /// A label's own cap in a column (issue #752's §3: "a label counts
@@ -739,20 +723,5 @@ mod tests {
         let cut = truncate_display_width_left(text, 4);
         assert_eq!(display_width(&cut), 4);
         assert!(cut.ends_with("cd"));
-    }
-
-    #[test]
-    fn name_column_width_fits_the_longest_name_plus_two() {
-        assert_eq!(name_column_width(&[Some("ab"), Some("abcde")]), 7);
-    }
-
-    #[test]
-    fn name_column_width_has_a_minimum_with_no_name_at_all() {
-        assert_eq!(name_column_width(&[None, None]), 2);
-    }
-
-    #[test]
-    fn name_column_width_ignores_an_unnamed_row_among_named_ones() {
-        assert_eq!(name_column_width(&[Some("abcd"), None]), 6);
     }
 }

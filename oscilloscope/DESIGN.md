@@ -3428,8 +3428,8 @@ whose label collides each add their own generated name
 colliding generated names' own run-id suffix (`amber-falcon·0299`)
 when neither has a label. A label is capped at 32 display cells
 (never a byte or character count) before that collision check, so a
-column's own "longest name plus 2" width never has to reserve more
-than that for one run just because its label happens to be long; the
+column never has to reserve more than that for one run just because its
+label happens to be long; the
 header shows a label in full regardless, cut with `⋯` only once the
 header itself has no room for it, and never at the cost of the clock.
 `osi <doc> --label TEXT` passes the literal text to whichever engine
