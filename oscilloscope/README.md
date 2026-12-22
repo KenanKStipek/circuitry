@@ -122,8 +122,10 @@ own `run_start`/state, which such an engine never writes it into.
 `osi` keeps a short record of each finished run, per document: how long
 each step took, its tokens and cost, and how the run ended. From these
 records it works out what is usual for each step (p50/p90) and, once
-there are enough runs of the same version of a document, an ETA for the
-whole run -- shown in the header, `--glance`, and the Tape.
+there are three successful runs of a document, an ETA: now, plus the
+usual time of what is left. It is the same on every screen and in
+`--glance`. A step that seldom has anything to do is named after it, with
+the runs in which it did: `ETA 17:49:29, +17s if fix runs (4 of 10)`.
 
 - **Where:** `$XDG_STATE_HOME/circuitry/osi/history/` --
   `~/.local/state/circuitry/osi/history/` by default, on macOS as well as

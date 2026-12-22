@@ -1448,6 +1448,8 @@ pub struct RunModel {
     /// [`Self::seen_tokens_sent_total`]'s own counterpart for
     /// received tokens.
     seen_tokens_received_total: u64,
+    /// What every finished interval cost, kept the same way.
+    seen_cost: SeenCost,
     /// `step_intervals` indices, by path, still waiting for
     /// `push_state_interval`'s own backfill (issue #780): pushed
     /// alongside an events-sourced interval with no tokens of its
@@ -1748,6 +1750,46 @@ pub struct StepInterval {
     pub tokens_cached_in: Option<u64>,
 }
 
+/// What the finished calls of a run cost, and how many of their tokens
+/// that covers ([`RunModel::seen_cost`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct SeenCost {
+    pub usd: f64,
+    /// The tokens of the calls that reported a cost above zero.
+    pub priced_tokens: u64,
+    /// The tokens of the calls that reported none, or zero.
+    pub unpriced_tokens: u64,
+}
+
+impl SeenCost {
+    fn figures(interval: &StepInterval) -> (Option<f64>, u64) {
+        let tokens = interval.tokens_sent.unwrap_or(0) + interval.tokens_received.unwrap_or(0);
+        (interval.cost_usd.filter(|usd| *usd > 0.0), tokens)
+    }
+
+    fn add(&mut self, interval: &StepInterval) {
+        match Self::figures(interval) {
+            (Some(usd), tokens) => {
+                self.usd += usd;
+                self.priced_tokens += tokens;
+            }
+            (None, tokens) => self.unpriced_tokens += tokens,
+        }
+    }
+
+    /// Takes back what [`Self::add`] counted for an interval whose
+    /// figures are about to be replaced.
+    fn remove(&mut self, interval: &StepInterval) {
+        match Self::figures(interval) {
+            (Some(usd), tokens) => {
+                self.usd -= usd;
+                self.priced_tokens -= tokens;
+            }
+            (None, tokens) => self.unpriced_tokens -= tokens,
+        }
+    }
+}
+
 /// [`RunModel::step_intervals`]'s own bound (issue #649).
 pub(crate) const MAX_STEP_INTERVALS: usize = 50_000;
 
@@ -1864,6 +1906,7 @@ impl RunModel {
             step_intervals: Vec::new(),
             seen_tokens_sent_total: 0,
             seen_tokens_received_total: 0,
+            seen_cost: SeenCost::default(),
             unfilled_token_intervals: BTreeMap::new(),
             pending_state_tokens: BTreeMap::new(),
             pending_state_tokens_order: VecDeque::new(),
@@ -2480,6 +2523,7 @@ impl RunModel {
             self.seen_tokens_sent_total += interval.tokens_sent.unwrap_or(0);
             self.seen_tokens_received_total += interval.tokens_received.unwrap_or(0);
         }
+        self.seen_cost.add(&interval);
         if self.step_intervals.len() >= MAX_STEP_INTERVALS {
             self.overflowed_total_passes += 1;
             self.bump_overflowed_minute(&interval.start_ts);
@@ -2653,10 +2697,12 @@ impl RunModel {
                 .and_then(Vec::pop)
             {
                 let interval = &mut self.step_intervals[index];
+                self.seen_cost.remove(interval);
                 interval.tokens_sent = tokens_sent;
                 interval.tokens_received = tokens_received;
                 interval.cost_usd = cost_usd;
                 interval.tokens_cached_in = tokens_cached_in;
+                self.seen_cost.add(interval);
                 if tokens_sent.is_some() {
                     self.note_interval_with_tokens(path, index);
                 }
@@ -2768,6 +2814,13 @@ impl RunModel {
     /// this long keeps going.
     pub fn seen_token_totals(&self) -> (u64, u64) {
         (self.seen_tokens_sent_total, self.seen_tokens_received_total)
+    }
+
+    /// What every call osi has seen finish cost (issue #950), under the
+    /// same rule as [`Self::seen_token_totals`]: a call whose node left
+    /// the state still counts.
+    pub fn seen_cost(&self) -> SeenCost {
+        self.seen_cost
     }
 
     /// Every cached-input token osi has ever seen for a path that

@@ -12,6 +12,7 @@ mod support;
 use std::time::Duration;
 
 use oscilloscope_core::history;
+use oscilloscope_core::plan::PlanTree;
 use support::{
     ELECTRICITY_CONFIG, SCRIPTED_CONFIG, TestHome, e2e_electricity_enabled, e2e_enabled,
     osi_command, osi_electricity_command, scripted_config, wait_with_timeout_capturing_stdout,
@@ -138,7 +139,11 @@ fn a_failed_run_is_recorded_as_failed_and_never_feeds_the_statistics() {
     assert_eq!(records.len(), 1, "expected one record, got {records:?}");
     assert_eq!(records[0].outcome, history::Outcome::Failed);
 
-    let stats = history::compute_stats(&records, records[0].document_hash.as_deref());
+    let stats = history::compute_stats(
+        &records,
+        records[0].document_hash.as_deref(),
+        &PlanTree::empty(),
+    );
     assert_eq!(
         stats.same_hash_ok_count, 0,
         "a failed run must not count as ok"
@@ -495,7 +500,11 @@ fn history_pools_a_cof_run_and_an_electricity_run_of_the_same_document() {
         std::collections::BTreeSet::from([Some("cof"), Some("electricity")])
     );
 
-    let stats = history::compute_stats(&records, records[0].document_hash.as_deref());
+    let stats = history::compute_stats(
+        &records,
+        records[0].document_hash.as_deref(),
+        &PlanTree::empty(),
+    );
     let whole_run = stats.whole_run;
     assert!(
         whole_run.is_none(),

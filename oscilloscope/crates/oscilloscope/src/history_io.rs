@@ -10,7 +10,7 @@ use std::cell::RefCell;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use oscilloscope_core::history::{self, DocumentStats, EtaOutput, HistoryRecord};
+use oscilloscope_core::history::{self, DocumentStats, HistoryRecord};
 use oscilloscope_core::model::RunModel;
 use oscilloscope_core::plan::PlanTree;
 use oscilloscope_core::render::Header;
@@ -102,6 +102,14 @@ fn resolve_watch_document_path(
     Some(None)
 }
 
+/// [`HistoryHandle`]'s statistics, and what they were worked out for: a
+/// watch can learn the document's plan only after its first redraw.
+struct CachedStats {
+    document_hash: Option<String>,
+    plan_paths: Vec<String>,
+    stats: DocumentStats,
+}
+
 /// Run history's own state for one `osi`/`osi watch` invocation
 /// (issue #649): resolves the document lazily for a watch (once the
 /// first live-state write names it), reads a document's history
@@ -134,7 +142,7 @@ pub struct HistoryHandle {
     /// registry entry for it is long gone.
     run_dir: Option<String>,
     records: RefCell<Option<Vec<HistoryRecord>>>,
-    stats: RefCell<Option<(Option<String>, DocumentStats)>>,
+    stats: RefCell<Option<CachedStats>>,
     /// A notice [`Self::ensure_document`] has, but hasn't printed yet
     /// -- `ensure_document` itself runs on every redraw inside the
     /// TUI's own raw-mode, alternate-screen loop, where a bare
@@ -222,63 +230,42 @@ impl HistoryHandle {
         }
     }
 
-    fn stats_for(&self, current_hash: Option<&str>) -> Option<DocumentStats> {
+    fn cached_stats(&self, current_hash: Option<&str>, plan: &PlanTree) -> Option<DocumentStats> {
         let dir = self.dir.as_ref()?;
         let document = self.document.borrow().clone()?;
         if self.records.borrow().is_none() {
             *self.records.borrow_mut() = Some(history::read_records(dir, &document));
         }
-        let needs_recompute = self
-            .stats
+        let up_to_date = self.stats.borrow().as_ref().is_some_and(|cached| {
+            cached.document_hash.as_deref() == current_hash && cached.plan_paths == plan.all_paths()
+        });
+        if !up_to_date {
+            let records = self.records.borrow();
+            *self.stats.borrow_mut() = Some(CachedStats {
+                document_hash: current_hash.map(str::to_string),
+                plan_paths: plan.all_paths().to_vec(),
+                stats: history::compute_stats(records.as_ref().unwrap(), current_hash, plan),
+            });
+        }
+        self.stats
             .borrow()
             .as_ref()
-            .is_none_or(|(hash, _)| hash.as_deref() != current_hash);
-        if needs_recompute {
-            let records = self.records.borrow();
-            let stats = history::compute_stats(records.as_ref().unwrap(), current_hash);
-            *self.stats.borrow_mut() = Some((current_hash.map(str::to_string), stats));
-        }
-        self.stats.borrow().as_ref().map(|(_, stats)| stats.clone())
+            .map(|cached| cached.stats.clone())
     }
 
-    /// The whole-run ETA for this frame (issue #649), plus the
-    /// statistics it came from (the now pane's own per-step usual
-    /// time needs [`DocumentStats::per_step`] too) -- `None` under
-    /// the same conditions [`HistoryHandle::eta`] documents.
-    pub fn eta_with_stats(
+    /// What this document's past runs say (issue #649) -- `None` with
+    /// no state yet, history off, or a watch whose document isn't
+    /// known.
+    pub fn stats(
         &self,
         state: Option<&serde_json::Value>,
         plan: &PlanTree,
-        run_start_ts: Option<&str>,
-        now: &str,
-    ) -> Option<(EtaOutput, DocumentStats)> {
+    ) -> Option<DocumentStats> {
         self.ensure_document(state);
-        let state = state?;
-        // `last_run.started_at` when it's in hand, same anchor the
-        // recorded runs' own offsets come from (`build_record`) --
-        // `header.run_start_ts` can resolve earlier (cof sets it
-        // before preflight runs), which would otherwise offset this
-        // run's own figures from every recorded one by however long
-        // that takes.
-        // Before the run has even started (issue #678's Starting
-        // state: no `run_start` event yet either), the ETA is "if it
-        // started right now" -- `now` itself, rather than bailing
-        // out with no anchor at all to measure elapsed time from.
-        let eta_start_ts = state
-            .pointer("/runtime/last_run/started_at")
-            .and_then(serde_json::Value::as_str)
-            .or(run_start_ts)
-            .unwrap_or(now);
-        let current_hash = state
+        let current_hash = state?
             .pointer("/runtime/last_run/document_hash")
             .and_then(serde_json::Value::as_str);
-        let stats = self.stats_for(current_hash)?;
-        let anchor_now = history::eta_anchor_now(state, now);
-        let elapsed_s =
-            oscilloscope_core::observe::duration_seconds(eta_start_ts, anchor_now).unwrap_or(0.0);
-        let input = history::eta_input_from_state(state, plan, eta_start_ts, elapsed_s);
-        let eta = history::compute_eta(&stats, &input);
-        Some((eta, stats))
+        self.cached_stats(current_hash, plan)
     }
 
     /// Writes one record for this run, once it has truly ended
@@ -342,26 +329,21 @@ impl HistoryHandle {
     }
 }
 
-/// Applies [`HistoryHandle::eta`]'s own result onto `header` (issue
-/// #649) -- the one place `header.history_eta_ts`/`history_eta_past_
-/// usual` are ever set to anything but their own "no history"
-/// defaults, called right after every real `render::build`/`build_
-/// folded` in the TUI and `--glance` loops. A no-op (the header keeps
-/// reading `loop ETA ~`, or nothing) when [`HistoryHandle::eta`]
-/// itself returns `None`.
-pub fn apply_history_eta(
+/// Writes everything history has to say about this run onto `header`
+/// (issue #649), right after every real `render::build`/`build_folded`
+/// in the TUI and `--glance` loops. A no-op (the header keeps reading
+/// `loop ETA ~`, or nothing) when [`HistoryHandle::stats`] has none.
+pub fn apply_history(
     history: &HistoryHandle,
     header: &mut Header,
     state: Option<&serde_json::Value>,
+    model: &RunModel,
     plan: &PlanTree,
     now: &str,
 ) {
-    let Some((eta, stats)) =
-        history.eta_with_stats(state, plan, header.run_start_ts.as_deref(), now)
-    else {
-        return;
-    };
-    history::apply_eta_to_header(header, &eta, &stats, state, now);
+    if let Some(stats) = history.stats(state, plan) {
+        history::apply_history_to_header(header, &stats, state, model, plan, now);
+    }
 }
 
 #[cfg(test)]
@@ -372,12 +354,12 @@ mod tests {
     /// over a temp directory holding one ok record of the current
     /// document hash, and a state shaped like a live run's (not a
     /// hand-set header, unlike `tui.rs`'s own overview goldens, which
-    /// never go through `apply_history_eta` at all and so never
+    /// never go through `apply_history` at all and so never
     /// caught this). One ok run is below `history::P50_MIN_RUNS`, so
     /// there's no whole-run ETA yet, but the count itself must still
     /// come through as `1`, not `0`.
     #[test]
-    fn apply_history_eta_reports_the_real_count_below_the_eta_threshold() {
+    fn apply_history_reports_the_real_count_below_the_eta_threshold() {
         let history_dir = tempfile::tempdir().unwrap();
         let document = "/tmp/does-not-need-to-exist.yml".to_string();
         let record = HistoryRecord {
@@ -398,6 +380,7 @@ mod tests {
             tokens_received: 0,
             cost_usd: None,
             steps: Default::default(),
+            phases: Default::default(),
         };
         history::append_record(history_dir.path(), &document, &record).unwrap();
 
@@ -427,10 +410,11 @@ mod tests {
         );
         assert_eq!(rendered.header.history_same_hash_count, None);
 
-        apply_history_eta(
+        apply_history(
             &handle,
             &mut rendered.header,
             Some(&state),
+            &model,
             &plan,
             "2026-01-01T01:00:30Z",
         );

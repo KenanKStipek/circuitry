@@ -46,6 +46,39 @@ pub fn format_duration(secs: f64) -> String {
     format!("{}d{:02}h", hours_total / 24, hours_total % 24)
 }
 
+/// A phase's usual time, rounded as a usual figure is: `<1s`, `24s`
+/// below a minute, `31m` below an hour, then `1h26m`.
+pub fn format_usual_time(secs: f64) -> String {
+    let seconds = secs.max(0.0).round() as u64;
+    if secs < 1.0 {
+        return "<1s".to_string();
+    }
+    if seconds < 60 {
+        return format!("{seconds}s");
+    }
+    let minutes = (secs / 60.0).round() as u64;
+    if minutes < 60 {
+        return format!("{minutes}m");
+    }
+    format!("{}h{:02}m", minutes / 60, minutes % 60)
+}
+
+/// A run's cost, `$1.91`, or `<$0.01` below a cent. `≥$0.40` while it
+/// is only a lower bound.
+pub fn format_cost(usd: f64, is_lower_bound: bool) -> String {
+    match (is_lower_bound, usd < 0.01) {
+        (true, _) => format!("≥${usd:.2}"),
+        (false, true) => "<$0.01".to_string(),
+        (false, false) => format!("${usd:.2}"),
+    }
+}
+
+/// The share of the run's tokens its cost leaves out, `90% unpriced`:
+/// shown from 1%, and never as the whole of a run that has a cost.
+pub fn format_unpriced_share(share: f64) -> Option<String> {
+    (share >= 0.01).then(|| format!("{:.0}% unpriced", (share * 100.0).min(99.0)))
+}
+
 /// A Signal chart's own second mark (issue #734): every second
 /// shown, never a raw count past a minute -- `0s`/`0.5s` (a decimal
 /// only when `secs` itself isn't a whole second, the same as
@@ -295,6 +328,28 @@ pub fn format_clock_time(ts: &str, zone: &dyn ClockZone) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn usual_time_has_no_fraction() {
+        let text: Vec<String> = [0.35, 1.0, 17.05, 59.4, 59.6, 1_860.0, 5_160.0]
+            .into_iter()
+            .map(format_usual_time)
+            .collect();
+        assert_eq!(text, ["<1s", "1s", "17s", "59s", "1m", "31m", "1h26m"]);
+    }
+
+    #[test]
+    fn cost_reads_as_dollars_and_cents() {
+        assert_eq!(format_cost(1.906, false), "$1.91");
+        assert_eq!(format_cost(0.004, false), "<$0.01");
+        assert_eq!(format_cost(0.4, true), "≥$0.40");
+        assert_eq!(format_unpriced_share(0.009), None);
+        assert_eq!(format_unpriced_share(0.9).as_deref(), Some("90% unpriced"));
+        assert_eq!(
+            format_unpriced_share(0.999).as_deref(),
+            Some("99% unpriced")
+        );
+    }
 
     #[test]
     fn duration_under_a_minute() {

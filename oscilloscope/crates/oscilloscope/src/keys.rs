@@ -4714,7 +4714,6 @@ mod tests {
             starting_detail: None,
             ended_detail: None,
             failed_detail: None,
-            usual_so_far_tokens: None,
         };
         assert_eq!(
             tape_row_matching_filter(&screen, "notify").as_deref(),

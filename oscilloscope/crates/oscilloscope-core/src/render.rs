@@ -207,11 +207,10 @@ pub struct Row {
 }
 
 /// The header line (§6.3). The whole-run ETA (issue #649) comes
-/// from history, once there are 3 or more ok runs of this document's
-/// own hash (`history_eta_ts`/`history_eta_past_usual`, left at
-/// their own "no history" defaults by `build`/`build_header`
-/// themselves — only `oscilloscope`'s own history wiring, which
-/// alone knows where a document's history lives, ever sets them to
+/// from history, once there are 3 or more ok runs of this document
+/// (`history_eta_ts`, left at its own "no history" default by
+/// `build`/`build_header` themselves — only `oscilloscope`'s own history wiring, which
+/// alone knows where a document's history lives, ever sets it to
 /// anything else, as a direct, after-the-fact write onto the
 /// `Header` this module already built). Without one, the header
 /// falls back to the innermost *running* loop's own ETA instead
@@ -287,38 +286,33 @@ pub struct Header {
     /// never a false `Some(0)` -- a front end shows the cached
     /// parenthetical only where this is `Some`.
     pub tokens_cached_in: Option<u64>,
+    /// What the run has cost so far (issue #950), `None` while no call
+    /// has reported a cost above zero.
+    pub cost: Option<RunCost>,
     pub innermost_loop_eta_s: Option<f64>,
     /// `innermost_loop_eta_s`, as an absolute clock time (`now` plus
     /// the ETA) rather than a remaining duration (issue #613: "the
     /// innermost loop's ETA is shown as a clock time"). `None`
     /// exactly when `innermost_loop_eta_s` is.
     pub innermost_loop_eta_ts: Option<String>,
-    /// The whole-run ETA from history (issue #649), as an absolute
-    /// clock time — `None` either because there isn't enough
-    /// history yet (the header then falls back to
-    /// `innermost_loop_eta_ts`) or because [`Header::history_eta_
-    /// past_usual`] is set instead.
+    /// The whole-run ETA from history, as an absolute clock time: now,
+    /// plus what is left of the running phase and of the phases that
+    /// usually follow ([`crate::phase::run_eta`]). The run's own end
+    /// once it has ended. `None` without enough history (the glance
+    /// line then falls back to `innermost_loop_eta_ts`).
     pub history_eta_ts: Option<String>,
-    /// Set once the run is past its own usual (p90) end, with enough
-    /// history to know one — the header then reads `ETA ?` rather
-    /// than falling back to the loop ETA.
-    pub history_eta_past_usual: bool,
-    /// `history_eta_ts`'s own seconds-from-now, before it was turned
-    /// into a clock time — the overview's own `(12m)`. `None`
-    /// exactly when `history_eta_ts` is.
-    pub history_eta_remaining_s: Option<f64>,
-    /// The p10/p90 range behind `history_eta_ts`, as clock times —
-    /// the overview's own `usual 11:58–12:09`. Either may be `None`
-    /// below the p10/p90 run-count threshold even with
-    /// `history_eta_ts` set.
-    pub history_eta_low_ts: Option<String>,
-    pub history_eta_high_ts: Option<String>,
-    /// How far ahead of (negative) or behind (positive) usual pace
-    /// the run is at its own anchor step — the overview's own `vs
-    /// usual +3m`. `None` before any recorded step has finished.
-    pub history_vs_usual_s: Option<f64>,
-    /// The usual (p50) whole-run time behind `history_vs_usual_s` —
-    /// the overview's own `(p50 45m)`.
+    /// The phases still ahead that seldom do any work, in plan order:
+    /// named after the ETA on the Totals row, never part of it.
+    pub history_eta_rarer: Vec<crate::phase::RarerPhase>,
+    /// Every phase's usual time and how often it did work, in plan
+    /// order. Empty below three successful runs of this document.
+    pub history_phases: Vec<crate::phase::PhaseUsual>,
+    /// The run's deviation from its usual tokens, in percent, the same
+    /// on every screen. While the run goes it covers the finished steps
+    /// that have a usual figure, and is `None` before the first one;
+    /// once it has ended, the whole run against the usual run.
+    pub usual_dev_pct: Option<f64>,
+    /// The usual (p50) time the whole run takes.
     pub history_usual_total_s: Option<f64>,
     /// The usual (p50) whole-run tokens, over the same pool
     /// `history_usual_total_s` comes from (issue #678's Totals row
@@ -352,6 +346,19 @@ pub struct Header {
     /// watch`, the pid `--events`' own `run_start` carried, read by
     /// the caller the same way `run_start_pid` already does.
     pub engine_alive: bool,
+}
+
+/// A run's cost ([`Header::cost`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RunCost {
+    pub usd: f64,
+    /// Set while calls are still running: what they cost isn't known
+    /// until they end.
+    pub is_lower_bound: bool,
+    /// The share, 0 to 1, of the finished calls' tokens used by calls
+    /// that reported no cost, or zero: a CLI agent or a local model has
+    /// no price to report.
+    pub unpriced_share: f64,
 }
 
 /// [`Header::latest_report`]'s own shape (#610): just enough for the
@@ -1903,6 +1910,8 @@ fn build_header(
             )
         });
 
+    let cost = run_cost(state, flat, plan, model, statuses, run_has_ended);
+
     // The innermost running loop's own ETA (§6.3: "There is no
     // run-level ETA") — the running loop with the deepest path, since
     // a nested loop's own progress is more specific than its
@@ -1956,6 +1965,7 @@ fn build_header(
         tokens_sent_live_estimate,
         tokens_received_live_estimate,
         tokens_cached_in,
+        cost,
         innermost_loop_eta_s,
         innermost_loop_eta_ts,
         // Issue #649: `build`/`build_header` have no history of
@@ -1964,11 +1974,9 @@ fn build_header(
         // always start at "no history" and are set afterward, by the
         // caller, directly on the `Header` this returns.
         history_eta_ts: None,
-        history_eta_past_usual: false,
-        history_eta_remaining_s: None,
-        history_eta_low_ts: None,
-        history_eta_high_ts: None,
-        history_vs_usual_s: None,
+        history_eta_rarer: Vec::new(),
+        history_phases: Vec::new(),
+        usual_dev_pct: None,
         history_usual_total_s: None,
         history_usual_total_tokens: None,
         history_same_hash_count: None,
@@ -1976,6 +1984,58 @@ fn build_header(
         latest_report,
         engine_alive,
     }
+}
+
+/// The run's cost (issue #950): the run's own total once the engine has
+/// written one, else the sum over the calls seen to finish.
+fn run_cost(
+    state: Option<&Value>,
+    flat: &BTreeMap<String, NodeMeta>,
+    plan: &PlanTree,
+    model: &RunModel,
+    statuses: &BTreeMap<String, RowStatus>,
+    run_has_ended: bool,
+) -> Option<RunCost> {
+    let seen = model.seen_cost();
+    let usd = state
+        .and_then(|s| s.pointer("/runtime/last_run/totals/cost_usd"))
+        .and_then(Value::as_f64)
+        .unwrap_or(seen.usd);
+    if usd <= 0.0 {
+        return None;
+    }
+    let tokens = seen.priced_tokens + seen.unpriced_tokens;
+    let is_lower_bound = !run_has_ended
+        && statuses.iter().any(|(path, status)| {
+            status.kind == StatusKind::Running && is_priced_call(path, plan, flat)
+        });
+    Some(RunCost {
+        usd,
+        is_lower_bound,
+        unpriced_share: seen.unpriced_tokens as f64 / tokens.max(1) as f64,
+    })
+}
+
+/// Whether `path` is a call to a model, the only steps an engine
+/// reports a cost for: a prompt, a reflector or an agent session.
+fn is_priced_call(path: &str, plan: &PlanTree, flat: &BTreeMap<String, NodeMeta>) -> bool {
+    if matches!(
+        row_kind_for(path, plan, flat),
+        RowKind::Prompt | RowKind::Reflector
+    ) {
+        return true;
+    }
+    let from_state = flat
+        .get(path)
+        .and_then(|node| node.meta.get("provider"))
+        .and_then(Value::as_str);
+    let from_plan = plan
+        .match_path(path)
+        .and_then(|m| m.entries.first())
+        .and_then(|entry| entry.provider.as_deref());
+    from_state
+        .or(from_plan)
+        .is_some_and(|provider| provider.trim().eq_ignore_ascii_case("agent"))
 }
 
 /// A loop-body leaf's own display path (DESIGN.md
@@ -2751,6 +2811,105 @@ mod tests {
     use super::*;
     use crate::observe::Event;
     use serde_json::json;
+
+    /// A finished call of `path` that used 100 tokens and cost
+    /// `cost_usd`, as the events report it.
+    fn finish_call(model: &mut RunModel, id: i64, path: &str, cost_usd: Option<f64>) {
+        model.observe_event(&Event::Start {
+            ts: "2026-01-01T00:00:00Z".to_string(),
+            id: Some(id),
+            path: path.to_string(),
+            label: None,
+        });
+        model.observe_event(&Event::End {
+            ts: "2026-01-01T00:00:01Z".to_string(),
+            id: Some(id),
+            path: path.to_string(),
+            ok: true,
+            ms: None,
+            error: None,
+            tokens_sent: Some(90),
+            tokens_received: Some(10),
+            tokens_cached_in: None,
+            tokens_cache_write: None,
+            cost_usd,
+        });
+    }
+
+    fn cost_of(model: &mut RunModel, state: &Value) -> Option<RunCost> {
+        build(
+            "do.yml",
+            "",
+            &PlanTree::empty(),
+            model,
+            Some(state),
+            ProcessState::Running,
+            1.0,
+            "2026-01-01T00:00:02Z",
+            &[],
+        )
+        .header
+        .cost
+    }
+
+    /// Issue #950: the run's cost is the sum over its finished calls,
+    /// whether or not their nodes are still in the state; calls that
+    /// reported none, or zero, count into the unpriced share.
+    #[test]
+    fn the_runs_cost_adds_up_every_finished_call() {
+        let state = json!({"prime": {"value": null, "meta": {"completed_at": null}}});
+        let mut model = RunModel::new();
+        assert_eq!(cost_of(&mut model, &state), None);
+        finish_call(&mut model, 1, "prime.local", Some(0.0));
+        assert_eq!(cost_of(&mut model, &state), None, "zero is no price");
+        finish_call(&mut model, 2, "prime.child.reply", Some(0.25));
+        finish_call(&mut model, 3, "prime.child.again", Some(0.15));
+        finish_call(&mut model, 4, "prime.agent", None);
+        let cost = cost_of(&mut model, &state).unwrap();
+        assert!((cost.usd - 0.40).abs() < 1e-9, "{cost:?}");
+        assert_eq!(cost.unpriced_share, 0.5);
+        assert!(!cost.is_lower_bound);
+    }
+
+    /// A running prompt's cost isn't known until it ends, so what the
+    /// others cost is a lower bound; a running tool never has one.
+    #[test]
+    fn the_runs_cost_is_a_lower_bound_while_a_call_runs() {
+        let running = |meta: Value| {
+            json!({"prime": {"value": null, "meta": {"completed_at": null},
+                "now": {"value": null, "meta": meta}}})
+        };
+        let mut model = RunModel::new();
+        finish_call(&mut model, 1, "prime.done", Some(0.40));
+        let prompt = running(json!({
+            "created_at": "2026-01-01T00:00:01Z", "completed_at": null,
+            "adapter": "scripted", "model": "m", "prompt_chars": 5
+        }));
+        assert!(cost_of(&mut model, &prompt).unwrap().is_lower_bound);
+        let agent = running(json!({
+            "created_at": "2026-01-01T00:00:01Z", "completed_at": null, "provider": "agent"
+        }));
+        assert!(cost_of(&mut model, &agent).unwrap().is_lower_bound);
+        let shell = running(json!({
+            "created_at": "2026-01-01T00:00:01Z", "completed_at": null, "provider": "shell"
+        }));
+        assert!(!cost_of(&mut model, &shell).unwrap().is_lower_bound);
+    }
+
+    #[test]
+    fn an_ended_runs_cost_is_the_engines_own_total() {
+        let state = json!({
+            "prime": {"value": null, "meta": {
+                "created_at": "2026-01-01T00:00:00Z", "completed_at": "2026-01-01T00:00:02Z"
+            }},
+            "runtime": {"last_run": {
+                "started_at": "2026-01-01T00:00:00Z", "completed_at": "2026-01-01T00:00:02Z",
+                "totals": {"cost_usd": 1.91}
+            }}
+        });
+        let cost = cost_of(&mut RunModel::new(), &state).unwrap();
+        assert_eq!((cost.usd, cost.is_lower_bound), (1.91, false));
+    }
 
     /// Issue #865: `preview` and `collapsed_preview` build only the
     /// characters they keep, and read the same as collapsing and

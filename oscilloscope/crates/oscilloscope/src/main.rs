@@ -867,7 +867,7 @@ fn write_glance_line(
         &now,
         &[],
     );
-    history_io::apply_history_eta(history, &mut rendered.header, state, plan, &now);
+    history_io::apply_history(history, &mut rendered.header, state, model, plan, &now);
     // `osi watch` owns no process of its own for `render::build`'s
     // own `engine_alive` (derived from `process`, which `watch_
     // glance` always passes as `Running` while it's still watching)
@@ -2868,10 +2868,11 @@ fn run_tui(
         app.fold_enabled,
         &app.tape_expanded_quick_steps,
     );
-    history_io::apply_history_eta(
+    history_io::apply_history(
         history,
         &mut render_state.header,
         current_state.as_ref(),
+        &model,
         &plan,
         &now_str,
     );
@@ -3086,10 +3087,11 @@ fn run_tui(
                 app.fold_enabled,
                 &app.tape_expanded_quick_steps,
             );
-            history_io::apply_history_eta(
+            history_io::apply_history(
                 history,
                 &mut render_state.header,
                 current_state.as_ref(),
+                &model,
                 &plan,
                 &now_str,
             );
@@ -4764,10 +4766,11 @@ fn run_tui_watch(
     render_state.header.engine_alive = model
         .run_start_pid()
         .is_some_and(oscilloscope_core::supervise::process_alive);
-    history_io::apply_history_eta(
+    history_io::apply_history(
         history,
         &mut render_state.header,
         last_state.as_ref(),
+        &model,
         &watch_plan.tree,
         &now_str,
     );
@@ -5087,10 +5090,11 @@ fn run_tui_watch(
             render_state.header.engine_alive = model
                 .run_start_pid()
                 .is_some_and(oscilloscope_core::supervise::process_alive);
-            history_io::apply_history_eta(
+            history_io::apply_history(
                 history,
                 &mut render_state.header,
                 last_state.as_ref(),
+                &model,
                 &watch_plan.tree,
                 &now_str,
             );
@@ -6488,19 +6492,13 @@ impl AllRunSlot {
     ) -> tui::AllTile {
         let engine_label = self.run.engine.clone().unwrap_or_else(|| "cof".to_string());
         // Issue #712: resolved fresh every redraw, the same way a
-        // single-run attach's own `apply_history_eta` already is,
-        // right after this run's own `build_folded` -- `None` with
-        // no history handle at all (the document isn't known yet),
-        // or whenever `eta_with_stats` itself has nothing (history
-        // off, or not enough runs).
-        let history_stats = self.history.as_ref().and_then(|history| {
-            history.eta_with_stats(
-                self.last_state.as_ref(),
-                &self.plan,
-                self.model.run_start_ts(),
-                now,
-            )
-        });
+        // single-run attach's own `apply_history` already is -- `None`
+        // with no history handle at all (the document isn't known
+        // yet), or with history off.
+        let history_stats = self
+            .history
+            .as_ref()
+            .and_then(|history| history.stats(self.last_state.as_ref(), &self.plan));
         let render = oscilloscope_core::multi::build_tile(
             &self.document_label,
             &engine_label,
@@ -6510,7 +6508,7 @@ impl AllRunSlot {
             screen,
             &LocalZone,
             now,
-            history_stats.as_ref().map(|(eta, stats)| (eta, stats)),
+            history_stats.as_ref(),
         );
         tui::AllTile {
             document_label: self.document_label.clone(),
@@ -7465,7 +7463,6 @@ mod tests {
             starting_detail: None,
             ended_detail: None,
             failed_detail: None,
-            usual_so_far_tokens: None,
         };
         let mut app = App::new(false);
         app.filter = Some("ask".to_string());

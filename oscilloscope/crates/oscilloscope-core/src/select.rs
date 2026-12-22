@@ -440,6 +440,7 @@ mod tests {
             tokens_received: 15,
             cost_usd: None,
             steps,
+            phases: BTreeMap::new(),
         }
     }
 
