@@ -594,6 +594,7 @@ impl WatchPlanSource {
         Ok(PlanTree::from_program_with_config(
             &program,
             effective_config,
+            None,
         ))
     }
 }
@@ -1454,7 +1455,13 @@ fn do_run(args: RunArgs) -> ExitCode {
         Ok(inputs) => match compile_plan!(&orchestration, spec.config.as_deref(), &inputs) {
             Ok((program, discovered_config)) => {
                 let effective_config = discovered_config.as_ref().map(|d| d.path());
-                let plan = PlanTree::from_program_with_config(&program, effective_config);
+                // The engine is spawned in osi's own working directory.
+                let working_dir = std::env::current_dir().ok();
+                let plan = PlanTree::from_program_with_config(
+                    &program,
+                    effective_config,
+                    working_dir.as_deref(),
+                );
                 let notice = uncompiled_uses_notice(&plan);
                 (plan, notice)
             }
@@ -6368,7 +6375,7 @@ impl AllRunSlot {
                 oscilloscope_core::plan::compile(&doc_path, config_path.as_deref(), &inputs)
                     .ok()
                     .map(|program| {
-                        PlanTree::from_program_with_config(&program, config_path.as_deref())
+                        PlanTree::from_program_with_config(&program, config_path.as_deref(), None)
                     })
             })
             .unwrap_or_else(PlanTree::empty);
@@ -7738,7 +7745,8 @@ mod tests {
     }
 
     /// Issue #943: the plan keeps every step but the ones of the `use`
-    /// children it couldn't compile, and the notice names each and why.
+    /// child it couldn't compile, and the notice names it and why. A
+    /// child whose file osi doesn't find is left out with nothing said.
     #[test]
     fn a_use_child_that_doesnt_compile_is_in_the_plans_notice() {
         let (dir, source) = watched_dir(
@@ -7753,11 +7761,11 @@ mod tests {
         std::fs::write(&live, r#"{"_run_id": "run-a", "input": {}, "prime": {}}"#).unwrap();
         let plan = WatchPlan::start(Some(source), &live, dir.path());
         assert!(plan.tree.match_path("prime.report").is_some());
-        let notice = plan.notice.expect("two children don't compile");
+        let notice = plan.notice.expect("a child doesn't compile");
         assert!(
             notice.starts_with("couldn't compile a plan for build (build.yml: ")
                 && notice.contains("'provider'")
-                && notice.contains(", ship (gone.yml: ")
+                && !notice.contains("ship")
                 && notice.ends_with("; the steps inside show as they start"),
             "{notice}"
         );

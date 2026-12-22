@@ -703,7 +703,7 @@ impl PlanTree {
     }
 
     pub fn from_program(program: &Program) -> Self {
-        Self::from_program_with_config(program, None)
+        Self::from_program_with_config(program, None, None)
     }
 
     /// `from_program`, compiling any `use: path:` child with the same
@@ -711,9 +711,17 @@ impl PlanTree {
     /// child that relies on the same config-defined
     /// `concurrency_groups` its parent does grafts the same way a real
     /// run of it would check out. Its inputs get stand-ins
-    /// ([`compile_use_child`]).
-    pub fn from_program_with_config(program: &Program, config: Option<&Path>) -> Self {
-        Self::from_program_with_loader(program, &|child| compile_use_child(child, config))
+    /// ([`compile_use_child`]). `working_dir` is the run's, where a
+    /// child's `path:` is looked for first; `None` when osi only
+    /// watches the run, and so doesn't know it.
+    pub fn from_program_with_config(
+        program: &Program,
+        config: Option<&Path>,
+        working_dir: Option<&Path>,
+    ) -> Self {
+        Self::from_program_with_loader(program, working_dir, &|child| {
+            compile_use_child(child, config)
+        })
     }
 
     /// `from_program`, with the `use: path:` child-document loader
@@ -726,6 +734,7 @@ impl PlanTree {
     /// unchanged.
     fn from_program_with_loader(
         program: &Program,
+        working_dir: Option<&Path>,
         loader: &dyn Fn(&Path) -> Result<Program, RunCheckError>,
     ) -> Self {
         let mut trie = TrieNode::default();
@@ -749,6 +758,7 @@ impl PlanTree {
         let mut unnamed_loop_body_paths = HashSet::new();
         let mut uncompiled_uses = Vec::new();
         let mut ctx = WalkCtx {
+            working_dir,
             base_dir: base_dir.as_deref(),
             cycle_guard: &mut cycle_guard,
             all_paths: &mut all_paths,
@@ -894,6 +904,8 @@ impl PlanTree {
 }
 
 struct WalkCtx<'a> {
+    /// The run's working directory, when osi knows it.
+    working_dir: Option<&'a Path>,
     base_dir: Option<&'a Path>,
     cycle_guard: &'a mut Vec<PathBuf>,
     all_paths: &'a mut Vec<String>,
@@ -1634,25 +1646,40 @@ fn walk_transparent_branch(
     }
 }
 
+/// The file a `use: path:` value names, looked for in the engines' own
+/// order (cof's `core/use.py::resolve_filesystem_use_path`,
+/// electricity's `exec/use_.rs::resolve_path_child`): an absolute path
+/// as it is, then relative to the run's working directory, then to the
+/// parent document's. `working_dir` is `None` for a run whose working
+/// directory osi doesn't know.
+fn find_use_child(
+    child_rel: &str,
+    working_dir: Option<&Path>,
+    document_dir: Option<&Path>,
+) -> Option<PathBuf> {
+    // `join` gives an absolute `child_rel` back as it is.
+    [working_dir, document_dir]
+        .into_iter()
+        .flatten()
+        .map(|dir| dir.join(child_rel))
+        .find(|file| file.is_file())
+}
+
 /// Compiles a `use: path:`'s child document and grafts its root's
 /// children under `use_path` (DESIGN.md §5), stripping the child's own
 /// `prime` the same way the run's own state does. Any failure (missing
 /// file, compile error, cycle) leaves the `use` a plain leaf: its
 /// children are then discovered from observations alone, same as a
-/// `use: inline` child. A missing file or a compile error is kept in
-/// [`PlanTree::uncompiled_uses`] for osi to say.
+/// `use: inline` child. A compile error is kept in
+/// [`PlanTree::uncompiled_uses`] for osi to say; a file osi doesn't
+/// find is not, since the run may find it from a working directory
+/// osi doesn't know.
 fn try_graft_use(child_rel: &str, use_path: &EffectPath, trie: &mut TrieNode, ctx: &mut WalkCtx) {
-    let Some(base_dir) = ctx.base_dir else { return };
-    let child_file = base_dir.join(child_rel);
-    let canon = match child_file.canonicalize() {
-        Ok(canon) => canon,
-        Err(err) => {
-            ctx.uncompiled_uses.push(UncompiledUse {
-                path: display_path(use_path),
-                reason: format!("{child_rel}: {err}"),
-            });
-            return;
-        }
+    let Some(child_file) = find_use_child(child_rel, ctx.working_dir, ctx.base_dir) else {
+        return;
+    };
+    let Ok(canon) = child_file.canonicalize() else {
+        return;
     };
     if ctx.cycle_guard.contains(&canon) {
         return;
@@ -1675,6 +1702,7 @@ fn try_graft_use(child_rel: &str, use_path: &EffectPath, trie: &mut TrieNode, ct
         .map(|d| d.resolved_directory.clone());
     {
         let mut child_ctx = WalkCtx {
+            working_dir: ctx.working_dir,
             base_dir: child_base_dir.as_deref(),
             cycle_guard: ctx.cycle_guard,
             all_paths: ctx.all_paths,
@@ -2186,7 +2214,7 @@ mod tests {
         };
         let loader = move |_: &Path| Ok(child_program.clone());
 
-        let plan = PlanTree::from_program_with_loader(&program, &loader);
+        let plan = PlanTree::from_program_with_loader(&program, None, &loader);
         assert!(plan.is_report_path("prime.first.status"));
     }
 
@@ -2416,7 +2444,7 @@ mod tests {
 
         let inputs = parse_inputs(&["name=World".to_string()]).unwrap();
         let program = compile(&doc, None, &inputs).expect("the input was provided");
-        let plan = PlanTree::from_program_with_config(&program, None);
+        let plan = PlanTree::from_program_with_config(&program, None, None);
         assert!(plan.has_plan());
         assert!(plan.match_path("prime.hello").is_some());
     }
@@ -2596,7 +2624,7 @@ mod tests {
         .expect("the root document has no group of its own and should compile either way");
         let effective_config = discovered.as_ref().map(DiscoveredConfig::path);
 
-        let plan_without_discovery = PlanTree::from_program_with_config(&program, None);
+        let plan_without_discovery = PlanTree::from_program_with_config(&program, None, None);
         assert!(
             !plan_without_discovery
                 .all_paths()
@@ -2606,7 +2634,8 @@ mod tests {
             plan_without_discovery.all_paths()
         );
 
-        let plan_with_discovery = PlanTree::from_program_with_config(&program, effective_config);
+        let plan_with_discovery =
+            PlanTree::from_program_with_config(&program, effective_config, None);
         assert!(
             plan_with_discovery
                 .all_paths()
@@ -2826,7 +2855,7 @@ mod tests {
         };
         let loader = move |_: &Path| Ok(child_program.clone());
 
-        let plan = PlanTree::from_program_with_loader(&program, &loader);
+        let plan = PlanTree::from_program_with_loader(&program, None, &loader);
         let m = plan
             .match_path("prime.first.c_nap")
             .expect("the use child's own root should be stripped, grafting c_nap directly under prime.first");
@@ -2956,7 +2985,7 @@ effects:
     path: outer.yml
 ";
         let broken = "effects:\n  - name: greet\n    type: tool\n";
-        let outer = "effects:\n  - name: gone\n    type: use\n    path: gone.yml\n";
+        let outer = "effects:\n  - name: inner\n    type: use\n    path: broken.yml\n";
         let plan = plan_of_documents(&[
             ("main.yml", root),
             ("broken.yml", broken),
@@ -2964,7 +2993,7 @@ effects:
         ]);
         assert_eq!(
             plan.leaf_paths(),
-            ["prime.broken", "prime.outer", "prime.outer.gone"]
+            ["prime.broken", "prime.outer", "prime.outer.inner"]
         );
         let uses = plan.uncompiled_uses();
         assert_eq!(uses.len(), 2, "{uses:?}");
@@ -2973,8 +3002,46 @@ effects:
             uses[0].reason.starts_with("broken.yml: ") && uses[0].reason.contains("provider"),
             "{uses:?}"
         );
-        assert_eq!(uses[1].path, "prime.outer.gone");
-        assert!(uses[1].reason.starts_with("gone.yml: "), "{uses:?}");
+        assert_eq!(uses[1].path, "prime.outer.inner");
+    }
+
+    #[test]
+    fn a_use_child_is_found_where_the_run_finds_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let docs = dir.path().join("docs");
+        let one_tool = |name: &str| {
+            format!(
+                "effects:\n  - name: {name}\n    type: tool\n    provider: shell\n    params: {{command: echo}}\n"
+            )
+        };
+        std::fs::create_dir_all(docs.join("parts")).unwrap();
+        std::fs::create_dir_all(dir.path().join("parts")).unwrap();
+        std::fs::write(docs.join("main.yml"), USES_A_PART).unwrap();
+        let program = compile(&docs.join("main.yml"), None, &indexmap::IndexMap::new()).unwrap();
+        let leaves = |working_dir: Option<&Path>| {
+            let plan = PlanTree::from_program_with_config(&program, None, working_dir);
+            assert_eq!(plan.uncompiled_uses(), []);
+            plan.leaf_paths().to_vec()
+        };
+
+        // Nowhere: left out, and nothing said.
+        assert_eq!(leaves(Some(dir.path())), ["prime.build"]);
+
+        // Only relative to the run's working directory.
+        std::fs::write(dir.path().join("parts/build.yml"), one_tool("near_run")).unwrap();
+        assert_eq!(
+            leaves(Some(dir.path())),
+            ["prime.build", "prime.build.near_run"]
+        );
+        assert_eq!(leaves(None), ["prime.build"]);
+
+        // In both places: the working directory's comes first.
+        std::fs::write(docs.join("parts/build.yml"), one_tool("near_document")).unwrap();
+        assert_eq!(
+            leaves(Some(dir.path())),
+            ["prime.build", "prime.build.near_run"]
+        );
+        assert_eq!(leaves(None), ["prime.build", "prime.build.near_document"]);
     }
 
     #[test]
