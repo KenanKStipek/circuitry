@@ -166,8 +166,8 @@ pub fn combined_vertical_split(
 /// own start, not each run's own) -- built once per redraw from the
 /// same `Row`/flattened-state pair every other screen already
 /// builds its own model from. A running prompt's own live estimate
-/// lands at `now`'s own column, the same mutually-exclusive rule
-/// `screens::build_signal`'s own bucket loop already follows.
+/// lands at `now`'s own column, never beside a finished prompt's
+/// exact figure for the same step.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct CombinedBuckets {
     pub sent: BTreeMap<usize, u64>,
@@ -194,9 +194,7 @@ fn note_activity(latest: &mut Option<(usize, String)>, col: usize, ts: &str) {
 
 /// [`CombinedBuckets`] for one run, anchored to `anchor_ts` (the
 /// earliest of every run's own `run_start_ts`) rather than this
-/// run's own start -- the reason this can't simply reuse a tile's
-/// own [`crate::screens::SignalScreen::buckets`], which are anchored
-/// to that run alone.
+/// run's own start.
 pub fn combined_run_buckets(
     rows: &[Row],
     flat: &BTreeMap<String, NodeMeta>,
@@ -289,10 +287,8 @@ pub fn largest_stacked_column(buckets: &[&BTreeMap<usize, u64>]) -> u64 {
         .unwrap_or(0)
 }
 
-/// `frac` in `(0, 1]`, the same rounding
-/// [`crate::screens`]'s single-run Signal chart already uses for a
-/// sent bar's own partial top cell -- kept here too since a stacked
-/// column's own partial cap uses the identical eighths scale.
+/// `frac` in `(0, 1]`: the glyph of a stacked column's partial top
+/// cell, to the nearest eighth.
 pub fn sent_partial_glyph(frac: f64) -> char {
     const GLYPHS: [char; 8] = [
         '\u{2581}', '\u{2582}', '\u{2583}', '\u{2584}', '\u{2585}', '\u{2586}', '\u{2587}',
@@ -302,8 +298,7 @@ pub fn sent_partial_glyph(frac: f64) -> char {
     GLYPHS[level.saturating_sub(1).min(7)]
 }
 
-/// A received bar's own partial cell, upper-anchored the same way
-/// the single-run chart's own received column already rounds one.
+/// A received bar's own partial cell, upper-anchored.
 pub fn received_partial_glyph(frac: f64) -> char {
     if frac >= 0.75 {
         '\u{2588}'
@@ -495,8 +490,7 @@ pub fn finished_prompt_first_and_extra(
     };
     // A run with no finished prompt or reflector at all -- every
     // one of its own effects a tool step -- falls back to its
-    // finished tool steps instead, the same widening issue #702
-    // already gave the single-run Signal's own Largest reading, so
+    // finished tool steps instead (issue #702), so
     // such a run still shows something finished here. A run with
     // any finished prompt or reflector keeps reading only those, so
     // a tool step that finishes earlier never pre-empts the frame's
@@ -548,11 +542,8 @@ pub struct CombinedRun {
 }
 
 /// One input the Combined Signal builds one [`CombinedRun`] from --
-/// the same `Row`/flattened-state/`Header` triple a tile's own
-/// Signal screen already builds from, built fresh for every run
-/// (regardless of whichever screen the All grid's own tiles happen
-/// to be showing) since the Combined Signal needs every run's own
-/// Signal data at once.
+/// the same `Row`/flattened-state/`Header` triple a single run's
+/// Signal screen builds from.
 pub struct CombinedRunInput<'a> {
     pub document_label: String,
     pub config_label: Option<String>,
@@ -630,8 +621,7 @@ pub fn build_combined_signal(
     let now_offset = duration_seconds(anchor_ts, now).unwrap_or(0.0);
     let now_col = column_of(now_offset);
     // Peak and Quiet read only up to the cursor's own column (Now's,
-    // when not scrubbed), the same moment a single run's own Signal
-    // stops reading its own Readings at once scrubbed away from Now.
+    // when not scrubbed).
     let view_col = cursor_col.unwrap_or(now_col);
 
     let labelled_ids: Vec<(Option<&str>, Option<&str>)> = inputs
@@ -1250,8 +1240,8 @@ mod tests {
         let first = build_combined_signal(&inputs, anchor, 0, 0, now, None);
         assert_eq!(first.sent_axis_top, 2_000);
 
-        // Fed back as the floor (the way `keys::AllState`'s own
-        // `combined_sent_top` carries it from one redraw to the
+        // Fed back as the floor (the way `keys::CombinedState`'s own
+        // `sent_top` carries it from one redraw to the
         // next), the same data keeps the same top rather than
         // recomputing a smaller one from scratch.
         let second = build_combined_signal(&inputs, anchor, first.sent_axis_top, 0, now, None);

@@ -36,9 +36,9 @@ fixture. `streaming.yml`, `config.json` and `fakes/pi` are themselves committed 
 reads unchanged. Absolute paths inside the recorded state were replaced with `<SCRUBBED>`; nothing else was
 edited.
 
-## `multi/` — six orchestrations at once (the Select and All frames)
+## `multi/` — six orchestrations at once (the Combined Signal's frame)
 
-`multi/snap6/` is the moment the `select--*` and `all--*` frames show: six orchestrations (`triage.yml` twice with two
+`multi/snap6/` is the moment `all--combined-signal--180x48` shows: six orchestrations (`triage.yml` twice with two
 configs, `digest.yml`, `review.yml`, `summarize.yml`, `classify.yml`) launched together by `multi/launch6.sh`, four on
 cof and two on electricity, snapshotted 2.8 s after launch. `snap6/manifest.json` is what the launcher knew at launch
 (document, config, engine, run directory, pid) and stands in for the run registry; `snap6/taken-at` is the snapshot
@@ -46,17 +46,6 @@ instant (Unix seconds); each `snap6/<key>/` holds that run's `events.jsonl` and 
 plus the engine's `stdout.txt`/`stderr.txt`. The documents, their six configs and the scripted `replies-*.yaml` the
 runs used sit beside them. Absolute paths inside the live states, configs and the launcher were rewritten to a neutral
 `/tmp/osi-demo/...` prefix; pids, run ids, timestamps and token figures are the recorded ones.
-
-## `long/` — a run of several minutes (issue #862's `signal--long--*` and `signal--ended--187x61`)
-
-A dozen prompts from 50 to 19,500 sent tokens, sleep tools between them, in one loop of four sequential
-passes (`do.yml`, `config.json`, `replies.yaml`), recorded the same way as the runs above: `cof` with the
-scripted adapter, polling `--live-state`, started and left to finish on its own -- about four minutes end to
-end. `state.live.json` and `events.jsonl` are the run's own final ones; the `signal--long--*` frames freeze it
-232 s in (its own last burst, 19,500 sent tokens, already finished; only the pass's own closing sleep still
-running), and `signal--ended--187x61` shows it after `run_end`. This document has no history of its own, so
-Usual and ETA read `—` in those frames. Absolute paths and the recording machine's own username were scrubbed
-the same way the runs above were.
 
 ## `lanes/` — a long workflow: phases as `use` children, parallel calls inside them (issue #941)
 

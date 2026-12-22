@@ -231,6 +231,30 @@ pub fn format_tokens(n: u64) -> String {
     }
 }
 
+/// A size in bytes as the Store shows it: exact below 1,000 (`725 B`),
+/// then in steps of 1,000 with one decimal below 100 of its unit
+/// (`1.1 kB`, `13.2 kB`, `142 kB`).
+pub fn format_bytes(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["kB", "MB", "GB", "TB", "PB"];
+    if bytes < 1000 {
+        return format!("{bytes} B");
+    }
+    let mut size = bytes as f64;
+    let mut text = String::new();
+    for unit in UNITS {
+        size /= 1000.0;
+        text = if size < 99.95 {
+            format!("{size:.1} {unit}")
+        } else {
+            format!("{size:.0} {unit}")
+        };
+        if size < 999.5 {
+            break;
+        }
+    }
+    text
+}
+
 /// `1 pass`, `3 passes` (issue #885: a loop that ran exactly one
 /// pass must not read "1 passes" wherever a count of its passes is
 /// written out).
@@ -319,10 +343,7 @@ pub fn format_share_pct(share_pct: f64) -> String {
 
 /// A real dotted path, relative to `ancestor_path`, as a " › "-joined
 /// breadcrumb (`reviews › iter_1 › review`) -- the Store screen's own
-/// table row label (relative to the whole run, issue #695) and the
-/// Signal's own step breadcrumb (`screens::signal_breadcrumb`), both
-/// built by calling this with a different `ancestor_path` rather than
-/// a second, possibly-diverging copy of the stripping rule. `path`
+/// table row label (relative to the whole run, issue #695). `path`
 /// unchanged if it doesn't actually start with `ancestor_path` (never
 /// expected, since every path this is called with always descends
 /// from the tree it was read out of).

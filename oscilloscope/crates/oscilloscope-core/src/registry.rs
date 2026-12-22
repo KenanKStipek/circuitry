@@ -9,20 +9,25 @@
 //! An entry is named by its own `run_id` and carries exactly the
 //! fields `oscilloscope/design/tui-design.md` §7.2 lists: `run_id`,
 //! `orchestration`, `config`, `engine`, `pid`, `launcher`, `run_dir`,
-//! `events`, `live_state`, `started_at`. Callers never touch the file
-//! format directly: [`write_entry`], [`remove_entry`] and
-//! [`read_entries`] are the only entry points that open a file, and
-//! all three take the already-resolved registry directory -- `env` is
-//! read exactly once, by the CLI binary, the same convention
-//! `history`/`config_discovery` already follow.
+//! `events`, `live_state`, `started_at`, and once the run has ended
+//! `ended_at` and `ok` ([`RunEnd`]). Callers never touch the file
+//! format directly. [`write_entry`] writes an entry's file and
+//! [`remove_entry`] deletes it; [`read_entries`] and
+//! [`read_finished_entries`] read every entry, and the second also the
+//! first line of each finished run's events; [`settle_entry`] writes or
+//! deletes one after [`recorded_end`] has read the first line and the
+//! end of its events. They take the already-resolved registry directory,
+//! or for [`recorded_end`] the events file -- `env` is read exactly once,
+//! by the CLI binary, the same convention `history`/`config_discovery`
+//! already follow.
 //!
 //! A pid alone can be fooled by a recycled pid; [`read_entries`]
-//! prunes an entry whose pid is positively [`PidLiveness::Gone`] or
+//! settles an entry whose pid is positively [`PidLiveness::Gone`] or
 //! [`PidLiveness::Recycled`] (its command line no longer names
 //! `cof`/`electricity`), through the injectable [`Liveness`] trait --
 //! no test ever checks a fixture pid against the real machine. A
 //! [`PidLiveness::Unknown`] answer (the check couldn't tell either
-//! way) never prunes an entry on its own. `cof` is a pip console
+//! way) never settles an entry on its own. `cof` is a pip console
 //! script, so a real `cof run`'s own command line (`ps -o args=`)
 //! names the Python interpreter first and `cof` second;
 //! [`command_line_names_engine`] recognises both shapes, and the
@@ -30,13 +35,13 @@
 //! ([`crate::discovery::match_scanned_process`]).
 
 use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-/// One running `osi`-launched or `osi watch`ed run (DESIGN.md's own
+/// One `osi`-launched or `osi watch`ed run, going or ended (DESIGN.md's own
 /// registry section; `tui-design.md` §7.2). `orchestration`/`config`
 /// are absolute paths (the caller resolves them before building this
 /// -- this module never touches the filesystem to do so).
@@ -55,6 +60,18 @@ pub struct RegistryEntry {
     pub events: String,
     pub live_state: String,
     pub started_at: String,
+    /// When the run ended and whether it ended well, from its own
+    /// `run_end`: absent while it runs. An entry that carries them
+    /// stays until the run is dismissed on Runs (`tui-design.md` §7.2).
+    #[serde(flatten, default)]
+    pub end: Option<RunEnd>,
+}
+
+/// A run's own recorded ending.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RunEnd {
+    pub ended_at: String,
+    pub ok: bool,
 }
 
 /// A liveness check's own answer about one pid -- four outcomes,
@@ -329,38 +346,119 @@ pub fn remove_entry(dir: &Path, run_id: &str) -> std::io::Result<()> {
     }
 }
 
-/// Every entry in `dir` whose pid isn't positively gone (per
-/// `liveness`), oldest `started_at` first -- a corrupt, partial or
-/// otherwise unparseable file is skipped, not an error, the same
-/// tolerance [`crate::history::read_records`] already gives a bad
-/// line. An entry is removed from disk right here, not just left out
-/// of the returned list, only on a [`PidLiveness::Gone`] or
-/// [`PidLiveness::Recycled`] answer; [`PidLiveness::Unknown`] keeps
-/// the entry, on disk and in the returned list, exactly like
+/// How much of an events file's end [`recorded_end`] reads: `run_end`
+/// is the last line, and a line can carry a long error.
+const EVENTS_TAIL_BYTES: u64 = 256 * 1024;
+
+/// The ending `events` records for the run `run_id`, from its last
+/// lines. `None` while the run goes on, for a run that was killed
+/// before it could write one, and for a file a later run has taken over.
+pub fn recorded_end(events: &Path, run_id: &str) -> Option<RunEnd> {
+    if written_by_another_run(events, run_id) {
+        return None;
+    }
+    let mut file = fs::File::open(events).ok()?;
+    let len = file.metadata().ok()?.len();
+    file.seek(SeekFrom::Start(len.saturating_sub(EVENTS_TAIL_BYTES)))
+        .ok()?;
+    let mut tail = Vec::new();
+    file.read_to_end(&mut tail).ok()?;
+    String::from_utf8_lossy(&tail)
+        .lines()
+        .rev()
+        .find_map(|line| {
+            let event: serde_json::Value = serde_json::from_str(line).ok()?;
+            if event.get("ev")?.as_str()? != "run_end" {
+                return None;
+            }
+            Some(RunEnd {
+                ended_at: event.get("ts")?.as_str()?.to_string(),
+                ok: event.get("ok")?.as_bool()?,
+            })
+        })
+}
+
+/// Whether `events` starts with another run's own `run_start`: a run
+/// directory given twice holds the later run's files alone.
+fn written_by_another_run(events: &Path, run_id: &str) -> bool {
+    let (_, written_by) = crate::discovery::orchestration_and_run_id_from_events_first_line(events);
+    written_by.is_some_and(|id| id != run_id)
+}
+
+/// Every running entry in `dir`, oldest `started_at` first: the ones
+/// with no recorded end whose pid isn't positively gone (per
+/// `liveness`). A corrupt, partial or otherwise unparseable file is
+/// skipped, not an error, the same tolerance
+/// [`crate::history::read_records`] already gives a bad line.
+///
+/// An entry whose pid is [`PidLiveness::Gone`] or
+/// [`PidLiveness::Recycled`] is settled on disk right here: it keeps
+/// the end its events record and is a finished run from then on, or it
+/// is removed when they record none. [`PidLiveness::Unknown`] keeps the
+/// entry, on disk and in the returned list, exactly like
 /// [`PidLiveness::Alive`] (issue #807).
 pub fn read_entries(dir: &Path, liveness: &dyn Liveness) -> Vec<RegistryEntry> {
+    let mut entries: Vec<RegistryEntry> = all_entries(dir)
+        .into_iter()
+        .filter(|entry| entry.end.is_none())
+        .filter(|entry| match liveness.check(entry.pid) {
+            PidLiveness::Gone | PidLiveness::Recycled => {
+                let _ = settle_entry(dir, entry);
+                false
+            }
+            PidLiveness::Alive | PidLiveness::Unknown => true,
+        })
+        .collect();
+    entries.sort_by(|a, b| a.started_at.cmp(&b.started_at));
+    entries
+}
+
+/// Every finished entry in `dir` not dismissed yet, latest end first.
+/// One whose run directory a later run has taken over has no outcome
+/// left to show, so it is removed here.
+pub fn read_finished_entries(dir: &Path) -> Vec<RegistryEntry> {
+    let mut finished: Vec<(Option<chrono::DateTime<chrono::FixedOffset>>, RegistryEntry)> =
+        all_entries(dir)
+            .into_iter()
+            .filter_map(|entry| {
+                let ended_at = crate::diff::parse_instant(&entry.end.as_ref()?.ended_at);
+                if written_by_another_run(Path::new(&entry.events), &entry.run_id) {
+                    let _ = remove_entry(dir, &entry.run_id);
+                    return None;
+                }
+                Some((ended_at, entry))
+            })
+            .collect();
+    finished.sort_by_key(|(ended_at, _)| std::cmp::Reverse(*ended_at));
+    finished.into_iter().map(|(_, entry)| entry).collect()
+}
+
+fn all_entries(dir: &Path) -> Vec<RegistryEntry> {
     let Ok(read_dir) = fs::read_dir(dir) else {
         return Vec::new();
     };
-    let mut entries = Vec::new();
-    for item in read_dir.flatten() {
-        let path = item.path();
-        if path.extension().and_then(|e| e.to_str()) != Some("json") {
-            continue;
+    read_dir
+        .flatten()
+        .map(|item| item.path())
+        .filter(|path| path.extension().and_then(|e| e.to_str()) == Some("json"))
+        .filter_map(|path| serde_json::from_slice(&fs::read(&path).ok()?).ok())
+        .collect()
+}
+
+/// Writes the end `entry`'s own events record into its file, or
+/// removes the file when they record none. Returns whether the run is
+/// kept as a finished one.
+pub fn settle_entry(dir: &Path, entry: &RegistryEntry) -> std::io::Result<bool> {
+    match recorded_end(Path::new(&entry.events), &entry.run_id) {
+        Some(end) => {
+            let ended = RegistryEntry {
+                end: Some(end),
+                ..entry.clone()
+            };
+            write_entry(dir, &ended).map(|()| true)
         }
-        let Ok(bytes) = fs::read(&path) else { continue };
-        let Ok(entry) = serde_json::from_slice::<RegistryEntry>(&bytes) else {
-            continue;
-        };
-        match liveness.check(entry.pid) {
-            PidLiveness::Gone | PidLiveness::Recycled => {
-                let _ = fs::remove_file(&path);
-            }
-            PidLiveness::Alive | PidLiveness::Unknown => entries.push(entry),
-        }
+        None => remove_entry(dir, &entry.run_id).map(|()| false),
     }
-    entries.sort_by(|a, b| a.started_at.cmp(&b.started_at));
-    entries
 }
 
 /// The config shown for an attached run: the registry entry's own
@@ -434,6 +532,7 @@ mod tests {
             events: "/tmp/run-dir/events.jsonl".to_string(),
             live_state: "/tmp/run-dir/state.live.json".to_string(),
             started_at: started_at.to_string(),
+            end: None,
         }
     }
 
@@ -774,5 +873,80 @@ mod tests {
             Some("argv.json")
         );
         assert_eq!(resolve_attached_config(None, None, None), None);
+    }
+
+    fn write_events(dir: &Path, run_id: &str, last: &str) -> String {
+        let path = dir.join(format!("{run_id}.jsonl"));
+        fs::write(
+            &path,
+            format!("{{\"ev\":\"run_start\",\"run_id\":\"{run_id}\"}}\n{last}\n"),
+        )
+        .unwrap();
+        path.to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn a_run_that_ended_keeps_its_entry_with_its_outcome_until_it_is_removed() {
+        let base = tempfile::tempdir().unwrap();
+        let dir = base.path().join("runs");
+        for (run_id, ended_at, ok) in [
+            ("earlier", "2026-01-01T00:01:00Z", "true"),
+            ("later", "2026-01-01T00:02:00Z", "false"),
+        ] {
+            let last = format!(r#"{{"ev":"run_end","ts":"{ended_at}","ok":{ok}}}"#);
+            let entry = RegistryEntry {
+                events: write_events(base.path(), run_id, &last),
+                ..sample_entry(run_id, 1, "2026-01-01T00:00:00Z")
+            };
+            write_entry(&dir, &entry).unwrap();
+        }
+        let liveness = FixedLiveness::alive([]);
+        assert!(
+            read_entries(&dir, &liveness).is_empty(),
+            "no longer running"
+        );
+        // Read back as a second osi would.
+        let ended: Vec<_> = read_finished_entries(&dir)
+            .into_iter()
+            .map(|e| (e.run_id, e.end.unwrap()))
+            .collect();
+        assert_eq!(ended[0].0, "later");
+        assert!(!ended[0].1.ok);
+        assert_eq!(ended[1].0, "earlier");
+        assert_eq!(ended[1].1.ended_at, "2026-01-01T00:01:00Z");
+
+        remove_entry(&dir, "later").unwrap();
+        assert_eq!(read_finished_entries(&dir).len(), 1);
+    }
+
+    #[test]
+    fn a_dead_run_whose_events_record_no_end_is_removed() {
+        let base = tempfile::tempdir().unwrap();
+        let dir = base.path().join("runs");
+        let entry = RegistryEntry {
+            events: write_events(base.path(), "killed", r#"{"ev":"start","path":"prime.a"}"#),
+            ..sample_entry("killed", 1, "2026-01-01T00:00:00Z")
+        };
+        write_entry(&dir, &entry).unwrap();
+        let liveness = FixedLiveness::alive([]);
+        assert!(read_entries(&dir, &liveness).is_empty());
+        assert!(!registry_file_path(&dir, "killed").exists());
+    }
+
+    #[test]
+    fn a_finished_entry_goes_when_a_later_run_takes_its_directory() {
+        let base = tempfile::tempdir().unwrap();
+        let dir = base.path().join("runs");
+        let entry = RegistryEntry {
+            events: write_events(base.path(), "second", ""),
+            end: Some(RunEnd {
+                ended_at: "2026-01-01T00:01:00Z".to_string(),
+                ok: true,
+            }),
+            ..sample_entry("first", 1, "2026-01-01T00:00:00Z")
+        };
+        write_entry(&dir, &entry).unwrap();
+        assert!(read_finished_entries(&dir).is_empty());
+        assert!(!registry_file_path(&dir, "first").exists());
     }
 }

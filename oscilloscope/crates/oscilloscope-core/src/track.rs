@@ -62,6 +62,26 @@ impl Track {
             .filter(|p| p.status == StatusKind::Pending)
             .collect()
     }
+
+    /// Gives a lone agent's row what the agent is at in place of which
+    /// agent it is, for a screen without the rows below it.
+    pub fn move_lone_agent_into_its_row(&mut self) {
+        fn row_at<'a>(rows: &'a mut [OpenRow], path: &str) -> Option<&'a mut OpenRow> {
+            rows.iter_mut().find_map(|row| {
+                if row.path == path {
+                    return Some(row);
+                }
+                row_at(&mut row.children, path)
+            })
+        }
+        let Some(agent) = self.lone_agent.take() else {
+            return;
+        };
+        let mut opened = self.opened.iter_mut();
+        if let Some(row) = opened.find_map(|o| row_at(&mut o.rows, &agent.path)) {
+            row.doing = Doing::Call("agent", agent.doing);
+        }
+    }
 }
 
 /// How many of a lone agent's tool calls are listed.
@@ -931,6 +951,14 @@ fn lane_step(row: &Row, ctx: &TrackCtx<'_>) -> Option<LaneStep> {
     })
 }
 
+/// What the running call at `path` is doing, for a row of its own.
+pub(crate) fn running_call_row(path: &str, ctx: Ctx<'_>) -> Option<OpenRow> {
+    let ctx = TrackCtx::new(ctx, "prime");
+    let row = &ctx.ctx.unfolded_rows[*ctx.positions.get(path)?];
+    let name = path.rsplit('.').next().unwrap_or(path).to_string();
+    is_live(row.status.kind).then(|| call(row, name, &ctx))
+}
+
 pub(crate) fn call(row: &Row, name: String, ctx: &TrackCtx<'_>) -> OpenRow {
     let node = ctx.flat.get(&row.path);
     let doing = if is_ahead(row.status.kind) {
@@ -961,20 +989,8 @@ pub fn add_transcripts(
     now: &str,
     view_of: &mut dyn FnMut(&StepTranscript) -> Option<Rc<TranscriptView>>,
 ) {
-    fn walk(
-        rows: &mut [OpenRow],
-        view_of: &mut dyn FnMut(&StepTranscript) -> Option<Rc<TranscriptView>>,
-    ) {
-        for row in rows {
-            walk(&mut row.children, view_of);
-            let view = row.transcript.as_ref().and_then(&mut *view_of);
-            if let (Some(view), Doing::Call(_, parts)) = (view, &mut row.doing) {
-                add_open_target(parts, &view);
-            }
-        }
-    }
-    for opened in &mut track.opened {
-        walk(&mut opened.rows, view_of);
+    for row in track.opened.iter_mut().flat_map(|opened| &mut opened.rows) {
+        add_open_targets(row, view_of);
     }
     let Some(agent) = &mut track.lone_agent else {
         return;
@@ -995,6 +1011,22 @@ pub fn add_transcripts(
         .collect();
 }
 
+/// Adds the target of the open tool of the agent on `row`, and of each
+/// one below it.
+pub(crate) fn add_open_targets(
+    row: &mut OpenRow,
+    view_of: &mut dyn FnMut(&StepTranscript) -> Option<Rc<TranscriptView>>,
+) {
+    for child in &mut row.children {
+        add_open_targets(child, view_of);
+    }
+    let view = row.transcript.as_ref().and_then(&mut *view_of);
+    if let (Some(view), Doing::Call(_, parts)) = (view, &mut row.doing) {
+        add_open_target(parts, &view);
+    }
+}
+
+/// The tool is the part before the context, if there is one.
 fn add_open_target(parts: &mut [String], view: &TranscriptView) {
     if let (Some(tool), Some(target)) = (tool_part(parts), view.open_target()) {
         parts[tool] = format!("{} {target}", parts[tool]);
@@ -1065,7 +1097,7 @@ fn prompt_doing(row: &Row, node: Option<&NodeMeta>, ctx: &TrackCtx<'_>) -> Vec<S
     }
 }
 
-fn last_line(text: &str) -> Option<String> {
+pub(crate) fn last_line(text: &str) -> Option<String> {
     text.lines()
         .rev()
         .map(str::trim)
@@ -1099,7 +1131,7 @@ fn tool_doing(row: &Row, node: Option<&NodeMeta>) -> Option<String> {
         .or_else(|| exit.map(|code| format!("exit {code}")))
 }
 
-fn rendered_command(node: &NodeMeta) -> Option<String> {
+pub(crate) fn rendered_command(node: &NodeMeta) -> Option<String> {
     let params = node.meta.get("params_rendered")?;
     let command = params.get("command")?.as_str()?.to_string();
     let args = params.get("args").and_then(serde_json::Value::as_array);
@@ -1567,7 +1599,8 @@ pub(crate) mod tests {
     }
 
     /// Alone, an agent's row names its engine and its model; a second
-    /// running call puts what it is at back into the row. The target is
+    /// running call, or a screen without the rows below it, puts what it
+    /// is at into the row. The target is
     /// the open call's in the transcript, and the tool's name stands
     /// alone when that can't be read.
     #[test]
@@ -1597,6 +1630,11 @@ pub(crate) mod tests {
         assert_eq!(alone.lone_agent.as_ref().unwrap().doing, without_target);
         add_transcripts(&mut alone, NOW, &mut read);
         assert_eq!(alone.lone_agent.as_ref().unwrap().doing, with_target);
+        alone.move_lone_agent_into_its_row();
+        assert_eq!(
+            (&alone.opened[0].rows[0].doing, &alone.lone_agent),
+            (&Doing::Call("agent", with_target.clone()), &None)
+        );
 
         let mut beside = track_of(AGENT_AND_TOOL, &agent_and_tool_state(live));
         assert_eq!(
@@ -1674,6 +1712,8 @@ pub(crate) mod tests {
             name: name.to_string(),
             usual_s: Some(17.0),
             range_s: Some((14.0, 20.0)),
+            usual_tokens: None,
+            usual_cost_usd: None,
             worked_runs: 4,
             runs: 10,
         };

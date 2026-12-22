@@ -1,5 +1,5 @@
 //! A PTY test for issue #752: `osi <doc> --label TEXT` shows the
-//! label from the header's first frame, in Select's own NAME column
+//! label from the header's first frame, in Runs' RUN column
 //! once more than one run is discovered, and in the exit summary
 //! once the run has finished -- against a fake engine standing in
 //! for `cof`/`electricity` (named `electricity` itself, so osi's own
@@ -287,26 +287,22 @@ fn a_run_started_with_label_shows_it_in_the_header_select_and_exit_summary() {
     );
     wait_for_screen_text(&captured_b, "ticket seven", Duration::from_secs(20));
 
-    // Both runs are still alive now -- bare `osi`, with no document
-    // of its own, discovers both through the shared registry (same
-    // `TestHome`, so the same `OSI_RUNS_DIR`) and shows the Select
-    // screen's own running list, never attaching to just one. B's
-    // header shows its label from the first frame, before B's registry
-    // entry exists, so wait for both entries: with only A's, bare `osi`
-    // would attach to A directly.
+    // Bare `osi` finds both through the shared registry. B's header has
+    // its label from the first frame, before B's entry exists, so wait
+    // for both entries.
     wait_for_registry_entries(&home.path().join("runs"), 2, Duration::from_secs(20));
     let (master_c, slave_c) = open_pty();
     let mut master_c = master_c;
     let captured_c = drain_continuously(master_c.try_clone().expect("dup pty master c"));
     let child_c = spawn_osi_on_pty_with_env(&home, &slave_c, &[], &[]);
-    let select_screen = wait_for_screen_text(&captured_c, "ticket seven", Duration::from_secs(20));
+    let runs_screen = wait_for_screen_text(&captured_c, "ticket seven", Duration::from_secs(20));
     assert!(
-        select_screen.contains("ticket 42"),
-        "expected both labels on Select's own running list:\n{select_screen}"
+        runs_screen.contains("ticket 42"),
+        "expected both labels on Runs:\n{runs_screen}"
     );
     assert!(
-        select_screen.contains("Running Orchestrations"),
-        "expected the Select screen itself, not a single-run attach:\n{select_screen}"
+        runs_screen.contains("● 2 Running"),
+        "expected both runs on Runs:\n{runs_screen}"
     );
 
     send_bytes(&mut master_c, b"q");
