@@ -542,6 +542,7 @@ mod tests {
                     status: StatusKind::Pending,
                     time_s: None,
                     tokens: None,
+                    hangers: Vec::new(),
                 })
                 .collect(),
             opened: Vec::new(),

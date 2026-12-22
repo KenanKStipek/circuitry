@@ -1416,6 +1416,12 @@ pub struct RunModel {
     /// filtering a report's state node out of the tree falls back to
     /// this set instead of `PlanTree::is_report_path`.
     report_event_paths: BTreeSet<String>,
+    /// The path of the latest `start` line.
+    last_started: Option<String>,
+    decisions: Vec<DecisionSighting>,
+    /// Every warning, where `reports_by_path` has the latest report of
+    /// each path: the unnamed ones of a container share its path.
+    warnings: Vec<WarningSighting>,
     /// `run_start`'s own `engine` field (issue #649's history record),
     /// when `--events` carried one -- both engines always write it,
     /// but a stream from an older build might not.
@@ -1867,6 +1873,25 @@ pub struct ProgressSample {
     pub first_token_ms: Option<u64>,
 }
 
+/// One `if` evaluated, from its `decision` line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DecisionSighting {
+    pub ts: String,
+    pub path: String,
+    pub took_else: bool,
+    /// The step that last started before it.
+    pub after: Option<String>,
+}
+
+/// One `report` with `level: warning`, from its line on `--events`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WarningSighting {
+    pub path: String,
+    pub message: String,
+    /// The step that last started before it.
+    pub after: Option<String>,
+}
+
 impl RunModel {
     pub fn new() -> Self {
         RunModel {
@@ -1892,6 +1917,9 @@ impl RunModel {
             latest_report: None,
             reports_by_path: BTreeMap::new(),
             report_event_paths: BTreeSet::new(),
+            last_started: None,
+            decisions: Vec::new(),
+            warnings: Vec::new(),
             run_start_engine: None,
             run_start_config: None,
             run_start_label: None,
@@ -1964,6 +1992,7 @@ impl RunModel {
                 label,
             } => {
                 self.started_at.insert(path.clone(), ts.clone());
+                self.last_started = Some(path.clone());
                 self.note_event_ts(ts);
                 self.ended_ms.remove(path);
                 match label.as_deref().and_then(crate::names::clean_label) {
@@ -2149,10 +2178,27 @@ impl RunModel {
                     data: data.clone(),
                     data_truncated: *data_truncated,
                 };
+                if *level == crate::observe::ReportLevel::Warning {
+                    self.warnings.push(WarningSighting {
+                        path: path.clone(),
+                        message: message.clone(),
+                        after: self.last_started.clone(),
+                    });
+                }
                 self.latest_report = Some(sighting.clone());
                 self.reports_by_path.insert(path.clone(), sighting);
                 self.report_event_paths.insert(path.clone());
             }
+            Event::Decision {
+                ts,
+                path,
+                took_else,
+            } => self.decisions.push(DecisionSighting {
+                ts: ts.clone(),
+                path: path.clone(),
+                took_else: *took_else,
+                after: self.last_started.clone(),
+            }),
             Event::Pass {
                 path,
                 iteration,
@@ -2201,6 +2247,16 @@ impl RunModel {
     /// again afterwards.
     pub fn latest_report(&self) -> Option<&ReportSighting> {
         self.latest_report.as_ref()
+    }
+
+    /// Every `if` its `decision` lines have told of, in their order.
+    pub fn decisions(&self) -> &[DecisionSighting] {
+        &self.decisions
+    }
+
+    /// Every warning on `--events`, in their order.
+    pub fn warnings(&self) -> &[WarningSighting] {
+        &self.warnings
     }
 
     /// The latest report seen for `path` specifically (#610's details
