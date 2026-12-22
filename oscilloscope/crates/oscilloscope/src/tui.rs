@@ -28480,7 +28480,13 @@ mod tape_frame_goldens {
     /// The whole screen of the `lanes/` run while it builds, opened on
     /// the Flow at this size.
     fn build_screen_rows(width: u16, height: u16) -> Vec<String> {
-        let (rendered, screen, now) = build_lanes_flow_screen("build", None);
+        drawn_flow_rows(build_lanes_flow_screen("build", None), (width, height))
+    }
+
+    fn drawn_flow_rows(
+        (rendered, screen, now): (RenderState, oscilloscope_core::screens::FlowScreen, String),
+        (width, height): (u16, u16),
+    ) -> Vec<String> {
         let theme = Theme::for_name(ThemeName::CatppuccinMocha);
         let zone = frame_zone();
         let ctx = DrawCtx {
@@ -28548,6 +28554,23 @@ mod tape_frame_goldens {
             assert!(shown.contains("osi --log"), "{shown}");
             assert!(!shown.contains("build"), "{shown}");
         }
+    }
+
+    /// The breadcrumb of a level deep in the run gives way to the track
+    /// on its row, from the left.
+    #[test]
+    fn a_track_of_one_row_stands_beside_the_breadcrumb_of_a_level_inside_the_run() {
+        let host = "prime.rounds.iter_1.round.items.iter_1";
+        let build = || build_levels_flow_screen("nested", 17.5, &format!("{host}.check"), host);
+        let rows = drawn_flow_rows(build(), (80, 24));
+        let whole = "│ run › rounds 2 of ≤3 › items 2 of 3  ✓● 2/2 check 1.2s ";
+        assert!(rows[2].starts_with(whole), "{rows:#?}");
+        let mut deeper = build();
+        let outermost = "a_container_with_a_long_name".to_string();
+        deeper.1.breadcrumb.insert(0, outermost);
+        let rows = drawn_flow_rows(deeper, (80, 24));
+        let cut = "│ ⋯ › rounds 2 of ≤3 › items 2 of 3  ✓● 2/2 check 1.2s ";
+        assert!(rows[2].starts_with(cut), "{rows:#?}");
     }
 
     /// The other screens but the Tape need 80 columns.
