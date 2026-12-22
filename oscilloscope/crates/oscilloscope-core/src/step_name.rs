@@ -8,12 +8,13 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 
 use crate::model::{NodeMeta, RunModel};
-use crate::names::display_width;
+use crate::names::{display_width, truncate_display_width};
 use crate::plan::{Flow, PlanEntryKind, PlanTree};
 use crate::render::{Row, RowKind, pass_index};
 
 const SEPARATOR: &str = " › ";
 const CUT: &str = "⋯";
+const FINISHED: &str = " finished";
 
 /// A step's name, its phase first and the step itself last.
 #[derive(Debug, Clone, PartialEq)]
@@ -26,9 +27,12 @@ pub struct StepName {
 /// [`StepName::fit`]'s answer.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FittedName {
+    /// The name and `finished`.
     pub text: String,
-    /// Whether the step's tokens fit after the name.
+    /// Whether the step's tokens fit after it.
     pub with_tokens: bool,
+    /// Whether its age does.
+    pub with_age: bool,
 }
 
 impl StepName {
@@ -40,35 +44,65 @@ impl StepName {
         }
     }
 
-    /// The name in `width` cells, `tokens_width` of them for the
-    /// tokens that follow it. The parts between the phase and the
-    /// last item go first, then the tokens, then what else stands
-    /// between, then the phase. The last item and the step's own name
-    /// are never cut, so the name can still be wider than `width`.
-    pub fn fit(&self, width: usize, tokens_width: usize) -> FittedName {
+    /// The name and `finished` in at most `width` cells, those of the
+    /// tokens and the age after them included. What doesn't fit goes
+    /// in this order: the parts between the phase and the last item,
+    /// the tokens, what else stands between, the phase, the age, the
+    /// item's folders, and then the end of the text.
+    pub fn fit(&self, width: usize, tokens_width: usize, age_width: usize) -> FittedName {
         let step = self.parts.len() - 1;
         let item = self.last_item.unwrap_or(step);
         let whole = self.without(|_| false);
         let short = self.without(|at| 0 < at && at < item);
         let shorter = self.without(|at| 0 < at && at < step && at != item);
-        let shortest = self.without(|at| at < step && at != item);
+        let shortest = self.shortest();
         [
-            (whole, true),
-            (short.clone(), true),
-            (short, false),
-            (shorter, false),
+            (whole, true, true),
+            (short.clone(), true, true),
+            (short, false, true),
+            (shorter, false, true),
+            (shortest.clone(), false, true),
+            (shortest, false, false),
         ]
         .into_iter()
-        .find(|(text, with_tokens)| {
-            display_width(text) + if *with_tokens { tokens_width } else { 0 } <= width
+        .map(|(name, with_tokens, with_age)| FittedName {
+            text: name + FINISHED,
+            with_tokens,
+            with_age,
         })
-        .map_or(
-            FittedName {
-                text: shortest,
-                with_tokens: false,
-            },
-            |(text, with_tokens)| FittedName { text, with_tokens },
-        )
+        .find(|fitted| {
+            let tokens = if fitted.with_tokens { tokens_width } else { 0 };
+            let age = if fitted.with_age { age_width } else { 0 };
+            display_width(&fitted.text) + tokens + age <= width
+        })
+        .unwrap_or_else(|| FittedName {
+            text: truncate_display_width(&(self.without_folders().shortest() + FINISHED), width),
+            with_tokens: false,
+            with_age: false,
+        })
+    }
+
+    /// The cells [`Self::fit`] needs to leave the last item and the
+    /// step's own name whole.
+    pub fn least_width(&self) -> usize {
+        display_width(&self.shortest()) + display_width(FINISHED)
+    }
+
+    /// The last item and the step's own name.
+    fn shortest(&self) -> String {
+        let step = self.parts.len() - 1;
+        self.without(|at| at < step && Some(at) != self.last_item)
+    }
+
+    /// The name with `⋯` for its last item's folders.
+    fn without_folders(&self) -> StepName {
+        let mut name = self.clone();
+        if let Some(item) = self.last_item.and_then(|at| name.parts.get_mut(at)) {
+            if let Some((_, file)) = item.rsplit_once('/').filter(|(_, file)| !file.is_empty()) {
+                *item = format!("{CUT}/{file}");
+            }
+        }
+        name
     }
 
     /// The name with one `⋯` for each run of parts `cut` picks.
@@ -265,7 +299,8 @@ effects:
     }
 
     fn whole(name: &StepName) -> String {
-        name.fit(usize::MAX, 0).text
+        let text = name.fit(usize::MAX, 0, 0).text;
+        text.strip_suffix(FINISHED).unwrap().to_string()
     }
 
     const EDIT: &str = "prime.build.repos.iter_0.edit_files.iter_1.edit";
@@ -347,29 +382,43 @@ effects:
     }
 
     #[test]
-    fn a_name_is_cut_from_the_middle_then_loses_its_tokens() {
+    fn a_name_is_cut_from_the_middle_then_loses_its_tokens_its_phase_and_its_age() {
         let name = named_in(&state(), &plan(), EDIT, RowKind::Prompt);
-        // ` finished`, the age and the glyph take 23 of the line's cells.
+        // The glyph takes 3 of the line's cells, ` · 0.4s ago` 11.
         let fit = |columns: usize, tokens| {
-            let fitted = name.fit(columns - 23, tokens);
-            (fitted.text, fitted.with_tokens)
+            let fitted = name.fit(columns - 3, tokens, 11);
+            (fitted.text, fitted.with_tokens, fitted.with_age)
         };
-        let whole = "build › repo-a › edit_files › src/orders/mapper.cs › edit";
-        let short = "build › ⋯ › src/orders/mapper.cs › edit";
-        assert_eq!(fit(120, 14), (whole.to_string(), true));
-        assert_eq!(fit(80, 14), (short.to_string(), true));
-        assert_eq!(fit(80, 0), (whole.to_string(), true));
-        assert_eq!(fit(75, 14), (short.to_string(), false));
-        let shortest = "⋯ › src/orders/mapper.cs › edit";
-        assert_eq!(fit(60, 14), (shortest.to_string(), false));
-        assert_eq!(fit(40, 14), (shortest.to_string(), false));
+        let whole = "build › repo-a › edit_files › src/orders/mapper.cs › edit finished";
+        let short = "build › ⋯ › src/orders/mapper.cs › edit finished";
+        assert_eq!(fit(120, 14), (whole.to_string(), true, true));
+        assert_eq!(fit(80, 14), (short.to_string(), true, true));
+        assert_eq!(fit(80, 0), (whole.to_string(), true, true));
+        assert_eq!(fit(75, 14), (short.to_string(), false, true));
+        let shortest = "⋯ › src/orders/mapper.cs › edit finished";
+        assert_eq!(fit(60, 14), (shortest.to_string(), false, true));
+        assert_eq!(fit(50, 14), (shortest.to_string(), false, false));
+        assert_eq!(name.least_width(), 40);
+        assert_eq!(fit(43, 14), (shortest.to_string(), false, false));
+    }
+
+    #[test]
+    fn a_name_too_wide_for_the_line_loses_its_items_folders_then_its_end() {
+        let name = named_in(&state(), &plan(), EDIT, RowKind::Prompt);
+        let fit = |width| name.fit(width, 14, 11).text;
+        assert_eq!(fit(39), "⋯ › ⋯/mapper.cs › edit finished");
+        assert_eq!(fit(31), "⋯ › ⋯/mapper.cs › edit finished");
+        assert_eq!(fit(30), "⋯ › ⋯/mapper.cs › edit finish⋯");
+        assert_eq!(fit(17), "⋯ › ⋯/mapper.cs ⋯");
+        assert_eq!(fit(0), "");
     }
 
     #[test]
     fn a_name_keeps_its_last_item_with_steps_between_it_and_its_own() {
         let clean = "prime.build.repos.iter_0.clean_first.clean";
         let name = named_in(&state(), &plan(), clean, RowKind::Prompt);
-        assert_eq!(name.fit(30, 14).text, "build › repo-a › ⋯ › clean");
-        assert_eq!(name.fit(24, 14).text, "⋯ › repo-a › ⋯ › clean");
+        let fit = |width| name.fit(width, 14, 11).text;
+        assert_eq!(fit(50), "build › repo-a › ⋯ › clean finished");
+        assert_eq!(fit(44), "⋯ › repo-a › ⋯ › clean finished");
     }
 }

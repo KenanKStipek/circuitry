@@ -895,7 +895,9 @@ When the line is too narrow, it is cut in this order, only as far as needed:
 2. the tokens go (`runs--five--80x24`);
 3. what stands between the last item and the step's own name becomes `⋯`: `build › repo-a › ⋯ › clean finished`;
 4. the phase goes, a leading `⋯ ›` in its place: `⋯ › src/orders/mapper.cs › edit finished`;
-5. the age goes.
+5. the age goes, and then, on Runs, the end of the run's name;
+6. the item loses its folders, as on the Tape (§2.1): `⋯ › ⋯/mapper.cs › edit finished`;
+7. the line ends with `⋯`.
 
 The line never carries key instructions. The key bar is the last line: keys in the accent colour, labels in Title
 Case, `? Help  q Quit` at the right.

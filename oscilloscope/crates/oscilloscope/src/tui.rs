@@ -515,8 +515,8 @@ struct FinishedStepLine<'a> {
 
 /// The newest finished step with its tokens and age, on every screen.
 /// Too narrow a line shortens the step's name and drops the tokens
-/// ([`oscilloscope_core::step_name::StepName::fit`]), then the age,
-/// then cuts the run's name.
+/// and the age ([`oscilloscope_core::step_name::StepName::fit`]). The
+/// run's name is cut before the step's item is.
 fn draw_finished_step_line(
     frame: &mut Frame,
     area: Rect,
@@ -535,7 +535,7 @@ fn draw_finished_step_line(
         .filter(|_| line.tokens)
         .map(|(sent, received)| {
             format!(
-                "· ↑{} ↓{} ",
+                " · ↑{} ↓{}",
                 format_tokens_arrow(sent),
                 format_tokens_arrow(received)
             )
@@ -545,30 +545,30 @@ fn draw_finished_step_line(
         .ts
         .as_deref()
         .and_then(|t| oscilloscope_core::observe::duration_seconds(t, now))
-        .map(|a| format!("· {} ago", format_duration(a)))
+        .map(|a| format!(" · {} ago", format_duration(a)))
         .unwrap_or_default();
     if !line.trailer.is_empty() {
-        age = format!("{age} · {}", line.trailer).trim_start().to_string();
+        age = format!("{age} · {}", line.trailer);
     }
-    let mut run = line.run.map(|run| format!("{run} · ")).unwrap_or_default();
     let glyph = format!(" {} ", tape_glyph(last.kind, last.status));
-    let around = display_width(&glyph) + display_width(" finished ");
-    let room = (area.width as usize).saturating_sub(around);
+    let room = (area.width as usize).saturating_sub(display_width(&glyph));
+    let run_room = room.saturating_sub(last.name.least_width());
+    let run = match line.run {
+        Some(run) if display_width(run) + 3 <= run_room => format!("{run} · "),
+        // The least of a name that can be shown is `⋯ · `.
+        Some(run) if run_room >= 4 => {
+            format!("{} · ", truncate_display_width(run, run_room - 3))
+        }
+        _ => String::new(),
+    };
     let name = last.name.fit(
-        room.saturating_sub(display_width(&run) + display_width(&age)),
+        room.saturating_sub(display_width(&run)),
         display_width(&tokens),
+        display_width(&age),
     );
-    let left = room.saturating_sub(display_width(&name.text));
-    if display_width(&run) + display_width(&age) > left {
-        age = line.trailer.to_string();
-    }
-    if let Some(name) = line.run.filter(|_| display_width(&run) > left) {
-        run = format!(
-            "{} · ",
-            truncate_display_width(name, left.saturating_sub(3))
-        );
-    }
     let tokens = if name.with_tokens { &tokens } else { "" };
+    let bare_trailer = format!(" {}", line.trailer);
+    let age = if name.with_age { &age } else { &bare_trailer };
     let dim = Style::default().fg(ctx.theme.dim);
     let (glyph_style, text_style) = if line.dialog_open {
         (dim, dim)
@@ -580,7 +580,7 @@ fn draw_finished_step_line(
     };
     let spans = vec![
         Span::styled(glyph, glyph_style),
-        Span::styled(format!("{run}{} finished ", name.text), text_style),
+        Span::styled(format!("{run}{}", name.text), text_style),
         Span::styled(format!("{tokens}{age}"), dim),
     ];
     frame.render_widget(Paragraph::new(Line::from(spans)), area);
@@ -29320,6 +29320,68 @@ mod tape_frame_goldens {
                 }
             }
         }
+    }
+
+    /// The `lanes/` run's status line while it builds, in `width`
+    /// cells, `more_count` runs off the page; `run`'s with a name.
+    fn build_status_line(width: u16, run: Option<&str>, more_count: usize) -> String {
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let zone = frame_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let (_, screen, now) = build_lanes_flow_screen("build", None);
+        let last = screen.last_finished.as_ref();
+        let mut terminal = Terminal::new(TestBackend::new(width, 1)).unwrap();
+        terminal
+            .draw(|f| match run {
+                Some(run) => {
+                    let status_line = last.map(|last| (run, last));
+                    draw_all_status_line(f, f.area(), status_line, more_count, &now, &ctx);
+                }
+                None => {
+                    let line = FinishedStepLine {
+                        last,
+                        run: None,
+                        tokens: true,
+                        trailer: "",
+                        dialog_open: false,
+                    };
+                    draw_finished_step_line(f, f.area(), &line, &now, &ctx);
+                }
+            })
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        (0..width)
+            .map(|x| buffer[(x, 0)].symbol())
+            .collect::<String>()
+            .trim_end()
+            .to_string()
+    }
+
+    #[test]
+    fn a_status_line_too_narrow_for_the_step_cuts_its_folders_then_ends_with_a_mark() {
+        let line = |width| build_status_line(width, None, 0);
+        assert_eq!(line(43), " ✓ ⋯ › src/orders/mapper.cs › edit finished");
+        assert_eq!(line(42), " ✓ ⋯ › ⋯/mapper.cs › edit finished");
+        assert_eq!(line(33), " ✓ ⋯ › ⋯/mapper.cs › edit finish⋯");
+    }
+
+    #[test]
+    fn a_runs_name_is_cut_before_the_steps_item() {
+        let line = |width| build_status_line(width, Some("Order status"), 0);
+        assert_eq!(
+            line(58),
+            " ✓ Order status · ⋯ › src/orders/mapper.cs › edit finished"
+        );
+        assert_eq!(
+            line(50),
+            " ✓ Ord⋯ · ⋯ › src/orders/mapper.cs › edit finished"
+        );
+        assert_eq!(line(46), " ✓ ⋯ › src/orders/mapper.cs › edit finished");
     }
 
     #[test]

@@ -13078,8 +13078,8 @@ mod tests {
         );
         let last_finished = screen.last_finished.expect("a newest finished step");
         assert_eq!(
-            last_finished.name.fit(80, 0).text,
-            "a",
+            last_finished.name.fit(80, 0, 0).text,
+            "a finished",
             "must read folded_rows' own newest step, not the unfolded list's later 'z': {last_finished:?}"
         );
     }
@@ -13110,7 +13110,7 @@ mod tests {
             Some(started),
         )
         .expect("a newest step");
-        assert_eq!(last_finished.name.fit(80, 0).text, "store");
+        assert_eq!(last_finished.name.fit(80, 0, 0).text, "store finished");
     }
 
     /// Issue #698's own status line across runs breaks a tied finish
@@ -13143,8 +13143,8 @@ mod tests {
         )
         .expect("a newest step");
         assert_eq!(
-            last_finished.name.fit(80, 0).text,
-            "store",
+            last_finished.name.fit(80, 0, 0).text,
+            "store finished",
             "the earlier row in plan order wins an exact tie"
         );
     }
