@@ -80,7 +80,7 @@ def reported(pilot: Pilot[Any]) -> bool:
 def test_a_broken_file_renders_every_error_class(run_app: Any, capture_frame: Any) -> None:
     async def scenario(pilot: Pilot[Any]) -> str:
         await settle(pilot, lambda: reported(pilot))
-        return capture_frame(pilot.app)
+        return await capture_frame(pilot)
 
     frame = run_app(scenario, app=validate_app(path=BROKEN), size=(110, 50))
     assert "Schema (1)" in frame
@@ -92,7 +92,7 @@ def test_a_broken_file_renders_every_error_class(run_app: Any, capture_frame: An
 def test_each_class_shows_its_own_message(run_app: Any, capture_frame: Any) -> None:
     async def scenario(pilot: Pilot[Any]) -> str:
         await settle(pilot, lambda: reported(pilot))
-        return capture_frame(pilot.app)
+        return await capture_frame(pilot)
 
     frame = run_app(scenario, app=validate_app(path=BROKEN), size=(140, 60))
     assert "bad name" in frame  # schema + compile
@@ -103,7 +103,7 @@ def test_each_class_shows_its_own_message(run_app: Any, capture_frame: Any) -> N
 def test_a_clean_file_says_so(run_app: Any, capture_frame: Any) -> None:
     async def scenario(pilot: Pilot[Any]) -> str:
         await settle(pilot, lambda: reported(pilot))
-        return capture_frame(pilot.app)
+        return await capture_frame(pilot)
 
     frame = run_app(
         scenario,
@@ -116,7 +116,7 @@ def test_a_clean_file_says_so(run_app: Any, capture_frame: Any) -> None:
 def test_gates_that_did_not_run_are_named(run_app: Any, capture_frame: Any) -> None:
     async def scenario(pilot: Pilot[Any]) -> str:
         await settle(pilot, lambda: reported(pilot))
-        return capture_frame(pilot.app)
+        return await capture_frame(pilot)
 
     frame = run_app(
         scenario,
@@ -156,7 +156,7 @@ def test_an_empty_path_returns_to_the_empty_state(run_app: Any, capture_frame: A
         await pilot.pause()
         await pilot.press("enter")
         await pilot.pause()
-        return capture_frame(pilot.app)
+        return await capture_frame(pilot)
 
     frame = run_app(scenario, app=validate_app(path=VALID), size=(110, 40))
     assert "Type the path to an orchestration file" in frame
@@ -181,7 +181,7 @@ def test_revalidate_runs_the_file_again(run_app: Any) -> None:
 def test_a_missing_file_is_reported_not_crashed(run_app: Any, capture_frame: Any) -> None:
     async def scenario(pilot: Pilot[Any]) -> str:
         await settle(pilot, lambda: reported(pilot))
-        return capture_frame(pilot.app)
+        return await capture_frame(pilot)
 
     frame = run_app(
         scenario, app=validate_app(path=FIXTURES / "nope.yml"), size=(110, 40)
@@ -195,7 +195,7 @@ def test_a_validator_that_raises_becomes_a_load_error(run_app: Any, capture_fram
 
     async def scenario(pilot: Pilot[Any]) -> str:
         await settle(pilot, lambda: reported(pilot))
-        return capture_frame(pilot.app)
+        return await capture_frame(pilot)
 
     frame = run_app(
         scenario, app=validate_app(path=BROKEN, validator=exploding), size=(110, 40)
@@ -212,7 +212,7 @@ def test_preflight_problems_carry_their_next_step(run_app: Any, capture_frame: A
 
     async def scenario(pilot: Pilot[Any]) -> str:
         await settle(pilot, lambda: reported(pilot))
-        return capture_frame(pilot.app)
+        return await capture_frame(pilot)
 
     frame = run_app(
         scenario, app=validate_app(path=VALID, validator=unreachable), size=(120, 40)
@@ -246,7 +246,7 @@ SNAPSHOT_REPORT = ValidationReport(
 def test_validate_snapshot(run_app: Any, capture_frame: Any, snapshot: Any) -> None:
     async def scenario(pilot: Pilot[Any]) -> str:
         await settle(pilot, lambda: reported(pilot))
-        return capture_frame(pilot.app)
+        return await capture_frame(pilot)
 
     frame = run_app(
         scenario,

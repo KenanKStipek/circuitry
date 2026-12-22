@@ -413,7 +413,7 @@ def test_the_ui_stays_responsive_while_the_run_is_in_flight(
 
 
 def test_cancelling_stops_the_run_and_leaves_the_app_intact(
-    run_app: Any, tmp_path: Path
+    run_app: Any, capture_frame: Any, tmp_path: Path
 ) -> None:
     path = _write(tmp_path, TWO_INPUTS)
     adapter = GateAdapter()
@@ -427,9 +427,7 @@ def test_cancelling_stops_the_run_and_leaves_the_app_intact(
         await pilot.pause()
         adapter.release.set()
         await _settle(pilot, lambda: screen.last_result is not None)
-        frame = "\n".join(
-            strip.text for strip in pilot.app.screen._compositor.render_strips()
-        )
+        frame = await capture_frame(pilot)
         return screen.status_text, screen.last_result, bool(pilot.app.is_running), frame
 
     status, result, alive, frame = run_app(scenario)

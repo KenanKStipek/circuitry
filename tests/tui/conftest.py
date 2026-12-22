@@ -1,7 +1,7 @@
 """Shared Textual test harness for the TUI suite.
 
-Three fixtures, all synchronous (the repo has no async plugin — the event
-loop is owned by the harness, not the test):
+Four fixtures for plain test functions (the repo has no async plugin — the
+event loop is owned by the harness, not the test):
 
 ``run_app``
     Drive a Textual pilot from a plain test function and get whatever your
@@ -9,6 +9,9 @@ loop is owned by the harness, not the test):
 ``render``
     Boot the app at a given size, optionally press some keys, and get the
     rendered frame back as text.
+``capture_frame``
+    Read the frame from inside a scenario: ``await capture_frame(pilot)``.
+    It waits for the footer's keys, which ``pilot.pause()`` does not.
 ``snapshot``
     Compare rendered text against a file in ``tests/tui/__snapshots__``.
     Set ``CIRCUITRY_SNAPSHOT_UPDATE=1`` to (re)write the files; a missing
@@ -49,6 +52,8 @@ pytest.importorskip("textual")
 
 from textual.app import App
 from textual.pilot import Pilot
+from textual.screen import Screen
+from textual.widgets import Footer
 
 from circuitry.tui.app import CircuitryApp
 
@@ -61,24 +66,87 @@ SNAPSHOT_DIR = Path(__file__).parent / "__snapshots__"
 SNAPSHOT_UPDATE_ENV = "CIRCUITRY_SNAPSHOT_UPDATE"
 
 
+#: How long :func:`settled_frame` waits for the footer: 500 steps of 10 ms.
+SETTLE_STEP = 0.01
+SETTLE_TRIES = 500
+
+
 def screen_text(app: App[Any]) -> str:
-    """Render the app's current frame to plain text.
+    """Render the app's current frame to plain text, without waiting.
 
     The one place that touches Textual's compositor, so a future API change
-    is a single-line fix for the whole suite.
+    is a single-line fix for the whole suite. ``_compositor`` is private, but
+    Textual has no public way to read a frame as text. Tests read frames
+    through :func:`settled_frame`.
     """
     strips = app.screen._compositor.render_strips()
     return "\n".join(strip.text for strip in strips)
 
 
-def frame_lines(app: App[Any]) -> list[str]:
-    """The current frame as a list of rows (trailing blanks preserved)."""
-    return screen_text(app).split("\n")
+def _screens_in_frame(app: App[Any]) -> list[Screen[Any]]:
+    """The current screen, and those that show through its background."""
+    screens: list[Screen[Any]] = []
+    for screen in reversed(app.screen_stack):
+        screens.append(screen)
+        if screen.styles.background.a >= 1:
+            break
+    return screens
+
+
+def _footer_is_drawn(footer: Footer, rows: list[str]) -> bool:
+    """Whether ``rows`` shows ``footer`` with the keys its screen has now."""
+    keys = [key for key in footer.query("FooterKey") if not key.has_class("-command-palette")]
+    bindings = [active.binding for active in footer.screen.active_bindings.values()]
+    if {key.action for key in keys} != {b.action for b in bindings if b.show}:
+        return False
+
+    top = footer.app.screen
+    for key in keys:
+        if not key.region:
+            return False  # composed, but not laid out yet
+        area = key.content_region
+        for x, char in enumerate(key.render().plain, start=area.x):
+            if not footer.region.contains(x, area.y):
+                continue  # past the footer's right edge
+            # On the current screen the key itself is at this cell; a key of a
+            # screen below shows where the current screen has no widget.
+            owner = key if footer.screen is top else top
+            if top.get_widget_at(x, area.y)[0] is owner and rows[area.y][x] != char:
+                return False
+    return True
+
+
+async def settled_frame(pilot: Pilot[Any], *, tries: int = SETTLE_TRIES) -> str:
+    """Wait until every displayed footer has drawn its keys; return the frame.
+
+    ``Footer`` rebuilds its keys one screen refresh after the bindings change,
+    and ``pilot.pause()`` does not wait for that refresh, so a frame read right
+    after it can have a blank or an outdated key line.
+    """
+    app = pilot.app
+    for attempt in range(tries):
+        if attempt:
+            await pilot.pause(SETTLE_STEP)
+        frame = screen_text(app)
+        rows = frame.split("\n")
+        footers = [
+            footer
+            for screen in _screens_in_frame(app)
+            for footer in screen.query(Footer)
+            if footer.display
+        ]
+        late = [footer for footer in footers if not _footer_is_drawn(footer, rows)]
+        if not late:
+            return frame
+    raise AssertionError(
+        f"{late[0]!r} on {late[0].screen!r} did not draw its keys in {tries} tries; "
+        f"the frame's last row is {rows[-1]!r}"
+    )
 
 
 @pytest.fixture
-def capture_frame() -> Callable[[App[Any]], str]:
-    """Return :func:`screen_text`, for rendering mid-scenario.
+def capture_frame() -> Callable[[Pilot[Any]], Awaitable[str]]:
+    """Return :func:`settled_frame`, for rendering mid-scenario.
 
     Usage::
 
@@ -86,11 +154,11 @@ def capture_frame() -> Callable[[App[Any]], str]:
             async def scenario(pilot):
                 await pilot.resize_terminal(10, 4)
                 await pilot.pause()
-                return capture_frame(pilot.app)
+                return await capture_frame(pilot)
 
             assert run_app(scenario).count("\\n") == 3
     """
-    return screen_text
+    return settled_frame
 
 
 @pytest.fixture
@@ -132,7 +200,7 @@ def render(run_app: Callable[..., Any]) -> Callable[..., str]:
             for width, height in resizes:
                 await pilot.resize_terminal(width, height)
                 await pilot.pause()
-            return screen_text(pilot.app)
+            return await settled_frame(pilot)
 
         return str(run_app(_scenario, app=app, size=size))
 
