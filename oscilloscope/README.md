@@ -375,23 +375,23 @@ finished tool calls are under it, the last eight rows of them; from 150
 columns each has what the agent said before it. Reads and searches that
 follow each other share a row (`+ 6 reads and searches`), and a row
 above counts the earlier calls. On a low list, failures and warnings
-have their rows before its calls. The call it is in is the Now row.
-A Totals row (tokens, the run's
-own deviation from usual, effects done, ETA, cost) is pinned above the
-list's own bottom border. `p` puts a line under each prompt with the
-start of what it was sent, or the end of its reply while it runs; `t`
-swaps the tokens for each row's difference from its usual, once there
-are three finished runs of the same document. The detail pane shows the
-selected row's description, status, type, tokens, its usual tokens and
-how this run compares, its share of the run's tokens so far, and the
-prompt sent and then the reply, both in full. A tool has its command,
-exit code and the last 20 lines it printed. A phase has its time, its
-usual time with the range over the past runs and in how many of them it
-did work, its tokens and its cost. Once the run has ended, the pane is
-the run's until you select a row, with the error of every handled
-failure. `tab` gives the pane the focus, so that `↑↓`, `PgUp`/`PgDn` and
-`Home`/`End` scroll it. Below 100 columns there is no pane: `enter`
-opens a step in place of the list.
+have their rows before its calls, but the calls keep two rows: on a very
+low one, a failure can go into its phase's count. The call it is in is
+the Now row. A Totals row (tokens, the run's own deviation from usual,
+effects done, ETA, cost) is pinned above the list's own bottom border.
+`p` puts a line under each prompt with the start of what it was sent, or
+the end of its reply while it runs; `t` swaps the tokens for each row's
+difference from its usual, once there are three finished runs of the
+same document. The detail pane shows the selected row's description,
+status, type, tokens, its usual tokens and how this run compares, its
+share of the run's tokens so far, and the prompt sent and then the
+reply, both in full. A tool has its command, exit code and the last 20
+lines it printed. A phase has its time, its usual time with the range
+over the past runs and in how many of them it did work, its tokens and
+its cost. Once the run has ended, the pane is the run's until you select
+a row, with the error of every handled failure. `tab` gives the pane the
+focus, so that `↑↓`, `PgUp`/`PgDn` and `Home`/`End` scroll it. Below 100
+columns there is no pane: `enter` opens a step in place of the list.
 
 A running prompt's own row reads what it is doing and what it has
 received so far: `thinking 2.0s`, then `writing · 246 t`. The Totals

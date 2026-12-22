@@ -68,10 +68,10 @@ pub struct TranscriptView {
     pub calls: Vec<ToolCall>,
     pub tests: Option<TestOutcome>,
     pub last_reply: Option<String>,
-    /// Whether the read began after the session did -- the Time screen's zoom pane (issue #650) dims a
-    /// leading `…` ahead of the earliest band when this is set,
-    /// since the window it tailed doesn't reach back to the
-    /// session's own start.
+    /// Whether the read began after the session did -- the Time
+    /// screen's zoom pane (issue #650) dims a leading `…` ahead of the
+    /// earliest band when this is set, since the window it tailed
+    /// doesn't reach back to the session's own start.
     pub truncated: bool,
 }
 
