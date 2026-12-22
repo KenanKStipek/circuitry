@@ -31,6 +31,7 @@ mod icon;
 mod keys;
 mod man;
 mod registry_io;
+mod runs_clock;
 mod runs_loop;
 mod runs_screen;
 mod spending_view;

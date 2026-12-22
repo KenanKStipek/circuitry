@@ -16907,8 +16907,9 @@ mod tape_frame_goldens {
     use crate::keys::RunsState;
     use oscilloscope_core::runs::RunsScreen;
 
-    /// The instant the Runs frames share.
-    const RUNS_NOW: &str = "2026-12-22T01:49:30.000Z";
+    /// The instant the Runs frames share. They show whole seconds, and
+    /// the clock's input depends on the part of one.
+    const RUNS_NOW: &str = "2026-12-22T01:49:30.091Z";
 
     /// `value` with every timestamp in it moved by `offset`.
     fn shift_timestamps(value: &mut serde_json::Value, offset: chrono::Duration) {
@@ -16962,9 +16963,7 @@ mod tape_frame_goldens {
             let ts = chrono::DateTime::parse_from_rfc3339(ts.as_str().unwrap()).unwrap();
             ts.to_utc()
         };
-        let taken = if ended {
-            instant(&events.last().unwrap()["ts"])
-        } else if earlier {
+        let taken = if ended || earlier {
             instant(&state["prime"]["meta"]["completed_at"])
         } else {
             let taken = std::fs::read_to_string(moment.join("taken-at")).unwrap();
@@ -17098,6 +17097,10 @@ mod tape_frame_goldens {
             .unwrap()
             .to_utc();
         let offset = now - chrono::Duration::milliseconds((ago * 1000.0) as i64) - taken;
+        // An earlier run of the fixture keeps no transcripts.
+        if transcripts.is_dir() {
+            add_turn_times(&mut state, &transcripts);
+        }
         shift_timestamps(&mut state, offset);
         events.iter_mut().for_each(|e| shift_timestamps(e, offset));
         let mut model = RunModel::new();
@@ -17129,7 +17132,7 @@ mod tape_frame_goldens {
             RUNS_NOW,
         );
         let flat = model.flatten_run_state(&state);
-        let mut track = oscilloscope_core::rail::build_level_track(
+        let (mut track, timeline) = oscilloscope_core::rail::build_level_views(
             &rendered.unfolded_rows,
             &flat,
             &plan,
@@ -17139,6 +17142,7 @@ mod tape_frame_goldens {
             &model,
             RUNS_NOW,
             "prime",
+            true,
         );
         oscilloscope_core::track::add_transcripts(&mut track, RUNS_NOW, &mut |transcript| {
             let file = std::path::Path::new(&transcript.path).file_name()?;
@@ -17159,6 +17163,7 @@ mod tape_frame_goldens {
             identity,
             rendered,
             track,
+            &timeline.unwrap(),
             &plan,
             &model,
             Some(&state),
@@ -17263,11 +17268,12 @@ mod tape_frame_goldens {
         runs
     }
 
-    /// Compares all of Runs with a frame, every row and style, but for
-    /// the key bar's `t Timeline`, which comes with the clock: `x Dismiss`
-    /// is compared where it moves to without it, and from there to
-    /// `? Help` the row must be blank.
+    /// Compares all of Runs with a frame, every row and style.
     fn assert_runs_frame(name: &str, screen: &RunsScreen) {
+        assert_runs_frame_in(name, screen, &RunsState::default());
+    }
+
+    fn assert_runs_frame_in(name: &str, screen: &RunsScreen, state: &RunsState) {
         let theme = Theme::for_name(ThemeName::CatppuccinMocha);
         let mock = parse_mock(name, &theme);
         let zone = frame_zone();
@@ -17277,20 +17283,18 @@ mod tape_frame_goldens {
             zone: &zone,
             no_animation: true,
         };
-        let state = RunsState::default();
         let mut terminal = Terminal::new(TestBackend::new(mock.width, mock.height)).unwrap();
         terminal
-            .draw(|f| crate::runs_screen::draw_runs(f, screen, &state, true, RUNS_NOW, &ctx))
+            .draw(|f| crate::runs_screen::draw_runs(f, screen, state, true, RUNS_NOW, &ctx))
             .unwrap();
         let buffer = terminal.backend().buffer();
-        let (key_bar, edge) = (mock.height - 1, mock.width - 1);
+        let (last_row, edge) = (mock.height - 1, mock.width - 1);
         let want_row = |y: u16| -> String { mock.cells[y as usize].iter().map(|c| c.0).collect() };
         let mut wrong: Vec<String> = Vec::new();
-        // Compares `len` cells of a row, from a column of each on.
-        let mut compare = |y: u16, (got_x, want_x): (u16, u16), len: u16| {
+        let mut compare = |y: u16, len: u16| {
             let cells = (0..len).find_map(|i| {
-                let want = &mock.cells[y as usize][(want_x + i) as usize];
-                cell_mismatch(&buffer[(got_x + i, y)], want).map(|how| (want_x + i, how))
+                let want = &mock.cells[y as usize][i as usize];
+                cell_mismatch(&buffer[(i, y)], want).map(|how| (i, how))
             });
             if let Some((x, how)) = cells {
                 let got: String = (0..mock.width).map(|x| buffer[(x, y)].symbol()).collect();
@@ -17300,27 +17304,11 @@ mod tape_frame_goldens {
                 ));
             }
         };
-        for y in 0..key_bar {
+        for y in 0..mock.height {
             // The frame files leave these rows' last blank unstyled.
-            let last_blank = y == 0 || y + 1 == key_bar;
-            let len = if last_blank { edge } else { mock.width };
-            compare(y, (0, 0), len);
+            let last_blank = y == 0 || y + 2 > last_row;
+            compare(y, if last_blank { edge } else { mock.width });
         }
-        let keys = want_row(key_bar);
-        let start = |what: &str| -> u16 {
-            let at = keys.find(what);
-            let at = at.unwrap_or_else(|| panic!("{name}: no {what:?} in {keys:?}"));
-            keys[..at].chars().count() as u16
-        };
-        let (timeline, dismiss, help) = (start("t Timeline"), start("x Dismiss"), start("? Help"));
-        let dismiss_len = "x Dismiss".len() as u16;
-        let gap: String = (timeline + dismiss_len..help)
-            .map(|x| buffer[(x, key_bar)].symbol())
-            .collect();
-        assert_eq!(gap.trim(), "", "{name}: between x Dismiss and ? Help");
-        compare(key_bar, (0, 0), timeline);
-        compare(key_bar, (timeline, dismiss), dismiss_len);
-        compare(key_bar, (help, help), edge - help);
         assert!(wrong.is_empty(), "{name}:\n{}", wrong.join("\n"));
     }
 
@@ -17328,6 +17316,16 @@ mod tape_frame_goldens {
     fn runs_five_187x61_matches_the_frame() {
         let screen = RunsScreen::new(five_runs(), lanes_earlier_runs(&[]));
         assert_runs_frame("runs--five--187x61", &screen);
+    }
+
+    #[test]
+    fn runs_clock_187x61_matches_the_frame() {
+        let state = RunsState {
+            clock: true,
+            ..RunsState::default()
+        };
+        let screen = RunsScreen::new(five_runs(), lanes_earlier_runs(&[]));
+        assert_runs_frame_in("runs--clock--187x61", &screen, &state);
     }
 
     #[test]

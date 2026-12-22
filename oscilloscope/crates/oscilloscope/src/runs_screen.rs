@@ -3,6 +3,7 @@
 
 use crate::flow_track::{Spans, Styles, doing_spans, run_lines, spans_width, window};
 use crate::keys::RunsState;
+use crate::runs_clock;
 use crate::theme::Theme;
 use crate::tui::{
     DrawCtx, FinishedStepLine, HELP_OVERLAY_HEIGHT, HELP_OVERLAY_WIDTH, MIN_HEIGHT, MIN_WIDTH,
@@ -28,13 +29,13 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 
 /// Where a run's own rows start in the pane.
-const INDENT: usize = 5;
+pub(crate) const INDENT: usize = 5;
 /// The rows an opened run keeps at the least, before the runs below it
 /// scroll out of the pane instead.
 const OPENED_MIN: usize = 8;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Size {
+pub(crate) enum Size {
     /// 150 columns and more: the whole track, and the earlier runs.
     Wide,
     /// 100 to 149: the track as one row.
@@ -56,8 +57,8 @@ fn size(width: usize) -> Size {
 
 /// Where the head rows' columns are: the right ends of the figures, and
 /// where DOCUMENT and ENDS start.
-struct Columns {
-    name: usize,
+pub(crate) struct Columns {
+    pub(crate) name: usize,
     document: Option<(usize, usize)>,
     time: usize,
     tokens: Option<usize>,
@@ -109,29 +110,29 @@ fn columns(size: Size, names: usize, documents: usize) -> Columns {
 
 /// A row written from left to right at given columns.
 #[derive(Default)]
-struct Cells {
-    spans: Spans,
+pub(crate) struct Cells {
+    pub(crate) spans: Spans,
     used: usize,
 }
 
 impl Cells {
-    fn at(&mut self, column: usize, text: &str, style: Style) {
+    pub(crate) fn at(&mut self, column: usize, text: &str, style: Style) {
         let gap = column.saturating_sub(self.used);
         self.push(&" ".repeat(gap), Style::default());
         self.push(text, style);
     }
 
-    fn right(&mut self, end: usize, text: &str, style: Style) {
+    pub(crate) fn right(&mut self, end: usize, text: &str, style: Style) {
         self.at(end.saturating_sub(display_width(text)), text, style);
     }
 
-    fn push(&mut self, text: &str, style: Style) {
+    pub(crate) fn push(&mut self, text: &str, style: Style) {
         self.used += display_width(text);
         self.spans.push((text.to_string(), style));
     }
 }
 
-fn cut(text: &str, width: usize) -> String {
+pub(crate) fn cut(text: &str, width: usize) -> String {
     if display_width(text) <= width {
         return text.to_string();
     }
@@ -139,13 +140,13 @@ fn cut(text: &str, width: usize) -> String {
     format!("{}⋯", kept.trim_end_matches(['⋯', '…']))
 }
 
-fn bold(style: Style) -> Style {
+pub(crate) fn bold(style: Style) -> Style {
     style.add_modifier(Modifier::BOLD)
 }
 
 /// A failed step's name and its error, without the command a shell step
 /// ran: `coverage: repo-b is under its floor`.
-fn failure_text(name: &str, error: &str) -> String {
+pub(crate) fn failure_text(name: &str, error: &str) -> String {
     let words: Vec<&str> = error.split_whitespace().collect();
     let error = words.join(" ");
     let after_exit = error.split_once(" failed (exit ");
@@ -170,13 +171,13 @@ fn age(from: &str, now: &str) -> Option<String> {
     })
 }
 
-struct View<'a> {
-    size: Size,
-    width: usize,
-    columns: Columns,
-    styles: Styles,
-    now: &'a str,
-    ctx: &'a DrawCtx<'a>,
+pub(crate) struct View<'a> {
+    pub(crate) size: Size,
+    pub(crate) width: usize,
+    pub(crate) columns: Columns,
+    pub(crate) styles: Styles,
+    pub(crate) now: &'a str,
+    pub(crate) ctx: &'a DrawCtx<'a>,
 }
 
 impl View<'_> {
@@ -184,11 +185,11 @@ impl View<'_> {
         self.ctx.theme
     }
 
-    fn clock(&self, ts: &str) -> String {
+    pub(crate) fn clock(&self, ts: &str) -> String {
         format::format_clock_time(ts, self.ctx.zone).unwrap_or_default()
     }
 
-    fn state_style(&self, state: RunState) -> (char, Style) {
+    pub(crate) fn state_style(&self, state: RunState) -> (char, Style) {
         let fg = |color| Style::default().fg(color);
         match state {
             RunState::Running => ('●', self.styles.accent),
@@ -234,7 +235,7 @@ impl View<'_> {
         line
     }
 
-    fn head_start(&self, glyph: (char, Style), selected: bool) -> Cells {
+    pub(crate) fn head_start(&self, glyph: (char, Style), selected: bool) -> Cells {
         let mut row = Cells::default();
         row.push(" ", Style::default());
         row.push(if selected { "❯ " } else { "  " }, self.styles.accent);
@@ -655,7 +656,7 @@ impl View<'_> {
         self.below(row)
     }
 
-    fn group_rule(&self, name: &str, says: &str) -> Line<'static> {
+    pub(crate) fn group_rule(&self, name: &str, says: &str) -> Line<'static> {
         let used = 4 + display_width(name) + 2 + display_width(says) + 1;
         let rest = self.width.saturating_sub(used + 2);
         Line::from(vec![
@@ -736,7 +737,7 @@ fn list_rows(
 }
 
 /// How many runs `↑↓` can reach at this width: the earlier ones have no
-/// rows where they fold.
+/// rows where they fold. They are never on the clock.
 pub fn selectable(screen: &RunsScreen, width: u16) -> usize {
     let current = screen.running.len() + screen.finished.len();
     if size(width as usize) == Size::Wide || current == 0 {
@@ -785,7 +786,7 @@ pub fn draw_runs(
     if screen.keys().is_empty() {
         frame.render_widget(Paragraph::new(no_runs_lines(scan_enabled, ctx)), inner);
     } else {
-        draw_runs_list(frame, inner, screen, state.cursor, now, ctx);
+        draw_runs_list(frame, inner, screen, state, now, ctx);
     }
     let status = row(area.height - 2);
     let says = |text: &str| Line::styled(format!(" {text}"), Style::default().fg(ctx.theme.text));
@@ -800,13 +801,27 @@ pub fn draw_runs(
     draw_key_bar(
         frame,
         row(area.height - 1),
-        &[
-            ("↑↓", "Select"),
-            ("enter", "Open"),
-            ("x", "Dismiss"),
-            ("?", "Help"),
-            ("q", "Quit"),
-        ],
+        if state.clock {
+            &[
+                ("←→", "Scroll"),
+                ("+/-", "Zoom"),
+                ("↑↓", "Select"),
+                ("enter", "Open"),
+                ("t", "Blocks"),
+                ("x", "Dismiss"),
+                ("?", "Help"),
+                ("q", "Quit"),
+            ]
+        } else {
+            &[
+                ("↑↓", "Select"),
+                ("enter", "Open"),
+                ("t", "Timeline"),
+                ("x", "Dismiss"),
+                ("?", "Help"),
+                ("q", "Quit"),
+            ]
+        },
         ctx,
     );
     if state.help_open {
@@ -942,7 +957,8 @@ fn draw_runs_help(frame: &mut Frame, ctx: &DrawCtx) {
         ("j k", "same as ↑ ↓", "esc", "from a run: back here"),
         ("Home End", "first / last run", "g G", "same as Home/End"),
         ("x", "dismiss a finished run", "X", "dismiss all finished"),
-        ("u", "Combined Signal", "T", "colour theme"),
+        ("t", "one clock / blocks", "T", "colour theme"),
+        ("← →", "on the clock: scroll", "+ -", "on the clock: zoom"),
         ("?", "this help", "q", "quit; the runs go on"),
     ]
     .iter()
@@ -1011,14 +1027,15 @@ pub fn draw_runs_list(
     frame: &mut Frame,
     area: Rect,
     screen: &RunsScreen,
-    cursor: usize,
+    state: &RunsState,
     now: &str,
     ctx: &DrawCtx,
 ) {
     let width = area.width as usize;
     let size = size(width + 2);
     let blocks = || screen.running.iter().chain(&screen.finished);
-    let earlier = selectable(screen, area.width + 2) > screen.running.len() + screen.finished.len();
+    let earlier = !state.clock
+        && selectable(screen, area.width + 2) > screen.running.len() + screen.finished.len();
     let earlier = || screen.earlier.iter().filter(|_| earlier);
     let names = blocks().map(|run| &run.name);
     let names = names.chain(earlier().map(|run| &run.name));
@@ -1036,29 +1053,48 @@ pub fn draw_runs_list(
         now,
         ctx,
     };
-    let mut lines: Vec<Line<'static>> = view.heads().into_iter().collect();
     let has_totals = !screen.running.is_empty() || !screen.finished.is_empty();
     let totals = if has_totals { 2 } else { 0 };
+    if state.clock && has_totals {
+        let runs: Vec<&RunBlock> = blocks().collect();
+        let lanes = Rect {
+            height: area.height.saturating_sub(2),
+            ..area
+        };
+        let buffer = frame.buffer_mut();
+        runs_clock::draw(buffer, lanes, &view, &runs, state.cursor, &state.window);
+        draw_totals(frame, area, &view, screen);
+        return;
+    }
+    let mut lines: Vec<Line<'static>> = view.heads().into_iter().collect();
     let height = (area.height as usize).saturating_sub(lines.len() + totals);
-    let (rows, first, last) = list_rows(&view, screen, cursor, height);
+    let (rows, first, last) = list_rows(&view, screen, state.cursor, height);
     // The selected run's rows are always in the pane, its head first.
     let from = last.saturating_sub(height).min(first);
     let from = if last <= height { 0 } else { from };
     lines.extend(rows.into_iter().skip(from).take(height));
     frame.render_widget(Paragraph::new(lines), area);
-    if has_totals && area.height > 2 {
-        let rule = Line::styled(
-            format!(" {}", "─".repeat(width.saturating_sub(2))),
-            Style::default().fg(ctx.theme.border),
-        );
-        let row = Rect {
-            y: area.y + area.height - 2,
-            height: 2,
-            ..area
-        };
-        let totals = window(totals_spans(&view, screen), 0, width.saturating_sub(1));
-        frame.render_widget(Paragraph::new(vec![rule, totals]), row);
+    if has_totals {
+        draw_totals(frame, area, &view, screen);
     }
+}
+
+/// The pane's last two rows.
+fn draw_totals(frame: &mut Frame, area: Rect, view: &View, screen: &RunsScreen) {
+    if area.height <= 2 {
+        return;
+    }
+    let rule = Line::styled(
+        format!(" {}", "─".repeat(view.width.saturating_sub(2))),
+        Style::default().fg(view.ctx.theme.border),
+    );
+    let row = Rect {
+        y: area.y + area.height - 2,
+        height: 2,
+        ..area
+    };
+    let totals = window(totals_spans(view, screen), 0, view.width.saturating_sub(1));
+    frame.render_widget(Paragraph::new(vec![rule, totals]), row);
 }
 
 /// The Totals row for the running and the finished runs together.

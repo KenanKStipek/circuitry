@@ -314,7 +314,7 @@ fn that_fits(texts: Vec<Spans>, room: usize) -> Spans {
 }
 
 /// `1M`, `750k`: a label of the scale.
-fn scale_label(rate: f64) -> String {
+pub(crate) fn scale_label(rate: f64) -> String {
     format_tokens_arrow(rate.round() as u64).replace(".0", "")
 }
 

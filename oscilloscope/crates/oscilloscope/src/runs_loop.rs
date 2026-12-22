@@ -274,7 +274,7 @@ impl RunSlot {
         let flat = self.model.flatten_run_state(state.unwrap_or(&empty));
         let root = rendered.unfolded_rows.first();
         let level = root.map_or_else(|| "prime".to_string(), |row| row.path.clone());
-        let mut track = oscilloscope_core::rail::build_level_track(
+        let (mut track, timeline) = oscilloscope_core::rail::build_level_views(
             &rendered.unfolded_rows,
             &flat,
             plan,
@@ -284,7 +284,9 @@ impl RunSlot {
             &self.model,
             now,
             &level,
+            true,
         );
+        let timeline = timeline.unwrap_or_default();
         add_running_transcripts(&mut track, now, &mut self.transcripts);
         let live_state = live_state_of(&self.run);
         let key = self.run_id().map(str::to_string);
@@ -294,7 +296,16 @@ impl RunSlot {
             document: String::new(),
             recorded_end: self.end.clone(),
         };
-        let block = runs::build_block(identity, rendered, track, plan, &self.model, state, now);
+        let block = runs::build_block(
+            identity,
+            rendered,
+            track,
+            &timeline,
+            plan,
+            &self.model,
+            state,
+            now,
+        );
         self.block = Some(block);
         self.changed = false;
     }
@@ -621,6 +632,8 @@ enum OpenRun {
 enum RunsAction {
     Quit(u8),
     Open(OpenRun),
+    /// No key opens it: the clock has its place.
+    #[allow(dead_code)]
     Combined,
 }
 
@@ -739,7 +752,8 @@ fn run_runs_leg(
                 runs.build(&now, false);
             }
             let width = terminal.size().unwrap_or_default().width;
-            state.follow(&reachable(&runs.screen, width));
+            state.clock &= current_runs(&runs.screen) > 0;
+            state.follow(&reachable(&runs.screen, state.clock, width));
             let banner = theme_banner_until.filter(|until| Instant::now() < *until);
             let ctx = tui::DrawCtx {
                 theme: &theme,
@@ -784,7 +798,7 @@ fn run_runs_leg(
             Ok(Ok(CEvent::Key(key))) if key.kind == KeyEventKind::Press => {
                 needs_draw = true;
                 let width = terminal.size().unwrap_or_default().width;
-                let count = reachable(&runs.screen, width).len();
+                let count = reachable(&runs.screen, state.clock, width).len();
                 match state.handle_key(key.code, key.modifiers, count) {
                     keys::RunsKeyOutcome::None => {}
                     keys::RunsKeyOutcome::Quit(code) => break RunsAction::Quit(code),
@@ -796,14 +810,20 @@ fn run_runs_leg(
                         runs.dismiss(Some(state.cursor), &now_rfc3339());
                     }
                     keys::RunsKeyOutcome::DismissAll => runs.dismiss(None, &now_rfc3339()),
-                    keys::RunsKeyOutcome::Combined => break RunsAction::Combined,
+                    keys::RunsKeyOutcome::Clock => {
+                        state.clock = !state.clock;
+                        if current_runs(&runs.screen) == 0 {
+                            state.clock = false;
+                            state.note = Some("no run to show on the clock".to_string());
+                        }
+                    }
                     keys::RunsKeyOutcome::CycleTheme => {
                         theme_name = theme_name.next();
                         theme = theme::resolve(theme_name, color_mode).theme;
                         theme_banner_until = Some(Instant::now() + Duration::from_secs(2));
                     }
                 }
-                state.follow(&reachable(&runs.screen, width));
+                state.follow(&reachable(&runs.screen, state.clock, width));
             }
             Ok(Ok(CEvent::Resize(..))) => needs_draw = true,
             Ok(Ok(_)) => {}
@@ -816,10 +836,19 @@ fn run_runs_leg(
 }
 
 /// The keys of the runs the cursor can reach at this width.
-fn reachable(screen: &RunsScreen, width: u16) -> Vec<&str> {
+fn reachable(screen: &RunsScreen, clock: bool, width: u16) -> Vec<&str> {
     let mut keys = screen.keys();
-    keys.truncate(runs_screen::selectable(screen, width));
+    keys.truncate(if clock {
+        current_runs(screen)
+    } else {
+        runs_screen::selectable(screen, width)
+    });
     keys
+}
+
+/// How many runs the clock shows.
+fn current_runs(screen: &RunsScreen) -> usize {
+    screen.running.len() + screen.finished.len()
 }
 
 #[cfg(test)]
@@ -1022,7 +1051,7 @@ mod tests {
         update(&mut runs.slots, &found);
         runs.build(NOW, true);
 
-        let keys = reachable(&runs.screen, 160);
+        let keys = reachable(&runs.screen, false, 160);
         let mut state = keys::RunsState::default();
         state.follow(&keys);
         let mut visited = vec![state.key.clone().unwrap()];

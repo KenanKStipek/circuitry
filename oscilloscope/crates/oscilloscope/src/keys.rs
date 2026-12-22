@@ -1763,8 +1763,11 @@ fn matches_or_has_match(rows: &[Row], row: &Row, pred: &dyn Fn(&Row) -> bool) ->
 
 /// Runs' own keys and cursor (`tui-design.md` §2.5). The cursor stays on
 /// its run, by the run's key, when the rows move.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct RunsState {
+    /// The runs are on one clock (`t`).
+    pub clock: bool,
+    pub window: oscilloscope_core::clock::Window,
     pub cursor: usize,
     pub key: Option<String>,
     pub help_open: bool,
@@ -1779,8 +1782,8 @@ pub enum RunsKeyOutcome {
     Open,
     Dismiss,
     DismissAll,
-    /// `u`: the Combined Signal.
-    Combined,
+    /// `t`: the runs on one clock, or the blocks again.
+    Clock,
     CycleTheme,
 }
 
@@ -1831,7 +1834,16 @@ impl RunsState {
                 return RunsKeyOutcome::Dismiss;
             }
             KeyCode::Char('X') => return RunsKeyOutcome::DismissAll,
-            KeyCode::Char('u') => return RunsKeyOutcome::Combined,
+            KeyCode::Char('t') => return RunsKeyOutcome::Clock,
+            KeyCode::Left | KeyCode::Right if self.clock => {
+                self.window.scroll(code == KeyCode::Right);
+                return RunsKeyOutcome::None;
+            }
+            KeyCode::Char('+' | '=' | '-' | '_') if self.clock => {
+                let closer = matches!(code, KeyCode::Char('+' | '='));
+                self.window.zoom(closer);
+                return RunsKeyOutcome::None;
+            }
             KeyCode::Up | KeyCode::Char('k') => self.cursor.saturating_sub(1),
             KeyCode::Down | KeyCode::Char('j') => (self.cursor + 1).min(last),
             KeyCode::Home | KeyCode::Char('g') => 0,
@@ -4007,11 +4019,11 @@ mod tests {
             (KeyCode::Enter, 1, RunsKeyOutcome::Open),
             (KeyCode::Enter, 0, RunsKeyOutcome::None),
             (KeyCode::Char('X'), 1, RunsKeyOutcome::DismissAll),
-            (KeyCode::Char('u'), 1, RunsKeyOutcome::Combined),
+            (KeyCode::Char('t'), 1, RunsKeyOutcome::Clock),
+            (KeyCode::Char('u'), 1, RunsKeyOutcome::None),
             (KeyCode::Char('q'), 1, RunsKeyOutcome::Quit(0)),
             (KeyCode::Char('c'), 1, RunsKeyOutcome::None),
             (KeyCode::Char('0'), 1, RunsKeyOutcome::None),
-            (KeyCode::Char('t'), 1, RunsKeyOutcome::None),
             (KeyCode::Esc, 1, RunsKeyOutcome::None),
         ] {
             assert_eq!(state.handle_key(code, none, runs), wanted, "{code:?}");
