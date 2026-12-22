@@ -10010,7 +10010,7 @@ mod tests {
 
     /// Issue #647: `running: <tool>` must not survive past the
     /// session itself stopping -- `current_tool_elapsed_s` is `None`
-    /// once stale, which is what tells `agent_live_lines` to show
+    /// once stopped, which is what tells `agent_live_lines` to show
     /// `last: <tool>` instead.
     #[test]
     fn a_stopped_agents_current_tool_gets_no_elapsed() {
