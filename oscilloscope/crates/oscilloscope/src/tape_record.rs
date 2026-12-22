@@ -461,7 +461,11 @@ impl Rows<'_> {
                     let usual = phase.usual_s.filter(|_| live);
                     let mut x = x;
                     if let Some(s) = usual {
-                        x = cells.put(x, &format!("of {}", usual_time(s)), self.text());
+                        x = cells.put(
+                            x,
+                            &format!("of {}", format::format_about_usual_time(s)),
+                            self.text(),
+                        );
                         if !phase.made_of.is_empty() {
                             x = cells.put(x, " · ", self.muted());
                         }
@@ -598,7 +602,7 @@ impl Rows<'_> {
             return None;
         }
         let figure = |phase: &record::AheadPhase| {
-            let usual = phase.usual_s.map(usual_time);
+            let usual = phase.usual_s.map(format::format_about_usual_time);
             let runs = phase.in_runs.map(|(n, of)| format!("in {n} of {of}"));
             usual.into_iter().chain(runs).collect::<Vec<_>>().join(" ")
         };
@@ -641,16 +645,6 @@ impl Rows<'_> {
             cells.put(x, &format!("{} more", count - shown), self.muted());
         }
         Some(cells.line(None))
-    }
-}
-
-/// `~24s`, or `<1s`, which says itself that it is not exact.
-fn usual_time(secs: f64) -> String {
-    let text = format::format_usual_time(secs);
-    if text.starts_with('<') {
-        text
-    } else {
-        format!("~{text}")
     }
 }
 
