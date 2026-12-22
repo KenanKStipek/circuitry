@@ -1,0 +1,211 @@
+#!/usr/bin/env python3
+"""A staged `pi` for the lanes design fixture. It prints pi's own `--mode json` event lines with
+real pauses between them and reaches no network.
+
+A prompt (`--no-tools`) thinks, then writes a short reply, in many small deltas. An agent step
+(`--tools`) takes the turns `SESSIONS` lists for it: a few words, one tool call, its result.
+Which one, and for how long, follows from the first word of the attached prompt.
+"""
+from __future__ import annotations
+
+import json
+import re
+import sys
+from pathlib import Path
+
+from staging import pause, spread
+
+#: Seconds between two bursts of deltas, and the deltas in one burst.
+BURST_S = 0.2
+BURST = 9
+
+THINKING = (
+    "The plan gives this file one job, so the change should stay small. A window has a start and an end, "
+    "both in the shop's own time zone, and an order without one must behave as it does today. "
+)
+READING = (
+    "The change does what the plan says. The new code paths are short, and an order without a window "
+    "still goes through unchanged. The names match the rest of the folder."
+)
+
+#: Each agent step's turns: (words, tool, its arguments, seconds the tool takes).
+SESSIONS: dict[str, list[tuple[str, str, dict, float]]] = {
+    "Plan": [
+        ("I'll start with how an order is stored today.", "read", {"path": "repo-a/src/orders/repository.cs"}, 1.2),
+        ("Now everything that builds an order.", "grep", {"pattern": "new Order\\(", "path": "repo-a/src"}, 1.6),
+        ("The cart sends the order from one place.", "read", {"path": "repo-b/ui/cart/controller.ts"}, 1.3),
+        ("Checking which tests cover the rules.", "bash", {"command": "grep -rl window tests | wc -l"}, 2.0),
+        ("Both sides format dates in their own helper.", "read", {"path": "repo-b/ui/shared/dates.ts"}, 1.1),
+        ("I have what I need. Writing the plan.", "write", {"path": "plan.md", "content": "# Plan\n"}, 1.4),
+    ],
+    "Fix": [
+        ("Coverage is under its floor in repo-b, so I'll see which lines are missed.", "bash",
+         {"command": "task coverage repo-b"}, 2.4),
+        ("The window picker's empty state has no test.", "read", {"path": "repo-b/ui/cart/window_picker.ts"}, 1.2),
+        ("Adding one for a day with no windows left.", "edit",
+         {"path": "repo-b/tests/cart/window_picker.test.ts", "oldText": "});\n",
+          "newText": "});\n\ntest('a full day offers no window', () => {\n  expect(windowsFor(full)).toEqual([]);\n});\n"},
+         1.0),
+        ("Running the cart's tests again.", "bash", {"command": "task test repo-b"}, 2.6),
+    ],
+    "Verify": [
+        ("Starting the shop so I can place an order.", "bash", {"command": "task serve"}, 2.2),
+        ("It's up. Reading the steps the plan asks for.", "read", {"path": "plan.md"}, 1.0),
+        ("Placing an order with a window for tomorrow morning.", "bash",
+         {"command": "task order --window 09:00-11:00"}, 2.8),
+        ("The order shows its window. Changing it to the afternoon.", "bash",
+         {"command": "task order --change 14:00-16:00"}, 2.6),
+        ("The new window is saved, and the old one is free again. Checking the stored row.", "grep",
+         {"pattern": "14:00", "path": "repo-a/data"}, 1.4),
+        ("Cancelling the order, to see the window go with it.", "bash", {"command": "task order --cancel"}, 2.8),
+        ("Cancelled, and nothing is left behind. One last look at an order without a window.", "bash",
+         {"command": "task order --no-window"}, 2.4),
+    ],
+}
+LAST_WORDS = {
+    "Plan": "The plan is in plan.md: ten files in repo-a, twelve in repo-b, the storage change first.",
+    "Fix": "The empty state has a test now, and repo-b is back above its floor.",
+    "Verify": "Placing, changing and cancelling a delivery window all work, and an order without one is unchanged.",
+}
+
+
+def out(event: dict) -> None:
+    print(json.dumps(event), flush=True)
+
+
+def usage(sent: int, received: int, cached: int = 0) -> dict:
+    return {
+        "input": sent,
+        "output": received,
+        "cacheRead": cached,
+        "cacheWrite": 0,
+        "totalTokens": sent + received + cached,
+        "cost": {"total": round((sent * 3 + cached * 0.3 + received * 15) / 1_000_000, 6)},
+    }
+
+
+def attached_prompt() -> str:
+    for arg in sys.argv[1:]:
+        if arg.startswith("@"):
+            return Path(arg[1:]).read_text(encoding="utf-8")
+    raise SystemExit("staged pi: no @<prompt file> in its arguments")
+
+
+def deltas(kind: str, index: int, text: str, seconds: float) -> None:
+    """Streams `text`, repeated when the time asks for more of it, and returns once it is out."""
+    words = re.findall(r"\S+\s*", text)
+    bursts = max(1, round(seconds / BURST_S))
+    size = BURST if kind == "thinking" else max(1, -(-len(words) // bursts))
+    sent = 0
+    for _ in range(bursts):
+        pause(BURST_S)
+        for _ in range(size):
+            if kind == "text" and sent >= len(words):
+                break
+            event = {"type": f"{kind}_delta", "contentIndex": index, "delta": words[sent % len(words)]}
+            out({"type": "message_update", "assistantMessageEvent": event})
+            sent += 1
+
+
+def answer_prompt(prompt: str) -> None:
+    lines = prompt.strip().splitlines()
+    first = lines[0]
+    if first.startswith("List "):
+        paths = [line[2:].strip() for line in lines if line.startswith("- ")]
+        reply = json.dumps([{"path": p, "change": f"Carry the delivery window through {Path(p).stem}."} for p in paths])
+        thinking_s, writing_s = 1.5, 2.0
+    elif first.startswith("Edit "):
+        name = Path(first.split()[1]).stem
+        reply = " ".join(
+            [f"Changed {name} to carry the delivery window."]
+            + [f"Step {n}: {line}" for n, line in enumerate(EDIT_STEPS, start=1)]
+        )
+        thinking_s, writing_s = spread(first, 1.5, 4.5), spread(first[::-1], 3.5, 8.0)
+    else:
+        reply = READING
+        thinking_s, writing_s = spread(first, 1.5, 3.5), spread(first[::-1], 1.5, 4.0)
+
+    out({"type": "session", "id": "staged-prompt"})
+    out({"type": "agent_start"})
+    out({"type": "turn_start"})
+    out({"type": "message_update", "assistantMessageEvent": {"type": "thinking_start", "contentIndex": 0}})
+    deltas("thinking", 0, THINKING, thinking_s)
+    out({"type": "message_update", "assistantMessageEvent": {"type": "thinking_end", "contentIndex": 0}})
+    out({"type": "message_update", "assistantMessageEvent": {"type": "text_start", "contentIndex": 1}})
+    deltas("text", 1, reply, writing_s)
+    out({"type": "message_update", "assistantMessageEvent": {"type": "text_end", "contentIndex": 1}})
+    received = round(thinking_s / BURST_S) * BURST + len(reply.split())
+    message = {
+        "role": "assistant",
+        "content": [{"type": "text", "text": reply}],
+        "stopReason": "stop",
+        "usage": usage(round(spread(first, 4_000, 9_000)), received, round(spread(first[::-1], 12_000, 31_000))),
+    }
+    out({"type": "message_end", "message": message})
+    out({"type": "turn_end", "message": message, "toolResults": []})
+    out({"type": "agent_end", "messages": [message]})
+
+
+EDIT_STEPS = [
+    "the window is a start and an end in the shop's own time zone.",
+    "an order without a window keeps the path it has today, so nothing that exists changes.",
+    "a window that has already begun is refused with the message the plan gives.",
+    "the value is passed on as it is, never parsed twice.",
+    "the names follow the ones next to them in this folder.",
+    "callers that don't know about windows need no change.",
+]
+
+
+def run_session(prompt: str) -> None:
+    task = prompt.strip().split(maxsplit=1)[0]
+    out({"type": "session", "id": f"staged-{task.lower()}"})
+    cached, sent = 0, 18_400
+    for number, (words, tool, arguments, seconds) in enumerate(SESSIONS[task], start=1):
+        out({"type": "turn_start"})
+        pause(spread(f"{task}:{number}", 1.2, 2.4))
+        call = f"call-{number}"
+        message = {
+            "role": "assistant",
+            "model": f"staged-{task.lower()}",
+            "content": [
+                {"type": "text", "text": words},
+                {"type": "toolCall", "id": call, "name": tool, "arguments": arguments},
+            ],
+            "stopReason": "toolUse",
+            "usage": usage(sent, 60 + 23 * number, cached),
+        }
+        out({"type": "message_end", "message": message})
+        out({"type": "tool_execution_start", "toolCallId": call, "toolName": tool, "args": arguments})
+        pause(seconds)
+        out({
+            "type": "tool_execution_end", "toolCallId": call, "toolName": tool, "isError": False,
+            "result": {"content": [{"type": "text", "text": "done"}]},
+        })
+        out({"type": "turn_end"})
+        cached += sent
+        sent = round(spread(f"{task}:{number}:context", 2_100, 6_800))
+    out({"type": "turn_start"})
+    pause(1.5)
+    message = {
+        "role": "assistant",
+        "model": f"staged-{task.lower()}",
+        "content": [{"type": "text", "text": LAST_WORDS[task]}],
+        "stopReason": "stop",
+        "usage": usage(sent, 210, cached),
+    }
+    out({"type": "message_end", "message": message})
+    out({"type": "turn_end"})
+    out({"type": "agent_end"})
+
+
+def main() -> int:
+    prompt = attached_prompt()
+    if "--no-tools" in sys.argv:
+        answer_prompt(prompt)
+    else:
+        run_session(prompt)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

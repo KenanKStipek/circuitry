@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 
 use crate::format::ClockZone;
-use crate::model::{NodeMeta, ProcessState, RunModel, StatusKind, flatten_state};
+use crate::model::{NodeMeta, ProcessState, RunModel, StatusKind};
 use crate::plan::PlanTree;
 use crate::render::{Header, Row, RowKind};
 use crate::screens::{Screen, TapeItem};
@@ -642,7 +642,7 @@ pub fn build_tile(
         crate::history::apply_eta_to_header(&mut rendered.header, eta, stats, state, now);
     }
     let empty = Value::Null;
-    let flat = flatten_state(state.unwrap_or(&empty));
+    let flat = model.flatten_run_state(state.unwrap_or(&empty));
     // Only a Signal tile ever feeds the shared scale (the other
     // three screens have no chart of their own to size).
     let mut largest_sent = 0u64;
@@ -1405,6 +1405,7 @@ mod tests {
             ended_at: started_at.to_string(),
             outcome: crate::history::Outcome::Ok,
             wall_s,
+            resumed: false,
             effects_run: 1,
             tokens_sent: 100,
             tokens_received: 50,

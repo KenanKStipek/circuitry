@@ -2266,7 +2266,7 @@ fn build_tape_if_active(
         return None;
     }
     let empty = serde_json::Value::Null;
-    let flat = oscilloscope_core::model::flatten_state(state.unwrap_or(&empty));
+    let flat = model.flatten_run_state(state.unwrap_or(&empty));
     Some(oscilloscope_core::screens::build_tape(
         &render_state.rows,
         &render_state.unfolded_rows,
@@ -2338,7 +2338,7 @@ fn build_flow_screen_if_active(
         return None;
     }
     let empty = serde_json::Value::Null;
-    let flat = oscilloscope_core::model::flatten_state(state.unwrap_or(&empty));
+    let flat = model.flatten_run_state(state.unwrap_or(&empty));
     let selected_path = details_selection_path(app);
     // A root or follow-chosen selection counts as "nothing selected"
     // for `build_flow`'s own default-pass fallback: `app.selected_path`
@@ -2510,7 +2510,7 @@ fn build_signal_screen_if_active(
         return None;
     }
     let empty = serde_json::Value::Null;
-    let flat = oscilloscope_core::model::flatten_state(state.unwrap_or(&empty));
+    let flat = model.flatten_run_state(state.unwrap_or(&empty));
     // Issue #862: fit-to-run computes its own column width fresh
     // every draw from the run's own current length -- never a value
     // read back from `app`, which has nowhere to stash one that
@@ -3269,7 +3269,12 @@ fn run_tui(
                             && matches!(app.dialog, keys::Dialog::FilterInput(_));
                         let has_prompt_sent = details_selection_path(&app).is_some_and(|p| {
                             oscilloscope_core::render::full_value(
-                                &p,
+                                &oscilloscope_core::render::details_for(
+                                    &p,
+                                    &plan,
+                                    &model,
+                                    current_state.as_ref(),
+                                ),
                                 oscilloscope_core::render::FullValueField::PromptSent,
                                 current_state.as_ref(),
                             )
@@ -5285,7 +5290,12 @@ fn run_tui_watch(
                             && matches!(app.dialog, keys::Dialog::FilterInput(_));
                         let has_prompt_sent = details_selection_path(&app).is_some_and(|p| {
                             oscilloscope_core::render::full_value(
-                                &p,
+                                &oscilloscope_core::render::details_for(
+                                    &p,
+                                    &watch_plan.tree,
+                                    &model,
+                                    last_state.as_ref(),
+                                ),
                                 oscilloscope_core::render::FullValueField::PromptSent,
                                 last_state.as_ref(),
                             )
@@ -7176,9 +7186,8 @@ fn run_combined_signal_leg(
             let slot_flats: Vec<_> = slots
                 .iter()
                 .map(|s| {
-                    oscilloscope_core::model::flatten_state(
-                        s.last_state.as_ref().unwrap_or(&empty_state),
-                    )
+                    s.model
+                        .flatten_run_state(s.last_state.as_ref().unwrap_or(&empty_state))
                 })
                 .collect();
             let inputs: Vec<oscilloscope_core::combined::CombinedRunInput> = slot_data

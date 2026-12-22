@@ -695,6 +695,7 @@ mod tests {
             ended_at: "2026-01-01T00:01:00Z".to_string(),
             outcome: history::Outcome::Ok,
             wall_s: 60.0,
+            resumed: false,
             effects_run: 1,
             tokens_sent: 0,
             tokens_received: 0,
