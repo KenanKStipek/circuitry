@@ -334,13 +334,13 @@ pub struct App {
     /// the run ended; `tui::draw_flow` is the only thing that ever
     /// rebuilds it, the same lifecycle `flow_rows` already has.
     pub flow_phase_stations: Vec<String>,
-    /// The top of the Signal's scale, kept because it only grows while
-    /// the run goes on.
-    pub signal_scale_top: f64,
-    /// The phases `enter` opened or folded in the Signal's ledger.
-    pub signal_opened: std::collections::BTreeMap<String, bool>,
-    /// What the Signal last drew: the ledger's rows, the selected one,
-    /// and what `enter` does there.
+    /// What the keys chose on the Signal.
+    pub signal_view: crate::spending_view::SpendingView,
+    /// The Signal's chart as last drawn, which `←→` and `+/-` move by.
+    pub signal_chart: oscilloscope_core::spending_chart::ChartSize,
+    /// What the Signal last drew: the rows of its ledger, or of Biggest
+    /// Calls while the keys are there, the selected one, and what
+    /// `enter` does on it.
     pub signal_rows: std::rc::Rc<[String]>,
     pub signal_selected: Option<String>,
     pub signal_enter: Enter,
@@ -480,8 +480,8 @@ impl App {
             flow_opened_rows: Vec::new(),
             flow_followed_row: None,
             flow_followed_call: None,
-            signal_scale_top: 0.0,
-            signal_opened: Default::default(),
+            signal_view: Default::default(),
+            signal_chart: Default::default(),
             signal_rows: Default::default(),
             signal_selected: None,
             signal_enter: Enter::Nothing,
@@ -626,15 +626,14 @@ impl App {
         self.selected_path = None;
         self.tape_run_end_fired = false;
         self.tape_run_end_target = None;
-        self.signal_scale_top = 0.0;
-        self.signal_opened.clear();
+        self.signal_view = Default::default();
         self.flow_scroll = 0;
         self.flow_manual_scroll = false;
         self.flow_land_back_armed = false;
     }
 
     /// `↑↓` on the Signal: the next row of its ledger, which stops
-    /// following the running phase.
+    /// following the running phase, or the next of its biggest calls.
     fn signal_select_row(&mut self, delta: i32) {
         let selected = self.signal_selected.as_deref();
         let at = self
@@ -644,9 +643,38 @@ impl App {
             .unwrap_or(0);
         let last = self.signal_rows.len().saturating_sub(1);
         let next = at.saturating_add_signed(delta as isize).min(last);
-        if let Some(path) = self.signal_rows.get(next).cloned() {
-            self.select_tree_path(Some(path));
+        let Some(row) = self.signal_rows.get(next).cloned() else {
+            return;
+        };
+        if self.signal_view.on_calls {
+            self.signal_view.call = Some(row);
+        } else {
+            self.select_tree_path(Some(row));
             self.follow = false;
+        }
+    }
+
+    /// `tab`, and the keys of the Signal's chart. A new zoom step fits
+    /// the scale to the columns' new rates.
+    fn handle_signal_chart_key(&mut self, code: KeyCode) {
+        let view = &mut self.signal_view;
+        let size = self.signal_chart;
+        let step = view.chart.zoom_step(size);
+        match code {
+            KeyCode::Tab => view.on_calls = !view.on_calls,
+            KeyCode::Left => view.chart.move_cursor(-1, size),
+            KeyCode::Right => view.chart.move_cursor(1, size),
+            KeyCode::Home => view.chart.to_start(),
+            KeyCode::Char('+' | '=') => view.chart.zoom_in(size),
+            KeyCode::Char('-') => view.chart.zoom_out(size),
+            KeyCode::End | KeyCode::Char('n') => {
+                view.chart.back_to_now();
+                self.follow = true;
+            }
+            _ => {}
+        }
+        if view.chart.zoom_step(size) != step {
+            view.scale_top = 0.0;
         }
     }
 
@@ -659,7 +687,7 @@ impl App {
         match self.signal_enter.clone() {
             Enter::Nothing => {}
             Enter::Fold(phase, is_open) => {
-                self.signal_opened.insert(phase, !is_open);
+                self.signal_view.opened.insert(phase, !is_open);
             }
             Enter::OpenStep(call) => {
                 self.select_tree_path(Some(call));
@@ -1101,11 +1129,17 @@ impl App {
             KeyCode::Down | KeyCode::Char('j') if self.screen == Screen::Signal => {
                 self.signal_select_row(1)
             }
-            KeyCode::PageUp
-            | KeyCode::PageDown
+            KeyCode::Tab
+            | KeyCode::Left
+            | KeyCode::Right
             | KeyCode::Home
             | KeyCode::End
-            | KeyCode::Char('g' | 'G')
+            | KeyCode::Char('n' | '+' | '=' | '-')
+                if self.screen == Screen::Signal && !self.tape_fullscreen_step =>
+            {
+                self.handle_signal_chart_key(key.code)
+            }
+            KeyCode::PageUp | KeyCode::PageDown | KeyCode::Char('g' | 'G')
                 if self.screen == Screen::Signal => {}
             KeyCode::Up | KeyCode::Char('k') => self.move_or_scroll(rows, state_rows, -1),
             KeyCode::Down | KeyCode::Char('j') => self.move_or_scroll(rows, state_rows, 1),
@@ -1781,8 +1815,11 @@ fn matches_or_has_match(rows: &[Row], row: &Row, pred: &dyn Fn(&Row) -> bool) ->
 
 /// Runs' own keys and cursor (`tui-design.md` §2.5). The cursor stays on
 /// its run, by the run's key, when the rows move.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct RunsState {
+    /// The runs are on one clock (`t`).
+    pub clock: bool,
+    pub window: oscilloscope_core::clock::Window,
     pub cursor: usize,
     pub key: Option<String>,
     pub help_open: bool,
@@ -1797,8 +1834,8 @@ pub enum RunsKeyOutcome {
     Open,
     Dismiss,
     DismissAll,
-    /// `u`: the Combined Signal.
-    Combined,
+    /// `t`: the runs on one clock, or the blocks again.
+    Clock,
     CycleTheme,
 }
 
@@ -1849,7 +1886,16 @@ impl RunsState {
                 return RunsKeyOutcome::Dismiss;
             }
             KeyCode::Char('X') => return RunsKeyOutcome::DismissAll,
-            KeyCode::Char('u') => return RunsKeyOutcome::Combined,
+            KeyCode::Char('t') => return RunsKeyOutcome::Clock,
+            KeyCode::Left | KeyCode::Right if self.clock => {
+                self.window.scroll(code == KeyCode::Right);
+                return RunsKeyOutcome::None;
+            }
+            KeyCode::Char('+' | '=' | '-' | '_') if self.clock => {
+                let closer = matches!(code, KeyCode::Char('+' | '='));
+                self.window.zoom(closer);
+                return RunsKeyOutcome::None;
+            }
             KeyCode::Up | KeyCode::Char('k') => self.cursor.saturating_sub(1),
             KeyCode::Down | KeyCode::Char('j') => (self.cursor + 1).min(last),
             KeyCode::Home | KeyCode::Char('g') => 0,
@@ -1859,123 +1905,6 @@ impl RunsState {
         self.cursor = to;
         self.key = None;
         RunsKeyOutcome::None
-    }
-}
-
-/// The Combined Signal's own cursor state (issue #698, §2.6/§4):
-/// `←→` scrub a column cursor, `n` returns it to Now, `↑↓` move the
-/// Per Run table's own cursor, `enter` opens the selected run.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CombinedState {
-    /// `None` while following Now (`n` returns to it) -- a
-    /// scrubbed column once `←→` has moved it away.
-    pub scrub_col: Option<usize>,
-    pub cursor_run: usize,
-    pub help_open: bool,
-    /// The shared scale, which only ever grows: it survives opening a
-    /// run and coming back.
-    pub sent_top: u64,
-    pub received_top: u64,
-}
-
-impl CombinedState {
-    pub fn new() -> Self {
-        CombinedState {
-            scrub_col: None,
-            cursor_run: 0,
-            help_open: false,
-            sent_top: oscilloscope_core::multi::shared_signal_axis_starting_top(600),
-            received_top: oscilloscope_core::multi::shared_signal_axis_starting_top(80),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CombinedKeyOutcome {
-    None,
-    Quit(u8),
-    /// `esc`: back to Runs.
-    BackToRuns,
-    /// `enter` on the Per Run table's own cursor.
-    Open(usize),
-    /// `T` (issue #714): cycle the theme, on this screen too.
-    CycleTheme,
-}
-
-impl CombinedState {
-    /// One key's worth of the Combined Signal's own behaviour
-    /// (issue #698, §4): `←→` scrub a column cursor within `[0,
-    /// max_col]`, starting from `now_col` the first time; `n`
-    /// returns to Now (clears the scrub); `↑↓` move the Per Run
-    /// cursor within `run_count`, wrapping at its own edges; `enter`
-    /// opens the selected run; `esc` returns to Runs; `q` quits
-    /// at once (watching only, never a confirm); a raw Ctrl-C quits
-    /// with exit 130, checked first, same reasoning as everywhere
-    /// else this repository handles it.
-    pub fn handle_key(
-        &mut self,
-        code: KeyCode,
-        modifiers: KeyModifiers,
-        run_count: usize,
-        now_col: usize,
-        max_col: usize,
-    ) -> CombinedKeyOutcome {
-        if code == KeyCode::Char('c') && modifiers.contains(KeyModifiers::CONTROL) {
-            self.help_open = false;
-            return CombinedKeyOutcome::Quit(130);
-        }
-        // Issue #714: `T` cycles the theme even with Help open,
-        // without closing it -- same placement as `RunsState`'s
-        // own.
-        if code == KeyCode::Char('T') {
-            return CombinedKeyOutcome::CycleTheme;
-        }
-        if self.help_open {
-            self.help_open = false;
-            return CombinedKeyOutcome::None;
-        }
-        match code {
-            KeyCode::Char('q') => CombinedKeyOutcome::Quit(0),
-            KeyCode::Char('?') => {
-                self.help_open = true;
-                CombinedKeyOutcome::None
-            }
-            KeyCode::Esc => CombinedKeyOutcome::BackToRuns,
-            KeyCode::Left => {
-                let current = self.scrub_col.unwrap_or(now_col);
-                self.scrub_col = Some(current.saturating_sub(1));
-                CombinedKeyOutcome::None
-            }
-            KeyCode::Right => {
-                let current = self.scrub_col.unwrap_or(now_col);
-                self.scrub_col = Some((current + 1).min(max_col));
-                CombinedKeyOutcome::None
-            }
-            KeyCode::Char('n') => {
-                self.scrub_col = None;
-                CombinedKeyOutcome::None
-            }
-            KeyCode::Up => {
-                if run_count > 0 {
-                    self.cursor_run = (self.cursor_run + run_count - 1) % run_count;
-                }
-                CombinedKeyOutcome::None
-            }
-            KeyCode::Down => {
-                if run_count > 0 {
-                    self.cursor_run = (self.cursor_run + 1) % run_count;
-                }
-                CombinedKeyOutcome::None
-            }
-            KeyCode::Enter => {
-                if run_count > 0 {
-                    CombinedKeyOutcome::Open(self.cursor_run.min(run_count - 1))
-                } else {
-                    CombinedKeyOutcome::None
-                }
-            }
-            _ => CombinedKeyOutcome::None,
-        }
     }
 }
 
@@ -2102,8 +2031,8 @@ mod tests {
         app.selected_path = Some("prime.old_run_row".to_string());
         app.tape_run_end_fired = true;
         app.tape_run_end_target = Some("prime.old_run_row".to_string());
-        app.signal_scale_top = 4e6;
-        app.signal_opened.insert("prime.old".to_string(), true);
+        app.signal_view.scale_top = 4e6;
+        app.signal_view.opened.insert("prime.old".to_string(), true);
         app.flow_scroll = 7;
         app.flow_manual_scroll = true;
         app.plan_notice = Some("couldn't compile a plan".to_string());
@@ -2118,8 +2047,8 @@ mod tests {
         assert_eq!(app.selected_path, None);
         assert!(!app.tape_run_end_fired);
         assert_eq!(app.tape_run_end_target, None);
-        assert_eq!(app.signal_scale_top, 0.0);
-        assert!(app.signal_opened.is_empty());
+        assert_eq!(app.signal_view.scale_top, 0.0);
+        assert!(app.signal_view.opened.is_empty());
         assert_eq!(app.flow_scroll, 0);
         assert!(!app.flow_manual_scroll);
         assert_eq!(
@@ -3818,10 +3747,10 @@ mod tests {
         let phase = "prime.b".to_string();
         let mut app = signal_app("prime.b", Enter::Fold(phase.clone(), true));
         app.handle_key(key(KeyCode::Enter), &[], &[], true, false, None);
-        assert_eq!(app.signal_opened.get(&phase), Some(&false));
+        assert_eq!(app.signal_view.opened.get(&phase), Some(&false));
         app.signal_enter = Enter::Fold(phase.clone(), false);
         app.handle_key(key(KeyCode::Enter), &[], &[], true, false, None);
-        assert_eq!(app.signal_opened.get(&phase), Some(&true));
+        assert_eq!(app.signal_view.opened.get(&phase), Some(&true));
         assert!(app.follow && !app.tape_fullscreen_step);
     }
 
@@ -3838,10 +3767,83 @@ mod tests {
     }
 
     #[test]
+    fn tab_moves_the_signals_keys_to_its_biggest_calls_and_back() {
+        let mut app = signal_app("prime.b", Enter::OpenStep("prime.b.0".to_string()));
+        app.handle_key(key(KeyCode::Tab), &[], &[], true, false, None);
+        assert!(app.signal_view.on_calls);
+        app.handle_key(key(KeyCode::Down), &[], &[], true, false, None);
+        assert_eq!(app.signal_view.call.as_deref(), Some("prime.b.0"));
+        // The ledger goes on following the running phase.
+        assert!(app.follow && app.selected_path.is_none());
+        app.handle_key(key(KeyCode::Enter), &[], &[], true, false, None);
+        assert!(app.tape_fullscreen_step);
+        assert_eq!(app.selected_path.as_deref(), Some("prime.b.0"));
+        // The open step has no pane to go to and no chart.
+        let view = app.signal_view.clone();
+        for code in [KeyCode::Tab, KeyCode::Left, KeyCode::Char('+')] {
+            app.handle_key(key(code), &[], &[], true, false, None);
+        }
+        assert_eq!(app.signal_view, view);
+        app.handle_key(key(KeyCode::Esc), &[], &[], true, false, None);
+        assert!(!app.tape_fullscreen_step && app.signal_view.on_calls);
+        app.handle_key(key(KeyCode::Tab), &[], &[], true, false, None);
+        assert!(!app.signal_view.on_calls);
+    }
+
+    #[test]
+    fn the_signals_chart_keys_move_its_cursor_and_zoom() {
+        use oscilloscope_core::spending_chart::{ChartSize, ZOOM_STEPS};
+        let mut app = signal_app("prime.b", Enter::Nothing);
+        app.signal_chart = ChartSize {
+            length_s: 250.0,
+            width: 100,
+            ended: false,
+        };
+        let size = app.signal_chart;
+        let press = |app: &mut App, code| {
+            app.handle_key(key(code), &[], &[], true, false, None);
+            let chart = &app.signal_view.chart;
+            (chart.cursor(size).map(|(x, _)| x), chart.zoom_step(size))
+        };
+        assert_eq!(press(&mut app, KeyCode::Left), (Some(98), None));
+        assert_eq!(press(&mut app, KeyCode::Left), (Some(97), None));
+        assert_eq!(press(&mut app, KeyCode::Right), (Some(98), None));
+        assert_eq!(press(&mut app, KeyCode::Home), (Some(0), None));
+        // The scale is fitted to the columns of the new step.
+        app.signal_view.scale_top = 4e6;
+        assert_eq!(press(&mut app, KeyCode::Char('+')), (Some(0), Some(5)));
+        assert_eq!(app.signal_view.scale_top, 0.0);
+        assert_eq!(press(&mut app, KeyCode::Char('-')), (Some(0), None));
+        // Past the last step at either end the chart stays as it is.
+        press(&mut app, KeyCode::Right);
+        for code in [KeyCode::Char('-'), KeyCode::Char('+')] {
+            for _ in ZOOM_STEPS {
+                press(&mut app, code);
+            }
+            app.signal_view.scale_top = 4e6;
+            for _ in 0..3 {
+                press(&mut app, KeyCode::Right);
+            }
+            let view = app.signal_view.clone();
+            press(&mut app, code);
+            assert_eq!(app.signal_view, view, "{code:?}");
+        }
+        for _ in ZOOM_STEPS {
+            press(&mut app, KeyCode::Char('-'));
+        }
+        for now in [KeyCode::Char('n'), KeyCode::End] {
+            press(&mut app, KeyCode::Home);
+            app.follow = false;
+            assert_eq!(press(&mut app, now), (None, None));
+            assert!(app.follow);
+        }
+    }
+
+    #[test]
     fn enter_does_nothing_on_a_row_of_the_signal_without_calls() {
         let mut app = signal_app("prime.c", Enter::Nothing);
         app.handle_key(key(KeyCode::Enter), &[], &[], true, false, None);
-        assert!(!app.tape_fullscreen_step && app.signal_opened.is_empty());
+        assert!(!app.tape_fullscreen_step && app.signal_view.opened.is_empty());
     }
 
     #[test]
@@ -3868,102 +3870,6 @@ mod tests {
         app.handle_key(key(KeyCode::Char('0')), &[], &[], true, false, None);
         assert_eq!(app.screen, Screen::Tape);
         assert_eq!(app.details_scroll, 0);
-    }
-
-    fn all_key(code: KeyCode) -> (KeyCode, KeyModifiers) {
-        (code, KeyModifiers::NONE)
-    }
-
-    #[test]
-    fn combined_right_scrubs_from_now_and_left_scrubs_back() {
-        let mut state = CombinedState::new();
-        let (code, modifiers) = all_key(KeyCode::Right);
-        state.handle_key(code, modifiers, 6, 27, 150);
-        assert_eq!(state.scrub_col, Some(28));
-        let (code, modifiers) = all_key(KeyCode::Left);
-        state.handle_key(code, modifiers, 6, 27, 150);
-        assert_eq!(state.scrub_col, Some(27));
-    }
-
-    #[test]
-    fn combined_scrub_never_passes_max_col() {
-        let mut state = CombinedState::new();
-        state.scrub_col = Some(150);
-        let (code, modifiers) = all_key(KeyCode::Right);
-        state.handle_key(code, modifiers, 6, 27, 150);
-        assert_eq!(state.scrub_col, Some(150));
-    }
-
-    #[test]
-    fn combined_n_returns_to_now() {
-        let mut state = CombinedState::new();
-        state.scrub_col = Some(10);
-        let (code, modifiers) = all_key(KeyCode::Char('n'));
-        state.handle_key(code, modifiers, 6, 27, 150);
-        assert_eq!(state.scrub_col, None);
-    }
-
-    #[test]
-    fn combined_up_down_move_the_cursor_and_wrap() {
-        let mut state = CombinedState::new();
-        let (code, modifiers) = all_key(KeyCode::Up);
-        state.handle_key(code, modifiers, 6, 27, 150);
-        assert_eq!(
-            state.cursor_run, 5,
-            "up from the first run wraps to the last"
-        );
-        let (code, modifiers) = all_key(KeyCode::Down);
-        state.handle_key(code, modifiers, 6, 27, 150);
-        assert_eq!(
-            state.cursor_run, 0,
-            "down from the last run wraps to the first"
-        );
-    }
-
-    #[test]
-    fn combined_enter_opens_the_selected_run() {
-        let mut state = CombinedState::new();
-        state.cursor_run = 2;
-        let (code, modifiers) = all_key(KeyCode::Enter);
-        assert_eq!(
-            state.handle_key(code, modifiers, 6, 27, 150),
-            CombinedKeyOutcome::Open(2)
-        );
-    }
-
-    #[test]
-    fn combined_esc_goes_back_to_runs() {
-        let mut state = CombinedState::new();
-        let (code, modifiers) = all_key(KeyCode::Esc);
-        assert_eq!(
-            state.handle_key(code, modifiers, 6, 27, 150),
-            CombinedKeyOutcome::BackToRuns
-        );
-    }
-
-    #[test]
-    fn combined_q_quits_at_once() {
-        let mut state = CombinedState::new();
-        let (code, modifiers) = all_key(KeyCode::Char('q'));
-        assert_eq!(
-            state.handle_key(code, modifiers, 6, 27, 150),
-            CombinedKeyOutcome::Quit(0)
-        );
-    }
-
-    #[test]
-    fn combined_capital_t_cycles_the_theme_even_with_help_open() {
-        let mut state = CombinedState::new();
-        state.help_open = true;
-        let (code, modifiers) = all_key(KeyCode::Char('T'));
-        assert_eq!(
-            state.handle_key(code, modifiers, 6, 27, 150),
-            CombinedKeyOutcome::CycleTheme
-        );
-        assert!(
-            state.help_open,
-            "T must leave Help open, unlike every other key"
-        );
     }
 
     // -------------------------------------------------------------
@@ -4131,11 +4037,11 @@ mod tests {
             (KeyCode::Enter, 1, RunsKeyOutcome::Open),
             (KeyCode::Enter, 0, RunsKeyOutcome::None),
             (KeyCode::Char('X'), 1, RunsKeyOutcome::DismissAll),
-            (KeyCode::Char('u'), 1, RunsKeyOutcome::Combined),
+            (KeyCode::Char('t'), 1, RunsKeyOutcome::Clock),
+            (KeyCode::Char('u'), 1, RunsKeyOutcome::None),
             (KeyCode::Char('q'), 1, RunsKeyOutcome::Quit(0)),
             (KeyCode::Char('c'), 1, RunsKeyOutcome::None),
             (KeyCode::Char('0'), 1, RunsKeyOutcome::None),
-            (KeyCode::Char('t'), 1, RunsKeyOutcome::None),
             (KeyCode::Esc, 1, RunsKeyOutcome::None),
         ] {
             assert_eq!(state.handle_key(code, none, runs), wanted, "{code:?}");

@@ -1929,10 +1929,13 @@ fn cancel_and_quit(
     assert_no_leftover_process(work);
 }
 
-/// The screen's only row with `text`, without the spaces that line its
-/// columns up.
+/// The Signal's only row with `text` above Biggest Calls, which names
+/// the same steps, without the spaces that line its columns up.
 fn row_with(screen: &str, text: &str) -> Option<String> {
-    let mut rows = screen.lines().filter(|row| row.contains(text));
+    let above = screen
+        .lines()
+        .take_while(|row| !row.contains("Biggest Calls"));
+    let mut rows = above.filter(|row| row.contains(text));
     let row = rows.next()?;
     let words: Vec<&str> = row.split_whitespace().collect();
     rows.next().is_none().then(|| words.join(" "))
@@ -5055,8 +5058,8 @@ fn a_running_shell_steps_detail_pane_shows_its_live_output() {
 /// A comma with a digit on both sides is a thousands separator in
 /// every token figure this screen ever draws -- nothing else in the
 /// chrome puts a digit directly against a comma, and no axis label
-/// ever carries one either (`format_shared_axis_label` only ever
-/// prints a plain count or a `k`-scaled one, never a comma).
+/// ever carries one either (it is a plain count or a `k`- or
+/// `M`-scaled one).
 fn assert_no_thousands_separator(screen: &str, screen_name: &str) {
     let chars: Vec<char> = screen.chars().collect();
     for (i, &c) in chars.iter().enumerate() {

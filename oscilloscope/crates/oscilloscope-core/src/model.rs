@@ -1559,35 +1559,6 @@ pub struct RunModel {
     /// (a retry, or an unnamed loop's next pass reusing it), so a
     /// stale reading from an earlier attempt never outlives it.
     progress: BTreeMap<String, ProgressSample>,
-    /// The last live `tokens_sent`/`tokens_received` seen for each
-    /// running agent session, by path (issue #702's Signal trace) --
-    /// removed once the session's own remainder has been recorded (at
-    /// its own `completed_at`) or a retry starts the attempt over.
-    agent_live_last_totals: BTreeMap<String, (u64, u64)>,
-    /// [`Self::agent_live_last_totals`]'s own `updated_at`, by path --
-    /// a redraw that re-observes the identical `meta.live` (nothing
-    /// written since the last poll) must never record a zero-delta
-    /// sighting twice.
-    agent_live_last_seen_at: BTreeMap<String, String>,
-    /// Every increase in a running agent's own live totals, observed
-    /// in order, plus its own end-of-session remainder (issue #702's
-    /// Signal trace: "each increase ... becomes a column at the time
-    /// it was observed"; "at the agent's end only the remainder not
-    /// yet plotted is added, at its end time") -- a front end turns
-    /// each into one Signal column at its own `ts`, so the sum of one
-    /// path's own sightings always equals its final tokens.
-    agent_live_sightings: Vec<AgentLiveSighting>,
-    /// The running total of every [`AgentLiveSighting`] already
-    /// pushed for a path, by path -- never cleared on retry, unlike
-    /// `agent_live_last_totals`: an abandoned attempt's own tokens
-    /// are already in here from its own sightings, so the retried
-    /// attempt's own end-of-session remainder (`node_tokens`'s own
-    /// `_total`-first pair, which folds both attempts in) subtracts
-    /// them instead of counting them twice. Also what makes a
-    /// redraw safe: once a path's remainder has been pushed once,
-    /// this equals `node_tokens` exactly, so the next redraw's own
-    /// remainder reads `0` and pushes nothing further.
-    agent_live_plotted_total: BTreeMap<String, (u64, u64)>,
     /// Issue #861/#864: a step's own `label:` off its `start` line,
     /// by path -- kept after the node itself leaves the state
     /// (a `use` child with `outputs:`), the same rule the kept
@@ -1722,18 +1693,6 @@ pub struct KeptRowText {
     /// but a prompt/reflector row, or one the engine never recorded
     /// rendered text for.
     pub prompt_sent: Option<KeptHalves>,
-}
-
-/// One entry of [`RunModel::agent_live_sightings`]: `path`'s own
-/// live totals grew by exactly `tokens_sent`/`tokens_received` since
-/// the last sighting (or, for the first one, since the session
-/// started), observed at `ts` -- never a running total of its own.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AgentLiveSighting {
-    pub path: String,
-    pub ts: String,
-    pub tokens_sent: u64,
-    pub tokens_received: u64,
 }
 
 /// [`RunModel`]'s own `interval_offset_cache` field: the run start
@@ -1948,10 +1907,6 @@ impl RunModel {
             has_unobserved_change: false,
             folding: Default::default(),
             progress: BTreeMap::new(),
-            agent_live_last_totals: BTreeMap::new(),
-            agent_live_last_seen_at: BTreeMap::new(),
-            agent_live_sightings: Vec::new(),
-            agent_live_plotted_total: BTreeMap::new(),
             start_labels: BTreeMap::new(),
             pass_labels: BTreeMap::new(),
             kept_row_texts: BTreeMap::new(),
@@ -3124,126 +3079,6 @@ impl RunModel {
         self.latest_event_ts.is_some()
     }
 
-    /// Every sighting of a running agent's own live totals growing,
-    /// in order, plus each session's own end-of-run remainder (issue
-    /// #702's Signal trace) -- the Signal screen's own agent columns
-    /// read straight off this, never off `flat` directly, since a
-    /// past sighting's own observation time is gone from `flat` the
-    /// moment the next poll overwrites `meta.live`.
-    pub fn agent_live_sightings(&self) -> &[AgentLiveSighting] {
-        &self.agent_live_sightings
-    }
-
-    /// [`Self::agent_live_sightings`]'s own bookkeeping for `path`,
-    /// called once per `observe` for every flattened node (issue
-    /// #702's Signal trace, rule 4): while `node` still carries a
-    /// `meta.live` of its own, any increase since the last sighting
-    /// becomes a new one, at that live record's own `updated_at`,
-    /// added to `agent_live_plotted_total` alongside it; once it no
-    /// longer does (the attempt finished, or was never an agent
-    /// session at all), whatever `node_tokens`' own final total still
-    /// owes beyond what `agent_live_plotted_total` already carries is
-    /// recorded once, at `completed_at` -- so a node with no `meta.
-    /// live` and nothing owed (the overwhelming majority of every
-    /// non-agent step) costs one `BTreeMap` lookup that finds
-    /// nothing, same as `last_created_at`'s own per-node bookkeeping
-    /// above. `retrying` resets `agent_live_last_totals` (the current
-    /// attempt's own delta baseline) but never `agent_live_plotted_
-    /// total`: an abandoned attempt's own tokens are already in its
-    /// own sightings, so the retried attempt's own eventual remainder
-    /// (`node_tokens`'s own `_total`-first pair, which folds both
-    /// attempts in) subtracts them instead of counting them twice. A
-    /// session osi never saw running at all (`osi watch` of an
-    /// already-finished run, an attach after the fact, or one
-    /// shorter than one poll) has nothing in `agent_live_plotted_
-    /// total` yet, so its whole `node_tokens` becomes the remainder;
-    /// a redraw with no new state then owes `0` and pushes nothing
-    /// further, needing no separate "already recorded" flag.
-    fn observe_agent_live(&mut self, path: &str, node: &NodeMeta, retrying: bool) {
-        if retrying {
-            self.agent_live_last_totals.remove(path);
-            self.agent_live_last_seen_at.remove(path);
-        }
-        if let Some(live) = &node.live {
-            let current = (
-                live.tokens_sent.unwrap_or(0),
-                live.tokens_received.unwrap_or(0),
-            );
-            let last = self
-                .agent_live_last_totals
-                .get(path)
-                .copied()
-                .unwrap_or((0, 0));
-            let moved = live.updated_at.as_deref()
-                != self.agent_live_last_seen_at.get(path).map(String::as_str);
-            if moved && (current.0 > last.0 || current.1 > last.1) {
-                let delta = (
-                    current.0.saturating_sub(last.0),
-                    current.1.saturating_sub(last.1),
-                );
-                if let Some(ts) = live.updated_at.clone().or_else(|| node.created_at.clone()) {
-                    self.agent_live_sightings.push(AgentLiveSighting {
-                        path: path.to_string(),
-                        ts,
-                        tokens_sent: delta.0,
-                        tokens_received: delta.1,
-                    });
-                }
-                self.agent_live_last_totals
-                    .insert(path.to_string(), current);
-                let plotted = self
-                    .agent_live_plotted_total
-                    .entry(path.to_string())
-                    .or_insert((0, 0));
-                plotted.0 += delta.0;
-                plotted.1 += delta.1;
-            }
-            if let Some(updated_at) = &live.updated_at {
-                self.agent_live_last_seen_at
-                    .insert(path.to_string(), updated_at.clone());
-            }
-            return;
-        }
-        let Some(completed_at) = &node.completed_at else {
-            return;
-        };
-        let was_seen_running = self.agent_live_last_totals.remove(path).is_some();
-        if was_seen_running {
-            self.agent_live_last_seen_at.remove(path);
-        }
-        let is_agent = was_seen_running
-            || node
-                .meta
-                .get("provider")
-                .and_then(Value::as_str)
-                .is_some_and(|p| p.trim().eq_ignore_ascii_case("agent"));
-        if !is_agent {
-            return;
-        }
-        let (final_sent, final_received) = node_tokens(node.meta);
-        let plotted = self
-            .agent_live_plotted_total
-            .get(path)
-            .copied()
-            .unwrap_or((0, 0));
-        let remainder_sent = final_sent.saturating_sub(plotted.0);
-        let remainder_received = final_received.saturating_sub(plotted.1);
-        if remainder_sent > 0 || remainder_received > 0 {
-            self.agent_live_sightings.push(AgentLiveSighting {
-                path: path.to_string(),
-                ts: completed_at.clone(),
-                tokens_sent: remainder_sent,
-                tokens_received: remainder_received,
-            });
-            let p = self
-                .agent_live_plotted_total
-                .entry(path.to_string())
-                .or_insert((0, 0));
-            p.0 += remainder_sent;
-            p.1 += remainder_received;
-        }
-    }
-
     /// Backfills every finished node's own tokens and cost (issue
     /// #780) straight from `state`, without `observe`'s own row-
     /// building work -- for every caller that writes history
@@ -3632,8 +3467,6 @@ impl RunModel {
                     self.push_state_interval(path, created_at, completed_at, node, plan, &flat);
                 }
             }
-
-            self.observe_agent_live(path, node, retrying);
 
             let kind = if node.is_running() {
                 match &process {
@@ -4288,190 +4121,6 @@ mod tests {
         let figures = step_tokens_so_far(None, "prime.unseen", &model, "2026-10-08T11:46:59Z");
         assert_eq!(figures, StepTokensSoFar::default());
         assert_eq!(figures.total(), None);
-    }
-
-    fn agent_state(live_tokens_sent: u64, live_tokens_received: u64, updated_at: &str) -> Value {
-        json!({"prime": {"value": null, "meta": {"completed_at": null},
-            "fixer": {"value": null, "meta": {
-                "created_at": "2026-10-08T11:46:43Z", "completed_at": null, "provider": "agent",
-                "live": {"engine": "pi", "updated_at": updated_at,
-                    "tokens_sent": live_tokens_sent, "tokens_received": live_tokens_received}
-            }}
-        }})
-    }
-
-    /// Issue #702 rule 4's own Signal test: two live snapshots a
-    /// second apart give two sightings, each the increase since the
-    /// one before it, at its own observation time -- never a running
-    /// total.
-    #[test]
-    fn observe_turns_each_increase_in_an_agents_live_totals_into_its_own_sighting() {
-        let plan = PlanTree::empty();
-        let mut model = RunModel::new();
-        model.observe(
-            &agent_state(2100, 40, "2026-10-08T11:46:44Z"),
-            &plan,
-            ProcessState::Running,
-        );
-        model.observe(
-            &agent_state(4450, 90, "2026-10-08T11:46:45Z"),
-            &plan,
-            ProcessState::Running,
-        );
-        let sightings = model.agent_live_sightings();
-        assert_eq!(sightings.len(), 2);
-        assert_eq!(sightings[0].ts, "2026-10-08T11:46:44Z");
-        assert_eq!(sightings[0].tokens_sent, 2100);
-        assert_eq!(sightings[0].tokens_received, 40);
-        assert_eq!(sightings[1].ts, "2026-10-08T11:46:45Z");
-        assert_eq!(sightings[1].tokens_sent, 2350);
-        assert_eq!(sightings[1].tokens_received, 50);
-    }
-
-    /// A redraw that re-observes the exact same `meta.live` (nothing
-    /// written since the last poll, the same `updated_at`) must never
-    /// record a second, zero-delta sighting.
-    #[test]
-    fn observe_never_records_a_sighting_twice_for_an_unmoved_heartbeat() {
-        let plan = PlanTree::empty();
-        let mut model = RunModel::new();
-        let state = agent_state(2100, 40, "2026-10-08T11:46:44Z");
-        model.observe(&state, &plan, ProcessState::Running);
-        model.observe(&state, &plan, ProcessState::Running);
-        model.observe(&state, &plan, ProcessState::Running);
-        assert_eq!(model.agent_live_sightings().len(), 1);
-    }
-
-    /// Issue #702 rule 4: at the agent's end, only the remainder not
-    /// yet plotted is added, at its own end time -- the sum of every
-    /// sighting for the path equals its final tokens exactly, never
-    /// double-counted.
-    #[test]
-    fn observe_adds_only_the_remainder_at_the_agents_own_end() {
-        let plan = PlanTree::empty();
-        let mut model = RunModel::new();
-        model.observe(
-            &agent_state(2100, 40, "2026-10-08T11:46:44Z"),
-            &plan,
-            ProcessState::Running,
-        );
-        model.observe(
-            &agent_state(4450, 90, "2026-10-08T11:46:45Z"),
-            &plan,
-            ProcessState::Running,
-        );
-        let finished = json!({"prime": {"value": null, "meta": {"completed_at": null},
-            "fixer": {"value": "done", "meta": {
-                "created_at": "2026-10-08T11:46:43Z", "completed_at": "2026-10-08T11:46:58Z",
-                "provider": "agent", "tokens_sent_total": 11550, "tokens_received_total": 130
-            }}
-        }});
-        model.observe(&finished, &plan, ProcessState::Running);
-        let sightings = model.agent_live_sightings();
-        assert_eq!(sightings.len(), 3);
-        assert_eq!(sightings[2].ts, "2026-10-08T11:46:58Z");
-        assert_eq!(sightings[2].tokens_sent, 11550 - 4450);
-        assert_eq!(sightings[2].tokens_received, 130 - 90);
-        let (total_sent, total_received) = sightings.iter().fold((0u64, 0u64), |(s, r), sig| {
-            (s + sig.tokens_sent, r + sig.tokens_received)
-        });
-        assert_eq!(total_sent, 11550);
-        assert_eq!(total_received, 130);
-        // A later redraw of the same finished state must never record
-        // the remainder a second time.
-        model.observe(&finished, &plan, ProcessState::Running);
-        assert_eq!(model.agent_live_sightings().len(), 3);
-    }
-
-    /// Issue #702's retry case: an abandoned first attempt's own
-    /// sightings must not be counted again when the retried
-    /// attempt's own final total (which folds both attempts in)
-    /// settles -- the sum of every sighting for the path still
-    /// equals the final total exactly.
-    #[test]
-    fn a_retried_agents_abandoned_attempt_is_never_counted_twice() {
-        let plan = PlanTree::empty();
-        let mut model = RunModel::new();
-        let first_attempt = |sent: u64, received: u64, updated_at: &str| {
-            json!({"prime": {"value": null, "meta": {"completed_at": null},
-                "fixer": {"value": null, "meta": {
-                    "created_at": "2026-10-08T11:46:43Z", "completed_at": null, "provider": "agent",
-                    "live": {"engine": "pi", "updated_at": updated_at,
-                        "tokens_sent": sent, "tokens_received": received}
-                }}
-            }})
-        };
-        model.observe(
-            &first_attempt(2100, 40, "2026-10-08T11:46:44Z"),
-            &plan,
-            ProcessState::Running,
-        );
-        // The first attempt is abandoned (a new `created_at` at the
-        // same path, still running): its own 2100/40 is already in
-        // `agent_live_sightings`, nothing more ever observed for it.
-        let second_attempt = |sent: u64, received: u64, updated_at: &str| {
-            json!({"prime": {"value": null, "meta": {"completed_at": null},
-                "fixer": {"value": null, "meta": {
-                    "created_at": "2026-10-08T11:46:50Z", "completed_at": null, "provider": "agent",
-                    "live": {"engine": "pi", "updated_at": updated_at,
-                        "tokens_sent": sent, "tokens_received": received}
-                }}
-            }})
-        };
-        model.observe(
-            &second_attempt(1500, 30, "2026-10-08T11:46:51Z"),
-            &plan,
-            ProcessState::Running,
-        );
-        // The retried attempt's own final total, the same `_total`-
-        // first pair `node_tokens` always reads, folds both attempts
-        // in: 2100+1500 sent, 40+30 received.
-        let finished = json!({"prime": {"value": null, "meta": {"completed_at": null},
-            "fixer": {"value": "done", "meta": {
-                "created_at": "2026-10-08T11:46:50Z", "completed_at": "2026-10-08T11:46:55Z",
-                "provider": "agent", "tokens_sent_total": 3600, "tokens_received_total": 70
-            }}
-        }});
-        model.observe(&finished, &plan, ProcessState::Running);
-        let (total_sent, total_received) = model
-            .agent_live_sightings()
-            .iter()
-            .fold((0u64, 0u64), |(s, r), sig| {
-                (s + sig.tokens_sent, r + sig.tokens_received)
-            });
-        assert_eq!(
-            total_sent, 3600,
-            "the abandoned attempt's own tokens must count once, not twice"
-        );
-        assert_eq!(total_received, 70);
-    }
-
-    /// Issue #702: `osi watch` attaching after the agent has already
-    /// finished (or any other way the session is seen finished with
-    /// no running sighting ever observed first) still gets its own
-    /// Signal column, from the very first state this model ever
-    /// observes.
-    #[test]
-    fn an_agent_session_osi_only_ever_saw_finished_still_gets_one_sighting() {
-        let plan = PlanTree::empty();
-        let mut model = RunModel::new();
-        let finished = json!({"prime": {"value": null, "meta": {"completed_at": "2026-10-08T11:46:58Z"},
-            "fixer": {"value": "done", "meta": {
-                "created_at": "2026-10-08T11:46:43Z", "completed_at": "2026-10-08T11:46:58Z",
-                "provider": "agent", "tokens_sent_total": 11550, "tokens_received_total": 130
-            }}
-        }});
-        model.observe(&finished, &plan, ProcessState::Running);
-        let sightings = model.agent_live_sightings();
-        assert_eq!(sightings.len(), 1);
-        assert_eq!(sightings[0].path, "prime.fixer");
-        assert_eq!(sightings[0].ts, "2026-10-08T11:46:58Z");
-        assert_eq!(sightings[0].tokens_sent, 11550);
-        assert_eq!(sightings[0].tokens_received, 130);
-        // A later redraw of the identical, already-finished state
-        // must never record the same sighting a second time.
-        model.observe(&finished, &plan, ProcessState::Running);
-        assert_eq!(model.agent_live_sightings().len(), 1);
     }
 
     #[test]

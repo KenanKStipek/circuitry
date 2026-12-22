@@ -413,52 +413,90 @@ fn a_run_says_when_it_ends_once_its_history_knows() {
     bench.finish();
 }
 
-/// `u` opens the Combined Signal, `enter` there a run on its Signal, and
-/// `esc` goes back one at a time. Where it doesn't fit, Runs says so.
-#[test]
-fn u_opens_the_combined_signal_and_esc_comes_back_to_runs() {
-    if !cof_enabled() {
-        return;
-    }
+/// What the clock's first row says a column stands for, in seconds.
+fn seconds_per_column(screen: &str) -> Option<f64> {
+    let (before, _) = screen.split_once("s per column")?;
+    before.rsplit(' ').next()?.parse().ok()
+}
+
+/// The clock's row of times, below its first row.
+fn clock_times(screen: &str) -> Option<String> {
+    let mut lines = screen.lines();
+    lines.find(|line| line.contains("s per column"))?;
+    lines.next().map(str::to_string)
+}
+
+/// `t` shows the runs on one clock, `+/-` zoom and `←→` scroll there, a
+/// run opened from it comes back to it, and `t` shows the blocks again.
+fn t_shows_the_runs_on_one_clock(engine: &Engine) {
     let _guard = lock();
     let mut bench = Bench::new();
-    bench.start_sleeping(&COF, "a.yml", 60, &[]);
-    bench.start_sleeping(&COF, "b.yml", 60, &[]);
+    bench.start_sleeping(engine, "short.yml", 3, &[]);
+    bench.start_sleeping(engine, "long.yml", 90, &[]);
     let mut osi = bench.open_osi();
-    osi.wait_for(&["● 2 Running"]);
-    resize_pty(&osi.slave, 100, 40);
-    osi.press(b"u");
-    let screen = osi.wait_for(&["Combined Signal needs", "● 2 Running"]);
-    assert!(!screen.contains("osi needs"), "{screen}");
-    resize_pty(&osi.slave, 120, 40);
-    osi.press(b"u");
-    let screen = osi.wait_for(&["COMBINED SIGNAL", "Per Run", "Readings"]);
-    // The table's second row, below its title and left of Readings.
-    let below = screen.split("Per Run").nth(1).unwrap();
-    let mut rows = below
-        .lines()
-        .map(|line| line.split("││").next().unwrap())
-        .filter_map(|row| {
-            ["a.yml", "b.yml"]
-                .into_iter()
-                .find(|name| row.contains(name))
-        });
-    let second = rows
-        .nth(1)
-        .unwrap_or_else(|| panic!("no second row:\n{screen}"));
+    resize_pty(&osi.slave, 80, 24);
+    osi.wait_for(&["● 1 Running", "✓ 1 Ended"]);
+    osi.press(b"t");
+    let screen = osi.wait_for(&["one clock", "all runs", "Now ", "┃"]);
+    assert!(line_with(&screen, "✓ short").contains(" ok"), "{screen}");
+    let running = line_with(&screen, "● long");
+    assert!(running.contains("├ slow ─"), "{screen}");
+    assert!(running.contains("─┃"), "{screen}");
+    // The axis grows with the runs, until there is something to zoom.
+    let zoomable = |s: &str| seconds_per_column(s).is_some_and(|by| by >= 0.5);
+    let screen = wait_for_screen(&osi.captured, WAIT, zoomable);
+    assert!(zoomable(&screen), "{screen}");
+    osi.press(b"++++++");
+    osi.wait_for(&["0.1s per column", "Now "]);
     osi.press(b"\x1b[B");
+    osi.wait_for_selected("✓ short");
+    // Keys are handled in order: once the selection has moved, the clock
+    // has scrolled as far as it goes.
+    osi.press(&[b"\x1b[D".repeat(80), b"\x1b[A".to_vec()].concat());
+    let screen = osi.wait_for_selected("● long");
+    assert!(!screen.contains("Now "), "{screen}");
+    // Its first phase can start in a later column than the run itself.
+    assert!(line_with(&screen, "✓ short").contains("├ slow"), "{screen}");
+    let start = clock_times(&screen);
+    osi.press(b"\x1b[D\x1b[B");
+    let screen = osi.wait_for_selected("✓ short");
+    assert_eq!(clock_times(&screen), start, "{screen}");
+    let moved = |s: &str| clock_times(s).is_some() && clock_times(s) != start;
+    osi.press(b"\x1b[C");
+    let screen = wait_for_screen(&osi.captured, WAIT, moved);
+    assert!(moved(&screen), "{screen}");
+    osi.press(b"\x1b[D");
+    let back = |s: &str| clock_times(s) == start;
+    let screen = wait_for_screen(&osi.captured, WAIT, back);
+    assert!(back(&screen), "{screen}");
+    osi.press(b"----------");
+    let whole = |s: &str| zoomable(s) && s.contains("Now ");
+    let screen = wait_for_screen(&osi.captured, WAIT, whole);
+    assert!(whole(&screen), "{screen}");
     osi.press(b"\r");
-    let on_signal = |s: &str| s.contains("SIGNAL") && !s.contains("COMBINED SIGNAL");
-    let screen = wait_for_screen(&osi.captured, WAIT, on_signal);
-    assert!(on_signal(&screen), "{screen}");
-    assert!(line_with(&screen, "SIGNAL").contains(second), "{screen}");
+    osi.wait_for(&["FLOW"]);
     osi.press(b"\x1b");
-    osi.wait_for(&["COMBINED SIGNAL"]);
-    osi.press(b"\x1b");
-    let screen = osi.wait_for(&["● 2 Running", "RUNS"]);
-    assert!(!screen.contains("COMBINED SIGNAL"), "{screen}");
+    osi.wait_for(&["one clock", "RUNS"]);
+    osi.press(b"t");
+    let blocks = |s: &str| s.contains("RUNS") && !s.contains("one clock");
+    let screen = wait_for_screen(&osi.captured, WAIT, blocks);
+    assert!(blocks(&screen), "{screen}");
     osi.quit();
     bench.finish();
+}
+
+#[test]
+fn t_shows_the_runs_on_one_clock_on_cof() {
+    if cof_enabled() {
+        t_shows_the_runs_on_one_clock(&COF);
+    }
+}
+
+#[test]
+fn t_shows_the_runs_on_one_clock_on_electricity() {
+    if electricity_enabled() {
+        t_shows_the_runs_on_one_clock(&ELECTRICITY);
+    }
 }
 
 /// Issue #940: a run registry or history directory open to others is
@@ -540,10 +578,10 @@ const THEME_REPLIES: &str =
     "prime.ask:\n  - text: \"hi there\"\n    tokens_sent: 200\n    tokens_received: 200\n";
 
 /// Issue #714: `T` cycles the theme on Runs, on a run opened from it, on
-/// the Combined Signal and back on Runs: one theme for all of them, so
+/// the runs' clock and back on the blocks: one theme for all of them, so
 /// each press names the one after the last.
 #[test]
-fn t_cycles_one_theme_across_runs_a_run_and_the_combined_signal() {
+fn t_cycles_one_theme_across_runs_a_run_and_the_clock() {
     if !cof_enabled() {
         return;
     }
@@ -578,11 +616,11 @@ fn t_cycles_one_theme_across_runs_a_run_and_the_combined_signal() {
     osi.wait_for(&["● 1 Running"]);
     osi.press(b"T");
     osi.wait_for(&["theme: nord"]);
-    osi.press(b"u");
-    osi.wait_for(&["COMBINED SIGNAL"]);
+    osi.press(b"t");
+    osi.wait_for(&["one clock"]);
     osi.press(b"T");
-    osi.wait_for(&["theme: solarized-dark"]);
-    osi.press(b"\x1b");
+    osi.wait_for(&["theme: solarized-dark", "one clock"]);
+    osi.press(b"t");
     osi.wait_for(&["● 1 Running"]);
     osi.quit();
     bench.finish();

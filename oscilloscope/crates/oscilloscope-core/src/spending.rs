@@ -6,11 +6,13 @@ use std::rc::Rc;
 
 use serde_json::Value;
 
+use crate::biggest_calls::{BiggestCall, biggest_calls};
 use crate::model::{NodeMeta, RunModel, StatusKind, StepInterval};
 use crate::observe::duration_seconds;
 use crate::phase::{PhaseStage, PhaseUsual, phase_owners, phase_stages, planned_phases};
 use crate::plan::{ConditionInfo, ConditionMode, LeafEffectKind, PlanEntryKind, PlanTree};
 use crate::render::{Header, Row, RowKind, row_kind_for};
+use crate::spending_chart::Window;
 use crate::track::{OpenRow, is_live};
 use crate::transcript::{StepTranscript, TranscriptView};
 
@@ -28,13 +30,44 @@ pub struct InputSpan {
 /// The input of each column of the chart, as a rate per minute.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Columns {
+    /// Where the first one starts, from the run's start.
+    pub start_s: f64,
     pub column_s: f64,
     pub new: Vec<f64>,
     pub cached: Vec<f64>,
 }
 
 impl Columns {
-    fn total(&self, column: usize) -> f64 {
+    pub fn new(column_s: f64, width: usize) -> Self {
+        Columns {
+            start_s: 0.0,
+            column_s,
+            new: vec![0.0; width],
+            cached: vec![0.0; width],
+        }
+    }
+
+    /// Adds the input of `span`, used from `start_s` to `end_s` after the
+    /// first column's start. What is left or right of the columns isn't
+    /// in any.
+    pub fn add(&mut self, start_s: f64, end_s: f64, span: &InputSpan) {
+        let whole_s = (end_s - start_s).max(1e-6);
+        let length_s = self.column_s * self.new.len() as f64;
+        if length_s <= 0.0 || start_s >= length_s || start_s + whole_s <= 0.0 {
+            return;
+        }
+        let last = self.new.len() - 1;
+        let first = ((start_s / self.column_s) as usize).min(last);
+        for column in first..=((end_s / self.column_s) as usize).clamp(first, last) {
+            let from = start_s.max(column as f64 * self.column_s);
+            let to = (start_s + whole_s).min((column + 1) as f64 * self.column_s);
+            let part = (to - from).max(0.0) / whole_s * 60.0 / self.column_s;
+            self.new[column] += span.new * part;
+            self.cached[column] += span.cached * part;
+        }
+    }
+
+    pub fn total(&self, column: usize) -> f64 {
         self.new[column] + self.cached[column]
     }
 
@@ -46,7 +79,8 @@ impl Columns {
             let rate = self.total(column);
             // Columns of one span are equal but for rounding.
             if rate > peak.map_or(0.0, |(largest, _)| largest * (1.0 + 1e-9)) {
-                peak = Some((rate, (column as f64 + 0.5) * self.column_s));
+                let middle_s = self.start_s + (column as f64 + 0.5) * self.column_s;
+                peak = Some((rate, middle_s));
             }
         }
         peak
@@ -117,10 +151,31 @@ impl Spend {
         self.turns += call.turns;
     }
 
-    fn of<'a>(calls: impl IntoIterator<Item = &'a Call>) -> Self {
+    pub(crate) fn of<'a>(calls: impl IntoIterator<Item = &'a Call>) -> Self {
         let mut spend = Spend::default();
         calls.into_iter().for_each(|call| spend.add(call));
         spend
+    }
+
+    pub fn sum<'a>(all: impl IntoIterator<Item = &'a Spend>) -> Self {
+        let mut sum = Spend::default();
+        for spend in all {
+            sum.tokens += spend.tokens;
+            sum.unpriced_tokens += spend.unpriced_tokens;
+            if let Some(usd) = spend.cost_usd {
+                sum.cost_usd = Some(sum.cost_usd.unwrap_or(0.0) + usd);
+            }
+            sum.prompts += spend.prompts;
+            sum.agents += spend.agents;
+            sum.decisions += spend.decisions;
+            sum.tools += spend.tools;
+            sum.turns += spend.turns;
+            sum.running += spend.running;
+            sum.running_prompts += spend.running_prompts;
+            sum.running_agents += spend.running_agents;
+            sum.running_tools += spend.running_tools;
+        }
+        sum
     }
 
     /// Whether the cost can still grow, or leaves out a part.
@@ -257,6 +312,8 @@ pub struct Spending {
     pub prompts: Spend,
     /// `None` once the run has ended, and without enough history.
     pub ahead: Option<Ahead>,
+    /// The largest first.
+    pub calls: Vec<BiggestCall>,
 }
 
 impl Spending {
@@ -271,9 +328,10 @@ impl Spending {
         }
     }
 
-    pub fn columns(&self, width: usize) -> Columns {
-        let column_s = self.length_s / width.max(1) as f64;
+    pub fn columns(&self, window: &Window) -> Columns {
+        let (column_s, width) = (window.column_s, window.width);
         let mut columns = Columns {
+            start_s: window.start_s(),
             column_s,
             new: vec![0.0; width],
             cached: vec![0.0; width],
@@ -287,10 +345,14 @@ impl Spending {
             // One at the very end still has a moment in the last column.
             let start_s = span.start_s.max(0.0).min(self.length_s - 1e-6);
             let whole_s = (end_s - start_s).max(1e-6);
-            let first = ((start_s / column_s) as usize).min(last);
-            for column in first..=((end_s / column_s) as usize).clamp(first, last) {
-                let from = start_s.max(column as f64 * column_s);
-                let to = (start_s + whole_s).min((column + 1) as f64 * column_s);
+            if start_s + whole_s <= window.start_s() || start_s >= window.end_s() {
+                continue;
+            }
+            let first = (window.x(start_s).max(0.0) as usize).min(last);
+            for column in first..=(window.x(end_s).max(0.0) as usize).clamp(first, last) {
+                let column_start = (window.first + column) as f64 * column_s;
+                let from = start_s.max(column_start);
+                let to = (start_s + whole_s).min((window.first + column + 1) as f64 * column_s);
                 let part = (to - from).max(0.0) / whole_s * 60.0 / column_s;
                 columns.new[column] += span.new * part;
                 columns.cached[column] += span.cached * part;
@@ -327,7 +389,7 @@ impl Spending {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum CallKind {
+pub enum CallKind {
     Prompt,
     Agent,
     /// An `if` a model decided.
@@ -336,25 +398,27 @@ enum CallKind {
 }
 
 /// One prompt, agent, model decision or tool, running or finished.
-struct Call {
-    path: String,
-    kind: CallKind,
-    running: bool,
-    start_s: f64,
-    end_s: f64,
-    sent: u64,
-    received: u64,
-    cached: Option<u64>,
-    cost_usd: Option<f64>,
-    turns: u64,
-    turn_lists: TurnLists,
+pub(crate) struct Call {
+    pub(crate) path: String,
+    pub(crate) kind: CallKind,
+    pub(crate) running: bool,
+    pub(crate) start_s: f64,
+    pub(crate) end_s: f64,
+    pub(crate) sent: u64,
+    pub(crate) received: u64,
+    pub(crate) cached: Option<u64>,
+    pub(crate) cost_usd: Option<f64>,
+    pub(crate) turns: u64,
+    pub(crate) turn_lists: TurnLists,
+    /// Its model, as its node names it.
+    pub(crate) model: Option<String>,
 }
 
 /// `turn_tokens` and the two lists beside it, entry for entry. A list
 /// the engine didn't write is empty.
 #[derive(Default)]
-struct TurnLists {
-    sent: Vec<u64>,
+pub(crate) struct TurnLists {
+    pub(crate) sent: Vec<u64>,
     started_s: Vec<f64>,
     cached: Vec<u64>,
 }
@@ -385,7 +449,7 @@ impl TurnLists {
 }
 
 impl Call {
-    fn tokens(&self) -> u64 {
+    pub(crate) fn tokens(&self) -> u64 {
         self.sent + self.received
     }
 
@@ -426,6 +490,20 @@ impl Call {
         }
         spans
     }
+}
+
+/// The input of the calls that have reported some.
+fn drawn_input(calls: &[Call]) -> Vec<InputSpan> {
+    let drawn = |call: &&Call| call.sent > 0 && (!call.running || call.kind == CallKind::Agent);
+    let calls = calls.iter().filter(drawn);
+    calls.flat_map(Call::input_spans).collect()
+}
+
+fn model_of(node: &NodeMeta<'_>) -> Option<String> {
+    let of_agent = ["/raw/model", "/live/model"].iter();
+    let model = of_agent.chain(["/model"].iter());
+    let mut found = model.filter_map(|at| node.meta.pointer(at)?.as_str());
+    found.find(|name| !name.is_empty()).map(str::to_string)
 }
 
 fn kind_of(path: &str, sent: u64, agent: bool, kind: RowKind) -> Option<CallKind> {
@@ -479,6 +557,7 @@ impl SpendingSource<'_> {
             cached: interval.tokens_cached_in,
             cost_usd: interval.cost_usd,
             turns: turns.unwrap_or(0),
+            model: node.and_then(model_of),
             turn_lists: raw
                 .map(|raw| TurnLists::read(raw, run_start_ts))
                 .unwrap_or_default(),
@@ -511,6 +590,7 @@ impl SpendingSource<'_> {
             cached: figures.tokens_cached_in,
             cost_usd: live.and_then(|live| live.cost_usd),
             turns: live.and_then(|live| live.turns).unwrap_or(0),
+            model: node.and_then(model_of),
             turn_lists: node
                 .and_then(|node| node.meta.get("live"))
                 .map(|live| TurnLists::read(live, run_start_ts))
@@ -533,7 +613,7 @@ impl SpendingSource<'_> {
         finished.chain(running).collect()
     }
 
-    fn status_of(
+    pub(crate) fn status_of(
         &self,
         path: &str,
         statuses: &HashMap<&str, StatusKind>,
@@ -637,7 +717,7 @@ impl SpendingSource<'_> {
     /// Whether every pass of the loop at `path` is one prompt, agent or
     /// model decision, beside any tools, or a single tool. The plan says
     /// so, because a pass that has just started has one call either way.
-    fn passes_are_single_calls(&self, path: &str) -> bool {
+    pub(crate) fn passes_are_single_calls(&self, path: &str) -> bool {
         let body = format!("{}.iter_*", crate::plan::normalize_pass_segments(path));
         let is_in = |path: &str, container: &str| {
             let rest = path.strip_prefix(container);
@@ -699,7 +779,7 @@ impl SpendingSource<'_> {
         calls == 1 || (calls == 0 && tools == 1)
     }
 
-    fn pass_name(&self, loop_path: &str, index: u64) -> String {
+    pub(crate) fn pass_name(&self, loop_path: &str, index: u64) -> String {
         crate::rail::pass_display_name(loop_path, index, &self.rail_ctx())
     }
 
@@ -736,6 +816,13 @@ impl SpendingSource<'_> {
         (Some((done, total)), total.saturating_sub(calls))
     }
 
+    /// The run's input alone.
+    pub fn input(&self) -> Vec<InputSpan> {
+        let run_start_ts = self.header.run_start_ts.as_deref();
+        let run_start_ts = run_start_ts.or(self.model.run_start_ts());
+        run_start_ts.map_or_else(Vec::new, |ts| drawn_input(&self.calls(ts)))
+    }
+
     pub fn build(&self) -> Spending {
         let header = self.header;
         let ended = header.run_end_ts.is_some();
@@ -756,7 +843,6 @@ impl SpendingSource<'_> {
             .unwrap_or(0.0)
             .max(0.0);
         let calls = self.calls(run_start_ts);
-        let drawn = |call: &&Call| call.sent > 0 && (!call.running || call.kind == CallKind::Agent);
         let is_undrawn =
             |c: &&Call| c.running && matches!(c.kind, CallKind::Prompt | CallKind::Decision);
 
@@ -833,16 +919,13 @@ impl SpendingSource<'_> {
         Spending {
             length_s,
             ended,
-            spans: calls
-                .iter()
-                .filter(drawn)
-                .flat_map(Call::input_spans)
-                .collect(),
+            spans: drawn_input(&calls),
             undrawn_prompts: calls.iter().filter(is_undrawn).count() as u64,
             agents: Spend::of(is(true)),
             prompts: Spend::of(is(false)),
             ahead: ahead_of(&phases).filter(|_| !ended),
             phases,
+            calls: biggest_calls(self, &calls, &owners, &statuses),
         }
     }
 
@@ -880,7 +963,7 @@ fn only_call(calls: &[&Call]) -> Option<String> {
     }
 }
 
-fn pass_index(step: &str) -> Option<u64> {
+pub(crate) fn pass_index(step: &str) -> Option<u64> {
     step.strip_prefix("iter_")?.parse().ok()
 }
 
@@ -939,6 +1022,7 @@ mod tests {
             cached: None,
             cost_usd,
             turns: 0,
+            model: None,
             turn_lists: TurnLists::default(),
         }
     }
@@ -950,7 +1034,7 @@ mod tests {
             spans: vec![span(5.0, 15.0, 100.0, 300.0)],
             ..Default::default()
         };
-        let columns = spending.columns(4);
+        let columns = spending.columns(&Window::whole(spending.length_s, 4));
         assert_eq!(columns.column_s, 10.0);
         // 50 tokens in ten seconds are 300 a minute.
         assert_eq!(columns.new, [300.0, 300.0, 0.0, 0.0]);
@@ -965,20 +1049,28 @@ mod tests {
             spans: vec![span(60.0, 60.0, 50.0, 0.0), span(30.0, 30.0, 20.0, 0.0)],
             ..Default::default()
         };
-        let columns = spending.columns(6);
+        let columns = spending.columns(&Window::whole(spending.length_s, 6));
         let total: f64 = columns.new.iter().sum::<f64>() * columns.column_s / 60.0;
         assert!((total - 70.0).abs() < 0.01, "{total}");
     }
 
     #[test]
     fn a_run_with_no_length_or_a_chart_with_no_width_has_no_peak() {
-        assert_eq!(Spending::default().columns(5).peak(), None);
+        assert_eq!(
+            Spending::default().columns(&Window::whole(0.0, 5)).peak(),
+            None
+        );
         let spending = Spending {
             length_s: 10.0,
             spans: vec![span(0.0, 10.0, 5.0, 0.0)],
             ..Default::default()
         };
-        assert_eq!(spending.columns(0).peak(), None);
+        assert_eq!(
+            spending
+                .columns(&Window::whole(spending.length_s, 0))
+                .peak(),
+            None
+        );
     }
 
     #[test]
@@ -1361,6 +1453,41 @@ mod tests {
         };
         assert_eq!((name.as_str(), *tokens), ("fix", 147_343));
         assert!((usd - 0.1609).abs() < 0.0005);
+    }
+
+    #[test]
+    fn the_lanes_fixtures_calls_are_in_order_of_their_tokens() {
+        let calls = lanes_spending("verify").calls;
+        let names: Vec<String> = calls.iter().map(|call| call.name()).collect();
+        assert_eq!(
+            names,
+            [
+                "build › edit_files ×22",
+                "check › files ×22",
+                "plan › write_plan",
+                "fix › fix_findings",
+                "verify › walk_through",
+                "build › plan_files ×2",
+                "intake › needs_plan",
+            ]
+        );
+        let tokens: Vec<u64> = calls.iter().map(|call| call.spend.tokens).collect();
+        assert!(tokens.is_sorted_by(|a, b| a >= b), "{tokens:?}");
+    }
+
+    /// Its figures are those its `meta.live` has so far.
+    #[test]
+    fn a_running_agent_has_its_row_from_what_it_reports_so_far() {
+        let calls = lanes_spending("verify").calls;
+        let agent = calls.iter().find(|call| call.spend.running > 0).unwrap();
+        assert_eq!(agent.name(), "verify › walk_through");
+        assert_eq!(agent.kind_text(), "agent · running · staged/verifier");
+        assert_eq!(agent.status, StatusKind::Running);
+        assert_eq!(agent.spend.tokens, 101_392 + 470);
+        assert_eq!(agent.spend.turns, 4);
+        assert_eq!(agent.spend.cost_usd, Some(0.119375));
+        assert_eq!(agent.context, Some((Some(18_400), 30_336)));
+        assert_eq!(agent.cached, Some(71_056.0 / 101_392.0));
     }
 
     #[test]

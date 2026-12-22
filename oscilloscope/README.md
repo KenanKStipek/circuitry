@@ -32,14 +32,14 @@ osi watch ./run --plan do-thing.yml --config config.json -e key=value
 runs the document, overriding its own `name:` template; `osi watch` has no
 `--label` of its own, since it never launches anything. Wherever osi shows a
 run's own generated name (`amber-falcon`) -- the header, Runs,
-the Combined Signal's legend and Per Run table, `--log` and the exit summary -- a labelled run shows its label
+`--log` and the exit summary -- a labelled run shows its label
 instead, cleaned the same way both engines already clean it before writing
 it (whitespace runs collapsed to one space, control characters and escape
 sequences dropped, trimmed and cut to 64 characters), since a file osi reads
 back can be written by anything. Two runs on the same screen sharing a
 label each add their own generated name (`ticket 42 · amber-falcon`), the
 same way two unlabelled runs already add their own run id's first four hex
-digits; in a column (Runs' RUN, the Combined Signal's Per Run) a label is cut to 32 display cells, never a byte or character
+digits; in Runs' RUN column a label is cut to 32 display cells, never a byte or character
 count, so CJK or emoji text is cut exactly where it stops fitting -- the
 header alone shows a label in full, cut only once the header itself is too
 narrow for it. An engine too old to have `--label` at all never gets it
@@ -217,40 +217,28 @@ osi knows of on one screen, also when only one is going or none is.
 Keys: `↑↓`/`j k`/`Home End`/`g G` select a run, `enter` opens it on its
 Flow, read-only like `osi watch <run_dir>`, and `esc` comes back. `x`
 dismisses the selected finished run and `X` all of them; a dismissed run is
-an earlier one from then on. `u` opens the Combined Signal, `T` cycles the
-colour theme, `?` shows Runs' Help. `q` quits at once: the runs go on. A
+an earlier one from then on. `t` shows the runs on one clock and `t` again
+the blocks. `T` cycles the colour theme, `?` shows Runs' Help, with the symbols of the blocks or of the clock. `q` quits at once: the runs go on. A
 Ctrl-C quits with exit 130, a forwarded SIGTERM/SIGHUP with 143/129.
 
-## The Combined Signal
+## The runs on one clock
 
-`u` on Runs folds every running run into one trace: every run's 100 ms
-columns stack on it, sent tokens above a shared axis and received
-below it, in launch order -- a run whose own addition completes a row
-claims it; the one partial top row, when a column's total never fills a
-whole row by itself, goes to whichever run contributes the larger share
-of that one row. The axis is anchored to the earliest of every run's own
-start and shares one round top across every run (growing only,
-persisted for as long as Runs stays open); the window holds Now wherever
-it falls until Now would sit past three quarters of the way across it,
-then scrolls to keep it pinned there, so a run of any length still
-shows its own latest activity. Under the chart, one
-legend row per run: a swatch in the run's own colour, the document, its
-first finished prompt (`+N` for the rest, the run's own tokens so far
-appended only while there's room before the running label), and the
-running label fixed at the Now column. Below that, cross-run Totals
-(tokens, Peak, Rate, Quiet), a Per Run table (document, config, engine,
-what's running now, tokens, share, done) with a cursor, and Readings.
+`t` on Runs shows the running and the finished runs against one axis of
+clock time, from the first start to the last ETA:
 
-- **Keys:** `←→` scrub a column cursor, clamped to Now (it never
-  scrubs into the future); Peak and Quiet read the trace up to it. `n`
-  returns to Now; `↑↓` select a run in the Per Run table, which scrolls to keep the cursor in view once the runs
-  outgrow it; `enter` opens the selected run full-screen on its Signal
-  screen -- `esc` from it returns to the Combined Signal;
-  `esc` on the Combined Signal returns to Runs; `T` cycles the colour theme; `q` quits at once;
-  `?` shows this screen's own Help, which lists `c` as inert.
-- **Sizes:** below 120 columns, or below the height the chart and its
-  own legend row need, the shared too-small notice shows naming 120
-  columns.
+- **A row per run** with its phases: `├ build ──┤` has run,
+  `├╌ check ╌┤` is ahead at its usual time. `┃` is now, through every
+  run. A phase that ran in fewer than half of the last runs is only named
+  (`+17s if fix runs (4 of 10)`). At the end of the row stands when the
+  run will end, or how it ended.
+- **Under each run** its input per minute, `█` new and `░` read again from
+  the cache, every run on the same scale; **at the bottom** the input of
+  all runs together, with its peak.
+
+`←→` scroll and `+/-` zoom, `-` back to the whole axis. `enter`, `x`, `X`
+and `T` do what they do on the blocks. On a smaller terminal the chart at
+the bottom gives way first, then each run's input, and last whole runs
+into `+ N more`; the selected run stays in view.
 
 ## The terminal UI
 
@@ -295,8 +283,7 @@ in one of ten named colour themes (`dracula`, `nord`, `solarized-
 dark`/`-light`, `gruvbox-dark`/`-light`, `catppuccin-mocha`/`-latte`,
 `tokyo-night`, `one-dark`) instead of the terminal's own default
 colours; `T` cycles through them live, on every screen osi draws
-(a single run's own four screens, Runs, the
-Combined Signal and the full-screen step), sharing one theme across
+(a single run's own four screens, Runs and the full-screen step), sharing one theme across
 an attach, never persisted past this one session. `--no-animation`
 turns the scope icon's own trace off, on both `osi <doc>` and
 `osi watch`.
@@ -438,18 +425,22 @@ terminal, only that one final line is ever printed.
 When the run's tokens were used, which phase used them, and what is
 still to come.
 
-The chart is input tokens per minute over the whole run, so a column
-covers more time as the run gets longer; the title says how much
-(`0.5s per Column`). `█` is new input and `░` is input read again from
-cache. A call's input is spread evenly over the time it took, and an
-agent's over each of its turns when the engine recorded their starts.
-A running prompt has no exact count before its reply, so it isn't
-drawn; a text beside the chart says how many those are. The scale is
-linear and starts at 0. Its top only grows while the run goes on, and
-fits the largest column once the run has ended. Beside the chart are
-the peak with its time, and the rate over the last minute (`so far` in
-a younger run, the mean of the run once it has ended). Under it are
-the time, `Now`, and each phase's span.
+The chart is input tokens per minute. It opens on the whole run, so a
+column covers more time as the run gets longer; the title says how
+much (`Whole Run · 0.5s per Column`). `+` and `-` zoom through ten
+steps, from 50 ms to 1 min per column, and a zoomed chart shows the
+latest part of the run. `←` and `→` move a cursor along it, which
+gives its column's time and input per minute in place of `Now`. `█` is
+new input and `░` is input read again from cache. A call's input is
+spread evenly over the time it took, and an agent's over each of its
+turns when the engine recorded their starts. A running prompt has no
+exact count before its reply, so it isn't drawn; a text beside the
+chart says how many those are. The scale is linear and starts at 0.
+Its top only grows while the run goes on, and fits the largest column
+once the run has ended or the zoom changes. Beside the chart are the
+peak of the columns shown with its time, and the rate over the last
+minute (`so far` in a younger run, the mean of the run once it has
+ended). Under it are the time, `Now`, and each phase's span.
 
 The ledger under the chart has one row per phase, in plan order: a bar
 (`▰` used, `▱` still to come), its tokens, its share of the run so
@@ -462,10 +453,22 @@ row, then those ahead, then the smallest finished ones. `Spent` splits
 the tokens between agents and prompts, and `Ahead` is what is usually
 left of the run. Usual figures and `Ahead` need three earlier runs.
 
+Biggest Calls has the calls by tokens, each with its share of the run,
+its turns, its context from the first turn to the last, its cost, and
+the part of its input that was read again from cache. The prompts at
+one step of a loop share a row, with their average, and the largest of
+them have rows of their own when there is room. Calls under 1% of the
+run share the last row.
+
 | Key | Action |
 |---|---|
-| `↑` / `↓` / `j` / `k` | select a row of the ledger, turning follow off |
-| `⏎` | fold or open a phase; on a row that is a single call, open its step full-screen, and back |
+| `↑` / `↓` / `j` / `k` | select a row of the ledger, turning follow off; on Biggest Calls, select a call |
+| `⏎` | fold or open a phase; on a row that is a single call, and on Biggest Calls, open the step full-screen, and back |
+| `tab` | go to Biggest Calls, and back to the ledger |
+| `←` / `→` | move the chart's cursor by a column |
+| `Home` | move the cursor to the run's start |
+| `n` / `End` | go back to now, and follow the running phase |
+| `+` / `-` | zoom the chart in and out |
 | `f` | follow the running phase again (on by default) |
 | `0`-`3` | switch screens (Tape, Signal, Flow, Store) |
 | `?` | help |
@@ -474,11 +477,12 @@ left of the run. Usual figures and `Ahead` need three earlier runs.
 select a row, the running phase is selected, or, once the run has
 ended, the phase that used the most.
 
-The chart is 16 rows high in a terminal of 40 rows and up, 6 from 30
-rows and 4 below that. Below 40 rows the steps inside the lanes are
-left out, and below 30 the phases under the chart and `Spent`. Below
-80 columns the Signal isn't offered: the Tape shows in its place until
-the terminal is wide enough again.
+The chart is 16 rows high in a terminal of 57 rows and up, and gets
+lower down to 6 rows at 47; it has 4 below 30. Below 40 rows Biggest
+Calls takes the ledger's place while you are on it, and the steps
+inside the lanes are left out; below 30 the phases under the chart and
+`Spent`. Below 80 columns the Signal isn't offered: the Tape shows in
+its place until the terminal is wide enough again.
 
 ### Screen 2 (`flow`): the run's phases, and what runs now
 

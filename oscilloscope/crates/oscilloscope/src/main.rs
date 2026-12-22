@@ -22,6 +22,7 @@ use std::process::ExitCode;
 use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+mod biggest_calls_view;
 mod exit_trace;
 mod flow_timeline;
 mod flow_track;
@@ -31,6 +32,7 @@ mod icon;
 mod keys;
 mod man;
 mod registry_io;
+mod runs_clock;
 mod runs_loop;
 mod runs_screen;
 mod spending_view;
@@ -4632,7 +4634,7 @@ fn do_watch(args: WatchArgs) -> ExitCode {
 enum WatchOutcome {
     Exited(ExitCode, Vec<u8>),
     /// Issue #714: carries the theme this leg ended on, so the
-    /// Runs/Combined loop it returns to keeps drawing in
+    /// Runs loop it returns to keeps drawing in
     /// whatever the user last cycled to here, rather than
     /// reverting to what it started this leg with.
     BackToRuns(EventReader, theme::ThemeName),
@@ -5669,7 +5671,7 @@ fn exit_code_with_signal_priority(received_signal: Option<ForwardSignal>, fallba
     received_signal.map_or(fallback, forward_signal_exit_code)
 }
 
-/// Attaches to a run chosen on Runs or the Combined Signal the way
+/// Attaches to a run chosen on Runs the way
 /// `osi watch <run_dir>` would: read-only, `c` inert, `esc` comes back.
 fn attach_discovered_run(
     run: &oscilloscope_core::discovery::DiscoveredRun,
@@ -5809,283 +5811,6 @@ fn attach_earlier_run(
         false,
         oscilloscope_core::screens::Screen::Flow,
     )
-}
-
-/// One run's own [`oscilloscope_core::render::RenderState`], held
-/// just long enough to build this redraw's own
-/// [`oscilloscope_core::combined::CombinedRunInput`] slice from --
-/// the input itself only ever borrows into this, never owns a copy.
-struct CombinedSlotData {
-    document_label: String,
-    config_label: Option<String>,
-    engine_label: String,
-    rendered: oscilloscope_core::render::RenderState,
-}
-
-/// What one leg of [`run_combined_signal_leg`]'s own loop decided.
-enum CombinedLegAction {
-    Quit(u8),
-    /// `esc`: back to Runs.
-    BackToRuns,
-    Open(Box<oscilloscope_core::discovery::DiscoveredRun>),
-}
-
-/// The Combined Signal, and any run opened from it, until `esc` goes back
-/// to Runs. `note` says there why it couldn't be drawn.
-fn run_combined_loop(
-    no_history: bool,
-    mut theme_name: theme::ThemeName,
-    no_animation: bool,
-    mut event_rx: EventReader,
-    combined_state: &mut keys::CombinedState,
-    note: &mut Option<String>,
-) -> WatchOutcome {
-    loop {
-        let (action, reader, new_theme) =
-            run_combined_signal_leg(theme_name, event_rx, combined_state, note);
-        event_rx = reader;
-        theme_name = new_theme;
-        let run = match action {
-            CombinedLegAction::Quit(code) => {
-                return WatchOutcome::Exited(ExitCode::from(code), Vec::new());
-            }
-            CombinedLegAction::BackToRuns => {
-                return WatchOutcome::BackToRuns(event_rx, theme_name);
-            }
-            CombinedLegAction::Open(run) => run,
-        };
-        match attach_discovered_run(
-            &run,
-            no_animation,
-            theme_name,
-            no_history,
-            event_rx,
-            oscilloscope_core::screens::Screen::Signal,
-        ) {
-            WatchOutcome::Exited(code, output) => return WatchOutcome::Exited(code, output),
-            WatchOutcome::BackToRuns(reader, new_theme) => {
-                event_rx = reader;
-                theme_name = new_theme;
-            }
-        }
-    }
-}
-
-/// One leg of the Combined Signal's own screen (issue #698, `u`):
-/// a fresh
-/// `Terminal` and a fresh set of [`runs_loop::RunSlot`]s every time this is
-/// re-entered, which is also the only time it needs to be (an
-/// opened run's own `esc` comes back to a fresh leg, never one
-/// carrying stale ticker state across the round trip).
-fn run_combined_signal_leg(
-    mut theme_name: theme::ThemeName,
-    event_rx: EventReader,
-    combined_state: &mut keys::CombinedState,
-    note: &mut Option<String>,
-) -> (CombinedLegAction, EventReader, theme::ThemeName) {
-    let mut terminal = match terminal::FullScreenTerminal::new() {
-        Ok(t) => t,
-        Err(err) => {
-            eprintln!("osi: couldn't start the TUI ({err})");
-            return (CombinedLegAction::Quit(1), event_rx, theme_name);
-        }
-    };
-    let _ = terminal.clear();
-    let color_mode = theme::ColorMode::from_env();
-    let mut resolved_theme = theme::resolve(theme_name, color_mode);
-    let mut theme = resolved_theme.theme;
-    let mut theme_banner_until: Option<Instant> = None;
-
-    let found = |runs: &[oscilloscope_core::discovery::DiscoveredRun]| {
-        runs.iter().map(|run| (run.clone(), None)).collect()
-    };
-    let mut runs = runs_loop::discover_running();
-    let mut slots: Vec<runs_loop::RunSlot> = Vec::new();
-    // No usual figures here, so no history.
-    runs_loop::update_slots(&mut slots, found(&runs), None);
-    combined_state.scrub_col = None;
-    combined_state.cursor_run = 0;
-    combined_state.help_open = false;
-    let mut last_refresh = Instant::now();
-    let mut signals = SignalWatcher::new().ok();
-    let mut needs_draw = true;
-    let mut last_draw = Instant::now() - REDRAW_INTERVAL;
-    let mut lost_terminal = false;
-    let mut last_now_col = 0usize;
-    let mut last_max_col = 0usize;
-
-    let outcome = 'combined: loop {
-        if let Some(watcher) = signals.as_mut() {
-            if let Some(sig) = watcher.pending().into_iter().next() {
-                break 'combined CombinedLegAction::Quit(forward_signal_exit_code(sig));
-            }
-        }
-        if last_refresh.elapsed() >= runs_loop::REFRESH_INTERVAL {
-            runs = runs_loop::discover_running();
-            runs_loop::update_slots(&mut slots, found(&runs), None);
-            combined_state.cursor_run =
-                combined_state.cursor_run.min(slots.len().saturating_sub(1));
-            last_refresh = Instant::now();
-            needs_draw = true;
-        }
-        for slot in &mut slots {
-            slot.tick();
-        }
-        needs_draw |= !slots.is_empty();
-
-        let mut terminal_gone = stdin_hung_up();
-        if !terminal_gone {
-            match event_rx.recv_timeout(KEY_POLL_INTERVAL) {
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
-                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => terminal_gone = true,
-                Ok(Err(_)) => terminal_gone = true,
-                Ok(Ok(ev)) => match ev {
-                    CEvent::Key(key) if key.kind == KeyEventKind::Press => {
-                        match combined_state.handle_key(
-                            key.code,
-                            key.modifiers,
-                            slots.len(),
-                            last_now_col,
-                            last_max_col,
-                        ) {
-                            keys::CombinedKeyOutcome::Quit(code) => {
-                                break 'combined CombinedLegAction::Quit(code);
-                            }
-                            keys::CombinedKeyOutcome::BackToRuns => {
-                                break 'combined CombinedLegAction::BackToRuns;
-                            }
-                            keys::CombinedKeyOutcome::Open(index) => {
-                                if let Some(run) = runs.get(index) {
-                                    break 'combined CombinedLegAction::Open(Box::new(run.clone()));
-                                }
-                            }
-                            keys::CombinedKeyOutcome::CycleTheme => {
-                                theme_name = theme_name.next();
-                                resolved_theme = theme::resolve(theme_name, color_mode);
-                                theme = resolved_theme.theme;
-                                theme_banner_until =
-                                    Some(Instant::now() + std::time::Duration::from_secs(2));
-                            }
-                            keys::CombinedKeyOutcome::None => {}
-                        }
-                        needs_draw = true;
-                    }
-                    CEvent::Resize(_, _) => needs_draw = true,
-                    _ => {}
-                },
-            }
-        }
-        if terminal_gone {
-            lost_terminal = true;
-            break 'combined CombinedLegAction::Quit(0);
-        }
-
-        if needs_draw && last_draw.elapsed() >= REDRAW_INTERVAL {
-            let term_size = terminal.size().unwrap_or_default();
-            let min_height = tui::combined_min_height(slots.len());
-            if term_size.width < tui::COMBINED_MIN_WIDTH || term_size.height < min_height {
-                *note = Some(format!(
-                    "Combined Signal needs {}x{} · this terminal is {}x{}",
-                    tui::COMBINED_MIN_WIDTH,
-                    min_height,
-                    term_size.width,
-                    term_size.height
-                ));
-                break 'combined CombinedLegAction::BackToRuns;
-            }
-            let now_str = now_rfc3339();
-            let slot_data: Vec<CombinedSlotData> = slots
-                .iter_mut()
-                .map(|s| s.build_combined_slot_data(&now_str))
-                .collect();
-            let empty_state = serde_json::Value::Null;
-            let slot_flats: Vec<_> = slots
-                .iter()
-                .map(|s| {
-                    s.model
-                        .flatten_run_state(s.last_state.as_ref().unwrap_or(&empty_state))
-                })
-                .collect();
-            let inputs: Vec<oscilloscope_core::combined::CombinedRunInput> = slot_data
-                .iter()
-                .zip(slots.iter())
-                .zip(slot_flats.iter())
-                .map(
-                    |((d, s), flat)| oscilloscope_core::combined::CombinedRunInput {
-                        document_label: d.document_label.clone(),
-                        config_label: d.config_label.clone(),
-                        engine_label: d.engine_label.clone(),
-                        rows: &d.rendered.unfolded_rows,
-                        flat,
-                        plan: &s.plan.tree,
-                        model: &s.model,
-                        state: s.last_state.as_ref(),
-                        header: &d.rendered.header,
-                    },
-                )
-                .collect();
-            let anchor = oscilloscope_core::combined::earliest_run_start(
-                inputs
-                    .iter()
-                    .filter_map(|i| i.header.run_start_ts.as_deref()),
-            )
-            .unwrap_or(now_str.as_str())
-            .to_string();
-            let screen = oscilloscope_core::combined::build_combined_signal(
-                &inputs,
-                &anchor,
-                combined_state.sent_top,
-                combined_state.received_top,
-                &now_str,
-                combined_state.scrub_col,
-            );
-            combined_state.sent_top = screen.sent_axis_top;
-            combined_state.received_top = screen.received_axis_top;
-            last_now_col = screen.now_col;
-            // The scrub cursor never moves past Now -- there's
-            // nothing ahead of it to scrub to.
-            last_max_col = screen.now_col;
-            combined_state.cursor_run = combined_state
-                .cursor_run
-                .min(screen.runs.len().saturating_sub(1));
-            let banner = theme_banner_until
-                .filter(|&until| Instant::now() < until)
-                .map(|_| theme.name.as_str());
-            let ctx = tui::DrawCtx {
-                theme: &theme,
-                theme_banner: banner,
-                zone: &LocalZone,
-                no_animation: true,
-            };
-            let drew = terminal.draw(|f| {
-                tui::draw_combined_signal(
-                    f,
-                    f.area(),
-                    &screen,
-                    combined_state.cursor_run,
-                    combined_state.scrub_col,
-                    &now_str,
-                    &ctx,
-                );
-                if combined_state.help_open {
-                    tui::draw_combined_signal_help(f, &ctx);
-                }
-            });
-            last_draw = Instant::now();
-            needs_draw = false;
-            if drew.is_err() {
-                lost_terminal = true;
-                break 'combined CombinedLegAction::Quit(0);
-            }
-        }
-    };
-
-    if lost_terminal {
-        std::mem::forget(terminal);
-    } else {
-        drop(terminal);
-    }
-    (outcome, event_rx, theme_name)
 }
 
 /// The common ending every `osi watch` session reaches, however its
@@ -6906,26 +6631,19 @@ mod tests {
 
         // A state poll backfills `prime.x`'s own events-sourced
         // interval with tokens (its kept figures, read back by path
-        // once it leaves `flat`), and an agent's own live totals give
-        // it a Signal trace sighting too -- both must be gone, not
-        // merely zeroed, the moment the switch to run B lands.
+        // once it leaves `flat`) -- they must be gone, not merely
+        // zeroed, the moment the switch to run B lands.
         model.observe(
             &serde_json::json!({"prime": {"value": null, "meta": {"completed_at": null},
                 "x": {"value": "done", "meta": {
                     "created_at": "t", "completed_at": "t2",
                     "tokens_sent": 5, "tokens_received": 7
-                }},
-                "agent": {"value": null, "meta": {
-                    "created_at": "t", "completed_at": null, "provider": "agent",
-                    "live": {"engine": "pi", "updated_at": "t",
-                        "tokens_sent": 10, "tokens_received": 2}
                 }}
             }}),
             &plan.tree,
             ProcessState::Running,
         );
         assert_eq!(model.last_seen_tokens("prime.x"), Some((5, 7)));
-        assert_eq!(model.agent_live_sightings().len(), 1);
 
         // Run A is replaced while this tailer keeps watching: the
         // file is truncated and rewritten with a different run_id.
@@ -6966,10 +6684,6 @@ mod tests {
             model.last_seen_tokens("prime.x"),
             None,
             "run A's own kept figures for a path that left state must not survive the switch"
-        );
-        assert!(
-            model.agent_live_sightings().is_empty(),
-            "none of run A's own Signal trace may survive the switch"
         );
     }
 
