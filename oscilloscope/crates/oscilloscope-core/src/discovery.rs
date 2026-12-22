@@ -312,7 +312,7 @@ fn first_event(events: &Path) -> Option<serde_json::Value> {
 /// The document and `run_id` (issue #717) `events`'s own first line
 /// names, read together off one [`first_event`] call rather than two
 /// separate reads of the same file.
-fn orchestration_and_run_id_from_events_first_line(
+pub(crate) fn orchestration_and_run_id_from_events_first_line(
     events: &Path,
 ) -> (Option<String>, Option<String>) {
     let Some(value) = first_event(events) else {
@@ -530,6 +530,17 @@ pub fn discover_runs(
             run.label = discovered_label(run.events.as_deref(), run.live_state.as_deref());
         }
     }
+
+    // A run counts as running only until its `run_end`: one the
+    // registry already has an outcome for isn't found again by the
+    // process that is still exiting or by its last state file.
+    let finished = registry_dir.map(crate::registry::read_finished_entries);
+    let over: Vec<PathBuf> = finished
+        .unwrap_or_default()
+        .into_iter()
+        .map(|entry| PathBuf::from(entry.live_state))
+        .collect();
+    runs.retain(|run| run.live_state.as_ref().is_none_or(|p| !over.contains(p)));
 
     runs.sort_by(|a, b| match (&a.started_at, &b.started_at) {
         (Some(a), Some(b)) => a.cmp(b),
@@ -949,6 +960,7 @@ mod tests {
                 .to_string_lossy()
                 .into_owned(),
             started_at: "2026-01-01T00:00:00Z".to_string(),
+            end: None,
         };
         crate::registry::write_entry(&registry_dir, &entry).unwrap();
 
@@ -978,6 +990,7 @@ mod tests {
             events: "/work/run-dir/events.jsonl".to_string(),
             live_state: "/work/run-dir/state.live.json".to_string(),
             started_at: "2026-01-01T00:00:00Z".to_string(),
+            end: None,
         };
         crate::registry::write_entry(dir.path(), &entry).unwrap();
 
@@ -1088,6 +1101,7 @@ mod tests {
             events: "/work/run-dir/events.jsonl".to_string(),
             live_state: format!("/work/run-dir-{pid}/state.live.json"),
             started_at: String::new(),
+            end: None,
         }
     }
 
