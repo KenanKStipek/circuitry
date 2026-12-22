@@ -455,3 +455,78 @@ pub fn station_paths(track: &Track) -> Vec<String> {
         .chain(track.phases.iter().map(|p| p.path.clone()))
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme::ThemeName;
+    use oscilloscope_core::model::StatusKind;
+    use oscilloscope_core::track::Phase;
+
+    /// The names of `track_rows`'s rows for `names`, six cells wide
+    /// each, at the run's own level or a level inside it.
+    fn rows_at(names: &[&str], run_level: bool, width: usize) -> Vec<Vec<String>> {
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let edge = |name: &str| Station {
+            path: String::new(),
+            selectable: false,
+            is_edge: true,
+            row_kind: RowKind::Unknown,
+            status: StatusKind::Pending,
+            name: name.to_string(),
+            headline: Headline::Text(String::new()),
+            detail: Detail::Text(String::new()),
+        };
+        let track = Track {
+            edges: run_level.then(|| (edge("Start"), edge("End"))),
+            phases: names
+                .iter()
+                .map(|name| Phase {
+                    path: name.to_string(),
+                    name: name.to_string(),
+                    kind: RowKind::Prompt,
+                    status: StatusKind::Pending,
+                    time_s: None,
+                    tokens: None,
+                })
+                .collect(),
+            opened: Vec::new(),
+        };
+        track_rows(&track, width, &Styles::new(&theme, theme.border), &theme)
+            .into_iter()
+            .map(|row| row.into_iter().map(|s| s.name).collect())
+            .collect()
+    }
+
+    /// `■ Start  ── · aaaa  ── · bbbb  ── · cccc  ── ■ End` is 46 cells,
+    /// and the three phases alone 26.
+    #[test]
+    fn start_and_end_give_way_before_the_track_wraps() {
+        let names = ["aaaa", "bbbb", "cccc"];
+        assert_eq!(
+            rows_at(&names, true, 46),
+            [["Start", "aaaa", "bbbb", "cccc", "End"]]
+        );
+        assert_eq!(rows_at(&names, true, 45), [names]);
+        assert_eq!(rows_at(&names, true, 26), [names]);
+        assert_eq!(
+            rows_at(&names, true, 25),
+            [vec!["aaaa", "bbbb"], vec!["cccc"]]
+        );
+        assert_eq!(rows_at(&names, true, 6), [["aaaa"], ["bbbb"], ["cccc"]]);
+    }
+
+    #[test]
+    fn a_level_inside_the_run_has_no_start_or_end() {
+        assert_eq!(rows_at(&["aaaa", "bbbb"], false, 100), [["aaaa", "bbbb"]]);
+    }
+
+    /// A name wider than the pane has a row to itself, whole.
+    #[test]
+    fn a_long_name_wraps_the_track_and_is_not_cut() {
+        assert_eq!(
+            rows_at(&["aaaa", "a_name_wider_than_the_pane", "bbbb"], true, 20),
+            [["aaaa"], ["a_name_wider_than_the_pane"], ["bbbb"]]
+        );
+    }
+}

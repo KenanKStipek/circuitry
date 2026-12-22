@@ -749,6 +749,9 @@ pub fn rows_wanted(rows: &[OpenRow]) -> usize {
 /// `rows` in `height` rows: every lane, then the running calls, then
 /// what is left over shared out among the innermost lanes.
 pub fn fit_rows(rows: &[OpenRow], height: usize) -> Vec<ShownRow<'_>> {
+    if height == 0 {
+        return Vec::new();
+    }
     let (fixed, mut rooms) = rooms_for(rows);
     let used = |rooms: &[Room]| fixed + rooms.iter().map(Room::rows).sum::<usize>();
     while used(&rooms) > height {
@@ -786,7 +789,7 @@ pub fn fit_rows(rows: &[OpenRow], height: usize) -> Vec<ShownRow<'_>> {
     }
     let mut out = Vec::new();
     push_shown(rows, "", &mut Vec::new(), &rooms, &mut out);
-    if out.len() > height && height > 0 {
+    if out.len() > height {
         // Not even the lanes fit: the last row counts the others.
         let hidden = out.split_off(height - 1);
         let statuses = hidden.iter().filter_map(|r| match r.what {
@@ -962,6 +965,163 @@ mod tests {
             .map(|r| r.name.as_str())
             .collect();
         assert_eq!(lanes, ["two", "one"]);
+    }
+
+    fn row(name: &str, status: StatusKind, doing: Doing, children: Vec<OpenRow>) -> OpenRow {
+        OpenRow {
+            path: name.to_string(),
+            name: name.to_string(),
+            kind: RowKind::Prompt,
+            status,
+            time_s: None,
+            foldable: matches!(doing, Doing::Call(..)),
+            doing,
+            completed_at: None,
+            transcript: None,
+            children,
+        }
+    }
+
+    /// A lane with `running`, `done` and `waiting` calls, in that order.
+    fn lane_of(name: &str, running: usize, done: usize, waiting: usize) -> OpenRow {
+        let calls = [
+            ("r", running, StatusKind::Running),
+            ("d", done, StatusKind::Done),
+            ("w", waiting, StatusKind::Pending),
+        ]
+        .into_iter()
+        .flat_map(|(letter, count, status)| {
+            (1..=count).map(move |n| {
+                row(
+                    &format!("{letter}{n}"),
+                    status,
+                    Doing::Call("prompt", Vec::new()),
+                    Vec::new(),
+                )
+            })
+        })
+        .collect();
+        row(name, StatusKind::Running, Doing::Steps(Vec::new()), calls)
+    }
+
+    fn fitted(rows: &[OpenRow], height: usize) -> Vec<String> {
+        fit_rows(rows, height)
+            .into_iter()
+            .map(|r| match r.what {
+                Shown::Row(row) => format!("{}{}", r.joint, row.name),
+                Shown::More(text) => format!("{}{text}", r.joint),
+            })
+            .collect()
+    }
+
+    /// Every lane has its row, and the lane with the most calls gives
+    /// up rows first; each lane's last row counts what it left out.
+    #[test]
+    fn running_calls_give_up_rows_before_a_lane_does() {
+        let rows = [lane_of("a", 4, 3, 3), lane_of("b", 2, 1, 0)];
+        assert_eq!(rows_wanted(&rows), 10);
+        assert_eq!(
+            fitted(&rows, 10),
+            [
+                "╠═ a",
+                "║  ╠═ r1",
+                "║  ╠═ r2",
+                "║  ╠═ r3",
+                "║  ╠═ r4",
+                "║  ╚═ + 3 more done · 3 waiting",
+                "╚═ b",
+                "   ╠═ r1",
+                "   ╠═ r2",
+                "   ╚═ d1",
+            ]
+        );
+        assert_eq!(
+            fitted(&rows, 7),
+            [
+                "╠═ a",
+                "║  ╠═ r1",
+                "║  ╚═ + 3 more running · 3 more done · 3 waiting",
+                "╚═ b",
+                "   ╠═ r1",
+                "   ╠═ r2",
+                "   ╚═ d1",
+            ]
+        );
+        for height in 1..=20 {
+            assert!(fit_rows(&rows, height).len() <= height, "{height}");
+        }
+    }
+
+    /// What is left over goes to finished and waiting calls, and a
+    /// row is never spent on counting a single call.
+    #[test]
+    fn rows_left_over_go_to_the_calls_that_dont_run() {
+        let rows = [lane_of("a", 1, 1, 1)];
+        assert_eq!(
+            fitted(&rows, 3),
+            ["╚═ a", "   ╠═ r1", "   ╚═ + 1 more done · 1 waiting"]
+        );
+        assert_eq!(
+            fitted(&rows, 4),
+            ["╚═ a", "   ╠═ r1", "   ╠═ d1", "   ╚═ w1"]
+        );
+        assert_eq!(fitted(&rows, 40).len(), 4);
+    }
+
+    #[test]
+    fn with_too_few_rows_for_the_lanes_the_last_row_counts_them() {
+        let rows: Vec<OpenRow> = ["a", "b", "c", "d"]
+            .iter()
+            .map(|name| lane_of(name, 0, 0, 0))
+            .collect();
+        assert_eq!(fitted(&rows, 4), ["╠═ a", "╠═ b", "╠═ c", "╚═ d"]);
+        assert_eq!(fitted(&rows, 3), ["╠═ a", "╠═ b", "╚═ + 2 more running"]);
+        assert_eq!(fitted(&rows, 1), ["╚═ + 4 more running"]);
+        assert!(fitted(&rows, 0).is_empty());
+    }
+
+    /// A sequential loop opens the pass that runs, with no row for the
+    /// pass itself: its call carries the pass's label.
+    #[test]
+    fn a_sequential_loop_opens_the_running_passs_call() {
+        let tool = |name: &str| {
+            format!(
+                "{{type: tool, name: {name}, provider: shell, params: {{command: \"true\", allowed_commands: [\"true\"]}}}}"
+            )
+        };
+        let document = |body: &str| {
+            format!(
+                "name: main\ninterface:\n  inputs:\n    files: {{type: array, default: [a, b, c]}}\neffects:\n  - type: loop\n    name: files\n    each: {{in: input.files, as: file}}\n    label: \"{{{{file}}}}\"\n    body:\n{body}"
+            )
+        };
+        let one = document(&format!("      - {}\n", tool("save")));
+        let two = document(&format!(
+            "      - {}\n      - {}\n",
+            tool("save"),
+            tool("check")
+        ));
+        let done = json!({"value": "", "meta": {"created_at": FIRST, "completed_at": FIRST, "provider": "shell"}});
+        let running = json!({"value": null, "meta": {"created_at": FIRST, "completed_at": null, "provider": "shell"}});
+        let state = json!({"prime": {"meta": {"created_at": FIRST}, "files": {
+            "value": null,
+            "meta": {"created_at": FIRST, "completed_at": null, "pass_labels": ["a", "b"],
+                "progress": {"done": 1, "total": 3}},
+            "iter_0": {"save": done},
+            "iter_1": {"save": running},
+        }}});
+        for (document, name) in [(&one, "b"), (&two, "b › save")] {
+            let track = track_of(document, &state);
+            assert_eq!(track.phases.len(), 1);
+            let opened = &track.opened[0];
+            assert_eq!(
+                opened.section,
+                Some((RowKind::Loop, "pass 2 of 3".to_string()))
+            );
+            assert_eq!(opened.running_calls, 1);
+            let names: Vec<&str> = opened.rows.iter().map(|r| r.name.as_str()).collect();
+            assert_eq!(names, [name]);
+            assert_eq!(followed_row(&track), Some("prime.files.iter_1.save"));
+        }
     }
 
     /// Between two tool calls the text has no tool, and the transcript
