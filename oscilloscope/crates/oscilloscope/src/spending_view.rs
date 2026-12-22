@@ -490,7 +490,7 @@ fn draw_chart(
     canvas.put(left, axis_y, &"─".repeat(width as usize), styles.dim);
 
     let cursor = view.chart.cursor(size);
-    let is_now_shown = !spending.ended && window.end_s() >= spending.length_s;
+    let is_now_shown = !spending.ended && view.chart.reaches_the_end(size);
     let marked = match cursor {
         Some((x, at_s)) => {
             let rate = format_tokens(columns.total(x).round() as u64);
@@ -638,11 +638,13 @@ fn draw_phases_below_axis(
 ) {
     canvas.put(3, y, "phases", styles.muted);
     let width = usize::from(canvas.end().saturating_sub(sizes.chart_x));
-    let window = view.chart.window(ChartSize {
+    let size = ChartSize {
         length_s: spending.length_s,
         width,
         ended: spending.ended,
-    });
+    };
+    let window = view.chart.window(size);
+    let is_end_shown = view.chart.reaches_the_end(size);
     let cell = |s: f64| window.x(s).max(0.0) as usize;
     let mut next = 0;
     for phase in &spending.phases {
@@ -677,11 +679,7 @@ fn draw_phases_below_axis(
         };
         let (line, named) = (line.patch(ground), named.patch(ground));
         // A span that goes on past the chart has no end there.
-        let is_cut = if is_running {
-            window.end_s() < spending.length_s
-        } else {
-            window.end_s() < end_s
-        };
+        let is_cut = !is_end_shown && (is_running || window.end_s() < end_s);
         let last = match (is_cut, is_running) {
             (true, _) => "─",
             (false, true) => "┃",
@@ -1227,6 +1225,27 @@ mod tests {
         let (ended, text) = top(600.0, true, first);
         assert_eq!(ended, 8e4);
         assert!(text.contains("80k") && !text.contains("800k"), "{text}");
+    }
+
+    /// 44 columns of a 44th of 49 seconds end just before 49 seconds do.
+    #[test]
+    fn the_whole_run_reaches_its_end_where_its_columns_round_below_it() {
+        let ends = |state| {
+            let mut last = phase("build", state, 1, &[]);
+            last.span_s = Some((1.0, 49.0));
+            let ended = state == PhaseState::Ended;
+            let screen = screen(49.0, ended, 10_000.0, vec![last]);
+            let size = chart_size(&screen.spending, Rect::new(0, 0, 80, 30));
+            let window = SpendingView::default().chart.window(size);
+            assert!(window.end_s() < 49.0, "{}", size.width);
+            let (_, text) = draw_at((80, 30), &screen, 0.0, &BTreeMap::new());
+            // The chart, its axis, its labels and the phases.
+            let rows = text.lines().skip(1).take(9);
+            let end = |row: &str| row.chars().nth(77).unwrap();
+            rows.map(end).collect::<String>()
+        };
+        assert_eq!(ends(PhaseState::Running), "┃┃┃┃┃┃┃s┃");
+        assert_eq!(ends(PhaseState::Ended), "      ─ ┤");
     }
 
     #[test]

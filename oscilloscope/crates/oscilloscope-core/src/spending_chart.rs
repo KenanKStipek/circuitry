@@ -114,6 +114,13 @@ impl ChartView {
         window
     }
 
+    /// Whether the chart shows the run's last column. The end of its
+    /// window can be just below the run's, so columns are compared.
+    pub fn reaches_the_end(&self, size: ChartSize) -> bool {
+        let window = self.window(size);
+        window.first + window.width > self.last_column(window, size)
+    }
+
     /// The cursor's column on the chart, and the time of its middle.
     pub fn cursor(&self, size: ChartSize) -> Option<(usize, f64)> {
         let window = self.window(size);
