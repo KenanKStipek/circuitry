@@ -4,6 +4,7 @@
 
 use crate::level::is_under;
 use crate::model::{NodeMeta, RowStatus, StatusKind, step_tokens_so_far};
+use crate::names::{display_width, truncate_display_width};
 use crate::observe::ReportLevel;
 use crate::rail::Ctx;
 use crate::render::{Row, RowKind};
@@ -635,21 +636,26 @@ fn result_of(
 
 /// `text` in `width` cells, its end cut with `⋯`.
 pub fn cut_to(text: &str, width: usize) -> String {
-    if text.chars().count() <= width {
-        return text.to_string();
+    let cut = truncate_display_width(text, width);
+    match cut.strip_suffix('⋯') {
+        Some(kept) if cut != text => format!("{}⋯", kept.trim_end()),
+        _ => cut,
     }
-    let kept: String = text.chars().take(width.saturating_sub(1)).collect();
-    format!("{}⋯", kept.trim_end())
 }
 
 /// `text` in `width` cells, its start cut with `⋯`.
 fn cut_start(text: &str, width: usize) -> String {
-    let len = text.chars().count();
-    if len <= width {
+    if display_width(text) <= width {
         return text.to_string();
     }
-    let skip = len - width.saturating_sub(1);
-    format!("⋯{}", text.chars().skip(skip).collect::<String>())
+    let mut room = width.saturating_sub(1);
+    let kept = text.char_indices().rev().take_while(|(_, ch)| {
+        let left = room.checked_sub(display_width(ch.encode_utf8(&mut [0; 4])));
+        room = left.unwrap_or(0);
+        left.is_some()
+    });
+    let from = kept.last().map_or(text.len(), |(at, _)| at);
+    format!("⋯{}", &text[from..])
 }
 
 /// The lanes, each with ` › ` after it, and `name`, in `width` cells
@@ -658,7 +664,7 @@ fn cut_start(text: &str, width: usize) -> String {
 /// name. Lanes that leave the name no room lose their end, never all.
 pub fn fit_name(lanes: &[String], name: &str, width: usize) -> (String, String) {
     let lead: String = lanes.iter().map(|lane| format!("{lane} › ")).collect();
-    let len = |text: &str| text.chars().count();
+    let len = display_width;
     if len(&lead) + len(name) <= width {
         return (lead, name.to_string());
     }
@@ -857,6 +863,17 @@ mod tests {
     fn a_name_that_is_not_a_file_loses_its_end() {
         let of = |width| fit(&["repo-b"], "needs_plan → then", width);
         assert_eq!(of(20), "repo-b › needs_plan⋯");
+    }
+
+    #[test]
+    fn a_name_is_cut_by_the_cells_it_takes() {
+        let of = |width| fit(&["注文"], "src/注文/配送時間帯.ts", width);
+        assert_eq!(of(29), "注文 › src/注文/配送時間帯.ts");
+        assert_eq!(of(28), "注文 › ⋯/配送時間帯.ts");
+        assert_eq!(of(17), "注文 › ⋯時間帯.ts");
+        assert_eq!(of(16), "注文 › ⋯間帯.ts");
+        assert_eq!(cut_to("配送時間帯", 6), "配送⋯");
+        assert_eq!(cut_to("配送時間帯", 10), "配送時間帯");
     }
 
     #[test]

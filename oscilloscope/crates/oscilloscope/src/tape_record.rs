@@ -7,6 +7,7 @@ use crate::tui::{DrawCtx, tape_deviation_style, tape_head_rule_line, tape_rule_l
 use oscilloscope_core::format;
 use oscilloscope_core::level::is_under;
 use oscilloscope_core::model::StatusKind;
+use oscilloscope_core::names::{display_width, truncate_display_width_left_marked};
 use oscilloscope_core::record::{
     self, Preview, Record, RecordPhase, RecordStep, StepCost, StepKind,
 };
@@ -55,37 +56,49 @@ impl Columns {
     }
 }
 
-/// One row's cells.
-struct Cells(Vec<(char, Style)>);
+/// One row's cells. The cell after a wide character's is empty.
+struct Cells(Vec<(String, Style)>);
 
 impl Cells {
     fn new(width: usize) -> Self {
-        Cells(vec![(' ', Style::default()); width])
+        Cells(vec![(" ".to_string(), Style::default()); width])
     }
 
     /// Puts `text` at `x` and gives back where it ends.
     fn put(&mut self, x: usize, text: &str, style: Style) -> usize {
         let mut at = x;
+        let mut last: Option<usize> = None;
         for ch in text.chars() {
-            if let Some(cell) = self.0.get_mut(at) {
-                *cell = (ch, style);
+            let ch = ch.to_string();
+            let cells = display_width(&ch);
+            if cells == 0 {
+                // A combining mark is part of the character before it.
+                if let Some((before, _)) = last.and_then(|last| self.0.get_mut(last)) {
+                    before.push_str(&ch);
+                }
+                continue;
             }
-            at += 1;
+            if let Some(taken) = self.0.get_mut(at..at + cells) {
+                taken.fill((String::new(), style));
+                taken[0].0 = ch;
+                last = Some(at);
+            }
+            at += cells;
         }
         at
     }
 
     fn put_right(&mut self, end: usize, text: &str, style: Style) {
-        self.put(end.saturating_sub(text.chars().count()), text, style);
+        self.put(end.saturating_sub(display_width(text)), text, style);
     }
 
     fn line(self, selected: Option<Color>) -> Line<'static> {
         let mut spans: Vec<(String, Style)> = Vec::new();
-        for (ch, style) in self.0 {
+        for (cell, style) in self.0 {
             let style = selected.map_or(style, |bg| style.bg(bg));
             match spans.last_mut() {
-                Some((text, last)) if *last == style => text.push(ch),
-                _ => spans.push((ch.to_string(), style)),
+                Some((text, last)) if *last == style => text.push_str(&cell),
+                _ => spans.push((cell, style)),
             }
         }
         let spans = spans
@@ -440,7 +453,7 @@ impl Rows<'_> {
         let x = cells.put(x, &name, if live { self.accent() } else { bold }) + 2;
         if let Some(fold) = phase.fold_text(shown) {
             let short = fold.split(" · ").next().unwrap_or_default();
-            let fits = |text: &str| x + text.chars().count() <= end;
+            let fits = |text: &str| x + display_width(text) <= end;
             if let Some(text) = [fold.as_str(), short].into_iter().find(|t| fits(t)) {
                 cells.put(x, text, self.muted());
             }
@@ -583,11 +596,8 @@ impl Rows<'_> {
         let x = self.columns.glyph + indent;
         let room = (self.columns.width - 1).saturating_sub(x);
         let text = preview.text.as_str();
-        let len = text.chars().count();
-        let text = if preview.is_reply_tail && len > room {
-            let body = text.trim_start_matches("⋯ ");
-            let skip = (body.chars().count() + 2).saturating_sub(room);
-            format!("⋯ {}", body.chars().skip(skip).collect::<String>())
+        let text = if preview.is_reply_tail && display_width(text) > room {
+            truncate_display_width_left_marked(text.trim_start_matches("⋯ "), room)
         } else {
             record::cut_to(text, room)
         };
@@ -611,8 +621,8 @@ impl Rows<'_> {
         };
         let room = (self.columns.width - 1).saturating_sub(start);
         let len = |phase: &record::AheadPhase| {
-            let figure = figure(phase).chars().count();
-            phase.name.chars().count() + figure + usize::from(figure > 0)
+            let figure = display_width(&figure(phase));
+            display_width(&phase.name) + figure + usize::from(figure > 0)
         };
         let count = record.ahead.len();
         let taken = |n: usize| {
@@ -662,4 +672,37 @@ fn token_deviation(step: &RecordStep) -> Option<f64> {
 
 fn percent(value: f64, usual: f64) -> Option<f64> {
     (usual > 0.0).then(|| (value / usual - 1.0) * 100.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn drawn(width: usize, put: impl FnOnce(&mut Cells)) -> String {
+        let mut cells = Cells::new(width);
+        put(&mut cells);
+        cells.line(None).to_string()
+    }
+
+    #[test]
+    fn a_wide_name_leaves_the_columns_after_it_in_place() {
+        let row = |name: &str| {
+            drawn(20, |cells| {
+                let end = cells.put(1, name, Style::default());
+                assert_eq!(end, 1 + display_width(name));
+                cells.put_right(20, "1.2s", Style::default());
+            })
+        };
+        assert_eq!(row("orders.ts"), " orders.ts      1.2s");
+        assert_eq!(row("注文.ts"), " 注文.ts        1.2s");
+        assert_eq!(row("cafe\u{301}.ts"), " cafe\u{301}.ts        1.2s");
+    }
+
+    #[test]
+    fn a_wide_character_with_one_cell_left_is_not_drawn() {
+        let row = drawn(4, |cells| {
+            cells.put(1, "注文", Style::default());
+        });
+        assert_eq!(row, " 注 ");
+    }
 }
