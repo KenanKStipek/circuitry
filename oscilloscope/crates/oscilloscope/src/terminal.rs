@@ -160,6 +160,20 @@ impl Write for FrameBuffer {
     }
 }
 
+fn base64(bytes: &[u8]) -> String {
+    const DIGITS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for chunk in bytes.chunks(3) {
+        let byte = |i: usize| u32::from(chunk.get(i).copied().unwrap_or(0));
+        let bits = byte(0) << 16 | byte(1) << 8 | byte(2);
+        for i in 0..4 {
+            let digit = DIGITS[(bits >> (18 - 6 * i) & 63) as usize];
+            out.push(if i <= chunk.len() { digit as char } else { '=' });
+        }
+    }
+    out
+}
+
 /// The one constructor every full-screen `Terminal` osi builds goes
 /// through (issue #881) -- `main.rs`'s six call sites all build one of
 /// these now, never `Terminal::new(CrosstermBackend::new(stdout()))`
@@ -206,6 +220,17 @@ impl<W: Write> FullScreenTerminal<W> {
     /// sit in `pending` until some later frame carries it along.
     pub fn clear(&mut self) -> io::Result<()> {
         self.terminal.clear()?;
+        self.hand_off()
+    }
+
+    /// Puts `text` on the clipboard of the terminal osi runs in, over
+    /// SSH as well (OSC 52); a terminal without that ignores it.
+    pub fn copy(&mut self, text: &str) -> io::Result<()> {
+        write!(
+            self.pending.borrow_mut(),
+            "\x1b]52;c;{}\x07",
+            base64(text.as_bytes())
+        )?;
         self.hand_off()
     }
 

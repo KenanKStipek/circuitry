@@ -697,7 +697,16 @@ fn row_of(entry: &Entry, depth: usize, by_hand: &GroupsByHand) -> StoreRow {
             EntryKind::Failed { .. } => Tone::Failed,
             _ => Tone::Value,
         };
-        value.push((tone, entry.line.clone()));
+        let (says, does) = match (entry.kind, entry.line.split_once(" · ")) {
+            (EntryKind::Running, Some((says, does))) => (says, Some(does)),
+            _ => (entry.line.as_str(), None),
+        };
+        if let Some(does) = does {
+            value.push((Tone::Running, says.to_string()));
+            value.push((tone, format!(" · {does}")));
+        } else {
+            value.push((tone, says.to_string()));
+        }
     }
     if summed {
         if !value.is_empty() {

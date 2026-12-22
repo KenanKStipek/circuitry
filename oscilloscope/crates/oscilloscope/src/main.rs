@@ -29,6 +29,7 @@ mod icon;
 mod keys;
 mod man;
 mod registry_io;
+mod store_view;
 mod terminal;
 mod theme;
 mod tui;
@@ -2282,13 +2283,9 @@ fn build_tape_if_active(
     ))
 }
 
-/// Screen 3's own model (issue #695, design v1 part 4, replacing
-/// Cost), built only while it's actually on display -- the same
-/// performance rule `build_tape_if_active` follows. `kinds` comes
-/// straight from `render_state.unfolded_rows` rather than a second
-/// `RunModel::observe` call: every path the store tree could ever
-/// ask about already has a row (and so a kind) there, since
-/// `render::build_rows` walks the identical path universe.
+/// Screen 3's own model (issue #956), built only while it's actually
+/// on display -- the same performance rule `build_tape_if_active`
+/// follows.
 fn build_store_screen_if_active(
     app: &App,
     render_state: &oscilloscope_core::render::RenderState,
@@ -2296,29 +2293,23 @@ fn build_store_screen_if_active(
     model: &oscilloscope_core::model::RunModel,
     state: Option<&serde_json::Value>,
     now: &str,
-) -> Option<oscilloscope_core::store::StoreScreen> {
+) -> Option<oscilloscope_core::data_store::DataStoreScreen> {
     if app.screen != oscilloscope_core::screens::Screen::Store {
         return None;
     }
     let empty = serde_json::Value::Null;
-    let flat = oscilloscope_core::model::flatten_state(state.unwrap_or(&empty));
-    let kinds: std::collections::BTreeMap<String, oscilloscope_core::render::RowKind> =
-        render_state
-            .unfolded_rows
-            .iter()
-            .map(|r| (r.path.clone(), r.kind))
-            .collect();
-    Some(oscilloscope_core::store::build_store(
+    let flat = model.flatten_run_state(state.unwrap_or(&empty));
+    Some(oscilloscope_core::data_store::build_data_store(
         &render_state.unfolded_rows,
         &render_state.header,
         &flat,
-        &kinds,
         plan,
         model,
         state,
-        "prime",
         now,
         app.selected_path.as_deref(),
+        app.follow,
+        &app.store_groups,
     ))
 }
 
@@ -2560,14 +2551,14 @@ fn focused_agent_transcript_path(
     tape_screen: Option<&oscilloscope_core::screens::TapeScreen>,
     flow_screen: Option<&oscilloscope_core::screens::FlowScreen>,
     signal_screen: Option<&oscilloscope_core::screens::SignalScreen>,
-    store_screen: Option<&oscilloscope_core::store::StoreScreen>,
+    store_screen: Option<&oscilloscope_core::data_store::DataStoreScreen>,
 ) -> Option<String> {
     use oscilloscope_core::screens::{FocusDetail, Screen};
     let step = match app.screen {
         Screen::Tape => tape_screen.and_then(|t| t.selected.as_ref()),
         Screen::Flow => flow_screen.and_then(|f| f.selected_step.as_ref()),
         Screen::Signal => signal_screen.and_then(|t| t.selected.as_ref()),
-        Screen::Store => store_screen.and_then(|t| t.selected.as_ref()),
+        Screen::Store => store_screen.and_then(|t| t.step.as_ref()),
     }?;
     match &step.detail {
         FocusDetail::Agent {
@@ -2620,7 +2611,7 @@ fn tail_focused_transcript(
     tape_screen: Option<&oscilloscope_core::screens::TapeScreen>,
     flow_screen: Option<&oscilloscope_core::screens::FlowScreen>,
     signal_screen: Option<&oscilloscope_core::screens::SignalScreen>,
-    store_screen: Option<&oscilloscope_core::store::StoreScreen>,
+    store_screen: Option<&oscilloscope_core::data_store::DataStoreScreen>,
     cache: &mut TranscriptTailCache,
 ) -> Option<oscilloscope_core::transcript::TranscriptView> {
     let path =
@@ -3293,17 +3284,13 @@ fn run_tui(
                             )
                             .is_some()
                         });
-                        let store_rows: Vec<String> = store_screen
-                            .as_ref()
-                            .map(|s| s.table.iter().map(|r| r.path.clone()).collect())
-                            .unwrap_or_default();
                         match app.handle_key(
                             key,
                             &visible,
                             &state_visible,
                             running,
                             has_prompt_sent,
-                            &store_rows,
+                            store_screen.as_ref(),
                         ) {
                             keys::Action::Cancel => {
                                 cancel_once(
@@ -3338,6 +3325,11 @@ fn run_tui(
                                 } else {
                                     // With nothing running: quit.
                                     break 'tui;
+                                }
+                            }
+                            keys::Action::Copy(reference) => {
+                                if terminal.copy(&reference).is_ok() {
+                                    app.say_copied(reference);
                                 }
                             }
                             keys::Action::CycleTheme => {
@@ -5324,17 +5316,13 @@ fn run_tui_watch(
                             )
                             .is_some()
                         });
-                        let store_rows: Vec<String> = store_screen
-                            .as_ref()
-                            .map(|s| s.table.iter().map(|r| r.path.clone()).collect())
-                            .unwrap_or_default();
                         match app.handle_key(
                             key,
                             &visible,
                             &state_visible,
                             false,
                             has_prompt_sent,
-                            &store_rows,
+                            store_screen.as_ref(),
                         ) {
                             keys::Action::Quit => {
                                 // `q` while the watched
@@ -5365,6 +5353,11 @@ fn run_tui_watch(
                                 detached_while_live = !ended;
                                 back_to_select = true;
                                 break 'tui;
+                            }
+                            keys::Action::Copy(reference) => {
+                                if terminal.copy(&reference).is_ok() {
+                                    app.say_copied(reference);
+                                }
                             }
                             keys::Action::CycleTheme => {
                                 // See `run_tui`'s own
@@ -8904,23 +8897,18 @@ mod tests {
             true,
             &Default::default(),
         );
-        let kinds: std::collections::BTreeMap<String, oscilloscope_core::render::RowKind> =
-            rendered
-                .unfolded_rows
-                .iter()
-                .map(|r| (r.path.clone(), r.kind))
-                .collect();
-        let store_screen = oscilloscope_core::store::build_store(
+
+        let store_screen = oscilloscope_core::data_store::build_data_store(
             &rendered.unfolded_rows,
             &rendered.header,
             &flat,
-            &kinds,
             &plan,
             &model,
             Some(&state),
-            "prime",
             "2026-01-01T00:00:01Z",
             Some("prime.fix"),
+            false,
+            &Default::default(),
         );
 
         let mut app = App::new(false);
@@ -9182,7 +9170,7 @@ mod tests {
             &[&status_row],
             true,
             false,
-            &[],
+            None,
         );
         assert_eq!(
             details_selection_path(&app).as_deref(),
