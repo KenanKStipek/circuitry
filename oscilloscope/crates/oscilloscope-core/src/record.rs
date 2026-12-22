@@ -140,24 +140,28 @@ pub enum CallRow {
 
 impl RecordAgent {
     /// The rows for its latest calls in `room` rows, and the text of the
-    /// one above them that counts the earlier ones.
-    pub fn latest_calls(&self, room: usize) -> (Option<String>, &[CallRow]) {
+    /// one above them that counts the calls without a row. `open_shown`
+    /// open calls have theirs on Now.
+    pub fn latest_calls(&self, room: usize, open_shown: usize) -> (Option<String>, &[CallRow]) {
         let from = |rows: usize| self.calls.len() - rows;
         let mut rows = self.calls.len().min(LONE_AGENT_CALLS).min(room);
-        if rows == room && self.earlier_text(from(rows)).is_some() {
+        if rows == room && self.earlier_text(from(rows), open_shown).is_some() {
             rows = rows.saturating_sub(1);
         }
-        let earlier = self.earlier_text(from(rows)).filter(|_| room > 0);
+        let earlier = self
+            .earlier_text(from(rows), open_shown)
+            .filter(|_| room > 0);
         (earlier, &self.calls[from(rows)..])
     }
 
-    /// What counts the calls before the row `from`, if there are any.
-    fn earlier_text(&self, from: usize) -> Option<String> {
+    /// What counts the calls before the row `from` and the open ones not
+    /// shown, if there are any.
+    fn earlier_text(&self, from: usize, open_shown: usize) -> Option<String> {
         let in_row = |row: &CallRow| match row {
             CallRow::Call(_) => 1,
             CallRow::Reads { count, .. } => *count,
         };
-        let shown = self.calls[from..].iter().map(in_row).sum::<usize>() + self.open_calls.len();
+        let shown = self.calls[from..].iter().map(in_row).sum::<usize>() + open_shown;
         let earlier = (self.calls_made).map(|made| made.saturating_sub(shown as u64));
         (earlier != Some(0)).then(|| crate::transcript::earlier_calls_text(earlier))
     }
@@ -1251,6 +1255,46 @@ mod tests {
         );
     }
 
+    /// osi read the transcript only from its third call on.
+    #[test]
+    fn the_calls_before_a_cut_transcripts_first_are_counted_from_the_live_record() {
+        let mut lines = Vec::new();
+        for id in 3..=12 {
+            let line = |kind: &str| {
+                serde_json::json!({"t": "2026-01-01T00:00:02Z", "type": kind, "id": id,
+                    "tool": "bash", "ok": true, "ms": 5})
+            };
+            lines.push(line("tool_start"));
+            if id < 12 {
+                lines.push(line("tool_end"));
+            }
+        }
+        let earlier = |truncated, counted| {
+            let mut record = Record {
+                lone_agent: Some(RecordAgent {
+                    counted,
+                    transcript: Some(StepTranscript {
+                        path: "walk.jsonl".to_string(),
+                        started: None,
+                    }),
+                    ..agent_with(&[], None)
+                }),
+                ..Record::default()
+            };
+            let view = crate::transcript::build_transcript_view(&lines, truncated);
+            let view = Rc::new(view);
+            add_transcript(&mut record, "2026-01-01T00:00:03Z", &mut |_| {
+                Some(view.clone())
+            });
+            let agent = record.lone_agent.unwrap();
+            assert_eq!((agent.calls.len(), agent.open_calls.len()), (9, 1));
+            agent.latest_calls(20, 1).0.unwrap()
+        };
+        assert_eq!(earlier(true, Some(12)), "… 3 earlier calls");
+        assert_eq!(earlier(true, None), "…");
+        assert_eq!(earlier(false, Some(12)), "… 1 earlier call");
+    }
+
     fn agent_with(calls: &[(&str, StatusKind)], calls_made: Option<u64>) -> RecordAgent {
         let call = |(at, &(tool, status)): (usize, &(&str, StatusKind))| AgentCall {
             status,
@@ -1315,7 +1359,7 @@ mod tests {
         calls.extend([("bash", done); 8]);
         let shown = |calls: &[(&str, StatusKind)], made, room| {
             let agent = agent_with(calls, made);
-            let (earlier, rows) = agent.latest_calls(room);
+            let (earlier, rows) = agent.latest_calls(room, 0);
             (earlier, rows.len())
         };
         let text = |text: &str| Some(text.to_string());

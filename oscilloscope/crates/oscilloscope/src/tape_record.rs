@@ -182,19 +182,20 @@ pub(crate) fn lines(
     };
     let now_shown = record::now_rows(&record.now, rows.selected, most_now);
     let agent = record.lone_agent.as_ref();
+    let open_shown = agent.map_or([].as_slice(), |agent| {
+        let open = agent.open_calls.as_slice();
+        &open[open.len().saturating_sub(half.max(1))..]
+    });
     let mut below = vec![rule(screen, record, header, width, ctx)];
     let mut now_paths = Vec::new();
     for &at in &now_shown {
         let step = &record.now[at];
-        if let Some(agent) = agent {
+        if agent.is_some() {
             // The agent's own row is in the record.
-            match agent.open_calls.as_slice() {
-                [] => below.push(rows.now_row(step, false)),
-                open => {
-                    let from = open.len().saturating_sub(half.max(1));
-                    below.extend(open[from..].iter().map(|call| rows.open_call_row(call)));
-                }
+            if open_shown.is_empty() {
+                below.push(rows.now_row(step, false));
             }
+            below.extend(open_shown.iter().map(|call| rows.open_call_row(call)));
             continue;
         }
         now_paths.push(step.path.clone());
@@ -222,7 +223,9 @@ pub(crate) fn lines(
     let own_row = agent.is_some_and(|agent| agent.after_steps.is_some());
     let free = room.saturating_sub(phase_rows + usize::from(own_row));
     let call_room = record::call_room(record, &app.tape_opened, rows.selected, free);
-    let (earlier_calls, calls) = agent.map_or((None, [].as_slice()), |a| a.latest_calls(call_room));
+    let (earlier_calls, calls) = agent.map_or((None, [].as_slice()), |agent| {
+        agent.latest_calls(call_room, open_shown.len())
+    });
     let step_room = free.saturating_sub(calls.len() + usize::from(earlier_calls.is_some()));
     let shown = record::hand_out_rows(record, &app.tape_opened, rows.selected, step_room);
     let steps = |p: usize| {
@@ -1264,6 +1267,24 @@ mod tests {
             "00:00:10 ● walk 50.0s turn 4 · bash · ctx 30k",
         ];
         assert_eq!(from_agent(&rows), calls);
+    }
+
+    #[test]
+    fn open_calls_a_low_list_has_no_rows_for_are_counted() {
+        let state = agent_state(walk_live("00:59"));
+        let mut transcript = call(1, "bash", "task 1", "00:11", Some(500));
+        for id in 2..=6 {
+            let start = format!("00:{}", 11 + id);
+            transcript.extend(call(id, "bash", &format!("task {id}"), &start, None));
+        }
+        let (rows, _) = agent_rows(AGENT, &state, &transcript, (RUNNING, 8));
+        assert_eq!(rows.len(), 7, "{rows:#?}");
+        let calls = |text: &str| rows.iter().filter(|r| r.contains(text)).count();
+        assert_eq!(calls("● bash task"), 3, "{rows:#?}");
+        assert_eq!(calls("✓ bash task 1"), 1, "{rows:#?}");
+        assert_eq!(calls("… 2 earlier calls"), 1, "{rows:#?}");
+        let (rows, _) = agent_rows(AGENT, &state, &transcript, (RUNNING, 30));
+        assert!(!rows.join("\n").contains("earlier"), "{rows:#?}");
     }
 
     #[test]
