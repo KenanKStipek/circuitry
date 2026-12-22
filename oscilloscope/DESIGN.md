@@ -3041,11 +3041,8 @@ the modal): §3.2 reads the newest finished step, loop passes
 included, and `drafts.iter_1.draft` finishes 2 ms after `gate.reply`
 in `run2/events.jsonl`, so the renderer now reads that pass as the
 newest -- the frame still reads `gate › reply finished`, the step
-that finished 2 ms earlier. Also skipped: the Help overlay's `0 1 2
-3` row's own `Store` cell (5 columns); `Signal` itself, now shipped, matches the frame exactly
-here, so every other cell on that row does too. Also skipped: the
-last column of the header and key bar in the Help frame, where the
-`.mock` parser pads a trimmed line's own rest out with a bare
+that finished 2 ms earlier. Also skipped: the last column of the
+header and key bar in the Help frame, where the `.mock` parser pads a trimmed line's own rest out with a bare
 `fg.default` span rather than this renderer's dimmed base fill.
 Everything else matches exactly.
 
