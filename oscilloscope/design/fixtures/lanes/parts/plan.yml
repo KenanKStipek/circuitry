@@ -1,0 +1,17 @@
+name: plan
+description: One agent reads both repositories and writes the plan.
+interface:
+  inputs:
+    request: {type: string}
+effects:
+  - type: tool
+    name: write_plan
+    provider: agent
+    params:
+      engine: pi
+      model: staged/planner
+      tools: [read, bash, grep, write]
+      transcript: transcripts/plan.jsonl
+      prompt: |
+        Plan this change: {{input.request}}
+        Read both repositories first, then write plan.md with one section per repository.
