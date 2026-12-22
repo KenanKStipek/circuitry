@@ -305,11 +305,10 @@ fn an_interrupted_runs_store_share_agrees_with_the_tapes() {
 }
 
 /// Rule 4: the Signal's own columns for `top_agent`'s real recorded
-/// run sum to its final tokens exactly, and once the run has ended,
-/// its own Readings (following Now, not scrubbed) read the same
-/// figure the Totals row does.
+/// run sum to its final tokens exactly, the figure the Totals row
+/// shows.
 #[test]
-fn signal_columns_sum_to_the_agents_final_tokens_and_readings_match_totals() {
+fn signal_columns_sum_to_the_agents_final_tokens() {
     let (model, rendered, state) = replay_through(
         "agent_live_pi",
         10,
@@ -322,21 +321,12 @@ fn signal_columns_sum_to_the_agents_final_tokens_and_readings_match_totals() {
         PI_ENDED_NOW,
     );
     let flat = flatten_state(&state);
-    let plan = oscilloscope_core::plan::PlanTree::empty();
     let signal = build_signal(
-        &rendered.rows,
         &rendered.rows,
         &rendered.header,
         &flat,
-        &plan,
         &model,
-        Some(&state),
-        100,
-        None,
-        None,
         PI_ENDED_NOW,
-        true,
-        &Default::default(),
     );
     let (sent, received) = signal
         .buckets
@@ -346,8 +336,8 @@ fn signal_columns_sum_to_the_agents_final_tokens_and_readings_match_totals() {
     // this fixture; the trace plots both.
     assert_eq!(sent, 23100);
     assert_eq!(received, 260);
-    assert_eq!(signal.readings.sent, rendered.header.tokens_sent);
-    assert_eq!(signal.readings.received, rendered.header.tokens_received);
+    assert_eq!(sent, rendered.header.tokens_sent);
+    assert_eq!(received, rendered.header.tokens_received);
 }
 
 /// Rule 2: the run summary's own Largest names an agent session,

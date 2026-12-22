@@ -803,9 +803,8 @@ fn truncate_node(value: &mut Value, cutoff: &str) -> bool {
 /// would actually have persisted by `cutoff` (RFC3339) -- a node the
 /// run hadn't reached by then has no entry at all, and a container
 /// not yet finished as a whole has no `value` of its own and no
-/// `completed_at`. The Signal's own scrub cursor (issue #690) reads
-/// this to reconstruct the run as of a past column: `flatten_state`
-/// and a fresh `RunModel`'s own `observe` read the result exactly as
+/// `completed_at`. A test of a run as of a past instant reads
+/// this: `flatten_state` and a fresh `RunModel`'s own `observe` read the result exactly as
 /// they would the real engine's own write at that instant, the same
 /// way the design's own frame fixtures (`design/fixtures`) are built
 /// from a later, final document by this same truncation.
