@@ -776,16 +776,22 @@ pub(crate) fn one_row_track(track: &Track, room: usize, theme: &Theme) -> Spans 
     for &i in &named {
         let phase = &phases[i];
         let [time, of] = usual_lines(phase, track.run_ended);
-        let time = if edge_style(phase.status) == EdgeStyle::Live {
-            [time, of].join(" ").trim_end().to_string()
+        let times = if edge_style(phase.status) == EdgeStyle::Live {
+            [time, of]
         } else {
-            phase.time_s.map(format_duration).unwrap_or_default()
+            [
+                phase.time_s.map(format_duration).unwrap_or_default(),
+                String::new(),
+            ]
         };
+        // A phase whose own row isn't written yet has no time.
+        let times: Vec<String> = times.into_iter().filter(|t| !t.is_empty()).collect();
+        let gap = if times.is_empty() { "" } else { " " };
         let name_style = glyph_style(phase.status).add_modifier(Modifier::BOLD);
         let next = vec![
             (format!("{}/{count} ", i + 1), bold),
-            (format!("{} ", phase.name), name_style),
-            (time, styles.text),
+            (format!("{}{gap}", phase.name), name_style),
+            (times.join(" "), styles.text),
         ];
         if words.is_empty() {
             words = next;
@@ -1132,7 +1138,12 @@ mod tests {
         assert_eq!(one_row(&track, 60), "✓●· 2/3 build 13.9s");
         track.phases[1].usual = Some(usual("build", Some((40.0, 45.6, 50.0)), 10));
         assert_eq!(one_row(&track, 60), "✓●· 2/3 build 13.9s of ~46s");
-        // Between two phases, only how many have ended.
+        // Between two phases, the next one has no time of its own yet.
+        track.phases[1].time_s = None;
+        assert_eq!(one_row(&track, 60), "✓●· 2/3 build of ~46s");
+        track.phases[1].usual = None;
+        assert_eq!(one_row(&track, 60), "✓●· 2/3 build");
+        // With none running, only how many have ended.
         track.phases[1].status = Done;
         assert_eq!(one_row(&track, 60), "✓✓· 2/3");
     }
