@@ -2673,12 +2673,14 @@ phase used them, and what is still to come. `design/tui-design.md`
 §2.2 is its design. `spending::SpendingSource::build` makes its
 figures (`Spending`) from what the Flow is made from, only while the
 screen is on display; `spending_screen` decides which rows of the
-ledger show, and `spending_view` draws them.
+ledger show, and `spending_view` draws them. `biggest_calls` groups
+and orders the run's calls, and `biggest_calls_view` draws them.
 
-**The chart** is input tokens per minute over the whole run, from its
-`run_start` event to now or to its end, so it has no window: a
-column is the run's length divided by the chart's width, and the
-title says how long that is (`0.5s per Column`). `█` is new input, in
+**The chart** is input tokens per minute. It opens on the whole run,
+from its `run_start` event to now or to its end: a column is the run's
+length divided by the chart's width, and the title says how long that
+is (`Whole Run · 0.5s per Column`). Zoomed, it shows a part of the run
+("Zoom and cursor", below). `█` is new input, in
 eighths of a cell and at least `▁` when there is any; `░` is input
 read again from cache, stacked on it in whole cells, and drawn as new
 when the engine didn't say how much was cached. Received tokens are
@@ -2693,10 +2695,12 @@ only on the Totals row.
   yet`).
 - **The scale** (`spending::round_top`) is linear, from 0 to the
   smallest of 1, 2, 4 and 8 times a power of ten that holds the
-  largest column. While the run goes on its top only grows
-  (`App::signal_scale_top`); once it has ended the top is fitted to
-  the run. It has a label at each quarter with 16 rows, and at the top
-  and the middle with fewer.
+  largest column on the chart. While the run goes on its top only grows
+  (`SpendingView::scale_top`); once it has ended the top is fitted to
+  the run. A zoomed chart keeps its top while the cursor moves it, also
+  in an ended run, and `+` and `-` fit it to the new columns. It has a
+  label at each quarter with 16 rows, and at the top and the middle
+  with fewer.
 - **Beside it** are the legend, `peak` and `rate`. `peak` is the first
   of equal columns, at the middle of its time. `rate` is over the last
   minute, `so far` in a younger run; an ended run has `mean` instead.
@@ -2704,6 +2708,17 @@ only on the Totals row.
   cells apart or more (`spending_screen::axis_tick_step_s`), and `Now`
   with the clock and the elapsed time under the `┃` at its right end.
   Under it, each phase has its span, with its name when that fits.
+- **Zoom and cursor** (`spending_chart::ChartView`). A column of a
+  zoomed chart is one of ten steps (`ZOOM_STEPS`): 50, 100, 200 or
+  500 ms, 1, 2, 5, 10 or 30 s, or 1 min. Only a step whose window is
+  shorter than the run can be on the chart. `+` goes from the whole run
+  to the coarsest of those, then to finer ones, and `-` goes back up to
+  the whole run. Without a cursor a zoomed chart ends at the run's last
+  column and moves on with it. The cursor is a time of the run, so it
+  stays on it when the zoom changes; the chart stands still under it,
+  and moves when the cursor goes past one of its ends. The cursor's
+  column is highlighted, with a `┃` on the axis, and its clock time, its
+  time in the run and its input per minute take the place of `Now`.
 
 **The ledger** has a row per phase of the run's own level, in plan
 order, with the Flow's phases and lanes (§6.3g): a bar, tokens, share
@@ -2731,6 +2746,23 @@ price.
   and then where the run ends. An ended run has no `Ahead`, and with
   fewer than three runs to go by there are no usual figures at all.
 
+**Biggest Calls** (`biggest_calls`) has the calls by tokens: their
+share of the run, turns, context, cost, and the part of their input
+that was read again from cache. An agent has a row of its own, with its
+context from the first turn to the last. The prompts at one step of a
+loop share a row, with their count and their average.
+
+- **What opens** (`biggest_calls::call_lines`): rows to spare open the
+  shared rows to their largest prompt and a count of the others, the
+  largest row first, then to one prompt more each in turn. A row with a
+  prompt that the ledger shows stays closed.
+- **What folds**: calls under 1% of the run share the last row, with
+  the smallest of the others when those don't fit.
+- **The selection** is the call's id (`SpendingView::call`), so the
+  mark stays on a call while the order changes. A prompt that is folded
+  away leaves it on its shared row, which opens its largest prompt. The
+  two rows that only count can't be selected.
+
 **Keys.** `↑↓` and `j`/`k` select a row of the ledger and stop
 following; `f` follows again. While following, and until something is
 selected, the selection is the running phase, or, once the run has
@@ -2742,18 +2774,36 @@ on a row that is a single call. The open step is the call itself, by
 its own path, so it stays when another call starts under its row, and
 `[`/`]` move it to any step that has started. `enter` or `esc` closes
 it; on a loop, `enter` opens a pass. The key bar names whichever of the
-two `enter` does. The Help overlay lists these keys, the shared ones and
-the screen's symbols.
+two `enter` does.
 
-**Sizes** (`spending_view::Sizes`). The chart has 16 rows from 40 rows
-up, 6 from 30 and 4 below that. The steps inside lanes and the rule
+`tab` goes to Biggest Calls and back, and the key bar names where it
+goes (`Calls`, `Phases`). There `↑↓` select a call, which leaves the
+ledger's selection and following as they are, and `enter` opens the
+call's step. `←→` move the chart's cursor by a column, from now when
+there is none; `→` past the run's last column goes back to `Now`.
+`Home` puts it on the run's start. `n` and `End` take it away and
+follow the running phase. `+` (or `=`) and `-` zoom. These keys work
+the same with the keys on either pane, and do nothing to the chart
+while a step is open. The Help overlay lists the screen's keys, the
+shared ones and the screen's symbols.
+
+**Sizes** (`spending_view::Sizes`). Biggest Calls has a pane of its
+own from 40 rows up; below that it takes the ledger's place while the
+keys are there. The chart has 16 rows from 57 rows up, 6 to 14 from
+40, 6 from 30 and 4 below that. The steps inside lanes and the rule
 above the ledger need 40 rows; the phases under the axis and `Spent`
 need 30. Below 100 columns the usual tokens and the deviation share a
 column. Below 80 columns only the Tape is offered, and the Signal
 switches to it.
 
-**Not yet shipped** of §2.2: the Biggest Calls pane with its `tab`,
-and the chart's cursor and zoom (`←→`, `+/-`, `n`, `Home`, `End`).
+**What folds from 61 rows down to 40** (`spending_view::tall_rows`):
+the prompts opened in Biggest Calls (4 rows), then the chart's height
+(10), then the finished phases opened in the ledger (4), then the
+smallest of the biggest calls (3). §2.2 orders what folds in the two
+lists and says that the running phase keeps its lanes, but doesn't
+place the chart's height; the chart gets lower before the ledger folds
+a finished phase, because the running phase would lose its lanes
+otherwise.
 
 **The Flow** (`screens::build_flow`; `tui::draw_flow`, issue #691,
 design v1 part 3) replaces the tree as screen `2`. What screen `2`
@@ -4297,7 +4347,7 @@ neither does any screen about a child whose file osi doesn't find (§5).
 - **A run's own label (issue #752).** `oscilloscope-core/src/names.rs` unit-tests `display_name`, `clean_label` (whitespace collapsed, control characters and escape sequences dropped, trimmed and cut to 64 characters, ANSI codes stripped first), `display_width`/`truncate_display_width` (CJK counted twice, cut with `⋯`), and `disambiguated_names`'s own label-collision rule (two shared labels each add their own generated name; a label alone capped at 32 display cells first). `oscilloscope-core/src/render.rs`, `discovery.rs` and `history.rs` each cover their own `label` field: read from `run_start` first, falling back to `runtime.last_run.label`, cleaned on every read including one holding ANSI codes and a newline; `history.rs` additionally round-trips a record with and without a label, and reads an old line with no `label` key at all. `oscilloscope/src/tui.rs`'s own `header_label_tests` module renders the header band directly at 80, 120 and 187 columns: a label shows in full at every one, an unlabelled run still reads its generated name, and an overlong label is cut with `⋯` without ever cutting the clock; `oscilloscope-core/src/runs.rs` covers the names in Runs' RUN column. `oscilloscope/tests/e2e_tui_pty_label.rs` launches a fake engine (never the installed `cof`/`electricity`, since neither writes `label` into `run_start` yet) through `osi <doc> --label TEXT`, reading `--label` back out of its own argv to prove osi actually passed it through rather than relying on a fixed value baked into the test's own setup, and checks the label shows in the header from very nearly its first frame, in Runs' RUN column once a second labelled run is also discovered, and in the exit summary once the run has finished. `oscilloscope-core/src/engine.rs` unit-tests `--label` detection and pass-through the same way it already does `--events`/`--live-state` (a `CofEngine`/`ElectricityEngine` whose own `caps.label` is `false` never gets `--label` in its command line at all, however the caller's own `RunSpec` reads); `oscilloscope/src/main.rs`'s own `label_capability_notice` unit tests cover its one notice, and when it stays silent (no `--label` given, the engine does support it, or a timed-out/missing probe's own notice already explains the same root cause).
 - **The golden-section layout (issue #535).** `oscilloscope-core/src/layout.rs` pins `golden_section`/`left_column_width` at widths 80, 100, 120, 160, 200 and 300, plus `LEFT_MIN`. **The scope icon.** `oscilloscope-core/src/icon.rs` pins `trace_dots` at frame 0, that a later frame shifts the trace by one dot column, the flat line once ended (frame-independent), and that `--no-animation`'s own still frame (0) renders; `oscilloscope/src/icon.rs` pins the icon's own 3x17 shape, that it differs frame to frame while running, run-state colour (including aborted mapping to the cancelled trace colour), and `NO_COLOR`. **Update highlights.** `oscilloscope-core/src/changes.rs` covers the first-observation-silent rule, a row/state/log/token-bar/header change each, and elapsed time never counting; `oscilloscope/src/highlight.rs` covers a retrigger restarting rather than stacking, `prune`/`has_active`, and `style_for` at `t=0`/mid-fade/after the end for every colour mode including `NO_COLOR`; `tui.rs`'s own `highlight_tests` module pins a highlighted cell's real buffer background at `t=0` and that nothing overrides it once the fade has ended. **Colour themes.** `oscilloscope/src/theme.rs` covers every named theme defining every role, `terminal` painting no background, the xterm-256 mapping at the cube's corners and a mid-grey, the unknown-name error text, `t`'s own cycle order and wrap, `NO_COLOR`/`--theme`-beats-`OSI_THEME` resolution, and a per-theme WCAG contrast check (text/status/error at least 4.5:1, dim text 3:1, text on the highlight tint at `t=0` at least 4.5:1); `tui.rs`'s own `highlight_tests` module additionally pins a named theme painting an otherwise-untouched buffer cell's background. **The state tree and the details pane's sent/received blocks.** `oscilloscope-core/src/render.rs` covers nesting and key labels, a bare container with no node of its own, latest-or-current-first ordering (a running row before a longer-finished sibling), a bare container's own subtree token sum and empty dim, and that no value or error text appears in any row; and the sent/received blocks for a finished text prompt, a finished JSON prompt, a running prompt (the estimate and the waiting state), a `boolean` prompt's `meta.answer`, a prompt that failed before any reply (no `received` block), and a non-prompt node (no blocks at all).
 - **Engine parity** (`oscilloscope-core/tests/engine_parity.rs`): a handful of documents using only `tool`/`json`, `dynamic`, a CEL `if` and `finally:`, recorded against both engines under the same config (`scripts/record_fixtures.py --parity-only`), assert the same `--log` lines apart from each effect's own duration.
-- **The Signal screen (issue #956).** `oscilloscope-core/src/spending.rs` unit-tests the figures: a call's input spread over the columns it covers, an instant call keeping its tokens even at the run's end, the scale's round tops, the rate over the last minute or the whole shorter run, an agent drawn turn by turn and evenly when its turns' starts are missing, what `CALLS` says, and, on the `lanes` fixture, the ledger, the usual figures and `Ahead`, which leaves out the phase that seldom runs. `spending_screen.rs` unit-tests which rows show: finished phases opening in the rows to spare, the largest first; what `enter` opened or folded staying so; the order in which phases fold; the selection moving over folded phases too, starting on the running phase and, once the run has ended, on the largest; and the axis's ticks. `oscilloscope/src/spending_view.rs` unit-tests the drawing: the scale only growing while the run goes on and fitting once it has ended, the texts beside the chart, the title, the selected row's mark, and what `enter` does on it. `tui.rs` compares the whole screen with the five `signal--*` frames, and its `signal_keys_move_over_the_ledger_and_fold_a_finished_phase` presses the keys. `oscilloscope/tests/e2e_tui_pty.rs` presses `1` during a live run on each engine: it folds the running phase and opens it again, opens a step full-screen and closes it, returns to the Tape, resizes to 120×30 and 80×24, and checks that below 80 columns the Tape is back without a key. `e2e_tui_pty_signal_long.rs` watches a synthetic run that started an hour ago: `┃` stays on screen, the time beside it moves, and the axis reads `1h00m`.
+- **The Signal screen (issue #956).** `oscilloscope-core/src/spending.rs` unit-tests the figures: a call's input spread over the columns it covers, an instant call keeping its tokens even at the run's end, the scale's round tops, the rate over the last minute or the whole shorter run, an agent drawn turn by turn and evenly when its turns' starts are missing, what `CALLS` says, and, on the `lanes` fixture, the ledger, the usual figures and `Ahead`, which leaves out the phase that seldom runs. `spending_screen.rs` unit-tests which rows show: finished phases opening in the rows to spare, the largest first; what `enter` opened or folded staying so; the order in which phases fold; the selection moving over folded phases too, starting on the running phase and, once the run has ended, on the largest; and the axis's ticks. `oscilloscope/src/spending_view.rs` unit-tests the drawing: the scale only growing while the run goes on and fitting once it has ended, the texts beside the chart, the title, the selected row's mark, what `enter` does on it, and which rows the chart and Biggest Calls have at each height. `biggest_calls.rs` unit-tests which prompts open, which calls share the last row and what a row opens, and `biggest_calls_view.rs` the columns at each width and the mark. `spending_chart.rs` unit-tests the zoom steps, the window under a cursor and the cursor's ends. `tui.rs` compares the whole screen with the five `signal--*` frames, and its `signal_*` tests press the keys: on the ledger, on Biggest Calls beside it and in its place, and on the chart. `oscilloscope/tests/e2e_tui_pty.rs` presses `1` during a live run on each engine: it folds the running phase and opens it again, opens a step full-screen and closes it, returns to the Tape, resizes to 120×30 and 80×24, and checks that below 80 columns the Tape is back without a key. `e2e_tui_pty_signal_long.rs` watches a synthetic run that started an hour ago: `┃` stays on screen, the time beside it moves, and the axis reads `1h00m`. `e2e_tui_pty_signal_keys.rs` presses `tab`, `enter`, `+`, `-`, `Home`, `←→` and `n` during a live run on each engine.
 - **The one summary function (issue #739).** `oscilloscope-core/src/summary.rs` unit-tests `json_value_summary`/`first_words`/`first_sentence_end`/`is_json_shaped` directly: a top-level string, a JSON-looking string that never parses (kept to the first-words rule), a string that genuinely does parse as an object or an array (summarised exactly as if it had arrived typed), null, a number and a boolean, an object with and without a summary-like field (tried in order, a blank one skipped), a nested empty object and array reading `0 keys`/`0 items`, a single item or key reading the singular (`1 item`/`1 key`), mixed value kinds in one object, an array of strings and of non-strings, an empty array, and cutting a long result to width with `⋯`. `oscilloscope-core/src/screens.rs` covers a finished prompt's own JSON reply on the Tape row and the Signal's own step row, an agent step whose `meta.raw` has nothing recorded falling through to the same summary on its own value, and the Flow rail's own selected pass pane summarising a prompt's JSON reply rather than dropping it; `oscilloscope-core/src/render.rs` covers a non-prompt step's own JSON value the same way, and that a plain-text, non-JSON reply or value keeps its own full preview rather than the summary's first-words cut at its first sentence. Issue #745's two fixes: the detail pane's own title cut (`tui::tape_detail_title_cut`) is unit-tested directly for a two-segment breadcrumb (dropping the first segment entirely rather than hard-clipping the step's own name), plus a `tui.rs` golden-style test over a real mid-run snapshot of `tests/fixtures/nested_tree_loops` at 120x30 for the deeper breadcrumb case; the same fixture's golden test covers `■ Run Started`/`■ Run End` reading at the exact column (in cells, not bytes) every other row's own widened name field starts at. `oscilloscope/tests/e2e_tui_pty.rs`'s `json_replies_read_as_short_summaries_not_raw_json` scripts an object with a summary field, an object of lists, an array of strings, an array of objects, a string holding JSON and plain text as a live `cof` run's own replies, and checks the replayed screen's finished rows: each reads its own short summary, and none shows `{"`/`["` anywhere.
 - **Flow rail order for a decision without evidence (issue #779).** `oscilloscope-core/src/rail.rs` unit-tests `build_level` directly against two unnamed `if`s on one host, the first (`a`) taking an `else` with no steps and the second (`b`) taking a branch with a real step: the rail's own station order matches the plan both before and after `b` resolves, `a`'s decision always ahead of `b`'s, never behind it. `oscilloscope/tests/e2e_tui_pty.rs`'s `an_unnamed_ifs_decision_without_evidence_draws_before_a_later_resolved_one` runs the same shape against a real `cof`, pressing `2` once the run has ended, and checks the rail's own rendered row left to right: `a`'s own headline (`→ none`) reads at an earlier column than `b`'s (`→ then`).
 - **A pending decision apart from its own branch rows (issue #797).** `oscilloscope-core/src/rail.rs` unit-tests `build_level` directly against all three narrower shapes, each built from hand-made `Row`s rather than a real run: a decision still pending, with a real step on both its own branches, spliced ahead of a plain sibling that already ran -- the decision's own `then`/`else` rows must not draw again, as plain stations, after that sibling; that same shape with the decision's own branch holding nothing but another unnamed `if` -- neither decision may draw after a later sibling that has nothing to do with either of them; and a decision whose own branch already ran but whose row carries no timestamp, sorting it after a later sibling -- the decision must place once the walk reaches that branch's own row, with the branch's real row inside its own taken lane rather than drawn again as a plain station.

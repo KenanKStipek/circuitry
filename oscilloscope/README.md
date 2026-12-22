@@ -433,18 +433,22 @@ terminal, only that one final line is ever printed.
 When the run's tokens were used, which phase used them, and what is
 still to come.
 
-The chart is input tokens per minute over the whole run, so a column
-covers more time as the run gets longer; the title says how much
-(`0.5s per Column`). `█` is new input and `░` is input read again from
-cache. A call's input is spread evenly over the time it took, and an
-agent's over each of its turns when the engine recorded their starts.
-A running prompt has no exact count before its reply, so it isn't
-drawn; a text beside the chart says how many those are. The scale is
-linear and starts at 0. Its top only grows while the run goes on, and
-fits the largest column once the run has ended. Beside the chart are
-the peak with its time, and the rate over the last minute (`so far` in
-a younger run, the mean of the run once it has ended). Under it are
-the time, `Now`, and each phase's span.
+The chart is input tokens per minute. It opens on the whole run, so a
+column covers more time as the run gets longer; the title says how
+much (`Whole Run · 0.5s per Column`). `+` and `-` zoom through ten
+steps, from 50 ms to 1 min per column, and a zoomed chart shows the
+latest part of the run. `←` and `→` move a cursor along it, which
+gives its column's time and input per minute in place of `Now`. `█` is
+new input and `░` is input read again from cache. A call's input is
+spread evenly over the time it took, and an agent's over each of its
+turns when the engine recorded their starts. A running prompt has no
+exact count before its reply, so it isn't drawn; a text beside the
+chart says how many those are. The scale is linear and starts at 0.
+Its top only grows while the run goes on, and fits the largest column
+once the run has ended or the zoom changes. Beside the chart are the
+peak with its time, and the rate over the last minute (`so far` in a
+younger run, the mean of the run once it has ended). Under it are the
+time, `Now`, and each phase's span.
 
 The ledger under the chart has one row per phase, in plan order: a bar
 (`▰` used, `▱` still to come), its tokens, its share of the run so
@@ -457,10 +461,22 @@ row, then those ahead, then the smallest finished ones. `Spent` splits
 the tokens between agents and prompts, and `Ahead` is what is usually
 left of the run. Usual figures and `Ahead` need three earlier runs.
 
+Biggest Calls has the calls by tokens, each with its share of the run,
+its turns, its context from the first turn to the last, its cost, and
+the part of its input that was read again from cache. The prompts at
+one step of a loop share a row, with their average, and the largest of
+them have rows of their own when there is room. Calls under 1% of the
+run share the last row.
+
 | Key | Action |
 |---|---|
-| `↑` / `↓` / `j` / `k` | select a row of the ledger, turning follow off |
-| `⏎` | fold or open a phase; on a row that is a single call, open its step full-screen, and back |
+| `↑` / `↓` / `j` / `k` | select a row of the ledger, turning follow off; on Biggest Calls, select a call |
+| `⏎` | fold or open a phase; on a row that is a single call, and on Biggest Calls, open the step full-screen, and back |
+| `tab` | go to Biggest Calls, and back to the ledger |
+| `←` / `→` | move the chart's cursor by a column |
+| `Home` | move the cursor to the run's start |
+| `n` / `End` | go back to now, and follow the running phase |
+| `+` / `-` | zoom the chart in and out |
 | `f` | follow the running phase again (on by default) |
 | `0`-`3` | switch screens (Tape, Signal, Flow, Store) |
 | `?` | help |
@@ -469,11 +485,13 @@ left of the run. Usual figures and `Ahead` need three earlier runs.
 select a row, the running phase is selected, or, once the run has
 ended, the phase that used the most.
 
-The chart is 16 rows high in a terminal of 40 rows and up, 6 from 30
-rows and 4 below that. Below 40 rows the steps inside the lanes are
-left out, and below 30 the phases under the chart and `Spent`. Below
-80 columns the Signal isn't offered, bouncing back to the Tape on its
-own if the terminal shrinks below it while the Signal is on screen.
+The chart is 16 rows high in a terminal of 57 rows and up, and gets
+lower down to 6 rows at 47; it has 4 below 30. Below 40 rows Biggest
+Calls takes the ledger's place while you are on it, and the steps
+inside the lanes are left out; below 30 the phases under the chart and
+`Spent`. Below 80 columns the Signal isn't offered, bouncing back to
+the Tape on its own if the terminal shrinks below it while the Signal
+is on screen.
 
 ### Screen 2 (`flow`): the run's phases, and what runs now
 
