@@ -2895,6 +2895,9 @@ between them. A phase not reached has no row.
 - A `use` child that declared `outputs:` holds only those once it has
   ended, under the names a later step refers to them by, also when
   `runtime.state.record_children` keeps its steps in the state.
+  One that failed with `on_error: continue` or `skip` has no outputs,
+  since the engine clears its value: its failed row holds the steps
+  that were kept, if any.
 - A pass is named by `meta.pass_labels`, else by the item it was given,
   else by its number. A container other than a loop shares a row with
   what it holds when that is one thing and no more is to come.
