@@ -212,6 +212,8 @@ pub struct LiveTracker<'a> {
     attempt: i64,
     transcript_path: PathBuf,
     publish: &'a dyn Fn(Value),
+    /// Gives the time a turn started; [`now_iso`] outside tests.
+    turn_clock: Box<dyn Fn() -> String>,
     session_id: RefCell<Option<String>>,
     phase: RefCell<String>,
     started_at: String,
@@ -229,6 +231,12 @@ pub struct LiveTracker<'a> {
     context_tokens: Cell<Option<i64>>,
     context_window: Cell<Option<i64>>,
     turn_tokens: RefCell<VecDeque<i64>>,
+    /// One entry per `turn_tokens` entry, `None` where the CLI gave no
+    /// value for that turn (#955).
+    turn_started_at: RefCell<VecDeque<Option<String>>>,
+    turn_cached_tokens: RefCell<VecDeque<Option<i64>>>,
+    /// When the pi turn now running started, until its `message_end`.
+    open_turn_started_at: RefCell<Option<String>>,
     files_touched: RefCell<std::collections::HashSet<String>>,
     lines_added: Cell<Option<i64>>,
     lines_removed: Cell<Option<i64>>,
@@ -270,6 +278,7 @@ impl<'a> LiveTracker<'a> {
             attempt,
             transcript_path: transcript_path.to_path_buf(),
             publish,
+            turn_clock: Box::new(now_iso),
             session_id: RefCell::new(None),
             phase: RefCell::new("turn".to_string()),
             started_at: now_iso(),
@@ -285,6 +294,9 @@ impl<'a> LiveTracker<'a> {
             context_tokens: Cell::new(None),
             context_window: Cell::new(None),
             turn_tokens: RefCell::new(VecDeque::new()),
+            turn_started_at: RefCell::new(VecDeque::new()),
+            turn_cached_tokens: RefCell::new(VecDeque::new()),
+            open_turn_started_at: RefCell::new(None),
             files_touched: RefCell::new(std::collections::HashSet::new()),
             lines_added: Cell::new(None),
             lines_removed: Cell::new(None),
@@ -379,6 +391,9 @@ impl<'a> LiveTracker<'a> {
                     .collect(),
             ),
         );
+        for (name, value) in self.turn_details() {
+            dict.insert(name, value);
+        }
         let files_changed = self.files_touched.borrow().len();
         dict.insert(
             key("files_changed"),
@@ -485,6 +500,7 @@ impl<'a> LiveTracker<'a> {
             *self.session_id.borrow_mut() = Some(session_id.to_string());
         }
         *self.current_tool.borrow_mut() = None;
+        *self.open_turn_started_at.borrow_mut() = None;
         let mut fields = Dict::new();
         fields.insert(key("label"), Value::Str(label.unwrap_or(phase).to_string()));
         fields.insert(
@@ -532,6 +548,35 @@ impl<'a> LiveTracker<'a> {
         self.session_id.borrow().clone()
     }
 
+    /// `agent_live.py::LiveTracker._turn_details`: `turn_started_at` and
+    /// `turn_cached_tokens`, each left out unless every kept turn has a
+    /// value.
+    fn turn_details(&self) -> Vec<(Value, Value)> {
+        let mut details = Vec::new();
+        if self.turn_tokens.borrow().is_empty() {
+            return details;
+        }
+        let started_at: Option<Vec<Value>> = self
+            .turn_started_at
+            .borrow()
+            .iter()
+            .map(|v| v.clone().map(Value::Str))
+            .collect();
+        if let Some(started_at) = started_at {
+            details.push((key("turn_started_at"), Value::List(started_at)));
+        }
+        let cached: Option<Vec<Value>> = self
+            .turn_cached_tokens
+            .borrow()
+            .iter()
+            .map(|v| v.map(Value::from))
+            .collect();
+        if let Some(cached) = cached {
+            details.push((key("turn_cached_tokens"), Value::List(cached)));
+        }
+        details
+    }
+
     /// `agent_live.py::LiveTracker.raw_extra`.
     pub fn raw_extra(&self) -> Vec<(Value, Value)> {
         let mut tool_counts = Dict::new();
@@ -542,7 +587,7 @@ impl<'a> LiveTracker<'a> {
             tool_counts.insert(Value::Str(name.clone()), Value::Dict(entry));
         }
         let files_changed = self.files_touched.borrow().len();
-        vec![
+        let mut extra = vec![
             (
                 key("model"),
                 self.model
@@ -564,6 +609,9 @@ impl<'a> LiveTracker<'a> {
                         .collect(),
                 ),
             ),
+        ];
+        extra.extend(self.turn_details());
+        extra.extend([
             (
                 key("files_changed"),
                 if files_changed > 0 {
@@ -574,7 +622,8 @@ impl<'a> LiveTracker<'a> {
             ),
             (key("lines_added"), opt_i64(self.lines_added.get())),
             (key("lines_removed"), opt_i64(self.lines_removed.get())),
-        ]
+        ]);
+        extra
     }
 
     // ---- tool name bucketing ----
@@ -699,6 +748,7 @@ impl<'a> LiveTracker<'a> {
         cost: Option<f64>,
         cache_read: Option<i64>,
         cache_write: Option<i64>,
+        started_at: Option<String>,
     ) {
         let mut context = 0i64;
         let mut any_sent = false;
@@ -729,8 +779,14 @@ impl<'a> LiveTracker<'a> {
             self.context_tokens.set(Some(context));
             let mut turn_tokens = self.turn_tokens.borrow_mut();
             turn_tokens.push_back(context);
+            let mut turn_started_at = self.turn_started_at.borrow_mut();
+            turn_started_at.push_back(started_at);
+            let mut turn_cached_tokens = self.turn_cached_tokens.borrow_mut();
+            turn_cached_tokens.push_back(cache_read);
             while turn_tokens.len() > MAX_TURN_TOKENS {
                 turn_tokens.pop_front();
+                turn_started_at.pop_front();
+                turn_cached_tokens.pop_front();
             }
         }
     }
@@ -785,7 +841,20 @@ impl<'a> LiveTracker<'a> {
                 let duration_ms = event.get(&key("durationMs")).and_then(as_f64);
                 self.end_tool(ok, duration_ms, call_id);
             }
+            Some("turn_start") => {
+                *self.open_turn_started_at.borrow_mut() = Some((self.turn_clock)());
+            }
             Some("message_start") => {
+                let role = event
+                    .get(&key("message"))
+                    .and_then(Value::as_dict)
+                    .and_then(|m| m.get(&key("role")))
+                    .and_then(Value::as_str);
+                if role == Some("assistant") {
+                    self.open_turn_started_at
+                        .borrow_mut()
+                        .get_or_insert_with(&self.turn_clock);
+                }
                 let model = event
                     .get(&key("message"))
                     .and_then(Value::as_dict)
@@ -803,6 +872,7 @@ impl<'a> LiveTracker<'a> {
                     return;
                 }
                 self.turns.set(self.turns.get() + 1);
+                let started_at = self.open_turn_started_at.borrow_mut().take();
                 self.note_model(message.get(&key("model")).and_then(Value::as_str));
                 if let Some(usage) = message.get(&key("usage")).and_then(Value::as_dict) {
                     let cost = match usage.get(&key("cost")) {
@@ -822,6 +892,7 @@ impl<'a> LiveTracker<'a> {
                         cost,
                         usage.get(&key("cacheRead")).and_then(as_i64),
                         usage.get(&key("cacheWrite")).and_then(as_i64),
+                        started_at,
                     );
                 }
                 let text = pi_message_text(message.get(&key("content")));
@@ -894,6 +965,9 @@ impl<'a> LiveTracker<'a> {
                                 usage
                                     .get(&key("cache_creation_input_tokens"))
                                     .and_then(as_i64),
+                                // Claude Code prints no event when a turn starts: the
+                                // message's first line is the earliest sign of it.
+                                Some((self.turn_clock)()),
                             );
                         }
                     }
@@ -1065,6 +1139,18 @@ mod tests {
         )
     }
 
+    /// A pi tracker whose turn clock moves one second each time it is read.
+    fn ticking_pi_tracker(publish: &dyn Fn(Value)) -> LiveTracker<'_> {
+        let ticks = Cell::new(0);
+        let mut tracker = tracker("pi", publish);
+        tracker.turn_clock = Box::new(move || {
+            let second = ticks.get();
+            ticks.set(second + 1);
+            format!("2026-01-01T00:00:{second:02}.000000+00:00")
+        });
+        tracker
+    }
+
     #[test]
     fn snapshot_key_order_matches_agent_live_py() {
         let tracker = tracker("pi", &|_v| {});
@@ -1119,6 +1205,159 @@ mod tests {
         assert_eq!(tracker.turns.get(), 1);
         assert_eq!(tracker.tokens_sent.get(), Some(3));
         assert_eq!(tracker.tokens_received.get(), Some(5));
+    }
+
+    fn snapshot_dict(tracker: &LiveTracker<'_>) -> Dict {
+        match tracker.snapshot() {
+            Value::Dict(ref dict) => dict.clone(),
+            _ => panic!("dict"),
+        }
+    }
+
+    fn started_at_texts(dict: &Dict) -> Vec<String> {
+        match dict.get(&key("turn_started_at")) {
+            Some(Value::List(items)) => items
+                .iter()
+                .map(|v| v.as_str().expect("a time").to_string())
+                .collect(),
+            other => panic!("expected a list, got {other:?}"),
+        }
+    }
+
+    fn ints(items: &[i64]) -> Option<Value> {
+        Some(Value::List(items.iter().map(|v| Value::from(*v)).collect()))
+    }
+
+    #[test]
+    fn pi_turns_record_their_start_and_cached_input() {
+        let tracker = ticking_pi_tracker(&|_v| {});
+        tracker.handle_line(r#"{"type": "turn_start"}"#);
+        let opened = tracker.open_turn_started_at.borrow().clone();
+        assert!(opened.is_some());
+        // The user's own message, then the assistant's: neither moves a
+        // start `turn_start` already gave.
+        tracker.handle_line(r#"{"type": "message_start", "message": {"role": "user"}}"#);
+        tracker.handle_line(r#"{"type": "message_start", "message": {"role": "assistant"}}"#);
+        assert_eq!(*tracker.open_turn_started_at.borrow(), opened);
+        tracker.handle_line(
+            r#"{"type": "message_end", "message": {"role": "assistant", "usage": {"input": 3, "output": 5, "cacheRead": 40, "cacheWrite": 7}}}"#,
+        );
+        // No `turn_start` this time: the assistant's `message_start` dates it.
+        tracker.handle_line(r#"{"type": "message_start", "message": {"role": "assistant"}}"#);
+        tracker.handle_line(
+            r#"{"type": "message_end", "message": {"role": "assistant", "usage": {"input": 2, "output": 5, "cacheRead": 50, "cacheWrite": 0}}}"#,
+        );
+        let dict = snapshot_dict(&tracker);
+        assert_eq!(dict.get(&key("turn_tokens")).cloned(), ints(&[50, 52]));
+        assert_eq!(
+            dict.get(&key("turn_cached_tokens")).cloned(),
+            ints(&[40, 50])
+        );
+        let started = started_at_texts(&dict);
+        assert_eq!(started.len(), 2);
+        assert_eq!(Some(&started[0]), opened.as_ref());
+        assert!(started[0] < started[1]);
+
+        let names: Vec<Value> = tracker.raw_extra().into_iter().map(|(k, _)| k).collect();
+        assert_eq!(
+            names,
+            [
+                "model",
+                "context_tokens",
+                "context_window",
+                "tool_counts",
+                "turn_tokens",
+                "turn_started_at",
+                "turn_cached_tokens",
+                "files_changed",
+                "lines_added",
+                "lines_removed",
+            ]
+            .map(key)
+        );
+    }
+
+    #[test]
+    fn a_turn_a_failed_cli_call_left_open_does_not_date_the_next_call() {
+        let tracker = ticking_pi_tracker(&|_v| {});
+        tracker.handle_line(r#"{"type": "turn_start"}"#);
+        tracker.start_turn("repair", None, None);
+        tracker.handle_line(
+            r#"{"type": "message_end", "message": {"role": "assistant", "usage": {"input": 3}}}"#,
+        );
+        let dict = snapshot_dict(&tracker);
+        assert_eq!(dict.get(&key("turn_tokens")).cloned(), ints(&[3]));
+        assert!(dict.get(&key("turn_started_at")).is_none());
+    }
+
+    #[test]
+    fn turn_details_are_absent_when_a_turn_lacks_the_value() {
+        let tracker = tracker("pi", &|_v| {});
+        tracker.handle_line(r#"{"type": "turn_start"}"#);
+        tracker.handle_line(
+            r#"{"type": "message_end", "message": {"role": "assistant", "usage": {"input": 3, "cacheRead": 4}}}"#,
+        );
+        tracker.handle_line(
+            r#"{"type": "message_end", "message": {"role": "assistant", "usage": {"input": 5}}}"#,
+        );
+        let dict = snapshot_dict(&tracker);
+        assert_eq!(dict.get(&key("turn_tokens")).cloned(), ints(&[7, 5]));
+        assert!(dict.get(&key("turn_started_at")).is_none());
+        assert!(dict.get(&key("turn_cached_tokens")).is_none());
+    }
+
+    #[test]
+    fn turn_details_keep_the_same_last_512_turns_as_turn_tokens() {
+        let tracker = tracker("pi", &|_v| {});
+        for n in 0..(MAX_TURN_TOKENS + 3) {
+            // The three oldest turns have no start: once they are dropped,
+            // every kept turn has one.
+            if n >= 3 {
+                tracker.handle_line(r#"{"type": "turn_start"}"#);
+            }
+            tracker.handle_line(&format!(
+                r#"{{"type": "message_end", "message": {{"role": "assistant", "usage": {{"input": 1, "cacheRead": {n}}}}}}}"#
+            ));
+        }
+        let dict = snapshot_dict(&tracker);
+        let last = MAX_TURN_TOKENS as i64 + 2;
+        assert_eq!(
+            dict.get(&key("turn_cached_tokens")).cloned(),
+            ints(&(3..=last).collect::<Vec<_>>())
+        );
+        assert_eq!(
+            dict.get(&key("turn_tokens")).cloned(),
+            ints(&(4..=last + 1).collect::<Vec<_>>())
+        );
+        assert_eq!(started_at_texts(&dict).len(), MAX_TURN_TOKENS);
+    }
+
+    #[test]
+    fn claude_turns_start_at_the_first_line_of_their_message() {
+        let tracker = tracker("claude_code", &|_v| {});
+        let line = |id: &str, read: i64, parent: &str| {
+            format!(
+                r#"{{"type": "assistant", "parent_tool_use_id": {parent}, "message": {{"id": "{id}", "usage": {{"input_tokens": 1, "cache_read_input_tokens": {read}, "cache_creation_input_tokens": 9}}, "content": []}}}}"#
+            )
+        };
+        tracker.handle_line(&line("m1", 100, "null"));
+        let first = started_at_texts(&snapshot_dict(&tracker));
+        assert_eq!(first.len(), 1);
+        // A second line of the same message and a subagent's message add
+        // nothing and move nothing.
+        tracker.handle_line(&line("m1", 100, "null"));
+        tracker.handle_line(&line("sub", 5000, "\"t1\""));
+        assert_eq!(started_at_texts(&snapshot_dict(&tracker)), first);
+        tracker.handle_line(&line("m2", 109, "null"));
+        let dict = snapshot_dict(&tracker);
+        assert_eq!(
+            dict.get(&key("turn_cached_tokens")).cloned(),
+            ints(&[100, 109])
+        );
+        let started = started_at_texts(&dict);
+        assert_eq!(started.len(), 2);
+        assert_eq!(started[0], first[0]);
+        assert!(started[0] <= started[1]);
     }
 
     #[test]

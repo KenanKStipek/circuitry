@@ -21,6 +21,7 @@ with open(os.path.join(scratch_dir, "result.json"), "w", encoding="utf-8") as ha
 usage = {"input": 10, "output": 20, "cacheRead": 0, "cacheWrite": 0, "cost": {"total": 0.01}}
 events = [
     {"type": "session", "id": "sess-c720-pi"},
+    {"type": "turn_start"},
     {
         "type": "tool_execution_start",
         "toolName": "write",

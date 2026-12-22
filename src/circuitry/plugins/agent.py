@@ -19,7 +19,8 @@ this module adds the session's contract on top:
   #646), ``session_id``, ``turns``, ``tool_calls``,
   ``tokens`` (``sent``/``received``), ``cost`` when the CLI reports one,
   ``repair_turn``, ``context_tokens``, ``context_window``, ``tool_counts``,
-  ``turn_tokens``, ``files_changed``, ``lines_added``, ``lines_removed``,
+  ``turn_tokens``, ``turn_started_at``, ``turn_cached_tokens``,
+  ``files_changed``, ``lines_added``, ``lines_removed``,
   and ``transcript`` — the path of a compact log this plugin writes, one
   JSON line per turn header, tool call and reply (``params['transcript']``
   says where, see below). The transcript itself never goes into state.

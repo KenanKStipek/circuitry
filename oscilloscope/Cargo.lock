@@ -1891,6 +1891,7 @@ dependencies = [
  "electricity",
  "electricity-bytecode",
  "electricity-compiler",
+ "electricity-template",
  "electricity-value",
  "indexmap",
  "insta",

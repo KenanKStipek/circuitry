@@ -138,7 +138,7 @@ fn build_case_flow_screen(dir_name: &str) -> FlowScreen {
             .first()
             .map(|r| r.path.as_str())
             .unwrap_or_default(),
-        &Default::default(),
+        oscilloscope_core::track::Track::default(),
     )
 }
 

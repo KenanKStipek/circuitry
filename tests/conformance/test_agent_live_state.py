@@ -12,6 +12,7 @@ import json
 import subprocess
 import sys
 import time
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -44,6 +45,10 @@ with open(attached[0], encoding="utf-8") as handle:
 semaphore = sys.argv[sys.argv.index("--go-file") + 1]
 
 sys.stdout.write(json.dumps({"type": "session", "id": "sess-live-state"}) + "\\n")
+first_usage = {"input": 5, "output": 1, "cacheRead": 7, "cacheWrite": 2, "cost": {"total": 0.001}}
+first_message = {"role": "assistant", "usage": first_usage, "content": [], "stopReason": "toolUse"}
+sys.stdout.write(json.dumps({"type": "turn_start"}) + "\\n")
+sys.stdout.write(json.dumps({"type": "message_end", "message": first_message}) + "\\n")
 sys.stdout.flush()
 sys.stdout.write(
     json.dumps(
@@ -254,3 +259,16 @@ def test_both_engines_publish_the_same_meta_live_keys_while_running(
         assert live["current_tool"]["name"] == "write"
         assert live["tool_calls"] == 1
         assert live["tools"]["write"]["calls"] == 1
+        # The one turn that has ended, with its start and its cache reads
+        # (#955).
+        assert live["turn_tokens"] == [14]
+        assert live["turn_cached_tokens"] == [7]
+        (turn_started_at,) = live["turn_started_at"]
+        assert (
+            datetime.fromisoformat(live["started_at"])
+            <= datetime.fromisoformat(turn_started_at)
+            <= datetime.fromisoformat(live["current_tool"]["started_at"])
+        )
+        keys = list(live)
+        at = keys.index("turn_tokens")
+        assert keys[at + 1 : at + 3] == ["turn_started_at", "turn_cached_tokens"]

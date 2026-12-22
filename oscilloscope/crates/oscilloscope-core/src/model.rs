@@ -2,7 +2,7 @@
 //! loop progress, run totals, and `$ref`/`last` alias handling. O-1
 //! work.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
 use serde_json::Value;
 
@@ -176,15 +176,32 @@ impl AgentLive {
     /// `--events` to confirm it. Once the process that would keep
     /// writing it is gone (an interrupted run's leftover `meta.live`),
     /// `updated_at` stops moving and this reads `false` within a few
-    /// seconds -- the same leftover summary then reads as stopped,
-    /// never as running, with no need to know anything about the
-    /// run's own process state.
+    /// seconds. It reads `false` during a long model turn too: the
+    /// agent tool writes only when something happens in the session,
+    /// so this alone never means the agent stopped
+    /// ([`StatusKind::may_be_running`] decides that).
     pub fn is_recent(&self, now: &str) -> bool {
         let Some(updated_at) = self.updated_at.as_deref() else {
             return false;
         };
         crate::observe::duration_seconds(updated_at, now).is_some_and(|secs| secs.abs() <= 5.0)
     }
+
+    /// How long ago this record was last written, once that is more
+    /// than the few seconds [`Self::is_recent`] allows (issue #952) --
+    /// `None` while it is recent, or with no readable `updated_at`.
+    pub fn quiet_s(&self, now: &str) -> Option<f64> {
+        let updated_at = self.updated_at.as_deref()?;
+        crate::observe::duration_seconds(updated_at, now).filter(|&secs| secs > 5.0)
+    }
+}
+
+/// `quiet 41s`, for a running agent's row, pane and Flow card alike.
+pub fn agent_quiet_text(quiet_s: f64) -> String {
+    if quiet_s < 60.0 {
+        return format!("quiet {}s", quiet_s.max(0.0).floor());
+    }
+    format!("quiet {}", crate::format::format_duration(quiet_s))
 }
 
 /// A streamed prompt effect's own `meta.live` (issue #674's own
@@ -1167,6 +1184,16 @@ pub enum StatusKind {
     Aborted,
 }
 
+impl StatusKind {
+    /// A step that hasn't ended, in a run that hasn't either.
+    pub fn may_be_running(self) -> bool {
+        matches!(
+            self,
+            StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued
+        )
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct RowStatus {
     pub kind: StatusKind,
@@ -1623,6 +1650,9 @@ pub struct RunModel {
     /// this cache alone, no observable state of the model itself ever
     /// changes because of it.
     interval_offset_cache: std::cell::RefCell<IntervalOffsetCache>,
+    /// [`RunModel::waiting_pass_name`]'s answers, by loop and pass,
+    /// until the next state.
+    waiting_pass_names: std::cell::RefCell<HashMap<String, HashMap<u64, Option<String>>>>,
     /// The latest `progress` line seen for each path (issue #675's
     /// events-only attach) -- cleared at the path's next `start`
     /// (a retry, or an unnamed loop's next pass reusing it), so a
@@ -2008,6 +2038,7 @@ impl RunModel {
             overflowed_minute_counts: BTreeMap::new(),
             overflowed_total_passes: 0,
             interval_offset_cache: std::cell::RefCell::new((None, Vec::new())),
+            waiting_pass_names: Default::default(),
             progress: BTreeMap::new(),
             agent_live_last_totals: BTreeMap::new(),
             agent_live_last_seen_at: BTreeMap::new(),
@@ -3375,10 +3406,23 @@ impl RunModel {
         flat: &BTreeMap<String, NodeMeta>,
         plan: &PlanTree,
     ) {
+        let waiting = self.find_saved_nodes(state, flat, plan);
+        if self.waiting_saved_nodes != waiting {
+            self.waiting_pass_names.get_mut().clear();
+        }
+        self.waiting_saved_nodes = waiting;
+    }
+
+    /// Notes whether there are saved nodes; the ones still to run again.
+    fn find_saved_nodes(
+        &mut self,
+        state: &Value,
+        flat: &BTreeMap<String, NodeMeta>,
+        plan: &PlanTree,
+    ) -> BTreeSet<String> {
         self.has_saved_nodes = false;
-        self.waiting_saved_nodes.clear();
         let Some(run_start) = self.run_start_instant(state) else {
-            return;
+            return BTreeSet::new();
         };
         let created_ahead = |node: &NodeMeta| {
             node.created_at
@@ -3393,7 +3437,7 @@ impl RunModel {
             .collect();
         self.has_saved_nodes = !saved.is_empty();
         if saved.is_empty() {
-            return;
+            return BTreeSet::new();
         }
         let mut started: BTreeSet<&str> = self.started_at.keys().map(String::as_str).collect();
         started.extend(
@@ -3428,12 +3472,54 @@ impl RunModel {
             }
             false
         };
-        let waiting: BTreeSet<String> = saved
+        saved
             .into_iter()
             .filter(|path| started.contains(path.as_str()) || (plan.has_plan() && runs_again(path)))
             .cloned()
-            .collect();
-        self.waiting_saved_nodes = waiting;
+            .collect()
+    }
+
+    /// A state other than the last one is about to be shown: the names
+    /// read from the last one no longer hold.
+    pub fn note_new_state(&mut self) {
+        self.waiting_pass_names.get_mut().clear();
+    }
+
+    /// Whether `path` holds what an earlier run left there and this
+    /// run has yet to run again.
+    pub(crate) fn is_waiting_saved_node(&self, path: &str) -> bool {
+        self.waiting_saved_nodes.contains(path)
+    }
+
+    /// [`crate::pass_name::waiting_pass_name`], rendered once for each
+    /// state ([`Self::note_new_state`]) however often it is drawn.
+    pub(crate) fn waiting_pass_name(
+        &self,
+        loop_path: &str,
+        index: u64,
+        plan: &PlanTree,
+        state: &Value,
+    ) -> Option<String> {
+        // A watched run's plan can arrive after its state.
+        if !plan.has_plan() {
+            return None;
+        }
+        let known = |names: &HashMap<u64, Option<String>>| names.get(&index).cloned();
+        if let Some(name) = self
+            .waiting_pass_names
+            .borrow()
+            .get(loop_path)
+            .and_then(known)
+        {
+            return name;
+        }
+        let name = crate::pass_name::waiting_pass_name(loop_path, index, plan, state, self);
+        self.waiting_pass_names
+            .borrow_mut()
+            .entry(loop_path.to_string())
+            .or_default()
+            .insert(index, name.clone());
+        name
     }
 
     /// [`flatten_state`], without the nodes a resumed run took over
@@ -4042,6 +4128,21 @@ mod tests {
             ..Default::default()
         };
         assert!(!live.is_recent("2026-10-08T11:52:55Z"));
+    }
+
+    /// Issue #952: past the recent window a record has a quiet time,
+    /// whole seconds under a minute.
+    #[test]
+    fn quiet_s_starts_after_the_recent_window_and_reads_in_whole_seconds() {
+        let live = AgentLive {
+            updated_at: Some("2026-10-08T11:52:50Z".to_string()),
+            ..AgentLive::default()
+        };
+        assert_eq!(live.quiet_s("2026-10-08T11:52:55Z"), None);
+        assert_eq!(live.quiet_s("2026-10-08T11:53:31Z"), Some(41.0));
+        assert_eq!(AgentLive::default().quiet_s("2026-10-08T11:53:31Z"), None);
+        assert_eq!(agent_quiet_text(41.7), "quiet 41s");
+        assert_eq!(agent_quiet_text(65.0), "quiet 1m05s");
     }
 
     #[test]

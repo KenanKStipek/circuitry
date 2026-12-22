@@ -9,13 +9,16 @@
 
 mod support;
 
-use std::time::Duration;
+use std::os::unix::io::AsRawFd;
+use std::time::{Duration, Instant};
 
 use oscilloscope_core::history;
 use oscilloscope_core::plan::PlanTree;
 use support::{
-    ELECTRICITY_CONFIG, SCRIPTED_CONFIG, TestHome, e2e_electricity_enabled, e2e_enabled,
-    osi_command, osi_electricity_command, scripted_config, wait_with_timeout_capturing_stdout,
+    AutoKill, ELECTRICITY_CONFIG, SCRIPTED_CONFIG, SELECT_SLOW_DOC, TestHome, drain_continuously,
+    e2e_electricity_enabled, e2e_enabled, open_pty, osi_command, osi_electricity_command,
+    scripted_config, send_bytes, spawn_osi_on_pty, wait_for_screen_text, wait_for_step_start,
+    wait_with_timeout, wait_with_timeout_capturing_stdout,
     wait_with_timeout_capturing_stdout_and_stderr, write_doc,
 };
 
@@ -594,6 +597,96 @@ fn a_record_names_the_steps_of_a_use_child_found_from_the_working_directory_on_e
         return;
     }
     use_childs_steps_are_named("electricity", "docs");
+}
+
+/// Issue #953: with osi still open on a run's ended screen, its record
+/// is already in the history; quitting adds nothing. The run ends with
+/// its history file locked by this test: the ended screen is drawn all
+/// the same, and the record is written once the lock is let go. `watch`
+/// opens `osi watch` on a run whose own osi records no history.
+fn a_run_is_recorded_while_osi_stays_open(engine: &str, config: &str, watch: bool) {
+    let home = TestHome::new();
+    let work = tempfile::tempdir().unwrap();
+    let doc = write_doc(work.path(), "a.yml", &SELECT_SLOW_DOC.replace("60", "4"));
+    let config = write_doc(work.path(), "config.json", config);
+    let run_dir = work.path().join("run");
+    let run_args = [
+        doc.as_os_str(),
+        config.as_os_str(),
+        "--engine".as_ref(),
+        engine.as_ref(),
+        "--out-dir".as_ref(),
+        run_dir.as_os_str(),
+    ];
+    let _launcher = watch.then(|| {
+        let launcher = AutoKill::new(
+            osi_command(&home)
+                .args(run_args)
+                .args(["--log", "--no-history"])
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .expect("spawn osi --log"),
+        );
+        wait_for_step_start(
+            &run_dir.join("events.jsonl"),
+            "prime.slow",
+            Duration::from_secs(20),
+        );
+        launcher
+    });
+
+    let (mut master, slave_path) = open_pty();
+    let captured = drain_continuously(master.try_clone().expect("dup the pty master"));
+    let watch_args = ["watch".as_ref(), run_dir.as_os_str()];
+    let args: &[&std::ffi::OsStr] = if watch { &watch_args } else { &run_args };
+    let document = std::fs::canonicalize(&doc).unwrap();
+    let history_dir = home.path().join("history");
+    history::ensure_history_dir(&history_dir).unwrap();
+    let file = history::history_file_path(&history_dir, &document.to_string_lossy());
+    let lock = std::fs::File::create(file.with_extension("jsonl.lock")).unwrap();
+    assert_eq!(unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX) }, 0);
+
+    let osi = AutoKill::new(spawn_osi_on_pty(&home, &slave_path, args));
+    wait_for_screen_text(&captured, "Ended", Duration::from_secs(40));
+    let recorded = || {
+        std::fs::read_to_string(&file)
+            .unwrap_or_default()
+            .lines()
+            .count()
+    };
+    assert_eq!(recorded(), 0, "nothing is written past the lock");
+    drop(lock);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while recorded() == 0 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(recorded(), 1, "recorded with osi still open");
+
+    send_bytes(&mut master, b"q");
+    let status = wait_with_timeout(osi.into_inner(), Duration::from_secs(30));
+    assert!(status.success(), "got {status:?}");
+    assert_eq!(recorded(), 1, "quitting adds nothing");
+}
+
+#[test]
+fn a_run_is_recorded_while_osi_stays_open_on_cof() {
+    if !e2e_enabled() {
+        eprintln!("skipping: OSI_E2E_COF not set or cof not on PATH");
+        return;
+    }
+    a_run_is_recorded_while_osi_stays_open("cof", SCRIPTED_CONFIG, false);
+    a_run_is_recorded_while_osi_stays_open("cof", SCRIPTED_CONFIG, true);
+}
+
+#[test]
+fn a_run_is_recorded_while_osi_stays_open_on_electricity() {
+    if !e2e_electricity_enabled() {
+        eprintln!("skipping: OSI_E2E_ELECTRICITY not set or electricity not on PATH");
+        return;
+    }
+    a_run_is_recorded_while_osi_stays_open("electricity", ELECTRICITY_CONFIG, false);
+    a_run_is_recorded_while_osi_stays_open("electricity", ELECTRICITY_CONFIG, true);
 }
 
 /// A record's phases on a real engine: each says whether it did work,

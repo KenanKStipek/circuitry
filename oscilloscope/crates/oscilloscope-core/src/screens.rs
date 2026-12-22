@@ -452,8 +452,8 @@ pub enum FocusDetail {
     /// A `tool` step whose own `provider` is `"agent"` (DESIGN.md's
     /// token-bar rule). `live` carries `meta.live` (issue #637) for as
     /// long as the agent tool is tracking the session -- running, or
-    /// an interrupted run's own stale leftover (`AgentLive::is_recent`
-    /// tells the two apart); it is `None` once the step has finished
+    /// an interrupted run's own leftover (`stopped` tells the two
+    /// apart); it is `None` once the step has finished
     /// normally, at which point the generic [`FocusedStep::tokens`],
     /// [`FocusedStep::cost_usd`] and [`FocusedStep::value`] already
     /// carry its totals the same way any other tool step's do, and
@@ -468,18 +468,19 @@ pub enum FocusDetail {
         /// never set at all.
         asked: Option<String>,
         live: Option<Box<crate::model::AgentLive>>,
-        /// `live.is_some()` and its own `updated_at` is no longer
-        /// within 5 seconds of `now` (`AgentLive::is_recent`) -- an
-        /// interrupted run's own leftover `meta.live`, never removed
-        /// because nothing was left running to remove it
-        /// (`docs/plugins/agent.md`: "a watcher shows it as
-        /// stopped"). Computed once here, from the same `now` this
-        /// step was built with, so a front end never needs its own
-        /// wall clock to tell a stale summary from a live one.
-        stale: bool,
+        /// `live.is_some()` on a step that can't be running any more
+        /// (`StatusKind::may_be_running`) -- an interrupted run's own
+        /// leftover `meta.live`, never removed because nothing was
+        /// left running to remove it (`docs/plugins/agent.md`: "a
+        /// watcher shows it as stopped").
+        stopped: bool,
+        /// How long a still-running session has published nothing
+        /// (`AgentLive::quiet_s`, issue #952), from the same `now`
+        /// this step was built with -- `None` once it is `stopped`.
+        quiet_s: Option<f64>,
         /// How long `live.current_tool` has been running, from its
         /// own `started_at` to `now` (issue #647) -- `None` while
-        /// `stale` (nothing is actually running any more to time) or
+        /// `stopped` (nothing is actually running any more to time) or
         /// with no `current_tool`/unparsable `started_at` at all.
         current_tool_elapsed_s: Option<f64>,
         note: &'static str,
@@ -785,12 +786,17 @@ pub(crate) fn build_focused_step(
     let agent = is_agent_row(row, flat, plan);
     let detail = if agent {
         let live = node.and_then(|n| n.live.clone()).map(Box::new);
-        let stale = live.as_deref().is_some_and(|l| !l.is_recent(now));
+        let running = row.status.kind.may_be_running();
+        let stopped = live.is_some() && !running;
+        let quiet_s = live
+            .as_deref()
+            .filter(|_| running)
+            .and_then(|l| l.quiet_s(now));
         // Issue #647: only while the session is actually running is
-        // its current tool call actually running too -- once stale,
+        // its current tool call actually running too -- once stopped,
         // `current_tool` is whatever was last in flight when the
         // session was interrupted, not something still ticking.
-        let current_tool_elapsed_s = (!stale)
+        let current_tool_elapsed_s = (!stopped)
             .then(|| live.as_deref().and_then(|l| l.current_tool.as_ref()))
             .flatten()
             .and_then(|t| duration_seconds(&t.started_at, now));
@@ -798,7 +804,8 @@ pub(crate) fn build_focused_step(
         FocusDetail::Agent {
             asked: node.and_then(|n| agent_asked_text(n.meta)),
             live,
-            stale,
+            stopped,
+            quiet_s,
             current_tool_elapsed_s,
             note: AGENT_LIVE_DATA_NOTE,
             raw_transcript: raw.transcript,
@@ -1521,13 +1528,16 @@ pub(crate) fn tape_unit(largest_usual: Option<u64>) -> u64 {
 /// whole `what` string once the pane is too narrow for all of it)
 /// drops exactly this list's own tail first, never reordering
 /// anything itself. Before the very first `meta.live` write (no
-/// `live` at all), the elapsed time alone. A stale leftover
-/// (`AgentLive::is_recent` false, issue #637: an interrupted run's
-/// own leftover) reads `stopped` in place of the tool and context
+/// `live` at all), the elapsed time alone. A session that has
+/// published nothing for a while says so right after its turn
+/// (`quiet 41s`, issue #952). An agent that can't be running
+/// (`may_be_running` false, issue #637: an interrupted run's own
+/// leftover) reads `stopped` in place of the tool and context
 /// figures, which nothing is still producing.
 fn tape_running_agent_what(
     duration_s: Option<f64>,
     live: &crate::model::AgentLive,
+    may_be_running: bool,
     now: &str,
 ) -> String {
     let mut what = duration_s
@@ -1547,7 +1557,7 @@ fn tape_running_agent_what(
             None => format!("attempt {attempt}"),
         });
     }
-    if !live.is_recent(now) {
+    if !may_be_running {
         what.push_str(" · stopped");
         if let Some(turn_word) = turn_word {
             what.push_str(&format!(" · {turn_word}"));
@@ -1556,6 +1566,9 @@ fn tape_running_agent_what(
     }
     if let Some(turn_word) = turn_word {
         what.push_str(&format!(" · {turn_word}"));
+    }
+    if let Some(quiet_s) = live.quiet_s(now) {
+        what.push_str(&format!(" · {}", crate::model::agent_quiet_text(quiet_s)));
     }
     if let Some(current) = &live.current_tool {
         match crate::observe::duration_seconds(&current.started_at, now) {
@@ -2609,20 +2622,19 @@ fn tape_row_content(
                     row.status.kind,
                     StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued
                 );
-                // Issue #637's own stale leftover (`stopped · turn
+                // Issue #637's own leftover (`stopped · turn
                 // 4`) must also show for an interrupted run: once
                 // Ctrl-C/SIGTERM lands, the status moves straight to
                 // `Cancelled`/`Aborted` with no `completed_at` ever
                 // written, but `meta.live` is still the node's last
-                // word, so it reads the same as a stale leftover
-                // caught mid-run.
+                // word.
                 let has_leftover_live =
                     matches!(row.status.kind, StatusKind::Cancelled | StatusKind::Aborted)
                         && node.is_some_and(|n| n.live.is_some());
                 if is_running || has_leftover_live {
                     match node.and_then(|n| n.live.clone()) {
                         Some(live) => (
-                            tape_running_agent_what(row.duration_s, &live, now),
+                            tape_running_agent_what(row.duration_s, &live, is_running, now),
                             None,
                             tokens,
                         ),
@@ -6156,13 +6168,14 @@ pub struct SelectedPassStep {
 #[derive(Debug, Clone, PartialEq)]
 pub struct SelectedPass {
     pub index: usize,
-    pub label: String,
-    /// A selected band lane's own title (DESIGN.md §6.3g: "the pane
-    /// today's code draws for a selected pass, for that branch") --
-    /// the branch's own name, standing in for `Pass N · label` whole,
+    /// The pass's own label, or the `each` item it ran for; `None`
+    /// with neither, and the title reads the pass number alone.
+    pub label: Option<String>,
+    /// A selected lane's own title (DESIGN.md §6.3g) -- the
+    /// branch's own name, standing in for `Pass N · label` whole,
     /// never combined with it. `None` for an actual loop pass, whose
     /// title keeps reading `Pass N · label` as it always has.
-    pub band_lane_title: Option<String>,
+    pub lane_title: Option<String>,
     pub active_label: String,
     pub active_status: RowStatus,
     pub active_elapsed_s: Option<f64>,
@@ -6185,15 +6198,11 @@ pub struct FlowScreen {
     /// build_rail`] exactly as it always has (issue #863's own level
     /// never applies there).
     pub rail: crate::rail::Rail,
-    /// The level the rail pane itself actually draws (issue #863) --
-    /// `oscilloscope_core::level::choose_level`'s own choice, as the
-    /// caller resolved it (following or not, and the run-ended
-    /// override following alone gets).
+    /// The level the track draws: the run's own while following,
+    /// else the one `enter` or `esc` left it at.
     pub level: String,
-    /// `level`'s own direct children, as [`crate::rail::
-    /// build_level_rail`] drew them -- what the rail pane itself
-    /// paints while on the Flow screen.
-    pub level_items: Vec<crate::rail::LevelItem>,
+    /// The level's phases, and the running one opened below them.
+    pub track: crate::track::Track,
     /// The breadcrumb above the rail (`oscilloscope_core::level::
     /// breadcrumb`): every loop strictly between the run's own root
     /// and `level`.
@@ -6276,7 +6285,7 @@ fn loop_story_lines(
             // nothing about width" -- only a tree-flowed loop's own
             // line ever reads a width at all; `loop_wide` itself
             // still reads `Some(1)` for a chain loop (callers that
-            // draw an actual band need that), which the Story line
+            // draw a lane per slot need that), which the Story line
             // never repeats back as if it meant something.
             let is_tree = matches!(
                 plan.loop_flow_and_concurrency(&r.path),
@@ -6370,6 +6379,7 @@ fn build_selected_pass(
     rows: &[Row],
     flat: &BTreeMap<String, NodeMeta>,
     plan: &PlanTree,
+    model: &RunModel,
     header: &Header,
     state: Option<&Value>,
 ) -> Option<SelectedPass> {
@@ -6377,8 +6387,9 @@ fn build_selected_pass(
     let loop_path = pass_path.rsplit_once('.').map(|(p, _)| p)?;
     let index_str = pass_path.rsplit('.').next()?.strip_prefix("iter_")?;
     let pass_index: u64 = index_str.parse().ok()?;
-    let label = crate::rail::pass_each_value(loop_path, pass_index, plan, state)
-        .unwrap_or_else(|| format!("pass {}", pass_index + 1));
+    let label = tape_pass_label(model, loop_path, pass_index, flat.get(loop_path))
+        .or_else(|| crate::rail::pass_each_value(loop_path, pass_index, plan, state))
+        .filter(|label| !label.eq_ignore_ascii_case(&format!("pass {}", pass_index + 1)));
     let children: Vec<&Row> = rows
         .iter()
         .filter(|r| r.depth == pass_row.depth + 1 && r.path.starts_with(&format!("{pass_path}.")))
@@ -6424,7 +6435,7 @@ fn build_selected_pass(
     Some(SelectedPass {
         index: (pass_index + 1) as usize,
         label,
-        band_lane_title: None,
+        lane_title: None,
         active_label: active.map(|r| r.label.clone()).unwrap_or_default(),
         active_status: active.map(|r| r.status.clone()).unwrap_or(RowStatus {
             kind: StatusKind::Pending,
@@ -6437,7 +6448,7 @@ fn build_selected_pass(
     })
 }
 
-/// [`build_selected_pass`]'s and [`build_selected_band_lane`]'s
+/// [`build_selected_pass`]'s and [`build_selected_lane`]'s
 /// shared per-step list: a prompt reads its own tokens and produced
 /// text, as it always has; a loop reads its own pass count instead
 /// (DESIGN.md §6.3g: `⟳ pass 1 of 3`) -- neither has the other's.
@@ -6490,15 +6501,13 @@ fn selected_pass_steps(
         .collect()
 }
 
-/// A selected band lane's own pane (DESIGN.md §6.3g: "the pane
-/// today's code draws for a selected pass, for that branch") --
-/// `lane_path` is the branch's or pass's own row, directly (never an
+/// A selected lane's own pane (DESIGN.md §6.3g) -- `lane_path` is the branch's or pass's own row, directly (never an
 /// `iter_N` path parsed back into a loop and an index, the way
 /// [`build_selected_pass`] reads an actual loop pass); `lane_name` is
-/// whatever the band's own lane already reads (the branch's plan
+/// whatever the lane's own row already reads (the branch's plan
 /// name, or a tree loop's own `pass N`), standing in for the title's
 /// whole `Pass N · label` rather than extending it.
-fn build_selected_band_lane(
+fn build_selected_lane(
     lane_path: &str,
     lane_name: &str,
     rows: &[Row],
@@ -6531,8 +6540,8 @@ fn build_selected_band_lane(
     let steps = selected_pass_steps(&children, flat, plan, header);
     Some(SelectedPass {
         index: 0,
-        label: lane_name.to_string(),
-        band_lane_title: Some(lane_name.to_string()),
+        label: None,
+        lane_title: Some(lane_name.to_string()),
         active_label: active.map(|r| r.label.clone()).unwrap_or_default(),
         active_status: active.map(|r| r.status.clone()).unwrap_or(RowStatus {
             kind: StatusKind::Pending,
@@ -6572,6 +6581,8 @@ fn level_neighbours(
 /// rule all read it instead, so the three screens never disagree
 /// over something folding changed (a breadcrumb's own quick steps,
 /// say) just because the Flow alone read the unfolded list.
+/// `track` is [`crate::rail::build_level_track`]'s for `level`; a tile,
+/// which draws only the rail, passes an empty one.
 #[allow(clippy::too_many_arguments)]
 pub fn build_flow(
     rows: &[Row],
@@ -6587,22 +6598,10 @@ pub fn build_flow(
     run_ended_at: Option<&str>,
     now: &str,
     level: &str,
-    expanded_quick_steps: &BTreeSet<String>,
+    track: crate::track::Track,
 ) -> FlowScreen {
     let mut rail = crate::rail::build_rail(rows, flat, plan, header, state, zone, model, now);
     crate::rail::cap_running_lanes(&mut rail.items, &|path| model.running_or_queued_bound(path));
-    let level_items = crate::rail::build_level_rail(
-        rows,
-        flat,
-        plan,
-        header,
-        state,
-        zone,
-        model,
-        now,
-        level,
-        expanded_quick_steps,
-    );
     let breadcrumb = crate::level::breadcrumb(rows, flat, plan, level);
     let root_path = rows.first().map(|r| r.path.as_str()).unwrap_or_default();
     let level_neighbours = level_neighbours(rows, flat, plan, state, level, root_path);
@@ -6639,26 +6638,18 @@ pub fn build_flow(
         }
         Some(_) => None,
     };
-    // A selected band lane (DESIGN.md §6.3g: "the pane today's code
-    // draws for a selected pass, for that branch") takes the same
+    // A selected lane (DESIGN.md §6.3g) takes the same
     // slot `selected_pass` already has -- checked before the plain
     // `selected_step`/`selected_decision` fallback below, the same
     // way an actual loop pass already does.
-    let selected_band_lane = selected_path.and_then(|p| {
-        level_items.iter().find_map(|item| match item {
-            crate::rail::LevelItem::Band(band) => band
-                .lanes
-                .iter()
-                .find(|l| l.path == p)
-                .map(|l| l.name.clone()),
-            _ => None,
-        })
-    });
+    let selected_lane = selected_path
+        .and_then(|p| crate::track::find_lane(&track, p))
+        .map(|lane| lane.name.clone());
     let selected_pass = pass_path
-        .and_then(|p| build_selected_pass(&p, rows, flat, plan, header, state))
+        .and_then(|p| build_selected_pass(&p, rows, flat, plan, model, header, state))
         .or_else(|| {
-            let (p, name) = selected_path.zip(selected_band_lane)?;
-            build_selected_band_lane(p, &name, rows, flat, plan, header)
+            let (p, name) = selected_path.zip(selected_lane)?;
+            build_selected_lane(p, &name, rows, flat, plan, header)
         });
     let mut selected_decision = None;
     let mut selected_step = None;
@@ -6750,7 +6741,7 @@ pub fn build_flow(
     FlowScreen {
         rail,
         level: level.to_string(),
-        level_items,
+        track,
         breadcrumb,
         level_neighbours,
         unit,
@@ -9150,18 +9141,17 @@ mod tests {
         assert_eq!(what, "1m12s · turn 1 · attempt 2");
     }
 
-    /// A stale leftover (`AgentLive::is_recent` false, issue #637: an
-    /// interrupted run's own leftover) reads `stopped` in place of
-    /// the tool and context figures.
+    /// Issue #952: a running agent whose record is 41 seconds old is
+    /// in a long model turn, not stopped.
     #[test]
-    fn tape_row_content_shows_stopped_for_a_stale_agent_leftover() {
+    fn tape_row_content_shows_how_long_a_running_agent_has_been_quiet() {
         let flat = flat_from(
             json!({"prime": {"value": null, "meta": {"completed_at": null},
                 "fixer": {"value": null, "meta": {
                     "created_at": "2026-01-01T11:51:42Z", "completed_at": null, "provider": "agent",
                     "live": {
-                        "engine": "pi", "turns": 4, "updated_at": "2026-01-01T11:40:00Z",
-                        "current_tool": {"name": "bash", "started_at": "2026-01-01T11:39:00Z"},
+                        "engine": "pi", "turns": 4, "updated_at": "2026-01-01T11:52:13Z",
+                        "current_tool": {"name": "bash", "started_at": "2026-01-01T11:52:12Z"},
                         "context_tokens": 41000
                     }
                 }}
@@ -9179,10 +9169,10 @@ mod tests {
             false,
             "2026-01-01T11:52:54Z",
         );
-        assert_eq!(what, "1m12s · stopped · turn 4");
+        assert_eq!(what, "1m12s · turn 4 · quiet 41s · bash 42.0s · ctx 41k");
     }
 
-    /// The same stale leftover also shows for an interrupted run: once
+    /// The leftover of an interrupted run reads `stopped`: once
     /// Ctrl-C/SIGTERM lands, the status moves straight to `Cancelled`
     /// with no `completed_at` ever written, but the node keeps the
     /// same `meta.live` a still-running session would have had.
@@ -9204,17 +9194,13 @@ mod tests {
         let model = RunModel::new();
         let mut row = running_agent_row();
         row.status.kind = StatusKind::Cancelled;
-        let (what, _preview, _tokens) = tape_row_content(
-            &row,
-            &flat,
-            &plan,
-            &model,
-            None,
-            false,
-            false,
-            "2026-01-01T11:52:54Z",
-        );
-        assert_eq!(what, "1m12s · stopped · turn 4");
+        // Stopped from the moment the run ends, however recent the
+        // record still is.
+        for now in ["2026-01-01T11:40:01Z", "2026-01-01T11:52:54Z"] {
+            let (what, _preview, _tokens) =
+                tape_row_content(&row, &flat, &plan, &model, None, false, false, now);
+            assert_eq!(what, "1m12s · stopped · turn 4");
+        }
     }
 
     /// `tape_running_agent_what`'s own " · "-separated pieces are in
@@ -9232,7 +9218,7 @@ mod tests {
             "context_tokens": 41000, "context_window": 200000
         }))
         .unwrap();
-        let full = tape_running_agent_what(Some(72.0), &live, "2026-01-01T11:52:54Z");
+        let full = tape_running_agent_what(Some(72.0), &live, true, "2026-01-01T11:52:54Z");
         assert_eq!(full, "1m12s · turn 4 · bash 12.0s · ctx 41k/200k");
         let no_context = tape_running_agent_what(
             Some(72.0),
@@ -9241,6 +9227,7 @@ mod tests {
                 "current_tool": {"name": "bash", "started_at": "2026-01-01T11:52:42Z"}
             }))
             .unwrap(),
+            true,
             "2026-01-01T11:52:54Z",
         );
         assert!(full.starts_with(&no_context), "{full:?} vs {no_context:?}");
@@ -9250,6 +9237,7 @@ mod tests {
                 "engine": "pi", "turns": 4, "updated_at": "2026-01-01T11:52:54Z"
             }))
             .unwrap(),
+            true,
             "2026-01-01T11:52:54Z",
         );
         assert!(
@@ -9262,6 +9250,7 @@ mod tests {
                 "updated_at": "2026-01-01T11:52:54Z"
             }))
             .unwrap(),
+            true,
             "2026-01-01T11:52:54Z",
         );
         assert!(
@@ -9898,7 +9887,7 @@ mod tests {
                 Some("2026-01-01T11:46:54Z"),
                 now,
                 "prime",
-                &Default::default(),
+                crate::track::Track::default(),
             );
             screen
                 .selected_step
@@ -9917,10 +9906,10 @@ mod tests {
 
     /// Issue #647: `running: <tool>` must not survive past the
     /// session itself stopping -- `current_tool_elapsed_s` is `None`
-    /// once stale, which is what tells `agent_live_lines` to show
+    /// once stopped, which is what tells `agent_live_lines` to show
     /// `last: <tool>` instead.
     #[test]
-    fn a_stale_leftover_current_tool_gets_no_elapsed() {
+    fn a_stopped_agents_current_tool_gets_no_elapsed() {
         let plan = PlanTree::empty();
         let flat = flat_from(
             json!({"prime": {"value": null, "meta": {"completed_at": null},
@@ -9939,7 +9928,7 @@ mod tests {
             label: "fix".to_string(),
             kind: RowKind::Tool,
             status: RowStatus {
-                kind: StatusKind::Running,
+                kind: StatusKind::Cancelled,
                 skip_reason: None,
                 retrying: false,
             },
@@ -9949,8 +9938,7 @@ mod tests {
             has_children: false,
         };
         let model = RunModel::new();
-        // Long after the heartbeat -- `is_recent` reads this leftover
-        // as stale, the same as a stopped run viewed much later.
+        // The run was interrupted with the tool call in flight.
         let step = build_focused_step(
             &row,
             &flat,
@@ -9963,11 +9951,11 @@ mod tests {
         );
         match step.detail {
             FocusDetail::Agent {
-                stale,
+                stopped,
                 current_tool_elapsed_s,
                 ..
             } => {
-                assert!(stale);
+                assert!(stopped);
                 assert_eq!(current_tool_elapsed_s, None);
             }
             other => panic!("expected Agent, got {other:?}"),
@@ -10020,11 +10008,11 @@ mod tests {
         );
         match step.detail {
             FocusDetail::Agent {
-                stale,
+                stopped,
                 current_tool_elapsed_s,
                 ..
             } => {
-                assert!(!stale);
+                assert!(!stopped);
                 assert!((current_tool_elapsed_s.unwrap() - 24.0).abs() < 1e-9);
             }
             other => panic!("expected Agent, got {other:?}"),
@@ -10079,7 +10067,7 @@ mod tests {
             None,
             "2026-10-08T11:00:10Z",
             "prime",
-            &Default::default(),
+            crate::track::Track::default(),
         );
         assert!(screen.selected_step.is_none());
         let decision = screen.selected_decision.expect("a decision selection");
@@ -10143,7 +10131,7 @@ mod tests {
             None,
             "2026-10-08T11:00:10Z",
             "prime",
-            &Default::default(),
+            crate::track::Track::default(),
         );
         let pass = screen.selected_pass.expect("the pass is selectable");
         let step = pass.steps.last().expect("the ask step");
@@ -10259,7 +10247,7 @@ mod tests {
             None,
             "2026-10-08T11:00:10Z",
             "prime",
-            &Default::default(),
+            crate::track::Track::default(),
         );
         assert!(screen.selected_step.is_none());
         let decision = screen.selected_decision.expect("a decision selection");
@@ -10327,13 +10315,13 @@ mod tests {
         match step.detail {
             FocusDetail::Agent {
                 live: Some(live),
-                stale,
+                stopped,
                 ..
             } => {
                 assert_eq!(live.engine, Some("pi".to_string()));
                 assert_eq!(live.turns, Some(14));
                 assert!(live.is_recent("2026-10-08T11:52:55Z"));
-                assert!(!stale);
+                assert!(!stopped);
             }
             other => panic!("expected a populated Agent detail, got {other:?}"),
         }
@@ -10341,10 +10329,9 @@ mod tests {
 
     /// An interrupted run's own leftover `meta.live` (no
     /// `completed_at`, no further heartbeat) still fills `live` --
-    /// the front end, not this builder, decides running vs stopped
-    /// from `AgentLive::is_recent` -- but it must read as stale here.
+    /// the step's own status is what says it stopped.
     #[test]
-    fn an_interrupted_agents_leftover_live_summary_reads_as_stale() {
+    fn an_interrupted_agents_leftover_live_summary_reads_as_stopped() {
         let plan = PlanTree::empty();
         let model = RunModel::new();
         let flat = flat_from(
@@ -10357,7 +10344,8 @@ mod tests {
                 }}
             }}),
         );
-        let row = agent_row("prime.agent1");
+        let mut row = agent_row("prime.agent1");
+        row.status.kind = StatusKind::Cancelled;
         let step = build_focused_step(
             &row,
             &flat,
@@ -10371,14 +10359,37 @@ mod tests {
         match step.detail {
             FocusDetail::Agent {
                 live: Some(live),
-                stale,
+                stopped,
+                quiet_s,
                 ..
             } => {
                 assert!(!live.is_recent("2026-10-08T11:52:55Z"));
-                assert!(stale);
+                assert!(stopped);
+                assert_eq!(quiet_s, None);
             }
             other => panic!("expected a populated Agent detail, got {other:?}"),
         }
+
+        // The same record on a step that is still running is quiet.
+        row.status.kind = StatusKind::Running;
+        let step = build_focused_step(
+            &row,
+            &flat,
+            &plan,
+            &model,
+            None,
+            "2026-10-08T11:47:31Z",
+            None,
+            &base_header(),
+        );
+        assert!(matches!(
+            step.detail,
+            FocusDetail::Agent {
+                stopped: false,
+                quiet_s: Some(41.0),
+                ..
+            }
+        ));
     }
 
     /// A finished agent step has no `meta.live` left at all (removed
@@ -12965,7 +12976,7 @@ mod tests {
             None,
             "2026-10-08T11:06:02Z",
             "prime",
-            &Default::default(),
+            crate::track::Track::default(),
         );
         let last_finished = screen.last_finished.expect("a newest finished step");
         assert_eq!(

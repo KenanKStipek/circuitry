@@ -392,10 +392,11 @@ latest `progress` line, with no live state to read at all.
 A running agent tool's own row reads the same way: elapsed time,
 the turn (`repair` during the repair turn, `attempt N` on a retry),
 the current tool with its own elapsed, and context usage --
-`1m12s · turn 4 · bash 12.0s · ctx 41k`; a stale leftover -- including
-one left behind by an interrupted run, which ends the whole run
-without ever completing the step -- reads `stopped` in place of the
-tool and context. A finished agent's own row reads its turns, tool
+`1m12s · turn 4 · bash 12.0s · ctx 41k`. During a long model turn, when
+the session has published nothing for more than a few seconds, it also
+says for how long: `4m10s · turn 12 · quiet 41s`. An agent an
+interrupted run left behind reads `stopped` in place of the tool and
+context. A finished agent's own row reads its turns, tool
 calls and files changed instead -- `14.1s · 3 turns · 12 tools · 2
 files +3 −1`.
 The detail pane, the full-screen step (shared by the Signal and the
@@ -540,47 +541,34 @@ with a shortened title; below 80 columns the Signal isn't offered,
 bouncing back to the Tape on its own if the terminal shrinks below
 it while Signal is on screen.
 
-### Screen 2 (`flow`): the rail, as control flow
+### Screen 2 (`flow`): the run's phases, and what runs now
 
-The rail runs left to right instead of
-top to bottom: a station per step, plan order, forking into lanes at a
-decision or a loop and rejoining. Each station is three lines (name,
-headline, detail) -- a finished tool's own command and duration, a
-finished prompt's own tokens and deviation from its own usual. A
-running, streaming prompt's own headline is its received figure
-(`↓≈212 t`), its detail the rate (`41 t/s`), `waiting` before the
-first delta, or the attempt number on a retry. A running agent's
-own headline is its turn and current tool (`turn 4 · bash`), its
-detail context usage or files/lines changed, whichever it has; a
-finished agent's own station reads exactly like a finished prompt's,
-tokens and the bar. A decision forks into two
-lanes, the taken branch and the untaken one's own ghost (`· <else-
-name>`/`not taken`, one line each, no row per untaken step) -- a named
-`if`'s own branch comes straight from `meta.branch`; an unnamed one
-writes no state node of its own to read it from, so its own decision
-is inferred instead, the same rule as before (once either branch's own
-step has appeared, that branch is taken; with no `else`, the other
-reads as never going to run once the enclosing step has finished or a
-later step in the same chain has started; `if → ?` rather than
-guessing when both branches would read as the very same step names) --
-selecting it (there being no row of its own to select) shows the same
-condition and branch a named decision's own Selected pane does, plus
-which side's own steps actually started, or that neither one's did. A
-loop forks into one lane per *pass*, never per concurrency slot: the
-passes actually running or done first, then one ahead lane per further
-pass the loop's own count promises, each reading its own position's
-history for a label standing in for tokens it doesn't have (`cats`), a
-usual token figure and its own queued tool's command, both still
-marked queued. A parallel `dynamic` forks into one lane per named
-child the same way; a sequential one (`use`, a chain-flow `dynamic`, a
-`try` body with its own `finally`) inlines its own children as plain
-stations in plan order instead, no fork of their own. Below 100
-columns, or a loop four or more lanes wide, those lanes fold into one
-double-rail band (`══ 4 lanes + ══`, reading `● 2 run · 1 wait`); `+`/`-`
-open or fold the *selected* fork's own lanes three at a time, never
-every loop on the rail at once; an open fork never shows more than
-three lanes at a time either way, the window sliding to keep whichever
-one is selected in view.
+The steps of the run sit on one track, left to right in plan order:
+each phase has its glyph and whole name, the time it took (or has taken
+so far), and, once it has finished, the tokens of every call under it.
+When the phases don't fit in one row, `Start` and `End` go first and the
+track then wraps onto a second row. `▾ Now` stands over the running
+phase.
+
+Below the track the running phase is opened under a rule with its name
+and how many calls run in it (`build  ⟳ repos · 2 at once · 8 running`):
+
+- a row per **lane**, a branch or pass running side by side with others:
+  its time and its own steps, with a running loop's count
+  (`✓ plan_files ─ ● edit_files 3 of 10 ─ · compile`);
+- a row per **call** under its lane: a prompt with what it is doing
+  (`thinking 2.0s`, `writing · 210 t`), a tool with the last line it
+  wrote, or its command, an agent with its turn, its open tool and what
+  that tool is working on, and its context size;
+- when there isn't room for them all, a last row that counts the others
+  (`+ 1 more running · 3 more done · 3 waiting`). Lanes come first, then
+  running calls.
+
+A pass that hasn't started is named by its loop's `label:`, or by its
+item. `enter` on a phase or lane made of other steps shows
+those steps as a track of their own, `esc` goes back out, and `[`/`]`
+step through a sequential loop's passes. A breadcrumb above the track
+says which level is shown (`run › rounds 2 of ≤6`).
 
 The Selected pane (bottom left, or bottom right at 100 columns and up)
 shows whichever pass, station or decision is selected: a pass as
@@ -591,10 +579,9 @@ produced shape the Tape's own full-screen step view already has,
 plus Attempts, Tool and Meta when the step has them, or, for an
 agent step, the same shared Agent block as the Tape's own
 detail pane and full-screen step -- Asked, Turn, Tool, Tools,
-Context, Files, Tests, Said and Cost, then the transcript tail -- a
-station inlined from a sequential container keeps its own ten-cell
-name on the rail, but the Selected pane's own title still says which
-container it's inside (`gate › reply`). The Story pane (bottom right, 100
+Context, Files, Tests, Said and Cost, then the transcript tail. The
+pane's title says which container the step is inside (`gate › reply`).
+The Story pane (bottom right, 100
 columns and 30 rows and up only) is the run's own notable events in
 order -- run start, each decision (inferred ones included), each loop
 starting (`⟳ drafts · 3 passes · 2 wide`, an unbounded loop's own width
@@ -604,43 +591,34 @@ run end.
 
 Sizes:
 
-1. 100×30 and up: the rail above the Selected and Story panes, side by
+1. 100×30 and up: the track above the Selected and Story panes, side by
    side, roughly at the golden section;
-2. 80×24 up to that: every loop's own lanes folded, and the Story pane
+2. 80×24 up to that: the Story pane is
    dropped -- the Selected pane takes the whole lower band;
 3. below 80×24: the Flow isn't offered, same floor as the Signal's.
 
-Follow is on when the TUI starts: the rail scrolls to keep Now's own
-arrow on screen as the run moves, and `←`/`→` turn it off, scrolling
-manually -- only the rail itself, once redrawn, knows its own real
-width well enough to turn follow back on again, the moment a manual
-scroll lands Now back in view on its own. With follow off, or once
-the run has ended, `←`/`→` instead move the selection between the
-selected lane's own stations, in plan order -- a plain station, a
-named or inferred decision and a fork's own host (a loop, a parallel
-`dynamic`) are all stations; a decision's own taken lane flattens
-right into the sequence (only one of its two lanes is ever real), a
-loop's or a `dynamic`'s own lanes stay their own separate zones,
-reached only by `↑`/`↓` first. `↑`/`↓`/`j`/`k` move which
-pass is selected, turning follow off the same way, and back on the
-moment the selection lands back on the pass the Selected pane would
-otherwise default to; `PageUp`/`PageDown`/`Home`/`End`/`g`/`G` are
+Follow is on when the TUI starts: the Flow shows the run's own steps and
+selects the first running pass or call below the rule. `←`/`→` scroll the rows
+below the rule sideways, turning follow off; with follow off, or once
+the run has ended, they select a phase instead, `■ Start` included.
+`↑`/`↓`/`j`/`k` select a row below the rule, a lane or a call, turning
+follow off the same way, and back on the moment the selection lands
+back on the row following selects; `PageUp`/`PageDown`/`Home`/`End`/`g`/`G` are
 no-ops here, there being no tree left to page or jump through. `⏎`
 opens the current selection full-screen, the same toggle the Tape's
 and Signal's own `⏎` already share, armed only while something is
-actually selected. `f` follows the running station -- itself, when
-it's running outside any loop; the pass that holds it, when it's a
-loop's own step; the default pass, with nothing running and nothing
-selected. `0`-`3` switch screens; `?` opens Flow's own Help, listing
+actually selected. `f` follows again, at the run's own level.
+`0`-`3` switch screens; `?` opens Flow's own Help, listing
 exactly its own keys and the globals every key bar shares.
 
 | Key | Action |
 |---|---|
-| `←` / `→` | following a live run: scroll the rail, turning follow off; otherwise: move the selection between the selected lane's own stations |
-| `↑` / `↓` / `j` / `k` | select a pass |
-| `+` / `-` | open / fold the selected fork's own lanes, three at a time |
-| `⏎` | open the selection full-screen, and back |
-| `f` | follow the running station (on by default) |
+| `←` / `→` | following a live run: scroll the rows below the rule, turning follow off; otherwise: select a phase |
+| `↑` / `↓` / `j` / `k` | select a lane or call below the rule |
+| `⏎` | show the selected container's own steps; on a step or decision, open it full-screen, and back |
+| `esc` | one level back out |
+| `[` / `]` | the previous / next pass of a sequential loop |
+| `f` | follow the run again, at its own level (on by default) |
 | `0`-`3` | switch screens (Tape, Signal, Flow, Store) |
 | `?` | help |
 | `c` | cancel, with a confirm (the same as a confirmed `q`) |
@@ -678,44 +656,41 @@ an external `INT`/`TERM`/`HUP` to osi itself (a `SIGHUP` never waits for a
 key — the terminal is gone by definition). Short of one of those three, a
 run that finishes on its own stays up for `q`/Ctrl-C to leave.
 
-A `TestBackend` capture (`insta`, `crates/oscilloscope/src/tui.rs`'s own
-golden tests, `design/frames/flow--normal--120x30.mock`'s cell-exact twin)
-of `design/fixtures/run2`, replayed to 3.62 s after its own start: a
-named decision taken (`gate`) with its untaken branch's own ghost, a
-running loop folded into three observed lanes plus one ahead lane
-reading its own slot's history, the pass pane and the story:
+The recorded run in `design/fixtures/lanes`, 36 seconds in, at 120×30:
+two repositories changed side by side, each with its files four at a
+time:
 
 ```
- osi  demo.yml · ochre-desert · ● Running 3.6s                                                         FLOW    12:50:50 
-╭─ Flow · 6/14 · ▰ = 50 t · Following ─────────────────────────────────────────────────────────────────────────────────╮
-│                                                                                               ▾ Now 12:50:50 · 3.6s  │
-│■ Start   ── ✓ kind    ── ✓ tests   ── ◆ gate    ─┬─ ✓ reply   ─┴── ⟳ drafts  ─┬─ ✓ draft   ── ● pause   ─┴── · flaky │
-│12:50:47     215 t +6%    3.0s         → then     │  389 t +47% │   0/3 passes │  cats 130 t   0.6s       │   tool · l│
-│cof 0.1.0    ▰▰▰▰▱▱▱▱     sleep 3      kind!=""   │  ▰▰▰▰▰▰▰▰   │   261 t      │  ▰▰▰▱▱▱▱▱     sleep 1    │   usual — │
-│                                                  └─ · reply   ─┘              ├─ ✓ draft   ── ● pause   ─┤           │
-│                                                     not taken                 │  dogs 131 t   0.6s       │           │
-│                                                                               │  ▰▰▰▱▱▱▱▱     sleep 1    │           │
-│                                                                               └─ · draft   ── · pause   ─┘           │
-│                                                                                  birds        sleep 1                │
-│                                                                                  usual 155    queued                 │
-│                                                                                                                      │
-│                                                                                                                      │
-│                                                                                                                      │
-│ ◂ Start   ▸ flaky · summary · End                                                                                    │
-│ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━────────────────────── │
+ osi  change · verdant-warbler · ● Running 36.1s                                                       FLOW    17:48:02 
+╭─ Flow · 20/50 · ▰ = 500 t · Following ───────────────────────────────────────────────────────────────────────────────╮
+│ run                              ▾ Now 17:48:02 · 36.1s                                                              │
+│ ✓ intake ── ✓ plan ── ✓ setup ── ● build ── · check ── · fix ── · verify ── · ship ── · release ── · report          │
+│ 0.4s        20.4s     1.5s       13.9s                                                                               │
+│             218 kt                                                                                                   │
+│ ╶─ build  ⟳ repos · 2 at once · 8 running ─────────────────────────────────────────────────────────────────────────╴ │
+│ ╠═ ● repo-a                                13.9s  ✓ plan_files ─ ● edit_files 3 of 10 ─ · compile ─ · test           │
+│ ║  ╠═ ● src/orders/guard.cs                 9.7s  prompt · writing · 210 t                                           │
+│ ║  ╠═ ● src/api/orders_controller.cs        2.2s  prompt · thinking 2.0s                                             │
+│ ║  ╠═ ● src/api/contracts/order.cs          2.0s  prompt · thinking 1.8s                                             │
+│ ║  ╚═ + 1 more running · 3 more done · 3 waiting                                                                     │
+│ ╚═ ● repo-b                                13.9s  ✓ plan_files ─ ◆ clean_first → else ─ ● edit_files 2 of 12 ─ · co⋯ │
+│    ╠═ ● ui/cart/controller.ts              10.1s  prompt · writing · 246 t                                           │
+│    ╠═ ● ui/orders/list.ts                  10.1s  prompt · writing · 228 t                                           │
+│    ╠═ ● ui/orders/detail.ts                 1.6s  prompt · thinking 1.4s                                             │
+│    ╚═ + 1 more running · 2 more done · 6 waiting                                                                     │
 │──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────│
-│ Totals ↑796 ↓69 · 865 t  +12% Usual  6/14 Effects  ETA 12:50:52  Cost —                                              │
+│ Totals ≈↑408k (318 kt cached) ↓3.4k · 411 kt  -35% Usual  20/50 Effects  ETA 17:49:43  Cost —                        │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-╭─ Pass 1 · cats · Selected ─────────────────────────────────╮╭─ Story · Decisions and Failures ───────────────────────╮
-│ Status   ● Running  pause · 0.6s · slot 1                  ││ 12:50:47 ■ run started · ochre-desert                  │
-│ Draft    ✓ Done  ↑118 ↓12 · 130 t  -16% vs usual 154 t     ││ 12:50:50 ◆ gate → then                                 │
-│ Produced Cats nap in sunbeams and judge you quietly.       ││ 12:50:50 ⟳ drafts · 3 passes · 2 wide                  │
-│                                                            ││                                                        │
-│                                                            ││                                                        │
-│                                                            ││                                                        │
+╭─ Pass 1 · pass 1 · Selected ───────────────────────────────╮╭─ Story · Decisions and Failures ───────────────────────╮
+│ Status   ● Running  edit_files · 9.7s · slot 1             ││ 17:47:46 ◆ reuse_checkout → else                       │
+│ Plan_files✓ Done  ↑29.9k (23.6 kt cached) ↓162 · 30.1 kt  -││ 17:47:48 ⟳ repos · 2 passes · 2 wide                   │
+│ Edit_files⟳ pass 4 of 10                                   ││ 17:47:51 ◆ clean_first → else                          │
+│                                                            ││ 17:47:51 ⟳ iter_1 › edit_files · 12 passes · 4 wide    │
+│                                                            ││ 17:47:51 ◆ clean_first → then                          │
+│                                                            ││ 17:47:52 ⟳ iter_0 › edit_files · 10 passes · 4 wide    │
 ╰────────────────────────────────────────────────────────────╯╰────────────────────────────────────────────────────────╯
- ✓ gate › reply finished · ↑348 ↓41 · 0.6s ago
- ←→ Scroll  ↑↓ Lane  +/- Lanes  f Follow  enter Open  0-3 Screens                                        ? Help  q Quit 
+ ✓ iter_3 › edit finished · ↑28.5k ↓238 · 0.4s ago                                                                      
+ ←→ Scroll  ↑↓ Lane  enter In  esc Out  [/] Pass  f Follow  0-3 Screens                                  ? Help  q Quit 
 ```
 
 ### The Store (`3`): where the run's tokens went

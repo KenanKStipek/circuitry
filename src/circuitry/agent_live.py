@@ -51,7 +51,8 @@ MAX_TOOL_NAMES = 32
 MAX_TOOL_NAME_CHARS = 64
 _OTHER_TOOL = "other"
 
-#: ``turn_tokens`` keeps at most this many entries, oldest dropped first.
+#: ``turn_tokens``, ``turn_started_at`` and ``turn_cached_tokens`` each keep at
+#: most this many entries, oldest dropped first.
 MAX_TURN_TOKENS = 512
 
 #: ``meta.live`` is published at most this often per effect (#636).
@@ -352,6 +353,12 @@ class LiveTracker:
         self._context_tokens: int | None = None
         self._context_window: int | None = None
         self._turn_tokens: deque[int] = deque(maxlen=MAX_TURN_TOKENS)
+        # One entry per ``_turn_tokens`` entry, ``None`` where the CLI gave
+        # no value for that turn (#955).
+        self._turn_started_at: deque[str | None] = deque(maxlen=MAX_TURN_TOKENS)
+        self._turn_cached_tokens: deque[int | None] = deque(maxlen=MAX_TURN_TOKENS)
+        # When the pi turn now running started, until its ``message_end``.
+        self._open_turn_started_at: str | None = None
         self._files_touched: set[str] = set()
         self._lines_added: int | None = None
         self._lines_removed: int | None = None
@@ -403,6 +410,7 @@ class LiveTracker:
                 "context_tokens": self._context_tokens,
                 "context_window": self._context_window,
                 "turn_tokens": list(self._turn_tokens),
+                **self._turn_details(),
                 "files_changed": len(self._files_touched) if self._files_touched else None,
                 "lines_added": self._lines_added,
                 "lines_removed": self._lines_removed,
@@ -449,6 +457,7 @@ class LiveTracker:
             if session_id:
                 self._session_id = session_id
             self._current_tool = None
+            self._open_turn_started_at = None
         self._write_transcript(
             "turn", label=(label if label is not None else phase), session_id=self._session_id
         )
@@ -495,6 +504,22 @@ class LiveTracker:
             self._model = value
             return True
 
+    # ---- per-turn lists next to ``turn_tokens`` (#955) ----
+
+    def _turn_details(self) -> dict[str, Any]:
+        """``turn_started_at`` and ``turn_cached_tokens``, entry for entry
+        with ``turn_tokens``. A key is left out unless every kept turn has a
+        value, so neither list ever holds a null or loses its alignment.
+        Called with ``self._lock`` already held.
+        """
+        details: dict[str, Any] = {}
+        if self._turn_tokens:
+            if None not in self._turn_started_at:
+                details["turn_started_at"] = list(self._turn_started_at)
+            if None not in self._turn_cached_tokens:
+                details["turn_cached_tokens"] = list(self._turn_cached_tokens)
+        return details
+
     # ---- raw, once the attempt ends ----
 
     def raw_extra(self) -> dict[str, Any]:
@@ -511,6 +536,7 @@ class LiveTracker:
                     for name, stats in self._tools.items()
                 },
                 "turn_tokens": list(self._turn_tokens),
+                **self._turn_details(),
                 "files_changed": (len(self._files_touched) if self._files_touched else None),
                 "lines_added": self._lines_added,
                 "lines_removed": self._lines_removed,
@@ -620,6 +646,7 @@ class LiveTracker:
         cost: Any,
         cache_read: Any,
         cache_write: Any,
+        started_at: str | None,
     ) -> None:
         with self._lock:
             context = 0
@@ -640,6 +667,10 @@ class LiveTracker:
             if any_sent:
                 self._context_tokens = context
                 self._turn_tokens.append(context)
+                self._turn_started_at.append(started_at)
+                self._turn_cached_tokens.append(
+                    int(cache_read) if _is_number(cache_read) else None
+                )
 
     # ---- per-line handlers ----
 
@@ -684,11 +715,20 @@ class LiveTracker:
                 call_id=call_id if isinstance(call_id, str) else None,
             )
             return
+        if kind == "turn_start":
+            with self._lock:
+                self._open_turn_started_at = _now_iso()
+            return
         if kind == "message_start":
             # pi's own ``message_start``, when it sends one, carries the
             # assistant message's ``model`` the same way ``message_end``
-            # does (#646) -- nothing else here is read from it.
+            # does (#646). It also dates a turn that had no ``turn_start``
+            # (#955) -- nothing else here is read from it.
             message = event.get("message")
+            if isinstance(message, dict) and message.get("role") == "assistant":
+                with self._lock:
+                    if self._open_turn_started_at is None:
+                        self._open_turn_started_at = _now_iso()
             model = message.get("model") if isinstance(message, dict) else None
             if self._note_model(model):
                 self._publish_now()
@@ -699,6 +739,8 @@ class LiveTracker:
                 return
             with self._lock:
                 self._turns += 1
+                started_at = self._open_turn_started_at
+                self._open_turn_started_at = None
             self._note_model(message.get("model"))
             usage = message.get("usage")
             if isinstance(usage, dict):
@@ -709,6 +751,7 @@ class LiveTracker:
                     cost=cost.get("total") if isinstance(cost, dict) else cost,
                     cache_read=usage.get("cacheRead"),
                     cache_write=usage.get("cacheWrite"),
+                    started_at=started_at,
                 )
             text = _pi_message_text(message.get("content"))
             if text:
@@ -778,6 +821,9 @@ class LiveTracker:
                         cost=None,
                         cache_read=usage.get("cache_read_input_tokens"),
                         cache_write=usage.get("cache_creation_input_tokens"),
+                        # Claude Code prints no event when a turn starts:
+                        # the message's first line is the earliest sign of it.
+                        started_at=_now_iso(),
                     )
             content = message.get("content")
             texts: list[str] = []

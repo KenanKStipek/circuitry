@@ -22,6 +22,7 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 mod exit_trace;
+mod flow_track;
 mod highlight;
 mod history_io;
 mod icon;
@@ -1069,9 +1070,28 @@ fn run_glance(
 /// rewritten-in-place line, would both show a bare `eprintln!` as a
 /// stray line over whatever's actually drawn.
 fn flush_history_notices(history: &history_io::HistoryHandle) {
+    print_warnings(history.finish_writing());
     for notice in history.take_notices() {
         let _ = writeln!(std::io::stderr(), "{notice}");
     }
+}
+
+/// The warnings a history write or an open runs directory left
+/// (issue #940), on stderr: only for a caller with no TUI on screen.
+fn print_warnings(warnings: impl IntoIterator<Item = String>) {
+    for warning in warnings {
+        let _ = writeln!(std::io::stderr(), "{warning}");
+    }
+}
+
+/// The same warnings while the TUI is up: on the status line, never on
+/// stderr, which would land on the drawn frame. True when the line
+/// changed.
+fn show_warnings(app: &mut App, warnings: impl IntoIterator<Item = String>) -> bool {
+    for warning in warnings {
+        app.warn(&warning);
+    }
+    app.advance_warnings(Instant::now())
 }
 
 /// `osi watch`'s own document name (issue #626): the watched run's
@@ -1441,6 +1461,7 @@ fn do_run(args: RunArgs) -> ExitCode {
         &spec.live_state_path(),
         false,
     );
+    print_warnings(registry.take_warning());
 
     let engine = build_engine(args.engine, &mut signals);
     // A Ctrl-C landing during the probe
@@ -1745,6 +1766,7 @@ fn finish_run(
     // write), a dry run, a validate-only run, or one with no
     // `document_hash`.
     history.write(Some(engine_name), final_state.as_ref(), model, plan);
+    print_warnings(history.finish_writing());
 
     // The run's own summary line is computed exactly once, here,
     // after every other line this run will ever produce has already
@@ -2337,36 +2359,33 @@ fn build_flow_screen_if_active(
     // post-run.
     let still_running = render_state.header.status == RunStatus::Running;
     let nothing_selected = selected_path.as_deref() == root_path;
-    // Issue #863: the rail pane itself draws one container's own
-    // level at a time, `oscilloscope_core::level::choose_level`'s
-    // own choice while following -- once the run has ended,
-    // following shows the run's own level instead of staying wherever
-    // `choose_level`'s own freeze left it, so the finished run's
-    // whole shape is what a follower actually sees. With follow off,
-    // the level never changes by itself: it stays exactly where a
-    // manual `enter`/`esc` last left it.
+    // While following, the Flow keeps the run's own level, however
+    // deep the work is. With follow off the level stays where
+    // `enter` or `esc` last left it.
     let root_path = root_path.unwrap_or_default();
     let level = if app.follow {
-        if still_running {
-            oscilloscope_core::level::choose_level(
-                &render_state.unfolded_rows,
-                app.flow_followed_level.as_deref(),
-                plan,
-            )
-            .unwrap_or_else(|| root_path.to_string())
-        } else {
-            root_path.to_string()
-        }
+        root_path.to_string()
     } else {
         app.flow_level
             .clone()
             .unwrap_or_else(|| root_path.to_string())
     };
-    if app.follow {
-        app.flow_followed_level = Some(level.clone());
-    }
     app.flow_level = Some(level.clone());
     let following_live = app.follow && still_running;
+    let mut track = oscilloscope_core::rail::build_level_track(
+        &render_state.unfolded_rows,
+        &flat,
+        plan,
+        &render_state.header,
+        state,
+        &LocalZone,
+        model,
+        now,
+        &level,
+    );
+    oscilloscope_core::track::add_tool_targets(&mut track, &mut |transcript| {
+        open_tool_target(transcript, &mut app.flow_tool_targets)
+    });
     let flow_selected_path = if following_live || nothing_selected {
         if !following_live
             && oscilloscope_core::level::innermost_pass(&render_state.unfolded_rows, &level)
@@ -2379,11 +2398,12 @@ fn build_flow_screen_if_active(
             // step that happens to be running in some other pass.
             None
         } else {
-            // Issue #703's rule 5: following lands on whichever step is
-            // actually running, not only on the default pass -- `None`
-            // (the default-pass fallback below) only when the running
-            // step is itself inside a loop pass, or nothing is running.
-            oscilloscope_core::screens::default_follow_path(&render_state.unfolded_rows)
+            // Following selects the first running pass or call below
+            // the rule, else whichever step is running.
+            oscilloscope_core::track::followed_row(&track)
+                .or_else(|| {
+                    oscilloscope_core::screens::default_follow_path(&render_state.unfolded_rows)
+                })
                 .map(str::to_string)
         }
     } else {
@@ -2406,23 +2426,7 @@ fn build_flow_screen_if_active(
         oscilloscope_core::level::adjacent_pass(&render_state.unfolded_rows, &level, false, plan);
     app.flow_pass_next =
         oscilloscope_core::level::adjacent_pass(&render_state.unfolded_rows, &level, true, plan);
-    // Issue #863: `enter`'s own "open in place" target, on
-    // a merged quick-steps station that isn't already open -- once
-    // it is, the group draws as its own stations and `enter` falls
-    // through to the plain full-screen toggle instead.
-    app.flow_quick_open_target = flow_selected_path
-        .as_deref()
-        .filter(|p| {
-            !app.flow_expanded_quick_steps.contains(*p)
-                && oscilloscope_core::rail::flow_level_quick_group(
-                    &render_state.unfolded_rows,
-                    plan,
-                    &level,
-                    p,
-                )
-        })
-        .map(str::to_string);
-    Some(oscilloscope_core::screens::build_flow(
+    let screen = oscilloscope_core::screens::build_flow(
         &render_state.unfolded_rows,
         &render_state.rows,
         &flat,
@@ -2436,8 +2440,36 @@ fn build_flow_screen_if_active(
         render_state.header.run_end_ts.as_deref(),
         now,
         &level,
-        &app.flow_expanded_quick_steps,
-    ))
+        track,
+    );
+    app.flow_followed_row = if still_running && level == root_path {
+        oscilloscope_core::track::followed_row(&screen.track).map(str::to_string)
+    } else {
+        None
+    };
+    if app.flow_land_back_armed && app.lands_back_on_the_followed_row(&[]) {
+        app.follow = true;
+    }
+    Some(screen)
+}
+
+/// The target of the tool an agent has open, off the end of its
+/// transcript, read again only once the file has grown.
+fn open_tool_target(
+    transcript: &str,
+    read: &mut std::collections::HashMap<String, (u64, Option<String>)>,
+) -> Option<String> {
+    let path = Path::new(transcript);
+    let len = std::fs::metadata(path).ok()?.len();
+    if let Some((read_len, target)) = read.get(transcript) {
+        if *read_len == len {
+            return target.clone();
+        }
+    }
+    let lines = tail_transcript_lines(path, TRANSCRIPT_TAIL_BYTES);
+    let target = oscilloscope_core::transcript::build_transcript_view(&lines, false).open_target();
+    read.insert(transcript.to_string(), (len, target.clone()));
+    target
 }
 
 /// Issue #862's own fit-to-run zoom: the column width that fits
@@ -3452,6 +3484,12 @@ fn run_tui(
             }
         }
 
+        // Issue #953: this run's record, when another process had the
+        // history file locked as it ended.
+        history.write_waiting();
+        if show_warnings(&mut app, history.take_warnings()) {
+            needs_draw = true;
+        }
         if needs_draw && last_draw.elapsed() >= REDRAW_INTERVAL {
             let details = details_selection_path(&app).map(|p| {
                 oscilloscope_core::render::details_for(&p, &plan, &model, current_state.as_ref())
@@ -3537,6 +3575,10 @@ fn run_tui(
                     );
                     push_story_line(&mut story, line.clone());
                 }
+                // Issue #953: recorded now, not once osi quits. The
+                // run's end is the same one `finish_run` reads.
+                model.backfill_from_final_state(out_state.as_ref(), &plan);
+                history.write(Some(&engine_name), out_state.as_ref(), &model, &plan);
                 if let Some(state) = out_state.or(last_live) {
                     current_state = Some(state);
                 }
@@ -3768,6 +3810,7 @@ fn observe_tick(
         }
     }
     if let Some(state) = &state {
+        model.note_new_state();
         lines.extend(differ.diff(state, plan));
     }
     // Ages every held `End` line one tick, whether or not this tick's
@@ -3941,6 +3984,8 @@ fn observe_tick_watch(
     Option<serde_json::Value>,
     bool,
 ) {
+    // A record another process's lock has kept out of the history.
+    history.write_waiting();
     let state = live_poller.poll();
     let raw_events = events_tailer.poll();
     let restarted = events_tailer.restart_pending();
@@ -3986,6 +4031,7 @@ fn observe_tick_watch(
         // `--glance` paths, which never redraw at all.
         model.backfill_from_final_state(backfill_source, &plan.tree);
         history.write(model.run_start_engine(), backfill_source, model, &plan.tree);
+        history.start_new_run();
         *model = RunModel::new();
         *differ = Differ::new();
     }
@@ -4004,6 +4050,7 @@ fn observe_tick_watch(
         }
     }
     if let Some(state) = &state {
+        model.note_new_state();
         lines.extend(differ.diff(state, &plan.tree));
     }
     lines.extend(differ.settle_pending_ends(Instant::now()));
@@ -4073,6 +4120,7 @@ fn drain_until_ended(
         .ok()
         .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
     if let Some(state) = &final_state {
+        model.note_new_state();
         lines.extend(differ.diff(state, plan));
         model.state_changed();
     }
@@ -4159,6 +4207,7 @@ fn drain_until_ended_watch(
         .ok()
         .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
     if let Some(state) = &final_state {
+        model.note_new_state();
         lines.extend(differ.diff(state, &plan.tree));
         model.state_changed();
     }
@@ -4261,6 +4310,7 @@ fn supervise_plain_watch(
             &last_state,
             history,
         );
+        print_warnings(history.take_warnings());
         if switched {
             registry.reset_for_new_run();
             warned_no_events = false;
@@ -4432,6 +4482,7 @@ fn do_watch(args: WatchArgs) -> ExitCode {
         &live_state_path,
         true,
     );
+    print_warnings(registry.take_warning());
 
     // Issue #626: `--glance` wins over both the TUI and `--log`,
     // same as `osi <doc>`.
@@ -4526,6 +4577,7 @@ fn do_watch(args: WatchArgs) -> ExitCode {
         false,
         &history,
     );
+    print_warnings(history.finish_writing());
     let _ = writeln!(out, "exit {code}");
     ExitCode::from(code as u8)
 }
@@ -4627,6 +4679,7 @@ fn run_tui_watch(
     // never a bare `osi` or a Select attach's own Tape default.
     app.screen = starting_screen;
     app.plan_notice = watch_plan.notice.clone();
+    show_warnings(&mut app, registry.take_warning());
 
     let color_mode = theme::ColorMode::from_env();
     let mut resolved_theme = theme::resolve(theme_name, color_mode);
@@ -4710,6 +4763,7 @@ fn run_tui_watch(
                 false,
                 history,
             );
+            print_warnings(history.finish_writing());
             let _ = writeln!(out, "exit {code}");
             // No TUI ever started here, Select screen included
             // (issue #698: a Select-opened run that can't even open
@@ -5038,6 +5092,24 @@ fn run_tui_watch(
                         );
                         push_story_line(&mut story, line.clone());
                     }
+                    // Issue #953: recorded now, not once osi quits
+                    // -- never from a `state.json` an earlier run
+                    // left in this directory.
+                    let ended_state = [&out_state, &last_live, &last_state]
+                        .into_iter()
+                        .flatten()
+                        .find(|state| {
+                            oscilloscope_core::model::run_ended(state)
+                                && live_state_run_id(state)
+                                    .is_none_or(|id| current_run_id.as_ref() == Some(&id))
+                        });
+                    model.backfill_from_final_state(ended_state, &watch_plan.tree);
+                    history.write(
+                        model.run_start_engine(),
+                        ended_state,
+                        &model,
+                        &watch_plan.tree,
+                    );
                     if let Some(state) = out_state.or(last_live) {
                         last_state = Some(state);
                     }
@@ -5401,6 +5473,9 @@ fn run_tui_watch(
             }
         }
 
+        if show_warnings(&mut app, history.take_warnings()) {
+            needs_draw = true;
+        }
         if needs_draw && last_draw.elapsed() >= REDRAW_INTERVAL {
             let details = details_selection_path(&app).map(|p| {
                 oscilloscope_core::render::details_for(
@@ -5458,7 +5533,9 @@ fn run_tui_watch(
         drop(terminal);
     }
     drop(_guard);
-    flush_history_notices(history);
+    if manage_terminal {
+        flush_history_notices(history);
+    }
 
     // Issue #698: `manage_terminal` false means the Select loop's own
     // alternate screen is still up at this point (its `TerminalGuard`
@@ -5487,6 +5564,7 @@ fn run_tui_watch(
             detached_while_live,
             history,
         );
+        print_warnings(history.finish_writing());
         let _ = writeln!(out, "exit {code}");
         let _ = out.flush();
         (code, Vec::new())
@@ -5506,6 +5584,15 @@ fn run_tui_watch(
             detached_while_live,
             history,
         );
+        // The Select loop's screen is still up here too, so nothing
+        // goes to stderr either (issue #940).
+        for line in history
+            .finish_writing()
+            .into_iter()
+            .chain(history.take_notices())
+        {
+            let _ = writeln!(buf, "{line}");
+        }
         let _ = writeln!(buf, "exit {code}");
         (code, buf)
     };
@@ -8800,7 +8887,7 @@ mod tests {
                 .first()
                 .map(|r| r.path.as_str())
                 .unwrap_or_default(),
-            &Default::default(),
+            oscilloscope_core::track::Track::default(),
         );
         let signal_screen = oscilloscope_core::screens::build_signal(
             &rendered.rows,
@@ -10894,151 +10981,6 @@ mod tests {
         );
     }
 
-    /// Issue #863: `enter` on a merged quick-steps station on the
-    /// Flow opens it in place, the same "expand in place" the
-    /// Tape's own quick-steps row already does, rather than falling
-    /// through to the full-screen toggle a plain step's `enter`
-    /// falls through to with no target armed.
-    #[test]
-    fn enter_on_the_flows_own_merged_quick_steps_station_opens_it_in_place() {
-        let plan = PlanTree::empty();
-        let mut model = RunModel::new();
-        let quick = |start: &str, end: &str| serde_json::json!({"value": "ok", "meta": {"provider": "shell", "created_at": start, "completed_at": end}});
-        let state = serde_json::json!({"prime": {"value": null, "meta": {"completed_at": null},
-            "a": quick("2026-01-01T00:00:00.0Z", "2026-01-01T00:00:00.3Z"),
-            "b": quick("2026-01-01T00:00:00.3Z", "2026-01-01T00:00:00.8Z"),
-            "c": quick("2026-01-01T00:00:00.8Z", "2026-01-01T00:00:01.0Z")
-        }});
-        let render_state = oscilloscope_core::render::build(
-            "do.yml",
-            "watch",
-            &plan,
-            &mut model,
-            Some(&state),
-            ProcessState::exited(true),
-            0.0,
-            "2026-01-01T00:00:01.0Z",
-            &[],
-        );
-        let mut app = App::new(false);
-        app.screen = oscilloscope_core::screens::Screen::Flow;
-        app.follow = false;
-        app.selected_path = Some("prime.a".to_string());
-        let flow_screen = build_flow_screen_if_active(
-            &mut app,
-            &render_state,
-            &plan,
-            &model,
-            Some(&state),
-            &[],
-            "2026-01-01T00:00:01.0Z",
-        )
-        .expect("Flow is the active screen");
-        let merged = flow_screen
-            .level_items
-            .iter()
-            .find_map(|it| match it {
-                oscilloscope_core::rail::LevelItem::Station(s) if s.path == "prime.a" => Some(s),
-                _ => None,
-            })
-            .expect("the three quick steps merge into one station");
-        assert_eq!(merged.name, "a \u{b7}3");
-        assert_eq!(app.flow_quick_open_target.as_deref(), Some("prime.a"));
-
-        app.handle_key(
-            crossterm::event::KeyEvent::new(
-                crossterm::event::KeyCode::Enter,
-                crossterm::event::KeyModifiers::NONE,
-            ),
-            &[],
-            &[],
-            true,
-            false,
-            &[],
-        );
-        assert!(app.flow_expanded_quick_steps.contains("prime.a"));
-        assert!(
-            !app.tape_fullscreen_step,
-            "opening in place must never also arm the full-screen toggle"
-        );
-
-        let reopened = build_flow_screen_if_active(
-            &mut app,
-            &render_state,
-            &plan,
-            &model,
-            Some(&state),
-            &[],
-            "2026-01-01T00:00:01.0Z",
-        )
-        .expect("Flow is the active screen");
-        let own_stations: Vec<&str> = reopened
-            .level_items
-            .iter()
-            .filter_map(|it| match it {
-                oscilloscope_core::rail::LevelItem::Station(s) if !s.is_edge => {
-                    Some(s.path.as_str())
-                }
-                _ => None,
-            })
-            .collect();
-        assert_eq!(own_stations, vec!["prime.a", "prime.b", "prime.c"]);
-    }
-
-    /// The Tape and the Flow keep separate opened quick-steps
-    /// groups: a group `enter` opened in place on the Tape must
-    /// still read as merged, unopened, on the Flow, even though
-    /// both name the very same first step.
-    #[test]
-    fn the_flow_keeps_its_own_quick_steps_groups_separate_from_the_tapes() {
-        let plan = PlanTree::empty();
-        let mut model = RunModel::new();
-        let quick = |start: &str, end: &str| serde_json::json!({"value": "ok", "meta": {"provider": "shell", "created_at": start, "completed_at": end}});
-        let state = serde_json::json!({"prime": {"value": null, "meta": {"completed_at": null},
-            "a": quick("2026-01-01T00:00:00.0Z", "2026-01-01T00:00:00.3Z"),
-            "b": quick("2026-01-01T00:00:00.3Z", "2026-01-01T00:00:00.8Z"),
-            "c": quick("2026-01-01T00:00:00.8Z", "2026-01-01T00:00:01.0Z")
-        }});
-        let render_state = oscilloscope_core::render::build(
-            "do.yml",
-            "watch",
-            &plan,
-            &mut model,
-            Some(&state),
-            ProcessState::exited(true),
-            0.0,
-            "2026-01-01T00:00:01.0Z",
-            &[],
-        );
-        let mut app = App::new(false);
-        app.screen = oscilloscope_core::screens::Screen::Flow;
-        app.follow = false;
-        app.selected_path = Some("prime.a".to_string());
-        // The user already opened this same group on the Tape --
-        // the Flow must not read that as its own group being open.
-        app.tape_expanded_quick_steps.insert("prime.a".to_string());
-        let flow_screen = build_flow_screen_if_active(
-            &mut app,
-            &render_state,
-            &plan,
-            &model,
-            Some(&state),
-            &[],
-            "2026-01-01T00:00:01.0Z",
-        )
-        .expect("Flow is the active screen");
-        let merged = flow_screen
-            .level_items
-            .iter()
-            .find_map(|it| match it {
-                oscilloscope_core::rail::LevelItem::Station(s) if s.path == "prime.a" => Some(s),
-                _ => None,
-            })
-            .expect("the Tape's own open group must never merge the Flow's matching one");
-        assert_eq!(merged.name, "a \u{b7}3");
-        assert_eq!(app.flow_quick_open_target.as_deref(), Some("prime.a"));
-    }
-
     /// Issue #863: with follow off and nothing selected at a level
     /// inside a loop's own pass (`[` just went to an earlier pass),
     /// the breadcrumb counts that pass and the Selected pane
@@ -11171,14 +11113,11 @@ mod tests {
         );
     }
 
-    /// `f` turning following back on must never anchor the walk on a
-    /// level `enter`/`esc` picked by hand -- a quiet moment with
-    /// nothing live, right after, lands on the loop's own last pass
-    /// (a sequential loop is never a level of its own), not the
-    /// earlier pass the hand pick left it on, and keeps reading
-    /// correctly once the next step actually starts elsewhere.
+    /// `f` goes back to the run's own level from one `enter` went to,
+    /// with nothing running between two steps as well as once the
+    /// next step has started.
     #[test]
-    fn f_after_a_hand_picked_level_does_not_anchor_on_it_in_a_quiet_moment() {
+    fn f_after_a_hand_picked_level_goes_back_to_the_runs_own_level() {
         let plan = PlanTree::empty();
         let mut model = RunModel::new();
         let finished_passes = serde_json::json!({"value": null, "meta": {"created_at": "t0", "completed_at": "t4", "progress": {"done": 2, "total": 2}},
@@ -11214,10 +11153,8 @@ mod tests {
         let mut app = App::new(false);
         app.screen = oscilloscope_core::screens::Screen::Flow;
         // The user entered `passes.iter_1` by hand while follow was
-        // off, then pressed `f`: `flow_level` carries the hand pick,
-        // `flow_followed_level` has nothing of its own to freeze on.
+        // off, then pressed `f`: `flow_level` carries the hand pick.
         app.flow_level = Some(hand_picked.clone());
-        app.flow_followed_level = None;
         app.follow = true;
         app.selected_path = Some(root.clone());
         build_flow_screen_if_active(
@@ -11230,19 +11167,7 @@ mod tests {
             "t4",
         )
         .expect("Flow is the active screen");
-        let last_pass_level = format!("{root}.passes.iter_1");
-        assert_eq!(
-            app.flow_level.as_deref(),
-            Some(last_pass_level.as_str()),
-            "nothing is running between the finished loop's own passes and \
-             `wrapup` -- the loop is never a level of its own, so the level \
-             must read as its own last pass, never stay on the earlier pass \
-             a hand pick left it on"
-        );
-        assert_eq!(
-            app.flow_followed_level.as_deref(),
-            Some(last_pass_level.as_str())
-        );
+        assert_eq!(app.flow_level.as_deref(), Some(root.as_str()));
 
         let mut model = RunModel::new();
         let state_wrapup_running = serde_json::json!({"prime": {
@@ -11271,22 +11196,13 @@ mod tests {
             "t5",
         )
         .expect("Flow is the active screen");
-        assert_eq!(
-            app.flow_level.as_deref(),
-            Some(root.as_str()),
-            "`wrapup` starting elsewhere still reads at the run's own \
-             level, never back on the hand-picked pass"
-        );
+        assert_eq!(app.flow_level.as_deref(), Some(root.as_str()));
     }
 
-    /// Issue #863: once the run has ended, following must show the
-    /// run's own level, never stay on whichever inner level a loop's
-    /// own pass was last followed at -- `choose_level`'s own freeze
-    /// rule (DESIGN.md §6.3g) would otherwise keep it there forever,
-    /// since `flow_followed_level` still names that pass and nothing
-    /// reads as live any more to pull the walk back out on its own.
+    /// While following, the Flow stays at the run's own level however
+    /// deep the work is, and once the run has ended.
     #[test]
-    fn once_the_run_has_ended_following_shows_the_runs_own_level_not_the_last_followed_pass() {
+    fn following_keeps_the_runs_own_level_while_a_pass_runs_and_once_the_run_has_ended() {
         let plan = PlanTree::empty();
         let mut model = RunModel::new();
         let passes_with_iter_1_running = serde_json::json!({"value": null, "meta": {"created_at": "t0", "completed_at": null},
@@ -11329,17 +11245,7 @@ mod tests {
             "t3",
         )
         .expect("Flow is the active screen");
-        let running_pass_level = format!("{root}.rounds.iter_1");
-        assert_eq!(
-            app.flow_level.as_deref(),
-            Some(running_pass_level.as_str()),
-            "the running pass has two steps of its own, so it is the level \
-             while the run is still going"
-        );
-        assert_eq!(
-            app.flow_followed_level.as_deref(),
-            Some(running_pass_level.as_str())
-        );
+        assert_eq!(app.flow_level.as_deref(), Some(root.as_str()));
 
         let passes_finished = serde_json::json!({"value": null, "meta": {"created_at": "t0", "completed_at": "t4"},
             "iter_0": {
@@ -11377,11 +11283,6 @@ mod tests {
             "t4",
         )
         .expect("Flow is the active screen");
-        assert_eq!(
-            app.flow_level.as_deref(),
-            Some(root.as_str()),
-            "the ended run's own level must be the run itself, never the \
-             pass that was still being followed when it ended"
-        );
+        assert_eq!(app.flow_level.as_deref(), Some(root.as_str()));
     }
 }

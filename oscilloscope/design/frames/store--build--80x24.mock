@@ -1,0 +1,37 @@
+#! tui-mockup 1
+#! size: 80x24
+#! caps: attrs=bold,dim,italic,underline,inverse colors=truecolor glyphs=unicode source=docs
+#! title: osi — store · what the run has stored
+#! state: normal
+#! note: data: oscilloscope/design/fixtures/lanes/cof/build (state, events.jsonl, transcripts)
+#! note: header, status line and the Totals row up to its ETA: osi's own screen of that moment, cell for cell
+#! note: files: the write and edit calls in the agents' transcripts; their changed lines are not recorded, so the column reads —
+#! note: invented: nothing
+#! region r1 header 0,0,80,1
+#! region r2 table 0,1,80,21 Store
+#! region r3 keybar 0,23,80,1
+#! focus r2
+{accent.primary bold on:statusbar.bg} osi  {/}{fg.default on:statusbar.bg}change {/}{fg.faint on:statusbar.bg}· {/}{fg.default on:statusbar.bg}verdant-warbler {/}{fg.faint on:statusbar.bg}· {/}{accent.primary bold on:statusbar.bg}● Running {/}{fg.default on:statusbar.bg}36.1s            {/}{fg.on-accent on:accent.secondary}  STORE  {/}{statusbar.fg on:statusbar.bg}  17:48:02{/}
+{border.focus}╭─ {/}{fg.default bold}Store · 21 Values · 1 File · 0 Calls Out · Following {/}{border.focus}───────────────────────╮{/}
+{border.focus}│     {/}{fg.faint}KEY                                 WRITTEN    SIZE  VALUE               {/}{border.focus}│{/}
+{border.focus}│   {/}{fg.faint}▹ {/}{fg.default}input + 3 finished phases          {/}{fg.faint}17:47:48  1.1 kB  {/}{fg.muted}11 values           {/}{border.focus}│{/}
+{border.focus}│   {/}{accent.primary bold}● build                                        {/}{fg.faint}4.7 kB  {/}{fg.default}10 values           {/}{border.focus}│{/}
+{border.focus}│     {/}{accent.primary bold}● repo-a                                     {/}{fg.faint}2.5 kB  {/}{fg.default}6 values            {/}{border.focus}│{/}
+{border.focus}│       {/}{fg.faint}▹ {/}{fg.default}plan_files, clean_first        {/}{accent.primary bold}9.7s ago  {/}{fg.faint}1.1 kB  {/}{fg.muted}3 values            {/}{border.focus}│{/}
+{border.focus}│       {/}{accent.primary bold}● edit_files                               {/}{fg.faint}1.4 kB  {/}{fg.default}3 of 10 written     {/}{border.focus}│{/}
+{border.focus}│ {/}{accent.primary bold on:selection.bg}❯         {/}{fg.default on:selection.bg}src/orders/mapper.cs         {/}{accent.primary bold on:selection.bg}0.4s ago   {/}{fg.faint on:selection.bg}479 B  {/}{fg.muted on:selection.bg}Changed mapper to⋯ {/}{border.focus} │{/}
+{border.focus}│           {/}{fg.default}src/orders/repository.cs     {/}{accent.primary bold}2.0s ago   {/}{fg.faint}483 B  {/}{fg.muted}Changed repository⋯ {/}{border.focus}│{/}
+{border.focus}│           {/}{fg.default}src/orders/window.cs         {/}{accent.primary bold}2.2s ago   {/}{fg.faint}479 B  {/}{fg.muted}Changed window to⋯  {/}{border.focus}│{/}
+{border.focus}│         {/}{fg.faint}+ 4 running · 3 waiting                                              {/}{border.focus}│{/}
+{border.focus}│     {/}{accent.primary bold}● repo-b                           0.4s ago  {/}{fg.faint}2.2 kB  {/}{fg.default}4 values {/}{fg.faint}· plan_fi⋯ {/}{border.focus}│{/}
+{border.focus}│   {/}{fg.default bold}Files {/}{fg.muted}1 · plan.md   {/}{fg.default bold}Calls Out {/}{fg.muted}none                                         {/}{border.focus}│{/}
+{border.focus}│ ╶─ {/}{fg.default bold}src/orders/mapper.cs › edit {/}{border.focus}────────────────────────────────────────────╴ │{/}
+{border.focus}│ {/}{accent.primary}{{{{prime.build.repos.iter_0.edit_files.iter_3.edit.value}}}}                    {/}{border.focus}│{/}
+{border.focus}│ {/}{fg.default}Changed mapper to carry the delivery window. Step 1: the window is a start   {/}{border.focus}│{/}
+{border.focus}│ {/}{fg.default}and an end in the shop's own time zone. Step 2: an order without a window    {/}{border.focus}│{/}
+{border.focus}│ {/}{fg.faint}+ 5 more lines · tab, then ↓                                                 {/}{border.focus}│{/}
+{border.focus}│{/}{border.default}──────────────────────────────────────────────────────────────────────────────{/}{border.focus}│{/}
+{border.focus}│ {/}{fg.default bold}Totals {/}{fg.faint}≈↑408k ↓3.4k · 411 kt  {/}{accent.primary bold}-35% {/}{fg.muted}Usual  ETA {/}{fg.default}17:49:29  {/}{fg.muted}Cost {/}{fg.default}≥$0.40          {/}{border.focus}│{/}
+{border.focus}╰──────────────────────────────────────────────────────────────────────────────╯{/}
+{status.success} ✓ {/}{fg.default}build › ⋯ › src/orders/mapper.cs › edit finished {/}{fg.faint}· ↑28.5k ↓238 · 0.4s ago{/}
+{accent.primary bold on:statusbar.bg} ↑↓ {/}{fg.default on:statusbar.bg}Select  {/}{accent.primary bold on:statusbar.bg}enter {/}{fg.default on:statusbar.bg}Open  {/}{accent.primary bold on:statusbar.bg}tab {/}{fg.default on:statusbar.bg}Value  {/}{accent.primary bold on:statusbar.bg}f {/}{fg.default on:statusbar.bg}Follow  {/}{accent.primary bold on:statusbar.bg}0-3 {/}{fg.default on:statusbar.bg}Screens         {/}{accent.primary bold on:statusbar.bg}? {/}{fg.default on:statusbar.bg}Help  {/}{accent.primary bold on:statusbar.bg}q {/}{fg.default on:statusbar.bg}Quit{/}

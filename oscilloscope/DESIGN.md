@@ -1845,9 +1845,18 @@ history" defaults -- directly on the `Header`
 call to either, in `run_tui`/`run_tui_watch`/`write_glance_line`. A tile
 of the All grid gets the same figures from `multi::build_tile`.
 
-`HistoryHandle::write` is the one write path, called from all four
-endings (`finish_run`/`finish_watch`, and both `--glance` loops, which
-don't go through either finish function): a no-op unless `state`
+`HistoryHandle::write` is the one write path. Both TUI loops call it as
+soon as the run has ended and its final state is read (issue #953), so a
+run is in the history while osi stays open on its ended screen; every
+ending calls it too (`finish_run`/`finish_watch`, and both `--glance`
+loops, which don't go through either finish function), which adds
+nothing for a run already recorded. The ended run keeps the usual times
+of the runs before it: its own record counts from the next run on
+(`HistoryHandle::start_new_run`). No loop ever waits for the file's
+lock: with another process holding it, the record is kept and tried
+again on each tick (`HistoryHandle::write_waiting`), and on the way out
+osi waits for it at most two seconds, then gives up with one warning
+(`HistoryHandle::finish_writing`). `write` is a no-op unless `state`
 satisfies `model::run_ended` (so an abort with no final write, and
 `osi watch` detaching from a run still going, write nothing), and
 `build_record` itself returns `None` for a dry run, a validate-only
@@ -1863,6 +1872,14 @@ redraw inside the TUI's own raw-mode, alternate-screen loop, where a
 bare `eprintln!` would land as a stray line over the drawn frame;
 `flush_history_notices` prints anything queued once that loop (or
 `--glance`'s own rewritten-in-place line) is done.
+
+A warning (issue #940) -- a history or run registry directory that is
+group- or world-accessible, or a record that couldn't be written -- is
+queued the same way and never printed by the code that finds it. With
+the TUI up, `show_warnings` puts it on the status line of whichever
+screen is open (`App::status_notice`), each for ten seconds, ahead of a
+plan notice (§6.3h). `--log`, `--glance`, plain output, and anything
+found before the TUI has the terminal keep printing it on stderr.
 
 ### 6.3d The Time screen (issue #650, superseded by #688)
 
@@ -2407,9 +2424,18 @@ ct⋯`) the way a prompt row's own reply preview still cuts by
 character -- only once a single remaining piece still doesn't fit
 on its own does this fall back to cutting it by character too.
 Before the agent tool's very first `meta.live` write, the elapsed
-time alone; a stale leftover (`AgentLive::is_recent` false, #637's
-interrupted-run case, including one an interrupted run itself left
-behind) reads `stopped` in place of the tool and context figures.
+time alone. The agent tool writes only when something happens in the
+session, so a long model turn leaves the record untouched: past a few
+seconds the row says so right after its turn (`turn 12 · quiet 41s`,
+issue #952). `stopped`, in place of the tool and context figures, is
+only for a step that can't be running (`StatusKind::may_be_running`
+false: it ended, or the run ended or was interrupted, #637). The pane,
+the Flow's card and Selected pane, the Signal's Now pane and the All
+tiles follow the same rule, and a quiet agent still counts in the
+header's `N agents`. When an engine dies without an end line and osi
+can't tell (a watch without an events stream has no pid to check, and an
+All tile never checks one), its agent keeps reading `quiet`, never
+`stopped`.
 A finished agent's own row (`screens::tape_finished_agent_what`)
 reads its turns, tool calls and files/lines changed from
 `meta.raw`, same cut-from-the-right rule; a failed session keeps
@@ -2763,9 +2789,12 @@ Now pane keeps only the running rows, and the title shortens to
 Tape's own key bar drops `0-3` to `0` (§4), same as before Signal
 existed to switch to at all.
 
-**The Flow** (`rail::build_rail`, `screens::build_flow`; `tui::
-draw_flow`, issue #691, design v1 part 3) replaces the tree as
-screen `2`: a left-to-right rail of stations and forks
+**The Flow** (`screens::build_flow`; `tui::draw_flow`, issue #691,
+design v1 part 3) replaces the tree as screen `2`. What screen `2`
+draws, its track and the opened phase, is §6.3g; its Selected and
+Story panes, further down here, are this section's. **The rail** (`rail::
+build_rail`) is what the All screen's Flow tiles draw, and only
+they: a left-to-right rail of stations and forks
 (`rail::RailItem`), built once per redraw straight off `render::
 Row`s (always the unfolded ones -- the tree screen's own breadcrumb
 and quick-steps folding plays no part here at all) rather than
@@ -2809,15 +2838,17 @@ a usual token figure and a queued tool's own command (`cats`/`usual
 155`/`sleep 1`, §2.3's own folded-loop frame) -- never `iter_0`'s,
 the ahead lane's own template, whose history is a different slot's;
 with not even one pass observed yet, the template is read straight
-from the plan's own loop body instead. At most three of an open
+from the plan's own loop body instead. On a tile at most three of an open
 loop's own lanes ever draw at once -- the window slides to keep the
 selected lane in view the same way the rail itself slides to keep
 Now in view, defaulting to the first running lane with nothing of
-this fork selected. Selecting a pass (`screens::build_selected_pass`)
+this fork selected.
+
+On screen `2`, selecting a pass (`screens::build_selected_pass`)
 or a plain station/decision (`build_focused_step`/`SelectedDecision`)
 drives the Selected pane the same way the Tape's own full-screen view
 already does, falling back to the default pass only when nothing at
-all is selected, or the selection already names one of that loop's
+all is selected, or the selection already names one of a loop's
 own passes -- never for an unrelated station or decision, which
 must show its own pane instead; the Story pane (`flow::build_story`)
 adds one synthesized line per loop start (`⟳ drafts · 3 passes · 2
@@ -2826,34 +2857,28 @@ of a `max_concurrency` it has none of; `--log` writes no event for a
 loop merely starting) and one per unnamed decision's own branch,
 since nothing else ever will for either.
 
-**Keys.** `←→` (`keys::App`'s own `flow_scroll`) scroll the rail,
-turning follow off -- `tui::draw_flow` itself is the only thing
-that knows the rail's own real width, so it (not the key handler)
-turns follow back on once a manual scroll lands Now's own arrow
-back in view, the same way the Tape's own selection rule already
-does. `↑↓`/`j`/`k` move the selected pass over the rail's own `Pass`
-rows, turning follow off the same way, resuming it on their own the
-moment the selection lands back on the pass the Selected pane would
-otherwise default to; `PageUp`/`PageDown`/`Home`/`End`/`g`/`G` are
+**Keys.** `←→` (`keys::App`'s own `flow_scroll`) scroll the rows
+below the track, turning follow off, and select a phase once follow is
+off or the run has ended. `↑↓`/`j`/`k` select one of those rows,
+turning follow off the same way, and back on the moment the selection
+lands back on the row following selects (`App::flow_followed_row`);
+`PageUp`/`PageDown`/`Home`/`End`/`g`/`G` are
 no-ops on Flow (there is no tree left to page or jump through), and
-never touch follow either. `+`/`-` (`flow_open_lanes`/`_fold_lanes`)
-open or fold the *selected* fork's own lanes three at a time --
-whichever loop a selected pass belongs to, or the selected loop
-station itself, falling back to the first loop on the rail with
-nothing selected at all -- never every loop at once. `f` follow;
+never touch follow either. `f` follow;
 `⏎` the same full-screen toggle the Tape and Signal already share,
 armed only while something is actually selected (the same guard
 Signal's own `signal_has_step` is). `z`, `v`, `s`, `l` and `Tab` are
 gone from the Flow, per §4: quick-steps folding and the full-value
 overlay have no Flow-side anatomy to toggle, and there is only ever
-the rail's one list.
+one level's track.
 
-**Sizes.** 100 columns and 30 rows both: three panes, the rail above
-Selected and Story, roughly 31/60 of the lower band's own width
-(scaled from §2.3's own 120-column frame's 62/58 split); below 100
-columns, or a loop four or more lanes wide, those lanes fold into
-their own band (§2.3's own `══ 3 lanes + ══`) regardless of height;
-under the three-pane threshold the Story pane drops, Selected taking
+**Sizes.** 100 columns and 30 rows both: three panes, the track and
+the opened phase (§6.3g, which also says what gives way when they
+don't fit) above Selected and Story, roughly 31/60 of the lower
+band's own width (scaled from §2.3's own 120-column frame's 62/58
+split). On an All tile a loop's lanes fold into a band (`══ 3 lanes
++ ══`) when it is under 100 columns wide or the loop has four or
+more. Under the three-pane threshold the Story pane drops, Selected taking
 the whole lower band; below 80, the Tape's own key bar drops `0-3`
 same as every other screen. `↑↓ Lane` itself drops from the key bar
 below 100 columns too, alongside `Following`, since there is no
@@ -3072,16 +3097,16 @@ allow-listed, the same `gate › reply`-vs-`drafts.iter_1.draft`
 reason as the Tape's own goldens above -- every other cell matches
 exactly, no further allow-list needed.
 
-All three `flow--*` frames (Normal at 120×30 and 80×24, Folded at
-120×30 -- the lanes forced shut with `app.flow_lanes_open`, the key
-`+`/`-` itself would otherwise need a live redraw loop to reach) are
-cell-exact goldens the same way too, in `tui::tape_frame_goldens::
-flow_normal_120x30_matches_the_frame`/`_folded_120x30`/`_normal_
-80x24`, replayed to the same frozen instant and history. Each pins
-the same status-line row the Tape's and Signal's own goldens do,
-the same `gate › reply`-vs-`drafts.iter_1.draft` reason (§3.2's
-status line is shared verbatim) -- every other cell, across all
-three, matches exactly, no further allow-list needed.
+Four `flow--*` frames (`flow--build` at 187×61 and 120×30,
+`flow--check` and `flow--verify` at 187×61) are goldens over the whole
+screen too, in `tui::tape_frame_goldens::flow_build_187x61_matches_
+the_frame` and its siblings (`assert_lanes_frame`), from the recorded
+run in `design/fixtures/lanes/` with its ten earlier runs as history.
+Each names the cells it leaves out, which osi doesn't draw (issue
+#941): usual times and the ETA they give, decisions under their
+phase, a lone agent's rows and `ahead`, and `t Timeline` in the key
+bar; and (issue #956) a running run's cost and the items that name a
+step on the status line.
 
 Engine parity for the rail follows the same pattern issue #635's
 own acceptance item set for the tree (`oscilloscope-core/tests/
@@ -4002,20 +4027,15 @@ the cursor is not actively being scrubbed with ←→, and a scrub still
 moves `selected_path` to follow whichever step the cursor lands on
 (`tui::draw_signal`).
 
-The Flow rail's own stations are reachable from the keyboard
+The Flow's own phases are reachable from the keyboard
 (closing #693's keyboard-selection item): with follow off or the run
 ended, ←→ (`App::flow_select_station`, over `App::
-flow_lane_stations`, `rail::lane_stations`) move between the
-selected lane's own stations in plan order -- a plain station, a
-named or inferred decision and a fork's own host (a loop, a parallel
-`dynamic`) alike. A decision fork never really forks this sequence
-(only one of its own two lanes is ever real), so it flattens its own
-taken lane's stations right in; a loop's or a `dynamic`'s own lanes
-stay their own separate zones, reached only by ↑↓ first, the same as
-before. Following a live run, ←→ still scrolls the rail exactly as
-it already did. On the Flow's level rail (§6.3g), ←→ and ↑↓ reach
-only what the level draws: its own stations in order, and the lanes
-of the band drawn at that level. On the run's own level `■ Start` is
+flow_phase_stations`, `flow_track::Drawn::stations`) move between the
+phases of the level drawn, in plan order. Following a live run, ←→
+scroll the rows below the track instead. ↑↓ (`App::flow_select_lane`,
+over `App::flow_opened_rows`) move between those rows, lanes and calls
+alike (§6.3g). Both reach only what is on the screen, never a row
+counted in `+ 3 more done` or a `Start` that gave way. On the run's own level `■ Start` is
 one of those stations (issue #908): it stands for the run itself,
 under the root's own path `prime` (`rail::start_station`), so `←`
 from the level's first station lands on it, and the Selected pane
@@ -4574,73 +4594,79 @@ being replaced by the next pass's own, and a pass reading its own label.
 - **Once replaced, a run never takes the screen back.** osi keeps every run id this watch has ever switched away from, and never switches to one of them again: a live-state write naming one, however long after the switch -- the replaced run's own process has no way to know it no longer owns the screen, and keeps writing until it notices its own output replaced out from under it or simply exits -- is ignored for the switch, and is not shown. What this doesn't cover: once two engines write into the very same directory, their own `--events` lines land in the very same file, interleaved in whatever order each one appends them, with no run id of their own to tell one engine's lines apart from the other's; only the live state's own `_run_id` carries that separation, which is why a repeated write from an already-replaced run keeps getting ignored by it, but the two engines' own events can't be.
 - Plain `--log` output and `--glance` follow the same switch within one invocation (the TUI's own fallback for when no TUI is available, `--log`'s own non-TTY stream, and `--glance`'s rewritten-in-place line, all driven by the same `observe_tick_watch`): `--log`'s new run's own lines print after its own `■ run started` line, and `--glance`'s line switches to the new run's name, label and clock. Neither keeps running past the point its own run has *ended* cleanly (DESIGN.md's usual "the process exited" rule) -- only a replacement that arrives before that point, while the run it replaces is still going, is ever caught within one invocation. `--glance --once` is unaffected: one read, one line, as before.
 
-### 6.3g The Flow rail's own level (issue #863)
+### 6.3g The Flow's track and the opened phase (issues #863, #941)
 
-The rail no longer flattens the whole plan onto one scrolling track. It draws one
-container's own steps at a time -- while following, the innermost container that holds
-everything running and has more than one step of its own -- with a breadcrumb above it
-naming every loop container between the run's own root and that level, each with its own
-progress, and every other container on the way down that is one of several steps of its
-own parent.
+The Flow draws one container's own steps, its phases, on one track, and opens every running
+phase below it. `oscilloscope_core::track` is the model and `flow_track` in the binary draws
+it; `design/tui-design.md` §2.3 is the design.
 
-`oscilloscope_core::level::choose_level` is the one function this comes down to: starting
-at the run's own root, keep descending into a container's one own child (never stop on a
-container with exactly one step of its own -- "a level that is a `use` child with a single
-step shows its parent" is this rule, not a separate one), or into the one child that is
-both live and itself a container; stop once a container's own children are two or more and
-no single one of them is both live and has steps of its own. A container with several
-live children at once (a parallel `dynamic`/tree loop's own branches) never has a single
-one to descend into, so the walk always stops at the parallel section's own host, never
-inside one branch -- the host is still drawn as a station, with its branches as a lane
-band right after it, the same place a decision's fork or a sequential loop's join already
-sits in the plain station sequence. A container whose own chain of single-child wrappers
-bottoms out at a parallel section, rather than at a plain leaf, is a level of its own there
-too: the section's own station and band draw in the wrapper's place, instead of the walk
-stopping one step short with no band at all -- a `use` holding one tree `dynamic` directly,
-or a sequential loop whose own pass holds one, both reach it this way.
+**The level.** While following, the level is the run's own, whatever runs, and it stays there
+once the run has ended. `enter`, `esc` and `[`/`]` change it by hand. A breadcrumb above the track
+(`level::breadcrumb`) names the way down to it: `run` alone at the run's own level, then every
+loop with its progress (`rounds 2 of ≤6` for a `while` loop reading its bound off
+`loop_progress.total`, `items 5 of 6` for an `each` loop) and every other container that is one
+of two or more steps of its parent (`is_one_of_several_steps`). A lone step's container is left
+out. A breadcrumb that doesn't fit is cut from the left with one `⋯`, keeping the innermost
+segments.
 
-`choose_level` takes the caller's own previous level as a second argument and prefers
-descending into whichever child still holds it once nothing under the current container is
-uniquely live any more -- the one mechanism behind two rules the frames don't separately
-pin down: a moment between two steps (the container itself still reads running, but no one
-child does yet) never pulls the rail back up to the run's own root, and once a run has
-ended -- nothing anywhere reads running any more -- the same fallback freezes the level
-exactly where the run left off. The Flow screen does not keep that frozen level: once the
-run has ended and follow is on, `main.rs` shows the run's own level instead. The breadcrumb (`oscilloscope_core::level::
-breadcrumb`) walks the same ancestor chain and names every `RowKind::Loop` on it (`rounds 2
-of ≤6` for a `while` loop reading its own bound off `loop_progress.total`, `items 5 of 6`
-for an `each` loop), and every other container on the way down that is one of two or more
-direct children of its own parent (`is_one_of_several_steps`: a `use` among other steps, a
-tree dynamic's own branch), with no count of its own -- a parent's lone step still folds
-away before the breadcrumb ever sees it, the same single-child chain [`fold_rows`](#)
-already folds into the rail's own first station label instead, so naming it twice would be
-redundant, not just noisy. The row itself is cut from the left with a single `⋯` once it
-does not fit `tui.rs`'s own breadcrumb width, keeping as many of its own trailing
-(innermost) segments as still do, the same rule the detail pane's own title already follows
-for a different breadcrumb.
+**The track.** `track::build_track` makes one `Phase` per step of the level, in plan order
+(`PlanTree::position`), whichever started first; reports, and an unnamed `if` that only holds
+reports, have none. A phase has a glyph and its name, its wall time below that, and once it has
+finished the tokens of every call under it. A name is never cut: a station is as wide as its widest
+line (`flow_track::track_rows`). When the phases don't fit in one row, `Start` and `End` go first, and then the
+track wraps onto a second row of stations and more. `Start` and `End` are drawn at the run's own
+level only. `▾ Now` stands above the running phase, on the breadcrumb's row when a row of its own
+would leave a running call without one. Once the run has ended (`Track::run_ended`, from the
+header's own status), a phase that never ran, such as one in a branch not taken, is faint and reads
+`not run` where its time would be, and `End` is lit whichever phases ran.
 
-`choose_level`/`breadcrumb` are unit-tested, pure functions operating on the Tape's own
-folded rows; `rail::build_level_rail` is the renderer's own counterpart, one `LevelItem`
-list for a given host path. It gives the run's own root the `Start`/`End` markers
-`build_rail`'s All tiles already use, then walks the host's direct children one at a time
-(`build_level_children`), splicing in an unnamed `if`'s own decision
-(`PlanTree::unnamed_if_decisions`) the same way the flat rail does and merging consecutive
-finished quick steps (`merge_quick_level_steps`, over `fold::is_quick_step`) into one
-station with a count -- unless `enter` already opened that group in place
-(`flow_level_quick_group`, `App::flow_quick_open_target`, kept in `expanded_quick_steps`),
-the same "expand in place" the Tape's own quick-steps row already does, in which case the
-level's rail draws those steps as their own stations instead. A child that is itself worth
-entering as a level (`enters_its_own_level`) but isn't the chosen one collapses to a single station
-(`build_one_level_child`, `collapsed_loop_station` for a loop); a parallel `dynamic`/tree
-loop becomes its own station plus the band right after it (`build_level_band`): every live
-or finished branch or pass is a `BandLane` (`build_band_lane`), and every pass a tree
-loop's own `loop_progress.total` already names but hasn't dispatched yet, or every branch
-the plan already names but the run hasn't started, gets a waiting lane of its own
-(`waiting_pass_lane`) -- running lanes first, then finished, then waiting, plan order
-within each group.
+**The opened phase.** A rule names each running phase, how many calls run in it and, when the
+phase comes down to one loop or `dynamic` (`track::open_phase` passes through containers with one
+step), that section: `⟳ repos · 2 at once`, or `pass 2 of 3` for a sequential loop. `┴` on the
+rule points up at the phase when the phase is on the track's last row. Below the rule:
 
-`enter_level`, `exit_level` and `adjacent_pass` are the three functions the keys come down
-to, each read against the rail's current level rather than the plain selection:
+- a **lane** is a row for each branch or pass of a parallel section: glyph, name, time, and its
+  own steps in plan order with a running loop's count (`● edit_files 3 of 10`). A lane that is
+  itself a parallel section reads `⟳ 2 at once`, with its lanes below it;
+- a **call** is a row for each prompt, tool or agent: its kind and what it is at. Steps that run one
+  after the other, in the phase itself or in a sequential loop's running pass, all have their row
+  (`track::step_rows`); a lane names its own steps in its row, so only the running one has another.
+  A prompt reads `thinking 2.0s` or `writing · 210 t`; a tool the last line of its output, or its
+  command before it has written any; an agent its turn, its open tool with the tool's target, and
+  its context size. The state has no target for an open tool, so
+  `TranscriptView::open_target` reads it from the agent's transcript, only while a tool is open and
+  again only once the file has grown. A finished call shows its tokens, or a tool's last line of
+  output, or `exit N`.
+
+The passes of a loop whose body is one call are calls themselves, one row each. Calls come in one
+order: the running ones in plan order, then the finished ones, latest first, then the waiting ones.
+Among lanes they keep the plan's order. A pass that hasn't started is
+named by the loop's `label:`, else by its item (`pass_name::waiting_pass_name`), and reads
+`pass N` when neither can be told before it starts. A step an earlier run saved, and this one has
+yet to run again, names nothing. The names are rendered once for each state
+(`RunModel::waiting_pass_name`, `note_new_state`), and only for the earliest 500 passes waiting
+(`track::MOST_PANE_ROWS`, more rows than any terminal has): the later ones never get a row. The
+track is built once for each redraw, in time proportional to its rows.
+
+**Too little room.** `track::fit_rows` gives every lane its row first, then the running calls,
+taking from the lane with the most when they don't all fit, and shares what is left among the
+innermost lanes, the ones with the most running calls first. A lane's last row counts the
+calls without a row (`+ 1 more running · 3 more done · 3 waiting`). When not even the lanes fit,
+with one row for the calls of each innermost lane that has any, those that don't run fold: finished
+ones first and then waiting ones (`track::lanes_to_fold`), until every running lane and call has its
+row. Every lane that isn't running folds before any call gives up its row, so the lanes that run
+keep theirs however long the loop. The last row of their group, below the lanes still drawn there,
+counts the folded ones (`+ 40 more lanes done`). When the running lanes alone don't fit either, the
+last row of all counts the rest, lanes and calls apart.
+
+**Selection.** While following, the first running pass or call below the rule is selected, however
+deep it lies (`track::followed_row`): under a branch that holds a tree loop, the loop's first
+running pass, not the branch. With neither running, it is the first running row. `↑↓` start from
+that row, turn follow off, and turn it back on when they land on it again. A lane has the pass pane,
+titled with the branch's name for a branch (`SelectedPass::lane_title`); a call has its step's.
+
+`enter_level`, `exit_level` and `adjacent_pass` are the three functions the level keys come down
+to, each read against the current level rather than the plain selection:
 `App::flow_enter_target`/`flow_exit_target`/`flow_pass_prev`/`flow_pass_next` hold their
 output, refreshed on every rebuild the same way `flow_rows` already is, and `keys.rs`'s own
 `enter`/`esc`/`[`/`]` arms read them ahead of their older, step-level meaning -- a step, a
@@ -4650,60 +4676,21 @@ full-screen, since none of the four ever has a target there. `exit_level`'s own 
 container whose only step is a parallel section: it always continues past the loop itself,
 and past such a single-step wrapper, selecting whichever of the two it finds, the same way
 `enter_level`'s own descent treats both. `adjacent_pass` (`[`/`]`) acts only on a sequential
-loop's own passes -- a tree loop's own lanes share the same `iter_N` path shape but are a
-parallel section's own band, which `[`/`]` never step between; when the neighbouring pass
+loop's own passes -- a tree loop's own passes share the same `iter_N` path shape but are
+lanes, which `[`/`]` never step between; when the neighbouring pass
 has no row at the level's own path (its wrapper not built yet, or it took another branch),
 it falls back to the level `enter` would reach inside that pass, then to the pass itself.
 All four turn follow off, the same way `←→`/`↑↓` already do; `f` turns it back on and returns
-the view to `flow_followed_level`, updated only from `choose_level`'s own output -- never
-from a level `enter`/`esc` picked by hand, which would otherwise leave `f` frozen on that
-hand pick through a quiet moment with nothing live.
+to the run's own level.
 
-`flow_level_resolve_scroll` (`tui.rs`) is the flat rail's own `flow_resolve_scroll`, read
-against the level's own items instead of the whole plan: with follow on, it keeps the Now
-arrow -- or, once the run has ended, the frontier -- in view with the same 60 %-of-the-width
-rule (`flow_level_scroll_to_boundary`); with follow off, a manual scroll or a selection
-landing back on the followed row turns it back on once Now is already in view, otherwise
-the selected station's own column decides the scroll instead.
-
-The design's two new frames (`flow--nested--187x61`, `flow--parallel--187x61`, and their
-120×30/80×24 variants) are golden tests now (`flow_nested_187x61_matches_the_frame`,
-`flow_parallel_187x61_matches_the_frame`, and their sibling sizes), built from a recorded
-run (`design/fixtures/levels/`): a `while` loop of `use` children, each an `each` loop of
-three items with a prompt and two tools, then a four-wide tree `dynamic` of `use` children,
-then a `finally:` step. The three earlier Flow frames (`flow--normal--120x30`,
-`flow--folded--120x30`, `flow--normal--80x24`) were redrawn the same way, row for row,
-against the shipped renderer's own output.
-
-**Station widths (issue #934).** A level station is as wide as its whole name: the glyph, a
-space, the name and one blank cell next to the connector, never narrower than the ten cells
-§2.3 draws (`tui::flow_level_station_full_width`). That holds whenever the level's whole row,
-stations, connectors, forks and bands together, fits the Flow pane inside its border. When it
-doesn't, the longest names are cut to one shared width, the widest that still lets the row fit,
-never below ten cells (`tui::flow_level_station_cap`): a name already that short stays whole,
-and the rail scrolls as §6.3g describes once even ten cells each don't fit. A cut name ends in
-`⋯` (`tui::flow_station_name`). A station's second and third rows are cut to the station's own
-width in display cells, a wide character counting two, so each starts under its own glyph and stops short of the next station. The run's own
-level draws `Start` and `End` as stations too, so a run of eleven steps is thirteen stations
-and twelve connectors: 166 cells at ten cells each, more than a 160-column terminal's Flow
-pane holds, so there its names are cut to ten cells; at 220 columns the same level shows every
-name whole as long as its names average about eleven characters or fewer. Stations inside a
-decision's fork keep their ten cells.
-
-**A finished container's station (issue #934).** A finished `use`, `dynamic` or `try` station
-(`rail::finished_container_headline_detail`) reads how long it took on its second row and its
-whole subtree's tokens on its third, when it has any -- a finished tool station's duration and a
-finished prompt's tokens, for a step made of other steps. A `use` whose own steps have already
-left the state (one with declared `outputs:`) reads the same, never as a container still ahead: its
-tokens are the ones osi kept for those steps (`RunModel::kept_tokens_under`), added up only when
-no step under it in the state has any, and never for a step still there.
-A sequential loop's station keeps its pass count (§6.3g).
-
-**A lane's text (issue #937).** A band lane's text never reaches past the band's closing column.
-An active lane keeps the running station's name and its figure -- a loop's `17 of 30`, any other
-step's elapsed time -- apart (`rail::BandProgress::Active`), and the name is cut with `⋯` to the
-cells the figure leaves (`⟳ edit_e⋯ 17 of 30`, `tui::flow_band_station_text`). Every other lane
-text is cut to the same column.
+The All screen's Flow tiles draw the whole plan flattened onto one scrolling rail instead
+(`rail::build_rail`, `draw_flow_rail_pane`). **A finished container's station (issue #934)** there,
+a finished `use`, `dynamic` or `try` (`rail::finished_container_headline_detail`), reads how long it
+took on its second row and its whole subtree's tokens on its third, when it has any. On the rail
+and the track alike, a `use` whose own steps have already left the state (one with declared
+`outputs:`) keeps its tokens: they are the ones osi kept for those steps
+(`RunModel::kept_tokens_under`), added up only when no step under it in the state has any, and
+never for a step still there.
 
 **A finished pass's time (issue #944).** A loop pass has no times of its own, so its lane reads the
 time from the first start to the last end of the steps under it (`model::subtree_span_s`). A pass
@@ -4712,8 +4699,8 @@ whose steps give no such time shows none, never `0.0s`.
 **A count of passes (issue #938).** Every screen writes a number of passes with
 `format::format_pass_count`: `1 pass`, `3 passes`, `0 of 1 pass`.
 
-**A condition's text (issue #945).** A decision station's third row, and an unnamed `if`'s name,
-draw a CEL expression with no whitespace (`kind!=""`). A model-mode condition is prose: its whole
+**A condition's text (issue #945).** The Selected pane, an All tile's decision station and an
+unnamed `if`'s name draw a CEL expression with no whitespace (`kind!=""`). A model-mode condition is prose: its whole
 template on one line, one space between words, newlines included (`Does this…`,
 `rail::condense_condition`).
 
