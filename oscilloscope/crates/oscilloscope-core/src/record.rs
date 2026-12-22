@@ -24,6 +24,8 @@ pub struct Record {
     pub now: Vec<RecordStep>,
     pub ahead: Vec<AheadPhase>,
     pub handled_failures: usize,
+    /// The phases' steps in the order they are handed rows.
+    pub ranked: Vec<(usize, usize)>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -110,6 +112,11 @@ impl RecordStep {
         )
     }
 
+    /// The rows it takes: its own and its preview's.
+    pub fn rows(&self) -> usize {
+        1 + usize::from(self.preview.is_some())
+    }
+
     fn is_call(&self) -> bool {
         matches!(
             self.kind,
@@ -155,38 +162,57 @@ impl RecordPhase {
     }
 }
 
+/// Every step, as a phase's place in `phases` and its own place there,
+/// in the order they are handed rows: failures and warnings, the
+/// longest calls, then the decisions and reports.
+fn rank_steps(phases: &[RecordPhase]) -> Vec<(usize, usize)> {
+    let step = |&(phase, at): &(usize, usize)| &phases[phase].steps[at];
+    let mut ranked: Vec<(usize, usize)> = (phases.iter().enumerate())
+        .flat_map(|(p, phase)| (0..phase.steps.len()).map(move |at| (p, at)))
+        .collect();
+    // A stable sort: of two steps that took as long, the earlier one.
+    ranked.sort_by(|a, b| {
+        let (a, b) = (step(a), step(b));
+        let time = |step: &RecordStep| step.time_s.unwrap_or(0.0);
+        (a.turn().cmp(&b.turn())).then_with(|| time(b).total_cmp(&time(a)))
+    });
+    ranked
+}
+
 /// Hands `room` rows out over the whole run: which of each phase's steps
-/// have one. The steps of a phase in `opened` all have theirs, whatever
-/// the room, and so does the `selected` step.
+/// have theirs, a preview's row included. The steps of a phase in
+/// `opened` all have theirs, whatever the room, and so does the
+/// `selected` step.
 pub fn hand_out_rows(
-    phases: &[RecordPhase],
+    record: &Record,
     opened: &HashSet<String>,
     selected: Option<&str>,
     room: usize,
 ) -> Vec<HashSet<usize>> {
-    let mut shown: Vec<HashSet<usize>> = vec![HashSet::new(); phases.len()];
-    let mut rest: Vec<(usize, usize, &RecordStep)> = Vec::new();
+    let mut shown: Vec<HashSet<usize>> = vec![HashSet::new(); record.phases.len()];
     let mut room = room;
-    for (p, phase) in phases.iter().enumerate() {
+    for (phase, shown) in record.phases.iter().zip(&mut shown) {
         if opened.contains(&phase.path) {
-            shown[p] = (0..phase.steps.len()).collect();
-            room = room.saturating_sub(phase.steps.len());
-        } else {
-            rest.extend(phase.steps.iter().enumerate().map(|(s, step)| (p, s, step)));
+            shown.extend(0..phase.steps.len());
+            room = room.saturating_sub(phase.steps.iter().map(RecordStep::rows).sum());
         }
     }
-    // A stable sort: of two steps that took as long, the earlier one.
-    rest.sort_by(|(.., a), (.., b)| {
-        let turn = |step: &RecordStep| (Some(step.path.as_str()) != selected, step.turn());
-        turn(a).cmp(&turn(b)).then_with(|| {
-            let time = |step: &RecordStep| step.time_s.unwrap_or(0.0);
-            time(b).total_cmp(&time(a))
-        })
-    });
-    let selected_first =
-        (rest.first()).is_some_and(|(.., step)| Some(step.path.as_str()) == selected);
-    for (p, s, _) in rest.into_iter().take(room.max(selected_first.into())) {
-        shown[p].insert(s);
+    let rest = || {
+        (record.ranked.iter())
+            .map(|&(p, at)| (p, at, &record.phases[p].steps[at]))
+            .filter(|(p, ..)| !opened.contains(&record.phases[*p].path))
+    };
+    let is_selected = |step: &RecordStep| Some(step.path.as_str()) == selected;
+    for (p, at, step) in rest().filter(|(.., step)| is_selected(step)) {
+        shown[p].insert(at);
+        room = room.saturating_sub(step.rows());
+    }
+    for (p, at, step) in rest().filter(|(.., step)| !is_selected(step)) {
+        let Some(left) = room.checked_sub(step.rows()) else {
+            break;
+        };
+        shown[p].insert(at);
+        room = left;
     }
     shown
 }
@@ -337,6 +363,7 @@ pub(crate) fn build_record(ctx: Ctx<'_>, previews_on: bool) -> Record {
                 .map(|p| ahead_phase(&p.name, ctx))
                 .collect()
         },
+        ranked: rank_steps(&phases),
         phases,
         now,
     }
@@ -766,8 +793,14 @@ mod tests {
     /// The names with a row, phase by phase, `-` for a folded one.
     fn handed(opened: &[&str], selected: Option<&str>, room: usize) -> String {
         let phases = two_phases();
+        let record = Record {
+            ranked: rank_steps(&phases),
+            phases,
+            ..Record::default()
+        };
+        let phases = &record.phases;
         let opened = opened.iter().map(|p| p.to_string()).collect();
-        let shown = hand_out_rows(&phases, &opened, selected, room);
+        let shown = hand_out_rows(&record, &opened, selected, room);
         let names = phases.iter().zip(&shown).map(|(phase, shown)| {
             let steps = phase.steps.iter().enumerate();
             let names = steps.map(|(at, s)| if shown.contains(&at) { &*s.name } else { "-" });
@@ -807,6 +840,25 @@ mod tests {
         );
         assert_eq!(handed(&[], Some("prime.then"), 0), "then - - - | - - -");
         assert_eq!(handed(&[], Some("prime.then"), 1), "then - - - | - - -");
+    }
+
+    #[test]
+    fn a_step_with_a_preview_takes_two_rows() {
+        let mut phases = two_phases();
+        phases[0].steps[3].preview = Some(Preview {
+            text: "Edit the list.".to_string(),
+            is_reply_tail: false,
+        });
+        let record = Record {
+            ranked: rank_steps(&phases),
+            phases,
+            ..Record::default()
+        };
+        let shown = |room| hand_out_rows(&record, &HashSet::new(), None, room);
+        assert_eq!(shown(3)[0], HashSet::new());
+        assert_eq!(shown(4)[0], HashSet::from([3]));
+        assert_eq!(shown(4)[1], HashSet::from([1, 2]));
+        assert_eq!(shown(5)[1], HashSet::from([0, 1, 2]));
     }
 
     #[test]

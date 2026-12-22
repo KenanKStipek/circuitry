@@ -5,7 +5,6 @@ use crate::keys::App;
 use crate::theme::Theme;
 use crate::tui::{DrawCtx, tape_deviation_style, tape_head_rule_line, tape_rule_line};
 use oscilloscope_core::format;
-use oscilloscope_core::level::is_under;
 use oscilloscope_core::model::StatusKind;
 use oscilloscope_core::names::{display_width, truncate_display_width_left_marked};
 use oscilloscope_core::record::{
@@ -165,11 +164,10 @@ pub(crate) fn lines(
         most: Most::default(),
         ctx,
     };
-    let row_height = |step: &RecordStep| 1 + usize::from(step.preview.is_some());
 
     let list = height.saturating_sub(1);
     let half = list.saturating_sub(record.phases.len()) / 2;
-    let now_heights: usize = record.now.iter().map(row_height).sum();
+    let now_heights: usize = record.now.iter().map(RecordStep::rows).sum();
     let most_now = if now_heights <= half {
         record.now.len()
     } else {
@@ -199,56 +197,47 @@ pub(crate) fn lines(
             .own_call
             .as_ref()
             .filter(|c| !now_paths.contains(&c.path));
-        own.map_or(1, row_height)
+        own.map_or(1, RecordStep::rows)
     });
     let phase_rows = phase_rows.sum::<usize>();
-    let mut step_room = room.saturating_sub(phase_rows);
-    let above = loop {
-        let shown =
-            record::hand_out_rows(&record.phases, &app.tape_opened, rows.selected, step_room);
-        let steps = |p: usize| {
-            let steps = record.phases[p].steps.iter().enumerate();
-            let of = &shown[p];
-            steps.filter(move |(at, _)| of.contains(at)).map(|(_, s)| s)
-        };
-        let all_steps = || (0..record.phases.len()).flat_map(steps);
-        let handed = |s: &&RecordStep| !app.tape_opened.iter().any(|p| is_under(p, &s.path));
-        let taken = phase_rows + all_steps().map(row_height).sum::<usize>();
-        if taken > room && step_room > 0 && all_steps().any(|s| handed(&s)) {
-            step_room -= 1;
-            continue;
-        }
-        rows.most = Most {
-            time_s: all_steps().filter_map(|s| s.time_s).fold(0.0, f64::max),
-            tokens: all_steps().filter_map(|s| s.tokens).max().unwrap_or(0),
-            usd: all_steps().filter_map(|s| s.cost.usd).fold(0.0, f64::max),
-        };
-        let mut above: Vec<(Option<String>, Line<'static>)> = Vec::new();
-        for (p, phase) in record.phases.iter().enumerate() {
-            let runs_below = now_paths.contains(&phase.path);
-            above.push((
-                (!runs_below).then(|| phase.path.clone()),
-                rows.phase_row(phase, &shown[p], !runs_below),
-            ));
-            let own = phase.own_call.as_ref().filter(|_| !runs_below);
-            above.extend(
-                own.and_then(|c| c.preview.as_ref())
-                    .map(|p| (None, rows.preview(p, 2))),
-            );
-            for step in steps(p) {
-                let listed = above
-                    .iter()
-                    .any(|(path, _)| path.as_ref() == Some(&step.path));
-                above.push((
-                    (!listed).then(|| step.path.clone()),
-                    rows.step_row(step, !listed),
-                ));
-                let preview = step.preview.as_ref();
-                above.extend(preview.map(|p| (None, rows.preview(p, 4))));
-            }
-        }
-        break above;
+    let step_room = room.saturating_sub(phase_rows);
+    let shown = record::hand_out_rows(record, &app.tape_opened, rows.selected, step_room);
+    let steps = |p: usize| {
+        let steps = record.phases[p].steps.iter().enumerate();
+        let of = &shown[p];
+        steps.filter(move |(at, _)| of.contains(at)).map(|(_, s)| s)
     };
+    let all_steps = || (0..record.phases.len()).flat_map(steps);
+    rows.most = Most {
+        time_s: all_steps().filter_map(|s| s.time_s).fold(0.0, f64::max),
+        tokens: all_steps().filter_map(|s| s.tokens).max().unwrap_or(0),
+        usd: all_steps().filter_map(|s| s.cost.usd).fold(0.0, f64::max),
+    };
+    let mut above: Vec<(Option<String>, Line<'static>)> = Vec::new();
+    let mut listed: HashSet<&str> = HashSet::new();
+    for (p, phase) in record.phases.iter().enumerate() {
+        let runs_below = now_paths.contains(&phase.path);
+        if !runs_below {
+            listed.insert(&phase.path);
+        }
+        above.push((
+            (!runs_below).then(|| phase.path.clone()),
+            rows.phase_row(phase, &shown[p], !runs_below),
+        ));
+        let own = phase.own_call.as_ref().filter(|_| !runs_below);
+        let own = own.and_then(|c| c.preview.as_ref());
+        above.extend(own.map(|p| (None, rows.preview(p, 2))));
+        for step in steps(p) {
+            // A decision's report has the decision's path.
+            let is_first = listed.insert(&step.path);
+            above.push((
+                is_first.then(|| step.path.clone()),
+                rows.step_row(step, is_first),
+            ));
+            let preview = step.preview.as_ref();
+            above.extend(preview.map(|p| (None, rows.preview(p, 4))));
+        }
+    }
 
     app.tape_phases = (screen.record.phases.iter())
         .filter(|p| !p.steps.is_empty())

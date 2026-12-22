@@ -3779,6 +3779,47 @@ fn quick_steps_what(row: &Row, members: &[Row]) -> String {
 #[allow(clippy::too_many_arguments)]
 pub fn build_tape(
     rows: &[Row],
+    unfolded_rows: &[Row],
+    header: &crate::render::Header,
+    flat: &BTreeMap<String, NodeMeta>,
+    plan: &PlanTree,
+    model: &RunModel,
+    state: Option<&Value>,
+    selected_path: Option<&str>,
+    previews_on: bool,
+    now: &str,
+) -> TapeScreen {
+    let ctx = crate::rail::Ctx {
+        flat,
+        plan,
+        unfolded_rows,
+        header,
+        state,
+        model,
+        now,
+    };
+    let mut screen = build_tape_items(
+        rows,
+        unfolded_rows,
+        header,
+        flat,
+        plan,
+        model,
+        state,
+        selected_path,
+        previews_on,
+        now,
+    );
+    let previews_on = previews_on && matches!(screen.head, TapeHead::Normal);
+    screen.record = crate::record::build_record(ctx, previews_on);
+    screen
+}
+
+/// [`build_tape`] with an empty [`TapeScreen::record`], for a tile,
+/// which draws only the rest.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_tape_items(
+    rows: &[Row],
     // Issue #704 rule 4: `[`/`]` steps to any effect in plan order,
     // folded or not (`App::fullscreen_step`'s own candidates are
     // `App::flow_rows`, always unfolded) -- a row folding away (a
@@ -4397,21 +4438,8 @@ pub fn build_tape(
         _ => None,
     };
 
-    let record = crate::record::build_record(
-        crate::rail::Ctx {
-            flat,
-            plan,
-            unfolded_rows,
-            header,
-            state,
-            model,
-            now,
-        },
-        previews_on,
-    );
-
     TapeScreen {
-        record,
+        record: Default::default(),
         unit,
         items,
         done,

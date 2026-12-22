@@ -656,7 +656,7 @@ pub fn build_tile(
     let mut largest_received = 0u64;
     let screen = match screen_kind {
         Screen::Tape => {
-            let mut tape = crate::screens::build_tape(
+            let mut tape = crate::screens::build_tape_items(
                 &rendered.rows,
                 &rendered.unfolded_rows,
                 &rendered.header,
@@ -698,7 +698,7 @@ pub fn build_tile(
             // built the same way a Tape tile's own screen is, then
             // read back out of its `items` rather than re-deriving
             // any of that here.
-            let mut tape_for_now_pane = crate::screens::build_tape(
+            let mut tape_for_now_pane = crate::screens::build_tape_items(
                 &rendered.rows,
                 &rendered.unfolded_rows,
                 &rendered.header,
