@@ -1754,15 +1754,19 @@ time of every waiting phase that did work in at least half of the pool's
 runs. A waiting phase that did work in fewer, but in at least one, is
 named after the time on the Totals row instead: `ETA 17:49:29, +17s if
 fix runs (4 of 10)`. A phase the run went past, or on the branch it
-didn't take, isn't waiting. An ended run shows its end time. With no
-usual time for any phase there is no ETA.
+didn't take, isn't waiting. An ended run shows its end time, so the
+`tape--ended--120x30` and `tape--failed--120x30` frames, which were drawn
+with `ETA —`, now show `12:50:52` and `12:48:49`, their runs' end times.
+With no usual time for any phase there is no ETA: the row reads `ETA —`,
+for an ended run too.
 
 **`% Usual`** (`Header::usual_dev_pct`) is one figure on every screen:
 what the finished steps that have a usual figure used, against the sum
 of those figures. A step without one is on neither side, and neither is
 a step history only knows as part of `(other)`. Once the run has ended
-it is the whole run against the usual run, or still the steps' figure
-when this version of the document has too few runs to have a usual one.
+it is the whole run against the usual run. An ended run whose version of
+the document has fewer than three runs has no usual run to compare with,
+and keeps the finished steps' figure.
 
 **The run's cost** (`Header::cost`) is `runtime.last_run.totals.cost_usd`
 once the engine has written it, else the sum over the calls osi has seen
