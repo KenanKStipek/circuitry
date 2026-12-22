@@ -424,7 +424,7 @@ pub fn read_finished_entries(dir: &Path) -> Vec<RegistryEntry> {
                 Some((ended_at, entry))
             })
             .collect();
-    finished.sort_by(|a, b| b.0.cmp(&a.0));
+    finished.sort_by_key(|(ended_at, _)| std::cmp::Reverse(*ended_at));
     finished.into_iter().map(|(_, entry)| entry).collect()
 }
 

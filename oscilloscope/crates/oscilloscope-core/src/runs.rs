@@ -1,0 +1,489 @@
+//! The Runs screen's own model (`tui-design.md` §2.5): every run osi
+//! knows of in three groups, and what each run's rows say. The track,
+//! the lanes and the calls are the Flow's ([`crate::track`]).
+
+use std::collections::{BTreeMap, HashSet};
+
+use serde_json::Value;
+
+use crate::format::{format_duration, format_usual_time};
+use crate::history::{HistoryRecord, Outcome};
+use crate::model::{NodeMeta, RunModel, StatusKind};
+use crate::phase::PhaseUsual;
+use crate::plan::PlanTree;
+use crate::rail::{Ctx, pass_display_name};
+use crate::render::{Header, Row};
+use crate::screens::SignalLastFinished;
+use crate::track::{Doing, OpenRow, Track, is_live};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunState {
+    Running,
+    Ended,
+    Failed,
+}
+
+/// A step that failed.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FailedStep {
+    /// The innermost pass it ran in, else the step: `coverage`.
+    pub name: String,
+    /// `check › coverage repo-b`.
+    pub place: String,
+    pub error: Option<String>,
+    pub handled: bool,
+}
+
+/// A run of the first two groups.
+#[derive(Debug, Clone)]
+pub struct RunBlock {
+    /// The run's id, or its state file's path before the id is known:
+    /// what the cursor stays on when the rows move.
+    pub key: String,
+    /// Its `--label`, else the document's name and the generated one.
+    pub name: String,
+    pub document: String,
+    pub state: RunState,
+    pub header: Header,
+    pub started_at: Option<String>,
+    pub ended_at: Option<String>,
+    pub track: Track,
+    pub failed: Vec<FailedStep>,
+    pub last_finished: Option<SignalLastFinished>,
+}
+
+/// A run of the history that isn't among the finished ones.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EarlierRun {
+    pub key: String,
+    pub name: String,
+    pub document: String,
+    pub outcome: Outcome,
+    pub ended_at: String,
+    pub wall_s: f64,
+    pub tokens: u64,
+    pub cost_usd: Option<f64>,
+    pub effects: u64,
+    pub run_dir: Option<String>,
+    /// Its run directory is still there, so `enter` can open it.
+    pub openable: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct RunsScreen {
+    pub running: Vec<RunBlock>,
+    pub finished: Vec<RunBlock>,
+    pub earlier: Vec<EarlierRun>,
+}
+
+impl RunsScreen {
+    /// The three groups in their order: running runs first started
+    /// first, the others latest end first.
+    pub fn new(blocks: Vec<RunBlock>, earlier: Vec<EarlierRun>) -> Self {
+        let instant = |ts: &Option<String>| ts.as_deref().and_then(crate::diff::parse_instant);
+        let (mut running, mut finished): (Vec<_>, Vec<_>) = blocks
+            .into_iter()
+            .partition(|block| block.state == RunState::Running);
+        running.sort_by_key(|run| {
+            let started = instant(&run.started_at);
+            (started.is_none(), started)
+        });
+        finished.sort_by_key(|run| std::cmp::Reverse(instant(&run.ended_at)));
+        RunsScreen {
+            running,
+            finished,
+            earlier,
+        }
+    }
+
+    pub fn count(&self, state: RunState) -> usize {
+        let blocks = self.running.iter().chain(&self.finished);
+        blocks.filter(|run| run.state == state).count()
+    }
+
+    /// Every run's key, from the top.
+    pub fn keys(&self) -> Vec<&str> {
+        let blocks = self.running.iter().chain(&self.finished);
+        blocks
+            .map(|run| run.key.as_str())
+            .chain(self.earlier.iter().map(|run| run.key.as_str()))
+            .collect()
+    }
+
+    /// The newest finished step across the runs, with its run's name.
+    pub fn newest_finished(&self) -> Option<(String, SignalLastFinished)> {
+        let blocks = self.running.iter().chain(&self.finished);
+        let entries: Vec<_> = blocks
+            .map(|run| (run.name.clone(), run.last_finished.clone()))
+            .collect();
+        crate::multi::newest_finished_across_runs(&entries)
+    }
+}
+
+/// The history's runs, latest end first, without those `shown` in the
+/// groups above.
+pub fn earlier_runs(
+    records: &[HistoryRecord],
+    shown: &HashSet<String>,
+    run_dir_exists: &dyn Fn(&str) -> bool,
+) -> Vec<EarlierRun> {
+    let ids: Vec<(Option<&str>, Option<&str>)> = records
+        .iter()
+        .map(|r| (r.label.as_deref(), Some(r.run_id.as_str())))
+        .collect();
+    let generated = crate::names::disambiguated_names(&ids);
+    let mut runs: Vec<EarlierRun> = records
+        .iter()
+        .zip(generated)
+        .filter(|(record, _)| !shown.contains(&record.run_id))
+        .map(|(record, generated)| {
+            let document = file_name(&record.document);
+            EarlierRun {
+                key: record.run_id.clone(),
+                name: run_label(record.label.as_deref(), &document, generated.as_deref()),
+                document,
+                outcome: record.outcome,
+                ended_at: record.ended_at.clone(),
+                wall_s: record.wall_s,
+                tokens: record.tokens_sent + record.tokens_received,
+                cost_usd: record.cost_usd,
+                effects: record.effects_run,
+                run_dir: record.run_dir.clone(),
+                openable: record.run_dir.as_deref().is_some_and(run_dir_exists),
+            }
+        })
+        .collect();
+    runs.sort_by_key(|run| std::cmp::Reverse(crate::diff::parse_instant(&run.ended_at)));
+    runs
+}
+
+pub fn file_name(path: &str) -> String {
+    let name = std::path::Path::new(path).file_name();
+    name.map_or_else(|| path.to_string(), |n| n.to_string_lossy().into_owned())
+}
+
+/// The RUN column: the label, else the document without its extension
+/// and the generated name, `change · misty-spruce`.
+pub fn run_label(label: Option<&str>, document: &str, generated: Option<&str>) -> String {
+    if let Some(label) = label {
+        return label.to_string();
+    }
+    let stem = document
+        .strip_suffix(".yml")
+        .or_else(|| document.strip_suffix(".yaml"))
+        .unwrap_or(document);
+    match generated {
+        Some(name) => format!("{stem} · {name}"),
+        None => stem.to_string(),
+    }
+}
+
+/// The steps that failed, in plan order: the calls themselves, not the
+/// loops and phases a failure passed through.
+#[allow(clippy::too_many_arguments)]
+pub fn failed_steps(
+    rows: &[Row],
+    flat: &BTreeMap<String, NodeMeta>,
+    plan: &PlanTree,
+    header: &Header,
+    state: Option<&Value>,
+    model: &RunModel,
+    now: &str,
+) -> Vec<FailedStep> {
+    let ctx = Ctx {
+        flat,
+        plan,
+        unfolded_rows: rows,
+        header,
+        state,
+        model,
+        now,
+    };
+    let failed: Vec<&Row> = rows
+        .iter()
+        .filter(|r| {
+            matches!(
+                r.status.kind,
+                StatusKind::Failed | StatusKind::FailedHandled
+            )
+        })
+        .collect();
+    let has_failed_child = |path: &str| {
+        failed.iter().any(|r| {
+            r.path
+                .strip_prefix(path)
+                .is_some_and(|rest| rest.starts_with('.'))
+        })
+    };
+    failed
+        .iter()
+        .filter(|row| !has_failed_child(&row.path))
+        .filter_map(|row| {
+            let relative = row.path.strip_prefix("prime.")?;
+            let (phase, below) = relative.split_once('.').unwrap_or((relative, ""));
+            let mut path = format!("prime.{phase}");
+            let mut passes = Vec::new();
+            for part in below.split('.').filter(|part| !part.is_empty()) {
+                let index = part.strip_prefix("iter_").and_then(|n| n.parse().ok());
+                if let Some(index) = index {
+                    passes.insert(0, pass_display_name(&path, index, &ctx));
+                }
+                path = format!("{path}.{part}");
+            }
+            let step = relative.rsplit('.').next().unwrap_or(relative);
+            let name = passes.first().cloned().unwrap_or_else(|| step.to_string());
+            let place = match (passes.is_empty(), below.is_empty()) {
+                (false, _) => format!("{phase} › {}", passes.join(" ")),
+                (true, false) => format!("{phase} › {step}"),
+                (true, true) => phase.to_string(),
+            };
+            Some(FailedStep {
+                name,
+                place,
+                error: flat.get(&row.path).and_then(|node| node.error.clone()),
+                handled: row.status.kind == StatusKind::FailedHandled,
+            })
+        })
+        .collect()
+}
+
+/// Where a run is, for the track drawn as one row: `7/10`, and the
+/// phase it is in with its time so far and its usual one.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Place {
+    pub at: usize,
+    pub of: usize,
+    /// None once every phase is over.
+    pub phase: Option<(String, String)>,
+}
+
+pub fn place(track: &Track, usual: &[PhaseUsual]) -> Place {
+    let of = track.phases.len();
+    let failed = || {
+        track
+            .phases
+            .iter()
+            .position(|p| p.status == StatusKind::Failed)
+    };
+    let running = track.phases.iter().position(|p| is_live(p.status));
+    let Some(index) = running.or_else(failed) else {
+        let over = |status| matches!(status, StatusKind::Done | StatusKind::FailedHandled);
+        let at = track.phases.iter().filter(|p| over(p.status)).count();
+        return Place {
+            at,
+            of,
+            phase: None,
+        };
+    };
+    let phase = &track.phases[index];
+    let mut time = phase.time_s.map(format_duration).unwrap_or_default();
+    if running.is_some() {
+        if let Some(usual_s) = usual_of(&phase.name, usual).and_then(|u| u.usual_s) {
+            time.push_str(&format!(" of ~{}", format_usual_time(usual_s)));
+        }
+    }
+    Place {
+        at: index + 1,
+        of,
+        phase: Some((phase.name.clone(), time)),
+    }
+}
+
+fn usual_of<'a>(name: &str, usual: &'a [PhaseUsual]) -> Option<&'a PhaseUsual> {
+    usual.iter().find(|u| u.name == name)
+}
+
+/// The phases still ahead, each with its usual time: `("fix", "~17s in
+/// 4 of 10")`. A phase that did work in most runs has the time alone.
+pub fn ahead(track: &Track, usual: &[PhaseUsual]) -> Vec<(String, String)> {
+    let current = track.phases.iter().rposition(|p| is_live(p.status));
+    let ahead = track.phases.iter().skip(current.map_or(0, |i| i + 1));
+    ahead
+        .filter(|phase| phase.time_s.is_none())
+        .map(|phase| {
+            let figure = usual_of(&phase.name, usual).and_then(|u| Some((u, u.usual_s?)));
+            let text = figure.map_or_else(String::new, |(u, usual_s)| {
+                let time = format_usual_time(usual_s);
+                let time = if usual_s < 1.0 {
+                    time
+                } else {
+                    format!("~{time}")
+                };
+                if u.worked_runs * 2 >= u.runs {
+                    time
+                } else {
+                    format!("{time} in {} of {}", u.worked_runs, u.runs)
+                }
+            });
+            (phase.name.clone(), text)
+        })
+        .collect()
+}
+
+/// A row for each innermost lane of the running phases.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LaneRow<'a> {
+    /// `inspect › repo-a`.
+    pub name: String,
+    pub row: &'a OpenRow,
+    /// The loop its passes are done in and `3 of 10`.
+    pub passes: Option<(&'a str, &'a str)>,
+    pub running: Vec<&'a OpenRow>,
+}
+
+impl LaneRow<'_> {
+    pub fn longest(&self) -> Option<&OpenRow> {
+        longest(&self.running)
+    }
+}
+
+/// The call of `calls` running longest, the first of those whose times
+/// read the same to a tenth of a second.
+pub fn longest<'a>(calls: &[&'a OpenRow]) -> Option<&'a OpenRow> {
+    let time = |call: &OpenRow| (call.time_s.unwrap_or(0.0) * 10.0).round();
+    calls.iter().copied().reduce(
+        |best, call| {
+            if time(call) > time(best) { call } else { best }
+        },
+    )
+}
+
+pub fn lane_rows(track: &Track) -> Vec<LaneRow<'_>> {
+    let mut out = Vec::new();
+    for opened in &track.opened {
+        push_lanes(&opened.rows, "", &mut out);
+    }
+    out
+}
+
+fn push_lanes<'a>(rows: &'a [OpenRow], above: &str, out: &mut Vec<LaneRow<'a>>) {
+    for row in rows.iter().filter(|row| is_live(row.status)) {
+        let name = if above.is_empty() {
+            row.name.clone()
+        } else {
+            format!("{above} › {}", row.name)
+        };
+        let is_call = |row: &OpenRow| matches!(row.doing, Doing::Call(..));
+        if !is_call(row) && row.children.iter().any(|child| !is_call(child)) {
+            push_lanes(&row.children, &name, out);
+            continue;
+        }
+        let passes = match &row.doing {
+            Doing::Steps(steps) => steps
+                .iter()
+                .find(|step| is_live(step.status))
+                .and_then(|step| Some((step.name.as_str(), step.count.as_deref()?))),
+            _ => None,
+        };
+        let calls = if is_call(row) {
+            std::slice::from_ref(row)
+        } else {
+            &row.children
+        };
+        out.push(LaneRow {
+            name,
+            row,
+            passes,
+            running: calls.iter().filter(|call| is_live(call.status)).collect(),
+        });
+    }
+}
+
+/// How long ago `ts` was, or how far ahead it is: whole seconds.
+pub fn seconds_between(from: &str, to: &str) -> Option<f64> {
+    let (from, to) = (
+        crate::diff::parse_instant(from)?,
+        crate::diff::parse_instant(to)?,
+    );
+    Some((to - from).num_milliseconds() as f64 / 1000.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn block(key: &str, state: RunState, started: &str, ended: Option<&str>) -> RunBlock {
+        let rendered = crate::render::build(
+            "doc.yml",
+            "cof",
+            &PlanTree::empty(),
+            &mut RunModel::new(),
+            None,
+            crate::model::ProcessState::Running,
+            0.0,
+            started,
+            &[],
+        );
+        RunBlock {
+            key: key.to_string(),
+            name: key.to_string(),
+            document: "doc.yml".to_string(),
+            state,
+            header: rendered.header,
+            started_at: Some(started.to_string()),
+            ended_at: ended.map(str::to_string),
+            track: Track::default(),
+            failed: Vec::new(),
+            last_finished: None,
+        }
+    }
+
+    #[test]
+    fn running_runs_come_first_started_first_and_finished_ones_latest_end_first() {
+        let screen = RunsScreen::new(
+            vec![
+                block("late", RunState::Running, "2026-01-01T00:02:00Z", None),
+                block(
+                    "old end",
+                    RunState::Ended,
+                    "2026-01-01T00:00:00Z",
+                    Some("2026-01-01T00:03:00Z"),
+                ),
+                block("early", RunState::Running, "2026-01-01T00:01:00Z", None),
+                block(
+                    "new end",
+                    RunState::Failed,
+                    "2026-01-01T00:00:00Z",
+                    // 00:04 in UTC: compared as an instant, not as text.
+                    Some("2026-01-01T02:04:00+02:00"),
+                ),
+            ],
+            Vec::new(),
+        );
+        assert_eq!(screen.keys(), ["early", "late", "new end", "old end"]);
+        assert_eq!(screen.count(RunState::Running), 2);
+        assert_eq!(screen.count(RunState::Ended), 1);
+        assert_eq!(screen.count(RunState::Failed), 1);
+    }
+
+    #[test]
+    fn a_run_that_ends_moves_once_to_the_top_of_the_finished_ones() {
+        let at = |m: u32| format!("2026-01-01T00:0{m}:00Z");
+        let others = || {
+            vec![
+                block("b", RunState::Running, &at(2), None),
+                block("c", RunState::Failed, &at(0), Some(&at(3))),
+            ]
+        };
+        let with = |a: RunBlock| {
+            let mut blocks = others();
+            blocks.push(a);
+            RunsScreen::new(blocks, Vec::new())
+        };
+        let before = with(block("a", RunState::Running, &at(1), None));
+        assert_eq!(before.keys(), ["a", "b", "c"]);
+        let after = with(block("a", RunState::Ended, &at(1), Some(&at(4))));
+        assert_eq!(after.keys(), ["b", "a", "c"]);
+    }
+
+    #[test]
+    fn a_run_without_a_label_has_its_document_and_generated_name() {
+        let name = |label, generated| run_label(label, "change.yml", generated);
+        assert_eq!(
+            name(Some("Cart totals"), Some("misty-spruce")),
+            "Cart totals"
+        );
+        assert_eq!(name(None, Some("misty-spruce")), "change · misty-spruce");
+        assert_eq!(name(None, None), "change");
+    }
+}

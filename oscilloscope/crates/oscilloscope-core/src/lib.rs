@@ -31,6 +31,7 @@ pub mod plan;
 pub mod rail;
 pub mod registry;
 pub mod render;
+pub mod runs;
 pub mod screens;
 pub mod select;
 pub mod store;
