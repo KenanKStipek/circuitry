@@ -1418,6 +1418,41 @@ mod tests {
     }
 
     #[test]
+    fn the_lanes_fixtures_calls_are_in_order_of_their_tokens() {
+        let calls = lanes_spending("verify").calls;
+        let names: Vec<String> = calls.iter().map(|call| call.name()).collect();
+        assert_eq!(
+            names,
+            [
+                "build › edit_files ×22",
+                "check › files ×22",
+                "plan › write_plan",
+                "fix › fix_findings",
+                "verify › walk_through",
+                "build › plan_files ×2",
+                "intake › needs_plan",
+            ]
+        );
+        let tokens: Vec<u64> = calls.iter().map(|call| call.spend.tokens).collect();
+        assert!(tokens.is_sorted_by(|a, b| a >= b), "{tokens:?}");
+    }
+
+    /// Its figures are those its `meta.live` has so far.
+    #[test]
+    fn a_running_agent_has_its_row_from_what_it_reports_so_far() {
+        let calls = lanes_spending("verify").calls;
+        let agent = calls.iter().find(|call| call.spend.running > 0).unwrap();
+        assert_eq!(agent.name(), "verify › walk_through");
+        assert_eq!(agent.kind_text(), "agent · running · staged/verifier");
+        assert_eq!(agent.status, StatusKind::Running);
+        assert_eq!(agent.spend.tokens, 101_392 + 470);
+        assert_eq!(agent.spend.turns, 4);
+        assert_eq!(agent.spend.cost_usd, Some(0.119375));
+        assert_eq!(agent.context, Some((Some(18_400), 30_336)));
+        assert_eq!(agent.cached, Some(71_056.0 / 101_392.0));
+    }
+
+    #[test]
     fn nothing_is_ahead_of_a_run_that_has_ended() {
         let spending = lanes_spending("ended");
         assert!(spending.ended);
