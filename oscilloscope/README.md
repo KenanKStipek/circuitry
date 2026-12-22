@@ -239,8 +239,9 @@ full osi per run:
 
 - **Screens:** `0`-`3` set every tile's own screen at once (the same four
   screens the terminal UI section below describes, one per tile). A Tape
-  tile keeps the Tape's own order without the clock column or a detail
-  pane, folding whatever doesn't fit into `… n earlier`/`… n more`. A
+  tile has an order of its own (the finished steps, the running ones,
+  then those ahead) without the clock column or a detail pane, folding
+  whatever doesn't fit into `… n earlier`/`… n more`. A
   Signal tile is a fixed fifteen-row chart on a scale every tile shares
   (the smallest round top at or above 1.5× the largest single finished
   effect's own tokens anywhere on the grid, growing only), its own sent
