@@ -888,10 +888,19 @@ The status line is one line under the body: the newest finished step with its to
 watches a run (on Runs, across the runs, after the run's name); with nothing running, what the screen is doing. It
 names the step by its phase, its items and itself, never by `iter_N`: `build › repo-a › edit_files ›
 src/orders/mapper.cs › edit finished · ↑28.5k ↓238 · 0.4s ago`. A pass is its label, else its item, else `pass N`;
-loops and parallel sections aren't named, but for a loop inside another loop's pass (`edit_files`). When the line is
-too narrow, the parts between the phase and the item become one `⋯`, `build › ⋯ › src/orders/mapper.cs › edit
-finished`, and then the tokens go (`runs--five--80x24`). It never carries key instructions. The key bar is the last
-line: keys in the accent colour, labels in Title Case, `? Help  q Quit` at the right.
+below the phase, loops and parallel sections aren't named, but for a loop inside another loop's pass (`edit_files`).
+When the line is too narrow, it is cut in this order, only as far as needed:
+
+1. the parts between the phase and the last item become one `⋯`: `build › ⋯ › src/orders/mapper.cs › edit finished`;
+2. the tokens go (`runs--five--80x24`);
+3. what stands between the last item and the step's own name becomes `⋯`: `build › repo-a › ⋯ › clean finished`;
+4. the phase goes, a leading `⋯ ›` in its place: `⋯ › src/orders/mapper.cs › edit finished`;
+5. the age goes, and then, on Runs, the end of the run's name (all of it, with its ` · `, under four cells);
+6. the item loses its folders, as on the Tape (§2.1): `⋯ › ⋯/mapper.cs › edit finished`;
+7. the line ends with `⋯`.
+
+The line never carries key instructions. The key bar is the last line: keys in the accent colour, labels in Title
+Case, `? Help  q Quit` at the right.
 
 ### 3.3 Totals row
 

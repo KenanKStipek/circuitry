@@ -467,7 +467,6 @@ fn draw_tape_status_line(
     ctx: &DrawCtx,
     now: &str,
 ) {
-    use oscilloscope_core::screens::TapeItem;
     if let Some(notice) = plan_notice {
         draw_plan_notice_status_line(frame, area, notice, ctx);
         return;
@@ -489,74 +488,101 @@ fn draw_tape_status_line(
         frame.render_widget(Paragraph::new(Line::from(spans)), area);
         return;
     }
-    // §3.2's "the newest finished step", a loop pass's own leaf
-    // (`iter_N`'s own `draft`/`pause`, say) included: `screen.items`
-    // is already in finish order while the run is live, so the last
-    // `Done`/`FailedHandled` row scanning from the end is literally
-    // whichever step finished most recently by the clock.
-    let last = screen.items.iter().rev().find_map(|item| match item {
-        TapeItem::Row(row)
-            if matches!(
-                row.status.kind,
-                StatusKind::Done | StatusKind::FailedHandled
-            ) =>
-        {
-            Some(row)
-        }
-        _ => None,
-    });
-    let Some(row) = last else {
+    // §5: 60-79 columns drops the tokens, the same "info column"
+    // narrowing the list's own rows get.
+    let line = FinishedStepLine {
+        last: screen.last_finished.as_ref(),
+        run: None,
+        tokens: !narrow,
+        trailer: "",
+        dialog_open,
+    };
+    draw_finished_step_line(frame, area, &line, now, ctx);
+}
+
+/// What the status line (§3.2) says of the newest finished step.
+struct FinishedStepLine<'a> {
+    last: Option<&'a oscilloscope_core::screens::SignalLastFinished>,
+    /// The step's run, on a screen of several.
+    run: Option<&'a str>,
+    tokens: bool,
+    /// Drawn after the age, and never cut.
+    trailer: &'a str,
+    /// Under a dialog every word is `fg.faint`; the blank after them
+    /// keeps its brightness.
+    dialog_open: bool,
+}
+
+/// The newest finished step with its tokens and age, on every screen.
+/// Too narrow a line shortens the step's name and drops the tokens
+/// and the age ([`oscilloscope_core::step_name::StepName::fit`]). The
+/// run's name is cut before the step's item is.
+fn draw_finished_step_line(
+    frame: &mut Frame,
+    area: Rect,
+    line: &FinishedStepLine<'_>,
+    now: &str,
+    ctx: &DrawCtx,
+) {
+    use oscilloscope_core::format::{format_duration, format_tokens_arrow};
+    use oscilloscope_core::names::{display_width, truncate_display_width};
+    let Some(last) = line.last else {
         frame.render_widget(Paragraph::new(Line::from("")), area);
         return;
     };
-    let glyph = tape_glyph(row.kind, row.status.kind);
-    let age = row
-        .ts
-        .as_deref()
-        .and_then(|t| oscilloscope_core::observe::duration_seconds(t, now));
-    // §5: 60-79 columns drops the tokens, the same "info column"
-    // narrowing the list's own rows get.
-    let tokens = row
+    let tokens = last
         .tokens
-        .total()
-        .filter(|_| row.tokens.sent.is_some() && !narrow)
-        .map(|_| {
+        .filter(|_| line.tokens)
+        .map(|(sent, received)| {
             format!(
                 " · ↑{} ↓{}",
-                oscilloscope_core::format::format_tokens_arrow(row.tokens.sent.unwrap_or(0)),
-                oscilloscope_core::format::format_tokens_arrow(row.tokens.received.unwrap_or(0))
+                format_tokens_arrow(sent),
+                format_tokens_arrow(received)
             )
         })
         .unwrap_or_default();
-    let age_text = age
-        .map(|a| format!(" · {} ago", oscilloscope_core::format::format_duration(a)))
+    let age = last
+        .ts
+        .as_deref()
+        .and_then(|t| oscilloscope_core::observe::duration_seconds(t, now))
+        .map(|a| format!(" · {} ago", format_duration(a)))
         .unwrap_or_default();
-    // A modal dialog open (issue #678's own Help) dims every span
-    // here to the same `fg.faint`, never the blanket backdrop
-    // sweep's own job for this one row -- that sweep touches every
-    // cell alike, which would also flatten this row's own trailing
-    // blank (nothing ever painted there, left at the frame's own
-    // base fill) that the design frame leaves at its own full
-    // brightness instead.
+    let trailer = match line.trailer {
+        "" => String::new(),
+        trailer => format!(" · {trailer}"),
+    };
+    let glyph = format!(" {} ", tape_glyph(last.kind, last.status));
+    let room =
+        (area.width as usize).saturating_sub(display_width(&glyph) + display_width(&trailer));
+    let run_room = room.saturating_sub(last.name.least_width());
+    let run = match line.run {
+        Some(run) if display_width(run) + 3 <= run_room => format!("{run} · "),
+        // The least of a name that can be shown is `⋯ · `.
+        Some(run) if run_room >= 4 => {
+            format!("{} · ", truncate_display_width(run, run_room - 3))
+        }
+        _ => String::new(),
+    };
+    let name = last.name.fit(
+        room.saturating_sub(display_width(&run)),
+        display_width(&tokens),
+        display_width(&age),
+    );
+    let tokens = if name.with_tokens { &tokens } else { "" };
+    let age = if name.with_age { &age } else { "" };
     let dim = Style::default().fg(ctx.theme.dim);
+    let (glyph_style, text_style) = if line.dialog_open {
+        (dim, dim)
+    } else {
+        (
+            tape_glyph_style(last.kind, last.status, ctx.theme),
+            Style::default().fg(ctx.theme.text),
+        )
+    };
     let spans = vec![
-        Span::styled(
-            format!(" {glyph} "),
-            if dialog_open {
-                dim
-            } else {
-                tape_glyph_style(row.kind, row.status.kind, ctx.theme)
-            },
-        ),
-        Span::styled(
-            format!("{} finished ", row.label),
-            if dialog_open {
-                dim
-            } else {
-                Style::default().fg(ctx.theme.text)
-            },
-        ),
-        Span::styled(format!("{tokens}{age_text}").trim_start().to_string(), dim),
+        Span::styled(glyph, glyph_style),
+        Span::styled(format!("{run}{}", name.text), text_style),
+        Span::styled(format!("{tokens}{age}{trailer}"), dim),
     ];
     frame.render_widget(Paragraph::new(Line::from(spans)), area);
 }
@@ -4431,6 +4457,7 @@ mod detail_renderer_tests {
             description: None,
         };
         TapeScreen {
+            last_finished: None,
             unit: 50,
             items: Vec::new(),
             done: 0,
@@ -7143,48 +7170,19 @@ fn draw_all_status_line(
     } else {
         String::new()
     };
-    let Some((document, last)) = status_line else {
-        if more_text.is_empty() {
-            frame.render_widget(Paragraph::new(Line::from("")), area);
-        } else {
-            frame.render_widget(
-                Paragraph::new(Line::from(Span::styled(
-                    format!(" {more_text}"),
-                    Style::default().fg(ctx.theme.dim),
-                ))),
-                area,
-            );
-        }
+    if status_line.is_none() && !more_text.is_empty() {
+        let more = Span::styled(format!(" {more_text}"), Style::default().fg(ctx.theme.dim));
+        frame.render_widget(Paragraph::new(Line::from(more)), area);
         return;
+    }
+    let line = FinishedStepLine {
+        last: status_line.map(|(_, last)| last),
+        run: status_line.map(|(document, _)| document),
+        tokens: false,
+        trailer: &more_text,
+        dialog_open: false,
     };
-    let glyph = tape_glyph(last.kind, last.status);
-    let age = last
-        .ts
-        .as_deref()
-        .and_then(|t| oscilloscope_core::observe::duration_seconds(t, now));
-    let age_text = age
-        .map(|a| format!(" · {} ago", oscilloscope_core::format::format_duration(a)))
-        .unwrap_or_default();
-    let trailer = if more_text.is_empty() {
-        String::new()
-    } else {
-        format!(" · {more_text}")
-    };
-    let spans = vec![
-        Span::styled(
-            format!(" {glyph} "),
-            tape_glyph_style(last.kind, last.status, ctx.theme),
-        ),
-        Span::styled(
-            format!("{document} · {} finished", last.label),
-            Style::default().fg(ctx.theme.text),
-        ),
-        Span::styled(
-            format!("{age_text}{trailer}"),
-            Style::default().fg(ctx.theme.dim),
-        ),
-    ];
-    frame.render_widget(Paragraph::new(Line::from(spans)), area);
+    draw_finished_step_line(frame, area, &line, now, ctx);
 }
 
 /// One tile's own mini document band (§2.6): `triage.yml amber-falcon
@@ -8162,31 +8160,15 @@ fn draw_combined_status_line(
         .iter()
         .map(|r| (r.document_label.clone(), r.last_finished.clone()))
         .collect();
-    let Some((document, last)) = oscilloscope_core::multi::newest_finished_across_runs(&entries)
-    else {
-        frame.render_widget(Paragraph::new(Line::from("")), area);
-        return;
+    let newest = oscilloscope_core::multi::newest_finished_across_runs(&entries);
+    let line = FinishedStepLine {
+        last: newest.as_ref().map(|(_, last)| last),
+        run: newest.as_ref().map(|(document, _)| document.as_str()),
+        tokens: false,
+        trailer: "",
+        dialog_open: false,
     };
-    let glyph = tape_glyph(last.kind, last.status);
-    let age = last
-        .ts
-        .as_deref()
-        .and_then(|t| oscilloscope_core::observe::duration_seconds(t, now));
-    let age_text = age
-        .map(|a| format!(" · {} ago", oscilloscope_core::format::format_duration(a)))
-        .unwrap_or_default();
-    let spans = vec![
-        Span::styled(
-            format!(" {glyph} "),
-            tape_glyph_style(last.kind, last.status, ctx.theme),
-        ),
-        Span::styled(
-            format!("{document} · {} finished", last.label),
-            Style::default().fg(ctx.theme.text),
-        ),
-        Span::styled(age_text, Style::default().fg(ctx.theme.dim)),
-    ];
-    frame.render_widget(Paragraph::new(Line::from(spans)), area);
+    draw_finished_step_line(frame, area, &line, now, ctx);
 }
 
 /// The Combined Signal (issue #698, `u` on All): the stacked trace
@@ -9648,46 +9630,14 @@ fn draw_signal_status_line(
         frame.render_widget(Paragraph::new(Line::from(spans)), area);
         return;
     }
-    let Some(last) = &screen.last_finished else {
-        frame.render_widget(Paragraph::new(Line::from("")), area);
-        return;
+    let line = FinishedStepLine {
+        last: screen.last_finished.as_ref(),
+        run: None,
+        tokens: true,
+        trailer: "",
+        dialog_open: false,
     };
-    let glyph = tape_glyph(last.kind, last.status);
-    let age = last
-        .ts
-        .as_deref()
-        .and_then(|t| oscilloscope_core::observe::duration_seconds(t, now));
-    let tokens = last
-        .tokens
-        .map(|(sent, received)| {
-            format!(
-                " \u{b7} \u{2191}{} \u{2193}{}",
-                oscilloscope_core::format::format_tokens_arrow(sent),
-                oscilloscope_core::format::format_tokens_arrow(received)
-            )
-        })
-        .unwrap_or_default();
-    let age_text = age
-        .map(|a| {
-            format!(
-                " \u{b7} {} ago",
-                oscilloscope_core::format::format_duration(a)
-            )
-        })
-        .unwrap_or_default();
-    let dim = Style::default().fg(ctx.theme.dim);
-    let spans = vec![
-        Span::styled(
-            format!(" {glyph} "),
-            tape_glyph_style(last.kind, last.status, ctx.theme),
-        ),
-        Span::styled(
-            format!("{} finished ", last.label),
-            Style::default().fg(ctx.theme.text),
-        ),
-        Span::styled(format!("{tokens}{age_text}").trim_start().to_string(), dim),
-    ];
-    frame.render_widget(Paragraph::new(Line::from(spans)), area);
+    draw_finished_step_line(frame, area, &line, now, ctx);
 }
 
 /// The Now pane's own interior height (border included), before its
@@ -14896,46 +14846,14 @@ fn draw_store_status_line(
         frame.render_widget(Paragraph::new(Line::from(spans)), area);
         return;
     }
-    let Some(last) = &screen.last_finished else {
-        frame.render_widget(Paragraph::new(Line::from("")), area);
-        return;
+    let line = FinishedStepLine {
+        last: screen.last_finished.as_ref(),
+        run: None,
+        tokens: true,
+        trailer: "",
+        dialog_open: false,
     };
-    let glyph = tape_glyph(last.kind, last.status);
-    let age = last
-        .ts
-        .as_deref()
-        .and_then(|t| oscilloscope_core::observe::duration_seconds(t, now));
-    let tokens = last
-        .tokens
-        .map(|(sent, received)| {
-            format!(
-                " \u{b7} \u{2191}{} \u{2193}{}",
-                oscilloscope_core::format::format_tokens_arrow(sent),
-                oscilloscope_core::format::format_tokens_arrow(received)
-            )
-        })
-        .unwrap_or_default();
-    let age_text = age
-        .map(|a| {
-            format!(
-                " \u{b7} {} ago",
-                oscilloscope_core::format::format_duration(a)
-            )
-        })
-        .unwrap_or_default();
-    let dim = Style::default().fg(ctx.theme.dim);
-    let spans = vec![
-        Span::styled(
-            format!(" {glyph} "),
-            tape_glyph_style(last.kind, last.status, ctx.theme),
-        ),
-        Span::styled(
-            format!("{} finished ", last.label),
-            Style::default().fg(ctx.theme.text),
-        ),
-        Span::styled(format!("{tokens}{age_text}").trim_start().to_string(), dim),
-    ];
-    frame.render_widget(Paragraph::new(Line::from(spans)), area);
+    draw_finished_step_line(frame, area, &line, now, ctx);
 }
 
 fn fill_rect(frame: &mut Frame, rect: Rect, bg: Color) {
@@ -17901,41 +17819,14 @@ fn draw_flow_status_line(
         frame.render_widget(Paragraph::new(Line::from(spans)), area);
         return;
     }
-    let Some(last) = &screen.last_finished else {
-        frame.render_widget(Paragraph::new(Line::from("")), area);
-        return;
+    let line = FinishedStepLine {
+        last: screen.last_finished.as_ref(),
+        run: None,
+        tokens: true,
+        trailer: "",
+        dialog_open: false,
     };
-    let glyph = tape_glyph(last.kind, last.status);
-    let age = last
-        .ts
-        .as_deref()
-        .and_then(|t| oscilloscope_core::observe::duration_seconds(t, now));
-    let tokens = last
-        .tokens
-        .map(|(sent, received)| {
-            format!(
-                " · ↑{} ↓{}",
-                oscilloscope_core::format::format_tokens_arrow(sent),
-                oscilloscope_core::format::format_tokens_arrow(received)
-            )
-        })
-        .unwrap_or_default();
-    let age_text = age
-        .map(|a| format!(" · {} ago", oscilloscope_core::format::format_duration(a)))
-        .unwrap_or_default();
-    let dim = Style::default().fg(ctx.theme.dim);
-    let spans = vec![
-        Span::styled(
-            format!(" {glyph} "),
-            tape_glyph_style(last.kind, last.status, ctx.theme),
-        ),
-        Span::styled(
-            format!("{} finished ", last.label),
-            Style::default().fg(ctx.theme.text),
-        ),
-        Span::styled(format!("{tokens}{age_text}").trim_start().to_string(), dim),
-    ];
-    frame.render_widget(Paragraph::new(Line::from(spans)), area);
+    draw_finished_step_line(frame, area, &line, now, ctx);
 }
 
 /// The `▾ Now <clock> · <elapsed>` line (DESIGN.md §2.3), right-
@@ -19768,6 +19659,7 @@ mod golden_tests {
     ) -> oscilloscope_core::screens::TapeScreen {
         use oscilloscope_core::screens::{TapeHead, TapeScreen, TapeSelectedDetail};
         TapeScreen {
+            last_finished: None,
             unit: 50,
             items: Vec::new(),
             done: 0,
@@ -20380,6 +20272,7 @@ mod golden_tests {
             description: None,
         };
         TapeScreen {
+            last_finished: None,
             unit: 50,
             items: Vec::new(),
             done: 0,
@@ -24156,142 +24049,36 @@ mod tape_frame_goldens {
 
     use crate::theme::{Theme, ThemeName};
 
-    /// The Normal/Usual goldens' own status-line row (y=28 at
-    /// 120x30): `gate.reply` finishes 2 ms before two loop passes
-    /// do, but §3.2 reads the newest finished step regardless, same
-    /// as the frame -- `(50, 21)` is the unrelated Run End rounding
-    /// cell both goldens already carry, at its own centred window's
-    /// row (issue #710).
-    const STATUS_LINE_READS_AN_EARLIER_STEP_120X30: [(u16, u16); 43] = [
-        (50, 21),
-        (3, 28),
-        (4, 28),
-        (5, 28),
-        (6, 28),
-        (7, 28),
-        (8, 28),
-        (10, 28),
-        (11, 28),
-        (12, 28),
-        (13, 28),
-        (14, 28),
-        (15, 28),
-        (16, 28),
-        (17, 28),
-        (18, 28),
-        (20, 28),
-        (21, 28),
-        (22, 28),
-        (23, 28),
-        (24, 28),
-        (25, 28),
-        (26, 28),
-        (27, 28),
-        (28, 28),
-        (29, 28),
-        (30, 28),
-        (31, 28),
-        (32, 28),
-        (33, 28),
-        (34, 28),
-        (35, 28),
-        (36, 28),
-        (38, 28),
-        (39, 28),
-        (40, 28),
-        (41, 28),
-        (42, 28),
-        (43, 28),
-        (44, 28),
-        (45, 28),
-        (46, 28),
-        (47, 28),
-    ];
+    /// The Run End row's usual time at 120x30: the design's own
+    /// rounding of it is one tenth lower (issue #710).
+    const RUN_END_USUAL_ROUNDING: [(u16, u16); 1] = [(50, 21)];
 
-    /// Same reason as [`STATUS_LINE_READS_AN_EARLIER_STEP_120X30`],
-    /// at 80x24's own status-line row (y=22).
-    const STATUS_LINE_READS_AN_EARLIER_STEP_80X24: [(u16, u16); 42] = [
-        (3, 22),
-        (4, 22),
-        (5, 22),
-        (6, 22),
-        (7, 22),
-        (8, 22),
-        (10, 22),
-        (11, 22),
-        (12, 22),
-        (13, 22),
-        (14, 22),
-        (15, 22),
-        (16, 22),
-        (17, 22),
-        (18, 22),
-        (20, 22),
-        (21, 22),
-        (22, 22),
-        (23, 22),
-        (24, 22),
-        (25, 22),
-        (26, 22),
-        (27, 22),
-        (28, 22),
-        (29, 22),
-        (30, 22),
-        (31, 22),
-        (32, 22),
-        (33, 22),
-        (34, 22),
-        (35, 22),
-        (36, 22),
-        (38, 22),
-        (39, 22),
-        (40, 22),
-        (41, 22),
-        (42, 22),
-        (43, 22),
-        (44, 22),
-        (45, 22),
-        (46, 22),
-        (47, 22),
+    /// These frames' status lines still name a pass `iter_N` (§3.2),
+    /// and some a step that finished just before the newest. osi's
+    /// own, by frame, drawn in the frame's styles
+    /// ([`status_row_reading`]).
+    const STATUS_LINES: [(&str, &str); 14] = [
+        ("tape--normal--120x30", RUN2),
+        ("tape--usual--120x30", RUN2),
+        ("tape--normal--80x24", RUN2),
+        (
+            "tape--normal--60x24",
+            "✓ drafts › dogs › draft finished · 0.6s ago",
+        ),
+        ("signal--normal--120x30", RUN2),
+        ("signal--normal--80x24", RUN2),
+        ("signal--long--187x61", LONG),
+        ("signal--long--120x30", LONG),
+        ("signal--long--80x24", LONG),
+        ("store--normal--120x30", RUN2),
+        ("store--normal--80x24", RUN2),
+        ("all--tape--180x48", SNAP6),
+        ("all--signal--180x48", SNAP6),
+        ("all--combined-signal--180x48", SNAP6),
     ];
-
-    /// Same reason as [`STATUS_LINE_READS_AN_EARLIER_STEP_120X30`],
-    /// at 60x24's own status-line row (y=22) -- narrower, so the
-    /// row's own text (and the mismatch) cuts off sooner.
-    const STATUS_LINE_READS_AN_EARLIER_STEP_60X24: [(u16, u16); 32] = [
-        (3, 22),
-        (4, 22),
-        (5, 22),
-        (6, 22),
-        (7, 22),
-        (8, 22),
-        (10, 22),
-        (11, 22),
-        (12, 22),
-        (13, 22),
-        (14, 22),
-        (15, 22),
-        (16, 22),
-        (17, 22),
-        (18, 22),
-        (20, 22),
-        (21, 22),
-        (22, 22),
-        (23, 22),
-        (24, 22),
-        (25, 22),
-        (26, 22),
-        (27, 22),
-        (28, 22),
-        (29, 22),
-        (30, 22),
-        (31, 22),
-        (32, 22),
-        (33, 22),
-        (34, 22),
-        (35, 22),
-        (36, 22),
-    ];
+    const RUN2: &str = "✓ drafts › dogs › draft finished · ↑118 ↓13 · 0.6s ago";
+    const LONG: &str = "✓ drafts › pass 4 › polish finished · ↑19.5k ↓4.2k · 6.6s ago";
+    const SNAP6: &str = "✓ classify.yml · labels › T-106 › label finished · 0.8s ago";
 
     fn frames_dir() -> std::path::PathBuf {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../design/frames")
@@ -24720,6 +24507,41 @@ mod tape_frame_goldens {
         })
     }
 
+    /// A frame's status row with `text` for its own, in its own
+    /// styles: the glyph's cells and the fill after the text are the
+    /// frame's, and the words after `finished` take the style that the
+    /// frame's have.
+    fn status_row_reading(row: &[(char, MockCellStyle)], text: &str) -> Vec<(char, MockCellStyle)> {
+        const GLYPH_CELLS: usize = 3;
+        let words_end = |text: &str| {
+            let at = text.find(" finished").expect("a finished step") + " finished".len();
+            text[..at].chars().count()
+        };
+        let frame_text: String = row.iter().map(|cell| cell.0).collect();
+        let frame_words_end = words_end(&frame_text);
+        let frame_end = frame_text.trim_end().chars().count();
+        let style_of = |cells: std::ops::Range<usize>| {
+            let mut styles = row[cells].iter().filter(|cell| cell.0 != ' ').map(|c| c.1);
+            let first = styles.next().expect("some text");
+            assert!(styles.all(|style| style == first), "{frame_text:?}");
+            first
+        };
+        let words = style_of(GLYPH_CELLS..frame_words_end);
+        let faint = style_of(frame_words_end..frame_end);
+        // Every text starts with a blank and the glyph.
+        let text = format!(" {text}");
+        let text_words_end = words_end(&text);
+        let mut want = row.to_vec();
+        want[GLYPH_CELLS..frame_end].fill(row[row.len() - 1]);
+        for (x, ch) in text.chars().enumerate() {
+            want[x].0 = ch;
+            if x >= GLYPH_CELLS {
+                want[x].1 = if x < text_words_end { words } else { faint };
+            }
+        }
+        want
+    }
+
     /// Compares `buffer` against `mock` cell for cell, panicking with
     /// every mismatch found (not just the first) so a real divergence
     /// is reported all at once.
@@ -24736,14 +24558,22 @@ mod tape_frame_goldens {
     ) {
         assert_eq!(buffer.area.width, mock.width, "{name}: width");
         assert_eq!(buffer.area.height, mock.height, "{name}: height");
+        let status_row = mock.height as usize - 2;
+        let status_line = STATUS_LINES
+            .iter()
+            .find(|(frame, _)| *frame == name)
+            .map(|(_, text)| status_row_reading(&mock.cells[status_row], text));
         let mut mismatches = Vec::new();
         for y in 0..mock.height {
+            let row = match &status_line {
+                Some(row) if y as usize == status_row => row,
+                _ => &mock.cells[y as usize],
+            };
             for x in 0..mock.width {
                 if allowed_cells.contains(&(x, y)) {
                     continue;
                 }
-                let expected = &mock.cells[y as usize][x as usize];
-                if let Some(how) = cell_mismatch(&buffer[(x, y)], expected) {
+                if let Some(how) = cell_mismatch(&buffer[(x, y)], &row[x as usize]) {
                     mismatches.push(format!("({x},{y}): {how}"));
                 }
             }
@@ -25137,6 +24967,7 @@ mod tape_frame_goldens {
         engine_label: String,
         plan: oscilloscope_core::plan::PlanTree,
         model: oscilloscope_core::model::RunModel,
+        state: &'static serde_json::Value,
         rendered: oscilloscope_core::render::RenderState,
         flat: std::collections::BTreeMap<String, oscilloscope_core::model::NodeMeta<'static>>,
     }
@@ -25187,6 +25018,7 @@ mod tape_frame_goldens {
                     &Default::default(),
                 );
                 Snap6CombinedRun {
+                    state,
                     document_label: multi_basename(orchestration),
                     config_label: Some(multi_basename(config)),
                     engine_label: engine.to_string(),
@@ -25211,6 +25043,7 @@ mod tape_frame_goldens {
                 flat: &r.flat,
                 plan: &r.plan,
                 model: &r.model,
+                state: Some(r.state),
                 header: &r.rendered.header,
             })
             .collect()
@@ -25246,19 +25079,6 @@ mod tape_frame_goldens {
         (167, 26),
     ];
 
-    /// `classify.yml`'s own fixture carries microsecond timestamps
-    /// underneath the millisecond ones its own events log shows:
-    /// `iter_3 · store` and `iter_5 · label` both read `23:51:57.
-    /// 812Z` there, but the run's own live state has them at
-    /// `.812675` and `.812844` respectively -- genuinely not a tie,
-    /// so the newest-finished pick (earliest plan order only breaks
-    /// a *real* tie) reads the later one, `iter_5 · label`, not the
-    /// frame's own hand-chosen `iter_3 · store finished`. The same
-    /// reasoning parts 1-3 already used for `gate · reply`'s own
-    /// timestamp order: the fixture's real data disagrees with the
-    /// frame, so this is reported, not bent to match it.
-    const ALL_TAPE_STATUS_LINE_PRECISION: &[(u16, u16)] =
-        &[(23, 46), (27, 46), (28, 46), (29, 46), (30, 46), (31, 46)];
     #[test]
     fn all_tape_180x48_matches_the_frame() {
         let theme = Theme::for_name(ThemeName::CatppuccinMocha);
@@ -25336,7 +25156,6 @@ mod tape_frame_goldens {
         }
         allowed.extend_from_slice(ALL_TAPE_EFFECTS_DONE_COUNTER);
         allowed.extend_from_slice(ALL_TAPE_LOOP_SPARKLINE_SCALE);
-        allowed.extend_from_slice(ALL_TAPE_STATUS_LINE_PRECISION);
         assert_matches_mock(
             terminal.backend().buffer(),
             &mock,
@@ -25443,11 +25262,6 @@ mod tape_frame_goldens {
     /// rule, this column allow-listed here.
     const ALL_SIGNAL_AXIS_AHEAD_DASH_EDGE: &[(u16, u16)] =
         &[(58, 8), (118, 8), (178, 8), (58, 30), (118, 30), (178, 30)];
-
-    /// The status line's own tie, the same real sub-millisecond
-    /// precision disagreement `all--tape--180x48` already allows.
-    const ALL_SIGNAL_STATUS_LINE_PRECISION: &[(u16, u16)] =
-        &[(23, 46), (27, 46), (28, 46), (29, 46), (30, 46), (31, 46)];
 
     /// The far (second) received row of `review.yml`'s own chart:
     /// its one 100 ms column (206 t received) fills the near-axis
@@ -25558,7 +25372,6 @@ mod tape_frame_goldens {
             ALL_SIGNAL_AXIS_DONE_MARKS,
             ALL_SIGNAL_AXIS_AHEAD_DASH_EDGE,
             ALL_SIGNAL_RECEIVED_FAR_ROW_REMAINDER,
-            ALL_SIGNAL_STATUS_LINE_PRECISION,
         ]
         .concat();
         assert_matches_mock(
@@ -25601,14 +25414,6 @@ mod tape_frame_goldens {
         (131, 39),
         (130, 40),
     ];
-
-    /// Same reason as `ALL_TAPE_STATUS_LINE_PRECISION`:
-    /// `classify.yml`'s own fixture carries microsecond timestamps
-    /// under the millisecond ones its events log shows, so the
-    /// newest-finished pick genuinely differs from the frame's own
-    /// hand-chosen row, not a tie this screen breaks differently.
-    const COMBINED_SIGNAL_STATUS_LINE_PRECISION: &[(u16, u16)] =
-        &[(23, 46), (27, 46), (28, 46), (29, 46), (30, 46), (31, 46)];
 
     /// The fixture's own arithmetic behind the frame's Totals row,
     /// worked out rather than only matched pixel for pixel: Peak is
@@ -25685,7 +25490,6 @@ mod tape_frame_goldens {
         let allowed = [
             COMBINED_SIGNAL_RECEIVED_PARTIAL_ROUNDING,
             COMBINED_SIGNAL_EFFECTS_DONE_COUNTER,
-            COMBINED_SIGNAL_STATUS_LINE_PRECISION,
         ]
         .concat();
         assert_matches_mock(
@@ -28192,12 +27996,6 @@ mod tape_frame_goldens {
         // the moment a selection moves (`move_or_scroll`); matters
         // once the list is too short for every row and the Now
         // band both to stay on screen at the same time.
-        //
-        // The status line's own row (y=28) is allow-listed too: §3.2
-        // says the status line shows the newest finished step, and
-        // `run2/events.jsonl` finishes `drafts.iter_1.draft` 2 ms
-        // after `gate.reply` -- the frame still reads `gate ›
-        // reply finished`, the step that finished 2 ms earlier.
         assert_tape_frame(
             "tape--normal--120x30",
             120,
@@ -28207,7 +28005,7 @@ mod tape_frame_goldens {
             Some("prime.gate.reply"),
             |app| app.follow = false,
             now,
-            &STATUS_LINE_READS_AN_EARLIER_STEP_120X30,
+            &RUN_END_USUAL_ROUNDING,
         );
     }
 
@@ -28241,7 +28039,7 @@ mod tape_frame_goldens {
                 app.tape_tokens_view = true;
             },
             now,
-            &STATUS_LINE_READS_AN_EARLIER_STEP_120X30,
+            &RUN_END_USUAL_ROUNDING,
         );
     }
 
@@ -28274,13 +28072,6 @@ mod tape_frame_goldens {
             Some("prime.gate.reply"),
             true,
         );
-        // The status-line row (y=22) is allow-listed, same reason
-        // as the 120x30 goldens' own.
-        let allowed = [
-            &STATUS_LINE_READS_AN_EARLIER_STEP_80X24[..],
-            &FLAKY_AHEAD_ROW_EXACT_FIT[..],
-        ]
-        .concat();
         assert_tape_frame(
             "tape--normal--80x24",
             80,
@@ -28290,7 +28081,7 @@ mod tape_frame_goldens {
             Some("prime.gate.reply"),
             |app| app.follow = false,
             now,
-            &allowed,
+            &FLAKY_AHEAD_ROW_EXACT_FIT,
         );
     }
 
@@ -28311,8 +28102,6 @@ mod tape_frame_goldens {
             Some("prime.gate.reply"),
             true,
         );
-        // The status-line row (y=22) is allow-listed, same reason
-        // as the 120x30 goldens' own.
         assert_tape_frame(
             "tape--normal--60x24",
             60,
@@ -28322,7 +28111,7 @@ mod tape_frame_goldens {
             Some("prime.gate.reply"),
             |app| app.follow = false,
             now,
-            &STATUS_LINE_READS_AN_EARLIER_STEP_60X24,
+            &[],
         );
     }
 
@@ -28368,9 +28157,7 @@ mod tape_frame_goldens {
             //   both rows, including their own trailing blanks
             //   elsewhere, matches exactly.
             // - the status line's own row (y=28), below the modal:
-            //   same reason as the Normal/Usual goldens' own
-            //   (`STATUS_LINE_READS_AN_EARLIER_STEP_120X30`'s own
-            //   doc comment) -- the Help overlay never covers it.
+            //   the frame has its glyph alone there.
             //   The help overlay's own `0 1 2 3` row names every
             //   screen `Tape Signal Flow Store` exactly, now that
             //   the Store (issue #695) has replaced Cost -- no
@@ -28617,103 +28404,6 @@ mod tape_frame_goldens {
         (rendered, signal_screen)
     }
 
-    /// Signal's own status line (§3.2's "newest finished step"):
-    /// `drafts.iter_1.draft` finishes 2 ms after `gate.reply`, but
-    /// the frame still reads `gate › reply finished` -- at the
-    /// 120x30 tier's own row (y=28).
-    const SIGNAL_STATUS_LINE_READS_AN_EARLIER_STEP_120X30: [(u16, u16); 42] = [
-        (3, 28),
-        (4, 28),
-        (5, 28),
-        (6, 28),
-        (7, 28),
-        (8, 28),
-        (10, 28),
-        (11, 28),
-        (12, 28),
-        (13, 28),
-        (14, 28),
-        (15, 28),
-        (16, 28),
-        (17, 28),
-        (18, 28),
-        (20, 28),
-        (21, 28),
-        (22, 28),
-        (23, 28),
-        (24, 28),
-        (25, 28),
-        (26, 28),
-        (27, 28),
-        (28, 28),
-        (29, 28),
-        (30, 28),
-        (31, 28),
-        (32, 28),
-        (33, 28),
-        (34, 28),
-        (35, 28),
-        (36, 28),
-        (38, 28),
-        (39, 28),
-        (40, 28),
-        (41, 28),
-        (42, 28),
-        (43, 28),
-        (44, 28),
-        (45, 28),
-        (46, 28),
-        (47, 28),
-    ];
-
-    /// Same reason as
-    /// [`SIGNAL_STATUS_LINE_READS_AN_EARLIER_STEP_120X30`], at the
-    /// 80x24 tier's own row (y=22).
-    const SIGNAL_STATUS_LINE_READS_AN_EARLIER_STEP_80X24: [(u16, u16); 42] = [
-        (3, 22),
-        (4, 22),
-        (5, 22),
-        (6, 22),
-        (7, 22),
-        (8, 22),
-        (10, 22),
-        (11, 22),
-        (12, 22),
-        (13, 22),
-        (14, 22),
-        (15, 22),
-        (16, 22),
-        (17, 22),
-        (18, 22),
-        (20, 22),
-        (21, 22),
-        (22, 22),
-        (23, 22),
-        (24, 22),
-        (25, 22),
-        (26, 22),
-        (27, 22),
-        (28, 22),
-        (29, 22),
-        (30, 22),
-        (31, 22),
-        (32, 22),
-        (33, 22),
-        (34, 22),
-        (35, 22),
-        (36, 22),
-        (38, 22),
-        (39, 22),
-        (40, 22),
-        (41, 22),
-        (42, 22),
-        (43, 22),
-        (44, 22),
-        (45, 22),
-        (46, 22),
-        (47, 22),
-    ];
-
     #[allow(clippy::too_many_arguments)]
     fn assert_signal_frame(
         name: &str,
@@ -28783,7 +28473,7 @@ mod tape_frame_goldens {
             &rendered,
             &signal_screen,
             now,
-            &SIGNAL_STATUS_LINE_READS_AN_EARLIER_STEP_120X30,
+            &[],
         );
     }
 
@@ -28810,7 +28500,7 @@ mod tape_frame_goldens {
             &rendered,
             &signal_screen,
             now,
-            &SIGNAL_STATUS_LINE_READS_AN_EARLIER_STEP_80X24,
+            &[],
         );
     }
 
@@ -29513,12 +29203,10 @@ mod tape_frame_goldens {
     /// `decision_rows` are the frame's rows of decisions under their
     /// phase and `blank_rows` those of a lone agent and `ahead`; the
     /// pane is drawn again without the first kind's height, so every
-    /// other row keeps its place; the track draws no usual times yet
+    /// other row keeps its place; osi's track draws no usual times
     /// (issue #941): right of a waiting phase it is compared without
     /// its padding, and `of ~`/`~`/`runs` figures not at all. The key
-    /// bar is compared without `t Timeline`. Nor does osi draw the
-    /// items that name a step on the status line (issue #956), which
-    /// is compared from the step's own name on.
+    /// bar is compared without `t Timeline`.
     fn assert_lanes_frame(
         name: &str,
         (which, selected): (&str, Option<&str>),
@@ -29669,38 +29357,8 @@ mod tape_frame_goldens {
             words(&keys.replace("t Timeline", "")),
             "{name}: key bar"
         );
-        let status_line = mock.height - 2;
-        // The glyph is three cells wide; the step's own name follows it,
-        // or the names of what the step is in.
-        let step = |t: &str| {
-            t.rfind(" › ")
-                .map_or(3, |at| t[..at].chars().count() as u16 + 3)
-        };
-        let (want_line, got_line) = (want_row(status_line), got_row(status_line));
-        let (want_step, got_step) = (step(&want_line), step(&got_line));
-        let from = |t: &str, x: u16| t.chars().skip(x as usize).collect::<String>();
-        assert_eq!(
-            from(&got_line, got_step).trim_end(),
-            from(&want_line, want_step).trim_end(),
-            "{name}: status line"
-        );
-        let wrong: Vec<String> = (want_step..mock.width)
-            .zip(got_step..mock.width)
-            .filter_map(|(want_x, got_x)| {
-                let want = &mock.cells[status_line as usize][want_x as usize];
-                let how = cell_mismatch(&buffer[(got_x, status_line)], want)?;
-                Some(format!("({got_x},{status_line}): {how}"))
-            })
-            .collect();
-        assert!(
-            wrong.is_empty(),
-            "{name}: status line:\n{}",
-            wrong.join("\n")
-        );
         let mut skipped: Vec<(u16, std::ops::Range<u16>)> =
             (2..totals - 1).map(|y| (y, 1..edge)).collect();
-        // Compared above, each from its own step's name on.
-        skipped.push((status_line, 3..mock.width));
         skipped.push((
             key_bar,
             column(&keys, "t Timeline")..column(&keys, "? Help"),
@@ -29712,6 +29370,165 @@ mod tape_frame_goldens {
             .flat_map(|(y, columns)| columns.map(move |x| (x, y)))
             .collect();
         assert_matches_mock(buffer, &mock, name, &cells);
+    }
+
+    /// The status line of every frame of the `lanes/` run while it
+    /// runs, the Runs frames' with their run's name.
+    #[test]
+    fn a_running_steps_status_line_matches_every_lanes_frame() {
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let zone = frame_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let frames: [(&str, Option<&str>, &[&str]); 5] = [
+            (
+                "build",
+                None,
+                &[
+                    "flow--build--187x61",
+                    "flow--build--120x30",
+                    "flow--build--80x24",
+                    "tape--build--187x61",
+                    "tape--build--120x30",
+                    "tape--build--80x24",
+                ],
+            ),
+            ("check", None, &["flow--check--187x61"]),
+            (
+                "verify",
+                None,
+                &["flow--verify--187x61", "tape--verify--187x61"],
+            ),
+            (
+                "build",
+                Some("Order status"),
+                &[
+                    "runs--five--187x61",
+                    "runs--five--120x30",
+                    "runs--five--80x24",
+                    "runs--clock--187x61",
+                ],
+            ),
+            ("check", Some("Cart totals"), &["runs--one-running--187x61"]),
+        ];
+        for (moment, run, names) in frames {
+            let (_, screen, now) = build_lanes_flow_screen(moment, None);
+            for name in names {
+                let mock = parse_mock(name, &theme);
+                let line = FinishedStepLine {
+                    last: screen.last_finished.as_ref(),
+                    run,
+                    tokens: true,
+                    trailer: "",
+                    dialog_open: false,
+                };
+                let mut terminal = Terminal::new(TestBackend::new(mock.width, 1)).unwrap();
+                terminal
+                    .draw(|f| {
+                        let base = Style::default()
+                            .fg(theme.text)
+                            .bg(theme.background.unwrap());
+                        f.render_widget(Block::default().style(base), f.area());
+                        draw_finished_step_line(f, f.area(), &line, &now, &ctx);
+                    })
+                    .unwrap();
+                let buffer = terminal.backend().buffer();
+                let want = &mock.cells[mock.height as usize - 2];
+                let got: String = (0..mock.width)
+                    .map(|x| buffer[(x, 0)].symbol().to_string())
+                    .collect();
+                let text: String = want.iter().map(|cell| cell.0).collect();
+                assert_eq!(got.trim_end(), text.trim_end(), "{name}");
+                for x in 0..text.trim_end().chars().count() {
+                    let how = cell_mismatch(&buffer[(x as u16, 0)], &want[x]);
+                    assert_eq!(how, None, "{name}: column {x}");
+                }
+            }
+        }
+    }
+
+    /// The `lanes/` run's status line while it builds, in `width`
+    /// cells, `more_count` runs off the page; `run`'s with a name.
+    fn build_status_line(width: u16, run: Option<&str>, more_count: usize) -> String {
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let zone = frame_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let (_, screen, now) = build_lanes_flow_screen("build", None);
+        let last = screen.last_finished.as_ref();
+        let mut terminal = Terminal::new(TestBackend::new(width, 1)).unwrap();
+        terminal
+            .draw(|f| match run {
+                Some(run) => {
+                    let status_line = last.map(|last| (run, last));
+                    draw_all_status_line(f, f.area(), status_line, more_count, &now, &ctx);
+                }
+                None => {
+                    let line = FinishedStepLine {
+                        last,
+                        run: None,
+                        tokens: true,
+                        trailer: "",
+                        dialog_open: false,
+                    };
+                    draw_finished_step_line(f, f.area(), &line, &now, &ctx);
+                }
+            })
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        (0..width)
+            .map(|x| buffer[(x, 0)].symbol())
+            .collect::<String>()
+            .trim_end()
+            .to_string()
+    }
+
+    #[test]
+    fn a_status_line_too_narrow_for_the_step_cuts_its_folders_then_ends_with_a_mark() {
+        let line = |width| build_status_line(width, None, 0);
+        assert_eq!(line(43), " ✓ ⋯ › src/orders/mapper.cs › edit finished");
+        assert_eq!(line(42), " ✓ ⋯ › ⋯/mapper.cs › edit finished");
+        assert_eq!(line(33), " ✓ ⋯ › ⋯/mapper.cs › edit finish⋯");
+    }
+
+    #[test]
+    fn a_runs_name_is_cut_before_the_steps_item() {
+        let line = |width| build_status_line(width, Some("Order status"), 0);
+        assert_eq!(
+            line(58),
+            " ✓ Order status · ⋯ › src/orders/mapper.cs › edit finished"
+        );
+        assert_eq!(
+            line(50),
+            " ✓ Ord⋯ · ⋯ › src/orders/mapper.cs › edit finished"
+        );
+        assert_eq!(line(46), " ✓ ⋯ › src/orders/mapper.cs › edit finished");
+    }
+
+    #[test]
+    fn the_runs_off_the_page_are_counted_after_a_step_that_lost_its_age() {
+        let line = |width| build_status_line(width, Some("Order status"), 2);
+        let step = "⋯ › src/orders/mapper.cs › edit finished";
+        let more = "… 2 more · PageDown";
+        assert_eq!(
+            line(91),
+            format!(" ✓ Order status · {step} · 0.4s ago · {more}")
+        );
+        assert_eq!(line(90), format!(" ✓ Order status · {step} · {more}"));
+        assert_eq!(line(80), format!(" ✓ Order status · {step} · {more}"));
+        assert_eq!(line(79), format!(" ✓ Order stat⋯ · {step} · {more}"));
+        assert_eq!(
+            line(60),
+            format!(" ✓ ⋯ › ⋯/mapper.cs › edit finished · {more}")
+        );
     }
 
     #[test]
@@ -30247,7 +30064,7 @@ effects:
             &store_screen,
             Some("prime.gate.reply"),
             now,
-            &SIGNAL_STATUS_LINE_READS_AN_EARLIER_STEP_120X30,
+            &[],
         );
     }
 
@@ -30275,7 +30092,7 @@ effects:
             &store_screen,
             Some("prime.gate.reply"),
             now,
-            &SIGNAL_STATUS_LINE_READS_AN_EARLIER_STEP_80X24,
+            &[],
         );
     }
 

@@ -8,6 +8,7 @@ use serde_json::Value;
 
 use crate::observe::{Event, duration_seconds};
 use crate::plan::{Flow, PlanTree};
+use crate::screens::SignalLastFinished;
 
 /// A tool name's own `{calls, ms}` entry under `meta.live.tools`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -1325,6 +1326,9 @@ enum EventEnd {
     Err(Option<String>),
 }
 
+/// By how many rows the list has, and whether there is a plan.
+type LastFinishedByRows = HashMap<(usize, bool), Option<SignalLastFinished>>;
+
 /// A number no earlier call in this process returned.
 pub(crate) fn next_id() -> u64 {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -1653,6 +1657,13 @@ pub struct RunModel {
     /// [`RunModel::waiting_pass_name`]'s answers, by loop and pass,
     /// until the next state.
     waiting_pass_names: std::cell::RefCell<HashMap<String, HashMap<u64, Option<String>>>>,
+    /// [`RunModel::last_finished`]'s answers for the rows last built.
+    last_finished: std::cell::RefCell<LastFinishedByRows>,
+    /// Whether a state or an event has come since the last
+    /// [`RunModel::observe`].
+    has_unobserved_change: bool,
+    /// What the rows last built were folded by.
+    folding: (bool, BTreeSet<String>),
     /// The latest `progress` line seen for each path (issue #675's
     /// events-only attach) -- cleared at the path's next `start`
     /// (a retry, or an unnamed loop's next pass reusing it), so a
@@ -2039,6 +2050,9 @@ impl RunModel {
             overflowed_total_passes: 0,
             interval_offset_cache: std::cell::RefCell::new((None, Vec::new())),
             waiting_pass_names: Default::default(),
+            last_finished: Default::default(),
+            has_unobserved_change: false,
+            folding: Default::default(),
             progress: BTreeMap::new(),
             agent_live_last_totals: BTreeMap::new(),
             agent_live_last_seen_at: BTreeMap::new(),
@@ -2094,6 +2108,7 @@ impl RunModel {
     /// Feeds one parsed `--events` line in (DESIGN.md §2.1's "With
     /// events (exact)" table, §3's ordering/abort rules).
     pub fn observe_event(&mut self, event: &Event) {
+        self.has_unobserved_change = true;
         let moves_a_phase = match event {
             Event::Start { path, .. } | Event::End { path, .. } => path
                 .strip_prefix("prime.")
@@ -3483,6 +3498,35 @@ impl RunModel {
     /// read from the last one no longer hold.
     pub fn note_new_state(&mut self) {
         self.waiting_pass_names.get_mut().clear();
+        self.has_unobserved_change = true;
+    }
+
+    /// The rows about to be built are folded by these.
+    pub(crate) fn note_folding(&mut self, enabled: bool, expanded_quick_steps: &BTreeSet<String>) {
+        if self.folding.0 != enabled || self.folding.1 != *expanded_quick_steps {
+            self.folding = (enabled, expanded_quick_steps.clone());
+            self.last_finished.get_mut().clear();
+        }
+    }
+
+    /// The newest finished step of a list of `row_count` rows, which
+    /// `find` works out once for each new state or event however often
+    /// it is drawn. Folding only ever shortens the list, so its length
+    /// tells the folded rows from the unfolded ones.
+    pub(crate) fn last_finished(
+        &self,
+        row_count: usize,
+        plan: &PlanTree,
+        find: impl FnOnce() -> Option<SignalLastFinished>,
+    ) -> Option<SignalLastFinished> {
+        // A watched run's plan can arrive after its state.
+        let rows = (row_count, plan.has_plan());
+        if let Some(known) = self.last_finished.borrow().get(&rows) {
+            return known.clone();
+        }
+        let found = find();
+        self.last_finished.borrow_mut().insert(rows, found.clone());
+        found
     }
 
     /// Whether `path` holds what an earlier run left there and this
@@ -3546,6 +3590,9 @@ impl RunModel {
         plan: &PlanTree,
         process: ProcessState,
     ) -> BTreeMap<String, RowStatus> {
+        if std::mem::take(&mut self.has_unobserved_change) {
+            self.last_finished.get_mut().clear();
+        }
         let mut flat = flatten_state(state);
         let waited = std::mem::take(&mut self.waiting_saved_nodes);
         self.note_saved_nodes(state, &flat, plan);
