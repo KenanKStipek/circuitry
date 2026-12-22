@@ -2928,8 +2928,9 @@ and their aliases move from where the cursor is, over every row but a
 loop's `+ 4 running` (`App::handle_store_key`), and turn it off.
 `enter` opens or folds a group and opens a value's step full-screen; an
 input has no step to open. `tab` goes into the value, where the same
-keys scroll it, and `tab` or `esc` goes back. `y` copies
-the reference with OSC 52 (`FullScreenTerminal::copy`), which reaches
+keys scroll it, and `tab` or `esc` goes back. A step or a value gone
+into turns following off, and it stays the one shown, as it does after
+`f`. `y` copies the reference with OSC 52 (`FullScreenTerminal::copy`), which reaches
 the terminal's own clipboard over SSH too; the status line says so for
 three seconds. A terminal that doesn't support or allow OSC 52 ignores
 it, and osi can't tell. The other screens' keys do nothing here.

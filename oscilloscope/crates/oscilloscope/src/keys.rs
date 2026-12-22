@@ -1444,6 +1444,18 @@ impl App {
         }
     }
 
+    /// Turns following off with the cursor left on what the Store
+    /// shows, which is the newest value and not `selected_path`.
+    fn stop_following_on_the_store(
+        &mut self,
+        screen: &oscilloscope_core::data_store::DataStoreScreen,
+    ) {
+        if let (true, Some(entry)) = (self.follow, &screen.selected) {
+            self.select_tree_path(Some(entry.path.clone()));
+        }
+        self.follow = false;
+    }
+
     /// The Store screen's own keys (issue #956), tried before any of
     /// the generic panes' own bindings; `None` for a key it has no use
     /// for, which `handle_key_normal`'s own match below then reads.
@@ -1452,6 +1464,14 @@ impl App {
         key: KeyEvent,
         screen: &oscilloscope_core::data_store::DataStoreScreen,
     ) -> Option<Action> {
+        if key.code == KeyCode::Char('f') {
+            if self.follow {
+                self.stop_following_on_the_store(screen);
+            } else {
+                self.follow = true;
+            }
+            return Some(Action::None);
+        }
         if self.tape_fullscreen_step {
             if key.code == KeyCode::Enter {
                 self.tape_fullscreen_step = false;
@@ -1484,21 +1504,21 @@ impl App {
                     Some((Some(path), Some(open))) => {
                         self.store_groups.insert(path.clone(), !open);
                     }
-                    _ => self.tape_fullscreen_step = screen.step.is_some(),
+                    // The step, and below the value, stays the one
+                    // being read, whatever is stored meanwhile.
+                    _ if screen.step.is_some() => {
+                        self.stop_following_on_the_store(screen);
+                        self.tape_fullscreen_step = true;
+                    }
+                    _ => {}
                 }
             }
-            // The value stays the one being read, whatever is stored
-            // meanwhile.
             KeyCode::Tab => {
-                if let (Some(_), Some(entry)) =
-                    (self.store_drawn.value_max_scroll, &screen.selected)
-                {
-                    self.select_tree_path(Some(entry.path.clone()));
-                    self.follow = false;
+                if self.store_drawn.value_max_scroll.is_some() {
+                    self.stop_following_on_the_store(screen);
                     self.store_value_scroll = Some(0);
                 }
             }
-            KeyCode::Char('f') => self.follow = !self.follow,
             code => {
                 let to = vertical_move(code, page(self.store_drawn.list_height))?;
                 let rows: Vec<(usize, &String)> = screen
@@ -3681,6 +3701,84 @@ mod tests {
         assert!(!app.follow);
         press_store(&mut app, KeyCode::Char('f'), &rows(true));
         assert!(app.follow);
+    }
+
+    /// A running Store of two stored values, the newest `prime.b`.
+    fn store_with_steps() -> oscilloscope_core::data_store::DataStoreScreen {
+        let value = |second: u32| {
+            let time = format!("2026-01-01T00:00:0{second}Z");
+            serde_json::json!({
+                "value": "a value",
+                "meta": {"created_at": time, "completed_at": time, "provider": "shell"},
+            })
+        };
+        let state = serde_json::json!({"prime": {
+            "value": null,
+            "meta": {"completed_at": null},
+            "a": value(1),
+            "b": value(2),
+        }});
+        let plan = oscilloscope_core::plan::PlanTree::empty();
+        let mut model = oscilloscope_core::model::RunModel::new();
+        let now = "2026-01-01T00:00:03Z";
+        let rendered = oscilloscope_core::render::build(
+            "do.yml",
+            "cof",
+            &plan,
+            &mut model,
+            Some(&state),
+            oscilloscope_core::model::ProcessState::Running,
+            3.0,
+            now,
+            &[],
+        );
+        oscilloscope_core::data_store::build_data_store(
+            &rendered.unfolded_rows,
+            &rendered.header,
+            &oscilloscope_core::model::flatten_state(&state),
+            &plan,
+            &model,
+            Some(&state),
+            now,
+            None,
+            true,
+            &Default::default(),
+        )
+    }
+
+    /// While osi follows, `selected_path` is the Tape's running row, not
+    /// what the Store shows.
+    #[test]
+    fn what_the_store_shows_stays_when_f_or_enter_turns_following_off() {
+        let screen = store_with_steps();
+        assert_eq!(screen.selected.as_ref().unwrap().path, "prime.b");
+        for (code, scroll, step_open) in [
+            (KeyCode::Char('f'), None, false),
+            (KeyCode::Char('f'), Some(2), false),
+            (KeyCode::Char('f'), None, true),
+            (KeyCode::Enter, None, false),
+        ] {
+            let mut app = store_app();
+            app.selected_path = Some("prime.running".to_string());
+            app.store_value_scroll = scroll;
+            app.tape_fullscreen_step = step_open;
+            press_store(&mut app, code, &screen);
+            assert!(!app.follow, "{code:?}");
+            assert_eq!(app.selected_path.as_deref(), Some("prime.b"), "{code:?}");
+            assert_eq!(app.store_value_scroll, scroll, "{code:?}");
+            assert_eq!(
+                app.tape_fullscreen_step,
+                step_open || code == KeyCode::Enter,
+                "{code:?}"
+            );
+        }
+        let mut app = store_app();
+        press_store(
+            &mut app,
+            KeyCode::Enter,
+            &store_of(&[(Some("input.a"), None)], 0),
+        );
+        assert!(app.follow, "an input has no step to open");
     }
 
     #[test]
