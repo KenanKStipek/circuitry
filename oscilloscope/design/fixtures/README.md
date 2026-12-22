@@ -4,7 +4,7 @@ The runs the frames in `../frames/` were drawn from, recorded with the scripted 
 `config.json` and `replies.yaml` (see the design document's Appendix B):
 
 - `run2/`: the good run the single-run frames show, frozen 3.62 s after its `run_start`.
-- `run/`: the failed run (`tape--failed`).
+- `run/`: the failed run.
 - `run3/`: another good run.
 - `hist/`: three history runs (`run-h1..3`, with their configs and replies) whose per-step medians are the
   frames' "usual"; `history.json` is the builders' own summary of those medians.
@@ -17,7 +17,7 @@ Absolute paths inside the recorded state were replaced with neutral ones; nothin
 
 ## `streaming/` — a running streamed prompt inside a labelled loop pass
 
-The moment `tape--streaming--*` (§2.1's streaming anatomy, issue #864) shows: `streaming.yml`, a labelled
+A moment of a prompt streaming its reply (issue #864): `streaming.yml`, a labelled
 `each` loop (`parts`, over `roof` then `door`) whose body reports (`drawing the roof`), asks a prompt
 through the `pi` adapter (`config.json`'s own `default_adapter`), and runs a `sleep` tool. The prompt's
 own model is `staged`, answered by `fakes/pi`, a staged `pi` kept beside the fixture: a real subprocess
@@ -89,5 +89,8 @@ that fails.
 Record it, with `cof` and `electricity` on `PATH`, with
 `python oscilloscope/scripts/record_fixtures.py --lanes-design-fixture`: the ten history runs side by side, then one run
 on each engine, about seven and a half minutes in all. The committed runs are replaced only once every run has finished.
-Absolute paths were replaced with `<SCRUBBED>`; nothing else was edited.
+Absolute paths were replaced with `<SCRUBBED>`. The runs were recorded before the engines kept a failed step's exit code,
+so `meta.exit_code` of the failed `coverage` check was set by hand to the `1` its `error` names, in `verify/` and
+`ended/` on both engines and in the four history runs where it failed; a new recording has it by itself. Nothing else
+was edited.
 `python oscilloscope/scripts/record_fixtures.py --check-no-leaked-paths` checks the committed files for one.

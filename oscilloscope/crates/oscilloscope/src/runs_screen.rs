@@ -1,13 +1,13 @@
 //! Draws Runs, every run osi knows of on one screen
 //! (`design/tui-design.md` §2.5), from [`oscilloscope_core::runs`].
 
-use crate::flow_track::{Spans, Styles, doing_spans, run_lines, window};
+use crate::flow_track::{Spans, Styles, doing_spans, run_lines, spans_width, window};
 use crate::keys::RunsState;
 use crate::theme::Theme;
 use crate::tui::{
-    DrawCtx, HELP_OVERLAY_HEIGHT, HELP_OVERLAY_WIDTH, MIN_HEIGHT, MIN_WIDTH, draw_key_bar,
-    draw_too_small, fill_border_rows, help_cell, help_row, tape_block_title, tape_deviation_style,
-    tape_glyph, tape_glyph_style, tape_help_row,
+    DrawCtx, FinishedStepLine, HELP_OVERLAY_HEIGHT, HELP_OVERLAY_WIDTH, MIN_HEIGHT, MIN_WIDTH,
+    draw_finished_step_line, draw_key_bar, draw_too_small, fill_border_rows, help_cell, help_row,
+    tape_block_title, tape_deviation_style, tape_glyph, tape_glyph_style, tape_help_row,
 };
 use oscilloscope_core::diff::parse_instant;
 use oscilloscope_core::format;
@@ -470,7 +470,7 @@ impl View<'_> {
     /// What a call is and what it is at: `agent · turn 4 · bash ls`.
     fn call_spans(&self, call: &OpenRow) -> Vec<Spans> {
         let Doing::Call(kind, parts) = &call.doing else {
-            return vec![doing_spans(call, &self.styles, self.theme())];
+            return vec![doing_spans(call, false, &self.styles, self.theme())];
         };
         std::iter::once(vec![(kind.to_string(), self.styles.accent)])
             .chain(
@@ -665,10 +665,6 @@ impl View<'_> {
             Span::styled(format!("{}╴", "─".repeat(rest)), self.styles.border),
         ])
     }
-}
-
-fn spans_width(spans: &Spans) -> usize {
-    spans.iter().map(|(text, _)| display_width(text)).sum()
 }
 
 /// The list's rows, and the first and last of the selected run's.
@@ -1140,48 +1136,13 @@ fn draw_runs_status_line(
     let Some((run, last)) = screen.newest_finished() else {
         return;
     };
-    let ago = last.ts.as_deref().and_then(|ts| seconds_between(ts, now));
-    let ago = ago.map_or_else(String::new, |s| {
-        format!(" · {} ago", format::format_duration(s))
-    });
-    let tokens = last.tokens.map_or_else(String::new, |(sent, received)| {
-        format!(
-            " · ↑{} ↓{}",
-            format::format_tokens_arrow(sent),
-            format::format_tokens_arrow(received)
-        )
-    });
-    let parts: Vec<&str> = last.label.split(" › ").collect();
-    let folded = match parts.as_slice() {
-        [first, _, .., target, step] => format!("{first} › ⋯ › {target} › {step}"),
-        _ => last.label.clone(),
+    let line = FinishedStepLine {
+        last: Some(&last),
+        run: Some(&run),
+        tokens: true,
+        dialog_open: false,
     };
-    let row = |label: &str, tokens: &str| -> Spans {
-        let glyph = tape_glyph(last.kind, last.status);
-        vec![
-            (
-                format!(" {glyph} "),
-                tape_glyph_style(last.kind, last.status, ctx.theme),
-            ),
-            (
-                format!("{run} · {label} finished"),
-                Style::default().fg(ctx.theme.text),
-            ),
-            (format!("{tokens}{ago}"), Style::default().fg(ctx.theme.dim)),
-        ]
-    };
-    let width = area.width as usize;
-    let forms = [
-        row(&last.label, &tokens),
-        row(&last.label, ""),
-        row(&folded, ""),
-    ];
-    let [_, _, shortest] = &forms;
-    let shown = forms
-        .iter()
-        .find(|spans| spans_width(spans) <= width)
-        .unwrap_or(shortest);
-    frame.render_widget(Paragraph::new(window(shown.clone(), 0, width)), area);
+    draw_finished_step_line(frame, area, &line, now, ctx);
 }
 
 /// The header band's counts of the running and the undismissed runs.

@@ -34,7 +34,7 @@ pub struct RunSlot {
     differ: Differ,
     pub last_state: Option<serde_json::Value>,
     history: history_io::HistoryHandle,
-    tool_targets: std::collections::HashMap<String, (u64, Option<String>)>,
+    transcripts: keys::RunningTranscripts,
     /// The end its registry entry records.
     end: Option<RunEnd>,
     end_seen: Option<Instant>,
@@ -92,7 +92,7 @@ impl RunSlot {
             differ: Differ::new(),
             last_state: None,
             history: history_of(&run, history_dir),
-            tool_targets: Default::default(),
+            transcripts: Default::default(),
             end,
             end_seen: None,
             unregistered_end: false,
@@ -116,6 +116,9 @@ impl RunSlot {
         if run.orchestration != self.run.orchestration || run.config != self.run.config {
             self.config_label = run.config.as_deref().map(runs::file_name);
             self.plan = plan_of(&run);
+            // The names kept from the last state were read with the
+            // plan this one replaces.
+            self.model.note_new_state();
             self.history = history_of(&run, history_dir);
             self.changed = true;
         }
@@ -282,10 +285,7 @@ impl RunSlot {
             now,
             &level,
         );
-        let targets = &mut self.tool_targets;
-        oscilloscope_core::track::add_tool_targets(&mut track, &mut |transcript| {
-            open_tool_target(transcript, targets)
-        });
+        add_running_transcripts(&mut track, now, &mut self.transcripts);
         let live_state = live_state_of(&self.run);
         let key = self.run_id().map(str::to_string);
         let identity = RunIdentity {

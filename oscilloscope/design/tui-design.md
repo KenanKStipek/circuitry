@@ -79,9 +79,7 @@ model and the metadata around each step. Four screens look at one run; a fifth, 
 
 The Tape is the record of the whole run: every phase that has started, the steps in it that took the time, and
 everything that failed. Where the run is and what comes next is the Flow's job; the Tape keeps a few rows for them.
-`tape--build`, `tape--verify` and `tape--ended--187x61` are this section's frames. The older ones (`tape--normal`,
-`tape--usual`, `tape--starting`, `tape--ended--120x30`, `tape--failed`, `tape--help`, `tape--streaming`) show the Tape
-osi draws today.
+`tape--build`, `tape--verify` and `tape--ended--187x61` are this section's frames.
 
 **Top to bottom:** the column heads, the record, the `━━ Now` rule, one row per running call, one `ahead` line, the
 Totals row (§3.3). The panel title says where the run is, `Tape · Phase 4 of 10 · 8 Running`, and at the end
@@ -149,7 +147,7 @@ row to be handed out, and the phases that were never reached have none.
 **Detail pane** (right, 69 columns at 187 and 44 at 120): the selected row's step.
 - The step's own `description:` comes first, wrapped in full. Then Status, Type, Tokens, Usual, Share, a tool's
   Command and Exit, then the prompt sent and the reply in full, each under a titled rule with its token count (`──
-  Reply · 41 t ──`). Keys are right-aligned and a value wraps under its own column.
+  Reply · 41 t ──`), in the lines they were written in: a line wider than the pane wraps on its own. Keys are right-aligned and a value wraps under its own column.
 - A running prompt has First token, Received and Sent in place of Tokens and Share, and `── Reply So Far ──`, which
   follows the end of the reply as it grows.
 - An agent has Cached after its Tokens, the part of its input read again from cache, and Asked, its prompt's first
@@ -188,7 +186,7 @@ time, tokens and reply are in osi's model today. New to the Tape:
 | cost of a step | `meta.cost_usd`; `meta.live.cost_usd` for a running agent |
 | item names | `meta.pass_labels`, else the loop's item, by the Flow's rule |
 | result | `meta.stdout`, the step's `value`, and an agent's `meta.raw` (`turns`, `tool_calls`, `files_changed`, `lines_added`, `lines_removed`) |
-| a failure's exit code | `meta.exit_code`; **missing** on a failed step in the fixture, where the code is only in the text of `meta.error` |
+| a failure's exit code | `meta.exit_code`; in a state from an older engine only in the text of `meta.error` |
 | an agent's tool calls | the transcript, which osi already reads into calls with target, outcome and time |
 | what the agent said before a call | the same transcript; osi keeps only the last reply, so each reply **has to be kept** with the call after it |
 
@@ -882,10 +880,19 @@ The status line is one line under the body: the newest finished step with its to
 watches a run (on Runs, across the runs, after the run's name); with nothing running, what the screen is doing. It
 names the step by its phase, its items and itself, never by `iter_N`: `build › repo-a › edit_files ›
 src/orders/mapper.cs › edit finished · ↑28.5k ↓238 · 0.4s ago`. A pass is its label, else its item, else `pass N`;
-loops and parallel sections aren't named, but for a loop inside another loop's pass (`edit_files`). When the line is
-too narrow, the parts between the phase and the item become one `⋯`, `build › ⋯ › src/orders/mapper.cs › edit
-finished`, and then the tokens go (`runs--five--80x24`). It never carries key instructions. The key bar is the last
-line: keys in the accent colour, labels in Title Case, `? Help  q Quit` at the right.
+below the phase, loops and parallel sections aren't named, but for a loop inside another loop's pass (`edit_files`).
+When the line is too narrow, it is cut in this order, only as far as needed:
+
+1. the parts between the phase and the last item become one `⋯`: `build › ⋯ › src/orders/mapper.cs › edit finished`;
+2. the tokens go (`runs--five--80x24`);
+3. what stands between the last item and the step's own name becomes `⋯`: `build › repo-a › ⋯ › clean finished`;
+4. the phase goes, a leading `⋯ ›` in its place: `⋯ › src/orders/mapper.cs › edit finished`;
+5. the age goes, and then, on Runs, the end of the run's name (all of it, with its ` · `, under four cells);
+6. the item loses its folders, as on the Tape (§2.1): `⋯ › ⋯/mapper.cs › edit finished`;
+7. the line ends with `⋯`.
+
+The line never carries key instructions. The key bar is the last line: keys in the accent colour, labels in Title
+Case, `? Help  q Quit` at the right.
 
 ### 3.3 Totals row
 
@@ -1129,7 +1136,7 @@ carry one); no colour at all leaves bold, dim and the glyphs, which is why every
 | Usual tokens and time per step; usual total and wall time | Tape, Signal, Runs, totals, ETA | run history (`history.rs` records `tokens_sent`/`tokens_received` and timing per step) | a median-of-tokens query beside the p50/p90 times; whether a phase did work (§2.3); the ETA from the phases' usual times (§3.5) in place of the whole run's (#649) |
 | Engine, version, pid | header, Run Started | `run_start` (`engine`, `pid`, `orchestration`) | none |
 | Config file | the registry | known to osi when it launched the run | **not in `run_start`**: add `config`; the registry below carries it for attached runs |
-| Exit code of a failed tool | Tape result | `meta.exit_code` | **empty** on a failed step in the `lanes/` fixture; the code is only in the text of `meta.error` |
+| Exit code of a failed tool | Tape result | `meta.exit_code`; in a state from an older engine only in the text of `meta.error` | none |
 | What an agent said before each tool call | Tape, under a running agent | the transcript (`reply`, then `tool_start`) | osi keeps only the last reply |
 | Phase track, lanes and ETA of every run | Runs | the Flow's model (§2.3) | none |
 
@@ -1203,16 +1210,7 @@ plain-text goldens for the new screens at their sizes once the widgets exist.
 
 | Frame | Shows |
 | --- | --- |
-| `tape--normal--120x30` | the home screen, `demo/run2` frozen at 3.6 s, `gate › reply` selected, previews on |
-| `tape--usual--120x30` | the same moment after `t`: the deviation column |
-| `tape--normal--80x24` | one pane, previews off |
-| `tape--normal--60x24` | the split-pane tape: glyph, name, tokens |
-| `tape--starting--120x30` | before the first event |
-| `tape--ended--120x30` | `demo/run2` at run end: 14 of 14, one handled failure |
-| `tape--failed--120x30` | `demo/run`: `sleep` not in the shell allowlist |
-| `tape--help--120x30` | the help overlay |
 | `tape--toosmall--60x16` | the too-small screen |
-| `tape--streaming--187x61`, `--120x30`, `--80x24` | `design/fixtures/streaming`: a running prompt streaming its reply inside a labelled loop pass, a report caption above it |
 | `tape--build--187x61`, `--120x30`, `--80x24` | `design/fixtures/lanes`: the record so far in `build`, eight prompts running |
 | `tape--verify--187x61` | the same run in `verify`: one agent running alone, its tool calls under its row |
 | `tape--ended--187x61` | the same run after it ended: ten phases, one handled failure |

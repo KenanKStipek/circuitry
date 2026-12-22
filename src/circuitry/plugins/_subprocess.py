@@ -38,13 +38,23 @@ class ParseFailure(ValueError):
     own raw stdout/stderr/exit code (already secret-scrubbed), so a failed
     effect still records them the way a successful run of the same tool
     would (#576). ``core.tool`` reads them off an instance of this
-    class, specifically -- a plain nonzero-exit failure carries no such
-    attributes and still records them as null."""
+    class, specifically -- a plain nonzero-exit failure is a
+    :class:`ProcessExitError`, which carries the exit code alone."""
 
     def __init__(self, message: str, *, stdout: str, stderr: str, exit_code: int) -> None:
         super().__init__(message)
         self.stdout = stdout
         self.stderr = stderr
+        self.exit_code = exit_code
+
+
+class ProcessExitError(RuntimeError):
+    """A process-backed tool's own process exited non-zero: ``core.tool``
+    records *exit_code* as ``meta.exit_code`` (#963). Never raised for a
+    timeout or a missing binary, which have no exit code to record."""
+
+    def __init__(self, message: str, *, exit_code: int) -> None:
+        super().__init__(message)
         self.exit_code = exit_code
 
 
@@ -274,7 +284,7 @@ def run_binary(
 ) -> ToolResult:
     """Execute *binary* with *args* and return the result as a ToolResult.
 
-    On non-zero exit, raises ``RuntimeError`` unless ``allow_nonzero``
+    On non-zero exit, raises :class:`ProcessExitError` unless ``allow_nonzero``
     is set (in which case the failure is captured on the result and the
     caller can branch on ``exit_code``). ``FileNotFoundError`` is
     re-raised as a clearer ``RuntimeError`` so the missing binary case
@@ -324,8 +334,8 @@ def run_binary(
     returncode = proc.returncode
     if returncode != 0 and not allow_nonzero:
         err = (stderr or stdout or "").strip()
-        raise RuntimeError(
-            f"{binary} failed (exit {returncode}): {err}"
+        raise ProcessExitError(
+            f"{binary} failed (exit {returncode}): {err}", exit_code=returncode
         )
 
     value: Any = stdout

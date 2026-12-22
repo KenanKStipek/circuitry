@@ -19,9 +19,11 @@ use std::io::{IsTerminal, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 mod exit_trace;
+mod flow_timeline;
 mod flow_track;
 mod highlight;
 mod history_io;
@@ -31,6 +33,7 @@ mod man;
 mod registry_io;
 mod runs_loop;
 mod runs_screen;
+mod tape_record;
 mod terminal;
 mod theme;
 mod tui;
@@ -2254,13 +2257,14 @@ fn apply_tape_filter_jump(
 }
 
 fn build_tape_if_active(
-    app: &App,
+    app: &mut App,
     render_state: &oscilloscope_core::render::RenderState,
     plan: &oscilloscope_core::plan::PlanTree,
     model: &oscilloscope_core::model::RunModel,
     state: Option<&serde_json::Value>,
     now: &str,
 ) -> Option<oscilloscope_core::screens::TapeScreen> {
+    app.tape_build += 1;
     if app.screen != oscilloscope_core::screens::Screen::Tape {
         return None;
     }
@@ -2370,7 +2374,7 @@ fn build_flow_screen_if_active(
     };
     app.flow_level = Some(level.clone());
     let following_live = app.follow && still_running;
-    let mut track = oscilloscope_core::rail::build_level_track(
+    let (mut track, timeline) = oscilloscope_core::rail::build_level_views(
         &render_state.unfolded_rows,
         &flat,
         plan,
@@ -2380,10 +2384,9 @@ fn build_flow_screen_if_active(
         model,
         now,
         &level,
+        app.flow_timeline,
     );
-    oscilloscope_core::track::add_tool_targets(&mut track, &mut |transcript| {
-        open_tool_target(transcript, &mut app.flow_tool_targets)
-    });
+    add_running_transcripts(&mut track, now, &mut app.flow_transcripts);
     let flow_selected_path = if following_live || nothing_selected {
         if !following_live
             && oscilloscope_core::level::innermost_pass(&render_state.unfolded_rows, &level)
@@ -2424,7 +2427,7 @@ fn build_flow_screen_if_active(
         oscilloscope_core::level::adjacent_pass(&render_state.unfolded_rows, &level, false, plan);
     app.flow_pass_next =
         oscilloscope_core::level::adjacent_pass(&render_state.unfolded_rows, &level, true, plan);
-    let screen = oscilloscope_core::screens::build_flow(
+    let mut screen = oscilloscope_core::screens::build_flow(
         &render_state.unfolded_rows,
         &render_state.rows,
         &flat,
@@ -2440,34 +2443,52 @@ fn build_flow_screen_if_active(
         &level,
         track,
     );
+    screen.timeline = timeline;
     app.flow_followed_row = if still_running && level == root_path {
         oscilloscope_core::track::followed_row(&screen.track).map(str::to_string)
     } else {
         None
     };
-    if app.flow_land_back_armed && app.lands_back_on_the_followed_row(&[]) {
+    if app.flow_land_back_armed && app.lands_back_on_the_followed_row() {
         app.follow = true;
     }
     Some(screen)
 }
 
-/// The target of the tool an agent has open, off the end of its
-/// transcript, read again only once the file has grown.
-fn open_tool_target(
+/// Adds to `track` what the transcripts of its running agents say, and
+/// forgets those of the agents that have ended.
+fn add_running_transcripts(
+    track: &mut oscilloscope_core::track::Track,
+    now: &str,
+    read: &mut keys::RunningTranscripts,
+) {
+    let mut running = HashSet::new();
+    oscilloscope_core::track::add_transcripts(track, now, &mut |transcript| {
+        running.insert(transcript.to_string());
+        running_agent_transcript(transcript, read)
+    });
+    read.retain(|path, _| running.contains(path));
+}
+
+/// What the end of a running agent's transcript says, read again only
+/// once the file has grown.
+fn running_agent_transcript(
     transcript: &str,
-    read: &mut std::collections::HashMap<String, (u64, Option<String>)>,
-) -> Option<String> {
+    read: &mut keys::RunningTranscripts,
+) -> Option<Rc<oscilloscope_core::transcript::TranscriptView>> {
     let path = Path::new(transcript);
     let len = std::fs::metadata(path).ok()?.len();
-    if let Some((read_len, target)) = read.get(transcript) {
+    if let Some((read_len, view)) = read.get(transcript) {
         if *read_len == len {
-            return target.clone();
+            return Some(Rc::clone(view));
         }
     }
     let lines = tail_transcript_lines(path, TRANSCRIPT_TAIL_BYTES);
-    let target = oscilloscope_core::transcript::build_transcript_view(&lines, false).open_target();
-    read.insert(transcript.to_string(), (len, target.clone()));
-    target
+    let view = Rc::new(oscilloscope_core::transcript::build_transcript_view(
+        &lines, false,
+    ));
+    read.insert(transcript.to_string(), (len, Rc::clone(&view)));
+    Some(view)
 }
 
 /// Issue #862's own fit-to-run zoom: the column width that fits
@@ -2907,7 +2928,7 @@ fn run_tui(
         &now_str,
     );
     let mut tape_screen = build_tape_if_active(
-        &app,
+        &mut app,
         &render_state,
         &plan,
         &model,
@@ -3150,10 +3171,9 @@ fn run_tui(
             );
             last_rebuild = Instant::now();
             needs_rebuild = false;
+            app.tape_followed_row = App::follow_target_or_nearest_visible(&render_state.rows, &app);
             if app.follow {
-                if let Some(target) =
-                    App::follow_target_or_nearest_visible(&render_state.rows, &app)
-                {
+                if let Some(target) = app.tape_followed_row.clone() {
                     app.select_tree_path_keeping_details(Some(target));
                 }
             }
@@ -3178,7 +3198,7 @@ fn run_tui(
             // earlier left it a tick stale on the very frame follow
             // first lands on a target.
             tape_screen = build_tape_if_active(
-                &app,
+                &mut app,
                 &render_state,
                 &plan,
                 &model,
@@ -3231,10 +3251,7 @@ fn run_tui(
         // from (issue #695), not this one.
         let tape_owned: Vec<oscilloscope_core::render::Row> =
             if app.screen == oscilloscope_core::screens::Screen::Tape {
-                tape_screen
-                    .as_ref()
-                    .map(keys::visible_rows_for_tape)
-                    .unwrap_or_default()
+                keys::visible_rows_for_tape(&app)
             } else {
                 Vec::new()
             };
@@ -3402,7 +3419,7 @@ fn run_tui(
                         // refresh here: nothing a key does changes
                         // what it holds.
                         tape_screen = build_tape_if_active(
-                            &app,
+                            &mut app,
                             &render_state,
                             &plan,
                             &model,
@@ -4833,7 +4850,7 @@ fn run_tui_watch(
         &now_str,
     );
     let mut tape_screen = build_tape_if_active(
-        &app,
+        &mut app,
         &render_state,
         &watch_plan.tree,
         &model,
@@ -5199,10 +5216,9 @@ fn run_tui_watch(
             );
             last_rebuild = Instant::now();
             needs_rebuild = false;
+            app.tape_followed_row = App::follow_target_or_nearest_visible(&render_state.rows, &app);
             if app.follow {
-                if let Some(target) =
-                    App::follow_target_or_nearest_visible(&render_state.rows, &app)
-                {
+                if let Some(target) = app.tape_followed_row.clone() {
                     app.select_tree_path_keeping_details(Some(target));
                 }
             }
@@ -5219,7 +5235,7 @@ fn run_tui_watch(
             // See `run_tui`'s own comment above -- built after
             // follow updated the selection, not before.
             tape_screen = build_tape_if_active(
-                &app,
+                &mut app,
                 &render_state,
                 &watch_plan.tree,
                 &model,
@@ -5265,10 +5281,7 @@ fn run_tui_watch(
         // comment there.
         let tape_owned: Vec<oscilloscope_core::render::Row> =
             if app.screen == oscilloscope_core::screens::Screen::Tape {
-                tape_screen
-                    .as_ref()
-                    .map(keys::visible_rows_for_tape)
-                    .unwrap_or_default()
+                keys::visible_rows_for_tape(&app)
             } else {
                 Vec::new()
             };
@@ -5399,7 +5412,7 @@ fn run_tui_watch(
                         // refreshes the overview for this same
                         // frame's draw, not next iteration's.
                         tape_screen = build_tape_if_active(
-                            &app,
+                            &mut app,
                             &render_state,
                             &watch_plan.tree,
                             &model,
@@ -5987,6 +6000,7 @@ fn run_combined_signal_leg(
                         flat,
                         plan: &s.plan.tree,
                         model: &s.model,
+                        state: s.last_state.as_ref(),
                         header: &d.rendered.header,
                     },
                 )
@@ -6292,49 +6306,11 @@ mod tests {
     /// the row list itself.
     #[test]
     fn apply_tape_filter_jump_moves_the_selection_to_the_first_match() {
-        use oscilloscope_core::model::{RowStatus, StatusKind};
-        use oscilloscope_core::render::RowKind;
-        use oscilloscope_core::screens::{TapeHead, TapeItem, TapeRow, TapeScreen, TapeTokens};
-        let status = RowStatus {
-            kind: StatusKind::Done,
-            skip_reason: None,
-            retrying: false,
-        };
-        let row = TapeRow {
-            path: "prime.ask".to_string(),
-            label: "ask".to_string(),
-            kind: RowKind::Prompt,
-            status,
-            ts: None,
-            what: "ok".to_string(),
-            what_is_agent_text: false,
-            preview: None,
-            preview_is_reply_tail: false,
-            bold: false,
-            indent: 0,
-            tokens: TapeTokens::default(),
-            folded_labels: Vec::new(),
-        };
-        let screen = TapeScreen {
-            unit: 50,
-            items: vec![TapeItem::Row(row)],
-            done: 1,
-            running: 0,
-            ahead: 0,
-            head: TapeHead::Normal,
-            selected: None,
-            selected_breadcrumb: None,
-            selected_usual: None,
-            selected_share_pct: None,
-            selected_detail: None,
-            starting_detail: None,
-            ended_detail: None,
-            failed_detail: None,
-        };
+        let screen = keys::tape_screen_of_wrapup();
         let mut app = App::new(false);
-        app.filter = Some("ask".to_string());
+        app.filter = Some("notify".to_string());
         apply_tape_filter_jump(&mut app, Some(&screen));
-        assert_eq!(app.selected_path.as_deref(), Some("prime.ask"));
+        assert_eq!(app.selected_path.as_deref(), Some("prime.wrapup.notify"));
     }
 
     /// A run of 58 seconds fits at well under a second per column:

@@ -158,7 +158,8 @@ fn later_step_waits(engine: &str) {
     wait_for_screen(&captured_buf, Duration::from_secs(30), |s| {
         s.contains("TAPE")
             && s.lines().any(|l| l.contains("● hold"))
-            && s.lines().any(|l| l.contains("· later"))
+            && s.lines()
+                .any(|l| l.contains("ahead") && l.contains("later"))
     });
     send_bytes(&mut master, b"2");
     let flow = wait_for_screen(&captured_buf, Duration::from_secs(20), |s| {
@@ -492,7 +493,8 @@ fn attached_run_has_its_plan(engine: &str) {
     wait_for_screen(&captured_buf, Duration::from_secs(30), |s| {
         s.contains("TAPE")
             && s.lines().any(|l| l.contains("● hold"))
-            && s.lines().any(|l| l.contains("· later"))
+            && s.lines()
+                .any(|l| l.contains("ahead") && l.contains("later"))
     });
 
     send_bytes(&mut master, b"q");

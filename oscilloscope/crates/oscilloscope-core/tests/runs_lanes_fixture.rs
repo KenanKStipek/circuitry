@@ -83,6 +83,7 @@ fn usual() -> Vec<PhaseUsual> {
     let phase = |name: &str, usual_s, worked_runs| PhaseUsual {
         name: name.to_string(),
         usual_s: Some(usual_s),
+        range_s: None,
         worked_runs,
         runs: 10,
     };

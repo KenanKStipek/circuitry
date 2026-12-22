@@ -471,91 +471,6 @@ fn tab_focuses_the_detail_pane_and_down_scrolls_it_while_the_list_stays() {
     assert_no_leftover_process(work.path());
 }
 
-/// Issue #710: while a run is live, the Tape's own Now band sits at
-/// the list's own vertical centre -- `(L - h) / 2` rows down from the
-/// list's own first content row, `L` the list's own height (33, at
-/// this pty's own 120x40: the Tape's inner area is 35 rows, less 2
-/// for the rule and Totals row) and `h` the Now area's own (2 here:
-/// the band line plus the one plain tool step actually running, no
-/// preview or slots rule) -- rounding down on an uneven split, which
-/// this one isn't. The window pads blank above instead of drifting
-/// with the run's own progress: none of this three-step chain's own
-/// past ever reaches the 15 rows 120x40 needs above the band, so the
-/// band sits at the same row (absolute row 17: row 0 the header, row
-/// 1 the pane's own top border, then 15 more) whichever of the three
-/// steps happens to be the one running when this reads the screen.
-/// Every wait here (the alternate screen opening, the first step
-/// starting, the TUI drawing alpha's own row as running, `Ended`,
-/// the exit wait) is its own named step with its own cap, summing
-/// to 95s; the run itself finishes in about 3s.
-#[test]
-fn the_now_band_sits_at_the_lists_own_vertical_centre_during_a_live_run() {
-    if !e2e_enabled() {
-        eprintln!("skipping: OSI_E2E_COF not set or cof not on PATH");
-        return;
-    }
-    let home = TestHome::new();
-    let work = tempfile::tempdir().unwrap();
-    let out_dir = tempfile::tempdir().unwrap();
-    let doc = write_doc(
-        work.path(),
-        "do.yml",
-        "effects:\n  - name: alpha\n    type: tool\n    provider: shell\n    params:\n      command: sleep\n      args: [\"1\"]\n      allowed_commands: [\"sleep\"]\n  - name: beta\n    type: tool\n    provider: shell\n    params:\n      command: sleep\n      args: [\"1\"]\n      allowed_commands: [\"sleep\"]\n  - name: gamma\n    type: tool\n    provider: shell\n    params:\n      command: sleep\n      args: [\"1\"]\n      allowed_commands: [\"sleep\"]\n",
-    );
-    let config = write_doc(work.path(), "config.json", SCRIPTED_CONFIG);
-
-    let (master, slave_path) = open_pty();
-    let mut master = master;
-    let captured_buf = drain_continuously(master.try_clone().expect("dup the pty master"));
-
-    let doc_arg = doc.as_os_str();
-    let config_arg = config.as_os_str();
-    let out_dir_arg = out_dir.path().as_os_str();
-    let child = spawn_osi_on_pty(
-        &home,
-        &slave_path,
-        &[doc_arg, config_arg, OsStr::new("--out-dir"), out_dir_arg],
-    );
-
-    const ALTERNATE_SCREEN_WAIT: Duration = Duration::from_secs(20);
-    const FIRST_STEP_WAIT: Duration = Duration::from_secs(20);
-    const RUNNING_ROW_WAIT: Duration = Duration::from_secs(5);
-    const ENDED_WAIT: Duration = Duration::from_secs(20);
-    const EXIT_WAIT: Duration = Duration::from_secs(30);
-    wait_for_pattern(&captured_buf, b"\x1b[?1049h", ALTERNATE_SCREEN_WAIT);
-    wait_for_step_start(
-        &out_dir.path().join("events.jsonl"),
-        "prime.alpha",
-        FIRST_STEP_WAIT,
-    );
-    // The engine's own start event can land before the TUI has drawn
-    // the matching frame -- wait for alpha's own running row, not a
-    // fixed delay, so a slow draw under load doesn't read the screen
-    // one frame too early.
-    wait_for_screen_text(&captured_buf, "\u{25cf} alpha", RUNNING_ROW_WAIT);
-
-    let whole = captured_buf.lock().unwrap().clone();
-    let screen = support::screen_grid(complete_frames(&whole), 200, 60);
-    let now_row = screen
-        .iter()
-        .position(|line| line.contains("\u{2501}\u{2501} Now"))
-        .unwrap_or_else(|| panic!("expected a Now band on screen; got:\n{}", screen.join("\n")));
-    assert_eq!(
-        now_row,
-        2 + 15,
-        "expected the Now band centred at row 17; screen:\n{}",
-        screen.join("\n")
-    );
-
-    wait_for_pattern(&captured_buf, b"Ended", ENDED_WAIT);
-    send_bytes(&mut master, b"q");
-    let status = wait_with_timeout(child, EXIT_WAIT);
-    assert!(status.success(), "osi should exit 0, got {status:?}");
-
-    std::thread::sleep(Duration::from_millis(200));
-    assert_no_leftover_process(work.path());
-}
-
 /// A run this `osi` launched has a registry entry while it's live --
 /// named by its own document and run directory in bare `osi`'s own
 /// non-TTY list too -- and that entry is gone once the run ends.
@@ -755,7 +670,7 @@ fn screen_keys_switch_screens_during_a_live_run() {
     // Default is the Tape; this run is still live.
     wait_for_screen_texts(
         &captured_buf,
-        &["Run Started", "Totals"],
+        &["\u{2501}\u{2501} Now", "Totals"],
         Duration::from_secs(10),
     );
 
@@ -1329,6 +1244,112 @@ fn doc_while_with_held_second_pass(release_1: &Path, release_2: &Path) -> String
         release_1.display(),
         release_2.display()
     )
+}
+
+/// `t` shows the Flow's timeline and `t` again its stations, while
+/// the run goes on; `↓` there selects the next call. Two passes run at once,
+/// each holding until the test ends the run.
+fn t_toggles_the_flows_timeline(config_text: &str, engine: &[&str]) {
+    let home = TestHome::new();
+    let work = tempfile::tempdir().unwrap();
+    let out_dir = tempfile::tempdir().unwrap();
+    let doc = write_doc(
+        work.path(),
+        "do.yml",
+        "interface:\n  inputs:\n    items: {type: array, default: [\"a\", \"b\"]}\neffects:\n  - type: loop\n    name: fan\n    each:\n      in: input.items\n    flow: tree\n    max_concurrency: 2\n    body:\n      - name: slow\n        type: tool\n        provider: shell\n        params:\n          command: tail\n          args: [\"-f\", \"/dev/null\"]\n          allowed_commands: [\"tail\"]\n",
+    );
+    let config = write_doc(work.path(), "config.json", config_text);
+
+    let (master, slave_path) = open_pty();
+    let mut master = master;
+    let captured_buf = drain_continuously(master.try_clone().expect("dup the pty master"));
+    let mut args = vec![doc.as_os_str(), config.as_os_str()];
+    args.extend(engine.iter().map(OsStr::new));
+    args.extend([OsStr::new("--out-dir"), out_dir.path().as_os_str()]);
+    let child = spawn_osi_on_pty(&home, &slave_path, &args);
+
+    wait_for_pattern(&captured_buf, b"\x1b[?1049h", Duration::from_secs(20));
+    for pass in ["prime.fan.iter_0.slow", "prime.fan.iter_1.slow"] {
+        wait_for_step_start(
+            &out_dir.path().join("events.jsonl"),
+            pass,
+            Duration::from_secs(20),
+        );
+    }
+
+    let stations = |screen: &str| {
+        [
+            "\u{25be} Now",
+            "t Timeline",
+            "\u{2191}\u{2193} Lane",
+            "Following",
+        ]
+        .iter()
+        .all(|text| screen.contains(text))
+            && !screen.contains("per column")
+    };
+    send_bytes(&mut master, b"2");
+    wait_for_screen(&captured_buf, Duration::from_secs(10), stations);
+
+    // The two passes overlap, so each has a row of its own.
+    send_bytes(&mut master, b"t");
+    wait_for_screen(&captured_buf, Duration::from_secs(10), |screen| {
+        [
+            "run \u{203a} timeline",
+            "per column",
+            "2 at once \u{b7} 2 rows",
+            "\u{2560}\u{2550} a ",
+            "\u{255a}\u{2550} b ",
+            "t Stations",
+            "\u{2191}\u{2193} Call",
+            "Following",
+        ]
+        .iter()
+        .all(|text| screen.contains(text))
+            && !screen.contains("\u{25be} Now")
+    });
+
+    // `↓` goes on from the followed call to the one below it.
+    send_bytes(&mut master, b"\x1b[B");
+    wait_for_screen(&captured_buf, Duration::from_secs(10), |screen| {
+        screen.contains("iter_1 \u{203a} slow \u{b7} Selected")
+            && screen.contains("run \u{203a} timeline")
+            && !screen.contains("Following")
+    });
+    send_bytes(&mut master, b"f");
+    wait_for_screen_texts(
+        &captured_buf,
+        &["Following", "run \u{203a} timeline"],
+        Duration::from_secs(10),
+    );
+
+    send_bytes(&mut master, b"t");
+    wait_for_screen(&captured_buf, Duration::from_secs(10), stations);
+
+    send_bytes(&mut master, b"q");
+    wait_for_screen_text(&captured_buf, "cancel the run", Duration::from_secs(10));
+    send_bytes(&mut master, b"y");
+    let status = wait_with_timeout(child, Duration::from_secs(60));
+    assert_eq!(status.code(), Some(130), "osi's exit after a cancel");
+    assert_no_leftover_process(work.path());
+}
+
+#[test]
+fn t_toggles_the_flows_timeline_on_cof() {
+    if !e2e_enabled() {
+        eprintln!("skipping: OSI_E2E_COF not set or cof not on PATH");
+        return;
+    }
+    t_toggles_the_flows_timeline(SCRIPTED_CONFIG, &[]);
+}
+
+#[test]
+fn t_toggles_the_flows_timeline_on_electricity() {
+    if !e2e_electricity_enabled() {
+        eprintln!("skipping: OSI_E2E_ELECTRICITY not set or electricity not on PATH");
+        return;
+    }
+    t_toggles_the_flows_timeline(ELECTRICITY_CONFIG, &["--engine", "electricity"]);
 }
 
 /// Issue #863's own levels, on a sequential `while` loop of two
@@ -3400,22 +3421,17 @@ fn pressing_p_on_the_tape_toggles_previews() {
         "prime.slow",
         Duration::from_secs(20),
     );
+    let off = wait_for_screen_text(&captured_buf, "\u{25cf} slow", Duration::from_secs(10));
+    assert!(
+        !off.contains('\u{203a}'),
+        "previews are off until `p`; got:\n{off}"
+    );
+
+    send_bytes(&mut master, b"p");
     wait_for_screen_text(&captured_buf, "\u{203a}", Duration::from_secs(10));
-
-    // Checked against new bytes having actually arrived since `p`,
-    // not just the condition below -- the preview line is already on
-    // screen beforehand, so its absence alone cannot tell this apart
-    // from a `p` that drew nothing at all.
-    let before_p = captured_buf.lock().unwrap().len();
     send_bytes(&mut master, b"p");
     wait_for_screen(&captured_buf, Duration::from_secs(10), |screen| {
-        captured_buf.lock().unwrap().len() > before_p && !screen.contains('\u{203a}')
-    });
-
-    let before_p2 = captured_buf.lock().unwrap().len();
-    send_bytes(&mut master, b"p");
-    wait_for_screen(&captured_buf, Duration::from_secs(10), |screen| {
-        captured_buf.lock().unwrap().len() > before_p2 && screen.contains('\u{203a}')
+        !screen.contains('\u{203a}')
     });
 
     send_bytes(&mut master, b"q");
@@ -3479,12 +3495,12 @@ fn pressing_t_on_the_tape_toggles_the_tokens_view() {
         "prime.slow",
         Duration::from_secs(20),
     );
-    wait_for_screen_text(&captured_buf, "\u{25b0}", Duration::from_secs(10));
+    wait_for_screen(&captured_buf, Duration::from_secs(10), |screen| {
+        screen.contains("tokens") && !screen.contains("vs Usual")
+    });
 
     send_bytes(&mut master, b"t");
-    wait_for_screen(&captured_buf, Duration::from_secs(10), |screen| {
-        screen.contains("vs Usual") || screen.contains('\u{2014}')
-    });
+    wait_for_screen_text(&captured_buf, "vs Usual", Duration::from_secs(10));
 
     send_bytes(&mut master, b"q");
     // Confirming a live-run cancel with `y` only works once the
@@ -3620,13 +3636,12 @@ fn history_across_four_runs_shows_usual_tokens_and_a_deviation() {
         Duration::from_secs(20),
     );
 
-    {
-        let screen = wait_for_screen_text(&captured_buf, "usually 100 t", Duration::from_secs(10));
-        assert!(
-            screen.contains("usually 100 t"),
-            "expected the still-ahead `again` row to show its own usual tokens from history; got:\n{screen}"
-        );
-    }
+    // `again` is ahead, with its own usual time.
+    wait_for_screen(&captured_buf, Duration::from_secs(10), |screen| {
+        screen
+            .lines()
+            .any(|line| line.contains("ahead") && line.contains("again <1s"))
+    });
 
     send_bytes(&mut master, b"t");
     {
@@ -3751,12 +3766,11 @@ fn totals_row_shows_cached_input_from_a_patched_state_file() {
     assert_no_leftover_process(work.path());
 }
 
-/// Issue #684: with follow off and the Now band's own row scrolled
-/// out of the list's window, the status line says so and names `f`
-/// -- otherwise nothing on screen below 100 columns tells the user
-/// how to get Now back in view.
+/// Issue #956: phase rows don't fold. When they alone don't fit the
+/// list scrolls, and the Now rule and its rows stay on screen. `f`
+/// goes back to its end.
 #[test]
-fn follow_off_with_now_out_of_view_shows_a_status_line_notice() {
+fn phase_rows_that_dont_fit_scroll_and_the_now_rows_stay() {
     if !e2e_enabled() {
         eprintln!("skipping: OSI_E2E_COF not set or cof not on PATH");
         return;
@@ -3819,17 +3833,16 @@ fn follow_off_with_now_out_of_view_shows_a_status_line_notice() {
     }
 
     send_bytes(&mut master, b"g");
-    {
-        let screen = wait_for_screen_text(&captured_buf, "follow is off", Duration::from_secs(10));
-        assert!(
-            !screen.contains("\u{2501}\u{2501} Now"),
-            "expected the Now band's own rule scrolled out of view after g; got:\n{screen}"
-        );
-        assert!(
-            screen.contains("follow is off") && screen.contains(" f "),
-            "expected the status line to say follow is off and name f; got:\n{screen}"
-        );
-    }
+    wait_for_screen(&captured_buf, Duration::from_secs(10), |screen| {
+        screen.contains("\u{2713} step0 ")
+            && !screen.contains("\u{2713} step28 ")
+            && screen.contains("\u{2501}\u{2501} Now")
+            && screen.contains("\u{25cf} slow")
+    });
+    send_bytes(&mut master, b"f");
+    wait_for_screen(&captured_buf, Duration::from_secs(10), |screen| {
+        !screen.contains("\u{2713} step0 ") && screen.contains("\u{2713} step28 ")
+    });
 
     send_bytes(&mut master, b"q");
     // Confirming a live-run cancel with `y` only works once the
@@ -4429,64 +4442,6 @@ fn the_tapes_detail_pane_still_shows_at_100x30() {
     assert_no_leftover_process(work.path());
 }
 
-/// Issue #684: at 100-119 columns the list pane's own share of the
-/// terminal falls short of the Tape's own full title -- the
-/// previews clause is dropped whole, with a trailing ellipsis,
-/// rather than the border clipping the text mid-word.
-#[test]
-fn the_tapes_list_title_shortens_instead_of_clipping_at_100x30() {
-    if !e2e_enabled() {
-        eprintln!("skipping: OSI_E2E_COF not set or cof not on PATH");
-        return;
-    }
-    let home = TestHome::new();
-    let work = tempfile::tempdir().unwrap();
-    let out_dir = tempfile::tempdir().unwrap();
-    let (mut master, slave_path, child, captured_buf) =
-        spawn_scripted_run_on_tape(&home, work.path(), out_dir.path());
-
-    let before_100 = captured_buf.lock().unwrap().len();
-    resize_pty(&slave_path, 100, 30);
-    wait_for_pattern_since(
-        &captured_buf,
-        before_100,
-        b"Selected",
-        Duration::from_secs(10),
-    );
-    std::thread::sleep(Duration::from_millis(300));
-    let whole = captured_buf.lock().unwrap().clone();
-    let screen = support::screen_grid(complete_frames(&whole), 200, 60).join("\n");
-    let title_row = screen
-        .lines()
-        .find(|l| l.contains("Tape ·"))
-        .unwrap_or_default();
-    assert!(
-        title_row.contains('⋯'),
-        "expected the title's own dropped clause to end in an ellipsis at 100x30; got:\n{title_row}"
-    );
-    assert!(
-        !title_row.contains("Previews"),
-        "expected the previews clause dropped whole, not clipped mid-word, at 100x30; got:\n{title_row}"
-    );
-
-    send_bytes(&mut master, b"q");
-    // Confirming a live-run cancel with `y` only works once the
-    // confirm dialog is actually on screen -- a fixed delay here
-    // raced it on a loaded machine (osi dropped the `y`, never
-    // quit, and this hit its own exit wait's hard cap).
-    wait_for_screen_text(&captured_buf, "cancel the run", Duration::from_secs(10));
-    send_bytes(&mut master, b"y");
-    // A live-run cancel kills the step's own subprocess before
-    // osi can exit -- more headroom than a plain quit needs.
-    let status = wait_with_timeout(child, Duration::from_secs(60));
-    assert_eq!(
-        status.code(),
-        Some(130),
-        "osi should exit 130 (cancelled, the \"slow\" tool was still running); got {status:?}"
-    );
-    assert_no_leftover_process(work.path());
-}
-
 /// Issue #675's acceptance: a slow-streaming prompt's running row
 /// shows its own live token figures growing, then settles to the
 /// exact ones once it finishes. A raw loopback server stands in for
@@ -4526,6 +4481,14 @@ fn spawn_slow_ollama_mock() -> std::net::SocketAddr {
     addr
 }
 
+/// Waits for a row of the list with `name` that reads `text` as well.
+fn wait_for_ask_row(captured: &DrainedPty, name: &str, text: &str) {
+    wait_for_screen(captured, Duration::from_secs(20), |screen| {
+        let mut rows = screen.lines().map(|l| l.split("││").next().unwrap_or(l));
+        rows.any(|row| row.contains(name) && row.contains(text))
+    });
+}
+
 #[test]
 fn a_slow_streaming_prompt_shows_live_token_figures_then_settles() {
     if !e2e_enabled() {
@@ -4563,30 +4526,9 @@ fn a_slow_streaming_prompt_shows_live_token_figures_then_settles() {
     );
 
     wait_for_pattern(&captured_buf, b"\x1b[?1049h", Duration::from_secs(20));
-    wait_for_pattern(&captured_buf, "t/s".as_bytes(), Duration::from_secs(10));
-    {
-        let captured = captured_buf.lock().unwrap().clone();
-        let rendered = String::from_utf8_lossy(&captured);
-        assert!(
-            rendered.contains("\u{2193}\u{2248}"),
-            "expected the running row's own received estimate marker while streaming; got:\n{rendered:?}"
-        );
-    }
-
-    wait_for_pattern(
-        &captured_buf,
-        "\u{2191}8 \u{2193}4".as_bytes(),
-        Duration::from_secs(20),
-    );
-    {
-        let captured = captured_buf.lock().unwrap().clone();
-        let rendered = String::from_utf8_lossy(&captured);
-        assert!(
-            rendered.contains("\u{2191}8 \u{2193}4"),
-            "expected the finished prompt's own exact token figures (prompt_eval_count 8, eval_count 4); got:\n{rendered:?}"
-        );
-    }
-
+    wait_for_ask_row(&captured_buf, "● ask", "writing");
+    // `prompt_eval_count` 8 and `eval_count` 4.
+    wait_for_ask_row(&captured_buf, "✓ ask", " 12 t ");
     // The prompt's final figures land a moment before the run itself
     // ends, and `q` on a run that is still live only asks for a
     // confirmation this test never answers: wait for the header's own
@@ -4650,35 +4592,9 @@ fn a_slow_streaming_prompt_shows_live_token_figures_then_settles_on_electricity(
     );
 
     wait_for_pattern(&captured_buf, b"\x1b[?1049h", Duration::from_secs(20));
-    wait_for_pattern(&captured_buf, "t/s".as_bytes(), Duration::from_secs(10));
-    {
-        let captured = captured_buf.lock().unwrap().clone();
-        let rendered = String::from_utf8_lossy(&captured);
-        assert!(
-            rendered.contains("\u{2193}\u{2248}"),
-            "expected the running row's own received estimate marker while streaming; got:\n{rendered:?}"
-        );
-    }
-
-    wait_for_pattern(
-        &captured_buf,
-        "\u{2191}8 \u{2193}4".as_bytes(),
-        Duration::from_secs(20),
-    );
-    {
-        let captured = captured_buf.lock().unwrap().clone();
-        let rendered = String::from_utf8_lossy(&captured);
-        assert!(
-            rendered.contains("\u{2191}8 \u{2193}4"),
-            "expected the finished prompt's own exact token figures (prompt_eval_count 8, eval_count 4); got:\n{rendered:?}"
-        );
-    }
-
-    // The prompt's final figures land a moment before the run itself
-    // ends, and `q` on a run that is still live only asks for a
-    // confirmation this test never answers: wait for the header's own
-    // `Ended` first. Every wait is its own named step, so a slow runner
-    // fails on the step that lagged rather than on the exit.
+    wait_for_ask_row(&captured_buf, "● ask", "writing");
+    // `prompt_eval_count` 8 and `eval_count` 4.
+    wait_for_ask_row(&captured_buf, "✓ ask", " 12 t ");
     wait_for_pattern(&captured_buf, "Ended".as_bytes(), Duration::from_secs(30));
     send_bytes(&mut master, b"q");
     let status = wait_with_timeout(child, Duration::from_secs(30));
@@ -5131,15 +5047,11 @@ fn assert_no_thousands_separator(screen: &str, screen_name: &str) {
     }
 }
 
-/// Issue #737's own document: the Now area's own tree over a real
-/// live run with a loop inside a loop, each wide enough to run more
-/// than one pass at once, plus a plain step beside them -- no row
-/// marked running sits above the Now band, two distinct `files`
-/// loops each read their own `2 of 2 Slots Busy`, their own labels
-/// stay distinct, and their own queued count drops from three to one
-/// as the first wave of passes finishes.
+/// Issues #737 and #956: a live run with a loop inside a loop, each
+/// running two passes at once, beside a plain step. Every running call
+/// has its own row below the Now rule, named by its loops' passes.
 #[test]
-fn nested_loops_now_area_is_a_tree_with_no_running_row_above_the_band() {
+fn running_calls_of_nested_loops_have_their_rows_below_the_now_rule() {
     if !e2e_enabled() {
         eprintln!("skipping: OSI_E2E_COF not set or cof not on PATH");
         return;
@@ -5177,63 +5089,33 @@ fn nested_loops_now_area_is_a_tree_with_no_running_row_above_the_band() {
     resize_pty(&slave_path, 187, 56);
     std::thread::sleep(SIGNAL_DELAY);
 
-    let early = wait_for_screen_text(&captured_buf, "Passes Queued", Duration::from_secs(10));
-    assert_now_area_has_no_running_row_above_the_band(&early);
-    let busy_lines: Vec<&str> = early.lines().filter(|l| l.contains("Slots Busy")).collect();
-    assert!(
-        busy_lines.len() >= 3,
-        "expected the groups loop and both files loops each to read their own Slots Busy; got:\n{early}"
-    );
-    for want in ["iter_0", "iter_1"] {
+    // Five calls: two passes of each `files` loop, and `watcher`.
+    let early = wait_for_screen_text(&captured_buf, "work · 5 running", Duration::from_secs(10));
+    assert_running_steps_are_below_the_now_rule(&early, "work");
+    for want in [
+        "● a › pass 1 › compile",
+        "● a › pass 2 › compile",
+        "● b › pass 1 › compile",
+        "● b › pass 2 › compile",
+        "● watcher",
+    ] {
         assert!(
-            busy_lines
-                .iter()
-                .any(|l| l.contains(want) && l.contains("files") && l.contains("2 of 2")),
-            "expected a '{want} › files' loop row reading '2 of 2'; got:\n{early}"
+            early.contains(want),
+            "expected a row {want:?}; got:\n{early}"
         );
     }
-    assert!(
-        busy_lines
-            .iter()
-            .filter(|l| l.contains("files"))
-            .any(|l| l.contains("3 Passes Queued")),
-        "expected a files loop to read 3 Passes Queued before its first wave finishes; got:\n{early}"
-    );
-    assert_tree_rows_are_distinct(&early);
 
-    // Once the second wave (`iter_2`) of *both* files loops has
-    // started -- not just one of them, so a laggard loop can never
-    // make this flake -- each still-running files loop reads one
-    // pass left queued, never three.
-    wait_for_step_start(
-        &out_dir.path().join("events.jsonl"),
-        "prime.work.groups.iter_0.files.iter_2.build.compile",
-        Duration::from_secs(15),
-    );
     wait_for_step_start(
         &out_dir.path().join("events.jsonl"),
         "prime.work.groups.iter_1.files.iter_2.build.compile",
         Duration::from_secs(15),
     );
-    std::thread::sleep(SIGNAL_DELAY);
-    let later = wait_for_screen_text(&captured_buf, "1 Pass Queued", Duration::from_secs(10));
-    assert_now_area_has_no_running_row_above_the_band(&later);
-    let later_busy_lines: Vec<&str> = later.lines().filter(|l| l.contains("Slots Busy")).collect();
+    let later = wait_for_screen_text(&captured_buf, "● b › pass 3", Duration::from_secs(10));
+    assert_running_steps_are_below_the_now_rule(&later, "work");
     assert!(
-        later_busy_lines
-            .iter()
-            .filter(|l| l.contains("files"))
-            .all(|l| !l.contains("3 Passes Queued") && !l.contains("2 Passes Queued")),
-        "expected every files loop to read at most one pass queued once both second waves have started; got:\n{later}"
+        later.contains("✓ b › pass 1 › compile"),
+        "a finished call is a row of the record; got:\n{later}"
     );
-    assert!(
-        later_busy_lines
-            .iter()
-            .filter(|l| l.contains("files"))
-            .any(|l| l.contains("1 Pass Queued")),
-        "expected a files loop to read 1 Pass Queued; got:\n{later}"
-    );
-    assert_tree_rows_are_distinct(&later);
 
     // The document's own `watcher` (a 40s sleep, well past every
     // loop pass above) is what the run's own end actually waits on.
@@ -5327,6 +5209,8 @@ effects:
         &[doc_arg, config_arg, OsStr::new("--out-dir"), out_dir_arg],
     );
 
+    // Wide enough for the `result` column.
+    resize_pty(&slave_path, 187, 40);
     wait_for_pattern(&captured_buf, b"\x1b[?1049h", Duration::from_secs(20));
     wait_for_step_start(
         &out_dir.path().join("events.jsonl"),
@@ -5415,60 +5299,17 @@ effects:
     assert_no_leftover_process(work.path());
 }
 
-/// No two running *loops* in the Now area's own tree (between the
-/// `━━ Now` band and the first row ahead) read the same line -- the
-/// list pane's own half only, the same cut
-/// [`assert_now_area_has_no_running_row_above_the_band`] already
-/// makes. A running *leaf*'s own relative label may legitimately
-/// coincide across two different loops (`iter_0 › build › compile`
-/// under both `iter_0 › files` and `iter_1 › files`, the same way
-/// two files in two different folders can share a name), so only a
-/// loop's own line -- `⟳` -- is ever checked here.
-fn assert_tree_rows_are_distinct(screen: &str) {
-    let lines: Vec<&str> = screen.lines().collect();
-    let now_row = lines
-        .iter()
-        .position(|l| l.contains("━━ Now"))
-        .unwrap_or_else(|| panic!("expected a Now band on screen; got:\n{screen}"));
-    let tree: Vec<&str> = lines[now_row + 1..]
-        .iter()
-        .map(|l| l.split("││").next().unwrap_or(l))
-        .take_while(|l| l.contains('●') || l.contains('⟳'))
-        .filter(|l| l.contains('⟳'))
-        .collect();
-    let mut seen = std::collections::HashSet::new();
-    for line in &tree {
-        assert!(
-            seen.insert(*line),
-            "two running loops read the same line {line:?}; got:\n{screen}"
-        );
-    }
-}
-
-/// No row marked running (`●`) sits above the `━━ Now` band -- every
-/// running row, loop or leaf, is the Now area's own tree below it.
-/// Only the Tape's own list pane counts: the header's and the
-/// detail pane's own `● Running` status words are not Tape rows at
-/// all, so every line is cut at the list pane's own right edge (the
-/// first `││`, the border between it and the detail pane) first.
-fn assert_now_area_has_no_running_row_above_the_band(screen: &str) {
-    let lines: Vec<&str> = screen.lines().collect();
-    let list_start = lines
-        .iter()
-        .position(|l| l.contains("╭─ Tape"))
-        .unwrap_or_else(|| panic!("expected the Tape's own pane on screen; got:\n{screen}"));
-    let now_row = lines
-        .iter()
-        .position(|l| l.contains("━━ Now"))
-        .unwrap_or_else(|| panic!("expected a Now band on screen; got:\n{screen}"));
-    let above: Vec<&str> = lines[list_start + 1..now_row]
-        .iter()
-        .map(|l| l.split("││").next().unwrap_or(l))
+/// Above the `━━ Now` rule only the phase's own row is marked running.
+fn assert_running_steps_are_below_the_now_rule(screen: &str, phase: &str) {
+    let list = screen.lines().map(|l| l.split("││").next().unwrap_or(l));
+    let running: Vec<&str> = list
+        .skip_while(|l| !l.contains("╭─ Tape"))
+        .take_while(|l| !l.contains("━━ Now"))
         .filter(|l| l.contains('●'))
         .collect();
     assert!(
-        above.is_empty(),
-        "expected no running row above the Now band; got:\n{above:?}\nscreen:\n{screen}"
+        matches!(running[..], [row] if row.contains(&format!("● {phase} "))),
+        "expected only {phase}'s own row above the Now rule; got:\n{running:?}\nscreen:\n{screen}"
     );
 }
 

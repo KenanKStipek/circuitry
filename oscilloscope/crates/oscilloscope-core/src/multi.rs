@@ -134,7 +134,7 @@ mod tests {
 
     fn last_finished(label: &str, ts: &str) -> crate::screens::SignalLastFinished {
         crate::screens::SignalLastFinished {
-            label: label.to_string(),
+            name: crate::step_name::StepName::plain(label),
             kind: RowKind::Tool,
             status: StatusKind::Done,
             tokens: None,
@@ -156,7 +156,7 @@ mod tests {
         ];
         let (doc, lf) = newest_finished_across_runs(&entries).unwrap();
         assert_eq!(doc, "b.yml");
-        assert_eq!(lf.label, "y");
+        assert_eq!(lf.name, crate::step_name::StepName::plain("y"));
     }
 
     #[test]

@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use serde_json::Value;
 
-use crate::format::{format_duration, format_usual_time};
+use crate::format::{format_about_usual_time, format_duration};
 use crate::history::{HistoryRecord, Outcome};
 use crate::model::{NodeMeta, RunModel, RunStatus, StatusKind};
 use crate::phase::PhaseUsual;
@@ -111,6 +111,8 @@ pub fn build_block(
             &rows,
             &flat,
             plan,
+            model,
+            state,
             header.run_start_ts.as_deref(),
         ),
         track,
@@ -398,7 +400,7 @@ pub fn place(track: &Track, usual: &[PhaseUsual]) -> Place {
     let mut time = phase.time_s.map(format_duration).unwrap_or_default();
     if running.is_some() {
         if let Some(usual_s) = usual_of(&phase.name, usual).and_then(|u| u.usual_s) {
-            time.push_str(&format!(" of ~{}", format_usual_time(usual_s)));
+            time.push_str(&format!(" of {}", format_about_usual_time(usual_s)));
         }
     }
     Place {
@@ -422,12 +424,7 @@ pub fn ahead(track: &Track, usual: &[PhaseUsual]) -> Vec<(String, String)> {
         .map(|phase| {
             let figure = usual_of(&phase.name, usual).and_then(|u| Some((u, u.usual_s?)));
             let text = figure.map_or_else(String::new, |(u, usual_s)| {
-                let time = format_usual_time(usual_s);
-                let time = if usual_s < 1.0 {
-                    time
-                } else {
-                    format!("~{time}")
-                };
+                let time = format_about_usual_time(usual_s);
                 if u.worked_runs * 2 >= u.runs {
                     time
                 } else {
