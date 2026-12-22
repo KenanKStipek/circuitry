@@ -20847,7 +20847,7 @@ mod golden_tests {
             for pane in [
                 text(focused_step_full_lines(step, None, now, false, 80, &ctx)),
                 text(flow_selected_step_lines(
-                    step, None, &ctx, now, None, 60, false,
+                    step, None, None, &ctx, now, None, 60, false,
                 )),
             ] {
                 assert!(pane.contains(word), "{pane}");
