@@ -9,7 +9,8 @@
 
 mod support;
 
-use std::time::Duration;
+use std::os::unix::io::AsRawFd;
+use std::time::{Duration, Instant};
 
 use oscilloscope_core::history;
 use support::{
@@ -590,8 +591,10 @@ fn a_record_names_the_steps_of_a_use_child_found_from_the_working_directory_on_e
 }
 
 /// Issue #953: with osi still open on a run's ended screen, its record
-/// is already in the history; quitting adds nothing. `watch` opens
-/// `osi watch` on a run whose own osi records no history.
+/// is already in the history; quitting adds nothing. The run ends with
+/// its history file locked by this test: the ended screen is drawn all
+/// the same, and the record is written once the lock is let go. `watch`
+/// opens `osi watch` on a run whose own osi records no history.
 fn a_run_is_recorded_while_osi_stays_open(engine: &str, config: &str, watch: bool) {
     let home = TestHome::new();
     let work = tempfile::tempdir().unwrap();
@@ -628,18 +631,27 @@ fn a_run_is_recorded_while_osi_stays_open(engine: &str, config: &str, watch: boo
     let captured = drain_continuously(master.try_clone().expect("dup the pty master"));
     let watch_args = ["watch".as_ref(), run_dir.as_os_str()];
     let args: &[&std::ffi::OsStr] = if watch { &watch_args } else { &run_args };
+    let document = std::fs::canonicalize(&doc).unwrap();
+    let history_dir = home.path().join("history");
+    history::ensure_history_dir(&history_dir).unwrap();
+    let file = history::history_file_path(&history_dir, &document.to_string_lossy());
+    let lock = std::fs::File::create(file.with_extension("jsonl.lock")).unwrap();
+    assert_eq!(unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX) }, 0);
+
     let osi = AutoKill::new(spawn_osi_on_pty(&home, &slave_path, args));
     wait_for_screen_text(&captured, "Ended", Duration::from_secs(40));
-
-    let document = std::fs::canonicalize(&doc).unwrap();
-    let file =
-        history::history_file_path(&home.path().join("history"), &document.to_string_lossy());
     let recorded = || {
         std::fs::read_to_string(&file)
             .unwrap_or_default()
             .lines()
             .count()
     };
+    assert_eq!(recorded(), 0, "nothing is written past the lock");
+    drop(lock);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while recorded() == 0 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
     assert_eq!(recorded(), 1, "recorded with osi still open");
 
     send_bytes(&mut master, b"q");

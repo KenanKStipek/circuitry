@@ -1776,7 +1776,11 @@ ending calls it too (`finish_run`/`finish_watch`, and both `--glance`
 loops, which don't go through either finish function), which adds
 nothing for a run already recorded. The ended run keeps the usual times
 of the runs before it: its own record counts from the next run on
-(`HistoryHandle::start_new_run`). `write` is a no-op unless `state`
+(`HistoryHandle::start_new_run`). No loop ever waits for the file's
+lock: with another process holding it, the record is kept and tried
+again on each tick (`HistoryHandle::write_waiting`), and on the way out
+osi waits for it at most two seconds, then gives up with one warning
+(`HistoryHandle::finish_writing`). `write` is a no-op unless `state`
 satisfies `model::run_ended` (so an abort with no final write, and
 `osi watch` detaching from a run still going, write nothing), and
 `build_record` itself returns `None` for a dry run, a validate-only

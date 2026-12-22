@@ -1069,7 +1069,7 @@ fn run_glance(
 /// rewritten-in-place line, would both show a bare `eprintln!` as a
 /// stray line over whatever's actually drawn.
 fn flush_history_notices(history: &history_io::HistoryHandle) {
-    print_warnings(history.take_warnings());
+    print_warnings(history.finish_writing());
     for notice in history.take_notices() {
         let _ = writeln!(std::io::stderr(), "{notice}");
     }
@@ -1765,7 +1765,7 @@ fn finish_run(
     // write), a dry run, a validate-only run, or one with no
     // `document_hash`.
     history.write(Some(engine_name), final_state.as_ref(), model, plan);
-    print_warnings(history.take_warnings());
+    print_warnings(history.finish_writing());
 
     // The run's own summary line is computed exactly once, here,
     // after every other line this run will ever produce has already
@@ -3466,6 +3466,9 @@ fn run_tui(
             }
         }
 
+        // Issue #953: this run's record, when another process had the
+        // history file locked as it ended.
+        history.write_waiting();
         if show_warnings(&mut app, history.take_warnings()) {
             needs_draw = true;
         }
@@ -3961,6 +3964,8 @@ fn observe_tick_watch(
     Option<serde_json::Value>,
     bool,
 ) {
+    // A record another process's lock has kept out of the history.
+    history.write_waiting();
     let state = live_poller.poll();
     let raw_events = events_tailer.poll();
     let restarted = events_tailer.restart_pending();
@@ -4546,7 +4551,7 @@ fn do_watch(args: WatchArgs) -> ExitCode {
         false,
         &history,
     );
-    print_warnings(history.take_warnings());
+    print_warnings(history.finish_writing());
     let _ = writeln!(out, "exit {code}");
     ExitCode::from(code as u8)
 }
@@ -4732,7 +4737,7 @@ fn run_tui_watch(
                 false,
                 history,
             );
-            print_warnings(history.take_warnings());
+            print_warnings(history.finish_writing());
             let _ = writeln!(out, "exit {code}");
             // No TUI ever started here, Select screen included
             // (issue #698: a Select-opened run that can't even open
@@ -5526,7 +5531,7 @@ fn run_tui_watch(
             detached_while_live,
             history,
         );
-        print_warnings(history.take_warnings());
+        print_warnings(history.finish_writing());
         let _ = writeln!(out, "exit {code}");
         let _ = out.flush();
         (code, Vec::new())
@@ -5549,7 +5554,7 @@ fn run_tui_watch(
         // The Select loop's screen is still up here too, so nothing
         // goes to stderr either (issue #940).
         for line in history
-            .take_warnings()
+            .finish_writing()
             .into_iter()
             .chain(history.take_notices())
         {

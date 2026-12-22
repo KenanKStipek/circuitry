@@ -7,12 +7,19 @@
 //! decides *when* those functions run and with which paths.
 
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use oscilloscope_core::history::{self, DocumentStats, EtaOutput, HistoryRecord};
 use oscilloscope_core::model::RunModel;
 use oscilloscope_core::plan::PlanTree;
 use oscilloscope_core::render::Header;
+
+/// The longest osi waits, on its way out, for another process to let go
+/// of a history file's lock.
+const LOCK_WAIT: Duration = Duration::from_secs(2);
+const LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(20);
 
 /// `OSI_HISTORY_DIR`, else `OSI_HISTORY=off`, else the XDG state path
 /// (issue #649) -- `no_history_flag` is `--no-history`, checked
@@ -151,6 +158,10 @@ pub struct HistoryHandle {
     /// end is written once, when it's first seen (issue #953), and
     /// again asked for when osi quits.
     recorded: RefCell<Option<(String, String)>>,
+    /// Records not in the history yet because another process holds
+    /// the file's lock, oldest first: [`Self::write_waiting`] tries
+    /// them again, [`Self::finish_writing`] waits for them.
+    waiting: RefCell<VecDeque<HistoryRecord>>,
 }
 
 impl HistoryHandle {
@@ -178,6 +189,7 @@ impl HistoryHandle {
             warnings: RefCell::new(Vec::new()),
             warned_insecure_dir: std::cell::Cell::new(false),
             recorded: RefCell::new(None),
+            waiting: RefCell::new(VecDeque::new()),
         }
     }
 
@@ -205,6 +217,7 @@ impl HistoryHandle {
             warnings: RefCell::new(Vec::new()),
             warned_insecure_dir: std::cell::Cell::new(false),
             recorded: RefCell::new(None),
+            waiting: RefCell::new(VecDeque::new()),
         }
     }
 
@@ -305,7 +318,9 @@ impl HistoryHandle {
     /// not recorded" -- covered here by `run_ended`, same gate every
     /// other ending already uses). A no-op with history off, an
     /// unresolved watch document, or a `state` that didn't end this
-    /// way (still running, or genuinely aborted).
+    /// way (still running, or genuinely aborted). Never waits: with the
+    /// file locked by another process, the record is kept for
+    /// [`Self::write_waiting`] and [`Self::finish_writing`].
     pub fn write(
         &self,
         engine: Option<&str>,
@@ -355,14 +370,61 @@ impl HistoryHandle {
                 .borrow_mut()
                 .extend(history::insecure_history_dir_warning(dir));
         }
-        if let Err(err) = history::append_record(dir, &document, &record) {
-            self.warnings
-                .borrow_mut()
-                .push(format!("osi: couldn't write run history: {err}"));
-            return;
-        }
         *self.recorded.borrow_mut() = Some(written);
-        let _ = history::evict_if_needed(dir);
+        self.waiting.borrow_mut().push_back(record);
+        self.write_waiting();
+    }
+
+    /// Writes the records still waiting for a lock another process
+    /// held, without waiting for it now either. True once none is left.
+    pub fn write_waiting(&self) -> bool {
+        let mut waiting = self.waiting.borrow_mut();
+        let Some(dir) = &self.dir else { return true };
+        while let Some(record) = waiting.front() {
+            match history::append_record(dir, &record.document, record) {
+                Ok(false) => return false,
+                Ok(true) => {
+                    let _ = history::evict_if_needed(dir);
+                    // Another run has started since: this record is
+                    // one of the runs before it.
+                    if self.recorded.borrow().is_none() {
+                        *self.records.borrow_mut() = None;
+                        *self.stats.borrow_mut() = None;
+                    }
+                }
+                Err(err) => {
+                    self.warnings
+                        .borrow_mut()
+                        .push(format!("osi: couldn't write run history: {err}"));
+                    // Not recorded after all: a later `write` of the
+                    // same run tries again.
+                    self.recorded.borrow_mut().take_if(|(run_id, started_at)| {
+                        *run_id == record.run_id && *started_at == record.started_at
+                    });
+                }
+            }
+            waiting.pop_front();
+        }
+        true
+    }
+
+    /// The last step of every way out of osi: waits up to [`LOCK_WAIT`]
+    /// for the records still waiting for a lock, then gives up on them
+    /// with one warning. Returns every warning not shown yet.
+    pub fn finish_writing(&self) -> Vec<String> {
+        let deadline = Instant::now() + LOCK_WAIT;
+        while !self.write_waiting() {
+            if Instant::now() >= deadline {
+                self.waiting.borrow_mut().clear();
+                self.warnings.borrow_mut().push(
+                    "osi: couldn't write run history: another process has its file locked"
+                        .to_string(),
+                );
+                break;
+            }
+            std::thread::sleep(LOCK_RETRY_INTERVAL);
+        }
+        self.take_warnings()
     }
 
     /// Another run starts in the directory being watched: its usual
@@ -440,6 +502,118 @@ mod tests {
         write();
         handle.start_new_run();
         assert_eq!(handle.stats_for(Some("h1")).unwrap().same_hash_ok_count, 1);
+    }
+
+    /// A finished run's state, for a test that writes its record.
+    fn ended_state(run_id: &str) -> serde_json::Value {
+        serde_json::json!({
+            "prime": {"meta": {"created_at": "2026-01-01T01:00:00Z", "error": null}},
+            "runtime": {"last_run": {
+                "run_id": run_id,
+                "started_at": "2026-01-01T01:00:00Z",
+                "completed_at": "2026-01-01T01:01:00Z",
+                "document_hash": "h1",
+            }},
+        })
+    }
+
+    /// Takes `document`'s history lock through a file handle of the
+    /// test's own, as another process would; dropping it lets go.
+    fn hold_lock(dir: &Path, document: &str) -> std::fs::File {
+        use std::os::unix::io::AsRawFd;
+        let mut path = history::history_file_path(dir, document).into_os_string();
+        path.push(".lock");
+        let file = std::fs::File::create(path).unwrap();
+        assert_eq!(
+            unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) },
+            0
+        );
+        file
+    }
+
+    /// Issue #953: a run's end is written from inside the UI loop, so
+    /// a lock another process holds never blocks it. The lock is let
+    /// go only after the calls below have returned: one that waited
+    /// for it would never return.
+    #[test]
+    fn a_locked_history_file_never_holds_the_loop_and_gets_the_record_later() {
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path().join("history");
+        history::ensure_history_dir(&dir).unwrap();
+        let document = "/tmp/does-not-need-to-exist.yml".to_string();
+        let handle = HistoryHandle::for_run(Some(dir.clone()), document.clone(), None, None);
+        let write = |run_id| {
+            handle.write(
+                Some("cof"),
+                Some(&ended_state(run_id)),
+                &RunModel::new(),
+                &PlanTree::empty(),
+            )
+        };
+        let run_ids = || {
+            let records = history::read_records(&dir, &document);
+            let mut ids: Vec<String> = records.into_iter().map(|r| r.run_id).collect();
+            ids.sort();
+            ids
+        };
+
+        let lock = hold_lock(&dir, &document);
+        write("run-1");
+        assert!(!handle.write_waiting(), "still waiting for the lock");
+        // Another run takes the directory over before the lock is free.
+        handle.start_new_run();
+        assert_eq!(handle.stats_for(Some("h1")).unwrap().same_hash_ok_count, 0);
+        assert_eq!(run_ids(), Vec::<String>::new());
+        assert_eq!(handle.take_warnings(), Vec::<String>::new());
+
+        drop(lock);
+        assert!(handle.write_waiting(), "nothing left to write");
+        assert_eq!(run_ids(), ["run-1"]);
+        assert_eq!(handle.stats_for(Some("h1")).unwrap().same_hash_ok_count, 1);
+
+        write("run-2");
+        write("run-2");
+        assert_eq!(handle.finish_writing(), Vec::<String>::new());
+        assert_eq!(run_ids(), ["run-1", "run-2"]);
+    }
+
+    /// On the way out osi waits for the lock, but not for ever.
+    #[test]
+    fn quitting_waits_for_a_locked_history_file_then_gives_up_with_one_warning() {
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path().join("history");
+        history::ensure_history_dir(&dir).unwrap();
+        let document = "/tmp/does-not-need-to-exist.yml".to_string();
+        let handle = HistoryHandle::for_run(Some(dir.clone()), document.clone(), None, None);
+        let write = |run_id| {
+            handle.write(
+                Some("cof"),
+                Some(&ended_state(run_id)),
+                &RunModel::new(),
+                &PlanTree::empty(),
+            )
+        };
+
+        let lock = hold_lock(&dir, &document);
+        write("run-1");
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(LOCK_RETRY_INTERVAL * 5);
+            drop(lock);
+        });
+        assert_eq!(handle.finish_writing(), Vec::<String>::new());
+        release.join().unwrap();
+        assert_eq!(history::read_records(&dir, &document).len(), 1);
+
+        let _lock = hold_lock(&dir, &document);
+        write("run-2");
+        write("run-3");
+        let warnings = handle.finish_writing();
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].contains("another process has its file locked"));
+        // `finish_run` asks for the same run's record once more.
+        write("run-3");
+        assert_eq!(handle.finish_writing(), Vec::<String>::new());
+        assert_eq!(history::read_records(&dir, &document).len(), 1);
     }
 
     /// Issue #940: `write` never prints; a history directory open to

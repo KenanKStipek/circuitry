@@ -623,29 +623,12 @@ struct FileLock {
 }
 
 impl FileLock {
-    fn acquire(path: &Path) -> std::io::Result<Self> {
-        use std::os::unix::io::AsRawFd;
-        let file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .mode(0o600)
-            .open(path)?;
-        let fd = file.as_raw_fd();
-        // Blocking advisory lock (issue #649): several `osi` processes
-        // can finish runs of the same document at once; the first to
-        // get here simply makes the others wait their turn rather
-        // than racing the append or the compaction rewrite below.
-        let rc = unsafe { libc::flock(fd, libc::LOCK_EX) };
-        if rc != 0 {
-            return Err(std::io::Error::last_os_error());
-        }
-        Ok(FileLock { file })
-    }
-
-    /// [`Self::acquire`], non-blocking -- `Ok(None)` exactly when
-    /// another process already holds it, used by [`evict_if_needed`]
-    /// so eviction never removes a file (or its lock) out from under
-    /// a writer that's mid-append or mid-compaction.
+    /// Never blocks: `Ok(None)` exactly when another process already
+    /// holds the lock. Several `osi` processes can finish runs of the
+    /// same document at once (issue #649), so [`append_record`] leaves
+    /// the wait to its caller, and [`evict_if_needed`] never removes a
+    /// file (or its lock) out from under a writer that's mid-append or
+    /// mid-compaction.
     fn try_acquire(path: &Path) -> std::io::Result<Option<Self>> {
         use std::os::unix::io::AsRawFd;
         let file = OpenOptions::new()
@@ -680,15 +663,21 @@ impl Drop for FileLock {
 /// advisory lock first and compacting afterwards once the file has
 /// grown past [`COMPACT_AT_LINES`] lines.  Creates the directory and
 /// the file (mode `0600`) if neither exists yet.
+///
+/// Never waits for the lock: `Ok(false)`, with nothing written, when
+/// another process holds it -- the TUI calls this from inside its own
+/// loop (issue #953), which must keep drawing and reading keys.
 pub fn append_record(
     history_dir: &Path,
     document_path: &str,
     record: &HistoryRecord,
-) -> std::io::Result<()> {
+) -> std::io::Result<bool> {
     ensure_history_dir(history_dir)?;
     let file_path = history_file_path(history_dir, document_path);
     let lock_path = lock_path_for(&file_path);
-    let _lock = FileLock::acquire(&lock_path)?;
+    let Some(_lock) = FileLock::try_acquire(&lock_path)? else {
+        return Ok(false);
+    };
 
     if file_path.exists() && run_id_already_present(&file_path, &record.run_id)? {
         // Issue #649: "a repeated `run_id` counts once, so `osi
@@ -698,7 +687,7 @@ pub fn append_record(
         // own dedupe to paper over. Checked under the same lock the
         // append itself takes, so two writers racing the same
         // `run_id` still can't both get past this.
-        return Ok(());
+        return Ok(true);
     }
 
     // `mode(0o600)` only ever takes effect when this call is the one
@@ -719,7 +708,7 @@ pub fn append_record(
     if count_lines(&file_path).unwrap_or(0) >= COMPACT_AT_LINES {
         compact(&file_path)?;
     }
-    Ok(())
+    Ok(true)
 }
 
 fn run_id_already_present(file_path: &Path, run_id: &str) -> std::io::Result<bool> {
@@ -2764,7 +2753,9 @@ mod tests {
                             Outcome::Ok,
                             "h1",
                         );
-                        append_record(history_dir, "/doc.yml", &rec).unwrap();
+                        while !append_record(history_dir, "/doc.yml", &rec).unwrap() {
+                            std::thread::yield_now();
+                        }
                     }
                 });
             }
