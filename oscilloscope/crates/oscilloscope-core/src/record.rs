@@ -248,6 +248,14 @@ fn instant(started: &Option<String>) -> Option<DateTime<FixedOffset>> {
     crate::diff::parse_instant(started.as_deref()?)
 }
 
+/// Rows go in the order of their starts; one whose start osi hasn't
+/// seen yet (a step it takes to be running from what it has read so far)
+/// started last of all.
+fn start_order(started: &Option<String>) -> (bool, Option<DateTime<FixedOffset>>) {
+    let at = instant(started);
+    (at.is_none(), at)
+}
+
 fn joined(parts: impl IntoIterator<Item = String>) -> String {
     parts.into_iter().collect::<Vec<_>>().join(" · ")
 }
@@ -305,7 +313,7 @@ pub(crate) fn build_record(ctx: Ctx<'_>, previews_on: bool) -> Record {
             continue;
         }
         let mut steps = std::mem::take(&mut steps_of[at]);
-        steps.sort_by_cached_key(|step| instant(&step.started));
+        steps.sort_by_cached_key(|step| start_order(&step.started));
         let calls = || steps.iter().chain(own_call[at].as_ref());
         let of_kind = |kind| calls().filter(|s| s.kind == kind).count();
         let made_of = joined(
@@ -352,8 +360,8 @@ pub(crate) fn build_record(ctx: Ctx<'_>, previews_on: bool) -> Record {
             steps,
         });
     }
-    phases.sort_by_cached_key(|phase| instant(&phase.started));
-    now.sort_by_cached_key(|call| instant(&call.started));
+    phases.sort_by_cached_key(|phase| start_order(&phase.started));
+    now.sort_by_cached_key(|call| start_order(&call.started));
     let handled = |s: &RecordStep| s.status == StatusKind::FailedHandled;
     Record {
         phase_count: paths.len().max(ctx.header.history_phases.len()),
@@ -1034,5 +1042,24 @@ mod tests {
         assert_eq!(phases, ["first", "second", "third"]);
         let calls: Vec<&str> = record.now.iter().map(|c| c.name.as_str()).collect();
         assert_eq!(calls, ["first", "second", "third"]);
+    }
+
+    #[test]
+    fn a_row_with_no_start_yet_comes_after_every_row_that_has_one() {
+        let at = |t: &str| Some(t.to_string());
+        let mut starts = vec![
+            None,
+            at("2026-01-01T00:00:02Z"),
+            at("2026-01-01T00:00:01.5+00:00"),
+        ];
+        starts.sort_by_cached_key(start_order);
+        assert_eq!(
+            starts,
+            [
+                at("2026-01-01T00:00:01.5+00:00"),
+                at("2026-01-01T00:00:02Z"),
+                None
+            ]
+        );
     }
 }
