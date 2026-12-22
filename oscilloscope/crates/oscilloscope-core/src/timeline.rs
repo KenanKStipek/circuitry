@@ -597,6 +597,87 @@ effects:
         phase.marks.iter().map(|&(s, nth)| (s, text(nth))).collect()
     }
 
+    fn mark(at_s: f64, text: &str) -> (f64, String) {
+        (at_s, text.to_string())
+    }
+
+    /// `fan` fails because `one` does, and the run goes on: one failure,
+    /// `one`'s, and a handled one, in its bar too. `last` ends the run.
+    #[test]
+    fn a_failure_is_marked_at_the_step_and_is_handled_when_its_container_carries_on() {
+        let failed = || json!({"error": "exit 1", "provider": "shell"});
+        let state = run_of(json!({
+            "fetch": ran(0, Some(1), json!({"provider": "shell"})),
+            "fan": fan_of(1, Some(6), json!({"error": "exit 1"}),
+                ran(1, Some(3), failed()), ran(1, Some(6), json!({"provider": "shell"}))),
+            "last": ran(6, Some(8), failed()),
+        }));
+        let timeline = timeline_of(&state, &at(10));
+        assert_eq!(
+            marks(&timeline, "fan"),
+            [mark(3.0, "one failed, handled: true")]
+        );
+        assert_eq!(
+            marks(&timeline, "last"),
+            [mark(8.0, "last failed, handled: false")]
+        );
+        let fan = timeline.phases.iter().find(|p| p.name == "fan").unwrap();
+        let calls: Vec<_> = fan.calls.iter().map(|c| (&*c.name, c.status)).collect();
+        assert_eq!(
+            calls,
+            [
+                ("one", StatusKind::FailedHandled),
+                ("two", StatusKind::Done)
+            ]
+        );
+    }
+
+    /// `note` and `gate` are no phases: they mark the one before them,
+    /// `note` from its node alone. What has no name is marked in the
+    /// phase that had started last by then, a running one too.
+    #[test]
+    fn reports_and_ifs_beside_a_phase_are_marked_in_it() {
+        let mut note = ran(3, Some(3), json!({}));
+        note["value"] = json!({"message": "low disk", "level": "warning", "data": null});
+        let state = run_of(json!({
+            "fetch": ran(0, Some(3), json!({"provider": "shell"})),
+            "note": note,
+            "gate": ran(4, Some(4), json!({"branch": "else"})),
+            "fan": fan_of(6, None, json!({}),
+                ran(6, None, json!({"provider": "shell"})), ran(6, None, json!({"provider": "shell"}))),
+        }));
+        let warned = |second: u32, message: &str| json!({"v": 1, "ts": at(second), "ev": "report", "path": "prime", "level": "warning", "message": message});
+        let decided = json!({"v": 1, "ts": at(5), "ev": "decision", "path": "prime", "kind": "if", "mode": "cel", "branch": "else", "values": {}});
+        let events = [warned(2, "early"), decided, warned(8, "late")];
+        let (_, timeline) = views_of(&state, &events, &at(10));
+        assert_eq!(
+            marks(&timeline, "fetch"),
+            [
+                mark(2.0, "early"),
+                mark(3.0, "low disk"),
+                mark(4.0, "gate → else"),
+                mark(5.0, "2>3 → else"),
+            ]
+        );
+        assert_eq!(marks(&timeline, "fan"), [mark(8.0, "late")]);
+    }
+
+    /// Worked out once for both.
+    #[test]
+    fn the_track_and_the_timeline_have_the_same_hangers() {
+        let state = run_of(json!({
+            "fetch": ran(0, Some(3), json!({"provider": "shell"})),
+            "gate": ran(4, Some(4), json!({"branch": "else"})),
+            "last": ran(6, None, json!({"provider": "shell"})),
+        }));
+        let (track, timeline) = views_of(&state, &[], &at(10));
+        assert_eq!(track.phases[0].hangers.len(), 1);
+        assert!(Rc::ptr_eq(
+            &track.phases[0].hangers,
+            &timeline.phases[0].hangers
+        ));
+    }
+
     /// The run resumed at second 20: `fetch` is from before, and so are
     /// `one` and `gate`; `fan` goes on.
     #[test]
