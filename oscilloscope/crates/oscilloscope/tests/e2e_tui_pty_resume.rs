@@ -96,6 +96,13 @@ fn lines_read(screen: &str, texts: &[&str]) -> bool {
         .all(|text| lines.any(|line| line.contains(text)))
 }
 
+/// The step the status line names as the newest one finished is
+/// `step`: a saved step that waits is never the one, though it
+/// finished last in the saved run.
+fn status_line_names(screen: &str, step: &str) -> bool {
+    screen.contains(&format!("✓ {step} finished"))
+}
+
 fn resumed_run_keeps_the_plans_order(engine: &str) {
     let home = TestHome::new();
     let work = tempfile::tempdir().unwrap();
@@ -158,6 +165,7 @@ fn resumed_run_keeps_the_plans_order(engine: &str) {
     let tape = wait_for_screen(&captured_buf, Duration::from_secs(30), |s| {
         s.contains("1 Done · 1 Running · 2 Ahead")
             && lines_read(s, &["✓ a", "● b", "· c", "· d", "■ Run End"])
+            && status_line_names(s, "a")
     });
     assert!(
         !tape.contains("✓ d"),
@@ -165,7 +173,9 @@ fn resumed_run_keeps_the_plans_order(engine: &str) {
     );
     send_bytes(&mut master, b"2");
     let flow = wait_for_screen(&captured_buf, Duration::from_secs(20), |s| {
-        s.contains("FLOW") && one_line_reads(s, &["■ Start", "✓ a", "● b", "· c", "· d", "■ End"])
+        s.contains("FLOW")
+            && one_line_reads(s, &["■ Start", "✓ a", "● b", "· c", "· d", "■ End"])
+            && status_line_names(s, "a")
     });
     assert!(
         !flow.contains("✓ d"),
@@ -177,11 +187,13 @@ fn resumed_run_keeps_the_plans_order(engine: &str) {
     std::fs::write(work.path().join("next"), "").unwrap();
     wait_for_screen(&captured_buf, Duration::from_secs(20), |s| {
         one_line_reads(s, &["■ Start", "✓ a", "✓ b", "● c", "· d", "■ End"])
+            && status_line_names(s, "b")
     });
     send_bytes(&mut master, b"0");
     wait_for_screen(&captured_buf, Duration::from_secs(20), |s| {
         s.contains("2 Done · 1 Running · 1 Ahead")
             && lines_read(s, &["✓ a", "✓ b", "● c", "· d", "■ Run End"])
+            && status_line_names(s, "b")
     });
 
     send_bytes(&mut master, b"q");

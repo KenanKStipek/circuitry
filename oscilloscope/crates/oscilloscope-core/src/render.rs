@@ -7428,9 +7428,9 @@ mod tests {
         json!({"value": null, "meta": {"created_at": NOW, "completed_at": null}})
     }
 
-    /// The rows under `prime` of a resumed run of `yaml` whose
-    /// `prime` holds `nodes`, each as its path and its status.
-    fn resumed_rows(yaml: &str, nodes: Value, events: &[Event]) -> (Vec<String>, Header) {
+    /// What a run of `yaml` started at `RUN_START` draws while its
+    /// `prime` holds `nodes`.
+    fn build_at_now(yaml: &str, nodes: Value, events: &[Event]) -> RenderState {
         let dir = tempfile::tempdir().unwrap();
         let doc = dir.path().join("do.yml");
         std::fs::write(&doc, yaml).unwrap();
@@ -7450,7 +7450,7 @@ mod tests {
         for event in events {
             model.observe_event(event);
         }
-        let built = build(
+        build(
             "do.yml",
             "cof",
             &plan,
@@ -7460,7 +7460,13 @@ mod tests {
             0.0,
             "2026-01-01T00:01:02+00:00",
             &[],
-        );
+        )
+    }
+
+    /// [`build_at_now`]'s rows under `prime`, each as its path and
+    /// its status.
+    fn resumed_rows(yaml: &str, nodes: Value, events: &[Event]) -> (Vec<String>, Header) {
+        let built = build_at_now(yaml, nodes, events);
         let rows = built
             .rows
             .iter()
@@ -7498,13 +7504,15 @@ finally:
     }
 
     /// Ahead of the run's first `start` the rows are in the plan's
-    /// order too, whatever the saved nodes' own times. Once events say `b` started,
-    /// `d` waits, whatever the state still holds for `b`.
+    /// order too, whatever the saved nodes' own times: `d` finished
+    /// last in the saved run, and `c` never started. Once events say
+    /// `b` started, `d` waits, whatever the state still holds for `b`.
     #[test]
     fn a_resumed_runs_rows_follow_the_plan_ahead_of_its_first_step() {
         let failed = json!({"value": null, "meta": {"created_at": SAVED,
             "completed_at": SAVED, "error": "exit 1"}});
-        let nodes = json!({"d": finished_at(SAVED), "b": failed, "a": finished_at(SAVED)});
+        let nodes = json!({"d": finished_at("2026-01-01T00:00:03.5+00:00"),
+            "b": failed, "a": finished_at(SAVED)});
         let run_start = Event::RunStart {
             ts: "2026-01-01T00:01:00.251Z".to_string(),
             run_id: "r2".to_string(),
@@ -7574,7 +7582,8 @@ finally:
 
     /// A tree container's branches don't wait on each other: the run
     /// starts the unfinished ones and reuses each finished one, so a
-    /// finished branch after a started one stays finished.
+    /// finished branch after a started one stays finished, while the
+    /// `finally:` step after the container waits.
     #[test]
     fn a_resumed_tree_containers_finished_branch_stays_finished() {
         let yaml = "effects:
@@ -7584,12 +7593,126 @@ finally:
     effects:
       - {name: x, type: tool, provider: json, params: {mode: parse, input: '1'}}
       - {name: y, type: tool, provider: json, params: {mode: parse, input: '1'}}
+finally:
+  - {name: d, type: tool, provider: json, params: {mode: parse, input: '1'}}
 ";
         let mut fan = running_now();
         fan["x"] = running_now();
         fan["y"] = finished_at(SAVED);
-        let (rows, _) = resumed_rows(yaml, json!({"fan": fan}), &[]);
-        assert_eq!(rows, ["fan Running", "fan.x Running", "fan.y Done"]);
+        let nodes = json!({"fan": fan, "d": finished_at(SAVED)});
+        let (rows, header) = resumed_rows(yaml, nodes, &[]);
+        for status in ["fan.y Done", "d Pending"] {
+            assert!(
+                rows.iter().any(|r| r == status),
+                "no {status:?} in {rows:?}"
+            );
+        }
+        assert_eq!(
+            rows,
+            ["fan Running", "fan.x Running", "fan.y Done", "d Pending"]
+        );
+        assert_eq!(header.effects_done, 1);
+    }
+
+    /// The saved run failed at its first step, so every saved node
+    /// waits. The rows keep the plan's order, and the state pane
+    /// still shows the saved `d` the state holds.
+    #[test]
+    fn a_resumed_runs_state_pane_shows_a_waiting_saved_node() {
+        let nodes = || json!({"a": running_now(), "d": finished_at(SAVED)});
+        let (rows, _) = resumed_rows(RESUMED_CHAIN, nodes(), &[]);
+        assert_eq!(rows, ["a Running", "b Pending", "c Pending", "d Pending"]);
+        let built = build_at_now(RESUMED_CHAIN, nodes(), &[]);
+        let state_paths: Vec<&str> = built.state_rows.iter().map(|r| r.path.as_str()).collect();
+        assert_eq!(state_paths, ["a", "d"]);
+    }
+
+    /// A `use: inline:` child's steps aren't in the plan, so none has
+    /// an earlier sibling: a saved one reads as it was saved beside a
+    /// running one, in the order the steps were created, and waits
+    /// only once the run starts it again or while the whole `use`
+    /// waits.
+    #[test]
+    fn a_resumed_inline_use_childs_saved_step_waits_only_with_the_use_itself() {
+        let yaml = "effects:
+  - {name: a, type: tool, provider: json, params: {mode: parse, input: '1'}}
+  - {name: gen, type: use, inline: 'effects: []'}
+";
+        let saved_later = "2026-01-01T00:00:03.5+00:00";
+        let mut gen_node = running_now();
+        gen_node["x"] = running_now();
+        gen_node["y"] = finished_at(saved_later);
+        gen_node["w"] = finished_at(SAVED);
+        let nodes = json!({"a": finished_at(SAVED), "gen": gen_node});
+        let (rows, _) = resumed_rows(yaml, nodes.clone(), &[]);
+        assert_eq!(
+            rows,
+            [
+                "a Done",
+                "gen Running",
+                "gen.w Done",
+                "gen.y Done",
+                "gen.x Running"
+            ]
+        );
+
+        let start = Event::Start {
+            ts: "2026-01-01T00:01:01.600Z".to_string(),
+            id: Some(1),
+            path: "prime.gen.y".to_string(),
+            label: None,
+        };
+        let (rows, _) = resumed_rows(yaml, nodes, &[start]);
+        assert!(rows.iter().any(|r| r == "gen.y Running"), "{rows:?}");
+
+        let mut gen_node = finished_at(SAVED);
+        gen_node["y"] = finished_at(SAVED);
+        let (rows, _) = resumed_rows(yaml, json!({"a": running_now(), "gen": gen_node}), &[]);
+        assert_eq!(rows, ["a Running", "gen Pending"]);
+    }
+
+    /// A run that started from no saved state holds only nodes
+    /// created since its own start, the first in the same instant:
+    /// each reads as the state has it, in the order they were
+    /// created.
+    #[test]
+    fn a_fresh_runs_rows_follow_its_own_nodes() {
+        let yaml = "effects:
+  - name: fan
+    type: dynamic
+    flow: tree
+    effects:
+      - {name: x, type: tool, provider: json, params: {mode: parse, input: '1'}}
+      - {name: y, type: tool, provider: json, params: {mode: parse, input: '1'}}
+      - {name: z, type: tool, provider: json, params: {mode: parse, input: '1'}}
+finally:
+  - {name: d, type: tool, provider: json, params: {mode: parse, input: '1'}}
+";
+        let mut fan = finished_at(RUN_START);
+        fan["meta"]["completed_at"] = Value::Null;
+        fan["z"] = finished_at(RUN_START);
+        fan["y"] = finished_at("2026-01-01T00:01:00.75+00:00");
+        fan["x"] = running_now();
+        let built = build_at_now(yaml, json!({"fan": fan}), &[]);
+        let rows: Vec<String> = built
+            .rows
+            .iter()
+            .map(|r| format!("{} {:?}", r.path, r.status.kind))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                "prime Running",
+                "prime.fan Running",
+                "prime.fan.z Done",
+                "prime.fan.y Done",
+                "prime.fan.x Running",
+                "prime.d Pending",
+            ]
+        );
+        assert_eq!(built.header.effects_done, 2);
+        let state_paths: Vec<&str> = built.state_rows.iter().map(|r| r.path.as_str()).collect();
+        assert_eq!(state_paths, ["fan", "fan.x", "fan.y", "fan.z"]);
     }
 
     /// A chain loop continues at its first unfinished pass, so the
