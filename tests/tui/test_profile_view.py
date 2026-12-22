@@ -710,7 +710,7 @@ def test_profile_view_snapshot(
         )
         await pilot.pause()
         await pilot.pause()
-        return str(capture_frame(pilot.app))
+        return str(await capture_frame(pilot))
 
     snapshot.assert_match(run_app(scenario, app=_ProfileApp(), size=size), name)
 

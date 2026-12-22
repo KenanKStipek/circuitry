@@ -711,7 +711,7 @@ def test_snapshot_of_a_fetched_github_source(
         screen = await open_library(pilot)
         await refresh(pilot)
         await press_until_source(pilot, screen, "hub")
-        return str(capture_frame(pilot.app))
+        return str(await capture_frame(pilot))
 
     snapshot.assert_match(run_app(scenario), "library-hub-80x24")
 
@@ -722,7 +722,7 @@ def test_snapshot_of_an_unfetched_github_source(
     async def scenario(pilot: Pilot[Any]) -> str:
         screen = await open_library(pilot)
         await press_until_source(pilot, screen, "hub")
-        return str(capture_frame(pilot.app))
+        return str(await capture_frame(pilot))
 
     snapshot.assert_match(run_app(scenario), "library-unfetched-80x24")
 
@@ -738,7 +738,7 @@ def test_snapshot_of_a_failed_refresh(
         hub.fail = "could not reach api.github.com (timed out)"
         await press_until_source(pilot, screen, "hub")
         await refresh(pilot)
-        return str(capture_frame(pilot.app))
+        return str(await capture_frame(pilot))
 
     snapshot.assert_match(run_app(scenario), "library-stale-80x24")
 

@@ -876,7 +876,7 @@ def test_post_run_snapshot(run_app: Any, capture_frame: Any, snapshot: Any) -> N
         screen = await _open(pilot, _screen(store=store, last_run=SNAPSHOT_STASH))
         _highlight(screen, "prime.draft.value")
         await pilot.pause()
-        return str(capture_frame(pilot.app))
+        return str(await capture_frame(pilot))
 
     snapshot.assert_match(run_app(scenario, size=(100, 30)), "runs-post-run-100x30")
 
@@ -895,7 +895,7 @@ def test_live_snapshot(run_app: Any, capture_frame: Any, snapshot: Any) -> None:
         screen = await _open(pilot, _screen(store=store, last_run=SNAPSHOT_STASH))
         _highlight(screen, "prime.over_items.iter_0.handle")
         await pilot.pause()
-        return str(capture_frame(pilot.app))
+        return str(await capture_frame(pilot))
 
     snapshot.assert_match(run_app(scenario, size=(100, 30)), "runs-live-100x30")
 
@@ -917,7 +917,7 @@ def test_file_mode_snapshots(
             screen = await _open(pilot, _screen(last_run=SNAPSHOT_STASH))
             screen.open_file(Path(name))
             await pilot.pause()
-            return str(capture_frame(pilot.app))
+            return str(await capture_frame(pilot))
 
         return str(run_app(scenario, size=(100, 30)))
 

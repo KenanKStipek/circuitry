@@ -532,7 +532,8 @@ is named after the time: `ETA 17:49:29, +17s if fix runs (4 of 10)`.
 - **Phases:** each has a line of its own, always: glyph, name, time, and, when calls overlapped in it, how many ran
   at once at the most and how many rows are shown for them (`8 at once · 9 rows`). On its `─` span, `◆` marks a
   decision, `✗` a failure and `▲` a warning, at the moment it happened. The words of "Decisions under their phase" stand
-  beside the span, on the right, or on the left when the right has no room. A waiting phase has no span.
+  beside the span, on the right, or on the left when the right has no room, or on the line under the phase's when
+  neither side has. A waiting phase has no span.
 - **Calls:** a phase in which calls overlapped has its calls packed into rows below its line. Cells decide, not times. A
   bar starts in the cell its call starts in and leaves the cell before the one its call ends in blank; it is at least
   one cell long. In order of their start, each call takes the first row where it starts at least one blank cell after

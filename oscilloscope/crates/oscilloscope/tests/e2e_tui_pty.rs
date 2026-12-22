@@ -5559,25 +5559,15 @@ fn a_key_typed_before_osi_starts_has_no_effect_even_after_a_later_key() {
     assert_no_leftover_process(work.path());
 }
 
-/// Issue #883, on the `osi watch` path: the terminal's own input
-/// queue is flushed when osi takes the terminal over there too, so a
-/// key typed before osi started is dropped attaching to a run as it
-/// is starting one.
-#[test]
-fn a_key_typed_before_osi_watch_starts_has_no_effect_even_after_a_later_key() {
-    if !e2e_enabled() {
-        eprintln!("skipping: OSI_E2E_COF not set or cof not on PATH");
-        return;
-    }
-    let home = TestHome::new();
-    let work = tempfile::tempdir().unwrap();
-    let run_dir = tempfile::tempdir().unwrap();
+/// `cof run`s a one-step document to its end, its files in *run_dir* --
+/// a finished run for `osi watch` to open.
+fn run_hello_to_its_end(home: &TestHome, work: &Path, run_dir: &Path) {
     let doc = write_doc(
-        work.path(),
+        work,
         "do.yml",
         "effects:\n  - name: hello\n    type: tool\n    provider: shell\n    params:\n      command: echo\n      args: [\"hi\"]\n",
     );
-    let config = write_doc(work.path(), "config.json", SCRIPTED_CONFIG);
+    let config = write_doc(work, "config.json", SCRIPTED_CONFIG);
 
     let mut cof = Command::new("cof");
     cof.arg("run")
@@ -5586,11 +5576,11 @@ fn a_key_typed_before_osi_watch_starts_has_no_effect_even_after_a_later_key() {
         .arg(&config)
         .arg("--quiet")
         .arg("--live-state")
-        .arg(run_dir.path().join("state.live.json"))
+        .arg(run_dir.join("state.live.json"))
         .arg("--out")
-        .arg(run_dir.path().join("state.json"))
+        .arg(run_dir.join("state.json"))
         .env("HOME", home.path())
-        .current_dir(work.path())
+        .current_dir(work)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -5604,6 +5594,22 @@ fn a_key_typed_before_osi_watch_starts_has_no_effect_even_after_a_later_key() {
     }
     let cof_status = wait_with_timeout(cof.spawn().expect("spawn cof"), Duration::from_secs(30));
     assert!(cof_status.success());
+}
+
+/// Issue #883, on the `osi watch` path: the terminal's own input
+/// queue is flushed when osi takes the terminal over there too, so a
+/// key typed before osi started is dropped attaching to a run as it
+/// is starting one.
+#[test]
+fn a_key_typed_before_osi_watch_starts_has_no_effect_even_after_a_later_key() {
+    if !e2e_enabled() {
+        eprintln!("skipping: OSI_E2E_COF not set or cof not on PATH");
+        return;
+    }
+    let home = TestHome::new();
+    let work = tempfile::tempdir().unwrap();
+    let run_dir = tempfile::tempdir().unwrap();
+    run_hello_to_its_end(&home, work.path(), run_dir.path());
 
     let (master, slave_path) = open_pty();
     let mut master = master;
@@ -5633,6 +5639,36 @@ fn a_key_typed_before_osi_watch_starts_has_no_effect_even_after_a_later_key() {
     send_bytes(&mut master, b"\x1b");
     wait_for_screen_text(&captured_buf, "Flow \u{b7}", Duration::from_secs(10));
     send_bytes(&mut master, b"q");
+    let status = wait_with_timeout(child, Duration::from_secs(45));
+    assert!(status.success(), "osi watch should exit 0, got {status:?}");
+
+    assert_no_leftover_process(work.path());
+}
+
+/// Issue #984: a terminal's `esc` is the byte that also starts an
+/// Alt+key, so an `esc` and a `q` osi reads at once arrive as one
+/// Alt+q. Both still count: `esc` closes Help and `q` ends osi.
+#[test]
+fn esc_and_q_read_at_once_close_help_and_end_osi_watch() {
+    if !e2e_enabled() {
+        eprintln!("skipping: OSI_E2E_COF not set or cof not on PATH");
+        return;
+    }
+    let home = TestHome::new();
+    let work = tempfile::tempdir().unwrap();
+    let run_dir = tempfile::tempdir().unwrap();
+    run_hello_to_its_end(&home, work.path(), run_dir.path());
+
+    let (mut master, slave_path) = open_pty();
+    let captured_buf = drain_continuously(master.try_clone().expect("dup the pty master"));
+    let run_dir_arg = run_dir.path().as_os_str();
+    let child = spawn_osi_on_pty(&home, &slave_path, &[OsStr::new("watch"), run_dir_arg]);
+
+    wait_for_screen_text(&captured_buf, "Tape \u{b7}", Duration::from_secs(20));
+    send_bytes(&mut master, b"?");
+    wait_for_screen_text(&captured_buf, "Help \u{b7} Tape", Duration::from_secs(10));
+
+    send_bytes(&mut master, b"\x1bq");
     let status = wait_with_timeout(child, Duration::from_secs(45));
     assert!(status.success(), "osi watch should exit 0, got {status:?}");
 
