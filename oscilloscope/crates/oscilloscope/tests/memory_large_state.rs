@@ -247,7 +247,7 @@ fn resident_after_first_draw(run_dir: &Path) -> Option<u64> {
     wait_for_screen(&captured_buf, Duration::from_secs(30), |s| {
         s.contains("TAPE")
             && s.lines().any(|l| {
-                l.contains(&format!("iter_{last} \u{203a} stage \u{203a} read"))
+                l.contains(&format!("s{last} \u{203a} read"))
                     && l.contains(&format!("Stage s{last} read."))
             })
             && s.lines()
