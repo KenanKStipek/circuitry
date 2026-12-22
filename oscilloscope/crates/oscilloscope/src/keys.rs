@@ -932,11 +932,9 @@ impl App {
     /// details carry a `prompt_sent`: `v` opens that first when
     /// there is one, since it's usually the more useful of the two
     /// to read in full, and the value otherwise.
-    /// `store_rows` is the Store screen's own Largest Stores table,
-    /// in its own rank order (issue #695) -- empty for every caller
-    /// that doesn't care about it (every screen but Store never
-    /// reads it at all). It is one frame stale at worst, the same
-    /// way `rows`/`state_rows` already are.
+    /// `store` is the Store screen as last built, `None` on every
+    /// other screen. It is one frame stale at worst, the same way
+    /// `rows`/`state_rows` already are.
     pub fn handle_key(
         &mut self,
         key: KeyEvent,
@@ -1125,11 +1123,10 @@ impl App {
                 _ => {}
             }
         }
-        // Issue #695: the Store screen's own keys (↑↓ and aliases to
-        // select a table row, `⏎` to open it) take over first, before
-        // any of the generic panes' own bindings below -- `0`-`3`
-        // (screen switching), `?`, `c`/`q` and Ctrl-C still fall
-        // through to the match below unchanged.
+        // The Store screen's own keys (`handle_store_key`) take over
+        // first, before any of the generic panes' own bindings below
+        // -- `0`-`3` (screen switching), `?`, `c`/`q` and Ctrl-C still
+        // fall through to the match below unchanged.
         if let (Screen::Store, Some(store)) = (self.screen, store) {
             if let Some(action) = self.handle_store_key(key, store) {
                 return action;

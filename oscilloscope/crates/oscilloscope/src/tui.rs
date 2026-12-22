@@ -8986,7 +8986,7 @@ fn draw_combined_per_run_table(
     let now_width = available_gap.min(PER_RUN_NOW_PREFERRED_WIDTH) as usize;
     // The window scrolls to keep the cursor in view once the runs
     // outgrow the table's own rows, the same way the Store's own
-    // Largest table already does: the selected row sits at the
+    // list does: the selected row sits at the
     // window's own bottom edge the moment it would otherwise scroll
     // off, rather than the table always starting at the first run
     // and leaving the cursor nowhere on screen.
@@ -14762,11 +14762,7 @@ fn flow_help_key_rows(ctx: &DrawCtx, unit: u64, width: u16) -> Vec<Vec<Line<'sta
     ]
 }
 
-/// The Store's own Help (issue #695, design v1 part 4), the same
-/// fixed overlay the Tape's, Signal's and Flow's own use, listing
-/// exactly §4's own Store keys (`↑↓`/its aliases, `enter`) and the
-/// globals every key bar shares -- never `i`/`o`/`$` (Cost's own
-/// measures, gone), `Tab`, `s`/`l`/`z`/`v`, `e` or `/`.
+/// The keys of the Store's Help: its own, then those of every screen.
 fn store_help_keys_rows(ctx: &DrawCtx, is_watch: bool, width: u16) -> Vec<Vec<Line<'static>>> {
     let mut rows: Vec<(&str, &str, &str, &str)> = vec![
         ("↑ ↓", "select a value", "enter", "open a group or step"),
@@ -25718,7 +25714,7 @@ mod tape_frame_goldens {
 
     /// Once the runs outgrow the table's own rows, `↓` scrolls the
     /// window to keep the cursor in view -- the same way the Store's
-    /// own Largest table already does -- rather than always showing
+    /// own list does -- rather than always showing
     /// the first rows with the cursor nowhere on screen.
     #[test]
     fn combined_signal_per_run_table_scrolls_to_keep_the_cursor_in_view() {
@@ -31794,10 +31790,8 @@ effects:
         );
     }
 
-    /// Issue #695: the Store's own Help lists exactly §4's own keys
-    /// (↑↓ and its aliases, `enter`), never `i`/`o`/`$` (Cost's own
-    /// measures, gone), or the generic tree-era keys (`Tab`,
-    /// `s`/`l`/`z`/`v`, `e`, `/`).
+    /// The Store's Help lists the keys it has, and none of another
+    /// screen's.
     #[test]
     fn the_store_help_overlay_lists_stores_own_keys() {
         let plan = demo_plan();

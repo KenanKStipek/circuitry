@@ -8811,12 +8811,6 @@ mod tests {
     }
 
     fn agent_running_state_for_transcript_path_test() -> serde_json::Value {
-        // Issue #704 rule 2: the Store only lists a step as a store
-        // at all once it has tokens of its own -- a running agent's
-        // own live estimate counts, the same figure its Tape row
-        // already shows, so `fix` needs one here too for the
-        // Store's own selection to resolve to it rather than falling
-        // through to "nothing has tokens yet".
         serde_json::json!({"prime": {"value": null, "meta": {"completed_at": null},
             "fix": {"value": null, "meta": {"created_at": "2026-01-01T00:00:00Z", "completed_at": null,
                 "provider": "agent",

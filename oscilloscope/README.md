@@ -435,11 +435,9 @@ what's running, then what's ahead), not the plan's own tree order,
 and turn follow off unless the move lands the selection right back
 on the row follow would have picked itself -- `f` toggles follow by
 hand. `T` cycles the colour theme; `?` opens Help, listing exactly
-this screen's own keys. `Tab`, `z`, `s` and `l` are not Tape keys at
-all, and of these only `Tab` is another screen's (the Store's); `v`,
-`e`, `/` and `←`/`→` are not Tape keys either, but each still works on at least one of the Signal or
-the Flow (never the Store). The Signal, the Flow and the Store each
-have their own keys entirely (below). Below 60×24, every screen --
+this screen's own keys. `Tab` moves into the detail pane and back, `/`
+filters the rows and `e` keeps the errors only. The Signal, the Flow and
+the Store each have their own keys (below). Below 60×24, every screen --
 not only the Tape -- shows the too-small notice instead.
 
 The selection is one, shared across all four screens: switching
@@ -695,27 +693,30 @@ time:
 ### The Store (`3`): what the run has stored
 
 A list on the left has every value the run has stored so far, by phase
-and step, with when it was written, how big it is and, from about 150
-columns, what it says. The running phase is open down to its lanes; a
-finished one is one row with its count and names. A failure shows on its
-row and on every group above it.
+and step, with when it was written and how big it is. The running phase
+is open down to its lanes; a finished one is one row. From 150 columns,
+and under 100, a last column says what each value holds: a failed step's
+error, and for a group how many values are in it, how many steps failed
+and, while it is folded, their names.
 
-The selected entry is on the right, whole: what wrote it, when, how long
-it took, its type and size, the reference a document uses for it
-(`{{prime.build.repos.iter_0.plan_files.value}}`) and the value itself,
-JSON indented. Under about 100 columns it is below the list. While osi
-follows, it is always the newest value.
+The selected entry is on the right: what wrote it, when, how long it
+took, its type and size, the reference a document uses for it
+(`{{prime.build.repos.iter_0.plan_files.value}}`) and the whole value,
+JSON indented. Under 100 columns it is below the list, with only its
+name, its reference and the value. While osi follows, it is always the
+newest value.
 
-The list ends with Files and Calls Out. Files is a heading only for now:
-the files the agents wrote are not listed yet.
+The list ends with Files and Calls Out. The files the agents wrote are
+not listed yet. Calls Out counts the steps that called an HTTP service,
+a database or an MCP server; what they returned is in the list.
 
 | Key | Action |
 |---|---|
-| `↑↓` / `j`/`k`/`PageUp`/`PageDown`/`Home`/`End`/`g`/`G` | select a value, or scroll the value once inside it |
+| `↑↓` / `j`/`k`/`PageUp`/`PageDown`/`Home`/`End`/`g`/`G` | select a row, or scroll the value once inside it |
 | `⏎` | open or fold a group; open a value's own step full-screen, and back |
-| `Tab` | into a value longer than its pane, and back (`esc` too) |
+| `Tab` | into the value to scroll it, and back (`esc` too) |
 | `y` | copy the reference to the terminal's clipboard |
-| `f` | follow the newest value again |
+| `f` | follow the newest value, or stop following |
 | `0`-`3` | switch screens (Tape, Signal, Flow, Store) |
 | `?` | help |
 | `c` | cancel, with a confirm (the same as a confirmed `q`) |

@@ -2484,9 +2484,9 @@ whichever station is actually running, not only on the default pass
 inside a loop pass, or when nothing is running and nothing is
 selected either.
 
-None of the frame goldens (Tape, Signal, Flow, Store) changes: the
-design's own fixture run has no agent step at all, and electricity
-has no agent tool to begin with.
+None of the Tape's and the Signal's frame goldens changes: their
+fixture run (`design/fixtures/run2`) has no agent step at all, and
+electricity has no agent tool to begin with.
 
 **A running agent's own tokens count the same way everywhere**
 (issue #702, on top of #637's `meta.live` heartbeat and #675's
@@ -2608,10 +2608,9 @@ finished agent session counts toward Largest the same way a finished
 prompt already does.
 
 None of this changes a run with no agent tool at all, or an
-electricity run (electricity has no agent tool): the Tape, Signal,
-Flow and Store frame goldens stay cell-exact, the same as this
-section's own note above -- none of the design's own fixture runs
-has an agent tool in it.
+electricity run (electricity has no agent tool): the Tape's and the
+Signal's frame goldens stay cell-exact, the same as this section's own
+note above.
 
 **Keys.** `0`-`3`, `?`, `q`/`c`/`esc` are unchanged. Theme cycling
 moves from `t` to `T` (issue #535's own key); the Tape's own `t`
@@ -2890,45 +2889,57 @@ plan and the run's own rows.
 **The list.** `build_data_store` walks the plan by phase and step:
 the `input` first, then the phases in plan order with the decisions
 between them. A phase not reached has no row.
-- A value is a finished step's. A decision counts as one. A loop's own
-  record and a container's own value don't; the loop's record is what
-  the right side shows when the loop's row is selected.
+- The values counted are each input, each finished step's, each named
+  report and each decision. A loop's own record and a container's own
+  value aren't; the loop's record is what the right side shows when the
+  loop's row is selected.
 - A `use` child that declared `outputs:` holds only those once it has
   ended, under the names a later step refers to them by.
-- A pass is named by `meta.pass_labels`, else by the item it was given.
-  A container that holds one thing shares a row with it.
+- A pass is named by `meta.pass_labels`, else by the item it was given,
+  else by its number. A container other than a loop shares a row with
+  what it holds when that is one thing and no more is to come.
 - The running phase is open down to its lanes, a finished one is one
-  row with its count, size, last write and names. `App::store_groups`
-  keeps the groups opened or folded by hand, over both rules.
-- A failure opens nothing: its row and every group above it say so.
-- A running loop lists its values newest first with its calls at work on
-  one row (`+ 4 running · 3 waiting`), a finished one in plan order.
-- A size is the bytes of a text as it is, and of anything else as
-  compact JSON (`value_size`). A clock time is an age for ten seconds
-  after the write, only while the run goes on.
+  row with its size, its last write and, under `VALUE`, its count and
+  names. `App::store_groups` keeps the groups opened or folded by hand,
+  over both rules.
+- A failure opens nothing: its row has the error under `VALUE`, and
+  every group above it `✗ 1 failed`.
+- A running loop whose passes store one value each lists them newest
+  first, any other loop in plan order. A running loop's passes with no
+  value yet are one row (`+ 4 running · 3 waiting`).
+- A size is the bytes of a text as it is, and of anything else as JSON
+  on one line, spaced as the engines write it (`value_size`). A clock
+  time is an age for ten seconds after the write, only while the run
+  goes on.
 
 **The selected entry** is beside the list from 98 columns inside the
-pane and below it under that; the list's `VALUE` column needs 148. It has the
+pane, and below it under that. Beside an entry the list has its `VALUE`
+column from 148 columns; above one it always does. The entry has its
 path, `By`, `Written`, `Holds` and `Refer`, then the value whole: text
 wrapped, JSON indented by two with short parts on one line and an
-object's keys in alphabetical order. A reference is never cut: a long
-one breaks at a dot. A failed step's entry has its error, and refers to
+object's keys in alphabetical order. Below the list it has only its
+name, its reference and the value. A reference is never cut: a long one
+breaks at a dot. A failed step's entry has its error, and refers to
 `.meta.error`.
 
 **Keys.** While osi follows, the cursor is on the newest value, or on
-the folded group that holds it; `f` follows again. `↑↓` and their
-aliases move over the rows that hold something, from where the cursor is
-(`App::handle_store_key`). `enter` opens or folds a group and opens a
-value's step full-screen. `tab` goes into a value longer than its pane,
-where the same keys scroll it, and `tab` or `esc` goes back. `y` copies
+the folded group that holds it; `f` turns following on and off. `↑↓`
+and their aliases move from where the cursor is, over every row but a
+loop's `+ 4 running` (`App::handle_store_key`), and turn it off.
+`enter` opens or folds a group and opens a value's step full-screen; an
+input has no step to open. `tab` goes into the value, where the same
+keys scroll it, and `tab` or `esc` goes back. `y` copies
 the reference with OSC 52 (`FullScreenTerminal::copy`), which reaches
 the terminal's own clipboard over SSH too; the status line says so for
 three seconds. A terminal that doesn't support or allow OSC 52 ignores
 it, and osi can't tell. The other screens' keys do nothing here.
 
-**Files and Calls Out** have their headings at the list's end. Files
-says that the files are not listed yet, and the title doesn't count
-them. Below 80 columns the Store bounces to the Tape.
+**Files and Calls Out** are at the list's end, each under its heading,
+or both on one row where the list is short of rows or the entry is below
+it. Files says that the files are not listed yet, and the title doesn't
+count them. Calls Out counts the steps whose provider is HTTP, MCP,
+Postgres or SurrealDB; what they returned is in the list. Below 80
+columns the Store bounces to the Tape.
 
 **Goldens.** The five `store--*` frames are compared whole
 (`tui::tape_frame_goldens::store_build_187x61_matches_the_frame` and
@@ -2965,7 +2976,7 @@ way the old Cost treemap's own `container_own_value_node` did. Children sort in 
 order (`store::sort_in_plan_order`, built on `plan::
 normalize_pass_segments` and `PlanTree::all_paths`) -- `direct_
 children_of`'s own walk reads alphabetically by path, never the plan
-order DESIGN.md's own frames draw (`kind, gate, drafts`, not
+order the diagram draws (`kind, gate, drafts`, not
 `drafts, gate, kind`); a path the static plan never named at all (a
 dynamically discovered `use` child) keeps its own original relative
 order, stably, at the end. A running prompt or agent gets a tile
@@ -2979,8 +2990,8 @@ spirit as the old `treemap::layout`): siblings alternate columns
 (even depth) and rows (odd depth), areas by largest-remainder
 apportionment of each node's own tokens (`store::apportion`) -- the
 same rule at every depth, which is what gives a loop's two passes
-6/6 of 12 rows at 120×30 but 3/4 of 7 at 80×24 (the extra row to the
-larger pass) with no special case for either frame. Tiles start one
+6/6 of 12 rows in an area of 115×15 but 3/4 of 7 in one of 75×10 (the
+extra row to the larger pass) with no special case for either. Tiles start one
 column inside the pane's own left border and stop two short of
 its right, with a one-cell gutter, the pane's own base colour,
 between siblings; a container's own children sit inside a one-cell
@@ -2995,9 +3006,9 @@ and `<n>/<m> with tokens` instead of drawing any of them; too-small
 tile instead, sized by their combined tokens -- both from issue
 #695's own rule 5, covered by unit tests.
 
-**Unused keys.** `Tab` (pane cycling), `z` (fold on/off) and the plain,
-non-quick-steps row collapse/expand on `←`/`→` are still in `keys.rs`
-for the old tree pane, but no screen reaches them.
+**Unused keys.** The old state pane's keys (`↑↓` and `←`/`→` while
+`App::pane` is `Pane::State`) are still in `keys.rs`, but on no screen
+can that pane take the focus.
 
 **Goldens and allow-listed cells.** Every `tape--*` frame in
 `design/frames/` is a cell-exact golden (`tui::tape_frame_goldens`:
@@ -3211,10 +3222,9 @@ own deviation colours, the fixed scale, `■` Run End and `›` in a
 step's own name; the Flow's own station glyphs, ghost lanes' own `·`
 and off-screen `◂`/`▸` markers, folded lanes' own `+N`, the token bar
 at its real unit, `▾` Now and the rail's own `━` position; the
-Store's own tile area, the `check` tile, `… N more`, a running
-container's own accent `●`, a live leaf's own dim (italic in
-`terminal`) style, the Largest table's own `❯` cursor, the status
-line's own `✓`/`✗`/`›` and its own `↑↓` sent/received tokens; and
+Store's own `●` running, `✗` failed and `◆` decision, its `▹`/`▾`
+groups, its `❯` cursor, a fresh write's age, a loop's `+ 4` calls with
+no value yet, the Totals row's `≈`, `≥` and `↑↓`, and `kB`; and
 Select's, All's and the Combined
 Signal's own `●` running mark (per-run colour on All and the
 Combined Signal, the accent colour alone on Select, which keeps no
@@ -3425,9 +3435,9 @@ Select, same as a plain `osi watch`): `q` "quit at once", not
 "confirms if running" (a watch owns no process of its own to ever
 confirm quitting against), and `c` "inert · launched only", not
 "cancel · confirms" (only a run `osi` launched itself can ever be
-cancelled). `signal_help_lines`/`flow_help_lines`/`store_help_lines`/
-`tape_help_lines` each take an `is_watch` flag for exactly this (the
-Tape's own Keys page, issue #738, now lists `c` too).
+cancelled). `signal_help_keys_rows`/`flow_help_keys_rows`/
+`store_help_keys_rows`/`tape_help_keys_rows` each take an `is_watch`
+flag for exactly this (the Tape's own Keys page, issue #738, now lists `c` too).
 
 With no running orchestrations, the empty Select shows where
 discovery looked, and a Recent Runs table built from
@@ -3856,9 +3866,8 @@ first time, clamped to `[0, now_col]` -- it never scrubs past Now,
 since there's nothing ahead of it to scrub to; `n` returns to Now;
 `↑↓` move the Per Run table's own cursor, wrapping at its own
 edges, the table scrolling to keep it in view once the runs outgrow
-its own rows (the same way the Store's own Largest table already
-does); `enter` opens the selected run full-screen on its Signal
-screen (through the same `attach_discovered_run` the grid's own
+its own rows (the same way the Store's own list does); `enter` opens
+the selected run full-screen on its Signal screen (through the same `attach_discovered_run` the grid's own
 `enter` uses, but always on Signal regardless of whatever the
 grid's own tiles are showing), so `esc` from it returns to a fresh
 Combined leg (`run_combined_signal_leg`'s own re-entry, the same
@@ -4698,7 +4707,7 @@ neither does any screen about a child whose file osi doesn't find (§5).
 - **TUI render tests (shipped, issue #434; the new layout and panes, issue #527; the Flow screen, issue #635).** `ratatui::backend::TestBackend` buffers (`oscilloscope/src/tui.rs`'s own `golden_tests` module, `insta`), one per state the acceptance list named: pending plan, running chain, a running tree loop with `max_concurrency`, a loop with two of its passes already done, queued-under-concurrency, failed, failed and handled, cancelled, aborted (no final state) and `osi watch` — at 100×24 (the two-pane layout: flow pane | selected pane, no story pane), since that is what most of these actually want to show. `pending_plan` and `aborted_no_final_state` stay at 70×20 deliberately, as this suite's own one-column-fallback coverage. `fallback_at_80x24_drops_the_state_pane` and `two_column_layout_at_100x30_shows_the_state_pane` cover the Flow screen's own three-size boundary: 80×24 is still two-pane (the story pane stays dropped), and 100×30 is the first size with all three panes, flow pane | (selected pane over story pane). `full_layout_with_state_pane_following`, at 120×40, is the most comfortable size, with every pane populated. `follow_picks_the_running_row_not_a_hard_coded_one` builds its own `App` and drives the selection through `App::follow_target`, the same way `main.rs`'s own redraw loop does, rather than hard-coding `selected_path` to a row that happens to be running — every other golden here does the latter, which (correctly) also turns follow off, since setting `selected_path` directly bypasses the key handling a real manual selection goes through. `a_long_plan_scrolls_to_keep_a_followed_effect_below_the_fold_visible` is a synthetic 48-leaf chain with the 45th leaf running and followed, at 70×20: the first leaf scrolls out of view, the followed one stays visible, and the border shows a `45/49`-style position. `folding_breadcrumbs_and_quick_steps` additionally covers a breadcrumb fold whose statuses agree staying folded (and one whose statuses differ staying apart), and three quick steps folding into one row with the right total. `flow_matrix_running`/`finished_at_120x40`/`100x30`/`80x24`/`70x20` cover the acceptance list's own matrix: a named decision taken with its untaken branch's dim summary, an unnamed decision inferred, a single-pass loop merged into one row, a quick-steps row, and a non-empty story, running and finished, at every required size. (The Flow-specific parts of this paragraph -- its own layout, panes and the `flow_matrix_*`/`fallback_at_80x24_drops_the_state_pane`/`two_column_layout_at_100x30_shows_the_state_pane`/`folding_breadcrumbs_and_quick_steps` tests -- describe the tree screen issue #691 replaces, not the rail; §6.3e above and its own goldens are current. The non-Flow golden names this paragraph lists -- `pending_plan`, `running_chain`, the tree-loop and queued-under-concurrency cases, `failed`/`failed_and_handled`/cancelled/aborted, `osi_watch` -- are unchanged and still exercise the rail today, just not at the two/three-pane sizes this paragraph names for them.)
 - **Key handling (shipped, issue #434; the new navigation, issue #527).** Unit tests in `oscilloscope/src/keys.rs`: navigation, `PgUp`/`PgDn`/`Home`/`End`/`g`/`G` (against a ten-row synthetic plan, with an explicit `tree_viewport` standing in for `tui.rs`'s own last-rendered height), collapse/expand (with a trailing `.` so a same-prefix sibling is never hidden too), follow (on by default, and turned off by every manual move), errors-only, filter, `v`'s own prompt-first-then-cycle behaviour, both confirm dialogs (`c`, and `q` while a run is going), Ctrl-C's own action (checked before, and never merely dismissing, a dialog), the three-way `tab` cycle (including skipping straight past the state pane when it isn't drawn at all, `state_viewport == 0`), the state pane's own selection staying independent of the orchestration pane's, and the details pane's own scroll resetting whenever the orchestration selection changes — pure, with no real terminal. `tui.rs`'s own `scroll_tests` module unit-tests `clamp_scroll`/`scroll_indicator` and the state pane's line-aware `clamp_state_scroll` directly, beyond what the rendered goldens already exercise indirectly.
 - **The render model (`oscilloscope-core/src/render.rs`).** Unit tests for the loop-pass multiplier/lower-bound on "effects planned", and the stderr tail's own reading order; `oscilloscope-core/src/model.rs` and `plan.rs` cover an unnamed `if`/`else`'s own two branches (neither pollutes the other's earlier-siblings, and an untaken branch resolves once the taken one is observed, rather than blocking every chain sibling after it forever). The state pane's own order, abbreviation (including a multi-line error showing only its first line), container token sums over a loop, a tree dynamic and a `use` child, are covered on synthetic snapshots; the token rule is pinned against each engine's own real recorded state for a retried `prompt_type: json` prompt whose first reply fails to decode (`model::tests::subtree_tokens_matches_run_totals_for_a_retried_prompt_on_cof`/`_on_electricity`); the token bar's own running-prompt filter (`waiting_for` excludes a queued prompt) and estimate are unit-tested; and the 2,000-node redraw measurement above lives here too. A multi-step tree- and chain-flow loop pass's own status, derived from its leaf descendants rather than defaulting to pending, is covered for the running/failed/done cases, alongside a regression test that a single-step pass still derives the same way (`a_single_step_pass_still_derives_done_from_its_one_leaf`). The token bar's own count is tested against a row confirmed running by events alone, with no state node at all (a tree-loop pass's prompt; a lower bound, since there is no `prompt_sent` to estimate from) and against one that cannot be classified as a prompt at all from path and events alone (a `use: inline:` child's, pinning that known gap rather than silently assuming it). "Effects planned"/"done" are tested against a real compiled `use: inline:` and `use: path:` document each, at every discovery stage (nothing yet, one child, every child, and a declared-outputs style `use` whose children never appear even once it finishes), always with done never exceeding planned.
-- **The Store (`oscilloscope-core/src/data_store.rs`, issue #956).** Unit tests cover each rule of the list and the selected entry on the lanes fixture (`design/fixtures/lanes`), a `use` child's declared outputs, sizes, JSON's own layout and 2,000 values within the redraw budget. `keys.rs` covers the Store's keys, `terminal.rs` the bytes a copy writes, `store_view.rs` how text and references wrap, and `tui.rs` the five frames whole, with the Help's phrases at three widths and a Key line for each symbol. `tests/e2e_tui_pty.rs` runs `the_store_lists_values_and_copies_a_reference` on both engines, and narrows the terminal until the value goes below the list.
+- **The Store (`oscilloscope-core/src/data_store.rs`, issue #956).** Unit tests cover the list and the selected entry on the lanes fixture (`design/fixtures/lanes`), a `use` child's declared outputs, sizes, JSON's own layout and 2,000 values within the redraw budget. `keys.rs` covers the Store's keys, `terminal.rs` the bytes a copy writes, `store_view.rs` how text and references wrap and what is left of a long value, and `tui.rs` the five frames, the Help at each width and a Key line for each symbol. `tests/e2e_tui_pty.rs` runs `the_store_lists_values_and_copies_a_reference` on both engines, and on `cof` narrows the terminal until the value goes below the list.
 - **An All tile's area diagram (`oscilloscope-core/src/store.rs`, issue #695).** Unit tests pin the layout's rectangles at two sizes, the largest-remainder apportionment, the collapsed container and the folded top-level stores, and the tree's container and fold rules; `tests/store_fixtures.rs` checks that its tokens add up to the run's totals on every recorded fixture with a `prompt` effect, on both engines.
 - **Terminal restore (shipped, issue #434).** Unit tests in `oscilloscope/src/terminal.rs` prove `TerminalGuard`'s own entered/restored bookkeeping, and that the installed panic hook itself (not a direct `restore()` call) clears it through a real `catch_unwind`; `oscilloscope/tests/e2e_tui_pty.rs`'s `a_forwarded_sigint_still_restores_the_terminal` proves the real escape sequences on a real pseudo-terminal, after a forwarded SIGINT.
 - **A frame reaches the terminal in one piece, and type-ahead is dropped (issues #881, #883).** `oscilloscope/src/terminal.rs`'s own unit tests draw through a counting stand-in writer in `FullScreenTerminal`'s own backend's place: `draw_writes_one_synchronized_frame_larger_than_stdouts_own_1kib_buffer` pins a full repaint at 187×61 to exactly one `write` call, beginning with the synchronized-update begin sequence and ending with the end one, and larger than `Stdout`'s own 1 KiB buffer; `clear_and_draw_each_hand_off_their_own_bytes_without_batching` pins `clear` and `draw` each handing off their own bytes on their own, neither ever batched with the other; `dropping_the_terminal_after_a_draw_shows_the_cursor_again` pins the show-cursor sequence landing on the same shared sink once a `FullScreenTerminal` that has drawn at least one frame is itself dropped. On a real pseudo-terminal, `oscilloscope/tests/e2e_tui_pty.rs`'s `every_byte_after_the_alternate_screen_lies_inside_a_synchronized_frame` proves every byte osi writes once the alternate screen is up lies between the two sequences, with exactly the show-cursor sequence trailing the very last one; `a_key_typed_before_osi_starts_has_no_effect_even_after_a_later_key` and `a_key_typed_before_osi_watch_starts_has_no_effect_even_after_a_later_key` each prove a key written into the pty before osi is even spawned is discarded rather than acted on once later keys arrive, on a run osi starts itself and on one it attaches to with `osi watch`; both wait for a screen-specific effect only those later keys can cause (the Help overlay's own per-screen title), never a fixed delay. `oscilloscope/tests/support/mod.rs`'s `complete_frames` (public, so every screen read across the PTY suites goes through it, not only its own `wait_for_screen*` callers) replays only a capture's complete frames (trimmed at a begin sequence with no end one yet -- a frame still arriving -- and left alone otherwise, plain text printed once osi has already left the alternate screen included), so a screen any of them hands back is always a complete frame.
