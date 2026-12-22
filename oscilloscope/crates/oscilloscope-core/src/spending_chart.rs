@@ -130,6 +130,14 @@ impl ChartView {
         Some((column.checked_sub(window.first)?, middle_s))
     }
 
+    /// Puts the cursor in the middle, as far as the run reaches, and
+    /// the chart stands still from there.
+    fn zoom_to(&mut self, step: Option<usize>, size: ChartSize) {
+        self.zoom = step;
+        self.first = None;
+        self.first = self.cursor_s.map(|_| self.window(size).first);
+    }
+
     pub fn zoom_in(&mut self, size: ChartSize) {
         let finer = match self.zoom_step(size) {
             Some(step) => Some(step.saturating_sub(1)),
@@ -137,15 +145,14 @@ impl ChartView {
                 .rev()
                 .find(|&step| Self::shorter_than_run(step, size)),
         };
-        self.zoom = finer;
-        self.first = None;
+        self.zoom_to(finer, size);
     }
 
     pub fn zoom_out(&mut self, size: ChartSize) {
         let coarser = self.zoom_step(size).map(|step| step + 1);
-        self.zoom =
+        let coarser =
             coarser.filter(|&step| step < ZOOM_STEPS.len() && Self::shorter_than_run(step, size));
-        self.first = None;
+        self.zoom_to(coarser, size);
     }
 
     /// Moves the cursor by columns. Now is the last column while the run
@@ -235,6 +242,23 @@ mod tests {
         assert_eq!(view.cursor(size(300.0, false)), Some((0, 57.0)));
         view.back_to_now();
         assert_eq!(view.window(size(300.0, false)).first, 50);
+    }
+
+    #[test]
+    fn after_a_zoom_the_chart_stands_still_under_the_cursor() {
+        let mut view = ChartView::default();
+        view.move_cursor(-1, size(1000.0, false));
+        assert_eq!(view.cursor(size(1000.0, false)), Some((98, 985.0)));
+        for (zoom, first) in [
+            (ChartView::zoom_in as fn(&mut ChartView, ChartSize), 100),
+            (ChartView::zoom_in, 400),
+            (ChartView::zoom_out, 100),
+        ] {
+            zoom(&mut view, size(1000.0, false));
+            assert_eq!(view.window(size(1000.0, false)).first, first);
+            // The run goes on, and leaves room for the middle.
+            assert_eq!(view.window(size(1900.0, false)).first, first);
+        }
     }
 
     #[test]
