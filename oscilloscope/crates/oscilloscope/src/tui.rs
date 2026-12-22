@@ -27774,6 +27774,125 @@ mod tape_frame_goldens {
         terminal.backend().buffer().clone()
     }
 
+    /// The Tape of a run of `design/fixtures` that has ended, with
+    /// `selected` the row its end selected, after each of `keys`.
+    fn ended_tape_after(
+        run: &str,
+        selected: &str,
+        keys: &[crossterm::event::KeyCode],
+    ) -> (App, String) {
+        let plan = demo_plan();
+        let (_history_dir, history) = demo_history();
+        let run_dir = fixtures_dir().join(run);
+        let state = load_json(&run_dir.join("state.live.json"));
+        let events = load_events(&run_dir.join("events.jsonl"));
+        let now = state["runtime"]["last_run"]["completed_at"]
+            .as_str()
+            .unwrap();
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let zone = frame_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let mut app = App::new(false);
+        app.selected_path = Some(selected.to_string());
+        app.tape_run_end_target = Some(selected.to_string());
+        let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
+        let mut keys = keys.iter();
+        loop {
+            let (rendered, screen) = build_tape_screen(
+                &plan,
+                &history,
+                &state,
+                &events,
+                oscilloscope_core::model::ProcessState::exited(false),
+                now,
+                "cof",
+                app.selected_path.as_deref(),
+                false,
+            );
+            terminal
+                .draw(|f| {
+                    draw(
+                        f,
+                        &rendered,
+                        None,
+                        &[],
+                        &mut app,
+                        Some(&state),
+                        &ctx,
+                        0,
+                        now,
+                        Some(&screen),
+                        None,
+                        None,
+                        None,
+                        None,
+                    )
+                })
+                .unwrap();
+            let Some(&code) = keys.next() else { break };
+            let rows = crate::keys::visible_rows_for_tape(&app);
+            let rows: Vec<&oscilloscope_core::render::Row> = rows.iter().collect();
+            let key = crossterm::event::KeyEvent::new(code, crossterm::event::KeyModifiers::NONE);
+            app.handle_key(key, &rows, &[], false, false, &[]);
+        }
+        let buffer = terminal.backend().buffer();
+        let line = |y| {
+            let cells = (0..120).map(|x| buffer[(x, y)].symbol());
+            cells.collect::<String>()
+        };
+        let text = (0..30).map(line).collect::<Vec<_>>().join("\n");
+        (app, text)
+    }
+
+    /// Issue #704: a run that has ended can be browsed. The row its end
+    /// selected has the run's pane, and any other its own.
+    #[test]
+    fn moving_the_selection_on_an_ended_tape_shows_that_rows_details() {
+        use crossterm::event::KeyCode::{Down, Up};
+        let (_, text) = ended_tape_after("run2", "prime.flaky", &[]);
+        assert!(text.contains("Run · Ended"), "{text}");
+        let (app, text) = ended_tape_after("run2", "prime.flaky", &[Down]);
+        assert_eq!(app.selected_path.as_deref(), Some("prime.summary"));
+        assert!(text.contains("summary · Selected"), "{text}");
+        assert!(!text.contains("Run · Ended"), "{text}");
+        let (_, text) = ended_tape_after("run2", "prime.flaky", &[Down, Up]);
+        assert!(text.contains("Run · Ended"), "{text}");
+    }
+
+    #[test]
+    fn moving_the_selection_on_a_failed_tape_shows_that_rows_details() {
+        use crossterm::event::KeyCode::{Down, Up};
+        let (_, text) = ended_tape_after("run", "prime.tests", &[]);
+        assert!(text.contains("Run · Failed"), "{text}");
+        let (app, text) = ended_tape_after("run", "prime.tests", &[Up]);
+        assert_eq!(app.selected_path.as_deref(), Some("prime.kind"));
+        assert!(text.contains("kind · Selected"), "{text}");
+        assert!(!text.contains("Run · Failed"), "{text}");
+        let (_, text) = ended_tape_after("run", "prime.tests", &[Up, Down]);
+        assert!(text.contains("Run · Failed"), "{text}");
+    }
+
+    /// Issue #908: `↑` from the top row and `Home` reach the run's own
+    /// pane, under the root's path, which has no row in the list.
+    #[test]
+    fn up_from_the_tapes_top_row_and_home_reach_the_runs_own_pane() {
+        use crossterm::event::KeyCode::{Down, End, Home, Up};
+        let (app, _) = ended_tape_after("run", "prime.tests", &[Home, Down]);
+        let top_row = app.selected_path.unwrap();
+        assert_ne!(top_row, "prime");
+        for keys in [&[Up][..], &[End, Home]] {
+            let (app, text) = ended_tape_after("run", &top_row, keys);
+            assert_eq!(app.selected_path.as_deref(), Some("prime"));
+            assert!(!app.follow);
+            assert!(text.contains("Run Started · Selected"), "{text}");
+        }
+    }
+
     /// Compares the whole Tape with a frame, but for `allowed`: rows
     /// and columns another part of the design draws. Of the Totals row
     /// it compares neither `% Usual` (the frames have an older rule's
