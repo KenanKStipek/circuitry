@@ -3101,7 +3101,7 @@ fn run_tui(
 
         if needs_rebuild {
             // The width decides which screen there is a model to build
-            // for, so a finished run needs no second rebuild for it.
+            // for.
             if let Ok(size) = terminal.size() {
                 app.fit_screen_to(size.width);
             }
@@ -3499,7 +3499,18 @@ fn run_tui(
         if show_warnings(&mut app, history.take_warnings()) {
             needs_draw = true;
         }
-        if needs_draw && last_draw.elapsed() >= REDRAW_INTERVAL {
+        let draw_is_due = needs_draw && last_draw.elapsed() >= REDRAW_INTERVAL;
+        if draw_is_due
+            && terminal
+                .size()
+                .is_ok_and(|size| app.fit_screen_to(size.width))
+        {
+            // The terminal crossed 80 columns, which swapped the
+            // screen. `needs_draw` stays set, so the next frame is
+            // drawn once the rebuild above has built that screen's
+            // model, on a finished run too.
+            needs_rebuild = true;
+        } else if draw_is_due {
             let details = details_selection_path(&app).map(|p| {
                 oscilloscope_core::render::details_for(&p, &plan, &model, current_state.as_ref())
             });
@@ -5146,7 +5157,7 @@ fn run_tui_watch(
 
         if needs_rebuild {
             // The width decides which screen there is a model to build
-            // for, so a finished run needs no second rebuild for it.
+            // for.
             if let Ok(size) = terminal.size() {
                 app.fit_screen_to(size.width);
             }
@@ -5481,7 +5492,18 @@ fn run_tui_watch(
         if show_warnings(&mut app, history.take_warnings()) {
             needs_draw = true;
         }
-        if needs_draw && last_draw.elapsed() >= REDRAW_INTERVAL {
+        let draw_is_due = needs_draw && last_draw.elapsed() >= REDRAW_INTERVAL;
+        if draw_is_due
+            && terminal
+                .size()
+                .is_ok_and(|size| app.fit_screen_to(size.width))
+        {
+            // The terminal crossed 80 columns, which swapped the
+            // screen. `needs_draw` stays set, so the next frame is
+            // drawn once the rebuild above has built that screen's
+            // model, on a finished run too.
+            needs_rebuild = true;
+        } else if draw_is_due {
             let details = details_selection_path(&app).map(|p| {
                 oscilloscope_core::render::details_for(
                     &p,

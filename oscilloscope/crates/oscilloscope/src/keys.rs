@@ -240,10 +240,10 @@ pub struct App {
     /// all live outside this field, so switching screens never
     /// touches them. A run opens on its Flow ([`Screen::default`]).
     pub screen: Screen,
-    /// The Tape is on display in the Flow's place, the terminal being
-    /// narrower than [`SCREENS_MIN_WIDTH`]: the Flow comes back once it
-    /// is wide enough, unless `0`-`3` chose a screen meanwhile.
-    pub tape_in_flows_place: bool,
+    /// The screen to show again once the terminal is wide enough: set
+    /// while it is narrower than [`SCREENS_MIN_WIDTH`], where the Tape
+    /// is on display in that screen's place.
+    pub screen_when_wide: Option<Screen>,
     /// Which of the two independent selections (`selected_path`,
     /// `state_selected_path`) the details pane shows (#610): whichever
     /// one last actually changed, not whatever `pane` happens to be
@@ -464,7 +464,7 @@ impl App {
             tape_expanded_quick_steps: std::collections::BTreeSet::new(),
             details_source: Pane::Tree,
             screen: Screen::default(),
-            tape_in_flows_place: false,
+            screen_when_wide: None,
             flow_scroll: 0,
             flow_timeline: false,
             flow_manual_scroll: false,
@@ -529,18 +529,31 @@ impl App {
     }
 
     /// Puts the screen a terminal of `columns` can show on display:
-    /// below [`SCREENS_MIN_WIDTH`] the Tape, whichever was, and from
-    /// there up the Flow again where the Tape stood in for it.
-    pub fn fit_screen_to(&mut self, columns: u16) {
+    /// below [`SCREENS_MIN_WIDTH`] the Tape, and from there up the
+    /// screen it stood in for. True when that changed the screen, whose
+    /// model is then still to be built.
+    pub fn fit_screen_to(&mut self, columns: u16) -> bool {
+        let shown = self.screen;
         if columns < SCREENS_MIN_WIDTH {
-            if self.screen == Screen::Flow {
-                self.tape_in_flows_place = true;
-            }
-            self.screen = Screen::Tape;
-        } else if self.tape_in_flows_place {
-            self.tape_in_flows_place = false;
-            self.screen = Screen::Flow;
+            self.screen_when_wide.get_or_insert(shown);
+            self.show_screen(Screen::Tape);
+        } else if let Some(screen) = self.screen_when_wide.take() {
+            self.show_screen(screen);
         }
+        self.screen != shown
+    }
+
+    /// Puts `screen` on display. What is shared between the screens but
+    /// belongs to the one on display starts over: the open full-screen
+    /// step, the scroll of the detail pane and of that step (#704 rule
+    /// 4), and the focus of the Tape's detail pane (#716).
+    fn show_screen(&mut self, screen: Screen) {
+        if screen != self.screen {
+            self.tape_fullscreen_step = false;
+            self.details_scroll = 0;
+            self.pane = Pane::Tree;
+        }
+        self.screen = screen;
     }
 
     /// Queues `warning` (as stderr would read it) for the status line.
@@ -1226,36 +1239,13 @@ impl App {
                     self.state_collapsed.remove(path);
                 }
             }
-            // Issue #626, #632, #650: `0`-`3` all switch screens now.
-            // Selection, follow, folding, filters and collapsed rows
-            // are all outside `App::screen`, so none of them reset
-            // here.
+            // `0`-`3` switch screens. Selection, follow, folding,
+            // filters and collapsed rows are all outside `App::screen`,
+            // so none of them reset here. Below 80 columns there is
+            // only the Tape to show (§4), so the keys do nothing.
             KeyCode::Char(c @ '0'..='3') => {
-                if let Some(screen) = Screen::from_key(c) {
-                    // The Tape's and Signal's own ⏎ toggle is shared
-                    // state, not per-screen -- without this, opening
-                    // it on one and switching screens opens the
-                    // other's full-screen view too.
-                    if screen != self.screen {
-                        self.tape_fullscreen_step = false;
-                        // Issue #704 rule 4: the detail pane's own
-                        // scroll is shared state too (the Tape's
-                        // normal pane, the Flow's Selected pane, the
-                        // Signal's and Store's own full-screen step)
-                        // -- without this, a scroll left over from
-                        // one screen's own pane shows up, mid-
-                        // scroll, in whichever unrelated pane the
-                        // next screen draws.
-                        self.details_scroll = 0;
-                        // Issue #716: the Tape's own
-                        // detail-pane focus is per-screen, unlike
-                        // the scroll above -- it never follows the
-                        // selection to a screen with no such toggle
-                        // of its own.
-                        self.pane = Pane::Tree;
-                    }
-                    self.screen = screen;
-                    self.tape_in_flows_place = false;
+                if let (Some(screen), None) = (Screen::from_key(c), self.screen_when_wide) {
+                    self.show_screen(screen);
                 }
             }
             // Issue #678: `T` cycles the theme; `t` is the Tape's token
@@ -3289,35 +3279,74 @@ mod tests {
         }
     }
 
+    /// With no key pressed, that is the screen the run opened on.
     #[test]
-    fn below_80_columns_the_tape_stands_in_for_the_flow() {
-        let mut app = App::new(false);
-        app.fit_screen_to(79);
-        assert_eq!(app.screen, Screen::Tape);
-        app.fit_screen_to(60);
-        assert_eq!(app.screen, Screen::Tape);
-        app.fit_screen_to(80);
-        assert_eq!(app.screen, Screen::Flow);
+    fn the_screen_chosen_at_80_columns_or_more_shows_again_once_widened() {
+        for (chosen, screen) in [
+            (None, Screen::Flow),
+            (Some('0'), Screen::Tape),
+            (Some('1'), Screen::Signal),
+            (Some('2'), Screen::Flow),
+            (Some('3'), Screen::Store),
+        ] {
+            let mut app = App::new(false);
+            if let Some(digit) = chosen {
+                app.handle_key(key(KeyCode::Char(digit)), &[], &[], true, false, None);
+            }
+            let swaps = screen != Screen::Tape;
+            assert_eq!(app.fit_screen_to(79), swaps, "{chosen:?}");
+            assert_eq!(app.screen, Screen::Tape, "{chosen:?}");
+            assert!(!app.fit_screen_to(60), "{chosen:?}");
+            assert_eq!(app.screen, Screen::Tape, "{chosen:?}");
+            assert_eq!(app.fit_screen_to(80), swaps, "{chosen:?}");
+            assert_eq!(app.screen, screen, "{chosen:?}");
+            assert!(!app.fit_screen_to(120), "{chosen:?}");
+            assert_eq!(app.screen, screen, "{chosen:?}");
+        }
     }
 
     #[test]
-    fn a_tape_chosen_with_0_stays_when_the_terminal_widens() {
-        let mut app = App::new(false);
-        app.handle_key(key(KeyCode::Char('0')), &[], &[], true, false, None);
-        app.fit_screen_to(70);
-        app.fit_screen_to(120);
-        assert_eq!(app.screen, Screen::Tape, "chosen before it narrowed");
+    fn the_screen_keys_do_nothing_below_80_columns() {
+        for digit in ['0', '1', '2', '3'] {
+            let mut app = App::new(false);
+            app.fit_screen_to(79);
+            app.tape_fullscreen_step = true;
+            app.details_scroll = 4;
+            let digit_key = key(KeyCode::Char(digit));
+            let action = app.handle_key(digit_key, &[], &[], true, false, None);
+            assert_eq!(action, Action::None, "{digit}");
+            assert_eq!(app.screen, Screen::Tape, "{digit}");
+            assert!(app.tape_fullscreen_step, "{digit}");
+            assert_eq!(app.details_scroll, 4, "{digit}");
+            app.fit_screen_to(80);
+            assert_eq!(app.screen, Screen::Flow, "{digit}");
+        }
+    }
 
+    #[test]
+    fn the_swap_at_80_columns_closes_a_full_screen_step_and_its_scroll() {
         let mut app = App::new(false);
-        app.fit_screen_to(70);
-        app.handle_key(key(KeyCode::Char('0')), &[], &[], true, false, None);
+        // From the Flow to the Tape, then from the Tape to the Flow.
+        for (columns, screen) in [(79, Screen::Tape), (80, Screen::Flow)] {
+            app.tape_fullscreen_step = true;
+            app.details_scroll = 4;
+            app.fit_screen_to(columns);
+            assert_eq!(app.screen, screen);
+            assert!(!app.tape_fullscreen_step, "{columns} columns");
+            assert_eq!(app.details_scroll, 0, "{columns} columns");
+        }
+        // A width that keeps the screen keeps its step open.
+        app.tape_fullscreen_step = true;
+        app.details_scroll = 4;
         app.fit_screen_to(120);
-        assert_eq!(app.screen, Screen::Tape, "chosen while it was narrow");
+        assert!(app.tape_fullscreen_step);
+        assert_eq!(app.details_scroll, 4);
     }
 
     #[test]
     fn zero_and_two_switch_screens() {
         let mut app = App::new(false);
+        assert_eq!(app.screen, Screen::Flow);
         app.handle_key(key(KeyCode::Char('0')), &[], &[], true, false, None);
         assert_eq!(app.screen, Screen::Tape);
         app.handle_key(key(KeyCode::Char('2')), &[], &[], true, false, None);

@@ -6022,9 +6022,9 @@ fn draw_signal(
     icon_frame: u64,
     now: &str,
 ) {
-    // Below 80 columns only the Tape is offered (§5).
-    if full_area.width < 80 {
-        app.screen = oscilloscope_core::screens::Screen::Tape;
+    // §4: below 80 columns only the Tape is offered. The event loop
+    // puts it on display (`App::fit_screen_to`).
+    if full_area.width < crate::keys::SCREENS_MIN_WIDTH {
         return;
     }
     let sections = Layout::default()
@@ -8042,10 +8042,9 @@ fn draw_store(
         draw_too_small(frame, full_area, ctx);
         return;
     }
-    // §4: below 80 columns only the Tape is offered -- the Store
-    // bounces to it on its own, the same way the Signal does.
-    if full_area.width < 80 {
-        app.screen = oscilloscope_core::screens::Screen::Tape;
+    // §4: below 80 columns only the Tape is offered. The event loop
+    // puts it on display (`App::fit_screen_to`).
+    if full_area.width < crate::keys::SCREENS_MIN_WIDTH {
         return;
     }
     let sections = Layout::default()
@@ -9593,9 +9592,9 @@ fn draw_flow(
         draw_too_small(frame, full_area, ctx);
         return;
     }
-    // §4: below 80 columns only the Tape is offered.
+    // §4: below 80 columns only the Tape is offered. The event loop
+    // puts it on display (`App::fit_screen_to`).
     if full_area.width < crate::keys::SCREENS_MIN_WIDTH {
-        app.fit_screen_to(full_area.width);
         return;
     }
     app.flow_has_selection = screen.selected_pass.is_some()
@@ -13710,9 +13709,8 @@ mod highlight_tests {
         };
         // Screen::Tape, the only screen that still draws its own
         // content below 80 columns -- Signal, Flow and Store (issue
-        // #695) all bounce to it instead at that width, which would
-        // leave this test's own narrowest case drawing nothing at
-        // all for one real frame.
+        // #695) draw nothing at that width, which would leave this
+        // test's own narrowest case with no icon to find.
         let plan = oscilloscope_core::plan::PlanTree::empty();
         let flat = std::collections::BTreeMap::new();
         let model = oscilloscope_core::model::RunModel::new();
@@ -18865,9 +18863,10 @@ mod tape_frame_goldens {
         assert_eq!(row.trim_matches('│').trim(), "run", "{row}");
     }
 
-    /// The other screens but the Tape need 80 columns.
+    /// Every screen but the Tape needs 80 columns; which one is on
+    /// display is for `App::fit_screen_to` to say.
     #[test]
-    fn the_flow_gives_way_to_the_tape_below_80_columns() {
+    fn the_flow_draws_nothing_below_80_columns() {
         let (rendered, screen, now) = build_lanes_flow_screen("build", None);
         let theme = Theme::for_name(ThemeName::CatppuccinMocha);
         let zone = frame_zone();
@@ -18877,10 +18876,7 @@ mod tape_frame_goldens {
             zone: &zone,
             no_animation: true,
         };
-        for (width, wanted) in [
-            (79, oscilloscope_core::screens::Screen::Tape),
-            (80, oscilloscope_core::screens::Screen::Flow),
-        ] {
+        for (width, draws) in [(79, false), (80, true)] {
             let mut app = App::new(false);
             app.screen = oscilloscope_core::screens::Screen::Flow;
             let mut terminal = Terminal::new(TestBackend::new(width, 24)).unwrap();
@@ -18891,7 +18887,14 @@ mod tape_frame_goldens {
                     draw_flow(f, area, &screen, header, &mut app, None, &ctx, 0, &now);
                 })
                 .unwrap();
-            assert_eq!(app.screen, wanted, "{width} columns");
+            let cells = terminal.backend().buffer().content();
+            let drew = cells.iter().any(|cell| cell.symbol() != " ");
+            assert_eq!(drew, draws, "{width} columns");
+            assert_eq!(
+                app.screen,
+                oscilloscope_core::screens::Screen::Flow,
+                "{width} columns"
+            );
         }
     }
 
