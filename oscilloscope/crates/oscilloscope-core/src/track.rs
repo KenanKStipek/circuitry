@@ -216,7 +216,7 @@ pub(crate) fn build_track(host: &str, edges: Option<(Station, Station)>, ctx: Ct
             status: r.status.kind,
             time_s: time_of(r, ctx),
             tokens: (edge_style(r.status.kind) == EdgeStyle::Past)
-                .then(|| crate::rail::row_tokens(&r.path, ctx.flat, ctx.model))
+                .then(|| crate::rail::finished_subtree_tokens(&r.path, ctx))
                 .flatten(),
         })
         .collect();
