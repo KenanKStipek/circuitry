@@ -1,0 +1,37 @@
+#! tui-mockup 1
+#! size: 80x24
+#! caps: attrs=bold,dim,italic,underline,inverse colors=truecolor glyphs=unicode source=docs
+#! title: osi — tape · the record so far, eight prompts running
+#! state: normal
+#! note: data: oscilloscope/design/fixtures/lanes/cof/build (events.jsonl, state, transcripts) and lanes/hist (ten earlier runs)
+#! note: cost: ≥ while calls of the run or the phase are still running; a finished run has it only when 1% of its tokens or more have no price
+#! note: header, detail pane, status line: osi's own screen of that moment, cell for cell; Totals row: osi's own but for the ETA (the Flow's, on the phases' usual times), the cost, and the effects count, which gives way below 187 columns
+#! note: invented: nothing
+#! region r1 header 0,0,80,1
+#! region r2 table 0,1,80,21 Tape · Phase 4 of 10 · 8 Running
+#! region r3 keybar 0,23,80,1
+#! focus r2
+{accent.primary bold on:statusbar.bg} osi  {/}{fg.default on:statusbar.bg}change {/}{fg.faint on:statusbar.bg}· {/}{fg.default on:statusbar.bg}verdant-warbler {/}{fg.faint on:statusbar.bg}· {/}{accent.primary bold on:statusbar.bg}● Running {/}{fg.default on:statusbar.bg}36.1s             {/}{fg.on-accent on:accent.secondary}  TAPE  {/}{statusbar.fg on:statusbar.bg}  17:48:02{/}
+{border.focus}╭─ {/}{fg.default bold}Tape · Phase 4 of 10 · 8 Running {/}{border.focus}───────────────────────────────────────────╮{/}
+{border.focus}│ {/}{fg.faint}started    step                                      time    tokens     cost {/}{border.focus}│{/}
+{border.focus}│ {/}{fg.faint}17:47:25 {/}{status.success}✓ {/}{fg.default bold}intake  {/}{fg.muted}+ 3 steps · longest 0.4s          {/}{fg.default}0.4s      98 t        — {/}{border.focus}│{/}
+{border.focus}│ {/}{fg.faint}17:47:26 {/}{status.success}✓ {/}{fg.default bold}plan  {/}{fg.muted}+ 1 more                           {/}{fg.default}20.4s    218 kt    $0.20 {/}{border.focus}│{/}
+{border.focus}│ {/}{fg.faint}17:47:26   {/}{status.success}✓ {/}{fg.default}write_plan                             {/}{fg.default bold}20.3s    218 kt    $0.20 {/}{border.focus}│{/}
+{border.focus}│ {/}{fg.faint}17:47:46 {/}{status.success}✓ {/}{fg.default bold}setup  {/}{fg.muted}+ 3 steps · longest 0.6s           {/}{fg.default}1.5s                    {/}{border.focus}│{/}
+{border.focus}│ {/}{fg.faint}17:47:48 {/}{accent.primary bold}● build  {/}{fg.muted}+ 7 more · longest 7.7s           {/}{fg.default}13.9s    192 kt   ≥$0.20 {/}{border.focus}│{/}
+{border.focus}│ {/}{fg.faint}17:47:51   {/}{status.success}✓ {/}{fg.muted}repo-b › {/}{fg.default}ui/cart/summary.ts             {/}{fg.muted}8.5s   25.8 kt    $0.03 {/}{border.focus}│{/}
+{border.focus}│ {/}{fg.faint}17:47:51   {/}{status.success}✓ {/}{fg.muted}repo-b › {/}{fg.default}ui/cart/window_picker.ts       {/}{fg.muted}9.7s   31.2 kt    $0.03 {/}{border.focus}│{/}
+{border.focus}│ {/}{fg.faint}17:47:52   {/}{status.success}✓ {/}{fg.muted}repo-a › {/}{fg.default}src/orders/mapper.cs           {/}{fg.muted}9.3s   28.8 kt    $0.03 {/}{border.focus}│{/}
+{border.focus}│{/}{accent.primary}━━ {/}{accent.primary bold}Now 17:48:02 · 36.1s · build · 8 running {/}{accent.primary}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━{/}{border.focus}│{/}
+{border.focus}│ {/}{fg.faint}17:47:51 {/}{accent.primary bold}● {/}{fg.muted}repo-b › {/}{accent.primary bold}ui/cart/controller.ts           {/}{fg.default}10.1s   writing · 246 t  {/}{border.focus}│{/}
+{border.focus}│ {/}{fg.faint}17:47:51 {/}{accent.primary bold}● {/}{fg.muted}repo-b › {/}{accent.primary bold}ui/orders/list.ts               {/}{fg.default}10.1s   writing · 228 t  {/}{border.focus}│{/}
+{border.focus}│ {/}{fg.faint}17:47:52 {/}{accent.primary bold}● {/}{fg.muted}repo-a › {/}{accent.primary bold}src/orders/guard.cs              {/}{fg.default}9.7s   writing · 210 t  {/}{border.focus}│{/}
+{border.focus}│ {/}{fg.faint}17:47:59 {/}{accent.primary bold}● {/}{fg.muted}repo-a › {/}{accent.primary bold}src/api/orders_controller.cs     {/}{fg.default}2.2s   thinking 2.0s    {/}{border.focus}│{/}
+{border.focus}│{/}{fg.faint on:selection.bg} 17:48:01 {/}{accent.primary bold on:selection.bg}● {/}{fg.muted on:selection.bg}repo-b › {/}{accent.primary bold on:selection.bg}ui/orders/status.ts              {/}{fg.default on:selection.bg}0.4s   thinking 0.2s    {/}{border.focus}│{/}
+{border.focus}│          {/}{fg.faint}+ {/}{fg.muted}3 more running · 2 Flow                                           {/}{border.focus}│{/}
+{border.focus}│ {/}{fg.muted}ahead    check {/}{fg.default}~24s {/}{fg.faint}· {/}{fg.muted}fix {/}{fg.default}~17s in 4 of 10 {/}{fg.faint}· {/}{fg.muted}verify {/}{fg.default}~30s {/}{fg.faint}· {/}{fg.muted}ship {/}{fg.default}<1s {/}{fg.muted}· 2 more  {/}{border.focus}│{/}
+{border.focus}│{/}{border.default}──────────────────────────────────────────────────────────────────────────────{/}{border.focus}│{/}
+{border.focus}│ {/}{fg.default bold}Totals {/}{fg.faint}≈↑408k ↓3.4k · 411 kt  {/}{accent.primary bold}-35% {/}{fg.muted}Usual  ETA {/}{fg.default}17:49:29  {/}{fg.muted}Cost {/}{fg.default}≥$0.40          {/}{border.focus}│{/}
+{border.focus}╰──────────────────────────────────────────────────────────────────────────────╯{/}
+{status.success} ✓ {/}{fg.default}build › repo-a › edit_files › src/orders/mapper.cs › edit finished {/}{fg.faint}· ↑28.5k ↓{/}
+{accent.primary bold on:statusbar.bg} ↑↓ {/}{fg.default on:statusbar.bg}Select  {/}{accent.primary bold on:statusbar.bg}enter {/}{fg.default on:statusbar.bg}Open  {/}{accent.primary bold on:statusbar.bg}t {/}{fg.default on:statusbar.bg}Usual  {/}{accent.primary bold on:statusbar.bg}f {/}{fg.default on:statusbar.bg}Follow  {/}{accent.primary bold on:statusbar.bg}0-3 {/}{fg.default on:statusbar.bg}Screens           {/}{accent.primary bold on:statusbar.bg}? {/}{fg.default on:statusbar.bg}Help  {/}{accent.primary bold on:statusbar.bg}q {/}{fg.default on:statusbar.bg}Quit{/}
