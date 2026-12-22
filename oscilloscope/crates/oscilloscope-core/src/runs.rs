@@ -8,11 +8,11 @@ use serde_json::Value;
 
 use crate::format::{format_duration, format_usual_time};
 use crate::history::{HistoryRecord, Outcome};
-use crate::model::{NodeMeta, RunModel, StatusKind};
+use crate::model::{NodeMeta, RunModel, RunStatus, StatusKind};
 use crate::phase::PhaseUsual;
 use crate::plan::PlanTree;
 use crate::rail::{Ctx, pass_display_name};
-use crate::render::{Header, Row};
+use crate::render::{Header, RenderState, Row, RowKind};
 use crate::screens::SignalLastFinished;
 use crate::track::{Doing, OpenRow, Track, is_live};
 
@@ -49,7 +49,75 @@ pub struct RunBlock {
     pub ended_at: Option<String>,
     pub track: Track,
     pub failed: Vec<FailedStep>,
+    /// What its last `report` said.
+    pub said: Option<String>,
     pub last_finished: Option<SignalLastFinished>,
+}
+
+/// Which run a block is for.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RunIdentity {
+    pub key: String,
+    pub name: String,
+    pub document: String,
+    /// Its registry entry's own ending, for a run whose files are gone.
+    pub recorded_end: Option<crate::registry::RunEnd>,
+}
+
+/// One run's block, from what the Flow draws it from.
+pub fn build_block(
+    identity: RunIdentity,
+    rendered: RenderState,
+    track: Track,
+    plan: &PlanTree,
+    model: &RunModel,
+    state: Option<&Value>,
+    now: &str,
+) -> RunBlock {
+    let RenderState {
+        header,
+        rows,
+        unfolded_rows,
+        ..
+    } = rendered;
+    let empty = Value::Null;
+    let flat = model.flatten_run_state(state.unwrap_or(&empty));
+    let end = identity.recorded_end;
+    let state_of_run = match (header.status, &end) {
+        (RunStatus::Ok, _) => RunState::Ended,
+        (RunStatus::Running, None) => RunState::Running,
+        (RunStatus::Running, Some(end)) if end.ok => RunState::Ended,
+        _ => RunState::Failed,
+    };
+    let reports = unfolded_rows
+        .iter()
+        .filter(|row| row.kind == RowKind::Report)
+        .filter_map(|row| model.report_at(&row.path));
+    let said = reports
+        .max_by(|a, b| a.ts.cmp(&b.ts))
+        .map(|report| {
+            let words: Vec<&str> = report.message.split_whitespace().collect();
+            words.join(" ")
+        })
+        .filter(|text| !text.is_empty());
+    RunBlock {
+        key: identity.key,
+        name: identity.name,
+        document: identity.document,
+        state: state_of_run,
+        started_at: header.run_start_ts.clone(),
+        ended_at: header.run_end_ts.clone().or(end.map(|end| end.ended_at)),
+        failed: failed_steps(&unfolded_rows, &flat, plan, &header, state, model, now),
+        said,
+        last_finished: crate::screens::last_finished_row(
+            &rows,
+            &flat,
+            plan,
+            header.run_start_ts.as_deref(),
+        ),
+        track,
+        header,
+    }
 }
 
 /// A run of the history that isn't among the finished ones.
@@ -424,6 +492,7 @@ mod tests {
             ended_at: ended.map(str::to_string),
             track: Track::default(),
             failed: Vec::new(),
+            said: None,
             last_finished: None,
         }
     }

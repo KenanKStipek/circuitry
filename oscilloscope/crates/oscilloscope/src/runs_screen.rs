@@ -1,0 +1,971 @@
+//! Draws Runs, every run osi knows of on one screen
+//! (`design/tui-design.md` §2.5), from [`oscilloscope_core::runs`].
+
+use crate::flow_track::{Spans, Styles, doing_spans, run_lines, window};
+use crate::theme::Theme;
+use crate::tui::{DrawCtx, tape_deviation_style, tape_glyph, tape_glyph_style};
+use oscilloscope_core::diff::parse_instant;
+use oscilloscope_core::format;
+use oscilloscope_core::history::Outcome;
+use oscilloscope_core::model::StatusKind;
+use oscilloscope_core::names::{display_width, pad_display_width, truncate_display_width};
+use oscilloscope_core::rail::{EdgeStyle, edge_style};
+use oscilloscope_core::render::RowKind;
+use oscilloscope_core::runs::{
+    EarlierRun, FailedStep, LaneRow, RunBlock, RunState, RunsScreen, ahead, lane_rows, longest,
+    place, seconds_between,
+};
+use oscilloscope_core::track::{Doing, OpenRow, Track, rows_wanted};
+use ratatui::Frame;
+use ratatui::layout::Rect;
+use ratatui::style::{Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::Paragraph;
+
+/// Where a run's own rows start in the pane.
+const INDENT: usize = 5;
+/// The rows an opened run keeps at the least, before the runs below it
+/// scroll out of the pane instead.
+const OPENED_MIN: usize = 8;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Size {
+    /// 150 columns and more: the whole track, and the earlier runs.
+    Wide,
+    /// 100 to 149: the track as one row.
+    Medium,
+    /// Below 100: no document, usual or effects.
+    Narrow,
+    /// Below 80: no tokens either.
+    Narrowest,
+}
+
+fn size(width: usize) -> Size {
+    match width {
+        150.. => Size::Wide,
+        100.. => Size::Medium,
+        80.. => Size::Narrow,
+        _ => Size::Narrowest,
+    }
+}
+
+/// Where the head rows' columns are: the right ends of the figures, and
+/// where DOCUMENT and ENDS start.
+struct Columns {
+    name: usize,
+    document: Option<(usize, usize)>,
+    time: usize,
+    tokens: Option<usize>,
+    usual: Option<usize>,
+    cost: usize,
+    effects: Option<usize>,
+    ends: usize,
+}
+
+fn columns(size: Size, names: usize, documents: usize) -> Columns {
+    let (name_most, document_width, steps) = match size {
+        Size::Wide => (40, documents.clamp(20, 32), [8, 10, 8, 9, 10, 4]),
+        Size::Medium => (28, documents.clamp(8, 16), [8, 9, 7, 8, 9, 4]),
+        Size::Narrow | Size::Narrowest => (18, 0, [7, 9, 0, 9, 0, 3]),
+    };
+    let name = names.clamp(3, name_most);
+    if document_width == 0 {
+        let time = INDENT + name + steps[0];
+        let tokens = (size == Size::Narrow).then_some(time + steps[1]);
+        let cost = tokens.unwrap_or(time) + steps[3];
+        return Columns {
+            name,
+            document: None,
+            time,
+            tokens,
+            usual: None,
+            cost,
+            effects: None,
+            ends: cost + steps[5],
+        };
+    }
+    let start = INDENT + name + 3;
+    let mut end = start + document_width;
+    let mut next = |step: usize| {
+        end += step;
+        end
+    };
+    Columns {
+        name,
+        document: Some((start, document_width)),
+        time: next(steps[0]),
+        tokens: Some(next(steps[1])),
+        usual: Some(next(steps[2])),
+        cost: next(steps[3]),
+        effects: Some(next(steps[4])),
+        ends: next(steps[5]),
+    }
+}
+
+/// A row written from left to right at given columns.
+#[derive(Default)]
+struct Cells {
+    spans: Spans,
+    used: usize,
+}
+
+impl Cells {
+    fn at(&mut self, column: usize, text: &str, style: Style) {
+        let gap = column.saturating_sub(self.used);
+        self.push(&" ".repeat(gap), Style::default());
+        self.push(text, style);
+    }
+
+    fn right(&mut self, end: usize, text: &str, style: Style) {
+        self.at(end.saturating_sub(display_width(text)), text, style);
+    }
+
+    fn push(&mut self, text: &str, style: Style) {
+        self.used += display_width(text);
+        self.spans.push((text.to_string(), style));
+    }
+}
+
+fn cut(text: &str, width: usize) -> String {
+    if display_width(text) <= width {
+        return text.to_string();
+    }
+    let kept = truncate_display_width(text, width.saturating_sub(1));
+    format!("{}⋯", kept.trim_end_matches(['⋯', '…']))
+}
+
+fn bold(style: Style) -> Style {
+    style.add_modifier(Modifier::BOLD)
+}
+
+/// `38s`, `2m05s`: an age in whole seconds.
+fn age(from: &str, now: &str) -> Option<String> {
+    let seconds = seconds_between(from, now)?.max(0.0).floor();
+    Some(if seconds < 60.0 {
+        format!("{seconds}s")
+    } else {
+        format::format_duration(seconds)
+    })
+}
+
+struct View<'a> {
+    size: Size,
+    width: usize,
+    columns: Columns,
+    styles: Styles,
+    now: &'a str,
+    ctx: &'a DrawCtx<'a>,
+}
+
+impl View<'_> {
+    fn theme(&self) -> &Theme {
+        self.ctx.theme
+    }
+
+    fn clock(&self, ts: &str) -> String {
+        format::format_clock_time(ts, self.ctx.zone).unwrap_or_default()
+    }
+
+    fn state_style(&self, state: RunState) -> (char, Style) {
+        let fg = |color| Style::default().fg(color);
+        match state {
+            RunState::Running => ('●', self.styles.accent),
+            RunState::Ended => ('✓', fg(self.theme().status_done)),
+            RunState::Failed => ('✗', fg(self.theme().status_failed)),
+        }
+    }
+
+    fn heads(&self) -> Option<Line<'static>> {
+        let (document, _) = self.columns.document?;
+        let faint = self.styles.dim;
+        let mut row = Cells::default();
+        row.at(INDENT, "RUN", faint);
+        row.at(document, "DOCUMENT", faint);
+        let columns = [
+            (Some(self.columns.time), "TIME"),
+            (self.columns.tokens, "TOKENS"),
+            (self.columns.usual, "USUAL"),
+            (Some(self.columns.cost), "COST"),
+            (self.columns.effects, "EFFECTS"),
+        ];
+        for (end, name) in columns {
+            if let Some(end) = end {
+                row.right(end, name, faint);
+            }
+        }
+        row.at(self.columns.ends, "ENDS", faint);
+        Some(window(row.spans, 0, self.width))
+    }
+
+    /// A head row, its cells on the selection's background when it is
+    /// the selected one.
+    fn head_line(&self, row: Cells, selected: bool) -> Line<'static> {
+        let end = self.width.saturating_sub(1);
+        let mut line = window(row.spans, 0, end);
+        if selected {
+            let used: usize = line.spans.iter().map(|s| display_width(&s.content)).sum();
+            line.spans.push(Span::raw(" ".repeat(end - used.min(end))));
+            for span in line.spans.iter_mut().skip(1) {
+                span.style = span.style.bg(self.theme().selection_bg);
+            }
+        }
+        line
+    }
+
+    fn head_start(&self, glyph: (char, Style), selected: bool) -> Cells {
+        let mut row = Cells::default();
+        row.push(" ", Style::default());
+        row.push(if selected { "❯ " } else { "  " }, self.styles.accent);
+        row.push(&format!("{} ", glyph.0), glyph.1);
+        row
+    }
+
+    fn run_head(&self, run: &RunBlock, selected: bool) -> Line<'static> {
+        let styles = &self.styles;
+        let header = &run.header;
+        let mut row = self.head_start(self.state_style(run.state), selected);
+        row.push(&cut(&run.name, self.columns.name), bold(styles.text));
+        if let Some((start, width)) = self.columns.document {
+            row.at(start, &cut(&run.document, width), styles.muted);
+        }
+        let time = format::format_duration(header.elapsed_s);
+        row.right(self.columns.time, &time, styles.text);
+        if let Some(end) = self.columns.tokens {
+            let (sent, received, _) = crate::tui::totals_row_tokens(header);
+            row.right(
+                end,
+                &format::format_tokens(sent + received),
+                bold(styles.text),
+            );
+        }
+        if let Some(end) = self.columns.usual {
+            match header.usual_dev_pct {
+                Some(pct) => row.right(
+                    end,
+                    &format::format_usual_deviation(pct),
+                    bold(tape_deviation_style(pct, self.theme())),
+                ),
+                None => row.right(end, "—", styles.muted),
+            }
+        }
+        let cost = header.cost.map_or_else(
+            || "—".to_string(),
+            |cost| format::format_cost(cost.usd, cost.is_lower_bound),
+        );
+        row.right(self.columns.cost, &cost, styles.text);
+        if let Some(end) = self.columns.effects {
+            let effects = crate::tui::totals_row_effects_text(header, header.effects_planned);
+            row.right(end, &effects, styles.text);
+        }
+        row.at(self.columns.ends, "", styles.text);
+        match run.state {
+            RunState::Running => self.push_eta(&mut row, run),
+            _ => {
+                let failed = match run.state {
+                    RunState::Failed => run.failed.iter().find(|step| !step.handled),
+                    _ => None,
+                };
+                let place = failed.map(|step| step.place.as_str());
+                self.push_end(&mut row, run.ended_at.as_deref(), run.state, place, true);
+            }
+        }
+        self.head_line(row, selected)
+    }
+
+    fn push_eta(&self, row: &mut Cells, run: &RunBlock) {
+        let styles = &self.styles;
+        row.push("ETA   ", styles.muted);
+        let Some(eta) = run.header.history_eta_ts.as_deref() else {
+            row.push("—", styles.dim);
+            return;
+        };
+        row.push(&self.clock(eta), bold(styles.text));
+        if let Some(left) = seconds_between(self.now, eta).filter(|left| *left > 0.0) {
+            let left = format::format_usual_time(left);
+            let about = if left.starts_with('<') { "" } else { "~" };
+            row.push(&format!(" · {about}{left} left"), styles.text);
+        }
+        if self.size == Size::Wide {
+            for phase in &run.header.history_eta_rarer {
+                let more = format!(
+                    ", +{} if {} runs ({} of {})",
+                    format::format_usual_time(phase.usual_s),
+                    phase.name,
+                    phase.worked_runs,
+                    phase.runs
+                );
+                row.push(&more, styles.muted);
+            }
+        }
+    }
+
+    fn push_end(
+        &self,
+        row: &mut Cells,
+        ended_at: Option<&str>,
+        state: RunState,
+        place: Option<&str>,
+        current: bool,
+    ) {
+        let muted = self.styles.muted;
+        let (word, style) = match state {
+            RunState::Failed => ("failed", self.state_style(state).1),
+            _ => ("ok", self.state_style(state).1),
+        };
+        let ago = ended_at.and_then(|ts| age(ts, self.now));
+        if self.columns.document.is_none() {
+            row.push(word, style);
+            if let Some(ago) = ago {
+                row.push(&format!(" · {ago} ago"), muted);
+            }
+            return;
+        }
+        row.push("ended ", muted);
+        if let Some(ts) = ended_at {
+            let clock = self.clock(ts);
+            row.push(&clock, if current { self.styles.text } else { muted });
+        }
+        if let Some(ago) = ago {
+            row.push(&format!(" · {ago} ago"), muted);
+        }
+        row.push(" · ", muted);
+        row.push(word, style);
+        if let (Size::Wide, Some(place)) = (self.size, place) {
+            row.push(&format!(" in {place}"), self.styles.text);
+        }
+    }
+
+    fn earlier_head(&self, run: &EarlierRun, selected: bool) -> Line<'static> {
+        let styles = &self.styles;
+        let muted = styles.muted;
+        let state = match run.outcome {
+            Outcome::Ok => RunState::Ended,
+            _ => RunState::Failed,
+        };
+        let mut row = self.head_start(self.state_style(state), selected);
+        let name = cut(&run.name, self.columns.name);
+        match name.split_once(" · ") {
+            Some((document, generated)) => {
+                row.push(document, styles.text);
+                row.push(&format!(" · {generated}"), muted);
+            }
+            None => row.push(&name, styles.text),
+        }
+        if let Some((start, width)) = self.columns.document {
+            row.at(start, &cut(&run.document, width), muted);
+        }
+        row.right(
+            self.columns.time,
+            &format::format_duration(run.wall_s),
+            muted,
+        );
+        if let Some(end) = self.columns.tokens {
+            row.right(end, &format::format_tokens(run.tokens), muted);
+        }
+        let cost = run
+            .cost_usd
+            .map_or_else(|| "—".to_string(), |usd| format::format_cost(usd, false));
+        row.right(self.columns.cost, &cost, muted);
+        if let Some(end) = self.columns.effects {
+            row.right(end, &run.effects.to_string(), muted);
+        }
+        row.at(self.columns.ends, "", muted);
+        self.push_end(&mut row, Some(&run.ended_at), state, None, false);
+        if !run.openable {
+            row.push(" · files gone", styles.dim);
+        }
+        self.head_line(row, selected)
+    }
+
+    /// A row of a run's own, cut to the pane.
+    fn below(&self, spans: Spans) -> Line<'static> {
+        let mut row: Spans = vec![(" ".repeat(INDENT), self.styles.border)];
+        row.extend(spans);
+        window(row, 0, self.width.saturating_sub(1))
+    }
+
+    fn room(&self) -> usize {
+        self.width.saturating_sub(INDENT + 1)
+    }
+
+    /// `✓✓✓✓●····· 5/10 check 3.7s of ~24s`
+    fn place_spans(&self, track: &Track, run: &RunBlock) -> Spans {
+        let styles = &self.styles;
+        let mut out = Spans::new();
+        for phase in &track.phases {
+            let glyph = tape_glyph(RowKind::Unknown, phase.status);
+            let style = match edge_style(phase.status) {
+                EdgeStyle::Live => styles.accent,
+                EdgeStyle::Ahead => styles.dim,
+                EdgeStyle::Past => tape_glyph_style(RowKind::Unknown, phase.status, self.theme()),
+            };
+            out.push((glyph.to_string(), style));
+        }
+        let place = place(track, &run.header.history_phases);
+        out.push((format!(" {}/{} ", place.at, place.of), bold(styles.text)));
+        if let Some((name, time)) = place.phase {
+            let style = match run.state {
+                RunState::Failed => bold(self.state_style(run.state).1),
+                _ => styles.accent,
+            };
+            out.push((name, style));
+            out.push((format!(" {time}"), styles.text));
+        }
+        out
+    }
+
+    /// The track as one row: where the run is, then what is ahead, the
+    /// last ones as `2 more` when they don't fit.
+    fn track_row(&self, run: &RunBlock) -> Line<'static> {
+        let styles = &self.styles;
+        let ahead = ahead(&run.track, &run.header.history_phases);
+        let row = |shown: usize| {
+            let mut out = self.place_spans(&run.track, run);
+            for (i, (name, usual)) in ahead.iter().take(shown).enumerate() {
+                if i == 0 {
+                    out.push(("   next ".to_string(), styles.muted));
+                } else {
+                    out.push((" · ".to_string(), styles.dim));
+                }
+                out.push((name.clone(), styles.muted));
+                if !usual.is_empty() {
+                    out.push((format!(" {usual}"), styles.text));
+                }
+            }
+            match ahead.len() - shown {
+                0 => {}
+                more if shown == 0 => out.push((format!("   {more} more"), styles.muted)),
+                more => out.push((format!(" · {more} more"), styles.muted)),
+            }
+            out
+        };
+        let fits = |spans: &Spans| spans_width(spans) <= self.room();
+        let shown = (0..=ahead.len()).rev().map(row).find(fits);
+        self.below(shown.unwrap_or_else(|| self.place_spans(&run.track, run)))
+    }
+
+    /// What a call is at, without its last `dropped` parts.
+    fn call_spans(&self, call: &OpenRow, dropped: usize, kind: bool) -> Vec<Spans> {
+        let Doing::Call(name, parts) = &call.doing else {
+            return vec![doing_spans(call, &self.styles, self.theme())];
+        };
+        let kind = kind.then(|| vec![(name.to_string(), self.styles.accent)]);
+        let kept = parts.len().saturating_sub(dropped);
+        let parts = parts.iter().take(kept);
+        kind.into_iter()
+            .chain(parts.map(|part| vec![(part.clone(), self.styles.text)]))
+            .collect()
+    }
+
+    fn longest_spans(&self, call: &OpenRow) -> Spans {
+        let time = call.time_s.map(format::format_duration).unwrap_or_default();
+        vec![
+            ("longest ".to_string(), self.styles.muted),
+            (format!("{} {time}", call.name), self.styles.text),
+        ]
+    }
+
+    fn joined(&self, parts: Vec<Spans>) -> Spans {
+        let mut out = Spans::new();
+        for (i, part) in parts.into_iter().enumerate() {
+            if i > 0 {
+                out.push((" · ".to_string(), self.styles.dim));
+            }
+            out.extend(part);
+        }
+        out
+    }
+
+    /// `head`, then how many calls are running and the longest one, its
+    /// own parts dropped from the last until the row fits `room`.
+    fn running_spans(
+        &self,
+        head: Option<Spans>,
+        count: usize,
+        call: Option<&OpenRow>,
+        room: usize,
+    ) -> Spans {
+        let mut fixed: Vec<Spans> = head.into_iter().collect();
+        if count > 0 {
+            fixed.push(vec![(format!("{count} running"), self.styles.text)]);
+        }
+        let Some(call) = call else {
+            return self.joined(fixed);
+        };
+        fixed.push(self.longest_spans(call));
+        let parts = match &call.doing {
+            Doing::Call(_, parts) => parts.len(),
+            _ => 0,
+        };
+        let row = |dropped: usize| {
+            let mut row = fixed.clone();
+            row.extend(self.call_spans(call, dropped, false));
+            self.joined(row)
+        };
+        (0..=parts)
+            .map(row)
+            .find(|row| spans_width(row) <= room)
+            .unwrap_or_else(|| row(parts))
+    }
+
+    fn lane_line(&self, lane: &LaneRow, last: bool, name_end: usize) -> Line<'static> {
+        let styles = &self.styles;
+        let mut row: Spans = vec![
+            (if last { "╚═ " } else { "╠═ " }.to_string(), styles.border),
+            ("● ".to_string(), styles.accent),
+        ];
+        let name_room = name_end.saturating_sub(5);
+        let name = pad_display_width(&cut(&lane.name, name_room), name_room);
+        row.push((name, styles.accent));
+        let time = lane.row.time_s.map(format::format_duration);
+        row.push((format!("{:>8}  ", time.unwrap_or_default()), styles.text));
+        let room = self.room().saturating_sub(spans_width(&row));
+        if matches!(lane.row.doing, Doing::Call(..)) {
+            row.extend(self.joined(self.call_spans(lane.row, 0, true)));
+            return self.below(row);
+        }
+        let passes = lane.passes.map(|(name, count)| {
+            vec![
+                (format!("● {name}"), styles.accent),
+                (format!(" {count}"), styles.text),
+            ]
+        });
+        row.extend(self.running_spans(passes, lane.running.len(), lane.longest(), room));
+        self.below(row)
+    }
+
+    /// Every lane in one row, below 100 columns.
+    fn lanes_in_one(&self, lanes: &[LaneRow]) -> Option<Line<'static>> {
+        let calls: Vec<&OpenRow> = lanes.iter().flat_map(|l| l.running.clone()).collect();
+        let row = match calls.as_slice() {
+            [] => return None,
+            [call] => {
+                let time = call.time_s.map(format::format_duration).unwrap_or_default();
+                let mut row: Spans = vec![
+                    (call.name.clone(), self.styles.accent),
+                    (format!(" {time}  "), self.styles.text),
+                ];
+                row.extend(self.joined(self.call_spans(call, 0, true)));
+                row
+            }
+            _ => self.running_spans(None, calls.len(), longest(&calls), self.room()),
+        };
+        Some(self.below(row))
+    }
+
+    /// The rows under a running run. `opened` is how many rows its
+    /// lanes and calls may take when it is the only one going.
+    fn running_rows(&self, run: &RunBlock, opened: Option<usize>) -> Vec<Line<'static>> {
+        let mut out = Vec::new();
+        if self.size == Size::Wide {
+            let rows = opened.unwrap_or(0);
+            let name_end = 44;
+            let track = run_lines(
+                &run.track,
+                self.room(),
+                rows,
+                name_end,
+                &self.styles,
+                self.theme(),
+            );
+            out.extend(track.into_iter().map(|line| {
+                let mut spans = vec![Span::styled(" ".repeat(INDENT), self.styles.border)];
+                spans.extend(line.spans);
+                Line::from(spans)
+            }));
+            if opened.is_some() {
+                return out;
+            }
+        } else {
+            out.push(self.track_row(run));
+        }
+        let lanes = lane_rows(&run.track);
+        match self.size {
+            Size::Wide | Size::Medium => {
+                let name_end = if self.size == Size::Wide { 44 } else { 29 };
+                let last = lanes.len().saturating_sub(1);
+                let rows = lanes.iter().enumerate();
+                out.extend(rows.map(|(i, lane)| self.lane_line(lane, i == last, name_end)));
+            }
+            _ => out.extend(self.lanes_in_one(&lanes)),
+        }
+        out
+    }
+
+    fn failure_spans(&self, step: &FailedStep) -> Spans {
+        let color = if step.handled {
+            self.theme().warning
+        } else {
+            self.theme().status_failed
+        };
+        let text = match (&step.error, step.handled) {
+            (Some(error), false) => {
+                let words: Vec<&str> = error.split_whitespace().collect();
+                format!("{}: {}", step.name, words.join(" "))
+            }
+            (None, false) => step.place.clone(),
+            (_, true) => format!("{} failed, handled", step.place),
+        };
+        vec![
+            ("  ✗ ".to_string(), Style::default().fg(color)),
+            (text, self.styles.text),
+        ]
+    }
+
+    /// A finished run's one row: a failure that ended it comes before
+    /// those that were handled.
+    fn finished_row(&self, run: &RunBlock) -> Line<'static> {
+        let mut row = self.place_spans(&run.track, run);
+        let mut failed: Vec<&FailedStep> = run.failed.iter().collect();
+        failed.sort_by_key(|step| step.handled);
+        if let Some(first) = failed.first() {
+            row.extend(self.failure_spans(first));
+            if failed.len() > 1 {
+                row.push((format!(" · {} more", failed.len() - 1), self.styles.muted));
+            }
+        }
+        if let (Size::Wide, Some(said)) = (self.size, &run.said) {
+            row.push(("  said ".to_string(), self.styles.muted));
+            row.push((said.clone(), self.styles.text));
+        }
+        self.below(row)
+    }
+
+    fn group_rule(&self, name: &str, says: &str) -> Line<'static> {
+        let used = 4 + display_width(name) + 2 + display_width(says) + 1;
+        let rest = self.width.saturating_sub(used + 2);
+        Line::from(vec![
+            Span::styled(" ╶─ ", self.styles.border),
+            Span::styled(format!("{name}  "), bold(self.styles.text)),
+            Span::styled(format!("{says} "), self.styles.muted),
+            Span::styled(format!("{}╴", "─".repeat(rest)), self.styles.border),
+        ])
+    }
+}
+
+fn spans_width(spans: &Spans) -> usize {
+    spans.iter().map(|(text, _)| display_width(text)).sum()
+}
+
+/// The list's rows, and the first and last of the selected run's.
+fn list_rows(
+    view: &View,
+    screen: &RunsScreen,
+    cursor: usize,
+    height: usize,
+) -> (Vec<Line<'static>>, usize, usize) {
+    let mut out: Vec<Line<'static>> = Vec::new();
+    let mut chosen = (0, 0);
+    let wide = view.size == Size::Wide;
+    let finished_rows = screen.finished.len() * 2;
+    let earlier_shown = wide || screen.running.is_empty() && screen.finished.is_empty();
+    let blank = Line::default;
+    for (i, run) in screen.running.iter().enumerate() {
+        if i > 0 {
+            out.push(blank());
+        }
+        let first = out.len();
+        out.push(view.run_head(run, i == cursor));
+        let opened = (wide && screen.running.len() == 1).then(|| {
+            let groups = [screen.finished.len() * 2, screen.earlier.len()];
+            let below: usize = groups.iter().filter(|n| **n > 0).map(|n| n + 2).sum();
+            let wanted = run.track.opened.iter().map(|o| 1 + rows_wanted(&o.rows));
+            let track_rows = view.running_rows(run, Some(0)).len();
+            height
+                .saturating_sub(below + 1 + track_rows)
+                .max(OPENED_MIN)
+                .min(wanted.sum())
+        });
+        out.extend(view.running_rows(run, opened));
+        if i == cursor {
+            chosen = (first, out.len());
+        }
+    }
+    let running = screen.running.len();
+    if finished_rows > 0 && wide {
+        if running > 0 {
+            out.push(blank());
+        }
+        out.push(view.group_rule("finished", "these stay until dismissed"));
+    }
+    for (i, run) in screen.finished.iter().enumerate() {
+        if !wide && !out.is_empty() {
+            out.push(blank());
+        }
+        let first = out.len();
+        let selected = running + i == cursor;
+        out.push(view.run_head(run, selected));
+        out.push(view.finished_row(run));
+        if selected {
+            chosen = (first, out.len());
+        }
+    }
+    if earlier_shown && !screen.earlier.is_empty() {
+        if !out.is_empty() {
+            out.push(blank());
+        }
+        out.push(view.group_rule("earlier", "from the history, open read-only"));
+        let before = running + screen.finished.len();
+        for (i, run) in screen.earlier.iter().enumerate() {
+            let selected = before + i == cursor;
+            if selected {
+                chosen = (out.len(), out.len() + 1);
+            }
+            out.push(view.earlier_head(run, selected));
+        }
+    }
+    (out, chosen.0, chosen.1)
+}
+
+/// How many runs `↑↓` can reach at this width: the earlier ones have no
+/// rows where they fold.
+pub fn selectable(screen: &RunsScreen, width: u16) -> usize {
+    let current = screen.running.len() + screen.finished.len();
+    if size(width as usize) == Size::Wide || current == 0 {
+        current + screen.earlier.len()
+    } else {
+        current
+    }
+}
+
+/// Runs' list and its Totals row, inside the pane's border.
+pub fn draw_runs_list(
+    frame: &mut Frame,
+    area: Rect,
+    screen: &RunsScreen,
+    cursor: usize,
+    now: &str,
+    ctx: &DrawCtx,
+) {
+    let width = area.width as usize;
+    let size = size(width + 2);
+    let blocks = || screen.running.iter().chain(&screen.finished);
+    let earlier = selectable(screen, area.width + 2) > screen.running.len() + screen.finished.len();
+    let earlier = || screen.earlier.iter().filter(|_| earlier);
+    let names = blocks().map(|run| &run.name);
+    let names = names.chain(earlier().map(|run| &run.name));
+    let documents = blocks().map(|run| &run.document);
+    let documents = documents.chain(earlier().map(|run| &run.document));
+    let widest = |texts: &mut dyn Iterator<Item = &String>| -> usize {
+        texts.map(|text| display_width(text)).max().unwrap_or(0)
+    };
+    let (mut names, mut documents) = (names, documents);
+    let view = View {
+        size,
+        width,
+        columns: columns(size, widest(&mut names), widest(&mut documents)),
+        styles: Styles::new(ctx.theme, ctx.theme.border_focused),
+        now,
+        ctx,
+    };
+    let mut lines: Vec<Line<'static>> = view.heads().into_iter().collect();
+    let has_totals = !screen.running.is_empty() || !screen.finished.is_empty();
+    let totals = if has_totals { 2 } else { 0 };
+    let height = (area.height as usize).saturating_sub(lines.len() + totals);
+    let (rows, first, last) = list_rows(&view, screen, cursor, height);
+    // The selected run's rows are always in the pane, its head first.
+    let from = last.saturating_sub(height).min(first);
+    let from = if last <= height { 0 } else { from };
+    lines.extend(rows.into_iter().skip(from).take(height));
+    frame.render_widget(Paragraph::new(lines), area);
+    if has_totals && area.height > 2 {
+        let rule = Line::styled(
+            format!(" {}", "─".repeat(width.saturating_sub(2))),
+            Style::default().fg(ctx.theme.border),
+        );
+        let row = Rect {
+            y: area.y + area.height - 2,
+            height: 2,
+            ..area
+        };
+        let totals = window(totals_spans(&view, screen), 0, width.saturating_sub(1));
+        frame.render_widget(Paragraph::new(vec![rule, totals]), row);
+    }
+}
+
+/// The Totals row for the running and the finished runs together.
+fn totals_spans(view: &View, screen: &RunsScreen) -> Spans {
+    let styles = &view.styles;
+    let blocks = || screen.running.iter().chain(&screen.finished);
+    let (mut sent, mut received, mut live) = (0, 0, false);
+    for run in blocks() {
+        let (s, r, l) = crate::tui::totals_row_tokens(&run.header);
+        sent += s;
+        received += r;
+        live |= l;
+    }
+    let total = format::format_tokens(sent + received);
+    let compact = view.columns.document.is_none();
+    let mut out: Spans = vec![(" Totals ".to_string(), bold(styles.text))];
+    if !compact {
+        let arrows = format!(
+            "{}↑{} ↓{} · ",
+            if live { "≈" } else { "" },
+            format::format_tokens_arrow(sent),
+            format::format_tokens_arrow(received)
+        );
+        out.push((arrows, if live { styles.dim } else { styles.text }));
+    }
+    out.push((total, bold(styles.text)));
+    if !compact {
+        let runs = blocks().count();
+        let word = if runs == 1 { "run" } else { "runs" };
+        out.push((format!("  across {runs} {word}"), styles.muted));
+    }
+    let etas = screen.running.iter();
+    let mut etas: Vec<&str> = etas
+        .filter_map(|run| run.header.history_eta_ts.as_deref())
+        .collect();
+    etas.sort_by_key(|ts| parse_instant(ts));
+    let mut end = |word: &str, ts: &str| {
+        out.push((format!("  {word} "), styles.muted));
+        out.push((view.clock(ts), styles.text));
+    };
+    // The last end is known only when every running run has one.
+    let all_known = etas.len() == screen.running.len();
+    match etas.as_slice() {
+        [] => {}
+        [only] if all_known => end("ends", only),
+        [first, .., last] if all_known => {
+            end("first ends", first);
+            end("last ends", last);
+        }
+        [first, ..] => end("first ends", first),
+    }
+    let costs: Vec<_> = blocks().filter_map(|run| run.header.cost).collect();
+    out.push(("  Cost ".to_string(), styles.muted));
+    if costs.is_empty() {
+        out.push(("—".to_string(), styles.dim));
+    } else {
+        let usd = costs.iter().map(|cost| cost.usd).sum();
+        let is_lower_bound =
+            costs.iter().any(|cost| cost.is_lower_bound) || costs.len() < blocks().count();
+        out.push((format::format_cost(usd, is_lower_bound), styles.text));
+    }
+    out
+}
+
+/// `Order status · build › repo-a › edit finished · ↑28.5k ↓238 · 0.4s
+/// ago`: the tokens go first when it doesn't fit, then the middle of the
+/// step's place.
+pub fn draw_runs_status_line(
+    frame: &mut Frame,
+    area: Rect,
+    screen: &RunsScreen,
+    now: &str,
+    ctx: &DrawCtx,
+) {
+    let Some((run, last)) = screen.newest_finished() else {
+        return;
+    };
+    let ago = last.ts.as_deref().and_then(|ts| seconds_between(ts, now));
+    let ago = ago.map_or_else(String::new, |s| {
+        format!(" · {} ago", format::format_duration(s))
+    });
+    let tokens = last.tokens.map_or_else(String::new, |(sent, received)| {
+        format!(
+            " · ↑{} ↓{}",
+            format::format_tokens_arrow(sent),
+            format::format_tokens_arrow(received)
+        )
+    });
+    let parts: Vec<&str> = last.label.split(" › ").collect();
+    let folded = match parts.as_slice() {
+        [first, _, .., target, step] => format!("{first} › ⋯ › {target} › {step}"),
+        _ => last.label.clone(),
+    };
+    let row = |label: &str, tokens: &str| -> Spans {
+        let glyph = tape_glyph(last.kind, last.status);
+        vec![
+            (
+                format!(" {glyph} "),
+                tape_glyph_style(last.kind, last.status, ctx.theme),
+            ),
+            (
+                format!("{run} · {label} finished"),
+                Style::default().fg(ctx.theme.text),
+            ),
+            (format!("{tokens}{ago}"), Style::default().fg(ctx.theme.dim)),
+        ]
+    };
+    let width = area.width as usize;
+    let forms = [
+        row(&last.label, &tokens),
+        row(&last.label, ""),
+        row(&folded, ""),
+    ];
+    let [_, _, shortest] = &forms;
+    let shown = forms
+        .iter()
+        .find(|spans| spans_width(spans) <= width)
+        .unwrap_or(shortest);
+    frame.render_widget(Paragraph::new(window(shown.clone(), 0, width)), area);
+}
+
+/// The header band's counts of the running and the undismissed runs.
+pub fn header_counts(screen: &RunsScreen) -> [(char, usize, &'static str, StatusKind); 3] {
+    let count = |state| screen.count(state);
+    [
+        (
+            '●',
+            count(RunState::Running),
+            "Running",
+            StatusKind::Running,
+        ),
+        ('✓', count(RunState::Ended), "Ended", StatusKind::Done),
+        ('✗', count(RunState::Failed), "Failed", StatusKind::Failed),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The right ends of the figures, from DOCUMENT's own start.
+    fn from_document(columns: &Columns) -> Vec<usize> {
+        let (start, _) = columns.document.unwrap();
+        [
+            Some(columns.time),
+            columns.tokens,
+            columns.usual,
+            Some(columns.cost),
+            columns.effects,
+            Some(columns.ends),
+        ]
+        .into_iter()
+        .map(|end| end.unwrap() - start)
+        .collect()
+    }
+
+    #[test]
+    fn the_columns_stand_where_the_frames_have_them() {
+        let wide = columns(size(187), "change · misty-spruce".chars().count(), 10);
+        assert_eq!(wide.document, Some((29, 20)));
+        assert_eq!(from_document(&wide), [28, 38, 46, 55, 65, 69]);
+        let medium = columns(size(120), "Delivery windows".len(), 10);
+        assert_eq!(medium.document, Some((24, 10)));
+        assert_eq!(from_document(&medium), [18, 27, 34, 42, 51, 55]);
+    }
+
+    #[test]
+    fn below_100_columns_document_usual_and_effects_go_and_below_80_tokens() {
+        let narrow = columns(size(80), "Delivery windows".len(), 10);
+        assert!(narrow.document.is_none() && narrow.usual.is_none() && narrow.effects.is_none());
+        assert_eq!(
+            (narrow.time, narrow.tokens, narrow.cost, narrow.ends),
+            (28, Some(37), 46, 49)
+        );
+        let narrowest = columns(size(79), "Delivery windows".len(), 10);
+        assert_eq!(
+            (narrowest.tokens, narrowest.cost, narrowest.ends),
+            (None, 37, 40)
+        );
+    }
+
+    #[test]
+    fn an_age_is_in_whole_seconds() {
+        let now = "2026-01-01T00:02:05.900Z";
+        assert_eq!(age("2026-01-01T00:01:27Z", now).as_deref(), Some("38s"));
+        assert_eq!(age("2026-01-01T00:00:00Z", now).as_deref(), Some("2m05s"));
+    }
+}

@@ -29,6 +29,9 @@ mod icon;
 mod keys;
 mod man;
 mod registry_io;
+// Not opened yet: bare `osi` still draws Select.
+#[allow(dead_code)]
+mod runs_screen;
 mod terminal;
 mod theme;
 mod tui;

@@ -18,17 +18,17 @@ use ratatui::widgets::Paragraph;
 const TIME_WIDTH: usize = 8;
 const JOIN: &str = "── ";
 
-struct Styles {
-    text: Style,
-    muted: Style,
-    dim: Style,
-    border: Style,
-    accent: Style,
-    secondary: Style,
+pub(crate) struct Styles {
+    pub text: Style,
+    pub muted: Style,
+    pub dim: Style,
+    pub border: Style,
+    pub accent: Style,
+    pub secondary: Style,
 }
 
 impl Styles {
-    fn new(theme: &Theme, border: ratatui::style::Color) -> Self {
+    pub fn new(theme: &Theme, border: ratatui::style::Color) -> Self {
         let fg = |color| Style::default().fg(color);
         Styles {
             text: fg(theme.text),
@@ -177,7 +177,7 @@ fn starts(row: &[Stop]) -> Vec<usize> {
         .collect()
 }
 
-type Spans = Vec<(String, Style)>;
+pub(crate) type Spans = Vec<(String, Style)>;
 
 fn station_lines(row: &[Stop]) -> [Spans; 3] {
     let mut out: [Spans; 3] = Default::default();
@@ -198,7 +198,7 @@ fn station_lines(row: &[Stop]) -> [Spans; 3] {
 
 /// The cells `from..from + width` of `spans`, its last one `⋯` when
 /// more follows.
-fn window(spans: Spans, from: usize, width: usize) -> Line<'static> {
+pub(crate) fn window(spans: Spans, from: usize, width: usize) -> Line<'static> {
     let total: usize = spans.iter().map(|(t, _)| display_width(t)).sum();
     let cut = total > from + width && width > 0;
     let end = from + width - usize::from(cut);
@@ -252,7 +252,7 @@ fn rule(opened: &Opened, notch: Option<usize>, width: usize, styles: &Styles) ->
     out
 }
 
-fn doing_spans(row: &OpenRow, styles: &Styles, theme: &Theme) -> Spans {
+pub(crate) fn doing_spans(row: &OpenRow, styles: &Styles, theme: &Theme) -> Spans {
     let mut out = Spans::new();
     match &row.doing {
         Doing::Section(text) => {
@@ -384,6 +384,70 @@ pub struct Drawn {
     pub rows: Vec<String>,
 }
 
+/// The opened phases, each a rule and its rows, in `left` rows.
+fn opened_rows(
+    track: &Track,
+    mut left: usize,
+    name_end: usize,
+    notch: Option<usize>,
+    width: usize,
+    styles: &Styles,
+    theme: &Theme,
+) -> Vec<Below> {
+    let mut below = Vec::new();
+    let phases = track.opened.len();
+    for (i, opened) in track.opened.iter().enumerate() {
+        let later: usize = phases - i - 1;
+        let room = (left / (later + 1)).max(1);
+        if left == 0 {
+            break;
+        }
+        let notch = notch.filter(|_| i == 0);
+        below.push(Below::Rule(rule(opened, notch, width, styles)));
+        let shown = fit_rows(&opened.rows, room - 1);
+        left = left.saturating_sub(1 + shown.len());
+        for row in shown {
+            below.push(match row.what {
+                Shown::Row(r) => Below::Row(
+                    row_spans(&row.joint, r, name_end, styles, theme),
+                    Some(r.path.clone()),
+                ),
+                Shown::More(text) => {
+                    Below::Row(vec![(row.joint, styles.border), (text, styles.muted)], None)
+                }
+            });
+        }
+    }
+    below
+}
+
+/// A run's track on Runs, without the breadcrumb and `▾ Now`, and with
+/// `opened` rows for its running phases below it (none for 0).
+#[allow(dead_code)]
+pub(crate) fn run_lines(
+    track: &Track,
+    width: usize,
+    opened: usize,
+    name_end: usize,
+    styles: &Styles,
+    theme: &Theme,
+) -> Vec<Line<'static>> {
+    let rows = track_rows(track, width, styles, theme);
+    let mut lines = Vec::new();
+    for row in &rows {
+        for line in station_lines(row) {
+            lines.push(window(line, 0, width + 1));
+        }
+    }
+    let notch = rows.last().and_then(|row| {
+        let at = row.iter().position(|s| s.running)?;
+        Some(starts(row)[at])
+    });
+    let below = opened_rows(track, opened, name_end, notch, width, styles, theme);
+    lines.extend(scroll_rows(below, 0, width).0);
+    lines
+}
+
 /// The breadcrumb, `▾ Now`, the track and the opened phase, in `area`.
 #[allow(clippy::too_many_arguments)]
 pub fn draw_track(
@@ -454,33 +518,11 @@ pub fn draw_track(
         }
     }
     let name_end = if area.width >= 185 { 46 } else { 40 };
-    let mut below: Vec<Below> = Vec::new();
-    let mut left = height.saturating_sub(lines.len());
-    let phases = track.opened.len();
-    for (i, opened) in track.opened.iter().enumerate() {
-        let later: usize = phases - i - 1;
-        let room = (left / (later + 1)).max(1);
-        let notch = running
-            .filter(|(row, _)| i == 0 && *row + 1 == rows.len())
-            .map(|(_, x)| x);
-        if left == 0 {
-            break;
-        }
-        below.push(Below::Rule(rule(opened, notch, width, &styles)));
-        let shown = fit_rows(&opened.rows, room - 1);
-        left = left.saturating_sub(1 + shown.len());
-        for row in shown {
-            below.push(match row.what {
-                Shown::Row(r) => Below::Row(
-                    row_spans(&row.joint, r, name_end, &styles, theme),
-                    Some(r.path.clone()),
-                ),
-                Shown::More(text) => {
-                    Below::Row(vec![(row.joint, styles.border), (text, styles.muted)], None)
-                }
-            });
-        }
-    }
+    let notch = running
+        .filter(|(row, _)| *row + 1 == rows.len())
+        .map(|(_, x)| x);
+    let left = height.saturating_sub(lines.len());
+    let below = opened_rows(track, left, name_end, notch, width, &styles, theme);
     let rows = below
         .iter()
         .take(height.saturating_sub(lines.len()))

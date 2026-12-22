@@ -1340,7 +1340,7 @@ fn fill_border_rows(frame: &mut Frame, area: Rect, border: Color) {
 }
 
 /// §3.6's deviation colour band.
-fn tape_deviation_style(pct: f64, theme: &Theme) -> Style {
+pub(crate) fn tape_deviation_style(pct: f64, theme: &Theme) -> Style {
     if pct >= 50.0 {
         Style::default()
             .fg(theme.status_failed)
@@ -3178,7 +3178,7 @@ struct TotalsRowParts {
 /// holds a running prompt's own live estimate (issue #675) -- such a
 /// row grows while a prompt streams, in the faint style, and settles
 /// back once nothing is live any more.
-fn totals_row_tokens(header: &oscilloscope_core::render::Header) -> (u64, u64, bool) {
+pub(crate) fn totals_row_tokens(header: &oscilloscope_core::render::Header) -> (u64, u64, bool) {
     (
         header.tokens_sent + header.tokens_sent_live_estimate,
         header.tokens_received + header.tokens_received_live_estimate,
@@ -3186,7 +3186,7 @@ fn totals_row_tokens(header: &oscilloscope_core::render::Header) -> (u64, u64, b
     )
 }
 
-fn totals_row_effects_text(
+pub(crate) fn totals_row_effects_text(
     header: &oscilloscope_core::render::Header,
     effects_planned: Option<u64>,
 ) -> String {
