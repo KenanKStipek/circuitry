@@ -65,6 +65,16 @@ pub struct TranscriptView {
     pub truncated: bool,
 }
 
+impl TranscriptView {
+    /// The target of the last tool call opened and not yet closed, on
+    /// one line.
+    pub fn open_target(&self) -> Option<String> {
+        let open = self.calls.iter().rfind(|call| call.is_running())?;
+        let words: Vec<&str> = open.target.as_deref()?.split_whitespace().collect();
+        (!words.is_empty()).then(|| words.join(" "))
+    }
+}
+
 /// The exact test-runner commands issue #637 names: a `tool_start`
 /// whose own `target` contains one of these (a substring match, not
 /// a prefix -- `target` can carry a leading `cd ... &&`) makes that
@@ -253,6 +263,21 @@ mod tests {
         assert_eq!(view.calls.len(), 1);
         assert!(view.calls[0].is_running());
         assert_eq!(view.tests, Some(TestOutcome::Running));
+    }
+
+    #[test]
+    fn the_open_target_is_the_last_call_still_open_on_one_line() {
+        let mut lines = vec![
+            json!({"t": "t0", "type": "tool_start", "id": 1, "tool": "bash", "target": "sleep 9"}),
+            json!({"t": "t1", "type": "tool_start", "id": 2, "tool": "bash", "target": "cd a &&\n  task b"}),
+            json!({"t": "t2", "type": "tool_start", "id": 3, "tool": "read", "target": "c.rs"}),
+            json!({"t": "t3", "type": "tool_end", "id": 3, "ok": true, "ms": 1}),
+        ];
+        let open = |lines: &[Value]| build_transcript_view(lines, false).open_target();
+        assert_eq!(open(&lines).as_deref(), Some("cd a && task b"));
+        lines.push(json!({"t": "t4", "type": "tool_end", "id": 2, "ok": true, "ms": 1}));
+        lines.push(json!({"t": "t5", "type": "tool_end", "id": 1, "ok": true, "ms": 1}));
+        assert_eq!(open(&lines), None);
     }
 
     #[test]

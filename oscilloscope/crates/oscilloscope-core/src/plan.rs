@@ -432,6 +432,21 @@ pub struct PlanEntry {
     /// container (`if`/loop/`dynamic`/try-finally), which the schema
     /// gives no `description:` of their own.
     pub description: Option<String>,
+    /// A loop's own `label:` template, as the document wrote it.
+    pub pass_label: Option<String>,
+    /// What a `use` gives its child as `input`: `Some` for a `use`
+    /// alone, its child's own defaults last.
+    pub use_inputs: Option<Vec<(String, UseInput)>>,
+}
+
+/// One entry of a `use`'s `inputs:`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum UseInput {
+    /// `{from: <path>}`, read in the scope around the `use`.
+    From(String),
+    Value(serde_json::Value),
+    /// Rendered from a template by the run: not known from the plan.
+    Rendered,
 }
 
 /// One pass index resolved while matching a concrete path against a
@@ -484,6 +499,8 @@ pub struct PlanTree {
     root: TrieNode,
     has_plan: bool,
     all_paths: Vec<String>,
+    /// Where each path first comes in `all_paths`.
+    positions: HashMap<String, usize>,
     /// Every leaf's own display path (a subset of `all_paths`,
     /// `iter_*` placeholder included) — the header's own "effects done
     /// out of planned" (DESIGN.md §6.3) needs exactly these, not a
@@ -558,6 +575,7 @@ impl PlanTree {
             root: TrieNode::default(),
             has_plan: false,
             all_paths: Vec::new(),
+            positions: HashMap::new(),
             leaf_paths: Vec::new(),
             countable_paths: Vec::new(),
             earlier_siblings: HashMap::new(),
@@ -581,6 +599,12 @@ impl PlanTree {
     /// per-pass rows come from what's observed.
     pub fn all_paths(&self) -> &[String] {
         &self.all_paths
+    }
+
+    /// Where a step comes in the plan's own order; every pass of a loop
+    /// has the same place. `None` for a path that isn't in the plan.
+    pub fn position(&self, path: &str) -> Option<usize> {
+        self.positions.get(&normalize_pass_segments(path)).copied()
     }
 
     /// Every leaf's own display path (`iter_*` placeholder included) —
@@ -775,9 +799,14 @@ impl PlanTree {
             loader,
         };
         walk_op(&program.root, None, None, &mut trie, &mut ctx);
+        let mut positions = HashMap::new();
+        for (at, path) in all_paths.iter().enumerate() {
+            positions.entry(path.clone()).or_insert(at);
+        }
         PlanTree {
             root: trie,
             has_plan: true,
+            positions,
             all_paths,
             leaf_paths,
             countable_paths,
@@ -964,7 +993,7 @@ fn effective_path(op_path: &EffectPath, graft: Option<&EffectPath>) -> EffectPat
     }
 }
 
-fn insert(trie: &mut TrieNode, path: &EffectPath, entry: PlanEntry) {
+fn node_at<'t>(trie: &'t mut TrieNode, path: &EffectPath) -> &'t mut TrieNode {
     let mut node = trie;
     for seg in &path.0 {
         node = match seg {
@@ -977,7 +1006,11 @@ fn insert(trie: &mut TrieNode, path: &EffectPath, entry: PlanEntry) {
             }
         };
     }
-    node.entries.push(entry);
+    node
+}
+
+fn insert(trie: &mut TrieNode, path: &EffectPath, entry: PlanEntry) {
+    node_at(trie, path).entries.push(entry);
 }
 
 /// Marks the trie node at `path` as a report's own (#605/#610) --
@@ -985,19 +1018,7 @@ fn insert(trie: &mut TrieNode, path: &EffectPath, entry: PlanEntry) {
 /// nothing about status inference needs to know a path is a report's
 /// own, only `PlanTree::is_report_path` does.
 fn mark_report(trie: &mut TrieNode, path: &EffectPath) {
-    let mut node = trie;
-    for seg in &path.0 {
-        node = match seg {
-            PathSegment::Name(n) => node.exact.entry(n.clone()).or_default(),
-            PathSegment::Pass(loop_id) => {
-                &mut node
-                    .pass
-                    .get_or_insert_with(|| (loop_id.0, Box::default()))
-                    .1
-            }
-        };
-    }
-    node.report = true;
+    node_at(trie, path).report = true;
 }
 
 fn region_kind(region: &Region, graft: Option<&EffectPath>) -> PlanEntryKind {
@@ -1193,10 +1214,12 @@ fn record_op_entry(
     let mut tool_command = None;
     let mut http_call = None;
     let mut description = None;
+    let mut use_inputs = None;
     let kind = match &op.kind {
         NodeKind::Leaf(leaf) => match leaf.as_ref() {
             LeafKind::Use(use_op) => {
                 description = use_op.description.clone();
+                use_inputs = Some(given_inputs(use_op.inputs.as_ref()));
                 PlanEntryKind::Leaf(LeafEffectKind::Use)
             }
             LeafKind::Tool(tool) => {
@@ -1306,9 +1329,67 @@ fn record_op_entry(
             tool_command,
             http_call,
             description,
+            pass_label: match &op.kind {
+                NodeKind::Control(Region::Loop { .. }) => {
+                    op.label.as_ref().map(|t| t.source.clone())
+                }
+                _ => None,
+            },
+            use_inputs,
         },
     );
     path
+}
+
+/// [`PlanEntry::use_inputs`] from the compiled `inputs:`.
+fn given_inputs(inputs: Option<&electricity_bytecode::ParamNode>) -> Vec<(String, UseInput)> {
+    use electricity_bytecode::ParamNode;
+    fn literal(node: &ParamNode) -> Option<serde_json::Value> {
+        match node {
+            ParamNode::Literal(value) => serde_json::to_value(value).ok(),
+            ParamNode::Template(t) if !t.source.contains("{{") => Some(t.source.clone().into()),
+            ParamNode::List(items) => items.iter().map(literal).collect(),
+            ParamNode::Map(map) => map
+                .iter()
+                .map(|(key, node)| Some((key.as_str()?.to_string(), literal(node)?)))
+                .collect::<Option<serde_json::Map<_, _>>>()
+                .map(Into::into),
+            _ => None,
+        }
+    }
+    let Some(ParamNode::Map(map)) = inputs else {
+        return Vec::new();
+    };
+    map.iter()
+        .filter_map(|(name, node)| {
+            let given = match node {
+                ParamNode::From {
+                    path,
+                    as_json: false,
+                    ..
+                } => UseInput::From(path.clone()),
+                node => literal(node).map_or(UseInput::Rendered, UseInput::Value),
+            };
+            Some((name.as_str()?.to_string(), given))
+        })
+        .collect()
+}
+
+/// The inputs a child document declares a `default:` for.
+fn default_inputs(child: &Program) -> Vec<(String, UseInput)> {
+    use electricity_value::Value;
+    let field = |value: &Value, name: &str| value.as_dict()?.get(&Value::from(name)).cloned();
+    let declared = child.interface.as_ref().and_then(|i| field(i, "inputs"));
+    declared
+        .as_ref()
+        .and_then(Value::as_dict)
+        .into_iter()
+        .flatten()
+        .filter_map(|(name, spec)| {
+            let value = serde_json::to_value(field(spec, "default")?).ok()?;
+            Some((name.as_str()?.to_string(), UseInput::Value(value)))
+        })
+        .collect()
 }
 
 /// [`PlanEntry::tool_command`]: `command` and `args` read straight
@@ -1701,6 +1782,12 @@ fn try_graft_use(child_rel: &str, use_path: &EffectPath, trie: &mut TrieNode, ct
             return;
         }
     };
+
+    let node = node_at(trie, use_path);
+    if let Some(given) = node.entries.last_mut().and_then(|e| e.use_inputs.as_mut()) {
+        let defaults = default_inputs(&child_program);
+        given.extend(defaults);
+    }
 
     ctx.cycle_guard.push(canon);
     let child_base_dir = child_program

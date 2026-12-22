@@ -85,7 +85,7 @@ fn test_run_header(
 /// §3.7's glyph table: a decision/loop's own glyph comes from
 /// `RowKind`, regardless of status; everything else comes from
 /// `StatusKind` alone.
-fn tape_glyph(kind: oscilloscope_core::render::RowKind, status: StatusKind) -> char {
+pub(crate) fn tape_glyph(kind: oscilloscope_core::render::RowKind, status: StatusKind) -> char {
     use oscilloscope_core::render::RowKind;
     // §3.7: ahead/queued/skipped reads `·` regardless of kind -- a
     // decision or loop not yet reached never shows its own `◆`/`⟳`.
@@ -108,7 +108,7 @@ fn tape_glyph(kind: oscilloscope_core::render::RowKind, status: StatusKind) -> c
 /// §3.7's glyph colour: a decision/loop's own accent, `fg.faint` for
 /// ahead/skipped, the status colour for everything else -- a handled
 /// failure reads `status.warning`, not `status.error` (§3.6/§3.7).
-fn tape_glyph_style(
+pub(crate) fn tape_glyph_style(
     kind: oscilloscope_core::render::RowKind,
     status: StatusKind,
     theme: &Theme,
@@ -4505,7 +4505,7 @@ mod detail_renderer_tests {
         let screen = oscilloscope_core::screens::FlowScreen {
             rail: Default::default(),
             level: "prime".to_string(),
-            level_items: Vec::new(),
+            track: Default::default(),
             breadcrumb: Vec::new(),
             level_neighbours: (None, None),
             unit: 0,
@@ -13829,55 +13829,6 @@ fn truncate_label(label: &str, max: usize) -> String {
     oscilloscope_core::names::truncate_display_width(label, max)
 }
 
-/// [`truncate_label`], but a cut name leaves one blank cell before
-/// `max` (DESIGN.md §6.3g: a band lane's own name never touches the
-/// glyph that follows it) -- a name that already fits `max` is
-/// unchanged, still filling the column right up to its own edge.
-fn truncate_label_with_gap(label: &str, max: usize) -> String {
-    if oscilloscope_core::names::display_width(label) <= max {
-        label.to_string()
-    } else {
-        oscilloscope_core::names::truncate_display_width(label, max.saturating_sub(1))
-    }
-}
-
-#[cfg(test)]
-mod truncate_label_with_gap_tests {
-    use super::*;
-
-    #[test]
-    fn a_name_that_fits_is_left_untouched() {
-        assert_eq!(truncate_label_with_gap("cats", 9), "cats");
-    }
-
-    #[test]
-    fn a_name_one_cell_longer_than_its_column_is_cut_with_a_blank_cell_to_spare() {
-        let column = LEVEL_NAME_TEXT_WIDTH;
-        let name: String = "pass 1 abc".chars().take(column + 1).collect();
-        let cut = truncate_label_with_gap(&name, column);
-        assert!(
-            cut.chars().count() < column,
-            "{cut:?} should leave at least one blank cell in a {column}-cell column"
-        );
-        assert!(cut.ends_with('\u{22ef}'), "{cut:?}");
-    }
-
-    #[test]
-    fn a_name_whose_cells_outrun_its_characters_is_cut_by_cell_not_by_char() {
-        // Nine CJK characters count 9 by `.chars().count()` but 18
-        // display cells -- the old char-counting rule left this
-        // unchanged, far past its own 9-cell column (issue #900).
-        let column = LEVEL_NAME_TEXT_WIDTH;
-        let name = "\u{6ce8}".repeat(column);
-        let cut = truncate_label_with_gap(&name, column);
-        assert!(
-            oscilloscope_core::names::display_width(&cut) < column,
-            "{cut:?} should leave at least one blank cell in a {column}-cell column"
-        );
-        assert!(cut.ends_with('\u{22ef}'), "{cut:?}");
-    }
-}
-
 /// A bar of filled block characters, `value`'s own share of `max`
 /// (issue #527's "scaled to the larger of the two") — `max == 0`
 /// draws an empty bar rather than dividing by zero. Shared by the
@@ -14613,15 +14564,15 @@ fn signal_help_key_rows(ctx: &DrawCtx, width: u16) -> Vec<Vec<Line<'static>>> {
 /// §4 already says are gone from the Flow.
 fn flow_help_keys_rows(ctx: &DrawCtx, is_watch: bool, width: u16) -> Vec<Vec<Line<'static>>> {
     const ROWS: &[(&str, &str, &str, &str)] = &[
-        ("← →", "select a station", "+ -", "open / fold loop lanes"),
         (
+            "← →",
+            "scroll · select a phase",
             "↑ ↓",
-            "select a pass",
-            "enter",
-            "open the selection full-screen",
+            "select a lane or call",
         ),
-        ("f", "follow Now", "0 1 2 3", "Tape Signal Flow Store"),
-        ("?", "this help", "esc", "close · back"),
+        ("enter", "go in · open full-screen", "esc", "go out · close"),
+        ("[ ]", "previous · next pass", "f", "follow Now"),
+        ("0 1 2 3", "Tape Signal Flow Store", "?", "this help"),
     ];
     let quit_row: (&str, &str, &str, &str) = if is_watch {
         ("q", "quit at once", "c", "inert · launched only")
@@ -14638,11 +14589,9 @@ fn flow_help_keys_rows(ctx: &DrawCtx, is_watch: bool, width: u16) -> Vec<Vec<Lin
     blocks
 }
 
-/// Issue #738, each in the real style [`tape_glyph_style`] draws it
-/// in: a station's done/failed/running/ahead marks, a decision/loop
-/// station and the run's start/end, folded lanes, the token bar at
-/// its real (history-derived) unit, a lane not taken once its fork
-/// decided, and the Now marker.
+/// The symbols of the Flow, each in the style [`tape_glyph_style`]
+/// draws it in: the track's stations and the Now marker, the rule and
+/// the lanes of the opened phase, and the title's token unit.
 fn flow_help_key_rows(ctx: &DrawCtx, unit: u64, width: u16) -> Vec<Vec<Line<'static>>> {
     use oscilloscope_core::render::RowKind;
     let theme = ctx.theme;
@@ -14656,7 +14605,6 @@ fn flow_help_key_rows(ctx: &DrawCtx, unit: u64, width: u16) -> Vec<Vec<Line<'sta
     let decision = tape_glyph_style(RowKind::If, StatusKind::Done, theme);
     let loop_style = tape_glyph_style(RowKind::Loop, StatusKind::Done, theme);
     let bar_filled = Style::default().fg(theme.accent_primary);
-    let bar_empty = Style::default().fg(theme.dim);
     vec![
         help_row(
             vec![
@@ -14664,7 +14612,7 @@ fn flow_help_key_rows(ctx: &DrawCtx, unit: u64, width: u16) -> Vec<Vec<Line<'sta
                 (" ".into(), default),
                 ("✗".into(), failed),
             ],
-            help_cell("a station: done · failed", default),
+            help_cell("a phase or step: done · failed", default),
             vec![
                 ("●".into(), running),
                 (" ".into(), default),
@@ -14679,51 +14627,44 @@ fn flow_help_key_rows(ctx: &DrawCtx, unit: u64, width: u16) -> Vec<Vec<Line<'sta
                 (" ".into(), default),
                 ("⟳".into(), loop_style),
             ],
-            help_cell("decision · loop station", default),
+            help_cell("decision · loop", default),
             help_cell("■", muted),
             help_cell("run start / end", default),
             width,
         ),
         help_row(
-            help_cell("+N", dim),
-            help_cell("folded lanes, N more", default),
-            vec![("▰".into(), bar_filled), ("▱".into(), bar_empty)],
-            help_cell(&format!("= {unit} t · token bar, fixed"), default),
-            width,
-        ),
-        help_row(
-            help_cell("lane", default),
-            help_cell("one lane per pass or branch", default),
-            help_cell("fork/join", default),
-            help_cell("paths split · rejoin", default),
-            width,
-        ),
-        help_row(
-            help_cell("╦ ╩ ╠ ╣ ╚ ╝", default),
-            help_cell("a parallel section opens · joins · closes", default),
-            help_cell("", default),
-            help_cell("", default),
-            width,
-        ),
-        help_row(
-            help_cell("·", dim),
-            help_cell("not taken, once decided", default),
+            help_cell("╶ ┴ ╴", dim),
+            help_cell("the running phase, opened below", default),
             help_cell("▾", running),
             help_cell("Now: clock · elapsed", default),
             width,
         ),
         help_row(
-            help_cell("◂ ▸", muted),
-            help_cell("stations scrolled past the edge", default),
+            help_cell("╠═ ╚═ ║", default),
+            help_cell("side by side, a row each", default),
+            help_cell("+ N", dim),
+            help_cell("without a row of their own", default),
+            width,
+        ),
+        help_row(
+            help_cell("→", default),
+            help_cell("the branch a decision took", default),
+            help_cell("⋯", dim),
+            help_cell("a name cut short", default),
+            width,
+        ),
+        help_row(
+            help_cell("▰", bar_filled),
+            help_cell(&format!("= {unit} t · token bar, fixed"), default),
             help_cell("↑ ↓", default),
             help_cell("sent · received", default),
             width,
         ),
         help_row(
-            help_cell("━", Style::default().fg(theme.accent_primary)),
-            help_cell("the rail's visible window", default),
             help_cell("›", dim),
-            help_cell("path separator, in the status line", default),
+            help_cell("path separator", default),
+            help_cell("≈", dim),
+            help_cell("an estimate so far", default),
             width,
         ),
     ]
@@ -16165,7 +16106,7 @@ fn draw_flow_selected_pane(
     let title = if start_selected {
         "Start · Selected".to_string()
     } else if let Some(pass) = &screen.selected_pass {
-        match (&pass.band_lane_title, &pass.label) {
+        match (&pass.lane_title, &pass.label) {
             (Some(lane_title), _) => format!("{lane_title} · Selected"),
             (None, Some(label)) => format!("Pass {} · {label} · Selected", pass.index),
             (None, None) => format!("Pass {} · Selected", pass.index),
@@ -16317,7 +16258,7 @@ fn selected_pass_lines(
     for step in &pass.steps {
         let label_span = pass_pane_key(&step.label, label_width, ctx);
         if let Some(count) = &step.loop_count_text {
-            // DESIGN.md §6.3g: a loop step of a selected band lane
+            // DESIGN.md §6.3g: a loop step of a selected lane
             // reads its own pass count, exactly as a running loop's
             // own station already does -- never the prompt-shaped
             // status word and token block the rest of this loop body
@@ -16773,7 +16714,7 @@ fn story_entry_line(entry: &oscilloscope_core::flow::StoryEntry, ctx: &DrawCtx) 
 // The Flow rail (screen 2, issue #691, part 3 of #677)
 // ---------------------------------------------------------------------
 
-use oscilloscope_core::rail::{self, EdgeStyle, Fork, ForkKind, Lane, RailItem, Station};
+use oscilloscope_core::rail::{self, EdgeStyle, Fork, ForkKind, RailItem, Station};
 
 fn flow_edge_color(style: EdgeStyle, theme: &Theme) -> Color {
     match style {
@@ -16789,56 +16730,11 @@ fn flow_edge_color(style: EdgeStyle, theme: &Theme) -> Color {
 /// or more lanes, a loop or a parallel `dynamic` alike, starts folded
 /// the same way; a decision's own two lanes (the taken branch and
 /// the untaken ghost) never fold at all.
-fn flow_fork_folded(fork: &Fork, app: &App, area_width: u16) -> bool {
+fn flow_fork_folded(fork: &Fork, area_width: u16) -> bool {
     if fork.kind == ForkKind::Decision {
         return false;
     }
-    if let Some(&open) = app.flow_lanes_open.get(&fork.path) {
-        return open == 0;
-    }
     fork.lanes.len() >= 4 || area_width < 100
-}
-
-/// The at most three lanes an open fork actually draws at once
-/// (#677 §9.3: "`↑↓` scrolls them"): a decision's own two
-/// lanes always draw in full -- a decision never folds at all, so it
-/// never needs a window either. Any other fork whose lanes run past
-/// three (a loop's passes, or a parallel `dynamic` with four or more
-/// children) windows the same way. The window slides to keep
-/// whichever lane holds the current selection in view, the same
-/// way the rail itself slides to keep Now in view; with nothing of
-/// this fork's own selected, it slides to the first running lane
-/// instead, falling back to the very first lane once nothing in it
-/// is running either.
-fn flow_lane_window<'a>(fork: &'a Fork, app: &App) -> &'a [Lane] {
-    const VISIBLE: usize = 3;
-    if fork.kind == ForkKind::Decision || fork.lanes.len() <= VISIBLE {
-        return &fork.lanes;
-    }
-    // The selection is usually one of this lane's own *children*
-    // (a pass's own step, say), never the lane's own path itself --
-    // matching only `s.path == selected` against the stations
-    // already inside it missed every pass but the one holding the
-    // exact leaf selected, which a bare pass selection (issue #691's
-    // own follow-up) never is at all, so the window never moved.
-    let anchor = app
-        .selected_path
-        .as_deref()
-        .and_then(|selected| {
-            fork.lanes.iter().position(|lane| {
-                lane.path.as_deref().is_some_and(|p| {
-                    selected == p
-                        || selected
-                            .strip_prefix(p)
-                            .is_some_and(|rest| rest.starts_with('.'))
-                })
-            })
-        })
-        .or_else(|| fork.lanes.iter().position(|l| l.running))
-        .unwrap_or(0);
-    let max_start = fork.lanes.len() - VISIBLE;
-    let start = anchor.saturating_sub(VISIBLE - 1).min(max_start);
-    &fork.lanes[start..start + VISIBLE]
 }
 
 fn flow_item_width(item: &RailItem, app: &App, area_width: u16) -> usize {
@@ -16872,7 +16768,7 @@ fn flow_lane_width(items: &[RailItem], app: &App, area_width: u16) -> usize {
 }
 
 fn flow_fork_width(fork: &Fork, app: &App, area_width: u16) -> usize {
-    if flow_fork_folded(fork, app, area_width) {
+    if flow_fork_folded(fork, area_width) {
         rail::FOLD_BAND_WIDTH
     } else {
         let max_lane = fork
@@ -16906,10 +16802,10 @@ fn flow_item_height(item: &RailItem, app: &App, area_width: u16) -> u16 {
 }
 
 fn flow_fork_height(fork: &Fork, app: &App, area_width: u16) -> u16 {
-    if flow_fork_folded(fork, app, area_width) {
+    if flow_fork_folded(fork, area_width) {
         return 3;
     }
-    flow_lane_window(fork, app)
+    fork.lanes
         .iter()
         .map(|l| flow_lane_height(&l.items, app, area_width))
         .sum()
@@ -16965,7 +16861,7 @@ fn flow_now_arrow_x(items: &[RailItem], app: &App, area_width: u16) -> Option<us
                 }
             }
             RailItem::Fork(fork) => {
-                let folded = flow_fork_folded(fork, app, area_width);
+                let folded = flow_fork_folded(fork, area_width);
                 let has_live = fork.lanes.iter().any(|l| flow_lane_has_live(&l.items));
                 if !has_live {
                     continue;
@@ -17552,7 +17448,7 @@ fn flow_paint_fork(
     let bold_text = Style::default()
         .fg(ctx.theme.text)
         .add_modifier(Modifier::BOLD);
-    if flow_fork_folded(fork, app, area_width) {
+    if flow_fork_folded(fork, area_width) {
         flow_put(
             buf,
             area,
@@ -17658,7 +17554,7 @@ fn flow_paint_fork(
     let right_wall_x = tail_x + 1;
     let mut final_headline_style = faint;
     let mut final_detail_style = faint;
-    let visible_lanes = flow_lane_window(fork, app);
+    let visible_lanes = &fork.lanes;
     let mut cursor_y = y0;
     for (k, lane) in visible_lanes.iter().enumerate() {
         let lane_height = flow_lane_height(&lane.items, app, area_width);
@@ -17888,7 +17784,6 @@ fn flow_key_bar_items(
     items.push(("esc", "Out"));
     items.push(("[/]", "Pass"));
     items.push(("f", "Follow"));
-    items.push(("+/-", "Lanes"));
     if area_width >= 80 {
         items.push(("0-3", "Screens"));
     }
@@ -17963,263 +17858,6 @@ fn flow_now_text(header: &oscilloscope_core::render::Header, now: &str, ctx: &Dr
     )
 }
 
-// --- The Flow rail's own level (issue #863): drawing -------------
-
-use oscilloscope_core::rail::{Band, BandLane, BandProgress, LevelItem};
-
-/// A lane's own name column, text only (DESIGN.md §6.3g's band):
-/// glyph and separating space are two further cells the caller adds
-/// on top.
-const LEVEL_NAME_TEXT_WIDTH: usize = 9;
-/// A lane's own name column, glyph and separating space included.
-const LEVEL_NAME_COLUMN: usize = LEVEL_NAME_TEXT_WIDTH + 2;
-/// A lane's own progress column, text only -- an [`BandProgress::
-/// Active`] lane's own glyph and separating space are two further
-/// cells on top of this; a finished or waiting one has no glyph of
-/// its own there at all (its own left-hand glyph already said so).
-const LEVEL_PROGRESS_TEXT_WIDTH: usize = 16;
-const BAND_LEAD: &str = "\u{2550}\u{2566}\u{2550} ";
-const BAND_TAIL: &str = "\u{2550}\u{2569}\u{2550}\u{2550} ";
-const BAND_INNER_CAP: char = '\u{2560}';
-const BAND_LAST_CAP: char = '\u{255a}';
-const BAND_INNER_CLOSE: &str = "\u{2550}\u{2563}";
-const BAND_LAST_CLOSE: &str = "\u{2550}\u{255d}";
-/// The band's own fixed number of visible lanes at once (DESIGN.md
-/// §6.3g: "more lanes than the pane has rows") -- a static cap
-/// rather than the pane's own actual remaining rows, the same
-/// simplification [`flow_lane_window`]'s own fixed `VISIBLE` already
-/// makes for a fork's lanes.
-const BAND_VISIBLE: usize = 8;
-
-/// Running first, then finished, then waiting (DESIGN.md §6.3g) --
-/// the one rank [`flow_sorted_band_lanes`] sorts by and
-/// [`flow_band_top_row_is_active`] counts by, so the two never
-/// disagree on which group a lane falls into.
-fn band_lane_rank(l: &BandLane) -> u8 {
-    match l.progress {
-        BandProgress::Active { .. } => 0,
-        BandProgress::Finished { .. } => 1,
-        BandProgress::Waiting => 2,
-    }
-}
-
-/// Running lanes first, then finished, then waiting; plan order
-/// within each group (DESIGN.md §6.3g) -- [`crate::rail::
-/// build_level_rail`] itself never sorts its own `Band::lanes`, so
-/// every caller that draws one does, here.
-fn flow_sorted_band_lanes(band: &Band) -> Vec<&BandLane> {
-    let mut lanes: Vec<(usize, &BandLane)> = band.lanes.iter().enumerate().collect();
-    lanes.sort_by_key(|&(i, l)| (band_lane_rank(l), i));
-    lanes.into_iter().map(|(_, l)| l).collect()
-}
-
-#[derive(Debug)]
-enum BandRow<'a> {
-    Lane(&'a BandLane),
-    More(usize),
-}
-
-/// The band's own visible rows at once, in [`flow_sorted_band_
-/// lanes`]'s own order -- within `BAND_VISIBLE`, every lane; past
-/// it, a window anchored on the current selection or the first
-/// running lane (the same rule [`flow_lane_window`] already follows
-/// for a fork's own lanes), with a trailing `⋯ N more` row standing
-/// in for the rest.
-fn flow_band_rows<'a>(band: &'a Band, app: &App) -> Vec<BandRow<'a>> {
-    let sorted = flow_sorted_band_lanes(band);
-    if sorted.len() <= BAND_VISIBLE {
-        return sorted.into_iter().map(BandRow::Lane).collect();
-    }
-    let anchor = app
-        .selected_path
-        .as_deref()
-        .and_then(|selected| {
-            sorted.iter().position(|lane| {
-                selected == lane.path || selected.starts_with(&format!("{}.", lane.path))
-            })
-        })
-        .or_else(|| {
-            sorted
-                .iter()
-                .position(|l| matches!(l.progress, BandProgress::Active { .. }))
-        })
-        .unwrap_or(0);
-    let visible = BAND_VISIBLE - 1;
-    let max_start = sorted.len() - visible;
-    let start = anchor.saturating_sub(visible - 1).min(max_start);
-    let mut rows: Vec<BandRow> = sorted[start..start + visible]
-        .iter()
-        .map(|&l| BandRow::Lane(l))
-        .collect();
-    rows.push(BandRow::More(sorted.len() - visible));
-    rows
-}
-
-fn flow_band_folded(band: &Band, app: &App, area_width: u16) -> bool {
-    if let Some(&open) = app.flow_lanes_open.get(&band.path) {
-        return open == 0;
-    }
-    // DESIGN.md §6.3g: "it starts open when the pane has the rows" --
-    // the band's own default is the rail's own row budget, not a
-    // fixed lane count.
-    band.lanes.len() as u16 > app.flow_rail_rows || area_width < 100
-}
-
-fn band_lane_progress_width(progress: &BandProgress) -> usize {
-    match progress {
-        BandProgress::Active { .. } => 2 + LEVEL_PROGRESS_TEXT_WIDTH,
-        BandProgress::Finished { .. } | BandProgress::Waiting => LEVEL_PROGRESS_TEXT_WIDTH,
-    }
-}
-
-/// Whether [`flow_band_rows`]'s own first visible row, after its
-/// rank-then-plan-order sort and its selection-anchored window,
-/// is an active lane -- found from the group sizes and, past
-/// `BAND_VISIBLE`, the selected lane's own position among them,
-/// never the full sorted list `flow_band_rows` builds to draw every
-/// row, so [`flow_band_width`] can call this once per item on every
-/// one of its own several callers a frame.
-fn flow_band_top_row_is_active(band: &Band, app: &App) -> bool {
-    let total = band.lanes.len();
-    let active = band.lanes.iter().filter(|l| band_lane_rank(l) == 0).count();
-    if total == 0 || total <= BAND_VISIBLE {
-        return active > 0;
-    }
-    let finished = band.lanes.iter().filter(|l| band_lane_rank(l) == 1).count();
-    let selected = app.selected_path.as_deref().and_then(|selected| {
-        band.lanes
-            .iter()
-            .enumerate()
-            .find(|(_, l)| selected == l.path || selected.starts_with(&format!("{}.", l.path)))
-    });
-    let anchor = match selected {
-        Some((i, lane)) => {
-            let rank = band_lane_rank(lane);
-            let same_rank_before = band.lanes[..i]
-                .iter()
-                .filter(|l| band_lane_rank(l) == rank)
-                .count();
-            match rank {
-                0 => same_rank_before,
-                1 => active + same_rank_before,
-                _ => active + finished + same_rank_before,
-            }
-        }
-        None => 0,
-    };
-    let visible = BAND_VISIBLE - 1;
-    let max_start = total - visible;
-    let start = anchor.saturating_sub(visible - 1).min(max_start);
-    start < active
-}
-
-fn flow_band_width(band: &Band, app: &App, area_width: u16) -> usize {
-    if flow_band_folded(band, app, area_width) {
-        return rail::FOLD_BAND_WIDTH;
-    }
-    // The same first-visible-row rule `flow_band_rows` draws the
-    // tail column from (an active lane's progress column is wider
-    // than a finished or waiting one's, [`band_lane_progress_width`]'s
-    // own two cases).
-    let progress_w = if flow_band_top_row_is_active(band, app) {
-        2 + LEVEL_PROGRESS_TEXT_WIDTH
-    } else {
-        LEVEL_PROGRESS_TEXT_WIDTH
-    };
-    4 + LEVEL_NAME_COLUMN + progress_w + 5
-}
-
-#[cfg(test)]
-mod flow_paint_band_wide_name_tests {
-    use super::*;
-    use oscilloscope_core::rail::{Band, BandLane, BandProgress};
-    use oscilloscope_core::render::RowKind;
-
-    #[test]
-    fn a_wide_lane_name_renders_every_character_and_keeps_the_bands_own_joints_aligned() {
-        let raw_name = "\u{6ce8}\u{6587}\u{4e2d}\u{6587}\u{1f600}".to_string();
-        let lanes = vec![
-            BandLane {
-                path: "prime.a".to_string(),
-                name: raw_name.clone(),
-                status: StatusKind::Running,
-                progress: BandProgress::Active {
-                    kind: RowKind::Tool,
-                    status: StatusKind::Running,
-                    inner_station: None,
-                    figure: String::new(),
-                },
-            },
-            BandLane {
-                path: "prime.b".to_string(),
-                name: "b".to_string(),
-                status: StatusKind::Done,
-                progress: BandProgress::Finished {
-                    duration_s: Some(1.0),
-                    tokens: None,
-                },
-            },
-        ];
-        let band = Band {
-            path: "prime".to_string(),
-            source_status: StatusKind::Running,
-            lanes,
-        };
-        let mut app = App::new(false);
-        app.flow_lanes_open.insert(band.path.clone(), 1);
-        let theme = crate::theme::Theme::for_name(crate::theme::ThemeName::Dracula);
-        let zone = test_zone();
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &zone,
-            no_animation: false,
-        };
-        let area = Rect::new(0, 0, 60, 2);
-        let mut buf = ratatui::buffer::Buffer::empty(area);
-        flow_paint_band(&mut buf, area, 0, 60, 0, 0, &band, &app, 60, &ctx);
-
-        let empty = ratatui::buffer::Buffer::empty(area);
-        let rendered: std::collections::HashMap<(u16, u16), String> = empty
-            .diff(&buf)
-            .into_iter()
-            .map(|(x, y, cell)| ((x, y), cell.symbol().to_string()))
-            .collect();
-
-        let content_x: u16 = 4;
-        let name_x: u16 = content_x + 2;
-        let expected_name = truncate_label_with_gap(&raw_name, LEVEL_NAME_TEXT_WIDTH);
-        assert_ne!(
-            expected_name, raw_name,
-            "the fixture name must actually need cutting for this test to mean anything"
-        );
-        let mut x = name_x;
-        for ch in expected_name.chars() {
-            let mut ch_bytes = [0u8; 4];
-            let width = oscilloscope_core::names::display_width(ch.encode_utf8(&mut ch_bytes));
-            assert_eq!(
-                rendered.get(&(x, 0)).map(String::as_str),
-                Some(ch.to_string().as_str()),
-                "expected {ch:?} at column {x}, row 0's own rendered cells: {rendered:?}"
-            );
-            x += width as u16;
-        }
-
-        let progress_w = 2 + LEVEL_PROGRESS_TEXT_WIDTH;
-        let tail_x = (content_x as usize + LEVEL_NAME_COLUMN + progress_w) as u16;
-        assert_eq!(rendered.get(&(1, 0)).map(String::as_str), Some("\u{2566}"));
-        assert_eq!(
-            rendered.get(&(tail_x + 1, 0)).map(String::as_str),
-            Some("\u{2569}")
-        );
-        assert_eq!(rendered.get(&(1, 1)).map(String::as_str), Some("\u{255a}"));
-        assert_eq!(
-            rendered.get(&(tail_x + 1, 1)).map(String::as_str),
-            Some("\u{255d}")
-        );
-    }
-}
-
 /// Issue #938: a count of one reads `1 pass`.
 #[cfg(test)]
 mod loop_pass_count_text_tests {
@@ -18263,1068 +17901,6 @@ mod loop_pass_count_text_tests {
 
 /// Issue #937: a lane's text never runs past the band's edge.
 #[cfg(test)]
-mod flow_band_lane_text_tests {
-    use super::*;
-    use oscilloscope_core::rail::{Band, BandLane, BandProgress};
-    use oscilloscope_core::render::RowKind;
-
-    fn active(kind: RowKind, inner_station: Option<&str>, figure: &str) -> BandProgress {
-        BandProgress::Active {
-            kind,
-            status: StatusKind::Running,
-            inner_station: inner_station.map(str::to_string),
-            figure: figure.to_string(),
-        }
-    }
-
-    /// The band's rows as drawn, one lane named `pass` per `progress`,
-    /// with twenty blank cells to the right of its closing column.
-    fn paint_lanes(progress: Vec<BandProgress>) -> Vec<String> {
-        let band = Band {
-            path: "prime.fan".to_string(),
-            source_status: StatusKind::Running,
-            lanes: progress
-                .into_iter()
-                .enumerate()
-                .map(|(i, progress)| BandLane {
-                    path: format!("prime.fan.iter_{i}"),
-                    name: "pass".to_string(),
-                    status: match progress {
-                        BandProgress::Finished { .. } => StatusKind::Done,
-                        BandProgress::Active { .. } => StatusKind::Running,
-                        BandProgress::Waiting => StatusKind::Pending,
-                    },
-                    progress,
-                })
-                .collect(),
-        };
-        let mut app = App::new(false);
-        app.flow_lanes_open.insert(band.path.clone(), 1);
-        let theme = Theme::for_name(crate::theme::ThemeName::Dracula);
-        let zone = test_zone();
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &zone,
-            no_animation: true,
-        };
-        let width = flow_band_width(&band, &app, 120) + 20;
-        let area = Rect::new(0, 0, width as u16, band.lanes.len() as u16);
-        let mut buf = ratatui::buffer::Buffer::empty(area);
-        flow_paint_band(&mut buf, area, 0, width, 0, 0, &band, &app, 120, &ctx);
-        (0..area.height)
-            .map(|y| {
-                (0..area.width)
-                    .map(|x| buf[(x, y)].symbol().to_string())
-                    .collect::<String>()
-                    .trim_end()
-                    .to_string()
-            })
-            .collect()
-    }
-
-    #[test]
-    fn a_long_station_name_is_cut_and_its_count_or_elapsed_time_stays_whole() {
-        let long = "edit_every_file_in_the_repo";
-        assert_eq!(
-            paint_lanes(vec![
-                active(RowKind::Loop, Some(long), "17 of 30"),
-                active(RowKind::Loop, Some(long), "3 of \u{2264}1200"),
-                active(RowKind::Tool, Some(long), "12m05s"),
-                active(RowKind::Loop, Some("suite"), "1 of 3"),
-            ]),
-            vec![
-                "\u{2550}\u{2566}\u{2550} \u{25cf} pass     \u{27f3} edit_e\u{22ef} 17 of 30\u{2550}\u{2569}\u{2550}\u{2550}",
-                " \u{2560}\u{2550} \u{25cf} pass     \u{27f3} edit\u{22ef} 3 of \u{2264}1200\u{2550}\u{2563}",
-                " \u{2560}\u{2550} \u{25cf} pass     \u{25cf} edit_eve\u{22ef} 12m05s\u{2550}\u{2563}",
-                " \u{255a}\u{2550} \u{25cf} pass     \u{27f3} suite 1 of 3    \u{2550}\u{255d}",
-            ]
-        );
-    }
-
-    /// Issue #944: a finished lane with nothing timed under it shows
-    /// its tokens alone, or nothing, never `0.0s`.
-    #[test]
-    fn a_finished_lane_shows_its_time_only_when_it_has_one() {
-        let finished = |duration_s, tokens| BandProgress::Finished { duration_s, tokens };
-        assert_eq!(
-            paint_lanes(vec![
-                finished(Some(45.0), Some(311_000)),
-                finished(None, Some(311_000)),
-                finished(None, None),
-            ]),
-            vec![
-                "\u{2550}\u{2566}\u{2550} \u{2713} pass     45.0s 311 kt    \u{2550}\u{2569}\u{2550}\u{2550}",
-                " \u{2560}\u{2550} \u{2713} pass     311 kt          \u{2550}\u{2563}",
-                " \u{255a}\u{2550} \u{2713} pass                     \u{2550}\u{255d}",
-            ]
-        );
-    }
-
-    #[test]
-    fn a_figure_as_wide_as_the_column_takes_the_names_place() {
-        assert_eq!(flow_band_station_text("items", "17 of 30", 9), "17 of 30");
-        assert_eq!(
-            flow_band_station_text("items", "17 of 30", 10),
-            "\u{22ef} 17 of 30"
-        );
-        assert_eq!(
-            flow_band_station_text("items", "123456 of 1234567", 16),
-            "123456 of 12345\u{22ef}"
-        );
-    }
-
-    #[test]
-    fn a_finished_lanes_text_and_a_lone_steps_figure_stop_at_the_bands_edge() {
-        let finished = || BandProgress::Finished {
-            duration_s: Some(1e15),
-            tokens: Some(311_000),
-        };
-        for (row, column) in paint_lanes(vec![finished(), finished()])
-            .iter()
-            .zip([16, 16])
-            .chain(
-                paint_lanes(vec![
-                    active(RowKind::Loop, None, "1234567890 of 1234567890"),
-                    finished(),
-                ])
-                .iter()
-                .zip([18, 18]),
-            )
-        {
-            let text: String = row.chars().skip(4 + LEVEL_NAME_COLUMN).collect();
-            let cells: Vec<char> = text.chars().collect();
-            assert_eq!(cells[column - 1], '\u{22ef}', "{row}");
-            assert_eq!(cells[column], '\u{2550}', "{row}");
-            assert!(cells.len() <= column + 4, "{row}");
-        }
-    }
-}
-
-#[cfg(test)]
-mod flow_band_width_tests {
-    use super::*;
-    use oscilloscope_core::rail::{Band, BandLane, BandProgress};
-    use oscilloscope_core::render::RowKind;
-
-    fn waiting_lane(path: &str) -> BandLane {
-        BandLane {
-            path: path.to_string(),
-            name: path.to_string(),
-            status: StatusKind::Pending,
-            progress: BandProgress::Waiting,
-        }
-    }
-
-    fn active_lane(path: &str) -> BandLane {
-        BandLane {
-            path: path.to_string(),
-            name: path.to_string(),
-            status: StatusKind::Running,
-            progress: BandProgress::Active {
-                kind: RowKind::Tool,
-                status: StatusKind::Running,
-                inner_station: None,
-                figure: "1.2s".to_string(),
-            },
-        }
-    }
-
-    fn open_band(lanes: Vec<BandLane>) -> (Band, App) {
-        let band = Band {
-            path: "prime".to_string(),
-            source_status: StatusKind::Running,
-            lanes,
-        };
-        let mut app = App::new(false);
-        app.flow_lanes_open.insert(band.path.clone(), 1);
-        (band, app)
-    }
-
-    // `flow_band_width` follows the band's first visible row: once
-    // `↑↓` has scrolled past the one running lane to a waiting one,
-    // the column narrows to the width `flow_band_rows` draws.
-    #[test]
-    fn flow_band_width_narrows_once_the_running_lane_scrolls_out_of_the_selected_window() {
-        let mut lanes = vec![active_lane("prime.a")];
-        for i in 0..8 {
-            lanes.push(waiting_lane(&format!("prime.w{i}")));
-        }
-        let (band, mut app) = open_band(lanes);
-        app.selected_path = Some("prime.w7".to_string());
-
-        let rows = flow_band_rows(&band, &app);
-        let first_row_is_active = matches!(
-            rows.first(),
-            Some(BandRow::Lane(l)) if matches!(l.progress, BandProgress::Active { .. })
-        );
-        assert!(
-            !first_row_is_active,
-            "selecting the last waiting lane must scroll the running lane out of view: {rows:?}"
-        );
-        assert_eq!(
-            flow_band_top_row_is_active(&band, &app),
-            first_row_is_active
-        );
-
-        let narrow_width = 4 + LEVEL_NAME_COLUMN + LEVEL_PROGRESS_TEXT_WIDTH + 5;
-        assert_eq!(flow_band_width(&band, &app, 200), narrow_width);
-    }
-
-    #[test]
-    fn flow_band_width_stays_wide_while_the_running_lane_is_still_the_first_row() {
-        let mut lanes = vec![active_lane("prime.a")];
-        for i in 0..8 {
-            lanes.push(waiting_lane(&format!("prime.w{i}")));
-        }
-        let (band, app) = open_band(lanes);
-
-        let rows = flow_band_rows(&band, &app);
-        assert!(matches!(
-            rows.first(),
-            Some(BandRow::Lane(l)) if matches!(l.progress, BandProgress::Active { .. })
-        ));
-
-        let wide_width = 4 + LEVEL_NAME_COLUMN + 2 + LEVEL_PROGRESS_TEXT_WIDTH + 5;
-        assert_eq!(flow_band_width(&band, &app, 200), wide_width);
-    }
-}
-
-fn flow_band_lane_glyph(status: StatusKind, ctx: &DrawCtx) -> (char, Style) {
-    let kind = oscilloscope_core::render::RowKind::Unknown;
-    (
-        tape_glyph(kind, status),
-        tape_glyph_style(kind, status, ctx.theme),
-    )
-}
-
-/// A lane's own progress column (DESIGN.md §6.3g): an active lane
-/// reads its own glyph and brief text (`\u{27f3} suite 1 of 3`,
-/// `\u{25cf} scan 1.2s`), a finished one its duration and tokens,
-/// each when it has any, a waiting one nothing at all yet. Never wider
-/// than `width` cells (issue #937): an active lane's station name is
-/// cut first, so its count or elapsed time stays whole.
-fn flow_band_progress_text(
-    progress: &BandProgress,
-    lane_status: StatusKind,
-    width: usize,
-    ctx: &DrawCtx,
-) -> Vec<(String, Style)> {
-    use oscilloscope_core::names::truncate_display_width;
-    match progress {
-        BandProgress::Active {
-            kind,
-            status,
-            inner_station,
-            figure,
-        } => {
-            let Some(inner_station) = inner_station else {
-                // DESIGN.md §6.3g: a branch with no inner station of
-                // its own reads its elapsed time alone, in its own
-                // status colour, exactly as a finished lane's duration
-                // does -- its name already read once, to the left.
-                let style = tape_glyph_style(
-                    oscilloscope_core::render::RowKind::Unknown,
-                    lane_status,
-                    ctx.theme,
-                );
-                return vec![(truncate_display_width(figure, width), style)];
-            };
-            let glyph = format!("{} ", tape_glyph(*kind, *status));
-            let text = flow_band_station_text(
-                inner_station,
-                figure,
-                width.saturating_sub(oscilloscope_core::names::display_width(&glyph)),
-            );
-            if *kind == oscilloscope_core::render::RowKind::Loop {
-                // DESIGN.md §6.3g: a running loop's own lane reads its
-                // glyph in the loop's own colour (`accent.secondary`),
-                // its breadcrumb-style progress text in the station's
-                // usual running colour -- the two never share a style.
-                let glyph_style = Style::default()
-                    .fg(ctx.theme.accent_secondary)
-                    .add_modifier(Modifier::BOLD);
-                let text_style = Style::default()
-                    .fg(ctx.theme.accent_primary)
-                    .add_modifier(Modifier::BOLD);
-                vec![(glyph, glyph_style), (text, text_style)]
-            } else {
-                let glyph_style = tape_glyph_style(*kind, *status, ctx.theme);
-                vec![(format!("{glyph}{text}"), glyph_style)]
-            }
-        }
-        BandProgress::Finished { duration_s, tokens } => {
-            let duration = duration_s.map(oscilloscope_core::format::format_duration);
-            let tokens = tokens.map(oscilloscope_core::format::format_tokens);
-            let text = [duration, tokens]
-                .into_iter()
-                .flatten()
-                .collect::<Vec<_>>()
-                .join(" ");
-            // DESIGN.md §6.3g: a finished lane reads its own duration
-            // and tokens in its own status colour, the same colour its
-            // glyph and name already read in, never a flat muted grey.
-            let style = tape_glyph_style(
-                oscilloscope_core::render::RowKind::Unknown,
-                lane_status,
-                ctx.theme,
-            );
-            vec![(truncate_display_width(&text, width), style)]
-        }
-        BandProgress::Waiting => vec![(String::new(), Style::default().fg(ctx.theme.dim))],
-    }
-}
-
-/// `edit_every_file 17 of 30` in at most `width` cells: the station's
-/// name gives way first (`edit_e\u{22ef} 17 of 30`), then goes
-/// altogether, and only a figure wider than `width` on its own is
-/// ever cut.
-fn flow_band_station_text(name: &str, figure: &str, width: usize) -> String {
-    use oscilloscope_core::names::{display_width, truncate_display_width};
-    let name_width = width.saturating_sub(display_width(figure) + 1);
-    if name_width == 0 {
-        return truncate_display_width(figure, width);
-    }
-    format!("{} {figure}", truncate_display_width(name, name_width))
-}
-
-/// A parallel section's own band (DESIGN.md §6.3g): the station
-/// before it already drew its own three rows; this draws one row
-/// per visible lane, double-lined, folding into today's `\u{2550}\u{2550}
-/// N lanes + \u{2550}\u{2550}` block exactly as a fork already does at four
-/// lanes or more (or below 100 columns). Returns the ending `x` and
-/// the headline/detail rows' own trailing style, the same contract
-/// [`flow_paint_fork`] already keeps, so a plain station right after
-/// the band's own trailing content still extends its blank rows
-/// correctly.
-#[allow(clippy::too_many_arguments)]
-fn flow_paint_band(
-    buf: &mut ratatui::buffer::Buffer,
-    area: Rect,
-    scroll: usize,
-    visible_width: usize,
-    x: usize,
-    y0: u16,
-    band: &Band,
-    app: &App,
-    area_width: u16,
-    ctx: &DrawCtx,
-) -> (usize, Style, Style) {
-    let tee_style = Style::default().fg(flow_edge_color(
-        rail::edge_style(band.source_status),
-        ctx.theme,
-    ));
-    let faint = Style::default().fg(ctx.theme.dim);
-    let bold_text = Style::default()
-        .fg(ctx.theme.text)
-        .add_modifier(Modifier::BOLD);
-    if flow_band_folded(band, app, area_width) {
-        flow_put(buf, area, scroll, visible_width, x, y0 + 1, "   ", faint);
-        flow_put(buf, area, scroll, visible_width, x, y0 + 2, "   ", faint);
-        flow_put(
-            buf,
-            area,
-            scroll,
-            visible_width,
-            x,
-            y0,
-            "\u{2550}\u{2550} ",
-            tee_style,
-        );
-        flow_paint_row(
-            buf,
-            area,
-            scroll,
-            visible_width,
-            x + 3,
-            y0,
-            &[(format!("{} lanes + ", band.lanes.len()), bold_text)],
-            rail::STATION_WIDTH,
-        );
-        flow_put(
-            buf,
-            area,
-            scroll,
-            visible_width,
-            x + 13,
-            y0,
-            "\u{2550}\u{2550} ",
-            tee_style,
-        );
-        let running = band
-            .lanes
-            .iter()
-            .filter(|l| matches!(l.progress, BandProgress::Active { .. }))
-            .count();
-        let waiting = band
-            .lanes
-            .iter()
-            .filter(|l| matches!(l.progress, BandProgress::Waiting))
-            .count();
-        flow_paint_row(
-            buf,
-            area,
-            scroll,
-            visible_width,
-            x + 3,
-            y0 + 1,
-            &[(format!("\u{25cf} {running} run"), bold_text)],
-            rail::STATION_WIDTH,
-        );
-        flow_paint_row(
-            buf,
-            area,
-            scroll,
-            visible_width,
-            x + 3,
-            y0 + 2,
-            &[(format!("\u{b7} {waiting} wait"), faint)],
-            rail::STATION_WIDTH,
-        );
-        return (x + rail::FOLD_BAND_WIDTH, bold_text, faint);
-    }
-    flow_put(
-        buf,
-        area,
-        scroll,
-        visible_width,
-        x,
-        y0,
-        BAND_LEAD,
-        tee_style,
-    );
-    let content_x = x + 4;
-    let rows = flow_band_rows(band, app);
-    let top_progress_w = match rows.first() {
-        Some(BandRow::Lane(l)) => band_lane_progress_width(&l.progress),
-        _ => LEVEL_PROGRESS_TEXT_WIDTH,
-    };
-    let tail_x = content_x + LEVEL_NAME_COLUMN + top_progress_w;
-    for (k, row) in rows.iter().enumerate() {
-        let y = y0 + k as u16;
-        let is_last = k == rows.len() - 1;
-        match row {
-            BandRow::Lane(lane) => {
-                let (glyph, glyph_style) = flow_band_lane_glyph(lane.status, ctx);
-                let name = truncate_label_with_gap(&lane.name, LEVEL_NAME_TEXT_WIDTH);
-                flow_paint_row(
-                    buf,
-                    area,
-                    scroll,
-                    visible_width,
-                    content_x,
-                    y,
-                    &[(format!("{glyph} {name}"), glyph_style)],
-                    LEVEL_NAME_COLUMN,
-                );
-                let progress_spans =
-                    flow_band_progress_text(&lane.progress, lane.status, top_progress_w, ctx);
-                flow_paint_row(
-                    buf,
-                    area,
-                    scroll,
-                    visible_width,
-                    content_x + LEVEL_NAME_COLUMN,
-                    y,
-                    &progress_spans,
-                    top_progress_w,
-                );
-                // DESIGN.md §6.3g: "the closing joints share one
-                // column" -- every lane closes at the first lane's
-                // own width (`tail_x`), never its own, however much
-                // shorter its own progress text is.
-                let close_x = tail_x;
-                if k == 0 {
-                    flow_put(
-                        buf,
-                        area,
-                        scroll,
-                        visible_width,
-                        close_x,
-                        y0,
-                        BAND_TAIL,
-                        tee_style,
-                    );
-                } else {
-                    let cap = if is_last {
-                        BAND_LAST_CAP
-                    } else {
-                        BAND_INNER_CAP
-                    };
-                    let close = if is_last {
-                        BAND_LAST_CLOSE
-                    } else {
-                        BAND_INNER_CLOSE
-                    };
-                    let cap_style = if matches!(lane.progress, BandProgress::Active { .. }) {
-                        tee_style
-                    } else {
-                        // DESIGN.md §6.3g: a finished or waiting lane's own
-                        // cap and close read the rail's own past colour, never
-                        // the dim used for ahead work that has not started yet.
-                        Style::default().fg(ctx.theme.border)
-                    };
-                    flow_put(
-                        buf,
-                        area,
-                        scroll,
-                        visible_width,
-                        x + 1,
-                        y,
-                        &format!("{cap}\u{2550} "),
-                        cap_style,
-                    );
-                    flow_put(
-                        buf,
-                        area,
-                        scroll,
-                        visible_width,
-                        close_x,
-                        y,
-                        close,
-                        cap_style,
-                    );
-                }
-            }
-            BandRow::More(n) => {
-                let cap = if is_last {
-                    BAND_LAST_CAP
-                } else {
-                    BAND_INNER_CAP
-                };
-                let close = if is_last {
-                    BAND_LAST_CLOSE
-                } else {
-                    BAND_INNER_CLOSE
-                };
-                flow_put(
-                    buf,
-                    area,
-                    scroll,
-                    visible_width,
-                    x + 1,
-                    y,
-                    &format!("{cap}\u{2550} "),
-                    faint,
-                );
-                flow_paint_row(
-                    buf,
-                    area,
-                    scroll,
-                    visible_width,
-                    content_x,
-                    y,
-                    &[(format!("\u{22ef} {n} more"), faint)],
-                    LEVEL_NAME_COLUMN + top_progress_w,
-                );
-                let close_x = content_x + LEVEL_NAME_COLUMN + top_progress_w;
-                flow_put(buf, area, scroll, visible_width, close_x, y, close, faint);
-            }
-        }
-    }
-    (tail_x + 5, faint, faint)
-}
-
-/// A level station's own width with its whole name showing (issue
-/// #934): the glyph, a space, the name and one blank cell next to
-/// the connector, never narrower than `rail::STATION_WIDTH`.
-fn flow_level_station_full_width(station: &Station) -> usize {
-    (oscilloscope_core::names::display_width(&station.name) + 3).max(rail::STATION_WIDTH)
-}
-
-/// The widest any one station on this level may be (issue #934):
-/// every station shows its whole name when the level's whole row
-/// fits the Flow pane that way; otherwise the longest names are cut,
-/// each to the same width, until it does, and never below
-/// `rail::STATION_WIDTH`.
-fn flow_level_station_cap(items: &[LevelItem], app: &App, area_width: u16) -> usize {
-    // The Flow pane spans the whole frame, inside its own border.
-    let room = (area_width as usize).saturating_sub(2);
-    let full_widths: Vec<usize> = items
-        .iter()
-        .filter_map(|item| match item {
-            LevelItem::Station(station) => Some(flow_level_station_full_width(station)),
-            _ => None,
-        })
-        .collect();
-    let widest = full_widths
-        .iter()
-        .copied()
-        .max()
-        .unwrap_or(rail::STATION_WIDTH);
-    let narrowest_total = flow_level_layout_capped(items, app, area_width, rail::STATION_WIDTH)
-        .last()
-        .map(|&(_, e)| e)
-        .unwrap_or(0);
-    let total_at = |cap: usize| {
-        narrowest_total
-            + full_widths
-                .iter()
-                .map(|&full| full.min(cap) - rail::STATION_WIDTH)
-                .sum::<usize>()
-    };
-    (rail::STATION_WIDTH..=widest)
-        .rev()
-        .find(|&cap| total_at(cap) <= room)
-        .unwrap_or(rail::STATION_WIDTH)
-}
-
-fn flow_level_item_width(
-    item: &LevelItem,
-    app: &App,
-    area_width: u16,
-    station_cap: usize,
-) -> usize {
-    match item {
-        LevelItem::Station(station) => flow_level_station_full_width(station).min(station_cap),
-        LevelItem::Fork(fork) => flow_fork_width(fork, app, area_width),
-        LevelItem::Band(band) => flow_band_width(band, app, area_width),
-    }
-}
-
-fn flow_level_layout(items: &[LevelItem], app: &App, area_width: u16) -> Vec<(usize, usize)> {
-    let station_cap = flow_level_station_cap(items, app, area_width);
-    flow_level_layout_capped(items, app, area_width, station_cap)
-}
-
-fn flow_level_layout_capped(
-    items: &[LevelItem],
-    app: &App,
-    area_width: u16,
-    station_cap: usize,
-) -> Vec<(usize, usize)> {
-    let mut out = Vec::with_capacity(items.len());
-    let mut x = 0usize;
-    for (i, item) in items.iter().enumerate() {
-        let w = flow_level_item_width(item, app, area_width, station_cap);
-        out.push((x, x + w));
-        x += w;
-        let is_station = matches!(item, LevelItem::Station(_));
-        let next_is_station = items
-            .get(i + 1)
-            .map(|n| matches!(n, LevelItem::Station(_)))
-            .unwrap_or(false);
-        if i + 1 < items.len() && is_station && next_is_station {
-            x += rail::NORMAL_CONNECTOR;
-        }
-    }
-    out
-}
-
-fn flow_level_total_width(items: &[LevelItem], app: &App, area_width: u16) -> usize {
-    flow_level_layout(items, app, area_width)
-        .last()
-        .map(|&(_, e)| e)
-        .unwrap_or(0)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn flow_paint_level_sequence(
-    buf: &mut ratatui::buffer::Buffer,
-    area: Rect,
-    scroll: usize,
-    visible_width: usize,
-    items: &[LevelItem],
-    x: usize,
-    y0: u16,
-    app: &App,
-    area_width: u16,
-    unit: u64,
-    ctx: &DrawCtx,
-) -> (usize, Style, Style) {
-    let mut cursor = x;
-    let layout = flow_level_layout(items, app, area_width);
-    let neutral = Style::default().fg(ctx.theme.text);
-    let mut last_styles = (neutral, neutral);
-    for (i, item) in items.iter().enumerate() {
-        match item {
-            LevelItem::Station(station) => {
-                let width = layout[i].1 - layout[i].0;
-                let (h_last, d_last) = flow_paint_station(
-                    buf,
-                    area,
-                    scroll,
-                    visible_width,
-                    cursor,
-                    y0,
-                    station,
-                    width,
-                    unit,
-                    ctx,
-                );
-                last_styles = (h_last, d_last);
-                cursor += width;
-                if let Some(LevelItem::Station(_)) = items.get(i + 1) {
-                    let style = Style::default().fg(ctx.theme.border);
-                    flow_put(
-                        buf,
-                        area,
-                        scroll,
-                        visible_width,
-                        cursor,
-                        y0,
-                        "\u{2500}\u{2500} ",
-                        style,
-                    );
-                    flow_put(
-                        buf,
-                        area,
-                        scroll,
-                        visible_width,
-                        cursor,
-                        y0 + 1,
-                        "   ",
-                        h_last,
-                    );
-                    flow_put(
-                        buf,
-                        area,
-                        scroll,
-                        visible_width,
-                        cursor,
-                        y0 + 2,
-                        "   ",
-                        d_last,
-                    );
-                    cursor += rail::NORMAL_CONNECTOR;
-                }
-            }
-            LevelItem::Fork(fork) => {
-                let next_is_ahead = items.get(i + 1).is_some_and(flow_level_item_is_ahead);
-                let (end, h_last, d_last) = flow_paint_fork(
-                    buf,
-                    area,
-                    scroll,
-                    visible_width,
-                    cursor,
-                    y0,
-                    fork,
-                    app,
-                    area_width,
-                    next_is_ahead,
-                    unit,
-                    last_styles,
-                    ctx,
-                );
-                cursor = end;
-                last_styles = (h_last, d_last);
-            }
-            LevelItem::Band(band) => {
-                let (end, h_last, d_last) = flow_paint_band(
-                    buf,
-                    area,
-                    scroll,
-                    visible_width,
-                    cursor,
-                    y0,
-                    band,
-                    app,
-                    area_width,
-                    ctx,
-                );
-                cursor = end;
-                last_styles = (h_last, d_last);
-            }
-        }
-    }
-    (cursor, last_styles.0, last_styles.1)
-}
-
-fn flow_level_item_is_ahead(item: &LevelItem) -> bool {
-    match item {
-        LevelItem::Station(s) => rail::edge_style(s.status) == EdgeStyle::Ahead,
-        LevelItem::Fork(f) => rail::edge_style(f.source_status) == EdgeStyle::Ahead,
-        LevelItem::Band(b) => rail::edge_style(b.source_status) == EdgeStyle::Ahead,
-    }
-}
-
-/// [`flow_now_arrow_x`]'s own counterpart for the level's own items
-/// -- a band reads at its own content start once any lane inside is
-/// live, the same rule a folded fork's own band already follows.
-fn flow_level_now_arrow_x(items: &[LevelItem], app: &App, area_width: u16) -> Option<usize> {
-    let layout = flow_level_layout(items, app, area_width);
-    for (i, (item, &(x_start, _))) in items.iter().zip(layout.iter()).enumerate() {
-        match item {
-            LevelItem::Station(s) => {
-                // A parallel section's own host station never gets the
-                // arrow itself (DESIGN.md §6.3g): the band right after
-                // it (`build_level_band`'s own pairing) does, since
-                // that's where the work it stands for actually is.
-                let hosts_a_band = matches!(items.get(i + 1), Some(LevelItem::Band(_)));
-                // A decision's own station never gets the arrow either: its fork
-                // (the very next item) does, once one of its lanes resolves live.
-                if !hosts_a_band
-                    && s.row_kind != oscilloscope_core::render::RowKind::If
-                    && rail::edge_style(s.status) == EdgeStyle::Live
-                {
-                    return Some(x_start);
-                }
-            }
-            LevelItem::Fork(fork) => {
-                let folded = flow_fork_folded(fork, app, area_width);
-                let has_live = fork.lanes.iter().any(|l| flow_lane_has_live(&l.items));
-                if !has_live {
-                    continue;
-                }
-                if folded {
-                    return Some(x_start + 3);
-                }
-                if let Some(lane0) = fork.lanes.first() {
-                    if let Some(rel) = flow_now_arrow_x(&lane0.items, app, area_width) {
-                        return Some(x_start + rail::FORK_LEAD + rel);
-                    }
-                }
-                return Some(x_start + rail::FORK_LEAD);
-            }
-            LevelItem::Band(band) => {
-                let has_live = band
-                    .lanes
-                    .iter()
-                    .any(|l| matches!(l.progress, BandProgress::Active { .. }));
-                if has_live {
-                    return Some(x_start + 4); // DESIGN.md §6.3g: the first lane's own content, past "═╦═ " (BAND_LEAD)
-                }
-            }
-        }
-    }
-    None
-}
-
-fn flow_level_has_run(items: &[LevelItem]) -> bool {
-    items.iter().any(|it| match it {
-        LevelItem::Station(s) => rail::edge_style(s.status) != EdgeStyle::Ahead,
-        LevelItem::Fork(f) => f.lanes.iter().any(|l| flow_lane_has_run(&l.items)),
-        LevelItem::Band(b) => rail::edge_style(b.source_status) != EdgeStyle::Ahead,
-    })
-}
-
-fn flow_lane_has_run(items: &[RailItem]) -> bool {
-    items.iter().any(|it| match it {
-        RailItem::Station(s) => rail::edge_style(s.status) != EdgeStyle::Ahead,
-        RailItem::Fork(f) => f.lanes.iter().any(|l| flow_lane_has_run(&l.items)),
-    })
-}
-
-fn flow_level_frontier_x(items: &[LevelItem], app: &App, area_width: u16) -> Option<usize> {
-    let layout = flow_level_layout(items, app, area_width);
-    items
-        .iter()
-        .zip(layout.iter())
-        .rev()
-        .find(|(item, _)| flow_level_has_run(std::slice::from_ref(*item)))
-        .map(|(_, &(_, end))| end.saturating_sub(1))
-}
-
-fn flow_level_item_contains(item: &LevelItem, path: &str) -> bool {
-    match item {
-        LevelItem::Station(s) => s.path == path,
-        LevelItem::Fork(fork) => {
-            fork.path == path
-                || fork.lanes.iter().any(|lane| {
-                    lane.path
-                        .as_deref()
-                        .is_some_and(|p| p == path || path.starts_with(&format!("{p}.")))
-                        || lane.items.iter().any(|it| flow_item_contains(it, path))
-                })
-        }
-        LevelItem::Band(band) => {
-            band.path == path
-                || band
-                    .lanes
-                    .iter()
-                    .any(|lane| lane.path == path || path.starts_with(&format!("{}.", lane.path)))
-        }
-    }
-}
-
-fn flow_level_selected_x(
-    items: &[LevelItem],
-    app: &App,
-    area_width: u16,
-    path: &str,
-) -> Option<usize> {
-    let layout = flow_level_layout(items, app, area_width);
-    items
-        .iter()
-        .zip(layout.iter())
-        .find(|(item, _)| flow_level_item_contains(item, path))
-        .map(|(_, &(start, _))| start)
-}
-
-fn flow_level_scroll_to_boundary(
-    items: &[LevelItem],
-    app: &App,
-    area_width: u16,
-    visible_width: usize,
-    x: usize,
-) -> usize {
-    let target = (x as f64 - visible_width as f64 * 0.6).max(0.0) as usize;
-    let layout = flow_level_layout(items, app, area_width);
-    let mut best = 0usize;
-    let mut best_dist = target;
-    for &(start, _) in std::iter::once(&(0, 0)).chain(layout.iter()) {
-        let dist = start.abs_diff(target);
-        if dist < best_dist {
-            best = start;
-            best_dist = dist;
-        }
-    }
-    best
-}
-
-/// [`flow_resolve_scroll`]'s own counterpart for the level's own
-/// items.
-fn flow_level_resolve_scroll(
-    items: &[LevelItem],
-    app: &mut App,
-    area_width: u16,
-    visible_width: usize,
-    run_ended: bool,
-) -> usize {
-    let total = flow_level_total_width(items, app, area_width);
-    let max_scroll = total.saturating_sub(visible_width);
-    let arrow = flow_level_now_arrow_x(items, app, area_width);
-    let in_view = |scroll: usize, arrow: usize| scroll <= arrow && arrow < scroll + visible_width;
-    if app.follow {
-        let anchor = if run_ended {
-            arrow.or_else(|| flow_level_frontier_x(items, app, area_width))
-        } else {
-            arrow
-        };
-        if let Some(arrow) = anchor {
-            if !in_view(app.flow_scroll, arrow) {
-                app.flow_scroll =
-                    flow_level_scroll_to_boundary(items, app, area_width, visible_width, arrow)
-                        .min(max_scroll);
-            }
-        }
-    } else {
-        let rows: Vec<&oscilloscope_core::render::Row> = app.flow_rows.iter().collect();
-        // The land-back rule is for `↑↓` alone (`flow_select_lane`'s
-        // own land-back check arms `flow_land_back_armed`): `enter`,
-        // `esc` and `[`/`]` also turn `follow` off deliberately, and
-        // must never have it turn back on just because the row they
-        // landed on happens to be the one `↑↓` would itself pick too.
-        let land_back = app.flow_land_back_armed && app.lands_back_on_the_followed_row(&rows);
-        let mut resumed_follow = false;
-        if app.flow_manual_scroll || land_back {
-            if let Some(arrow) = arrow {
-                if in_view(app.flow_scroll, arrow) {
-                    app.follow = true;
-                    resumed_follow = true;
-                }
-            }
-        }
-        if !resumed_follow {
-            if let Some(selected) = app.selected_path.clone() {
-                if let Some(x) = flow_level_selected_x(items, app, area_width, &selected) {
-                    if !in_view(app.flow_scroll, x) {
-                        app.flow_scroll =
-                            flow_level_scroll_to_boundary(items, app, area_width, visible_width, x)
-                                .min(max_scroll);
-                    }
-                }
-            }
-        }
-    }
-    app.flow_manual_scroll = false;
-    app.flow_scroll = app.flow_scroll.min(max_scroll);
-    app.flow_scroll
-}
-
-/// [`flow_indicator_line`]'s own counterpart for the level's own
-/// items (DESIGN.md §6.3g): each side names the stations out of view
-/// there; with none out of view, the neighbouring pass `[`/`]` goes
-/// to from this level (`neighbours`), and on a side with no such pass
-/// the rail's own first or last station (`Start`/`End` at the run's
-/// own level).
-fn flow_level_indicator_line(
-    items: &[LevelItem],
-    app: &App,
-    area_width: u16,
-    scroll: usize,
-    visible_width: usize,
-    neighbours: (Option<&str>, Option<&str>),
-    ctx: &DrawCtx,
-) -> Line<'static> {
-    let layout = flow_level_layout(items, app, area_width);
-    let names = |item: &LevelItem| -> Option<String> {
-        match item {
-            LevelItem::Station(s) => Some(s.name.clone()),
-            LevelItem::Fork(_) | LevelItem::Band(_) => None,
-        }
-    };
-    let mut left: Vec<String> = items
-        .iter()
-        .zip(layout.iter())
-        .filter(|&(_, &(start, _))| start < scroll)
-        .filter_map(|(item, _)| names(item))
-        .collect();
-    if left.is_empty() {
-        if let Some(label) = neighbours.0 {
-            left.push(label.to_string());
-        } else if let Some(first) = items.first().and_then(names) {
-            left.push(first);
-        }
-    }
-    let mut right: Vec<String> = items
-        .iter()
-        .zip(layout.iter())
-        .filter(|&(_, &(_, end))| end > scroll + visible_width)
-        .filter_map(|(item, _)| names(item))
-        .collect();
-    if right.is_empty() {
-        if let Some(label) = neighbours.1 {
-            right.push(label.to_string());
-        } else if let Some(last) = items.last().and_then(names) {
-            right.push(last);
-        }
-    }
-    let muted = Style::default().fg(ctx.theme.fg_muted);
-    Line::from(vec![
-        Span::styled(format!("\u{25c2} {}   ", left.join(" \u{b7} ")), muted),
-        Span::styled(format!("\u{25b8} {}", right.join(" \u{b7} ")), muted),
-    ])
-}
-
-/// [`flow_track_line`]'s own counterpart for the level's own items.
-fn flow_level_track_line(
-    items: &[LevelItem],
-    app: &App,
-    area_width: u16,
-    scroll: usize,
-    visible_width: usize,
-    track_width: usize,
-    ctx: &DrawCtx,
-) -> Line<'static> {
-    let total = flow_level_total_width(items, app, area_width).max(1);
-    let filled = ((track_width as f64 * visible_width as f64 / total as f64).round() as usize)
-        .min(track_width);
-    let offset = ((track_width as f64 * scroll as f64 / total as f64).round() as usize)
-        .min(track_width.saturating_sub(filled));
-    let mut spans = Vec::new();
-    if offset > 0 {
-        spans.push(Span::styled(
-            "\u{2500}".repeat(offset),
-            Style::default().fg(ctx.theme.border),
-        ));
-    }
-    spans.push(Span::styled(
-        "\u{2501}".repeat(filled),
-        Style::default().fg(ctx.theme.accent_primary),
-    ));
-    let rest = track_width.saturating_sub(offset + filled);
-    if rest > 0 {
-        spans.push(Span::styled(
-            "\u{2500}".repeat(rest),
-            Style::default().fg(ctx.theme.border),
-        ));
-    }
-    spans.push(Span::styled(" ", Style::default().fg(ctx.theme.border)));
-    Line::from(spans)
-}
-
-#[cfg(test)]
 mod flow_layout_tests {
     use super::*;
     use oscilloscope_core::model::StatusKind;
@@ -19342,28 +17918,6 @@ mod flow_layout_tests {
             headline: Headline::Blank,
             detail: Detail::Blank,
         })
-    }
-
-    fn flow_test_row(
-        path: &str,
-        depth: usize,
-        status: StatusKind,
-    ) -> oscilloscope_core::render::Row {
-        oscilloscope_core::render::Row {
-            path: path.to_string(),
-            depth,
-            label: path.rsplit('.').next().unwrap().to_string(),
-            kind: RowKind::Tool,
-            status: oscilloscope_core::model::RowStatus {
-                kind: status,
-                skip_reason: None,
-                retrying: false,
-            },
-            duration_s: None,
-            loop_progress: None,
-            dim: None,
-            has_children: false,
-        }
     }
 
     fn empty_lane(running: bool, waiting: bool) -> Lane {
@@ -19447,189 +18001,6 @@ mod flow_layout_tests {
         // right after it (flow_layout's own rule); the band itself
         // starts 3 cells into the fork (its own '══ ' lead-in).
         assert_eq!(x, rail::STATION_WIDTH + 3);
-    }
-
-    /// Issue #863: a sequential loop that is not its own level draws
-    /// as one station, with the loop glyph while it runs (DESIGN.md
-    /// §6.3g) -- the Now marker stands above it exactly as it
-    /// would above any other running station, never leaving the row
-    /// empty because the station happens to be a loop's own.
-    #[test]
-    fn flow_level_now_arrow_x_points_at_a_running_collapsed_loop_station() {
-        let items = vec![
-            LevelItem::Station(Station {
-                path: "prime.items".to_string(),
-                selectable: true,
-                is_edge: false,
-                row_kind: RowKind::Loop,
-                status: StatusKind::Running,
-                name: "items".to_string(),
-                headline: Headline::Text("2 of 3".to_string()),
-                detail: Detail::Blank,
-            }),
-            LevelItem::Station(Station {
-                path: "prime.fan".to_string(),
-                selectable: true,
-                is_edge: false,
-                row_kind: RowKind::Tool,
-                status: StatusKind::Pending,
-                name: "fan".to_string(),
-                headline: Headline::Blank,
-                detail: Detail::Blank,
-            }),
-        ];
-        let app = App::new(false);
-        let x = flow_level_now_arrow_x(&items, &app, 200).expect("the running loop station");
-        assert_eq!(x, 0);
-    }
-
-    fn level_station(path: &str, status: StatusKind) -> LevelItem {
-        LevelItem::Station(Station {
-            path: path.to_string(),
-            selectable: true,
-            is_edge: false,
-            row_kind: RowKind::Tool,
-            status,
-            name: path.to_string(),
-            headline: Headline::Blank,
-            detail: Detail::Blank,
-        })
-    }
-
-    #[test]
-    fn flow_level_resolve_scroll_never_scrolls_while_now_is_in_view() {
-        let items = vec![level_station("a", StatusKind::Running)];
-        let mut app = App::new(false);
-        let scroll = flow_level_resolve_scroll(&items, &mut app, 200, 100, false);
-        assert_eq!(scroll, 0);
-        assert!(app.follow);
-    }
-
-    #[test]
-    fn flow_level_resolve_scroll_turns_follow_back_on_once_a_manual_scroll_lands_now_back_in_view()
-    {
-        let items = vec![level_station("a", StatusKind::Running)];
-        let mut app = App::new(false);
-        app.follow = false;
-        app.flow_scroll = 0;
-        app.flow_manual_scroll = true;
-        let scroll = flow_level_resolve_scroll(&items, &mut app, 200, 100, false);
-        assert_eq!(scroll, 0);
-        assert!(
-            app.follow,
-            "a manual scroll landed Now back in view: follow resumes"
-        );
-    }
-
-    #[test]
-    fn flow_level_resolve_scroll_land_back_resumes_follow_only_when_up_down_armed_it() {
-        let items = vec![level_station("prime.loop.iter_1", StatusKind::Running)];
-        let running_pass = oscilloscope_core::render::Row {
-            kind: RowKind::Pass,
-            ..flow_test_row("prime.loop.iter_1", 1, StatusKind::Running)
-        };
-        let mut app = App::new(false);
-        app.flow_rows = vec![running_pass.clone()];
-        app.selected_path = Some("prime.loop.iter_1".to_string());
-        app.follow = false;
-        app.flow_scroll = 0;
-        // `esc` (or `enter`, `[`, `]`) landed the selection on the
-        // same row `↑↓` would itself follow, but never armed the
-        // land-back flag -- Now being in view here must not resume
-        // follow on its own.
-        app.flow_land_back_armed = false;
-        let scroll = flow_level_resolve_scroll(&items, &mut app, 200, 100, false);
-        assert_eq!(scroll, 0);
-        assert!(
-            !app.follow,
-            "landing on the followed row by a key other than ↑↓ must not resume follow"
-        );
-
-        // `↑↓` (`flow_select_lane`) arms the same flag when it lands
-        // on that row -- the identical Now-in-view redraw now may
-        // resume follow.
-        app.flow_land_back_armed = true;
-        let scroll = flow_level_resolve_scroll(&items, &mut app, 200, 100, false);
-        assert_eq!(scroll, 0);
-        assert!(
-            app.follow,
-            "↑↓ landed back on the followed row: follow resumes"
-        );
-    }
-
-    #[test]
-    fn flow_level_resolve_scroll_never_resumes_follow_without_a_manual_scroll_first() {
-        let items = vec![level_station("a", StatusKind::Running)];
-        let mut app = App::new(false);
-        app.follow = false;
-        app.flow_scroll = 0;
-        assert!(!app.flow_manual_scroll);
-        let scroll = flow_level_resolve_scroll(&items, &mut app, 200, 100, false);
-        assert_eq!(scroll, 0);
-        assert!(
-            !app.follow,
-            "Now being in view on an ordinary redraw must not resume follow on its own"
-        );
-        let scroll = flow_level_resolve_scroll(&items, &mut app, 200, 100, false);
-        assert_eq!(scroll, 0);
-        assert!(!app.follow);
-    }
-
-    #[test]
-    fn flow_level_resolve_scroll_does_not_park_on_the_frontier_while_the_run_is_live() {
-        let mut items: Vec<LevelItem> = (0..40)
-            .map(|i| level_station(&format!("s{i}"), StatusKind::Done))
-            .collect();
-        items.push(level_station("End", StatusKind::Pending));
-        let mut app = App::new(false);
-        app.follow = true;
-        app.flow_scroll = 0;
-        let scroll = flow_level_resolve_scroll(&items, &mut app, 120, 100, false);
-        assert_eq!(scroll, 0, "no Now and no ended run: nothing to scroll to");
-    }
-
-    #[test]
-    fn flow_level_resolve_scroll_parks_on_the_frontier_once_the_run_ended() {
-        let mut items: Vec<LevelItem> = (0..40)
-            .map(|i| level_station(&format!("s{i}"), StatusKind::Done))
-            .collect();
-        items.push(level_station("End", StatusKind::Done));
-        let mut app = App::new(false);
-        app.follow = true;
-        app.flow_scroll = 0;
-        let area_width = 120u16;
-        let visible_width = 100usize;
-        let scroll = flow_level_resolve_scroll(&items, &mut app, area_width, visible_width, true);
-        let frontier =
-            flow_level_frontier_x(&items, &app, area_width).expect("the End station ran");
-        assert!(
-            scroll <= frontier && frontier < scroll + visible_width,
-            "the frontier at {frontier} must be in view after scrolling to {scroll}"
-        );
-        assert!(
-            scroll > 0,
-            "a 41-station ended rail cannot stay at scroll 0"
-        );
-        assert!(app.follow, "follow stays on; it parked the view itself");
-    }
-
-    #[test]
-    fn flow_level_resolve_scroll_brings_the_selected_station_into_view_with_follow_off() {
-        let items: Vec<LevelItem> = (0..40)
-            .map(|i| level_station(&format!("s{i}"), StatusKind::Done))
-            .collect();
-        let mut app = App::new(false);
-        app.follow = false;
-        app.flow_scroll = 0;
-        app.selected_path = Some("s39".to_string());
-        let visible_width = 100usize;
-        let area_width = 200u16;
-        let scroll = flow_level_resolve_scroll(&items, &mut app, area_width, visible_width, true);
-        let x = flow_level_selected_x(&items, &app, area_width, "s39").expect("s39 is on the rail");
-        assert!(
-            scroll <= x && x < scroll + visible_width,
-            "the selected station must be in view: scroll={scroll} x={x}"
-        );
     }
 
     /// A decision's own two lanes never fold -- its own painted
@@ -20042,7 +18413,7 @@ mod flow_layout_tests {
         let pass = oscilloscope_core::screens::SelectedPass {
             index: 0,
             label: Some("iter_0".to_string()),
-            band_lane_title: None,
+            lane_title: None,
             active_label: "Draft".to_string(),
             active_status: oscilloscope_core::model::RowStatus {
                 kind: StatusKind::Done,
@@ -20091,7 +18462,7 @@ mod flow_layout_tests {
         let pass = oscilloscope_core::screens::SelectedPass {
             index: 0,
             label: Some("iter_0".to_string()),
-            band_lane_title: None,
+            lane_title: None,
             active_label: "Draft".to_string(),
             active_status: oscilloscope_core::model::RowStatus {
                 kind: StatusKind::Done,
@@ -20177,45 +18548,6 @@ mod flow_layout_tests {
         assert_eq!(text.chars().filter(|&c| c == '─').count(), 0);
     }
 
-    /// Issue #691's own follow-up: the selection is a *pass* path
-    /// (`iter_4`), never a station inside its own lane (the pass's
-    /// own children) -- selecting pass 5 of 6 must still slide the
-    /// window to show its own lane, matching the lane's own `path`
-    /// (DESIGN.md's own frames never select the pass container's
-    /// bare station, only a child, so the match is a prefix, not
-    /// equality).
-    #[test]
-    fn flow_lane_window_slides_to_the_lane_whose_path_the_selection_is_inside() {
-        let lanes: Vec<Lane> = (0..6)
-            .map(|i| Lane {
-                items: vec![station(
-                    &format!("prime.fan.iter_{i}.nap"),
-                    StatusKind::Done,
-                )],
-                ghost: None,
-                running: false,
-                waiting: false,
-                path: Some(format!("prime.fan.iter_{i}")),
-            })
-            .collect();
-        let fork = Fork {
-            path: "prime.fan".to_string(),
-            kind: ForkKind::Loop,
-            source_status: StatusKind::Done,
-            lanes,
-        };
-        let mut app = App::new(false);
-        app.selected_path = Some("prime.fan.iter_4.nap".to_string());
-        let visible = flow_lane_window(&fork, &app);
-        assert_eq!(visible.len(), 3, "{visible:?}");
-        assert!(
-            visible
-                .iter()
-                .any(|l| l.path.as_deref() == Some("prime.fan.iter_4")),
-            "pass 5 (iter_4) must be in the visible window: {visible:?}"
-        );
-    }
-
     #[test]
     fn flow_fork_folded_by_width_below_100_columns() {
         let fork = Fork {
@@ -20224,9 +18556,8 @@ mod flow_layout_tests {
             source_status: StatusKind::Running,
             lanes: vec![empty_lane(false, false); 2],
         };
-        let app = App::new(false);
-        assert!(flow_fork_folded(&fork, &app, 99));
-        assert!(!flow_fork_folded(&fork, &app, 100));
+        assert!(flow_fork_folded(&fork, 99));
+        assert!(!flow_fork_folded(&fork, 100));
     }
 
     #[test]
@@ -20241,9 +18572,8 @@ mod flow_layout_tests {
             lanes: vec![empty_lane(false, false); 4],
             ..fork3.clone()
         };
-        let app = App::new(false);
-        assert!(!flow_fork_folded(&fork3, &app, 200));
-        assert!(flow_fork_folded(&fork4, &app, 200));
+        assert!(!flow_fork_folded(&fork3, 200));
+        assert!(flow_fork_folded(&fork4, 200));
     }
 
     #[test]
@@ -20254,8 +18584,7 @@ mod flow_layout_tests {
             source_status: StatusKind::Done,
             lanes: vec![empty_lane(false, false); 5],
         };
-        let app = App::new(false);
-        assert!(!flow_fork_folded(&fork, &app, 50));
+        assert!(!flow_fork_folded(&fork, 50));
     }
 
     /// Issue #691's own follow-up: the three-lane window and the
@@ -20270,203 +18599,7 @@ mod flow_layout_tests {
             source_status: StatusKind::Running,
             lanes: vec![empty_lane(false, false); 5],
         };
-        let app = App::new(false);
-        assert!(flow_fork_folded(&fork, &app, 200));
-    }
-
-    /// `+` opens exactly three of a parallel dynamic's own five
-    /// lanes at a time, up to its own real lane count -- never a
-    /// loop's own `loop_progress`-derived count (a parallel fork has
-    /// none), the plan's own named-children count instead.
-    #[test]
-    fn flow_lane_window_shows_three_of_a_five_child_parallel_forks_lanes_once_opened() {
-        let fork = Fork {
-            path: "prime.par5".to_string(),
-            kind: ForkKind::Parallel,
-            source_status: StatusKind::Running,
-            lanes: vec![empty_lane(false, false); 5],
-        };
-        let mut app = App::new(false);
-        let mut par5_row = flow_test_row("prime.par5", 1, StatusKind::Running);
-        par5_row.kind = RowKind::Dynamic;
-        app.flow_rows = std::iter::once(par5_row)
-            .chain(
-                (1..=5).map(|i| flow_test_row(&format!("prime.par5.p{i}"), 2, StatusKind::Pending)),
-            )
-            .collect();
-        app.selected_path = Some("prime.par5".to_string());
-        app.flow_open_lanes();
-        assert_eq!(app.flow_lanes_open.get("prime.par5"), Some(&3));
-        let visible = flow_lane_window(&fork, &app);
-        assert_eq!(visible.len(), 3, "{visible:?}");
-    }
-
-    /// The run level of issue #934: `Start`, eleven finished steps
-    /// with names of up to 13 characters, and `End`.
-    fn eleven_step_run_level() -> Vec<LevelItem> {
-        let edge = |name: &str| {
-            LevelItem::Station(Station {
-                path: name.to_string(),
-                selectable: false,
-                is_edge: true,
-                row_kind: RowKind::Unknown,
-                status: StatusKind::Done,
-                name: name.to_string(),
-                headline: Headline::Text("12:00:00".to_string()),
-                detail: Detail::Engine("cof 0.1.0".to_string()),
-            })
-        };
-        let names = [
-            "checkout_repo",
-            "install_deps",
-            "build_all",
-            "unit_tests",
-            "lint",
-            "package",
-            "sign_release",
-            "upload",
-            "announce",
-            "tidy_up",
-            "report",
-        ];
-        std::iter::once(edge("Start"))
-            .chain(names.iter().map(|name| {
-                LevelItem::Station(Station {
-                    path: format!("prime.{name}"),
-                    selectable: true,
-                    is_edge: false,
-                    row_kind: RowKind::Use,
-                    status: StatusKind::Done,
-                    name: name.to_string(),
-                    headline: Headline::Duration(95.0),
-                    detail: Detail::Tokens(1200),
-                })
-            }))
-            .chain(std::iter::once(edge("End")))
-            .collect()
-    }
-
-    /// The level's three station rows as drawn at `width` columns,
-    /// with the column each station starts at.
-    fn paint_level(items: &[LevelItem], width: u16) -> (Vec<String>, Vec<usize>) {
-        let theme = Theme::for_name(crate::theme::ThemeName::CatppuccinMocha);
-        let zone = test_zone();
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &zone,
-            no_animation: true,
-        };
-        let app = App::new(false);
-        let visible = width as usize - 2;
-        let total = flow_level_total_width(items, &app, width);
-        let area = Rect::new(0, 0, total.max(visible) as u16, 3);
-        let mut buf = ratatui::buffer::Buffer::empty(area);
-        flow_paint_level_sequence(
-            &mut buf,
-            area,
-            0,
-            area.width as usize,
-            items,
-            0,
-            0,
-            &app,
-            width,
-            50,
-            &ctx,
-        );
-        let rows = (0..3)
-            .map(|y| {
-                (0..area.width)
-                    .map(|x| buf[(x, y)].symbol().to_string())
-                    .collect::<String>()
-            })
-            .collect();
-        let starts = flow_level_layout(items, &app, width)
-            .iter()
-            .map(|&(x, _)| x)
-            .collect();
-        (rows, starts)
-    }
-
-    /// Issue #934: with room for every station, each one shows its
-    /// whole name, and its second and third rows start under its glyph.
-    #[test]
-    fn a_level_with_room_for_every_station_shows_each_whole_name() {
-        let items = eleven_step_run_level();
-        let (rows, starts) = paint_level(&items, 220);
-        assert!(
-            *starts.last().unwrap() + rail::STATION_WIDTH <= 218,
-            "the whole row fits: {starts:?}"
-        );
-        for (item, &x) in items.iter().zip(&starts) {
-            let LevelItem::Station(station) = item else {
-                unreachable!()
-            };
-            let name: String = rows[0].chars().skip(x + 2).collect();
-            assert!(
-                name.starts_with(&format!("{} ", station.name)),
-                "{:?} at {x}: {name:?}",
-                station.name
-            );
-            if !station.is_edge {
-                let headline: String = rows[1].chars().skip(x).collect();
-                assert!(headline.starts_with("1m35s"), "{headline:?}");
-                let detail: String = rows[2].chars().skip(x).collect();
-                assert!(detail.starts_with("1.2 kt"), "{detail:?}");
-            }
-        }
-        assert!(
-            !rows[0].contains('…') && !rows[0].contains('⋯'),
-            "{}",
-            rows[0]
-        );
-    }
-
-    /// Issue #934: short of room, the longest names are cut with `⋯`
-    /// to one shared width, only as far as the row needs, and a name
-    /// that already fits that width stays whole.
-    #[test]
-    fn a_level_short_of_room_cuts_only_its_longest_names() {
-        let items = eleven_step_run_level();
-        let (rows, _) = paint_level(&items, 176);
-        assert!(rows[0].contains("✓ checkout⋯──"), "{}", rows[0]);
-        assert!(rows[0].contains("✓ unit_tes⋯──"), "{}", rows[0]);
-        assert!(rows[0].contains("✓ build_all──"), "{}", rows[0]);
-        assert!(rows[0].contains("✓ announce ──"), "{}", rows[0]);
-        assert!(!rows[0].contains('…'), "{}", rows[0]);
-
-        // At 160 columns the eleven steps, `Start` and `End` don't fit
-        // even at ten cells each: every station keeps its ten cells.
-        let (rows, starts) = paint_level(&items, 160);
-        let widths: Vec<usize> = starts.windows(2).map(|w| w[1] - w[0]).collect();
-        assert!(
-            widths
-                .iter()
-                .all(|&w| w == rail::STATION_WIDTH + rail::NORMAL_CONNECTOR),
-            "{widths:?}"
-        );
-        assert!(rows[0].contains("✓ checkou⋯──"), "{}", rows[0]);
-        assert!(rows[0].contains("✓ lint "), "{}", rows[0]);
-    }
-
-    /// Issue #934: a command of two-cell characters, on a station's
-    /// third row, stops inside the station.
-    #[test]
-    fn a_wide_character_command_stays_inside_its_station() {
-        let mut items = eleven_step_run_level();
-        let LevelItem::Station(station) = &mut items[1] else {
-            panic!("a station");
-        };
-        station.detail = Detail::Command("日本語日本語日本語日本語".to_string());
-        let (rows, starts) = paint_level(&items, 160);
-        let cells: Vec<char> = rows[2].chars().collect();
-        let own: String = cells[starts[1]..starts[1] + rail::STATION_WIDTH]
-            .iter()
-            .collect();
-        assert!(own.contains('日') && own.contains('…'), "{own:?}");
-        let gap = &cells[starts[1] + rail::STATION_WIDTH..starts[2]];
-        assert!(gap.iter().all(|&c| c == ' '), "{}", rows[2]);
+        assert!(flow_fork_folded(&fork, 200));
     }
 }
 
@@ -20923,13 +19056,12 @@ fn draw_flow_rail_pane(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn draw_flow_level_rail_pane(
+fn draw_flow_track_pane(
     frame: &mut Frame,
     area: Rect,
     screen: &oscilloscope_core::screens::FlowScreen,
     header: &oscilloscope_core::render::Header,
     app: &mut App,
-    frame_width: u16,
     border_color: Color,
     ctx: &DrawCtx,
     now: &str,
@@ -20963,21 +19095,6 @@ fn draw_flow_level_rail_pane(
     }
     fill_border_rows(frame, inner, border_color);
 
-    // DESIGN.md §6.3g: a parallel section's own band reads this (set
-    // ahead of `scroll`'s own resolution, so both agree within this
-    // redraw) to pick its own default fold -- "it starts open when
-    // the pane has the rows".
-    app.flow_rail_rows = inner.height.saturating_sub(6);
-
-    let visible_width = inner.width as usize;
-    let scroll = flow_level_resolve_scroll(
-        &screen.level_items,
-        app,
-        frame_width,
-        visible_width,
-        nothing_to_follow,
-    );
-
     // DESIGN.md §6.3g: the breadcrumb above the rail, naming every
     // container down to the level actually drawn that is one of
     // several steps of its own parent, every loop with its own
@@ -20993,115 +19110,24 @@ fn draw_flow_level_rail_pane(
         Style::default().fg(ctx.theme.dim),
         Style::default().fg(ctx.theme.text),
     );
-    frame.render_widget(
-        Paragraph::new(Line::from(breadcrumb_spans)),
+    let drawn = crate::flow_track::draw_track(
+        frame,
         Rect {
-            x: inner.x,
-            y: inner.y,
-            width: inner.width,
-            height: 1,
+            height: inner.height.saturating_sub(2),
+            ..inner
         },
+        &screen.track,
+        breadcrumb_spans,
+        flow_now_text(header, now, ctx).trim_end(),
+        app.flow_scroll,
+        border_color,
+        ctx.theme,
     );
-
-    let now_row = Rect {
-        x: inner.x,
-        y: inner.y + 1,
-        width: inner.width,
-        height: 1,
-    };
-    // Nothing is running at all (every station is either past or
-    // still ahead): there is no live edge for the arrow to point at,
-    // so the line stays blank rather than pointing at the rail's own
-    // left edge, which nothing there is actually live.
-    if let Some(arrow_x) = flow_level_now_arrow_x(&screen.level_items, app, frame_width) {
-        let mut now_text = flow_now_text(header, now, ctx);
-        let now_style = Style::default()
-            .fg(ctx.theme.accent_primary)
-            .add_modifier(Modifier::BOLD);
-        let end_x = scroll + visible_width;
-        let now_end = arrow_x + now_text.chars().count();
-        if now_end < end_x {
-            now_text.push_str(&" ".repeat(end_x - now_end));
-        }
-        flow_put(
-            frame.buffer_mut(),
-            now_row,
-            scroll,
-            visible_width,
-            arrow_x,
-            0,
-            &now_text,
-            now_style,
-        );
-    }
-
-    let rail_body_rows = inner.height.saturating_sub(6);
-    let rail_area = Rect {
-        x: inner.x,
-        y: inner.y + 2,
-        width: inner.width,
-        height: rail_body_rows,
-    };
-    let buf = frame.buffer_mut();
-    flow_paint_level_sequence(
-        buf,
-        rail_area,
-        scroll,
-        visible_width,
-        &screen.level_items,
-        0,
-        0,
-        app,
-        frame_width,
-        screen.unit,
-        ctx,
-    );
-    flow_fill_gaps_before_content(buf, rail_area, border_color, ctx.theme.dim);
-
-    let indicator_y = inner.y + inner.height.saturating_sub(4);
-    let neighbours = (
-        screen.level_neighbours.0.as_deref(),
-        screen.level_neighbours.1.as_deref(),
-    );
-    frame.render_widget(
-        Paragraph::new(pad_line_to_width(
-            flow_level_indicator_line(
-                &screen.level_items,
-                app,
-                frame_width,
-                scroll,
-                visible_width,
-                neighbours,
-                ctx,
-            ),
-            inner.width.saturating_sub(1) as usize,
-            ctx.theme.fg_muted,
-        )),
-        Rect {
-            x: inner.x + 1,
-            y: indicator_y,
-            width: inner.width.saturating_sub(1),
-            height: 1,
-        },
-    );
-    frame.render_widget(
-        Paragraph::new(flow_level_track_line(
-            &screen.level_items,
-            app,
-            frame_width,
-            scroll,
-            visible_width,
-            inner.width.saturating_sub(2) as usize,
-            ctx,
-        )),
-        Rect {
-            x: inner.x + 1,
-            y: indicator_y + 1,
-            width: inner.width.saturating_sub(1),
-            height: 1,
-        },
-    );
-    let sep_y = indicator_y + 2;
+    app.flow_scroll = app.flow_scroll.min(drawn.max_scroll);
+    // What `←→` and `↑↓` select next: only what is on the screen.
+    app.flow_phase_stations = drawn.stations;
+    app.flow_opened_rows = drawn.rows;
+    let sep_y = inner.y + inner.height.saturating_sub(2);
     frame.buffer_mut().set_string(
         inner.x,
         sep_y,
@@ -21154,14 +19180,6 @@ fn draw_flow(
     app.flow_has_selection = screen.selected_pass.is_some()
         || screen.selected_step.is_some()
         || screen.selected_decision.is_some();
-    // `←→`'s own station list for the next key, and `↑↓`'s own band
-    // lanes, both against the level the rail actually drew this
-    // redraw ([`oscilloscope_core::rail::flow_level_stations`]/
-    // [`oscilloscope_core::rail::flow_level_band_lane_paths`]) --
-    // one frame stale at worst, the same lifecycle `flow_rows`
-    // already has.
-    app.flow_lane_stations = oscilloscope_core::rail::flow_level_stations(&screen.level_items);
-    app.flow_band_lanes = oscilloscope_core::rail::flow_level_band_lane_paths(&screen.level_items);
     let sections = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
@@ -21195,7 +19213,7 @@ fn draw_flow(
 
     let body = sections[1];
     // §5: the Story pane needs 100 columns and 30 rows both -- the
-    // same tier the frames' own `flow--normal--80x24` drops it at.
+    // same tier the frame `flow--build--80x24` drops it at.
     let wide = full_area.width >= 100 && full_area.height >= 30;
     // Issue #704 rule 4: a plain station's own full-screen step
     // reads the same shared renderer the Signal's and Store's
@@ -21244,13 +19262,12 @@ fn draw_flow(
         .direction(Direction::Vertical)
         .constraints([Constraint::Min(5), Constraint::Length(panes_height)])
         .split(body);
-    draw_flow_level_rail_pane(
+    draw_flow_track_pane(
         frame,
         rows_split[0],
         screen,
         header,
         app,
-        full_area.width,
         ctx.theme.border_focused,
         ctx,
         now,
@@ -21957,7 +19974,7 @@ mod golden_tests {
         let screen = oscilloscope_core::screens::FlowScreen {
             rail: Default::default(),
             level: String::new(),
-            level_items: Vec::new(),
+            track: Default::default(),
             breadcrumb: Vec::new(),
             level_neighbours: (None, None),
             unit: 0,
@@ -22876,7 +20893,21 @@ mod golden_tests {
                 .first()
                 .map(|r| r.path.as_str())
                 .unwrap_or_default(),
-            &Default::default(),
+            oscilloscope_core::rail::build_level_track(
+                &rendered.unfolded_rows,
+                &flat,
+                &plan,
+                &rendered.header,
+                Some(state),
+                &zone,
+                &model,
+                now,
+                rendered
+                    .unfolded_rows
+                    .first()
+                    .map(|r| r.path.as_str())
+                    .unwrap_or_default(),
+            ),
         );
         let flow_step = flow_screen
             .selected_step
@@ -24587,7 +22618,21 @@ finally:
                 .first()
                 .map(|r| r.path.as_str())
                 .unwrap_or_default(),
-            &Default::default(),
+            oscilloscope_core::rail::build_level_track(
+                &rendered.unfolded_rows,
+                &oscilloscope_core::model::flatten_state(&state),
+                &plan,
+                &rendered.header,
+                Some(&state),
+                &test_zone(),
+                &model,
+                "2026-01-01T00:00:00Z",
+                rendered
+                    .unfolded_rows
+                    .first()
+                    .map(|r| r.path.as_str())
+                    .unwrap_or_default(),
+            ),
         );
         // 34 tall, not 30: issue #678's shared chrome reserves 4 of
         // those rows (header band, Totals, status line, key bar)
@@ -24924,7 +22969,21 @@ finally:
                 .first()
                 .map(|r| r.path.as_str())
                 .unwrap_or_default(),
-            &Default::default(),
+            oscilloscope_core::rail::build_level_track(
+                &rendered.unfolded_rows,
+                &oscilloscope_core::model::flatten_state(state.unwrap_or(&Value::Null)),
+                plan,
+                &rendered.header,
+                state,
+                &test_zone(),
+                model,
+                "2026-01-01T00:00:00Z",
+                rendered
+                    .unfolded_rows
+                    .first()
+                    .map(|r| r.path.as_str())
+                    .unwrap_or_default(),
+            ),
         );
         let mut app = App::new(engine == "watch");
         app.screen = oscilloscope_core::screens::Screen::Flow;
@@ -26545,6 +24604,39 @@ mod tape_frame_goldens {
         }
     }
 
+    /// How a drawn cell differs from the frame's, if it does.
+    fn cell_mismatch(
+        cell: &ratatui::buffer::Cell,
+        &(expected_ch, expected_style): &(char, MockCellStyle),
+    ) -> Option<String> {
+        let actual_bold = cell.modifier.contains(Modifier::BOLD);
+        let actual_dim = cell.modifier.contains(Modifier::DIM);
+        let actual_ch = cell.symbol().chars().next().unwrap_or(' ');
+        // Issue #695: a space cell's own foreground, weight
+        // and dimness are invisible -- a mockup's blank
+        // cells inherit the style of whatever text sits on
+        // the same row in another tile (`design/tui-design.md`
+        // doesn't draw them that way on purpose; it's an
+        // artefact of the grid the frames were authored on),
+        // so a space compares only its background and
+        // character here, never its fg/bold/dim.
+        let mismatch = if expected_ch == ' ' {
+            actual_ch != expected_ch || cell.bg != expected_style.bg
+        } else {
+            actual_ch != expected_ch
+                || cell.fg != expected_style.fg
+                || cell.bg != expected_style.bg
+                || actual_bold != expected_style.bold
+                || actual_dim != expected_style.dim
+        };
+        mismatch.then(|| {
+            format!(
+                "got {actual_ch:?} fg={:?} bg={:?} bold={actual_bold} dim={actual_dim} -- want {expected_ch:?} fg={:?} bg={:?} bold={} dim={}",
+                cell.fg, cell.bg, expected_style.fg, expected_style.bg, expected_style.bold, expected_style.dim
+            )
+        })
+    }
+
     /// Compares `buffer` against `mock` cell for cell, panicking with
     /// every mismatch found (not just the first) so a real divergence
     /// is reported all at once.
@@ -26567,33 +24659,9 @@ mod tape_frame_goldens {
                 if allowed_cells.contains(&(x, y)) {
                     continue;
                 }
-                let cell = &buffer[(x, y)];
-                let (expected_ch, expected_style) = mock.cells[y as usize][x as usize];
-                let actual_bold = cell.modifier.contains(Modifier::BOLD);
-                let actual_dim = cell.modifier.contains(Modifier::DIM);
-                let actual_ch = cell.symbol().chars().next().unwrap_or(' ');
-                // Issue #695: a space cell's own foreground, weight
-                // and dimness are invisible -- a mockup's blank
-                // cells inherit the style of whatever text sits on
-                // the same row in another tile (`design/tui-design.md`
-                // doesn't draw them that way on purpose; it's an
-                // artefact of the grid the frames were authored on),
-                // so a space compares only its background and
-                // character here, never its fg/bold/dim.
-                let mismatch = if expected_ch == ' ' {
-                    actual_ch != expected_ch || cell.bg != expected_style.bg
-                } else {
-                    actual_ch != expected_ch
-                        || cell.fg != expected_style.fg
-                        || cell.bg != expected_style.bg
-                        || actual_bold != expected_style.bold
-                        || actual_dim != expected_style.dim
-                };
-                if mismatch {
-                    mismatches.push(format!(
-                        "({x},{y}): got {actual_ch:?} fg={:?} bg={:?} bold={actual_bold} dim={actual_dim} -- want {expected_ch:?} fg={:?} bg={:?} bold={} dim={}",
-                        cell.fg, cell.bg, expected_style.fg, expected_style.bg, expected_style.bold, expected_style.dim
-                    ));
+                let expected = &mock.cells[y as usize][x as usize];
+                if let Some(how) = cell_mismatch(&buffer[(x, y)], expected) {
+                    mismatches.push(format!("({x},{y}): {how}"));
                 }
             }
         }
@@ -31023,62 +29091,27 @@ mod tape_frame_goldens {
                 .first()
                 .map(|r| r.path.as_str())
                 .unwrap_or_default(),
-            &Default::default(),
+            oscilloscope_core::rail::build_level_track(
+                &rendered.unfolded_rows,
+                &flat,
+                plan,
+                &rendered.header,
+                Some(state),
+                &frame_zone(),
+                &model,
+                now,
+                rendered
+                    .unfolded_rows
+                    .first()
+                    .map(|r| r.path.as_str())
+                    .unwrap_or_default(),
+            ),
         );
         (rendered, flow_screen)
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn assert_flow_frame(
-        name: &str,
-        width: u16,
-        height: u16,
-        rendered: &RenderState,
-        flow_screen: &oscilloscope_core::screens::FlowScreen,
-        now: &str,
-        app: &mut App,
-        allowed_cells: &[(u16, u16)],
-    ) {
-        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
-        let mock = parse_mock(name, &theme);
-        let zone = frame_zone();
-        app.screen = oscilloscope_core::screens::Screen::Flow;
-        let ctx = DrawCtx {
-            theme: &theme,
-            theme_banner: None,
-            zone: &zone,
-            no_animation: true,
-        };
-        let backend = TestBackend::new(width, height);
-        let mut terminal = Terminal::new(backend).unwrap();
-        terminal
-            .draw(|f| {
-                draw(
-                    f,
-                    rendered,
-                    None,
-                    &[],
-                    app,
-                    None,
-                    &ctx,
-                    0,
-                    now,
-                    None,
-                    None,
-                    Some(flow_screen),
-                    None,
-                    None,
-                )
-            })
-            .unwrap();
-        assert_matches_mock(terminal.backend().buffer(), &mock, name, allowed_cells);
-    }
-
-    /// The levels fixture's own screen, at `host` (`oscilloscope_core::
-    /// level::choose_level`'s own choice, hand-picked here rather than
-    /// recomputed, since both new design frames are each recorded at
-    /// one exact moment), with `selected_path` the Selected pane's own
-    /// focus -- never `None`, both new frames always have one.
+    /// The levels fixture's own screen, at `host`, with `selected_path` the Selected pane's own
+    /// focus -- never `None`, every caller has one.
     #[allow(clippy::too_many_arguments)]
     fn build_levels_flow_screen(
         which: &str,
@@ -31129,9 +29162,70 @@ mod tape_frame_goldens {
             rendered.header.run_end_ts.as_deref(),
             &now,
             host,
-            &Default::default(),
+            oscilloscope_core::rail::build_level_track(
+                &rendered.unfolded_rows,
+                &flat,
+                &plan,
+                &rendered.header,
+                Some(&state),
+                &frame_zone(),
+                &model,
+                &now,
+                host,
+            ),
         );
         (rendered, flow_screen, now)
+    }
+
+    /// The lists `←→` and `↑↓` move over, once the screen is drawn.
+    fn flow_lists_drawn(
+        rendered: &RenderState,
+        screen: &oscilloscope_core::screens::FlowScreen,
+        now: &str,
+        (width, height): (u16, u16),
+    ) -> App {
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let zone = frame_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let mut app = App::new(false);
+        app.screen = oscilloscope_core::screens::Screen::Flow;
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal
+            .draw(|f| {
+                let area = f.area();
+                draw_flow(
+                    f,
+                    area,
+                    screen,
+                    &rendered.header,
+                    &mut app,
+                    None,
+                    &ctx,
+                    0,
+                    now,
+                );
+            })
+            .unwrap();
+        app
+    }
+
+    /// At 120×30 `Start` gives way and `build`'s two lanes only count
+    /// seven and nine of their calls; the keys pass over them.
+    #[test]
+    fn flow_keys_reach_only_what_is_drawn() {
+        let (rendered, screen, now) = build_lanes_flow_screen("build", None);
+        let app = flow_lists_drawn(&rendered, &screen, &now, (187, 61));
+        let all = (app.flow_phase_stations, app.flow_opened_rows);
+        assert_eq!(all.0.first().map(String::as_str), Some("prime"));
+        let app = flow_lists_drawn(&rendered, &screen, &now, (120, 30));
+        assert_eq!(app.flow_phase_stations, all.0[1..]);
+        assert_eq!(app.flow_opened_rows.len() + 7 + 9, all.1.len());
+        assert!(app.flow_opened_rows.iter().all(|path| all.1.contains(path)));
     }
 
     /// Issue #908: on the run's own level, `←` from the first station
@@ -31142,8 +29236,10 @@ mod tape_frame_goldens {
     #[test]
     fn flow_left_from_the_first_station_reaches_start() {
         use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-        let (_, flow_screen, _) = build_levels_flow_screen("nested", 17.5, "prime", "prime");
-        let stations = oscilloscope_core::rail::flow_level_stations(&flow_screen.level_items);
+        let (rendered, flow_screen, now) =
+            build_levels_flow_screen("nested", 17.5, "prime", "prime");
+        let stations =
+            flow_lists_drawn(&rendered, &flow_screen, &now, (187, 61)).flow_phase_stations;
         assert_eq!(
             stations.first().map(String::as_str),
             Some("prime"),
@@ -31165,7 +29261,7 @@ mod tape_frame_goldens {
         app.screen = oscilloscope_core::screens::Screen::Flow;
         app.follow = true;
         app.selected_path = Some(stations[1].clone());
-        app.flow_lane_stations = stations.clone();
+        app.flow_phase_stations = stations.clone();
         let press = |app: &mut App, code: KeyCode| {
             app.handle_key(
                 KeyEvent::new(code, KeyModifiers::NONE),
@@ -31189,66 +29285,385 @@ mod tape_frame_goldens {
         assert_eq!(app.selected_path.as_deref(), Some(stations[1].as_str()));
     }
 
-    #[test]
-    fn flow_nested_187x61_matches_the_frame() {
-        let (rendered, flow_screen, now) = build_levels_flow_screen(
-            "nested",
-            17.5,
-            "prime.rounds.iter_1.round.items.iter_1.check",
-            "prime.rounds.iter_1.round.items.iter_1",
+    fn lanes_fixture_dir() -> std::path::PathBuf {
+        fixtures_dir().join("lanes")
+    }
+
+    /// The lanes fixture's own moment `which`, its clock held at
+    /// `taken-at`, after the ten earlier runs in its history; the
+    /// followed row is selected unless `selected` names another.
+    fn build_lanes_flow_screen(
+        which: &str,
+        selected: Option<&str>,
+    ) -> (RenderState, oscilloscope_core::screens::FlowScreen, String) {
+        use oscilloscope_core::model::{ProcessState, RunModel};
+        let dir = lanes_fixture_dir();
+        let program = oscilloscope_core::plan::compile(
+            &dir.join("change.yml"),
+            Some(&dir.join("config.json")),
+            &indexmap::IndexMap::new(),
+        )
+        .unwrap_or_else(|e| panic!("lanes/change.yml doesn't compile: {e}"));
+        let plan = oscilloscope_core::plan::PlanTree::from_program(&program);
+        let history_dir = tempfile::tempdir().unwrap();
+        for n in 1..=10 {
+            let state = load_json(&dir.join(format!("hist/run-h{n}/state.live.json")));
+            let mut model = RunModel::new();
+            model.observe(&state, &plan, ProcessState::exited(false));
+            let record = oscilloscope_core::history::build_record(
+                "change.yml",
+                None,
+                None,
+                Some("cof"),
+                &state,
+                &model,
+                &plan,
+            )
+            .unwrap_or_else(|| panic!("run-h{n}: not a finished, recordable run"));
+            oscilloscope_core::history::append_record(history_dir.path(), "change.yml", &record)
+                .unwrap();
+        }
+        let history = crate::history_io::HistoryHandle::for_run(
+            Some(history_dir.path().to_path_buf()),
+            "change.yml".to_string(),
+            None,
+            None,
         );
-        let mut app = App::new(false);
-        app.follow = true;
-        assert_flow_frame(
-            "flow--nested--187x61",
-            187,
-            61,
-            &rendered,
-            &flow_screen,
+        let moment = dir.join("cof").join(which);
+        let state = load_json(&moment.join("state.live.json"));
+        let taken: f64 = std::fs::read_to_string(moment.join("taken-at"))
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let now = chrono::DateTime::from_timestamp_millis((taken * 1000.0).round() as i64)
+            .unwrap()
+            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        let events: Vec<serde_json::Value> = std::fs::read_to_string(moment.join("events.jsonl"))
+            .unwrap()
+            .lines()
+            .filter(|l| !l.is_empty())
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        let mut model = RunModel::new();
+        let story = build_story_lines(&events, &state, &plan, &mut model, false);
+        let mut rendered = oscilloscope_core::render::build_folded(
+            "change.yml",
+            "watch",
+            &plan,
+            &mut model,
+            Some(&state),
+            ProcessState::Running,
+            0.0,
             &now,
-            &mut app,
             &[],
+            true,
+            &Default::default(),
+        );
+        crate::history_io::apply_history_eta(
+            &history,
+            &mut rendered.header,
+            Some(&state),
+            &plan,
+            &now,
+        );
+        let flat = oscilloscope_core::model::flatten_state(&state);
+        let track = oscilloscope_core::rail::build_level_track(
+            &rendered.unfolded_rows,
+            &flat,
+            &plan,
+            &rendered.header,
+            Some(&state),
+            &frame_zone(),
+            &model,
+            &now,
+            "prime",
+        );
+        let selected = selected
+            .or_else(|| oscilloscope_core::track::followed_row(&track))
+            .map(str::to_string);
+        let flow_screen = oscilloscope_core::screens::build_flow(
+            &rendered.unfolded_rows,
+            &rendered.rows,
+            &flat,
+            &plan,
+            &model,
+            &rendered.header,
+            Some(&state),
+            &story,
+            selected.as_deref(),
+            &frame_zone(),
+            rendered.header.run_end_ts.as_deref(),
+            &now,
+            "prime",
+            track,
+        );
+        (rendered, flow_screen, now)
+    }
+
+    /// Compares the whole screen with a frame. Inside the Flow pane
+    /// `decision_rows` are the frame's rows of decisions under their
+    /// phase and `blank_rows` those of a lone agent and `ahead`; the
+    /// pane is drawn again without the first kind's height, so every
+    /// other row keeps its place; osi draws no usual times (issue
+    /// #941): right of a waiting phase the track is compared without
+    /// its padding, and `of ~`/`~`/`runs` figures not at all, nor the
+    /// ETA they give. The key bar is compared without `t Timeline`.
+    /// Nor does it draw what issue #956 adds: a running run's cost on
+    /// the Totals row, and the items that name a step on the status
+    /// line, which is compared from the step's own name on.
+    fn assert_lanes_frame(
+        name: &str,
+        (which, selected): (&str, Option<&str>),
+        decision_rows: std::ops::Range<u16>,
+        blank_rows: std::ops::Range<u16>,
+    ) {
+        let (rendered, screen, now) = build_lanes_flow_screen(which, selected);
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let mock = parse_mock(name, &theme);
+        let zone = frame_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let mut app = App::new(false);
+        app.follow = selected.is_none();
+        let mut pane = 1;
+        while mock.cells[pane as usize][0].0 != '╰' {
+            pane += 1;
+        }
+        let height = pane - decision_rows.len() as u16;
+        let mut terminal = Terminal::new(TestBackend::new(mock.width, height)).unwrap();
+        terminal
+            .draw(|f| {
+                let area = f.area();
+                draw_flow_track_pane(
+                    f,
+                    area,
+                    &screen,
+                    &rendered.header,
+                    &mut app,
+                    theme.border_focused,
+                    &ctx,
+                    &now,
+                )
+            })
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        let row_of = |y: u16| -> String {
+            (0..mock.width)
+                .map(|x| buffer[(x, y)].symbol().to_string())
+                .collect()
+        };
+        let mut wrong = Vec::new();
+        let frame_rows = (1..=pane).filter(|y| !decision_rows.contains(y));
+        for (y, frame_y) in frame_rows.enumerate() {
+            let y = y as u16;
+            if blank_rows.contains(&frame_y) {
+                continue;
+            }
+            let want = &mock.cells[frame_y as usize];
+            let text: String = want.iter().map(|c| c.0).collect();
+            let is = |s: &str| text.contains(s);
+            let station_row = is(" ── ") && is("report");
+            let figures = frame_y > 1 && {
+                let above: String = mock.cells[frame_y as usize - 1]
+                    .iter()
+                    .map(|c| c.0)
+                    .collect();
+                let above2: String = mock.cells[frame_y as usize - 2]
+                    .iter()
+                    .map(|c| c.0)
+                    .collect();
+                [above, above2]
+                    .iter()
+                    .any(|a| a.contains(" ── ") && a.contains("report"))
+            };
+            // The last column of the track no usual figure moves.
+            let fixed = if station_row || figures {
+                screen_running_end(&mock, frame_y)
+            } else {
+                mock.width
+            };
+            if station_row {
+                let squeeze = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ");
+                assert_eq!(squeeze(&row_of(y)), squeeze(&text), "{name}: row {frame_y}");
+            }
+            for x in 0..mock.width {
+                if x >= fixed || (is(" Totals ") && x >= totals_eta_column(&text)) {
+                    continue;
+                }
+                let (ch, style) = &want[x as usize];
+                let cell = &buffer[(x, y)];
+                let got = cell.symbol().chars().next().unwrap_or(' ');
+                let same = got == *ch
+                    && (got == ' '
+                        || (cell.fg == style.fg
+                            && cell.modifier.contains(Modifier::BOLD) == style.bold));
+                if !same {
+                    wrong.push(frame_y);
+                    break;
+                }
+            }
+            if wrong.last() == Some(&frame_y) {
+                eprintln!("row {frame_y}\n want {text}\n got  {}", row_of(y));
+            }
+        }
+        assert!(wrong.is_empty(), "{name}: rows {wrong:?} differ");
+
+        let mut app = App::new(false);
+        app.follow = selected.is_none();
+        app.screen = oscilloscope_core::screens::Screen::Flow;
+        let mut whole = Terminal::new(TestBackend::new(mock.width, mock.height)).unwrap();
+        whole
+            .draw(|f| {
+                draw(
+                    f,
+                    &rendered,
+                    None,
+                    &[],
+                    &mut app,
+                    None,
+                    &ctx,
+                    0,
+                    &now,
+                    None,
+                    None,
+                    Some(&screen),
+                    None,
+                    None,
+                )
+            })
+            .unwrap();
+        let buffer = whole.backend().buffer();
+        let want_row = |y: u16| -> String { mock.cells[y as usize].iter().map(|c| c.0).collect() };
+        let got_row = |y: u16| -> String {
+            (0..mock.width)
+                .map(|x| buffer[(x, y)].symbol().to_string())
+                .collect()
+        };
+        let words = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ");
+        let column = |t: &str, what: &str| -> u16 {
+            let at = t
+                .find(what)
+                .unwrap_or_else(|| panic!("{name}: no {what:?} in {t:?}"));
+            t[..at].chars().count() as u16
+        };
+        let edge = mock.width - 1;
+        let totals = (1..pane)
+            .find(|&y| want_row(y).starts_with("│ Totals "))
+            .unwrap_or_else(|| panic!("{name}: no Totals row"));
+        let key_bar = mock.height - 1;
+        let keys = want_row(key_bar);
+        assert_eq!(
+            words(&got_row(key_bar)),
+            words(&keys.replace("t Timeline", "")),
+            "{name}: key bar"
+        );
+        assert!(got_row(totals).contains(" Cost —"), "{name}: Totals row");
+        let status_line = mock.height - 2;
+        // The glyph is three cells wide; the step's own name follows it,
+        // or the names of what the step is in.
+        let step = |t: &str| {
+            t.rfind(" › ")
+                .map_or(3, |at| t[..at].chars().count() as u16 + 3)
+        };
+        let (want_line, got_line) = (want_row(status_line), got_row(status_line));
+        let (want_step, got_step) = (step(&want_line), step(&got_line));
+        let from = |t: &str, x: u16| t.chars().skip(x as usize).collect::<String>();
+        assert_eq!(
+            from(&got_line, got_step).trim_end(),
+            from(&want_line, want_step).trim_end(),
+            "{name}: status line"
+        );
+        let wrong: Vec<String> = (want_step..mock.width)
+            .zip(got_step..mock.width)
+            .filter_map(|(want_x, got_x)| {
+                let want = &mock.cells[status_line as usize][want_x as usize];
+                let how = cell_mismatch(&buffer[(got_x, status_line)], want)?;
+                Some(format!("({got_x},{status_line}): {how}"))
+            })
+            .collect();
+        assert!(
+            wrong.is_empty(),
+            "{name}: status line:\n{}",
+            wrong.join("\n")
+        );
+        let mut skipped: Vec<(u16, std::ops::Range<u16>)> =
+            (2..totals - 1).map(|y| (y, 1..edge)).collect();
+        skipped.push((totals, totals_eta_column(&want_row(totals))..edge));
+        // Compared above, each from its own step's name on.
+        skipped.push((status_line, 3..mock.width));
+        skipped.push((
+            key_bar,
+            column(&keys, "t Timeline")..column(&keys, "? Help"),
+        ));
+        // The frame files leave these rows' last blank unstyled.
+        skipped.extend([(0, edge..mock.width), (key_bar, edge..mock.width)]);
+        // The frames' pass pane titles a pass `pass 1` and runs a key
+        // into its value; §2.3 titles it by the pass's item and gives
+        // the keys a column of their own (issue #947). Its title and
+        // first three rows are left out until the frames show that.
+        if let Some(y) =
+            (0..mock.height).find(|&y| want_row(y).contains("Pass 1 · pass 1 · Selected"))
+        {
+            let right = want_row(y).chars().position(|c| c == '╮').unwrap_or(1) as u16;
+            skipped.extend((y..y + 4).map(|y| (y, 1..right)));
+        }
+        let cells: Vec<(u16, u16)> = skipped
+            .into_iter()
+            .flat_map(|(y, columns)| columns.map(move |x| (x, y)))
+            .collect();
+        assert_matches_mock(buffer, &mock, name, &cells);
+    }
+
+    #[test]
+    fn flow_build_187x61_matches_the_frame() {
+        assert_lanes_frame("flow--build--187x61", ("build", None), 7..9, 0..0);
+    }
+
+    #[test]
+    fn flow_check_187x61_matches_the_frame() {
+        assert_lanes_frame("flow--check--187x61", ("check", None), 7..10, 0..0);
+    }
+
+    /// The agent's own row and the rows under it, and `ahead`, are
+    /// the lone agent's.
+    #[test]
+    fn flow_verify_187x61_matches_the_frame() {
+        assert_lanes_frame(
+            "flow--verify--187x61",
+            ("verify", Some("prime.report")),
+            7..12,
+            13..34,
         );
     }
 
     #[test]
-    fn flow_parallel_187x61_matches_the_frame() {
-        let (rendered, flow_screen, now) =
-            build_levels_flow_screen("parallel", 25.5, "prime.prep.tests", "prime");
-        let mut app = App::new(false);
-        app.follow = true;
-        assert_flow_frame(
-            "flow--parallel--187x61",
-            187,
-            61,
-            &rendered,
-            &flow_screen,
-            &now,
-            &mut app,
-            &[],
-        );
+    fn flow_build_120x30_matches_the_frame() {
+        assert_lanes_frame("flow--build--120x30", ("build", None), 0..0, 0..0);
     }
 
-    #[test]
-    fn flow_nested_120x30_matches_the_frame() {
-        let (rendered, flow_screen, now) = build_levels_flow_screen(
-            "nested",
-            17.5,
-            "prime.rounds.iter_1.round.items.iter_1.check",
-            "prime.rounds.iter_1.round.items.iter_1",
-        );
-        let mut app = App::new(false);
-        app.follow = true;
-        assert_flow_frame(
-            "flow--nested--120x30",
-            120,
-            30,
-            &rendered,
-            &flow_screen,
-            &now,
-            &mut app,
-            &[],
-        );
+    /// Where the running phase's own figures start on the frame's
+    /// track: right of it every column depends on usual times.
+    fn screen_running_end(mock: &MockFrame, frame_y: u16) -> u16 {
+        let text = |y: u16| -> Vec<char> { mock.cells[y as usize].iter().map(|c| c.0).collect() };
+        let stations = (frame_y.saturating_sub(2)..=frame_y)
+            .find(|&y| text(y).iter().collect::<String>().contains(" ── "))
+            .unwrap();
+        let running = text(stations).iter().position(|&c| c == '●').unwrap() as u16;
+        running + if frame_y == stations + 2 { 0 } else { 6 }
+    }
+
+    /// The Totals row's ETA is drawn from the phases' usual times.
+    fn totals_eta_column(text: &str) -> u16 {
+        text.chars()
+            .collect::<Vec<_>>()
+            .windows(4)
+            .position(|w| w == [' ', 'E', 'T', 'A'])
+            .unwrap_or(0) as u16
     }
 
     /// Issue #933: a run osi couldn't compile a plan for says so on
@@ -31387,11 +29802,11 @@ mod tape_frame_goldens {
             .collect()
     }
 
-    /// Issue #937: two passes inside a loop with a long name keep the
-    /// band's closing column whole, each with its own `N of M`, at
-    /// every terminal width.
+    /// Issue #937: two lanes whose own step is a loop with a long name
+    /// end inside the pane's edge at every terminal width, and read
+    /// their `N of M` where it fits.
     #[test]
-    fn a_band_of_passes_inside_a_long_named_loop_stays_inside_its_edge() {
+    fn lanes_with_a_long_named_loop_stay_inside_the_panes_edge() {
         let plan = plan_of(
             r#"
 effects:
@@ -31438,74 +29853,21 @@ effects:
         for size in [(80, 30), (120, 30), (187, 61)] {
             let mut app = App::new(false);
             app.follow = true;
-            // Below 100 columns a band starts folded.
-            app.flow_lanes_open.insert("prime.fan".to_string(), 2);
             let rows = flow_screen_rows(&plan, &state, "2026-01-01T00:00:05Z", &mut app, size);
-            let lane = |count: &str| {
-                rows.iter()
-                    .find(|r| r.contains('\u{27f3}') && r.contains(count))
-                    .unwrap_or_else(|| panic!("no lane reads {count}: {rows:#?}"))
-            };
-            let (first, last) = (lane("17 of 30"), lane("9 of 30"));
-            assert!(
-                first.contains("\u{27f3} edit_e\u{22ef} 17 of 30\u{2550}\u{2569}\u{2550}\u{2550} "),
-                "{size:?}: {rows:#?}"
-            );
-            assert!(
-                last.contains("\u{27f3} edit_ev\u{22ef} 9 of 30\u{2550}\u{255d} "),
-                "{size:?}: {rows:#?}"
-            );
-            let column = |row: &str, joint: char| row.chars().position(|c| c == joint);
-            assert_eq!(
-                column(first, '\u{2569}'),
-                column(last, '\u{255d}'),
-                "{size:?}: {rows:#?}"
-            );
+            for (name, count) in [(" pass 1 ", "16 of 30"), (" pass 2 ", "8 of 30")] {
+                let lane = rows
+                    .iter()
+                    .find(|r| r.contains(name))
+                    .unwrap_or_else(|| panic!("no{name}lane: {rows:#?}"));
+                assert!(lane.contains("\u{25cf} edit_"), "{lane}");
+                assert_eq!(lane.chars().count(), size.0 as usize, "{lane}");
+                assert!(lane.ends_with('\u{2502}'), "{lane}");
+                assert_eq!(lane.contains(count), size.0 >= 120, "{lane}");
+            }
         }
     }
 
-    /// Issue #945: a model-mode condition keeps its spaces on its
-    /// station, across a newline too; a CEL one is drawn without any.
-    #[test]
-    fn a_model_mode_conditions_station_keeps_its_spaces() {
-        let station_text = |condition: &str| {
-            let plan = plan_of(&format!(
-                r#"
-interface:
-  inputs:
-    request: {{type: string, default: "x"}}
-effects:
-  - name: gate
-    type: if
-    if: {condition}
-    then:
-      - name: act
-        type: tool
-        provider: shell
-        params: {{command: "true", allowed_commands: ["true"]}}
-"#
-            ));
-            let state = serde_json::json!({"prime": {"value": null, "meta": {
-                "created_at": "2026-01-01T00:00:00Z",
-            }}});
-            let mut app = App::new(false);
-            app.follow = true;
-            flow_screen_rows(&plan, &state, "2026-01-01T00:00:01Z", &mut app, (120, 30)).join("\n")
-        };
-        for template in [
-            "Does this request touch more than one file? {{input.request}}",
-            "Does\\n\\n  this request touch more than one file?",
-        ] {
-            let screen = station_text(&format!("{{mode: model, template: \"{template}\"}}"));
-            assert!(screen.contains("Does this\u{2026}"), "{screen}");
-        }
-        let screen = station_text(r#"{mode: cel, expr: "state.input.request != 'y'"}"#);
-        assert!(screen.contains("state.inp\u{2026}"), "{screen}");
-        let screen = station_text(r#"{mode: cel, expr: "1 != 2"}"#);
-        assert!(screen.contains("1!=2"), "{screen}");
-    }
-
-    /// Issue #944: two finished passes of a tree loop, each lane with
+    /// Issue #944: two finished passes of a running tree loop, each lane with
     /// the time from its first step's start to its last step's end.
     #[test]
     fn a_finished_passs_lane_reads_how_long_its_steps_took() {
@@ -31515,7 +29877,7 @@ effects:
   - name: names
     type: tool
     provider: json
-    params: {mode: parse, input: "[1, 2]"}
+    params: {mode: parse, input: "[1, 2, 3]"}
   - name: repos
     type: loop
     flow: tree
@@ -31541,27 +29903,28 @@ effects:
         let state = serde_json::json!({"prime": {
             "value": null,
             "meta": {"created_at": at(0)},
-            "names": {"value": [1, 2], "meta": {
+            "names": {"value": [1, 2, 3], "meta": {
                 "created_at": at(0), "completed_at": at(0), "provider": "json",
             }},
             "repos": {
                 "value": null,
                 "meta": {
-                    "created_at": at(0), "completed_at": at(50), "mode": "each",
-                    "progress": {"done": 2, "total": 2},
+                    "created_at": at(0), "mode": "each",
+                    "progress": {"done": 2, "total": 3},
                 },
                 "iter_0": {"edit": step(0, 20), "check": step(20, 45)},
                 "iter_1": {"edit": step(3, 30), "check": step(31, 50)},
+                "iter_2": {"edit": {"value": null, "meta": {"created_at": at(46), "provider": "shell"}}},
             },
         }});
         let mut app = App::new(false);
         app.follow = true;
         let rows = flow_screen_rows(&plan, &state, &at(51), &mut app, (120, 30));
-        for (joint, time) in [('\u{2566}', "45.0s "), ('\u{255a}', "47.0s ")] {
+        for (name, time) in [(" pass 1 ", "45.0s "), (" pass 2 ", "47.0s ")] {
             let lane = rows
                 .iter()
-                .find(|r| r.contains(joint))
-                .unwrap_or_else(|| panic!("no {joint} lane: {rows:#?}"));
+                .find(|r| r.contains(name))
+                .unwrap_or_else(|| panic!("no{name}lane: {rows:#?}"));
             assert!(lane.contains(time), "{lane}");
         }
     }
@@ -31642,182 +30005,32 @@ effects:
         }
     }
 
+    /// `←→`/`↑↓` with follow off, or once the run has ended,
+    /// select only what the rail actually drew for this level
+    /// (`screen.track`), never a station or a pass of some other
+    /// level, which the whole-run rail (`screen.rail`) still names
+    /// at a nested host.
     #[test]
-    fn flow_nested_80x24_matches_the_frame() {
+    fn flow_lane_and_station_lists_come_from_the_level_the_rail_drew_not_the_whole_run() {
         let (rendered, flow_screen, now) = build_levels_flow_screen(
             "nested",
             17.5,
             "prime.rounds.iter_1.round.items.iter_1.check",
             "prime.rounds.iter_1.round.items.iter_1",
         );
-        let mut app = App::new(false);
-        app.follow = true;
-        assert_flow_frame(
-            "flow--nested--80x24",
-            80,
-            24,
-            &rendered,
-            &flow_screen,
-            &now,
-            &mut app,
-            &[],
-        );
-    }
-
-    #[test]
-    fn flow_parallel_120x30_matches_the_frame() {
-        let (rendered, flow_screen, now) =
-            build_levels_flow_screen("parallel", 25.5, "prime.prep.tests", "prime");
-        let mut app = App::new(false);
-        app.follow = true;
-        assert_flow_frame(
-            "flow--parallel--120x30",
-            120,
-            30,
-            &rendered,
-            &flow_screen,
-            &now,
-            &mut app,
-            &[],
-        );
-    }
-
-    #[test]
-    fn flow_parallel_80x24_matches_the_frame() {
-        let (rendered, flow_screen, now) =
-            build_levels_flow_screen("parallel", 25.5, "prime.prep.tests", "prime");
-        let mut app = App::new(false);
-        app.follow = true;
-        assert_flow_frame(
-            "flow--parallel--80x24",
-            80,
-            24,
-            &rendered,
-            &flow_screen,
-            &now,
-            &mut app,
-            &[],
-        );
-    }
-
-    /// `←→`/`↑↓` with follow off, or once the run has ended,
-    /// select only what the rail actually drew for this level
-    /// (`screen.level_items`) -- never a station or a pass
-    /// belonging to some other level of the whole run, which the
-    /// whole-run rail (`screen.rail`) still names at a nested host:
-    /// `app.flow_lane_stations`/`flow_band_lanes` come from
-    /// `screen.level_items`, whose own flattened stations differ
-    /// from `screen.rail`'s.
-    #[test]
-    fn flow_lane_and_station_lists_come_from_the_level_the_rail_drew_not_the_whole_run() {
-        let (_rendered, flow_screen, _now) = build_levels_flow_screen(
-            "nested",
-            17.5,
-            "prime.rounds.iter_1.round.items.iter_1.check",
-            "prime.rounds.iter_1.round.items.iter_1",
-        );
-        let mut app = App::new(false);
-        app.flow_lane_stations =
-            oscilloscope_core::rail::flow_level_stations(&flow_screen.level_items);
-        app.flow_band_lanes =
-            oscilloscope_core::rail::flow_level_band_lane_paths(&flow_screen.level_items);
+        let app = flow_lists_drawn(&rendered, &flow_screen, &now, (187, 61));
         let whole_run_stations = oscilloscope_core::rail::lane_stations(&flow_screen.rail, None);
         assert_ne!(
-            app.flow_lane_stations, whole_run_stations,
+            app.flow_phase_stations, whole_run_stations,
             "a nested level's own stations are a different, shorter list than the whole run's"
         );
         let level = "prime.rounds.iter_1.round.items.iter_1";
-        for path in &app.flow_lane_stations {
+        for path in &app.flow_phase_stations {
             assert!(
                 path == level || path.starts_with(&format!("{level}.")),
                 "{path} is outside the level the rail drew"
             );
         }
-    }
-
-    #[test]
-    fn flow_normal_120x30_matches_the_frame() {
-        let plan = demo_plan();
-        let (_history_dir, history) = demo_history();
-        let now = RUN2_FROZEN_NOW;
-        let (state, events) = run2_frozen_at_3_62s();
-        let (rendered, flow_screen) = build_flow_screen(
-            &plan,
-            &history,
-            &state,
-            &events,
-            oscilloscope_core::model::ProcessState::Running,
-            now,
-            "cof 0.1.0",
-        );
-        let mut app = App::new(false);
-        assert_flow_frame(
-            "flow--normal--120x30",
-            120,
-            30,
-            &rendered,
-            &flow_screen,
-            now,
-            &mut app,
-            &SIGNAL_STATUS_LINE_READS_AN_EARLIER_STEP_120X30,
-        );
-    }
-
-    #[test]
-    fn flow_folded_120x30_matches_the_frame() {
-        let plan = demo_plan();
-        let (_history_dir, history) = demo_history();
-        let now = RUN2_FROZEN_NOW;
-        let (state, events) = run2_frozen_at_3_62s();
-        let (rendered, flow_screen) = build_flow_screen(
-            &plan,
-            &history,
-            &state,
-            &events,
-            oscilloscope_core::model::ProcessState::Running,
-            now,
-            "cof 0.1.0",
-        );
-        let mut app = App::new(false);
-        app.flow_lanes_open.insert("prime.drafts".to_string(), 0);
-        assert_flow_frame(
-            "flow--folded--120x30",
-            120,
-            30,
-            &rendered,
-            &flow_screen,
-            now,
-            &mut app,
-            &SIGNAL_STATUS_LINE_READS_AN_EARLIER_STEP_120X30,
-        );
-    }
-
-    #[test]
-    fn flow_normal_80x24_matches_the_frame() {
-        let plan = demo_plan();
-        let (_history_dir, history) = demo_history();
-        let now = RUN2_FROZEN_NOW;
-        let (state, events) = run2_frozen_at_3_62s();
-        let (rendered, flow_screen) = build_flow_screen(
-            &plan,
-            &history,
-            &state,
-            &events,
-            oscilloscope_core::model::ProcessState::Running,
-            now,
-            "cof 0.1.0",
-        );
-        let mut app = App::new(false);
-        assert_flow_frame(
-            "flow--normal--80x24",
-            80,
-            24,
-            &rendered,
-            &flow_screen,
-            now,
-            &mut app,
-            &SIGNAL_STATUS_LINE_READS_AN_EARLIER_STEP_80X24,
-        );
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -33195,9 +31408,13 @@ effects:
             no_animation: true,
         };
         let mut symbols = std::collections::HashSet::new();
-        for name in ["flow--normal--120x30", "flow--folded--120x30"] {
+        for name in ["flow--build--120x30", "flow--check--187x61"] {
             symbols.extend(symbols_in_mock(name, &theme));
         }
+        // A running run's cost isn't drawn (issue #956).
+        symbols.remove(&'≥');
+        // The selected call's own pane has `▸` before its reply.
+        symbols.remove(&'▸');
         let key_text = lines_text(&flatten_help_blocks(&flow_help_key_rows(&ctx, 50, 72)));
         for ch in symbols {
             assert!(
@@ -33783,9 +32000,9 @@ effects:
             .unwrap();
         let text = terminal.backend().to_string();
         assert!(text.contains("Help") && text.contains("Flow"), "{text}");
-        assert!(text.contains("select a station"), "{text}");
-        assert!(text.contains("select a pass"), "{text}");
-        assert!(text.contains("open / fold loop lanes"), "{text}");
+        assert!(text.contains("select a phase"), "{text}");
+        assert!(text.contains("select a lane or call"), "{text}");
+        assert!(text.contains("previous · next pass"), "{text}");
         assert!(
             !text.contains("fold on/off"),
             "not the generic list:\n{text}"
@@ -33798,12 +32015,11 @@ effects:
             !text.contains("collapse / expand a row"),
             "not the old tree-era list:\n{text}"
         );
-        // Issue #738: stations, folded lanes, the token bar and
-        // Following.
+        // Issue #738: stations, lanes, the token bar and Now.
         assert!(text.contains("Key"), "expected a Key section:\n{text}");
         assert!(
-            text.contains("decision · loop station") && text.contains("folded lanes, N more"),
-            "expected the station/folded-lane Key lines:\n{text}"
+            text.contains("decision · loop") && text.contains("side by side, a row each"),
+            "expected the station and lane Key lines:\n{text}"
         );
         assert!(
             text.contains("token bar, fixed") && text.contains("Now: clock · elapsed"),
@@ -34257,33 +32473,31 @@ effects:
             "cof 0.1.0",
         );
         const FLOW_PHRASES: &[&str] = &[
-            "select a station",
-            "open / fold loop lanes",
-            "select a pass",
-            "open the selection full-screen",
+            "scroll · select a phase",
+            "select a lane or call",
+            "go in · open full-screen",
+            "go out · close",
+            "previous · next pass",
             "follow Now",
             "Tape Signal Flow Store",
             "this help",
-            "close · back",
             "quit · confirms if running",
             "cancel · confirms",
             "colour theme",
-            "a station: done · failed",
+            "a phase or step: done · failed",
             "running · ahead",
-            "decision · loop station",
+            "decision · loop",
             "run start / end",
-            "folded lanes, N more",
-            "token bar, fixed",
-            "one lane per pass or branch",
-            "fork/join",
-            "paths split · rejoin",
-            "a parallel section opens · joins · closes",
-            "not taken, once decided",
+            "the running phase, opened below",
             "Now: clock · elapsed",
-            "stations scrolled past the edge",
+            "side by side, a row each",
+            "without a row of their own",
+            "the branch a decision took",
+            "a name cut short",
+            "token bar, fixed",
             "sent · received",
-            "the rail's visible window",
-            "path separator, in the status line",
+            "path separator",
+            "an estimate so far",
         ];
         for width in [80u16, 120, 187] {
             let pages = render_help_pages(
@@ -34612,7 +32826,21 @@ effects:
                 .first()
                 .map(|r| r.path.as_str())
                 .unwrap_or_default(),
-            &Default::default(),
+            oscilloscope_core::rail::build_level_track(
+                &rendered.unfolded_rows,
+                &flat,
+                &plan,
+                &rendered.header,
+                Some(&state),
+                &frame_zone(),
+                &model,
+                now,
+                rendered
+                    .unfolded_rows
+                    .first()
+                    .map(|r| r.path.as_str())
+                    .unwrap_or_default(),
+            ),
         );
         assert_eq!(
             flow_screen.selected_step.as_ref().map(|s| s.path.as_str()),

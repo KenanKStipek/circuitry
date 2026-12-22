@@ -1,5 +1,6 @@
-//! A PTY test for issue #945: on the Flow, the station of a decision
-//! with a model-mode condition keeps the spaces of its text. Run against
+//! A PTY test for issue #945: on the Flow, the Selected pane of a
+//! decision with a model-mode condition keeps the spaces of its text.
+//! Run against
 //! both engines, gated the same way `e2e_tui_pty.rs` is:
 //! `OSI_E2E_COF=1`/`OSI_E2E_ELECTRICITY=1` with `cof`/`electricity`
 //! on `PATH`.
@@ -64,13 +65,14 @@ fn check(engine: &str) {
         s.contains("Ended")
     });
     send_bytes(&mut master, b"2");
-    let flow = wait_for_screen(&captured_buf, Duration::from_secs(20), |s| {
-        s.contains("FLOW") && s.contains("needs_plan") && s.contains("Does this re\u{2026}")
+    wait_for_screen(&captured_buf, Duration::from_secs(20), |s| {
+        s.contains("FLOW") && s.contains("\u{2713} needs_plan")
     });
-    assert!(
-        flow.contains("Does this re\u{2026}"),
-        "the decision's station reads its condition's words apart; screen:\n{flow}"
-    );
+    // `←` selects the decision's own phase.
+    send_bytes(&mut master, b"\x1b[D");
+    wait_for_screen(&captured_buf, Duration::from_secs(20), |s| {
+        s.contains("Does this request touch more than one file?")
+    });
 
     send_bytes(&mut master, b"q");
     let status = wait_with_timeout(child, Duration::from_secs(20));
@@ -79,7 +81,7 @@ fn check(engine: &str) {
 }
 
 #[test]
-fn a_model_mode_conditions_station_keeps_its_spaces() {
+fn a_model_mode_condition_keeps_its_spaces() {
     if !e2e_enabled() {
         eprintln!("skipping: OSI_E2E_COF not set or cof not on PATH");
         return;
@@ -88,7 +90,7 @@ fn a_model_mode_conditions_station_keeps_its_spaces() {
 }
 
 #[test]
-fn a_model_mode_conditions_station_keeps_its_spaces_on_electricity() {
+fn a_model_mode_condition_keeps_its_spaces_on_electricity() {
     if !e2e_electricity_enabled() {
         eprintln!("skipping: OSI_E2E_ELECTRICITY not set or electricity not on PATH");
         return;

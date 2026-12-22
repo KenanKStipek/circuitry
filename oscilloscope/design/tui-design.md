@@ -4,9 +4,10 @@
 `electricity`; nothing on screen is invented. Companion to `../DESIGN.md` §6.3: where the two differ, this
 document is the intent and §6.3 describes what ships today. §8 lists the differences.*
 
-Figures: `frames/<screen>--<state>--<cols>x<rows>.mock` (plain text, every state) and `.png` (the eight pages).
-`gallery.html` shows the eight pages in three colour themes with keyboard navigation; `gallery-states.html`
-every state and size. Regenerating them is Appendix B.
+Figures: `frames/<screen>--<state>--<cols>x<rows>.mock` (plain text, every state) and `.png` (the same frames).
+`gallery.html` shows the pages in three colour themes with keyboard navigation; `gallery-states.html`
+every state and size. Neither gallery has the Flow: its frames are in `frames/` alone. Regenerating them is
+Appendix B.
 
 ---
 
@@ -397,8 +398,7 @@ following the running phase. No frame shows a zoomed or scrubbed chart, or Bigge
 *`frames/flow--build--120x30.mock` · [png](frames/flow--build--120x30.png)*
 
 The run's phases sit on one track, and the running phase opens below it. `flow--build`, `flow--check`, `flow--verify`
-and `flow--timeline` are this section's frames; `flow--normal`, `flow--folded`, `flow--nested` and `flow--parallel` show
-the rail and the sideways band osi draws today.
+and `flow--timeline` are this section's frames.
 
 **The level.** While following, the Flow stays at the run's own level, however deep the work is. `enter` on a
 phase or a row goes into that container, `esc` goes one level out. A level gone into by hand is drawn the same
@@ -422,6 +422,9 @@ row when decisions are folded away (below).
 | finished | the time it took, `46.9s` | its tokens, `692 kt`; empty when it used none |
 | running | its time so far, `13.9s` | `of ~46s`, its usual time |
 | waiting | its usual time, `~17s` | `runs 4 of 10` when it did work in fewer than all of them |
+| never ran, and the run has ended | `not run`, the whole station faint | empty |
+
+`■ End` is faint until the run has ended, however it ended, whether or not every phase ran.
 
 A phase's time, here, in its usual time and in the ETA, is its wall time: from its start to its end, or to now while it
 runs. It is not the time its calls were busy, which adds up calls that ran side by side.
@@ -474,8 +477,14 @@ a row per repository and its calls). Parallel sections open downward everywhere;
   order, and show finished, then waiting calls. What a lane doesn't show is one last row, `+ 3 more done · 2 waiting`;
   when one call is left over, it takes that row itself. In `flow--check--187x61` one row is to spare after the running
   calls, and it goes to `repo-a` under `inspect`, the first of the two lanes with three of them.
-- **Too little room** for the running calls: the lane showing the most calls gives up one at a time, ties in lane order,
-  and its last row counts those first (`+ 1 more running · 3 more done · 3 waiting`, `flow--build--120x30`).
+- **Too little room** for the running calls, with room for the lanes: the lane showing the most calls gives up one at a
+  time, ties in lane order, and its last row counts those first (`+ 1 more running · 3 more done · 3 waiting`,
+  `flow--build--120x30`).
+- **Too little room for the lanes:** finished lanes fold first, in the order they are drawn, then waiting ones, from the
+  last back, until every running lane and call has its row: every lane that isn't running folds before any call gives
+  up its row. The last row of their group, below the lanes still drawn there, counts them, `+ 40 more lanes done · 12
+  lanes waiting`; two are the fewest that fold. When the running lanes alone don't fit, the last row of all counts
+  what is left, lanes and calls apart (`+ 1 more lane running · 2 more calls running`).
 
 **What a call is doing**, by kind:
 
@@ -538,8 +547,9 @@ is named after the time: `ETA 17:49:29, +17s if fix runs (4 of 10)`.
   phase's line counts the rows shown: `check` in the frame packs into 13 rows, four of them are folded away, and its
   line reads `11 at once · 9 rows`.
 
-**Selection and the panes below.** While following, the first running row below the rule is selected: a lane, or the
-only running call. A selected call has its step's pane, starting with the step's own `description:`; a selected lane has
+**Selection and the panes below.** While following, the first running pass or call below the rule is selected, however
+deep it lies (in `flow--check--187x61` `repo-a`, not the branch `inspect` it is in), else the first running row. A
+selected call has its step's pane, starting with the step's own `description:`; a selected lane has
 the pass pane (`Pass 1 · Selected`: Status, one line per step, Produced); `■ Start` has the run's own pane, the same
 fields as the Tape's `Run Started`; `■ End` is never selected. The pane's title is what names the selection: the rows
 above carry no mark. The **Story** pane is the run's decisions and failures as a short log (`■ run started · change`,
@@ -1220,10 +1230,6 @@ plain-text goldens for the new screens at their sizes once the widgets exist.
 | `signal--build--187x61`, `--120x30`, `--80x24` | `design/fixtures/lanes`: input per minute over the run, the ledger by phase with `build` open, the biggest calls |
 | `signal--verify--187x61` | the same run in `verify`: one agent running alone, `build` opened in the rows to spare |
 | `signal--finished--187x61` | the same run after it ended: no `Ahead`, the cost without `≥` |
-| `flow--normal--120x30`, `--80x24` | the rail following the drafts loop, the drafts band open |
-| `flow--folded--120x30` | the rail with the drafts band folded |
-| `flow--nested--187x61`, `--120x30`, `--80x24` | `design/fixtures/levels`: a `while` loop of `use` children, each an `each` loop of three items, at the level of one item's own pass |
-| `flow--parallel--187x61`, `--120x30`, `--80x24` | the same run at its four-wide tree `dynamic`, the band open (folded at `--80x24`) |
 | `flow--build--187x61`, `--120x30`, `--80x24` | `design/fixtures/lanes`: ten phases on one track, `build` opened below it, two repositories with their files four at a time |
 | `flow--check--187x61` | the same run in `check`: three branches, two of them with a row per repository and its calls |
 | `flow--verify--187x61` | the same run in `verify`: one agent running alone, and the `ahead` table |

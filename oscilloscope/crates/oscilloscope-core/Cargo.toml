@@ -36,6 +36,8 @@ tempfile = "3"
 # `plan::static_tool_command` reads a tool's own compiled `params`
 # (`ParamNode`/`Value`) directly, to show its command before any run
 # at all (issue #678's Starting state).
+# `pass_name`: a loop's `label:` rendered as the engine renders it.
+electricity-template = { path = "../../../electricity/crates/electricity-template" }
 electricity-value = { path = "../../../electricity/crates/electricity-value" }
 # names::display_width/truncate_display_width (issue #752): a label
 # is cut in columns by display cells (CJK/emoji count 2), never a

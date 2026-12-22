@@ -6208,12 +6208,11 @@ pub struct SelectedPass {
     /// The pass's own label, or the `each` item it ran for; `None`
     /// with neither, and the title reads the pass number alone.
     pub label: Option<String>,
-    /// A selected band lane's own title (DESIGN.md §6.3g: "the pane
-    /// today's code draws for a selected pass, for that branch") --
-    /// the branch's own name, standing in for `Pass N · label` whole,
+    /// A selected lane's own title (DESIGN.md §6.3g) -- the
+    /// branch's own name, standing in for `Pass N · label` whole,
     /// never combined with it. `None` for an actual loop pass, whose
     /// title keeps reading `Pass N · label` as it always has.
-    pub band_lane_title: Option<String>,
+    pub lane_title: Option<String>,
     pub active_label: String,
     pub active_status: RowStatus,
     pub active_elapsed_s: Option<f64>,
@@ -6236,15 +6235,11 @@ pub struct FlowScreen {
     /// build_rail`] exactly as it always has (issue #863's own level
     /// never applies there).
     pub rail: crate::rail::Rail,
-    /// The level the rail pane itself actually draws (issue #863) --
-    /// `oscilloscope_core::level::choose_level`'s own choice, as the
-    /// caller resolved it (following or not, and the run-ended
-    /// override following alone gets).
+    /// The level the track draws: the run's own while following,
+    /// else the one `enter` or `esc` left it at.
     pub level: String,
-    /// `level`'s own direct children, as [`crate::rail::
-    /// build_level_rail`] drew them -- what the rail pane itself
-    /// paints while on the Flow screen.
-    pub level_items: Vec<crate::rail::LevelItem>,
+    /// The level's phases, and the running one opened below them.
+    pub track: crate::track::Track,
     /// The breadcrumb above the rail (`oscilloscope_core::level::
     /// breadcrumb`): every loop strictly between the run's own root
     /// and `level`.
@@ -6332,7 +6327,7 @@ fn loop_story_lines(
             // nothing about width" -- only a tree-flowed loop's own
             // line ever reads a width at all; `loop_wide` itself
             // still reads `Some(1)` for a chain loop (callers that
-            // draw an actual band need that), which the Story line
+            // draw a lane per slot need that), which the Story line
             // never repeats back as if it meant something.
             let is_tree = matches!(
                 plan.loop_flow_and_concurrency(&r.path),
@@ -6482,7 +6477,7 @@ fn build_selected_pass(
     Some(SelectedPass {
         index: (pass_index + 1) as usize,
         label,
-        band_lane_title: None,
+        lane_title: None,
         active_label: active.map(|r| r.label.clone()).unwrap_or_default(),
         active_status: active.map(|r| r.status.clone()).unwrap_or(RowStatus {
             kind: StatusKind::Pending,
@@ -6495,7 +6490,7 @@ fn build_selected_pass(
     })
 }
 
-/// [`build_selected_pass`]'s and [`build_selected_band_lane`]'s
+/// [`build_selected_pass`]'s and [`build_selected_lane`]'s
 /// shared per-step list: a prompt reads its own tokens and produced
 /// text, as it always has; a loop reads its own pass count instead
 /// (DESIGN.md §6.3g: `⟳ pass 1 of 3`) -- neither has the other's.
@@ -6548,15 +6543,13 @@ fn selected_pass_steps(
         .collect()
 }
 
-/// A selected band lane's own pane (DESIGN.md §6.3g: "the pane
-/// today's code draws for a selected pass, for that branch") --
-/// `lane_path` is the branch's or pass's own row, directly (never an
+/// A selected lane's own pane (DESIGN.md §6.3g) -- `lane_path` is the branch's or pass's own row, directly (never an
 /// `iter_N` path parsed back into a loop and an index, the way
 /// [`build_selected_pass`] reads an actual loop pass); `lane_name` is
-/// whatever the band's own lane already reads (the branch's plan
+/// whatever the lane's own row already reads (the branch's plan
 /// name, or a tree loop's own `pass N`), standing in for the title's
 /// whole `Pass N · label` rather than extending it.
-fn build_selected_band_lane(
+fn build_selected_lane(
     lane_path: &str,
     lane_name: &str,
     rows: &[Row],
@@ -6590,7 +6583,7 @@ fn build_selected_band_lane(
     Some(SelectedPass {
         index: 0,
         label: None,
-        band_lane_title: Some(lane_name.to_string()),
+        lane_title: Some(lane_name.to_string()),
         active_label: active.map(|r| r.label.clone()).unwrap_or_default(),
         active_status: active.map(|r| r.status.clone()).unwrap_or(RowStatus {
             kind: StatusKind::Pending,
@@ -6630,6 +6623,8 @@ fn level_neighbours(
 /// rule all read it instead, so the three screens never disagree
 /// over something folding changed (a breadcrumb's own quick steps,
 /// say) just because the Flow alone read the unfolded list.
+/// `track` is [`crate::rail::build_level_track`]'s for `level`; a tile,
+/// which draws only the rail, passes an empty one.
 #[allow(clippy::too_many_arguments)]
 pub fn build_flow(
     rows: &[Row],
@@ -6645,22 +6640,10 @@ pub fn build_flow(
     run_ended_at: Option<&str>,
     now: &str,
     level: &str,
-    expanded_quick_steps: &BTreeSet<String>,
+    track: crate::track::Track,
 ) -> FlowScreen {
     let mut rail = crate::rail::build_rail(rows, flat, plan, header, state, zone, model, now);
     crate::rail::cap_running_lanes(&mut rail.items, &|path| model.running_or_queued_bound(path));
-    let level_items = crate::rail::build_level_rail(
-        rows,
-        flat,
-        plan,
-        header,
-        state,
-        zone,
-        model,
-        now,
-        level,
-        expanded_quick_steps,
-    );
     let breadcrumb = crate::level::breadcrumb(rows, flat, plan, level);
     let root_path = rows.first().map(|r| r.path.as_str()).unwrap_or_default();
     let level_neighbours = level_neighbours(rows, flat, plan, state, level, root_path);
@@ -6697,26 +6680,18 @@ pub fn build_flow(
         }
         Some(_) => None,
     };
-    // A selected band lane (DESIGN.md §6.3g: "the pane today's code
-    // draws for a selected pass, for that branch") takes the same
+    // A selected lane (DESIGN.md §6.3g) takes the same
     // slot `selected_pass` already has -- checked before the plain
     // `selected_step`/`selected_decision` fallback below, the same
     // way an actual loop pass already does.
-    let selected_band_lane = selected_path.and_then(|p| {
-        level_items.iter().find_map(|item| match item {
-            crate::rail::LevelItem::Band(band) => band
-                .lanes
-                .iter()
-                .find(|l| l.path == p)
-                .map(|l| l.name.clone()),
-            _ => None,
-        })
-    });
+    let selected_lane = selected_path
+        .and_then(|p| crate::track::find_lane(&track, p))
+        .map(|lane| lane.name.clone());
     let selected_pass = pass_path
         .and_then(|p| build_selected_pass(&p, rows, flat, plan, model, header, state))
         .or_else(|| {
-            let (p, name) = selected_path.zip(selected_band_lane)?;
-            build_selected_band_lane(p, &name, rows, flat, plan, header)
+            let (p, name) = selected_path.zip(selected_lane)?;
+            build_selected_lane(p, &name, rows, flat, plan, header)
         });
     let mut selected_decision = None;
     let mut selected_step = None;
@@ -6823,7 +6798,7 @@ pub fn build_flow(
     FlowScreen {
         rail,
         level: level.to_string(),
-        level_items,
+        track,
         breadcrumb,
         level_neighbours,
         unit,
@@ -9989,7 +9964,7 @@ mod tests {
                 Some("2026-01-01T11:46:54Z"),
                 now,
                 "prime",
-                &Default::default(),
+                crate::track::Track::default(),
             );
             screen
                 .selected_step
@@ -10169,7 +10144,7 @@ mod tests {
             None,
             "2026-10-08T11:00:10Z",
             "prime",
-            &Default::default(),
+            crate::track::Track::default(),
         );
         assert!(screen.selected_step.is_none());
         let decision = screen.selected_decision.expect("a decision selection");
@@ -10233,7 +10208,7 @@ mod tests {
             None,
             "2026-10-08T11:00:10Z",
             "prime",
-            &Default::default(),
+            crate::track::Track::default(),
         );
         let pass = screen.selected_pass.expect("the pass is selectable");
         let step = pass.steps.last().expect("the ask step");
@@ -10349,7 +10324,7 @@ mod tests {
             None,
             "2026-10-08T11:00:10Z",
             "prime",
-            &Default::default(),
+            crate::track::Track::default(),
         );
         assert!(screen.selected_step.is_none());
         let decision = screen.selected_decision.expect("a decision selection");
@@ -13078,7 +13053,7 @@ mod tests {
             None,
             "2026-10-08T11:06:02Z",
             "prime",
-            &Default::default(),
+            crate::track::Track::default(),
         );
         let last_finished = screen.last_finished.expect("a newest finished step");
         assert_eq!(
