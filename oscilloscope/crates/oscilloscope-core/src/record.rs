@@ -642,29 +642,48 @@ pub fn cut_to(text: &str, width: usize) -> String {
     format!("{}⋯", kept.trim_end())
 }
 
-/// `name` in `width` cells: its folders go first, then its end.
+/// `text` in `width` cells, its start cut with `⋯`.
+fn cut_start(text: &str, width: usize) -> String {
+    let len = text.chars().count();
+    if len <= width {
+        return text.to_string();
+    }
+    let skip = len - width.saturating_sub(1);
+    format!("⋯{}", text.chars().skip(skip).collect::<String>())
+}
+
+/// The lanes, each with ` › ` after it, and `name`, in `width` cells
+/// together. A path's folders go first, then the lanes between the first
+/// and the last, then the start of a file's name or the end of another
+/// name. Lanes that leave the name no room lose their end, never all.
 pub fn fit_name(lanes: &[String], name: &str, width: usize) -> (String, String) {
     let lead: String = lanes.iter().map(|lane| format!("{lane} › ")).collect();
     let len = |text: &str| text.chars().count();
     if len(&lead) + len(name) <= width {
         return (lead, name.to_string());
     }
-    let short = match name.rsplit_once('/') {
-        Some((_, file)) if !file.is_empty() && !name.contains(' ') => format!("⋯/{file}"),
-        _ => name.to_string(),
+    let file = (name.rsplit_once('/'))
+        .filter(|(_, file)| !file.is_empty() && !name.contains(' '))
+        .map(|(_, file)| file);
+    let short = file.map_or(name.to_string(), |file| format!("⋯/{file}"));
+    let cut = |room: usize| match file {
+        _ if len(&short) <= room => short.clone(),
+        Some(file) => cut_start(file, room),
+        None => cut_to(name, room),
     };
-    if len(&lead) + len(&short) <= width {
-        return (lead, short);
-    }
     let lead = match lanes {
-        [first, .., last] if len(&lead) + len(&short) > width => format!("{first} › ⋯ › {last} › "),
+        [first, _, .., last] if len(&lead) + len(&short) > width => {
+            format!("{first} › ⋯ › {last} › ")
+        }
         _ => lead,
     };
     let room = width.saturating_sub(len(&lead));
-    if room >= 8 {
-        return (lead, cut_to(&short, room));
+    if room >= 2 {
+        return (lead, cut(room));
     }
-    (String::new(), cut_to(&short, width))
+    let name = cut((width / 2).min(8));
+    let lanes = cut_to(&lead, width.saturating_sub(len(&name) + 3));
+    (format!("{lanes} › "), name)
 }
 
 #[cfg(test)]
@@ -807,16 +826,42 @@ mod tests {
         assert_eq!(now_rows(&now, None, 1), [0]);
     }
 
+    fn fit(lanes: &[&str], name: &str, width: usize) -> String {
+        let lanes: Vec<String> = lanes.iter().map(|lane| lane.to_string()).collect();
+        let (lead, name) = fit_name(&lanes, name, width);
+        lead + &name
+    }
+
     #[test]
-    fn a_name_loses_its_folders_first_then_its_end() {
-        let lanes = ["repo-b".to_string()];
-        let fit = |width| {
-            let (lead, name) = fit_name(&lanes, "tests/cart/window_picker.ts", width);
-            lead + &name
-        };
+    fn a_name_loses_its_folders_first_then_the_start_of_its_file() {
+        let fit = |width| fit(&["repo-b"], "tests/cart/window_picker.ts", width);
         assert_eq!(fit(40), "repo-b › tests/cart/window_picker.ts");
         assert_eq!(fit(30), "repo-b › ⋯/window_picker.ts");
-        assert_eq!(fit(20), "repo-b › ⋯/window_p⋯");
-        assert_eq!(fit(12), "⋯/window_pi⋯");
+        assert_eq!(fit(20), "repo-b › ⋯_picker.ts");
+        assert_eq!(fit(12), "repo-b › ⋯ts");
+    }
+
+    #[test]
+    fn a_name_keeps_its_first_and_last_lane() {
+        let two = |width| fit(&["repo-b", "round 2"], "src/cart/list.ts", width);
+        assert_eq!(two(40), "repo-b › round 2 › src/cart/list.ts");
+        assert_eq!(two(30), "repo-b › round 2 › ⋯/list.ts");
+        assert_eq!(two(24), "repo-b › round 2 › ⋯t.ts");
+        let three = |width| fit(&["repo-b", "round 2", "cart"], "src/list.ts", width);
+        assert_eq!(three(36), "repo-b › round 2 › cart › ⋯/list.ts");
+        assert_eq!(three(34), "repo-b › ⋯ › cart › ⋯/list.ts");
+        assert_eq!(three(26), "repo-b › ⋯ › cart › ⋯st.ts");
+    }
+
+    #[test]
+    fn a_name_that_is_not_a_file_loses_its_end() {
+        let of = |width| fit(&["repo-b"], "needs_plan → then", width);
+        assert_eq!(of(20), "repo-b › needs_plan⋯");
+    }
+
+    #[test]
+    fn a_lane_wider_than_the_row_loses_its_end() {
+        let of = |width| fit(&["Every page of the shop"], "edit", width);
+        assert_eq!(of(24), "Every page of th⋯ › edit");
     }
 }
