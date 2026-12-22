@@ -183,7 +183,7 @@ Two inputs feed these rules: the plan (§5), and a sequence of observations. An 
    - `runtime.last_run.completed_at` set means the run **ended**: **ok** if `prime.meta.error` is `null`, **cancelled** if it starts with `"Interrupted"` (a confirmed `q`, a Ctrl-C cancel, or a forwarded SIGINT/SIGTERM/SIGHUP always reach this branch, §4.1), otherwise **failed**.
    - The process exited with no ended state: **failed** only when the exit code is exactly 1 *and* there is a pre-execution failure reason (`cof`'s own stdout JSON, or a `run_end` event's error) -- the shape of a document invalid enough that nothing ever ran (§4.1). Otherwise **aborted** (a second signal, SIGKILL, a crash: no final write). `osi watch`, which owns no process of its own, reads `--events`' own `run_end.ok == false` in place of the exit code.
 
-8. A run started from a saved state (`--state saved.json --resume state`, issue #936) holds nodes an earlier run created: their `created_at` is earlier than this run's own start (`runtime.last_run.started_at`, or the `run_start` line's `ts` when the state carries no such time for this run). `RunModel::observe` works out once per state which of those nodes wait, and `RunModel::flatten_run_state` leaves them out; the Flow, the Tape, the Signal screen, the details pane, the `v` overlay and the header's counts all read that one map:
+8. A run started from a saved state (`--state saved.json --resume state`, issue #936) holds nodes an earlier run created: their `created_at` is earlier than this run's own start (`runtime.last_run.started_at`, or the `run_start` line's `ts` when the state carries no such time for this run). `RunModel::observe` works out once per state which of those nodes wait, and `RunModel::flatten_run_state` leaves them out; the Flow, the Tape, the Signal screen, the detail pane, the `v` overlay and the header's counts all read that one map:
    - A node this run started is its own, not a saved one: its `created_at` is at or after the run's start. When the events say this run started a step whose node in the state is still the saved one, that node drops out, and the step reads from its events until the state catches up.
    - A saved node ahead of the first step this run starts reads as it was saved: the run reuses it. Until that first step starts, every saved node does.
    - A saved node after that step in the same chain (a `finally:` step comes after everything in its `try` body), or inside a container after it, reads as if it were absent, so rule 1 applies and it waits until this run starts it.
@@ -230,7 +230,7 @@ when the engine itself replaced an oversized one) — truncated to fit
 the TUI's own log pane width, or to 200 characters in `--log`. The run's
 own `run_start` gets a line of its own too, `■ run started  <name>  <run_id>`.
 
-Values are never logged in full: one line, with a character cap. The details pane shows the full value on request.
+Values are never logged in full: one line, with a character cap. The detail pane shows the full value on request.
 
 ---
 
@@ -273,7 +273,7 @@ The runtime already has exactly the right hooks (`on_effect_start`/`on_effect_co
 | `path` | The absolute path, as in state and in scripted-replies keys. |
 | `dispatch` | Sent once by a tree loop or tree dynamic before its branches start. This is the existing `concurrent_dispatch` callback. `branches` is the true branch count (an `each` loop's item total, or a `dynamic`'s effect count); `concurrency`, when present, is the ceiling — at most this many run at once. `concurrency` is optional: a stream from a `cof` built before it was added has `branches` alone, and osi still works, just with a less precise bound (DESIGN.md §2.1 rule 4). |
 | `error` | Present only when `ok` is false. Its first 500 characters, already redacted. |
-| `report` | A `report` effect (#605): `path`/`level`/`message`, then `data` or `data_truncated` — see electricity's own `runtime-semantics.md` §8.7 for the exact shape. Never paired with a `start`/`end` (no `id`, never counted toward `effects_run`); `path` is the report's own state path when it is named, else its enclosing container's. osi's own handling of this line is #610 (§2.4's log line, §6.3's header and details pane). |
+| `report` | A `report` effect (#605): `path`/`level`/`message`, then `data` or `data_truncated` — see electricity's own `runtime-semantics.md` §8.7 for the exact shape. Never paired with a `start`/`end` (no `id`, never counted toward `effects_run`); `path` is the report's own state path when it is named, else its enclosing container's. osi's own handling of this line is #610 (§2.4's log line, §6.3's header and detail pane). |
 | `label` | `run_start`'s own optional field (issue #752): the run's own label, when it has one — a caller's `--label TEXT`, or the document's own `name:` template rendered against its inputs. Both engines clean it before writing it (whitespace runs collapsed to one space, control characters and escape sequences dropped, trimmed, cut to 64 characters); osi cleans it again on every read, since a file it reads back can be written by anything else. `runtime.last_run.label` carries the same, cleaned text, for `osi watch` with no `--events` stream at all. |
 
 What the format leaves out, and why:
@@ -436,7 +436,7 @@ osi compiles the document with `electricity_compiler::check_for_run(path, &Check
 | `on_error`, `enabled` | `Op.on_error`, `Op.enabled` |
 | flow, concurrency | `Region::Parallel{max_concurrency, stop_on_error}`, `Region::Loop{flow, max_concurrency, max_iterations, min_iterations, collect}` |
 | loop spec | `LoopSpec::Each{in_path, as_name, truncate}` / `While(Condition)` |
-| details-pane summary | `ToolOp{provider, params}`, `PromptOp{model, provider, prompt_type, retries}`, `UseOp{source, outputs}` |
+| detail-pane summary | `ToolOp{provider, params}`, `PromptOp{model, provider, prompt_type, retries}`, `UseOp{source, outputs}` |
 
 **Joining plan paths with state and event paths.**
 
@@ -449,7 +449,7 @@ osi compiles the document with `electricity_compiler::check_for_run(path, &Check
 **Asks for the M0-G lanes:**
 
 1. **A path display helper.** `impl Display for EffectPath`, rendering a pass as `iter_*`, plus a `matches(&str) -> Option<Vec<(LoopId, u32)>>`, so osi does not reimplement the join.
-2. **Source positions.** An optional `span: Option<(line, col)>` on `Op`, so the details pane can show the YAML location. This is nice to have.
+2. **Source positions.** An optional `span: Option<(line, col)>` on `Op`, so the detail pane can show the YAML location. This is nice to have.
 3. **A visitor.** `Program::walk()` or a visitor that yields `(depth, &Op)`.
 4. **Stability.** The IR is documented as having "no stability promise". Since osi links by path in the same repository, a breaking IR change must update osi in the same PR, and the shared CI enforces that.
 5. **A fallback.** osi must still work when compilation fails or is unsupported: no plan, and a tree built from observations only. This matters until M0-G lands.
@@ -825,14 +825,8 @@ rows after they're built (`render::build_folded`, used by the TUI);
 - **Quick steps.** Two or more consecutive, finished, sub-second tool
   steps fold into one `N quick steps` row, keyed by the first step's
   own path. A step that is running, failed, queued or still pending
-  is never folded into one of these. The frames never show one of these on the
-  Tape, so draw it from the rule alone: the last member's own clock
-  time; the breadcrumb of its parent, then the fold's own label
-  (`wrapup › 2 quick steps`); in the `what` column, the group's own
-  total duration, then its members' own names joined with ` · `, cut
-  with `⋯` once they would not otherwise fit; an empty token column.
-  The Tape's own Done count counts every member a folded row stands
-  for, never the one row it draws as.
+  is never folded into one of these. The Tape lists each step of such
+  a run in a row of its own.
 - **Pass labels.** A loop pass's row is labelled `pass N of M` (1-based;
   `pass N` alone while the loop's own `progress.total` isn't known yet).
 
@@ -846,7 +840,7 @@ watch`, it leaves at once.
 
 **The finished screen.** The engine exiting (or, for `osi watch`, the
 watched run ending) does not, on its own, end this loop: the header, every
-row's final status, and the details pane (`v` included) stay live and
+row's final status, and the detail pane (and the Signal's `v`) stay live and
 navigable on whatever the run ended with — ok, failed, cancelled or
 aborted — until the user explicitly leaves. The instant this loop first
 observes the ending (the engine's exit, or `osi watch`'s own events-based
@@ -1650,8 +1644,13 @@ only, a manual move that lands the selection right back on the row
 follow would itself have picked turns follow back on, rather than
 needing `f`; the design names no key for this on the Tape, so it
 reuses the shared `f` toggle every screen already has, and on
-every other screen any move turns follow off. Each screen's Help lists
-its own keys (`tui::draw_paged_help`).
+every other screen any move turns follow off. `e` and `/` limit the
+rows follow may land on (`keys::visible_rows`): `e` keeps the failed
+rows and their ancestors, and `/` the rows whose path or label contains
+its text, in any case, and their ancestors. The Tape still lists every
+step, and there `/` also selects the first step or phase that matches;
+the Store's `/` searches its own list. Each screen's Help lists its own
+keys (`tui::draw_paged_help`).
 
 **Sizes.** 150 columns and up: every column and the detail pane.
 100–149: no `result` column, so a running call's words take the place of
@@ -1804,8 +1803,11 @@ there is none; `→` past the run's last column goes back to `Now`.
 `Home` puts it on the run's start. `n` and `End` take it away and
 follow the running phase. `+` (or `=`) and `-` zoom. These keys work
 the same with the keys on either pane, and do nothing to the chart
-while a step is open. The Help overlay lists the screen's keys, the
-shared ones and the screen's symbols.
+while a step is open. `v` opens the full value of the selected row in
+an overlay, its `prompt_sent` first when it has one: `v` again switches
+between that and the value, and any other key closes it. The Help
+overlay lists the screen's keys, the shared ones and the screen's
+symbols.
 
 **Sizes** (`spending_view::Sizes`). Biggest Calls has a pane of its
 own from 40 rows up; below that it takes the ledger's place while the
@@ -2095,12 +2097,9 @@ screen too, in `tui::tape_frame_goldens::flow_build_187x61_matches_
 the_frame` and its siblings (`assert_lanes_frame`), from the recorded
 run in `design/fixtures/lanes/` with its ten earlier runs as history.
 `flow--timeline--187x61`, the same run once it has ended, is one as well
-(`flow_timeline_187x61_matches_the_frame`). They leave out the blanks
-that the frame files leave unstyled (the header's and the key bar's last
-column, and the key bar's between its two halves) and the Story's row of
-the failed check in `flow--verify` and `flow--timeline`, which the
-frames name by its state path and osi by its items (`story_failure_cells`
-checks that row's name).
+(`flow_timeline_187x61_matches_the_frame`). They leave out only blanks
+that the frame files leave unstyled: the header's and the key bar's last
+column, and the key bar's between its two halves.
 
 Engine parity for the rail follows the same pattern issue #635's
 own acceptance item set for the tree (`oscilloscope-core/tests/
@@ -2557,8 +2556,7 @@ Flow's own `SelectedDecision` already carries, now reachable for an
 `if` row selected from any screen), Loop (`FocusDetail::Loop`, one
 line per pass read straight from state rather than from whichever
 row list the caller has -- a uniform loop's own passes are routinely
-folded into one quick-steps summary row on the Tape, with no `Row`
-of their own left for a list-based reading), the existing Agent
+folded into one `N quick steps` row, with no `Row` of their own left for a list-based reading), the existing Agent
 block, and Meta (`FocusedStep::meta_extra`, every other key the node
 recorded beyond every section above, folded by default, `m`
 unfolds). The Tape's own `tape_normal_detail_lines` and the Flow's
@@ -3177,7 +3175,7 @@ neither does any screen about a child whose file osi doesn't find (§5).
   Live tests are never run.
 - **End-to-end with electricity** (`tests/e2e_electricity.rs`, issue #431): the same shape as `e2e_cof.rs`, against an `electricity` built with `--features test-tools`, behind `OSI_E2E_ELECTRICITY=1`.
 - **A run's own label (issue #752).** `oscilloscope-core/src/names.rs` unit-tests `display_name`, `clean_label` (whitespace collapsed, control characters and escape sequences dropped, trimmed and cut to 64 characters, ANSI codes stripped first), `display_width`/`truncate_display_width` (CJK counted twice, cut with `⋯`), and `disambiguated_names`'s own label-collision rule (two shared labels each add their own generated name; a label alone capped at 32 display cells first). `oscilloscope-core/src/render.rs`, `discovery.rs` and `history.rs` each cover their own `label` field: read from `run_start` first, falling back to `runtime.last_run.label`, cleaned on every read including one holding ANSI codes and a newline; `history.rs` additionally round-trips a record with and without a label, and reads an old line with no `label` key at all. `oscilloscope/src/tui.rs`'s own `header_label_tests` module renders the header band directly at 80, 120 and 187 columns: a label shows in full at every one, an unlabelled run still reads its generated name, and an overlong label is cut with `⋯` without ever cutting the clock; `oscilloscope-core/src/runs.rs` covers the names in Runs' RUN column. `oscilloscope/tests/e2e_tui_pty_label.rs` launches a fake engine (never the installed `cof`/`electricity`, since neither writes `label` into `run_start` yet) through `osi <doc> --label TEXT`, reading `--label` back out of its own argv to prove osi actually passed it through rather than relying on a fixed value baked into the test's own setup, and checks the label shows in the header from very nearly its first frame, in Runs' RUN column once a second labelled run is also discovered, and in the exit summary once the run has finished. `oscilloscope-core/src/engine.rs` unit-tests `--label` detection and pass-through the same way it already does `--events`/`--live-state` (a `CofEngine`/`ElectricityEngine` whose own `caps.label` is `false` never gets `--label` in its command line at all, however the caller's own `RunSpec` reads); `oscilloscope/src/main.rs`'s own `label_capability_notice` unit tests cover its one notice, and when it stays silent (no `--label` given, the engine does support it, or a timed-out/missing probe's own notice already explains the same root cause).
-- **The golden-section layout (issue #535).** `oscilloscope-core/src/layout.rs` pins `golden_section`/`left_column_width` at widths 80, 100, 120, 160, 200 and 300, plus `LEFT_MIN`. **The scope icon.** `oscilloscope-core/src/icon.rs` pins `trace_dots` at frame 0, that a later frame shifts the trace by one dot column, the flat line once ended (frame-independent), and that `--no-animation`'s own still frame (0) renders; `oscilloscope/src/icon.rs` pins the icon's own 3x17 shape, that it differs frame to frame while running, run-state colour (including aborted mapping to the cancelled trace colour), and `NO_COLOR`. **Update highlights.** `oscilloscope-core/src/changes.rs` covers the first-observation-silent rule, a row/state/log/token-bar/header change each, and elapsed time never counting; `oscilloscope/src/highlight.rs` covers a retrigger restarting rather than stacking, `prune` and `has_active`. **Colour themes.** `oscilloscope/src/theme.rs` covers every named theme defining every role, `terminal` painting no background, the xterm-256 mapping at the cube's corners and a mid-grey, the unknown-name error text, `t`'s own cycle order and wrap, `NO_COLOR`/`--theme`-beats-`OSI_THEME` resolution, and a per-theme WCAG contrast check (text/status/error at least 4.5:1, dim text 3:1, text on the highlight tint at `t=0` at least 4.5:1); `tui.rs`'s own `highlight_tests` module additionally pins a named theme painting an otherwise-untouched buffer cell's background. **The state tree and the details pane's sent/received blocks.** `oscilloscope-core/src/render.rs` covers nesting and key labels, a bare container with no node of its own, latest-or-current-first ordering (a running row before a longer-finished sibling), a bare container's own subtree token sum and empty dim, and that no value or error text appears in any row; and the sent/received blocks for a finished text prompt, a finished JSON prompt, a running prompt (the estimate and the waiting state), a `boolean` prompt's `meta.answer`, a prompt that failed before any reply (no `received` block), and a non-prompt node (no blocks at all).
+- **The golden-section layout (issue #535).** `oscilloscope-core/src/layout.rs` pins `golden_section`/`left_column_width` at widths 80, 100, 120, 160, 200 and 300, plus `LEFT_MIN`. **The scope icon.** `oscilloscope-core/src/icon.rs` pins `trace_dots` at frame 0, that a later frame shifts the trace by one dot column, the flat line once ended (frame-independent), and that `--no-animation`'s own still frame (0) renders; `oscilloscope/src/icon.rs` pins the icon's own 3x17 shape, that it differs frame to frame while running, run-state colour (including aborted mapping to the cancelled trace colour), and `NO_COLOR`. **Update highlights.** `oscilloscope-core/src/changes.rs` covers the first-observation-silent rule, a row/state/log/token-bar/header change each, and elapsed time never counting; `oscilloscope/src/highlight.rs` covers a retrigger restarting rather than stacking, `prune` and `has_active`. **Colour themes.** `oscilloscope/src/theme.rs` covers every named theme defining every role, `terminal` painting no background, the xterm-256 mapping at the cube's corners and a mid-grey, the unknown-name error text, `t`'s own cycle order and wrap, `NO_COLOR`/`--theme`-beats-`OSI_THEME` resolution, and a per-theme WCAG contrast check (text/status/error at least 4.5:1, dim text 3:1, text on the highlight tint at `t=0` at least 4.5:1); `tui.rs`'s own `highlight_tests` module additionally pins a named theme painting an otherwise-untouched buffer cell's background. **The state tree and the detail pane's sent/received blocks.** `oscilloscope-core/src/render.rs` covers nesting and key labels, a bare container with no node of its own, latest-or-current-first ordering (a running row before a longer-finished sibling), a bare container's own subtree token sum and empty dim, and that no value or error text appears in any row; and the sent/received blocks for a finished text prompt, a finished JSON prompt, a running prompt (the estimate and the waiting state), a `boolean` prompt's `meta.answer`, a prompt that failed before any reply (no `received` block), and a non-prompt node (no blocks at all).
 - **Engine parity** (`oscilloscope-core/tests/engine_parity.rs`): a handful of documents using only `tool`/`json`, `dynamic`, a CEL `if` and `finally:`, recorded against both engines under the same config (`scripts/record_fixtures.py --parity-only`), assert the same `--log` lines apart from each effect's own duration.
 - **The Signal screen (issue #956).** `oscilloscope-core/src/spending.rs` unit-tests the figures: a call's input spread over the columns it covers, an instant call keeping its tokens even at the run's end, the scale's round tops, the rate over the last minute or the whole shorter run, an agent drawn turn by turn and evenly when its turns' starts are missing, what `CALLS` says, and, on the `lanes` fixture, the ledger, the usual figures and `Ahead`, which leaves out the phase that seldom runs. `spending_screen.rs` unit-tests which rows show: finished phases opening in the rows to spare, the largest first; what `enter` opened or folded staying so; the order in which phases fold; the selection moving over folded phases too, starting on the running phase and, once the run has ended, on the largest; and the axis's ticks. `oscilloscope/src/spending_view.rs` unit-tests the drawing: the scale only growing while the run goes on and fitting once it has ended, the texts beside the chart, the title, the selected row's mark, what `enter` does on it, and which rows the chart and Biggest Calls have at each height. `biggest_calls.rs` unit-tests which prompts open, which calls share the last row and what a row opens, and `biggest_calls_view.rs` the columns at each width and the mark. `spending_chart.rs` unit-tests the zoom steps, the window under a cursor and the cursor's ends. `tui.rs` compares the whole screen with the five `signal--*` frames, and its `signal_*` tests press the keys: on the ledger, on Biggest Calls beside it and in its place, and on the chart. `oscilloscope/tests/e2e_tui_pty.rs` presses `1` during a live run on each engine: it folds the running phase and opens it again, opens a step full-screen and closes it, returns to the Tape, resizes to 120×30 and 80×24, and checks that below 80 columns the Tape is back without a key. `e2e_tui_pty_signal_long.rs` watches a synthetic run that started an hour ago: `┃` stays on screen, the time beside it moves, and the axis reads `1h00m`. `e2e_tui_pty_signal_keys.rs` presses `tab`, `enter`, `+`, `-`, `Home`, `←→` and `n` during a live run on each engine.
 - **The one summary function (issue #739).** `oscilloscope-core/src/summary.rs` unit-tests `json_value_summary`/`first_words`/`first_sentence_end`/`is_json_shaped` directly: a top-level string, a JSON-looking string that never parses (kept to the first-words rule), a string that genuinely does parse as an object or an array (summarised exactly as if it had arrived typed), null, a number and a boolean, an object with and without a summary-like field (tried in order, a blank one skipped), a nested empty object and array reading `0 keys`/`0 items`, a single item or key reading the singular (`1 item`/`1 key`), mixed value kinds in one object, an array of strings and of non-strings, an empty array, and cutting a long result to width with `⋯`. `oscilloscope-core/src/screens.rs` covers a finished prompt's own JSON reply on the Tape row and the Signal's own step row, an agent step whose `meta.raw` has nothing recorded falling through to the same summary on its own value, and the Flow rail's own selected pass pane summarising a prompt's JSON reply rather than dropping it; `oscilloscope-core/src/render.rs` covers a non-prompt step's own JSON value the same way, and that a plain-text, non-JSON reply or value keeps its own full preview rather than the summary's first-words cut at its first sentence. Issue #745's two fixes: the detail pane's own title cut (`tui::tape_detail_title_cut`) is unit-tested directly for a two-segment breadcrumb (dropping the first segment entirely rather than hard-clipping the step's own name), plus a `tui.rs` golden-style test over a real mid-run snapshot of `tests/fixtures/nested_tree_loops` at 120x30 for the deeper breadcrumb case; the same fixture's golden test covers `■ Run Started`/`■ Run End` reading at the exact column (in cells, not bytes) every other row's own widened name field starts at. `oscilloscope/tests/e2e_tui_pty.rs`'s `json_replies_read_as_short_summaries_not_raw_json` scripts an object with a summary field, an object of lists, an array of strings, an array of objects, a string holding JSON and plain text as a live `cof` run's own replies, and checks the replayed screen's finished rows: each reads its own short summary, and none shows `{"`/`["` anywhere.
@@ -3203,7 +3201,7 @@ made in issue #418's own "Taken here; the owner can override" table.
 | Q4 | Show retries live (`effect_retry` event)? | **Later (v2).** It needs callbacks in the prompt and tool retry loops. v1 shows "retrying" for tools only, from `created_at` moving. |
 | Q5 | Attach mode, `osi watch <dir \| live.json> [--plan doc.yml]`, for runs osi did not start? | **Yes in v1.** It costs little, and it covers the existing `--live-state <dir>/state.live.json` habit. |
 | Q6 | Where do run files go by default? | **A temp dir**, printed at the end. `--out-dir` keeps it. |
-| Q7 | How much prompt and reply text to show? | **None in the log** beyond a 60-character preview. Full text only in the details pane, on request. |
+| Q7 | How much prompt and reply text to show? | **None in the log** beyond a 60-character preview. Full text only in the detail pane, on request. |
 | Q8 | Should `cof` make interrupted effects explicit in state (e.g. `meta.error: "cancelled"`) instead of leaving `completed_at: null`? | **Yes, upstream, both engines.** Today a reader cannot tell "cancelled" from "still running" without the run-level error. |
 | Q9 | Make tool retries record `retries_used` on failure, and settle on one `created_at` rule (first attempt or last) for tools and prompts? | **Yes, upstream.** Pick the first attempt for both, so durations include backoff. **Done for `cof` and for electricity's own tool retry loop (issue #421).** |
 | Q10 | Windows? | **Not in v1:** process groups and signal forwarding are POSIX. |
